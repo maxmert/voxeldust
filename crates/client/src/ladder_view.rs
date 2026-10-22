@@ -894,7 +894,7 @@ pub fn relief_m(body: &BodyDefinition) -> f64 {
 /// Where a wanted chunk stands for the band: in the hysteresis margin past its rung's switch, in
 /// the rung's own territory inside the eye's horizon (URGENT), or in that territory past the
 /// horizon (REVEALED).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Territory {
     Margin,
     Urgent,
@@ -1198,6 +1198,80 @@ impl WantedSet {
     }
 
     /// Mark a wanted chunk's territory.
+    /// ★ THE DESCENT'S KEYS IN ONE GO (the speed work, 2026-10-22): `emitted` in request order with each key's territory
+    /// and whether it casts, into an empty set — every set and the column index built whole from sorted runs, the same
+    /// contents [`Self::push`], [`Self::mark`] and a casting insert give key by key (a key met twice takes that path, which
+    /// keeps the first). MEASURED before: the emission's tree inserts, one key at a time, were a fifth of a descent.
+    fn extend_emitted(&mut self, emitted: Vec<(ChunkKey, Territory, bool)>) {
+        let set: BTreeSet<ChunkKey> = emitted.iter().map(|e| e.0).collect();
+        if set.len() != emitted.len() {
+            for (key, territory, casting) in emitted {
+                self.push(key);
+                self.mark(key, territory);
+                if casting {
+                    self.casting.insert(key);
+                }
+            }
+            return;
+        }
+        self.set = set;
+        if let (Some(lo), Some(hi)) = (
+            emitted.iter().map(|e| e.0.rung).min(),
+            emitted.iter().map(|e| e.0.rung).max(),
+        ) {
+            self.rung_min = lo;
+            self.rung_max = hi;
+        }
+        self.urgent = emitted
+            .iter()
+            .filter(|e| e.1 == Territory::Urgent)
+            .map(|e| e.0)
+            .collect();
+        self.revealed = emitted
+            .iter()
+            .filter(|e| e.1 == Territory::Revealed)
+            .map(|e| e.0)
+            .collect();
+        self.casting = emitted.iter().filter(|e| e.2).map(|e| e.0).collect();
+        self.keys = emitted.into_iter().map(|e| e.0).collect();
+        // The index: the keys by face and rung, then by column, each column's keys in request order (a stable sort).
+        let mut by_column: Vec<(usize, ChunkKey)> = self.keys.iter().copied().enumerate().collect();
+        by_column.sort_by_key(|(i, k)| (k.face, k.rung, k.x, k.y, *i));
+        let mut at = 0;
+        while at < by_column.len() {
+            let k = by_column[at].1;
+            let mut end = at;
+            while (end < by_column.len())
+                && (by_column[end].1.face == k.face)
+                && (by_column[end].1.rung == k.rung)
+            {
+                end += 1;
+            }
+            let mut columns: Vec<((i32, i32), Vec<ChunkKey>)> = Vec::new();
+            for (_, key) in &by_column[at..end] {
+                match columns.last_mut() {
+                    Some((c, keys)) if *c == (key.x, key.y) => keys.push(*key),
+                    _ => columns.push(((key.x, key.y), vec![*key])),
+                }
+            }
+            self.index
+                .insert((k.face, k.rung), columns.into_iter().collect());
+            at = end;
+        }
+    }
+
+    /// Every column the set wants a piece of, once: its face, rung and indices along the face, and the lowest and highest
+    /// slice it wants there.
+    pub fn wanted_columns(&self) -> impl Iterator<Item = ((Face, u8, i32, i32), (i32, i32))> + '_ {
+        self.index.iter().flat_map(|(&(face, rung), columns)| {
+            columns.iter().map(move |(&(x, y), keys)| {
+                let lo = keys.iter().map(|k| k.z).min().unwrap_or(0);
+                let hi = keys.iter().map(|k| k.z).max().unwrap_or(0);
+                ((face, rung, x, y), (lo, hi))
+            })
+        })
+    }
+
     fn mark(&mut self, key: ChunkKey, territory: Territory) {
         match territory {
             Territory::Margin => {}
@@ -1656,6 +1730,8 @@ struct DrawnColumn {
     z: (i32, i32),
     peak_m: f64,
     floor_m: f64,
+    /// The column's geometry from the descent's own eye, as the descent read it.
+    geo: ColumnGeometry,
 }
 
 /// ★ THE COLUMNS THE NEARER GROUND HIDES FROM ONE EYE (ruling B89, the speed step; the skyline's own walls and test,
@@ -1664,12 +1740,17 @@ struct DrawnColumn {
 /// never stands behind what it hides. A column is hidden when its peak cannot show over the walls on any ray it spans,
 /// by [`HIDE_MARGIN_RAD`] plus the angle [`HIDE_EYE_STEP_M`] makes at its nearest point. Every bound leans the safe way, as
 /// the skyline's do: a hidden column is one no point of which the eye can see.
+///
+/// With `only`, the columns judged are those of the set alone (every column still raises its wall, in the same order), and
+/// the walk ends at the last of them: the answer is the full answer's columns that are in the set. With `descent_eye`, `eye`
+/// is the descent's own and each column's geometry is the one the descent read ([`DrawnColumn::geo`]).
 fn occluded_columns(
     ladder: &vd_seed::ladder::Ladder,
     body: &BodyDefinition,
     artifact: Option<&ArtifactCache>,
-    eye: DVec3,
+    (eye, descent_eye): (DVec3, bool),
     columns: &[DrawnColumn],
+    only: Option<&BTreeSet<Column>>,
 ) -> BTreeSet<Column> {
     let len = eye.length();
     if len.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
@@ -1680,12 +1761,25 @@ fn occluded_columns(
     let frame = EyeFrame::new(eye);
     let geos: Vec<ColumnGeometry> = columns
         .iter()
-        .map(|c| column_geometry(ladder, &frame, eye, c.col, surface))
+        .map(|c| {
+            if descent_eye {
+                c.geo
+            } else {
+                column_geometry(ladder, &frame, eye, c.col, surface)
+            }
+        })
         .collect();
     let mut by_near: Vec<usize> = (0..columns.len()).collect();
     by_near.sort_by(|&a, &b| geos[a].near.total_cmp(&geos[b].near));
     let mut by_far = by_near.clone();
     by_far.sort_by(|&a, &b| geos[a].far.total_cmp(&geos[b].far));
+    let judged = |i: usize| only.is_none_or(|o| o.contains(&columns[i].col));
+    // The walk ends at the last column judged: no later wall stands before it.
+    let last = by_near
+        .iter()
+        .rposition(|&i| judged(i))
+        .map_or(0, |p| p + 1);
+    by_near.truncate(last);
     let mut skyline = Skyline::new(len);
     let mut walls = by_far.into_iter().peekable();
     let mut hidden = BTreeSet::new();
@@ -1699,6 +1793,9 @@ fn occluded_columns(
                 skyline.raise(&geos[w].quad, columns[w].floor_m);
             }
             walls.next();
+        }
+        if !judged(i) {
+            continue;
         }
         let margin = HIDE_MARGIN_RAD + HIDE_EYE_STEP_M / geo.near.max(HIDE_EYE_STEP_M);
         if !skyline.clears(geo.phi, geo.az, geo.rho, columns[i].peak_m, margin) {
@@ -1768,6 +1865,7 @@ impl Sweep<'_> {
             }
             self.drawn.push(DrawnColumn {
                 col,
+                geo: *geo,
                 z: (span.lo, span.hi.min(top_z)),
                 peak_m: top_m,
                 floor_m: span.sampled_low_m
@@ -2115,16 +2213,24 @@ impl LadderView {
         }
         // ★ THE DRAW'S OCCLUSION (ruling B89): the drawn columns the nearer ground hides from this eye and from the eye
         // the picture is drawn from now.
-        let mut hidden_columns = occluded_columns(&ladder, body, artifact, eye, &sweep.drawn);
-        if let Some(drawn_eye) = drawn_eye_m {
-            let also = occluded_columns(
+        // ★ THE DRAWN EYE JUDGES ONLY WHAT THE LEAD EYE HID (the speed work, 2026-10-22): the answer is the columns both
+        // eyes hide, so the second walk judges the first one's columns alone, and none at all when the first hid nothing or
+        // the two eyes are one. MEASURED before: the second walk was half of every descent in flight, which at the
+        // flights' heights hides nothing.
+        let mut hidden_columns =
+            occluded_columns(&ladder, body, artifact, (eye, true), &sweep.drawn, None);
+        if let Some(drawn_eye) = drawn_eye_m
+            && (drawn_eye != eye_m)
+            && !hidden_columns.is_empty()
+        {
+            hidden_columns = occluded_columns(
                 &ladder,
                 body,
                 artifact,
-                DVec3::from_array(drawn_eye),
+                (DVec3::from_array(drawn_eye), false),
                 &sweep.drawn,
+                Some(&hidden_columns),
             );
-            hidden_columns.retain(|c| also.contains(c));
         }
         let mut out = WantedSet {
             reach_m: reach,
@@ -2132,23 +2238,20 @@ impl LadderView {
             bounded: sweep.shadow.is_some(),
             ..WantedSet::default()
         };
-        for c in sweep
+        out.hidden = sweep
             .drawn
             .iter()
             .filter(|c| hidden_columns.contains(&c.col))
-        {
-            let mut z = c.z.0;
-            while z <= c.z.1 {
-                out.hidden.insert(ChunkKey {
+            .flat_map(|c| {
+                (c.z.0..=c.z.1).map(|z| ChunkKey {
                     face: c.col.face,
                     rung: c.col.rung,
                     x: c.col.x,
                     y: c.col.y,
                     z,
-                });
-                z += 1;
-            }
-        }
+                })
+            })
+            .collect();
         let mut emitted: Vec<(RequestOrder, ChunkKey, Territory)> = Vec::new();
         for rung_keys in &mut sweep.per_rung {
             for (key, territory) in rung_keys.drain(..) {
@@ -2174,9 +2277,11 @@ impl LadderView {
         // diagonal alone). With no shadow reach, every chunk.
         let shadow = sweep.shadow;
         let low_m = sweep.low_within_reach_m;
+        // ★ ONE ANSWER A CASTER COLUMN (the speed work, 2026-10-22): the answer reads the caster column alone, and every
+        // slice of a column and the columns under one caster share it. MEASURED before: a span and a geometry per slice.
+        let mut casters: BTreeMap<Column, bool> = BTreeMap::new();
+        let mut keys: Vec<(ChunkKey, Territory, bool)> = Vec::with_capacity(emitted.len());
         for (_, key, territory) in emitted {
-            out.push(key);
-            out.mark(key, territory);
             let casting = shadow.is_none_or(|s| {
                 let caster_rung = s.caster_rung(key.rung, top);
                 // The top rung has no coarser rung to cast for it: it never asks.
@@ -2190,19 +2295,20 @@ impl LadderView {
                     x: key.x.div_euclid(1 << step),
                     y: key.y.div_euclid(1 << step),
                 };
-                let peak_m = self.span(body, artifact, caster).0.peak_m;
-                let low_m = if low_m == f64::MAX { peak_m } else { low_m };
-                // The caster's own nearest point, never nearer than the eye's height over the
-                // relief (a column wider than the eye is high reads under the eye by the disc).
-                let caster_near_m = column_geometry(&ladder, &frame, eye, caster, surface)
-                    .near
-                    .max(altitude - relief_m(body));
-                caster_near_m <= s.caster_bound_m(peak_m, low_m)
+                *casters.entry(caster).or_insert_with(|| {
+                    let peak_m = self.span(body, artifact, caster).0.peak_m;
+                    let low_m = if low_m == f64::MAX { peak_m } else { low_m };
+                    // The caster's own nearest point, never nearer than the eye's height over the
+                    // relief (a column wider than the eye is high reads under the eye by the disc).
+                    let caster_near_m = column_geometry(&ladder, &frame, eye, caster, surface)
+                        .near
+                        .max(altitude - relief_m(body));
+                    caster_near_m <= s.caster_bound_m(peak_m, low_m)
+                })
             });
-            if casting {
-                out.casting.insert(key);
-            }
+            keys.push((key, territory, casting));
         }
+        out.extend_emitted(keys);
         // The columns this descent wanted or judged clear of the skyline, and the ones it culled,
         // for the next one's hysteresis. A far column that only descends (its own rung emits
         // nothing there) is kept through the skyline it cleared, so its whole subtree does not
@@ -4623,5 +4729,174 @@ mod ask_bound_tests {
         // Both arms were exercised: the bound bit, and it did not take everything.
         assert!(inside > 0);
         assert!(beyond > 0);
+    }
+
+    /// A strip of rung-3 columns running along +X from the one under `eye`'s foot, `ridge` of them from the third on a wall
+    /// `rise` metres over `surface`, the rest a plain `sink` metres under it: each with the geometry an eye at `eye` reads.
+    fn strip(
+        body: &BodyDefinition,
+        eye: DVec3,
+        surface: f64,
+        (ridge, rise, sink): (i32, f64, f64),
+    ) -> Vec<DrawnColumn> {
+        let ladder = *body.ladder();
+        let frame = EyeFrame::new(eye);
+        (0..40)
+            .flat_map(|dx| (-2..=2).map(move |dy| (dx, dy)))
+            .map(|(dx, dy)| {
+                let col = Column {
+                    face: Face::PosX,
+                    rung: 3,
+                    x: 100 + dx,
+                    y: 100 + dy,
+                };
+                let level = if (2..2 + ridge).contains(&dx) {
+                    surface + rise
+                } else {
+                    surface - sink
+                };
+                DrawnColumn {
+                    col,
+                    z: (0, 0),
+                    peak_m: level + 5.0,
+                    floor_m: level,
+                    geo: column_geometry(&ladder, &frame, eye, col, surface),
+                }
+            })
+            .collect()
+    }
+
+    /// ★ THE DRAW'S OCCLUSION, JUDGED OVER A SET AND ON THE DESCENT'S OWN GEOMETRY (the speed work, 2026-10-22): behind a
+    /// ridge the plain is hidden; the walk on the geometry the descent read is the walk that reads it afresh; the walk
+    /// over a set of columns answers the full walk's columns in that set, and nothing over an empty one.
+    #[test]
+    fn the_occlusion_over_a_set_is_the_full_answer_in_that_set() {
+        let body = home_planet();
+        let ladder = *body.ladder();
+        let n = ladder.cells_per_edge(3);
+        let foot = DVec3::from_array(direction(
+            Face::PosX,
+            face_param(100 * 62 + 31, n),
+            face_param(100 * 62 + 31, n),
+        ));
+        let surface = crate::chunks::drawn_surface_m(&body, None, foot.to_array());
+        let eye = foot * (surface + 2.0);
+        let columns = strip(&body, eye, surface, (2, 400.0, 50.0));
+        let full = occluded_columns(&ladder, &body, None, (eye, false), &columns, None);
+        assert!(!full.is_empty(), "the plain behind the ridge is hidden");
+        assert_eq!(full.iter().filter(|c| c.x < 104).count(), 0, "{full:?}");
+        assert_eq!(
+            occluded_columns(&ladder, &body, None, (eye, true), &columns, None),
+            full
+        );
+        let some: BTreeSet<Column> = columns
+            .iter()
+            .map(|c| c.col)
+            .filter(|c| c.x % 3 == 0)
+            .collect();
+        let want: BTreeSet<Column> = full.intersection(&some).copied().collect();
+        assert!(!want.is_empty());
+        assert_eq!(
+            occluded_columns(&ladder, &body, None, (eye, false), &columns, Some(&some)),
+            want
+        );
+        assert_eq!(
+            occluded_columns(
+                &ladder,
+                &body,
+                None,
+                (eye, false),
+                &columns,
+                Some(&BTreeSet::new())
+            ),
+            BTreeSet::new()
+        );
+        // No ridge: nothing hidden.
+        let flat = strip(&body, eye, surface, (0, 0.0, 50.0));
+        assert_eq!(
+            occluded_columns(&ladder, &body, None, (eye, false), &flat, None),
+            BTreeSet::new()
+        );
+    }
+
+    fn ck(face: Face, rung: u8, x: i32, y: i32, z: i32) -> ChunkKey {
+        ChunkKey {
+            face,
+            rung,
+            x,
+            y,
+            z,
+        }
+    }
+
+    /// ★ THE KEYS IN ONE GO ARE THE KEYS ONE AT A TIME (the speed work, 2026-10-22): every set, the index and the rung
+    /// bounds built whole from a descent's emission are the ones the key-by-key path builds; a key met twice takes that
+    /// path itself, the first one kept.
+    #[test]
+    fn the_keys_in_one_go_are_the_keys_one_at_a_time() {
+        let territory = |i: i32| match i % 3 {
+            0 => Territory::Urgent,
+            1 => Territory::Revealed,
+            _ => Territory::Margin,
+        };
+        let emitted: Vec<(ChunkKey, Territory, bool)> = (0..60)
+            .map(|i| {
+                let rung = (i % 4) as u8;
+                (
+                    ck(Face::ALL[(i % 2) as usize], rung, i / 7, i % 5, i % 3),
+                    territory(i),
+                    i % 2 == 0,
+                )
+            })
+            .collect();
+        let one_at_a_time = |emitted: &[(ChunkKey, Territory, bool)]| {
+            let mut w = WantedSet::default();
+            for &(k, t, casting) in emitted {
+                w.push(k);
+                w.mark(k, t);
+                if casting {
+                    w.casting.insert(k);
+                }
+            }
+            w
+        };
+        let mut bulk = WantedSet::default();
+        bulk.extend_emitted(emitted.clone());
+        assert_eq!(bulk, one_at_a_time(&emitted));
+        assert_eq!(bulk.rung_min, 0);
+        assert_eq!(bulk.rung_max, 3);
+        let mut twice = emitted.clone();
+        twice.push(emitted[5]);
+        let mut bulk = WantedSet::default();
+        bulk.extend_emitted(twice.clone());
+        assert_eq!(bulk, one_at_a_time(&twice));
+        assert_eq!(bulk.len(), emitted.len());
+        // Nothing emitted: nothing wanted.
+        let mut none = WantedSet::default();
+        none.extend_emitted(Vec::new());
+        assert_eq!(none, WantedSet::default());
+    }
+
+    /// The columns a set wants, once each, with the lowest and highest slice it wants in each.
+    #[test]
+    fn a_set_names_its_columns_with_their_slices() {
+        let w = WantedSet::from_keys(
+            vec![
+                ck(Face::PosX, 2, 4, 9, 3),
+                ck(Face::PosX, 2, 4, 9, 1),
+                ck(Face::PosX, 2, 5, 9, 2),
+                ck(Face::NegY, 0, 1, 1, 0),
+            ],
+            1.0,
+        );
+        let mut columns: Vec<_> = w.wanted_columns().collect();
+        columns.sort();
+        let mut want = vec![
+            ((Face::PosX, 2, 4, 9), (1, 3)),
+            ((Face::PosX, 2, 5, 9), (2, 2)),
+            ((Face::NegY, 0, 1, 1), (0, 0)),
+        ];
+        want.sort();
+        assert_eq!(columns, want);
     }
 }

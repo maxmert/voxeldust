@@ -2904,3 +2904,32 @@ pixels crossing a rung between frames as without the cure (636 k against 626 k a
 its floor scattered as before (per recording 1–723 on both builds; medians 45 → 67 at 10 km/s, 58 → 21 at 20 km/s).
 Tests: `vd-client` arrival, motion and chunks 73 of 73 (the quarters' tag and weights, the 24-bit clock); clippy clean
 on `vd-client` and `vd-client-render`. NOT YET: the window's own look in flight; flights over ground no shard has solved.
+- 2026-10-22 — THE FAST-SPEED STEP, PART THREE: THE DESCENT AND THE BUILD, THE SAME BYTES (NOT committed; the owner: "Let's
+make the fast speed optimisations … the amazing quality and far view is a requirement"). MEASURED FIRST, in the client in
+flight (1 km/s, 5 builders on this 4-performance-core M4): the home planet's descent ran 118 ms a time (5.6 a second, most of
+one builder: its inside-horizon pass 18 ms, the far pass 6, the draw's occlusion 71, the emission 23 — every phase 3–6 times
+the quiet bench's, so the machine's contention and not the work), the far planets' descents 0.1 ms; a piece built in
+12.4 ms against 7.5 ms with two builders (the five share four fast cores with the frame). The builders stood ~97 % busy;
+nothing was built and thrown away (the new landing log's `dropped` and `discarded` ~0). THE DESCENT (`ladder_view`,
+`skyline`; `examples/chunk_bench --fly N S --lead M --shadow TAN`, its wanted sets hashed): (1) the drawn eye's occlusion
+walk judges only the lead eye's hidden columns, and runs at all only when the lead eye hid something and the eyes differ;
+(2) the first walk reads the column geometry the descent already read; (3) the casting set answers once a caster column;
+(4) the set's trees are built whole from sorted runs (a key met twice takes the key-by-key path); (5) a wall is held as its
+elevation's tangent (no `atan2` a ray), its azimuth span takes one `atan2` a corner, a ray already over the wall's highest
+is not worked; (6) ★ A WALL IS RAISED ON THE RAYS ONLY WHEN A COLUMN NEEDS IT — a column over every stated wall's highest
+clears with no ray read. The flight's descent at the walker's height with a lead 29.6 → 10.4 ms on the bench; the four
+flights' wanted sets (hidden and casting sets included) hash as before. THE BUILD, every piece of the walker's stand
+(13 269) and of a stand 52 m over the hills (16 682) hashing as before: the cave tubes pay no distance outside a carver's
+box (70 % of the distances at the stand), the box's cavern lattice serves the chunk's own cells (it holds every node the
+chunk's does), each vertex's rung-0 cell is found once for its two water reads, and ★ A DRAWN PIECE LEAVES ITS PARENT MESH
+for the finer pieces that read it (`ParentCache::deposit`, the descent's `parent_slices` stated to the cache): the stand's
+parent builds 7 720 → 6 450, the login's in the client 8 696 → 7 343. Bench: −3 to −5 % a piece (one fast core, an even
+sample: 10.04 → 9.59 ms). FOUND ON THE WAY: the deposit written into `geometry_from`'s own body cost every piece a sixth
+(code generation); it lives in its own uninlined function. THE CLIENT'S FLIGHTS against the committed client (builds a
+second, urgent gap, frames a second; this machine's runs scatter about ±15 %): 1 km/s 405 → 401 / 2 168 → 2 203 / 12.8 →
+15.5; 3 km/s 453 → 461 / 3 677 → 3 657 / 14.7 → 13.7; 10 km/s 374 → 401 / 2 516 → 2 390 / 17.9 → 24.1; 20 km/s 322 → 380 /
+1 411 → 1 168 / 26.4 → 21.1; holes ≤ 13 px a frame against ≤ 23. The cheaper descent ran more often (5.6 → 9 a second),
+so at 1–3 km/s the builders gained little; its cadence is the interpolation buffer already. Still pictures at the stand
+the committed client's (3 pixels a level apart). Tests: `vd-client` 428, `vd-client-render` 16, `vd-recipe` 73,
+`vd-terrain` lattice/chunk/height 41; clippy clean. NOT YET: the window; the owner's machine (10 fast cores, 7 builders),
+where the contention measured here should be far smaller.

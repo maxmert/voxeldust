@@ -352,6 +352,15 @@ fn main() {
         let mut times = Vec::with_capacity(n);
         let mut sets = Fnv(0xcbf2_9ce4_8422_2325);
         let mut fly_view = LadderView::default();
+        // `--shadow TAN`: the casting set as the window asks for it (the shadow ladder's reach at rung 2, one rung coarser
+        // casters, the sun's tangent TAN).
+        if let Some(tan) = arg_after(&args, "--shadow") {
+            fly_view.shadow = Some(vd_client::ladder_view::ShadowReach {
+                reach_m: vd_client::ladder_view::switch_m(2),
+                tan_i: tan.parse().expect("a tangent"),
+                coarse_step: 1,
+            });
+        }
         for k in 0..n {
             let d = step * k as f64;
             let at = [
@@ -359,8 +368,16 @@ fn main() {
                 eye[1] + t[1] / tl * d,
                 eye[2] + t[2] / tl * d,
             ];
+            // `--lead M`: the descent's eye M metres ahead of the drawn eye along the flight, as the window's lead puts it.
+            let lead_m: f64 =
+                arg_after(&args, "--lead").map_or(0.0, |m| m.parse().expect("metres"));
+            let ahead = [
+                at[0] + t[0] / tl * lead_m,
+                at[1] + t[1] / tl * lead_m,
+                at[2] + t[2] / tl * lead_m,
+            ];
             let started = Instant::now();
-            let w = fly_view.wanted_seen(&body, at, Some(at), Some(&cache));
+            let w = fly_view.wanted_seen(&body, ahead, Some(at), Some(&cache));
             times.push((started.elapsed().as_secs_f64() * 1e3, w.keys.len()));
             let _ = write!(sets, "{w:?}");
         }
@@ -857,6 +874,11 @@ fn main() {
     for round in 0..rounds {
         // ★ ONE PARENT CACHE FOR THE ROUND, sized as the renderer sizes it.
         let parents = Arc::new(ParentCache::default());
+        // The parenting columns as the renderer states them after the descent (`--no-deposit`: none, the cache's reads
+        // alone build every parent).
+        if !args.iter().any(|a| a == "--no-deposit") {
+            parents.set_parenting(realm, Arc::new(vd_client::chunks::parent_slices(&wanted)));
+        }
         // `--parent-mb N`: another budget for the parent cache, for a measurement.
         let budget = arg_after(&args, "--parent-mb").map_or(PARENT_CACHE_BYTES, |m| {
             m.parse::<usize>().expect("megabytes") << 20
@@ -1114,6 +1136,7 @@ fn sim_flight(
     {
         let mut view = LadderView::default();
         let w = view.wanted_seen(body, eye, Some(eye), Some(cache.as_ref()));
+        parents.set_parenting(realm, Arc::new(vd_client::chunks::parent_slices(&w)));
         let mut l = lane.0.lock().expect("lane");
         l.order = by_priority(&w);
         l.wanted = Some(Arc::new(w));
@@ -1121,7 +1144,12 @@ fn sim_flight(
     std::thread::scope(|scope| {
         // THE DESCENT: one at a time, the eye where the clock puts it.
         {
-            let (lane, body, cache) = (Arc::clone(&lane), Arc::clone(body), Arc::clone(cache));
+            let (lane, body, cache, parents) = (
+                Arc::clone(&lane),
+                Arc::clone(body),
+                Arc::clone(cache),
+                Arc::clone(&parents),
+            );
             scope.spawn(move || {
                 let mut view = LadderView::default();
                 loop {
@@ -1129,6 +1157,7 @@ fn sim_flight(
                     let at = eye_at(flying.map_or(0.0, |t| t.elapsed().as_secs_f64()));
                     let began = Instant::now();
                     let w = Arc::new(view.wanted_seen(&body, at, Some(at), Some(cache.as_ref())));
+                    parents.set_parenting(realm, Arc::new(vd_client::chunks::parent_slices(&w)));
                     let ms = began.elapsed().as_secs_f64() * 1e3;
                     let order = by_priority(&w);
                     let (m, cv) = &*lane;
@@ -1209,9 +1238,10 @@ fn sim_flight(
             let w = l.wanted.clone().expect("a set");
             if w.keys.iter().all(|k| l.resident.contains(k)) {
                 println!(
-                    "chunk_bench: the stand loaded in {:.1} s ({} built); the flight starts",
+                    "chunk_bench: the stand loaded in {:.1} s ({} built); the flight starts; parents {:?}",
                     loading.elapsed().as_secs_f64(),
-                    l.built
+                    l.built,
+                    parents.stats()
                 );
                 l.flying_since = Some(Instant::now());
                 l.built = 0;
@@ -1260,6 +1290,10 @@ fn sim_flight(
             settled.iter().map(|g| g.1).sum::<usize>() as f64 / settled.len().max(1) as f64,
             gaps.iter().map(|g| g.2).sum::<usize>() as f64 / n,
             gaps.last().map_or(0, |g| g.3),
+        );
+        println!(
+            "chunk_bench: SIM FLIGHT parents (since the stand loaded) {:?}",
+            parents.stats()
         );
         for g in gaps.iter().step_by(20) {
             println!(

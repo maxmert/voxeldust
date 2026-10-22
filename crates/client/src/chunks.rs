@@ -605,19 +605,31 @@ impl ParentMesh {
         let samples = sample_box_in(body, field, key, &column)?;
         // The parent's surface with its sealed hollows as rock, as the drawn chunk reads its own.
         let samples = sealed_hollows(body, &samples).unwrap_or(samples);
-        let mesh = extract_all_edges(&samples);
+        Some(ParentMesh::of_sealed(body, key, (rough, coarse), &samples))
+    }
+
+    /// The parent mesh of `key` from its box with the sealed hollows already rock: the surface of every crossed edge, its
+    /// buckets and its normals — what [`ParentMesh::build_in`] makes from the box it samples, `rough` and `coarse` its
+    /// view's words for the key.
+    fn of_sealed(
+        body: &BodyDefinition,
+        key: ChunkKey,
+        (rough, coarse): (bool, bool),
+        samples: &vd_terrain::lattice::SampleBox,
+    ) -> ParentMesh {
+        let mesh = extract_all_edges(samples);
         let q = i32::from(vd_terrain::VERTEX_QUANTUM as i16);
         let cell_of = |v: [i16; 3]| -> (i32, i32) {
             (i32::from(v[0]).div_euclid(q), i32::from(v[1]).div_euclid(q))
         };
         let half = (CHUNK_EDGE / 2) as i16 * vd_terrain::VERTEX_QUANTUM as i16;
-        let o = vertex_position_m(body, &samples, [half, half, half]);
+        let o = vertex_position_m(body, samples, [half, half, half]);
         let origin = DVec3::new(o[0], o[1], o[2]);
         let positions: Vec<[f32; 3]> = mesh
             .vertices
             .iter()
             .map(|v| {
-                let p = vertex_position_m(body, &samples, *v);
+                let p = vertex_position_m(body, samples, *v);
                 [
                     (p[0] - origin.x) as f32,
                     (p[1] - origin.y) as f32,
@@ -683,7 +695,7 @@ impl ParentMesh {
             .iter()
             .map(|n| oct_encode(*n))
             .collect();
-        Some(ParentMesh {
+        ParentMesh {
             key,
             rough,
             coarse,
@@ -693,7 +705,7 @@ impl ParentMesh {
             triangles: ParentTriangles::pack(mesh.triangles, vertices),
             bucket_start,
             bucket_tris,
-        })
+        }
     }
 
     /// The key this mesh is the surface of.
@@ -833,7 +845,15 @@ pub struct ParentCache {
     columns: ColumnCache,
     /// ★ AND EACH REALM'S NEWEST ARTIFACT as the lane holds it ([`ParentCache::view_for`]); a realm's `forget` drops it.
     newest: Mutex<BTreeMap<RealmId, Arc<ArtifactCache>>>,
+    /// ★ AND EACH REALM'S PARENTING SLICES ([`ParentCache::set_parenting`]); a realm's `forget` drops them.
+    parenting: Mutex<BTreeMap<RealmId, Arc<Vec<ParentSlices>>>>,
 }
+
+/// A column of chunks, as the parenting list names it: its face, rung and indices along the face.
+pub type ParentColumn = (vd_seed::bend::Face, u8, i32, i32);
+
+/// The slices of a column the finer pieces read as parents: the column and its lowest and highest slice.
+pub type ParentSlices = (ParentColumn, i32, i32);
 
 /// ★ THE GROUND A COLUMN PASS STOOD ON: the artifact's digest and epoch and whether the view was the rough or the coarse
 /// one ([`ArtifactCache::is_rough_view`], [`ArtifactCache::is_coarse_view`]); every change of a cache bumps its epoch, and
@@ -1027,6 +1047,8 @@ pub struct ParentStats {
     pub hits: u64,
     pub builds: u64,
     pub waits: u64,
+    /// Meshes a drawn piece's own build left for its finer pieces ([`ParentCache::deposit`]).
+    pub deposits: u64,
 }
 
 /// How many parent meshes the cache keeps by default (the library's tests and a bare lane). The
@@ -1083,7 +1105,58 @@ impl ParentCache {
             landed: std::sync::Condvar::new(),
             columns: ColumnCache::default(),
             newest: Mutex::new(BTreeMap::new()),
+            parenting: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// ★ STATE A REALM'S PARENTING SLICES (the speed work, 2026-10-22; the renderer, each time a descent lands): the
+    /// columns, sorted, whose slices are parents of the wanted pieces of a finer rung, with the slices they read
+    /// ([`parent_slices`]). A drawn piece among them leaves its parent mesh for them ([`ParentCache::deposit`]).
+    pub fn set_parenting(&self, realm: RealmId, columns: Arc<Vec<ParentSlices>>) {
+        self.parenting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(realm, columns);
+    }
+
+    /// ★ A DRAWN PIECE LEAVES ITS PARENT MESH (the speed work, 2026-10-22): where `key`'s column is one of the realm's
+    /// parenting columns and no mesh of `key` is held or in flight, `make`'s mesh is kept — the mesh a finer piece's read
+    /// would build ([`ParentMesh::build_in`] on the same view), made from the box the drawn piece has just sampled.
+    /// MEASURED at the walker's stand: two parents in five a stand's pieces read were drawn pieces too, each box sampled
+    /// twice.
+    pub fn deposit(&self, realm: RealmId, key: ChunkKey, make: impl FnOnce() -> ParentMesh) {
+        let column = (key.face, key.rung, key.x, key.y);
+        let parenting = self
+            .parenting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&realm)
+            .and_then(|c| {
+                c.binary_search_by(|(col, _, _)| col.cmp(&column))
+                    .ok()
+                    .map(|at| c[at])
+            })
+            .is_some_and(|(_, lo, hi)| (key.z >= lo) & (key.z <= hi));
+        if !parenting {
+            return;
+        }
+        let guard = {
+            let mut store = self.lock();
+            if store.map.contains_key(&(realm, key)) | store.building.contains(&(realm, key)) {
+                return;
+            }
+            store.building.insert((realm, key));
+            store.stats.deposits += 1;
+            let epoch = store.epochs.get(&realm).copied().unwrap_or(0);
+            ClaimGuard {
+                cache: self,
+                realm,
+                key,
+                epoch,
+                done: false,
+            }
+        };
+        guard.finish(Some(Arc::new(make())));
     }
 
     /// ★ STATE A REALM'S NEWEST ARTIFACT (the lane, each time its book moves): what a job reads when its build starts.
@@ -1329,6 +1402,10 @@ impl ParentCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&realm);
+        self.parenting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&realm);
         self.landed.notify_all();
     }
 
@@ -1431,6 +1508,46 @@ pub fn coarse_key(body: &BodyDefinition, key: ChunkKey, steps: u8) -> Option<Chu
 /// keys, only those inside the face and the band; a halo across a face seam reads the field.
 #[must_use]
 pub fn parent_keys(body: &BodyDefinition, key: ChunkKey) -> Vec<ChunkKey> {
+    parent_keys_of(body, key)
+}
+
+/// ★ THE PARENTING SLICES of a wanted set (the speed work, 2026-10-22): every column of the next coarser rung a wanted
+/// column's pieces read their parents in ([`parent_keys`]: the column over it and the neighbours its halves face), with
+/// the slices they read — a piece at slice `z` reads `z ÷ 2` and the one its half faces, so the slices `z₀ … z₁` read
+/// `⌊(z₀ − 1) / 2⌋ … ⌊(z₁ + 1) / 2⌋` — sorted, one entry a column — what [`ParentCache::set_parenting`] takes.
+#[must_use]
+pub fn parent_slices(wanted: &crate::ladder_view::WantedSet) -> Vec<ParentSlices> {
+    let side = |i: i32| -> i32 { if i.rem_euclid(2) == 0 { -1 } else { 1 } };
+    let mut out: Vec<ParentSlices> = wanted
+        .wanted_columns()
+        .flat_map(|((face, rung, x, y), (z0, z1))| {
+            let (px, py) = (x.div_euclid(2), y.div_euclid(2));
+            let (lo, hi) = ((z0 - 1).div_euclid(2), (z1 + 1).div_euclid(2));
+            [
+                ((face, rung + 1, px, py), lo, hi),
+                ((face, rung + 1, px + side(x), py), lo, hi),
+                ((face, rung + 1, px, py + side(y)), lo, hi),
+                ((face, rung + 1, px + side(x), py + side(y)), lo, hi),
+            ]
+        })
+        .collect();
+    out.sort_unstable();
+    // One entry a column: the slices of all its readers.
+    let mut merged: Vec<ParentSlices> = Vec::with_capacity(out.len());
+    for (column, lo, hi) in out {
+        match merged.last_mut() {
+            Some((c, l, h)) if *c == column => {
+                *l = (*l).min(lo);
+                *h = (*h).max(hi);
+            }
+            _ => merged.push((column, lo, hi)),
+        }
+    }
+    merged
+}
+
+/// [`parent_keys`].
+fn parent_keys_of(body: &BodyDefinition, key: ChunkKey) -> Vec<ChunkKey> {
     let rungs = body.ladder().rungs;
     if key.rung + 1 >= rungs {
         return Vec::new();
@@ -1594,22 +1711,9 @@ pub fn field_of(
     }
 }
 
-/// ★ A NARROWER RIVER'S SHARE AT A DIRECTION (slice W2; the one-volume revision §3.5 item 3): the fine water map's wet
-/// share at the rung where no water holds the cell whole — a river narrower than the level's cell, a TINT on the ground,
-/// never geometry (a whole water is the sheet's); nought beyond the fine levels or with no artifact.
-fn river_share(
-    body: &BodyDefinition,
-    field: Option<&(dyn vd_terrain::artifact::ZField + Send + Sync)>,
-    dir: [f64; 3],
-    rung: u8,
-) -> u8 {
-    let Some(field) = field else {
-        return 0;
-    };
-    share_of(vd_terrain::height::fine_water_at(body, field, dir, rung))
-}
-
-/// [`river_share`] from the fine water map's answer already read.
+/// ★ A NARROWER RIVER'S SHARE (slice W2; the one-volume revision §3.5 item 3) from the fine water map's answer at a
+/// vertex: the wet share at the rung where no water holds the cell whole — a river narrower than the level's cell, a
+/// TINT on the ground, never geometry (a whole water is the sheet's); nought beyond the fine levels.
 fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
     match water {
         vd_terrain::fine::read::FineWater::Held { level, wet }
@@ -1784,6 +1888,8 @@ pub fn geometry_from(
     // The drawn mesh reads the box with its sealed hollows as rock (see [`sealed_hollows`]).
     let sealed = sealed_hollows(body, samples);
     let samples = sealed.as_ref().unwrap_or(samples);
+    // ★ AND ITS FINER PIECES' PARENT MESH, made from the same box ([`ParentCache::deposit`]).
+    deposit_parent(body, artifact, realm, key, samples, parents);
     let mesh = extract(samples);
     let half = (CHUNK_EDGE / 2) as i16 * vd_terrain::VERTEX_QUANTUM as i16;
     let origin = vertex_position_m(body, samples, [half, half, half]);
@@ -1931,10 +2037,21 @@ pub fn geometry_from(
     // ★ EACH VERTEX'S FINE WATER AT ITS OWN RUNG, READ ONCE (the speed work, 2026-10-21): the narrower rivers' share
     // below and the sea sheet's level ([`sea_sheet_with`]) read the one answer of the one field — MEASURED before, the
     // fine water reads were a tenth of a piece, a third of them this one read twice.
+    // ★ EACH VERTEX'S RUNG-0 CELL FOUND ONCE (the speed work, 2026-10-22) for both of its reads, its own rung's and the
+    // coarser one's: the same cell `fine_water_at` finds, without its face and two inverse bends a second time.
+    let cells: Vec<(vd_seed::bend::Face, i32, i32)> =
+        if own_field.is_some() | coarser_field.is_some() {
+            ground_dirs
+                .iter()
+                .map(|d| vd_terrain::height::rung0_cell_of(body, [d.x, d.y, d.z]))
+                .collect()
+        } else {
+            Vec::new()
+        };
     let own_water: Option<Vec<vd_terrain::fine::read::FineWater>> = own_field.as_deref().map(|f| {
-        ground_dirs
+        cells
             .iter()
-            .map(|d| vd_terrain::height::fine_water_at(body, f, [d.x, d.y, d.z], key.rung))
+            .map(|&(face, i, j)| f.fine_water(face, key.rung, 0, i, j))
             .collect()
     });
     let surface: Vec<[u8; 4]> = normals
@@ -1946,13 +2063,14 @@ pub fn geometry_from(
             let target = shades.get(i).copied().flatten().map_or(own, |s| {
                 crate::surface::vertex_rock([s.x as f32, s.y as f32, s.z as f32], *radial)
             });
-            let d = ground_dirs[i];
-            let dir = [d.x, d.y, d.z];
             [
                 own,
                 target,
                 own_water.as_ref().map_or(0, |w| share_of(w[i])),
-                river_share(body, coarser_field.as_deref(), dir, coarser),
+                coarser_field.as_deref().map_or(0, |f| {
+                    let (face, a, b) = cells[i];
+                    share_of(f.fine_water(face, coarser, 0, a, b))
+                }),
             ]
         })
         .collect();
@@ -2014,6 +2132,41 @@ pub fn geometry_from(
     add_skirts(&mut geometry, drop_m, ceiling_m);
     geometry.bounds = geometry.measure_bounds();
     Some(geometry)
+}
+
+/// A drawn piece's parent mesh for its finer pieces, from its box with the sealed hollows as rock ([`ParentCache::deposit`]:
+/// kept only where they read it and nobody holds it). Never inlined: MEASURED, the deposit written into
+/// [`geometry_from`]'s own body cost every piece a sixth of its build, run or not.
+#[inline(never)]
+fn deposit_parent(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    realm: RealmId,
+    key: ChunkKey,
+    samples: &vd_terrain::lattice::SampleBox,
+    parents: &ParentCache,
+) {
+    parents.deposit(realm, key, || {
+        let lattice = body.macro_lattice();
+        let words = |read: fn(
+            &ArtifactCache,
+            &vd_terrain::macro_lattice::MacroLattice,
+            ChunkKey,
+        ) -> bool| {
+            artifact
+                .zip(lattice.as_ref())
+                .is_some_and(|(a, l)| read(a, l, key))
+        };
+        ParentMesh::of_sealed(
+            body,
+            key,
+            (
+                words(ArtifactCache::is_rough),
+                words(ArtifactCache::is_coarse),
+            ),
+            samples,
+        )
+    });
 }
 
 /// The 8 km node of `lattice` whose square holds the unit direction `dir` (the face, the inverse bend, the index — the
@@ -2775,6 +2928,9 @@ pub struct ChunkCounters {
     pub rough_builds: u64,
     /// ★ ROUGH CHUNKS ASKED AGAIN ON THE FINE GROUND, their tiles landed (the rough one stands until the fine lands).
     pub rough_upgrades: u64,
+    /// ★ BUILT FOR NOTHING (the speed work, 2026-10-22): chunks whose build finished after they were released (the eye
+    /// had moved on), dropped at the harvest unseen.
+    pub discarded: u64,
 }
 
 /// How many refused requests and empty chunks a frame NAMES on the stamp (the counters count them
@@ -2976,6 +3132,11 @@ impl ChunkLane {
     #[must_use]
     pub fn parent_stats(&self) -> ParentStats {
         self.parents.stats()
+    }
+
+    /// State a realm's parenting slices to the workers' parent cache ([`ParentCache::set_parenting`]).
+    pub fn set_parenting(&self, realm: RealmId, slices: Arc<Vec<ParentSlices>>) {
+        self.parents.set_parenting(realm, slices);
     }
 
     /// How many chunks are still building: the instrument a picture gate waits on for "the whole
@@ -3442,11 +3603,13 @@ impl ChunkLane {
         self.counters.harvest_full +=
             u64::from((max > 0) & ((out.len() == max) | (bytes >= budget_bytes)));
         self.changes += out.len() as u64;
+        let polled = out.len();
         out.retain(|ready| {
             self.pending
                 .remove(&(ready.realm, ready.geometry.key))
                 .is_some()
         });
+        self.counters.discarded += (polled - out.len()) as u64;
         // ★ A STALE BUILD IS REFUSED: built on another artifact than the realm's now (the recipe's
         // relief before the head, or an older head). Its pending entry is gone with the retain
         // above, so the next request submits it again, on the field.
@@ -6993,7 +7156,8 @@ mod claim_tests {
             ParentStats {
                 hits: 0,
                 builds: 1,
-                waits: 0
+                waits: 0,
+                deposits: 0
             }
         );
         // A second reader waits on the claim; it lands and the waiter reads a hit.
@@ -7065,6 +7229,128 @@ mod claim_tests {
                 peak_key: None
             }
         );
+    }
+
+    /// ★ THE PARENTING SLICES (the speed work, 2026-10-22): a finer piece's column names the column over it and the three
+    /// its halves face, with the slices its own slices read — every parent key it reads lies in them — and two finer pieces
+    /// of one parent column merge into one entry.
+    #[test]
+    fn the_parenting_slices_hold_every_parent_a_finer_piece_reads() {
+        let body = vd_terrain::home::home_planet();
+        let parent = key_at(&body, 3);
+        let child = ChunkKey {
+            rung: 0,
+            x: parent.x * 2,
+            y: parent.y * 2,
+            z: parent.z * 2,
+            ..parent
+        };
+        let higher = ChunkKey {
+            z: child.z + 3,
+            ..child
+        };
+        let slices = parent_slices(&crate::ladder_view::WantedSet::from_keys(
+            vec![child, higher],
+            1.0,
+        ));
+        assert_eq!(slices.len(), 4);
+        for p in parent_keys(&body, child)
+            .into_iter()
+            .chain(parent_keys(&body, higher))
+        {
+            let column = (p.face, p.rung, p.x, p.y);
+            let (_, lo, hi) = slices
+                .iter()
+                .copied()
+                .find(|(c, _, _)| *c == column)
+                .expect("the column is named");
+            assert!(p.z >= lo, "{p:?}");
+            assert!(p.z <= hi, "{p:?}");
+        }
+        assert!(slices.contains(&(
+            (parent.face, 1, parent.x, parent.y),
+            parent.z - 1,
+            parent.z + 2
+        )));
+    }
+
+    /// ★ A DRAWN PIECE LEAVES ITS PARENT MESH (the speed work, 2026-10-22): only a parenting slice nobody holds or builds
+    /// is kept, a reader then finds it, and a forgotten realm names no slices; the mesh a drawn piece's build leaves is the
+    /// mesh the reader would have built.
+    #[test]
+    fn a_drawn_piece_leaves_the_parent_mesh_its_finer_pieces_read() {
+        let body = vd_terrain::home::home_planet();
+        let cache = ParentCache::with_capacity(8);
+        let key = key_at(&body, 3);
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            ParentMesh::build(&body, None, key).expect("in the ladder")
+        };
+        // No slices stated: nothing kept.
+        cache.deposit(planet(), key, make);
+        cache.set_parenting(
+            planet(),
+            Arc::new(vec![((key.face, key.rung, key.x, key.y), key.z, key.z)]),
+        );
+        // Another column, and the column's slice out of the range: nothing kept.
+        cache.deposit(planet(), key_at(&body, 40), make);
+        cache.deposit(
+            planet(),
+            ChunkKey {
+                z: key.z + 1,
+                ..key
+            },
+            make,
+        );
+        assert_eq!(made.get(), 0);
+        // The slice: kept, and read as a hit.
+        cache.deposit(planet(), key, make);
+        assert_eq!(made.get(), 1);
+        assert_eq!(cache.stats().deposits, 1);
+        assert!(guard_of(cache.claim(planet(), key)).is_none());
+        // Held: a second deposit makes nothing; nor does one while a reader builds it.
+        cache.deposit(planet(), key, make);
+        let other = ChunkKey {
+            x: key.x + 1,
+            ..key
+        };
+        cache.set_parenting(
+            planet(),
+            Arc::new(vec![(
+                (other.face, other.rung, other.x, other.y),
+                other.z,
+                other.z,
+            )]),
+        );
+        let guard = guard_of(cache.claim(planet(), other)).expect("a cold key builds");
+        cache.deposit(planet(), other, make);
+        guard.finish(None);
+        assert_eq!(made.get(), 1);
+        // A forgotten realm names no slices.
+        cache.forget(planet());
+        cache.deposit(planet(), other, make);
+        assert_eq!(made.get(), 1);
+        // The mesh a drawn piece's own build leaves is the one a reader builds (a cache wide enough for it and the eight
+        // parents the build reads itself).
+        let drawn = ParentCache::with_capacity(16);
+        drawn.set_parenting(
+            planet(),
+            Arc::new(vec![((key.face, key.rung, key.x, key.y), key.z, key.z)]),
+        );
+        let _ = geometry_with(&body, None, planet(), key, &drawn).expect("in the ladder");
+        assert_eq!(drawn.stats().deposits, 1);
+        let hit_of = |claim: Claim<'_>| match claim {
+            Claim::Hit(mesh) => Some(mesh),
+            _ => None,
+        };
+        // (A cold key is no hit.)
+        assert!(hit_of(drawn.claim(planet(), key_at(&body, 60))).is_none());
+        let left =
+            hit_of(drawn.claim(planet(), key)).expect("the drawn piece left its parent mesh");
+        let built = ParentMesh::build_in(&body, None, planet(), key, drawn.columns())
+            .expect("in the ladder");
+        assert_eq!(format!("{left:?}"), format!("{built:?}"));
     }
 }
 

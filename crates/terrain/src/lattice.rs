@@ -30,9 +30,9 @@ use crate::body::BodyDefinition;
 use crate::carve::{CAVERN_STRIDE_LOG2, Tube, caverns_carve_at, tubes_carve_at};
 pub use crate::chunk::in_ladder;
 use crate::chunk::{
-    CAVERN_NODES, CHUNK_EDGE, Cell, CellSite, ChunkKey, ColumnField, NodeLattice,
+    CAVERN_NODES, CHUNK_EDGE, Cell, CellSite, ChunkKey, ColumnField, NodeLattice, OwnLattice,
     above_surface_cell, below_surface_cell, cavern_of, charter_of, column_field, finish_cell,
-    foreign_extents, generate_in, point_at, tubes_reaching,
+    foreign_extents, generate_in_reading, point_at, tubes_reaching,
 };
 use crate::strata::Biome;
 use crate::units::LENGTH_BITS;
@@ -490,7 +490,6 @@ pub fn sample_box_in(
     if !(same_column & in_ladder(body, key)) {
         return None;
     }
-    let core = generate_in(body, column, key.z)?;
     let rung = key.rung;
     let edge = CHUNK_EDGE as i32;
     let BoxColumns {
@@ -505,14 +504,22 @@ pub fn sample_box_in(
         k0,
         band,
     } = box_columns(body, field, key, column)?;
+    // ★ THE HALO'S CAVERN LATTICES ONLY WHEN A CELL READS ONE: built at the first cell in the cavern band, the core's or
+    // the halo's — the box's own-face lattice holds every node the chunk's own does (`chunk::cell_pass_reading`).
+    let caverns: std::cell::OnceCell<(NodeLattice, Vec<NodeLattice>)> = std::cell::OnceCell::new();
+    let own = || &caverns.get_or_init(|| box_lattices(body, key, &lattices)).0;
+    let core = generate_in_reading(
+        body,
+        column,
+        key.z,
+        carve_caverns.then_some(&own as OwnLattice<'_>),
+    )?;
     // ★ THE BOX BUILT A ROW AT A TIME (the speed work, 2026-10-21): each core row copied whole from the chunk the cell pass
     // made, and the halo's cells around it — the same cells in the same order. MEASURED before: the copy, one cell and one
     // branch at a time, was a sixteenth of a build.
-    //
-    // ★ THE HALO'S CAVERN LATTICES ONLY WHEN A HALO CELL READS ONE: built at the first halo cell in the cavern band.
-    let caverns: std::cell::OnceCell<(NodeLattice, Vec<NodeLattice>)> = std::cell::OnceCell::new();
+
     // ★ A HALO LAYER OVER EVERY SURFACE OF THE BOX, OR UNDER EVERY SURFACE AND REACH, IS FILLED BY THE CHUNK'S OWN SKIP
-    // RULE ([`generate_in`]), over the box's columns, the halo's included: what every halo cell of the layer reads.
+    // RULE ([`crate::chunk::generate_in`]), over the box's columns, the halo's included: what every halo cell of the layer reads.
     let highest = surfaces.iter().map(|&(h, _)| h).max().unwrap_or(Gi::ZERO);
     let lowest = surfaces.iter().map(|&(h, _)| h).min().unwrap_or(Gi::ZERO);
     let half_cell = (crate::carve::cell_steps(rung) << LENGTH_BITS) >> 1;

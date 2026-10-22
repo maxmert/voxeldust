@@ -525,6 +525,20 @@ fn filled(
 /// surface, stratum and cave, is filled by rule with the bytes the cell pass would write.
 #[must_use]
 pub fn generate_in(body: &BodyDefinition, column: &ColumnField, z: i32) -> Option<ChunkLattice> {
+    generate_in_reading(body, column, z, None)
+}
+
+/// A function that hands over a cavern lattice already built over the chunk's own face (see [`cell_pass_reading`]).
+pub(crate) type OwnLattice<'a> = &'a dyn Fn() -> &'a NodeLattice;
+
+/// [`generate_in`], the cell pass reading the chunk's own-face cavern nodes from `own` where it is given (a lattice over a
+/// superset of the chunk's own nodes, see [`cell_pass_reading`]).
+pub(crate) fn generate_in_reading(
+    body: &BodyDefinition,
+    column: &ColumnField,
+    z: i32,
+    own: Option<OwnLattice<'_>>,
+) -> Option<ChunkLattice> {
     let key = ChunkKey {
         face: column.face,
         rung: column.rung,
@@ -568,7 +582,7 @@ pub fn generate_in(body: &BodyDefinition, column: &ColumnField, z: i32) -> Optio
             How::BelowSurface,
         ));
     }
-    Some(cell_pass(body, column, key))
+    Some(cell_pass_reading(body, column, key, own))
 }
 
 /// A cell centre's radius in gap steps at [`LENGTH_BITS`] — exact (the leaf's own integer twin).
@@ -644,6 +658,22 @@ pub(crate) fn tubes_reaching(
 /// chunk against it cell for cell.
 #[must_use]
 pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> ChunkLattice {
+    cell_pass_reading(body, column, key, None)
+}
+
+/// [`cell_pass`], its own-face cavern nodes read from `own` where it is given: a lattice built over the chunk's own face
+/// on the global node grid and covering every node the chunk's own lattice holds — the box's lattice, one node wider on
+/// every side ([`crate::lattice::sample_box_in`]). A node's value is a function of its global index alone, so the cells
+/// are the same words.
+///
+/// ★ THE BOX'S LATTICE SERVES THE CHUNK (the speed work, 2026-10-22). MEASURED before: a box at a rung that carves
+/// caverns built the chunk's 17³ nodes for its core and then the box's 19³ for its halo, the first set inside the second.
+pub(crate) fn cell_pass_reading(
+    body: &BodyDefinition,
+    column: &ColumnField,
+    key: ChunkKey,
+    own: Option<OwnLattice<'_>>,
+) -> ChunkLattice {
     let rung = key.rung;
     let edge = CHUNK_EDGE as i32;
     let (i0, j0, k0) = (key.x * edge, key.y * edge, key.z * edge);
@@ -682,10 +712,17 @@ pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> 
     // power of two, and the shift floors on both sides of zero, which is what the halo's `−1` wants.
     let node = |v: i32| v >> CAVERN_STRIDE_LOG2;
     let node0 = [node(i0), node(j0), node(k0)];
-    let lattice = if carve_caverns {
-        NodeLattice::build(body, rung, key.face, node0, [CAVERN_NODES; 3])
-    } else {
-        NodeLattice::empty(key.face)
+    let built;
+    let lattice: &NodeLattice = match (carve_caverns, own) {
+        (true, Some(own)) => own(),
+        (true, None) => {
+            built = NodeLattice::build(body, rung, key.face, node0, [CAVERN_NODES; 3]);
+            &built
+        }
+        (false, _) => {
+            built = NodeLattice::empty(key.face);
+            &built
+        }
     };
     let foreign: Vec<NodeLattice> = if carve_caverns {
         foreign_extents(key.face, &column.sites, node0[2], CAVERN_NODES)
@@ -747,7 +784,7 @@ pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> 
                 // The cavern value is read only where a cave can be — inside the depth band — so a
                 // cell far above or far below the surface pays no interpolation.
                 let value = if carve_caverns & charter.in_band(h - r) {
-                    cavern_of(&lattice, &foreign, site, k)
+                    cavern_of(lattice, &foreign, site, k)
                 } else {
                     Gi::ZERO
                 };

@@ -244,10 +244,49 @@ fn quad_holds_origin(quad: &[DVec2; 4]) -> bool {
 }
 
 /// THE SKYLINE: the highest wall on every ray, as an elevation from the eye.
+///
+/// ★ A WALL IS HELD AS ITS ELEVATION'S TANGENT (the speed work, 2026-10-22): an elevation `atan2(y, x)` with `x > 0` is the
+/// arctangent of `y / x`, and the arctangent rises with its argument, so the highest wall, the lowest over a span and every
+/// comparison are the same read on the tangent — one division a ray where an `atan2` stood, and one arctangent a test.
+/// MEASURED before: the `atan2` was a third of a wall's raise, and the raises most of the draw's occlusion.
+///
+/// ★ A WALL IS RAISED RAY BY RAY ONLY WHEN A TEST NEEDS IT (the speed work, 2026-10-22): a stated wall is held with the
+/// highest elevation it can reach, and a column whose own highest stands over every stated wall's highest clears without a
+/// ray read — the answer the rays give, since no ray stands over the highest of the walls raised on it. The first column
+/// that does not clear so raises the held walls, in the order stated, before it is judged. MEASURED before: from the
+/// flights' heights nothing is hidden, and the rays were most of a descent.
 #[derive(Clone, Debug)]
 pub struct Skyline {
     walls: Vec<f64>,
     eye_m: f64,
+    /// The walls stated and not yet raised on the rays, in the order stated, each with the tangent of its highest.
+    held: Vec<([DVec2; 4], f64, f64)>,
+    /// The highest elevation any stated wall can reach, plus [`RAISE_SKIP_MARGIN_RAD`], in radians; `−∞` with none.
+    reach: f64,
+}
+
+/// The tangent of the elevation at which a point of radius `r_m` at central angle `phi` (`0 ≤ φ < π`) stands from an eye
+/// of radius `eye_m` ([`elevation_rad`]): `±∞` straight over or under the eye, zero at the eye itself.
+fn elevation_tan(eye_m: f64, r_m: f64, phi: f64) -> f64 {
+    let (y, x) = (r_m * phi.cos() - eye_m, r_m * phi.sin());
+    if x > 0.0 {
+        y / x
+    } else if y > 0.0 {
+        f64::INFINITY
+    } else if y < 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        0.0
+    }
+}
+
+/// The tangent of an elevation `theta` (radians, at most a right angle up): `+∞` from a right angle up.
+fn tan_of(theta: f64) -> f64 {
+    if theta >= FRAC_PI_2 {
+        f64::INFINITY
+    } else {
+        theta.tan()
+    }
 }
 
 impl Skyline {
@@ -255,15 +294,25 @@ impl Skyline {
     #[must_use]
     pub fn new(eye_m: f64) -> Skyline {
         Skyline {
-            walls: vec![-FRAC_PI_2; SKYLINE_RAYS],
+            walls: vec![f64::NEG_INFINITY; SKYLINE_RAYS],
             eye_m,
+            held: Vec::new(),
+            reach: f64::NEG_INFINITY,
         }
     }
 
-    /// The wall on one ray.
+    /// The wall on one ray, as an elevation.
     #[must_use]
-    pub fn wall(&self, ray: usize) -> f64 {
-        self.walls[ray % SKYLINE_RAYS]
+    pub fn wall(&mut self, ray: usize) -> f64 {
+        self.raise_held();
+        self.walls[ray % SKYLINE_RAYS].atan()
+    }
+
+    /// Raise every held wall on its rays, in the order stated.
+    fn raise_held(&mut self) {
+        for (quad, floor_m, highest) in std::mem::take(&mut self.held) {
+            self.raise_rays(&quad, floor_m, highest);
+        }
     }
 
     /// RAISE A WALL: a plateau of radius `floor_m` over a column's footprint `quad` on the chart.
@@ -274,16 +323,28 @@ impl Skyline {
     /// each wall cost the whole fan — 29 million edge tests per recompute from the ground.
     pub fn raise(&mut self, quad: &[DVec2; 4], floor_m: f64) {
         let holds = quad_holds_origin(quad);
+        let near_m = if holds { 0.0 } else { quad_nearest_m(quad) };
+        let far_m = quad.iter().fold(0.0f64, |m, c| m.max(c.length()));
+        let scale = (1.0 - DISC_MARGIN) / self.eye_m;
+        let highest = highest_elevation_rad(self.eye_m, floor_m, near_m * scale, far_m * scale)
+            + RAISE_SKIP_MARGIN_RAD;
+        self.reach = self.reach.max(highest);
+        self.held.push((*quad, floor_m, tan_of(highest)));
+    }
+
+    /// [`Skyline::raise`] on the rays, `highest` the tangent of the highest the wall can reach.
+    fn raise_rays(&mut self, quad: &[DVec2; 4], floor_m: f64, highest: f64) {
+        let holds = quad_holds_origin(quad);
         let (lo, hi) = if holds {
             (0, SKYLINE_RAYS as i64 - 1)
         } else {
             let centre = (quad[0] + quad[1] + quad[2] + quad[3]) * 0.25;
             let az = centre.y.atan2(centre.x);
+            // Each corner's azimuth from the centre's, in `[0, π]`: the angle between the two chart vectors.
             let mut beta: f64 = 0.0;
             let mut i = 0;
             while i < 4 {
-                let off = quad[i].y.atan2(quad[i].x) - az;
-                beta = beta.max(off.sin().atan2(off.cos()).abs());
+                beta = beta.max(centre.perp_dot(quad[i]).abs().atan2(centre.dot(quad[i])));
                 i += 1;
             }
             ray_span(az, beta)
@@ -293,28 +354,28 @@ impl Skyline {
         // of central angles; when the lowest wall over the rays stands past it by [`RAISE_SKIP_MARGIN_RAD`], no ray would
         // be raised and the walls are the same without the per-ray work. MEASURED before: near-to-far, most of a far
         // column's rays already stood higher.
-        let near_m = if holds { 0.0 } else { quad_nearest_m(quad) };
-        let far_m = quad.iter().fold(0.0f64, |m, c| m.max(c.length()));
-        let scale = (1.0 - DISC_MARGIN) / self.eye_m;
-        let highest = highest_elevation_rad(self.eye_m, floor_m, near_m * scale, far_m * scale);
-        let mut lowest = FRAC_PI_2;
+        let mut lowest = f64::INFINITY;
         let mut ray = lo;
         while ray <= hi {
             lowest = lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]);
             ray += 1;
         }
-        if highest + RAISE_SKIP_MARGIN_RAD < lowest {
+        if highest < lowest {
             return;
         }
+        // ★ A RAY ALREADY OVER THE WALL'S HIGHEST IS NOT WORKED (the speed work, 2026-10-22): the same bound, ray by ray —
+        // its exit and elevation would not raise it. MEASURED before: the exits' elevations were most of a descent.
         let mut ray = lo;
         while ray <= hi {
-            if let Some(exit_m) = quad_exit_along(quad, ray_dir(ray)) {
-                let theta = elevation_rad(
+            let i = ray.rem_euclid(SKYLINE_RAYS as i64) as usize;
+            if highest >= self.walls[i]
+                && let Some(exit_m) = quad_exit_along(quad, ray_dir(ray))
+            {
+                let theta = elevation_tan(
                     self.eye_m,
                     floor_m,
                     exit_m * (1.0 - DISC_MARGIN) / self.eye_m,
                 );
-                let i = ray.rem_euclid(SKYLINE_RAYS as i64) as usize;
                 self.walls[i] = self.walls[i].max(theta);
             }
             ray += 1;
@@ -326,8 +387,7 @@ impl Skyline {
     /// show over the skyline anywhere in its span: the highest elevation any point of it can
     /// reach, plus `margin` (radians, the caller's hysteresis), against the lowest wall on the
     /// rays the cap touches.
-    #[must_use]
-    pub fn clears(&self, phi: f64, az: f64, rho: f64, peak_m: f64, margin: f64) -> bool {
+    pub fn clears(&mut self, phi: f64, az: f64, rho: f64, peak_m: f64, margin: f64) -> bool {
         let phi_n = (phi - rho).max(0.0);
         let phi_f = phi + rho;
         let mut theta =
@@ -337,14 +397,18 @@ impl Skyline {
             let phi_t = (peak_m / self.eye_m).acos().clamp(phi_n, phi_f);
             theta = theta.max(elevation_rad(self.eye_m, peak_m, phi_t));
         }
+        if theta + margin >= self.reach {
+            return true;
+        }
+        self.raise_held();
         let (lo, hi) = ray_span(az, cap_half_width(phi, rho));
-        let mut lowest = FRAC_PI_2;
+        let mut lowest = f64::INFINITY;
         let mut ray = lo;
         while ray <= hi {
-            lowest = lowest.min(self.wall(ray.rem_euclid(SKYLINE_RAYS as i64) as usize));
+            lowest = lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]);
             ray += 1;
         }
-        theta + margin >= lowest
+        theta + margin >= lowest.atan()
     }
 }
 
@@ -570,12 +634,15 @@ mod tests {
         let e = R + 3.4;
         let mut sky = Skyline::new(e);
         sky.raise(&square(650.0, 0.0, 200.0), e + 40.0);
+        sky.raise_held();
         let before = sky.walls.clone();
         // 13.6 km out, 90 m under the eye's surface: under the ridge on every ray it spans.
         sky.raise(&square(13_600.0, 0.0, 500.0), R - 90.0);
+        sky.raise_held();
         assert_eq!(sky.walls, before);
         // 2 km over the eye at the same place: it shows, and its rays rise.
         sky.raise(&square(13_600.0, 0.0, 500.0), e + 2_000.0);
+        sky.raise_held();
         assert!(sky.walls.iter().zip(&before).any(|(a, b)| a > b));
         for ray in [0i64, 1, 1799, 3599, 3600, -1] {
             let az = ray_az(ray.rem_euclid(SKYLINE_RAYS as i64));
@@ -646,7 +713,7 @@ mod tests {
         assert!(wall > -0.001, "{wall}");
         // A column at the eye's surface radius that spans the tangent point of that radius
         // (6.6 km) reaches its highest there: seen over nothing at all, hidden under the wall.
-        let open = Skyline::new(e);
+        let mut open = Skyline::new(e);
         assert!(open.clears(
             cap(6_500.0, 1_000.0).0,
             0.0,
@@ -677,5 +744,60 @@ mod tests {
             e + 1.0,
             0.0
         ));
+    }
+
+    /// ★ A HELD WALL JUDGES AS A RAISED ONE: over a field of walls and of columns near and far, high and low, each column
+    /// judged against walls held until a test needs them reads what it reads against the same walls raised ray by ray at
+    /// once; a column over every wall's highest is cleared with no ray raised, and the first one under it raises them all.
+    #[test]
+    fn a_held_wall_judges_as_a_raised_one() {
+        let e = R + 3.4;
+        let walls: Vec<([DVec2; 4], f64)> = (0..40)
+            .map(|k| {
+                let k = f64::from(k);
+                let quad = square(400.0 + 150.0 * k, (k * 1.7).sin() * 900.0, 60.0);
+                (quad, e - 30.0 + (k * 0.9).cos() * 45.0)
+            })
+            .collect();
+        let mut held = Skyline::new(e);
+        let mut raised = Skyline::new(e);
+        for (quad, floor_m) in &walls {
+            held.raise(quad, *floor_m);
+            raised.raise(quad, *floor_m);
+            raised.raise_held();
+        }
+        assert!(held.reach > f64::NEG_INFINITY);
+        // Far over every wall: cleared with the walls still held.
+        let (phi, rho) = cap(9_000.0, 300.0);
+        assert!(held.clears(phi, 0.3, rho, e + 3_000.0, 0.0));
+        assert_eq!(held.held.len(), walls.len());
+        let mut verdicts = 0;
+        for k in 0..60 {
+            let k = f64::from(k);
+            let (phi, rho) = cap(7_000.0 + 400.0 * k, 200.0);
+            let (az, peak_m) = ((k * 0.37).sin() * 0.4, e - 120.0 + (k * 1.3).sin() * 150.0);
+            let want = raised.clears(phi, az, rho, peak_m, 0.0);
+            assert_eq!(held.clears(phi, az, rho, peak_m, 0.0), want, "column {k}");
+            verdicts += i32::from(want);
+        }
+        // Both verdicts met, and the walls raised once a column needed them.
+        assert!(verdicts > 0, "{verdicts}");
+        assert!(verdicts < 60, "{verdicts}");
+        assert!(held.held.is_empty());
+        assert_eq!(held.walls, raised.walls);
+    }
+
+    /// The tangent of an elevation: the rise over the run in front of the eye, an infinity straight over or under it, nought
+    /// at the eye itself; and the tangent of an angle, infinite from a right angle up.
+    #[test]
+    fn the_elevation_tangent_reads_every_side_of_the_eye() {
+        let e = R + 3.4;
+        let phi = 1_000.0 / e;
+        assert!((elevation_tan(e, R, phi).atan() - elevation_rad(e, R, phi)).abs() < 1e-15);
+        assert_eq!(elevation_tan(e, e + 10.0, 0.0), f64::INFINITY);
+        assert_eq!(elevation_tan(e, R, 0.0), f64::NEG_INFINITY);
+        assert_eq!(elevation_tan(e, e, 0.0), 0.0);
+        assert_eq!(tan_of(FRAC_PI_2), f64::INFINITY);
+        assert!((tan_of(0.25) - 0.25f64.tan()).abs() < 1e-15);
     }
 }

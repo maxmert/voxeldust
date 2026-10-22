@@ -608,6 +608,8 @@ struct DescentDone {
     epoch: Option<u64>,
     wanted: WantedSet,
     provisional: usize,
+    /// The set's parenting slices (`vd_client::chunks::parent_slices`), read on the builder beside it.
+    parenting: Arc<Vec<vd_client::chunks::ParentSlices>>,
     waited: std::time::Duration,
     ran: std::time::Duration,
     failed: bool,
@@ -669,11 +671,18 @@ fn run_descent(job: DescentJob) -> DescentDone {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
         let wanted = view.wanted_seen(&body, eye, Some(drawn_eye), artifact.as_deref());
         let provisional = view.provisional_spans();
-        (view, wanted, provisional)
+        let parenting = Arc::new(vd_client::chunks::parent_slices(&wanted));
+        (view, wanted, provisional, parenting)
     }));
-    let (view, wanted, provisional, failed) = match outcome {
-        Ok((view, wanted, provisional)) => (view, wanted, provisional, false),
-        Err(_) => (LadderView::default(), WantedSet::default(), 0, true),
+    let (view, wanted, provisional, parenting, failed) = match outcome {
+        Ok((view, wanted, provisional, parenting)) => (view, wanted, provisional, parenting, false),
+        Err(_) => (
+            LadderView::default(),
+            WantedSet::default(),
+            0,
+            Arc::new(Vec::new()),
+            true,
+        ),
     };
     DescentDone {
         realm,
@@ -683,6 +692,7 @@ fn run_descent(job: DescentJob) -> DescentDone {
         epoch,
         wanted,
         provisional,
+        parenting,
         waited,
         ran: started.elapsed(),
         failed,
@@ -2067,6 +2077,11 @@ pub struct Terrain {
     /// ★ THE CHUNKS DRAWN WITH AN OPEN QUARTER this frame (`vd_client::arrival::QUARTERS_SHIFT`): the next frame clears
     /// the quarters of those it does not open again.
     quartered: BTreeSet<(RealmId, ChunkKey)>,
+    /// ★ THE DESCENTS BY REALM since the start (the speed work, 2026-10-22): how many landed and the builders' time on them,
+    /// in nanoseconds; logged with the landings.
+    descents_by_realm: BTreeMap<RealmId, (u64, u64, usize, u64)>,
+    /// Chunks built and dropped at the harvest, no longer wanted when they landed, since the start (the landing log's).
+    dropped: u64,
 }
 
 impl Terrain {
@@ -2161,6 +2176,8 @@ impl Terrain {
             covered_logged_s: 0.0,
             landings: [0; 4],
             quartered: BTreeSet::new(),
+            descents_by_realm: BTreeMap::new(),
+            dropped: 0,
             landings_logged_s: 0.0,
         }
     }
@@ -3444,6 +3461,9 @@ pub(crate) fn sync_terrain(
     let mut descent_builder = std::time::Duration::ZERO;
     let mut descent_wait = std::time::Duration::ZERO;
     let mut descents_landed = 0u64;
+    let mut ran_by_realm: Vec<(RealmId, std::time::Duration, usize, u64)> = Vec::new();
+    let mut parenting_landed: Vec<(RealmId, Arc<Vec<vd_client::chunks::ParentSlices>>)> =
+        Vec::new();
     for done in landed {
         let Some(ladder) = terrain.ladders.get_mut(&done.realm) else {
             // The realm left the window while its descent was away: the view leaves with it.
@@ -3455,6 +3475,12 @@ pub(crate) fn sync_terrain(
         }
         ladder.awaiting = None;
         descent_builder += done.ran;
+        ran_by_realm.push((
+            done.realm,
+            done.ran,
+            done.provisional,
+            done.view.span_reads(),
+        ));
         descent_wait = descent_wait.max(done.waited + done.ran);
         descents_landed += 1;
         if done.failed {
@@ -3469,6 +3495,9 @@ pub(crate) fn sync_terrain(
         }
         ladder.bound_applied = done.view.bound.clone();
         ladder.provisional = done.provisional;
+        // ★ THE PARENTING SLICES the set's finer pieces read: a drawn piece among them leaves its parent mesh for them
+        // (`vd_client::chunks::ParentCache::deposit`; the speed work, 2026-10-22). Stated after the loop.
+        parenting_landed.push((done.realm, done.parenting));
         ladder.view = ViewSlot::Home(done.view);
         ladder.artifact_epoch = done.epoch;
         ladder.prev = std::mem::replace(&mut ladder.wanted, done.wanted);
@@ -3477,6 +3506,16 @@ pub(crate) fn sync_terrain(
         ladder.eye = Some(done.eye);
         recomputed.push(done.realm);
         descents += 1;
+    }
+    for (realm, slices) in parenting_landed {
+        terrain.lane.set_parenting(realm, slices);
+    }
+    for (realm, ran, provisional, reads) in ran_by_realm {
+        let by_realm = terrain.descents_by_realm.entry(realm).or_default();
+        by_realm.0 += 1;
+        by_realm.1 += ran.as_nanos() as u64;
+        by_realm.2 = provisional;
+        by_realm.3 = reads;
     }
     // ★ THE DRAW FOLLOWS EACH NEW SET'S HIDDEN CHUNKS (ruling B89).
     for realm in &recomputed {
@@ -4277,6 +4316,7 @@ pub(crate) fn sync_terrain(
         let stand_in = terrain.stand_ins.contains(&(realm, key));
         if !wanted && !caster_wanted && !stand_in {
             terrain.lane.release(realm, key);
+            terrain.dropped += 1;
             continue;
         }
         let Some(body) = terrain.lane.body(realm).map(Arc::clone) else {
@@ -4658,13 +4698,27 @@ pub(crate) fn sync_terrain(
     if now_s - terrain.landings_logged_s >= LANDINGS_LOG_S {
         terrain.landings_logged_s = now_s;
         let [late, late_own, orphan, upgrade] = terrain.landings;
+        let dropped = terrain.dropped;
+        let discarded = terrain.lane.counters().discarded;
+        let descents: Vec<(RealmId, u64, u64, usize, u64)> = terrain
+            .descents_by_realm
+            .iter()
+            .map(|(r, (n, ns, provisional, reads))| (*r, *n, ns / 1_000_000, *provisional, *reads))
+            .collect();
+        tracing::info!(
+            ?descents,
+            "THE DESCENTS since the start, by realm: how many landed, the builders' milliseconds on them, the last one's \
+             provisional spans and the view's span reads"
+        );
         tracing::info!(
             late,
             late_own,
+            dropped,
+            discarded,
             orphan,
             upgrade,
             "THE LANDINGS since the start: rose from sunk ground, rose from ground at its own height (a stand-in or an \
-             open quarter), landed over no drawn ground, fine builds of rough keys"
+             open quarter), built and dropped as no longer wanted (at the harvest; released while building), landed over no drawn ground, fine builds of rough keys"
         );
     }
     // THE COVERED SHARE, logged (the owner's question of 2026-09-28; `TerrainConfig::covered`):

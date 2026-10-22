@@ -106,6 +106,7 @@ pub fn lesser(a: Gi, b: Gi) -> Gi {
 /// radius in whole gap steps, through the two-word product (the product passes 63 bits at a planet's
 /// radius, so a plain multiply would wrap). What the carvers read.
 #[must_use]
+#[inline]
 pub fn point_at(dir: [Gi; 3], radius_steps: Gi) -> [Gi; 3] {
     [
         dir[0].mul_shr(radius_steps, DIR_BITS),
@@ -231,6 +232,13 @@ impl Tube {
     }
 }
 
+/// Whether `p` stands farther than `reach` outside the span between `a` and `b` (either way round), on one axis.
+#[must_use]
+#[inline]
+pub fn beyond(p: Gi, a: Gi, b: Gi, reach: Gi) -> bool {
+    (p < lesser(a, b) - reach) | (p > greater(a, b) + reach)
+}
+
 /// The hollow a list of tubes opens at a point, in GAP STEPS: the greatest of `radius − distance`
 /// over the list, never below zero. An INDEX LOOP, never an iterator: the GPU compiler refuses an
 /// iterator's pointer arithmetic. An EMPTY list opens nothing, which is what most cells meet.
@@ -245,7 +253,19 @@ pub fn tube_hollow_steps(tubes: &[Tube], point_steps: [Gi; 3]) -> Gi {
         // outside opens nothing. A box at the eight-metre rung holds many carvers and almost every
         // cell is outside every one, so the guard takes 73 % off that chunk and changes no byte.
         let radius = tubes[t].radius_steps;
-        let d2 = tubes[t].distance2_steps(point_steps);
+        // ★ A POINT OUTSIDE THE CARVER'S BOX PAYS NO DISTANCE (the speed work, 2026-10-22): the projection the distance
+        // takes lands inside the segment's own box (its parameter is clamped to the segment, and the floored step stays
+        // between the two ends), so a point farther than the radius from that box along any one axis is farther than the
+        // radius from the segment, and opens nothing — the same word. MEASURED at the walker's stand: 70 % of the
+        // distances the cell pass took were for such points.
+        let outside = beyond(point_steps[0], tubes[t].start[0], tubes[t].end[0], radius)
+            | beyond(point_steps[1], tubes[t].start[1], tubes[t].end[1], radius)
+            | beyond(point_steps[2], tubes[t].start[2], tubes[t].end[2], radius);
+        let d2 = if outside {
+            u64::MAX
+        } else {
+            tubes[t].distance2_steps(point_steps)
+        };
         let open = if d2 < (radius * radius).unsigned_abs() {
             radius - Gi::new(isqrt(d2) as i64)
         } else {
@@ -499,6 +519,7 @@ pub struct CellAt {
 /// cell reads "air, gap +128 steps of metre" — a room in the rock, the same room the shard's
 /// collider finds.
 #[must_use]
+#[inline]
 pub fn cell_word(charter: &CellCharter, at: &CellAt, value: Gi, tubes: &[Tube]) -> u32 {
     let rung = charter.rung.raw() as u32;
     let r = at.r_steps << LENGTH_BITS;
@@ -822,6 +843,53 @@ mod tests {
         assert_eq!(tube_hollow_steps(&[tube, fat], middle), Gi::new(9));
         assert_eq!(tube_hollow_steps(&[fat, tube], middle), Gi::new(9));
         assert_eq!(Tube::default().radius_steps, Gi::ZERO);
+    }
+
+    /// ★ THE BOX SKIP CHANGES NO HOLLOW: over a lattice of points around a slanted tube and a point tube, on and off every
+    /// axis of their boxes, the list's hollow is the greatest `radius − distance` the plain distance gives, never below
+    /// zero — the word the cell pass wrote before the skip.
+    #[test]
+    fn the_box_skip_opens_the_same_hollow_as_the_distance() {
+        let slanted = Tube {
+            start: [Gi::new(-40), Gi::new(10), Gi::new(-25)],
+            end: [Gi::new(60), Gi::new(-35), Gi::new(30)],
+            radius_steps: Gi::new(12),
+            inv_len2: Gi::new(crate::root::recip_pow2(
+                100 * 100 + 45 * 45 + 55 * 55,
+                TUBE_RECIP_BITS,
+            ) as i64),
+        };
+        let point = Tube {
+            start: [Gi::new(20), Gi::new(20), Gi::new(20)],
+            end: [Gi::new(20), Gi::new(20), Gi::new(20)],
+            radius_steps: Gi::new(7),
+            inv_len2: Gi::new(crate::root::recip_pow2(0, TUBE_RECIP_BITS) as i64),
+        };
+        let plain = |t: &Tube, p: [Gi; 3]| {
+            let d2 = t.distance2_steps(p);
+            if d2 < (t.radius_steps * t.radius_steps).unsigned_abs() {
+                t.radius_steps - Gi::new(isqrt(d2) as i64)
+            } else {
+                Gi::ZERO
+            }
+        };
+        let (mut inside, mut skipped) = (0, 0);
+        for x in (-70..=90).step_by(3) {
+            for y in (-60..=45).step_by(3) {
+                for z in (-50..=55).step_by(3) {
+                    let p = [Gi::new(x), Gi::new(y), Gi::new(z)];
+                    let want = greater(plain(&slanted, p), plain(&point, p));
+                    assert_eq!(tube_hollow_steps(&[slanted, point], p), want, "{x} {y} {z}");
+                    inside += i32::from(want > Gi::ZERO);
+                    skipped += i32::from(
+                        (0..3).any(|k| beyond(p[k], slanted.start[k], slanted.end[k], Gi::new(12))),
+                    );
+                }
+            }
+        }
+        // Both answers met: hollow points, and points the box skip turned away.
+        assert!(inside > 0, "no point inside a tube");
+        assert!(skipped > 0, "no point outside the slanted tube's box");
     }
 
     #[test]

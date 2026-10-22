@@ -12577,6 +12577,16 @@ generation alone), so a body solves once per generation on a machine, not once p
   ground only, not the solved fine tiles (`VD_TERRAIN_GPU` off). Holes stay at most 37 px a frame at every speed. WHEN:
   with the builders' next step (a cheaper fine build, the card on the fine tiles) or the owner's call on the detail at
   speed. Also owed: flights over ground no shard has solved (every flight here stayed on solved ground), and the window.
+  ★ PART THREE (2026-10-22, the same bytes): the descent at speed 29.6 → 10.4 ms on the bench (it was most of one builder
+  in the client's flights), the build 3–5 % cheaper (the tubes' box, the shared cavern lattice, the parent a drawn piece
+  leaves); the client's flights 401 / 461 / 401 / 380 pieces a second at 1 / 3 / 10 / 20 km/s against the committed
+  322–453 (the status file's entry). STILL OPEN: the per-vertex work (the parent's ray hit, the vertex's position, the
+  normal's precise rounding — a quarter of a build), the card on the fine tiles, and the contention of five builders on
+  four fast cores here (the owner's machine to be read).
+- 🟥 **THE FAST-SPEED STEP'S COVERAGE (2026-10-22, part three)**: unit tests added and run (`skyline`'s held walls and
+  tangents, the occlusion over a set, the keys in one go, the parenting slices, the deposit and its mesh against
+  `build_in`'s, the tubes' box skip); the client's landing log (`descents_by_realm`, `dropped`) has none, and HR5's
+  coverage run is owed (B74). WHEN: before the commit's gate, on the owner's word.
 - 🟥 **THE OPEN QUARTERS' TESTS (2026-10-22)**: `vd_client::arrival` and `vd_client::motion` hold the quarters' unit
   tests (run, 73 of 73 with chunks); `chunks::vertex_quarter` has one, `terrain::open_quarters` none, and HR5's coverage
   run is owed (B74). WHEN: before the commit's gate, on the owner's word.
