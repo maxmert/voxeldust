@@ -112,7 +112,16 @@ while the hull's picture (its +Y the local up) lit the ground; at a boarding the
 the swap (+2.300 levels on the ground). Behaviour for upstream users: with the centre under the origin the eye's place
 IS `(0, r, 0)`, so upstream scenes read exactly upstream's table.
 
-**Owed:** the upstream pull request (all eight changes); the patch dies at the Bevy upgrade gate (0.19).
+**The ninth change (2026-10-22, the sky light filtered once):** `light_probe/generate.rs`, `atmosphere/environment.rs`
+(marked `VOXELDUST PATCH (the map filtered once)`): upstream's downsampling and filtering nodes are plain nodes of the 3D
+graph and work on EVERY generated environment map in EVERY 3D view, so a second camera (the headless capture's probe
+camera) filtered the sky's map a second time each frame, before that frame's cube was even drawn. Now a map held by a view
+is drawn (`EnvironmentNode`) and filtered in that view alone; a map held elsewhere keeps upstream's every view. And a new
+render-world resource `EnvironmentMapRefresh { redo }` (default true: upstream's every frame) lets an app skip the work
+on a frame whose map inputs have not moved; the last filtered maps stand (they are persistent images). Behaviour for upstream
+users: one 3D camera holding its map, the default refresh: exactly upstream's work and picture.
+
+**Owed:** the upstream pull request (all nine changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

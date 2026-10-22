@@ -254,6 +254,7 @@ pub(super) struct EnvironmentNode {
         Read<ViewLightsUniformOffset>,
     )>,
     probe_query: QueryState<(
+        Entity,
         Read<AtmosphereProbeBindGroups>,
         Read<AtmosphereEnvironmentMap>,
     )>,
@@ -301,7 +302,11 @@ impl Node for EnvironmentNode {
         };
 
         let diagnostics = render_context.diagnostic_recorder();
-        for (bind_groups, env_map_light) in self.probe_query.iter_manual(world) {
+        for (holder, bind_groups, env_map_light) in self.probe_query.iter_manual(world) {
+            // VOXELDUST PATCH (the map filtered once): drawn on the frames the generator filters it.
+            if !crate::light_probe::generate::generator_runs(world, view_entity, holder) {
+                continue;
+            }
             let mut pass =
                 render_context
                     .command_encoder()

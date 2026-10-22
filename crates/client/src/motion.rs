@@ -102,12 +102,13 @@ impl RealmStep {
 }
 
 /// The tag's age at last frame's clock over the ramp, clamped to `[0, 1]`, READ SIGNED: a tag newer
-/// than the clock reads 0. The signed read of the 28-bit difference holds across the clock's wrap,
-/// for any age under half the clock's range (2²⁷ ticks, a day and a half).
+/// than the clock reads 0. The signed read of the 24-bit difference holds across the clock's wrap,
+/// for any age under half the clock's range (2²³ ticks, two hours and a quarter).
 #[must_use]
 pub fn previous_age(clock: u32, tag: u32, ramp: u32) -> f64 {
+    let spare = 32 - crate::arrival::QUARTERS_SHIFT;
     let diff = clock.wrapping_sub(tag_clock(tag)) & CLOCK_MASK;
-    let signed = (diff << 4).cast_signed() >> 4;
+    let signed = (diff << spare).cast_signed() >> spare;
     (f64::from(signed) / f64::from(ramp.max(1))).clamp(0.0, 1.0)
 }
 
@@ -128,6 +129,15 @@ pub fn previous_sink_weight(clock: u32, tag: u32, ramp: u32) -> f64 {
     let stand_in = u8::from(tag_stand_in(tag));
     let covered = u8::from(tag_covered(tag));
     f64::from(1 - stand_in) + f64::from(stand_in * covered) * previous_age(clock, tag, ramp)
+}
+
+/// ★ THE SINK'S WEIGHT AT LAST FRAME'S CLOCK over `quarter` of the chunk ([`crate::arrival::sink_weight_at`]): nought over
+/// an open quarter, else [`previous_sink_weight`] — the prepass reads this frame's open quarters for last frame's place
+/// too (the tag holds no history), as it reads this frame's stand-in words.
+#[must_use]
+pub fn previous_sink_weight_at(clock: u32, tag: u32, ramp: u32, quarter: u8) -> f64 {
+    let open = f64::from(u8::from(crate::arrival::quarter_open(tag, quarter)));
+    (1.0 - open) * previous_sink_weight(clock, tag, ramp)
 }
 
 /// ★ THE PREVIOUS PLACED VERTEX (§5.2): the vertex's own place and its radial carried into last
@@ -313,6 +323,9 @@ mod tests {
         assert_eq!(previous_sink_weight(5_000, covered_stamp(5_017), ramp), 0.0);
         assert_eq!(previous_sink_weight(5_256, covered_stamp(5_000), ramp), 0.5);
         assert_eq!(previous_sink_weight(5_000, RAMP_FLAG | 4_000, ramp), 1.0);
+        let open = crate::arrival::with_quarters(RAMP_FLAG | 4_000, 0b0010);
+        assert_eq!(previous_sink_weight_at(5_000, open, ramp, 1), 0.0);
+        assert_eq!(previous_sink_weight_at(5_000, open, ramp, 0), 1.0);
         assert_eq!(
             previous_sink_weight(5_000, STAND_IN_FLAG | 4_000, ramp),
             0.0

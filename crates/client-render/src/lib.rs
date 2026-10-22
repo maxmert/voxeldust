@@ -581,6 +581,14 @@ const WATER_SHADER_DEF: &str = "WATER_SURFACE";
 pub(crate) const ATTRIBUTE_WIND: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderWind", 0x5741_001C, VertexFormat::Float32x3);
 const WIND_SHADER_LOCATION: u32 = 15;
+/// ★ THE QUARTER OF A GROUND VERTEX in its chunk's footprint (the speed work, 2026-10-22; `vd_client::chunks::vertex_quarter`):
+/// `x` the half along the face's first axis, `y` along its second (nought or one, as bytes) — shader location 16, and the
+/// `QUARTERS` define with it. The vertex stage holds the vertex at its own height while its chunk's tag says the finer
+/// ground over that quarter is not built (`vd_client::arrival::QUARTERS_SHIFT`).
+pub(crate) const ATTRIBUTE_QUARTER: MeshVertexAttribute =
+    MeshVertexAttribute::new("LadderQuarter", 0x5741_001D, VertexFormat::Unorm8x4);
+const QUARTER_SHADER_LOCATION: u32 = 16;
+const QUARTERS_SHADER_DEF: &str = "QUARTERS";
 const LIGHT_CASTER_SHADER_DEF: &str = "LIGHT_CASTER";
 const LIGHT_CASTER_ENV: &str = "VD_TERRAIN_LIGHT_CASTER";
 /// ★ THE MOTION'S CONTROL (the temporal path's T1, the design's control 1): `VD_MOTION_CONTROL=engine`
@@ -819,6 +827,13 @@ fn ground_vertex_layout(
     if layout.0.contains(ATTRIBUTE_SPLAT_CORNER) {
         descriptor.vertex.shader_defs.push(SPLAT_SHADER_DEF.into());
         attributes.push(ATTRIBUTE_SPLAT_CORNER.at_shader_location(SPLAT_SHADER_LOCATION));
+    }
+    if layout.0.contains(ATTRIBUTE_QUARTER) {
+        descriptor
+            .vertex
+            .shader_defs
+            .push(QUARTERS_SHADER_DEF.into());
+        attributes.push(ATTRIBUTE_QUARTER.at_shader_location(QUARTER_SHADER_LOCATION));
     }
     if paint && layout.0.contains(ATTRIBUTE_SURFACE) {
         attributes.push(ATTRIBUTE_SURFACE.at_shader_location(SURFACE_SHADER_LOCATION));
@@ -1478,6 +1493,7 @@ fn run_windowed(handles: RenderHandles) {
             MaterialPlugin::<StarSkyMaterial>::default(),
             // The ground's crossfade material (slice 8 step 3).
             LadderFadeShaderPlugin,
+            sky::SkyLightRefreshPlugin,
             MaterialPlugin::<GroundMaterial>::default(),
             // T1: the motion target's sentinel (a window has no capture to read it back into).
             motion_capture::MotionCapturePlugin { readback: false },
@@ -1503,7 +1519,13 @@ fn run_windowed(handles: RenderHandles) {
                     // that stated a surface, after the boxes so it reads the same eye.
                     // ★ THE SKY (slice 8s): after the terrain listed the bodies and placed the sun,
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
-                    (terrain::sync_terrain, sky::sync_sky, terrain::place_chunks).chain(),
+                    (
+                        terrain::sync_terrain,
+                        sky::sync_sky,
+                        sky::judge_sky_light,
+                        terrain::place_chunks,
+                    )
+                        .chain(),
                     // S11: the galaxy. Independent of the box/dot lanes — it re-spawns only on a
                     // crossing or a new catalogue, so it is not chained into their per-frame work.
                     sync_star_sky,
@@ -3320,6 +3342,7 @@ fn run_capture(handles: RenderHandles) {
             MaterialPlugin::<StarSkyMaterial>::default(),
             // The ground's crossfade material (slice 8 step 3).
             LadderFadeShaderPlugin,
+            sky::SkyLightRefreshPlugin,
             MaterialPlugin::<GroundMaterial>::default(),
             // The probe (slice 8p): Capture mode only — a window has no second picture.
             ProbeShaderPlugin,
@@ -3370,7 +3393,13 @@ fn run_capture(handles: RenderHandles) {
                     // that stated a surface, after the boxes so it reads the same eye.
                     // ★ THE SKY (slice 8s): after the terrain listed the bodies and placed the sun,
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
-                    (terrain::sync_terrain, sky::sync_sky, terrain::place_chunks).chain(),
+                    (
+                        terrain::sync_terrain,
+                        sky::sync_sky,
+                        sky::judge_sky_light,
+                        terrain::place_chunks,
+                    )
+                        .chain(),
                     // S11: the galaxy. Independent of the box/dot lanes — it re-spawns only on a
                     // crossing or a new catalogue, so it is not chained into their per-frame work.
                     sync_star_sky,

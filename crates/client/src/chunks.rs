@@ -152,6 +152,10 @@ pub struct ChunkGeometry {
     /// ★ THE HEIGHT OF EACH VERTEX over the ladder radius, metres (ruling B75 item 4): what the drawing holds against the
     /// realm's snow line; its morph target stands `morph_m` higher along the same radial.
     pub heights: Vec<f32>,
+    /// ★ THE QUARTER OF EACH VERTEX in the chunk's footprint (the speed work, 2026-10-22; [`crate::arrival::QUARTERS_SHIFT`]):
+    /// `qx + 2·qy`, which finer column the vertex stands over — the shader holds the vertex at its own height while the
+    /// tag says that quarter's finer ground is not built.
+    pub quarters: Vec<u8>,
     /// The extractor's triangles, unchanged.
     pub triangles: Vec<[u32; 3]>,
     /// Where the skirt vertices begin: every vertex before this index stands on the surface (one
@@ -223,6 +227,9 @@ pub struct SeaSheet {
     /// stand under the sea by more than the extractor's step at both ends of their morph — a floor no ray reaches. The
     /// renderer leaves them out where it draws this sheet; the lane keeps them (the chunk still holds its ground).
     pub floor_cut: u32,
+    /// ★ The quarter of the ground vertex each sheet vertex stands on ([`ChunkGeometry::quarters`]): the sea stands and
+    /// sinks with its ground.
+    pub quarters: Vec<u8>,
 }
 
 /// The widest angle between a vertex's narrowed radial and the exact one: `f32`'s own rounding,
@@ -1460,6 +1467,15 @@ pub fn parent_keys(body: &BodyDefinition, key: ChunkKey) -> Vec<ChunkKey> {
     out
 }
 
+/// ★ THE QUARTER a vertex stands over in its chunk's footprint ([`ChunkGeometry::quarters`]): the finer column a vertex of
+/// its first half-edge of cells along each face axis stands over is the low one (`qx = 0`), of its second half the high one —
+/// the two finer chunks of the next finer rung split this one's [`CHUNK_EDGE`] cells in halves.
+#[must_use]
+pub fn vertex_quarter(v: [i16; 3]) -> u8 {
+    let half = (CHUNK_EDGE as i32 / 2) * vd_terrain::VERTEX_QUANTUM;
+    u8::from(i32::from(v[0]) >= half) + 2 * u8::from(i32::from(v[1]) >= half)
+}
+
 /// THE PARENT HIT NEAREST A RADIUS along a vertex's radial: over the parents the vertex reads (none
 /// on the face seam, whose vertex reads the field from both faces alike), the radial's crossing
 /// with a parent triangle nearest `near_m`, with the parent's shade there; a tie goes to the lower.
@@ -1773,6 +1789,7 @@ pub fn geometry_from(
     let origin = vertex_position_m(body, samples, [half, half, half]);
     let origin_m = [origin[0], origin[1], origin[2]];
     let mut vertices: Vec<[f32; 3]> = Vec::with_capacity(mesh.vertices.len());
+    let mut quarters: Vec<u8> = Vec::with_capacity(mesh.vertices.len());
     let mut morph: Vec<f32> = Vec::with_capacity(mesh.vertices.len());
     let mut radials: Vec<[f32; 3]> = Vec::with_capacity(mesh.vertices.len());
     let mut heights: Vec<f32> = Vec::with_capacity(mesh.vertices.len());
@@ -1840,6 +1857,7 @@ pub fn geometry_from(
     };
     for v in &mesh.vertices {
         let p = vertex_position_m(body, samples, *v);
+        quarters.push(vertex_quarter(*v));
         vertices.push([
             (p[0] - origin[0]) as f32,
             (p[1] - origin[1]) as f32,
@@ -1959,7 +1977,7 @@ pub fn geometry_from(
         key,
         &mesh.triangles,
         (&ground_dirs, &ground_r, &morph),
-        (&surface, &heights),
+        (&surface, &heights, &quarters),
         origin_m,
         own_water.as_deref(),
     );
@@ -1977,6 +1995,7 @@ pub fn geometry_from(
         morph_normals,
         surface,
         heights,
+        quarters,
         triangles: ground_triangles,
         radials,
         bounds: ([0.0; 3], [0.0; 3]),
@@ -2202,7 +2221,7 @@ pub fn sea_sheet(
     key: ChunkKey,
     triangles: &[[u32; 3]],
     ground: (&[vd_core::glam::DVec3], &[f64], &[f32]),
-    paint: (&[[u8; 4]], &[f32]),
+    paint: (&[[u8; 4]], &[f32], &[u8]),
     origin_m: [f64; 3],
 ) -> (SeaSheet, Vec<[u32; 3]>, bool) {
     sea_sheet_with(
@@ -2222,7 +2241,7 @@ fn sea_sheet_with(
     key: ChunkKey,
     triangles: &[[u32; 3]],
     (dirs, ground_r, morph): (&[vd_core::glam::DVec3], &[f64], &[f32]),
-    (surface, heights): (&[[u8; 4]], &[f32]),
+    (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
     origin_m: [f64; 3],
     own_water: Option<&[vd_terrain::fine::read::FineWater]>,
 ) -> (SeaSheet, Vec<[u32; 3]>, bool) {
@@ -2328,6 +2347,7 @@ fn sea_sheet_with(
                     .push([depth(own, r), depth(target, r + f64::from(morph[g]))]);
                 sheet.floor_surface.push(surface[g]);
                 sheet.floor_height_m.push(heights[g]);
+                sheet.quarters.push(quarters.get(g).copied().unwrap_or(0));
                 let (speed, vector) = wind(d);
                 sheet.slope_var.push(cox_munk_slope_var(speed));
                 sheet.wind.push(vector.as_vec3().to_array());
@@ -2508,6 +2528,9 @@ fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
             g.morph_normals.push(g.morph_normals[i]);
             g.surface.push(g.surface[i]);
             g.heights.push(g.heights[i]);
+            if let Some(&q) = g.quarters.get(i) {
+                g.quarters.push(q);
+            }
             bottoms[way][i] = new;
             new
         };
@@ -3754,6 +3777,17 @@ pub fn ruler_on_surface(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ A VERTEX'S QUARTER is the half of its chunk's cells it stands in along each face axis: the finer column over it.
+    #[test]
+    fn a_vertex_stands_over_the_quarter_of_its_half_cells() {
+        let half = (CHUNK_EDGE as i16 / 2) * vd_terrain::VERTEX_QUANTUM as i16;
+        assert_eq!(vertex_quarter([0, 0, 5]), 0);
+        assert_eq!(vertex_quarter([half - 1, half - 1, 0]), 0);
+        assert_eq!(vertex_quarter([half, 0, 0]), 1);
+        assert_eq!(vertex_quarter([0, half, -3]), 2);
+        assert_eq!(vertex_quarter([half, half, 0]), 3);
+    }
     use vd_terrain::lattice::sample_box;
 
     /// The drawn ground's range of a home-moon artifact, as its head states it (ruling B55).
@@ -3995,7 +4029,7 @@ mod tests {
         let dirs = [vd_core::glam::DVec3::Z; 3];
         let (r, m) = ([1.0f64; 3], [0.0f32; 3]);
         let inputs = (&dirs[..], &r[..], &m[..]);
-        let paint = (&[[0u8; 4]; 3][..], &[0.0f32; 3][..]);
+        let paint = (&[[0u8; 4]; 3][..], &[0.0f32; 3][..], &[0u8; 3][..]);
         let wet = home_planet().with_sea_m(Some(3_666));
         let waiting = coast_cache(&wet, None, None);
         let nodes = 6 * (wet.macro_lattice().expect("a lattice").edge as usize).pow(2);
@@ -4100,7 +4134,7 @@ mod tests {
             key,
             &[a, b, c, d, e, f],
             (&dirs, &r, &morph),
-            (&surface, &heights),
+            (&surface, &heights, &[]),
             origin,
         );
         assert!(!dry);
@@ -4173,6 +4207,7 @@ mod tests {
             wind: vec![],
             bounds: ([0.0; 3], [0.0; 3]),
             floor_cut: 0,
+            quarters: vec![],
         };
         assert_eq!(
             sea_bounds(&sheet, 2.0, 5.0),
@@ -6152,6 +6187,7 @@ mod tests {
             morph_normals: Vec::new(),
             surface: Vec::new(),
             heights: Vec::new(),
+            quarters: Vec::new(),
             radials: Vec::new(),
             triangles: vec![[0, 1, 2]],
             bounds: ([0.0; 3], [0.0; 3]),
@@ -6374,6 +6410,7 @@ mod tests {
             morph_normals: Vec::new(),
             surface: Vec::new(),
             heights: Vec::new(),
+            quarters: Vec::new(),
             radials: Vec::new(),
             triangles: Vec::new(),
             bounds: ([0.0; 3], [0.0; 3]),
@@ -6564,6 +6601,7 @@ mod tests {
                 morph_normals: vec![[0, 0]; 3],
                 surface: vec![[0, 0, 0, 0]; 3],
                 heights: vec![0.0; 3],
+                quarters: vec![0; 3],
                 radials: vec![[1.0, 0.0, 0.0]; 3],
                 triangles: vec![tri],
                 bounds: ([0.0; 3], [0.0; 3]),

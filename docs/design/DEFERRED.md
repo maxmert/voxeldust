@@ -11223,7 +11223,12 @@ updated in the same change as the work, deleted when done). The interims named h
       at a mean of 5 levels), which the proposed rule still names at one or two coarse borders a login. ★ THE OWNER'S
       WORD (2026-09-30): "It's ok to have any sequence after login (we can have the loading screen before all meshes
       are loaded). But this is not an option during flight - whole experience should be extremely believable and
-      seamless" — so the seam law is ASSERTED on every flight leg (the walk and the hull's legs) and REPORTED on the
+      seamless" — ★ IN FLIGHT THE STAND-IN WAS NOT AT ITS OWN HEIGHT (MEASURED 2026-10-22, `examples/fast_flight`): a
+      coarser chunk under a late finer one was drawn sunk by its rung's sink and the finer one rose out of it, 256–335
+      times a second at 1–20 km/s — the owner's wave; CURED BY THE OPEN QUARTERS (`vd_client::arrival::QUARTERS_SHIFT`,
+      `terrain::open_quarters`; the status file's entry of that day): no rise out of sunk ground in the same flights, the
+      rung maps clean; the window's look in flight owed —
+      so the seam law is ASSERTED on every flight leg (the walk and the hull's legs) and REPORTED on the
       landing; a LOADING SCREEN until the login's band is whole is the owner's allowed option (not built); and the
       rule is to judge the display picture BY PATCHES AS THE EYE SEES THEM ("Patches by eye": a patch's angular size
       and its step against the published detection thresholds; the research is under way).
@@ -12224,7 +12229,16 @@ generation alone), so a body solves once per generation on a machine, not once p
       S4 or the weather step, (2) the weather step, (3)–(5) S5.
     - 🟥 THE WAVES' TESTS (HR5): `vd_client::waves` holds five unit tests (the transform, a profile's variance and time,
       the block, the directions, the spread); the snapshot's `universe_seconds`, the sheet's wind vector and the
-      shader's sum have none. None RUN (B74). WHEN: with S2's owed tests.
+      shader's sum have none. The five RUN 2026-10-22 (5 of 5, the block's test on the packed rows). WHEN: with S2's owed
+      tests.
+    - 🟨 THE WAVES' COST (MEASURED 2026-10-22, the speed work; the status file's entry of that day): at a stand 317 m over
+      open sea the main pass cost 50.7 ms against 18.8 ms with the waves off (headless 1284 × 720) — every sea pixel sums
+      up to 10 bands × 48 directions, four memory reads a direction. CUT, the same numbers: the profile's wrap a mask (its
+      1 024 samples a power of two), the plane's projection once a pixel (linear), one row a direction (its weight its
+      length) and a sample with its step to the next — 50.7 → 33.2 ms, the picture within float rounding (the closest
+      pair of runs max 3 levels on 0.13 % of the pixels; the waves move with the clock between runs). The rest (~14 ms
+      over open sea at this size) is the sum itself: fewer directions or bands per pixel would change the look (the
+      owner's, with S4/S5).
     - 🟨 THE SEA HAS ITS LIGHT, NOT ITS WAVES — SLICES S1 AND S2 BUILT (rulings B105 Q10, B106–B109; 2026-10-18): the
       sheet on each chunk's own ground triangles, coloured by the water's depth law over its floor's paint and glinting by
       the wind's slope variance (`docs/investigation/2026-10-18/sea_light_design.md`). The waves as normals (S3, B107's
@@ -12543,14 +12557,45 @@ generation alone), so a body solves once per generation on a machine, not once p
   bytes are not the cost, so packing the position or the height buys nothing. A METAL TRACE (2026-10-22) puts the main
   pass's vertex stage at 27 ms a frame (its fragment stage 15) — the stage the tier rule's vertices feed; the sky light's
   per-frame probe (~20 ms of compute) was halved by its map's edge (256, `sky::ENV_MAP_PX`: the GPU frame 68 → 57 ms).
-- 🟨 **THE SKY LIGHT IS FILTERED EVERY FRAME (2026-10-22, the speed work).** The engine's `GeneratedEnvironmentMapLight`
-  re-filters the sky's cube each frame though the sky moves slowly; its irradiance reads 1 024 samples a texel from the
-  cube's full-size level. At 256 a face it still costs ~10 ms of compute a frame (the trace's share, halved). A cure that
-  keeps the look exactly: filter only when the cube's inputs moved (the sun's direction, the eye's place in the air, the
-  medium), or read the irradiance from a matching coarser level (filtered importance sampling) — both changes to the
-  vendored engine (`vendor/bevy_pbr`, PATCH.md), each measured against the picture first. TRIED AND TAKEN OUT: the
-  irradiance read at each sample's matching level saved 2 ms of the 56.8 ms frame and moved 8.8 % of the pixels by one
-  level. The water's reflection at 256 is reasoned, not pictured: judged at a stand with water when one is flown.
+  ★ PRICED IN PICTURES (2026-10-22, the owner: "Compare pictures and show them to me, then we will make a decision"): the
+  reference pixel ×1.25 / ×1.5 / ×2 — 9 940 / 6 817 / 3 948 pieces against 15 258, 40.3 / 28.5 / 16.9 M vertices against
+  59.0, the GPU frame 46.7 / 39.8 / 32.4 ms against 54.0, the login 26 / 20 / 14 s against 36, and 3.6 / 9.2 / 16.7 % of the
+  pixels moved by more than 8 levels (the slopes' fine gullies and the sunlit crests soften); only the rungs under 16 m
+  coarser (×2 / ×1.5): 48.2 / 49.6 ms, 3.2 / 2.6 % — a worse trade than ×1.25 everywhere. READINGS (temporary builds, not
+  kept): the vertex stage's arithmetic is ~4 ms of the 29 ms main pass (a bare stage: 29.2 → 25.0); the far edge's discard
+  ~3.4 ms in the capture and 1.4 ms on the window's path, and without it the finer rung lies on the coarser past its band
+  (0.58 % of the pixels move, up to 61 levels: two surfaces in one place shimmer) — refused. The ground's shading IS its
+  vertices: every coarsening shows on the slopes, so the vertices go only with a normal map from the ground's own tiles
+  (the look's step) or the owner's word on a coarser rule. The page with the pairs: the owner's. THE OWNER (2026-10-22):
+  "All optimisations looks ok for me. Please check if we have degradation yourself" — JUDGED: ×1.25 is a quality loss (at
+  3× the near slopes' thin gully streaks fade, the crests soften), so the rule stays one cell a pixel.
+- 🟥 **AT SPEED THE BUILDERS SET THE GROUND (MEASURED 2026-10-22, `examples/fast_flight`).** On a 10-core M4 (5 terrain
+  workers) the builders give 320–440 pieces a second in flight against the 1 290 of the quiet bench, and the eye sweeps
+  more: at 1–3 km/s 2 000–3 600 wanted pieces stay missing on the mean, and the bounded ask (F9) drops the finest rungs
+  (at 2 km/s no rung-2 piece and 734 rung-3 pieces drawn against 2 036 and 3 330 at rest), so the ground at speed is
+  coarser than at rest and sharpens as the eye slows. The card builder passes its self-check but builds the recipe's
+  ground only, not the solved fine tiles (`VD_TERRAIN_GPU` off). Holes stay at most 37 px a frame at every speed. WHEN:
+  with the builders' next step (a cheaper fine build, the card on the fine tiles) or the owner's call on the detail at
+  speed. Also owed: flights over ground no shard has solved (every flight here stayed on solved ground), and the window.
+- 🟥 **THE OPEN QUARTERS' TESTS (2026-10-22)**: `vd_client::arrival` and `vd_client::motion` hold the quarters' unit
+  tests (run, 73 of 73 with chunks); `chunks::vertex_quarter` has one, `terrain::open_quarters` none, and HR5's coverage
+  run is owed (B74). WHEN: before the commit's gate, on the owner's word.
+- 🟩 **THE SKY LIGHT IS FILTERED EVERY FRAME (2026-10-22, the speed work) — CURED THE SAME DAY.** The engine's
+  `GeneratedEnvironmentMapLight` re-filtered the sky's cube each frame though the sky moves slowly, and in EVERY 3D view
+  (the headless capture's probe camera filtered it a second time, before the frame's cube was drawn). One drawing and
+  filtering costs ~5.5 ms of the GPU frame at 256 a face (MEASURED: every 4th frame, 54.0 → 49.9 ms). BUILT: the vendored
+  ninth change (`vendor/bevy_pbr/PATCH.md`: a map held by a view is drawn and filtered in that view alone;
+  `EnvironmentMapRefresh { redo }`) and THE JUDGE (`client-render` `sky::judge_sky_light`): the map is drawn again only
+  when the body's air changed or an input moved past a tolerance from the body's own air — the eye's height by half an
+  8-bit level of the thinnest term's scale height (~2.4 m on the home planet), the sun's or the eye's turn by half a level
+  over the sunlight's steepest transmittance slope (Chapman's grazing `R/H`: ~9 µrad), the sun's light by half a level —
+  and at least every 30 frames (`VD_SKY_ENV_REFRESH=always` for a run). MEASURED (the walker's stand, headless): the GPU
+  frame 54.0 → 49.6 ms, the picture the same (max 1 level); a 1.2 rad camera turn pictured 0.6 s later the same as a map
+  drawn every frame (max 1 level: the map is drawn in the world's axes); the sun's colour is an input too. The tolerances
+  are first-order bounds, not a flight's reading: a fast climb or a sunset flown in the window is owed (B27's pop
+  detector). TRIED AND TAKEN OUT: the irradiance
+  read at each sample's matching level (2 ms, 8.8 % of the pixels by one level). The water's reflection at 512 / 256 /
+  128: see the status file's entry of 2026-10-22 (the sea stand).
 - 🟨 **THE PER-FRAME UPGRADE CHECK (2026-10-14).** Every frame the client asked every chunk on a coarser ground again
   whether its tiles had landed (the field choice rebuilt for the chunk and its parents, twice). With the 16 m level many
   thousands of chunks wait on the 128 m ground, and the first window on the 16 m level ran 0.5–3 s a frame with one frame

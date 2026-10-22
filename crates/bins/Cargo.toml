@@ -138,6 +138,11 @@ workspace = true
 name = "hull_flight_probe"
 required-features = ["dev-control"]
 
+# ★ A FAST FLIGHT OVER THE GROUND (the speed work, 2026-10-22): plant a test hull, board, push, coast, read the ground.
+[[example]]
+name = "fast_flight"
+required-features = ["dev-control"]
+
 # THE POP DETECTOR over a recorded consecutive sequence (the far-water design §10, slice R1c).
 [[example]]
 name = "pop_run"

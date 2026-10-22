@@ -85,7 +85,7 @@ fn bands() -> vec4<f32> {
     return table.rows[u32(fade.sink.z)];
 }
 
-// THE TAG's parts (`vd_client::arrival`): the clock of the frame the chunk appeared in, 28 bits; the
+// THE TAG's parts (`vd_client::arrival`): the clock of the frame the chunk appeared in, 24 bits (its open quarters over them); the
 // flag of a chunk that rises from its stand-in (without it, whole); ★ the own-height stand-in's three
 // flags (2026-09-30; the owner: "Own height"): the chunk's stand-in stands at its own height (its ramp
 // starts on the coarser surface itself), the chunk is drawn as a stand-in (it stands at its own height),
@@ -94,9 +94,9 @@ const RAMP_FLAG: u32 = 0x80000000u;
 const OWN_HEIGHT_FLAG: u32 = 0x40000000u;
 const STAND_IN_FLAG: u32 = 0x20000000u;
 const COVERED_FLAG: u32 = 0x10000000u;
-const CLOCK_MASK: u32 = 0x0fffffffu;
+const CLOCK_MASK: u32 = 0x00ffffffu;
 
-// The tag's age at this frame's clock over the ramp (`vd_client::arrival::ramp_age`): a wrapping 28-bit
+// The tag's age at this frame's clock over the ramp (`vd_client::arrival::ramp_age`): a wrapping 24-bit
 // difference, so the clock's wrap moves nothing.
 fn age_now(tag: u32) -> f32 {
     let age = f32((table.clock.x - (tag & CLOCK_MASK)) & CLOCK_MASK) / f32(max(table.clock.y, 1u));
@@ -116,6 +116,21 @@ fn arrival(instance_index: u32) -> f32 {
 fn sink_weight(tag: u32) -> f32 {
     let covered = select(0.0, age_now(tag), (tag & COVERED_FLAG) != 0u);
     return select(1.0, covered, (tag & STAND_IN_FLAG) != 0u);
+}
+
+// ★ THE OPEN QUARTERS (`vd_client::arrival::QUARTERS_SHIFT`, the speed work 2026-10-22): a set bit `qx + 2·qy` says the finer
+// ground over that quarter of the chunk is not built yet, and the chunk's vertices there stand at their own height.
+const QUARTERS_SHIFT: u32 = 24u;
+
+// The quarter a vertex stands over, from its attribute (`ATTRIBUTE_QUARTER`: the two halves as nought or one); a mesh
+// without one reads quarter four, never open.
+fn quarter_open(tag: u32, quarter: u32) -> bool {
+    return (quarter < 4u) && (((tag >> (QUARTERS_SHIFT + quarter)) & 1u) != 0u);
+}
+
+// ★ THE SINK'S WEIGHT OF A VERTEX over its quarter (`vd_client::arrival::sink_weight_at`): nought over an open quarter.
+fn sink_weight_at(tag: u32, quarter: u32) -> f32 {
+    return select(sink_weight(tag), 0.0, quarter_open(tag, quarter));
 }
 
 // ★ THE SHARE OF THE STAND-IN'S SINK a ramp starts under (`vd_client::arrival::start_sink_share`):
@@ -138,6 +153,10 @@ struct FadeVertex {
     // THE MORPH NORMAL (item 20): the shade the next coarser rung draws at this vertex's target,
     // blended with the own normal across the fade-out band as the position is.
     @location(11) morph_normal: vec2<f32>,
+#ifdef QUARTERS
+    // ★ THE QUARTER (the speed work): the halves of the chunk's footprint the vertex stands over.
+    @location(16) quarter: vec4<f32>,
+#endif
 #ifdef SPLAT
     // THE SPLAT CORNER (D8-8's measurement): which corner of the camera-facing square this copy
     // of the vertex is.
@@ -218,16 +237,15 @@ const COX_MUNK_FLOOR: f32 = 0.003;
 const COX_MUNK_RATE: f32 = 0.00512;
 const WAVE_DIRECTIONS: u32 = 48u;
 
-// One sample of a band's profile's slope (four samples a row).
-fn wave_profile_slope(row0: u32, i: u32) -> f32 {
-    return table.rows[row0 + (i >> 2u)][i & 3u];
-}
-
-// A band's profile's slope at `s` along its direction, read between its samples, its period wrapped.
+// A band's profile's slope at `s` along its direction, read between its samples, its period wrapped: two samples a row,
+// each with its step to the next (`vd_client::waves::WaveBands::block_rows`), so one read gives a sample and its step. The
+// samples are a power of two, so the wrap is a mask.
 fn wave_slope_at(row0: u32, s: f32, period: f32, samples: u32) -> f32 {
     let x = fract(s / period) * f32(samples);
-    let i0 = u32(floor(x)) % samples;
-    return mix(wave_profile_slope(row0, i0), wave_profile_slope(row0, (i0 + 1u) % samples), fract(x));
+    let i0 = u32(floor(x)) & (samples - 1u);
+    let r = table.rows[row0 + (i0 >> 1u)];
+    let pair = select(r.xy, r.zw, (i0 & 1u) != 0u);
+    return pair.x + fract(x) * pair.y;
 }
 
 // ★ THE SEA'S NORMAL AND ITS GLINT'S SLOPE VARIANCE at a point `p` (render space) under the wind `wind` (render space,
@@ -253,7 +271,7 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
     var grad = vec3<f32>(0.0);
     var resolved = 0.0;
     let lists = base + 1u + 2u * bands;
-    let row0 = lists + 2u * bands * WAVE_DIRECTIONS;
+    let row0 = lists + bands * WAVE_DIRECTIONS;
     for (var b = 0u; b < bands; b++) {
         let band = table.rows[base + 1u + 2u * b];
         let count = u32(table.rows[base + 2u + 2u * b].x);
@@ -271,19 +289,31 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
             continue;
         }
         resolved += h2 * e * k1 * k2;
-        // The band's list: the directions its spread keeps under the eye's wind, each with the root of its share.
+        // The band's list: the directions its spread keeps under the eye's wind, one row each — the direction weighed by
+        // the root of its share (its length is that weight) and the eye's place along it. Each direction's slope runs
+        // along its own direction; the part in the sea's plane is taken once, at the end (the projection is linear, so
+        // the sum of the projections is the projection of the sum).
         var band_grad = vec3<f32>(0.0);
-        let entry0 = lists + 2u * b * WAVE_DIRECTIONS;
-        let profile = row0 + b * samples / 4u;
+        let entry0 = lists + b * WAVE_DIRECTIONS;
+        let profile = row0 + b * samples / 2u;
         for (var i = 0u; i < count; i++) {
-            let dr = table.rows[entry0 + 2u * i];
-            let share = table.rows[entry0 + 2u * i + 1u].x;
-            let dt = dr.xyz - dot(dr.xyz, n) * n;
-            band_grad += share * wave_slope_at(profile, dot(p, dr.xyz) + dr.w, band.x, samples) * dt;
+            let dr = table.rows[entry0 + i];
+            let s = dot(p, dr.xyz) / length(dr.xyz) + dr.w;
+            band_grad += wave_slope_at(profile, s, band.x, samples) * dr.xyz;
         }
         grad += sqrt(h2 * e) * band_grad;
     }
+    grad = grad - dot(grad, n) * n;
     return vec4<f32>(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR));
+}
+
+// The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
+fn vertex_quarter(vertex: FadeVertex) -> u32 {
+#ifdef QUARTERS
+    return u32(vertex.quarter.x > 0.5) + 2u * u32(vertex.quarter.y > 0.5);
+#else
+    return 4u;
+#endif
 }
 
 @vertex
@@ -310,7 +340,7 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     let ramp = arrival(vertex.instance_index);
     let morphed = mix(
         coarser - radial * fade.sink.y * whole(d) * start_share(tag),
-        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight(tag),
+        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, vertex_quarter(vertex)),
         ramp,
     );
 #ifdef SPLAT

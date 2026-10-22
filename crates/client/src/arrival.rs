@@ -26,7 +26,7 @@ use vd_core::glam::DVec3;
 /// The ramp's time (ruling B18 Q7): a late chunk rises into its own place over half a second.
 pub const ARRIVAL_RAMP_S: f64 = 0.5;
 
-/// The clock's resolution: ticks a second. The clock's 28 bits of them wrap after three days; the
+/// The clock's resolution: ticks a second. The clock's 24 bits of them wrap after four and a half hours; the
 /// ramp reads a wrapping difference, so a wrap moves nothing.
 pub const CLOCK_TICKS_PER_S: f64 = 1024.0;
 
@@ -48,10 +48,23 @@ pub const STAND_IN_FLAG: u32 = 1 << 29;
 /// ★ THE FLAG OF A STAND-IN WHOSE FINER GROUND HAS ALL ARRIVED: from its tag's clock it sinks under
 /// that ground over the ramp ([`covered_stamp`]), and then the release hold lets it go.
 pub const COVERED_FLAG: u32 = 1 << 28;
-/// The clock's bits in a tag.
-pub const CLOCK_MASK: u32 = COVERED_FLAG - 1;
+/// ★ THE OPEN QUARTERS (the speed work, 2026-10-22; the owner after fast flights: "different rungs … on different
+/// height, so when loading, it felt like a wave"): four bits, one for each quarter of the chunk's footprint — the finer
+/// column over it (`x` half, then `y` half: bit `qx + 2·qy`). A set bit says a wanted finer chunk there is not built yet,
+/// and the chunk's vertices over that quarter stand at their own height ([`quarter_open`]): the finer ground is not there
+/// to stand on, so the coarser one is never sunk under it. The rest of the chunk sinks as before, under the finer ground
+/// that has arrived. MEASURED before (`examples/fast_flight`, 1 km/s): ~300 chunks a second landed late and rose out of
+/// their coarser ground sunk by its rung's sink (16 m at rung 3, 40 m at rung 4, 121 m at rung 6); a whole chunk held at
+/// its own height instead poked through the finer ground that had arrived beside the missing one (a speckle at every
+/// ring's edge in the probe's rung map).
+pub const QUARTERS_SHIFT: u32 = 24;
+/// See [`QUARTERS_SHIFT`].
+pub const QUARTERS_MASK: u32 = 0xF << QUARTERS_SHIFT;
+/// The clock's bits in a tag: 24 bits of ticks, wrapping every four and a half hours; the ramp reads
+/// a wrapping difference over half a second, so the wrap moves nothing.
+pub const CLOCK_MASK: u32 = (1 << QUARTERS_SHIFT) - 1;
 
-/// ★ THE CLOCK in ticks of the client's own seconds, 28 bits, wrapping, NEVER NOUGHT (nought is an
+/// ★ THE CLOCK in ticks of the client's own seconds, 24 bits, wrapping, NEVER NOUGHT (nought is an
 /// untagged mesh's tag). A moment before the start reads the first tick.
 #[must_use]
 pub fn clock_ticks(now_s: f64) -> u32 {
@@ -111,6 +124,32 @@ pub fn tag_clock(tag: u32) -> u32 {
     tag & CLOCK_MASK
 }
 
+/// ★ The tag's open quarters ([`QUARTERS_SHIFT`]), four bits.
+#[must_use]
+pub fn tag_quarters(tag: u32) -> u8 {
+    ((tag & QUARTERS_MASK) >> QUARTERS_SHIFT) as u8
+}
+
+/// ★ The tag with its open quarters set to `quarters` (four bits; the rest of the tag kept).
+#[must_use]
+pub fn with_quarters(tag: u32, quarters: u8) -> u32 {
+    (tag & !QUARTERS_MASK) | ((u32::from(quarters) << QUARTERS_SHIFT) & QUARTERS_MASK)
+}
+
+/// ★ Whether the tag's chunk stands at its own height over `quarter` (`qx + 2·qy`): its finer ground there is not built
+/// yet ([`QUARTERS_SHIFT`]).
+#[must_use]
+pub fn quarter_open(tag: u32, quarter: u8) -> bool {
+    tag_quarters(tag) & (1 << (quarter & 3)) != 0
+}
+
+/// ★ THE QUARTER a finer chunk lies over in its parent's footprint (`qx + 2·qy`): the low bit of its column's `x`, and of
+/// its `y`.
+#[must_use]
+pub fn quarter_of(x: i32, y: i32) -> u8 {
+    (x.rem_euclid(2) + 2 * y.rem_euclid(2)) as u8
+}
+
 /// Whether a tag's chunk rises from its stand-in (else it entered whole).
 #[must_use]
 pub fn tag_ramps(tag: u32) -> bool {
@@ -130,7 +169,7 @@ pub fn ramp_ticks() -> u32 {
     (ARRIVAL_RAMP_S * CLOCK_TICKS_PER_S) as u32
 }
 
-/// The tag's age at clock `now` over the ramp, clamped to `[0, 1]`: read as a wrapping 28-bit
+/// The tag's age at clock `now` over the ramp, clamped to `[0, 1]`: read as a wrapping 24-bit
 /// difference, so the clock's wrap moves nothing.
 #[must_use]
 pub fn ramp_age(now: u32, tag: u32, ramp: u32) -> f64 {
@@ -154,6 +193,14 @@ pub fn sink_weight(now: u32, tag: u32, ramp: u32) -> f64 {
     let stand_in = u8::from(tag_stand_in(tag));
     let covered = u8::from(tag_covered(tag));
     f64::from(1 - stand_in) + f64::from(stand_in * covered) * ramp_age(now, tag, ramp)
+}
+
+/// ★ THE SINK'S WEIGHT OF A VERTEX over `quarter` of its chunk (the shaders' `sink_weight_at`, step for step): nought over
+/// an open quarter (its finer ground not built: the chunk stands at its own height there), else [`sink_weight`].
+#[must_use]
+pub fn sink_weight_at(now: u32, tag: u32, ramp: u32, quarter: u8) -> f64 {
+    let open = f64::from(u8::from(quarter_open(tag, quarter)));
+    (1.0 - open) * sink_weight(now, tag, ramp)
 }
 
 /// ★ THE SHARE OF THE STAND-IN'S SINK a ramp starts under (the shaders' `start_share`): nought when
@@ -242,16 +289,47 @@ mod tests {
         band_row((fade_in, fade_out), fade_in[1])
     }
 
-    /// THE CLOCK: ticks of 1/1024 s, never nought, 28 bits wrapping; the ramp is 512 ticks.
+    /// THE CLOCK: ticks of 1/1024 s, never nought, 24 bits wrapping; the ramp is 512 ticks.
     #[test]
     fn the_clock_counts_ticks_and_never_reads_nought() {
         assert_eq!(clock_ticks(0.0), 1);
         assert_eq!(clock_ticks(-3.0), 1);
         assert_eq!(clock_ticks(2.0), 2048);
         assert_eq!(ramp_ticks(), 512);
-        // 2^28 ticks later the clock reads what it read: the wrap, below the tag's flags.
-        assert_eq!(clock_ticks(10.0 + 262_144.0), clock_ticks(10.0));
-        assert_eq!(clock_ticks(262_143.5) & !CLOCK_MASK, 0);
+        // 2^24 ticks later the clock reads what it read: the wrap, below the tag's quarters and flags.
+        assert_eq!(clock_ticks(10.0 + 16_384.0), clock_ticks(10.0));
+        assert_eq!(clock_ticks(16_383.5) & !CLOCK_MASK, 0);
+    }
+
+    /// ★ THE OPEN QUARTERS: four bits beside the clock and under the flags; setting them keeps the rest of the tag; a
+    /// vertex over an open quarter stands at its own height whatever else the tag says, one over a closed quarter sinks
+    /// by the tag's own weight; a finer column's quarter is its low bits.
+    #[test]
+    fn a_chunk_stands_at_its_own_height_over_its_open_quarters_and_sinks_elsewhere() {
+        let ramp = ramp_ticks();
+        let ring = landing_stamp(false, (9, RUNGS), 7_000, false, false);
+        let open = with_quarters(ring, 0b0101);
+        assert_eq!(tag_quarters(open), 0b0101);
+        assert_eq!(with_quarters(open, 0), ring);
+        assert_eq!(tag_clock(open), 7_000);
+        assert!(tag_ramps(open) & !tag_stand_in(open));
+        assert_eq!(with_quarters(ring, 0xFF), with_quarters(ring, 0x0F));
+        assert!(quarter_open(open, 0) & quarter_open(open, 2));
+        assert!(!quarter_open(open, 1) & !quarter_open(open, 3));
+        assert_eq!(sink_weight_at(9_000, open, ramp, 0), 0.0);
+        assert_eq!(sink_weight_at(9_000, open, ramp, 1), 1.0);
+        let covered = with_quarters(covered_stamp(8_000), 0b1000);
+        assert_eq!(sink_weight_at(8_256, covered, ramp, 3), 0.0);
+        assert_eq!(sink_weight_at(8_256, covered, ramp, 2), 0.5);
+        assert_eq!(
+            (
+                quarter_of(4, 6),
+                quarter_of(5, 6),
+                quarter_of(4, 7),
+                quarter_of(-1, -3)
+            ),
+            (0, 1, 2, 3)
+        );
     }
 
     /// ★ THE STAND-IN'S WORDS (2026-09-30): a chunk of its own ring sinks at weight one and starts

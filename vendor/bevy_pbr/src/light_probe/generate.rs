@@ -43,6 +43,7 @@ use bevy_render::{
     sync_component::SyncComponentPlugin,
     sync_world::RenderEntity,
     texture::{CachedTexture, GpuImage, TextureCache},
+    view::ExtractedView,
     Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems,
 };
 
@@ -176,6 +177,35 @@ impl Plugin for EnvironmentMapGenerationPlugin {
                 initialize_generated_environment_map_resources,
             );
     }
+}
+
+/// VOXELDUST PATCH (the map filtered once): whether the generated environment maps are drawn and
+/// filtered again this frame. True (the default) is upstream's every frame; an app that knows its
+/// map's inputs have not moved sets it false, and the last filtered maps stand (they are persistent
+/// images).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct EnvironmentMapRefresh {
+    pub redo: bool,
+}
+
+impl Default for EnvironmentMapRefresh {
+    fn default() -> Self {
+        Self { redo: true }
+    }
+}
+
+/// VOXELDUST PATCH (the map filtered once): whether the generator works on the map held by
+/// `holder` while the render graph runs `view`. A map held by a view is drawn and filtered in that
+/// view alone (upstream filtered every map in every 3D view, so a second camera filtered it again,
+/// before its own cube was drawn); a map held elsewhere keeps upstream's every view. Either way only
+/// on a frame [`EnvironmentMapRefresh`] asks for.
+pub fn generator_runs(world: &World, view: Entity, holder: Entity) -> bool {
+    if holder != view && world.get::<ExtractedView>(holder).is_some() {
+        return false;
+    }
+    world
+        .get_resource::<EnvironmentMapRefresh>()
+        .is_none_or(|r| r.redo)
 }
 
 // The number of storage textures required to combine the bind group
@@ -895,12 +925,13 @@ impl Node for DownsamplingNode {
 
     fn run(
         &self,
-        _graph: &mut RenderGraphContext,
+        graph: &mut RenderGraphContext,
         render_context: &mut RenderContext,
         world: &World,
     ) -> Result<(), NodeRunError> {
         let pipeline_cache = world.resource::<PipelineCache>();
         let pipelines = world.resource::<GeneratorPipelines>();
+        let view = graph.view_entity();
 
         let Some(downsample_first_pipeline) =
             pipeline_cache.get_compute_pipeline(pipelines.downsample_first)
@@ -916,7 +947,10 @@ impl Node for DownsamplingNode {
 
         let diagnostics = render_context.diagnostic_recorder();
 
-        for (_, bind_groups, env_map_light) in self.query.iter_manual(world) {
+        for (holder, bind_groups, env_map_light) in self.query.iter_manual(world) {
+            if !generator_runs(world, view, holder) {
+                continue;
+            }
             // Copy base mip using compute shader with pre-built bind group
             let Some(copy_pipeline) = pipeline_cache.get_compute_pipeline(pipelines.copy) else {
                 return Ok(());
@@ -1021,12 +1055,13 @@ impl Node for FilteringNode {
 
     fn run(
         &self,
-        _graph: &mut RenderGraphContext,
+        graph: &mut RenderGraphContext,
         render_context: &mut RenderContext,
         world: &World,
     ) -> Result<(), NodeRunError> {
         let pipeline_cache = world.resource::<PipelineCache>();
         let pipelines = world.resource::<GeneratorPipelines>();
+        let view = graph.view_entity();
 
         let Some(radiance_pipeline) = pipeline_cache.get_compute_pipeline(pipelines.radiance)
         else {
@@ -1039,7 +1074,10 @@ impl Node for FilteringNode {
 
         let diagnostics = render_context.diagnostic_recorder();
 
-        for (_, bind_groups, env_map_light) in self.query.iter_manual(world) {
+        for (holder, bind_groups, env_map_light) in self.query.iter_manual(world) {
+            if !generator_runs(world, view, holder) {
+                continue;
+            }
             let mut compute_pass =
                 render_context
                     .command_encoder()

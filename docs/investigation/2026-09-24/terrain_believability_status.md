@@ -2822,3 +2822,85 @@ at 256 (the knob, then the default), 51.7 ms at 128; the picture against 512 non
 one at 256, 3.6 % at 128: the 8-bit rounding). 128 NOT taken: the stand holds no water, and the sea reads the map through
 its GGX lobe; the water's reflection at 256 is reasoned (a lobe many texels wide at either size, a cloudless sky), not
 pictured. The vertex stage stays the frame's largest part: the tier rule's vertices (DEFERRED, the owner's call).
+- 2026-10-22 — THE SPEED WORK COMMITTED (342bad8, branch `perf`, the owner: "Commit and continue with optimisations. Compare
+pictures and show them to me, then we will make a decision"); THEN THE SKY LIGHT DRAWN WHEN ITS INPUTS MOVE, AND THE
+DETAIL RULE PRICED IN PICTURES (NOT committed). FOUND: the engine drew and filtered the sky-light map in EVERY 3D view (the
+headless capture's probe camera filtered it a second time before the frame's cube was drawn — capture frames only; the
+window has one camera), and one drawing and filtering costs ~5.5 ms of the GPU frame at 256 a face (every 4th frame:
+54.0 → 49.9 ms). BUILT: the vendored ninth change (`EnvironmentMapRefresh { redo }`; a view's own map filtered in that
+view alone) and `sky::judge_sky_light` (DEFERRED's sky-light entry, 🟩): the map is drawn again when the body's air
+changed or an input moved past a tolerance from the body's own air (the height ~2.4 m, the turn ~9 µrad on the home
+planet), or every 30 frames. MEASURED (headless): the walker's stand 54.0 → 49.6 ms, the picture the same (max 1 level);
+the window's path (the reconstruction at 0.67) 58.8 → 53.7 ms, its pictures within the path's own run-to-run noise (0.33
+% of the pixels past 8 levels against a same-build control's 0.51 %). Tests: `vd-client-render` sky 2 of 2 (the
+tolerance from Earth's air; the judge at each input's edge); clippy clean. THE SEA STAND (account 1000 at the window
+stand of generator 26, 317 m over open sea, the star 15° up; its tiles solved at the first login, 501 s): the sky map at
+512 / 256 / 128 and the judge — every pair differs by the waves' own motion (a same-build control 2.1 % of the pixels
+past 8 levels; 512 2.7 %, 128 1.9 %, the judge 2.0 %), the sea's mean colour by under 0.15 of a level: the map's size
+does not show on the water. FOUND THERE: the main pass 50–55 ms over the sea against 29 ms over the mountains with
+fewer vertices (41 M against 59 M) — the waves' per-pixel sum (`ladder_fade.wgsl` `sea_waves`), the next target.
+READINGS (temporary builds, not kept): a bare vertex stage 29.2 → 25.0 ms (the vertex arithmetic is ~4 ms); no far-edge
+discard 54.0 → 50.6 ms in the capture and 58.8 → 57.4 ms on the window's path, the finer rung then lying on the coarser
+past its band (0.58 % of the pixels, up to 61 levels: two surfaces in one place shimmer) — refused. THE DETAIL RULE IN
+PICTURES (the reference pixel ×1.25 / ×1.5 / ×2): 9 940 / 6 817 / 3 948 pieces against 15 258, 40.3 / 28.5 / 16.9 M
+vertices, the GPU frame 46.7 / 39.8 / 32.4 ms against 54.0, the login 26 / 20 / 14 s against 36, 3.6 / 9.2 / 16.7 % of
+the pixels past 8 levels; only the rungs under 16 m coarser (×2 / ×1.5): 48.2 / 49.6 ms, 3.2 / 2.6 % — a worse trade than
+×1.25 everywhere. The pairs, the wipes and the owner's questions: the artifact "Terrain Speed Choices"
+(https://claude.ai/artifact/LTQ9YuVBxQPRRks1FpCAWa). THEN THE SEA'S WAVES AT HALF THE COST (NOT committed): every sea
+pixel sums up to 10 bands × 48 directions (`sea_waves`), four memory reads a direction; the profile's wrap is now a mask
+(1 024 samples, a power of two: the same index), the projection onto the sea's plane is taken once a pixel (linear: the
+same sum), and the wave block holds ONE ROW A DIRECTION (the turned direction times the root of its share, the eye's place
+along it; the weight is the row's length) and A SAMPLE WITH ITS STEP to the next (`vd_client::waves::BLOCK_ROWS`: 1 + 20 +
+480 + 5 120 rows). MEASURED at the sea stand: the main pass 50.7 → 35.8 (the mask and the projection) → 33.2 ms (the
+packed rows), 18.8 ms with the waves off; the GPU frame 63.1 → 45.7 ms; the picture against the old sum within float
+rounding (the closest pair of runs max 3 levels on 0.13 % of the pixels — the waves move with the clock between runs; the
+mask and projection alone max 1 level); the walker's stand unchanged (max 1 level). Tests: `vd-client` waves 5 of 5;
+clippy clean on `vd-client` and `vd-client-render`. THE OWNER: *"All optimisations looks ok for me. Please check if we have
+degradation yourself"*. THE CHECK (headless, each pair against a same-build control): (1) END TO END, the session's first
+client and servers (`e618627`) against today's (342bad8 + the sky judge + the waves): the mountain stand max 1 level (1.7 %
+of the pixels by one: the sky map 512 → 256), the same pieces, the GPU frame 70.6 → 48.9 ms; the window's path (the
+reconstruction at 0.67) 0.31 % of the pixels past 8 levels against the control's own 0.54 % (the reconstruction's history),
+54.2 against 72.7 ms; the sea stand 2.3 % past 8 levels against the control's 2.7 % (the waves' motion), the sea's mean
+colour 0.1 of a level (the sky map), 46.5 against 82.6 ms. (2) THE SKY JUDGE UNDER A TURN: a 1.2 rad look and the picture
+0.6 s later, the judge against a map drawn every frame: max 1 level — the map is drawn in the world's axes, so the camera's
+turn is no input (at the capture's ~14 frames a second the sun's own motion redrew it on 221 of 1 200 frames); the sun's
+COLOUR joined the judge's inputs (a third test edge). (3) VERDICTS: the detail rule ×1.25 NOT TAKEN — at 3× with hard
+pixels the near slopes' thin gully streaks fade and the crests soften (×1.5 loses them and shows a few bright specks far
+off): a quality loss; the sky map at 128 NOT TAKEN — no change on land or on this sea, but a calmer sea's sharper
+reflection is not pictured, and with the judge it would save ~2.7 ms only on the frames that redraw (fast flight). OWED:
+a fast climb and a sunset flown in the window with the judge (B27's pop detector); a flight at speed for the fine tiles'
+tighter ask (no hull in this slot).
+- 2026-10-22 — FAST FLIGHTS, AND THE GROUND THAT ROSE AFTER IT LANDED (NOT committed; the owner: *"Please do all checks on
+the super fast speed flights. Before without speed optimisations we had loading artifacts as white spaces. Also, different
+rungs for some reason were on different height, so when loading, it felt like a wave - rung was going up a bit after the
+load"*). THE INSTRUMENT: `examples/fast_flight.rs` — `plant` (cluster down) berths a test hull (seq 7, 2 000 m/s², parked
+level) 40 m from the walker's stand in slot 8's store; `fly` boards it by the moving-eye gate's own walk (`cross_leg_at`,
+parked until the crossing commits — the library's `board_hull` creeps through a hull before the crossing commits), looks
+along the nose, pushes to a speed and coasts, reading the stamp every 100 ms and recording four consecutive frames every
+2 s; `read` counts the probe's holes (no ground under ground in a column) — and the client logs THE LANDINGS once a second
+(rose from sunk ground / from ground at its own height / over no drawn ground / rough upgrades). Headless 1284 × 720 on
+THIS machine: an Apple M4 of 10 cores, so 5 terrain workers (the owner's M4 Pro: 7). THE FLIGHTS (2–4 km up at 1 and 3
+km/s, 3–8 km at 10, 3–24 km at 20; all over solved ground, no rough piece), the session's first build against today's:
+builds 134 / 135 / 119 / 125 against 348 / 393 / 326 / 322 a second; holes at most 37 px in a frame on either; the
+finest rungs at speed drop by the bounded ask (F9) on both (at 2 km/s no rung-2 piece and 734 rung-3 pieces drawn against
+2 036 and 3 330 at rest). ★ FOUND, THE WAVE: a coarser chunk inside the finer ring's reach is drawn SUNK by its rung's
+sink wherever the finer chunk is late (16 m at rung 3, 40 m at rung 4, 54 m at rung 5, 121 m at rung 6, 272 m at rung 7;
+`examples/ring_sink`), and the finer chunk then rose out of that sunk ground over the ramp — 290 / 335 / 279 / 256 such
+rises a second at 1 / 3 / 10 / 20 km/s; the own-height stand-in of 2026-09-30 covered only the login's stand-ins, and the
+owner's word then: "this is not an option during flight". TRIED AND REFUSED: a WHOLE chunk turned into an own-height
+stand-in while any finer chunk under it was missing — the coarser ground poked through the finer chunks that HAD landed
+beside the missing one (a speckle at every ring's edge in the probe's rung map; the pixels crossing a rung between frames
+626 k → 1.43 M; it first thrashed: `parent_keys` names the halo's neighbours too, under which nothing is missing). ★ BUILT,
+THE OPEN QUARTERS (the ring-sink law "a rung is drawn at its own radius wherever nothing covers it", at a quarter's
+grain): the chunk's tag carries four bits (`vd_client::arrival::QUARTERS_SHIFT`; the clock now 24 bits, wrapping every
+4.5 h; `motion::previous_age` reads 24 bits signed), one per quarter of its footprint — the finer column over it; every
+vertex carries its quarter (`chunks::vertex_quarter`, `ATTRIBUTE_QUARTER`, the sea sheet's from its ground's); the three
+ground shaders hold a vertex over an OPEN quarter at its own height (`sink_weight_at`); each frame after the harvest the
+wanted chunks still building open their parent column's quarters (`terrain::open_quarters`), so a chunk that lands this
+frame closes its quarter in the frame it appears in; a chunk landing over an open quarter, and an orphan (no next-rung
+chunk drawn under it), starts on its coarser surface itself. MEASURED (the same flights): rises out of sunk ground 0 / 0 /
+0.2 / 1.7 a second (rises from ground at its own height 295 / 372 / 303 / 204); the rung maps clean (no speckle); the
+pixels crossing a rung between frames as without the cure (636 k against 626 k at 1 km/s); the pop detector's count past
+its floor scattered as before (per recording 1–723 on both builds; medians 45 → 67 at 10 km/s, 58 → 21 at 20 km/s).
+Tests: `vd-client` arrival, motion and chunks 73 of 73 (the quarters' tag and weights, the 24-bit clock); clippy clean
+on `vd-client` and `vd-client-render`. NOT YET: the window's own look in flight; flights over ground no shard has solved.

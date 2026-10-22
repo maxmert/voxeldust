@@ -85,7 +85,7 @@ fn step_turn(v: vec3<f32>) -> vec3<f32> {
     );
 }
 
-// THE TAG's parts (`vd_client::arrival`): the clock of the frame the chunk appeared in, 28 bits; the
+// THE TAG's parts (`vd_client::arrival`): the clock of the frame the chunk appeared in, 24 bits (its open quarters over them); the
 // flag of a chunk that rises from its stand-in (without it, whole); ★ the own-height stand-in's three
 // flags (2026-09-30): the chunk's stand-in stands at its own height (its ramp starts on the coarser
 // surface itself), the chunk is drawn as a stand-in (it stands at its own height), and the stand-in is
@@ -94,9 +94,9 @@ const RAMP_FLAG: u32 = 0x80000000u;
 const OWN_HEIGHT_FLAG: u32 = 0x40000000u;
 const STAND_IN_FLAG: u32 = 0x20000000u;
 const COVERED_FLAG: u32 = 0x10000000u;
-const CLOCK_MASK: u32 = 0x0fffffffu;
+const CLOCK_MASK: u32 = 0x00ffffffu;
 
-// The tag's age at this frame's clock over the ramp (`vd_client::arrival::ramp_age`): a wrapping 28-bit
+// The tag's age at this frame's clock over the ramp (`vd_client::arrival::ramp_age`): a wrapping 24-bit
 // difference, so the clock's wrap moves nothing.
 fn age_now(tag: u32) -> f32 {
     let age = f32((table.clock.x - (tag & CLOCK_MASK)) & CLOCK_MASK) / f32(max(table.clock.y, 1u));
@@ -108,7 +108,8 @@ fn age_now(tag: u32) -> f32 {
 // about 2²⁸ ticks and read one: the vertex would seem to jump.
 fn age_last(tag: u32) -> f32 {
     let diff = (table.clock.z - (tag & CLOCK_MASK)) & CLOCK_MASK;
-    let age = f32(bitcast<i32>(diff << 4u) >> 4u) / f32(max(table.clock.y, 1u));
+    // The 24-bit difference read signed (`vd_client::motion::previous_age`): eight spare bits over the clock's.
+    let age = f32(bitcast<i32>(diff << 8u) >> 8u) / f32(max(table.clock.y, 1u));
     return clamp(age, 0.0, 1.0);
 }
 
@@ -135,6 +136,21 @@ fn sink_weight_of(tag: u32, age: f32) -> f32 {
     return select(1.0, covered, (tag & STAND_IN_FLAG) != 0u);
 }
 
+// ★ THE OPEN QUARTERS (`vd_client::arrival::QUARTERS_SHIFT`, the speed work 2026-10-22): a set bit `qx + 2·qy` says the finer
+// ground over that quarter of the chunk is not built yet, and the chunk's vertices there stand at their own height.
+const QUARTERS_SHIFT: u32 = 24u;
+
+// Whether `quarter` of the tag's chunk is open; quarter four (a mesh that carries none) never is.
+fn quarter_open(tag: u32, quarter: u32) -> bool {
+    return (quarter < 4u) && (((tag >> (QUARTERS_SHIFT + quarter)) & 1u) != 0u);
+}
+
+// ★ THE SINK'S WEIGHT OF A VERTEX over its quarter (`vd_client::arrival::sink_weight_at`, `vd_client::motion::
+// previous_sink_weight_at`): nought over an open quarter, else the tag's own at that age.
+fn sink_weight_at(tag: u32, age: f32, quarter: u32) -> f32 {
+    return select(sink_weight_of(tag, age), 0.0, quarter_open(tag, quarter));
+}
+
 // ★ THE SHARE OF THE STAND-IN'S SINK a ramp starts under (`vd_client::arrival::start_sink_share`):
 // nought when the stand-in stands at its own height.
 fn start_share(tag: u32) -> f32 {
@@ -155,6 +171,10 @@ struct FadeVertex {
     // THE MORPH NORMAL (item 20): the shade the next coarser rung draws at this vertex's target,
     // blended with the own normal across the fade-out band as the position is.
     @location(11) morph_normal: vec2<f32>,
+#ifdef QUARTERS
+    // ★ THE QUARTER (the speed work): the halves of the chunk's footprint the vertex stands over.
+    @location(16) quarter: vec4<f32>,
+#endif
 #ifdef SPLAT
     // THE SPLAT CORNER (D8-8's measurement): which corner of the camera-facing square this copy
     // of the vertex is.
@@ -213,6 +233,15 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
+// The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
+fn vertex_quarter(vertex: FadeVertex) -> u32 {
+#ifdef QUARTERS
+    return u32(vertex.quarter.x > 0.5) + 2u * u32(vertex.quarter.y > 0.5);
+#else
+    return 4u;
+#endif
+}
+
 @vertex
 fn vertex(vertex: FadeVertex) -> FadeOutput {
     var out: FadeOutput;
@@ -245,7 +274,7 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     let ramp = arrival(vertex.instance_index);
     let morphed = mix(
         coarser - radial * fade.sink.y * whole(d) * start_share(tag),
-        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_of(tag, age_now(tag)),
+        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, age_now(tag), vertex_quarter(vertex)),
         ramp,
     );
 #endif
@@ -311,7 +340,7 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
         last_coarser - last_radial * fade.sink.y * whole_in(last_b, last_d) * start_share(last_tag),
         mix(last_coarser, last_own, whole_in(last_b, last_d))
             - last_radial * fade.sink.x * (1.0 - risen_in(last_b, last_d))
-                * sink_weight_of(last_tag, age_last(last_tag)),
+                * sink_weight_at(last_tag, age_last(last_tag), vertex_quarter(vertex)),
         last_arrival(vertex.instance_index),
     );
 #endif

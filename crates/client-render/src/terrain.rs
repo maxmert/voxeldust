@@ -91,6 +91,8 @@ const HARVEST_PER_FRAME: usize = 48;
 /// the same chunks a frame (refutation: an unchanged budget would have cut the harvest by 11 %).
 const HARVEST_BYTES_PER_FRAME: u64 = (24 * 450) << 10;
 const HARVEST_BYTES_ENV: &str = "VD_TERRAIN_HARVEST_BYTES";
+/// How often the landings' counts are logged, seconds (`Terrain::landings`).
+const LANDINGS_LOG_S: f64 = 1.0;
 /// The harvest's count cap as a setting (`VD_TERRAIN_HARVEST_PER_FRAME=<n>`), for the wall's
 /// measurement: MEASURED on the 528 m/s leg at fourteen workers, the harvest filled its cap on 593
 /// of 1 841 frames while the workers idled half the time — the cap, not the builders, held the
@@ -2056,6 +2058,15 @@ pub struct Terrain {
     /// when it was last logged (`TerrainConfig::covered`).
     covered: BTreeMap<u8, (u64, u64)>,
     covered_logged_s: f64,
+    /// ★ THE LANDINGS since the start (the speed work, 2026-10-22: the owner's "wave" in fast flight): chunks that rose
+    /// from a drawn next-rung chunk sunk under them, chunks that rose from one standing at its own height, chunks that
+    /// landed with no next-rung chunk drawn under them (the ground there was missing until they landed), and fine builds
+    /// of keys drawn on the rough ground; logged once a second.
+    landings: [u64; 4],
+    landings_logged_s: f64,
+    /// ★ THE CHUNKS DRAWN WITH AN OPEN QUARTER this frame (`vd_client::arrival::QUARTERS_SHIFT`): the next frame clears
+    /// the quarters of those it does not open again.
+    quartered: BTreeSet<(RealmId, ChunkKey)>,
 }
 
 impl Terrain {
@@ -2148,6 +2159,9 @@ impl Terrain {
             stamp_read_s: f64::NEG_INFINITY,
             covered: BTreeMap::new(),
             covered_logged_s: 0.0,
+            landings: [0; 4],
+            quartered: BTreeSet::new(),
+            landings_logged_s: 0.0,
         }
     }
 
@@ -2712,6 +2726,7 @@ fn sea_mesh_of(sea: &vd_client::chunks::SeaSheet) -> Mesh {
             .collect::<Vec<[f32; 4]>>(),
     )
     .with_inserted_attribute(super::ATTRIBUTE_WIND, sea.wind.clone())
+    .with_inserted_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&sea.quarters))
     .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
@@ -2763,6 +2778,11 @@ fn geometry_part(
         morph_normals: pick(&geometry.morph_normals, &kept),
         surface: pick(&geometry.surface, &kept),
         heights: pick(&geometry.heights, &kept),
+        quarters: if geometry.quarters.is_empty() {
+            Vec::new()
+        } else {
+            pick(&geometry.quarters, &kept)
+        },
         radials: pick(&geometry.radials, &kept),
         triangles,
         skirt_start: kept.len() as u32,
@@ -2776,6 +2796,94 @@ fn geometry_part(
         dry: geometry.dry,
         far: geometry.far,
     }
+}
+
+/// ★ THE OPEN QUARTERS (the speed work, 2026-10-22; the owner after fast flights: "different rungs for some reason were on
+/// different height, so when loading, it felt like a wave - rung was going up a bit after the load"): every chunk drawn
+/// over a wanted finer chunk not yet built stands at its own height over THAT quarter of its footprint
+/// (`vd_client::arrival::QUARTERS_SHIFT`), and sinks as before over the quarters whose finer ground has arrived — so the
+/// ground a late chunk lands on is the coarser ground itself, never that ground sunk under the finer one that is not
+/// there. Read after the harvest, so a chunk that landed this frame closes its quarter in the frame it appears in (it
+/// starts on the coarser surface; the coarser one drops under it at once). MEASURED before (`examples/fast_flight`,
+/// 1 km/s): ~300 chunks a second rose out of their coarser ground sunk by its rung's sink (16 m at rung 3, 40 m at rung 4,
+/// 121 m at rung 6); a whole chunk held at its own height instead poked through the finer ground that had arrived beside
+/// the missing one.
+fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
+    let mut open: BTreeMap<(RealmId, ChunkKey), u8> = BTreeMap::new();
+    for (realm, key) in terrain.lane.pending_all() {
+        if !terrain
+            .ladders
+            .get(&realm)
+            .is_some_and(|l| l.wanted.contains(key))
+        {
+            continue;
+        }
+        let Some(body) = terrain.lane.body(realm) else {
+            continue;
+        };
+        if key.rung + 1 >= body.ladder().rungs {
+            continue;
+        }
+        // The parent column, named by its key at the lowest height (the drawn chunks of every height are read below).
+        let column = ChunkKey {
+            face: key.face,
+            rung: key.rung + 1,
+            x: key.x.div_euclid(2),
+            y: key.y.div_euclid(2),
+            z: i32::MIN,
+        };
+        *open.entry((realm, column)).or_insert(0) |=
+            1 << vd_client::arrival::quarter_of(key.x, key.y);
+    }
+    let mut quartered: BTreeSet<(RealmId, ChunkKey)> = BTreeSet::new();
+    let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| {
+        if tag != drawn.tag {
+            drawn.tag = tag;
+            if let Some(entity) = drawn.entity {
+                commands.entity(entity).insert(bevy::mesh::MeshTag(tag));
+            }
+            if let Some(twin) = drawn.twin {
+                commands.entity(twin).insert(bevy::mesh::MeshTag(tag));
+            }
+        }
+    };
+    for ((realm, column), quarters) in &open {
+        let top = ChunkKey {
+            z: i32::MAX,
+            ..*column
+        };
+        for ((r, key), drawn) in terrain
+            .entities
+            .range_mut((*realm, *column)..=(*realm, top))
+        {
+            retag(
+                commands,
+                drawn,
+                vd_client::arrival::with_quarters(drawn.tag, *quarters),
+            );
+            quartered.insert((*r, *key));
+        }
+    }
+    for gone in terrain.quartered.difference(&quartered) {
+        if let Some(drawn) = terrain.entities.get_mut(gone) {
+            retag(
+                commands,
+                drawn,
+                vd_client::arrival::with_quarters(drawn.tag, 0),
+            );
+        }
+    }
+    terrain.quartered = quartered;
+}
+
+/// ★ THE QUARTERS AS THE MESH CARRIES THEM (`super::ATTRIBUTE_QUARTER`): each vertex's two halves as bytes, nought or full.
+fn quarter_bytes(quarters: &[u8]) -> bevy::mesh::VertexAttributeValues {
+    bevy::mesh::VertexAttributeValues::Unorm8x4(
+        quarters
+            .iter()
+            .map(|q| [(q & 1) * 255, ((q >> 1) & 1) * 255, 0, 0])
+            .collect(),
+    )
 }
 
 /// A Bevy mesh from a chunk's geometry: positions and normals relative to the chunk's origin, the
@@ -2810,6 +2918,10 @@ fn mesh_of(
     )
     .with_inserted_attribute(super::ATTRIBUTE_HEIGHT, geometry.heights.clone())
     .with_inserted_indices(packed_indices(geometry, drawn));
+    // ★ THE QUARTERS (the speed work, 2026-10-22): which finer column each vertex stands over.
+    if geometry.quarters.len() == geometry.vertices.len() {
+        mesh.insert_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&geometry.quarters));
+    }
     // THE NORMAL BY RUNG (ruling V18, `TerrainConfig::exact_normal_rung`): the worker's packed
     // four bytes on the near rungs, the engine's twelve on the far ones; nothing is packed here
     // (refutation N-2: the harvest loop is the main thread's).
@@ -4315,11 +4427,17 @@ pub(crate) fn sync_terrain(
         let parents = vd_client::chunks::parent_keys(&body, key);
         // The fine build of a rough key starts on its coarser surface itself, unsunk (B86 item 7): the rough ground it
         // replaces stood at its own height.
+        // ★ OR OVER AN OPEN QUARTER (the speed work, 2026-10-22): the parent column's chunks stood at their own height over
+        // this chunk's footprint while it was building, so it starts on that surface.
+        let quarter = vd_client::arrival::quarter_of(key.x, key.y);
         let own_height = upgrade
             || parents.iter().any(|p| {
                 terrain.entities.get(&(realm, *p)).is_some_and(|d| {
-                    vd_client::arrival::tag_stand_in(d.tag)
-                        & !vd_client::arrival::tag_covered(d.tag)
+                    (vd_client::arrival::tag_stand_in(d.tag)
+                        & !vd_client::arrival::tag_covered(d.tag))
+                        | ((p.x == key.x.div_euclid(2))
+                            & (p.y == key.y.div_euclid(2))
+                            & vd_client::arrival::quarter_open(d.tag, quarter))
                 })
             });
         let next_drawn = parents
@@ -4327,6 +4445,16 @@ pub(crate) fn sync_terrain(
             .any(|p| terrain.entities.contains_key(&(realm, *p)));
         let row = landing_census.entry(key.rung).or_insert([0; 4]);
         let orphan = !whole & !parents.is_empty() & !next_drawn;
+        // ★ AN ORPHAN STARTS ON ITS PARENT'S OWN SURFACE (the speed work, 2026-10-22): no next-rung chunk is drawn under it,
+        // so the ground there is a coarser one still, which stands at its own height over the quarter its missing child
+        // left open (`open_quarters`); starting the orphan under its parent's sink would rise it out of ground lower than
+        // the ground drawn there.
+        let own_height = own_height | orphan;
+        terrain.landings[0] += u64::from(!whole & next_drawn & !upgrade & !own_height);
+        terrain.landings[1] += u64::from(!whole & next_drawn & !upgrade & own_height);
+        terrain.landings[2] += u64::from(orphan);
+        terrain.landings[3] += u64::from(upgrade);
+
         row[0] += u64::from(!whole & next_drawn);
         row[1] += u64::from(orphan);
         row[2] += u64::from(whole);
@@ -4512,6 +4640,7 @@ pub(crate) fn sync_terrain(
         }
     }
     terrain.harvest_nanos += harvest_started.elapsed().as_nanos() as u64;
+    open_quarters(&mut terrain, &mut commands);
     terrain.last_frame = FrameNote {
         work_ms: frame_started.elapsed().as_secs_f64() * 1e3,
         harvested: harvested_now,
@@ -4524,6 +4653,18 @@ pub(crate) fn sync_terrain(
             census = ?landing_census,
             "THE LANDING'S STAND-IN — per rung: [rose over a drawn next rung, rose with NO next-rung chunk \
              drawn, entered whole, the morph fallbacks of the second kind]"
+        );
+    }
+    if now_s - terrain.landings_logged_s >= LANDINGS_LOG_S {
+        terrain.landings_logged_s = now_s;
+        let [late, late_own, orphan, upgrade] = terrain.landings;
+        tracing::info!(
+            late,
+            late_own,
+            orphan,
+            upgrade,
+            "THE LANDINGS since the start: rose from sunk ground, rose from ground at its own height (a stand-in or an \
+             open quarter), landed over no drawn ground, fine builds of rough keys"
         );
     }
     // THE COVERED SHARE, logged (the owner's question of 2026-09-28; `TerrainConfig::covered`):
@@ -5740,7 +5881,12 @@ mod band_table_tests {
         let second = vec![[9.0, 10.0, 11.0, 12.0], [13.0, 14.0, 15.0, 16.0]];
         let mut table = BandTableWords::new([100, 512, 0, 0], first.clone());
         let b = &table.bytes;
-        assert_eq!(b.len(), BAND_TABLE_FRAME_AT + 32 + 16 * 4 + 16);
+        // The header and the step, this frame's rows and last frame's, the snow line, the sun's row and the wave block
+        // (slice S3: nought where the realm draws no waves).
+        assert_eq!(
+            b.len(),
+            BAND_TABLE_FRAME_AT + 32 + 16 * 4 + 16 + 16 + 16 * vd_client::waves::BLOCK_ROWS
+        );
         assert_eq!(row(b, 4), [0.0; 4], "no snow line yet");
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [100, 512, 100, 2]);
         assert_eq!(step(b), RealmStep::IDENTITY.rows());
@@ -5781,7 +5927,10 @@ mod band_table_tests {
         table.fill([134, 512, 0, 0], three.clone());
         let b = &table.bytes;
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [134, 512, 117, 3]);
-        assert_eq!(b.len(), BAND_TABLE_FRAME_AT + 32 + 16 * 6 + 16);
+        assert_eq!(
+            b.len(),
+            BAND_TABLE_FRAME_AT + 32 + 16 * 6 + 16 + 16 + 16 * vd_client::waves::BLOCK_ROWS
+        );
         assert_eq!(row(b, 6), [4_000.0, -1_500.0, 900.0, 1.0]);
         assert_eq!((3..6).map(|i| row(b, i)).collect::<Vec<_>>(), three);
     }

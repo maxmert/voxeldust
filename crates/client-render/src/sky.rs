@@ -44,6 +44,16 @@ const SKY_ENV_PX_ENV: &str = "VD_SKY_ENV_PX";
 /// either size, and the water reads the map through its GGX lobe at the sea's roughness (perceptual ~0.45), many texels
 /// wide at both; 128 is not taken while the water's reflection is unjudged in a picture.
 const ENV_MAP_PX: u32 = 256;
+/// `VD_SKY_ENV_REFRESH=always`: the sky-light map drawn and filtered every frame (the engine's own way), for a run that
+/// measures [`SkyLightRefresh`] against it.
+const SKY_ENV_REFRESH_ENV: &str = "VD_SKY_ENV_REFRESH";
+/// ★ THE SKY LIGHT'S TOLERANCE: half an 8-bit level of the picture (ruling B27's rounding). Between two refreshes no input
+/// of the map may move the light it gives by more than this share.
+const SKY_LIGHT_STEP: f64 = 0.5 / 255.0;
+/// ★ THE SKY LIGHT'S FALLBACK: the map is drawn again at least every this many frames whatever its inputs did, so a cause
+/// the rule does not read (a pipeline compiled late, a map made while its tables were still empty) lasts half a second at
+/// sixty frames a second.
+const SKY_LIGHT_FALLBACK_FRAMES: u32 = 30;
 /// ★ `VD_SKY_FLAT=1`: THE CONTROL (design §3.3, G-SKY-CONTROL) — the planet centre as upstream Bevy
 /// fixes it, `(0, −R, 0)` under the world origin, so the unpatched reading can be measured against
 /// the patched one from the same stand. A measurement knob, never a mode anybody flies.
@@ -60,6 +70,7 @@ pub struct SkyConfig {
     pub enabled: bool,
     pub raymarched: bool,
     pub env_map_px: u32,
+    pub env_refresh_always: bool,
     pub flat: bool,
     pub pick_hold: Option<u64>,
 }
@@ -72,10 +83,195 @@ impl SkyConfig {
             enabled: env_or(SKY_ENV, 1u8) != 0,
             raymarched: mode != "lut",
             env_map_px: env_or(SKY_ENV_PX_ENV, ENV_MAP_PX),
+            env_refresh_always: env_or(SKY_ENV_REFRESH_ENV, String::new()) == "always",
             flat: env_or(SKY_FLAT_ENV, 0u8) != 0,
             pick_hold: std::env::var(SKY_PICK_ENV)
                 .ok()
                 .and_then(|v| v.trim().parse().ok()),
+        }
+    }
+}
+
+/// ★ THE SKY LIGHT DRAWN WHEN ITS INPUTS MOVED (the vendored ninth change, `EnvironmentMapRefresh`). The engine draws the
+/// air into the sky-light cube and filters it into the ground's and the water's sky light; MEASURED at the walker's stand
+/// (headless, `VD_GPU_CLOCK=passes`) one drawing and filtering is ~5.5 ms of the GPU frame at 256 a face, and the engine
+/// did it every frame though its inputs barely move. The map is a function of the body's air, the eye's place in it (its
+/// up and its height) and the sun (its direction, its light and its colour); this judges each frame whether any of them moved past
+/// [`SkyLightTolerance`] since the map was last drawn, and tells the render world. The camera's own turn is not an input: the
+/// engine draws the map in the world's axes from a sky table that turns with the camera (MEASURED 2026-10-22: a 1.2 rad
+/// turn, the picture 0.6 s later against a map drawn every frame, max 1 level).
+#[derive(Resource, Default)]
+pub struct SkyLightRefresh {
+    last: Option<(SkyLightInputs, laws::SkyTerms)>,
+    frames_since: u32,
+    redo: bool,
+    /// The frames judged and the ones drawn, since the last log line.
+    judged: u32,
+    drawn: u32,
+}
+
+/// The judge states its share of drawn frames once every this many frames (the log, for a run that reads it).
+const SKY_LIGHT_LOG_FRAMES: u32 = 1_200;
+
+/// What the sky-light map is drawn from, in the render frame's axes (the eye at the origin).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyLightInputs {
+    pub realm: RealmId,
+    /// The eye's up: its direction from the body's centre.
+    pub up: DVec3,
+    /// The eye's distance from the body's centre, metres.
+    pub eye_r_m: f64,
+    /// The sunlight's direction of travel.
+    pub sun: DVec3,
+    /// The sunlight's illuminance, lux, and its colour (linear).
+    pub sun_lux: f64,
+    pub sun_rgb: [f64; 3],
+}
+
+/// ★ HOW FAR AN INPUT MAY MOVE before the light it gives moves by [`SKY_LIGHT_STEP`], from the body's own air (first-order
+/// bounds, each term of the air on its own falloff):
+/// - THE HEIGHT: the air at the eye thins as `e^(−Δh/H)`, so the light scattered near the eye moves by `Δh/H` of itself;
+///   the thinnest term (the smallest scale height `H`) sets the step: `Δh = step · H_min`.
+/// - THE TURN of the sun or of the eye's up: the steepest change is the sunlight's own transmittance at the horizon,
+///   `d ln T / dθ = Σ τ · dCh/dχ`, and Chapman's grazing slope there is `R / H` for a term of zenith depth `τ` and scale
+///   height `H` around a body of radius `R`: `Δθ = step / Σ (τ · R / H)`.
+///
+/// **Example.** The home planet's air (molecules τ ≈ 0.25 in the blue over ~8.5 km, haze ~0.005 over ~1.2 km): the height
+/// step ~2.4 m, the turn ~9 µrad (its 72-hour day turns the sun that far in ~0.4 s, so a still eye redraws the map about
+/// every 23rd frame; a hull low at 8 km/s redraws it every frame).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyLightTolerance {
+    pub height_m: f64,
+    pub turn_rad: f64,
+}
+
+impl SkyLightTolerance {
+    pub(crate) fn of(terms: &laws::SkyTerms) -> SkyLightTolerance {
+        let shell_m = terms.top_radius_m - terms.bottom_radius_m;
+        let mut h_min = f64::INFINITY;
+        let mut slope = 0.0;
+        for t in [
+            Some(&terms.rayleigh),
+            Some(&terms.mie),
+            terms.ozone.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            // A layer (the ozone's tent) stands high over the eye: neither bound reads it.
+            let laws::Falloff::Exponential { scale_share } = t.falloff else {
+                continue;
+            };
+            let h_m = scale_share * shell_m;
+            let per_m = (0..3)
+                .map(|ch| t.scattering_per_m[ch] + t.absorption_per_m[ch])
+                .fold(0.0, f64::max);
+            let tau = per_m * h_m;
+            h_min = h_min.min(h_m);
+            slope += tau * terms.bottom_radius_m / h_m;
+        }
+        SkyLightTolerance {
+            height_m: SKY_LIGHT_STEP * h_min,
+            turn_rad: if slope > 0.0 {
+                SKY_LIGHT_STEP / slope
+            } else {
+                0.0
+            },
+        }
+    }
+}
+
+/// Whether the map's inputs moved past the tolerance since `last`.
+pub(crate) fn sky_light_moved(
+    last: &SkyLightInputs,
+    now: &SkyLightInputs,
+    tol: &SkyLightTolerance,
+) -> bool {
+    last.realm != now.realm
+        || (now.eye_r_m - last.eye_r_m).abs() > tol.height_m
+        || last.up.angle_between(now.up) > tol.turn_rad
+        || last.sun.angle_between(now.sun) > tol.turn_rad
+        || (now.sun_lux - last.sun_lux).abs() > SKY_LIGHT_STEP * last.sun_lux
+        || (0..3)
+            .any(|c| (now.sun_rgb[c] - last.sun_rgb[c]).abs() > SKY_LIGHT_STEP * last.sun_rgb[c])
+}
+
+/// THE SKY LIGHT'S JUDGE, after [`sync_sky`]: the map is drawn again when its body's air changed, an input moved past the
+/// tolerance, or [`SKY_LIGHT_FALLBACK_FRAMES`] passed; with no air the engine draws no map and the judge says redo.
+pub(crate) fn judge_sky_light(
+    config: Res<SkyConfig>,
+    terrain: Res<Terrain>,
+    media: Res<SkyMedia>,
+    suns: Query<(&Transform, &DirectionalLight)>,
+    mut refresh: ResMut<SkyLightRefresh>,
+) {
+    let now = terrain.sky_realm.and_then(|realm| {
+        let body = terrain.sky_bodies.iter().find(|b| b.realm == realm)?;
+        let (terms, _) = media.by_realm.get(&realm)?;
+        let (sun_at, light) = suns.get(terrain.sun?).ok()?;
+        let inputs = SkyLightInputs {
+            realm,
+            up: (-body.centre).normalize_or_zero(),
+            eye_r_m: body.centre.length(),
+            sun: {
+                let f = sun_at.forward();
+                DVec3::new(f64::from(f.x), f64::from(f.y), f64::from(f.z))
+            },
+            sun_lux: f64::from(light.illuminance),
+            sun_rgb: {
+                let c = light.color.to_linear();
+                [f64::from(c.red), f64::from(c.green), f64::from(c.blue)]
+            },
+        };
+        Some((inputs, *terms))
+    });
+    refresh.frames_since = refresh.frames_since.saturating_add(1);
+    let redo = config.env_refresh_always
+        || refresh.frames_since >= SKY_LIGHT_FALLBACK_FRAMES
+        || match (&refresh.last, &now) {
+            (Some((last, last_terms)), Some((inputs, terms))) => {
+                last_terms != terms || sky_light_moved(last, inputs, &SkyLightTolerance::of(terms))
+            }
+            _ => true,
+        };
+    refresh.redo = redo;
+    if redo {
+        refresh.frames_since = 0;
+        refresh.last = now;
+        refresh.drawn += 1;
+    }
+    refresh.judged += 1;
+    if refresh.judged >= SKY_LIGHT_LOG_FRAMES {
+        info!(
+            drawn = refresh.drawn,
+            judged = refresh.judged,
+            "the sky light's map drawn on {} of {} frames",
+            refresh.drawn,
+            refresh.judged
+        );
+        refresh.judged = 0;
+        refresh.drawn = 0;
+    }
+}
+
+/// The judge's word into the render world, each frame.
+fn extract_sky_light_refresh(
+    mut commands: Commands,
+    refresh: bevy::render::Extract<Option<Res<SkyLightRefresh>>>,
+) {
+    commands.insert_resource(bevy::pbr::generate::EnvironmentMapRefresh {
+        redo: refresh.as_ref().is_none_or(|r| r.redo),
+    });
+}
+
+/// The judge's resource and its word into the render world.
+pub struct SkyLightRefreshPlugin;
+
+impl Plugin for SkyLightRefreshPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SkyLightRefresh>();
+        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render_app.add_systems(bevy::render::ExtractSchedule, extract_sky_light_refresh);
         }
     }
 }
@@ -317,5 +513,93 @@ pub(crate) fn sync_sky(
             rayleigh_ratio: terms.rayleigh_550_per_m / laws::EARTH_RAYLEIGH_550_PER_M,
             ozone: terms.ozone.is_some(),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vd_core::look::{CHARTER_FLAG_HAS_AIR, CHARTER_FLAG_HAS_SEA};
+
+    /// A charter at Earth's own words (the laws' own test charter, `vd_client::sky`).
+    fn earth_terms() -> laws::SkyTerms {
+        let charter = BodyCharter {
+            gravity_mm_s2: 9_810,
+            bulk_density_kgm3: 5_514,
+            escape_velocity_mps: 11_186,
+            insolation_q12: 4096,
+            t_eq_mk: 255_000,
+            t_surface_mk: Some(288_000),
+            bond_albedo_q12: 1_229,
+            mu_q8: Some(7_414),
+            scale_height_m: Some(8_434),
+            p_surf_pa: Some(101_325),
+            tau_vis_q12: Some(399),
+            tau_ir_q12: Some(3_523),
+            day_s: Some(86_164),
+            obliquity_cos_q1024: Some(939),
+            water_km3: Some(1_386_000_000),
+            sea_offset_mm: Some(0),
+            elastic_thickness_m: Some(35_000),
+            ecc_q16: 1_094,
+            year_s: 31_558_150,
+            flags: CHARTER_FLAG_HAS_AIR | CHARTER_FLAG_HAS_SEA | 2,
+        };
+        laws::sky_terms(&charter, 6.371e6, 9_500.0).expect("an airy charter")
+    }
+
+    #[test]
+    fn the_sky_lights_tolerance_reads_the_bodys_own_air() {
+        let tol = SkyLightTolerance::of(&earth_terms());
+        // The haze's ~1.2 km scale height sets the height step: half a level of it, a few metres.
+        assert!(tol.height_m > 1.0, "{tol:?}");
+        assert!(tol.height_m < 5.0, "{tol:?}");
+        // The grazing slope of the sunlight's transmittance, a few hundred per radian: a turn of ~10 µrad.
+        assert!(tol.turn_rad > 2e-6, "{tol:?}");
+        assert!(tol.turn_rad < 2e-5, "{tol:?}");
+    }
+
+    #[test]
+    fn the_map_is_drawn_again_only_when_an_input_moves_past_its_tolerance() {
+        let tol = SkyLightTolerance {
+            height_m: 2.0,
+            turn_rad: 1e-5,
+        };
+        let still = SkyLightInputs {
+            realm: RealmId::Planet(7),
+            up: DVec3::Z,
+            eye_r_m: 6.4e6,
+            sun: DVec3::X,
+            sun_lux: 100_000.0,
+            sun_rgb: [1.0, 0.9, 0.8],
+        };
+        assert!(!sky_light_moved(&still, &still, &tol));
+        let mut v = still;
+        v.eye_r_m += 1.9;
+        assert!(!sky_light_moved(&still, &v, &tol));
+        v.eye_r_m += 0.2;
+        assert!(sky_light_moved(&still, &v, &tol));
+        let turn = |a: f64| DVec3::new(a.sin(), 0.0, a.cos());
+        let mut v = still;
+        v.up = turn(5e-6);
+        assert!(!sky_light_moved(&still, &v, &tol));
+        v.up = turn(2e-5);
+        assert!(sky_light_moved(&still, &v, &tol));
+        let mut v = still;
+        v.sun = DVec3::new(1.0, 2e-5, 0.0).normalize();
+        assert!(sky_light_moved(&still, &v, &tol));
+        let mut v = still;
+        v.sun_lux *= 1.001;
+        assert!(!sky_light_moved(&still, &v, &tol));
+        v.sun_lux = still.sun_lux * 1.01;
+        assert!(sky_light_moved(&still, &v, &tol));
+        let mut v = still;
+        v.sun_rgb[2] *= 1.001;
+        assert!(!sky_light_moved(&still, &v, &tol));
+        v.sun_rgb[2] = still.sun_rgb[2] * 1.01;
+        assert!(sky_light_moved(&still, &v, &tol));
+        let mut v = still;
+        v.realm = RealmId::Planet(8);
+        assert!(sky_light_moved(&still, &v, &tol));
     }
 }
