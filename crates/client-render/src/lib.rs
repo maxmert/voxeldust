@@ -273,6 +273,9 @@ pub struct RenderHandles {
     /// The terrain stamp (slice 8p): the renderer writes what it measured about the ground it drew
     /// every frame a body is under the eye (see `DevState::terrain_stamp`).
     pub terrain_stamp: Arc<std::sync::Mutex<Option<vd_devproto::DevTerrainStamp>>>,
+    /// ★ THE EYES FOR THE DISK CACHE (ruling B86 item 7): the terrain writes each body's eyes here every frame its eye is
+    /// a reading in the picture's frame (see `vd_client::artifact_book::FineEye`).
+    pub fine_eyes: vd_client::artifact_book::FineEyes,
     /// ★ THE STAMP'S READERS (ruling B22 step 2, the design's lever E8(d)): the dev-control
     /// listener adds one on every read of the state. The window assembles the stamp's heavy half —
     /// the band's gap walks and the named lists — only while a reader came within
@@ -328,6 +331,8 @@ struct Net {
     camera_mode: Arc<std::sync::atomic::AtomicU8>,
     star_probe: Arc<std::sync::Mutex<Vec<vd_devproto::DevStarProbe>>>,
     terrain_stamp: Arc<std::sync::Mutex<Option<vd_devproto::DevTerrainStamp>>>,
+    /// The eyes for the disk cache (see [`RenderHandles::fine_eyes`]).
+    fine_eyes: vd_client::artifact_book::FineEyes,
     /// The dev-control listener's reads of the state (see [`RenderHandles::stamp_reads`]).
     stamp_reads: Arc<AtomicU64>,
     core_alive: Arc<AtomicBool>,
@@ -1392,6 +1397,7 @@ fn run_windowed(handles: RenderHandles) {
             camera_mode: handles.camera_mode,
             star_probe: handles.star_probe,
             terrain_stamp: handles.terrain_stamp,
+            fine_eyes: handles.fine_eyes,
             stamp_reads: handles.stamp_reads,
             core_alive: handles.core_alive,
             started_at: handles.started_at,
@@ -3249,6 +3255,7 @@ fn run_capture(handles: RenderHandles) {
             camera_mode: handles.camera_mode,
             star_probe: handles.star_probe,
             terrain_stamp: handles.terrain_stamp,
+            fine_eyes: handles.fine_eyes,
             stamp_reads: handles.stamp_reads,
             core_alive: handles.core_alive,
             started_at: handles.started_at,
@@ -4205,6 +4212,7 @@ mod frame_moment_tests {
             camera_mode: Arc::default(),
             star_probe: Arc::default(),
             terrain_stamp: Arc::default(),
+            fine_eyes: Arc::default(),
             stamp_reads: Arc::default(),
             core_alive: Arc::new(AtomicBool::new(true)),
             started_at: Instant::now(),

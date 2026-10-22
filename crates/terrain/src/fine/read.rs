@@ -319,9 +319,26 @@ impl FineBook {
         let half = Gi::new(1i64 << (NOISE_BITS - 1));
         let (x, tx) = sample_and_fraction(level.rung(), k, cell_rung, i);
         let (y, ty) = sample_and_fraction(level.rung(), k, cell_rung, j);
+        // ★ ONE TILE HOLDS THE SQUARE (the speed step, 2026-10-20): the two-by-two square the read takes lies in one tile
+        // most of the time, and that tile is looked up once — the same samples, the same key when it is not held.
+        let square = self.one_tile(face, k, (x, y), 1).map(|(key, s)| {
+            let held = self.tiles.get(&key).and_then(|h| {
+                let at = k.checked_sub(h.lo)? as usize;
+                let w = h.water.as_ref()?;
+                Some((&w.level[at], &w.wet[at]))
+            });
+            (key, s, held)
+        });
         // One sample's water: its level and share, or the key of the tile that holds it when that tile (or its water) is
         // not held.
         let at = |sx: i64, sy: i64| -> Result<(i32, i32), TileKey> {
+            if let Some((key, s, held)) = square {
+                let mask = (1i64 << s) - 1;
+                let index = (((sy & mask) << s) | (sx & mask)) as usize;
+                return held
+                    .map(|(level, wet)| (level[index], wet[index]))
+                    .ok_or(key);
+            }
             let (key, index) = self.locate(face, k, sx, sy);
             self.tiles
                 .get(&key)
@@ -385,6 +402,29 @@ impl FineBook {
         let (x, ta) = sample_and_fraction(level.rung(), k, cell_rung, i);
         let (y, tb) = sample_and_fraction(level.rung(), k, cell_rung, j);
         let mut words = [Gi::ZERO; 16];
+        // ★ ONE TILE HOLDS THE WHOLE STENCIL (the speed step, 2026-10-20): the sixteen samples are read from that tile's
+        // level directly — one lookup of the tile instead of sixteen, the same samples in the same order. MEASURED before:
+        // the read was 11 % of a piece's build, most of it the sixteen lookups. A stencil across a tile's or the face's
+        // edge reads sample by sample, by the chart's crossing rule.
+        if let Some((key, s)) = self.one_tile(face, k, (x - 1, y - 1), 3) {
+            let Some(at) = self
+                .tiles
+                .get(&key)
+                .and_then(|h| k.checked_sub(h.lo).map(|at| &h.levels[at as usize]))
+            else {
+                return FineZ::Missing(key);
+            };
+            let mask = (1i64 << s) - 1;
+            for row in 0..4i64 {
+                for col in 0..4i64 {
+                    let (sx, sy) = (x + col - 1, y + row - 1);
+                    let q = at[(((sy & mask) << s) | (sx & mask)) as usize];
+                    words[(row * 4 + col) as usize] =
+                        Gi::new(i64::from(q) * QUARTER_STEPS) << LENGTH_BITS;
+                }
+            }
+            return FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea);
+        }
         for row in 0..4i64 {
             for col in 0..4i64 {
                 match self.sample(face, k, x + col - 1, y + row - 1) {
@@ -407,6 +447,32 @@ impl FineBook {
             .get(&key)
             .and_then(|h| k.checked_sub(h.lo).map(|at| h.levels[at as usize][index]))
             .ok_or(key)
+    }
+
+    /// ★ THE TILE THAT HOLDS A WHOLE SQUARE OF SAMPLES (the speed step): the square from `(x0, y0)` to `(x0 + span,
+    /// y0 + span)` of the level-`k` samples, when it lies on `face` and inside one tile — the tile's key and its side as a
+    /// shift at level `k`; `None` when the square reaches past the face or across a tile's edge.
+    fn one_tile(
+        &self,
+        face: Face,
+        k: u32,
+        (x0, y0): (i64, i64),
+        span: i64,
+    ) -> Option<(TileKey, u32)> {
+        let n = i64::from(self.geom.n >> k);
+        let s = self.geom.ts - k;
+        let on_face = (x0 >= 0) & (y0 >= 0) & (x0 + span < n) & (y0 + span < n);
+        let one = (x0 >> s == (x0 + span) >> s) & (y0 >> s == (y0 + span) >> s);
+        (on_face & one).then(|| {
+            (
+                TileKey {
+                    face,
+                    tx: (x0 >> s) as i32,
+                    ty: (y0 >> s) as i32,
+                },
+                s,
+            )
+        })
     }
 
     /// The tile that holds the level-`k` sample `(x, y)` of `face`'s chart, and the sample's index in that level: a

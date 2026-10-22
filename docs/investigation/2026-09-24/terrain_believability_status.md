@@ -2613,3 +2613,212 @@ in 11 968 s and pinned digest `[0xddad33b972ca7ebb, 0xfcb3cec06fe711ba]`, `HOME_
 the sea at 3 660 m (generator 27: 3 666 m) and the ocean share 7 728 (7 724); the golden fields written again. The
 artifact pin then solved the home planet on all 14 cores in 2 796 s: the same digest, GREEN (the sea 3 660 m, the ocean
 77.28 %).
+- 2026-10-21 — THE LOADING SPEED (the owner: *"the game is slow … on the fast speed the game can't load in time … we
+don't sacrifice the quality"*; worktree `perf`, NOT committed). The walker's stand 3.2 km over the home belt, a warm
+planet with its tiles stored, the headless capture client (`VD_LOADING_SCREEN=0`), the time until "the ground in view is
+complete": **149 s → 73–93 s** (the same 15 252 pieces drawn). The pictures at the stand: the new client against the old
+differs by at most 4 levels on 1.7 % of the pixels — the same as two runs of the old client against each other (the
+dither). What changed, each measured by itself:
+  (1) THE PIECES BUILD ON 45 % LESS CPU, THE SAME BYTES (`chunk_bench`: a recording of the login's artifact parts
+  replayed through the client's receiver, the descent and five builders; 13 257 pieces hashed one by one — 13 204 the
+  same, the 53 others EMPTY pieces whose rough/coarse marks are now false): the surface extraction scans each row's rock
+  as bit masks; a 16-sample fine read from one tile; the vertex position summed without a list and a sort; each column's
+  own tubes; an empty piece reads no parent mesh; the sealed-hollow scan short-circuits; and ONE COLUMN PASS A COLUMN AND
+  GROUND shared by every slice and parent (`ChunkLane`'s `ColumnCache`; 13 257 pieces stand in 7 392 columns). MEASURED:
+  12.3–12.9 → 6.8–6.9 ms of thread CPU a piece, 351–369 → 674–685 pieces a second on five builders (the cluster down);
+  in the login 27.9 → 13–15 ms a piece of wall. The world's identity test
+  passes (the golden chunks unchanged). TRIED AND REFUSED: the caves left out of the drawn mesh (368 drawn pieces change).
+  (2) THE GATEWAY HANDS A SESSION TWO MEGABYTES A BEAT, NOT ONE (`ARTIFACT_BYTES_PER_BEAT`, half the transport's retry
+  buffer): a login at this stand is 121 MB (99 MB of fine levels), ruling B86 item 8's estimate was 10–15 MB. Every tile
+  landed at 44 s against 82 s; 3 400–3 600 pieces built on the rough ground against 4 300–4 600; nothing shed. TRIED AND
+  REFUTED: every tile's far copy first (the client's own coarser-rung-first order) — 5 300–7 000 rough builds and
+  97–103 s, since most pieces are near and read the near tiles' finest levels; the nearest tile whole first stays.
+  (3) THE REQUEST WALK of a landed ladder runs only when its set or its lane changed (15 ms of every frame at a still eye).
+  (4) A DEFECT THE FASTER BUILDERS SHOWED, CURED: a descent cut later can come to want a stand-in already drawn and
+  covered; it stayed a stand-in for good, and the login's screen, which waits for no stand-in drawn, never went (five
+  logins of six). A covered, sunk stand-in the ring wants is now its ring's own piece (drawn the same: its sink's
+  weight is one). A per-body diagnostic names what the screen waits for. TRIED AND REFUTED: the field-changed descents
+  paced to four a second (no measurable gain over four logins).
+  (5) A TRANSPORT DEFECT FOUND, NOT CURED (DEFERRED D-11): three of seven logins of a client restarted under the same
+  node id 12 s after the last was killed while being served received no artifact part for minutes (the gateway's lane
+  full, every send shed) — a never-going loading screen for a player who restarts quickly.
+  (6) THE SHARD'S 128 m SOLVE reads each lattice point's direction once for the Poisson points' radii (a cell's radius
+  read its own point and its two next ones, its neighbours' own; the directions were a quarter of a tile's solve): the
+  same digest on every tile solved (`fine_bench`), 2–7 % faster a tile (4.1–4.2 → 3.9–4.1 s with the cluster beside it).
+  THE FLIGHT, SIMULATED (`chunk_bench --sim-flight`: the stand loaded whole, then the eye flown along the face's axis at
+  3.2 km with the stand's tiles held — the builders and the descent only, no delivery, no ask bound): the five builders
+  keep every urgent piece resident at 100 and 300 m/s; at 1 000 m/s 630 urgent pieces are missing on average (the
+  builders saturated at ~560 a second), at 3 000 m/s ~2 600. A descent takes 77–124 ms, one a realm at a time.
+  THE TESTS RUN (B74: only the touched crates): `vd-client` 412 of 412; `vd-terrain`'s touched modules (extraction,
+  position, the fine read, the chunk, the lattice, the points, the digest) 70 of 70; `vd-connection-plane` 283 of 284 —
+  the one red (`a_peer_below_the_protocol_floor_is_closed_with_the_floor_named`) is older than this work (main's floor
+  is 40, the test's text 36); in the crate-wide `vd-terrain` run (stopped after 330 tests for the slow solve tests) one
+  red older than this work too (`fine::tile::…a_water_record_carries_its_planes_back…`: the tile coder, untouched here).
+  OWED: the owner's look in the window (the frame and a fast flight); a real flight measured (the moving-eye gate needs
+  its own first solve); the coverage of the touched Tier-A crates (HR5, not run); an adaptive pace (on a link under
+  about 34 Mbit/s the stated two megabytes a beat overrun it); the descent (the skyline's trigonometry 58 %) and the
+  drainage tree (a quarter of a 128 m solve) as the next speed levers.
+- 2026-10-21 — THE LOADING SPEED, SECOND ROUND (the owner: *"Continue with optimisations. Don't compromise quality."*;
+NOT committed). The same stand and measure: **73–93 s → 58–63 s** (a slower first login after a cluster restart, up to
+79 s, as before); the pictures at the stand within the same 4 levels on 1.6–1.8 % of the pixels as two runs of the old
+client. (1) A JOB BUILDS ON THE NEWEST GROUND AT ITS START (`ParentCache::view_for`): a piece asked while its tiles
+were missing was built on the rough ground although they had landed while it waited — rough builds 3 400–3 600 →
+1 200–1 500 a login, builds 22 400 → 18 900. (2) THE GATEWAY'S PACE IS RULING B86 ITEM 8's FIVE MEGABYTES A SECOND
+(2.5 MB a beat): every tile at 37 s against 44 s; nothing shed. (3) THE WHOLE 128 m RING BEFORE THE 16 m LEVEL, the
+shard's own order (ruling B95) and the way-in design's "the coarser level first": in a fast flight the 16 m tiles a
+beat names outgrow the beat from ~8 km/s at 3 km up and starved the ring behind them (the mid and far ground on the
+rough 8 km field); the login unchanged in time (about 1 500 more pieces built on the 128 m ground first). NOT FLOWN — a
+flight on the dev cluster needs a planted hull and its boarding. (4) THE SKIRTS' EDGES SORTED, NOT MAPPED, and the
+normal's candidates measured once: 6.8–6.9 → 6.0 ms of thread CPU a piece, the same bytes (760 pieces a second on five
+builders against 350–370 before this work). TRIED AND REFUTED: the cave lattice built only when a halo cell reads it
+(no gain; the core reads it anyway); a 1 GB parent cache (−4 %, not worth 768 MB). REFUSED: the caves skipped where the
+surface crosses the box (a cave cell beside open air on a steep slope moves a surface vertex: not exact). (5) THE
+RESTART STARVATION CURED (DEFERRED D-11): a superseded learned lane bounced the node unreachable, ending its successor's
+session, and could replay the dead process's window into the successor; a mesh test reproduced it, and the restart
+stress showed it gone (1 starved of 9 before, 0 of 39 after).
+- 2026-10-21 — THE SPEED WORK, THIRD ROUND: THE GROUND'S VERTICES AND WHAT THE FRAME PAYS FOR (NOT committed). BUILT, each
+exact: (1) THE SKIRT'S EDGES BUCKETED by their lower vertex (a counting sort, the same order) and (2) ONE SKIRT BOTTOM A
+BOUNDARY VERTEX AND A WAY (the edges that meet at a vertex and hang the same way share its bottom): the stand's drawn
+vertices **54.2 M → 51.2 M** on the bench (62.5 M → 59.0 M held in a login) with every piece's triangles the same — the
+bench's `--soup` hash (each triangle as its corners' attributes, the list sorted) equal on all 13 257 pieces; (3) a
+vertex's water at its piece's rung READ ONCE for the river's tint and the sea sheet; (4) a realm with no chunk to
+upgrade asks none (`ChunkLane::may_upgrade`). The builders: **6.0 → 5.2–5.4 ms of thread CPU a piece** (834–878 pieces a
+second on five builders, 351–361 at the start of this work). MEASURED, THE FRAME (headless 1284 × 720, the walker's
+stand after the load, `VD_GPU_CLOCK=passes`): the GPU frame 68–73 ms — the picture's main pass 27–35 ms, the capture's
+probe pass (headless only) 21–23, the sky 4.5; under the window's default (the reconstruction at 0.67) its depth prepass
+another ~14 ms. THE MAIN PASS PAYS FOR VERTICES: a quarter of the pixels −17 %; half or a quarter of the triangles over
+the same vertices barely moves it; twice the draws does not move it; the frustum culling works (76.5 ms without it); the
+engine's GPU occlusion culling (`VD_OCCLUSION`, tried and REMOVED) saves nothing here; ~0.3 ms a million vertices held
+over a fixed ~17 ms. THE LEVER IS THE TIER RULE (ruling T7 rule 3: a rung hands over no nearer than where its cell is
+one pixel). The step census (`chunk_bench --step-census`: each piece's handover step, its vertices' largest `|morph_m|`)
+finds only 802 of 9 559 drawn pieces nearer than where their OWN step falls under the ladder's tolerance (one coarser
+cell); and with the reference pixel ×1.5 / ×2.0 (a temporary build, NOT kept): 6 823 / 3 954 pieces against 15 252,
+28.5 M / 16.9 M vertices against 59.0 M, the main pass 29 / 22 ms against 35, the login 32 / 26 s against 56.5 — BUT THE
+PICTURE CHANGES (9 % / 17 % of the pixels by more than 8 levels): the mountains' fine creases and gullies soften,
+because the ground's shading detail IS its geometry (no texture). JUDGED A QUALITY LOSS — not adopted; THE OWNER'S CALL
+(a detail texture or normal map would let the vertices go without the look; part of the look's own step). A READING:
+the 16 m ground breaks `curve_step_m`'s premise (`chunk_bench --curve-census` on the stand's 56 whole 16 m tiles: a 16 m
+step steeper than tan 35° in 10.7 % of the steps, the steepest 5.78; second differences to 31 m against the bound's
+22.4 m) — inert today (rungs 2–3 hand over by the tier rule anyway, rungs 0–1 are not drawn), registered. AN INCIDENT
+(this session's own mistake): a `taskpolicy -b` over an `lsof -t` whose file argument came back empty put every process
+of the owner's login in the background for ~35 min (every measurement then 5× slow, discarded); all were restored with
+`taskpolicy -B`. THE TESTS RUN: `vd-client` 415 of 415 (two skirt tests' counts follow the shared bottoms; a test of
+`may_upgrade`); `vd-io-prod` 175 of 175 with the restart test.
+- 2026-10-21 — THE DESCENT THREE TIMES CHEAPER (the speed work, NOT committed): (1) THE SKYLINE'S RAYS FROM A TABLE (each
+ray's direction computed once with the same calls) and A WALL THAT CANNOT SHOW IS NOT RAISED (a column's highest possible
+elevation over its distance range, `RAISE_SKIP_MARGIN_RAD` under the lowest wall over its rays: no ray would rise);
+(2) A PROVISIONAL SPAN IS READ AGAIN ONLY WHEN THE ARTIFACT CHANGED (its head digest and epoch; every part a cache takes
+bumps its epoch). MEASURED (`chunk_bench --fly`, the hash of every descent's whole wanted set the same as the original
+code's): the walker's stand 77–93 → 27–28 ms a descent; 50 km up 65 → 18 ms; 600 km up 44 → 9 ms. In the bench's
+simulated flight at 1 km/s the descents run three times as often (501 against 174 in 20 s) on the same builders and
+the urgent gap falls 518 → 456; the login unchanged (the descent never bound it). Tests: `vd-client` 417 of 417 (a
+skipped wall, the skip's bounds against brute force, the span read again only on changed content).
+- 2026-10-21 (evening) — THE FINE TILES BY THEIR OWN CELLS, AND SENT AHEAD WITH THE SPEED (ruling B86 item 4; the owner:
+*"Please proceed with required optimisations, no quality degradation"*; NOT committed). (1) THE NEED RULE NAMED BY A
+SQUARE ONE TILE TOO WIDE: `fine_needs` named every tile with a node in a square of nodes one whole fine tile past each
+level's reach (64 km at the 128 m level). MEASURED (`chunk_bench --fine-census`: the tiles the stand's pieces and their
+parents read, each at its level, against the names): at the walker's stand 72 tiles of the 128 m level named whole and 26
+read whole, 90 of the 16 m level and 25 — the whole tiles were most of a login's fine bytes. NOW a candidate of the same
+square is named when its own CELLS come within the level's reach (`tile_least_m`: the chord to the tile's centre less
+its farthest corner — the tile's edges are great circles, so a lower bound that never names short), and the reach's
+margin is what a chunk truly reads past the ask edge: a 2 × 2 group of the rung's parents (`PARENT_GROUP_EDGES`, one and
+a half chunk edges — MEASURED with one chunk's diagonal 22 km over a face's edge: three far copies 1 460 km out that
+rung-12 parents read were named short) and the read's stencil (`STENCIL_CELLS`, four cells). CHECKED at nine eyes (the
+stand, 50 km, 600 km, two face edges, a cube corner, three more): the gateway's rule and the shard's own (its ground ±
+the level's law) leave no tile short of any read; at the stand 43 tiles of the 128 m level named whole (was 72) and 45
+of the 16 m level (was 90). (2) THE RULE'S COST: each tile's nearest-first measure was recomputed in every comparison of
+the sort (a node's direction each time) — one call 15 → 0.7 ms at the stand, 24 → 1.5 ms 50 km up, 74 → 10 ms 600 km up,
+the same order; the gateway makes it every beat for every view and the shard on its tick. (3) SENT AHEAD WITH THE SPEED
+(B86 item 4, the way-in design §4.1; SL7: the parent authors the velocity, so warming ahead needs nothing told to it):
+the gateway reads the avatar's velocity off the frame it reads the eye from, and for every other drawn realm the realm's
+row's velocity reversed (`session_motion`, one formula); besides each session's view of a realm it states the views
+where the eye will stand over the stated lead (`FineLead::STATED`: 4 s, at most eight views) one least fine reach
+apart (`fine_reach_least_of_head`: the 16 m level's whole reach low over the ground, ~20 km; a 128 m level's from
+orbit) — the shard names, solves and answers them by the one rule, the session's own view first; the gateway keeps and
+serves them the same way (the needs merged as the shard merges them). No wire arm, no new data (views exist). NOT FLOWN
+— this worktree's slot holds no hull; unit tests state the views and their order. MEASURED, THE LOGIN AT THE STAND (the
+cluster up on each pair of binaries, warmed, the far solves backgrounded, `VD_LOADING_SCREEN=0`, recorded): the old
+binaries 60.8 / 58.5 s, 160 MB a login (144 MB of fine levels), every tile at ~38 s; the new 52.4 / 54.5 / 52.5 / 52.5 /
+52.4 s, 93–112 MB (77–96 MB fine), every tile at ~26 s; builds 22 520 → 20 610, rough pieces rebuilt 5 398 → 1 561–3 508;
+the picture after the load the same (old against new: at most one level on 0.01 % of the pixels, as two old runs). The
+login is now the builders' (20 600 builds after the tiles). ONE OF FIVE NEW LOGINS STALLED its delivery at 20 s (4 260
+tiles, trickling) and finished on the 128 m ground with the 16 m level's mid copies missing — not seen again in four;
+its cluster logs were reaped with the cluster, the next runs keep them (registered, DEFERRED). Tests: `vd-terrain`'s
+rule (the lower bound against sampled cells on four eyes and both tile sizes; the rule's names, levels and order; the
+least reach), `vd-connection-plane` 288 of 289 (the one red the old floor text) with the views ahead, the eye's velocity,
+the merge and a moving session's wants.
+- 2026-10-21 (late) — SEND-AHEAD MEASURED IN A DELIVERY MODEL, ITS ORDER CURED; TWO BUILDER TRIES REFUTED (NOT committed).
+(1) THE MODEL (`chunk_bench --deliver-flight V S LEAD --latency-beats N`: the eye flown at V along a face axis from the
+walker's stand; each half-second beat the gateway's own rule names the session's view's tiles — and with a lead the views
+ahead — and serves them in order inside the beat's 2.5 MB at the login's measured record sizes, landing N beats later;
+every tile stored at the shard; each second the urgent pieces whose own tiles have not landed are counted). OVER STORED
+GROUND NO URGENT PIECE EVER LACKS A 128 m TILE, AT ANY SPEED (20 km/s included): what lacks is the 16 m level near the
+eye, so those pieces stand on the 128 m ground (final, less detail), never the 8 km rough ground. With a second's latency
+nothing lacks up to 6 km/s; from ~8 km/s the ruled pace (B86 item 8's ~5 MiB/s) is full and the 16 m level falls behind
+(854 urgent pieces at 10 km/s, 3 476 at 20 km/s). (2) THE VIEWS AHEAD MERGED BY "THE FIRST PLACE, THE FINEST LEVEL"
+HURT: a tile a view ahead read whole was pulled whole to where the session's own view had named it coarse — at 8 km/s
+299 urgent pieces lacking against 13 with no lead. CURED in both hosts (`gateway::artifact::merge_needs`,
+`vd_sim::stub::fine_ship`): each view's needs after the views before it, a tile again only for a finer level, so a view
+ahead never moves a need of the session's own view. MEASURED after: 0 at 6 and 8 km/s, 720 against 854 at 10 km/s,
+3 342 against 3 476 at 20 km/s; over unsolved ground the views ahead also start the shard's solves a lead early.
+(3) TRIED AND REFUTED, REVERTED: a builder putting back once a job whose tiles had not landed (behind its class's jobs
+whose ground is here) — logins at the stand 20 729 / 20 745 builds against 20 514 / 20 604 and the same times: when the
+builders reach those pieces nearly every waiting job lacks its tiles, so the wait only reorders them; and a dry piece
+skipping its per-vertex water reads (a tile's dry levels flagged) — every piece the same to the byte, but no speed: a
+64 km tile here always holds some river cell. (4) THE BYTES' NEXT LEVER, THE OWNER'S CALL (ruling B83 chose the coder):
+the login's 96 MB of fine levels are heights 69 MB, the water-level planes 8 MB (almost all one value) and the wet
+shares 18 MB (85 % nought at the finest level); the adaptive Rice coder spends at least a bit a sample, and a run mode
+(JPEG-LS's own, whose regular mode B83 took) would code those planes' runs — about 14 MB (15 %) less a login, a record
+form both hosts read anew (PROTO_MINOR) and the stored tiles transcoded at the send (registered, DEFERRED).
+- 2026-10-21 (night) — THE BUILDERS A FIFTH CHEAPER, THE SAME BYTES (NOT committed). (1) A CHUNK'S CLEAR-AIR AND BEDROCK
+LAYERS FILLED BY THE CHUNK'S OWN SKIP RULE, ONE LAYER AT A TIME (`vd_terrain::chunk::cell_pass`): a chunk the surface
+crosses evaluated every cell of its 62 layers; a layer whose corners stand more than a cell over every surface of the
+column, or under every surface less every reach, is now filled with the bytes the cell pass writes there (the rule
+`generate_in` applies to a whole chunk). (2) THE BOX A ROW AT A TIME (`vd_terrain::lattice::sample_box_in`): each core
+row copied whole from the chunk, the halo's layers filled by the same rule over the box's own columns, and the halo's
+cavern lattices built only when a halo cell first reads one (`BoxColumns`; the old prologue kept for its test).
+(3) THE FREE PARENTS FIRST (`vd_client::chunks::ParentCache::get_free`): a build takes or builds every parent no other
+worker is building, and only then waits on the ones in flight (waits 3 900 → 1 470 a bench round). CHECKED: the chunk
+bench's hash of every one of the stand's 13 269 pieces the same, the generator's golden pins (chunks and meshes) green.
+MEASURED: 5.51 → 4.36 ms of thread CPU a piece, 826 → 1 087 pieces a second on five builders; THE LOGIN AT THE STAND
+(the new server binaries both ways, two each) 60.8 / 56.5 s → 50.4 / 48.4 s, a build's mean 11–12 → 8.4–8.9 ms, the
+picture the same (one level on 0.02 % of the pixels). TRIED AND REFUTED, REVERTED: the column passes keyed by the tiles a
+column reads instead of the cache's epoch — a login's passes kept and run the same (~14 500 and ~16 800) either way, the
+slices of a column are built before the next tile lands; a larger column cache (4 096 against 128) saves 1 % on the
+bench. The login's completion line now names the column passes kept and run and the parent meshes' counts.
+- 2026-10-22 — THE PLAYER'S DISK CACHE BUILT (ruling B86 item 7; NOT committed), READ BY NEED. `vd_bins::disk_cache`
+stands beside the client's transport (the core untouched): every artifact part and every fine record the gateway relays is
+kept on disk, one directory per artifact named by its digest and the two fine levels' input words (a new world version or
+fine version reads none of the old), each file written whole and renamed. A head the disk holds is followed by that
+artifact's own parts; the FINE records are read BY NEED: the renderer states each body's drawn and lead eye
+(`vd_client::artifact_book::FineEye`, written by `sync_terrain`), the cache names their tiles by the one call
+(`fine_needs_of_head` — a test: the lane's banded body names the gateway's tiles) and reads the records that bring each
+tile to its level, coarse first, 1 MiB a step, holding back a tile whose wire record is on its way (a disk record between
+a wire record's parts would start the receiver's assembly over). The gateway counts a 128 m tile the client states as
+served. A FIRST BUILD read everything at the head: one 2.9 s step of the network thread, and every tile ever kept for a
+body seen far away — REFUTED by its own measurement and replaced. MEASURED at the walker's stand (the cluster restarted
+each login): cold 50.5 s; warm 40.3 / 40.4 s at 2 MiB a step (24–27 slow steps of the network thread), 40.3 / 38.3 s at
+1 MiB (3–5 slow steps); 17 075–17 115 builds against 20 902 cold; the disk caught up within ~5 s; the pictures the same
+(warm against cold: none past 2 levels, 0.03 %). With it: THE DECODER A WORD AT A TIME (`fine::coder::decode`: each
+sample's ones and low bits from one 64-bit word; the Rice parameter from two bit lengths — the bit-at-a-time decoder kept
+in the tests as the reference, equal on four rasters whole and cut short at every length; the receiver's fine decode
+1133 → 914 ms over the login's 96 MB); A RECORD THE BOOK HOLDS IS NOT DECODED (`accept_fine`: a duplicate, the wire's
+16 m records after the disk's); THE FINE BOOK CHANGED IN PLACE (`hold_fine`: `Arc::make_mut`, a copy only while a reader
+shares it — a copy per tile grew with every tile a flight holds). FOUND: in the headless capture the HARVEST'S CAP binds
+(48 pieces a frame at the capture's ~70 ms frame ≈ 670 a second, the login's 460–720) — the window's frame lifts it
+(2 880 a second at 60 fps), so the capture's login times understate the builders; A/B comparisons stand. A RED TEST ON THE
+COMMITTED TREE registered (DEFERRED: `fine::tile`'s water round trip against B116's `level_where_full`). Tests: the cache's
+four, the gateway's held tile, the receiver's first book and in-place book, the lane's needs, the coder's equality.
+- 2026-10-22 — THE GPU FRAME READ BY THE GPU ITSELF, AND THE SKY LIGHT'S MAP HALVED (the speed work; NOT committed). A
+smaller vertex REFUTED first: an unread 16-byte attribute on every ground vertex (32 → 48 bytes, 2.64 → 3.58 GB held) left
+the GPU frame at 69.4 ms and the main pass at 33–35 ms (two runs each), so the vertex bytes are not the cost. THEN A METAL
+SYSTEM TRACE of the settled client at the walker's stand (`xctrace`, 4 s, 55 frames; headless 1284 × 720): the main
+pass's VERTEX stage 27 ms a frame and its fragment stage 15; and the engine's sky-light probe (`AtmosphereEnvironmentMapLight`
+→ `GeneratedEnvironmentMapLight`, filtered EVERY FRAME: the radiance mips by importance sampling, the irradiance by 1 024
+samples a texel from the cube's full-size level) ~20 ms a frame of compute that overlaps the rendering only a quarter of
+its time — a cost the per-pass clock never showed. BUILT: the map's edge 256 a face (`sky::ENV_MAP_PX`; the engine's
+default 512; `VD_SKY_ENV_PX` stays the knob). MEASURED (`VD_GPU_CLOCK=passes`): the GPU frame 68.2 ms at 512, 57.3 / 56.8 ms
+at 256 (the knob, then the default), 51.7 ms at 128; the picture against 512 none past one level (1.8 % of the pixels by
+one at 256, 3.6 % at 128: the 8-bit rounding). 128 NOT taken: the stand holds no water, and the sea reads the map through
+its GGX lobe; the water's reflection at 256 is reasoned (a lobe many texels wide at either size, a cloudless sky), not
+pictured. The vertex stage stays the frame's largest part: the tier rule's vertices (DEFERRED, the owner's call).

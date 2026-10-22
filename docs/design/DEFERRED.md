@@ -3029,6 +3029,32 @@ honesty-hole class [[D-31]]/[[D-32]]/[[D-38]] closed). Ledgered here so each lan
 - **When / proper:** **P2/P3/P7** — P2 must ensure the saga does not assume a stable connection;
   gateway-adoption fence-CAS at P3; full reconnect-without-replay at P7.
 - **Source:** the roadmap + P1.5 foundation audit.
+- 🟩 **A CLIENT RESTARTED UNDER THE SAME NODE ID CAN BE STARVED FOR GOOD (seen 2026-10-20 and 2026-10-21, the speed
+  work's login A/B on slot 8; a PLAYER-FACING defect: the loading screen never goes). ★ CURED 2026-10-21 (the speed work,
+  `crates/io-prod/src/mesh.rs`, `succeeded_by_newer`):** the CAUSE measured by a mesh test
+  (`a_superseded_lane_never_replays_the_dead_process_window_into_its_successor`: a dial-in process dies silently with a
+  reply window in flight, a successor dials in) — the superseded learned lane bounced `NodeUnreachable` for the node
+  (its window was not empty) BEFORE it asked whether it was superseded, and the gateway ends the session of a node
+  named unreachable, which by then can be the successor's; and its redial adopted whatever connection the learned
+  table held, the successor's included, replaying the dead process's frames into it. Now a learned lane carries the
+  incarnation it answers: a lane whose peer has a strictly newer incarnation retires without a word (no bounce, no
+  replay), and a redial adopts only its own process's connection; an equal incarnation keeps today's rules. MEASURED
+  (`restart_stress.sh`: a headless client killed with SIGKILL while served, a new process 2, 6 or 12 s later, fine tiles
+  within 25 s): the old gateway 1 starved of 9, the cured one 0 of 39. The account before
+  the cure, kept: Three of seven measured
+  logins, each a new client process on agent 0 (node 100) started 12 s after the previous one was killed WHILE the
+  gateway was serving it its tiles, received the scene but no artifact part at all for minutes (0 tiles, 0 pieces;
+  `ARTIFACT MISMATCH … held=None` every 10 s). The gateway's log from the new login's first frame on: `reliable retry
+  buffer FULL (4194287 bytes) … shedding a new 32793-byte send`, 66 a second while the serve ran, then 5 a second (the
+  window's 3.5 KB sends and the 10-byte ones) for as long as the client lived, never draining — the serve stayed in
+  its re-drive hold. Not reproduced on demand: three probes (5 s and 12 s gaps, a headless client and a capture client)
+  logged in clean. SUSPECT (code read, NOT measured): a learned (dial-in) lane whose write fails re-reads the learned
+  table on its redial (`mesh.rs` `connect`, `ConnSource::Learned`) and so can pick up the NEW process's connection and
+  replay the dead process's window into it, or keep listening on the old connection's ack watch, while
+  `lane_is_current` / `peer_superseded` retire a superseded lane only on the paths they guard. WHERE:
+  `crates/io-prod/src/mesh.rs` (the learned lane's redial and supersede), `crates/connection-plane/src/gateway/
+  artifact.rs` (the serve's hold). WHEN: before players log in again behind a warm gateway; the cause measured first
+  (the lane's incarnation and the new process's dedup counters at the moment it starves).
 
 ### D-20 🟩 Gateway `TransferControl` consumer (replaced the `transfer_control_unhandled` counter)
 - **Landed (Slice 1c.2):** `on_transfer_control` consumes `InterShardFlow::Saga(TransferControl)` with per-
@@ -12339,6 +12365,37 @@ generation alone), so a body solves once per generation on a machine, not once p
       for two far planets still in their first solves — both CURED; at the old lake it now goes after 1 min 51 s – 3 min
       36 s, the last minutes spent on 17–40 pieces on the rough ground whose tiles have all landed, rebuilt at the lane's
       pace (`ChunkLane::upgrade`). WHEN: with the advance calculation; the rebuild pace with the loading speed.
+      ★ 2026-10-21 (THE LOADING SPEED, worktree `perf`, the status file's change log): at the walker's stand with its
+      tiles stored the ground is complete in 73–93 s against 149 s (the builders 45 % cheaper a piece with the same
+      bytes, the gateway's beat two megabytes, the request walk skipped while nothing changed); ANOTHER CAUSE OF A SCREEN
+      THAT NEVER WENT CURED (a covered stand-in the ring came to want stayed a stand-in for good; five logins of six with
+      the faster builders); and one FOUND, not cured — a client restarted quickly under its node id can be starved (D-11).
+      STILL OWED: the login is 121 MB at that stand against B86 item 8's 10–15 MB (99 MB of fine levels: the 128 m
+      level's full squares to ~300 km and the 16 m level's 90 tiles) — at 25 Mbit/s that is 39 s of delivery alone; the
+      gateway's pace a stated two megabytes a beat, never adapted to the link (a slower link sheds and re-drives).
+      ★ 2026-10-21 (evening): the need rule names a tile by its own cells and the reach's true margin (the status file):
+      a whole login 160 → 93–112 MB, every tile at ~26 s against ~38 s, the ground complete in 52–55 s against 58–61 s;
+      SEND-AHEAD (B86 item 4) BUILT in the gateway (views ahead along the eye's stated velocity, each view's needs after
+      the ones before), MODELLED (`chunk_bench --deliver-flight`: over stored ground no urgent piece ever lacks a 128 m
+      tile; from ~8 km/s the ruled pace holds the 16 m level behind, the lead trimming it), NOT FLOWN (no hull in the speed
+      worktree's slot): the owner's flight or a planted hull's headless flight owed. STILL OWED: ~100 MB against
+      10–15 MB — about 300 of the 128 m level's mid copies the stand names are behind its ridges (the client's skyline,
+      which a rule by distance cannot see), and a whole tile is ~2 bytes a sample (the coder's own share, unmeasured).
+    - 🟥 THE FINE TILES' CODER HAS NO RUN MODE (measured 2026-10-21 late, `chunk_bench --plane-census`): of a login's
+      96 MB of fine levels at the walker's stand the water-level planes are 8 MB, almost all of one value, and the wet
+      shares 18 MB, 85 % nought at the finest level — the adaptive Rice code (ruling B83) spends at least a bit a sample.
+      JPEG-LS's run mode (the same standard's other half) would take ~14 MB (15 %) off a login and the same share off a
+      flight's bytes. A record form both hosts read anew (PROTO_MINOR), the stored tiles transcoded at the send or at the
+      next fine version. WHEN: the owner's word (B83 ruled the coder).
+    - 🟥 A LOGIN WHOSE FINE DELIVERY STALLED (seen once in five, 2026-10-21 evening, the new need rule): from 20 s the
+      client's fine tiles trickled (4 147 → 4 260 in 35 s) and the ground completed on the 128 m level with the 16 m
+      level's mid copies never come; four logins before and after on the same binaries took every tile by 26 s. Cause
+      NOT MEASURED (the cluster's logs went with it); the speed work's A/B now keeps them. WHEN: the next time it shows.
+    - 🟥 A PROXY LARGER THAN THE REACH'S MARGIN (2026-10-21 evening): a session inside a realm is viewed from that realm's
+      centre (SL7, B88), and the fine reach now carries only what a chunk reads past the ask edge — a parent group, 0.8 km
+      at the 16 m level's finest rung, 8.7 km at the 128 m level's — where it carried a whole fine tile (64 km). A hull's
+      few tens of metres sit well inside it; a realm larger than that standing proxy (a big station) would read its far
+      edge's finest level late. WHEN: with the first realm that size (its extent added to its sessions' reach).
     - 🟥 ONE MISSING ROW RELEASES A REALM'S GROUND (seen 2026-10-18): under load (four capture clients and a nine-core
       test; several shards over their tick budget) one frame's scene held no row for the client's own planet, so the
       terrain forgot the ladder ("the terrain forgets a realm's ladder") and released 1 271 + 896 pieces; the ground came
@@ -12448,7 +12505,52 @@ generation alone), so a body solves once per generation on a machine, not once p
   (B86 items 4 and 6) shorten it.
 - 🟥 **THE FRAME COST AND THE SOLVE'S PACE** with the 16 m level live (more chunks at rungs 0–6 rebuilt on landing; a 16 m
   tile 3.7 s on one thread): unmeasured.
-- 🟥 **THE DISK CACHE AND THE ADVANCE CALCULATION** (B86 items 6–7) cover the 16 m level too.
+- 🟥 **A RED TEST ON THE COMMITTED TREE (found 2026-10-22 by the speed work, NOT caused by it):**
+  `vd_terrain::fine::tile::tests::a_water_record_carries_its_planes_back_and_its_means_count_the_water` fails at its
+  round trip (`tile.rs:781`) with the committed coder as with the speed work's: its expected levels keep the lake's level
+  100 in the coarse copies where the share is not full (the coarsest 66 of 255), and the decoder's `level_where_full`
+  (B116 part 1) writes MISSING there. The test's expectation predates the rule; its owner decides whether the expectation
+  or the rule is meant.
+- 🟨 **THE PLAYER'S DISK CACHE (B86 item 7) BUILT 2026-10-22 (the speed work, NOT committed); THE ADVANCE CALCULATION (item 6)
+  NOT.** `vd_bins::disk_cache`, beside the client's transport: every artifact part and every fine record (128 m and 16 m)
+  the gateway relays is kept on disk under the artifact's digest and the two fine levels' input words. A head the disk
+  holds is followed in the stream by that artifact's own parts; the FINE records are read BY NEED — the renderer states
+  its eyes per body (`vd_client::artifact_book::FineEye`), the cache names their tiles by the one call
+  (`fine_needs_of_head`, the gateway's and the shard's; the lane's banded body names the same tiles, a test) and reads the
+  records that bring each to its level, coarse first, 1 MiB a step (`READ_BYTES_A_STEP`), a tile whose wire record is on
+  its way held back. The gateway counts a 128 m tile the client states it holds as served (`client.rs`, `FineHeld`).
+  MEASURED: the first build (all at the head) held the network thread 2.9 s in one step and would have pulled every tile
+  ever kept for a body seen far away — cured by the read by need: cold 50.5 s, warm 38.3–40.3 s, 3–5 slow steps of the
+  network thread at 1 MiB a step (24–27 at 2 MiB), the pictures the same. OWED: THE DEFAULT BOUND, the owner's word (stated 2 GiB, `VD_FINE_CACHE_MB`, `VD_FINE_CACHE_DIR`); the 16 m
+  tiles are read from the disk but still sent (their acknowledgement is the SL6 ask above); a headless client states no
+  eyes and reads only the artifacts' parts.
+- 🟥 **THE 16 m GROUND BREAKS THE CURVE STEP'S PREMISE (measured 2026-10-21, the speed work, `chunk_bench --curve-census`).**
+  `ladder_view::curve_step_m` bounds a handover's step by the law's slope (tan 35° × 1.5) and bend; on the walker's
+  stand's 56 whole 16 m tiles 10.7 % of the 16 m steps are steeper than tan 35° (the steepest 5.78) and the second
+  differences reach 31 m against the bound's 22.4 m (the 16 m ground is the drawn 128 m ground plus the law's detail,
+  B96, and the sum is not under the law's own threshold). Inert today: rungs 2–3 hand over by the tier rule, which is
+  nearer than the bound's floor, and rungs 0–1 are not drawn. WHEN: before any rung under 4 hands over by the bound
+  again (a per-tile bound from the tile's own numbers, or the bound read from the drawn ground).
+- 🟥 **THE GROUND'S VERTICES ARE THE FRAME (measured 2026-10-21, the speed work; the status file's change log).** At the
+  walker's stand 15 252 pieces, 59 M vertices held; the GPU's main pass ~0.3 ms a million vertices over ~17 ms fixed, and
+  the window's reconstruction pays the vertices again in its depth prepass (~14 ms). Only 802 of 9 559 drawn pieces stand
+  nearer than where their own handover step is under the ladder's tolerance: the tier rule (T7 rule 3, one cell a pixel)
+  holds the rest, and it buys the look (a reference pixel ×2 softens the mountains' creases: 17 % of the pixels by more
+  than 8 levels). WHEN: the owner's call — the tier rule as it stands, a coarser handover, or the shading detail moved
+  into a texture or normal map so the vertices can go without the look (the look's own step, B99 "the look after").
+  ★ A SMALLER VERTEX WOULD NOT HELP (MEASURED 2026-10-22): an unread 16-byte attribute on every ground vertex (32 → 48
+  bytes, 2.64 → 3.58 GB held) left the GPU frame at 69.4 ms and the main pass at 33–35 ms (two runs each) — the vertex
+  bytes are not the cost, so packing the position or the height buys nothing. A METAL TRACE (2026-10-22) puts the main
+  pass's vertex stage at 27 ms a frame (its fragment stage 15) — the stage the tier rule's vertices feed; the sky light's
+  per-frame probe (~20 ms of compute) was halved by its map's edge (256, `sky::ENV_MAP_PX`: the GPU frame 68 → 57 ms).
+- 🟨 **THE SKY LIGHT IS FILTERED EVERY FRAME (2026-10-22, the speed work).** The engine's `GeneratedEnvironmentMapLight`
+  re-filters the sky's cube each frame though the sky moves slowly; its irradiance reads 1 024 samples a texel from the
+  cube's full-size level. At 256 a face it still costs ~10 ms of compute a frame (the trace's share, halved). A cure that
+  keeps the look exactly: filter only when the cube's inputs moved (the sun's direction, the eye's place in the air, the
+  medium), or read the irradiance from a matching coarser level (filtered importance sampling) — both changes to the
+  vendored engine (`vendor/bevy_pbr`, PATCH.md), each measured against the picture first. TRIED AND TAKEN OUT: the
+  irradiance read at each sample's matching level saved 2 ms of the 56.8 ms frame and moved 8.8 % of the pixels by one
+  level. The water's reflection at 256 is reasoned, not pictured: judged at a stand with water when one is flown.
 - 🟨 **THE PER-FRAME UPGRADE CHECK (2026-10-14).** Every frame the client asked every chunk on a coarser ground again
   whether its tiles had landed (the field choice rebuilt for the chunk and its parents, twice). With the 16 m level many
   thousands of chunks wait on the 128 m ground, and the first window on the 16 m level ran 0.5–3 s a frame with one frame

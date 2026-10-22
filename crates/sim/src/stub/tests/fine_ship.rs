@@ -43,9 +43,11 @@ impl FineTiles for Stated {
     }
     fn want(&self, _dir: [f64; 3], radial_m: f64) -> Vec<(FineName, u8)> {
         assert!(radial_m > 0.0, "{radial_m}");
+        // A view 2.4 to 3 km out reads the second tile one level finer (a gateway's view ahead, B86 item 4).
+        let ahead = (2_400.0..3_000.0).contains(&radial_m);
         vec![
             ((1, 2, 0, 0), self.need0.load(Ordering::SeqCst) as u8),
-            ((1, 2, 1, 0), 2),
+            ((1, 2, 1, 0), if ahead { 1 } else { 2 }),
             ((1, 2, 2, 0), 0),
         ]
     }
@@ -307,13 +309,23 @@ fn a_gateways_views_are_answered_to_its_realm_cache_and_lapse_with_the_keep_aliv
     let out = bulks(&at_next_tick(&mut rig, vec![]), &cache);
     assert_eq!((out.len(), out[0].clone()), (4, vec![0xF0, 0, 4, 0, 1]));
     assert!(held.lock().expect("the held list").contains(&(1, 2, 0, 0)));
-    // The views of a new beat replace the last's; the same tiles add nothing new.
+    // The views of a new beat replace the last's; the same tiles add nothing new, and a tile a later view reads finer is
+    // named again after the earlier view's needs (B86 item 4: a view ahead never moves the session's own).
     let _ = at_next_tick(&mut rig, vec![want(Some(2_000.0)), want(Some(2_500.0))]);
     assert_eq!(
         rig.world.resource::<ArtifactWants>().2[&GATEWAY]
             .views
             .len(),
         2
+    );
+    assert_eq!(
+        rig.world.resource::<ArtifactWants>().2[&GATEWAY].named,
+        vec![
+            ((1, 2, 0, 0), 0),
+            ((1, 2, 1, 0), 2),
+            ((1, 2, 2, 0), 0),
+            ((1, 2, 1, 0), 1)
+        ]
     );
     let _ = at_next_tick(&mut rig, vec![]);
     assert!(bulks(&at_next_tick(&mut rig, vec![]), &cache).is_empty());

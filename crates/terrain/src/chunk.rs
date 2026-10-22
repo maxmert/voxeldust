@@ -696,9 +696,40 @@ pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> 
         Vec::new()
     };
     let charter = charter_of(body, rung, CHUNK_EDGE);
+    // ★ EACH COLUMN'S OWN TUBES (the speed step, 2026-10-20): of the tubes reaching the chunk, those that can reach the
+    // column's cave band — a superset of every tube that opens one of its cells, so the hollow, the greatest over the
+    // list, is the same word. MEASURED before: every cell of the band paid every tube of the chunk, 10 % of a build.
+    let column_tubes: Vec<Vec<Tube>> = if tubes.is_empty() {
+        Vec::new()
+    } else {
+        column
+            .columns
+            .iter()
+            .map(|&(dir, h, _)| tubes_near_column(&tubes, dir, h, &charter))
+            .collect()
+    };
     let mut cells = Vec::with_capacity(CHUNK_CELLS);
+    // ★ A LAYER OVER EVERY SURFACE, OR UNDER EVERY SURFACE AND REACH, IS FILLED BY THE CHUNK'S OWN SKIP RULE ([`generate_in`]:
+    // the speed work, 2026-10-21), one radial layer at a time — the same inequality on the layer's own corners, so the
+    // same bytes the cell pass writes (the generator's identity pin and the chunk bench's hashes hold). MEASURED before:
+    // a chunk the surface crosses evaluated every cell of its 62 layers, most of them clear air or bedrock.
+    let half_cell = (cell_steps(rung) << LENGTH_BITS) >> 1;
+    let reach = reach_steps(body, rung);
     let mut c = 0;
     while c < CHUNK_EDGE {
+        let k = k0 + c as i32;
+        let above = corner_radius(body, k, rung) - half_cell > column.highest;
+        let below = corner_radius(body, k + 1, rung) + half_cell < column.lowest - reach;
+        if above | below {
+            let cell = if above {
+                above_surface_cell(&charter, cell_radius(body, k, rung))
+            } else {
+                below_surface_cell(&charter)
+            };
+            cells.extend(std::iter::repeat_n(cell, CHUNK_EDGE * CHUNK_EDGE));
+            c += 1;
+            continue;
+        }
         let r_steps = Gi::new(body.ladder.cell_radius_steps(k0 + c as i32, rung));
         let r = r_steps << LENGTH_BITS;
         let mut b = 0;
@@ -730,7 +761,9 @@ pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> 
                         province,
                     },
                     value,
-                    &tubes,
+                    column_tubes
+                        .get(b * CHUNK_EDGE + a)
+                        .map_or(&tubes[..], Vec::as_slice),
                 ));
                 a += 1;
             }
@@ -743,6 +776,32 @@ pub fn cell_pass(body: &BodyDefinition, column: &ColumnField, key: ChunkKey) -> 
         cells,
         how: How::Evaluated,
     }
+}
+
+/// How far past a tube's radius its box is widened for [`tubes_near_column`], in gap steps: the projection's rounding in
+/// [`Tube::distance2_steps`] moves the nearest point by a few steps at most; half a metre holds it many times over.
+const TUBE_BOX_MARGIN_STEPS: i64 = STEPS_PER_M >> 1;
+
+/// The tubes of `tubes` whose segment, widened by its radius and [`TUBE_BOX_MARGIN_STEPS`], meets the box of the cave
+/// band of the column at `dir` with its surface at `h` (gap steps at [`LENGTH_BITS`]): the cells whose depth the charter
+/// carves lie on the column's radial between the band's two radii, and a point along a radial moves monotonically in
+/// every axis, so the band's two ends span its box. A tube whose widened box misses it is farther than its radius from
+/// every such cell and opens none of them.
+fn tubes_near_column(tubes: &[Tube], dir: [Gi; 3], h: Gi, charter: &CellCharter) -> Vec<Tube> {
+    let low = point_at(dir, (h - charter.cave_max) >> LENGTH_BITS);
+    let high = point_at(dir, ((h - charter.cave_min) >> LENGTH_BITS) + Gi::ONE);
+    tubes
+        .iter()
+        .filter(|t| {
+            let reach = t.radius_steps + Gi::new(TUBE_BOX_MARGIN_STEPS);
+            (0..3).all(|k| {
+                let (c_lo, c_hi) = (lesser(low[k], high[k]), greater(low[k], high[k]));
+                let (t_lo, t_hi) = (lesser(t.start[k], t.end[k]), greater(t.start[k], t.end[k]));
+                (c_hi >= t_lo - reach) & (c_lo <= t_hi + reach)
+            })
+        })
+        .copied()
+        .collect()
 }
 
 /// A box of cavern nodes on ONE face's global node grid: the nodes from `node0` over `dims`, each
@@ -1711,7 +1770,7 @@ mod tests {
     #[test]
     fn two_neighbours_agree_on_their_shared_column_under_the_artifact() {
         use crate::home::{HOME_SYSTEM_AGE_YR, home_moon, home_moon_solve_words};
-        use crate::lattice::{HALO, SampleBox, box_setup};
+        use crate::lattice::{HALO, SampleBox, box_columns};
         use crate::solve::Schedule;
         let moon = home_moon();
         let lattice = moon.macro_lattice().expect("a lattice");
@@ -1740,8 +1799,8 @@ mod tests {
                 column_field(&moon, Some(field), Face::PosZ, rung, x, y).expect("columns");
             let right_columns =
                 column_field(&moon, Some(field), Face::PosZ, rung, x + 1, y).expect("columns");
-            let left = box_setup(&moon, Some(field), key(x), &left_columns).expect("a box");
-            let right = box_setup(&moon, Some(field), key(x + 1), &right_columns).expect("a box");
+            let left = box_columns(&moon, Some(field), key(x), &left_columns).expect("a box");
+            let right = box_columns(&moon, Some(field), key(x + 1), &right_columns).expect("a box");
             let mut b = -HALO;
             while b <= edge {
                 let l = SampleBox::column_index(edge, b);

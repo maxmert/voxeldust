@@ -49,16 +49,96 @@ fn fine_levels(level: u8) -> u8 {
     vd_terrain::fine::level::FineLevel::from_id(level).map_or(0, |l| l.mean_levels() as u8 + 1)
 }
 
-/// How many artifact bytes one beat may carry to one client, over every realm it draws: a
-/// megabyte a beat (thirty-two parts of 32 KB), the sky's own pace — a pace, never a cap. A beat
-/// sends while any of it is left, so one part larger than what is left still goes, and every beat
-/// with something due sends at least one part.
+/// How many artifact bytes one beat may carry to one client, over every realm it draws: two and a
+/// half megabytes a beat (eighty parts of 32 KB), five a second at the half-second beat — ruling B86
+/// item 8's stated pace, "~5 MiB/s a session", under the transport's four-megabyte retry buffer — a
+/// pace, never a cap. A beat sends while any of it is left, so one part larger than what is left still
+/// goes, and every beat with something due sends at least one part.
 ///
 /// ★ ONE BUDGET PER CLIENT (2026-09-27, the solved-world walk): the budget was thirty-two parts for
 /// EACH REALM, so a pilot who logged in while the gateway held five planets' whole artifacts was
 /// sent about five megabytes in one half-second beat against the transport's four-megabyte retry
 /// buffer; 452 sends were shed, and three far planets' pyramids were never whole for that pilot.
-pub(crate) const ARTIFACT_BYTES_PER_BEAT: usize = 32 * 32 * 1024;
+///
+/// ★ TWO MEGABYTES, NOT ONE (2026-10-21, the speed work): the shard answers the gateway at its own
+/// stated pace (`vd_sim::stub::fine_ship::FINE_BYTES_PER_TICK`, ruling B86 item 8's ~5 MiB a second
+/// at twenty ticks), and a megabyte a beat handed a client two megabytes a second of it. MEASURED at
+/// the walker's stand 3.2 km over the home belt: a login is 121 MB (99 MB of fine levels: 240 tiles of
+/// the 128 m level, 59 MB, and 90 of the 16 m level, 40 MB), so the ground waited about a minute on
+/// the beat alone, and every piece built before its tiles landed was built twice. MEASURED after (the
+/// same stand, a warm planet, two logins each): every tile landed at 44 s against 82 s, the ground was
+/// complete at 81–95 s against 97–105 s, 3 400–3 600 pieces were built on the rough ground against
+/// 4 300–4 600, and the transport shed nothing.
+///
+/// ★ THE RULED FIVE, NOT FOUR (2026-10-21, the speed work): with the pieces built on the newest ground
+/// the login waited on the tiles alone — every tile at 44 s, the ground complete 16–30 s after.
+pub(crate) const ARTIFACT_BYTES_PER_BEAT: usize = 80 * 32 * 1024;
+
+/// ★ ONE SESSION'S FINE LEVELS OF ONE REALM, THIS BEAT: the levels `needs` names that the session lacks (`sent`: each
+/// tile's coarsest level not sent yet, by tile), from the realm's cache `fine` — the nearest tile first, each tile's levels
+/// the coarsest first down to the finest it reads; a level not cached yet waits with every finer level of its tile, and
+/// the session draws the coarser ones meanwhile. Each part goes to `send`; returns the budget left of `budget` (a part
+/// that starts inside it still goes). The nearest tile whole first, as the shard answers them (`vd_sim::stub::fine_ship`):
+/// most pieces are near and read the near tiles' finest levels. MEASURED against the far copies of every tile first (the
+/// coarser rung first, the client's own build order; 2026-10-21, the walker's stand, three logins): 5 300–7 000 pieces
+/// built on the rough ground against 3 400–3 600, and the ground complete at 97–103 s against 75–85 s.
+///
+/// **Example.** Two tiles of the 128 m level, the near one read whole and the far one down to its level 3, every level
+/// cached: levels 5 to 0 of the near tile, then levels 5, 4 and 3 of the far one.
+pub(crate) fn serve_fine(
+    needs: &[(FineTile, u8)],
+    sent: &mut BTreeMap<FineTile, u8>,
+    fine: &BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
+    mut budget: usize,
+    send: &mut dyn FnMut(&[u8]),
+) -> usize {
+    for &(tile, need) in needs {
+        let mut held = sent
+            .get(&tile)
+            .copied()
+            .unwrap_or_else(|| fine_levels(tile.0));
+        while (budget > 0) & (held > need) {
+            let Some(record) = fine.get(&(tile, held - 1)) else {
+                break;
+            };
+            for bytes in record {
+                send(bytes);
+                budget = budget.saturating_sub(bytes.len());
+            }
+            held -= 1;
+            sent.insert(tile, held);
+        }
+        if budget == 0 {
+            break;
+        }
+    }
+    budget
+}
+
+/// ★ SEVERAL VIEWS' FINE NEEDS AS ONE LIST (ruling B86 item 4), as the realm's shard lists a gateway's views of one beat
+/// (`vd_sim::stub::fine_ship`): each view's needs after the views before it — a tile again only where a later view reads
+/// it at a finer level than the earlier ones named, so a view ahead never moves a need of the session's own view. The
+/// serve takes the list in order, each tile's levels down to each entry's ([`serve_fine`]).
+///
+/// MEASURED (`chunk_bench --deliver-flight`, the gateway's beat and budget, every tile stored, a second of latency): with
+/// each tile at its first place and its finest level, a view ahead that read a tile whole pulled the whole tile in front
+/// of the session's own needs — at 8 km/s 299 urgent pieces lacked their 16 m tiles against 13 with no lead. Appended,
+/// none at 8 km/s, 720 against 854 at 10 km/s; below 6 km/s nothing lacks either way.
+///
+/// **Example.** The session's own view reads a tile at level 3 and the view ahead reads it whole: the tile stands at level
+/// 3 where the session's view put it, and again, whole, after the session's own needs.
+pub(crate) fn merge_needs(needs: impl Iterator<Item = (FineTile, u8)>) -> Vec<(FineTile, u8)> {
+    let mut order: Vec<(FineTile, u8)> = Vec::new();
+    let mut finest: BTreeMap<FineTile, u8> = BTreeMap::new();
+    for (tile, level) in needs {
+        let finer = finest.get(&tile).is_none_or(|&was| level < was);
+        if finer {
+            finest.insert(tile, level);
+            order.push((tile, level));
+        }
+    }
+    order
+}
 
 /// ★ WHAT A SHED DOES TO A SESSION'S SERVE THIS BEAT ([`super::session::ArtifactRedrive`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,7 +539,9 @@ pub(crate) fn cache_artifact_part(
 /// it ([`SessionEye`](super::session::SessionEye)), and the view goes back to that realm alone — and the origin's centre
 /// for every other realm: a session inside a hull is placed by the hull (SL7: an occupied realm stands in for whoever
 /// is inside it; SL2: no occupant pose enters another realm). The proxy's error is the origin's own size, and the
-/// fine reach carries one fine tile (eight 8 km nodes) past its edge. `None` until the avatar is read, for an eye at a
+/// fine reach carries a parent group of each rung's chunks past its ask edge (`vd_terrain::artifact::fine_needs`: 0.8 km
+/// at the 16 m level's finest rung, 8.7 km at the 128 m level's — a hull's few tens of metres well inside it; a realm
+/// larger than that standing proxy is registered in DEFERRED). `None` until the avatar is read, for an eye at a
 /// centre, and for a length that is not a number — a diverged shard may state a non-finite pose, and a NaN reach names
 /// every tile.
 ///
@@ -493,21 +575,145 @@ pub(crate) fn session_view(session: &Session, realm: RealmId) -> Option<Artifact
     })
 }
 
-/// ★ THE AVATAR IN A FRAME'S BODY (ruling B88): the realm whose frame it stands in and its metres from that realm's
-/// centre, read off the snapshot body the realm's shard sent this gateway for the session's client. The body is
-/// decoded at most once per frame (`decoded`), and only when a session behind it wants its eye; a body that does not
-/// decode, does not hold the avatar or states a position that is not a number gives nothing.
+/// ★ THE AVATAR IN A FRAME'S BODY (ruling B88): the realm whose frame it stands in, its metres from that realm's centre
+/// and ★ its velocity there (ruling B86 item 4; zero where the frame states none that is a number), read off the snapshot
+/// body the realm's shard sent this gateway for the session's client. The body is decoded at most once per frame
+/// (`decoded`), and only when a session behind it wants its eye; a body that does not decode, does not hold the avatar or
+/// states a position that is not a number gives nothing.
 pub(crate) fn avatar_at(
     decoded: &mut Option<Option<SnapshotDatagram>>,
     body: &[u8],
     entity: EntityId,
-) -> Option<(RealmId, [f64; 3])> {
+) -> Option<(RealmId, [f64; 3], [f64; 3])> {
     let snapshot = decoded
         .get_or_insert_with(|| postcard::from_bytes::<SnapshotDatagram>(body).ok())
         .as_ref()?;
     let pose = &snapshot.entities.iter().find(|e| e.entity == entity)?.pose;
     let at = pose.pos.delta_m(LatticePos::ORIGIN, pose.frame.tier());
-    at.is_finite().then(|| (pose.frame.realm(), at.to_array()))
+    let vel = if pose.vel.is_finite() {
+        pose.vel
+    } else {
+        DVec3::ZERO
+    };
+    at.is_finite()
+        .then(|| (pose.frame.realm(), at.to_array(), vel.to_array()))
+}
+
+/// ★ THE EYE'S VELOCITY IN A DRAWN REALM'S FRAME (ruling B86 item 4; SL7: the parent authors its children's velocity,
+/// so warming ahead needs nothing told to it), by the one formula of [`session_view`]: in the realm the session stands in,
+/// the avatar's own as that realm's snapshot states it; in every other realm, the session's realm's centre moving against
+/// that realm's row — the row's velocity in the picture's frame, reversed and turned into the realm's. Zero where nothing
+/// states it, and for a velocity that is not a number.
+///
+/// **Example.** A pilot's hull crosses the home belt at 8 km/s: the planet's row in the hull's picture moves at 8 km/s the
+/// other way, so the eye moves at 8 km/s over the planet, and its tiles are asked ahead along that line.
+pub(crate) fn session_motion(session: &Session, realm: RealmId) -> DVec3 {
+    let vel = if session.shadow.origin == Some(realm) {
+        match session.eye.at {
+            Some((stated_in, _)) if stated_in == realm => DVec3::from_array(session.eye.vel),
+            _ => DVec3::ZERO,
+        }
+    } else {
+        session
+            .shadow
+            .drawn_rows()
+            .find(|r| r.realm == realm)
+            .map_or(DVec3::ZERO, |row| row.pose.orient.inverse() * -row.pose.vel)
+    };
+    if vel.is_finite() { vel } else { DVec3::ZERO }
+}
+
+/// ★ THE VIEWS AHEAD (ruling B86 item 4, [`super::FineLead`]): where an eye at `view` moving at `vel` (metres a second, in
+/// the realm's frame) will stand over the lead — one view every `step_m` along that line (the least reach of the view's
+/// fine levels, so their reaches meet), at most `views_max`, spread evenly along the whole line when it needs more — the
+/// nearest first. None for an eye that moves less than one step over the lead, a step that is not a length, and none at a
+/// point at the realm's centre.
+///
+/// **Example.** A hull 3 km over the home belt at 8 km/s, a lead of 4 s, the 16 m level reaching 16 km: views 16 and 32 km
+/// ahead.
+pub(crate) fn lead_views(
+    view: ArtifactView,
+    vel: DVec3,
+    lead: super::FineLead,
+    step_m: f64,
+) -> Vec<ArtifactView> {
+    let eye = DVec3::from_array(view.dir) * view.radial_m;
+    let ahead = vel * lead.lead_s;
+    let length = ahead.length();
+    let steps = length / step_m;
+    if !steps.is_finite() || steps < 1.0 || step_m <= 0.0 || lead.views_max == 0 {
+        return Vec::new();
+    }
+    let count = (steps.ceil() as usize).min(lead.views_max);
+    (1..=count)
+        .filter_map(|i| {
+            let at = eye + ahead * (i as f64 / count as f64);
+            let radial_m = at.length();
+            (radial_m > 0.0).then(|| ArtifactView {
+                dir: (at / radial_m).to_array(),
+                radial_m,
+            })
+        })
+        .collect()
+}
+
+/// ★ THE VIEWS A SESSION STATES OF A DRAWN REALM THIS BEAT: its own ([`session_view`]) first, then the views ahead with its
+/// speed ([`lead_views`]) one `step_m` apart where the realm's fine levels name tiles (`None`: no views ahead); none until
+/// its own view stands.
+pub(crate) fn session_views(
+    session: &Session,
+    realm: RealmId,
+    lead: super::FineLead,
+    step_m: Option<f64>,
+) -> Vec<ArtifactView> {
+    session_view(session, realm).map_or_else(Vec::new, |view| {
+        let ahead = step_m.map_or_else(Vec::new, |step| {
+            lead_views(view, session_motion(session, realm), lead, step)
+        });
+        std::iter::once(view).chain(ahead).collect()
+    })
+}
+
+/// ★ EVERY SESSION'S VIEWS OF EVERY DRAWN REALM WHOSE ARTIFACT IS HELD AT ITS STATED DIGEST, THIS BEAT ([`session_views`]):
+/// the views ahead one least fine reach apart, read off the realm's look and the head's band.
+fn beat_views(
+    config: &GatewayConfig,
+    drawn: &BTreeMap<RealmId, [u64; 2]>,
+    sessions: &GatewaySessions,
+) -> BTreeMap<(vd_core::SessionId, RealmId), Vec<ArtifactView>> {
+    let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
+    let mut out = BTreeMap::new();
+    for (sid, session) in &sessions.by_session {
+        if !matches!(session.phase, SessionPhase::Active { .. }) {
+            continue;
+        }
+        for (realm, digest) in drawn {
+            let Some(cache) = sessions
+                .artifacts
+                .get(realm)
+                .filter(|c| c.digest == *digest)
+            else {
+                continue;
+            };
+            let step_m = session_view(session, *realm).and_then(|view| {
+                let bag = sessions
+                    .windows
+                    .values()
+                    .find_map(|w| w.ingest.look_of(*realm))?;
+                vd_terrain::artifact::fine_reach_least_of_head(
+                    &body_of_bag(bag)?,
+                    cache.band,
+                    view.radial_m,
+                    pixel_rad,
+                )
+            });
+            let views = session_views(session, *realm, config.fine_lead, step_m);
+            if !views.is_empty() {
+                out.insert((*sid, *realm), views);
+            }
+        }
+    }
+    out
 }
 
 /// The body a realm's look bag states, for the tile reach: its seed off the surface's frame, its
@@ -712,21 +918,16 @@ pub(crate) fn serve_artifacts(
     // ★ THE VIEWERS' TILE WANTS (the one tile path): for every session and every drawn realm
     // whose head is cached, the session's view of the realm goes to the realm's shard once a
     // beat; the shard answers the tiles the view reaches, each once per gateway.
+    // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): each session's own view, then its views ahead ([`beat_views`]) — the
+    // same views name what the shard answers, what this gateway keeps and what it serves the session.
+    let seen_by = beat_views(config, drawn, sessions);
     let mut views: Vec<(NodeId, RealmId, [u64; 2], ArtifactView)> = Vec::new();
-    for session in sessions.by_session.values() {
-        if !matches!(session.phase, SessionPhase::Active { .. }) {
+    for ((_, realm), seen) in &seen_by {
+        let (Some(cache), Some(digest)) = (sessions.artifacts.get(realm), drawn.get(realm)) else {
             continue;
-        }
-        for (realm, digest) in drawn {
-            let Some(cache) = sessions.artifacts.get(realm) else {
-                continue;
-            };
-            if cache.digest != *digest {
-                continue;
-            }
-            if let Some(view) = session_view(session, *realm) {
-                views.push((cache.shard, *realm, *digest, view));
-            }
+        };
+        for view in seen {
+            views.push((cache.shard, *realm, *digest, *view));
         }
     }
     for (shard, realm, digest, view) in views {
@@ -760,16 +961,24 @@ pub(crate) fn serve_artifacts(
             else {
                 continue;
             };
-            if let Some(view) = session_view(session, *realm)
+            if let Some(seen) = seen_by.get(&(*sid, *realm))
                 && let Some(bag) = sessions
                     .windows
                     .values()
                     .find_map(|w| w.ingest.look_of(*realm))
                 && let Some(body) = body_of_bag(bag)
             {
-                // Each fine level by the one call, in the shard's own order (`vd_bins::fine_source`): the 128 m tiles
-                // around the eye, then the 16 m tiles, then the rest of the 128 m ring.
-                let of = |level: vd_terrain::fine::level::FineLevel| -> Vec<(FineTile, u8)> {
+                // Each fine level by the one call, in the shard's own order (`vd_bins::fine_source`, ruling B95): the
+                // 128 m tiles nearest first, then the 16 m tiles nearest first — the coarser level first (the way-in
+                // design §4.1). ★ THE WHOLE 128 m RING BEFORE THE 16 m LEVEL (the speed work, 2026-10-21): the 128 m
+                // tiles stand under every rung from 7 up, the mid and far ground, where a missing tile leaves the rough
+                // 8 km ground and its steps; a missing 16 m tile leaves the 128 m ground under the near rungs. The
+                // gateway sent the 16 m tiles between the nine nearest 128 m tiles and the rest of the ring: in a fast
+                // flight the 16 m tiles a beat names (90 a stand, ~1.3 new a second for each km/s at 3 km up, 440 KB
+                // each) outgrow the beat's budget from ~8 km/s, and the 128 m ring behind them never came.
+                let of = |view: &ArtifactView,
+                          level: vd_terrain::fine::level::FineLevel|
+                 -> Vec<(FineTile, u8)> {
                     vd_terrain::artifact::fine_needs_of_head(
                         level,
                         &body,
@@ -782,14 +991,13 @@ pub(crate) fn serve_artifacts(
                     .map(|((f, tx, ty), k)| ((level.id(), f, tx, ty), k))
                     .collect()
                 };
-                let l1 = of(vd_terrain::fine::level::FineLevel::L1);
-                let near = l1.len().min(9);
-                let needs: Vec<(FineTile, u8)> = l1[..near]
-                    .iter()
-                    .copied()
-                    .chain(of(vd_terrain::fine::level::FineLevel::L2))
-                    .chain(l1[near..].iter().copied())
-                    .collect();
+                // ★ THE VIEWS LISTED AS THE SHARD LISTS THEM (`vd_sim::stub::fine_ship`, [`merge_needs`]): the session's
+                // own view first, then each view ahead's finer needs after it.
+                let needs = merge_needs(seen.iter().flat_map(|view| {
+                    of(view, vd_terrain::fine::level::FineLevel::L1)
+                        .into_iter()
+                        .chain(of(view, vd_terrain::fine::level::FineLevel::L2))
+                }));
                 fine_needs.insert((*sid, *realm), needs);
             }
         }
@@ -842,13 +1050,17 @@ pub(crate) fn serve_artifacts(
             // the terrain crate's own reach rule pick them out of the realm's cache. Example: a
             // pilot in orbit over the home planet reaches nine tiles; the gateway hands her as
             // many as the beat's megabyte holds, and the rest the next beat.
-            if let Some(view) = session_view(session, realm)
+            if let Some(seen) = seen_by.get(&(*sid, realm))
                 && let Some(bag) = windows.values().find_map(|w| w.ingest.look_of(realm))
                 && let Some(body) = body_of_bag(bag)
             {
                 let sent = session.artifact_tiles_sent.entry(realm).or_default();
-                let due: Vec<_> = tiles_in_reach(&body, cache.levels, view)
-                    .into_iter()
+                // The session's own view first, then the views ahead (ruling B86 item 4), each tile once.
+                let mut named: BTreeSet<(u8, u32, u32)> = BTreeSet::new();
+                let due: Vec<_> = seen
+                    .iter()
+                    .flat_map(|view| tiles_in_reach(&body, cache.levels, *view))
+                    .filter(|tile| named.insert(*tile))
                     .filter(|tile| !sent.contains(tile))
                     .filter_map(|tile| cache.tiles.get(&tile).map(|bytes| (tile, bytes)))
                     .collect();
@@ -946,42 +1158,24 @@ pub(crate) fn serve_artifacts(
             }
             // ★ THE FINE LEVELS BY THIS SESSION'S OWN DISTANCE (ruling B87), whatever realm it stands in: the nearest tile
             // first, each tile's levels the session lacks the coarsest first, from the realm's cache, in the beat's
-            // budget; a level not cached yet waits with every finer level of its tile, and the session draws the coarser
-            // ones meanwhile. Only to a session that reads them. The nearest tile whole first, as the shard answers them
-            // (`vd_sim::stub::fine_ship`): the near pieces the client builds first need its finest levels first.
+            // budget ([`serve_fine`]). Only to a session that reads them.
             if session.negotiated_minor >= FINE_MINOR
                 && let Some(needs) = fine_needs.get(&(*sid, realm))
             {
                 let named: BTreeSet<FineTile> = needs.iter().map(|(t, _)| *t).collect();
                 let sent = session.fine_sent.entry(realm).or_default();
                 sent.retain(|tile, _| named.contains(tile));
-                for &(tile, need) in needs {
-                    let mut held = sent
-                        .get(&tile)
-                        .copied()
-                        .unwrap_or_else(|| fine_levels(tile.0));
-                    while (budget > 0) & (held > need) {
-                        let Some(record) = cache.fine.get(&(tile, held - 1)) else {
-                            break;
-                        };
-                        for bytes in record {
-                            push_control(
-                                outbox,
-                                session.client,
-                                &ServerControlMsg::ArtifactPart {
-                                    bytes: bytes.clone(),
-                                },
-                            );
-                            stats.artifact_parts_served += 1;
-                            budget = budget.saturating_sub(bytes.len());
-                        }
-                        held -= 1;
-                        sent.insert(tile, held);
-                    }
-                    if budget == 0 {
-                        break;
-                    }
-                }
+                let client = session.client;
+                budget = serve_fine(needs, sent, &cache.fine, budget, &mut |bytes| {
+                    push_control(
+                        outbox,
+                        client,
+                        &ServerControlMsg::ArtifactPart {
+                            bytes: bytes.to_vec(),
+                        },
+                    );
+                    stats.artifact_parts_served += 1;
+                });
             }
         }
     }

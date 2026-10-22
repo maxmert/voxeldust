@@ -63,6 +63,162 @@ const DEFAULT_STEP_HZ: u32 = 20;
 /// ★ A core step longer than this is logged as slow (ruling B89): one step's own period at the default 20 Hz.
 const SLOW_CORE_STEP_MS: f64 = 50.0;
 
+/// ★ THE ARTIFACT RECORDER (the speed step's chunk bench, ruling B89 item 1: the measurement): with `VD_RECORD_ARTIFACT`
+/// naming a file, every artifact part the gateway delivers is appended to it as it lands — its length as four
+/// little-endian bytes, then the part's own bytes (`ServerControlMsg::ArtifactPart`, the gateway's relay, unread) — so the
+/// chunk bench (`crates/bins/examples/chunk_bench.rs`) builds the pieces of a login from exactly what that login held.
+/// Unset, the mesh's transport alone.
+///
+/// **Example.** `VD_RECORD_ARTIFACT=home.parts client --capture …` at the window stand writes the home planet's head, its
+/// pyramid, its tiles, its coast, its wind, its far lakes and every fine tile part the stand received.
+///
+/// ★ AND THE PLAYER'S DISK CACHE (ruling B86 item 7, `vd_bins::disk_cache`): every artifact part passes it; a head whose
+/// artifact the disk holds is followed in the stream by that artifact's parts, and each step the fine tiles the
+/// renderer's eyes read (`eyes`) come from the disk within the step's budget, after the wire's own messages — so the
+/// client holds them before the wire would have brought them. `VD_FINE_CACHE_DIR` names its place, `VD_FINE_CACHE_MB` its
+/// bound (0: off).
+struct RecordedTransport {
+    inner: MeshTransport,
+    out: Option<std::io::BufWriter<std::fs::File>>,
+    cache: Option<vd_bins::disk_cache::DiskCache>,
+    eyes: vd_client::artifact_book::FineEyes,
+    /// Whether the disk had reads planned at the last step (its catching up is logged once).
+    reading: bool,
+}
+
+impl RecordedTransport {
+    fn new(
+        inner: MeshTransport,
+        path: Option<String>,
+        cache: Option<vd_bins::disk_cache::DiskCache>,
+        eyes: vd_client::artifact_book::FineEyes,
+    ) -> Result<RecordedTransport, std::io::Error> {
+        let out = path
+            .map(|p| std::fs::File::create(p).map(std::io::BufWriter::new))
+            .transpose()?;
+        Ok(RecordedTransport {
+            inner,
+            out,
+            cache,
+            eyes,
+            reading: false,
+        })
+    }
+}
+
+/// One artifact part as the gateway's relay carries it, from the gateway.
+fn relayed(part: Vec<u8>) -> vd_sim::io::Inbound {
+    let encoded =
+        postcard::to_allocvec(&vd_wire::channels::ServerControlMsg::ArtifactPart { bytes: part })
+            .expect("closed wire enums serialize");
+    vd_sim::io::Inbound::Wire {
+        from: GATEWAY,
+        class: vd_sim::io::MsgClass::Control,
+        bytes: vd_sim::io::bytes(encoded),
+    }
+}
+
+impl vd_sim::io::Transport for RecordedTransport {
+    fn send_durable(
+        &mut self,
+        to: NodeId,
+        class: vd_sim::io::MsgClass,
+        bytes: vd_sim::io::Bytes,
+        durability: vd_sim::io::Durability,
+    ) -> Result<vd_core::MsgId, vd_sim::io::SendError> {
+        self.inner.send_durable(to, class, bytes, durability)
+    }
+
+    fn drain_inbound(&mut self) -> Vec<vd_sim::io::Inbound> {
+        use std::io::Write;
+        let mut inbound = self.inner.drain_inbound();
+        // ★ THE DISK CACHE: each artifact part passes it; an artifact's parts follow its head; then the step's fine
+        // records by the eyes' needs, after the wire's own messages.
+        if let Some(cache) = self.cache.as_mut() {
+            let mut with_disk = Vec::with_capacity(inbound.len());
+            for msg in inbound {
+                let back = match &msg {
+                    vd_sim::io::Inbound::Wire {
+                        class: vd_sim::io::MsgClass::Control,
+                        bytes,
+                        ..
+                    } => match postcard::from_bytes(bytes) {
+                        Ok(vd_wire::channels::ServerControlMsg::ArtifactPart { bytes: part }) => {
+                            cache.pass(&part)
+                        }
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+                with_disk.push(msg);
+                if !back.is_empty() {
+                    let bytes: usize = back.iter().map(Vec::len).sum();
+                    tracing::info!(
+                        parts = back.len(),
+                        bytes,
+                        "the disk cache reads back an artifact's parts behind its head (ruling B86 item 7)"
+                    );
+                    with_disk.extend(back.into_iter().map(relayed));
+                }
+            }
+            let eyes = std::mem::take(
+                &mut *self
+                    .eyes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            cache.plan_eyes(&eyes);
+            with_disk.extend(
+                cache
+                    .read_planned(vd_bins::disk_cache::READ_BYTES_A_STEP)
+                    .into_iter()
+                    .map(relayed),
+            );
+            let reading = cache.planned_len() > 0;
+            if self.reading & !reading {
+                let c = cache.counts();
+                tracing::info!(
+                    records = c.records_read,
+                    parts = c.parts_read,
+                    read_mb = c.read_bytes as f64 / 1e6,
+                    plans = c.plans,
+                    plan_ms = c.plan_ms,
+                    held_back = c.held_back,
+                    written = c.written,
+                    "the disk cache caught up with the eyes' needs (ruling B86 item 7)"
+                );
+            }
+            self.reading = reading;
+            inbound = with_disk;
+        }
+        if let Some(out) = self.out.as_mut() {
+            for msg in &inbound {
+                if let vd_sim::io::Inbound::Wire {
+                    class: vd_sim::io::MsgClass::Control,
+                    bytes,
+                    ..
+                } = msg
+                    && let Ok(vd_wire::channels::ServerControlMsg::ArtifactPart { bytes: part }) =
+                        postcard::from_bytes(bytes)
+                {
+                    let _ = out.write_all(&(part.len() as u32).to_le_bytes());
+                    let _ = out.write_all(&part);
+                }
+            }
+            let _ = out.flush();
+        }
+        inbound
+    }
+
+    fn local_id(&self) -> NodeId {
+        self.inner.local_id()
+    }
+
+    fn book_peer(&mut self, node: NodeId, ip: [u8; 16], port: u16) {
+        self.inner.book_peer(node, ip, port);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::init_tracing();
     let args = parse_args()?;
@@ -119,8 +275,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // an ask (SL6: a new field on the connection plane's own lane).
     let universe_seed: u64 = env.parse_or("VD_UNIVERSE_SEED", vd_physics::worldgen::HOME_SEED)?;
     let world = vd_bins::world_identity(universe_seed)?;
+    // ★ THE EYES FOR THE DISK CACHE (ruling B86 item 7): the renderer writes them, the transport reads them; a headless
+    // client writes none, and its disk cache reads back the artifacts' own parts alone.
+    let fine_eyes: vd_client::artifact_book::FineEyes = Arc::default();
     let core = ClientCore::new(
-        transport,
+        RecordedTransport::new(
+            transport,
+            env.string("VD_RECORD_ARTIFACT").ok(),
+            // ★ THE PLAYER'S DISK CACHE (ruling B86 item 7): its place and its bound are the player's settings.
+            env.string("VD_FINE_CACHE_DIR")
+                .ok()
+                .map(std::path::PathBuf::from)
+                .or_else(vd_bins::disk_cache::default_root)
+                .and_then(|root| {
+                    vd_bins::disk_cache::DiskCache::open(
+                        &root,
+                        env.parse_or("VD_FINE_CACHE_MB", vd_bins::disk_cache::DEFAULT_CACHE_MB)
+                            .unwrap_or(vd_bins::disk_cache::DEFAULT_CACHE_MB),
+                    )
+                }),
+            Arc::clone(&fine_eyes),
+        )?,
         GATEWAY,
         ticket,
         ClientInterpTuning::DEFAULT,
@@ -256,6 +431,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             camera_mode,
             star_probe,
             terrain_stamp,
+            Arc::clone(&fine_eyes),
             stamp_reads.clone(),
             started_at,
             args.step_hz,
@@ -298,6 +474,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             camera_mode,
             star_probe,
             terrain_stamp,
+            Arc::clone(&fine_eyes),
             stamp_reads.clone(),
             started_at,
             args.step_hz,
@@ -343,7 +520,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(feature = "render")]
 #[allow(clippy::too_many_arguments)]
 fn run_render(
-    core: ClientCore<MeshTransport>,
+    core: ClientCore<RecordedTransport>,
     command_rx: Receiver<InputAction>,
     command_tx: &SyncSender<InputAction>,
     published: Arc<ArcSwap<DevState>>,
@@ -356,6 +533,7 @@ fn run_render(
     camera_mode: Arc<std::sync::atomic::AtomicU8>,
     star_probe: Arc<std::sync::Mutex<Vec<vd_devproto::DevStarProbe>>>,
     terrain_stamp: Arc<std::sync::Mutex<Option<vd_devproto::DevTerrainStamp>>>,
+    fine_eyes: vd_client::artifact_book::FineEyes,
     stamp_reads: Arc<AtomicU64>,
     started_at: Instant,
     step_hz: u32,
@@ -426,6 +604,7 @@ fn run_render(
         camera_mode,
         star_probe,
         terrain_stamp,
+        fine_eyes,
         stamp_reads,
         stamp_period_s: 1.0 / f64::from(step_hz.max(1)),
         core_alive,
@@ -493,7 +672,7 @@ fn capture_run_dir(secs: u64, name: &str, agent_index: u64) -> std::path::PathBu
 /// computes its display cursor in this SAME timeline so motion stays continuous.
 #[allow(clippy::too_many_arguments)]
 fn run_client_loop(
-    mut core: ClientCore<MeshTransport>,
+    mut core: ClientCore<RecordedTransport>,
     commands: Receiver<InputAction>,
     published: Arc<ArcSwap<DevState>>,
     step_seq: Arc<AtomicU64>,

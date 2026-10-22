@@ -231,6 +231,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 max_sessions,
                 max_buffered_inputs,
             },
+            // ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): the stated lead.
+            fine_lead: vd_connection_plane::gateway::FineLead::STATED,
         },
     );
     let mut pacer = TickPacer::new(tick_hz);

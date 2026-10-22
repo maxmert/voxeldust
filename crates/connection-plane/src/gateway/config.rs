@@ -319,6 +319,39 @@ pub struct GatewayConfig {
     /// a mismatch is refused by name (`WorldRefused`) before anything is drawn. Computed by the
     /// composition root; a fixture states any two numbers.
     pub world: vd_terrain::WorldIdentity,
+    /// ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4): how far ahead of a session's eye its tiles are asked and served.
+    pub fine_lead: FineLead,
+}
+
+/// ★ SENT AHEAD WITH THE SPEED (ruling B86 item 4: "an occupant's reach grows with its closing speed"; the movement answers
+/// of 2026-08-27, item 2: grow the interest radius with the closing speed, never cap the speed). Besides a session's view of
+/// a drawn realm, the gateway states the views where its eye will stand over the next `lead_s` seconds if it keeps the
+/// velocity its picture states (the avatar's own, or the realm's row's — SL7: the parent authors the velocity, so warming
+/// ahead needs nothing told to it): one view every least reach of the view's fine levels along that line
+/// (`vd_terrain::artifact::fine_reach_least_of_head`, so their reaches meet), at most `views_max` of them (spread evenly
+/// along the whole line past that — a bound on the views a beat states, never on the speed). The realm's shard names,
+/// solves and answers each view's tiles by the one rule (ruling B87), the session's own view first; the gateway serves
+/// them the same way. An operational pace, stated once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FineLead {
+    /// How many seconds of the eye's own motion the tiles lead it by.
+    pub lead_s: f64,
+    /// The most views ahead a session states for one realm in one beat.
+    pub views_max: usize,
+}
+
+impl FineLead {
+    /// THE STATED LEAD: four seconds — the beat, the shard's answer and the client's build of a stored tile, with room — in
+    /// at most eight views.
+    pub const STATED: FineLead = FineLead {
+        lead_s: 4.0,
+        views_max: 8,
+    };
+    /// No lead: the session's own view alone.
+    pub const NONE: FineLead = FineLead {
+        lead_s: 0.0,
+        views_max: 0,
+    };
 }
 
 /// `VD_TRACE_REALM`'s value → the realm kind to trace; an unknown word is `None` (nothing traced,

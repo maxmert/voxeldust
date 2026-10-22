@@ -35,6 +35,15 @@ const SKY_ENV: &str = "VD_SKY";
 const SKY_MODE_ENV: &str = "VD_SKY_MODE";
 /// `VD_SKY_ENV_PX`: the sky-light environment map's edge, pixels.
 const SKY_ENV_PX_ENV: &str = "VD_SKY_ENV_PX";
+/// ★ THE SKY-LIGHT MAP'S EDGE: 256 pixels a face (the speed work, 2026-10-22; the engine's own default is 512). The engine
+/// draws the air into this cube and filters it into the ground's and the water's sky light EVERY FRAME (the radiance mips
+/// by importance sampling, the irradiance by 1 024 samples a texel), and that compute runs beside little else on the
+/// GPU. MEASURED at the walker's stand under a low sun (4.5° up), the GPU frame (`VD_GPU_CLOCK=passes`, headless
+/// 1284 × 720): 68.2 ms at 512, 57.3 ms at 256, 51.7 ms at 128; the picture against 512: no pixel past one level at 256
+/// (1.8 % of the pixels by one level, the 8-bit rounding) and at 128 (3.6 %). The cloudless sky is smooth at a texel of
+/// either size, and the water reads the map through its GGX lobe at the sea's roughness (perceptual ~0.45), many texels
+/// wide at both; 128 is not taken while the water's reflection is unjudged in a picture.
+const ENV_MAP_PX: u32 = 256;
 /// ★ `VD_SKY_FLAT=1`: THE CONTROL (design §3.3, G-SKY-CONTROL) — the planet centre as upstream Bevy
 /// fixes it, `(0, −R, 0)` under the world origin, so the unpatched reading can be measured against
 /// the patched one from the same stand. A measurement knob, never a mode anybody flies.
@@ -62,11 +71,7 @@ impl SkyConfig {
         SkyConfig {
             enabled: env_or(SKY_ENV, 1u8) != 0,
             raymarched: mode != "lut",
-            // The engine's own default edge, read rather than typed.
-            env_map_px: env_or(
-                SKY_ENV_PX_ENV,
-                AtmosphereEnvironmentMapLight::default().size.x,
-            ),
+            env_map_px: env_or(SKY_ENV_PX_ENV, ENV_MAP_PX),
             flat: env_or(SKY_FLAT_ENV, 0u8) != 0,
             pick_hold: std::env::var(SKY_PICK_ENV)
                 .ok()

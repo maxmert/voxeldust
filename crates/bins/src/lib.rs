@@ -21,6 +21,7 @@ pub mod artifact_file;
 pub mod artifact_source;
 pub mod artifact_store;
 pub mod artifact_worker;
+pub mod disk_cache;
 pub mod fine_source;
 pub mod ground;
 // ★ THE SOLVE'S CLASS (ruling B91): a solve thread lowers its own scheduling class below the tick and the window.

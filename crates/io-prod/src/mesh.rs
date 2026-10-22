@@ -118,7 +118,8 @@ type PeerTopology = Arc<ArcSwap<BTreeMap<NodeId, SocketAddr>>>;
 /// ack_egress are already owned by that connection's `serve_connection`).
 enum ConnSource {
     Dial(PeerTopology),
-    Learned(LearnedPeers),
+    /// The learned table, and the incarnation of the process this lane was spawned to answer.
+    Learned(LearnedPeers, u64),
 }
 
 /// CA-1 — the context the accept-path dispatcher threads to the DATA reader so it can learn an unbooked dial-in
@@ -1943,11 +1944,30 @@ struct PeerWriter {
 /// green. A dialed (booked) lane is never superseded this way: it re-dials, so it answers `false`.
 fn peer_superseded(source: &ConnSource, dest: NodeId) -> bool {
     match source {
-        ConnSource::Learned(table) => table
+        ConnSource::Learned(table, _) => table
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&dest)
             .is_some_and(|held| held.conn.close_reason().is_none()),
+        ConnSource::Dial(_) => false,
+    }
+}
+
+/// ★ A LEARNED LANE WHOSE PROCESS HAS A SUCCESSOR (the speed work, 2026-10-21; DEFERRED D-11's restart starvation):
+/// the learned table holds a STRICTLY NEWER incarnation for the peer than the one the lane was spawned to answer. Its
+/// window belongs to a process that is gone — the producer already heard `Reincarnated` and closed what it held for
+/// it — so the lane retires without a word: no `NodeUnreachable` (it names the node, and the producer's session for
+/// that node is now the successor's), and never a redial onto the successor's connection (its replay would hand the
+/// successor the dead process's frames, whose sequence it adopts, and the successor would then drop every frame of its
+/// own session as a duplicate). MEASURED before (the gateway, a client restarted 12 s after a kill while tiles were
+/// served to it): the successor's session received no artifact part for minutes, the lane's retry buffer full.
+fn succeeded_by_newer(source: &ConnSource, dest: NodeId) -> bool {
+    match source {
+        ConnSource::Learned(table, incarnation) => table
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&dest)
+            .is_some_and(|held| held.incarnation > *incarnation),
         ConnSource::Dial(_) => false,
     }
 }
@@ -1964,7 +1984,7 @@ async fn peer_writer(mut w: PeerWriter) {
     // CA-1: a LEARNED lane's ack watch is fed SOLELY by the accepted connection's dispatcher — so a closed watch
     // means that connection DIED (distinct from a booked lane, whose own `ack_tx` keeps the watch alive while the
     // writer runs). The Err arm below uses this to terminate a learned lane instead of hot-spinning on it.
-    let is_learned = matches!(w.source, ConnSource::Learned(_));
+    let is_learned = matches!(w.source, ConnSource::Learned(..));
     let (ack_tx, ack_rx_own) = watch::channel::<Option<AckFrame>>(None);
     // CA-1: a LEARNED lane subscribes to the ACCEPTED connection's ack watch (`ack_rx_override`, fed by that
     // connection's own dispatcher); a BOOKED lane uses its own watch (`ack_rx_own`), fed by its DIALED
@@ -2000,6 +2020,12 @@ async fn peer_writer(mut w: PeerWriter) {
                     // served by respawn. (Window-preserving in-place re-adopt is a ledgered refinement.) A BOOKED
                     // lane holds its own `ack_tx`, so its watch never closes while the writer runs — no-op here.
                     Err(_) if is_learned => {
+                        if succeeded_by_newer(&w.source, w.dest) {
+                            w.stats
+                                .learned_lanes_superseded
+                                .fetch_add(1, Ordering::Relaxed);
+                            break;
+                        }
                         for (&class, lane) in &lanes {
                             // Bounce on a NON-EMPTY in-flight window (`retry`), NOT `owes_redelivery()`: at
                             // connection-death the lane's `stream` may still be Some (the write succeeded; no
@@ -2102,6 +2128,13 @@ async fn peer_writer(mut w: PeerWriter) {
                 }
             }
             () = &mut retransmit, if any_lane_owes(&lanes) => {
+                // A lane whose process has a successor neither replays nor bounces: it retires.
+                if succeeded_by_newer(&w.source, w.dest) {
+                    w.stats
+                        .learned_lanes_superseded
+                        .fetch_add(1, Ordering::Relaxed);
+                    break;
+                }
                 // Idle-after-blip re-drive: dial-if-down, then replay EVERY owing lane's window — no new frame.
                 let outcome = replay_lanes(
                     &w.endpoint,
@@ -2377,11 +2410,14 @@ async fn ensure_connection(
         // WriteFail::Down ⇒ the retransmit timer re-reads the table next fire (picks up a refreshed connection if
         // the peer re-dialed in, or bounces once + terminates — Stage 3). No ConnRegistry insert (that is
         // dial-side, for drop_connections), no serve-task spawn.
-        ConnSource::Learned(table) => {
+        ConnSource::Learned(table, incarnation) => {
+            // Only the connection of the process this lane answers: a successor's is never adopted
+            // ([`succeeded_by_newer`]).
             let held = table
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&dest)
+                .filter(|lc| lc.incarnation == *incarnation)
                 .map(|lc| lc.conn.clone());
             match held {
                 Some(c) if c.close_reason().is_none() => c,
@@ -3216,7 +3252,7 @@ impl Transport for MeshTransport {
                         return Err(SendError::QueueFull(bytes));
                     }
                     (
-                        ConnSource::Learned(Arc::clone(&self.learned)),
+                        ConnSource::Learned(Arc::clone(&self.learned), lc.incarnation),
                         Some(lc.ack_rx),
                         Some(lc.incarnation),
                     )
@@ -5228,6 +5264,108 @@ mod tests {
             );
         }
         assert_eq!(ctl_a.stats().learned_lanes_superseded, 1);
+    }
+
+    /// ★ THE DEAD PROCESS'S WINDOW NEVER REACHES ITS SUCCESSOR (the speed work, 2026-10-21; DEFERRED D-11's
+    /// restart starvation): a dial-in process dies SILENTLY (no close: the client's process killed) with a reply
+    /// window in flight, and a new process for the same node id dials in. The superseded lane must retire —
+    /// never redial onto the new process's connection and replay the dead one's frames into it (the new
+    /// process would adopt their sequence and drop every later frame of its own session as a duplicate), and
+    /// never bounce the node unreachable (that names the NEW session's node). The new process gets A's next
+    /// reply, and none of the dead one's.
+    #[test]
+    fn a_superseded_lane_never_replays_the_dead_process_window_into_its_successor() {
+        let rt = runtime();
+        let trust = ClusterTrust::generate("vd-mesh-test").expect("trust");
+        let a = NodeId(1);
+        let b = NodeId(2);
+        let [addr_a, addr_b1, addr_b2] = reserve_addrs();
+        let (mut ta, _ctl_a) = spawn_mesh(
+            rt.handle(),
+            &trust,
+            &MeshConfig::new(a, addr_a, BTreeMap::new(), 64, 0, 0),
+            None,
+        )
+        .expect("spawn A");
+        let book: BTreeMap<NodeId, SocketAddr> = [(a, addr_a)].into_iter().collect();
+        // The first process on a runtime of its own, so it can die without a word: its runtime dropped.
+        let rt_b1 = runtime();
+        let (mut tb1, _ctl_b1) = spawn_mesh(
+            rt_b1.handle(),
+            &trust,
+            &MeshConfig::new(b, addr_b1, book.clone(), 64, 0, 0),
+            None,
+        )
+        .expect("spawn B (first process)");
+        tb1.send(a, MsgClass::Control, vec![0xB1].into())
+            .expect("B1->A");
+        let _ = wait_for(&mut ta, |g| {
+            g.iter().any(
+                |m| matches!(m, Inbound::Wire { from, bytes, .. } if *from == b && bytes[0] == 0xB1),
+            )
+        });
+        ta.send(b, MsgClass::Control, vec![0xA1].into())
+            .expect("A->B1 learned");
+        let _ = wait_for(&mut tb1, |g| {
+            g.iter().any(
+                |m| matches!(m, Inbound::Wire { from, bytes, .. } if *from == a && bytes[0] == 0xA1),
+            )
+        });
+        // B1 dies silently, and A writes on into its lane: a window nobody will acknowledge.
+        drop(tb1);
+        rt_b1.shutdown_background();
+        for tag in [0xC1u8, 0xC2, 0xC3] {
+            ta.send(b, MsgClass::Control, vec![tag].into())
+                .expect("A->B1 toward the dead process");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        // The successor dials in.
+        let (mut tb2, _ctl_b2) = spawn_mesh(
+            rt.handle(),
+            &trust,
+            &MeshConfig::new(b, addr_b2, book, 64, 1, 0),
+            None,
+        )
+        .expect("spawn B (second process)");
+        tb2.send(a, MsgClass::Control, vec![0xB2].into())
+            .expect("B2->A");
+        let mut a_events = wait_for(&mut ta, |g| {
+            g.iter().any(
+                |m| matches!(m, Inbound::Wire { from, bytes, .. } if *from == b && bytes[0] == 0xB2),
+            )
+        });
+        ta.send(b, MsgClass::Control, vec![0xA2].into())
+            .expect("A->B2 learned");
+        let mut b2_events = wait_for(&mut tb2, |g| {
+            g.iter().any(
+                |m| matches!(m, Inbound::Wire { from, bytes, .. } if *from == a && bytes[0] == 0xA2),
+            )
+        });
+        // A little longer, for a late replay or a late bounce to show.
+        std::thread::sleep(Duration::from_millis(500));
+        b2_events.extend(tb2.drain_inbound());
+        a_events.extend(ta.drain_inbound());
+        let stray: Vec<u8> = b2_events
+            .iter()
+            .filter_map(|m| match m {
+                Inbound::Wire { bytes, .. } if bytes[0] & 0xF0 == 0xC0 => Some(bytes[0]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            stray,
+            Vec::<u8>::new(),
+            "the dead process's frames reached its successor"
+        );
+        let bounced: Vec<&Inbound> = a_events
+            .iter()
+            .filter(|m| matches!(m, Inbound::NodeUnreachable { to, .. } if *to == b))
+            .collect();
+        assert_eq!(
+            bounced,
+            Vec::<&Inbound>::new(),
+            "the superseded lane bounced the node"
+        );
     }
 
     /// The other side of the replacement rule: an EQUAL incarnation is the SAME process, so it never takes

@@ -1410,6 +1410,9 @@ pub struct LadderView {
     /// taken from the finest whole pyramid level, or the recipe — so the column stays wanted and
     /// the coarser rung stands (ruling F9); it is read again at every descent until the field is.
     spans: BTreeMap<Column, SpanEntry>,
+    /// How many spans the view has read ([`column_span`]), first reads and read-agains together: the descent's own
+    /// cost instrument.
+    span_reads: u64,
     generation: u64,
     /// THE KEPT COLUMNS (slice 8 step 4): every column the last descent wanted. A column past
     /// the horizon that was wanted is KEPT while its peak stands within [`KEEP_MARGIN_RAD`] under
@@ -1445,6 +1448,16 @@ struct SpanEntry {
     provisional: bool,
     /// The highest water over the column ([`column_water_top_m`]), a radius in metres.
     water_top_m: Option<f64>,
+    /// The artifact the span was read on, by its head's digest and its epoch ([`content_of`]).
+    read_on: Option<([u64; 2], u64)>,
+}
+
+/// ★ WHAT A SPAN WAS READ ON (the speed work, 2026-10-21): the artifact's head digest and its epoch — every part a cache
+/// takes bumps its epoch, and a new head is a new cache with epochs of its own — so a provisional span read again on the
+/// same pair would read the same; it is read again only when they change. MEASURED before: in a flight over ground whose
+/// tiles had not landed every such column was read again at every descent, a third of a descent.
+fn content_of(artifact: Option<&ArtifactCache>) -> Option<([u64; 2], u64)> {
+    artifact.map(|a| (a.head.digest, a.epoch))
 }
 
 /// Whether the water over a column can still come: a body with a sea whose artifact announces a coast mask not yet here.
@@ -1832,25 +1845,31 @@ impl LadderView {
         col: Column,
     ) -> (ColumnSpan, f64) {
         let generation = self.generation;
+        let read_on = content_of(artifact);
+        let reads = &mut self.span_reads;
         let entry = self
             .spans
             .entry(col)
             .and_modify(|e| {
-                // A provisional span is read again: the tiles may be here now.
-                if e.provisional {
+                // A provisional span is read again once what it was read on has changed: the tiles may be here now.
+                if e.provisional & (e.read_on != read_on) {
+                    *reads += 1;
                     let (span, provisional) = column_span(body, artifact, col);
                     e.span = span;
                     e.provisional = provisional | water_waits(body, artifact);
                     e.water_top_m = column_water_top_m(body, artifact, col);
+                    e.read_on = read_on;
                 }
             })
             .or_insert_with(|| {
+                *reads += 1;
                 let (span, provisional) = column_span(body, artifact, col);
                 SpanEntry {
                     span,
                     generation,
                     provisional: provisional | water_waits(body, artifact),
                     water_top_m: column_water_top_m(body, artifact, col),
+                    read_on,
                 }
             });
         entry.generation = generation;
@@ -1864,6 +1883,12 @@ impl LadderView {
     #[must_use]
     pub fn spans_held(&self) -> usize {
         self.spans.len()
+    }
+
+    /// How many spans the view has read, first reads and read-agains together.
+    #[must_use]
+    pub fn span_reads(&self) -> u64 {
+        self.span_reads
     }
 
     /// How many of them are provisional (read on a stand-in field): a renderer re-runs the
@@ -2592,6 +2617,20 @@ mod tests {
         let on_pyramid = view.wanted(&moon, eye, Some(&pyramid));
         assert!(!on_pyramid.keys.is_empty());
         assert!(view.provisional_spans() > 0);
+        // ★ A PROVISIONAL SPAN IS READ AGAIN ONLY ON CHANGED CONTENT (the speed work, 2026-10-21): a second descent on
+        // the same pyramid reads no span again and wants the same; the same pyramid under a new epoch reads its
+        // provisional spans again.
+        let reads = view.span_reads();
+        assert_eq!(view.wanted(&moon, eye, Some(&pyramid)), on_pyramid);
+        assert_eq!(view.span_reads(), reads);
+        let mut bumped = pyramid.clone();
+        bumped.epoch += 1;
+        assert_eq!(view.wanted(&moon, eye, Some(&bumped)), on_pyramid);
+        assert_eq!(
+            view.span_reads(),
+            reads + view.provisional_spans() as u64,
+            "every provisional span read again"
+        );
         let on_tiles = view.wanted(&moon, eye, Some(&whole));
         assert!(!on_tiles.keys.is_empty());
         assert_eq!(view.provisional_spans(), 0);

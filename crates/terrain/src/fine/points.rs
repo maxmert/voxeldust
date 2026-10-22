@@ -136,16 +136,17 @@ impl Level {
     #[must_use]
     pub fn radius2(&self, cell: CellId) -> i128 {
         let at = |i: i32, j: i32| direction(i32::from(cell.face), i, j, self.inv_n);
-        let (c, ci, cj) = (
+        radius2_of(
             at(cell.i, cell.j),
             at(cell.i + 1, cell.j),
             at(cell.i, cell.j + 1),
-        );
-        let chord2 = |a: [Gi; 3], b: [Gi; 3]| {
-            let d = |k: usize| i128::from(a[k].raw() - b[k].raw());
-            d(0) * d(0) + d(1) * d(1) + d(2) * d(2)
-        };
-        ((chord2(c, ci) + chord2(c, cj)) * i128::from(INV_TWO_PI_Q40)) >> 40
+        )
+    }
+
+    /// The direction of the cell-lattice point `(i, j)` of `face` (a cell's own corner the radius reads,
+    /// [`Level::radius2`]).
+    fn lattice_dir(&self, face: Face, i: i32, j: i32) -> [Gi; 3] {
+        direction(i32::from(face.index()), i, j, self.inv_n)
     }
 
     /// Candidate `k` of `cell`: its place and priority from ONE hash of the seed, the level, the cell and `k`, and its
@@ -185,7 +186,11 @@ impl Level {
     /// The candidates of `cell` (its radius measured once).
     #[must_use]
     pub fn candidates(&self, cell: CellId) -> [Candidate; CANDIDATES as usize] {
-        let r2 = self.radius2(cell);
+        self.candidates_in(cell, self.radius2(cell))
+    }
+
+    /// The candidates of `cell` whose squared radius is already known.
+    fn candidates_in(&self, cell: CellId, r2: i128) -> [Candidate; CANDIDATES as usize] {
         [0, 1, 2, 3].map(|k| self.candidate_in(cell, k, r2))
     }
 
@@ -230,6 +235,16 @@ impl Level {
             .filter(|c| self.kept_with(c, &mut fresh))
             .collect()
     }
+}
+
+/// A cell's squared Matérn radius from the directions of its own lattice point `c` and of the next ones along `i` (`ci`)
+/// and `j` (`cj`) ([`Level::radius2`]).
+fn radius2_of(c: [Gi; 3], ci: [Gi; 3], cj: [Gi; 3]) -> i128 {
+    let chord2 = |a: [Gi; 3], b: [Gi; 3]| {
+        let d = |k: usize| i128::from(a[k].raw() - b[k].raw());
+        d(0) * d(0) + d(1) * d(1) + d(2) * d(2)
+    };
+    ((chord2(c, ci) + chord2(c, cj)) * i128::from(INV_TWO_PI_Q40)) >> 40
 }
 
 /// The cell at `(gi, gj)` of `face`'s chart, which runs past the face's edges: inside the face its own cell; past ONE
@@ -344,11 +359,29 @@ pub fn domain_points(
     let n = level.n_l as i32;
     let (cw, ch) = (w + 2, h + 2);
     let slot = |gi: i32, gj: i32| ((gj - j0 + 1) * cw + (gi - i0 + 1)) as usize;
+    // ★ EACH LATTICE POINT'S DIRECTION ONCE (the speed work, 2026-10-21): a cell's radius reads its own lattice point and
+    // the next along each axis, which are its neighbours' own points, so a cell of `face` reads them from one grid over
+    // the chart and its ring — the same words [`Level::radius2`] computes. MEASURED before: the directions were a quarter
+    // of a 128 m tile's solve, three of every seven of them a neighbour's again.
+    let gw = cw + 1;
+    let grid: Vec<[Gi; 3]> = (j0 - 1..j0 + h + 2)
+        .flat_map(|gj| (i0 - 1..i0 + w + 2).map(move |gi| (gi, gj)))
+        .map(|(gi, gj)| level.lattice_dir(face, gi, gj))
+        .collect();
+    let at = |gi: i32, gj: i32| grid[((gj - j0 + 1) * gw + (gi - i0 + 1)) as usize];
     let mut chart: Vec<Option<[Candidate; CANDIDATES as usize]>> =
         Vec::with_capacity((cw * ch) as usize);
     for gj in j0 - 1..j0 + h + 1 {
         for gi in i0 - 1..i0 + w + 1 {
-            chart.push(chart_cell(face, gi, gj, n).map(|c| level.candidates(c)));
+            chart.push(chart_cell(face, gi, gj, n).map(|c| {
+                // A cell of `face` at its own chart place reads the grid; a partner face's cell its own lattice.
+                let r2 = if (c.face == face.index()) & (c.i == gi) & (c.j == gj) {
+                    radius2_of(at(gi, gj), at(gi + 1, gj), at(gi, gj + 1))
+                } else {
+                    level.radius2(c)
+                };
+                level.candidates_in(c, r2)
+            }));
         }
     }
     let mut out = Vec::new();

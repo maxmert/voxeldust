@@ -471,46 +471,77 @@ fn extract_with(samples: &SampleBox, every_edge: bool) -> ChunkMesh {
         }
         vertex_of[gi]
     };
+    // ★ ONLY THE CROSSED EDGES ARE VISITED (the speed step, 2026-10-20): each row of the box along `a` is a mask of its
+    // rock cells, and a row's crossings along the three axes are the differences of masks — its own shifted by one cell,
+    // the next row's, the next layer's. The crossed cells are visited in the order the plain walk visits every cell
+    // (layer, row, then `a`, each cell's three axes in turn), so the vertices and the triangles come out in the same
+    // order. MEASURED before: the walk over every cell and axis was 17 % of a piece's build, most cells deep in rock or
+    // in the open air.
+    const ROW: usize = crate::lattice::BOX_EDGE;
+    const _: () = assert!(ROW <= 64);
+    let full: u64 = u64::MAX >> (64 - ROW);
+    let row_of = |b: i32, c: i32| ((c + HALO) as usize) * ROW + (b + HALO) as usize;
+    let mut rock_rows = vec![0u64; ROW * ROW];
+    for (r, cells) in rock_rows.iter_mut().zip(samples.cells.chunks_exact(ROW)) {
+        *r = cells
+            .iter()
+            .enumerate()
+            .fold(0, |m, (i, cell)| m | (u64::from(is_rock(cell.gap)) << i));
+    }
     let mut c = -HALO;
     while c <= edge {
         let mut b = -HALO;
         while b <= edge {
-            let mut a = -HALO;
-            while a <= edge {
+            let r = rock_rows[row_of(b, c)];
+            // A crossing along `a` from cell `a` to `a + 1`, which must stand in the box: the last cell has none.
+            let across = [
+                (r ^ (r >> 1)) & (full >> 1),
+                if b < edge {
+                    r ^ rock_rows[row_of(b + 1, c)]
+                } else {
+                    0
+                },
+                if c < edge {
+                    r ^ rock_rows[row_of(b, c + 1)]
+                } else {
+                    0
+                },
+            ];
+            let mut cells = across[0] | across[1] | across[2];
+            while cells != 0 {
+                let bit = cells.trailing_zeros();
+                cells &= cells - 1;
+                let a = bit as i32 - HALO;
                 let p = [a, b, c];
-                let gp = samples.cell(a, b, c).gap;
                 let mut axis = 0;
                 while axis < 3 {
                     let mut q = p;
                     q[axis] += 1;
-                    if q[axis] <= edge {
+                    if ((across[axis] >> bit) & 1 == 1)
+                        && (owned(samples, p, q) || (every_edge && ring_fits(p, axis)))
+                    {
                         let gq = samples.cell(q[0], q[1], q[2]).gap;
-                        if (is_rock(gp) != is_rock(gq))
-                            && (owned(samples, p, q) || (every_edge && ring_fits(p, axis)))
-                        {
-                            // The four groups around the edge, in the cycle that faces +axis.
-                            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
-                            let mut origins = [p; 4];
-                            let cycle = [(1, 1), (0, 1), (0, 0), (1, 0)];
-                            let mut i = 0;
-                            while i < 4 {
-                                origins[i][u] -= cycle[i].0;
-                                origins[i][w] -= cycle[i].1;
-                                i += 1;
-                            }
-                            let mut quad = [0u32; 4];
-                            let mut i = 0;
-                            while i < 4 {
-                                quad[i] = vertex(origins[i], &mut vertex_of, &mut vertices);
-                                i += 1;
-                            }
-                            // Rock at `q` means the surface faces −axis: the cycle is reversed.
-                            push_quad(&vertices, quad, is_rock(gq), &mut triangles);
+                        // The four groups around the edge, in the cycle that faces +axis.
+                        let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+                        let mut origins = [p; 4];
+                        let cycle = [(1, 1), (0, 1), (0, 0), (1, 0)];
+                        let mut i = 0;
+                        while i < 4 {
+                            origins[i][u] -= cycle[i].0;
+                            origins[i][w] -= cycle[i].1;
+                            i += 1;
                         }
+                        let mut quad = [0u32; 4];
+                        let mut i = 0;
+                        while i < 4 {
+                            quad[i] = vertex(origins[i], &mut vertex_of, &mut vertices);
+                            i += 1;
+                        }
+                        // Rock at `q` means the surface faces −axis: the cycle is reversed.
+                        push_quad(&vertices, quad, is_rock(gq), &mut triangles);
                     }
                     axis += 1;
                 }
-                a += 1;
             }
             b += 1;
         }

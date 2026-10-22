@@ -1201,9 +1201,10 @@ fn ring_margin_m(lattice: &MacroLattice, levels: u32, top_rung: u8) -> f64 {
 /// 2) out to its own ask ring — the tier rule's switch distance at the ask's outer edge and slack, as [`tile_reach_m`]
 /// reads the artifact's — bounded by how far the ground can be seen ([`reach_m`]); then ONE CHUNK OF THAT RUNG past it
 /// along its diagonal (`chunk_m` the chunk's edge: a chunk at the ring's edge builds only once its coarser parents can,
-/// and a parent stands up to one chunk's diagonal past its child) and one fine tile (`tile_m`) for the stencil. The shard
-/// names the fine tiles within this of the occupant's direction, nearest first. MEASURED with the edge alone (2026-10-18,
-/// 30 km over the coast stand): rung-11 pieces at the ring's edge waited on their rung-12 parents' tiles for good.
+/// and a parent stands up to one chunk's diagonal past its child) and `past_m` for what a chunk reads past its own cells
+/// ([`fine_needs`] states its stencil, [`STENCIL_CELLS`] cells of the rung). The shard names the fine tiles whose cells
+/// come within this of the occupant's direction, nearest first. MEASURED with the edge alone (2026-10-18, 30 km over the
+/// coast stand): rung-11 pieces at the ring's edge waited on their rung-12 parents' tiles for good.
 ///
 /// MEASURED before the chunk's span was added (the first window stand, 2026-10-12): the reach was the seen ring and one
 /// tile (508 km); the rung-11 chunks at the ring's edge waited on rung-12 parents reading tiles 640–770 km out, never
@@ -1234,7 +1235,7 @@ pub fn fine_reach_m(
     relief_m: f64,
     radial_m: f64,
     pixel_rad: f64,
-    (chunk_m, tile_m): (f64, f64),
+    (chunk_m, past_m): (f64, f64),
     step_m: f64,
 ) -> Option<f64> {
     let asked = rung_ask_m(top_rung, pixel_rad, step_m);
@@ -1246,22 +1247,44 @@ pub fn fine_reach_m(
     }
     let across = (asked * asked - height * height).sqrt();
     // The comparison is written out: `f64::min` is disallowed here (SL10 clause 4).
-    Some((if seen < across { seen } else { across }) + chunk_m * std::f64::consts::SQRT_2 + tile_m)
+    Some((if seen < across { seen } else { across }) + chunk_m * std::f64::consts::SQRT_2 + past_m)
 }
+
+/// ★ WHAT A CHUNK READS PAST ITS OWN CELLS, in cells of its rung (the speed work, 2026-10-21): its halo's one cell and the
+/// fine read's stencil, one sample before a column and two after, each sample one cell of the rung at the level that
+/// rung reads — the reads `vd_terrain::fine::read::FineBook::tiles_of_chunk` names a waiting chunk by, with its one more
+/// sample each side.
+pub const STENCIL_CELLS: f64 = 4.0;
+
+/// ★ HOW FAR A PARENT'S GROUP STANDS PAST ITS CHILD, in the parent rung's chunk edges along each axis (the speed work,
+/// 2026-10-21): a chunk reads its parent and the parents on the sides it faces (`vd_client::chunks::parent_keys`) — a 2 × 2
+/// group around the corner of its parent it sits at — and its own cells are half a parent's edge from that corner, so
+/// the group reaches one edge and a half past any of them. A rung's own chunks stand inside that too.
+pub const PARENT_GROUP_EDGES: f64 = 1.5;
 
 /// ★ THE FINE TILES OF `level` A VIEW READS, EACH WITH THE FINEST MEAN LEVEL IT READS THEM AT (rulings B86 item 3 and
 /// B87: by the distance alone, whatever realm the viewer stands in; ruling B95: one rule for every fine level) — ONE HOME
 /// for the realm's shard, which names, solves and answers them, and the gateway, which serves each session from its
-/// cache. Mean level `k` is read by the rung `level.rung() + k` out to that rung's own reach ([`fine_reach_m`]: its ask edge bounded by the ground the eye sees, one chunk of the rung and one tile past
-/// it); each tile is named once, with the finest level whose reach names it, the nearest first. `ground_m` is the ground's
-/// distance from the centre under the eye (the shard reads its artifact; the gateway, which reads no tile, passes the
-/// lowest ground, so its reach holds the shard's), `relief_m` the tallest ground over the radius.
+/// cache. Mean level `k` is read by the rung `level.rung() + k` out to that rung's own reach ([`fine_reach_m`]: its ask
+/// edge bounded by the ground the eye sees, one chunk of the rung along its diagonal and the chunk's stencil past it); a
+/// tile is named when its own cells come within the coarsest level's reach ([`tile_least_m`]), with the finest level
+/// whose reach they come within, the nearest first. `ground_m` is the ground's distance from the centre under the eye
+/// (the shard reads its artifact; the gateway, which reads no tile, passes the lowest ground, so its reach holds the
+/// shard's), `relief_m` the tallest ground over the radius.
 ///
 /// `body` states each rung's handover step ([`handover_step_m`] on the lattice's own pyramid count), so each reach is the
 /// rung's own ask edge, the client's.
 ///
-/// **Example.** A pilot 10 m over the home belt reads the tiles within ~217 km whole (level 0), out to ~368 km from level
-/// 1, and the rest of the ring to ~770 km as their coarse copies only.
+/// ★ BY THE TILE'S OWN CELLS, NOT ITS NODES' SQUARE (the speed work, 2026-10-21): the reach named every tile with a node
+/// in a square of nodes one whole tile wider than the rung's reach — a fine tile's edge, 64 km at the 128 m level. MEASURED
+/// at the walker's stand 3.2 km over the home belt (`chunk_bench --fine-census`: the tiles the stand's pieces and their
+/// parents read, each at its level, against the names): of the 72 tiles of the 128 m level named whole only 26 were read
+/// whole, of the 90 of the 16 m level 25, and those whole tiles were 80 of the login's 99 MB of fine levels. The square
+/// stays the candidates' walk (one tile past the reach, whatever the nodes' size there); a candidate is named by how near
+/// its cells can stand to the eye, a lower bound that never names a tile short of what a chunk reads.
+///
+/// **Example.** A pilot 10 m over the home belt reads the tiles whose cells come within ~160 km whole (level 0), within
+/// ~320 km from level 1, and the rest of the ring to ~1 300 km as their coarse copies only.
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -1274,47 +1297,171 @@ pub fn fine_needs(
     lattice: &MacroLattice,
     dir: [f64; 3],
     radial_m: f64,
-    (ground_m, top_m): (f64, f64),
+    ground: (f64, f64),
     relief_m: f64,
     pixel_rad: f64,
 ) -> Vec<((u8, u32, u32), u8)> {
+    let reaches = level_reaches(level, body, lattice, radial_m, ground, relief_m, pixel_rad);
+    // A coarser level reaches at least as far as a finer one: no reach at the coarsest names nothing.
+    let Some(&(_, widest)) = reaches.first() else {
+        return Vec::new();
+    };
     let tile_nodes = 1u32 << level.tile_nodes_shift();
     let tile_m = lattice.node_m() * f64::from(tile_nodes);
+    let radius_m = lattice.radius_m().to_f64();
+    tiles_within_of(lattice, dir, widest + tile_m, tile_nodes)
+        .into_iter()
+        .filter_map(|n| {
+            let least = tile_least_m(lattice, n, tile_nodes, dir) * radius_m;
+            // The finest level whose reach the tile's cells come within; none past the coarsest.
+            reaches
+                .iter()
+                .rev()
+                .find(|&&(_, r)| least <= r)
+                .map(|&(k, _)| (n, k))
+        })
+        .collect()
+}
+
+/// ★ EACH MEAN LEVEL'S REACH OF A FINE LEVEL under an eye (the reach [`fine_needs`] names by): the coarsest level first,
+/// down to the finest whose rung the eye stands low enough to ask; empty when even the coarsest is too high.
+fn level_reaches(
+    level: crate::fine::level::FineLevel,
+    body: &crate::body::BodyDefinition,
+    lattice: &MacroLattice,
+    radial_m: f64,
+    (ground_m, top_m): (f64, f64),
+    relief_m: f64,
+    pixel_rad: f64,
+) -> Vec<(u8, f64)> {
     let levels = pyramid_levels(lattice);
     let reach = |k: u8| {
         let rung = level.rung() + k;
-        let chunk_m = crate::chunk::CHUNK_EDGE as f64 * f64::from(vd_seed::ladder::cell_m(rung));
+        let cell_m = f64::from(vd_seed::ladder::cell_m(rung));
+        // ★ A PARENT'S GROUP, NOT ONE CHUNK (the speed work, 2026-10-21): a finer chunk at its ring's edge reads its parent
+        // and the parents on the sides it faces — a 2 × 2 group of this rung's chunks around the corner it sits at, which
+        // stands up to one and a half of their edges past the child along each axis. MEASURED with one chunk's diagonal
+        // 22 km over a face's edge: three far copies 1 460 km out that rung-12 parents read were named short.
         fine_reach_m(
             rung,
             (ground_m, top_m),
             relief_m,
             radial_m,
             pixel_rad,
-            (chunk_m, tile_m),
+            (
+                PARENT_GROUP_EDGES * crate::chunk::CHUNK_EDGE as f64 * cell_m,
+                STENCIL_CELLS * cell_m,
+            ),
             handover_step_m(body, lattice, levels, rung),
         )
     };
-    let top = level.top_rung() - level.rung();
-    // A coarser level reaches at least as far as a finer one: no reach at the coarsest names nothing.
-    let Some(widest) = reach(top) else {
-        return Vec::new();
-    };
-    let names = tiles_within_of(lattice, dir, widest, tile_nodes);
-    let mut need: BTreeMap<(u8, u32, u32), u8> = names.iter().map(|&n| (n, top)).collect();
-    for k in (0..top).rev() {
+    let mut reaches = Vec::new();
+    for k in (0..=level.top_rung() - level.rung()).rev() {
         let Some(r) = reach(k) else {
             break;
         };
-        for n in tiles_within_of(lattice, dir, r, tile_nodes) {
-            if let Some(level) = need.get_mut(&n) {
-                *level = k;
-            }
+        reaches.push((k, r));
+    }
+    reaches
+}
+
+/// ★ THE LEAST REACH OF A VIEW'S FINE LEVELS (ruling B86 item 4, send-ahead's step), from the three numbers its artifact's
+/// head states, as [`fine_needs_of_head`] reads them: the reach of the finest mean level any fine level names at this
+/// view — the 16 m level's square low over the ground, a 128 m level's coarse copy from orbit. A gateway states its views
+/// ahead one this far apart, so their reaches meet along the eye's line. `None` where no fine level names a tile.
+///
+/// **Example.** 3 km over the home belt: the 16 m level's whole reach, about 20 km; 600 km up: the 128 m level's level 2,
+/// about 700 km.
+#[must_use]
+pub fn fine_reach_least_of_head(
+    body: &crate::BodyDefinition,
+    (low_m, high_m, sea_m): (i32, i32, i16),
+    radial_m: f64,
+    pixel_rad: f64,
+) -> Option<f64> {
+    let lattice = body
+        .macro_lattice()
+        .filter(|_| crate::fine::read::applies(sea_m))?;
+    let banded = body.with_fine_band_m(low_m, high_m, sea_m).unwrap_or(*body);
+    let (low, high) = banded.ground_range_m();
+    let r = body.radius_m();
+    crate::fine::level::FineLevel::ALL
+        .iter()
+        .filter_map(|&level| {
+            level_reaches(
+                level,
+                &banded,
+                &lattice,
+                radial_m,
+                (r + low, r + high),
+                high,
+                pixel_rad,
+            )
+            .last()
+            .map(|&(_, reach)| reach)
+        })
+        .fold(None, |least: Option<f64>, reach| match least {
+            Some(l) if l <= reach => Some(l),
+            _ => Some(reach),
+        })
+}
+
+/// ★ HOW NEAR A TILE'S CELLS CAN STAND to the direction `dir` (the speed work, 2026-10-21): the least chord, on the unit
+/// sphere, from `dir` to any point of the tile `(face, tx, ty)` of `tile_nodes` nodes a side — its nodes' cells edge to
+/// edge, the last tile of a face cut at the face's edge — as a LOWER BOUND: the chord to the tile's centre less the
+/// farthest of its four corners from that centre (the angle's triangle rule, written in chords). A cell's edges are lines
+/// on the cube's face, so on the sphere the tile is bounded by four great-circle arcs, and a point farthest from the
+/// centre is a corner. Zero for a tile under the direction, and for a face index no face holds (named, never dropped).
+///
+/// **Example.** The tile the eye stands over is zero away; a tile two tiles off along an axis is about one tile's edge
+/// away less half its diagonal's excess.
+#[must_use]
+pub fn tile_least_m(
+    lattice: &MacroLattice,
+    (face, tx, ty): (u8, u32, u32),
+    tile_nodes: u32,
+    dir: [f64; 3],
+) -> f64 {
+    let Some(face) = Face::from_index(face) else {
+        return 0.0;
+    };
+    let edge = lattice.edge;
+    let span = |t: u32| -> (f64, f64) {
+        let lo = t * tile_nodes;
+        let hi = lo + tile_nodes;
+        let hi = if hi < edge { hi } else { edge };
+        (
+            vd_seed::ladder::corner_param(lo as i32, edge),
+            vd_seed::ladder::corner_param(hi as i32, edge),
+        )
+    };
+    let ((a0, a1), (b0, b1)) = (span(tx), span(ty));
+    let chord = |p: [f64; 3], q: [f64; 3]| -> f64 {
+        let (x, y, z) = (p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+        (x * x + y * y + z * z).sqrt()
+    };
+    let centre = vd_seed::bend::direction(face, 0.5 * (a0 + a1), 0.5 * (b0 + b1));
+    let mut spread = 0.0;
+    for (a, b) in [(a0, b0), (a1, b0), (a0, b1), (a1, b1)] {
+        let k = chord(centre, vd_seed::bend::direction(face, a, b));
+        if k > spread {
+            spread = k;
         }
     }
-    names
-        .into_iter()
-        .map(|n| (n, need.get(&n).copied().unwrap_or(top)))
-        .collect()
+    let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+    if len <= 0.0 {
+        return 0.0;
+    }
+    let eye = [dir[0] / len, dir[1] / len, dir[2] / len];
+    // The half angles' sines and cosines: `sin((θ − ρ)/2) = sin(θ/2)·cos(ρ/2) − cos(θ/2)·sin(ρ/2)`.
+    let s1 = 0.5 * chord(eye, centre);
+    let s2 = 0.5 * spread;
+    if s1 <= s2 {
+        return 0.0;
+    }
+    let c1 = (1.0 - s1 * s1).sqrt();
+    let c2 = (1.0 - s2 * s2).sqrt();
+    2.0 * (s1 * c2 - c1 * s2)
 }
 
 /// ★ THE FINE TILES A VIEW OF `body` READS, from the three numbers its artifact's head states — the drawn ground's lowest
@@ -1380,6 +1527,52 @@ pub fn tiles_within_of(
     radius_m: f64,
     tile_nodes: u32,
 ) -> Vec<(u8, u32, u32)> {
+    let Some((face, set)) = tiles_square_of(lattice, dir, radius_m, tile_nodes) else {
+        return Vec::new();
+    };
+    let edge = lattice.edge;
+    // The nearest first: by the angle between the tile's centre node and the direction — one
+    // measure that serves a partner face's tile as well as this face's. ★ EACH TILE'S MEASURE ONCE (the speed work,
+    // 2026-10-21): the sort read it in every comparison, a node's direction each time — MEASURED 15 ms a call of
+    // [`fine_needs_of_head`] at the walker's stand and 74 ms 600 km up, once a beat for every view on the gateway and on
+    // the shard's tick. The same stable sort over the same measures: the same order.
+    let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+    let away = |&(f, tx, ty): &(u8, u32, u32)| -> f64 {
+        let width = |t: u32| (edge - t * tile_nodes).min(tile_nodes);
+        let (cx, cy) = (
+            (tx * tile_nodes + width(tx) / 2) as i32,
+            (ty * tile_nodes + width(ty) / 2) as i32,
+        );
+        let face = Face::from_index(f).unwrap_or(face);
+        let d = lattice.direction(lattice.index(face, cx, cy));
+        let len = (0..3)
+            .map(|k| {
+                let c = d[k].raw() as f64 / unit;
+                c * c
+            })
+            .sum::<f64>()
+            .sqrt();
+        -(0..3)
+            .map(|k| dir[k] * d[k].raw() as f64 / unit)
+            .sum::<f64>()
+            / len
+    };
+    let mut keyed: Vec<(f64, (u8, u32, u32))> = set.into_iter().map(|t| (away(&t), t)).collect();
+    keyed.sort_by(|p, q| p.0.total_cmp(&q.0));
+    keyed.into_iter().map(|(_, t)| t).collect()
+}
+
+/// A tile's name: its face's index and its column and row there.
+type TileName = (u8, u32, u32);
+
+/// THE TILES OF [`tiles_within_of`]'s square, unordered, with the face the direction falls on; `None` for a direction
+/// with no length.
+fn tiles_square_of(
+    lattice: &MacroLattice,
+    dir: [f64; 3],
+    radius_m: f64,
+    tile_nodes: u32,
+) -> Option<(Face, BTreeSet<TileName>)> {
     use vd_seed::bend::{BASIS, face_of, unbend};
     use vd_seed::ladder::index_of;
     let face = face_of(dir);
@@ -1388,7 +1581,7 @@ pub fn tiles_within_of(
         |a: [i8; 3]| dir[0] * f64::from(a[0]) + dir[1] * f64::from(a[1]) + dir[2] * f64::from(a[2]);
     let n = axis(basis.n);
     if n <= 0.0 {
-        return Vec::new();
+        return None;
     }
     let (a, b) = (unbend(axis(basis.u) / n), unbend(axis(basis.v) / n));
     let edge = lattice.edge;
@@ -1426,32 +1619,7 @@ pub fn tiles_within_of(
             ));
         }
     }
-    let mut out: Vec<(u8, u32, u32)> = set.into_iter().collect();
-    // The nearest first: by the angle between the tile's centre node and the direction — one
-    // measure that serves a partner face's tile as well as this face's.
-    let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
-    let away = |&(f, tx, ty): &(u8, u32, u32)| -> f64 {
-        let width = |t: u32| (edge - t * tile_nodes).min(tile_nodes);
-        let (cx, cy) = (
-            (tx * tile_nodes + width(tx) / 2) as i32,
-            (ty * tile_nodes + width(ty) / 2) as i32,
-        );
-        let face = Face::from_index(f).unwrap_or(face);
-        let d = lattice.direction(lattice.index(face, cx, cy));
-        let len = (0..3)
-            .map(|k| {
-                let c = d[k].raw() as f64 / unit;
-                c * c
-            })
-            .sum::<f64>()
-            .sqrt();
-        -(0..3)
-            .map(|k| dir[k] * d[k].raw() as f64 / unit)
-            .sum::<f64>()
-            / len
-    };
-    out.sort_by(|p, q| away(p).total_cmp(&away(q)));
-    out
+    Some((face, set))
 }
 
 /// ★ HOW MANY NODES ALONG ONE AXIS A REACH SPANS from node `(i, j)` of `face`, stepping `step` — through
@@ -3321,6 +3489,279 @@ mod tests {
     ///
     /// **Example.** A session over the moon's +Z pole asks the shard what it can see: the tile
     /// under its feet arrives first, and the ring of tiles around it follows.
+    #[test]
+    fn a_tiles_least_distance_never_passes_any_of_its_cells() {
+        // ★ THE LOWER BOUND (the speed work, 2026-10-21): on the home moon's lattice, for eyes over a face's middle, near
+        // its edge, at a cube corner and on another face, every point of a tile's cells — a grid over its face span,
+        // edges and corners included — stands at least `tile_least_m` from the eye, for the 128 m tiles (eight nodes) and
+        // the 16 m tiles (one node).
+        let moon = home_moon();
+        let lattice = MacroLattice::of(&moon).expect("a lattice");
+        let edge = lattice.edge;
+        let chord = |p: [f64; 3], q: [f64; 3]| -> f64 {
+            let (x, y, z) = (p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+            (x * x + y * y + z * z).sqrt()
+        };
+        let unit = |v: [f64; 3]| -> [f64; 3] {
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / len, v[1] / len, v[2] / len]
+        };
+        let eyes = [
+            unit([0.0, 0.0, 1.0]),
+            unit([0.93, 0.05, 1.0]),
+            unit([1.0, 1.0, 1.0]),
+            unit([-1.0, 0.3, 0.2]),
+        ];
+        let mut tested = 0usize;
+        let mut positive = 0usize;
+        for tile_nodes in [8u32, 1] {
+            let tiles_a_side = edge.div_ceil(tile_nodes);
+            for eye in eyes {
+                for f in 0..6u8 {
+                    let face = Face::from_index(f).expect("a face");
+                    for tx in (0..tiles_a_side).step_by(3) {
+                        for ty in (0..tiles_a_side).step_by(5) {
+                            let least = tile_least_m(&lattice, (f, tx, ty), tile_nodes, eye);
+                            let span = |t: u32| {
+                                let lo = t * tile_nodes;
+                                let hi = (lo + tile_nodes).min(edge);
+                                (
+                                    vd_seed::ladder::corner_param(lo as i32, edge),
+                                    vd_seed::ladder::corner_param(hi as i32, edge),
+                                )
+                            };
+                            let ((a0, a1), (b0, b1)) = (span(tx), span(ty));
+                            let mut nearest = f64::INFINITY;
+                            for u in 0..=8 {
+                                for v in 0..=8 {
+                                    let a = a0 + (a1 - a0) * f64::from(u) / 8.0;
+                                    let b = b0 + (b1 - b0) * f64::from(v) / 8.0;
+                                    let k = chord(eye, vd_seed::bend::direction(face, a, b));
+                                    if k < nearest {
+                                        nearest = k;
+                                    }
+                                }
+                            }
+                            assert!(
+                                least <= nearest + 1e-12,
+                                "tile {f}/{tx}/{ty} of {tile_nodes}: least {least} past its cells' {nearest}"
+                            );
+                            tested += 1;
+                            positive += usize::from(least > 0.0);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tested > 1_000, "{tested}");
+        // Not a bound by zero: most tiles stand away from every eye.
+        assert!(positive * 2 > tested, "{positive} of {tested}");
+        // The tile under the eye is zero away; a face no face holds, or a direction with no length, is named.
+        let mid = vd_seed::ladder::index_of(0.0, edge) as u32;
+        assert_eq!(
+            tile_least_m(&lattice, (Face::PosZ.index(), mid / 8, mid / 8), 8, eyes[0]),
+            0.0
+        );
+        assert_eq!(tile_least_m(&lattice, (6, 0, 0), 8, eyes[0]), 0.0);
+        assert_eq!(
+            tile_least_m(&lattice, (Face::NegZ.index(), 0, 0), 8, [0.0, 0.0, 0.0]),
+            0.0
+        );
+    }
+
+    #[test]
+    fn the_least_fine_reach_is_the_finest_level_any_fine_level_names() {
+        // ★ SEND-AHEAD'S STEP (ruling B86 item 4): low over the ground the 16 m level's whole reach; high up a coarser one,
+        // never shorter than a finer; nothing where no level names a tile (too high for the coarsest, or a dry body).
+        use crate::fine::level::FineLevel;
+        let body = crate::home::home_planet();
+        let lattice = body.macro_lattice().expect("a lattice");
+        let pixel = 0.828_427_124_746_190_1 / 720.0;
+        let band = (-6_000, 8_000, 0);
+        let r = body.radius_m();
+        let banded = body
+            .with_fine_band_m(band.0, band.1, band.2)
+            .unwrap_or(body);
+        let (low, high) = banded.ground_range_m();
+        let reaches = |level: FineLevel, radial: f64| {
+            level_reaches(
+                level,
+                &banded,
+                &lattice,
+                radial,
+                (r + low, r + high),
+                high,
+                pixel,
+            )
+        };
+        let low_eye = r + high + 3_000.0;
+        let least = fine_reach_least_of_head(&body, band, low_eye, pixel).expect("a reach");
+        assert_eq!(
+            Some(least),
+            reaches(FineLevel::L2, low_eye).last().map(|&(_, x)| x)
+        );
+        let up = r + 600_000.0;
+        let least_up = fine_reach_least_of_head(&body, band, up, pixel).expect("a reach");
+        assert!(reaches(FineLevel::L2, up).is_empty());
+        assert_eq!(
+            Some(least_up),
+            reaches(FineLevel::L1, up).last().map(|&(_, x)| x)
+        );
+        assert!(least_up > least, "{least_up} {least}");
+        assert_eq!(
+            fine_reach_least_of_head(&body, band, r + 5.0e7, pixel),
+            None
+        );
+        assert_eq!(
+            fine_reach_least_of_head(&body, (band.0, band.1, DRY_M), low_eye, pixel),
+            None
+        );
+    }
+
+    #[test]
+    fn the_lanes_body_names_the_fine_needs_the_gateways_names() {
+        // ★ THE CLIENT'S DISK CACHE NAMES THE GATEWAY'S TILES (ruling B86 item 7): the client's lane holds the body with
+        // the head's sea and band on it (`ChunkLane::state_artifact`), the gateway the body its bag builds; the one call
+        // bands the body itself, so both name the same tiles at the same levels, low over the ground and high up.
+        use crate::fine::level::FineLevel;
+        let body = crate::home::home_planet();
+        let pixel = 0.828_427_124_746_190_1 / 720.0;
+        let band = (-6_000, 8_000, 0i16);
+        let wet = body.with_sea_m(Some(i32::from(band.2)));
+        let lane = wet.with_fine_band_m(band.0, band.1, band.2).unwrap_or(wet);
+        let r = body.radius_m();
+        for (dir, radial) in [
+            ([0.6, 0.0, 0.8], r + 9_000.0),
+            ([0.0, -0.6, 0.8], r + 60_000.0),
+            ([0.48, 0.6, 0.64], r + 600_000.0),
+        ] {
+            for level in [FineLevel::L1, FineLevel::L2] {
+                assert_eq!(
+                    fine_needs_of_head(level, &lane, band, dir, radial, pixel),
+                    fine_needs_of_head(level, &body, band, dir, radial, pixel),
+                    "{level:?} at {radial}"
+                );
+            }
+        }
+        assert!(
+            !fine_needs_of_head(
+                FineLevel::L1,
+                &lane,
+                band,
+                [0.6, 0.0, 0.8],
+                r + 9_000.0,
+                pixel
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_fine_needs_name_each_tile_by_its_cells_at_its_finest_reach_nearest_first() {
+        // ★ THE RULE BY THE TILE'S CELLS (the speed work, 2026-10-21), on the home planet's lattice: a tile is named when
+        // its cells come within the coarsest level's reach, at the finest level whose reach they come within — never past
+        // the reach, never a finer level than its cells reach — the nearest first, and inside the node square one tile
+        // wider than the reach (the candidates' walk). An eye too high for a level's ask names nothing at it.
+        use crate::fine::level::FineLevel;
+        let body = crate::home::home_planet();
+        let lattice = body.macro_lattice().expect("a lattice");
+        let radius = body.radius_m();
+        let levels = pyramid_levels(&lattice);
+        // The reference view's pixel (`vd_core::geometry::drawable_theta_min_rad`: 2·tan(22.5°) over 720 rows).
+        let pixel = 0.828_427_124_746_190_1 / 720.0;
+        let dir = {
+            let v: [f64; 3] = [0.6, -0.4, -0.62];
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / len, v[1] / len, v[2] / len]
+        };
+        let ground = (radius - 2_000.0, radius + 4_000.0);
+        let relief = 8_000.0;
+        for (level, height) in [
+            (FineLevel::L1, 3_000.0),
+            (FineLevel::L2, 3_000.0),
+            (FineLevel::L1, 600_000.0),
+            (FineLevel::L2, 600_000.0),
+            (FineLevel::L1, 20_000_000.0),
+        ] {
+            let radial = radius + height;
+            let named = fine_needs(level, &body, &lattice, dir, radial, ground, relief, pixel);
+            let tile_nodes = 1u32 << level.tile_nodes_shift();
+            let reach = |k: u8| {
+                let rung = level.rung() + k;
+                let cell_m = f64::from(vd_seed::ladder::cell_m(rung));
+                fine_reach_m(
+                    rung,
+                    ground,
+                    relief,
+                    radial,
+                    pixel,
+                    (
+                        PARENT_GROUP_EDGES * CHUNK_EDGE as f64 * cell_m,
+                        STENCIL_CELLS * cell_m,
+                    ),
+                    handover_step_m(&body, &lattice, levels, rung),
+                )
+            };
+            let top = level.top_rung() - level.rung();
+            let Some(widest) = reach(top) else {
+                assert_eq!(named, Vec::new(), "{level:?} at {height} m");
+                continue;
+            };
+            assert!(!named.is_empty(), "{level:?} at {height} m");
+            let square: BTreeSet<(u8, u32, u32)> = tiles_within_of(
+                &lattice,
+                dir,
+                widest + lattice.node_m() * f64::from(tile_nodes),
+                tile_nodes,
+            )
+            .into_iter()
+            .collect();
+            for &(tile, k) in &named {
+                assert!(square.contains(&tile), "{tile:?}");
+                let least =
+                    tile_least_m(&lattice, tile, tile_nodes, dir) * lattice.radius_m().to_f64();
+                assert!(
+                    least <= reach(k).expect("a named level's reach"),
+                    "{tile:?} at {k}"
+                );
+                if k > 0 {
+                    assert!(
+                        reach(k - 1).is_none_or(|r| least > r),
+                        "{tile:?} named {k}, a finer reach holds it"
+                    );
+                }
+            }
+            // Every candidate the rule leaves out stands past the widest reach.
+            let kept: BTreeSet<(u8, u32, u32)> = named.iter().map(|&(t, _)| t).collect();
+            for tile in square.difference(&kept) {
+                let least =
+                    tile_least_m(&lattice, *tile, tile_nodes, dir) * lattice.radius_m().to_f64();
+                assert!(
+                    least > widest,
+                    "{tile:?} left out at {least} within {widest}"
+                );
+            }
+            // The nearest first, by the order the square's own walk gives.
+            let order: Vec<(u8, u32, u32)> = tiles_within_of(
+                &lattice,
+                dir,
+                widest + lattice.node_m() * f64::from(tile_nodes),
+                tile_nodes,
+            )
+            .into_iter()
+            .filter(|t| kept.contains(t))
+            .collect();
+            assert_eq!(named.iter().map(|&(t, _)| t).collect::<Vec<_>>(), order);
+            // 3 km over the ground the tile under the eye is read whole; 600 km up no 128 m tile is read finer than level 2.
+            let finest = named.iter().map(|&(_, k)| k).min().expect("named");
+            if height < 10_000.0 {
+                assert_eq!(finest, 0, "{level:?}");
+            } else {
+                assert!(finest >= 1, "{level:?} {finest}");
+            }
+        }
+    }
+
     #[test]
     fn the_tiles_within_a_reach_come_nearest_first() {
         use vd_seed::ladder::index_of;

@@ -100,6 +100,19 @@ impl std::fmt::Debug for FieldPick {
     }
 }
 
+/// How many epochs one cache may state before the next cache's begin ([`first_epoch`]): far more changes than a cache
+/// sees in a life.
+const EPOCHS_A_CACHE: u64 = 1 << 32;
+
+/// ★ EVERY CACHE STATES EPOCHS OF ITS OWN (the speed work, 2026-10-21): a new cache's first epoch lies past every epoch a
+/// cache before it in this process could state, so a realm forgotten and served again never states an epoch its first
+/// life stated, and one epoch of one digest names one content — what the builders' shared column passes are keyed by
+/// (`crate::chunks::GroundId`).
+fn first_epoch() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(EPOCHS_A_CACHE, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One realm's artifact as the client holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactCache {
@@ -308,7 +321,7 @@ impl ArtifactCache {
             coarse: false,
             far: None,
             far_rows: None,
-            epoch: 1,
+            epoch: first_epoch(),
         }
     }
 
@@ -1211,6 +1224,23 @@ impl ArtifactReceiver {
             .flatten()
             .flatten()
             .collect();
+        // ★ A RECORD THE BOOK ALREADY HOLDS IS NOT DECODED (the speed work, 2026-10-22: a tile the player's disk cache
+        // read first and the wire brings again, a tile sent again after a shed send): its first level at or under the
+        // tile's finest held level adds nothing, and its decode cost ~10 ms a MiB of the network thread.
+        let held = self
+            .book
+            .realms
+            .get(&realm)
+            .and_then(|c| match level {
+                FineLevel::L1 => c.fine(),
+                FineLevel::L2 => c.finer(),
+            })
+            .and_then(|b| b.held_from(key));
+        if let [vd_terrain::fine::tile::WATER_RANGE_FORM, lo, ..] = record[..]
+            && held.is_some_and(|h| h <= u32::from(lo))
+        {
+            return ArtifactIngest::Duplicate;
+        }
         let Some((ts, lo, levels)) = vd_terrain::fine::tile::decode_water_range(&record, level)
         else {
             return ArtifactIngest::Shape;
@@ -1252,19 +1282,31 @@ impl ArtifactReceiver {
             FineLevel::L1 => &mut cache.fine,
             FineLevel::L2 => &mut cache.finer,
         };
-        let Some(mut book) = slot
-            .as_deref()
-            .cloned()
-            .or_else(fresh)
-            .filter(|b| b.side_shift() == ts)
-        else {
-            return false;
+        // ★ THE BOOK CHANGED IN PLACE (the speed work, 2026-10-22): copied only while the renderer or a builder still
+        // shares it (`Arc::make_mut`), never once per tile — a copy per tile grew with every tile a long flight holds. A
+        // refused insert changes nothing (`FineBook::insert_water_from`); a first book is kept only once it holds a tile.
+        let held = match slot {
+            Some(book) if book.side_shift() == ts => {
+                let book = Arc::make_mut(book);
+                if !book.insert_water_from(key, lo, levels) {
+                    return false;
+                }
+                book.held_from(key)
+            }
+            Some(_) => return false,
+            None => {
+                let Some(mut book) = fresh() else {
+                    return false;
+                };
+                if !book.insert_water_from(key, lo, levels) {
+                    return false;
+                }
+                let held = book.held_from(key);
+                *slot = Some(Arc::new(book));
+                held
+            }
         };
-        if !book.insert_water_from(key, lo, levels) {
-            return false;
-        }
-        let held = book.held_from(key).unwrap_or(lo) as u8;
-        *slot = Some(Arc::new(book));
+        let held = held.unwrap_or(lo) as u8;
         cache.epoch += 1;
         if level == FineLevel::L1 {
             self.fine_held.push((
@@ -1284,6 +1326,29 @@ impl ArtifactReceiver {
 /// How many parts one fine tile may be cut into: the coder's worst case (four bytes a sample) over a 512 × 512 tile and
 /// its means is under 1.5 MB, 46 parts of 32 KiB; a count far past it is no tile.
 pub const MAX_FINE_PARTS: u32 = 64;
+
+/// ★ WHERE THE PICTURE'S EYES STAND ON A BODY (ruling B86 item 7, the player's disk cache: "on arrival the client reads
+/// its disk first"): the renderer states, each frame, every body it builds ground for — the artifact it builds on, the
+/// body, the head's band and sea, and its drawn and lead eye in the body's frame — and the disk cache beside the client's
+/// transport names the fine tiles those eyes read by the one call the gateway and the realm's shard make
+/// (`vd_terrain::artifact::fine_needs_of_head`), so it reads from the disk exactly what the eye needs, before the wire
+/// brings it. Plain data, no pose derived (the eyes are the picture's own delivered ones).
+pub struct FineEye {
+    /// The body's realm.
+    pub realm: RealmId,
+    /// The artifact the eyes' ground is built on.
+    pub digest: [u64; 2],
+    /// The body as the lane builds it.
+    pub body: Arc<vd_terrain::BodyDefinition>,
+    /// The head's lowest and highest drawn ground and its sea (`ArtifactHead::{low_m, high_m, sea_m}`).
+    pub band: (i32, i32, i16),
+    /// The drawn eye, then the lead eye, in metres in the body's frame.
+    pub eyes: Vec<[f64; 3]>,
+}
+
+/// The renderer's statement of its eyes ([`FineEye`]), shared with the client's transport: the renderer writes, the
+/// transport reads.
+pub type FineEyes = Arc<std::sync::Mutex<Vec<FineEye>>>;
 
 /// A bound on the levels a head may state: an edge halves per level, and no lattice's edge halves
 /// more times than this ([`vd_terrain::macro_lattice::MACRO_EDGE_CEILING`] is 2 048 = 2¹¹).
@@ -1367,6 +1432,79 @@ mod tests {
         };
         let whole = vd_terrain::fine::tile::encode_water_levels(&levels, ts).expect("codes");
         vd_terrain::fine::tile::water_range_record(&whole, 0, means + 1).expect("a range")
+    }
+
+    /// ★ A FIRST BOOK IS KEPT ONLY ONCE IT HOLDS A TILE, AND A HELD BOOK CHANGES IN PLACE (the speed work, 2026-10-22): a
+    /// 16 m record too small for any book of its level, and a first 128 m record that stops short of the coarsest level,
+    /// are refused and leave no book; a whole tile then makes the book, and the next tile goes into that same book while
+    /// nothing else shares it, and into a copy while a reader holds the old one.
+    #[test]
+    fn a_first_fine_book_is_kept_only_once_it_holds_a_tile_and_a_held_one_changes_in_place() {
+        let realm = RealmId::Planet(41);
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(stated_head(realm, 0)), ArtifactIngest::Head);
+        let msg = |level: u8, tx: u32, bytes: Vec<u8>| BulkMsg::FineTilePart {
+            realm,
+            level,
+            face: 2,
+            tx,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        let tiny = fine_record_of(2, FineLevel::L2.mean_levels());
+        assert_eq!(rx.accept(msg(2, 0, tiny)), ArtifactIngest::Shape);
+        let means = vd_terrain::fine::read::MEAN_LEVELS;
+        let heights: Vec<Vec<i32>> = (0..=means)
+            .map(|k| vec![100; (32usize >> k) * (32usize >> k)])
+            .collect();
+        let water = vd_terrain::fine::tile::WaterLevels {
+            level: heights
+                .iter()
+                .map(|l| vec![vd_terrain::fine::stitch::MISSING; l.len()])
+                .collect(),
+            wet: heights.iter().map(|l| vec![0; l.len()]).collect(),
+            heights,
+        };
+        let whole = vd_terrain::fine::tile::encode_water_levels(&water, 5).expect("codes");
+        let short = vd_terrain::fine::tile::water_range_record(&whole, 0, 2).expect("a range");
+        assert_eq!(rx.accept(msg(1, 0, short)), ArtifactIngest::Shape);
+        let none = rx.book().get(realm).cloned().expect("a cache");
+        assert!(none.fine().is_none());
+        assert!(none.finer().is_none());
+        drop(none);
+        assert_eq!(
+            rx.accept(msg(1, 0, fine_record(5))),
+            ArtifactIngest::FineTile
+        );
+        let first = rx
+            .book()
+            .get(realm)
+            .and_then(|c| c.fine().map(Arc::as_ptr))
+            .expect("a book");
+        assert_eq!(
+            rx.accept(msg(1, 1, fine_record(5))),
+            ArtifactIngest::FineTile
+        );
+        let held = rx.book().get(realm).cloned().expect("a cache");
+        assert_eq!(
+            held.fine().map(Arc::as_ptr),
+            Some(first),
+            "changed in place"
+        );
+        assert_eq!(
+            rx.accept(msg(1, 2, fine_record(5))),
+            ArtifactIngest::FineTile
+        );
+        let after = rx.book().get(realm).cloned().expect("a cache");
+        assert_ne!(
+            after.fine().map(Arc::as_ptr),
+            Some(first),
+            "a reader holds the old book"
+        );
+        assert_eq!(held.fine().map(|b| b.len()), Some(2));
+        assert_eq!(after.fine().map(|b| b.len()), Some(3));
     }
 
     /// The field a pick hands a build on the fine ground, or none while it waits or stands on the rough ground.
@@ -1523,6 +1661,18 @@ mod tests {
             rx.accept(far(4, 2, &levels(1, 3))),
             ArtifactIngest::FineTile
         );
+        assert_eq!(held_from(&rx, 4), Some(1));
+        // ★ A record the book already holds is not decoded: the same levels again, and a coarser record, are duplicates.
+        let duplicates = rx.counters.duplicates;
+        assert_eq!(
+            rx.accept(far(4, 2, &levels(1, 3))),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(
+            rx.accept(far(4, 2, &levels(3, 6))),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(rx.counters.duplicates, duplicates + 2);
         assert_eq!(held_from(&rx, 4), Some(1));
         assert_eq!(rx.accept(far(5, 2, &levels(0, 2))), ArtifactIngest::Shape);
         assert_eq!(held_from(&rx, 5), None);
@@ -2323,6 +2473,24 @@ mod tests {
         assert!(rx.book().is_empty());
         assert_eq!(rx.book().get(realm()), None);
         assert_eq!(TILE_EDGE, 64);
+    }
+
+    /// ★ A REALM SERVED AGAIN STATES NEW EPOCHS: its first life's head and changes, then a forget and the same head again —
+    /// the second life's epochs lie past every epoch of the first, so an epoch of a digest names one content.
+    #[test]
+    fn a_realm_served_again_never_states_an_epoch_of_its_first_life() {
+        let realm = RealmId::Planet(44);
+        let first =
+            crate::surface::tests::tiny_cache(realm, 0, Some(crate::surface::tests::six_blocks()));
+        let again = crate::surface::tests::tiny_cache(realm, 0, None);
+        assert_eq!(first.head, again.head);
+        assert!(
+            again.epoch > first.epoch,
+            "{} after {}",
+            again.epoch,
+            first.epoch
+        );
+        assert!(again.epoch - first.epoch >= EPOCHS_A_CACHE - 1);
     }
 
     trait CopiedHead {

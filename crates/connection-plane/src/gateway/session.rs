@@ -293,6 +293,9 @@ pub(crate) struct SessionEye {
     pub(crate) entity: Option<EntityId>,
     /// The realm whose frame the avatar was last read in, and its position there: metres from that realm's centre.
     pub(crate) at: Option<(RealmId, [f64; 3])>,
+    /// ★ The avatar's velocity in that realm's frame, metres a second, as the same frame states it (ruling B86 item 4:
+    /// the tiles are sent ahead with the speed; SL7: the realm authors it); zero where it states none.
+    pub(crate) vel: [f64; 3],
     /// Whether the next frame that holds the avatar is read (set once a beat by the artifact serve).
     pub(crate) wanted: bool,
 }

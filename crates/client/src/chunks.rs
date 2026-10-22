@@ -50,7 +50,7 @@ use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::ZField;
 use vd_terrain::chunk::{CHUNK_EDGE, ChunkKey};
 use vd_terrain::extract::{extract, extract_all_edges};
-use vd_terrain::lattice::sample_box;
+use vd_terrain::lattice::sample_box_in;
 use vd_terrain::position::vertex_position_m;
 
 use crate::artifact_book::{ArtifactCache, FieldPick, SharedField};
@@ -394,18 +394,16 @@ impl ChunkWorkers for InlineWorkers {
     fn submit(&mut self, job: ChunkJob) {
         // Branchless (HR5): the lane refuses a key outside the ladder before it submits, so the
         // `None` arm of the seam's own refusal is never reached through the lane.
+        let view = job
+            .parents
+            .view_for(job.realm, &job.body, job.artifact.as_ref(), job.key);
         self.done.extend(
-            geometry_with(
-                &job.body,
-                job.artifact.as_deref(),
-                job.realm,
-                job.key,
-                &job.parents,
-            )
-            .map(|geometry| ChunkReady {
-                realm: job.realm,
-                geometry,
-            }),
+            geometry_with(&job.body, view.as_deref(), job.realm, job.key, &job.parents).map(
+                |geometry| ChunkReady {
+                    realm: job.realm,
+                    geometry,
+                },
+            ),
         );
         self.built += 1;
     }
@@ -570,6 +568,24 @@ impl ParentMesh {
         artifact: Option<&ArtifactCache>,
         key: ChunkKey,
     ) -> Option<ParentMesh> {
+        ParentMesh::build_in(
+            body,
+            artifact,
+            RealmId::Planet(0),
+            key,
+            &ColumnCache::default(),
+        )
+    }
+
+    /// [`ParentMesh::build`] reading its column's pass from `columns` (the lane's workers share them, by `realm`).
+    #[must_use]
+    pub fn build_in(
+        body: &BodyDefinition,
+        artifact: Option<&ArtifactCache>,
+        realm: RealmId,
+        key: ChunkKey,
+        columns: &ColumnCache,
+    ) -> Option<ParentMesh> {
         let field = field_of(body, artifact, key)?;
         let rough = artifact
             .zip(body.macro_lattice())
@@ -577,7 +593,9 @@ impl ParentMesh {
         let coarse = artifact
             .zip(body.macro_lattice())
             .is_some_and(|(a, lattice)| a.is_coarse(&lattice, key));
-        let samples = sample_box(body, field.as_deref().map(|f| f as &dyn ZField), key)?;
+        let field = field.as_deref().map(|f| f as &dyn ZField);
+        let column = columns.column(realm, ground_id(artifact), body, field, key)?;
+        let samples = sample_box_in(body, field, key, &column)?;
         // The parent's surface with its sealed hollows as rock, as the drawn chunk reads its own.
         let samples = sealed_hollows(body, &samples).unwrap_or(samples);
         let mesh = extract_all_edges(&samples);
@@ -804,6 +822,157 @@ pub struct ParentCache {
     store: Mutex<ParentStore>,
     /// Woken when a claimed build lands or is abandoned, for the readers that wait on it.
     landed: std::sync::Condvar,
+    /// ★ AND THE COLUMN PASSES the same workers share ([`ColumnCache`]); a realm's `forget` drops them too.
+    columns: ColumnCache,
+    /// ★ AND EACH REALM'S NEWEST ARTIFACT as the lane holds it ([`ParentCache::view_for`]); a realm's `forget` drops it.
+    newest: Mutex<BTreeMap<RealmId, Arc<ArtifactCache>>>,
+}
+
+/// ★ THE GROUND A COLUMN PASS STOOD ON: the artifact's digest and epoch and whether the view was the rough or the coarse
+/// one ([`ArtifactCache::is_rough_view`], [`ArtifactCache::is_coarse_view`]); every change of a cache bumps its epoch, and
+/// a realm's cache served again starts past every epoch of its first life, so one id is one content. All noughts for a
+/// chunk built on the recipe's own relief.
+pub type GroundId = ([u64; 2], u64, bool, bool);
+
+/// The ground id of the view `artifact` (or of the recipe's own relief, without one).
+#[must_use]
+pub fn ground_id(artifact: Option<&ArtifactCache>) -> GroundId {
+    artifact.map_or(([0, 0], 0, false, false), |a| {
+        (
+            a.head.digest,
+            a.epoch,
+            a.is_rough_view(),
+            a.is_coarse_view(),
+        )
+    })
+}
+
+/// How many column passes the workers keep (about 160 KB each): a few hundred columns' slices are built close together.
+pub const COLUMN_CACHE_ENTRIES: usize = 128;
+
+/// ★ THE COLUMN PASSES THE WORKERS SHARE (the speed work, 2026-10-21): every slice of a column — a drawn piece's and a
+/// parent's alike — reads the one column pass (`vd_terrain::chunk::column_field`: what every chunk along the radial
+/// shares) on the one ground, so the pass runs once a column and ground, and the slices after it read it. Keyed by the
+/// ground's own id ([`GroundId`]), never by a pointer; a worker that finds the pass running waits for it, as a parent's
+/// reader does. MEASURED before: 13 257 pieces stood in 7 392 columns at the walker's stand, and the column pass was a
+/// fifth of every build's time.
+#[derive(Debug, Default)]
+pub struct ColumnCache {
+    store: Mutex<ColumnStore>,
+    landed: std::sync::Condvar,
+}
+
+type ColumnId = (RealmId, GroundId, u8, u8, i32, i32);
+
+#[derive(Debug, Default)]
+struct ColumnStore {
+    map: BTreeMap<ColumnId, Arc<vd_terrain::chunk::ColumnField>>,
+    /// The ids in the order they were kept: the oldest leaves first.
+    order: std::collections::VecDeque<ColumnId>,
+    /// The passes a worker runs now.
+    running: BTreeSet<ColumnId>,
+    /// Passes read from the store, passes run.
+    hits: u64,
+    runs: u64,
+}
+
+/// What [`ColumnCache::take`] found: the pass kept, or the right to run it.
+enum ColumnTake<'a> {
+    Kept(Arc<vd_terrain::chunk::ColumnField>),
+    Run(ColumnClaim<'a>),
+}
+
+/// THE RIGHT TO RUN one column pass: dropped without a pass (a panic in it) it wakes the waiters, who run it themselves.
+struct ColumnClaim<'a> {
+    cache: &'a ColumnCache,
+    id: ColumnId,
+}
+
+impl ColumnClaim<'_> {
+    /// End the run: keep the pass (none where it made no column; the oldest leaves past the bound), wake the waiters.
+    fn keep(self, column: Option<Arc<vd_terrain::chunk::ColumnField>>) {
+        if let Some(kept) = column {
+            let mut store = self.cache.lock();
+            if store.map.insert(self.id, kept).is_none() {
+                store.order.push_back(self.id);
+            }
+            while store.order.len() > COLUMN_CACHE_ENTRIES {
+                let oldest = store.order.pop_front().expect("longer than the bound");
+                store.map.remove(&oldest);
+            }
+        }
+    }
+}
+
+impl Drop for ColumnClaim<'_> {
+    fn drop(&mut self) {
+        self.cache.lock().running.remove(&self.id);
+        self.cache.landed.notify_all();
+    }
+}
+
+impl ColumnCache {
+    /// The column pass of `key`'s column on `field`, the ground `ground` of `realm`: kept, waited for while another
+    /// worker runs it, or run here and kept. `None` where the pass makes no column (a key outside the body, a field
+    /// still waiting).
+    pub fn column(
+        &self,
+        realm: RealmId,
+        ground: GroundId,
+        body: &BodyDefinition,
+        field: Option<&dyn ZField>,
+        key: ChunkKey,
+    ) -> Option<Arc<vd_terrain::chunk::ColumnField>> {
+        match self.take((realm, ground, key.face.index(), key.rung, key.x, key.y)) {
+            ColumnTake::Kept(found) => Some(found),
+            ColumnTake::Run(claim) => {
+                let column =
+                    vd_terrain::chunk::column_field(body, field, key.face, key.rung, key.x, key.y)
+                        .map(Arc::new);
+                claim.keep(column.clone());
+                column
+            }
+        }
+    }
+
+    /// The pass of `id`: kept, or the right to run it — waiting while another worker runs it.
+    fn take(&self, id: ColumnId) -> ColumnTake<'_> {
+        let mut store = self.lock();
+        loop {
+            if let Some(found) = store.map.get(&id).map(Arc::clone) {
+                store.hits += 1;
+                return ColumnTake::Kept(found);
+            }
+            if store.running.insert(id) {
+                store.runs += 1;
+                return ColumnTake::Run(ColumnClaim { cache: self, id });
+            }
+            store = self
+                .landed
+                .wait(store)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    /// The passes read from the store and the passes run, since the start.
+    #[must_use]
+    pub fn counts(&self) -> (u64, u64) {
+        let store = self.lock();
+        (store.hits, store.runs)
+    }
+
+    /// Drop a realm's passes (its body or its artifact may be stated anew).
+    pub fn forget(&self, realm: RealmId) {
+        let mut store = self.lock();
+        store.map.retain(|(r, ..), _| *r != realm);
+        store.order.retain(|(r, ..)| *r != realm);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ColumnStore> {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl Default for ParentCache {
@@ -857,11 +1026,13 @@ pub struct ParentStats {
 /// engine sizes it from its memory budget (`ParentCache::set_capacity`).
 pub const PARENT_CACHE_ENTRIES: usize = 48;
 
-/// What a claim found: the mesh (a hit), or the guard of the right to build it (a miss, claimed).
+/// What a claim found: the mesh (a hit), or the guard of the right to build it (a miss, claimed) — or, to a claim that
+/// does not wait ([`ParentCache::get_free`]), that another reader builds it now.
 #[derive(Debug)]
 pub enum Claim<'a> {
     Hit(Arc<ParentMesh>),
     Build(ClaimGuard<'a>),
+    Busy,
 }
 
 /// THE RIGHT TO BUILD one parent, held until `finish` (the mesh, or `None` to abandon). A guard
@@ -903,7 +1074,54 @@ impl ParentCache {
                 ..ParentStore::default()
             }),
             landed: std::sync::Condvar::new(),
+            columns: ColumnCache::default(),
+            newest: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// ★ STATE A REALM'S NEWEST ARTIFACT (the lane, each time its book moves): what a job reads when its build starts.
+    pub fn set_newest(&self, realm: RealmId, artifact: Arc<ArtifactCache>) {
+        self.newest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(realm, artifact);
+    }
+
+    /// ★ THE GROUND A JOB BUILDS ON, read when its build STARTS (the speed work, 2026-10-21): the realm's newest artifact
+    /// when it is the job's own head at a later epoch — the tiles that landed while the job waited are read — and the
+    /// view of it the key takes ([`build_view`]: rough where a fine tile its stencils read is still missing, coarse where
+    /// a 16 m tile is); else the job's own (`job`, the view it was asked on). A realm's ground only grows, so the newer
+    /// view holds every field the request found whole. MEASURED before: a job asked on the rough ground was built on it
+    /// even when its tiles had landed while it waited in the queue, and built again on the fine ground after — 3 400–3 600
+    /// such pieces in a login at the walker's stand.
+    #[must_use]
+    pub fn view_for(
+        &self,
+        realm: RealmId,
+        body: &BodyDefinition,
+        job: Option<&Arc<ArtifactCache>>,
+        key: ChunkKey,
+    ) -> Option<Arc<ArtifactCache>> {
+        let newest = self
+            .newest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&realm)
+            .map(Arc::clone);
+        match (job, newest) {
+            (Some(asked), Some(newest))
+                if (newest.head == asked.head) & (newest.epoch > asked.epoch) =>
+            {
+                Some(build_view(&newest, body, key))
+            }
+            (asked, _) => asked.map(Arc::clone),
+        }
+    }
+
+    /// The column passes the workers share ([`ColumnCache`]).
+    #[must_use]
+    pub fn columns(&self) -> &ColumnCache {
+        &self.columns
     }
 
     /// Resize: the oldest leave when the new bound is smaller than what is held.
@@ -952,6 +1170,32 @@ impl ParentCache {
         artifact: Option<&ArtifactCache>,
         key: ChunkKey,
     ) -> Option<Arc<ParentMesh>> {
+        self.fetch(realm, body, artifact, key, true).flatten()
+    }
+
+    /// ★ [`ParentCache::get`] THAT NEVER WAITS (the speed work, 2026-10-21): `None` while another reader builds the mesh
+    /// (ask again with [`ParentCache::get`]), else what `get` answers — so a reader takes or builds every other parent it
+    /// needs before it waits on one in flight.
+    #[must_use]
+    pub fn get_free(
+        &self,
+        realm: RealmId,
+        body: &BodyDefinition,
+        artifact: Option<&ArtifactCache>,
+        key: ChunkKey,
+    ) -> Option<Option<Arc<ParentMesh>>> {
+        self.fetch(realm, body, artifact, key, false)
+    }
+
+    /// [`ParentCache::get`] (`wait`) or [`ParentCache::get_free`].
+    fn fetch(
+        &self,
+        realm: RealmId,
+        body: &BodyDefinition,
+        artifact: Option<&ArtifactCache>,
+        key: ChunkKey,
+        wait: bool,
+    ) -> Option<Option<Arc<ParentMesh>>> {
         // ★ A ROUGH MESH IS NOT A FINE READER'S (B86 item 7; ruling B95): the parent stands on the ground the reader's
         // view reads there — a mesh built on a coarser ground before is built again.
         let ground =
@@ -966,13 +1210,15 @@ impl ParentCache {
                         ParentGround::Fine
                     }
                 });
-        match self.claim_for(realm, key, ground) {
-            Claim::Hit(found) => Some(found),
+        match self.claim_with(realm, key, ground, wait) {
+            Claim::Hit(found) => Some(Some(found)),
             Claim::Build(guard) => {
-                let built = ParentMesh::build(body, artifact, key).map(Arc::new);
+                let built =
+                    ParentMesh::build_in(body, artifact, realm, key, &self.columns).map(Arc::new);
                 guard.finish(built.clone());
-                built
+                Some(built)
             }
+            Claim::Busy => None,
         }
     }
 
@@ -985,6 +1231,17 @@ impl ParentCache {
     /// [`ParentCache::claim`] for a reader that wants the parent on `ground` at least: a held mesh built on a coarser
     /// ground is then a miss, built again in its place.
     pub fn claim_for(&self, realm: RealmId, key: ChunkKey, ground: ParentGround) -> Claim<'_> {
+        self.claim_with(realm, key, ground, true)
+    }
+
+    /// [`ParentCache::claim_for`], waiting on a mesh in flight (`wait`) or answering [`Claim::Busy`].
+    fn claim_with(
+        &self,
+        realm: RealmId,
+        key: ChunkKey,
+        ground: ParentGround,
+        wait: bool,
+    ) -> Claim<'_> {
         let mut store = self.lock();
         let mut waited = false;
         loop {
@@ -1010,6 +1267,9 @@ impl ParentCache {
                     epoch,
                     done: false,
                 });
+            }
+            if !wait {
+                return Claim::Busy;
             }
             waited = true;
             store = self
@@ -1057,6 +1317,11 @@ impl ParentCache {
             store.held_bytes = store.map.values().map(|e| e.mesh.bytes()).sum();
             *store.epochs.entry(realm).or_insert(0) += 1;
         }
+        self.columns.forget(realm);
+        self.newest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&realm);
         self.landed.notify_all();
     }
 
@@ -1325,7 +1590,12 @@ fn river_share(
     let Some(field) = field else {
         return 0;
     };
-    match vd_terrain::height::fine_water_at(body, field, dir, rung) {
+    share_of(vd_terrain::height::fine_water_at(body, field, dir, rung))
+}
+
+/// [`river_share`] from the fine water map's answer already read.
+fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
+    match water {
         vd_terrain::fine::read::FineWater::Held { level, wet }
             if level == vd_terrain::fine::stitch::MISSING =>
         {
@@ -1384,7 +1654,9 @@ pub fn sealed_hollows(
     let rung = samples.key.rung;
     let carves = vd_terrain::carve::tubes_carve_at(body, rung)
         | vd_terrain::carve::caverns_carve_at(body, rung);
-    let hollow = carves & has_sealed_hollow(samples);
+    // ★ ONLY WHERE A RUNG CARVES (the speed step, 2026-10-20): the box holds no hollow at a rung neither field carves, so
+    // the scan is not run there (rungs 4 and up on the home planet; MEASURED 5 % of every build before).
+    let hollow = carves && has_sealed_hollow(samples);
     hollow.then(|| {
         let mut sealed = samples.clone();
         seal_hollows(&mut sealed);
@@ -1397,18 +1669,25 @@ const BOX_LO: i32 = -vd_terrain::lattice::HALO;
 const BOX_HI: i32 = CHUNK_EDGE as i32;
 
 /// Whether some column of the box holds a hollow cell (air) under a rock cell of its own.
+///
+/// ★ A LAYER AT A TIME, TOP DOWN (the speed step, 2026-10-20): the box is stored layer by layer, so each layer is one run of
+/// memory and every column keeps whether it has met rock yet; a column walked cell by cell read one cell in every 4 356.
 fn has_sealed_hollow(samples: &vd_terrain::lattice::SampleBox) -> bool {
     use vd_terrain::lattice::SampleBox;
-    (BOX_LO..=BOX_HI).any(|b| {
-        (BOX_LO..=BOX_HI).any(|a| {
-            let mut rock_over = false;
-            (BOX_LO..=BOX_HI).rev().any(|c| {
-                let air = samples.cells[SampleBox::index(a, b, c)].gap >= 0;
-                let sealed = air & rock_over;
-                rock_over |= !air;
-                sealed
-            })
-        })
+    const LAYER: usize = vd_terrain::lattice::BOX_EDGE * vd_terrain::lattice::BOX_EDGE;
+    let mut rock_over = [false; LAYER];
+    (BOX_LO..=BOX_HI).rev().any(|c| {
+        let start = SampleBox::index(BOX_LO, BOX_LO, c);
+        let mut sealed = false;
+        for (over, cell) in rock_over
+            .iter_mut()
+            .zip(&samples.cells[start..start + LAYER])
+        {
+            let air = cell.gap >= 0;
+            sealed |= air & *over;
+            *over |= !air;
+        }
+        sealed
     })
 }
 
@@ -1453,7 +1732,11 @@ pub fn geometry_with(
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
     let field = field_of(body, artifact, key)?;
-    let samples = sample_box(body, field.as_deref().map(|f| f as &dyn ZField), key)?;
+    let read = field.as_deref().map(|f| f as &dyn ZField);
+    let column = parents
+        .columns()
+        .column(realm, ground_id(artifact), body, read, key)?;
+    let samples = sample_box_in(body, read, key, &column)?;
     let mut geometry = geometry_from(body, artifact, realm, key, &samples, parents)?;
     geometry.field_level = field.as_deref().map_or(NO_FIELD, |f| f.level());
     // ★ A FAR PIECE WAITS FOR THE FAR LAKES (ruling B116 part 2): built on a pyramid level before the list is folded in.
@@ -1508,9 +1791,25 @@ pub fn geometry_from(
         .rung
         .saturating_add(1)
         .min(body.ladder().rungs.saturating_sub(1));
-    let parent_meshes: Vec<Arc<ParentMesh>> = parent_keys(body, key)
+    // ★ AN EMPTY PIECE READS NO PARENT (the speed step, 2026-10-20): its parents only give its vertices their targets, and
+    // it has none. MEASURED at the window stand: 3 698 of 13 257 pieces empty, each fetching (and on a miss building) up
+    // to eight parent meshes for nothing — and a rough parent marked the empty piece rough, so it was built a second time.
+    let has_vertices = !mesh.vertices.is_empty();
+    // ★ THE FREE PARENTS FIRST (the speed work, 2026-10-21): every parent another reader is not building is taken or
+    // built now, and only then does the build wait on the ones in flight — the same meshes in the same order. MEASURED
+    // before: siblings taken together waited on their one parent while the halo's parents they also read stood unbuilt.
+    let keys: Vec<ChunkKey> = parent_keys(body, key)
         .into_iter()
-        .filter_map(|p| parents.get(realm, body, artifact, p))
+        .filter(|_| has_vertices)
+        .collect();
+    let free: Vec<Option<Option<Arc<ParentMesh>>>> = keys
+        .iter()
+        .map(|p| parents.get_free(realm, body, artifact, *p))
+        .collect();
+    let parent_meshes: Vec<Arc<ParentMesh>> = keys
+        .iter()
+        .zip(free)
+        .filter_map(|(p, now)| now.unwrap_or_else(|| parents.get(realm, body, artifact, *p)))
         .collect();
     // ★ ROUGH (B86 item 7): built on a rough view, or a parent's mesh stood on the rough ground.
     let rough =
@@ -1611,6 +1910,15 @@ pub fn geometry_from(
             .and_then(|(a, l)| a.field_at_rung(l, rung))
     };
     let (own_field, coarser_field) = (share_field(key.rung), share_field(coarser));
+    // ★ EACH VERTEX'S FINE WATER AT ITS OWN RUNG, READ ONCE (the speed work, 2026-10-21): the narrower rivers' share
+    // below and the sea sheet's level ([`sea_sheet_with`]) read the one answer of the one field — MEASURED before, the
+    // fine water reads were a tenth of a piece, a third of them this one read twice.
+    let own_water: Option<Vec<vd_terrain::fine::read::FineWater>> = own_field.as_deref().map(|f| {
+        ground_dirs
+            .iter()
+            .map(|d| vd_terrain::height::fine_water_at(body, f, [d.x, d.y, d.z], key.rung))
+            .collect()
+    });
     let surface: Vec<[u8; 4]> = normals
         .iter()
         .zip(&radials)
@@ -1625,7 +1933,7 @@ pub fn geometry_from(
             [
                 own,
                 target,
-                river_share(body, own_field.as_deref(), dir, key.rung),
+                own_water.as_ref().map_or(0, |w| share_of(w[i])),
                 river_share(body, coarser_field.as_deref(), dir, coarser),
             ]
         })
@@ -1645,7 +1953,7 @@ pub fn geometry_from(
     };
     // ★ THE SEA AGAIN (rulings B105 Q10, B106; slice S1): its sheet on the ground's own triangles, and the sea floor no
     // ray can reach under it left out of the drawn ground (B22 drew every ground triangle; the dry sea floor showed).
-    let (sea, ground_triangles, dry) = sea_sheet(
+    let (sea, ground_triangles, dry) = sea_sheet_with(
         body,
         artifact,
         key,
@@ -1653,6 +1961,7 @@ pub fn geometry_from(
         (&ground_dirs, &ground_r, &morph),
         (&surface, &heights),
         origin_m,
+        own_water.as_deref(),
     );
     let mut geometry = ChunkGeometry {
         key,
@@ -1776,11 +2085,21 @@ impl<'a> WaterReader<'a> {
     /// the sea where the direction's node's coast word lets it stand, a lake by the far lake list or the field's words.
     #[must_use]
     pub fn level_r(&self, dir: [f64; 3]) -> Option<f64> {
-        use vd_terrain::artifact::Side;
         let fine = self
             .field
             .as_deref()
             .map(|f| vd_terrain::height::fine_water_at(self.body, f, dir, self.rung));
+        self.level_r_from(dir, fine)
+    }
+
+    /// [`WaterReader::level_r`] on the fine water map's answer at `dir` already read from this reader's field (`None`
+    /// where the reader holds no field).
+    fn level_r_from(
+        &self,
+        dir: [f64; 3],
+        fine: Option<vd_terrain::fine::read::FineWater>,
+    ) -> Option<f64> {
+        use vd_terrain::artifact::Side;
         if let Some(vd_terrain::fine::read::FineWater::Held { level, .. }) = fine {
             return (level != vd_terrain::fine::stitch::MISSING)
                 .then(|| self.sea_r + f64::from(level) / 4.0);
@@ -1882,9 +2201,30 @@ pub fn sea_sheet(
     artifact: Option<&ArtifactCache>,
     key: ChunkKey,
     triangles: &[[u32; 3]],
+    ground: (&[vd_core::glam::DVec3], &[f64], &[f32]),
+    paint: (&[[u8; 4]], &[f32]),
+    origin_m: [f64; 3],
+) -> (SeaSheet, Vec<[u32; 3]>, bool) {
+    sea_sheet_with(
+        body, artifact, key, triangles, ground, paint, origin_m, None,
+    )
+}
+
+/// [`sea_sheet`] with each vertex's fine water at the piece's own rung already read (`own_water`, one answer a vertex
+/// from the field the sheet's reader reads; `None` to read it here).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sheet's own inputs and the water the piece already read for them"
+)]
+fn sea_sheet_with(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    key: ChunkKey,
+    triangles: &[[u32; 3]],
     (dirs, ground_r, morph): (&[vd_core::glam::DVec3], &[f64], &[f32]),
     (surface, heights): (&[[u8; 4]], &[f32]),
     origin_m: [f64; 3],
+    own_water: Option<&[vd_terrain::fine::read::FineWater]>,
 ) -> (SeaSheet, Vec<[u32; 3]>, bool) {
     let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry);
     if body.sea_m().is_none() {
@@ -1912,7 +2252,11 @@ pub fn sea_sheet(
     // vertex farther than two steps from the level is on the side it is drawn on; nearer, the field decides.
     let level_r: Vec<Option<f64>> = dirs
         .iter()
-        .map(|d| reader.level_r([d.x, d.y, d.z]))
+        .enumerate()
+        .map(|(g, d)| match own_water {
+            Some(w) => reader.level_r_from([d.x, d.y, d.z], Some(w[g])),
+            None => reader.level_r([d.x, d.y, d.z]),
+        })
         .collect();
     let under: Vec<bool> = dirs
         .iter()
@@ -2112,27 +2456,17 @@ pub fn skirt_drop_m(body: &BodyDefinition, rung: u8) -> f64 {
 /// is the standard cure, two cells deep, under the surface everywhere but in the crack.
 fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
     g.skirt_start = g.vertices.len() as u32;
-    // Boundary edges: each edge as an ordered pair (lower index first) with its use count, the
-    // triangle's third corner, and the edge's own direction in that triangle.
-    let mut uses: BTreeMap<(u32, u32), (u32, u32, bool)> = BTreeMap::new();
-    for t in &g.triangles {
-        let mut i = 0;
-        while i < 3 {
-            let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
-            let key = (a.min(b), a.max(b));
-            let e = uses.entry(key).or_insert((0, c, a < b));
-            e.0 += 1;
-            i += 1;
-        }
-    }
     let o = DVec3::from_array(g.origin_m);
     let at =
         |v: [f32; 3]| -> DVec3 { DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])) };
     let mut skirt_tris: Vec<[u32; 3]> = Vec::new();
-    for ((lo, hi), (count, c, forward)) in uses {
-        if count != 1 {
-            continue;
-        }
+    // ★ ONE BOTTOM A TOP AND A WAY (the speed work, 2026-10-21): a skirt vertex is its top moved along the radial by the
+    // hang, so the two edges that meet at a boundary vertex and hang the same way share its bottom — the same corners in
+    // the same places, half the skirt's vertices. MEASURED before: every edge pushed its own two bottoms, an eighth of
+    // the drawn vertices, and the ground's draw costs by its vertices.
+    let tops = g.vertices.len();
+    let mut bottoms = [vec![u32::MAX; tops], vec![u32::MAX; tops]];
+    for (lo, hi, c, forward) in boundary_edges(&g.triangles, tops) {
         // The edge as its triangle winds it: a → b.
         let (a, b) = if forward { (lo, hi) } else { (hi, lo) };
         let (pa, pb, pc) = (
@@ -2152,35 +2486,34 @@ fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
         let rise = (pb - pa)
             .cross(pc - pa)
             .dot((o + (pa + pb) * 0.5).normalize());
-        let hang = if rise >= 0.0 { drop_m } else { -ceiling_m };
+        let down = rise >= 0.0;
+        let hang = if down { drop_m } else { -ceiling_m };
         // A skirt vertex is its top moved along the radial into that rock; its target moves by the
         // same, so the metre along the radial from the vertex to the target is its top's (step 5).
-        let bottom = |i: u32| -> ([f32; 3], f32) {
-            let p = at(g.vertices[i as usize]);
-            let dir = (o + p).normalize();
-            let q = p - dir * hang;
-            ([q.x as f32, q.y as f32, q.z as f32], g.morph_m[i as usize])
+        let way = usize::from(down);
+        let mut bottom_of = |g: &mut ChunkGeometry, i: u32| -> u32 {
+            let held = bottoms[way][i as usize];
+            if held != u32::MAX {
+                return held;
+            }
+            let i = i as usize;
+            let p = at(g.vertices[i]);
+            let q = p - (o + p).normalize() * hang;
+            let new = g.vertices.len() as u32;
+            g.vertices.push([q.x as f32, q.y as f32, q.z as f32]);
+            g.morph_m.push(g.morph_m[i]);
+            g.radials.push(g.radials[i]);
+            g.normals.push(g.normals[i]);
+            g.packed_normals.push(g.packed_normals[i]);
+            g.morph_normals.push(g.morph_normals[i]);
+            g.surface.push(g.surface[i]);
+            g.heights.push(g.heights[i]);
+            bottoms[way][i] = new;
+            new
         };
-        let (qa, ma) = bottom(a);
-        let (qb, mb) = bottom(b);
-        let a2 = g.vertices.len() as u32;
-        let b2 = a2 + 1;
-        g.vertices.push(qa);
-        g.vertices.push(qb);
-        g.morph_m.push(ma);
-        g.morph_m.push(mb);
-        g.radials.push(g.radials[a as usize]);
-        g.radials.push(g.radials[b as usize]);
-        g.normals.push(g.normals[a as usize]);
-        g.normals.push(g.normals[b as usize]);
-        g.packed_normals.push(g.packed_normals[a as usize]);
-        g.packed_normals.push(g.packed_normals[b as usize]);
-        g.morph_normals.push(g.morph_normals[a as usize]);
-        g.morph_normals.push(g.morph_normals[b as usize]);
-        g.surface.push(g.surface[a as usize]);
-        g.surface.push(g.surface[b as usize]);
-        g.heights.push(g.heights[a as usize]);
-        g.heights.push(g.heights[b as usize]);
+        let a2 = bottom_of(g, a);
+        let b2 = bottom_of(g, b);
+        let qb = g.vertices[b2 as usize];
         // The strip faces away from the triangle's third corner: the winding whose normal points
         // from the edge's middle away from that corner.
         // The two windings are picked by index (a bool is 0 or 1), so both are one expression. The
@@ -2199,6 +2532,52 @@ fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
     // their place.
     let at = g.triangles.len() - g.sea.floor_cut as usize;
     g.triangles.splice(at..at, skirt_tris);
+}
+
+/// ★ A MESH'S BOUNDARY EDGES ([`add_skirts`]): every edge one triangle alone uses, as its two vertices (the lower
+/// first), its triangle's third corner and whether that triangle winds it lower to higher — in ascending order of the
+/// pair. BUCKETED BY THE LOWER VERTEX (the speed work, 2026-10-21): the edges counted and placed by their lower vertex
+/// (a counting sort, linear), each vertex's few edges sorted by the higher and counted in runs — the order a map of the
+/// pairs walks them, so the skirts come out the same, in the same order. MEASURED before: a map of some 24 000 edges a
+/// piece, about a fifth of a piece's own geometry; then one sort of every edge, still 5 % of a builder's time.
+fn boundary_edges(triangles: &[[u32; 3]], vertices: usize) -> Vec<(u32, u32, u32, bool)> {
+    let corners = |t: &[u32; 3], i: usize| (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+    let mut start = vec![0u32; vertices + 1];
+    for t in triangles {
+        for i in 0..3 {
+            let (a, b, _) = corners(t, i);
+            start[a.min(b) as usize + 1] += 1;
+        }
+    }
+    for v in 0..vertices {
+        start[v + 1] += start[v];
+    }
+    let mut next = start.clone();
+    // Each edge's higher vertex, third corner and direction, in its lower vertex's bucket.
+    let mut bucket = vec![(0u32, 0u32, false); triangles.len() * 3];
+    for t in triangles {
+        for i in 0..3 {
+            let (a, b, c) = corners(t, i);
+            let lo = a.min(b) as usize;
+            bucket[next[lo] as usize] = (a.max(b), c, a < b);
+            next[lo] += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for lo in 0..vertices {
+        let run = &mut bucket[start[lo] as usize..start[lo + 1] as usize];
+        run.sort_unstable_by_key(|e| e.0);
+        let mut k = 0;
+        while k < run.len() {
+            let (hi, c, forward) = run[k];
+            let same = run[k..].iter().take_while(|e| e.0 == hi).count();
+            if same == 1 {
+                out.push((lo as u32, hi, c, forward));
+            }
+            k += same;
+        }
+    }
+    out
 }
 
 /// THE PACKED NORMAL (step 5's second half, ruling V18): a unit normal as two signed 16-bit
@@ -2236,8 +2615,9 @@ pub fn oct_encode(n: [f32; 3]) -> [i16; 2] {
     for cx in [qx.floor(), qx.ceil()] {
         for cy in [qy.floor(), qy.ceil()] {
             let candidate = [clamp_i16(cx), clamp_i16(cy)];
-            if sine_error(n, oct_decode(candidate)) < best_err {
-                best_err = sine_error(n, oct_decode(candidate));
+            let err = sine_error(n, oct_decode(candidate));
+            if err < best_err {
+                best_err = err;
                 best = candidate;
             }
         }
@@ -2445,6 +2825,10 @@ pub struct ChunkLane {
     /// frame for every waiting chunk (the 16 m level leaves many thousands of chunks on the 128 m ground until its tiles
     /// land).
     waiting_at: BTreeMap<(RealmId, ChunkKey), u64>,
+    /// ★ HOW MANY TIMES THE LANE'S STATE CHANGED (the speed step, 2026-10-20): a body or an artifact stated, a chunk
+    /// asked, harvested, rebuilt or released. The engine walks a ladder's wanted set only when this or the set moved
+    /// ([`ChunkLane::changes`]).
+    changes: u64,
     /// The parent meshes the workers share.
     parents: Arc<ParentCache>,
 }
@@ -2475,6 +2859,7 @@ impl ChunkLane {
             far: BTreeSet::new(),
             upgrading: BTreeSet::new(),
             waiting_at: BTreeMap::new(),
+            changes: 0,
             empty_resident: BTreeMap::new(),
             parents: Arc::new(ParentCache::default()),
         }
@@ -2493,6 +2878,14 @@ impl ChunkLane {
 
     /// The chunks harvested empty since the last take, named with their field level (capped at
     /// [`NAMED_PER_FRAME`]).
+    /// ★ THE LANE'S CHANGE COUNT (the speed step, 2026-10-20): it moves whenever anything a ladder's request walk reads
+    /// moved — a body or an artifact stated, a chunk asked, harvested, rebuilt or released — so an engine whose wanted
+    /// set and change count both stand still knows the walk would ask for nothing new.
+    #[must_use]
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
     pub fn take_empty(&mut self) -> Vec<(RealmId, ChunkKey, u32)> {
         std::mem::take(&mut self.empty_frame)
     }
@@ -2590,6 +2983,7 @@ impl ChunkLane {
         if self.bodies.contains_key(&realm) | self.refused.contains(&realm) {
             return;
         }
+        self.changes += 1;
         if surface.generator != self.declared {
             self.counters.foreign_generator += 1;
             self.refused.insert(realm);
@@ -2640,6 +3034,7 @@ impl ChunkLane {
 
     /// Forget a realm: its body, its artifact and every chunk of it.
     pub fn forget(&mut self, realm: RealmId) {
+        self.changes += 1;
         self.bodies.remove(&realm);
         self.charters.remove(&realm);
         self.snow_lines.remove(&realm);
@@ -2658,6 +3053,7 @@ impl ChunkLane {
         if before == digest {
             return;
         }
+        self.changes += 1;
         match digest {
             Some(d) => {
                 self.expected.insert(realm, d);
@@ -2680,6 +3076,7 @@ impl ChunkLane {
 
     /// Drop every chunk of a realm — resident, building, and the parents — keeping its body.
     fn drop_chunks(&mut self, realm: RealmId) {
+        self.changes += 1;
         self.held.remove(&realm);
         self.parents.forget(realm);
         self.resident.retain(|(r, _)| *r != realm);
@@ -2706,6 +3103,7 @@ impl ChunkLane {
         if held == Some((cache.head, cache.epoch)) {
             return;
         }
+        self.changes += 1;
         let first = held.is_none_or(|(head, _)| head != cache.head);
         if first {
             let had = self.held.get(&realm).copied().unwrap_or(0) > 0;
@@ -2742,7 +3140,9 @@ impl ChunkLane {
             Some(line) => self.snow_lines.insert(realm, line),
             None => self.snow_lines.remove(&realm),
         };
-        self.artifacts.insert(realm, Arc::new(cache.clone()));
+        let held = Arc::new(cache.clone());
+        self.parents.set_newest(realm, Arc::clone(&held));
+        self.artifacts.insert(realm, held);
     }
 
     /// ★ THE SNOW LINE of a realm as the drawing reads it (ruling B75 item 4): `[base, per sin², per |sin|, 1]`, metres
@@ -2869,6 +3269,7 @@ impl ChunkLane {
         // ★ A CHUNK WHOSE FINE TILES HAVE NOT LANDED IS BUILT ON THE ROUGH VIEW (ruling B86 item 7): its field, its
         // parents' and its morph's are the one ground under the fine ground; it is built again when they land.
         let artifact = artifact.map(|a| build_view(&a, body, key));
+        self.changes += 1;
         self.pending.insert((realm, key), priority);
         *self.held.entry(realm).or_insert(0) += 1;
         self.counters.submitted += 1;
@@ -2945,6 +3346,7 @@ impl ChunkLane {
         else {
             return;
         };
+        self.changes += 1;
         self.upgrading.insert((realm, key));
         self.pending.insert((realm, key), priority);
         self.counters.rough_upgrades += 1;
@@ -2956,6 +3358,28 @@ impl ChunkLane {
             priority,
             artifact: Some(build_view(artifact, body, key)),
         });
+    }
+
+    /// ★ WHETHER ANY RESIDENT CHUNK OF A REALM MAY BE BUILT AGAIN ([`ChunkLane::upgrade`]: one on the rough ground, on the
+    /// 128 m ground under the 16 m level, dry before its coast mask, or far before its far lakes) — none, and a walk asks
+    /// no chunk of the realm to upgrade (the speed work, 2026-10-21: four lookups for every wanted chunk on every walk,
+    /// the walk's largest share once the ground had landed).
+    #[must_use]
+    pub fn may_upgrade(&self, realm: RealmId) -> bool {
+        // The least key: the first face, rung nought, the least coordinates — so the range starts at the realm's first.
+        let first = ChunkKey {
+            face: vd_seed::bend::Face::PosX,
+            rung: 0,
+            x: i32::MIN,
+            y: i32::MIN,
+            z: i32::MIN,
+        };
+        let of_realm = |set: &BTreeSet<(RealmId, ChunkKey)>| {
+            set.range((realm, first)..)
+                .next()
+                .is_some_and(|(r, _)| *r == realm)
+        };
+        of_realm(&self.rough) | of_realm(&self.coarse) | of_realm(&self.dry) | of_realm(&self.far)
     }
 
     /// How many resident chunks of a realm stand on the rough ground.
@@ -2994,6 +3418,7 @@ impl ChunkLane {
         }
         self.counters.harvest_full +=
             u64::from((max > 0) & ((out.len() == max) | (bytes >= budget_bytes)));
+        self.changes += out.len() as u64;
         out.retain(|ready| {
             self.pending
                 .remove(&(ready.realm, ready.geometry.key))
@@ -3078,6 +3503,7 @@ impl ChunkLane {
         if was_pending {
             self.workers.cancel(realm, key);
         }
+        self.changes += u64::from(was_resident | was_pending);
         if was_resident | was_pending {
             let left = self.held.entry(realm).or_insert(1);
             *left -= 1;
@@ -3328,6 +3754,7 @@ pub fn ruler_on_surface(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vd_terrain::lattice::sample_box;
 
     /// The drawn ground's range of a home-moon artifact, as its head states it (ruling B55).
     fn drawn_of(artifact: &vd_terrain::artifact::Artifact) -> (i32, i32) {
@@ -3394,6 +3821,37 @@ mod tests {
 
     fn lane() -> ChunkLane {
         ChunkLane::new(Box::new(InlineWorkers::default()), 77)
+    }
+
+    /// ★ A REALM MAY UPGRADE WHILE ONE OF ITS RESIDENT CHUNKS IS ROUGH, COARSE, DRY OR FAR ([`ChunkLane::may_upgrade`]) —
+    /// and only its own: another realm's chunk, at a lower or a higher realm in the sets' order, never answers for it.
+    ///
+    /// **Example.** The pilot has landed and every piece stands on the finished ground: the walk asks none to be built
+    /// again; one piece built while its coast mask was on its way stands dry, and the walk asks again.
+    #[test]
+    fn a_realm_may_upgrade_only_while_one_of_its_own_chunks_waits_for_finer_ground() {
+        let home = RealmId::Planet(HOME_PLANET_SEED);
+        let (low, high) = (RealmId::Planet(0), RealmId::Planet(u64::MAX));
+        let key = surface_key(&home_planet(), 4, 300, 700);
+        let mut lane = lane();
+        assert!(!lane.may_upgrade(home), "nothing resident");
+        lane.rough.insert((low, key));
+        lane.far.insert((high, key));
+        assert!(!lane.may_upgrade(home), "only other realms' chunks wait");
+        for set in 0..4 {
+            let mut lane = self::lane();
+            let sets = [
+                &mut lane.rough,
+                &mut lane.coarse,
+                &mut lane.dry,
+                &mut lane.far,
+            ];
+            sets.into_iter()
+                .nth(set)
+                .expect("a set")
+                .insert((home, key));
+            assert!(lane.may_upgrade(home), "set {set}");
+        }
     }
 
     /// ★ THE LANE HOLDS A REALM'S SNOW LINE (ruling B75 item 4) from the moment its artifact is whole, drops it when a
@@ -5491,7 +5949,14 @@ mod tests {
         }
         let boundary = uses.values().filter(|c| **c == 1).count();
         assert!(boundary > 100, "{boundary} boundary edges");
-        assert_eq!(g.vertices.len(), mesh.vertices.len() + 2 * boundary);
+        // ★ ONE BOTTOM A BOUNDARY VERTEX (every skirt of this sealed box hangs down, below): the edges that meet at a
+        // vertex share its bottom, and every edge still hangs its two triangles.
+        let tops: BTreeSet<u32> = uses
+            .iter()
+            .filter(|(_, c)| **c == 1)
+            .flat_map(|((a, b), _)| [*a, *b])
+            .collect();
+        assert_eq!(g.vertices.len(), mesh.vertices.len() + tops.len());
         assert_eq!(g.triangles.len(), mesh.triangles.len() + 2 * boundary);
         // Every skirt vertex hangs the skirt's drop under a top vertex along its radial — deeper than
         // the coarser rung sinks under this one, so a missing neighbour leaves no crack — keeps its
@@ -6114,9 +6579,11 @@ mod tests {
             add_skirts(&mut g, 5.0, 2.0);
             g
         };
-        // Wound (0, 1, 2) the face turns to +X, the sky: every skirt vertex hangs the drop, 5 m DOWN.
+        // Wound (0, 1, 2) the face turns to +X, the sky: every skirt vertex hangs the drop, 5 m DOWN — one under each
+        // corner, which its two edges share — and each edge hangs its two triangles.
         let ground = skirted([0, 1, 2]);
-        assert_eq!(ground.vertices.len(), 3 + 2 * 3);
+        assert_eq!(ground.vertices.len(), 3 + 3);
+        assert_eq!(ground.triangles.len(), 1 + 2 * 3);
         assert!(
             ground.vertices[3..]
                 .iter()
@@ -6429,7 +6896,7 @@ mod claim_tests {
     fn guard_of(claim: Claim<'_>) -> Option<ClaimGuard<'_>> {
         match claim {
             Claim::Build(guard) => Some(guard),
-            Claim::Hit(_) => None,
+            _ => None,
         }
     }
 
@@ -6457,13 +6924,16 @@ mod claim_tests {
         let cache = Arc::clone(cache);
         let handle = std::thread::spawn(move || {
             tx.send(()).expect("the test listens");
-            match cache.claim(planet(), key) {
-                Claim::Hit(m) => Some(m.triangle_count()),
-                Claim::Build(guard) => {
-                    guard.finish(None);
-                    None
-                }
+            let claim = cache.claim(planet(), key);
+            let count = if let Claim::Hit(m) = &claim {
+                Some(m.triangle_count())
+            } else {
+                None
+            };
+            if let Claim::Build(guard) = claim {
+                guard.finish(None);
             }
+            count
         });
         (rx, handle)
     }
@@ -6530,6 +7000,24 @@ mod claim_tests {
         // `get` after the forget builds and keeps under the new epoch.
         assert!(cache.get(planet(), &body, None, other).is_some());
         assert_eq!(cache.len(), 1);
+        // ★ A claim that does not wait: busy while another reader builds the mesh, the mesh once it lands; a free key it
+        // builds itself.
+        let busy = key_at(&body, 6);
+        let guard = guard_of(cache.claim(planet(), busy)).expect("a miss builds");
+        assert!(cache.get_free(planet(), &body, None, busy).is_none());
+        let built = Arc::new(ParentMesh::build(&body, None, busy).expect("in the ladder"));
+        guard.finish(Some(Arc::clone(&built)));
+        assert!(
+            cache
+                .get_free(planet(), &body, None, busy)
+                .flatten()
+                .is_some_and(|m| Arc::ptr_eq(&m, &built))
+        );
+        assert!(
+            cache
+                .get_free(planet(), &body, None, key_at(&body, 7))
+                .is_some_and(|m| m.is_some())
+        );
         assert_eq!(
             BuildCount::default(),
             BuildCount {
@@ -6682,5 +7170,227 @@ mod parent_shrink_tests {
         assert_eq!(narrow.get(0), [0, 1, 2]);
         assert_eq!(narrow.bytes(), 6);
         assert!(format!("{narrow:?}").contains("Narrow"));
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+    use vd_seed::bend::Face;
+
+    fn planet() -> RealmId {
+        RealmId::Planet(7)
+    }
+
+    fn key_at(body: &BodyDefinition, x: i32) -> ChunkKey {
+        ChunkKey {
+            face: Face::PosX,
+            rung: 1,
+            x,
+            y: 5,
+            z: vd_terrain::digest::surface_chunk_z(body, Face::PosX, 1, x, 5),
+        }
+    }
+
+    /// The claim of a take that runs the pass; `None` for a kept pass (both arms run below).
+    fn claim_of(take: ColumnTake<'_>) -> Option<ColumnClaim<'_>> {
+        match take {
+            ColumnTake::Run(claim) => Some(claim),
+            ColumnTake::Kept(_) => None,
+        }
+    }
+
+    /// ★ ONE PASS A COLUMN AND GROUND: the slices of a column read the one pass, and the box built on it is the box the
+    /// whole recipe builds; another ground runs its own; a key outside the body keeps nothing; a realm's `forget` drops
+    /// its passes; past the bound the oldest leaves.
+    #[test]
+    fn a_columns_slices_read_one_pass_on_one_ground() {
+        let body = vd_terrain::home::home_planet();
+        let cache = ParentCache::default();
+        let columns = cache.columns();
+        let key = key_at(&body, 3);
+        let ground = ground_id(None);
+        assert_eq!(ground, ([0, 0], 0, false, false));
+        let a = columns
+            .column(planet(), ground, &body, None, key)
+            .expect("in the body");
+        let above = ChunkKey {
+            z: key.z + 1,
+            ..key
+        };
+        let b = columns
+            .column(planet(), ground, &body, None, above)
+            .expect("the same column");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(columns.counts(), (1, 1));
+        assert_eq!(
+            vd_terrain::lattice::sample_box_in(&body, None, key, &a),
+            vd_terrain::lattice::sample_box(&body, None, key)
+        );
+        // Another ground runs its own pass.
+        let other = ([1, 2], 3, true, false);
+        let c = columns
+            .column(planet(), other, &body, None, key)
+            .expect("in the body");
+        assert!(!Arc::ptr_eq(&a, &c));
+        assert_eq!(columns.counts(), (1, 2));
+        // A key outside the body: no pass, nothing kept, and the next asker runs it again.
+        let outside = ChunkKey { x: -5, ..key };
+        assert!(
+            columns
+                .column(planet(), ground, &body, None, outside)
+                .is_none()
+        );
+        assert!(
+            columns
+                .column(planet(), ground, &body, None, outside)
+                .is_none()
+        );
+        assert_eq!(columns.counts(), (1, 4));
+        // The realm forgotten: its passes run again.
+        cache.forget(planet());
+        let d = columns
+            .column(planet(), ground, &body, None, key)
+            .expect("in the body");
+        assert!(!Arc::ptr_eq(&a, &d));
+        // Past the bound the oldest leaves: the first id is run again, the newest is kept.
+        let mut i = 0;
+        while i < COLUMN_CACHE_ENTRIES {
+            let id = (planet(), ground, 9, 1, 1_000 + i as i32, 5);
+            claim_of(columns.take(id))
+                .expect("a fresh id is run")
+                .keep(Some(Arc::clone(&d)));
+            i += 1;
+        }
+        let first = (planet(), ground, Face::PosX.index(), 1, 3, 5);
+        claim_of(columns.take(first))
+            .expect("the oldest left")
+            .keep(None);
+        let newest = (
+            planet(),
+            ground,
+            9,
+            1,
+            1_000 + COLUMN_CACHE_ENTRIES as i32 - 1,
+            5,
+        );
+        assert!(
+            claim_of(columns.take(newest)).is_none(),
+            "the newest is kept"
+        );
+    }
+
+    /// ★ A PASS RUNNING IS WAITED FOR: the second asker of a column another worker runs reads its pass when it lands;
+    /// a run abandoned (its claim dropped with no pass) hands the run to the waiter.
+    #[test]
+    fn a_running_pass_is_waited_for_and_an_abandoned_one_handed_on() {
+        let body = vd_terrain::home::home_planet();
+        let cache = Arc::new(ParentCache::default());
+        let ground = ground_id(None);
+        let key = key_at(&body, 4);
+        let id = (planet(), ground, key.face.index(), key.rung, key.x, key.y);
+        let claim = claim_of(cache.columns().take(id)).expect("a cold cache runs the pass");
+        let waiter = |cache: &Arc<ParentCache>| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let cache = Arc::clone(cache);
+            let handle = std::thread::spawn(move || {
+                tx.send(()).expect("the test listens");
+                cache.columns().column(planet(), ground, &body, None, key)
+            });
+            (rx, handle)
+        };
+        let (at_the_door, waiting) = waiter(&cache);
+        at_the_door.recv().expect("the waiter reports");
+        std::thread::park_timeout(std::time::Duration::from_millis(30));
+        let pass = Arc::new(
+            vd_terrain::chunk::column_field(&body, None, key.face, key.rung, key.x, key.y)
+                .expect("in the body"),
+        );
+        claim.keep(Some(Arc::clone(&pass)));
+        let read = waiting.join().expect("the waiter returns").expect("a pass");
+        assert!(Arc::ptr_eq(&read, &pass));
+        // An abandoned run: the waiter runs the pass itself.
+        let next = ChunkKey { x: 5, ..key };
+        let next_id = (
+            planet(),
+            ground,
+            next.face.index(),
+            next.rung,
+            next.x,
+            next.y,
+        );
+        let claim = claim_of(cache.columns().take(next_id)).expect("a cold column runs the pass");
+        let (at_the_door, waiting) = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let cache = Arc::clone(&cache);
+            let handle = std::thread::spawn(move || {
+                tx.send(()).expect("the test listens");
+                cache.columns().column(planet(), ground, &body, None, next)
+            });
+            (rx, handle)
+        };
+        at_the_door.recv().expect("the waiter reports");
+        std::thread::park_timeout(std::time::Duration::from_millis(30));
+        drop(claim);
+        assert!(waiting.join().expect("the waiter returns").is_some());
+    }
+
+    /// ★ A JOB BUILDS ON THE NEWEST GROUND OF ITS OWN HEAD: none stated, an older one or another head's leave the job its
+    /// own view; a later epoch of its head is read; a realm's `forget` drops what was stated.
+    #[test]
+    fn a_job_builds_on_the_newest_ground_of_its_own_head() {
+        use crate::surface::tests::{six_blocks, tiny_cache};
+        let realm = planet();
+        let body = vd_terrain::home::home_planet();
+        let key = key_at(&body, 3);
+        let cache = ParentCache::default();
+        let epoch = |v: Option<Arc<ArtifactCache>>| v.map(|a| a.epoch);
+        let asked = Arc::new(tiny_cache(realm, 0, None));
+        assert_eq!(cache.view_for(realm, &body, None, key), None);
+        assert_eq!(
+            epoch(cache.view_for(realm, &body, Some(&asked), key)),
+            Some(asked.epoch)
+        );
+        let newer = Arc::new(tiny_cache(realm, 0, Some(six_blocks())));
+        cache.set_newest(realm, Arc::clone(&newer));
+        assert_eq!(
+            epoch(cache.view_for(realm, &body, Some(&asked), key)),
+            Some(newer.epoch)
+        );
+        // A job asked after the newest was stated keeps its own.
+        let later = Arc::new(tiny_cache(realm, 0, None));
+        assert_eq!(
+            epoch(cache.view_for(realm, &body, Some(&later), key)),
+            Some(later.epoch)
+        );
+        // Another head's cache is never read for the job.
+        cache.set_newest(realm, Arc::new(tiny_cache(realm, 5, None)));
+        assert_eq!(
+            epoch(cache.view_for(realm, &body, Some(&asked), key)),
+            Some(asked.epoch)
+        );
+        cache.set_newest(realm, Arc::clone(&newer));
+        cache.forget(realm);
+        assert_eq!(
+            epoch(cache.view_for(realm, &body, Some(&asked), key)),
+            Some(asked.epoch)
+        );
+    }
+
+    /// A view's ground id names its cache's digest and epoch and whether it is the rough or the coarse view.
+    #[test]
+    fn a_views_ground_id_names_its_content() {
+        let realm = planet();
+        let cache = crate::surface::tests::tiny_cache(realm, 0, None);
+        let (digest, epoch) = (cache.head.digest, cache.epoch);
+        assert_eq!(ground_id(Some(&cache)), (digest, epoch, false, false));
+        assert_eq!(
+            ground_id(Some(&cache.rough_view())),
+            (digest, epoch, true, false)
+        );
+        assert_eq!(
+            ground_id(Some(&cache.coarse_view())),
+            (digest, epoch, false, true)
+        );
     }
 }

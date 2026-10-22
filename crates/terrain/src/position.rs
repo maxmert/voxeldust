@@ -32,7 +32,7 @@
 use crate::body::BodyDefinition;
 use crate::chunk::{CHUNK_EDGE, point_at};
 use crate::extract::{VERTEX_QUANTUM, phantom_corner};
-use crate::lattice::{SampleBox, Site};
+use crate::lattice::SampleBox;
 use crate::units::{STEPS_PER_M, metres_of_fixed};
 use vd_recipe::Gi;
 
@@ -49,7 +49,7 @@ pub const POSITION_BITS: u32 = 3 * WEIGHT_BITS;
 const WEIGHT_ONE: Gi = Gi::new(1 << WEIGHT_BITS);
 
 /// The position of a mesh vertex in the body's frame, in GAP STEPS at [`POSITION_BITS`] fraction bits:
-/// the weighted sum of the eight (or six) cell centres, in site order, at full precision.
+/// the weighted sum of the eight (or six) cell centres, at full precision, in wrapping words (any order, the same bits).
 #[must_use]
 pub fn vertex_position(body: &BodyDefinition, samples: &SampleBox, v: [i16; 3]) -> [Gi; 3] {
     let key = samples.key;
@@ -80,14 +80,23 @@ pub fn vertex_position(body: &BodyDefinition, samples: &SampleBox, v: [i16; 3]) 
         frac[k] = Gi::new(i64::from(q - (cell << WEIGHT_BITS)));
         k += 1;
     }
-    let centre = |a: i32, b: i32, c: i32| -> ((Site, i32), [Gi; 3]) {
+    let centre = |a: i32, b: i32, c: i32| -> [Gi; 3] {
         let dir = samples.dir(a, b);
         let r = Gi::new(body.ladder.cell_radius_steps(k0 + c, key.rung));
-        ((samples.site(a, b), k0 + c), point_at(dir, r))
+        point_at(dir, r)
     };
-    // The cells with their global sites, centres and weights: eight for a cube group, six for a
-    // corner prism. A weight carries three axes' worth of fraction bits.
-    let mut terms: Vec<((Site, i32), [Gi; 3], Gi)> = Vec::with_capacity(8);
+    // The cells' centres and weights, summed as they come: eight for a cube group, six for a corner prism. A weight
+    // carries three axes' worth of fraction bits. ★ IN ANY ORDER (the speed step, 2026-10-20): the words add and
+    // multiply WRAPPING, a ring, so every order gives the same bits — the sum used to be gathered into a list and sorted
+    // by the cells' global sites first (MEASURED 6 % of a piece's build, the list's allocation and the sort).
+    let mut p = [Gi::ZERO; 3];
+    let mut add = |centre: [Gi; 3], w: Gi| {
+        p = [
+            p[0] + w * centre[0],
+            p[1] + w * centre[1],
+            p[2] + w * centre[2],
+        ];
+    };
     match phantom_corner(samples, base) {
         Some((pa, pb)) => {
             // Barycentric over r[0] (opposite the phantom), r[1] (beside it along a), r[2] (beside
@@ -113,11 +122,12 @@ pub fn vertex_position(body: &BodyDefinition, samples: &SampleBox, v: [i16; 3]) 
                 };
                 let mut i = 0;
                 while i < 3 {
-                    let (site, p) =
-                        centre(base[0] + pos[i][0], base[1] + pos[i][1], base[2] + layer);
                     // The prism's weights span two axes only, so the third axis's One makes up the
                     // position's own fraction bits.
-                    terms.push((site, p, weights[i] * wc * WEIGHT_ONE));
+                    add(
+                        centre(base[0] + pos[i][0], base[1] + pos[i][1], base[2] + layer),
+                        weights[i] * wc * WEIGHT_ONE,
+                    );
                     i += 1;
                 }
                 layer += 1;
@@ -144,20 +154,13 @@ pub fn vertex_position(body: &BodyDefinition, samples: &SampleBox, v: [i16; 3]) 
                 } else {
                     frac[2]
                 };
-                let (site, p) = centre(base[0] + da, base[1] + db, base[2] + dc);
-                terms.push((site, p, wa * wb * wc));
+                add(
+                    centre(base[0] + da, base[1] + db, base[2] + dc),
+                    wa * wb * wc,
+                );
                 corner += 1;
             }
         }
-    }
-    terms.sort_by(|x, y| x.0.cmp(&y.0));
-    let mut p = [Gi::ZERO; 3];
-    for (_, centre, w) in &terms {
-        p = [
-            p[0] + *w * centre[0],
-            p[1] + *w * centre[1],
-            p[2] + *w * centre[2],
-        ];
     }
     p
 }

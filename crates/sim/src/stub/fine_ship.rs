@@ -200,18 +200,22 @@ pub(crate) fn emit_fine(
     // ★ THE REASONS, before the work: a new view set is named, an older one held.
     for g in wants.2.values_mut() {
         if g.fresh {
+            // ★ EACH VIEW AFTER THE VIEWS BEFORE IT (ruling B86 item 4, the views ahead): a tile again only where a later
+            // view reads it finer than the earlier ones named, so a gateway's view ahead never moves a need of a session's
+            // own view — the gateway lists its serve the same way (`merge_needs`). MEASURED with each tile at its first
+            // place and its finest level (`chunk_bench --deliver-flight`): at 8 km/s a view ahead that read a tile whole
+            // pulled it in front of the session's own needs, 299 urgent pieces lacking their 16 m tiles against 13.
             let mut merged: BTreeMap<FineName, u8> = BTreeMap::new();
-            let mut order: Vec<FineName> = Vec::new();
+            let mut named: Vec<(FineName, u8)> = Vec::new();
             for view in &g.views {
                 for (tile, need) in source.want(view.dir, view.radial_m) {
-                    let level = merged.entry(tile).or_insert_with(|| {
-                        order.push(tile);
-                        need
-                    });
-                    *level = (*level).min(need);
+                    if merged.get(&tile).is_none_or(|&was| need < was) {
+                        merged.insert(tile, need);
+                        named.push((tile, need));
+                    }
                 }
             }
-            g.named = order.into_iter().map(|t| (t, merged[&t])).collect();
+            g.named = named;
             // A tile no view reads any more is let go on both sides: the gateway drops it from its cache by the same
             // views, and answers it again when a view reads it later.
             g.sent.retain(|t, _| merged.contains_key(t));

@@ -771,9 +771,16 @@ impl ThreadedWorkers {
                             Some(Work::Chunk(job)) => job,
                         };
                         let started = std::time::Instant::now();
+                        // ★ THE NEWEST GROUND AT THE BUILD'S START (`ParentCache::view_for`).
+                        let view = job.parents.view_for(
+                            job.realm,
+                            &job.body,
+                            job.artifact.as_ref(),
+                            job.key,
+                        );
                         let geometry = geometry_with(
                             &job.body,
-                            job.artifact.as_deref(),
+                            view.as_deref(),
                             job.realm,
                             job.key,
                             &job.parents,
@@ -1740,6 +1747,12 @@ struct RealmLadder {
     /// provisional span re-runs the descent, so a span read on a stand-in field is read on the
     /// tiles the moment they land (`LadderView::provisional_spans`).
     artifact_epoch: Option<u64>,
+    /// ★ THE SET IN FORCE'S NUMBER (the descent that cut it) and THE WALK'S MARK (the speed step, 2026-10-20): the set's
+    /// number and the lane's change count when the request walk last ran over it. A landed ladder whose set and lane both
+    /// stand still is not walked again: the walk would ask for nothing and move no job. MEASURED before: the walk over
+    /// every wanted piece took 15 ms of every frame at the window stand, still eye and all.
+    wanted_seq: u64,
+    walked: Option<(u64, u64)>,
     /// ★ THE HORIZON AS IT STANDS NOW, AND THE TWO RATES THAT READ IT (ruling F9 item 1): the
     /// pure pace, in the Tier-A library, where every arm of it is a unit test
     /// ([`vd_client::ask_pace::AskPace`]). The render crate only wires it: the descent reads
@@ -3234,6 +3247,26 @@ pub(crate) fn sync_terrain(
             })
         })
         .collect();
+    // ★ THE EYES FOR THE DISK CACHE (ruling B86 item 7): each body with the artifact the lane builds on, its drawn and
+    // lead eye — only while the eye is a reading in the picture's own frame (a refused frame states nothing new).
+    if !eye_refused {
+        let eyes: Vec<vd_client::artifact_book::FineEye> = with_bodies
+            .iter()
+            .filter_map(|eb| {
+                let head = terrain.lane.artifact(eb.realm)?.head;
+                Some(vd_client::artifact_book::FineEye {
+                    realm: eb.realm,
+                    digest: head.digest,
+                    body: Arc::clone(&eb.body),
+                    band: (head.low_m, head.high_m, head.sea_m),
+                    eyes: vec![eb.eye, eb.lead],
+                })
+            })
+            .collect();
+        *net.fine_eyes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = eyes;
+    }
     // ★ THE SKY'S INPUTS (slice 8s): every body with a charter, its centre in the render frame
     // (the same centre the chunks are placed from), for `sky::sync_sky` after this system.
     terrain.sky_bodies = with_bodies
@@ -3327,6 +3360,7 @@ pub(crate) fn sync_terrain(
         ladder.view = ViewSlot::Home(done.view);
         ladder.artifact_epoch = done.epoch;
         ladder.prev = std::mem::replace(&mut ladder.wanted, done.wanted);
+        ladder.wanted_seq = done.seq;
         ladder.last_descent_s = Some(now_s);
         ladder.eye = Some(done.eye);
         recomputed.push(done.realm);
@@ -3703,6 +3737,13 @@ pub(crate) fn sync_terrain(
         // ★ THE COVER SWITCH (the own-height stand-in): a drawn stand-in whose own arrival is done and
         // over whose footprint every wanted finer chunk has arrived is COVERED from this frame: it sinks
         // under that ground over the ramp, and then the release hold lets it go.
+        // ★ A STAND-IN ITS RING COMES TO WANT STANDS IN NO MORE (the speed work, 2026-10-21): once covered and sunk
+        // whole, its sink's weight is one, a chunk of its own ring's (`vd_client::arrival::sink_weight`), so it is
+        // drawn as the ring's own piece and leaves the stand-ins. MEASURED before: a descent that came to want a covered
+        // stand-in's own key (the ring's edge cut again on the landed tiles) left it a stand-in for good, wanted and
+        // drawn, and the login's screen, which waits for no stand-in drawn, never went (five logins of six with the
+        // faster builders; two to twelve such pieces at rung 8).
+        let mut standing_no_more: Vec<(RealmId, ChunkKey)> = Vec::new();
         for (realm, key) in drawn_stand_ins.iter() {
             let Some(drawn) = entities.get_mut(&(*realm, *key)) else {
                 continue;
@@ -3710,10 +3751,15 @@ pub(crate) fn sync_terrain(
             let ramp = vd_client::arrival::ramp_ticks();
             let settled = vd_client::arrival::ramp_weight(now_ticks, drawn.tag, ramp) >= 1.0;
             let covered = vd_client::arrival::tag_covered(drawn.tag);
-            let arrived = ladders.get(realm).is_none_or(|l| {
+            let ladder = ladders.get(realm);
+            let arrived = ladder.is_none_or(|l| {
                 !l.wanted
                     .overlapping_missing(Column::of(*key), &|k| lane.is_resident(*realm, k))
             });
+            let sunk = vd_client::arrival::sink_weight(now_ticks, drawn.tag, ramp) >= 1.0;
+            if covered & sunk & ladder.is_some_and(|l| l.wanted.contains(*key)) {
+                standing_no_more.push((*realm, *key));
+            }
             if settled & !covered & arrived {
                 drawn.tag = vd_client::arrival::covered_stamp(now_ticks);
                 if let Some(entity) = drawn.entity {
@@ -3725,6 +3771,9 @@ pub(crate) fn sync_terrain(
                     commands.entity(twin).insert(bevy::mesh::MeshTag(drawn.tag));
                 }
             }
+        }
+        for stood in &standing_no_more {
+            drawn_stand_ins.remove(stood);
         }
         // A chunk still BUILDING that is no longer wanted is withdrawn from the workers (nothing is
         // drawn for it, so no hold): a moving eye leaves no stale job in the queue. A coarse
@@ -3752,6 +3801,9 @@ pub(crate) fn sync_terrain(
             let Some(rungs) = lane.body(*realm).map(|b| b.ladder().rungs) else {
                 continue;
             };
+            if ladder.landed && ladder.walked == Some((ladder.wanted_seq, lane.changes())) {
+                continue;
+            }
             // Ground stands in a column once a chunk of it is DRAWN — or, on a final span, once every
             // slice of it is resident (built empty: a stand-in whose slices hold no surface must not
             // hold the finer ground forever). A provisional span (the artifact not yet whole) may
@@ -3784,6 +3836,8 @@ pub(crate) fn sync_terrain(
                 drawn.chain(settled).collect()
             };
             let grounded = |c: vd_client::ladder_view::Column| ground_cols.contains(&c);
+            // No chunk of the realm may be built again: the walk asks none to (`ChunkLane::may_upgrade`).
+            let may_upgrade = lane.may_upgrade(*realm);
             let mut whole = !ladder.wanted.keys.is_empty();
             for (index, key) in ladder.wanted.keys.iter().enumerate() {
                 if !lane.is_resident(*realm, *key) {
@@ -3798,7 +3852,7 @@ pub(crate) fn sync_terrain(
                             asked.insert((*realm, col));
                         }
                     }
-                } else {
+                } else if may_upgrade {
                     // ★ A ROUGH OR COARSE CHUNK WHOSE TILES HAVE LANDED (ruling B86 item 7; ruling B95) is built again
                     // on the finer ground; the one standing stays until it lands. The lane asks a waiting chunk again
                     // only when its realm's artifact changed.
@@ -3806,6 +3860,7 @@ pub(crate) fn sync_terrain(
                 }
             }
             ladder.landed |= whole;
+            ladder.walked = Some((ladder.wanted_seq, lane.changes()));
         }
         // The stand-ins: every slice of each column asked for, before the ground it stands in for.
         stand_in_keys.retain(|(realm, _), _| ladders.contains_key(realm));
@@ -3890,6 +3945,52 @@ pub(crate) fn sync_terrain(
         // the rough ground and the 128 m tiles each lacks, so a screen that never goes names its cause.
         if !whole && terrain.frames.is_multiple_of(SCREEN_WAIT_LOG_FRAMES) {
             for eb in &with_bodies {
+                // ★ EACH BODY'S OWN ANSWER (the speed work, 2026-10-21): whether its set landed, what of it is missing and
+                // building, and the stand-ins still drawn with their state. MEASURED with it: a login whose screen never
+                // went held twelve drawn stand-ins the ladder had come to want, covered and sunk.
+                if let Some(ladder) = terrain.ladders.get(&eb.realm) {
+                    let missing: Vec<ChunkKey> = ladder
+                        .wanted
+                        .keys
+                        .iter()
+                        .filter(|k| !terrain.lane.is_resident(eb.realm, **k))
+                        .copied()
+                        .collect();
+                    tracing::info!(
+                        realm = ?eb.realm,
+                        landed = ladder.landed,
+                        wanted = ladder.wanted.keys.len(),
+                        missing = missing.len(),
+                        pending = missing.iter().filter(|k| terrain.lane.holds(eb.realm, **k)).count(),
+                        first_missing = ?missing.iter().take(6).collect::<Vec<_>>(),
+                        rough = terrain.lane.rough_resident(eb.realm),
+                        stand_ins = terrain.drawn_stand_ins.iter().filter(|(r, _)| *r == eb.realm).count(),
+                        stand_in_keys = ?terrain
+                            .drawn_stand_ins
+                            .iter()
+                            .filter(|(r, _)| *r == eb.realm)
+                            .take(4)
+                            .map(|(_, k)| {
+                                let tag = terrain.entities.get(&(eb.realm, *k)).map_or(0, |d| d.tag);
+                                (
+                                    *k,
+                                    ladder.wanted.contains(*k),
+                                    vd_client::arrival::tag_covered(tag),
+                                    vd_client::arrival::ramp_weight(terrain.frame_ticks, tag, vd_client::arrival::ramp_ticks()),
+                                    vd_client::arrival::sink_weight(terrain.frame_ticks, tag, vd_client::arrival::ramp_ticks()),
+                                    ladder.wanted.overlapping_missing(
+                                        vd_client::ladder_view::Column::of(*k),
+                                        &|q| terrain.lane.is_resident(eb.realm, q),
+                                    ),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                        provisional = ladder.provisional,
+                        epoch_read = ?ladder.artifact_epoch,
+                        has_artifact = terrain.lane.artifact(eb.realm).is_some(),
+                        "THE SCREEN WAITS: a body"
+                    );
+                }
                 let (Some(body), Some(cache)) =
                     (terrain.lane.body(eb.realm), terrain.lane.artifact(eb.realm))
                 else {
@@ -3963,9 +4064,12 @@ pub(crate) fn sync_terrain(
         }
         terrain.ground_ready = whole;
         if whole {
+            // With the column passes kept and run and the parent meshes' counts: what the builders shared.
             tracing::info!(
                 frame = terrain.frames,
                 wanted,
+                columns_kept_run = ?terrain.lane.parents().columns().counts(),
+                parents = ?terrain.lane.parent_stats(),
                 "the ground in view is complete: the loading screen goes"
             );
         }

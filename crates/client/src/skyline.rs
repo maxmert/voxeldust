@@ -120,6 +120,26 @@ fn ray_az(ray: i64) -> f64 {
     ray as f64 * (2.0 * PI / SKYLINE_RAYS as f64) - PI
 }
 
+/// ★ EVERY RAY'S UNIT DIRECTION ON THE CHART, computed once (the speed work, 2026-10-21): the cosine and sine of
+/// [`ray_az`], the very numbers [`quad_exit_m`] took on every ray of every wall. MEASURED before: the ray's own sine and
+/// cosine were a fifth of a wall's raise, and the raise over half of a descent.
+fn ray_dir(ray: i64) -> DVec2 {
+    static DIRS: std::sync::OnceLock<Vec<DVec2>> = std::sync::OnceLock::new();
+    let dirs = DIRS.get_or_init(|| {
+        (0..SKYLINE_RAYS as i64)
+            .map(|r| {
+                let az = ray_az(r);
+                DVec2::new(az.cos(), az.sin())
+            })
+            .collect()
+    });
+    dirs[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]
+}
+
+/// How far past a column's highest possible elevation the lowest wall over its rays must stand for its raise to be
+/// skipped, in radians: rounding moves an elevation by a few units in the last place, a million times less than this.
+const RAISE_SKIP_MARGIN_RAD: f64 = 1e-9;
+
 /// The rays within `beta` of azimuth `az`, as an index range (its ends may wrap; a reader takes
 /// them modulo the fan). Every ray when `beta` reaches half a turn.
 fn ray_span(az: f64, beta: f64) -> (i64, i64) {
@@ -149,8 +169,13 @@ pub fn cap_half_width(phi: f64, rho: f64) -> f64 {
 
 /// Where a ray from the chart's origin at azimuth `az` LEAVES a convex quad: the farthest of its
 /// crossings with the quad's four edges, `None` when it misses the quad.
+#[cfg(test)]
 fn quad_exit_m(quad: &[DVec2; 4], az: f64) -> Option<f64> {
-    let u = DVec2::new(az.cos(), az.sin());
+    quad_exit_along(quad, DVec2::new(az.cos(), az.sin()))
+}
+
+/// [`quad_exit_m`] along the ray's unit direction `u`.
+fn quad_exit_along(quad: &[DVec2; 4], u: DVec2) -> Option<f64> {
     let mut exit: Option<f64> = None;
     let mut i = 0;
     while i < 4 {
@@ -169,6 +194,39 @@ fn quad_exit_m(quad: &[DVec2; 4], az: f64) -> Option<f64> {
         i += 1;
     }
     exit
+}
+
+/// The highest elevation a point of radius `r_m` at a central angle between `phi_n` and `phi_f` can stand at from an eye of
+/// radius `eye_m`: at the nearer end when the point stands at or over the eye, else at its tangent point clamped to the
+/// range — the elevation rises to the tangent and falls past it ([`Skyline::clears`]' own bound).
+fn highest_elevation_rad(eye_m: f64, r_m: f64, phi_n: f64, phi_f: f64) -> f64 {
+    let ends = elevation_rad(eye_m, r_m, phi_n).max(elevation_rad(eye_m, r_m, phi_f));
+    if r_m < eye_m {
+        let phi_t = (r_m / eye_m).acos().clamp(phi_n, phi_f);
+        ends.max(elevation_rad(eye_m, r_m, phi_t))
+    } else {
+        ends
+    }
+}
+
+/// The distance from the chart's origin to the nearest point of a convex quad that does not hold it: the least over its
+/// four edges of the origin's distance to the edge.
+fn quad_nearest_m(quad: &[DVec2; 4]) -> f64 {
+    let mut nearest = f64::MAX;
+    let mut i = 0;
+    while i < 4 {
+        let (p, q) = (quad[i], quad[(i + 1) % 4]);
+        let v = q - p;
+        let len2 = v.length_squared();
+        let t = if len2 > 0.0 {
+            (-p.dot(v) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        nearest = nearest.min((p + v * t).length());
+        i += 1;
+    }
+    nearest
 }
 
 /// Whether the chart's origin lies inside a convex quad (the eye stands over the column).
@@ -215,7 +273,8 @@ impl Skyline {
     /// this, a range taken from the corners' distance to the origin held every ray, always, so
     /// each wall cost the whole fan — 29 million edge tests per recompute from the ground.
     pub fn raise(&mut self, quad: &[DVec2; 4], floor_m: f64) {
-        let (lo, hi) = if quad_holds_origin(quad) {
+        let holds = quad_holds_origin(quad);
+        let (lo, hi) = if holds {
             (0, SKYLINE_RAYS as i64 - 1)
         } else {
             let centre = (quad[0] + quad[1] + quad[2] + quad[3]) * 0.25;
@@ -229,9 +288,27 @@ impl Skyline {
             }
             ray_span(az, beta)
         };
+        // ★ A WALL THAT CANNOT SHOW IS NOT RAISED (the speed work, 2026-10-21): every ray's exit lies on the quad, between
+        // its nearest point and its farthest corner, so no ray's elevation passes the plateau's highest over that range
+        // of central angles; when the lowest wall over the rays stands past it by [`RAISE_SKIP_MARGIN_RAD`], no ray would
+        // be raised and the walls are the same without the per-ray work. MEASURED before: near-to-far, most of a far
+        // column's rays already stood higher.
+        let near_m = if holds { 0.0 } else { quad_nearest_m(quad) };
+        let far_m = quad.iter().fold(0.0f64, |m, c| m.max(c.length()));
+        let scale = (1.0 - DISC_MARGIN) / self.eye_m;
+        let highest = highest_elevation_rad(self.eye_m, floor_m, near_m * scale, far_m * scale);
+        let mut lowest = FRAC_PI_2;
         let mut ray = lo;
         while ray <= hi {
-            if let Some(exit_m) = quad_exit_m(quad, ray_az(ray)) {
+            lowest = lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]);
+            ray += 1;
+        }
+        if highest + RAISE_SKIP_MARGIN_RAD < lowest {
+            return;
+        }
+        let mut ray = lo;
+        while ray <= hi {
+            if let Some(exit_m) = quad_exit_along(quad, ray_dir(ray)) {
                 let theta = elevation_rad(
                     self.eye_m,
                     floor_m,
@@ -483,6 +560,62 @@ mod tests {
         sky.raise(&square(0.0, 5.0, 31.0), e + 2.0);
         assert!(!sky.clears(cap(10.0, 31.0).0, 0.0, cap(10.0, 31.0).1, R - 90.0, 0.0));
         assert!(sky.clears(cap(10.0, 31.0).0, 0.0, cap(10.0, 31.0).1, e + 100.0, 0.0));
+    }
+
+    /// ★ A WALL THAT CANNOT SHOW LEAVES THE WALLS AS THEY WERE (the speed work, 2026-10-21): a low plateau far behind a
+    /// near ridge is skipped and every ray's wall is the same; the same plateau raised high enough still raises them, and
+    /// the ray table names the same direction as the ray's own azimuth.
+    #[test]
+    fn a_wall_that_cannot_show_leaves_the_walls_as_they_were() {
+        let e = R + 3.4;
+        let mut sky = Skyline::new(e);
+        sky.raise(&square(650.0, 0.0, 200.0), e + 40.0);
+        let before = sky.walls.clone();
+        // 13.6 km out, 90 m under the eye's surface: under the ridge on every ray it spans.
+        sky.raise(&square(13_600.0, 0.0, 500.0), R - 90.0);
+        assert_eq!(sky.walls, before);
+        // 2 km over the eye at the same place: it shows, and its rays rise.
+        sky.raise(&square(13_600.0, 0.0, 500.0), e + 2_000.0);
+        assert!(sky.walls.iter().zip(&before).any(|(a, b)| a > b));
+        for ray in [0i64, 1, 1799, 3599, 3600, -1] {
+            let az = ray_az(ray.rem_euclid(SKYLINE_RAYS as i64));
+            assert_eq!(ray_dir(ray), DVec2::new(az.cos(), az.sin()), "ray {ray}");
+        }
+    }
+
+    /// The bound a skipped wall is judged by holds every elevation over its range of central angles, under the eye and
+    /// over it; and the nearest point of a quad is the least distance to its edges, a corner standing twice included.
+    #[test]
+    fn the_skip_bounds_hold_every_ray() {
+        for (r_m, lo, hi) in [
+            (R - 500.0, 0.0001, 0.02),
+            (R - 500.0, 0.03, 0.05),
+            (R + 900.0, 0.0001, 0.02),
+            (R + 3.4, 0.0, 0.001),
+        ] {
+            let top = highest_elevation_rad(R + 3.4, r_m, lo, hi);
+            let mut k = 0;
+            while k <= 1000 {
+                let phi = lo + (hi - lo) * f64::from(k) / 1000.0;
+                assert!(
+                    elevation_rad(R + 3.4, r_m, phi) <= top + 1e-15,
+                    "r {r_m} phi {phi}"
+                );
+                k += 1;
+            }
+        }
+        let q = square(1_000.0, 300.0, 100.0);
+        assert!((quad_nearest_m(&q) - DVec2::new(900.0, 200.0).length()).abs() < 1e-9);
+        let pinched = [q[0], q[0], q[2], q[3]];
+        let brute = (0..=4000)
+            .map(|k| {
+                let t = f64::from(k) / 1000.0;
+                let (i, f) = ((t.floor() as usize).min(3), t - t.floor().min(3.0));
+                (pinched[i] + (pinched[(i + 1) % 4] - pinched[i]) * f).length()
+            })
+            .fold(f64::MAX, f64::min);
+        assert!(quad_nearest_m(&pinched) <= brute + 1e-9);
+        assert!(quad_nearest_m(&pinched) > 0.0);
     }
 
     #[test]

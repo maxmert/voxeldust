@@ -237,30 +237,6 @@ pub fn site_dir(body: &BodyDefinition, key: ChunkKey, site: Site) -> [Gi; 3] {
     )
 }
 
-/// ★ EVERYTHING A BOX NEEDS BEFORE ITS CELLS: each column's site, direction, surface and biome, the
-/// tube carvers that can reach the box, the cavern lattices its columns read, and the body's charter
-/// at this rung. The CPU's own cell pass ([`sample_box`]) and the GPU's plan (`crate::gpu`) both
-/// start here, so the card and the shard read ONE box, never two that happen to agree.
-pub(crate) struct BoxSetup {
-    /// `BOX_EDGE²` columns in packing order `(b + 1) · 64 + (a + 1)`.
-    pub sites: Vec<Site>,
-    pub dirs: Vec<[Gi; 3]>,
-    pub surfaces: Vec<(Gi, Biome)>,
-    /// ★ Each column's ROCK PROVINCE (slice 8d step 2), the halo's included.
-    pub province: Vec<Gi>,
-    /// The carvers that can reach the box: a SUPERSET of what any one cell's owner keeps, and a
-    /// hollow is the exact greatest over the list, so the superset changes no byte.
-    pub tubes: Vec<Tube>,
-    /// The chunk's own face's node lattice, and one per partner face present among the columns.
-    pub own: NodeLattice,
-    pub foreign: Vec<NodeLattice>,
-    pub charter: CellCharter,
-    pub carve_caverns: bool,
-    /// The box's radial range.
-    pub k0: i32,
-    pub band: i32,
-}
-
 /// ★ THE TOPOLOGY OF ONE BOX — everything about it that is LOOKUP rather than arithmetic: which
 /// face each column belongs to, which carvers reach it, which cavern lattices its columns read, and
 /// the body's charter at this rung. This is what a HOST still does when the card runs the column
@@ -361,15 +337,47 @@ pub(crate) fn box_topology(body: &BodyDefinition, key: ChunkKey) -> BoxTopology 
     }
 }
 
-/// The prologue of one box: [`BoxSetup`] for `key`, whose core columns come from `column`. The
-/// topology above, plus the two passes RUN ON THIS HOST — the columns' surfaces and the lattices'
-/// node values, through the very kernels the card runs.
-pub(crate) fn box_setup(
+/// ★ EVERYTHING A BOX NEEDS BEFORE ITS CELLS: each column's site, direction, surface and biome (`BOX_EDGE²` columns in
+/// packing order `(b + 1) · 64 + (a + 1)`), its rock province, the tube carvers that can reach the box (a SUPERSET of what
+/// any one cell's owner keeps — a hollow is the exact greatest over the list, so the superset changes no byte), the
+/// extents of the cavern lattices its columns read ([`box_lattices`] builds them when a halo cell first reads one), and
+/// the body's charter at this rung. The CPU's own box ([`sample_box`]) starts here; the GPU's plan (`crate::gpu`) starts
+/// from the same topology, so the card and the shard read ONE box, never two that happen to agree.
+pub(crate) struct BoxColumns {
+    pub sites: Vec<Site>,
+    pub dirs: Vec<[Gi; 3]>,
+    pub surfaces: Vec<(Gi, Biome)>,
+    pub province: Vec<Gi>,
+    pub tubes: Vec<Tube>,
+    pub lattices: Vec<LatticeExtent>,
+    pub charter: CellCharter,
+    pub carve_caverns: bool,
+    pub k0: i32,
+    pub band: i32,
+}
+
+/// A box's cavern lattices from their extents: the chunk's own face's first (an empty one at a rung that carves no
+/// cavern), then one per partner face.
+fn box_lattices(
+    body: &BodyDefinition,
+    key: ChunkKey,
+    extents: &[LatticeExtent],
+) -> (NodeLattice, Vec<NodeLattice>) {
+    let mut built = extents
+        .iter()
+        .map(|e| NodeLattice::build(body, key.rung, e.face, e.node0, e.dims));
+    let own = built.next().unwrap_or_else(|| NodeLattice::empty(key.face));
+    (own, built.collect())
+}
+
+/// The columns of the box at `key`, whose core columns come from `column`: the topology, plus the columns' surfaces run ON
+/// THIS HOST through the very kernel the card runs; its cavern lattices left as extents.
+pub(crate) fn box_columns(
     body: &BodyDefinition,
     field: Option<&dyn crate::artifact::ZField>,
     key: ChunkKey,
     column: &ColumnField,
-) -> Option<BoxSetup> {
+) -> Option<BoxColumns> {
     let rung = key.rung;
     let edge = CHUNK_EDGE as i32;
     let topology = box_topology(body, key);
@@ -428,29 +436,23 @@ pub(crate) fn box_setup(
         }
         b += 1;
     }
-    let mut built = topology
-        .lattices
-        .iter()
-        .map(|e| NodeLattice::build(body, rung, e.face, e.node0, e.dims));
-    let own = built.next().unwrap_or_else(|| NodeLattice::empty(key.face));
-    let foreign: Vec<NodeLattice> = built.collect();
     let BoxTopology {
         sites,
         tubes,
+        lattices,
         charter,
         carve_caverns,
         k0,
         band,
         ..
     } = topology;
-    Some(BoxSetup {
+    Some(BoxColumns {
         sites,
         dirs,
         surfaces,
         province,
         tubes,
-        own,
-        foreign,
+        lattices,
         charter,
         carve_caverns,
         k0,
@@ -469,68 +471,113 @@ pub fn sample_box(
         return None;
     }
     let column = column_field(body, field, key.face, key.rung, key.x, key.y)?;
-    let core = generate_in(body, &column, key.z)?;
+    sample_box_in(body, field, key, &column)
+}
+
+/// [`sample_box`] on its column's pass already run (`column`: [`column_field`] of the key's own column, on the same
+/// `field`): every slice of a column shares the one pass. `None` for a key outside the body or a column of another key.
+#[must_use]
+pub fn sample_box_in(
+    body: &BodyDefinition,
+    field: Option<&dyn crate::artifact::ZField>,
+    key: ChunkKey,
+    column: &ColumnField,
+) -> Option<SampleBox> {
+    let same_column = (column.face == key.face)
+        & (column.rung == key.rung)
+        & (column.x == key.x)
+        & (column.y == key.y);
+    if !(same_column & in_ladder(body, key)) {
+        return None;
+    }
+    let core = generate_in(body, column, key.z)?;
     let rung = key.rung;
     let edge = CHUNK_EDGE as i32;
-    let BoxSetup {
+    let BoxColumns {
         sites,
         dirs,
         surfaces,
         province,
         tubes,
-        own,
-        foreign,
+        lattices,
         charter,
         carve_caverns,
         k0,
         band,
-        ..
-    } = box_setup(body, field, key, &column)?;
+    } = box_columns(body, field, key, column)?;
+    // ★ THE BOX BUILT A ROW AT A TIME (the speed work, 2026-10-21): each core row copied whole from the chunk the cell pass
+    // made, and the halo's cells around it — the same cells in the same order. MEASURED before: the copy, one cell and one
+    // branch at a time, was a sixteenth of a build.
+    //
+    // ★ THE HALO'S CAVERN LATTICES ONLY WHEN A HALO CELL READS ONE: built at the first halo cell in the cavern band.
+    let caverns: std::cell::OnceCell<(NodeLattice, Vec<NodeLattice>)> = std::cell::OnceCell::new();
+    // ★ A HALO LAYER OVER EVERY SURFACE OF THE BOX, OR UNDER EVERY SURFACE AND REACH, IS FILLED BY THE CHUNK'S OWN SKIP
+    // RULE ([`generate_in`]), over the box's columns, the halo's included: what every halo cell of the layer reads.
+    let highest = surfaces.iter().map(|&(h, _)| h).max().unwrap_or(Gi::ZERO);
+    let lowest = surfaces.iter().map(|&(h, _)| h).min().unwrap_or(Gi::ZERO);
+    let half_cell = (crate::carve::cell_steps(rung) << LENGTH_BITS) >> 1;
+    let reach = crate::chunk::reach_steps(body, rung);
+    let e = CHUNK_EDGE;
     let mut cells = Vec::with_capacity(BOX_CELLS);
     let mut c = -HALO;
     while c <= edge {
         let k = k0 + c;
         let r_steps = Gi::new(body.ladder.cell_radius_steps(k, rung));
         let r = r_steps << LENGTH_BITS;
+        let layer = if k < 0 {
+            // Below the band's floor: what the below-surface skip writes.
+            Some(below_surface_cell(&charter))
+        } else if k >= band {
+            // Above the band's top: what the above-surface skip writes — air, since no column states a water (ruling
+            // B22). The rule is shared so it cannot drift from the skip's.
+            Some(above_surface_cell(&charter, r))
+        } else if crate::chunk::corner_radius(body, k, rung) - half_cell > highest {
+            Some(above_surface_cell(&charter, r))
+        } else if crate::chunk::corner_radius(body, k + 1, rung) + half_cell < lowest - reach {
+            Some(below_surface_cell(&charter))
+        } else {
+            None
+        };
+        let halo = |a: i32, b: i32| -> Cell {
+            if let Some(cell) = layer {
+                return cell;
+            }
+            let col = SampleBox::column_index(a, b);
+            let site = sites[col];
+            let (h, biome) = surfaces[col];
+            let value = if carve_caverns & charter.in_band(h - r) {
+                let (own, foreign) = caverns.get_or_init(|| box_lattices(body, key, &lattices));
+                cavern_of(own, foreign, site, k)
+            } else {
+                Gi::ZERO
+            };
+            finish_cell(
+                &charter,
+                &CellSite {
+                    dir: dirs[col],
+                    h,
+                    biome,
+                    r_steps,
+                    province: province[col],
+                },
+                value,
+                &tubes,
+            )
+        };
+        let core_layer = (c >= 0) & (c < edge);
         let mut b = -HALO;
         while b <= edge {
-            let mut a = -HALO;
-            while a <= edge {
-                let cell = if SampleBox::is_core(a, b, c) {
-                    core.cell(a as usize, b as usize, c as usize)
-                } else if k < 0 {
-                    // Below the band's floor: what the below-surface skip writes.
-                    below_surface_cell(&charter)
-                } else if k >= band {
-                    // Above the band's top: what the above-surface skip writes — air, since no
-                    // column states a water (ruling B22). The rule is shared so it cannot drift
-                    // from the skip's.
-                    above_surface_cell(&charter, r)
-                } else {
-                    let col = SampleBox::column_index(a, b);
-                    let site = sites[col];
-                    let dir = dirs[col];
-                    let (h, biome) = surfaces[col];
-                    let value = if carve_caverns & charter.in_band(h - r) {
-                        cavern_of(&own, &foreign, site, k)
-                    } else {
-                        Gi::ZERO
-                    };
-                    finish_cell(
-                        &charter,
-                        &CellSite {
-                            dir,
-                            h,
-                            biome,
-                            r_steps,
-                            province: province[col],
-                        },
-                        value,
-                        &tubes,
-                    )
-                };
-                cells.push(cell);
-                a += 1;
+            if core_layer & (b >= 0) & (b < edge) {
+                cells.push(halo(-HALO, b));
+                let start = (c as usize * e + b as usize) * e;
+                cells.extend_from_slice(&core.cells[start..start + e]);
+                cells.push(halo(edge, b));
+            } else {
+                let mut a = -HALO;
+                while a <= edge {
+                    cells.push(halo(a, b));
+                    a += 1;
+                }
             }
             b += 1;
         }
@@ -567,6 +614,36 @@ mod tests {
             y,
             z,
         }
+    }
+
+    /// ★ A COLUMN'S SLICES SHARE ITS PASS (the speed work, 2026-10-21): the box built on the column's pass run once is
+    /// the box [`sample_box`] builds, slice by slice; a pass of another column, or a slice outside the body, builds none.
+    #[test]
+    fn a_box_on_its_columns_pass_is_the_whole_recipes_box() {
+        let m = home_planet();
+        let k = key(
+            Face::PosZ,
+            1,
+            150,
+            350,
+            surface_chunk_z(&m, Face::PosZ, 1, 150, 350),
+        );
+        let column = column_field(&m, None, k.face, k.rung, k.x, k.y).expect("in the body");
+        for z in [k.z - 1, k.z, k.z + 1] {
+            let slice = ChunkKey { z, ..k };
+            assert_eq!(
+                sample_box_in(&m, None, slice, &column),
+                sample_box(&m, None, slice)
+            );
+        }
+        assert_eq!(
+            sample_box_in(&m, None, ChunkKey { x: 151, ..k }, &column),
+            None
+        );
+        assert_eq!(
+            sample_box_in(&m, None, ChunkKey { z: -1, ..k }, &column),
+            None
+        );
     }
 
     /// The last chunk index along a face edge at a rung: the partial chunk when the edge is not a

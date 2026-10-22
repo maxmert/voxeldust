@@ -108,6 +108,7 @@ fn config() -> GatewayConfig {
             max_sessions: 4,
             max_buffered_inputs: 8,
         },
+        fine_lead: FineLead::STATED,
     }
 }
 
@@ -11849,6 +11850,63 @@ fn a_shards_bulk_for_named_sessions_is_relayed_as_artifact_parts() {
     assert_eq!(rig.world.resource::<GatewayStats>().artifact_held_stated, 1);
 }
 
+/// ★ A TILE THE CLIENT HOLDS IS NEVER SENT (ruling B86 item 7, the disk cache; B81 Q3): a session's statement of the 128 m
+/// tiles it holds records each at its finest level, as held and as served, so the serve passes over the levels it holds and
+/// a finer level stated later lowers both; a statement from a client with no session is nobody's.
+#[test]
+fn a_tile_the_client_states_it_holds_is_held_and_never_served_again() {
+    use super::artifact::{FineTile, serve_fine};
+    let mut rig = Rig::new();
+    let (sid, _) = rig.login();
+    let realm = RealmId::Planet(7);
+    let state = |rig: &mut Rig, tiles: Vec<(u8, u32, u32, u8)>| {
+        let _ = rig.tick(vec![wire(
+            CLIENT,
+            MsgClass::Control,
+            &ClientControlMsg::FineHeld { realm, tiles },
+        )]);
+    };
+    state(&mut rig, vec![(3, 23, 69, 2), (3, 24, 69, 0)]);
+    state(&mut rig, vec![(3, 23, 69, 1)]);
+    let tile: FineTile = (1, 3, 23, 69);
+    let other: FineTile = (1, 3, 24, 69);
+    {
+        let sessions = rig.world.resource::<GatewaySessions>();
+        let session = &sessions.by_session[&sid];
+        assert_eq!(session.fine_acked[&realm][&tile], 1);
+        assert_eq!(session.fine_sent[&realm][&tile], 1);
+        assert_eq!(session.fine_sent[&realm][&other], 0);
+    }
+    assert_eq!(rig.world.resource::<GatewayStats>().fine_held_stated, 3);
+    // The serve sends only the level under the one held: level 0 of the first tile, nothing of the second.
+    let mut fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>> = BTreeMap::new();
+    for k in 0..6u8 {
+        fine.insert((tile, k), vec![vec![k]]);
+        fine.insert((other, k), vec![vec![10 + k]]);
+    }
+    let mut sent =
+        rig.world.resource::<GatewaySessions>().by_session[&sid].fine_sent[&realm].clone();
+    let mut got = Vec::new();
+    let _ = serve_fine(
+        &[(tile, 0), (other, 0)],
+        &mut sent,
+        &fine,
+        1_000,
+        &mut |b| got.push(b[0]),
+    );
+    assert_eq!(got, vec![0]);
+    // A statement from a client with no session is nobody's.
+    let _ = rig.tick(vec![wire(
+        NodeId(99),
+        MsgClass::Control,
+        &ClientControlMsg::FineHeld {
+            realm,
+            tiles: vec![(3, 1, 1, 0)],
+        },
+    )]);
+    assert_eq!(rig.world.resource::<GatewayStats>().fine_held_stated, 3);
+}
+
 /// ★ THE FAR-VIEW SHIP AT THE GATEWAY (slice 8c; SL3 — a realm draws itself, whoever looks): a
 /// drawn realm whose own look bag names an artifact is ASKED FOR once on the beat from the shard
 /// the gateway knows for it; the head and the parts the shard answers with on the realm audience
@@ -13316,6 +13374,11 @@ fn serve_beat(
         .collect()
 }
 
+/// A part two fifths of the beat's budget: two of them and the head fit a beat, and a third starts inside it.
+fn two_fifths_of_a_beat() -> usize {
+    super::artifact::ARTIFACT_BYTES_PER_BEAT * 2 / 5
+}
+
 /// The realm and part a served artifact message names (`u32::MAX` for the head).
 fn named_part(bytes: &[u8]) -> (RealmId, u32) {
     use vd_wire::channels::BulkMsg;
@@ -13327,10 +13390,10 @@ fn named_part(bytes: &[u8]) -> (RealmId, u32) {
 }
 
 /// ★ ONE BUDGET A BEAT FOR THE WHOLE SESSION: three drawn realms, each a head and three parts of
-/// 400 KiB. Each beat sends until the megabyte is used — the last part that starts inside the
-/// budget still goes — so the realms are served one a beat, in the picture's order, and never
-/// three at once. The control is the old rule: each realm its own budget would send all twelve
-/// parts in the first beat.
+/// two fifths of the beat's budget. Each beat sends until the budget is used — the last part that
+/// starts inside the budget still goes — so the realms are served one a beat, in the picture's
+/// order, and never three at once. The control is the old rule: each realm its own budget would
+/// send all twelve parts in the first beat.
 #[test]
 fn one_budget_a_beat_serves_the_sessions_realms_in_turn() {
     let (r0, r1, r2) = (
@@ -13340,7 +13403,7 @@ fn one_budget_a_beat_serves_the_sessions_realms_in_turn() {
     );
     let mut sessions = GatewaySessions::default();
     for realm in [r0, r1, r2] {
-        cache_whole(&mut sessions, realm, [1, 2], 3, 400 * 1024);
+        cache_whole(&mut sessions, realm, [1, 2], 3, two_fifths_of_a_beat());
     }
     sessions
         .by_session
@@ -13441,7 +13504,7 @@ fn a_shed_holds_the_serve_a_beat_then_serves_again_what_the_client_may_lack() {
 fn a_pass_owed_by_a_redrive_starts_when_the_pass_in_flight_ends() {
     let r0 = RealmId::Planet(10);
     let mut sessions = GatewaySessions::default();
-    cache_whole(&mut sessions, r0, [1, 2], 4, 400 * 1024);
+    cache_whole(&mut sessions, r0, [1, 2], 4, two_fifths_of_a_beat());
     sessions
         .by_session
         .insert(SessionId(1), session_drawing(r0, &[]));
@@ -14054,6 +14117,249 @@ fn the_view_of_every_drawn_realm_comes_from_one_formula() {
     );
 }
 
+/// ★ THE VIEWS AHEAD (ruling B86 item 4): an eye moving less than one step over the lead states none; one moving 8 km/s
+/// with a lead of 4 s and a 16 km step states two, 16 and 32 km along its velocity; a faster one at most `views_max`, spread
+/// evenly over the whole line (a bound on the views, never on the speed); a velocity or a step that is not a number, a step
+/// of no length, a lead of none and a point ahead at the realm's centre state nothing there.
+#[test]
+fn the_views_ahead_follow_the_eyes_velocity_over_the_lead() {
+    use super::artifact::lead_views;
+    use vd_wire::session_flow::ArtifactView;
+    let view = ArtifactView {
+        dir: [0.0, 0.0, 1.0],
+        radial_m: 6.4e6,
+    };
+    let (lead, step) = (FineLead::STATED, 16_384.0);
+    assert_eq!(lead_views(view, DVec3::ZERO, lead, step), Vec::new());
+    assert_eq!(
+        lead_views(view, DVec3::new(4_000.0, 0.0, 0.0), lead, step),
+        Vec::new()
+    );
+    let two = lead_views(view, DVec3::new(8_192.0, 0.0, 0.0), lead, step);
+    assert_eq!(two.len(), 2, "{two:?}");
+    for (v, along) in two.iter().zip([16_384.0, 32_768.0]) {
+        let at = DVec3::from_array(v.dir) * v.radial_m;
+        assert!(
+            (at - DVec3::new(along, 0.0, 6.4e6)).length() < 1.0e-6,
+            "{v:?}"
+        );
+    }
+    let fast = lead_views(view, DVec3::new(100_000.0, 0.0, 0.0), lead, step);
+    assert_eq!(fast.len(), lead.views_max);
+    let last = fast.last().expect("views");
+    let at = DVec3::from_array(last.dir) * last.radial_m;
+    assert!((at.x - 400_000.0).abs() < 1.0e-6, "the whole line: {at}");
+    for (vel, step) in [
+        (DVec3::new(f64::INFINITY, 0.0, 0.0), 16_384.0),
+        (DVec3::new(8_192.0, 0.0, 0.0), f64::NAN),
+        (DVec3::new(8_192.0, 0.0, 0.0), 0.0),
+        (DVec3::new(8_192.0, 0.0, 0.0), -16_384.0),
+    ] {
+        assert_eq!(
+            lead_views(view, vel, lead, step),
+            Vec::new(),
+            "{vel} {step}"
+        );
+    }
+    assert_eq!(
+        lead_views(view, DVec3::new(8_192.0, 0.0, 0.0), FineLead::NONE, step),
+        Vec::new()
+    );
+    // Straight at the centre: the view that would stand there is left out.
+    let at_centre = lead_views(
+        ArtifactView {
+            dir: [0.0, 0.0, 1.0],
+            radial_m: 16_384.0,
+        },
+        DVec3::new(0.0, 0.0, -4_096.0),
+        lead,
+        step,
+    );
+    assert_eq!(at_centre, Vec::new());
+}
+
+/// ★ THE EYE'S VELOCITY IN EVERY DRAWN REALM, BY ONE FORMULA (ruling B86 item 4; SL7): in the realm the session stands in,
+/// the avatar's own as its frame states it; in another realm, the realm's row moving the other way, turned into the realm's
+/// frame; zero for an eye read in another realm, a realm the picture does not hold, and a velocity that is not a number.
+/// The views a beat states: the session's own first, then the views ahead where a step stands.
+#[test]
+fn the_eyes_velocity_comes_from_the_avatar_or_the_realms_row() {
+    use super::artifact::{session_motion, session_views};
+    let (home, far) = (RealmId::Planet(7), RealmId::Planet(8));
+    let mut session = session_drawing(home, &[far]);
+    // The far realm's row moves at +3 km/s along +X and stands turned a quarter about +Z: the eye moves at 3 km/s the
+    // other way, in the realm's own frame.
+    let turn = vd_core::glam::DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2);
+    let row = session
+        .shadow
+        .ring
+        .back_mut()
+        .expect("a fold")
+        .rows
+        .first_mut()
+        .expect("a row");
+    row.pose.vel = DVec3::new(3_000.0, 0.0, 0.0);
+    row.pose.orient = turn;
+    let far_motion = session_motion(&session, far);
+    assert!((far_motion - turn.inverse() * DVec3::new(-3_000.0, 0.0, 0.0)).length() < 1.0e-9);
+    // Not read yet: the realm the session stands in has no velocity.
+    assert_eq!(session_motion(&session, home), DVec3::ZERO);
+    session.eye.at = Some((home, [0.0, 0.0, 6.4e6]));
+    session.eye.vel = [8_192.0, 0.0, 0.0];
+    assert_eq!(
+        session_motion(&session, home),
+        DVec3::new(8_192.0, 0.0, 0.0)
+    );
+    let views = session_views(&session, home, FineLead::STATED, Some(16_384.0));
+    assert_eq!(views.len(), 3, "the own view and two ahead: {views:?}");
+    assert_eq!((views[0].dir, views[0].radial_m), ([0.0, 0.0, 1.0], 6.4e6));
+    assert_eq!(
+        session_views(&session, home, FineLead::STATED, None).len(),
+        1,
+        "no step, no view ahead"
+    );
+    // An eye read in another realm, a realm the picture does not hold, a velocity that is not a number: zero.
+    session.eye.at = Some((far, [0.0, 0.0, 6.4e6]));
+    assert_eq!(session_motion(&session, home), DVec3::ZERO);
+    assert_eq!(
+        session_views(&session, home, FineLead::STATED, Some(16_384.0)),
+        Vec::new()
+    );
+    assert_eq!(session_motion(&session, RealmId::Planet(9)), DVec3::ZERO);
+    session.eye.at = Some((home, [0.0, 0.0, 6.4e6]));
+    session.eye.vel = [f64::NAN, 0.0, 0.0];
+    assert_eq!(session_motion(&session, home), DVec3::ZERO);
+}
+
+/// ★ SEVERAL VIEWS' NEEDS AS ONE LIST (ruling B86 item 4), as the shard lists a gateway's views: each view's needs after
+/// the earlier ones, a tile again only for a finer level, never moved from where an earlier view put it.
+#[test]
+fn several_views_needs_follow_each_other_and_a_finer_need_comes_again() {
+    let (a, b, c) = ((1u8, 0u8, 1u32, 1u32), (1, 0, 2, 1), (2, 0, 9, 9));
+    let merged = super::artifact::merge_needs(
+        [(a, 0u8), (b, 3), (b, 0), (c, 2), (a, 4), (b, 1)].into_iter(),
+    );
+    assert_eq!(merged, vec![(a, 0), (b, 3), (b, 0), (c, 2)]);
+    assert_eq!(super::artifact::merge_needs(std::iter::empty()), Vec::new());
+}
+
+/// A planet's look bag as its window states it: a surface, a charter and an artifact at `digest` — enough for a body with
+/// a lattice.
+fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
+    let charter = vd_core::look::BodyCharter {
+        gravity_mm_s2: 9_818,
+        bulk_density_kgm3: 5_513,
+        escape_velocity_mps: 11_186,
+        insolation_q12: 4_096,
+        t_eq_mk: 255_000,
+        t_surface_mk: None,
+        bond_albedo_q12: 1_200,
+        mu_q8: None,
+        scale_height_m: None,
+        p_surf_pa: None,
+        tau_vis_q12: None,
+        tau_ir_q12: None,
+        day_s: None,
+        obliquity_cos_q1024: None,
+        water_km3: None,
+        sea_offset_mm: None,
+        elastic_thickness_m: None,
+        ecc_q16: 1_130,
+        year_s: 34_766_100,
+        flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+    };
+    vd_core::look::surface_look_bag_with(
+        &vd_core::geometry::Boundary::Shell { r: radius_m },
+        None,
+        &vd_core::look::SurfaceStmt {
+            frame: FrameRef::PlanetCentered { planet_seed: seed },
+            generator: 7,
+        },
+        Some(&charter),
+        Some(digest),
+    )
+}
+
+/// ★ A MOVING SESSION STATES ITS VIEWS AHEAD TO THE REALM'S SHARD (ruling B86 item 4): on the beat, the session's own view of
+/// the planet it walks goes first and then one view every least fine reach along its velocity over the lead; a session at
+/// rest states its own alone, and so does a moving one over a realm whose look the gateway does not hold (no reach to step
+/// by).
+#[test]
+fn a_moving_session_states_its_views_ahead_to_the_realms_shard() {
+    use vd_wire::session_flow::ArtifactView;
+    let home = RealmId::Planet(10);
+    let radius = 6.4e6;
+    let views_on_beat = |vel: [f64; 3], look: bool| -> Vec<ArtifactView> {
+        let mut sessions = GatewaySessions::default();
+        cache_whole(&mut sessions, home, [1, 2], 1, 100);
+        if look {
+            let mut ingest = window::WindowIngest::default();
+            assert!(ingest.ingest_body(
+                home,
+                &BodyStmt::SelfLook {
+                    bag: planet_look_bag(10, radius, [1, 2]),
+                },
+                UniverseTick(5),
+            ));
+            sessions.windows.insert(
+                WindowId(1),
+                GatewayWindow {
+                    shard: SHARD,
+                    scope: WindowScope::Occupants,
+                    author_realm: home,
+                    ingest,
+                    parked_bodies: BTreeMap::new(),
+                    parked_relays: BTreeMap::new(),
+                },
+            );
+        }
+        let mut session = session_drawing(home, &[]);
+        session.eye.at = Some((home, [0.0, 0.0, radius + 3_000.0]));
+        session.eye.vel = vel;
+        sessions.by_session.insert(SessionId(1), session);
+        let clock = ClockSample {
+            local_tick: TickId(25),
+            universe_tick: UniverseTick(100),
+            epoch: EpochId(1),
+            synced: true,
+        };
+        let mut outbox = OutboundBox::default();
+        let mut stats = GatewayStats::default();
+        super::artifact::serve_artifacts(
+            &config(),
+            &clock,
+            &BTreeMap::from([(home, [1, 2])]),
+            &mut sessions,
+            &mut stats,
+            &mut outbox,
+        );
+        outbox
+            .0
+            .iter()
+            .filter(|(to, _, _, _)| *to == DEST)
+            .filter_map(
+                |(_, _, bytes, _)| match postcard::from_bytes::<GatewayToShard>(bytes) {
+                    Ok(GatewayToShard::ArtifactWant { view: Some(v), .. }) => Some(v),
+                    _ => None,
+                },
+            )
+            .collect()
+    };
+    // 61 km over the body's own ground the least fine reach is ~52 km: a 120 km lead steps three views.
+    let fast = [30_000.0, 0.0, 0.0];
+    let at_rest = views_on_beat([0.0, 0.0, 0.0], true);
+    assert_eq!(at_rest.len(), 1, "{at_rest:?}");
+    assert_eq!(views_on_beat(fast, false).len(), 1, "no look, no step");
+    let moving = views_on_beat(fast, true);
+    assert!(moving.len() > 1, "{moving:?}");
+    assert_eq!(moving[0], at_rest[0], "the session's own view first");
+    // The last view ahead stands where the eye will be over the lead.
+    let last = moving.last().expect("views");
+    let ahead = DVec3::from_array(last.dir) * last.radial_m;
+    let want = DVec3::new(30_000.0 * FineLead::STATED.lead_s, 0.0, radius + 3_000.0);
+    assert!((ahead - want).length() < 1.0e-6, "{ahead}");
+}
+
 /// ★ THE AVATAR IN A FRAME'S BODY (ruling B88): read off the body once, in its realm's frame; a body without the avatar,
 /// a body that does not decode, and a position that is not a number give nothing — and a body that failed to decode is
 /// not decoded again for the next session behind it.
@@ -14089,6 +14395,21 @@ fn the_avatar_is_read_off_a_frames_body_decoded_once() {
             78,
             LatticePos::at(vd_core::glam::I64Vec3::ZERO, DVec3::splat(f64::NAN)),
         ),
+        // ★ Moving (ruling B86 item 4): its velocity is read with it; a velocity that is not a number reads as none.
+        EntitySnap {
+            pose: StampedPose {
+                vel: DVec3::new(5.0, 6.0, 7.0),
+                ..at(80, LatticePos::from_metres(DVec3::new(1.0, 2.0, 3.0), tier)).pose
+            },
+            ..at(80, LatticePos::from_metres(DVec3::new(1.0, 2.0, 3.0), tier))
+        },
+        EntitySnap {
+            pose: StampedPose {
+                vel: DVec3::splat(f64::NAN),
+                ..at(81, LatticePos::from_metres(DVec3::new(1.0, 2.0, 3.0), tier)).pose
+            },
+            ..at(81, LatticePos::from_metres(DVec3::new(1.0, 2.0, 3.0), tier))
+        },
     ]);
     let mut decoded = None;
     let read = super::artifact::avatar_at(&mut decoded, &bytes, EntityId(77)).expect("the avatar");
@@ -14096,6 +14417,13 @@ fn the_avatar_is_read_off_a_frames_body_decoded_once() {
     for (got, want) in read.1.iter().zip([1.0, 2.0, 3.0]) {
         assert!((got - want).abs() < 1.0e-6, "{read:?}");
     }
+    assert_eq!(read.2, [0.0, 0.0, 0.0], "at rest");
+    let moving =
+        super::artifact::avatar_at(&mut decoded, &bytes, EntityId(80)).expect("the avatar");
+    assert_eq!(moving.2, [5.0, 6.0, 7.0]);
+    let not_a_number =
+        super::artifact::avatar_at(&mut decoded, &bytes, EntityId(81)).expect("the avatar");
+    assert_eq!(not_a_number.2, [0.0, 0.0, 0.0]);
     assert!(decoded.is_some());
     assert_eq!(
         super::artifact::avatar_at(&mut decoded, &bytes, EntityId(79)),
@@ -14185,6 +14513,71 @@ fn the_avatar_is_named_for_the_eye_at_the_attach_and_at_a_crossing() {
         (eye(&rig).entity, eye(&rig).wanted),
         (Some(EntityId(77)), true)
     );
+}
+
+/// ★ ONE SESSION'S FINE LEVELS (rulings B86 item 3 and B87): the nearest tile whole first, each tile's levels the coarsest
+/// first down to the finest its distance reads; a level not cached yet holds back every finer level of its tile (the next
+/// beat sends them once it lands); a tile of a level no build knows is never served; the beat ends where its budget does.
+#[test]
+fn a_sessions_fine_levels_go_the_nearest_tile_first_each_coarsest_first() {
+    use super::artifact::{FineTile, serve_fine};
+    let near: FineTile = (1, 0, 10, 10);
+    let far: FineTile = (1, 0, 11, 10);
+    let finer: FineTile = (2, 0, 80, 80);
+    let unknown: FineTile = (9, 0, 1, 1);
+    let needs = vec![(near, 0u8), (finer, 0), (far, 3), (unknown, 0)];
+    let mut fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>> = BTreeMap::new();
+    for k in 0..6u8 {
+        fine.insert((near, k), vec![vec![1, k]]);
+        fine.insert((far, k), vec![vec![2, k]]);
+    }
+    for k in 0..3u8 {
+        fine.insert((finer, k), vec![vec![3, k]]);
+    }
+    fine.insert((unknown, 0), vec![vec![9, 0]]);
+    let held_back = fine.remove(&(near, 1)).expect("cached");
+    let mut sent = BTreeMap::new();
+    let mut got: Vec<(u8, u8)> = Vec::new();
+    let left = serve_fine(&needs, &mut sent, &fine, 1_000, &mut |b| {
+        got.push((b[0], b[1]))
+    });
+    assert_eq!(
+        got,
+        vec![
+            (1, 5),
+            (1, 4),
+            (1, 3),
+            (1, 2),
+            (3, 2),
+            (3, 1),
+            (3, 0),
+            (2, 5),
+            (2, 4),
+            (2, 3)
+        ]
+    );
+    assert_eq!(left, 1_000 - 2 * got.len());
+    assert_eq!(
+        sent,
+        BTreeMap::from([(near, 2), (far, 3), (finer, 0)]),
+        "the near tile waits at its level 2 for level 1"
+    );
+    // Level 1 lands: the next beat sends it and the level under it.
+    fine.insert((near, 1), held_back);
+    got.clear();
+    let _ = serve_fine(&needs, &mut sent, &fine, 1_000, &mut |b| {
+        got.push((b[0], b[1]))
+    });
+    assert_eq!(got, vec![(1, 1), (1, 0)]);
+    // A small budget: a part that starts inside it still goes, then the beat ends.
+    let mut fresh = BTreeMap::new();
+    got.clear();
+    let left = serve_fine(&needs, &mut fresh, &fine, 3, &mut |b| {
+        got.push((b[0], b[1]))
+    });
+    assert_eq!((left, got), (0, vec![(1, 5), (1, 4)]));
+    // Nothing named: nothing sent, the budget whole.
+    assert_eq!(serve_fine(&[], &mut fresh, &fine, 7, &mut |_| {}), 7);
 }
 
 /// ★ THE FINE CACHE FOLLOWS THE SHARD'S RECORD (2026-10-13): a realm whose views went out this beat keeps only the records

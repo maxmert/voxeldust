@@ -45,13 +45,11 @@ pub fn predict(q: &[i32], w: usize, x: usize, y: usize) -> i64 {
     }
 }
 
-/// The Rice parameter from the running statistics: the least `k` with `n·2^k ≥ a`.
+/// The Rice parameter from the running statistics: the least `k` with `n·2^k ≥ a` — from the two bit lengths, since
+/// `n·2^k` reaches `a`'s bit length at `k₀` and passes `a` at `k₀` or `k₀ + 1` (`n ≥ 1`).
 fn rice_k(a: u64, n: u64) -> u32 {
-    let mut k = 0u32;
-    while (n << k) < a {
-        k += 1;
-    }
-    k
+    let k0 = n.leading_zeros().saturating_sub(a.leading_zeros());
+    k0 + u32::from((n << k0) < a)
 }
 
 /// The statistics' step after a residual `z`.
@@ -118,33 +116,48 @@ pub fn encode(q: &[i32], w: usize, h: usize) -> Option<Vec<u8>> {
     Some(bits.out)
 }
 
-/// ★ THE DECODER: a raster `w` wide and `h` high from `bytes`; `None` where the bytes end early.
+/// The 64 bits from bit `bit` of `bytes` on, most significant first, nought past the end: at least 57 of them are the
+/// bytes' own (a sample takes at most 39: [`ESCAPE`] − 1 ones, their zero and a parameter of at most 31 bits, since the
+/// running sum stays under 2^31 and the count at least one).
+fn peek(bytes: &[u8], bit: usize) -> u64 {
+    let at = bit >> 3;
+    let word = match bytes.get(at..at + 8) {
+        Some(eight) => u64::from_be_bytes(eight.try_into().unwrap_or([0; 8])),
+        None => {
+            let mut eight = [0u8; 8];
+            let tail = bytes.get(at..).unwrap_or(&[]);
+            eight[..tail.len()].copy_from_slice(tail);
+            u64::from_be_bytes(eight)
+        }
+    };
+    word << (bit & 7)
+}
+
+/// ★ THE DECODER: a raster `w` wide and `h` high from `bytes`; `None` where the bytes end early. Each sample's code is
+/// read from one 64-bit word ([`peek`]): its ones counted at once, its low bits taken at once — the same samples as a
+/// bit at a time, and `None` exactly where a bit past the end would be read.
 #[must_use]
 pub fn decode(bytes: &[u8], w: usize, h: usize) -> Option<Vec<i32>> {
     let mut q = vec![0i32; w * h];
+    let end = bytes.len() << 3;
     let mut bit = 0usize;
-    let mut get = |count: u32| -> Option<u64> {
-        let mut v = 0u64;
-        for _ in 0..count {
-            let byte = *bytes.get(bit >> 3)?;
-            v = (v << 1) | u64::from((byte >> (7 - (bit & 7))) & 1);
-            bit += 1;
-        }
-        Some(v)
-    };
     let (mut a, mut n) = (4u64, 1u64);
     for y in 0..h {
         for x in 0..w {
             let kk = rice_k(a, n);
-            let mut quot = 0u64;
-            while quot < ESCAPE && get(1)? == 1 {
-                quot += 1;
-            }
-            let z = if quot == ESCAPE {
-                get(RAW_BITS)?
+            let word = peek(bytes, bit);
+            let ones = u64::from(word.leading_ones());
+            let z = if ones >= ESCAPE {
+                bit += (ESCAPE as usize) + RAW_BITS as usize;
+                (word << ESCAPE) >> (64 - RAW_BITS)
             } else {
-                (quot << kk) | get(kk)?
+                let low = (word << (ones + 1)).checked_shr(64 - kk).unwrap_or(0);
+                bit += ones as usize + 1 + kk as usize;
+                (ones << kk) | low
             };
+            if bit > end {
+                return None;
+            }
             let r = ((z >> 1) as i64) ^ -((z & 1) as i64);
             q[y * w + x] = (predict(&q, w, x, y) + r) as i32;
             rice_update(&mut a, &mut n, z);
@@ -178,6 +191,88 @@ mod tests {
         let bytes = encode(&q, w, h).expect("encodes");
         assert_eq!(decode(&bytes, w, h).expect("decodes"), q);
         assert!(bytes.len() < q.len() * 2, "{} bytes", bytes.len());
+    }
+
+    /// The decoder as first written, a bit at a time: the reference the word-at-a-time decoder must equal.
+    fn decode_bitwise(bytes: &[u8], w: usize, h: usize) -> Option<Vec<i32>> {
+        let mut q = vec![0i32; w * h];
+        let mut bit = 0usize;
+        let mut get = |count: u32| -> Option<u64> {
+            let mut v = 0u64;
+            for _ in 0..count {
+                let byte = *bytes.get(bit >> 3)?;
+                v = (v << 1) | u64::from((byte >> (7 - (bit & 7))) & 1);
+                bit += 1;
+            }
+            Some(v)
+        };
+        let (mut a, mut n) = (4u64, 1u64);
+        for y in 0..h {
+            for x in 0..w {
+                let mut kk = 0u32;
+                while (n << kk) < a {
+                    kk += 1;
+                }
+                let mut quot = 0u64;
+                while quot < ESCAPE && get(1)? == 1 {
+                    quot += 1;
+                }
+                let z = if quot == ESCAPE {
+                    get(RAW_BITS)?
+                } else {
+                    (quot << kk) | get(kk)?
+                };
+                let r = ((z >> 1) as i64) ^ -((z & 1) as i64);
+                q[y * w + x] = (predict(&q, w, x, y) + r) as i32;
+                rice_update(&mut a, &mut n, z);
+            }
+        }
+        Some(q)
+    }
+
+    /// ★ THE WORD-AT-A-TIME DECODER IS THE BIT-AT-A-TIME ONE: on flat ground (parameter nought), rough ground, cliffs
+    /// (escapes) and noise, whole and cut short at every length, the same samples and the same `None`; the parameter
+    /// from the bit lengths is the loop's at every statistic the coder meets.
+    #[test]
+    fn the_word_decoder_equals_the_bit_decoder_whole_and_cut_short() {
+        let (w, h) = (23, 17);
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut noise = |span: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % (2 * span as u64 + 1)) as i64 - span
+        };
+        let flat = vec![7i32; w * h];
+        let rough: Vec<i32> = (0..w * h).map(|_| noise(40) as i32).collect();
+        let cliffs: Vec<i32> = (0..w * h)
+            .map(|i| if (i >> 2) & 1 == 0 { 0 } else { 3_000_000 } + noise(3) as i32)
+            .collect();
+        let wild: Vec<i32> = (0..w * h).map(|_| noise(4_000_000) as i32).collect();
+        for q in [&flat, &rough, &cliffs, &wild] {
+            let bytes = encode(q, w, h).expect("encodes");
+            assert_eq!(decode(&bytes, w, h).as_ref(), Some(q));
+            for cut in 0..bytes.len() {
+                assert_eq!(
+                    decode(&bytes[..cut], w, h),
+                    decode_bitwise(&bytes[..cut], w, h),
+                    "cut at {cut} of {}",
+                    bytes.len()
+                );
+            }
+        }
+        for a in 0..5_000u64 {
+            for n in 1..=64u64 {
+                let mut k = 0u32;
+                while (n << k) < a {
+                    k += 1;
+                }
+                assert_eq!(rice_k(a, n), k, "a {a} n {n}");
+            }
+        }
+        for a in [1u64 << 20, (1 << 31) - 1, 1 << 31] {
+            assert_eq!(rice_k(a, 1), 64 - (a - 1).leading_zeros());
+        }
     }
 
     #[test]
