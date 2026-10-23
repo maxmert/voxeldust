@@ -3039,3 +3039,30 @@ the pictures compare like for like; free art adds new detail, the look's own ste
 **Example.** At the walker's stand a look holds 3 315 pieces and 14 million vertices instead of 13 269 and 52 million;
 a slope 9 km away is drawn by rung 4's 16 m cells and shaded by rung 3's 8 m columns from its map, as rung 3's vertices
 shaded it before.
+
+## B125 (2026-10-23) — THE FAR RUNGS AT THE REFERENCE PIXEL AGAIN (FROM 890 KM)
+B124's orbit check (part five, the status file) found the coarser geometry losing small water from orbit: the water's edge
+is the drawn rung's (a cell is wet or dry by its share, B116) and the map cannot carry the finer rung's water without
+tinting the land at every near shore, so a 12 × 6 pixel bay on the long coast was gone and the fjords blunter (0.47 % of
+the orbit's pixels past 8 levels against the client before B124). Asked, the owner: *"For 'put the far rungs back at full
+resolution and use the coarser rule only near the viewer …' can you do the measurements? Ideally the far view has same
+details as closed ones, but of course with way lower resolution"*. MEASURED (one batch; the window's path at the walker's
+stand, 200 km up, the orbit stand; pieces and the GPU frame): the reference pixel from 890 km costs nothing at the ground
+(3 960 → 3 931 pieces), 2 583 against 1 664 pieces at 200 km and 1 485 against 359 from orbit, the GPU frame within its
+run noise at all three, and gives the orbit the coast before B124 (0.09 %) with more relief; from 222 km or 56 km it costs
+19 % / 64 % more pieces and 14 s / 26 s more login at the ground for pictures there within two runs' noise (the ranges
+over the horizon hold half the ground's pieces, and the map already carries their shade). The owner took the
+recommendation: *"Yes, go with full resolution please. What's next?"*
+
+1. **FROM RUNG 11 UP A CELL HANDS OVER AT ONE REFERENCE PIXEL** (`vd_client::detail::FULL_PIXEL_RUNG`,
+   `ladder_view::pixel_rad_at`; AMENDS B124 item 2, which now holds under rung 11 only): rung 11's ring reaches from where
+   rung 10 hands over at two pixels (445 km) to its own reference switch (1 780 km), so every distance past 890 km is drawn
+   as before the detail map, and nearer as B124 draws it. One rule for every realm and viewer (the ladder's cells are every
+   body's), the tier rule, the T7 floor and the crossfade's bands all reading the rung's own pixel.
+2. **OPEN, FOUND BY THE MEASUREMENT**: rung 12 is the coarsest rung that reads the 128 m tiles, so from orbit the view now
+   reads them over the whole visible disc; over ground no shard has solved, those pieces stand on the 8 km rows (rough) and
+   the view never counts as complete — as before B124, and at 200 km already under B124. The cure is the advance
+   calculation (B86 item 6, open) or a completeness rule for the far rows' pieces; the owner's word owed.
+
+**Example.** From 2 000 km the long coast is drawn by rung 12's 4 km cells, a pixel each, as before B124, and the bay on
+it is back; at the walker's stand nothing nearer than 890 km changes.

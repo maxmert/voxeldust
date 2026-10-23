@@ -12615,14 +12615,49 @@ generation alone), so a body solves once per generation on a machine, not once p
   for every uniform and storage write, the new meshes' slabs, the dev overlay's egui). WHEN: with the next frame step, or
   the Bevy upgrade (B70) for the engine's part.
 - 🟥 **THE DETAIL MAP'S INTERIMS (ruling B124, 2026-10-22).** (1) THE NORMAL IN 8 BITS a component (`Rgba8Unorm`, ±0.4°):
-  the far rungs kept the engine's exact normal for the limb seen from orbit (`EXACT_NORMAL_RUNG`, ruling V18) — the
-  orbit stand is not measured with the map; a 16-bit map is the cure if it shows. (2) THE SNOW is the coarser vertices'
+  the far rungs kept the engine's exact normal for the limb seen from orbit (`EXACT_NORMAL_RUNG`, ruling V18) — ★ MEASURED
+  2026-10-23 on an orbit stand (2 000 km over the walker's stand, the nose 45° down, the limb in frame): the map against
+  the vertices' exact normals on the same geometry moves 69 pixels past 8 levels (0.010 %, single specks along one coast,
+  the finer rung's narrow water), the limb itself none — no 16-bit map needed. ★ BUT THE COARSER GEOMETRY LOSES SMALL
+  WATER FROM ORBIT: against the client before B124, 0.40 % of the pixels past 8 levels, on coasts and lakes — a bay about
+  12 × 6 pixels on the long coast is gone (one blue speck of the map's narrow water left), the fjords' fingers a little
+  blunter. The water's edge is the drawn rung's (the wet share decides a cell, B116), so it halves with the rung; the map
+  cannot carry it (tinting the finer rung's whole water would tint the land at every near shore, B123's look). ★ PRICED
+  2026-10-23 (the owner: "can you do the measurements? Ideally the far view has same details as closed ones"; a
+  measurement switch `VD_DETAIL_FAR_RUNG` in `ladder_view::pixel_rad_at`, the reference pixel from that rung up; one batch,
+  the window's path at the walker's stand / 200 km up / the orbit stand, pieces and GPU ms): today 3 960 / 32.2, 1 664 /
+  26.1, 359 / 21.2; the reference pixel from 890 km (rung 11) 3 931 / 30.8, 2 583 / 26.0, 1 485 / 19.8; from 222 km (rung 9)
+  4 705 / 34.0 (login 24.2 → 38.3 s), 5 120 / 30.4, 1 485; from 56 km (rung 7) 6 495 / 39.8 (login 50.5 s), 5 669 / 32.2,
+  1 485; everywhere 15 258 / 55.0 (login 88.8 s), 5 669 / 32.1, 1 485. At the ground every cut's picture is within two runs'
+  noise (0.36–0.55 % against 0.56 %) save 56 km (0.96 %) and everywhere (7.8 %): THE FAR RINGS (the ranges over the
+  horizon) hold half the ground stand's pieces and show nothing more at the reference pixel, the map carrying their shade.
+  From orbit every cut gives the client before B124's coast (0.09 % past 8 levels against 0.47 % today) and more relief
+  (the pieces' maps carry rung 11's normals). ★ FOUND: rung 12 is the coarsest rung that reads the 128 m tiles, so at the
+  reference pixel the orbit's rung-12 ring reads them over the whole visible disc (~19 500 tile reasons on the shard); on
+  this machine's partly solved planet 845 pieces stay rough and the view never completes, as the client before B124 did;
+  today's rule escapes only because rungs 13+ read the 8 km rows, and at 200 km it already does not (243 rough pieces) —
+  the advance calculation (B86 item 6, OPEN) or a loading screen that does not wait on the far rows' pieces must come with
+  any cut. ★ RULED B125 (the owner: "Yes, go with full resolution please") and
+  BUILT: from rung 11 up the reference pixel (`vd_client::detail::FULL_PIXEL_RUNG`, `ladder_view::pixel_rad_at`; the
+  measurement switch gone; a test reads both sides of the cut), the orbit's water closed. STILL OPEN from it: THE FAR
+  ROWS' PIECES NEVER COMPLETE over ground no shard has solved (from orbit now, at 200 km already under B124, before B124
+  from orbit too). WHEN: with the advance calculation (B86 item 6), or sooner by a completeness rule for those pieces —
+  the owner's word. (2) THE SNOW is the coarser vertices'
   word over the line (its edge two to four pixels soft), not the map's. (3) THE MAP'S PRICE on the builders: ~3.9 ms a
-  piece on this M4 (the finer rung's 130 × 130 columns read through the column rule, without the biome and the province;
-  the bend and the normalise per column remain) — casters and stand-ins build a map they do not draw. (4) RUNG NOUGHT
+  piece on this M4 at the commit; ★ CUT 2026-10-23 (part five: the float root of the column's axis sum, no roughness noise
+  and no bench under no octave or no strength, the bends once a row and a column, the fine ground and the shore's water
+  read as blocks — the same bytes for every piece, 1 277 of 44 million texels one level off): a piece 8.2 → 4.5 ms of
+  thread CPU on the bench, the map ~14 % of it. Casters build a map they do not draw — MEASURED two at the walker's stand,
+  not worth a rule. (4) RUNG NOUGHT
   has no map (no finer rung). (5) THE ATLAS is fixed at 96 pages (6 144 slots, 480 MB); a piece that finds no slot shades
   with its vertices (counted, `THE DETAIL ATLAS` log line). (6) HR5: `vd_client::detail` and `vd_client_render::detail`
-  carry unit tests; the coverage run is owed (B74). WHEN: (1) with the orbit stand's look; (3) with the next builder
+  carry unit tests; the coverage run is owed (B74). Part five's Tier-A code (2026-10-23) likewise: `vd_recipe`'s
+  `column_height_of_axes`, `site_axes`, `face_bend`, `axes_of_bends`, `catmull_rom_4` and the two early returns
+  (`relief_parts_from`, `terrace`), and `vd_terrain`'s `FineBook::z_block`, `FineBook::shore_water_block`,
+  `ColumnRead::fine_block` and the two `ZField` blocks — each with a test against the column-by-column read. THE ROUGH
+  PIECE'S WAIT (`ChunkLane::upgradable`: a rough piece waits for its own and its parents' tiles alone, the finer pieces'
+  only once it is coarse; cured 2026-10-23 after the flights found pieces rough for good) has NO UNIT TEST — none of the
+  upgrade's rules has one (a lane with an artifact holding some tiles is the fixture owed); the flights measure it. WHEN: (1) with the orbit stand's look; (3) with the next builder
   step; (5) if a flight's slots run out; (6) before the commit's gate, on the owner's word.
 - 🟥 **THE OPEN QUARTERS' TESTS (2026-10-22)**: `vd_client::arrival` and `vd_client::motion` hold the quarters' unit
   tests (run, 73 of 73 with chunks); `chunks::vertex_quarter` has one, `terrain::open_quarters` none, and HR5's coverage

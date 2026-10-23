@@ -84,6 +84,14 @@ struct Params {
 @group(0) @binding(8) var<storage, read> rebuilt_read: array<u32>;
 // The render picture before the transparent pass (the reactive mask's copy, the render rectangle only).
 @group(0) @binding(9) var opaque_tex: texture_2d<f32>;
+// ★ EACH RENDER PIXEL'S OWN WORK, ONCE (the speed work, 2026-10-23): the compute entry `rebuild` writes, per render
+// pixel, its sample's tone and sky share (`samples`) and, over its 3 × 3, the nearest surface's depth, the motion the
+// prepass wrote there and the largest reactive value (`nearest`) — the very numbers the fragment worked out for every
+// display pixel that reads the pixel, about twenty times over at the window's scale.
+@group(0) @binding(10) var samples_out: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(11) var nearest_out: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(12) var samples_tex: texture_2d<f32>;
+@group(0) @binding(13) var nearest_tex: texture_2d<f32>;
 
 struct Output {
     // The display picture: linear, alpha ONE (the design §7.7, change two).
@@ -162,7 +170,11 @@ fn rectify(history: vec3<f32>, centre: vec3<f32>, extent: vec3<f32>, lo: vec3<f3
 // ★ THE MOTION of the surface at render pixel `at` (depth `z`), in UV units: the prepass's; where no surface
 // wrote one (the sky, the sentinel), the two views' motion through a point at infinity at `uv`.
 fn motion_at(at: vec2<i32>, z: f32, uv: vec2<f32>) -> vec2<f32> {
-    let written = textureLoad(motion_tex, at, 0).xy;
+    return motion_from(textureLoad(motion_tex, at, 0).xy, z, uv);
+}
+
+// The motion from what the prepass `written` at a surface of depth `z`, the sky's at `uv` where it wrote none.
+fn motion_from(written: vec2<f32>, z: f32, uv: vec2<f32>) -> vec2<f32> {
     if (z == 0.0) || (written.x >= params.motion_sentinel * 0.5) {
         let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
         let previous = params.sky_reproject * vec4<f32>(ndc, 0.0, 1.0);
@@ -195,34 +207,85 @@ fn rebuilt_index(q: vec2<i32>) -> i32 {
     return select(-1, q.y * size.x + q.x, all(q >= vec2<i32>(0)) && all(q < size));
 }
 
+// The rebuild's group of render pixels and its tile: the group with one pixel of margin on every side.
+const GROUP: i32 = 8;
+const TILE: i32 = 10;
+
+// Each tile pixel's sample (its tone and sky share), its reactive value and its depth, read and worked out once for
+// the group.
+var<workgroup> tile_samples: array<vec4<f32>, 100>;
+var<workgroup> tile_reactive: array<f32, 100>;
+var<workgroup> tile_depth: array<f32, 100>;
+
+// ★ ONE RENDER PIXEL'S SAMPLE (the fragment's rule, step for step): its tone, its sky share, and the reactive value its
+// change over the transparent pass earns.
+struct Sample {
+    tone: vec3<f32>,
+    share: f32,
+    reactive: f32,
+}
+
+fn sample_at(q: vec2<i32>) -> Sample {
+    let sample = textureLoad(colour_tex, q, 0);
+    let tone = tonemap(max(sample.rgb, vec3<f32>(0.0)));
+    let before = tonemap(max(textureLoad(opaque_tex, q, 0).rgb, vec3<f32>(0.0)));
+    let change = max3(abs(tone - before)) * params.reactive_scale;
+    let reactive = select(0.0, params.reactive_value, change >= params.reactive_threshold);
+    return Sample(tone, 1.0 - sample.a, reactive);
+}
+
 // ★ THE REBUILT PREVIOUS DEPTH (the design §4.2 step 1.3; FSR 2.2's `ReconstructPrevDepth`), one invocation
 // per render pixel: the nearest surface of its 3 × 3 and that surface's motion (a silhouette moves with its
 // foreground), then its depth written at its last-frame place — into every tap of the place's bilinear
-// footprint over the floor — keeping the nearest. The sky hides nothing and writes nothing.
+// footprint over the floor — keeping the nearest. The sky hides nothing and writes nothing. Beside it, the pixel's
+// own sample and its 3 × 3's nearest surface, motion and reactive value for the fragment (`samples`, `nearest`).
 @compute @workgroup_size(8, 8, 1)
-fn rebuild(@builtin(global_invocation_id) id: vec3<u32>) {
+fn rebuild(
+    @builtin(global_invocation_id) id: vec3<u32>,
+    @builtin(local_invocation_id) local: vec3<u32>,
+    @builtin(local_invocation_index) index: u32,
+    @builtin(workgroup_id) group: vec3<u32>,
+) {
     let size = vec2<i32>(params.render_size);
+    // The tile, read once: its pixel `t` stands at the group's corner less one plus `(t % TILE, t / TILE)`, read
+    // where it lies on the picture and at the picture's edge past it (the 3 × 3's clamp).
+    let corner = vec2<i32>(group.xy) * GROUP - 1;
+    for (var t = i32(index); t < TILE * TILE; t += GROUP * GROUP) {
+        let q = clamp(corner + vec2<i32>(t % TILE, t / TILE), vec2<i32>(0), size - 1);
+        let s = sample_at(q);
+        tile_samples[t] = vec4<f32>(s.tone, s.share);
+        tile_reactive[t] = s.reactive;
+        tile_depth[t] = textureLoad(depth_tex, q, 0);
+    }
+    workgroupBarrier();
     let p = vec2<i32>(id.xy);
     if any(p >= size) {
         return;
     }
+    let centre = (i32(local.y) + 1) * TILE + i32(local.x) + 1;
     var depth = 0.0;
     var at = p;
+    var reactive = 0.0;
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let q = clamp(p + vec2<i32>(dx, dy), vec2<i32>(0), size - 1);
-            let z = textureLoad(depth_tex, q, 0);
+            let t = centre + dy * TILE + dx;
+            let z = tile_depth[t];
             if z > depth {
                 depth = z;
                 at = q;
             }
+            reactive = max(reactive, tile_reactive[t]);
         }
     }
+    let written = textureLoad(motion_tex, at, 0).xy;
+    textureStore(samples_out, p, tile_samples[centre]);
+    textureStore(nearest_out, p, vec4<f32>(depth, written, reactive));
     if depth <= 0.0 {
         return;
     }
     let uv = (vec2<f32>(p) + 0.5) / params.render_size;
-    var motion = motion_at(at, depth, uv);
+    var motion = motion_from(written, depth, uv);
     // A motion under the still share of a display pixel is the reprojection's noise (FSR 2.2).
     motion *= f32(length(motion * params.display_size) > params.rebuild_still_display_px);
     let fp = footprint((uv - motion) * params.render_size);
@@ -309,15 +372,31 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     var closest = clamp(nearest, vec2<i32>(0), last);
     // ★ THE REACTIVE VALUE, the largest of the 3 × 3 (FSR 2 dilates its mask the same way).
     var reactive = 0.0;
+    // ★ A NEAREST SAMPLE ON THE PICTURE reads its 3 × 3's work from the rebuild (the same numbers: the rebuild's 3 × 3
+    // of that pixel is this one); one past the picture's edge (the jitter's half pixel) works it out here.
+    let prepared = all(nearest >= vec2<i32>(0)) && all(nearest <= last);
     for (var dy = -1; dy <= 1; dy++) {
         for (var dx = -1; dx <= 1; dx++) {
             let k = (dy + 1) * 3 + (dx + 1);
             let raw = nearest + vec2<i32>(dx, dy);
             let q = clamp(raw, vec2<i32>(0), last);
-            let sample = textureLoad(colour_tex, q, 0);
-            let tone = tonemap(max(sample.rgb, vec3<f32>(0.0)));
+            var tone: vec3<f32>;
+            if prepared {
+                let sample = textureLoad(samples_tex, q, 0);
+                tone = sample.rgb;
+                shares[k] = sample.a;
+            } else {
+                let sample = sample_at(q);
+                tone = sample.tone;
+                shares[k] = sample.share;
+                reactive = max(reactive, sample.reactive);
+                let z = textureLoad(depth_tex, q, 0);
+                if z > closest_depth {
+                    closest_depth = z;
+                    closest = q;
+                }
+            }
             tones[k] = tone;
-            shares[k] = 1.0 - sample.a;
             // `vd_client::reconstruction::sample_offset`, from the sample's own place: off the picture it earns
             // nothing.
             offsets[k] = vec2<f32>(raw) + 0.5 + params.jitter - render_pos;
@@ -329,14 +408,6 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
             m2 += y * y;
             ylo = min(ylo, y);
             yhi = max(yhi, y);
-            let before = tonemap(max(textureLoad(opaque_tex, q, 0).rgb, vec3<f32>(0.0)));
-            let change = max3(abs(tone - before)) * params.reactive_scale;
-            reactive = max(reactive, select(0.0, params.reactive_value, change >= params.reactive_threshold));
-            let z = textureLoad(depth_tex, q, 0);
-            if z > closest_depth {
-                closest_depth = z;
-                closest = q;
-            }
         }
     }
     let mean = m1 / 9.0;
@@ -344,7 +415,15 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
 
     // ★ THE MOTION: the nearest surface's (a silhouette moves with its foreground); where no surface wrote one
     // (the sky, the sentinel), from the two views through a point at infinity.
-    let motion = motion_at(closest, closest_depth, uv);
+    var motion: vec2<f32>;
+    if prepared {
+        let near = textureLoad(nearest_tex, nearest, 0);
+        closest_depth = near.x;
+        reactive = near.w;
+        motion = motion_from(near.yz, closest_depth, uv);
+    } else {
+        motion = motion_at(closest, closest_depth, uv);
+    }
     let history_uv = uv - motion;
     let motion_px = length(motion * params.render_size);
 

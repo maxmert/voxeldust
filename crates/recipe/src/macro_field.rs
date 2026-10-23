@@ -47,17 +47,25 @@ pub fn weights(t: Gi) -> [Gi; 4] {
 pub fn catmull_rom_16(z: &[Gi; 16], ta: Gi, tb: Gi) -> Gi {
     let wa = weights(ta);
     let wb = weights(tb);
+    let along = |row: usize| {
+        catmull_rom_4(
+            &[z[row * 4], z[row * 4 + 1], z[row * 4 + 2], z[row * 4 + 3]],
+            &wa,
+        )
+    };
+    catmull_rom_4(&[along(0), along(1), along(2), along(3)], &wb)
+}
+
+/// ★ ONE AXIS OF [`catmull_rom_16`]: four words under four [`weights`], summed in order from nought — the sum along a row,
+/// and the sum of the four rows' sums across them. A host that interpolates a block of points reads each row's sum once
+/// for every point that shares it (the speed work, 2026-10-23), and its answer is [`catmull_rom_16`]'s to the bit.
+#[must_use]
+pub fn catmull_rom_4(z: &[Gi; 4], w: &[Gi; 4]) -> Gi {
     let mut out = Gi::ZERO;
-    let mut row = 0;
-    while row < 4 {
-        let mut along = Gi::ZERO;
-        let mut col = 0;
-        while col < 4 {
-            along += z[row * 4 + col].mul_shr(wa[col], NOISE_BITS);
-            col += 1;
-        }
-        out += along.mul_shr(wb[row], NOISE_BITS);
-        row += 1;
+    let mut k = 0;
+    while k < 4 {
+        out += z[k].mul_shr(w[k], NOISE_BITS);
+        k += 1;
     }
     out
 }

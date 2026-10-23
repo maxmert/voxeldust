@@ -208,11 +208,13 @@ pub fn column_field(
     let mut highest = Gi::ZERO;
     let words = ColumnWords::of(body, field, face, rung)?;
     let read = words.read(body, field, key);
+    let block = read.fine_block((0, 0), (CHUNK_EDGE, CHUNK_EDGE));
     let mut b = 0;
     while b < CHUNK_EDGE {
         let mut a = 0;
         while a < CHUNK_EDGE {
-            let got = read.column(a as i32, b as i32)?;
+            let held = block.as_ref().map(|z| z[b * CHUNK_EDGE + a]);
+            let got = read.column_held(a as i32, b as i32, held)?;
             if (a == 0) & (b == 0) {
                 lowest = got.h;
                 highest = got.h;
@@ -240,8 +242,9 @@ pub fn column_field(
     })
 }
 
-/// ★ A PATCH OF A CHUNK COLUMN'S SURFACE (ruling B124, the ground's detail map): the direction, the surface radius and
-/// the site of every column in the `w × h` rectangle of local columns from `(a0, b0)` of the chunk column `(face, rung, x, y)`,
+/// ★ A PATCH OF A CHUNK COLUMN'S SURFACE (ruling B124, the ground's detail map): the axis sum (the direction before the
+/// integer root, `vd_recipe::plan::site_axes`), the surface radius and the site of every column in the `w × h`
+/// rectangle of local columns from `(a0, b0)` of the chunk column `(face, rung, x, y)`,
 /// in rows (`b` outer, `a` fastest) — read by the very rule [`column_field`] reads its core and halo by, so a column
 /// answers the same words whichever chunk asks. The rectangle may reach past the chunk's own 62 columns, across a face's
 /// seam (the partner face's cell) and, at a cube corner, onto the corner phantom (`lattice::site_of`). `None` for a
@@ -270,27 +273,52 @@ pub fn column_patch(
     }
     let words = ColumnWords::of(body, field, face, rung)?;
     let read = words.read(body, field, key);
+    // ★ ONCE A BLOCK (the speed work, 2026-10-23): the fine ground's heights of the whole patch where it holds them, and
+    // the bend of each of its rows and columns on the key's own face — a column reads the very words it read alone.
+    let block = read.fine_block((a0, b0), (w, h));
+    let edge = CHUNK_EDGE as i32;
+    let bends = |first: i32, count: usize| -> Vec<Gi> {
+        (first..first + count as i32)
+            .map(|c| vd_recipe::bend::face_bend(c, words.charter.inv_n))
+            .collect()
+    };
+    let (along_i, along_j) = (bends(x * edge + a0, w), bends(y * edge + b0, h));
+    let own_face = i32::from(face.index());
     let mut out = Vec::with_capacity(w * h);
-    for b in b0..b0 + h as i32 {
-        for a in a0..a0 + w as i32 {
-            let got = read.surface(a, b)?;
-            out.push((got.dir, got.h, got.site));
+    for (bi, b) in (b0..b0 + h as i32).enumerate() {
+        for (ai, a) in (a0..a0 + w as i32).enumerate() {
+            let held = block.as_ref().map(|z| z[bi * w + ai]);
+            let (site, fr, _) = read.field_read(a, b, false, held)?;
+            // ★ THE COLUMN'S SURFACE ALONE (ruling B124): its axis sum and its height, with no rock province and no biome
+            // read; the direction is worked out only where an octave over the column reads it
+            // (`vd_recipe::plan::column_height_of_axes`): the fine ground's own height reads none.
+            let axes = if i32::from(site.face) == own_face {
+                vd_recipe::bend::axes_of_bends(own_face, along_i[ai], along_j[bi])
+            } else {
+                vd_recipe::plan::site_axes(&words.charter, i32::from(site.face), site.i, site.j)
+            };
+            let h = vd_recipe::plan::column_height_of_axes(&words.charter, axes, &fr);
+            out.push((axes, h, site));
         }
     }
     Some(out)
 }
 
-/// ★ THE RENDER SEAM FOR A COLUMN'S SURFACE POINT (ruling B124): the column's direction at the bend's fraction bits
-/// times its surface radius in gap steps at [`LENGTH_BITS`], in metres in the body's frame — the last step out of the
-/// integers, for a host that shades the ground ([`column_patch`]).
+/// ★ THE RENDER SEAM FOR A COLUMN'S SURFACE POINT (ruling B124): the column's axis sum ([`column_patch`]) put on the
+/// sphere as a float, times its surface radius in gap steps at [`LENGTH_BITS`], in metres in the body's frame — the last
+/// step out of the integers, for a host that shades the ground. The float root stands within a few parts in 10¹⁶ of the
+/// integer direction, far under the detail map's eight-bit normal; the shape never reads it.
 #[must_use]
-pub fn surface_point_m(dir: [Gi; 3], h: Gi) -> [f64; 3] {
-    let r = crate::units::metres_of_fixed(h, LENGTH_BITS);
-    let unit = |d: Gi| {
-        (crate::gf::Gf::from_i64(d.raw()) / crate::gf::Gf::from_i64(1 << vd_recipe::bend::DIR_BITS))
-            .to_f64()
-    };
-    [unit(dir[0]) * r, unit(dir[1]) * r, unit(dir[2]) * r]
+pub fn surface_point_m(axes: [Gi; 3], h: Gi) -> [f64; 3] {
+    use crate::gf::Gf;
+    let r = Gf::from_f64(crate::units::metres_of_fixed(h, LENGTH_BITS));
+    let [x, y, z] = axes.map(|d| Gf::from_i64(d.raw()));
+    let scale = r / (x * x + y * y + z * z).sqrt();
+    [
+        (x * scale).to_f64(),
+        (y * scale).to_f64(),
+        (z * scale).to_f64(),
+    ]
 }
 
 /// ★ THE WORDS A COLUMN READ TAKES ONCE PER CHUNK COLUMN (ruling B124 split them out of [`column_field`], so a patch of
@@ -413,17 +441,51 @@ impl ColumnRead<'_> {
     /// direction, surface height, biome, rock province and site. `None` when the field does not
     /// hold the column's stencil (the chunk is not built; the coarser rung stands, ruling F9).
     pub fn column(&self, a: i32, b: i32) -> Option<ColumnAt> {
-        self.read(a, b, true)
+        self.column_held(a, b, None)
     }
 
-    /// ★ THE COLUMN'S SURFACE ALONE (ruling B124): its direction, surface height and site by the same rule, with no rock
-    /// province and no biome read (both answer their stated defaults) — what the ground's detail map shades by.
-    pub fn surface(&self, a: i32, b: i32) -> Option<ColumnAt> {
-        self.read(a, b, false)
+    /// [`Self::column`] with its fine height already read in a block ([`Self::fine_block`]), or read here (`None`).
+    pub fn column_held(&self, a: i32, b: i32, held: Option<Gi>) -> Option<ColumnAt> {
+        let (site, read, province) = self.field_read(a, b, true, held)?;
+        let dir =
+            vd_recipe::plan::site_direction(self.charter, i32::from(site.face), site.i, site.j);
+        let surface = column_surface_at(self.charter, dir, &read);
+        Some(ColumnAt {
+            dir,
+            h: surface.h,
+            biome: biome_of_code(surface.biome),
+            province,
+            site,
+        })
     }
 
-    /// The column at `(a, b)`, its province and biome read only when `full`.
-    fn read(&self, a: i32, b: i32, full: bool) -> Option<ColumnAt> {
+    /// ★ THE FINE GROUND OF A BLOCK OF COLUMNS (the speed work, 2026-10-23): the heights of the key's columns `(a0 + a,
+    /// b0 + b)`, `a < w`, `b < h`, in rows, as each column reads them alone — where every one stands on the key's own face
+    /// and the field holds them all at the fine level (`ZField::fine_z_block`); `None` otherwise.
+    pub fn fine_block(&self, (a0, b0): (i32, i32), (w, h): (usize, usize)) -> Option<Vec<Gi>> {
+        let (Some(f), Some(_)) = (self.field, self.lattice) else {
+            return None;
+        };
+        let edge = CHUNK_EDGE as i32;
+        let (i0, j0) = (self.key.x * edge + a0, self.key.y * edge + b0);
+        let inside =
+            |first: i32, count: usize| (first >= 0) & (first + count as i32 <= self.n_cells);
+        if !(inside(i0, w) & inside(j0, h)) {
+            return None;
+        }
+        f.fine_z_block(self.key.face, self.key.rung, (i0, j0), (w, h))
+    }
+
+    /// The column's site, what it reads off the field (its `Z`, the first octave summed over it, its slope share) and its
+    /// rock province (read only when `full`); `None` where the field does not hold the column's stencil. `held` is the
+    /// column's fine height when a block read it ([`Self::fine_block`]).
+    fn field_read(
+        &self,
+        a: i32,
+        b: i32,
+        full: bool,
+        held: Option<Gi>,
+    ) -> Option<(crate::lattice::Site, FieldRead, Gi)> {
         let body = self.body;
         let key = self.key;
         let rung = key.rung;
@@ -449,7 +511,7 @@ impl ColumnRead<'_> {
                     province = crate::artifact::sample_province(l, f, zf, rung, zi, zj)
                         .unwrap_or(crate::strata::DEFAULT_PROVINCE.code());
                 }
-                match f.fine_z(zf, rung, rung, zi, zj) {
+                match held.map_or_else(|| f.fine_z(zf, rung, rung, zi, zj), FineZ::Held) {
                     // ★ THE FINE GROUND (B1 (g)): the finished tiles' own height at the column, and NO
                     // noise octave under it (B81 Q1: the solve's ground is the ground). A tile of the
                     // stencil not held makes no chunk: the coarser rung stands (F9, B81 Q5).
@@ -479,29 +541,12 @@ impl ColumnRead<'_> {
             }
             _ => (Gi::ZERO, self.first),
         };
-        let dir =
-            vd_recipe::plan::site_direction(self.charter, i32::from(site.face), site.i, site.j);
         let read = FieldRead {
             z,
             first,
             slope_share,
         };
-        let (h, biome) = if full {
-            let surface = column_surface_at(self.charter, dir, &read);
-            (surface.h, biome_of_code(surface.biome))
-        } else {
-            (
-                vd_recipe::plan::column_height_at(self.charter, dir, &read),
-                Biome::Grassland,
-            )
-        };
-        Some(ColumnAt {
-            dir,
-            h,
-            biome,
-            province: Gi::new(i64::from(province)),
-            site,
-        })
+        Some((site, read, Gi::new(i64::from(province))))
     }
 }
 
@@ -1227,8 +1272,8 @@ mod tests {
     }
 
     /// ★ THE PATCH READS THE COLUMN RULE (ruling B124): over a chunk's own columns a patch answers the column pass's very
-    /// directions and surfaces, past them its neighbour's (and across the face's seam its partner's), and a patch on a
-    /// missing tile or off the body answers nothing.
+    /// surfaces and the axis sums its directions are the root of, past them its neighbour's (and across the face's seam
+    /// its partner's), and a patch on a missing tile or off the body answers nothing.
     #[test]
     fn a_patch_of_columns_answers_the_column_pass_and_its_neighbours() {
         use crate::fine::l1::TileKey;
@@ -1251,23 +1296,32 @@ mod tests {
             for a in 0..CHUNK_EDGE {
                 let p = patch[b * (CHUNK_EDGE + 1) + a];
                 let c = own.columns[b * CHUNK_EDGE + a];
-                assert_eq!((p.0, p.1), (c.0, c.1), "column ({a}, {b})");
+                assert_eq!(
+                    (vd_recipe::bend::normalise(p.0), p.1),
+                    (c.0, c.1),
+                    "column ({a}, {b})"
+                );
                 assert_eq!(p.2, own.sites[b * CHUNK_EDGE + a]);
             }
             let p = patch[b * (CHUNK_EDGE + 1) + CHUNK_EDGE];
             let c = next.columns[b * CHUNK_EDGE];
             assert_eq!(
-                (p.0, p.1),
+                (vd_recipe::bend::normalise(p.0), p.1),
                 (c.0, c.1),
                 "the neighbour's first column, row {b}"
             );
         }
-        // The surface point stands on the column's direction at its radius, to the direction's own unit (2⁻⁴⁰).
-        let (dir, h, _) = patch[0];
-        let pt = surface_point_m(dir, h);
+        // The surface point stands on the column's integer direction at its radius, to the direction's own unit (2⁻⁴⁰).
+        let (axes, h, _) = patch[0];
+        let pt = surface_point_m(axes, h);
         let r = (pt[0] * pt[0] + pt[1] * pt[1] + pt[2] * pt[2]).sqrt();
         let want = crate::units::metres_of_fixed(h, LENGTH_BITS);
         assert!((r - want).abs() < want * 1e-9);
+        let dir = own.columns[0].0;
+        for (c, d) in pt.iter().zip(dir) {
+            let unit = d.raw() as f64 / f64::from(1u32 << 20) / f64::from(1u32 << 20);
+            assert!((c / r - unit).abs() < 1e-11, "{c} {r} {unit}");
+        }
         // Across the face's first edge: the partner face's columns, read the same way.
         let seam = column_patch(&m, None, (face, rung), (0, y), (-3, 0), (3, 1)).expect("a patch");
         assert!(seam.iter().all(|c| c.2.face != face.index()));

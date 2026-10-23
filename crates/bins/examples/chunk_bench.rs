@@ -954,6 +954,34 @@ fn main() {
             detail_maps.len(),
             detail_maps.values().sum::<usize>() as f64 / 1e6
         );
+        // `--detail-dump F`: every footprint's map in the last round, its texels raw (the key's footprint as four
+        // little-endian words, then the fine level's and the own level's texels), for a texel-by-texel comparison of two
+        // builds.
+        if let Some(path) = arg_after(&args, "--detail-dump").filter(|_| round + 1 == rounds) {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut bytes = Vec::new();
+            for (_, key, _, g) in &built {
+                let Some(m) = g.as_ref().and_then(|g| g.detail.as_ref()) else {
+                    continue;
+                };
+                if !seen.insert((key.face.index(), key.rung, key.x, key.y)) {
+                    continue;
+                }
+                for w in [
+                    i32::from(key.face.index()),
+                    i32::from(key.rung),
+                    key.x,
+                    key.y,
+                ] {
+                    bytes.extend_from_slice(&w.to_le_bytes());
+                }
+                for t in m.fine.iter().chain(&m.own) {
+                    bytes.extend_from_slice(t);
+                }
+            }
+            std::fs::write(&path, &bytes).expect("the maps write");
+            println!("chunk_bench: {} maps written to {path}", seen.len());
+        }
         last = built
             .into_iter()
             .map(|(_, key, nanos, g)| {

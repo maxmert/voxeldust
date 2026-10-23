@@ -3568,13 +3568,16 @@ impl ChunkLane {
         if !(rough | coarse) {
             return true;
         }
+        // ★ A ROUGH PIECE WAITS FOR ITS OWN GROUND ALONE (2026-10-23): its key's and its parents' tiles. The finer pieces
+        // under it (its detail map's fine level, ruling B124) may stand past the fine ground's reach, whose tiles are
+        // never asked for; built again, a piece whose map still starts on a coarser ground is a COARSE piece and waits for
+        // them there, never holding the login's screen. MEASURED before: with the faster builders seven pieces at the
+        // flights' stand were built before their tiles landed and stayed rough for good, and the screen never went.
         body.macro_lattice().is_some_and(|lattice| {
-            std::iter::once(key)
-                .chain(parent_keys(body, key))
-                .chain(crate::detail::finer_keys(body, key))
-                .all(|k| {
-                    !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k))
-                })
+            let ready =
+                |k: ChunkKey| !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k));
+            std::iter::once(key).chain(parent_keys(body, key)).all(ready)
+                && (rough || crate::detail::finer_keys(body, key).into_iter().all(ready))
         })
     }
 

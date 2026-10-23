@@ -203,7 +203,8 @@ pub fn reference_pixel_rad() -> f64 {
 }
 
 /// ★ THE DRAWN GEOMETRY'S PIXEL (ruling B124, the detail map): the reference pixel times [`crate::detail::DETAIL_PIXELS`] —
-/// a rung hands over where its cell stands that many reference pixels, because the piece's detail map carries the shade
+/// a rung under [`crate::detail::FULL_PIXEL_RUNG`] ([`pixel_rad_at`], ruling B125) hands over where its cell stands that
+/// many reference pixels, because the piece's detail map carries the shade
 /// of the finer rung's cells, one texel a reference pixel, as that rung's vertices did. The tiles the shard and the
 /// gateway send still follow the reference pixel ([`reference_pixel_rad`], `vd_terrain::artifact::switch_m`): the fine
 /// level reads the finer rung's ground wherever the piece is drawn.
@@ -212,10 +213,21 @@ pub fn pixel_rad() -> f64 {
     reference_pixel_rad() * crate::detail::DETAIL_PIXELS
 }
 
+/// ★ THE DRAWN GEOMETRY'S PIXEL AT `rung` (ruling B125): [`pixel_rad`] under [`crate::detail::FULL_PIXEL_RUNG`], the
+/// reference pixel from that rung up — the far rungs draw every coast and lake a pixel holds, as before the detail map.
+#[must_use]
+pub fn pixel_rad_at(rung: u8) -> f64 {
+    if rung >= crate::detail::FULL_PIXEL_RUNG {
+        reference_pixel_rad()
+    } else {
+        pixel_rad()
+    }
+}
+
 /// The distance at which one cell of `rung` stands one pixel high: `cell_m(rung) / pixel_rad`.
 #[must_use]
 pub fn switch_m(rung: u8) -> f64 {
-    vd_terrain::artifact::switch_m(rung, pixel_rad())
+    vd_terrain::artifact::switch_m(rung, pixel_rad_at(rung))
 }
 
 /// ★ THE SAME DISTANCE AT THE REFERENCE PIXEL (ruling B124): where a cell of `rung` stood one reference pixel — what a
@@ -317,6 +329,12 @@ pub fn switch_floor_m(step_m: f64) -> f64 {
     vd_terrain::artifact::switch_floor_m(step_m, pixel_rad())
 }
 
+/// [`switch_floor_m`] at `rung`'s own drawn pixel ([`pixel_rad_at`]).
+#[must_use]
+pub fn switch_floor_at(step_m: f64, rung: u8) -> f64 {
+    vd_terrain::artifact::switch_floor_m(step_m, pixel_rad_at(rung))
+}
+
 /// ★ HOW STEEP AND HOW SHARP THE FINE GROUND'S CURVE CAN STAND, as a factor on the law's slope: the curve between the
 /// 128 m points is Catmull-Rom, whose slope between two points reaches one and a half times the steepest step beside
 /// them (`f'(½) = 1.5·s − (d₀ + d₁)/4`, at `d₀ = d₁ = 0`).
@@ -352,11 +370,20 @@ pub fn curve_step_m(level: vd_terrain::fine::level::FineLevel, rung: u8) -> f64 
 /// body's top rung. A distance at or under the pixel's own size reads rung 0.
 #[must_use]
 pub fn rung_for_distance(d_m: f64, rungs: u8) -> u8 {
-    let need_m = d_m.max(0.0) * pixel_rad();
-    let rung = if need_m <= 1.0 {
-        0
+    let at = |pixel: f64| {
+        let need_m = d_m.max(0.0) * pixel;
+        if need_m <= 1.0 {
+            0
+        } else {
+            need_m.log2().ceil() as u8
+        }
+    };
+    let full = crate::detail::FULL_PIXEL_RUNG;
+    let near = at(pixel_rad());
+    let rung = if near < full {
+        near
     } else {
-        need_m.log2().ceil() as u8
+        at(reference_pixel_rad()).max(full)
     };
     rung.min(rungs.saturating_sub(1))
 }
@@ -681,7 +708,7 @@ impl AskBound {
             None => own,
             Some(s) => s.get(usize::from(rung)).copied().unwrap_or(own).min(own),
         };
-        base.max(switch_floor_m(self.step_m(rung)))
+        base.max(switch_floor_at(self.step_m(rung), rung))
     }
 
     /// ★ The body's own switch distance at a rung (ruling B89): its row's, else the tier rule's.
@@ -717,7 +744,7 @@ impl AskBound {
                 if let Some(s) = self.steps_m.get_mut(usize::from(rung)) {
                     *s = step;
                 }
-                switch_floor_m(step).min(switch_m(rung))
+                switch_floor_at(step, rung).min(switch_m(rung))
             } else {
                 switch_m(rung)
             };
@@ -3324,6 +3351,44 @@ mod tests {
     }
 
     #[test]
+    fn the_far_rungs_hand_over_at_the_reference_pixel_and_the_rule_reads_their_switches() {
+        let full = crate::detail::FULL_PIXEL_RUNG;
+        // ★ RULING B125: under the full rung a cell hands over at two reference pixels, from it up at one.
+        assert_eq!(pixel_rad_at(full - 1), pixel_rad());
+        assert_eq!(pixel_rad_at(full), reference_pixel_rad());
+        assert_eq!(
+            switch_m(full - 1),
+            vd_terrain::artifact::switch_m(full - 1, pixel_rad())
+        );
+        assert_eq!(switch_m(full), reference_switch_m(full));
+        // The full rung's ring is four times as wide as a ring of the ladder (it starts where the rung under it hands over
+        // at two pixels and ends at its own reference switch); past the rung under it the reference rule's own rung.
+        assert!((switch_m(full) / switch_m(full - 1) - 4.0).abs() < 1e-9);
+        assert_eq!(switch_m(full - 1), reference_switch_m(full - 2));
+        // The tier rule is the finest rung whose switch holds the distance, on both sides of the full rung.
+        let rungs = 19u8;
+        let mut rung = 0u8;
+        while rung + 1 < rungs {
+            let s = switch_m(rung);
+            assert_eq!(rung_for_distance(s * 0.999, rungs), rung, "rung {rung}");
+            assert_eq!(rung_for_distance(s * 1.001, rungs), rung + 1, "rung {rung}");
+            rung += 1;
+        }
+        // 890 km and beyond is drawn as before the detail map; nearer as the detail map draws it.
+        let d = reference_switch_m(full - 1);
+        assert_eq!(rung_for_distance(d * 1.001, rungs), full);
+        assert_eq!(rung_for_distance(d * 2.1, rungs), full + 1);
+        assert_eq!(rung_for_distance(d * 0.999, rungs), full);
+        assert_eq!(rung_for_distance(d * 0.49, rungs), full - 1);
+        // The T7 floor reads the rung's own pixel.
+        assert_eq!(
+            switch_floor_at(1.0, full),
+            vd_terrain::artifact::switch_floor_m(1.0, reference_pixel_rad())
+        );
+        assert_eq!(switch_floor_at(1.0, full - 1), switch_floor_m(1.0));
+    }
+
+    #[test]
     fn the_tier_rule_is_the_finest_rung_with_a_cell_of_one_pixel() {
         let px = pixel_rad();
         assert!(
@@ -4113,8 +4178,9 @@ mod tests {
         // nadir out to 14 at the horizon — and the ladder's own top (18, a 262 km cell) is six rungs
         // COARSER than any orbit needs. Before the extension the top rung was 12 and the cap stood
         // on it alone, because the ladder had nothing coarser to fall to.
-        // ★ One rung coarser since ruling B124 (12 to 15; the detail map carries the finer rung's shade).
-        assert_eq!((w.rung_min, w.rung_max), (12, 15));
+        // ★ One rung coarser under ruling B124 (12 to 15), and back to 11 to 14 since ruling B125 (past 890 km the
+        // reference pixel).
+        assert_eq!((w.rung_min, w.rung_max), (11, 14));
         assert!(
             w.rung_max < top,
             "an orbit needs no top rung: {} of {top}",
@@ -4197,10 +4263,10 @@ mod tests {
             .iter()
             .map(|k| set(*k).len())
             .collect();
-        // ★ RULING B124 (the detail map, a drawn cell of two reference pixels): every stand one rung coarser — 260, 140,
-        // 81, 61, 27, 6 and 6 against 1 015, 425, 214, 120, 61, 27 and 6; the globe reaches its six top-rung tiles from 20
-        // radii out instead of 34.
-        assert_eq!(walk, vec![260, 140, 81, 61, 27, 6, 6]);
+        // ★ RULING B124 (the detail map, a drawn cell of two reference pixels) made every stand one rung coarser — 260,
+        // 140, 81, 61, 27, 6 and 6; ★ RULING B125 draws every distance past 890 km at the reference pixel again, so these
+        // eyes (1.5 radii and farther) read the counts before B124.
+        assert_eq!(walk, vec![1015, 425, 214, 120, 61, 27, 6]);
         for pair in walk.windows(2) {
             assert!(pair[1] <= pair[0], "the count rose with distance: {walk:?}");
         }
@@ -4282,8 +4348,8 @@ mod tests {
             [d[0] * r * 1.5, d[1] * r * 1.5, d[2] * r * 1.5],
             None,
         );
-        // One rung coarser since ruling B124 (12 to 14 before).
-        assert_eq!((aloft.rung_min, aloft.rung_max), (13, 15));
+        // One rung coarser under ruling B124 (13 to 15), as before it since ruling B125.
+        assert_eq!((aloft.rung_min, aloft.rung_max), (12, 14));
     }
 
     #[test]

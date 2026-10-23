@@ -2978,3 +2978,66 @@ second 27.5 / 25.0 / 24.0 / 29.7 against 18.1 / 18.5 / 23.1 / 28.4; frames with 
 0 / 8 / 4 / 5; the widest pop 14 / 93 / 21 / 23 px against 75 / 104 / 108 / 72; pieces built a second 251 / 275 / 255 / 196
 against 361 / 413 / 386 / 375. Tests: `vd-client` (the detail map's six, the ladder's nine re-read for the coarser rule),
 `vd-client-render` 19, `vd-terrain` chunk 15, `vd-recipe` 73; clippy clean.
+- 2026-10-23 — THE FAST-SPEED STEP, PART FIVE: THE MAP'S PRICE AND THE RECONSTRUCTION'S READS (NOT committed; the owner:
+"Proceed"). MEASURED first: the window's path's 5.4 ms "shadow" pass is the depth and motion PREPASS (the shadow pass 0.7 ms:
+with no caster the prepass reads 4.8 ms and the shadow 0.7; at full scale the reconstruction halves with the display's
+pixels, 4.36 → 2.04 ms), so the window's frame is the ground's vertices twice (prepass and main pass) plus the reconstruction
+and the sky; casters that build a map they never draw are two at the walker's stand. THE BUILDERS (the profile of the map:
+86 % reading columns — the integer root of each column's direction, a roughness noise and a bench no fine column uses, the
+fine tiles' sixteen-sample curve and the shore's five samples read column by column), each the same bytes: (1) the map's
+point is the FLOAT ROOT of the column's axis sum (`vd_recipe::plan::site_axes`, `vd_terrain::chunk::surface_point_m`), and
+a height with no octave over it works out no direction (`column_height_of_axes`); (2) NO OCTAVE, NO ROUGHNESS NOISE
+(`relief_parts_from`) and NO STRENGTH, NO BENCH (`terrace`) — both nought by their own arithmetic; (3) the bends once a row
+and a column of a patch (`face_bend`, `axes_of_bends`); (4) THE FINE GROUND AND THE SHORE'S WATER READ AS BLOCKS
+(`FineBook::z_block`, `FineBook::shore_water_block`, `ZField::fine_z_block` / `fine_water_block`, `ColumnRead::fine_block`):
+each sample read once and each Catmull-Rom row sum once for the columns that share it (`catmull_rom_4`, `catmull_rom_16`'s
+own sums in its own order), for the map AND the chunk's own column pass; a block that crosses a face or a missing tile reads
+column by column. EXACT: the 3 315 pieces of the walker's stand hash as the committed client's (`chunk_bench --soup`), the
+terrain and mesh pins green; of the maps' 44 million texels 1 277 move by one level (the float root at a rounding edge). The
+bench: a piece 8.2 → 4.5 ms of thread CPU, 597 → 1 075 pieces a second on 5 workers; in the client a piece 16.1 → 10.6 ms.
+THE RECONSTRUCTION: its compute pass works each render pixel's tone, sky share, the nearest surface of its 3 × 3 with its
+motion and the 3 × 3's reactive value ONCE (a 10 × 10 tile in workgroup memory), and the display pass reads them — 4.35 →
+4.06 ms (two runs of each), the display picture as the committed client's within two runs' noise (0.34 % against 0.29 % of
+the pixels past 8 levels). STILLS (headless, against the committed client): the walker's stand login 22.2 → 20.2 s, GPU
+29.5 → 29.3 ms, 93 pixels past 8 levels (single specks on the sharpest sunlit edges, the same at 6×); the window's path login
+22.2 → 18.1 s, GPU 32.7 → 31.0 ms. ★ A B124 DEFECT FOUND BY THE FLIGHTS (the committed code): the detail map made a ROUGH
+piece (built before its own fine tiles landed) wait for its finer pieces' tiles too (`ChunkLane::upgradable`), and those may
+stand past the fine ground's reach, whose tiles are never asked for — with the faster builders 5–7 pieces at the flights'
+stand were built rough and stayed rough for good, so "the ground in view is complete" never came (in the window: the login's
+loading screen that never goes). CURED: a rough piece waits for its own and its parents' tiles alone; built again, a piece
+whose map still starts on a coarser ground is a COARSE piece and waits for the finer tiles there, never holding the screen.
+THE FLIGHTS (`fly4.sh`, new against the committed client's B124 runs): urgent pieces missing 5 / 294 / 512 / 284 against
+4 / 311 / 477 / 323 at 1 / 3 / 10 / 20 km/s, pieces built a second 254 / 287 / 279 / 269 against 251 / 275 / 255 / 196 —
+barely moved, because THE FLIGHT HERE MEASURES THE MACHINE, NOT THE BUILDERS: in the 10 km/s coast the CPU stood 0 % idle,
+the local cluster's three shards took ~4.8 cores (the home planet solving new 128 m tiles under the path, 34 s a tile, 81
+waiting), other programs ~2, the client ~2 — its queue never emptied (1 100–1 600 pending). THE BUILDERS ALONE on the same
+path (`chunk_bench --sim-flight V 8`, the recorded login, 5 builders, the committed bench against the new): urgent missing
+0 / 78 / 778 / 1 078 → 0 / 0 / 348 / 827 at 1 / 3 / 10 / 20 km/s, pieces a second 239 / 464 / 434 / 369 → 238 / 614 / 878 /
+700. So the builders keep up to 3 km/s now and halve the gap at 10 km/s; in the game the shard is not on the player's
+machine, and the owner's M4 Pro has 10 fast cores to this M4's 4.
+THE ORBIT STAND (B124's owed check; 2 000 km over the walker's stand, the nose 45° down): the map's eight-bit normals
+against the vertices' exact ones on the same geometry, 69 pixels past 8 levels (0.010 %), the limb none; the new client
+against the one before B124, 0.40 % — B124's coarser rung loses small water from orbit (a 12 × 6 pixel bay gone, the
+fjords blunter); registered in DEFERRED for the owner's call. GPU at orbit 20.0 → 18.3 ms, 1 473 → 359 pieces.
+- 2026-10-23 — THE FAR RUNGS AT THE REFERENCE PIXEL, PRICED (NOT committed; the owner: "can you do the measurements?
+Ideally the far view has same details as closed ones, but of course with way lower resolution"). A measurement switch
+(`VD_DETAIL_FAR_RUNG`, `ladder_view::pixel_rad_at`, the switch, the tier rule and the T7 floor read the rung's own pixel):
+the reference pixel from a cut rung up, the detail rule under it. One batch, three stands (the window's path at the
+walker's stand, 200 km up the nose 45° down, the orbit stand), pieces / vertices / GPU ms / login s:
+today 3 960 / 16.9 M / 32.2 / 24.2, 1 664 / 7.0 M / 26.1, 359 / 1.4 M / 21.2; from 890 km (rung 11) 3 931 / 16.8 M / 30.8 /
+24.2, 2 583 / 9.5 M / 26.0, 1 485 / 4.3 M / 19.8; from 222 km (rung 9) 4 705 / 21.0 M / 34.0 / 38.3, 5 120 / 22.1 M / 30.4;
+from 56 km (rung 7) 6 495 / 29.8 M / 39.8 / 50.5, 5 669 / 24.6 M / 32.2; everywhere 15 258 / 59.0 M / 55.0 / 88.8. The ground
+stand's pictures against today's: 0.55 / 0.36 / 0.96 / 7.8 % past 8 levels against two runs' 0.56 % — THE FAR RINGS (the
+ranges over the horizon, 55–445 km) hold half the ground's pieces and show nothing more at the reference pixel (the map
+carries their shade; the claim that most vertices stand near the viewer was WRONG). 200 km over land: the 890 km cut is
+today's picture to the pixel, the others within a few per cent (the map again). FROM ORBIT every cut gives the coast of
+the client before B124 (0.09 % against today's 0.47 %, the 12 × 6 px bay back) and more relief than either (the maps carry
+rung 11's normals). FOUND: the orbit at the reference pixel draws rung 12, the coarsest rung that reads the 128 m tiles,
+over the whole visible disc (~19 500 tile reasons; the shard here ~1 a second): 845 pieces stay rough, the view never
+completes — as before B124; today's rule escapes only at orbit (rungs 13+ read the 8 km rows), at 200 km it does not
+(243 rough). The owner's call; recommended the reference pixel from 890 km with the advance calculation (B86 item 6) or a
+loading screen that does not wait on the far rows' pieces. ★ RULED B125 (the owner: "Yes, go with full resolution
+please") and BUILT: `vd_client::detail::FULL_PIXEL_RUNG` 11, `ladder_view::pixel_rad_at` (the switch gone); a far eye's
+counts and the orbit's rungs are the ones before B124 again (1 015 / 425 / 214 / 120 / 61 / 27 / 6 chunks at 1.5–34 radii,
+the orbit 11–14), the new test reads the tier rule on both sides of the cut. Tests: `vd-client` 437, `vd-client-render`
+19; clippy clean on both.

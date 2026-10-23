@@ -35,7 +35,7 @@ use crate::chunk::CHUNK_EDGE;
 use crate::macro_lattice::MacroLattice;
 use crate::units::{LENGTH_BITS, STEPS_PER_M};
 use vd_recipe::Gi;
-use vd_recipe::macro_field::catmull_rom_16;
+use vd_recipe::macro_field::{catmull_rom_4, catmull_rom_16, weights};
 use vd_recipe::noise::NOISE_BITS;
 use vd_seed::bend::Face;
 
@@ -439,6 +439,165 @@ impl FineBook {
         FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea)
     }
 
+    /// ★ A BLOCK OF THE READ (the speed work, 2026-10-23): [`Self::z`] of the columns `(i0 + a, j0 + b)` of `rung` on
+    /// `face`, each its own rung read twice, in rows — where the block's stencils lie on the face and every tile they
+    /// read is held (else `None`, and the reader reads column by column). Each sample is read once, and each column's sum
+    /// along a sample row once for every column that shares it: [`catmull_rom_16`]'s sums in its own order, so a column
+    /// answers [`Self::z`] to the bit. MEASURED before: the read was two thirds of the ground's detail map.
+    #[must_use]
+    pub fn z_block(
+        &self,
+        face: Face,
+        rung: u8,
+        (i0, j0): (i32, i32),
+        (w, h): (usize, usize),
+    ) -> Option<Vec<Gi>> {
+        let level = self.geom.level;
+        if (rung > level.top_rung()) | (w == 0) | (h == 0) {
+            return None;
+        }
+        let k = u32::from(rung.saturating_sub(level.rung()));
+        let along = |first: i32, count: usize| -> Vec<(i64, [Gi; 4])> {
+            (0..count as i32)
+                .map(|c| {
+                    let (s, t) = sample_and_fraction(level.rung(), k, rung, first + c);
+                    (s, weights(t))
+                })
+                .collect()
+        };
+        let (xs, ys) = (along(i0, w), along(j0, h));
+        // The samples the stencils read: one before the first column's sample to two after the last's, on each axis.
+        let (x_lo, y_lo) = (xs[0].0 - 1, ys[0].0 - 1);
+        let (x_hi, y_hi) = (xs[w - 1].0 + 2, ys[h - 1].0 + 2);
+        let n = i64::from(self.geom.n >> k);
+        if (x_lo < 0) | (y_lo < 0) | (x_hi >= n) | (y_hi >= n) {
+            return None;
+        }
+        let s = self.geom.ts - k;
+        let mask = (1i64 << s) - 1;
+        let sw = (x_hi - x_lo + 1) as usize;
+        let mut words = Vec::with_capacity(sw * (y_hi - y_lo + 1) as usize);
+        for sy in y_lo..=y_hi {
+            let mut sx = x_lo;
+            // A row's samples tile by tile: each tile looked up once a row.
+            while sx <= x_hi {
+                let key = TileKey {
+                    face,
+                    tx: (sx >> s) as i32,
+                    ty: (sy >> s) as i32,
+                };
+                let at = self
+                    .tiles
+                    .get(&key)
+                    .and_then(|t| k.checked_sub(t.lo).map(|at| &t.levels[at as usize]))?;
+                let last = x_hi.min((((sx >> s) + 1) << s) - 1);
+                while sx <= last {
+                    let q = at[(((sy & mask) << s) | (sx & mask)) as usize];
+                    words.push(Gi::new(i64::from(q) * QUARTER_STEPS) << LENGTH_BITS);
+                    sx += 1;
+                }
+            }
+        }
+        // Each column's sum along every sample row, then each column of the block across its four rows.
+        let rows = (y_hi - y_lo + 1) as usize;
+        let mut sums = Vec::with_capacity(w * rows);
+        for &(x, wa) in &xs {
+            let c = (x - 1 - x_lo) as usize;
+            for r in 0..rows {
+                let row = &words[r * sw + c..r * sw + c + 4];
+                sums.push(catmull_rom_4(&[row[0], row[1], row[2], row[3]], &wa));
+            }
+        }
+        let mut out = Vec::with_capacity(w * h);
+        for &(y, wb) in &ys {
+            let r = (y - 1 - y_lo) as usize;
+            for a in 0..w {
+                let col = &sums[a * rows + r..a * rows + r + 4];
+                out.push(catmull_rom_4(&[col[0], col[1], col[2], col[3]], &wb) + self.sea);
+            }
+        }
+        Some(out)
+    }
+
+    /// ★ A BLOCK OF THE SHORE'S READ (the speed work, 2026-10-23): [`Self::shore_water`] of the columns `(i0 + a, j0 + b)`
+    /// of `rung` on `face`, each its own rung read twice, in rows — where the squares the block reads lie on the face and
+    /// every tile they read holds its water (else `None`, and the reader reads column by column). Each sample is read
+    /// once: a column takes its nearest sample's share and the highest whole water of its square, as it does alone.
+    #[must_use]
+    pub fn shore_water_block(
+        &self,
+        face: Face,
+        rung: u8,
+        (i0, j0): (i32, i32),
+        (w, h): (usize, usize),
+    ) -> Option<Vec<FineWater>> {
+        let level = self.geom.level;
+        if (rung > level.top_rung()) | (w == 0) | (h == 0) {
+            return None;
+        }
+        let k = u32::from(rung.saturating_sub(level.rung()));
+        let half = Gi::new(1i64 << (NOISE_BITS - 1));
+        let along = |first: i32, count: usize| -> Vec<(i64, i64)> {
+            (0..count as i32)
+                .map(|c| {
+                    let (s, t) = sample_and_fraction(level.rung(), k, rung, first + c);
+                    (s, i64::from(t >= half))
+                })
+                .collect()
+        };
+        let (xs, ys) = (along(i0, w), along(j0, h));
+        // The samples the squares read: each column's sample and the one after it, on each axis.
+        let (x_lo, y_lo) = (xs[0].0, ys[0].0);
+        let (x_hi, y_hi) = (xs[w - 1].0 + 1, ys[h - 1].0 + 1);
+        let n = i64::from(self.geom.n >> k);
+        if (x_lo < 0) | (y_lo < 0) | (x_hi >= n) | (y_hi >= n) {
+            return None;
+        }
+        let s = self.geom.ts - k;
+        let mask = (1i64 << s) - 1;
+        let sw = (x_hi - x_lo + 1) as usize;
+        let mut samples = Vec::with_capacity(sw * (y_hi - y_lo + 1) as usize);
+        for sy in y_lo..=y_hi {
+            let mut sx = x_lo;
+            // A row's samples tile by tile: each tile looked up once a row.
+            while sx <= x_hi {
+                let key = TileKey {
+                    face,
+                    tx: (sx >> s) as i32,
+                    ty: (sy >> s) as i32,
+                };
+                let held = self.tiles.get(&key)?;
+                let at = k.checked_sub(held.lo)? as usize;
+                let water = held.water.as_ref()?;
+                let (levels, wets) = (&water.level[at], &water.wet[at]);
+                let last = x_hi.min((((sx >> s) + 1) << s) - 1);
+                while sx <= last {
+                    let index = (((sy & mask) << s) | (sx & mask)) as usize;
+                    samples.push((levels[index], wets[index]));
+                    sx += 1;
+                }
+            }
+        }
+        let at = |x: i64, y: i64| samples[(y - y_lo) as usize * sw + (x - x_lo) as usize];
+        let mut out = Vec::with_capacity(w * h);
+        for &(y, ry) in &ys {
+            for &(x, rx) in &xs {
+                let mut top = super::stitch::MISSING;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (l, wet) = at(x + dx, y + dy);
+                    if wet == super::tile::WET_FULL {
+                        top = top.max(l);
+                    }
+                }
+                out.push(FineWater::Held {
+                    level: top,
+                    wet: at(x + rx, y + ry).1,
+                });
+            }
+        }
+        Some(out)
+    }
+
     /// The level-`k` sample `(x, y)` of `face`'s chart in quarter metres over the sea, or the key of the tile that holds it
     /// when that tile is not held.
     fn sample(&self, face: Face, k: u32, x: i64, y: i64) -> Result<i32, TileKey> {
@@ -594,6 +753,35 @@ impl ZField for FineField {
             return held;
         }
         self.book.z(face, draw_rung, cell_rung, i, j)
+    }
+    /// ★ THE BLOCK BY THE SAME CHOICE: the 16 m book's block where it serves the rung and holds every column, else the
+    /// 128 m book's where the 16 m level does not serve the rung. A block the 16 m level holds only in part is read column
+    /// by column, where each column makes its own choice.
+    fn fine_z_block(
+        &self,
+        face: Face,
+        rung: u8,
+        first: (i32, i32),
+        size: (usize, usize),
+    ) -> Option<Vec<Gi>> {
+        match self.finer.as_ref().filter(|f| rung <= f.level().top_rung()) {
+            Some(f) => f.z_block(face, rung, first, size),
+            None => self.book.z_block(face, rung, first, size),
+        }
+    }
+    /// ★ THE WATER'S BLOCK BY THE SAME CHOICE as the water's read: the 16 m book's where it serves the rung and holds every
+    /// column, else the 128 m book's where the 16 m level does not serve it.
+    fn fine_water_block(
+        &self,
+        face: Face,
+        rung: u8,
+        first: (i32, i32),
+        size: (usize, usize),
+    ) -> Option<Vec<FineWater>> {
+        match self.finer.as_ref().filter(|f| rung <= f.level().top_rung()) {
+            Some(f) => f.shore_water_block(face, rung, first, size),
+            None => self.book.shore_water_block(face, rung, first, size),
+        }
     }
     /// ★ THE FINEST LEVEL'S WATER (slice W2): the 16 m book's where it serves the rung and holds the place, else the 128 m
     /// book's — the same level the ground's read takes, so the water and the ground it lies on come from one tile.
@@ -759,6 +947,174 @@ mod tests {
         );
         // Rung 13 reads the node's row: no fine level serves it.
         assert_eq!(book.z(face, 13, 13, 0, 0), FineZ::Outside);
+    }
+
+    /// ★ A BLOCK READS WHAT ITS COLUMNS READ, TO THE BIT (the speed work, 2026-10-23): over a raster with no plane in
+    /// it, a block of columns at the raster's own rung, at a finer rung on the curve between its samples, across a tile's
+    /// edge, and at a coarser rung's means answers every column's own read; a block whose stencils reach a tile not held,
+    /// past the face, or a rung no fine level serves answers nothing, and an empty block nothing.
+    #[test]
+    fn a_block_of_columns_reads_what_each_column_reads_alone() {
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let mut book = FineBook::new(FineLevel::L1, &body, &lattice, -40).expect("a book");
+        let face = Face::from_index(0).expect("a face");
+        let rough = |tx: i32, ty: i32| -> Vec<Vec<i32>> {
+            (0..=MEAN_LEVELS)
+                .map(|k| {
+                    let s = 512i32 >> k;
+                    (0..s * s)
+                        .map(|c| {
+                            let (x, y) = (tx * s + (c & (s - 1)), ty * s + (c >> (9 - k)));
+                            let h = (x as i64 * 7_919) ^ (y as i64 * 104_729) ^ (i64::from(k) * 31);
+                            (h.rem_euclid(9_000) - 4_500) as i32
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        for ty in 3..=5 {
+            for tx in 2..=4 {
+                assert!(book.insert(TileKey { face, tx, ty }, rough(tx, ty)));
+            }
+        }
+        let alone = |rung: u8, (i0, j0): (i32, i32), (w, h): (usize, usize)| -> Vec<Gi> {
+            (0..h as i32)
+                .flat_map(|b| (0..w as i32).map(move |a| (a, b)))
+                .map(|(a, b)| match book.z(face, rung, rung, i0 + a, j0 + b) {
+                    FineZ::Held(z) => z,
+                    other => panic!("held: {other:?}"),
+                })
+                .collect()
+        };
+        for (rung, first, size) in [
+            (7u8, (3 * 512 + 10, 4 * 512 + 20), (40, 30)),
+            (7, (3 * 512 + 490, 4 * 512 + 500), (30, 25)),
+            (3, ((3 * 512 + 100) << 4, (4 * 512 + 60) << 4), (130, 66)),
+            (9, (3 * 128 + 5, 4 * 128 + 7), (64, 64)),
+        ] {
+            assert_eq!(
+                book.z_block(face, rung, first, size),
+                Some(alone(rung, first, size)),
+                "rung {rung} from {first:?}"
+            );
+        }
+        // Tile (5, 4) is not held; a block at the face's first sample reaches past the face; rung 13 is the rows'.
+        assert_eq!(
+            book.z_block(face, 7, (5 * 512 - 4, 4 * 512 + 100), (10, 10)),
+            None
+        );
+        assert_eq!(book.z_block(face, 7, (0, 0), (4, 4)), None);
+        assert_eq!(book.z_block(face, 13, (0, 0), (4, 4)), None);
+        assert_eq!(book.z_block(face, 7, (3 * 512, 4 * 512), (0, 4)), None);
+    }
+
+    /// ★ A BLOCK OF THE SHORE'S READ IS EVERY COLUMN'S OWN (the speed work, 2026-10-23): over tiles whose water mixes
+    /// whole water, part water and dry samples, a block of columns at the raster's rung, at a finer rung and across a
+    /// tile's edge answers each column's own shore read; a block reaching a tile not held, a tile with no water, past the
+    /// face or a rung no fine level serves answers nothing, and a field reads its book's block.
+    #[test]
+    fn a_block_of_the_shores_read_is_every_columns_own() {
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let mut book = FineBook::new(FineLevel::L1, &body, &lattice, 0).expect("a book");
+        let face = Face::from_index(0).expect("a face");
+        let mix =
+            |x: i32, y: i32| ((x as i64 * 7_919) ^ (y as i64 * 104_729)).rem_euclid(97) as i32;
+        let wet_tile = |tx: i32, ty: i32| -> super::super::tile::WaterLevels {
+            let planes = |f: &dyn Fn(i32, i32) -> i32| -> Vec<Vec<i32>> {
+                (0..=MEAN_LEVELS)
+                    .map(|k| {
+                        let s = 512i32 >> k;
+                        (0..s * s)
+                            .map(|c| f(tx * s + (c & (s - 1)), ty * s + (c >> (9 - k))))
+                            .collect()
+                    })
+                    .collect()
+            };
+            super::super::tile::WaterLevels {
+                heights: planes(&|x, y| mix(x, y) * 10),
+                // Every third sample whole water at its own level, every third part water, the rest dry.
+                level: planes(&|x, y| match mix(x, y).rem_euclid(3) {
+                    0 => 400 + mix(y, x),
+                    _ => super::super::stitch::MISSING,
+                }),
+                wet: planes(&|x, y| match mix(x, y).rem_euclid(3) {
+                    0 => super::super::tile::WET_FULL,
+                    1 => mix(x + 1, y) * 2,
+                    _ => 0,
+                }),
+            }
+        };
+        for ty in 3..=4 {
+            for tx in 2..=3 {
+                assert!(book.insert_water_from(TileKey { face, tx, ty }, 0, wet_tile(tx, ty)));
+            }
+        }
+        assert!(book.insert(TileKey { face, tx: 4, ty: 3 }, plane(4, 3)));
+        let alone = |rung: u8, (i0, j0): (i32, i32), (w, h): (usize, usize)| -> Vec<FineWater> {
+            (0..h as i32)
+                .flat_map(|b| (0..w as i32).map(move |a| (a, b)))
+                .map(|(a, b)| book.shore_water(face, rung, rung, i0 + a, j0 + b))
+                .collect()
+        };
+        for (rung, first, size) in [
+            (7u8, (2 * 512 + 10, 3 * 512 + 20), (40, 30)),
+            (7, (2 * 512 + 490, 3 * 512 + 500), (30, 25)),
+            (4, ((2 * 512 + 100) << 3, (3 * 512 + 60) << 3), (66, 40)),
+        ] {
+            let block = book.shore_water_block(face, rung, first, size);
+            assert_eq!(
+                block,
+                Some(alone(rung, first, size)),
+                "rung {rung} from {first:?}"
+            );
+        }
+        assert!(
+            alone(7, (2 * 512 + 10, 3 * 512 + 20), (40, 30))
+                .iter()
+                .any(|w| matches!(w, FineWater::Held { level, .. } if *level != super::super::stitch::MISSING))
+        );
+        // Tile (4, 3) holds no water, tile (2, 5) is not held, a block at the face's first sample reaches past it, rung
+        // 13 is the rows', and an empty block reads nothing.
+        assert_eq!(
+            book.shore_water_block(face, 7, (4 * 512 - 4, 3 * 512 + 9), (8, 8)),
+            None
+        );
+        assert_eq!(
+            book.shore_water_block(face, 7, (2 * 512 + 9, 5 * 512 - 4), (8, 8)),
+            None
+        );
+        assert_eq!(book.shore_water_block(face, 7, (-1, 0), (4, 4)), None);
+        assert_eq!(book.shore_water_block(face, 13, (0, 0), (4, 4)), None);
+        assert_eq!(
+            book.shore_water_block(face, 7, (2 * 512, 3 * 512), (4, 0)),
+            None
+        );
+        // A field over the book reads the book's block; one with a 16 m book serving the rung reads that book's.
+        let first = (2 * 512 + 10, 3 * 512 + 20);
+        let field = FineField {
+            inner: Arc::new(test_field::OneFineRead(FineZ::Outside)),
+            book: Arc::new(book.clone()),
+            finer: None,
+        };
+        assert_eq!(
+            field.fine_water_block(face, 7, first, (6, 5)),
+            book.shore_water_block(face, 7, first, (6, 5))
+        );
+        let finer = FineBook::new(FineLevel::L2, &body, &lattice, 0).expect("a 16 m book");
+        let both = FineField {
+            finer: Some(Arc::new(finer)),
+            ..field
+        };
+        assert_eq!(
+            both.fine_water_block(face, 4, (first.0 << 3, first.1 << 3), (6, 5)),
+            None
+        );
+        assert_eq!(
+            both.fine_water_block(face, 7, first, (6, 5)),
+            book.shore_water_block(face, 7, first, (6, 5))
+        );
     }
 
     #[test]
@@ -935,6 +1291,13 @@ mod tests {
             book.z(face, 7, 7, 3 * 512 + 10, 4 * 512 + 20)
         );
         assert_eq!(field.fine_z(face, 13, 13, 0, 0), FineZ::Outside);
+        // A block of it reads the book's block.
+        let corner = (3 * 512 + 10, 4 * 512 + 20);
+        assert_eq!(
+            field.fine_z_block(face, 7, corner, (5, 3)),
+            book.z_block(face, 7, corner, (5, 3))
+        );
+        assert!(field.fine_z_block(face, 7, corner, (5, 3)).is_some());
         // ★ THE 16 m BOOK UNDER IT (ruling B95): the field reads the finer book for the rungs it serves (rungs 0–6) and the
         // 128 m book above them; the 16 m book's own levels are the rung-4 raster and its means at rungs 5 and 6.
         let mut fine = FineBook::new(FineLevel::L2, &body, &lattice, 0).expect("a 16 m book");
@@ -968,6 +1331,15 @@ mod tests {
             book.z(face, 7, 7, 3 * 512 + 10, 4 * 512 + 20)
         );
         assert_eq!(fine.z(face, 7, 7, i >> 3, j >> 3), FineZ::Outside);
+        // A block reads the 16 m book where it serves the rung, the 128 m book above it.
+        assert_eq!(
+            both.fine_z_block(face, 4, (i, j), (3, 2)),
+            Some(vec![gap(100); 6])
+        );
+        assert_eq!(
+            both.fine_z_block(face, 7, corner, (5, 3)),
+            book.z_block(face, 7, corner, (5, 3))
+        );
         // Where the 16 m tile is not here yet the field reads the 128 m ground under it, never nothing.
         let (oi, oj) = ((3 * 512 + 10) << 3, (4 * 512 + 20) << 3);
         assert_eq!(

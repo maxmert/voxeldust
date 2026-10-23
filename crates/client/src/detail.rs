@@ -3,9 +3,9 @@
 //! The ground's shading WAS its vertices: the tier rule drew a rung where its cell stood one pixel (ruling T7 rule 3),
 //! because every coarser rule softened the slopes' gullies and the sunlit crests (MEASURED 2026-10-22: a reference pixel
 //! twice as wide moved 17 % of the pixels by more than 8 levels) — and 59 million vertices a look were the GPU's frame.
-//! Now the geometry stands one rung coarser at every distance (a cell spans [`DETAIL_PIXELS`] reference pixels,
-//! `ladder_view::pixel_rad`), and each drawn piece carries the shade of the rung that stood there before, as a small
-//! texture of two levels:
+//! Now the geometry stands one rung coarser at every distance nearer than 890 km (a cell spans [`DETAIL_PIXELS`]
+//! reference pixels, `ladder_view::pixel_rad`; from [`FULL_PIXEL_RUNG`] up one again, ruling B125), and each drawn piece
+//! carries the shade of the rung that stood there before, as a small texture of two levels:
 //! - **THE FINE LEVEL**: the next finer rung's columns over the piece's footprint (two to a cell of the piece, one texel
 //!   a reference pixel at the piece's switch, as its vertices were), and
 //! - **THE OWN LEVEL**: the piece's own columns.
@@ -42,6 +42,19 @@ use crate::artifact_book::{ArtifactCache, SharedField};
 /// fine level carries the shade at the finer rung's cells, one texel a reference pixel, so the vertices stand one rung
 /// coarser at every distance than the shade they carried before.
 pub const DETAIL_PIXELS: f64 = 2.0;
+
+/// ★ THE FIRST RUNG DRAWN AT THE REFERENCE PIXEL (ruling B125, 2026-10-23; the owner: *"Ideally the far view has same
+/// details as closed ones, but of course with way lower resolution"* → *"Yes, go with full resolution please"*): from rung
+/// 11 (2 km cells) up a cell hands over at ONE reference pixel again, so its ring reaches out from where rung 10 hands over
+/// at [`DETAIL_PIXELS`] (445 km) to rung 11's own reference switch (1 780 km), and every distance past 890 km is drawn as
+/// before the detail map. The geometry's edge is the WATER'S edge (a cell is wet or dry by its share, B116), and the map
+/// cannot carry the finer rung's water (it would tint the land at every near shore), so a coarser far rung lost small water
+/// from orbit (MEASURED: a 12 × 6 pixel bay gone, 0.47 % of the orbit's pixels past 8 levels; 0.09 % with this rule).
+/// MEASURED (one batch, the window's path at the walker's stand / 200 km up / the orbit stand): today's pieces 3 960 / 1 664
+/// / 359, with this rule 3 931 / 2 583 / 1 485, the GPU frame within its run noise at all three; the reference pixel from
+/// 222 km cost 19 % more pieces and 14 s more login at the ground and from 56 km 64 % and 26 s, for pictures there within
+/// two runs' noise — the ranges over the horizon hold half the ground's pieces and the map already carries their shade.
+pub const FULL_PIXEL_RUNG: u8 = 11;
 
 /// The fine level's texels per side: the finer rung's columns `−2..=125` over the piece (its own `−1..=62` at two to a
 /// cell, `2·u + ½`, with the bilinear filter's reach).
@@ -119,21 +132,21 @@ fn patch(
     Some(
         columns
             .into_iter()
-            .map(|(dir, h, site)| (DVec3::from_array(surface_point_m(dir, h)), site))
+            .map(|(axes, h, site)| (DVec3::from_array(surface_point_m(axes, h)), site))
             .collect(),
     )
 }
 
 /// ★ ONE LEVEL'S TEXELS from its patch (`(side + 2)²` points, one column of margin): each texel's normal by the central
-/// differences, facing out along its own point, and its river share read by `river` at its site. A difference that
+/// differences, facing out along its own point, and its river share (`rivers`, the texels in rows). A difference that
 /// vanishes (the corner phantom's) reads the radial.
-fn level_texels(points: &[(DVec3, Site)], side: usize, river: &dyn Fn(Site) -> u8) -> Vec<[u8; 4]> {
+fn level_texels(points: &[(DVec3, Site)], side: usize, rivers: &[u8]) -> Vec<[u8; 4]> {
     let w = side + 2;
     let at = |a: usize, b: usize| points[b * w + a].0;
     let mut out = Vec::with_capacity(side * side);
     for b in 1..=side {
         for a in 1..=side {
-            let (p, site) = points[b * w + a];
+            let p = points[b * w + a].0;
             let du = at(a + 1, b) - at(a - 1, b);
             let dv = at(a, b + 1) - at(a, b - 1);
             let radial = p.normalize_or_zero();
@@ -143,10 +156,38 @@ fn level_texels(points: &[(DVec3, Site)], side: usize, river: &dyn Fn(Site) -> u
             } else {
                 n * n.dot(radial).signum()
             };
-            out.push(texel(n, river(site)));
+            out.push(texel(n, rivers[(b - 1) * side + a - 1]));
         }
     }
     out
+}
+
+/// ★ THE RIVER SHARES OF A LEVEL'S TEXELS, in rows: the `side × side` columns of `rung` from local column `(first, first)`
+/// of the chunk column `(face, rung, x, y)` — read as one block where the field holds their water whole on the piece's
+/// face (`ZField::fine_water_block`, the speed work 2026-10-23), else column by column at each texel's own site
+/// ([`river_at`]), which the block answers to the bit.
+fn rivers(
+    body: &BodyDefinition,
+    field: Option<&SharedField>,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    (first, side): (i32, usize),
+    points: &[(DVec3, Site)],
+) -> Vec<u8> {
+    let edge = CHUNK_EDGE as i32;
+    let (i0, j0) = (x * edge + first, y * edge + first);
+    let n = body.ladder().cells_per_edge(rung) as i32;
+    let inside = |c: i32| (c >= 0) & (c + side as i32 <= n);
+    let block = field
+        .filter(|_| inside(i0) & inside(j0))
+        .and_then(|f| f.fine_water_block(face, rung, (i0, j0), (side, side)));
+    if let Some(block) = block {
+        return block.into_iter().map(crate::chunks::share_of).collect();
+    }
+    let w = side + 2;
+    (1..=side)
+        .flat_map(|b| (1..=side).map(move |a| (a, b)))
+        .map(|(a, b)| river_at(field, rung, points[b * w + a].1))
+        .collect()
 }
 
 /// The own level spread over the fine level's texels by the bilinear filter: a fine texel at the finer rung's column
@@ -271,9 +312,14 @@ pub fn detail_map(
         OWN_FIRST,
         OWN_TEXELS,
     )?;
-    let own = level_texels(&own_points, OWN_TEXELS, &|s| {
-        river_at(own_field.as_ref(), rung, s)
-    });
+    let own_rivers = rivers(
+        body,
+        own_field.as_ref(),
+        (face, rung, x, y),
+        (OWN_FIRST, OWN_TEXELS),
+        &own_points,
+    );
+    let own = level_texels(&own_points, OWN_TEXELS, &own_rivers);
     let finer = rung - 1;
     let coarse = artifact.map(ArtifactCache::coarse_view);
     let rough = artifact.map(ArtifactCache::rough_view);
@@ -292,12 +338,14 @@ pub fn detail_map(
             FINE_FIRST,
             FINE_TEXELS,
         )?;
-        Some((
-            level_texels(&points, FINE_TEXELS, &|s| {
-                river_at(field.as_ref(), finer, s)
-            }),
-            *ground,
-        ))
+        let fine_rivers = rivers(
+            body,
+            field.as_ref(),
+            (face, finer, 2 * x, 2 * y),
+            (FINE_FIRST, FINE_TEXELS),
+            &points,
+        );
+        Some((level_texels(&points, FINE_TEXELS, &fine_rivers), *ground))
     });
     let (fine, fine_ground) = fine.unwrap_or_else(|| (spread_own(&own), FineGround::Own));
     Some(DetailMap {
@@ -418,7 +466,7 @@ mod tests {
         let want = u.cross(v).normalize();
         // The patch's axes wound either way: the normal faces out along the point's radial both times.
         for (u, v) in [(u, v), (v, u)] {
-            let texels = level_texels(&plane(origin, u, v, 4), 4, &|_| 9);
+            let texels = level_texels(&plane(origin, u, v, 4), 4, &[9; 16]);
             assert_eq!(texels.len(), 16);
             for t in texels {
                 assert!(texel_normal(t).angle_between(want) < 0.01);
@@ -426,7 +474,7 @@ mod tests {
             }
         }
         // A patch with no extent (every point one) reads the radial.
-        let flat = level_texels(&plane(origin, DVec3::ZERO, DVec3::ZERO, 2), 2, &|_| 0);
+        let flat = level_texels(&plane(origin, DVec3::ZERO, DVec3::ZERO, 2), 2, &[0; 4]);
         assert!(texel_normal(flat[0]).angle_between(DVec3::Z) < 0.01);
     }
 
@@ -496,6 +544,49 @@ mod tests {
         assert_eq!(
             detail_map(&body, None, (Face::PosY, 0, x, y), FineGround::Whole),
             None
+        );
+    }
+
+    /// ★ THE FLOAT ROOT SHADES AS THE INTEGER DIRECTION (the speed work, 2026-10-23): a patch's points put on the sphere
+    /// by the float root of their axis sums give the texels the column pass's integer directions give, but at a texel's
+    /// rounding edge — at most one level, on a few texels in a thousand at worst (MEASURED on this piece: none of 3 600).
+    #[test]
+    fn the_float_root_shades_as_the_integer_direction() {
+        let body = vd_terrain::home::home_planet();
+        let (face, rung, x, y) = (Face::PosY, 5u8, 80, 42);
+        let pass =
+            vd_terrain::chunk::column_field(&body, None, face, rung, x, y).expect("a column");
+        let edge = CHUNK_EDGE;
+        let columns =
+            column_patch(&body, None, (face, rung), (x, y), (0, 0), (edge, edge)).expect("a patch");
+        let one = f64::from(1u32 << 20) * f64::from(1u32 << 20);
+        let (float, integer): (Vec<_>, Vec<_>) = columns
+            .iter()
+            .zip(&pass.columns)
+            .map(|(&(axes, h, site), &(dir, pass_h, _))| {
+                assert_eq!(h, pass_h);
+                let point = DVec3::from_array(surface_point_m(axes, h));
+                let unit = DVec3::from_array(dir.map(|d| d.raw() as f64 / one));
+                ((point, site), (unit * point.length(), site))
+            })
+            .unzip();
+        let side = edge - 2;
+        let (a, b) = (
+            level_texels(&float, side, &vec![0; side * side]),
+            level_texels(&integer, side, &vec![0; side * side]),
+        );
+        let moved = a.iter().zip(&b).filter(|(p, q)| p != q).count();
+        let widest = a
+            .iter()
+            .zip(&b)
+            .flat_map(|(p, q)| p.iter().zip(q).map(|(m, n)| m.abs_diff(*n)))
+            .max()
+            .unwrap_or(0);
+        assert!(widest <= 1, "a texel moved {widest} levels");
+        assert!(
+            moved * 200 <= a.len(),
+            "{moved} of {} texels moved",
+            a.len()
         );
     }
 

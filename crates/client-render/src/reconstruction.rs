@@ -53,7 +53,7 @@ use bevy::render::render_graph::{
 };
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_depth_2d,
-    uniform_buffer,
+    texture_storage_2d, uniform_buffer,
 };
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer, BufferDescriptor,
@@ -61,8 +61,8 @@ use bevy::render::render_resource::{
     ColorWrites, ComputePassDescriptor, ComputePipelineDescriptor, FilterMode, FragmentState,
     Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline,
     RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages,
-    ShaderType, Specializer, SpecializerKey, TextureDescriptor, TextureDimension, TextureFormat,
-    TextureSampleType, TextureUsages, UniformBuffer, Variants,
+    ShaderType, Specializer, SpecializerKey, StorageTextureAccess, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureSampleType, TextureUsages, UniformBuffer, Variants,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::{CachedTexture, TextureCache};
@@ -459,6 +459,9 @@ pub(crate) struct ReconstructionTextures {
     pub(crate) write: CachedTexture,
     read_count: CachedTexture,
     write_count: CachedTexture,
+    /// Each render pixel's sample and its 3 × 3's nearest surface, written by the rebuild, read by the pass.
+    samples: CachedTexture,
+    nearest: CachedTexture,
 }
 
 /// The history's textures at the display size (a render-scale change keeps them: the design §4.4).
@@ -489,6 +492,23 @@ fn prepare_textures(
         let two = texture("vd_reconstruction_history_2", TextureFormat::Rgba16Float);
         let one_count = texture("vd_reconstruction_count_1", TextureFormat::R16Float);
         let two_count = texture("vd_reconstruction_count_2", TextureFormat::R16Float);
+        let mut prepared = |label: &'static str| {
+            cache.get(
+                &device,
+                TextureDescriptor {
+                    label: Some(label),
+                    size: frame.render_size.to_extents(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: PREPARED_FORMAT,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+                    view_formats: &[],
+                },
+            )
+        };
+        let samples = prepared("vd_reconstruction_samples");
+        let nearest = prepared("vd_reconstruction_nearest");
         let opaque = cache.get(
             &device,
             TextureDescriptor {
@@ -513,6 +533,8 @@ fn prepare_textures(
                 write: one,
                 read_count: two_count,
                 write_count: one_count,
+                samples,
+                nearest,
             }
         } else {
             ReconstructionTextures {
@@ -521,6 +543,8 @@ fn prepare_textures(
                 write: two,
                 read_count: one_count,
                 write_count: two_count,
+                samples,
+                nearest,
             }
         };
         commands.entity(entity).insert(textures);
@@ -535,11 +559,16 @@ struct ReconstructionPipeline {
     linear_sampler: Sampler,
     variants: Variants<RenderPipeline, ReconstructionSpecializer>,
     rebuild_layout: BindGroupLayoutDescriptor,
-    rebuild: CachedComputePipelineId,
+    /// The rebuild's pipeline for a view without HDR and with it.
+    rebuild: [CachedComputePipelineId; 2],
 }
 
 /// The rebuild's workgroup side (`@workgroup_size(8, 8, 1)` in `reconstruction.wgsl`).
 const REBUILD_GROUP: u32 = 8;
+
+/// The format of each render pixel's prepared work (`samples`, `nearest` in `reconstruction.wgsl`): the fragment's own
+/// 32-bit numbers, so reading them is working them out.
+const PREPARED_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
 fn init_pipeline(
     mut commands: Commands,
@@ -572,6 +601,15 @@ fn init_pipeline(
                 (8, storage_buffer_read_only_sized(false, None)),
                 // The render picture before the transparent pass (the reactive mask).
                 (9, texture_2d(TextureSampleType::Float { filterable: true })),
+                // Each render pixel's own work from the rebuild: its sample, its 3 × 3's nearest surface.
+                (
+                    12,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    13,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
             ),
         ),
     );
@@ -580,20 +618,39 @@ fn init_pipeline(
         &BindGroupLayoutEntries::with_indices(
             ShaderStages::COMPUTE,
             (
+                (0, texture_2d(TextureSampleType::Float { filterable: true })),
                 (3, texture_2d(TextureSampleType::Float { filterable: true })),
                 (4, texture_depth_2d()),
                 (6, uniform_buffer::<ReconstructionUniform>(false)),
                 (7, storage_buffer_sized(false, None)),
+                (9, texture_2d(TextureSampleType::Float { filterable: true })),
+                (
+                    10,
+                    texture_storage_2d(PREPARED_FORMAT, StorageTextureAccess::WriteOnly),
+                ),
+                (
+                    11,
+                    texture_storage_2d(PREPARED_FORMAT, StorageTextureAccess::WriteOnly),
+                ),
             ),
         ),
     );
     let shader = load_embedded_asset!(assets.as_ref(), "reconstruction.wgsl");
-    let rebuild = cache.queue_compute_pipeline(ComputePipelineDescriptor {
-        label: Some("vd_reconstruction_rebuild_pipeline".into()),
-        layout: vec![rebuild_layout.clone()],
-        shader: shader.clone(),
-        entry_point: Some("rebuild".into()),
-        ..default()
+    // The rebuild works out each render pixel's tone, so it takes the view's tone map as the fragment does: one
+    // pipeline for a view with HDR and one without.
+    let rebuild = [false, true].map(|hdr| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("vd_reconstruction_rebuild_pipeline".into()),
+            layout: vec![rebuild_layout.clone()],
+            shader: shader.clone(),
+            shader_defs: if hdr {
+                vec!["TONEMAP".into()]
+            } else {
+                Vec::new()
+            },
+            entry_point: Some("rebuild".into()),
+            ..default()
+        })
     });
     let variants = Variants::new(
         ReconstructionSpecializer,
@@ -684,13 +741,14 @@ impl ViewNode for ReconstructionNode {
         &'static ViewPrepassTextures,
         &'static ReconstructionTextures,
         &'static ReconstructionPipelineId,
+        &'static ReconstructionFrame,
     );
 
     fn run(
         &self,
         graph: &mut RenderGraphContext,
         render_context: &mut RenderContext,
-        (target, prepass, textures, pipeline_id): QueryItem<Self::ViewQuery>,
+        (target, prepass, textures, pipeline_id, frame): QueryItem<Self::ViewQuery>,
         world: &World,
     ) -> Result<(), NodeRunError> {
         let (Some(pipelines), Some(cache)) = (
@@ -701,7 +759,7 @@ impl ViewNode for ReconstructionNode {
         };
         let (Some(pipeline), Some(rebuild), Some(motion), Some(depth)) = (
             cache.get_render_pipeline(pipeline_id.0),
-            cache.get_compute_pipeline(pipelines.rebuild),
+            cache.get_compute_pipeline(pipelines.rebuild[usize::from(frame.hdr)]),
             &prepass.motion_vectors,
             &prepass.depth,
         ) else {
@@ -717,16 +775,22 @@ impl ViewNode for ReconstructionNode {
         else {
             return Ok(());
         };
-        // ★ THE REBUILT PREVIOUS DEPTH: cleared (nought: no surface), then written by every render pixel.
+        // ★ THE REBUILT PREVIOUS DEPTH: cleared (nought: no surface), then written by every render pixel, with each
+        // render pixel's own work for the pass.
         let device = render_context.render_device().clone();
+        let post = target.post_process_write();
         let rebuild_group = device.create_bind_group(
             "vd_reconstruction_rebuild_bind_group",
             &cache.get_bind_group_layout(&pipelines.rebuild_layout),
             &BindGroupEntries::with_indices((
+                (0, post.source),
                 (3, &motion.texture.default_view),
                 (4, &depth.texture.default_view),
                 (6, uniform.clone()),
                 (7, rebuilt.as_entire_binding()),
+                (9, &textures.opaque.default_view),
+                (10, &textures.samples.default_view),
+                (11, &textures.nearest.default_view),
             )),
         );
         let encoder = render_context.command_encoder();
@@ -744,7 +808,6 @@ impl ViewNode for ReconstructionNode {
                 1,
             );
         }
-        let post = target.post_process_write();
         let bind_group = device.create_bind_group(
             "vd_reconstruction_bind_group",
             &cache.get_bind_group_layout(&pipelines.layout),
@@ -758,6 +821,8 @@ impl ViewNode for ReconstructionNode {
                 (6, uniform),
                 (8, rebuilt.as_entire_binding()),
                 (9, &textures.opaque.default_view),
+                (12, &textures.samples.default_view),
+                (13, &textures.nearest.default_view),
             )),
         );
         let attachment = |view| {

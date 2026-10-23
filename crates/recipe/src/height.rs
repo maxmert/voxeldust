@@ -310,12 +310,20 @@ pub fn relief_parts_from(
     rough: &Roughness,
     slope_share: Gi,
 ) -> ReliefParts {
-    let d = sample_direction(dir);
     let n = if count < OCTAVES_CAP {
         count
     } else {
         OCTAVES_CAP
     };
+    // ★ NO OCTAVE, NO ROUGHNESS (the speed work, 2026-10-23): with no octave summed both parts are nought whatever the
+    // factor, so the factor's noise is not drawn (the fine ground's own height sums none: a tenth of the ground's shade).
+    if first >= n {
+        return ReliefParts {
+            coarse: Gi::ZERO,
+            fine: Gi::ZERO,
+        };
+    }
+    let d = sample_direction(dir);
     // ★ THE GREATER OF THE TWO, BRANCHLESS (`crate::cell::greater`): the noise placeholder's factor
     // and the solved field's share. The card compiles this line too, and it reads ZERO there.
     let m = crate::cell::greater(factor_of(rough.m_min, roughness_raw(rough, d)), slope_share);

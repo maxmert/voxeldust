@@ -181,14 +181,33 @@ pub fn bend(a: Gi) -> Gi {
 /// at this rung is `inv_n`. `face` is the face index; an index past 5 reads as −Z.
 #[must_use]
 pub fn direction(face: i32, i: i32, j: i32, inv_n: Gi) -> [Gi; 3] {
+    normalise(direction_axes(face, i, j, inv_n))
+}
+
+/// ★ THE AXIS SUM OF CELL `(face, i, j)`: `n + W(a)·u + W(b)·v` at [`DIR_BITS`], the vector [`direction`] puts on
+/// the sphere — for a host that needs the direction only as a float (the ground's shade, ruling B124) and so never
+/// pays the integer root.
+#[must_use]
+pub fn direction_axes(face: i32, i: i32, j: i32, inv_n: Gi) -> [Gi; 3] {
+    axes_of_bends(face, face_bend(i, inv_n), face_bend(j, inv_n))
+}
+
+/// The bend of a face cell's index along one axis, `W(a)` at [`DIR_BITS`]: a function of the index alone, so a host that
+/// reads a block of cells bends each row and each column once (the speed work, 2026-10-23).
+#[must_use]
+pub fn face_bend(i: i32, inv_n: Gi) -> Gi {
+    bend(face_param(i, inv_n))
+}
+
+/// [`direction_axes`] from the cell's two bends ([`face_bend`] of its two indices).
+#[must_use]
+pub fn axes_of_bends(face: i32, wa: Gi, wb: Gi) -> [Gi; 3] {
     let basis = basis_of(face);
-    let wa = bend(face_param(i, inv_n));
-    let wb = bend(face_param(j, inv_n));
-    normalise([
+    [
         axis(basis, 0, wa, wb),
         axis(basis, 1, wa, wb),
         axis(basis, 2, wa, wb),
-    ])
+    ]
 }
 
 /// `v / |v|` at [`DIR_BITS`], for a vector whose components are at most a few at [`DIR_BITS`]: the

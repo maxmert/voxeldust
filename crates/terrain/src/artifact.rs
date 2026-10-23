@@ -638,6 +638,31 @@ pub trait ZField {
     fn fine_z(&self, _face: Face, _draw_rung: u8, _cell_rung: u8, _i: i32, _j: i32) -> FineZ {
         FineZ::Outside
     }
+    /// ★ A BLOCK OF THE FINE GROUND (the speed work, 2026-10-23): [`Self::fine_z`] of the columns `(i0 + a, j0 + b)` of a
+    /// rung on `face` for `a < w`, `b < h`, in rows, each one the column's own rung read twice — where EVERY one of them
+    /// reads [`FineZ::Held`]; `None` otherwise, and the host reads the columns one by one. A field with no fine book
+    /// holds none.
+    fn fine_z_block(
+        &self,
+        _face: Face,
+        _rung: u8,
+        _first: (i32, i32),
+        _size: (usize, usize),
+    ) -> Option<Vec<Gi>> {
+        None
+    }
+    /// ★ A BLOCK OF THE FINE WATER (the speed work, 2026-10-23): [`Self::fine_water`] of the columns `(i0 + a, j0 + b)` of
+    /// a rung on `face`, as [`Self::fine_z_block`] reads their ground — where every one reads a held water; `None`
+    /// otherwise, and the host reads the columns one by one.
+    fn fine_water_block(
+        &self,
+        _face: Face,
+        _rung: u8,
+        _first: (i32, i32),
+        _size: (usize, usize),
+    ) -> Option<Vec<crate::fine::read::FineWater>> {
+        None
+    }
     /// ★ THE FINE WATER (slice W2, [`crate::fine::read::FineBook::water`]): the water's level and share a chunk at
     /// `draw_rung` reads at the centre of the cell `(i, j)` of `cell_rung` on `face`, from the finished tiles' water the
     /// field holds. A field with no fine book answers [`FineWater::Outside`], so the 8 km rule stands.

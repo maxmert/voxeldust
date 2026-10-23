@@ -221,6 +221,11 @@ pub fn bed_of(datum: Gi, spacing_recip: Gi, h: Gi) -> Gi {
 /// pulled 7 m down toward the tread below; if it drew soft she stands where the octaves put her.
 #[must_use]
 pub fn terrace(t: &Terrace, h: Gi) -> Gi {
+    // ★ NO STRENGTH, NO PULL (the speed work, 2026-10-23): the pull is the strength times the rest, so a rung the bench
+    // has faded out of answers the surface itself, and the bed's hash is not drawn.
+    if t.strength == Gi::ZERO {
+        return h;
+    }
     // The bed index: whole gap steps over the spacing, one two-word product.
     let k = bed_of(t.datum, t.spacing_recip, h);
     let lo = t.datum + ((k * t.spacing) << LENGTH_BITS);

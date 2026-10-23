@@ -586,6 +586,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     GEOMETRY ONE RUNG COARSER (amends T7 rule 3 for the drawn geometry: a cell spans two reference pixels; the tiles sent
     keep the reference pixel); downloaded (CC0) textures are the look's own step, not now; the comparison and the fast
     flights' numbers delivered (2026-10-23), committed with part four on the owner's word ("Commit all please").
+    ★ B125 (2026-10-23, the owner on the far rungs' prices: "Ideally the far view has same details as closed ones" → "Yes,
+    go with full resolution please"): FROM RUNG 11 UP (PAST 890 KM) A CELL HANDS OVER AT ONE REFERENCE PIXEL AGAIN
+    (`vd_client::detail::FULL_PIXEL_RUNG`; amends B124 item 2 for the far rungs: the orbit's coasts and lakes back, nothing
+    nearer moves; a nearer cut measured costly at the ground for no picture there); OPEN: from orbit the far rung-12 ring
+    reads the 128 m tiles over the whole disc, so over unsolved ground the view stands on the rows and never completes (as
+    before B124) — the advance calculation (B86 item 6) or a completeness rule, the owner's word owed.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

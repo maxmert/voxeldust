@@ -19,7 +19,7 @@
 //! the box. The card then draws every column's hill and every node's cave itself, and the cell
 //! field reads what the card just wrote — no megabyte of plan crosses the bus.
 
-use crate::bend::{DIR_ONE, basis_of, direction, normalise};
+use crate::bend::{DIR_ONE, basis_of, direction, direction_axes, normalise};
 use crate::cell::{Column, LENGTH_BITS, point_at};
 use crate::gi::Gi;
 use crate::height::{BiomeCharter, OCTAVES_CAP, Octave, Roughness, biome_of, relief_parts_from};
@@ -94,15 +94,29 @@ pub fn site_direction(charter: &PlanCharter, face: i32, i: i32, j: i32) -> [Gi; 
 /// the CHUNK's own face — so a host asking about one column pays no charter.
 #[must_use]
 pub fn site_direction_of(inv_n: Gi, key_face: i32, face: i32, i: i32, j: i32) -> [Gi; 3] {
+    normalise(site_axes_of(inv_n, key_face, face, i, j))
+}
+
+/// ★ THE AXIS SUM OF A BOX COLUMN (the speed work, 2026-10-23): the vector [`site_direction`] puts on the sphere — a
+/// face cell's `n + W(a)·u + W(b)·v`, a corner phantom's axis sum — for a host that reads the direction only as a float
+/// (the ground's detail map, ruling B124) and never pays the integer root.
+#[must_use]
+pub fn site_axes(charter: &PlanCharter, face: i32, i: i32, j: i32) -> [Gi; 3] {
+    site_axes_of(charter.inv_n, charter.key_face.raw() as i32, face, i, j)
+}
+
+/// [`site_axes`] from the two words it reads, as [`site_direction_of`].
+#[must_use]
+pub fn site_axes_of(inv_n: Gi, key_face: i32, face: i32, i: i32, j: i32) -> [Gi; 3] {
     if face == CORNER_FACE {
         let b = basis_of(key_face);
-        normalise([
+        [
             corner_axis(b.n[0], b.u[0], b.v[0], i, j),
             corner_axis(b.n[1], b.u[1], b.v[1], i, j),
             corner_axis(b.n[2], b.u[2], b.v[2], i, j),
-        ])
+        ]
     } else {
-        direction(face, i, j, inv_n)
+        direction_axes(face, i, j, inv_n)
     }
 }
 
@@ -195,6 +209,26 @@ pub fn column_surface_at(charter: &PlanCharter, dir: [Gi; 3], read: &FieldRead) 
         dir,
         h,
         biome: biome_of(&charter.biome, dir, h),
+    }
+}
+
+/// ★ THE SURFACE'S RADIUS FROM THE COLUMN'S AXIS SUM ([`site_axes`]; the speed work, 2026-10-23): [`column_height_at`]
+/// of the axis sum put on the sphere — and, where no octave is summed over the column (the fine ground's own height), the
+/// radius and the bench alone, with no direction worked out, since nothing then reads it.
+#[must_use]
+pub fn column_height_of_axes(charter: &PlanCharter, axes: [Gi; 3], read: &FieldRead) -> Gi {
+    if read.first >= octaves_summed(charter.octave_count.raw() as usize) {
+        return terrace(&charter.terrace, charter.radius + read.z);
+    }
+    column_height_at(charter, normalise(axes), read)
+}
+
+/// The octaves a column sums at most: the charter's count under the table's cap.
+fn octaves_summed(count: usize) -> usize {
+    if count < OCTAVES_CAP {
+        count
+    } else {
+        OCTAVES_CAP
     }
 }
 
@@ -419,6 +453,44 @@ mod tests {
             terrace: Terrace::NONE,
             octaves,
         }
+    }
+
+    /// ★ THE HEIGHT FROM THE AXIS SUM IS THE COLUMN PASS'S HEIGHT (the speed work, 2026-10-23): a column with octaves
+    /// over it and one with none (the fine ground's own height, `first` at the cap) answer what [`column_height_at`] of
+    /// the column's direction answers, a face cell's and a corner phantom's alike; the axis sum is the direction's root.
+    #[test]
+    fn the_height_from_the_axis_sum_is_the_column_passs() {
+        let c = charter();
+        for (face, i, j) in [(4, 300, 700), (CORNER_FACE, -1, 1), (2, 0, 1_023)] {
+            let axes = site_axes(&c, face, i, j);
+            let dir = site_direction(&c, face, i, j);
+            assert_eq!(normalise(axes), dir);
+            for first in [0, 1, 2, OCTAVES_CAP] {
+                let read = FieldRead {
+                    z: Gi::new(-37) << LENGTH_BITS,
+                    first,
+                    slope_share: Gi::new(1 << (NOISE_BITS - 2)),
+                };
+                assert_eq!(
+                    column_height_of_axes(&c, axes, &read),
+                    column_height_at(&c, dir, &read),
+                    "face {face} ({i}, {j}), first {first}"
+                );
+            }
+        }
+        // A charter past the table's cap sums the cap's octaves: a column from the cap on sums none.
+        let mut wide = charter();
+        wide.octave_count = Gi::new(OCTAVES_CAP as i64 + 3);
+        let read = FieldRead {
+            z: Gi::ZERO,
+            first: OCTAVES_CAP,
+            slope_share: Gi::ZERO,
+        };
+        let axes = site_axes(&wide, 4, 5, 6);
+        assert_eq!(
+            column_height_of_axes(&wide, axes, &read),
+            column_height_at(&wide, normalise(axes), &read)
+        );
     }
 
     /// ★ THE COLUMN PASS IS THE BEND, THE OCTAVE SUM AND THE BIOME, in that order — the same three
