@@ -198,6 +198,9 @@ pub struct ChunkGeometry {
     /// ★ BUILT ON A FAR LEVEL BEFORE THE FAR LAKES LANDED (ruling B116 part 2): its lakes stand by the 8 km world; the lane
     /// builds it again once the realm's far lake list is folded in ([`ChunkLane::upgradable`]).
     pub far: bool,
+    /// ★ THINNED, or nothing to thin (ruling B127, `crate::thin`): a piece built without it waits for the builders' idle
+    /// time to be built again thinned.
+    pub thinned: bool,
 }
 
 /// ★ THE SEA'S SHEET OF A CHUNK (rulings B105 Q10, B106; slice S1 of `docs/investigation/2026-10-17/sea_look_design.md`):
@@ -250,6 +253,40 @@ pub const RADIAL_STEP_RAD: f64 = 2.0e-7;
 pub const UPLOAD_VERTEX_BYTES: u64 = 32;
 
 impl ChunkGeometry {
+    /// ★ THE THINNED PIECE'S VERTICES (ruling B127): every per-vertex word of a vertex no triangle names any longer is
+    /// dropped, the rest keep their order, and the triangles are renumbered.
+    fn drop_unused_vertices(&mut self) {
+        let n = self.vertices.len();
+        let mut map = vec![u32::MAX; n];
+        for t in &self.triangles {
+            for &v in t {
+                map[v as usize] = 0;
+            }
+        }
+        let mut next = 0u32;
+        for m in &mut map {
+            if *m == 0 {
+                *m = next;
+                next += 1;
+            }
+        }
+        keep_mapped(&mut self.vertices, &map);
+        keep_mapped(&mut self.normals, &map);
+        keep_mapped(&mut self.packed_normals, &map);
+        keep_mapped(&mut self.morph_normals, &map);
+        keep_mapped(&mut self.radials, &map);
+        keep_mapped(&mut self.surface, &map);
+        keep_mapped(&mut self.heights, &map);
+        keep_mapped(&mut self.quarters, &map);
+        keep_mapped(&mut self.detail_uv, &map);
+        keep_mapped(&mut self.morph_m, &map);
+        for t in &mut self.triangles {
+            for v in t.iter_mut() {
+                *v = map[*v as usize];
+            }
+        }
+    }
+
     /// THE BYTES THIS CHUNK UPLOADS (ruling V15 item 2, the harvest's byte budget): its vertices
     /// at the packed stride and its indices at 16 or 32 bits — the engine's own count within a
     /// fifth (the exact rungs' wider normal), enough for a budget.
@@ -335,6 +372,32 @@ impl ChunkGeometry {
     }
 }
 
+/// ★ EVERY THINNING STILL WAITING TAKEN BACK (ruling B127): a build for ground the view needs goes first, so a flight's
+/// builders build only what it needs (one already running finishes). The lane's own sets, apart, so a caller may hold a
+/// body it borrowed from the lane.
+fn withdraw_thinning(
+    thinning: &mut BTreeSet<(RealmId, ChunkKey)>,
+    upgrading: &mut BTreeSet<(RealmId, ChunkKey)>,
+    pending: &mut BTreeMap<(RealmId, ChunkKey), u32>,
+    workers: &mut dyn ChunkWorkers,
+) {
+    for (realm, key) in std::mem::take(thinning) {
+        upgrading.remove(&(realm, key));
+        if pending.remove(&(realm, key)).is_some() {
+            workers.cancel(realm, key);
+        }
+    }
+}
+
+/// ★ A THINNING BUILD'S CLASS (ruling B127): past every class the wanted set states (urgent, revealed, margin), so the
+/// workers' queue reaches it only when nothing else waits.
+pub const THINNING_PRIORITY: u32 = 3 << 30;
+
+/// ★ HOW MANY THINNING BUILDS MAY STAND IN THE WORKERS' QUEUE AT ONCE (ruling B127): enough to keep every builder busy
+/// between two frames' walks (MEASURED at four: ~35 pieces a second, two minutes for the walker's stand). A burst of new
+/// ground never waits behind them — the queue takes every other class first — only behind those already building.
+pub const THINNING_IN_FLIGHT: usize = 16;
+
 /// A job for the workers: one chunk of one body.
 #[derive(Clone, Debug)]
 pub struct ChunkJob {
@@ -353,6 +416,9 @@ pub struct ChunkJob {
     /// path once every solid body ships. A job with an artifact is the CPU builders' alone: the
     /// card holds no `Z` (ruling F9, the card builder parked).
     pub artifact: Option<Arc<ArtifactCache>>,
+    /// ★ THIN THE FLAT GROUND (ruling B127, `crate::thin`): a resident piece built again while the builders have nothing
+    /// sooner to do; a first build lands unthinned, as fast as before.
+    pub thin: bool,
 }
 
 /// A finished job, as the engine harvests it.
@@ -412,12 +478,18 @@ impl ChunkWorkers for InlineWorkers {
             .parents
             .view_for(job.realm, &job.body, job.artifact.as_ref(), job.key);
         self.done.extend(
-            geometry_with(&job.body, view.as_deref(), job.realm, job.key, &job.parents).map(
-                |geometry| ChunkReady {
-                    realm: job.realm,
-                    geometry,
-                },
-            ),
+            geometry_with_thin(
+                &job.body,
+                view.as_deref(),
+                job.realm,
+                job.key,
+                &job.parents,
+                job.thin,
+            )
+            .map(|geometry| ChunkReady {
+                realm: job.realm,
+                geometry,
+            }),
         );
         self.built += 1;
     }
@@ -1877,13 +1949,26 @@ pub fn geometry_with(
     key: ChunkKey,
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
+    geometry_with_thin(body, artifact, realm, key, parents, false)
+}
+
+/// [`geometry_with`], its flat ground thinned when `thin` (ruling B127, `crate::thin`).
+#[must_use]
+pub fn geometry_with_thin(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    realm: RealmId,
+    key: ChunkKey,
+    parents: &ParentCache,
+    thin: bool,
+) -> Option<ChunkGeometry> {
     let field = field_of(body, artifact, key)?;
     let read = field.as_deref().map(|f| f as &dyn ZField);
     let column = parents
         .columns()
         .column(realm, ground_id(artifact), body, read, key)?;
     let samples = sample_box_in(body, read, key, &column)?;
-    let mut geometry = geometry_from(body, artifact, realm, key, &samples, parents)?;
+    let mut geometry = geometry_from_thin(body, artifact, realm, key, &samples, parents, thin)?;
     // ★ THE DETAIL MAP (ruling B124): the footprint's, for a piece with ground to shade; a fine level that starts on a
     // coarser ground than the piece's own builds the piece again once the finer ground lands (never a reason for the
     // login's loading screen to wait).
@@ -1918,6 +2003,20 @@ pub fn geometry_from(
     key: ChunkKey,
     samples: &vd_terrain::lattice::SampleBox,
     parents: &ParentCache,
+) -> Option<ChunkGeometry> {
+    geometry_from_thin(body, artifact, realm, key, samples, parents, false)
+}
+
+/// [`geometry_from`], its flat ground thinned when `thin` (ruling B127, `crate::thin`).
+#[must_use]
+pub fn geometry_from_thin(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    realm: RealmId,
+    key: ChunkKey,
+    samples: &vd_terrain::lattice::SampleBox,
+    parents: &ParentCache,
+    thin: bool,
 ) -> Option<ChunkGeometry> {
     // The drawn mesh reads the box with its sealed hollows as rock (see [`sealed_hollows`]).
     let sealed = sealed_hollows(body, samples);
@@ -2125,7 +2224,7 @@ pub fn geometry_from(
     };
     // ★ THE SEA AGAIN (rulings B105 Q10, B106; slice S1): its sheet on the ground's own triangles, and the sea floor no
     // ray can reach under it left out of the drawn ground (B22 drew every ground triangle; the dry sea floor showed).
-    let (sea, ground_triangles, dry) = sea_sheet_with(
+    let (sea, ground_triangles, dry, sea_used) = sea_sheet_with(
         body,
         artifact,
         key,
@@ -2135,6 +2234,34 @@ pub fn geometry_from(
         origin_m,
         own_water.as_deref(),
     );
+    // ★ THE FLAT GROUND THINNED (ruling B127, `crate::thin`): the drawn triangles over flat ground re-fanned within a
+    // sixteenth of a cell of the extracted surface and of its morph — every seam, quarter line, coast, sea floor and change
+    // of rock or water kept (`thin_locks`); the sea floor no ray reaches stays at the list's end. Rung 0 draws no detail
+    // map, so its vertices still carry its shade, and it keeps them all.
+    // A piece of rung 0 (no detail map) or with no ground has nothing to thin.
+    let thinnable = (key.rung > 0) & !ground_triangles.is_empty();
+    let thinned = thin & thinnable;
+    let ground_triangles = if thinned {
+        let split = ground_triangles.len() - sea.floor_cut as usize;
+        let targets: Vec<[f32; 3]> = vertices
+            .iter()
+            .zip(&radials)
+            .zip(&morph)
+            .map(|((p, r), m)| [p[0] + r[0] * m, p[1] + r[1] * m, p[2] + r[2] * m])
+            .collect();
+        let locked = thin_locks(&mesh.vertices, &quarters, &sea_used, &ground_triangles);
+        let mut kept = crate::thin::thin(
+            &ground_triangles[..split],
+            &vertices,
+            &targets,
+            &locked,
+            vd_seed::ladder::cell_m(key.rung) as f32 * crate::thin::THIN_TOLERANCE_CELLS,
+        );
+        kept.extend_from_slice(&ground_triangles[split..]);
+        kept
+    } else {
+        ground_triangles
+    };
     let mut geometry = ChunkGeometry {
         key,
         origin_m,
@@ -2163,13 +2290,58 @@ pub fn geometry_from(
         sea,
         dry,
         far: false,
+        thinned: !thinnable | thinned,
     };
+    if thinned {
+        geometry.drop_unused_vertices();
+    }
     geometry.sea.bounds = sea_bounds(&geometry.sea, geometry.sink_m, geometry.stand_in_sink_m);
     let drop_m = skirt_drop_m(body, key.rung);
     let ceiling_m = f64::from(SKIRT_CELLS) * f64::from(vd_seed::ladder::cell_m(key.rung));
     add_skirts(&mut geometry, drop_m, ceiling_m);
     geometry.bounds = geometry.measure_bounds();
     Some(geometry)
+}
+
+/// ★ THE VERTICES THE THINNING NEVER MOVES (ruling B127): those within two cells of the piece's box on any axis (its seams
+/// with the pieces beside, above and below, and the halo they share), those the sea sheet stands on (`sea_used`: its coasts
+/// and its floor), and both ends of every edge across a quarter line. (A change of rock or river share needs no lock: a
+/// piece from rung 1 up paints both from its detail map per pixel, and rung 0 is not thinned.)
+fn thin_locks(
+    quanta: &[[i16; 3]],
+    quarters: &[u8],
+    sea_used: &[bool],
+    triangles: &[[u32; 3]],
+) -> Vec<bool> {
+    let q = i32::from(vd_terrain::VERTEX_QUANTUM as i16);
+    let (lo, hi) = (2 * q, (CHUNK_EDGE as i32 - 3) * q);
+    let mut locked: Vec<bool> = quanta
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v.iter().any(|&c| (i32::from(c) < lo) | (i32::from(c) > hi))
+                | sea_used.get(i).copied().unwrap_or(false)
+        })
+        .collect();
+    for t in triangles {
+        for k in 0..3 {
+            let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let across = quarters[a] != quarters[b];
+            locked[a] |= across;
+            locked[b] |= across;
+        }
+    }
+    locked
+}
+
+/// The words of `v` whose index `map` keeps (a renumbered index, `u32::MAX` dropped), in their order.
+fn keep_mapped<T>(v: &mut Vec<T>, map: &[u32]) {
+    let mut i = 0usize;
+    v.retain(|_| {
+        let kept = map[i] != u32::MAX;
+        i += 1;
+        kept
+    });
 }
 
 /// A drawn piece's parent mesh for its finer pieces, from its box with the sealed hollows as rock ([`ParentCache::deposit`]:
@@ -2415,9 +2587,10 @@ pub fn sea_sheet(
     paint: (&[[u8; 4]], &[f32], &[u8]),
     origin_m: [f64; 3],
 ) -> (SeaSheet, Vec<[u32; 3]>, bool) {
-    sea_sheet_with(
+    let (sheet, ground, dry, _) = sea_sheet_with(
         body, artifact, key, triangles, ground, paint, origin_m, None,
-    )
+    );
+    (sheet, ground, dry)
 }
 
 /// [`sea_sheet`] with each vertex's fine water at the piece's own rung already read (`own_water`, one answer a vertex
@@ -2435,8 +2608,8 @@ fn sea_sheet_with(
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
     origin_m: [f64; 3],
     own_water: Option<&[vd_terrain::fine::read::FineWater]>,
-) -> (SeaSheet, Vec<[u32; 3]>, bool) {
-    let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry);
+) -> (SeaSheet, Vec<[u32; 3]>, bool, Vec<bool>) {
+    let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry, Vec::new());
     if body.sea_m().is_none() {
         return none(false);
     }
@@ -2559,7 +2732,9 @@ fn sea_sheet_with(
     let (cut, mut ground): (Vec<[u32; 3]>, Vec<[u32; 3]>) = triangles.iter().partition(|t| deep(t));
     sheet.floor_cut = cut.len() as u32;
     ground.extend(cut);
-    (sheet, ground, false)
+    // The ground vertices the sheet stands on: its coasts and the floor under it (the thinning leaves them, B127).
+    let used = index.iter().map(|&i| i != u32::MAX).collect();
+    (sheet, ground, false, used)
 }
 
 /// ★ COX & MUNK (1954): THE SEA SURFACE'S SLOPE VARIANCE under a wind of `speed_mps` (their clean-surface fit,
@@ -3039,6 +3214,9 @@ pub struct ChunkLane {
     dry: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ The far pieces built before their realm's far lakes landed (ruling B116 part 2).
     far: BTreeSet<(RealmId, ChunkKey)>,
+    /// ★ The resident pieces built without thinning (ruling B127), and those of them building again thinned.
+    unthinned: BTreeSet<(RealmId, ChunkKey)>,
+    thinning: BTreeSet<(RealmId, ChunkKey)>,
     upgrading: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ THE ARTIFACT'S EPOCH AT WHICH A ROUGH OR COARSE CHUNK WAS LAST FOUND WAITING (ruling B95): whether it may be built
     /// again depends on its realm's artifact alone, so the check is made again only when that changed — never on every
@@ -3079,6 +3257,8 @@ impl ChunkLane {
             coarse: BTreeSet::new(),
             dry: BTreeSet::new(),
             far: BTreeSet::new(),
+            unthinned: BTreeSet::new(),
+            thinning: BTreeSet::new(),
             upgrading: BTreeSet::new(),
             waiting_at: BTreeMap::new(),
             changes: 0,
@@ -3525,6 +3705,12 @@ impl ChunkLane {
         // (The two counts by their fields: `body` holds the lane's bodies borrowed.)
         self.changes += 1;
         *self.realm_changes.entry(realm).or_insert(0) += 1;
+        withdraw_thinning(
+            &mut self.thinning,
+            &mut self.upgrading,
+            &mut self.pending,
+            self.workers.as_mut(),
+        );
         self.pending.insert((realm, key), priority);
         *self.held.entry(realm).or_insert(0) += 1;
         self.counters.submitted += 1;
@@ -3535,6 +3721,7 @@ impl ChunkLane {
             parents: Arc::clone(&self.parents),
             priority,
             artifact,
+            thin: false,
         });
     }
 
@@ -3550,8 +3737,15 @@ impl ChunkLane {
         let coarse = self.coarse.contains(&(realm, key));
         let dry = self.dry.contains(&(realm, key));
         let far = self.far.contains(&(realm, key));
-        if !(rough | coarse | dry | far) | self.upgrading.contains(&(realm, key)) {
+        let thin = self.unthinned.contains(&(realm, key));
+        if !(rough | coarse | dry | far | thin) | self.upgrading.contains(&(realm, key)) {
             return false;
+        }
+        // ★ A PIECE WAITING ONLY TO BE THINNED (ruling B127) goes while fewer than [`THINNING_IN_FLIGHT`] build.
+        if !(rough | coarse | dry | far) {
+            return crate::thin::enabled()
+                & self.thinning_allowed()
+                & (self.thinning.len() < THINNING_IN_FLIGHT);
         }
         let (Some(body), Some(artifact)) = (self.bodies.get(&realm), self.artifacts.get(&realm))
         else {
@@ -3574,9 +3768,12 @@ impl ChunkLane {
         // them there, never holding the login's screen. MEASURED before: with the faster builders seven pieces at the
         // flights' stand were built before their tiles landed and stayed rough for good, and the screen never went.
         body.macro_lattice().is_some_and(|lattice| {
-            let ready =
-                |k: ChunkKey| !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k));
-            std::iter::once(key).chain(parent_keys(body, key)).all(ready)
+            let ready = |k: ChunkKey| {
+                !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k))
+            };
+            std::iter::once(key)
+                .chain(parent_keys(body, key))
+                .all(ready)
                 && (rough || crate::detail::finer_keys(body, key).into_iter().all(ready))
         })
     }
@@ -3585,40 +3782,65 @@ impl ChunkLane {
     /// until the new one lands in its place. Nothing for a chunk [`ChunkLane::upgradable`] refuses; a chunk found waiting
     /// is asked again only when its realm's artifact changed.
     pub fn upgrade(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
-        if !(self.rough.contains(&(realm, key))
+        let ground = self.rough.contains(&(realm, key))
             | self.coarse.contains(&(realm, key))
             | self.dry.contains(&(realm, key))
-            | self.far.contains(&(realm, key)))
-        {
+            | self.far.contains(&(realm, key));
+        // ★ ONLY TO BE THINNED (ruling B127): asked below every other class of work, so the builders reach it only when
+        // nothing sooner waits.
+        let thin = !ground & self.unthinned.contains(&(realm, key));
+        if !(ground | thin) {
             return;
         }
+        let priority = if thin {
+            THINNING_PRIORITY | (priority & !(3u32 << 30))
+        } else {
+            priority
+        };
         let epoch = self.artifacts.get(&realm).map(|a| a.epoch);
-        if epoch.is_some() & (self.waiting_at.get(&(realm, key)) == epoch.as_ref()) {
+        if !thin & epoch.is_some() & (self.waiting_at.get(&(realm, key)) == epoch.as_ref()) {
             return;
         }
         if !self.upgradable(realm, key) {
-            if let Some(epoch) = epoch {
+            // A thinning waits for room in the queue, never for new ground: asked again on the next walk.
+            if let Some(epoch) = epoch.filter(|_| !thin) {
                 self.waiting_at.insert((realm, key), epoch);
             }
             return;
         }
         self.waiting_at.remove(&(realm, key));
-        let (Some(body), Some(artifact)) = (self.bodies.get(&realm), self.artifacts.get(&realm))
-        else {
+        // A finer ground needs the realm's artifact; a thinning builds on whatever ground the piece stood on.
+        let Some(body) = self.bodies.get(&realm) else {
             return;
         };
+        let artifact = self.artifacts.get(&realm);
+        if !thin & artifact.is_none() {
+            return;
+        }
+        if !thin {
+            withdraw_thinning(
+                &mut self.thinning,
+                &mut self.upgrading,
+                &mut self.pending,
+                self.workers.as_mut(),
+            );
+        }
         self.changes += 1;
         *self.realm_changes.entry(realm).or_insert(0) += 1;
         self.upgrading.insert((realm, key));
+        if thin {
+            self.thinning.insert((realm, key));
+        }
         self.pending.insert((realm, key), priority);
-        self.counters.rough_upgrades += 1;
+        self.counters.rough_upgrades += u64::from(!thin);
         self.workers.submit(ChunkJob {
             realm,
             body: Arc::clone(body),
             key,
             parents: Arc::clone(&self.parents),
             priority,
-            artifact: Some(build_view(artifact, body, key)),
+            artifact: artifact.map(|a| build_view(a, body, key)),
+            thin,
         });
     }
 
@@ -3641,7 +3863,17 @@ impl ChunkLane {
                 .next()
                 .is_some_and(|(r, _)| *r == realm)
         };
-        of_realm(&self.rough) | of_realm(&self.coarse) | of_realm(&self.dry) | of_realm(&self.far)
+        of_realm(&self.rough)
+            | of_realm(&self.coarse)
+            | of_realm(&self.dry)
+            | of_realm(&self.far)
+            | (crate::thin::enabled() & self.thinning_allowed() & of_realm(&self.unthinned))
+    }
+
+    /// ★ WHETHER THE BUILDERS ARE IDLE (ruling B127): nothing waits in their queue but thinnings — at rest, on a walk; never
+    /// while a flight asks for ground.
+    fn thinning_allowed(&self) -> bool {
+        self.pending.len() == self.thinning.len()
     }
 
     /// How many resident chunks of a realm stand on the rough ground.
@@ -3734,6 +3966,12 @@ impl ChunkLane {
             } else {
                 self.far.remove(&(ready.realm, ready.geometry.key));
             }
+            self.thinning.remove(&(ready.realm, ready.geometry.key));
+            if ready.geometry.thinned {
+                self.unthinned.remove(&(ready.realm, ready.geometry.key));
+            } else {
+                self.unthinned.insert((ready.realm, ready.geometry.key));
+            }
             self.waiting_at.remove(&(ready.realm, ready.geometry.key));
             if ready.geometry.triangles.is_empty() {
                 self.counters.empty_chunks += 1;
@@ -3763,6 +4001,8 @@ impl ChunkLane {
         self.coarse.remove(&(realm, key));
         self.dry.remove(&(realm, key));
         self.far.remove(&(realm, key));
+        self.unthinned.remove(&(realm, key));
+        self.thinning.remove(&(realm, key));
         self.upgrading.remove(&(realm, key));
         self.waiting_at.remove(&(realm, key));
         let was_pending = self.pending.remove(&(realm, key)).is_some();
@@ -4105,6 +4345,69 @@ mod tests {
     ///
     /// **Example.** The pilot has landed and every piece stands on the finished ground: the walk asks none to be built
     /// again; one piece built while its coast mask was on its way stands dry, and the walk asks again.
+    /// ★ A PIECE LANDS UNTHINNED AND IS BUILT AGAIN THINNED (ruling B127): its first build is the plain one; the lane then
+    /// holds it as upgradable, asks its rebuild at the thinning class, and the thinned piece, with fewer vertices, is
+    /// asked for nothing more.
+    #[test]
+    fn an_unthinned_piece_is_built_again_thinned_at_the_lowest_class() {
+        let mut lane = lane();
+        lane.state_surface(planet(), &surface(77), Some(&charter()), &look());
+        let key = surface_key(&home_planet(), 4, 300, 700);
+        lane.request(planet(), key, 0);
+        let first = lane.poll(8);
+        assert_eq!(first.len(), 1);
+        assert!(!first[0].geometry.thinned, "a first build lands unthinned");
+        assert!(lane.may_upgrade(planet()), "an unthinned piece waits");
+        lane.upgrade(planet(), key, 5);
+        assert_eq!(
+            lane.pending.get(&(planet(), key)),
+            Some(&(THINNING_PRIORITY | 5))
+        );
+        assert_eq!(lane.thinning.len(), 1);
+        let again = lane.poll(8);
+        assert_eq!(again.len(), 1);
+        assert!(again[0].geometry.thinned);
+        assert!(
+            again[0].geometry.vertices.len() < first[0].geometry.vertices.len(),
+            "{} against {}",
+            again[0].geometry.vertices.len(),
+            first[0].geometry.vertices.len()
+        );
+        assert!(
+            !lane.may_upgrade(planet()),
+            "a thinned piece waits for nothing"
+        );
+        assert!(lane.thinning.is_empty());
+        // ★ ONLY WHILE THE BUILDERS ARE IDLE: a thinning waiting when ground is asked for is taken back, and none is asked
+        // while anything else waits.
+        lane.unthinned.insert((planet(), key));
+        lane.upgrade(planet(), key, 5);
+        assert_eq!(lane.thinning.len(), 1);
+        let other = ChunkKey {
+            x: key.x + 1,
+            ..key
+        };
+        lane.request(planet(), other, 0);
+        assert!(
+            lane.thinning.is_empty(),
+            "taken back for the ground the view needs"
+        );
+        assert!(!lane.pending.contains_key(&(planet(), key)));
+        assert!(!lane.may_upgrade(planet()), "the builders are not idle");
+        assert!(!lane.upgradable(planet(), key));
+        let landed = lane.poll(8);
+        assert!(
+            landed.iter().all(|r| r.geometry.key == other),
+            "the withdrawn thinning is discarded"
+        );
+        assert!(lane.may_upgrade(planet()), "idle again");
+        // Released while thinning: nothing stays in the sets.
+        lane.upgrade(planet(), key, 5);
+        lane.release(planet(), key);
+        assert!(lane.thinning.is_empty());
+        assert!(!lane.unthinned.contains(&(planet(), key)));
+    }
+
     #[test]
     fn a_realm_may_upgrade_only_while_one_of_its_own_chunks_waits_for_finer_ground() {
         let home = RealmId::Planet(HOME_PLANET_SEED);
@@ -5580,6 +5883,7 @@ mod tests {
             parents: Arc::new(ParentCache::default()),
             priority: 0,
             artifact: None,
+            thin: false,
         };
         assert!(format!("{:?}", job.clone()).contains("ChunkJob"));
         let mut inline = InlineWorkers::default();
@@ -6444,6 +6748,7 @@ mod tests {
             sea: SeaSheet::default(),
             dry: false,
             far: false,
+            thinned: true,
         };
         assert_eq!(wide.upload_bytes(), 70_000 * UPLOAD_VERTEX_BYTES + 12);
         wide.vertices.truncate(3);
@@ -6669,6 +6974,7 @@ mod tests {
             sea: SeaSheet::default(),
             dry: false,
             far: false,
+            thinned: true,
         };
         assert_eq!(empty.measure_bounds(), ([0.0; 3], [0.0; 3]));
         assert!(empty.morph_targets().is_empty());
@@ -6862,6 +7168,7 @@ mod tests {
                 sea: SeaSheet::default(),
                 dry: false,
                 far: false,
+                thinned: true,
             };
             add_skirts(&mut g, 5.0, 2.0);
             g

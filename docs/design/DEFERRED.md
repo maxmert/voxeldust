@@ -12608,17 +12608,29 @@ generation alone), so a body solves once per generation on a machine, not once p
   engine-side skips (`terrain`'s release walk by realm, `place_chunks` by realm, the census's sum, the generator's bind
   groups): the library's tests run (429), the engine's skips are measured by the still picture and the turn, not by a
   unit test — owed with the same coverage run.
+- 🟨 **THE FLAT GROUND THINNED (ruling B127, 2026-10-23; part eight of the speed work; NOT committed).** `vd_client::thin`
+  (the quadric fold within a sixteenth of a cell, in place and in morph) builds a resident piece again thinned while the
+  builders are idle (`ChunkLane::unthinned`, `thinning`, `withdraw_thinning`: a build for needed ground takes every waiting
+  thinning back); a first build is the plain one, byte for byte. INTERIMS: (1) a piece that found no detail-atlas slot
+  shades with its vertices' paint over the thinned (larger) flat triangles (none at the stands measured); (2) the snow's
+  vertex word over the line is read across the thinned triangles (the line's interim, B124 item 2, already soft); (3) HR5 —
+  `thin.rs` and the lane's thinning carry unit tests (four in `thin`, the lane's `an_unthinned_piece_is_built_again_thinned_at
+  _the_lowest_class`); the coverage run is owed (B74). WHEN: the coverage run before the base freezes or on the owner's word.
 - 🟨 **THE FULL SCREEN'S PIXELS (MEASURED 2026-10-23, part six of the speed work).** At a MacBook's full Retina screen
   (5.7 M display pixels at the 0.67 render scale; `VD_CAPTURE_GRID=2140x1200`) the window's own GPU frame on this M4 is
   34.9 ms after the reconstruction's cure (5.8 ms; was 11.0): the main pass ~10, the sky 5.7 → ~3 (★ RULED B126: the
   air marched in 8 steps, 5.95 → 2.96 ms), the prepass ~6, bloom ~1.5. OWED: the frozen references' sky (5–7 levels darker
   overhead) re-frozen at the next picture gate, on the owner's word for that run (B71, B74). ★ THE FAR EDGE'S DISCARD
   (MEASURED, an upper bound with the ground drawn opaque): ~2 ms of the main pass and ~0.8 of the prepass at the full
-  screen, 2.2 ms at the walker's stand — the discard keeps the tiled GPU from culling hidden ground before shading it. Two
-  cures to price: the hardware's clip distance in both ground stages (wgpu 27's `CLIP_DISTANCES`, the discard kept as the
-  fallback; the edge then a line within each triangle, under a hundredth of a cell off the sphere), or a rung's pieces drawn
-  with an opaque material while wholly inside their far edge (a material swap with hysteresis). WHEN: the next frame step;
-  the owner's M4 Pro (twice the GPU cores) read.
+  screen, 2.2 ms at the walker's stand — the discard keeps the tiled GPU from culling hidden ground before shading it.
+  TRIED (part seven): the hardware's clip distance — `wgpu` 27's Metal backend does not offer it; the main pass without its
+  depth write — no gain. LEFT: a piece wholly inside its far edge drawn with an opaque twin material (a swap in flight onto
+  a pipeline not yet compiled leaves the piece undrawn for frames — needs the twin's pipelines warmed first), or the clip
+  distance once the Metal backend offers it. ★ THE VERTICES' OWN SHARE (part seven, `chunk_bench --flat-census`): 68 % of
+  the walker's stand's drawn vertices stand within 1/16 of a cell of their ring's plane, 84 % within 1/8 (a quarter of a
+  pixel at the handover) — a flat-ground decimation (ruling B89's "fewer vertices on flat ground", not built) is the
+  largest lever left on the main pass and the prepass, at a build cost per piece. WHEN: the owner's call; the owner's M4 Pro
+  (twice the GPU cores) read.
 - 🟨 **THE BUILD'S ORDER MOVES A PIECE OVER UNSOLVED GROUND (FOUND 2026-10-23, part six).** At 200 km over the walker's
   stand with five builders, two or three of 2 123 pieces differ from run to run (NegZ/11 and PosX/11 pieces on the rough
   ground: which version of a parent mesh — built on the rough view, or deposited by a drawn piece — a piece reads first);

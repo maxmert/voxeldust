@@ -596,6 +596,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     performant"): THE AIR IS MARCHED IN EIGHT STEPS A PIXEL (`vd_client_render::sky::SKY_MARCH_STEPS`; 5.95 → 2.96 ms at a
     full Retina screen on this M4; the upper sky 5–7 levels darker); the frozen references re-frozen at the next picture
     gate on the owner's word.
+    ★ B127 (2026-10-23, the owner: "Build it, let's test it"; "no visual degradation, including on the speed fly"): THE
+    FLAT GROUND THINNED AT THE BUILDERS' IDLE TIME (`vd_client::thin`: the quadric fold within a sixteenth of a cell, in
+    place and in morph; seams, sea and quarter lines locked; a first build the plain one, byte for byte; a resident piece
+    built again thinned only while the builders' queue holds nothing else) — the walker's stand 16.8 → 10.3 M vertices, the
+    window's frame 20.4 → 16.5 ms on this M4, the flights within the control's spread.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

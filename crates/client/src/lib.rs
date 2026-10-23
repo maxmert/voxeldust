@@ -38,6 +38,7 @@ pub mod star_sky;
 pub mod surface;
 #[cfg(test)]
 mod test_solves;
+pub mod thin;
 pub mod tuning;
 pub mod view;
 pub mod waves;

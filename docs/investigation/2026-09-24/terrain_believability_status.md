@@ -3080,3 +3080,52 @@ bound): the main pass 10.1 → 8.8 ms and the prepass with the shadows 6.6 → 5
 11.2 at the walker's stand — a discard keeps a tiled GPU from dropping the hidden layers of ground before it shades them.
 Two ways to keep the edge without it are registered (the hardware's clip distance, `wgpu::Features::CLIP_DISTANCES`; or a
 rung's pieces drawn opaque where they stand wholly inside their band's far edge).
+- 2026-10-23 — THE FAST-SPEED STEP, PART SEVEN: THE FAR EDGE AND THE VERTICES, PRICED (nothing kept but a bench census; the
+owner: "Yes, please try to do optimisations, make sure that there is no visual degradation, including on the speed fly").
+(1) THE FAR EDGE AS A CLIP DISTANCE, BUILT AND WITHDRAWN: both ground stages ending the rung by the hardware's clip distance
+(no discard, the material opaque) — but `wgpu` 27's Metal backend does not offer `Features::CLIP_DISTANCES` (only its
+Vulkan backend sets it), so on every Apple GPU the path never ran (the on and off runs the same, 13.4 ms the walker's main
+pass): withdrawn rather than shipped untested on other GPUs. (2) THE MAIN PASS WITHOUT ITS DEPTH WRITE after a depth prepass
+(every ground fragment stands in the prepass, so a passing fragment writes back the value it was tested against): no gain
+(9.7 against 9.6 ms at the full screen, 7.8 against 8.0 at the capture's size) — on a tiled Apple GPU the discard itself,
+not the write, keeps hidden ground from being rejected before it is shaded; withdrawn. The remaining cure (a piece wholly
+inside its band's far edge drawn with an opaque twin of its material) swaps materials in flight, and a swap onto a pipeline
+not yet compiled leaves the piece undrawn for frames — a hole in a fast flight; not built. (3) THE PREPASS'S SECOND MORPH
+(last frame's place for the motion) costs ~0.2 ms at the full screen (measured with the place carried by the realm's step
+alone, a measurement): the prepass's 6.5 ms is its vertices. (4) THE GROUND'S FLATNESS (`chunk_bench --flat-census`, every
+inner vertex's height over the plane of its ring, in cells of its rung, the walker's stand, 13.9 M vertices): 26.7 / 45.4 /
+68.1 / 84.4 / 88.3 % stand within 1/64 / 1/32 / 1/16 / 1/8 / 1/4 of a cell (a cell spans two reference pixels at its
+handover, so 1/8 of a cell is a quarter of a pixel) — the vertices a decimation of flat ground could drop under a
+sub-pixel tolerance; the owner's call (its build cost per piece weighs on the fast flights). The window's own frame at the
+capture's size now 20.5 ms on this M4 (the reconstruction 2.15, the sky 1.1).
+- 2026-10-23 — THE FAST-SPEED STEP, PART EIGHT: THE FLAT GROUND THINNED AT THE BUILDERS' IDLE TIME (ruling B127; NOT
+committed; the owner: "Build it, let's test it"). `vd_client::thin`: a half-edge collapse by the quadric error (Garland &
+Heckbert 1997), each vertex carrying the area-weighted planes of the extracted triangles it absorbs; a fold only while the
+neighbour's mean distance over them stands within a sixteenth of a cell and the folded vertex within that of the surface
+the fold leaves — in its place and in its morph target — with no face turned over, no sliver, no change of topology; locked
+(`chunks::thin_locks`): two cells of the piece's box on every axis, the sea sheet's vertices, the quarter lines; rung 0 not
+thinned (no detail map); the unused vertices dropped. FIRST TRIED IN EVERY BUILD AND REFUSED: a re-fan by vertex removal
+with an additive bound kept 98 % (the paint lock held 67 % of the vertices — a piece with a detail map paints from its map,
+so the lock went); the quadric fold within the build cost 11–12 against 7.7 ms a piece (+45 %) — a fast flight's builders
+cannot pay it. BUILT: THE FIRST BUILD IS THE PLAIN ONE, BYTE FOR BYTE (`chunk_bench --soup`: 3 286 of 3 286 the same), and
+a resident piece is built again thinned at a class past every other (`THINNING_PRIORITY`, `THINNING_IN_FLIGHT` 16; MEASURED
+at 4: ~35 pieces a second), landing whole in its place (`ChunkLane::unthinned`, `thinning`; `VD_TERRAIN_THIN=0` the
+control) — and ONLY WHILE THE BUILDERS ARE IDLE (nothing else in their queue; a build for needed ground takes every waiting
+thinning back, `withdraw_thinning`). MEASURED first without that gate: the flights paid it (1 km/s urgent pieces missing
+233 against 159, the builders 153 against 165 a second, pops past the floor 889 against 805). THE BENCH: every piece of the walker's stand thinned, 13.88 → 7.24 M vertices (−48 %). THE CLIENT (headless, one
+build, thinning on against off, 45 s after login): the walker's stand 16.83 → 10.29 M drawn vertices (with the skirts), the
+window's own frame 21.5 → 16.7 ms (the main pass 14.1 → 9.8); the window's path 20.4 → 16.5 ms (main 8.0 → 5.8, prepass
+5.6 → 3.9); the full screen 30.6 → 26.1 ms; over the sea 14.2 → 12.6 M vertices and no gain (its coasts and floor stay, its
+waves' per-pixel shading carries the frame); 53 m over the ground 18.1 → 10.0 M and no gain (its near rungs' pixels carry
+it); the login the same (52.6 against 50.6 s, the machine shared). After the login the stand's pieces are rethinned in ~30 s
+(each once: a landing log showed no piece built twice). PICTURES against the control: the sea and the low stand 0 pixels
+past 8 levels; the walker's stand 0.62 % (two runs of one build 0.02 %) and the window's path 0.71 % (0.56 %) — single
+pixels on the sunlit ridges' edges, the edges moved under an eighth of a pixel; the shapes the same at 3× and 4×.
+THE FLIGHTS WITH THE GATE (one build, thinning on against off, back to back; 1 / 3 / 10 / 20 km/s): urgent pieces missing
+255 / 582 / 746 / 512 against 234 / 616 / 634 / 490; built a second 151 / 162 / 128 / 110 against 158 / 151 / 157 / 117;
+frames with a hole 0 / 1 / 5 / 16 against 0 / 0 / 5 / 18 (widest 0 / 2 / 3 / 10 against 0 / 0 / 1 / 7 px); pops past the
+floor 748 / 588 / 521 / 1 069 against 723 / 714 / 1 187 / 2 019; thinnings withdrawn 0.6 / 0.2 / 0 / 0 a second (at 10 and
+20 km/s no thinning was ever queued) — all inside the control's own spread between two batches (urgent 159–234 at 1 km/s,
+pops 765–2 019 at 20 km/s). At the walker's stand the gate leaves the rethinning whole: 16.85 → 10.29 M in ~30 s after the
+login, then no build. Tests: `vd-client` 442 (the thinning's four, the lane's withdrawal and idle gate), clippy clean on
+`vd-client`, `vd-client-render` and the bench.

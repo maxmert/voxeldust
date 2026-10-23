@@ -177,6 +177,8 @@ fn main() {
     );
     let rounds: usize = arg_after(&args, "--rounds").map_or(1, |s| s.parse().expect("a count"));
     SOUP.store(args.iter().any(|a| a == "--soup"), Ordering::Relaxed);
+    // `--thin`: every piece built thinned (ruling B127), as the client's idle rebuilds build it.
+    let thin = args.iter().any(|a| a == "--thin");
     let limit: usize =
         arg_after(&args, "--limit").map_or(usize::MAX, |s| s.parse().expect("a count"));
 
@@ -909,7 +911,14 @@ fn main() {
                             Arc::clone(&cache)
                         };
                         let t = Instant::now();
-                        let g = geometry_with(&body, Some(&view), realm, key, &parents);
+                        let g = vd_client::chunks::geometry_with_thin(
+                            &body,
+                            Some(&view),
+                            realm,
+                            key,
+                            &parents,
+                            thin,
+                        );
                         let nanos = t.elapsed().as_nanos() as u64;
                         out.push((i, key, nanos, g));
                     }
@@ -954,6 +963,115 @@ fn main() {
             detail_maps.len(),
             detail_maps.values().sum::<usize>() as f64 / 1e6
         );
+        // `--flat-census`: how flat the drawn ground stands — each inner vertex's height over the plane of its ring (the
+        // mean of its neighbours, the normal of its triangles), in cells of its rung: the share a decimation could remove
+        // under a tolerance.
+        if args.iter().any(|a| a == "--flat-census") && round + 1 == rounds {
+            const LIMITS: [f64; 5] = [1.0 / 64.0, 1.0 / 32.0, 1.0 / 16.0, 1.0 / 8.0, 1.0 / 4.0];
+            let mut rows: BTreeMap<u8, (usize, usize, [usize; 5])> = BTreeMap::new();
+            for (_, key, _, g) in &built {
+                let Some(g) = g else { continue };
+                let n = g.vertices.len();
+                if n == 0 {
+                    continue;
+                }
+                let cell = f64::from(vd_seed::ladder::cell_m(key.rung));
+                let p = |i: usize| {
+                    let v = g.vertices[i];
+                    [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])]
+                };
+                let mut normal = vec![[0.0f64; 3]; n];
+                let mut ring: Vec<Vec<u32>> = vec![Vec::new(); n];
+                let mut edges: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+                for t in &g.triangles {
+                    let (a, b, c) = (p(t[0] as usize), p(t[1] as usize), p(t[2] as usize));
+                    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                    let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                    let f = [
+                        u[1] * w[2] - u[2] * w[1],
+                        u[2] * w[0] - u[0] * w[2],
+                        u[0] * w[1] - u[1] * w[0],
+                    ];
+                    for k in 0..3 {
+                        let (i, j) = (t[k], t[(k + 1) % 3]);
+                        for (x, y) in [(i, j), (j, i)] {
+                            if !ring[x as usize].contains(&y) {
+                                ring[x as usize].push(y);
+                            }
+                        }
+                        *edges.entry((i.min(j), i.max(j))).or_insert(0) += 1;
+                        let nv = &mut normal[t[k] as usize];
+                        nv[0] += f[0];
+                        nv[1] += f[1];
+                        nv[2] += f[2];
+                    }
+                }
+                let mut border = vec![false; n];
+                for (&(i, j), &count) in &edges {
+                    if count != 2 {
+                        border[i as usize] = true;
+                        border[j as usize] = true;
+                    }
+                }
+                let row = rows.entry(key.rung).or_insert((0, 0, [0; 5]));
+                for i in 0..n {
+                    row.0 += 1;
+                    if border[i] || ring[i].is_empty() {
+                        continue;
+                    }
+                    row.1 += 1;
+                    let nv = normal[i];
+                    let len = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+                    if len == 0.0 {
+                        continue;
+                    }
+                    let mut c = [0.0f64; 3];
+                    for &j in &ring[i] {
+                        let q = p(j as usize);
+                        c = [c[0] + q[0], c[1] + q[1], c[2] + q[2]];
+                    }
+                    let k = ring[i].len() as f64;
+                    let v = p(i);
+                    let d = ((v[0] - c[0] / k) * nv[0]
+                        + (v[1] - c[1] / k) * nv[1]
+                        + (v[2] - c[2] / k) * nv[2])
+                        .abs()
+                        / len
+                        / cell;
+                    for (slot, limit) in LIMITS.iter().enumerate() {
+                        if d < *limit {
+                            row.2[slot] += 1;
+                        }
+                    }
+                }
+            }
+            let mut all = (0usize, 0usize, [0usize; 5]);
+            for (rung, (n, inner, under)) in &rows {
+                all.0 += n;
+                all.1 += inner;
+                for (total, count) in all.2.iter_mut().zip(under) {
+                    *total += count;
+                }
+                println!(
+                    "  flat rung {rung:2}: {n:9} vertices, {inner:9} inner; under 1/64 1/32 1/16 1/8 1/4 cell: {:5.1} {:5.1} {:5.1} {:5.1} {:5.1} %",
+                    100.0 * under[0] as f64 / *n as f64,
+                    100.0 * under[1] as f64 / *n as f64,
+                    100.0 * under[2] as f64 / *n as f64,
+                    100.0 * under[3] as f64 / *n as f64,
+                    100.0 * under[4] as f64 / *n as f64,
+                );
+            }
+            println!(
+                "  flat ALL: {} vertices, {} inner; under 1/64 1/32 1/16 1/8 1/4 cell: {:5.1} {:5.1} {:5.1} {:5.1} {:5.1} %",
+                all.0,
+                all.1,
+                100.0 * all.2[0] as f64 / all.0 as f64,
+                100.0 * all.2[1] as f64 / all.0 as f64,
+                100.0 * all.2[2] as f64 / all.0 as f64,
+                100.0 * all.2[3] as f64 / all.0 as f64,
+                100.0 * all.2[4] as f64 / all.0 as f64,
+            );
+        }
         // `--detail-dump F`: every footprint's map in the last round, its texels raw (the key's footprint as four
         // little-endian words, then the fine level's and the own level's texels), for a texel-by-texel comparison of two
         // builds.

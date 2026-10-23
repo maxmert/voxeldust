@@ -54,7 +54,7 @@ use vd_client::ask_pace::{AskPace, FrameClock, PeakHold, Throughput};
 use vd_client::card_budget::{CARD_BUDGET_FRACTION, CardBudget, clamped_fraction};
 use vd_client::chunks::{
     ChunkJob, ChunkLane, ChunkReady, ChunkWorkers, Ruler, body_frame_point, eye_surface,
-    geometry_from, geometry_with, oct_encode, ruler_on_surface,
+    geometry_from, oct_encode, ruler_on_surface,
 };
 use vd_client::ladder_view::{
     AskBound, AskRate, Column, LadderView, ShadowReach, WantedSet, band_table, reference_switch_m,
@@ -807,12 +807,13 @@ impl ThreadedWorkers {
                             job.artifact.as_ref(),
                             job.key,
                         );
-                        let geometry = geometry_with(
+                        let geometry = vd_client::chunks::geometry_with_thin(
                             &job.body,
                             view.as_deref(),
                             job.realm,
                             job.key,
                             &job.parents,
+                            job.thin,
                         );
                         let took = started.elapsed().as_nanos() as u64;
                         nanos_by_me.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
@@ -2845,6 +2846,7 @@ fn geometry_part(
         rough: geometry.rough,
         coarse: geometry.coarse,
         bounds: geometry.bounds,
+        thinned: geometry.thinned,
         // A part of a chunk carries no sea: the whole chunk's sheet rides its own child.
         sea: vd_client::chunks::SeaSheet::default(),
         dry: geometry.dry,
@@ -6283,6 +6285,7 @@ mod worker_tests {
             parents: Arc::new(ParentCache::default()),
             priority,
             artifact: None,
+            thin: false,
         }
     }
 

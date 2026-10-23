@@ -3081,3 +3081,29 @@ the sky - I don't see the difference, so keep most performant"*.
 
 **Example.** At the full screen the sky pass costs 2.96 ms instead of 5.95 on this M4; the deep blue overhead is a few
 levels darker, which the owner did not see side by side.
+
+## B127 (2026-10-23) — THE FLAT GROUND THINNED, AT THE BUILDERS' IDLE TIME
+Part seven of the speed work priced the frame's last large share — the ground's vertices, paid twice (the depth prepass and
+the main pass) — and found the far edge's discard beyond reach on Metal (no clip distance in `wgpu` 27's Metal backend; the
+main pass's depth write no lever), the prepass's second morph ~0.2 ms, and the ground FLAT at the drawn cell's scale
+(`chunk_bench --flat-census`: 68 % of the walker's stand's 13.9 M vertices within a sixteenth of a cell of their ring's plane,
+84 % within an eighth). Asked to build ruling B89's "fewer vertices on flat ground" with its two risks stated (the build's
+cost per piece in a fast flight, cracks and seams), the owner: *"Build it, let's test it"*; earlier, for all of this work:
+*"make sure that there is no visual degradation, including on the speed fly"*.
+
+1. **THE THINNING** (`vd_client::thin`): a half-edge collapse by the quadric error (Garland & Heckbert 1997) — every vertex
+   carries the planes of the extracted triangles it absorbs, area-weighted; a vertex is folded into a neighbour only while the
+   neighbour's mean distance over those planes stands within A SIXTEENTH OF A CELL (`THIN_TOLERANCE_CELLS`) and the folded
+   vertex itself within that of the surface the fold leaves, in its place AND in its morph target; no fold turns a face over
+   or leaves a sliver, or changes the mesh's topology. Locked (`chunks::thin_locks`): two cells of the piece's box on every
+   axis (its seams and halo), every vertex the sea sheet stands on, both ends of a quarter line's edges; rung 0 (no detail
+   map) is never thinned. Unused vertices leave the buffers.
+2. **AT THE BUILDERS' IDLE TIME** (`ChunkLane`: `unthinned`, `thinning`, `THINNING_PRIORITY`, `THINNING_IN_FLIGHT`): a
+   piece's first build is the plain one, byte for byte (the login, the fast flight's landings unchanged); a resident piece is
+   built again thinned at a class past every other (urgent, revealed, margin), at most four at a time, and lands whole in
+   its own place, ONLY WHILE THE BUILDERS ARE IDLE (a build for needed ground takes every waiting thinning back), so a
+   fast flight's builders build what it needs alone. `VD_TERRAIN_THIN=0` keeps every piece unthinned (the control).
+
+**Example.** At the walker's stand the login lands 16.8 M drawn vertices as before; in the half minute after it the
+builders, idle, thin them to 10.3 M and the window's frame on this M4 drops from 20.4 to 16.5 ms; a flight at 10 km/s
+queues no thinning at all.
