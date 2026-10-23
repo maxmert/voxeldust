@@ -3066,3 +3066,18 @@ recommendation: *"Yes, go with full resolution please. What's next?"*
 
 **Example.** From 2 000 km the long coast is drawn by rung 12's 4 km cells, a pixel each, as before B124, and the bay on
 it is back; at the walker's stand nothing nearer than 890 km changes.
+
+## B126 (2026-10-23) — THE AIR'S MARCH IN EIGHT STEPS
+Part six of the speed work measured the window at a full Retina screen for the first time (3194 × 1791 display pixels,
+the 0.67 render scale, `VD_CAPTURE_GRID`): the per-pixel passes, not the vertices, carry the frame there — the
+reconstruction 11 ms (cured to 5.8 the same day, the picture unchanged), the main pass ~10, THE SKY 5.95 ms (the air's
+march, 16 steps a pixel, the engine's default). Priced with the pictures side by side: 12 steps 4.33 ms (4 % of the pixels
+2–4 levels darker), 8 steps 2.96 ms (the upper sky 5–7 levels darker, the hazed ground about one level). The owner: *"For
+the sky - I don't see the difference, so keep most performant"*.
+
+1. **THE AIR IS MARCHED IN EIGHT STEPS A PIXEL** (`vd_client_render::sky::SKY_MARCH_STEPS`; the sky pass and the air's
+   once-a-pixel march alike). The frozen references' sky moves with it (B71: the owner's look given on the pictures; the
+   references re-frozen at the next picture gate, on the owner's word for that run, B74).
+
+**Example.** At the full screen the sky pass costs 2.96 ms instead of 5.95 on this M4; the deep blue overhead is a few
+levels darker, which the owner did not see side by side.

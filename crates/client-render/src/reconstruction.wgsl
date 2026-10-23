@@ -354,67 +354,16 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     // (`vd_client::reconstruction::nearest_sample`).
     let nearest = vec2<i32>(floor(render_pos - params.jitter));
 
-    // ★ THE SAMPLES (the design §4.2 step 4.1): the 3 × 3 around the nearest one (index 4), their tone, their sky
-    // share, their offsets from this display pixel's centre, whether they lie on the render picture; their range
-    // (the de-ringing's clamp) and their colour box; the nearest surface for the motion.
-    var tones: array<vec3<f32>, 9>;
-    var shares: array<f32, 9>;
-    var offsets: array<vec2<f32>, 9>;
-    var on_picture: array<f32, 9>;
-    var lo = vec3<f32>(3.0e38);
-    var hi = vec3<f32>(0.0);
-    var m1 = vec3<f32>(0.0);
-    var m2 = vec3<f32>(0.0);
-    // The samples' own range in YCoCg: the rectification box's cut.
-    var ylo = vec3<f32>(3.0e38);
-    var yhi = vec3<f32>(-3.0e38);
-    var closest_depth = 0.0;
-    var closest = clamp(nearest, vec2<i32>(0), last);
-    // ★ THE REACTIVE VALUE, the largest of the 3 × 3 (FSR 2 dilates its mask the same way).
-    var reactive = 0.0;
     // ★ A NEAREST SAMPLE ON THE PICTURE reads its 3 × 3's work from the rebuild (the same numbers: the rebuild's 3 × 3
     // of that pixel is this one); one past the picture's edge (the jitter's half pixel) works it out here.
     let prepared = all(nearest >= vec2<i32>(0)) && all(nearest <= last);
-    for (var dy = -1; dy <= 1; dy++) {
-        for (var dx = -1; dx <= 1; dx++) {
-            let k = (dy + 1) * 3 + (dx + 1);
-            let raw = nearest + vec2<i32>(dx, dy);
-            let q = clamp(raw, vec2<i32>(0), last);
-            var tone: vec3<f32>;
-            if prepared {
-                let sample = textureLoad(samples_tex, q, 0);
-                tone = sample.rgb;
-                shares[k] = sample.a;
-            } else {
-                let sample = sample_at(q);
-                tone = sample.tone;
-                shares[k] = sample.share;
-                reactive = max(reactive, sample.reactive);
-                let z = textureLoad(depth_tex, q, 0);
-                if z > closest_depth {
-                    closest_depth = z;
-                    closest = q;
-                }
-            }
-            tones[k] = tone;
-            // `vd_client::reconstruction::sample_offset`, from the sample's own place: off the picture it earns
-            // nothing.
-            offsets[k] = vec2<f32>(raw) + 0.5 + params.jitter - render_pos;
-            on_picture[k] = f32(all(raw == q));
-            lo = min(lo, tone);
-            hi = max(hi, tone);
-            let y = to_ycocg(tone);
-            m1 += y;
-            m2 += y * y;
-            ylo = min(ylo, y);
-            yhi = max(yhi, y);
-        }
-    }
-    let mean = m1 / 9.0;
-    let deviation = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
 
-    // ★ THE MOTION: the nearest surface's (a silhouette moves with its foreground); where no surface wrote one
-    // (the sky, the sentinel), from the two views through a point at infinity.
+    // ★ THE MOTION FIRST (the speed step, part six: the filter's inputs before its loop, so the 3 × 3 is read ONCE and
+    // held in no array — the pass's registers were its cost): the nearest surface's (a silhouette moves with its
+    // foreground); where no surface wrote one (the sky, the sentinel), from the two views through a point at infinity.
+    // ★ THE REACTIVE VALUE, the largest of the 3 × 3 (FSR 2 dilates its mask the same way).
+    var closest_depth = 0.0;
+    var reactive = 0.0;
     var motion: vec2<f32>;
     if prepared {
         let near = textureLoad(nearest_tex, nearest, 0);
@@ -422,6 +371,18 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
         reactive = near.w;
         motion = motion_from(near.yz, closest_depth, uv);
     } else {
+        var closest = clamp(nearest, vec2<i32>(0), last);
+        for (var dy = -1; dy <= 1; dy++) {
+            for (var dx = -1; dx <= 1; dx++) {
+                let q = clamp(nearest + vec2<i32>(dx, dy), vec2<i32>(0), last);
+                reactive = max(reactive, sample_at(q).reactive);
+                let z = textureLoad(depth_tex, q, 0);
+                if z > closest_depth {
+                    closest_depth = z;
+                    closest = q;
+                }
+            }
+        }
         motion = motion_at(closest, closest_depth, uv);
     }
     let history_uv = uv - motion;
@@ -443,19 +404,63 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     let widen = saturate(max(max(0.25 * clip, reactive), f32(restart)));
     let widest = max(1.0, (1.0 + params.kernel_bias) * 0.3);
     let bias = params.kernel_bias + (widest - params.kernel_bias) * widen;
+
+    // ★ THE SAMPLES (the design §4.2 step 4.1), in ONE pass over the 3 × 3 around the nearest one: each one's tone, sky
+    // share and offset from this display pixel's centre, earning its filter weight only on the render picture; their
+    // range (the de-ringing's clamp) and their colour box in YCoCg (the rectification's), every sum in the order the
+    // samples come.
+    var lo = vec3<f32>(3.0e38);
+    var hi = vec3<f32>(0.0);
+    var m1 = vec3<f32>(0.0);
+    var m2 = vec3<f32>(0.0);
+    var ylo = vec3<f32>(3.0e38);
+    var yhi = vec3<f32>(-3.0e38);
     var sum = vec3<f32>(0.0);
     var share_sum = 0.0;
     var earned_sum = 0.0;
-    for (var k = 0; k < 9; k++) {
-        let w = on_picture[k] * lanczos2(length(offsets[k] * bias));
-        sum += tones[k] * w;
-        share_sum += shares[k] * w;
-        earned_sum += w;
+    var centre_tone = vec3<f32>(0.0);
+    var centre_share = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let raw = nearest + vec2<i32>(dx, dy);
+            let q = clamp(raw, vec2<i32>(0), last);
+            var tone: vec3<f32>;
+            var share: f32;
+            if prepared {
+                let sample = textureLoad(samples_tex, q, 0);
+                tone = sample.rgb;
+                share = sample.a;
+            } else {
+                let sample = sample_at(q);
+                tone = sample.tone;
+                share = sample.share;
+            }
+            if (dx == 0) && (dy == 0) {
+                centre_tone = tone;
+                centre_share = share;
+            }
+            // `vd_client::reconstruction::sample_offset`, from the sample's own place: off the picture it earns
+            // nothing.
+            let offset = vec2<f32>(raw) + 0.5 + params.jitter - render_pos;
+            let w = f32(all(raw == q)) * lanczos2(length(offset * bias));
+            sum += tone * w;
+            share_sum += share * w;
+            earned_sum += w;
+            lo = min(lo, tone);
+            hi = max(hi, tone);
+            let y = to_ycocg(tone);
+            m1 += y;
+            m2 += y * y;
+            ylo = min(ylo, y);
+            yhi = max(yhi, y);
+        }
     }
+    let mean = m1 / 9.0;
+    let deviation = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
     let gathered = earned_sum > params.upsample_weight_min;
     let divisor = max(earned_sum, params.upsample_weight_min);
-    let current = select(tones[4], clamp(sum / divisor, lo, hi), gathered);
-    let share = select(shares[4], saturate(share_sum / divisor), gathered);
+    let current = select(centre_tone, clamp(sum / divisor, lo, hi), gathered);
+    let share = select(centre_share, saturate(share_sum / divisor), gathered);
     let earned = select(0.0, earned_sum, gathered);
 
     // ★ THE COUNT AND THE BLEND (the design §4.2 step 4.4; `vd_client::reconstruction::{next_count, count_cap,

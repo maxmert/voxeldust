@@ -1140,6 +1140,8 @@ struct SimLane {
     stop: bool,
     /// When the flight started (the stand's ground loaded whole first); `None` while it loads.
     flying_since: Option<Instant>,
+    /// Per rung since the flight started: pieces built, their build milliseconds, and those no longer wanted when done.
+    by_rung: BTreeMap<u8, (u64, f64, u64)>,
 }
 
 /// `--sim-flight`: see its comment in `main`.
@@ -1265,7 +1267,9 @@ fn sim_flight(
                     } else {
                         Arc::clone(&cache)
                     };
+                    let began = Instant::now();
                     let _ = geometry_with(&body, Some(&view), realm, key, &parents);
+                    let ms = began.elapsed().as_secs_f64() * 1e3;
                     let (m, _) = &*lane;
                     let mut l = m.lock().expect("lane");
                     l.building.remove(&key);
@@ -1274,6 +1278,12 @@ fn sim_flight(
                         l.resident.insert(key);
                     }
                     l.built += 1;
+                    if l.flying_since.is_some() {
+                        let row = l.by_rung.entry(key.rung).or_default();
+                        row.0 += 1;
+                        row.1 += ms;
+                        row.2 += u64::from(!wanted_now);
+                    }
                 }
             });
         }
@@ -1300,16 +1310,23 @@ fn sim_flight(
         let start = Instant::now();
         // THE READING: every tenth of a second, the urgent pieces not resident.
         let mut gaps: Vec<(f64, usize, usize, usize)> = Vec::new();
+        // Per rung: the urgent pieces missing and the urgent pieces wanted, summed over the readings.
+        let mut urgent_by_rung: BTreeMap<u8, (usize, usize)> = BTreeMap::new();
         while start.elapsed().as_secs_f64() < secs {
             std::thread::park_timeout(std::time::Duration::from_millis(100));
             let l = lane.0.lock().expect("lane");
             let w = l.wanted.clone().expect("a set");
-            let urgent_missing = w
-                .keys
-                .iter()
-                .enumerate()
-                .filter(|(i, k)| w.priority_of(*i, **k) >> 30 == 0 && !l.resident.contains(*k))
-                .count();
+            let mut urgent_missing = 0usize;
+            for (i, k) in w.keys.iter().enumerate() {
+                if w.priority_of(i, *k) >> 30 == 0 {
+                    let row = urgent_by_rung.entry(k.rung).or_default();
+                    row.1 += 1;
+                    if !l.resident.contains(k) {
+                        row.0 += 1;
+                        urgent_missing += 1;
+                    }
+                }
+            }
             let missing = w.keys.iter().filter(|k| !l.resident.contains(*k)).count();
             gaps.push((
                 start.elapsed().as_secs_f64(),
@@ -1342,6 +1359,23 @@ fn sim_flight(
             "chunk_bench: SIM FLIGHT parents (since the stand loaded) {:?}",
             parents.stats()
         );
+        for (rung, (missing, wanted)) in &urgent_by_rung {
+            let (built, ms, wasted) = l.by_rung.get(rung).copied().unwrap_or_default();
+            println!(
+                "  rung {rung:2}: urgent missing {:7.1} of {:7.1} wanted (mean); built {built:6} ({:.1} ms mean), wasted {wasted}",
+                *missing as f64 / n,
+                *wanted as f64 / n,
+                ms / built.max(1) as f64
+            );
+        }
+        for (rung, (built, ms, wasted)) in &l.by_rung {
+            if !urgent_by_rung.contains_key(rung) {
+                println!(
+                    "  rung {rung:2}: no urgent piece; built {built:6} ({:.1} ms mean), wasted {wasted}",
+                    ms / (*built).max(1) as f64
+                );
+            }
+        }
         for g in gaps.iter().step_by(20) {
             println!(
                 "  t {:5.1} s: urgent missing {:5}, missing {:5} of {:5}",

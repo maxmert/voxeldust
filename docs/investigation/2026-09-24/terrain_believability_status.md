@@ -3041,3 +3041,42 @@ please") and BUILT: `vd_client::detail::FULL_PIXEL_RUNG` 11, `ladder_view::pixel
 counts and the orbit's rungs are the ones before B124 again (1 015 / 425 / 214 / 120 / 61 / 27 / 6 chunks at 1.5–34 radii,
 the orbit 11–14), the new test reads the tier rule on both sides of the cut. Tests: `vd-client` 437, `vd-client-render`
 19; clippy clean on both.
+- 2026-10-23 — THE FAST-SPEED STEP, PART SIX: THE GAP'S PLACE AND THE FULL SCREEN (NOT committed; the owner: "Commit and
+proceed", after part five and B125 were committed as f016940). NOTE: this M4 was shared all day with other programs (two
+Codex services ~92 % each, Chrome ~160 %: about 3.5 of its 4 fast cores), so the builders ran on the efficiency cores (a
+piece 8.5 ms of thread CPU against part five's 4.5); every number below is a back-to-back pair. (1) THE GAP'S PLACE
+(`chunk_bench --sim-flight` now reports by rung: the urgent pieces missing and wanted, the builds, their milliseconds, the
+builds no longer wanted when done): at 10 / 20 km/s the whole gap is the finest urgent rungs (3–4; 3–5 at 20 km/s), every
+rung from 6 out is built in time, no build is wasted; the client's bounded ask (F9) pulls exactly those rungs in. (2) THE
+BUILD HAS NO HOT SPOT LEFT: the detail map 16 %, the parent meshes 16 % (0.64 parent builds a piece at the stand, 0.8 in
+flight — the morph's four columns × two slices, mostly never drawn: the geometry, not a waste), the column pass 14 %, the
+cells 16 %, the extraction 10 %, and per vertex the ray against the parent 10 %, its placing 8 %, the packed normal 6 %.
+TRIED AND REFUSED: a footprint pass before the parent's ray test (every triangle whose face-axis footprint stands clear of
+the vertex skipped) — exact once the finer vertex is read through the face parameter (`n >> rung` does not halve where the
+edge's cell count is odd, so two rungs drift apart by up to half a coarser cell toward the face's far edge), but MEASURED
+SLOWER (8.0 against 7.7 ms a piece): a vertex meets only 2.2 cells × 4.1 triangles, and the pass let 45 % through.
+FOUND: at 200 km up, with five builders, two or three pieces over unsolved ground differ from run to run (which parent mesh
+a piece reads first); with one builder every piece is the same — registered. (3) THE FULL SCREEN, MEASURED FOR THE FIRST
+TIME (`VD_CAPTURE_GRID=<w>x<h>`, a measurement override of the capture's render grid; the detail rules keep the reference
+pixel, as the window's do at any size): the window's path at 2140 × 1200 render pixels, 3194 × 1791 display (5.7 M, a
+MacBook's full Retina screen), GPU frame 47.5 against 30.4 ms at the capture's own size; the per-pixel passes grow 2.7×:
+THE RECONSTRUCTION 11.0 ms (4.0), the main pass 9.8 (8.0), the prepass ~6 (~5), THE SKY 5.7 (2.1). THE RECONSTRUCTION'S
+DISPLAY PASS was 8.7 of its 11 ms (MEASURED by leaving it out; its compute half 1.6) — and neither its sines (FSR 2.2's
+polynomial Lanczos: −0.4 ms) nor its samples' width (16 bits: −0.4) was the cost: ITS REGISTERS WERE. CURED: the motion,
+the depth test and the reactive value read first, then ONE pass over the 3 × 3 with every sum in the samples' order and no
+array held (`reconstruction.wgsl`): 11.0–11.3 → 5.8 ms at the full screen, 4.0 → 2.15 ms at the capture's size; the picture
+within two runs' noise at both (0.09 % against 0.10 %, 0.51–0.53 % against 0.56 % past 8 levels); the window's own frame at
+the full screen 38.5–40.5 → 34.9 ms on this M4 (the capture's probe pass left out). Cleared targets instead of loaded ones:
+nothing. THE SKY'S PRICE, for the owner (the march's steps, 16 today): 12 steps 5.95 → 4.33 ms, 4.2 % of the pixels 2–4
+levels (the sky a little darker); 8 steps 2.96 ms, the sky 5–7 levels darker over its whole top, the hazed ground ~1 level
+— so the ground's march could take fewer steps than the sky's (a vendored change, not built). Tests: `vd-client` chunks 58
+(the footprint pass's equality test went with it), `vd-client-render` 19; clippy clean on `vd-client-render` and the bench.
+★ RULED B126 (the owner on the sky's pictures: "I don't see the difference, so keep most performant"): THE AIR IS MARCHED IN
+EIGHT STEPS (`sky::SKY_MARCH_STEPS`; the sky pass and the air's once-a-pixel march alike). Checked in the built client: the full screen's
+window frame 34.9 → 31.4 ms (the sky 2.96 ms); the walker's stand (the capture's own multisampled path, the air's
+once-a-pixel march) the sky 4.5 → 2.75 ms, 0.05 % of its pixels past 2 levels (little sky in that view). (4) THE FAR EDGE'S
+DISCARD, PRICED (measurement only, the ground drawn opaque with no discard — a wrong picture past each band's edge, an upper
+bound): the main pass 10.1 → 8.8 ms and the prepass with the shadows 6.6 → 5.8 at the full screen, the main pass 13.4 →
+11.2 at the walker's stand — a discard keeps a tiled GPU from dropping the hidden layers of ground before it shades them.
+Two ways to keep the edge without it are registered (the hardware's clip distance, `wgpu::Features::CLIP_DISTANCES`; or a
+rung's pieces drawn opaque where they stand wholly inside their band's far edge).

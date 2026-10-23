@@ -12608,6 +12608,23 @@ generation alone), so a body solves once per generation on a machine, not once p
   engine-side skips (`terrain`'s release walk by realm, `place_chunks` by realm, the census's sum, the generator's bind
   groups): the library's tests run (429), the engine's skips are measured by the still picture and the turn, not by a
   unit test — owed with the same coverage run.
+- 🟨 **THE FULL SCREEN'S PIXELS (MEASURED 2026-10-23, part six of the speed work).** At a MacBook's full Retina screen
+  (5.7 M display pixels at the 0.67 render scale; `VD_CAPTURE_GRID=2140x1200`) the window's own GPU frame on this M4 is
+  34.9 ms after the reconstruction's cure (5.8 ms; was 11.0): the main pass ~10, the sky 5.7 → ~3 (★ RULED B126: the
+  air marched in 8 steps, 5.95 → 2.96 ms), the prepass ~6, bloom ~1.5. OWED: the frozen references' sky (5–7 levels darker
+  overhead) re-frozen at the next picture gate, on the owner's word for that run (B71, B74). ★ THE FAR EDGE'S DISCARD
+  (MEASURED, an upper bound with the ground drawn opaque): ~2 ms of the main pass and ~0.8 of the prepass at the full
+  screen, 2.2 ms at the walker's stand — the discard keeps the tiled GPU from culling hidden ground before shading it. Two
+  cures to price: the hardware's clip distance in both ground stages (wgpu 27's `CLIP_DISTANCES`, the discard kept as the
+  fallback; the edge then a line within each triangle, under a hundredth of a cell off the sphere), or a rung's pieces drawn
+  with an opaque material while wholly inside their far edge (a material swap with hysteresis). WHEN: the next frame step;
+  the owner's M4 Pro (twice the GPU cores) read.
+- 🟨 **THE BUILD'S ORDER MOVES A PIECE OVER UNSOLVED GROUND (FOUND 2026-10-23, part six).** At 200 km over the walker's
+  stand with five builders, two or three of 2 123 pieces differ from run to run (NegZ/11 and PosX/11 pieces on the rough
+  ground: which version of a parent mesh — built on the rough view, or deposited by a drawn piece — a piece reads first);
+  with one builder every piece is the same, and at the solved stands every piece is the same with five. A rough piece is
+  built again when its tiles land, so the settled picture does not depend on it. WHEN: with the advance calculation (B86
+  item 6), or sooner if a flight shows it.
 - 🟨 **THE FRAME'S OWN WORK (MEASURED 2026-10-22, part four of the speed work).** The terrain's main-path work is ~1.2 ms a
   frame at rest and ~5.7 ms in flight (1 km/s, this machine); left: the request walk reads every wanted key on a frame
   with no new descent (~2.3 ms in flight; an incremental walk over the keys not resident, with the lane's log of wanted

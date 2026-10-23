@@ -165,6 +165,23 @@ pub const CAPTURE_W: u32 = 1284;
 /// THE reference view's row count (`vd_core::geometry::REFERENCE_VIEW_ROWS_PX`): the same number a
 /// shard's drawable floor reads, so "one pixel" means the same thing on both sides.
 pub const CAPTURE_H: u32 = vd_core::geometry::REFERENCE_VIEW_ROWS_PX as u32;
+/// THE CAPTURE'S GRID: [`CAPTURE_W`] × [`CAPTURE_H`], or for a MEASUREMENT of the per-pixel work at a bigger window
+/// `VD_CAPTURE_GRID=<w>x<h>` (the render grid; under the reconstruction the display grows from it by the render scale). The
+/// ladder's detail rules read the reference view's pixel whatever this is, as the window's do at any size.
+#[must_use]
+pub fn capture_grid() -> UVec2 {
+    static GRID: std::sync::OnceLock<UVec2> = std::sync::OnceLock::new();
+    *GRID.get_or_init(|| {
+        std::env::var("VD_CAPTURE_GRID")
+            .ok()
+            .and_then(|v| {
+                let (w, h) = v.split_once('x')?;
+                Some(UVec2::new(w.trim().parse().ok()?, h.trim().parse().ok()?))
+            })
+            .unwrap_or(UVec2::new(CAPTURE_W, CAPTURE_H))
+    })
+}
+
 /// Frames to render before the first capture can serve (let the render world warm up +
 /// the egui pass + the readback pipeline fill — the spike used 8).
 const CAPTURE_PRE_ROLL: u32 = 8;
@@ -2150,8 +2167,8 @@ fn place_camera(
         let cam = vd_client_harness::camera::pilot_capture_camera(
             own_world,
             own_pose.orient,
-            CAPTURE_W as usize,
-            CAPTURE_H as usize,
+            capture_grid().x as usize,
+            capture_grid().y as usize,
         );
         (cam.eye, cam.target - cam.eye, cam.up)
     } else if camera.locked {
@@ -2260,7 +2277,7 @@ fn camera_view(camera: &Camera, projection: &Projection) -> (f64, f64) {
     };
     let viewport_h = camera
         .physical_viewport_size()
-        .map_or(f64::from(CAPTURE_H), |s| f64::from(s.y));
+        .map_or(f64::from(capture_grid().y), |s| f64::from(s.y));
     (fov_y, viewport_h)
 }
 
@@ -2886,8 +2903,8 @@ fn frame_scene_camera(
     // camera agree by construction rather than by both assuming a zero origin.
     let Some(cam) = vd_client_harness::camera::fit_camera_to_scene(
         &scene,
-        CAPTURE_W as usize,
-        CAPTURE_H as usize,
+        capture_grid().x as usize,
+        capture_grid().y as usize,
     ) else {
         return; // empty scene (or degenerate viewport) → keep the follow camera
     };
@@ -3297,7 +3314,11 @@ struct RenderWorldSender(crossbeam_channel::Sender<Readback>);
 /// The headless capture app (no window): renders the scene + egui HUD into an Image, reads
 /// it back each frame, writes a PNG on a dev-control request.
 fn run_capture(handles: RenderHandles) {
-    tracing::info!("headless capture client starting ({CAPTURE_W}x{CAPTURE_H})");
+    tracing::info!(
+        "headless capture client starting ({}x{})",
+        capture_grid().x,
+        capture_grid().y
+    );
     let captures = handles
         .captures
         .expect("Capture mode requires a capture channel");
@@ -3474,7 +3495,7 @@ fn setup_capture(
     // that grid ÷ s. The probe takes the picture's path exactly — a display-size target whose top-left
     // grid its main pass draws, the same projection (the display's shape) and the same jitter — and
     // its file keeps the grid, the render picture's meter.
-    let grid = UVec2::new(CAPTURE_W, CAPTURE_H);
+    let grid = capture_grid();
     let display = render_measure.capture_display(grid);
     let size = Extent3d {
         width: display.x,
@@ -3531,15 +3552,15 @@ fn setup_capture(
     // the probe, with a copier of its own.
     if render_measure.temporal {
         let mut render_image =
-            Image::new_target_texture(CAPTURE_W, CAPTURE_H, TextureFormat::bevy_default(), None);
+            Image::new_target_texture(grid.x, grid.y, TextureFormat::bevy_default(), None);
         render_image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let render_handle = images.add(render_image);
         commands.insert_resource(render_picture::RenderPictureImage(render_handle.clone()));
         commands.spawn(ImageCopier::new(
             render_handle,
             Extent3d {
-                width: CAPTURE_W,
-                height: CAPTURE_H,
+                width: grid.x,
+                height: grid.y,
                 ..default()
             },
             &render_device,
@@ -3919,7 +3940,7 @@ fn serve_captures(
                         probe_image.as_ref(),
                         &data,
                         false,
-                        Some(UVec2::new(CAPTURE_W, CAPTURE_H)),
+                        Some(capture_grid()),
                     ),
                     None => Ok(()),
                 }
@@ -3963,9 +3984,14 @@ fn write_motion_file(path: &std::path::Path, raw: &[u8], copied: Extent3d) -> Re
     }
     let padded_row =
         RenderDevice::align_copy_bytes_per_row(copied.width as usize * MOTION_TEXEL_BYTES);
-    let picture =
-        MotionPicture::from_padded_window(CAPTURE_W, CAPTURE_H, copied.height, padded_row, raw)
-            .ok_or_else(|| "the motion readback does not hold the render grid".to_owned())?;
+    let picture = MotionPicture::from_padded_window(
+        capture_grid().x,
+        capture_grid().y,
+        copied.height,
+        padded_row,
+        raw,
+    )
+    .ok_or_else(|| "the motion readback does not hold the render grid".to_owned())?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

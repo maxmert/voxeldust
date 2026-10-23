@@ -44,6 +44,12 @@ const SKY_ENV_PX_ENV: &str = "VD_SKY_ENV_PX";
 /// either size, and the water reads the map through its GGX lobe at the sea's roughness (perceptual ~0.45), many texels
 /// wide at both; 128 is not taken while the water's reflection is unjudged in a picture.
 const ENV_MAP_PX: u32 = 256;
+/// ★ THE AIR'S MARCH, STEPS A PIXEL (ruling B126, 2026-10-23; the engine's own default is 16): the sky pass and the air's
+/// once-a-pixel march (`sky_air.wgsl`) integrate each pixel's air in this many steps. MEASURED on the window's path at a
+/// full Retina screen (3194 × 1791 display, the 0.67 scale, this M4): the sky pass 5.95 ms at 16 steps, 4.33 at 12, 2.96 at
+/// 8; at 8 the upper sky stands 5–7 levels darker (the march's own error over the air's whole height), the hazed ground
+/// about one level. The owner, on the pictures side by side: *"I don't see the difference, so keep most performant"*.
+const SKY_MARCH_STEPS: u32 = 8;
 /// `VD_SKY_ENV_REFRESH=always`: the sky-light map drawn and filtered every frame (the engine's own way), for a run that
 /// measures [`SkyLightRefresh`] against it.
 const SKY_ENV_REFRESH_ENV: &str = "VD_SKY_ENV_REFRESH";
@@ -463,6 +469,7 @@ pub(crate) fn sync_sky(
                         // THE TEMPORAL PATH (T2): the points pass draws the sun's disc after the
                         // reconstruction, so the sky pass adds none (the vendored fifth change).
                         sun_disk_on_sky: !render_measure.temporal,
+                        sky_max_samples: SKY_MARCH_STEPS,
                         ..default()
                     },
                     AtmosphereEnvironmentMapLight {

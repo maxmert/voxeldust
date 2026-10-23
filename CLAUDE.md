@@ -592,6 +592,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     nearer moves; a nearer cut measured costly at the ground for no picture there); OPEN: from orbit the far rung-12 ring
     reads the 128 m tiles over the whole disc, so over unsolved ground the view stands on the rows and never completes (as
     before B124) — the advance calculation (B86 item 6) or a completeness rule, the owner's word owed.
+    ★ B126 (2026-10-23, the owner on the sky's step counts side by side: "I don't see the difference, so keep most
+    performant"): THE AIR IS MARCHED IN EIGHT STEPS A PIXEL (`vd_client_render::sky::SKY_MARCH_STEPS`; 5.95 → 2.96 ms at a
+    full Retina screen on this M4; the upper sky 5–7 levels darker); the frozen references re-frozen at the next picture
+    gate on the owner's word.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
