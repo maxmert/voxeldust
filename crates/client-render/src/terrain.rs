@@ -57,8 +57,8 @@ use vd_client::chunks::{
     geometry_from, geometry_with, oct_encode, ruler_on_surface,
 };
 use vd_client::ladder_view::{
-    AskBound, AskRate, Column, LadderView, ShadowReach, WantedSet, band_table, rung_for_distance,
-    switch_m,
+    AskBound, AskRate, Column, LadderView, ShadowReach, WantedSet, band_table, reference_switch_m,
+    rung_for_distance,
 };
 use vd_client::motion::{DrawnPlacement, RealmStep};
 use vd_client::realm_scene::{BoxShape, RealmBox, RealmScene};
@@ -157,6 +157,12 @@ pub struct TerrainConfig {
     /// lighting there divides by a near-zero view angle and reads a normal's error a
     /// hundredfold — while every near stand stayed within one level. Default `EXACT_NORMAL_RUNG`.
     pub exact_normal_rung: u8,
+    /// ★ THE DETAIL MAP (ruling B124, `vd_client::detail`): each drawn piece shades with its footprint's map; off
+    /// (`VD_TERRAIN_DETAIL=0`, a measurement) every piece shades with its vertices — the geometry's rule stays.
+    pub detail: bool,
+    /// ★ THE DETAIL ATLAS'S PAGES ([`crate::detail::DETAIL_PAGES`]; `VD_TERRAIN_DETAIL_PAGES` for a measurement), each
+    /// [`crate::detail::SLOTS_PER_PAGE`] slots.
+    pub detail_pages: u32,
     /// THE FAR-RUNG SPLAT (D8-8's LOOK measurement, `VD_TERRAIN_SPLATS=<rung>`): from this rung
     /// up a chunk is drawn as one camera-facing square per surface vertex, one cell wide, with
     /// the vertex's own normal, morph and radial — the ladder's own voxels drawn as splats instead
@@ -338,6 +344,8 @@ const SHADOW_RECEIVE_ENV: &str = "VD_TERRAIN_SHADOW_RECEIVE";
 
 /// The environment switches of the shadow's shape.
 const SHADOW_REACH_ENV: &str = "VD_TERRAIN_SHADOW_REACH_RUNG";
+const DETAIL_ENV: &str = "VD_TERRAIN_DETAIL";
+const DETAIL_PAGES_ENV: &str = "VD_TERRAIN_DETAIL_PAGES";
 const SHADOW_CASCADES_ENV: &str = "VD_TERRAIN_SHADOW_CASCADES";
 const SHADOW_MAP_ENV: &str = "VD_TERRAIN_SHADOW_MAP";
 /// The engine's own default width of a cascade's map, in pixels.
@@ -424,6 +432,8 @@ impl TerrainConfig {
             harvest_per_frame: env_or(HARVEST_PER_FRAME_ENV, HARVEST_PER_FRAME),
             harvest_bytes_per_frame: env_or(HARVEST_BYTES_ENV, HARVEST_BYTES_PER_FRAME),
             exact_normal_rung: EXACT_NORMAL_RUNG,
+            detail: env_on(DETAIL_ENV),
+            detail_pages: env_or(DETAIL_PAGES_ENV, crate::detail::DETAIL_PAGES),
             splat_rung: std::env::var(SPLAT_ENV)
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok()),
@@ -495,6 +505,13 @@ const WORK_STAMP_GAP: &str = "stamp_gap";
 /// ★ THE REQUEST PASS (ruling B22 step 2): every wanted chunk not yet resident asked again at its
 /// priority, every frame — named apart from the release passes.
 const WORK_REQUEST: &str = "request";
+/// ★ THE HARVEST (the speed work, 2026-10-22): the finished chunks taken from the builders and made drawable this frame.
+const WORK_HARVEST: &str = "harvest";
+/// ★ THE OPEN QUARTERS (the speed work, 2026-10-22; [`open_quarters`]): the coarser chunks over wanted chunks still
+/// building, their quarters opened.
+const WORK_QUARTERS: &str = "quarters";
+/// ★ THE WAVES' BLOCK (the speed work, 2026-10-22): the sea's wave rows written for the frame, inside the placement.
+const WORK_WAVES: &str = "waves";
 
 /// ★ HOW LONG A DEV TOOL'S READ KEEPS THE STAMP'S HEAVY HALF ON, in seconds: a quarter of one
 /// (ruling B22 step 2, the design's lever E8(d)). The heavy half — the band's gap walks over every
@@ -1683,7 +1700,7 @@ const FIRST_CHUNK_KEY: ChunkKey = ChunkKey {
 /// shadows, no casters, or a zero step): every chunk may then ask for a caster, as before.
 fn shadow_reach(config: &TerrainConfig, sun_tan_i: Option<f32>) -> Option<ShadowReach> {
     (config.shadows && config.shadow_cast && config.shadow_coarse_step > 0).then(|| ShadowReach {
-        reach_m: switch_m(config.shadow_reach_rung),
+        reach_m: reference_switch_m(config.shadow_reach_rung),
         tan_i: f64::from(sun_tan_i.unwrap_or(SHADOW_BIAS_TAN_CAP)),
         coarse_step: config.shadow_coarse_step,
     })
@@ -1906,6 +1923,9 @@ pub struct Terrain {
     /// terrain material of that realm binds, and this frame's bytes, which the render world
     /// writes into it in its prepare stage.
     band_tables: BTreeMap<RealmId, BandTableGpu>,
+    /// ★ THE DETAIL ATLAS (ruling B124, [`crate::detail`]): the slots every drawn piece's detail map is leased into; made
+    /// its arrays by a startup system once the engine's images exist.
+    pub(crate) detail: crate::detail::DetailAtlas,
     /// ★ How many drawn chunks each realm leaves out of the picture (ruling B89), as its last set judged them.
     hidden_drawn: BTreeMap<RealmId, u64>,
     /// ★ THE STALLED FRAME'S INSTRUMENT (ruling B89, the owner: "I see freezes from time to time"): when this system
@@ -2080,6 +2100,11 @@ pub struct Terrain {
     /// ★ THE DESCENTS BY REALM since the start (the speed work, 2026-10-22): how many landed and the builders' time on them,
     /// in nanoseconds; logged with the landings.
     descents_by_realm: BTreeMap<RealmId, (u64, u64, usize, u64)>,
+    /// What the last release walk left, by realm (its ladder's wanted sequence, its change count after the walk): a realm
+    /// that finds the same, with no stand-in anywhere, is not walked.
+    release_walked: BTreeMap<RealmId, (u64, u64)>,
+    /// The landing's stand-in census since it was last logged, per rung (logged with the landings).
+    landing_census: BTreeMap<u8, [u64; 4]>,
     /// Chunks built and dropped at the harvest, no longer wanted when they landed, since the start (the landing log's).
     dropped: u64,
 }
@@ -2124,6 +2149,7 @@ impl Terrain {
             shadow_bytes: 0,
             ladders: BTreeMap::new(),
             band_tables: BTreeMap::new(),
+            detail: crate::detail::DetailAtlas::new(config.detail_pages),
             hidden_drawn: BTreeMap::new(),
             last_started: None,
             last_frame: FrameNote::default(),
@@ -2177,6 +2203,8 @@ impl Terrain {
             landings: [0; 4],
             quartered: BTreeSet::new(),
             descents_by_realm: BTreeMap::new(),
+            release_walked: BTreeMap::new(),
+            landing_census: BTreeMap::new(),
             dropped: 0,
             landings_logged_s: 0.0,
         }
@@ -2454,6 +2482,7 @@ impl Terrain {
                         ),
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
+                        self.detail.arrays(),
                     )
                     .with_census_step(self.config.census_control_rung == Some(rung)),
                 })
@@ -2498,6 +2527,7 @@ impl Terrain {
                         ),
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
+                        self.detail.arrays(),
                     ),
                 })
             })
@@ -2560,6 +2590,7 @@ impl Terrain {
                         (vd_client::chunks::sink_m(body, rung), 0.0),
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
+                        self.detail.arrays(),
                     )
                     .into_light_caster(bound_m),
                 })
@@ -2801,6 +2832,12 @@ fn geometry_part(
             pick(&geometry.quarters, &kept)
         },
         radials: pick(&geometry.radials, &kept),
+        detail_uv: if geometry.detail_uv.is_empty() {
+            Vec::new()
+        } else {
+            pick(&geometry.detail_uv, &kept)
+        },
+        detail: geometry.detail.clone(),
         triangles,
         skirt_start: kept.len() as u32,
         field_level: geometry.field_level,
@@ -2893,6 +2930,13 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
     terrain.quartered = quartered;
 }
 
+/// ★ THE DETAIL MAP'S WORDS AS THE MESH CARRIES THEM (`super::ATTRIBUTE_DETAIL`, ruling B124): each vertex's place on the
+/// map, the piece's slot, and one.
+fn detail_words(uv: &[[u16; 2]], slot: u32) -> bevy::mesh::VertexAttributeValues {
+    let slot = u16::try_from(slot).unwrap_or(u16::MAX);
+    bevy::mesh::VertexAttributeValues::Uint16x4(uv.iter().map(|p| [p[0], p[1], slot, 1]).collect())
+}
+
 /// ★ THE QUARTERS AS THE MESH CARRIES THEM (`super::ATTRIBUTE_QUARTER`): each vertex's two halves as bytes, nought or full.
 fn quarter_bytes(quarters: &[u8]) -> bevy::mesh::VertexAttributeValues {
     bevy::mesh::VertexAttributeValues::Unorm8x4(
@@ -2912,6 +2956,7 @@ fn mesh_of(
     exact_normal_rung: u8,
     splat: bool,
     drawn: usize,
+    detail_slot: Option<u32>,
 ) -> Mesh {
     if splat {
         return splat_mesh_of(geometry, exact_normal_rung);
@@ -2938,6 +2983,14 @@ fn mesh_of(
     // ★ THE QUARTERS (the speed work, 2026-10-22): which finer column each vertex stands over.
     if geometry.quarters.len() == geometry.vertices.len() {
         mesh.insert_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&geometry.quarters));
+    }
+    // ★ THE DETAIL MAP (ruling B124): each vertex's place on its piece's map and the piece's slot in the atlas.
+    if let Some(slot) = detail_slot.filter(|_| geometry.detail_uv.len() == geometry.vertices.len())
+    {
+        mesh.insert_attribute(
+            super::ATTRIBUTE_DETAIL,
+            detail_words(&geometry.detail_uv, slot),
+        );
     }
     // THE NORMAL BY RUNG (ruling V18, `TerrainConfig::exact_normal_rung`): the worker's packed
     // four bytes on the near rungs, the engine's twelve on the far ones; nothing is packed here
@@ -3204,6 +3257,8 @@ pub(crate) fn sync_terrain(
 ) {
     // Every frame this system runs (M8-2a; refutation T-15: counted only under a body before).
     terrain.frames += 1;
+    // ★ THE DETAIL MAPS LEASED LAST FRAME were extracted with it (ruling B124): this frame's list starts empty.
+    terrain.detail.pending.clear();
     terrain
         .frame_meter
         .frames
@@ -3810,7 +3865,27 @@ pub(crate) fn sync_terrain(
     // footprint is still building (coarse before fine, SL8). Then ask for what is wanted and not
     // held, in the wanted set's own order: the coarsest ring first.
     let release_started = std::time::Instant::now();
-    let held: Vec<(RealmId, ChunkKey)> = terrain.entities.keys().copied().collect();
+    // ★ A REALM WHERE NOTHING MOVED RELEASES NOTHING (the speed work, 2026-10-22): the release passes read each realm's
+    // wanted set and its lane (residency, jobs, casters — every change of which moves the realm's change count), and the
+    // stand-ins' clocks; a realm whose wanted set and count are as the last walk left them, with no stand-in anywhere, would
+    // release nothing (the walk's own releases leave it at a fixpoint: a released chunk is no wanted chunk, so no other
+    // chunk's hold changes), so its chunks are not walked. MEASURED before: a still eye paid 3.1 ms a frame for this walk
+    // over every held chunk, the far planets' rows moving each frame.
+    let release_prints: BTreeMap<RealmId, (u64, u64)> = terrain
+        .ladders
+        .iter()
+        .map(|(realm, ladder)| (*realm, (ladder.wanted_seq, terrain.lane.changes_of(*realm))))
+        .collect();
+    let release_still: BTreeSet<RealmId> =
+        if terrain.drawn_stand_ins.is_empty() & terrain.stand_ins.is_empty() {
+            release_prints
+                .iter()
+                .filter(|(realm, print)| terrain.release_walked.get(*realm) == Some(*print))
+                .map(|(realm, _)| *realm)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
     // ★ THE BOARDING INSTRUMENT (2026-09-14): how many DRAWN chunks each realm loses this frame.
     let mut released_count: BTreeMap<RealmId, u64> = BTreeMap::new();
     let unwant = {
@@ -3828,28 +3903,39 @@ pub(crate) fn sync_terrain(
             awaiting_stand_in,
             drawn_stand_ins,
             frame_ticks,
+            release_walked,
             ..
         } = &mut *terrain;
         let now_ticks = *frame_ticks;
         let mut unwant: Vec<(RealmId, ChunkKey)> = Vec::new();
-        for (realm, key) in held {
-            let wanted = ladders.get(&realm).map(|l| &l.wanted);
-            // ★ A STAND-IN STAYS until it has sunk under its finer ground: uncovered, or covered and
-            // still within its sink's ramp (`vd_client::stand_in`).
-            let sinking = entities.get(&(realm, key)).is_some_and(|d| {
-                vd_client::arrival::tag_stand_in(d.tag)
+        // ★ DECIDED ON THE HELD CHUNKS THEMSELVES, THEN RELEASED (the speed work, 2026-10-22): each chunk's tag read where
+        // the walk stands, never looked up again; a released chunk is no wanted chunk, so no later chunk's hold reads it.
+        let releasing: Vec<(RealmId, ChunkKey)> = entities
+            .iter()
+            .filter(|((realm, _), _)| !release_still.contains(realm))
+            .filter(|((realm, key), d)| {
+                let wanted = ladders.get(realm).map(|l| &l.wanted);
+                // ★ A STAND-IN STAYS until it has sunk under its finer ground: uncovered, or covered and
+                // still within its sink's ramp (`vd_client::stand_in`).
+                let sinking = vd_client::arrival::tag_stand_in(d.tag)
                     & (vd_client::arrival::sink_weight(
                         now_ticks,
                         d.tag,
                         vd_client::arrival::ramp_ticks(),
-                    ) < 1.0)
-            });
-            let keep = sinking
-                || wanted.is_some_and(|w| {
-                    w.contains(key)
-                        || w.overlapping_missing(Column::of(key), &|k| lane.is_resident(realm, k))
-                });
-            if !keep {
+                    ) < 1.0);
+                let keep = sinking
+                    || wanted.is_some_and(|w| {
+                        w.contains(*key)
+                            || w.overlapping_missing(Column::of(*key), &|k| {
+                                lane.is_resident(*realm, k)
+                            })
+                    });
+                !keep
+            })
+            .map(|(held, _)| *held)
+            .collect();
+        for (realm, key) in releasing {
+            {
                 lane.release(realm, key);
                 drawn_stand_ins.remove(&(realm, key));
                 if let Some(drawn) = entities.remove(&(realm, key)) {
@@ -3876,13 +3962,22 @@ pub(crate) fn sync_terrain(
         }
         // THE LADDER COMES TO WANT A KEY HELD AS A CASTER: the caster is dropped and released, so
         // the request below rebuilds the key as a drawn chunk (which casts itself while wanted).
-        for (realm, ladder) in ladders.iter() {
-            for key in ladder.wanted.keys.iter() {
-                if let Some(c) = shadow_casters.remove(&(*realm, *key)) {
-                    commands.entity(c.entity).despawn();
-                    *shadow_bytes -= c.bytes;
-                    lane.release(*realm, *key);
-                }
+        // ★ READ FROM THE CASTERS' SIDE (the speed work, 2026-10-22): the casters a wanted set holds, found by asking each
+        // caster whether it is wanted — the same casters as asking each wanted key whether it is a caster, and there are
+        // few casters against thousands of wanted keys. MEASURED before: a lookup per wanted chunk, every frame in flight.
+        let wanted_casters: Vec<(RealmId, ChunkKey)> = shadow_casters
+            .keys()
+            .filter(|(realm, key)| {
+                !release_still.contains(realm)
+                    && ladders.get(realm).is_some_and(|l| l.wanted.contains(*key))
+            })
+            .copied()
+            .collect();
+        for (realm, key) in wanted_casters {
+            if let Some(c) = shadow_casters.remove(&(realm, key)) {
+                commands.entity(c.entity).despawn();
+                *shadow_bytes -= c.bytes;
+                lane.release(realm, key);
             }
         }
         // ★ THE COVER SWITCH (the own-height stand-in): a drawn stand-in whose own arrival is done and
@@ -3929,7 +4024,11 @@ pub(crate) fn sync_terrain(
         // A chunk still BUILDING that is no longer wanted is withdrawn from the workers (nothing is
         // drawn for it, so no hold): a moving eye leaves no stale job in the queue. A coarse
         // caster still wanted is not.
-        for (realm, key) in lane.pending_all() {
+        for (realm, key) in lane
+            .pending_all()
+            .into_iter()
+            .filter(|(realm, _)| !release_still.contains(realm))
+        {
             let wanted = ladders.get(&realm).is_some_and(|l| l.wanted.contains(key))
                 || shadow_wanted.contains_key(&(realm, key))
                 || stand_ins.contains(&(realm, key));
@@ -3937,6 +4036,10 @@ pub(crate) fn sync_terrain(
                 lane.release(realm, key);
             }
         }
+        *release_walked = ladders
+            .iter()
+            .map(|(realm, ladder)| (*realm, (ladder.wanted_seq, lane.changes_of(*realm))))
+            .collect();
         // Every wanted chunk not yet resident is asked for at its priority — a job already
         // waiting moves to this frame's priority (the eye moved; its class may have changed).
         // ★ TIMED APART (ruling B22 step 2): the request pass is named `request`, the release
@@ -3997,7 +4100,13 @@ pub(crate) fn sync_terrain(
                         .then(|| vd_client::stand_in::stand_in_for(&grounded, *key, rungs))
                         .flatten();
                     match stand_in {
-                        None => lane.request(*realm, *key, ladder.wanted.priority_of(index, *key)),
+                        None => {
+                            lane.request_absent(
+                                *realm,
+                                *key,
+                                ladder.wanted.priority_of(index, *key),
+                            );
+                        }
                         Some(col) => {
                             *awaiting_stand_in += 1;
                             asked.insert((*realm, col));
@@ -4295,6 +4404,7 @@ pub(crate) fn sync_terrain(
     let harvest_bytes = terrain.config.harvest_bytes_per_frame;
     let split_draws = terrain.config.split_draws;
     let thin = terrain.config.thin;
+    let detail_on = terrain.config.detail;
     // THE UPLOAD's cost on the main thread (M8-2a): the mesh conversion, the asset, the entity —
     // per harvested chunk, so the harvest's own wall is named in milliseconds.
     let harvest_started = std::time::Instant::now();
@@ -4337,6 +4447,7 @@ pub(crate) fn sync_terrain(
                 exact_normal_rung,
                 false,
                 ready.geometry.triangles.len(),
+                None,
             );
             let bytes = mesh_bytes(&built);
             let mesh = meshes.add(built);
@@ -4391,6 +4502,14 @@ pub(crate) fn sync_terrain(
         let splat = splat_rung.is_some_and(|r| key.rung >= r);
         // THE DRAW-COUNT ABLATIONS (measurement switches; see `TerrainConfig::split_draws`).
         let ablate = (split_draws > 1 || thin > 1) && !flat && !splat;
+        // ★ THE DETAIL MAP'S SLOT (ruling B124): leased for a piece with a map and ground to draw; the entity holds it.
+        let detail_lease = ready
+            .geometry
+            .detail
+            .as_ref()
+            .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
+            .and_then(|map| terrain.detail.lease(map));
+        let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
         let part_of = |part: usize| {
             let piece = geometry_part(&ready.geometry, part, split_draws, thin);
             mesh_of(
@@ -4399,6 +4518,7 @@ pub(crate) fn sync_terrain(
                 exact_normal_rung,
                 false,
                 piece.triangles.len(),
+                detail_slot,
             )
         };
         // ★ THE SEA DRAWN OVER THE CHUNK (slice S1): its deep floor, the last `floor_cut` triangles, is left out of the
@@ -4419,6 +4539,7 @@ pub(crate) fn sync_terrain(
                 exact_normal_rung,
                 splat,
                 ground_drawn,
+                detail_slot,
             )
         };
         let bytes = mesh_bytes(&built);
@@ -4538,6 +4659,9 @@ pub(crate) fn sync_terrain(
                     bounds,
                     bevy::mesh::MeshTag(stamp),
                 ));
+                if let Some(lease) = detail_lease {
+                    commands.entity(entity).insert(lease);
+                }
                 if born_hidden || hide_rung.is_some_and(|r| key.rung >= r) {
                     commands.entity(entity).insert(Visibility::Hidden);
                 }
@@ -4679,21 +4803,38 @@ pub(crate) fn sync_terrain(
             }
         }
     }
-    terrain.harvest_nanos += harvest_started.elapsed().as_nanos() as u64;
+    let work_harvest = harvest_started.elapsed();
+    terrain.harvest_nanos += work_harvest.as_nanos() as u64;
+    terrain.note_work(WORK_HARVEST, work_harvest, 1, now_s);
+    let quarters_started = std::time::Instant::now();
     open_quarters(&mut terrain, &mut commands);
+    terrain.note_work(WORK_QUARTERS, quarters_started.elapsed(), 1, now_s);
     terrain.last_frame = FrameNote {
         work_ms: frame_started.elapsed().as_secs_f64() * 1e3,
         harvested: harvested_now,
         released: released_now,
         descents: descents_landed,
     };
-    if landing_census.values().any(|row| row[1] > 0) {
+    // ★ SUMMED AND LOGGED ONCE A SECOND (the speed work, 2026-10-22): in flight the frames that land a chunk with no
+    // next-rung chunk under it are most frames, and the census written each of them was a frame's formatting and I/O.
+    for (rung, row) in landing_census {
+        let sum = terrain.landing_census.entry(rung).or_insert([0; 4]);
+        let mut i = 0;
+        while i < 4 {
+            sum[i] += row[i];
+            i += 1;
+        }
+    }
+    if (now_s - terrain.landings_logged_s >= LANDINGS_LOG_S)
+        && terrain.landing_census.values().any(|row| row[1] > 0)
+    {
         tracing::info!(
             frame = terrain.frame_ticks,
-            census = ?landing_census,
-            "THE LANDING'S STAND-IN — per rung: [rose over a drawn next rung, rose with NO next-rung chunk \
-             drawn, entered whole, the morph fallbacks of the second kind]"
+            census = ?terrain.landing_census,
+            "THE LANDING'S STAND-IN since the last log — per rung: [rose over a drawn next rung, rose with NO next-rung \
+             chunk drawn, entered whole, the morph fallbacks of the second kind]"
         );
+        terrain.landing_census.clear();
     }
     if now_s - terrain.landings_logged_s >= LANDINGS_LOG_S {
         terrain.landings_logged_s = now_s;
@@ -4709,6 +4850,12 @@ pub(crate) fn sync_terrain(
             ?descents,
             "THE DESCENTS since the start, by realm: how many landed, the builders' milliseconds on them, the last one's \
              provisional spans and the view's span reads"
+        );
+        tracing::info!(
+            held = terrain.detail.held(),
+            capacity = terrain.detail.capacity,
+            refused = terrain.detail.refused,
+            "THE DETAIL ATLAS (ruling B124): slots held now, of the atlas's, and pieces that found no slot since the start"
         );
         tracing::info!(
             late,
@@ -4825,7 +4972,8 @@ pub(crate) fn sync_terrain(
             // off there and on again the moment ground can stand inside the reach; on foot and in
             // the air under 3.5 km nothing changes. The ground stands over the ladder's radius by
             // at most its drawn range's top (ruling B55), so the test reads the eye's height less that.
-            let shadow_reach_m = f64::from(switch_m(terrain.config.shadow_reach_rung) as f32);
+            let shadow_reach_m =
+                f64::from(reference_switch_m(terrain.config.shadow_reach_rung) as f32);
             let ground_within_reach = with_bodies.iter().any(|eb| {
                 let over_floor_m = DVec3::from_array(eb.eye).length() - eb.body.ladder().radius_m();
                 over_floor_m - eb.body.ground_range_m().1 <= shadow_reach_m
@@ -4848,7 +4996,7 @@ pub(crate) fn sync_terrain(
                         .next()
                         .map_or_else(|| sun_lux(&bevy::camera::Exposure::default()), sun_lux);
                     // THE SHADOW (M8-L): the sun casts one, over the two nearest rings.
-                    let reach_m = switch_m(terrain.config.shadow_reach_rung) as f32;
+                    let reach_m = reference_switch_m(terrain.config.shadow_reach_rung) as f32;
                     // The map's width is an engine resource; set with the sun.
                     commands.insert_resource(bevy::light::DirectionalLightShadowMap {
                         size: terrain.config.shadow_map_px as usize,
@@ -5437,6 +5585,36 @@ pub(crate) fn sync_terrain(
     }
 }
 
+/// What a placement walk counted of one realm's chunks, for the stamp ([`place_chunks`]): the nearest and farthest drawn
+/// chunk, how many were placed, the first of them, and every chunk the walk met.
+#[derive(Clone, Copy)]
+pub(crate) struct PlaceWalk {
+    nearest: f64,
+    farthest: f64,
+    placed: u32,
+    first: Option<(RealmId, [f64; 3], DVec3)>,
+    placements: u64,
+}
+
+impl PlaceWalk {
+    fn new() -> PlaceWalk {
+        PlaceWalk {
+            nearest: f64::INFINITY,
+            farthest: 0.0,
+            placed: 0,
+            first: None,
+            placements: 0,
+        }
+    }
+}
+
+/// A realm as the last placement left it: its row, its change count, and its walk's numbers.
+pub(crate) struct PlaceRealm {
+    row: (DVec3, DQuat),
+    changes: u64,
+    walk: PlaceWalk,
+}
+
 /// A chunk's origin in its realm's frame, kept on the entity so its transform can be re-derived
 /// every frame from the row without the lane.
 #[derive(Component)]
@@ -5671,6 +5849,7 @@ pub(crate) fn place_chunks(
     mut sky_turn: ResMut<crate::reconstruction::SkyTurn>,
     pipelines: Option<Res<crate::pipeline_meter::PipelineMeter>>,
     sun: Query<&Transform, (With<TerrainSun>, Without<TerrainChunk>)>,
+    mut last_place: Local<BTreeMap<RealmId, PlaceRealm>>,
 ) {
     let place_started = std::time::Instant::now();
     // ★ THE DIRECTION TO THE SUN (ruling B109): the sea's vertex stage reads it off the band table's last row.
@@ -5734,6 +5913,7 @@ pub(crate) fn place_chunks(
     // a ground, and the walk stays within the bodies drawn (SL9).
     // ★ THE UNIVERSE'S SECOND (slice S3; ruling T3): the waves move on the clock every client shares.
     let wave_s = snap.universe_seconds(now_s);
+    let mut waves_ns = 0u64;
     {
         let Terrain {
             band_tables,
@@ -5769,9 +5949,11 @@ pub(crate) fn place_chunks(
                     .and_then(|a| a.wind().map(AsRef::as_ref));
                 let (_, wind_planet) =
                     vd_client::chunks::sea_wind_at(wind, eye_planet.normalize_or_zero());
+                let waves_started = std::time::Instant::now();
                 table
                     .words
                     .set_waves(bands.block_rows(facing, eye_planet, t_s, wind_planet));
+                waves_ns += waves_started.elapsed().as_nanos() as u64;
             }
             let now = DrawnPlacement { centre, facing };
             let last = last_placements
@@ -5799,8 +5981,26 @@ pub(crate) fn place_chunks(
     // marks the chunk changed whatever its value, and the engine then re-sends it to the GPU.
     let mut placements = 0u64;
     let mut placements_moved = 0u64;
-    for (chunk, origin, twin, caster, mut transform) in &mut chunks {
+    // ★ A STILL PICTURE PLACES NOTHING (the speed work, 2026-10-22): a chunk's place is its realm's row and its own origin,
+    // so with every row as last frame's and no chunk new or given a new origin since, every transform already holds its
+    // value; the walk runs only for a stamp's reader (its nearest and farthest). MEASURED before: a still eye paid 2.2 ms a
+    // frame here (the capture's twins included).
+    let still: BTreeSet<RealmId> = rows
+        .iter()
+        .filter(|(realm, row)| {
+            last_place.get(*realm).is_some_and(|last| {
+                (last.row == **row) & (last.changes == terrain.lane.changes_of(**realm))
+            })
+        })
+        .map(|(realm, _)| *realm)
+        .collect();
+    let mut walks: BTreeMap<RealmId, PlaceWalk> = BTreeMap::new();
+    for (chunk, origin, twin, caster, mut transform) in chunks
+        .iter_mut()
+        .filter(|(chunk, ..)| !still.contains(&chunk.realm))
+    {
         if let Some((centre, facing)) = rows.get(&chunk.realm) {
+            let walk = walks.entry(chunk.realm).or_insert_with(PlaceWalk::new);
             let o = DVec3::new(origin.0[0], origin.0[1], origin.0[2]);
             let p = *centre + *facing * o;
             let translation = Vec3::new(p.x as f32, p.y as f32, p.z as f32);
@@ -5814,7 +6014,7 @@ pub(crate) fn place_chunks(
             // component marks it changed whatever the value, and the engine then propagates,
             // re-extracts and re-uploads the chunk. An equal value is left alone, so the GPU
             // receives the same bits and a still eye re-sends nothing.
-            placements += 1;
+            walk.placements += 1;
             if transform.translation != translation || transform.rotation != rotation {
                 placements_moved += 1;
                 transform.translation = translation;
@@ -5823,16 +6023,49 @@ pub(crate) fn place_chunks(
             // The twins ride the same rows but are not counted twice; the casters ride them and
             // are not counted at all (the sun's, not the picture's).
             if twin.is_none() && caster.is_none() {
-                nearest = nearest.min(p.length());
-                farthest = farthest.max(p.length());
-                placed += 1;
-                if first.is_none() {
-                    first = Some((chunk.realm, origin.0, p));
+                walk.nearest = walk.nearest.min(p.length());
+                walk.farthest = walk.farthest.max(p.length());
+                walk.placed += 1;
+                if walk.first.is_none() {
+                    walk.first = Some((chunk.realm, origin.0, p));
                 }
             }
         }
     }
+    // ★ A STILL REALM PLACES NOTHING (the speed work, 2026-10-22): a chunk's place is its realm's row and its own origin,
+    // and every chunk landed, rebuilt or let go moves its realm's change count, so a realm whose row and count are as last
+    // frame's already holds every transform's value — its numbers are the last walk's. MEASURED before: a still eye paid
+    // 2.2 ms a frame here, the far planets' rows moving each frame.
+    for (realm, row) in &rows {
+        let walk = if still.contains(realm) {
+            last_place
+                .get(realm)
+                .map_or_else(PlaceWalk::new, |last| last.walk)
+        } else {
+            walks.remove(realm).unwrap_or_else(PlaceWalk::new)
+        };
+        nearest = nearest.min(walk.nearest);
+        farthest = farthest.max(walk.farthest);
+        placed += walk.placed;
+        placements += walk.placements;
+        first = first.or(walk.first);
+        last_place.insert(
+            *realm,
+            PlaceRealm {
+                row: *row,
+                changes: terrain.lane.changes_of(*realm),
+                walk,
+            },
+        );
+    }
+    last_place.retain(|realm, _| rows.contains_key(realm));
     terrain.note_work(WORK_PLACE, place_started.elapsed(), 1, now_s);
+    terrain.note_work(
+        WORK_WAVES,
+        std::time::Duration::from_nanos(waves_ns),
+        1,
+        now_s,
+    );
     if let Some(t) = &mut stamp {
         t.chunk_nearest_m = if placed > 0 { nearest } else { 0.0 };
         t.chunk_farthest_m = farthest;

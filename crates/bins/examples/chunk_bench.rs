@@ -935,6 +935,25 @@ fn main() {
         let mut vertices = 0usize;
         let step_census = args.iter().any(|a| a == "--step-census") && round + 1 == rounds;
         let mut steps: Vec<(u8, f64, f64, usize)> = Vec::new();
+        // ★ THE DETAIL MAPS (ruling B124): pieces with one, the distinct maps, their bytes, and the ground each fine level
+        // stood on.
+        let mut detail_pieces = 0usize;
+        let mut detail_maps: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut detail_grounds: BTreeMap<String, usize> = BTreeMap::new();
+        for (_, _, _, g) in &built {
+            if let Some(m) = g.as_ref().and_then(|g| g.detail.as_ref()) {
+                detail_pieces += 1;
+                detail_maps.insert(Arc::as_ptr(m) as usize, m.bytes());
+                *detail_grounds
+                    .entry(format!("{:?}", m.fine_ground))
+                    .or_insert(0) += 1;
+            }
+        }
+        println!(
+            "chunk_bench: round {round}: detail maps on {detail_pieces} pieces, {} distinct, {:.1} MB, fine grounds {detail_grounds:?}",
+            detail_maps.len(),
+            detail_maps.values().sum::<usize>() as f64 / 1e6
+        );
         last = built
             .into_iter()
             .map(|(_, key, nanos, g)| {

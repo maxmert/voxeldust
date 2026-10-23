@@ -156,6 +156,13 @@ pub struct ChunkGeometry {
     /// `qx + 2·qy`, which finer column the vertex stands over — the shader holds the vertex at its own height while the
     /// tag says that quarter's finer ground is not built.
     pub quarters: Vec<u8>,
+    /// ★ THE DETAIL MAP'S PLACE OF EACH VERTEX (ruling B124, [`crate::detail`]): the vertex's two face-axis coordinates in
+    /// the extractor's quanta (1/256 of a cell) past the halo's first column, `v + 256` — where the shader samples the
+    /// piece's map. Empty for a piece with no map.
+    pub detail_uv: Vec<[u16; 2]>,
+    /// ★ THE PIECE'S DETAIL MAP (ruling B124): its footprint's, shared by the pieces stacked over it; `None` at rung
+    /// nought, without a ground surface, or where the own level's columns are not held (the vertices' own shade then).
+    pub detail: Option<Arc<crate::detail::DetailMap>>,
     /// The extractor's triangles, unchanged.
     pub triangles: Vec<[u32; 3]>,
     /// Where the skirt vertices begin: every vertex before this index stands on the surface (one
@@ -847,6 +854,9 @@ pub struct ParentCache {
     newest: Mutex<BTreeMap<RealmId, Arc<ArtifactCache>>>,
     /// ★ AND EACH REALM'S PARENTING SLICES ([`ParentCache::set_parenting`]); a realm's `forget` drops them.
     parenting: Mutex<BTreeMap<RealmId, Arc<Vec<ParentSlices>>>>,
+    /// ★ AND THE DETAIL MAPS the same workers share (ruling B124, [`crate::detail::DetailCache`]); a realm's `forget`
+    /// drops them.
+    details: crate::detail::DetailCache,
 }
 
 /// A column of chunks, as the parenting list names it: its face, rung and indices along the face.
@@ -1106,6 +1116,7 @@ impl ParentCache {
             columns: ColumnCache::default(),
             newest: Mutex::new(BTreeMap::new()),
             parenting: Mutex::new(BTreeMap::new()),
+            details: crate::detail::DetailCache::default(),
         }
     }
 
@@ -1202,6 +1213,12 @@ impl ParentCache {
     #[must_use]
     pub fn columns(&self) -> &ColumnCache {
         &self.columns
+    }
+
+    /// The detail maps the workers share (ruling B124).
+    #[must_use]
+    pub fn details(&self) -> &crate::detail::DetailCache {
+        &self.details
     }
 
     /// Resize: the oldest leave when the new bound is smaller than what is held.
@@ -1398,6 +1415,7 @@ impl ParentCache {
             *store.epochs.entry(realm).or_insert(0) += 1;
         }
         self.columns.forget(realm);
+        self.details.forget(realm);
         self.newest
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1593,6 +1611,14 @@ pub fn vertex_quarter(v: [i16; 3]) -> u8 {
     u8::from(i32::from(v[0]) >= half) + 2 * u8::from(i32::from(v[1]) >= half)
 }
 
+/// ★ A VERTEX'S PLACE ON ITS PIECE'S DETAIL MAP (ruling B124): its two face-axis quanta past the halo's first column
+/// (`v + 256`, so the halo's `−1` reads nought) — the extractor's vertices stand in `[−256, 62·256]`.
+#[must_use]
+pub fn detail_uv_of(v: [i16; 3]) -> [u16; 2] {
+    let q = vd_terrain::VERTEX_QUANTUM;
+    [(i32::from(v[0]) + q) as u16, (i32::from(v[1]) + q) as u16]
+}
+
 /// THE PARENT HIT NEAREST A RADIUS along a vertex's radial: over the parents the vertex reads (none
 /// on the face seam, whose vertex reads the field from both faces alike), the radial's crossing
 /// with a parent triangle nearest `near_m`, with the parent's shade there; a tie goes to the lower.
@@ -1714,7 +1740,7 @@ pub fn field_of(
 /// ★ A NARROWER RIVER'S SHARE (slice W2; the one-volume revision §3.5 item 3) from the fine water map's answer at a
 /// vertex: the wet share at the rung where no water holds the cell whole — a river narrower than the level's cell, a
 /// TINT on the ground, never geometry (a whole water is the sheet's); nought beyond the fine levels.
-fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
+pub(crate) fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
     match water {
         vd_terrain::fine::read::FineWater::Held { level, wet }
             if level == vd_terrain::fine::stitch::MISSING =>
@@ -1858,6 +1884,14 @@ pub fn geometry_with(
         .column(realm, ground_id(artifact), body, read, key)?;
     let samples = sample_box_in(body, read, key, &column)?;
     let mut geometry = geometry_from(body, artifact, realm, key, &samples, parents)?;
+    // ★ THE DETAIL MAP (ruling B124): the footprint's, for a piece with ground to shade; a fine level that starts on a
+    // coarser ground than the piece's own builds the piece again once the finer ground lands (never a reason for the
+    // login's loading screen to wait).
+    if !geometry.vertices.is_empty() {
+        let start = crate::detail::fine_ground_of(body, artifact, key);
+        geometry.detail = parents.details().map(realm, body, artifact, key, start);
+        geometry.coarse |= start != crate::detail::FineGround::Whole;
+    }
     geometry.field_level = field.as_deref().map_or(NO_FIELD, |f| f.level());
     // ★ A FAR PIECE WAITS FOR THE FAR LAKES (ruling B116 part 2): built on a pyramid level before the list is folded in.
     geometry.far = geometry.field_level != NO_FIELD
@@ -1896,6 +1930,7 @@ pub fn geometry_from(
     let origin_m = [origin[0], origin[1], origin[2]];
     let mut vertices: Vec<[f32; 3]> = Vec::with_capacity(mesh.vertices.len());
     let mut quarters: Vec<u8> = Vec::with_capacity(mesh.vertices.len());
+    let mut detail_uv: Vec<[u16; 2]> = Vec::with_capacity(mesh.vertices.len());
     let mut morph: Vec<f32> = Vec::with_capacity(mesh.vertices.len());
     let mut radials: Vec<[f32; 3]> = Vec::with_capacity(mesh.vertices.len());
     let mut heights: Vec<f32> = Vec::with_capacity(mesh.vertices.len());
@@ -1964,6 +1999,7 @@ pub fn geometry_from(
     for v in &mesh.vertices {
         let p = vertex_position_m(body, samples, *v);
         quarters.push(vertex_quarter(*v));
+        detail_uv.push(detail_uv_of(*v));
         vertices.push([
             (p[0] - origin[0]) as f32,
             (p[1] - origin[1]) as f32,
@@ -2114,6 +2150,8 @@ pub fn geometry_from(
         surface,
         heights,
         quarters,
+        detail_uv,
+        detail: None,
         triangles: ground_triangles,
         radials,
         bounds: ([0.0; 3], [0.0; 3]),
@@ -2684,6 +2722,9 @@ fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
             if let Some(&q) = g.quarters.get(i) {
                 g.quarters.push(q);
             }
+            if let Some(&uv) = g.detail_uv.get(i) {
+                g.detail_uv.push(uv);
+            }
             bottoms[way][i] = new;
             new
         };
@@ -3008,6 +3049,8 @@ pub struct ChunkLane {
     /// asked, harvested, rebuilt or released. The engine walks a ladder's wanted set only when this or the set moved
     /// ([`ChunkLane::changes`]).
     changes: u64,
+    /// The change count by realm: what moved of one realm's ground ([`ChunkLane::changes_of`]).
+    realm_changes: BTreeMap<RealmId, u64>,
     /// The parent meshes the workers share.
     parents: Arc<ParentCache>,
 }
@@ -3039,6 +3082,7 @@ impl ChunkLane {
             upgrading: BTreeSet::new(),
             waiting_at: BTreeMap::new(),
             changes: 0,
+            realm_changes: BTreeMap::new(),
             empty_resident: BTreeMap::new(),
             parents: Arc::new(ParentCache::default()),
         }
@@ -3063,6 +3107,20 @@ impl ChunkLane {
     #[must_use]
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// ★ ONE REALM'S CHANGE COUNT (the speed work, 2026-10-22): [`ChunkLane::changes`] for the moves of that realm's
+    /// ground alone, so an engine walks again only the realms that moved (the far planets' rows move every frame, the
+    /// still eye's own ground not at all).
+    #[must_use]
+    pub fn changes_of(&self, realm: RealmId) -> u64 {
+        self.realm_changes.get(&realm).copied().unwrap_or(0)
+    }
+
+    /// Count `by` changes of `realm`'s ground, in the lane's count and the realm's own.
+    fn changed(&mut self, realm: RealmId, by: u64) {
+        self.changes += by;
+        *self.realm_changes.entry(realm).or_insert(0) += by;
     }
 
     pub fn take_empty(&mut self) -> Vec<(RealmId, ChunkKey, u32)> {
@@ -3167,7 +3225,7 @@ impl ChunkLane {
         if self.bodies.contains_key(&realm) | self.refused.contains(&realm) {
             return;
         }
-        self.changes += 1;
+        self.changed(realm, 1);
         if surface.generator != self.declared {
             self.counters.foreign_generator += 1;
             self.refused.insert(realm);
@@ -3218,7 +3276,7 @@ impl ChunkLane {
 
     /// Forget a realm: its body, its artifact and every chunk of it.
     pub fn forget(&mut self, realm: RealmId) {
-        self.changes += 1;
+        self.changed(realm, 1);
         self.bodies.remove(&realm);
         self.charters.remove(&realm);
         self.snow_lines.remove(&realm);
@@ -3237,7 +3295,7 @@ impl ChunkLane {
         if before == digest {
             return;
         }
-        self.changes += 1;
+        self.changed(realm, 1);
         match digest {
             Some(d) => {
                 self.expected.insert(realm, d);
@@ -3260,7 +3318,7 @@ impl ChunkLane {
 
     /// Drop every chunk of a realm — resident, building, and the parents — keeping its body.
     fn drop_chunks(&mut self, realm: RealmId) {
-        self.changes += 1;
+        self.changed(realm, 1);
         self.held.remove(&realm);
         self.parents.forget(realm);
         self.resident.retain(|(r, _)| *r != realm);
@@ -3287,7 +3345,7 @@ impl ChunkLane {
         if held == Some((cache.head, cache.epoch)) {
             return;
         }
-        self.changes += 1;
+        self.changed(realm, 1);
         let first = held.is_none_or(|(head, _)| head != cache.head);
         if first {
             let had = self.held.get(&realm).copied().unwrap_or(0) > 0;
@@ -3373,6 +3431,17 @@ impl ChunkLane {
     /// without a body or a key outside its ladder is refused and counted; a chunk already held or
     /// building is not queued twice. Any rung, beside any other (step 2).
     pub fn request(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
+        self.request_reading(realm, key, priority, true);
+    }
+
+    /// [`ChunkLane::request`] for a key the caller has just found not resident ([`ChunkLane::is_resident`]): the same
+    /// answer without the residency read again (the speed work, 2026-10-22: the engine's request walk reads it first).
+    pub fn request_absent(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
+        self.request_reading(realm, key, priority, false);
+    }
+
+    /// [`ChunkLane::request`], reading the residency (`check`) or taking the caller's word that the key is not resident.
+    fn request_reading(&mut self, realm: RealmId, key: ChunkKey, priority: u32, check: bool) {
         let Some(body) = self.bodies.get(&realm) else {
             self.counters.no_body += 1;
             return;
@@ -3381,7 +3450,7 @@ impl ChunkLane {
             self.counters.outside += 1;
             return;
         }
-        if self.resident.contains(&(realm, key)) {
+        if check && self.resident.contains(&(realm, key)) {
             return;
         }
         // ★ A RE-REQUEST RE-KEYS A WAITING JOB ONLY WHEN ITS PRIORITY CHANGED (ruling B22 step 2).
@@ -3453,7 +3522,9 @@ impl ChunkLane {
         // ★ A CHUNK WHOSE FINE TILES HAVE NOT LANDED IS BUILT ON THE ROUGH VIEW (ruling B86 item 7): its field, its
         // parents' and its morph's are the one ground under the fine ground; it is built again when they land.
         let artifact = artifact.map(|a| build_view(&a, body, key));
+        // (The two counts by their fields: `body` holds the lane's bodies borrowed.)
         self.changes += 1;
+        *self.realm_changes.entry(realm).or_insert(0) += 1;
         self.pending.insert((realm, key), priority);
         *self.held.entry(realm).or_insert(0) += 1;
         self.counters.submitted += 1;
@@ -3498,9 +3569,12 @@ impl ChunkLane {
             return true;
         }
         body.macro_lattice().is_some_and(|lattice| {
-            std::iter::once(key).chain(parent_keys(body, key)).all(|k| {
-                !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k))
-            })
+            std::iter::once(key)
+                .chain(parent_keys(body, key))
+                .chain(crate::detail::finer_keys(body, key))
+                .all(|k| {
+                    !artifact.is_rough(&lattice, k) && (rough || !artifact.is_coarse(&lattice, k))
+                })
         })
     }
 
@@ -3531,6 +3605,7 @@ impl ChunkLane {
             return;
         };
         self.changes += 1;
+        *self.realm_changes.entry(realm).or_insert(0) += 1;
         self.upgrading.insert((realm, key));
         self.pending.insert((realm, key), priority);
         self.counters.rough_upgrades += 1;
@@ -3602,7 +3677,9 @@ impl ChunkLane {
         }
         self.counters.harvest_full +=
             u64::from((max > 0) & ((out.len() == max) | (bytes >= budget_bytes)));
-        self.changes += out.len() as u64;
+        for ready in &out {
+            self.changed(ready.realm, 1);
+        }
         let polled = out.len();
         out.retain(|ready| {
             self.pending
@@ -3689,7 +3766,7 @@ impl ChunkLane {
         if was_pending {
             self.workers.cancel(realm, key);
         }
-        self.changes += u64::from(was_resident | was_pending);
+        self.changed(realm, u64::from(was_resident | was_pending));
         if was_resident | was_pending {
             let left = self.held.entry(realm).or_insert(1);
             *left -= 1;
@@ -6351,6 +6428,8 @@ mod tests {
             surface: Vec::new(),
             heights: Vec::new(),
             quarters: Vec::new(),
+            detail_uv: Vec::new(),
+            detail: None,
             radials: Vec::new(),
             triangles: vec![[0, 1, 2]],
             bounds: ([0.0; 3], [0.0; 3]),
@@ -6574,6 +6653,8 @@ mod tests {
             surface: Vec::new(),
             heights: Vec::new(),
             quarters: Vec::new(),
+            detail_uv: Vec::new(),
+            detail: None,
             radials: Vec::new(),
             triangles: Vec::new(),
             bounds: ([0.0; 3], [0.0; 3]),
@@ -6765,6 +6846,8 @@ mod tests {
                 surface: vec![[0, 0, 0, 0]; 3],
                 heights: vec![0.0; 3],
                 quarters: vec![0; 3],
+                detail_uv: Vec::new(),
+                detail: None,
                 radials: vec![[1.0, 0.0, 0.0]; 3],
                 triangles: vec![tri],
                 bounds: ([0.0; 3], [0.0; 3]),

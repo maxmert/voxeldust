@@ -2933,3 +2933,48 @@ so at 1–3 km/s the builders gained little; its cadence is the interpolation bu
 the committed client's (3 pixels a level apart). Tests: `vd-client` 428, `vd-client-render` 16, `vd-recipe` 73,
 `vd-terrain` lattice/chunk/height 41; clippy clean. NOT YET: the window; the owner's machine (10 fast cores, 7 builders),
 where the contention measured here should be far smaller.
+- 2026-10-22 — THE FAST-SPEED STEP, PART FOUR: THE FRAME'S OWN WORK (committed with the detail map; the owner: "Commit and
+continue please"). MEASURED with a client built with symbols (`sample` in flight): in the capture the frame waits on the GPU and on
+the capture's own read-back (the probe camera's second opaque pass, 11.9 ms of a 48 ms GPU frame, and the per-frame copy
+exist only in the capture), so the window's own cost is read piece by piece: the terrain's main-path work (the frame's
+named pieces, now with `harvest`, `quarters` and `waves`). AT REST it was 5.7 ms a frame with nothing moving — the release
+walk over every held chunk 3.1 ms, the placement 2.2 ms (of which the sea's wave block 2.4 ms, rebuilt each frame) —
+and in flight ~10 ms. CURED, each the same picture (the stand's still within a level on 23–40 pixels, the dither; the
+rung map identical; the sky's light after a 1.2 rad turn against a map redrawn every frame within a level on 18 pixels):
+(1) THE LANE COUNTS CHANGES BY REALM (`ChunkLane::changes_of`) and the release walk walks only a realm whose wanted set or
+count moved (the far planets' rows move every frame, the still eye's ground not); (2) the release decided over the held
+chunks themselves in one pass, and the wanted casters found from the casters' side; (3) THE PLACEMENT SKIPS A REALM whose
+row and count are as last frame's (its numbers carried for the stamp); (4) THE WAVE BLOCK transforms the slope alone (the
+height's transform was thrown away) with the turns from a table worked once (`waves::twiddles`, the same bits: a test);
+(5) the descent states each key's priority beside it (`WantedSet::priorities`) and the request walk asks a key it found
+absent without reading its residency again (`ChunkLane::request_absent`); (6) the sky map's generator prepares no bind
+group on a frame that keeps the map (the vendored ninth change, PATCH.md); (7) the landing's stand-in census summed and
+logged once a second (it was formatted every frame in flight). THE MAIN-PATH TERRAIN WORK: at rest 5.7 → ~1.2 ms a frame
+(release 3.1 → 0.5, place 2.5 → 0.6 with the waves 2.4 → 0.45); in flight (1 km/s) ~10 → ~5.7 ms (request 3.5 → 2.3,
+release 3.2 → 1.2, place 2.2 → 0.9). LEFT, MEASURED: the engine's own per-frame buffer writes (staging buffers for every
+uniform and storage write, the new meshes' slabs, the dev overlay's egui) — an engine matter; the request walk still reads
+every wanted key on a frame without a new descent. Tests: `vd-client` 429, `vd-client-render` 16; clippy clean.
+- 2026-10-23 — THE DETAIL MAP (ruling B124; the owner: "All right, let's do shading with normal maps. Give me comparison when
+done. Also measure performance on high speed flight"; committed with part four, the owner: "Commit all please"). The ground's shade moves out of its
+vertices into a DETAIL MAP per drawn piece (`vd_client::detail`: the next finer rung's column normals and narrow-river share, two to a cell,
+and the piece's own — each column's surface point and its four neighbours' through `vd_terrain::chunk::column_patch`, the
+column rule the chunks read, without the biome and the province: `vd_recipe::plan::column_height_at`, `ColumnRead::surface`;
+`vd_client_render::detail`: an atlas of two `Rgba8Unorm` texture arrays, 96 pages of 64 slots, a slot leased per landing
+piece and freed with its entity, written in the render world's prepare stage; the shader blends the two levels across the
+fade-out band as it blends the shape and reads the rock by the slope's law per pixel), and the drawn geometry steps ONE
+RUNG COARSER (`DETAIL_PIXELS` 2, `ladder_view::pixel_rad`; the tiles sent and the sun's shadow reach keep the reference pixel,
+`reference_pixel_rad`, `reference_switch_m`). EXACT: under the old rule every one of 13 269 pieces' triangles is the same
+(`chunk_bench --soup`). MEASURED (headless, this M4, back to back with today's client): the walker's stand 15 258 → 3 960
+pieces, 59.0 → 16.9 M vertices, the GPU frame 48.3 → 29.5 ms (main pass 24.9 → 13.6), login 38.3 → 22.2 s; the window's
+path (0.67) 53.1 → 32.6 ms, login 40.3 → 22.2 s; the sea stand 45.9 → 32.6 ms, login 34.3 → 24.2 s; 53 m over the ground
+25.5 → 25.0 ms, login 50.4 → 28.2 s. The builders: 3 315 pieces at 8.2 ms of thread CPU (the map ~3.9 of it) against 13 269 at
+4.1 ms on the bench — half the work. PICTURES: 7.6 % of the walker's stand's pixels moved by more than 8 levels (the coarser
+geometry without the map 16.7 %; the map on today's geometry 3.9 %), on the crests' outlines; the window's path 6.1 %; the
+sea 2.2 % (the waves move, two runs of one build 2.1–2.7 %); 53 m over the ground 4.3 % — today's picture there has light
+leaking through the shadow ladder's coarse casters (today's client with every piece casting itself draws the new picture to
+the level, 0 pixels over 4 levels). FAST FLIGHTS (1 / 3 / 10 / 20 km/s, `fly4.sh`, new against today): urgent pieces missing
+4 / 311 / 477 / 323 against 2 161 / 3 738 / 2 380 / 1 294 (a new piece four times the ground); the capture's frames a
+second 27.5 / 25.0 / 24.0 / 29.7 against 18.1 / 18.5 / 23.1 / 28.4; frames with a hole 0 / 0 / 5 / 12 (largest 7 px) against
+0 / 8 / 4 / 5; the widest pop 14 / 93 / 21 / 23 px against 75 / 104 / 108 / 72; pieces built a second 251 / 275 / 255 / 196
+against 361 / 413 / 386 / 375. Tests: `vd-client` (the detail map's six, the ladder's nine re-read for the coarser rule),
+`vd-client-render` 19, `vd-terrain` chunk 15, `vd-recipe` 73; clippy clean.

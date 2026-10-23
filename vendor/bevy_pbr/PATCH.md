@@ -118,8 +118,10 @@ graph and work on EVERY generated environment map in EVERY 3D view, so a second 
 camera) filtered the sky's map a second time each frame, before that frame's cube was even drawn. Now a map held by a view
 is drawn (`EnvironmentNode`) and filtered in that view alone; a map held elsewhere keeps upstream's every view. And a new
 render-world resource `EnvironmentMapRefresh { redo }` (default true: upstream's every frame) lets an app skip the work
-on a frame whose map inputs have not moved; the last filtered maps stand (they are persistent images). Behaviour for upstream
-users: one 3D camera holding its map, the default refresh: exactly upstream's work and picture.
+on a frame whose map inputs have not moved; the last filtered maps stand (they are persistent images); such a frame also
+prepares none of the generator's bind groups (`prepare_generated_environment_map_bind_groups`, no pass reads them; a frame
+that redraws prepares them anew). Behaviour for upstream users: one 3D camera holding its map, the default refresh: exactly
+upstream's work and picture.
 
 **Owed:** the upstream pull request (all nine changes); the patch dies at the Bevy upgrade gate (0.19).
 

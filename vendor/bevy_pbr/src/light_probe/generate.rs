@@ -633,7 +633,13 @@ pub fn prepare_generated_environment_map_bind_groups(
     bluenoise: Res<Bluenoise>,
     config: Res<DownsamplingConfig>,
     mut commands: Commands,
+    refresh: Option<Res<EnvironmentMapRefresh>>,
 ) {
+    // VOXELDUST PATCH (the map filtered once): a frame that does not draw the maps again runs no
+    // generator pass, so it prepares none of their bind groups; a frame that does prepares them anew.
+    if refresh.is_some_and(|r| !r.redo) {
+        return;
+    }
     // Skip until the blue-noise texture is available to avoid panicking.
     // The system will retry next frame once the asset has loaded.
     let Some(stbn_texture) = render_images.get(&bluenoise.texture) else {

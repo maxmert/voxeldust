@@ -579,6 +579,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B123 (2026-10-20, "Yes, now it's better" / "Two defects, then commit"): THE SHORES' LOOK GIVEN (the tops at their
     river's bankfull stage over the level, FINE_VERSION 15; the 16 m hold at the coarser ground, 16 m version 7); NEXT the
     pale squares on the far water and the loading screen that never closes, THEN the commit with the pin tests.
+    ★ B124 (2026-10-22, the owner: "All right, let's do shading with normal maps. Give me comparison when done. Also measure
+    performance on high speed flight"): THE GROUND'S SHADE MOVES INTO A DETAIL MAP (each drawn piece's footprint: the
+    finer rung's normals and river share two to a cell, and its own; blended across the fade-out band as the shape is;
+    the rock by the slope's law per pixel; built by the client from what it holds, no new data, SL10 untouched); THE
+    GEOMETRY ONE RUNG COARSER (amends T7 rule 3 for the drawn geometry: a cell spans two reference pixels; the tiles sent
+    keep the reference pixel); downloaded (CC0) textures are the look's own step, not now; the comparison and the fast
+    flights' numbers delivered (2026-10-23), committed with part four on the owner's word ("Commit all please").
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

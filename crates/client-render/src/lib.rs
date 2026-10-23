@@ -589,6 +589,14 @@ pub(crate) const ATTRIBUTE_QUARTER: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderQuarter", 0x5741_001D, VertexFormat::Unorm8x4);
 const QUARTER_SHADER_LOCATION: u32 = 16;
 const QUARTERS_SHADER_DEF: &str = "QUARTERS";
+/// ★ THE DETAIL MAP'S PLACE OF A GROUND VERTEX (ruling B124; `vd_client::chunks::detail_uv_of`): its two face-axis
+/// coordinates in the extractor's quanta past the halo's first column, then its piece's slot in the detail atlas
+/// (`detail::DetailLease`), then one — shader location 17, and the `DETAIL_MAP` define with it. The vertex stage hands
+/// the place and the slot to the fragment stage in the tangent's slot, as the sea hands its wind (`VERTEX_TANGENTS`).
+pub(crate) const ATTRIBUTE_DETAIL: MeshVertexAttribute =
+    MeshVertexAttribute::new("LadderDetail", 0x5741_001E, VertexFormat::Uint16x4);
+const DETAIL_SHADER_LOCATION: u32 = 17;
+const DETAIL_SHADER_DEF: &str = "DETAIL_MAP";
 const LIGHT_CASTER_SHADER_DEF: &str = "LIGHT_CASTER";
 const LIGHT_CASTER_ENV: &str = "VD_TERRAIN_LIGHT_CASTER";
 /// ★ THE MOTION'S CONTROL (the temporal path's T1, the design's control 1): `VD_MOTION_CONTROL=engine`
@@ -847,6 +855,16 @@ fn ground_vertex_layout(
             fragment.shader_defs.push(SURFACE_SHADER_DEF.into());
             fragment.shader_defs.push("VERTEX_COLORS".into());
         }
+        // ★ THE DETAIL MAP (ruling B124): a piece that leased a slot shades with its map.
+        if layout.0.contains(ATTRIBUTE_DETAIL) {
+            attributes.push(ATTRIBUTE_DETAIL.at_shader_location(DETAIL_SHADER_LOCATION));
+            descriptor.vertex.shader_defs.push(DETAIL_SHADER_DEF.into());
+            descriptor.vertex.shader_defs.push("VERTEX_TANGENTS".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(DETAIL_SHADER_DEF.into());
+                fragment.shader_defs.push("VERTEX_TANGENTS".into());
+            }
+        }
         // ★ THE SEA (ruling B109): a sheet carries its water's words beside its floor's paint.
         if layout.0.contains(ATTRIBUTE_WATER) {
             attributes.push(ATTRIBUTE_WATER.at_shader_location(WATER_SHADER_LOCATION));
@@ -1090,6 +1108,7 @@ struct RenderEye {
     track: vd_client::ladder_view::EyeTrack,
 }
 
+mod detail;
 pub mod gpu_check;
 mod gpu_clock;
 mod measure;
@@ -1212,6 +1231,13 @@ pub(crate) struct LadderFade {
     /// renderer rewrites it in its prepare stage every frame, in step with the placements.
     #[storage(101, read_only, buffer)]
     table: Buffer,
+    /// ★ THE DETAIL ATLAS (ruling B124, `detail::DetailAtlas`): the fine level's pages and the own level's, one sampler,
+    /// bound by every ground material of every realm; a mesh with no slot never reads them.
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    detail_fine: Handle<Image>,
+    #[texture(104, dimension = "2d_array")]
+    detail_own: Handle<Image>,
 }
 
 /// The fade material's pipeline key: whether its meshes are light casters.
@@ -1236,12 +1262,15 @@ impl LadderFade {
         (sink_m, stand_in_sink_m): (f64, f64),
         cell_m: f64,
         table: Buffer,
+        (detail_fine, detail_own): (Handle<Image>, Handle<Image>),
     ) -> LadderFade {
         LadderFade {
             light_caster: false,
             sink: Vec4::new(sink_m as f32, stand_in_sink_m as f32, f32::from(row), 0.0),
             splat: Vec4::new(cell_m as f32, 0.0, 0.0, 0.0),
             table,
+            detail_fine,
+            detail_own,
         }
     }
 
@@ -1302,8 +1331,16 @@ impl Plugin for LadderFadeShaderPlugin {
                 .add_systems(
                     Render,
                     terrain::write_band_tables.in_set(RenderSystems::PrepareResources),
+                )
+                // ★ THE DETAIL ATLAS (ruling B124): the frame's leased maps written into their slots.
+                .init_resource::<detail::RenderDetailUploads>()
+                .add_systems(ExtractSchedule, detail::extract_detail_uploads)
+                .add_systems(
+                    Render,
+                    detail::write_detail_uploads.in_set(RenderSystems::PrepareResources),
                 );
         }
+        app.add_systems(Startup, detail::create_detail_atlas);
     }
 }
 

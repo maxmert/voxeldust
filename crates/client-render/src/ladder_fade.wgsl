@@ -80,6 +80,24 @@ struct BandTable {
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<storage, read> table: BandTable;
 
+// ★ THE DETAIL ATLAS (ruling B124; `detail.rs`, `vd_client::detail`): every drawn piece's detail map in a slot of two
+// texture arrays — the FINE level (the next finer rung's columns over the piece, two to a cell) and the OWN level (the
+// piece's own columns) — each texel the ground's normal at its column (`n·½ + ½`, the piece's local frame) and the
+// narrower river's share there. A slot is a square of its page's DETAIL_SLOTS_ROW × DETAIL_SLOTS_ROW.
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var detail_fine: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var detail_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var detail_own: texture_2d_array<f32>;
+const DETAIL_SLOTS_ROW: u32 = 8u;
+const DETAIL_FINE_TEXELS: f32 = 128.0;
+const DETAIL_OWN_TEXELS: f32 = 64.0;
+// The extractor's quanta a cell (`vd_terrain::VERTEX_QUANTUM`): a vertex's place is its quanta past the halo's first
+// column.
+const DETAIL_QUANTUM: f32 = 256.0;
+// ★ THE SOIL'S CRITICAL SLOPE (`vd_terrain::surface::SOIL_CRITICAL_SLOPE`): the soil's share is `1 − (S/S_c)²` with
+// `S = tan θ`, the rock the rest — the law the vertices' rock reads (`vd_client::surface::vertex_rock`), read here per
+// pixel from the map's normal.
+const SOIL_CRITICAL_SLOPE: f32 = 1.25;
+
 // This material's row of the table.
 fn bands() -> vec4<f32> {
     return table.rows[u32(fade.sink.z)];
@@ -156,6 +174,11 @@ struct FadeVertex {
 #ifdef QUARTERS
     // ★ THE QUARTER (the speed work): the halves of the chunk's footprint the vertex stands over.
     @location(16) quarter: vec4<f32>,
+#endif
+#ifdef DETAIL_MAP
+    // ★ THE DETAIL MAP'S PLACE (ruling B124): the vertex's two face-axis quanta past the halo's first column, its piece's
+    // slot, one.
+    @location(17) detail: vec4<u32>,
 #endif
 #ifdef SPLAT
     // THE SPLAT CORNER (D8-8's measurement): which corner of the camera-facing square this copy
@@ -307,6 +330,53 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
     return vec4<f32>(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR));
 }
 
+// Deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore): what a
+// narrower river's share paints.
+fn water_body() -> vec3<f32> {
+    return WATER_UP * WATER_DEEP_SHARE * WATER_BACKSCATTER / WATER_ABSORB;
+}
+
+// ★ THE SHADE AND THE PAINT FROM A PIECE'S DETAIL MAP (ruling B124) at a fragment: both levels sampled at the fragment's
+// place — the fine level's texel of the finer rung's column `a' = 2u + ½` is `a' + 2` (`vd_client::detail::FINE_FIRST`),
+// the own level's of column `u` is `u + 1` (`OWN_FIRST`), each at its texel's centre — and blended across the fade-out
+// band as the shape is (item 20: whole, the fine level; at the band's far edge the own level, which the next coarser
+// piece shades with as ITS fine level there). The normal turns from the piece's frame into the world's; the rock is the
+// slope's law at that normal (`vd_terrain::surface::rock_share`); the snow is the vertices' word over the line; the river
+// the map's share.
+struct DetailShade {
+    normal: vec3<f32>,
+    paint: vec3<f32>,
+}
+
+fn detail_shade(in: VertexOutput) -> DetailShade {
+#ifdef DETAIL_MAP
+    let place = in.world_tangent;
+    let slot = u32(round(place.z));
+    let per_page = DETAIL_SLOTS_ROW * DETAIL_SLOTS_ROW;
+    let page = slot / per_page;
+    let cell = slot % per_page;
+    let corner = vec2<f32>(f32(cell % DETAIL_SLOTS_ROW), f32(cell / DETAIL_SLOTS_ROW));
+    let rows = f32(DETAIL_SLOTS_ROW);
+    let fine_uv = (corner * DETAIL_FINE_TEXELS + 2.0 * place.xy + 3.0) / (rows * DETAIL_FINE_TEXELS);
+    let own_uv = (corner * DETAIL_OWN_TEXELS + place.xy + 1.5) / (rows * DETAIL_OWN_TEXELS);
+    let fine = textureSampleLevel(detail_fine, detail_sampler, fine_uv, page, 0.0);
+    let own = textureSampleLevel(detail_own, detail_sampler, own_uv, page, 0.0);
+    let w = whole(length(in.world_position.xyz)) * arrival(in.instance_index);
+    let texel = mix(own, fine, w);
+    let local = normalize(texel.xyz * 2.0 - 1.0);
+    let n = mesh_functions::mesh_normal_local_to_world(local, in.instance_index);
+    let radial = normalize(in.world_position.xyz - table.centre.xyz);
+    let c = clamp(dot(n, radial), 0.0, 1.0);
+    let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
+    let rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
+    let snow = (1.0 - rock) * in.color.a;
+    let ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
+    return DetailShade(n, mix(ground, water_body(), texel.w));
+#else
+    return DetailShade(in.world_normal, vec3<f32>(0.0));
+#endif
+}
+
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
 fn vertex_quarter(vertex: FadeVertex) -> u32 {
 #ifdef QUARTERS
@@ -372,13 +442,24 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     // soil is the rest.
     let w = whole(d) * ramp;
     let rock = mix(vertex.surface.y, vertex.surface.x, w);
-    let snow = (1.0 - rock) * snow_over(vertex.height_m + vertex.morph_m * (1.0 - w), dot(radial, table.pole.xyz));
+    let over_line = snow_over(vertex.height_m + vertex.morph_m * (1.0 - w), dot(radial, table.pole.xyz));
+    let snow = (1.0 - rock) * over_line;
     let ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
     // ★ A NARROWER RIVER'S SHARE (slice W2): the part of the cell its water covers, by the same blend as the rock, seen as
     // deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore).
     let river = mix(vertex.surface.w, vertex.surface.z, w);
-    let water_body = WATER_UP * WATER_DEEP_SHARE * WATER_BACKSCATTER / WATER_ABSORB;
-    out.color = vec4<f32>(mix(ground, water_body, river), 1.0);
+    out.color = vec4<f32>(mix(ground, water_body(), river), 1.0);
+#ifdef DETAIL_MAP
+    // ★ THE DETAIL MAP (ruling B124): the fragment stage paints from the map; it takes the snow line's word from here (the
+    // alpha), and the place and the slot in the tangent's slot.
+    out.color.a = over_line;
+    out.world_tangent = vec4<f32>(
+        f32(vertex.detail.x) / DETAIL_QUANTUM - 1.0,
+        f32(vertex.detail.y) / DETAIL_QUANTUM - 1.0,
+        f32(vertex.detail.z),
+        0.0,
+    );
+#endif
 #endif
 #ifdef WATER_SURFACE
     // ★ THE WATER'S COLOUR BY THE MEDIUM'S LAW (ruling B109): the floor's paint (above) seen through the water's depth —
@@ -422,6 +503,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // ★ THE PAINT IS THE COLOUR (ruling B75 item 4): the engine multiplied it by the material's own colour, which stays
     // the look of a mesh with no surface.
     pbr_input.material.base_color = vec4<f32>(in.color.rgb, 1.0);
+#endif
+#ifdef DETAIL_MAP
+    // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias.
+    let detail = detail_shade(in);
+    pbr_input.N = detail.normal;
+    pbr_input.material.base_color = vec4<f32>(detail.paint, 1.0);
 #endif
 #ifdef WATER_SURFACE
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS

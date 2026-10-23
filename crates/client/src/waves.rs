@@ -143,7 +143,7 @@ impl WaveBands {
             }
         }
         for band in &self.bands {
-            let (_, s) = band.profile(t_s);
+            let s = band.slope_profile(t_s);
             let step = |n: usize| (s[(n + 1) % SAMPLES] - s[n]) as f32;
             for n in (0..SAMPLES).step_by(2) {
                 rows.push([s[n] as f32, step(n), s[n + 1] as f32, step(n + 1)]);
@@ -198,10 +198,22 @@ impl WaveBands {
 impl Band {
     /// The profile at the universe's second `t_s`: its height (variance one) and its slope along `s`, per sample — the
     /// two inverse transforms of the band's wavenumbers, each phase `φ − ω t` taken modulo a turn in f64.
+    #[cfg(test)]
     fn profile(&self, t_s: f64) -> (Vec<f64>, Vec<f64>) {
+        (self.transform(t_s, false), self.transform(t_s, true))
+    }
+
+    /// The slope of [`Band::profile`] alone: what the wave block carries. ★ THE HEIGHT IS NOT TRANSFORMED FOR IT (the speed
+    /// work, 2026-10-22): the block reads the slope only, and the two transforms are apart.
+    fn slope_profile(&self, t_s: f64) -> Vec<f64> {
+        self.transform(t_s, true)
+    }
+
+    /// The inverse transform of the band's wavenumbers at the universe's second `t_s`: the height's, or (`slope`) the
+    /// slope's along `s`, each phase `φ − ω t` taken modulo a turn in f64.
+    fn transform(&self, t_s: f64, slope: bool) -> Vec<f64> {
         let tau = std::f64::consts::TAU;
-        let (mut hr, mut hi) = (vec![0.0; SAMPLES], vec![0.0; SAMPLES]);
-        let (mut sr, mut si) = (vec![0.0; SAMPLES], vec![0.0; SAMPLES]);
+        let (mut re, mut im) = (vec![0.0; SAMPLES], vec![0.0; SAMPLES]);
         for (m, ((a, p), w)) in self
             .amp
             .iter()
@@ -213,15 +225,11 @@ impl Band {
             let psi = (p - (w * t_s).rem_euclid(tau)).rem_euclid(tau);
             let k = tau * j as f64 / self.period_m;
             let (c, s) = (a * psi.cos(), a * psi.sin());
-            hr[j] = c;
-            hi[j] = s;
             // The slope's coefficient: i·k times the height's.
-            sr[j] = -k * s;
-            si[j] = k * c;
+            (re[j], im[j]) = if slope { (-k * s, k * c) } else { (c, s) };
         }
-        inverse_dft(&mut hr, &mut hi);
-        inverse_dft(&mut sr, &mut si);
-        (hr, sr)
+        inverse_dft(&mut re, &mut im);
+        re
     }
 }
 
@@ -263,7 +271,7 @@ fn uniform_turn(u1: f64, u2: f64, u3: f64) -> DQuat {
 }
 
 /// ★ THE INVERSE TRANSFORM in place, `x_n = Σ_j X_j e^{+2πi jn/N}` (no scale), radix 2 with the bit-reversed order; `N`
-/// a power of two.
+/// a power of two, at most [`SAMPLES`].
 fn inverse_dft(re: &mut [f64], im: &mut [f64]) {
     let n = re.len();
     let bits = n.trailing_zeros();
@@ -274,12 +282,12 @@ fn inverse_dft(re: &mut [f64], im: &mut [f64]) {
             im.swap(i, j);
         }
     }
+    let table = twiddles();
     let mut len = 2;
     while len <= n {
-        let step = std::f64::consts::TAU / len as f64;
+        let level = &table[len / 2 - 1..len - 1];
         for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (wr, wi) = ((step * k as f64).cos(), (step * k as f64).sin());
+            for (k, &(wr, wi)) in level.iter().enumerate() {
                 let (a, b) = (start + k, start + k + len / 2);
                 let tr = re[b] * wr - im[b] * wi;
                 let ti = re[b] * wi + im[b] * wr;
@@ -293,9 +301,68 @@ fn inverse_dft(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
+/// ★ THE TRANSFORM'S TURNS, worked once (the speed work, 2026-10-22): for each stage's length `L` = 2, 4, …, [`SAMPLES`] the
+/// turns `(cos, sin)(2π k / L)` for `k < L/2`, the stage's at `L/2 − 1`, each the very expression the stage read before
+/// (so the same bits). MEASURED before: the wave block worked them inside every butterfly, 100 000 a frame on the main
+/// thread.
+fn twiddles() -> &'static [(f64, f64)] {
+    static TABLE: std::sync::OnceLock<Vec<(f64, f64)>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = Vec::with_capacity(SAMPLES);
+        let mut len = 2;
+        while len <= SAMPLES {
+            let step = std::f64::consts::TAU / len as f64;
+            for k in 0..len / 2 {
+                table.push(((step * k as f64).cos(), (step * k as f64).sin()));
+            }
+            len <<= 1;
+        }
+        table
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ THE TABLE'S TURNS ARE THE STAGE'S OWN (the speed work, 2026-10-22): the transform with the turns read from the
+    /// table gives the very bits of the one that worked each turn in its butterfly, at the block's length.
+    #[test]
+    fn the_tables_turns_give_the_same_bits() {
+        let n = SAMPLES;
+        let input = |i: usize| ((i as f64 * 0.37).sin() * 3.0, (i as f64 * 1.3).cos());
+        let (mut re, mut im): (Vec<f64>, Vec<f64>) = (0..n).map(input).unzip();
+        let (mut want_re, mut want_im) = (re.clone(), im.clone());
+        // The transform as it stood: each turn worked in its butterfly.
+        let bits = n.trailing_zeros();
+        for i in 0..n {
+            let j = i.reverse_bits() >> (usize::BITS - bits);
+            if j > i {
+                want_re.swap(i, j);
+                want_im.swap(i, j);
+            }
+        }
+        let mut len = 2;
+        while len <= n {
+            let step = std::f64::consts::TAU / len as f64;
+            for start in (0..n).step_by(len) {
+                for k in 0..len / 2 {
+                    let (wr, wi) = ((step * k as f64).cos(), (step * k as f64).sin());
+                    let (a, b) = (start + k, start + k + len / 2);
+                    let tr = want_re[b] * wr - want_im[b] * wi;
+                    let ti = want_re[b] * wi + want_im[b] * wr;
+                    want_re[b] = want_re[a] - tr;
+                    want_im[b] = want_im[a] - ti;
+                    want_re[a] += tr;
+                    want_im[a] += ti;
+                }
+            }
+            len <<= 1;
+        }
+        inverse_dft(&mut re, &mut im);
+        assert_eq!(re, want_re);
+        assert_eq!(im, want_im);
+    }
 
     /// ★ THE TRANSFORM IS THE SUM: the inverse transform of a few wavenumbers equals their direct sum at every sample.
     #[test]

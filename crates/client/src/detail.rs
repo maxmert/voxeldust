@@ -1,0 +1,538 @@
+//! ★ THE GROUND'S DETAIL MAP (ruling B124, 2026-10-22; the owner: *"All right, let's do shading with normal maps"*).
+//!
+//! The ground's shading WAS its vertices: the tier rule drew a rung where its cell stood one pixel (ruling T7 rule 3),
+//! because every coarser rule softened the slopes' gullies and the sunlit crests (MEASURED 2026-10-22: a reference pixel
+//! twice as wide moved 17 % of the pixels by more than 8 levels) — and 59 million vertices a look were the GPU's frame.
+//! Now the geometry stands one rung coarser at every distance (a cell spans [`DETAIL_PIXELS`] reference pixels,
+//! `ladder_view::pixel_rad`), and each drawn piece carries the shade of the rung that stood there before, as a small
+//! texture of two levels:
+//! - **THE FINE LEVEL**: the next finer rung's columns over the piece's footprint (two to a cell of the piece, one texel
+//!   a reference pixel at the piece's switch, as its vertices were), and
+//! - **THE OWN LEVEL**: the piece's own columns.
+//!
+//! Each texel holds the ground's normal at its column and the narrower river's share there ([`texel`]); the rock is
+//! the slope's own law, read per pixel from the normal (`vd_terrain::surface::rock_share`). The shader samples both
+//! levels and blends them across the piece's fade-out band as it blends the shape (the shade hands over with the shape,
+//! item 20): at the band's far edge the piece shades with its OWN level, which is exactly what the next coarser piece
+//! shades with as its FINE level there — the same columns, the same texels, the same filter — so a handover moves no
+//! shade.
+//!
+//! The normal is the surface's own: each column's surface point (its direction times its surface radius,
+//! `vd_terrain::chunk::surface_point_m`), and the cross of the central differences to its four neighbours, facing out.
+//! A column reads the same words whichever piece asks (`vd_terrain::chunk::column_patch`), so two pieces that share an
+//! edge shade it alike, across a face's seam too.
+//!
+//! **Example.** A pilot 3 km over the belt's foothills looks at a slope 9 km away. The piece drawn there is rung 4's (16 m
+//! cells, two pixels each); its fine level holds rung 3's columns, 8 m apart, so the gully every 30 m down the slope
+//! shades as it did when rung 3's vertices drew it — with a quarter of the vertices.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
+
+use vd_core::glam::DVec3;
+use vd_core::pose::RealmId;
+use vd_seed::bend::Face;
+use vd_terrain::BodyDefinition;
+use vd_terrain::chunk::{CHUNK_EDGE, ChunkKey, column_patch, surface_point_m};
+use vd_terrain::lattice::{CORNER_FACE, Site};
+
+use crate::artifact_book::{ArtifactCache, SharedField};
+
+/// ★ HOW MANY REFERENCE PIXELS A CELL OF THE DRAWN GEOMETRY SPANS where it hands over (ruling B124): the detail map's
+/// fine level carries the shade at the finer rung's cells, one texel a reference pixel, so the vertices stand one rung
+/// coarser at every distance than the shade they carried before.
+pub const DETAIL_PIXELS: f64 = 2.0;
+
+/// The fine level's texels per side: the finer rung's columns `−2..=125` over the piece (its own `−1..=62` at two to a
+/// cell, `2·u + ½`, with the bilinear filter's reach).
+pub const FINE_TEXELS: usize = 128;
+/// The finer rung's local column of the fine level's first texel.
+pub const FINE_FIRST: i32 = -2;
+/// The own level's texels per side: the piece's own columns `−1..=62`, where its vertices stand.
+pub const OWN_TEXELS: usize = 64;
+/// The piece's local column of the own level's first texel.
+pub const OWN_FIRST: i32 = -1;
+const _: () = assert!(OWN_TEXELS == CHUNK_EDGE + 2);
+const _: () = assert!(FINE_TEXELS == 2 * CHUNK_EDGE + 4);
+
+/// ★ ONE TEXEL: the normal's three components as `n·½ + ½` in 1/255, then the narrower river's share in 1/255.
+#[must_use]
+pub fn texel(normal: DVec3, river: u8) -> [u8; 4] {
+    let q = |c: f64| ((c * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+    [q(normal.x), q(normal.y), q(normal.z), river]
+}
+
+/// The unit normal a texel holds (the shader's own unpacking, step for step, before its filter).
+#[must_use]
+pub fn texel_normal(t: [u8; 4]) -> DVec3 {
+    let c = |b: u8| f64::from(b) / 255.0 * 2.0 - 1.0;
+    DVec3::new(c(t[0]), c(t[1]), c(t[2])).normalize_or_zero()
+}
+
+/// ★ WHAT GROUND A MAP'S FINE LEVEL STOOD ON: the piece's own view, the view with the 16 m level off, the rough view
+/// (the 8 km ground), or none (the own level spread over the fine one: the finer rung's ground not here at all). Every
+/// answer but the first builds the piece again once the finer ground lands (`ChunkLane::upgradable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FineGround {
+    Whole,
+    Coarse,
+    Rough,
+    Own,
+}
+
+/// ★ A PIECE'S DETAIL MAP: the fine level's `FINE_TEXELS²` texels and the own level's `OWN_TEXELS²`, each in rows (the
+/// face's second axis outer, its first fastest), and the ground its fine level stood on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetailMap {
+    pub fine: Vec<[u8; 4]>,
+    pub own: Vec<[u8; 4]>,
+    pub fine_ground: FineGround,
+}
+
+impl DetailMap {
+    /// The bytes the map uploads.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        4 * (self.fine.len() + self.own.len())
+    }
+}
+
+/// The surface points and sites of a `side × side` patch of a rung's columns from local column `(first, first)` of the
+/// chunk column `(face, rung, x, y)`, one column wider on each side for the central differences; `None` where a column
+/// is not held.
+fn patch(
+    body: &BodyDefinition,
+    field: Option<&SharedField>,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    first: i32,
+    side: usize,
+) -> Option<Vec<(DVec3, Site)>> {
+    let read = field.map(|f| &**f as &dyn vd_terrain::artifact::ZField);
+    let columns = column_patch(
+        body,
+        read,
+        (face, rung),
+        (x, y),
+        (first - 1, first - 1),
+        (side + 2, side + 2),
+    )?;
+    Some(
+        columns
+            .into_iter()
+            .map(|(dir, h, site)| (DVec3::from_array(surface_point_m(dir, h)), site))
+            .collect(),
+    )
+}
+
+/// ★ ONE LEVEL'S TEXELS from its patch (`(side + 2)²` points, one column of margin): each texel's normal by the central
+/// differences, facing out along its own point, and its river share read by `river` at its site. A difference that
+/// vanishes (the corner phantom's) reads the radial.
+fn level_texels(points: &[(DVec3, Site)], side: usize, river: &dyn Fn(Site) -> u8) -> Vec<[u8; 4]> {
+    let w = side + 2;
+    let at = |a: usize, b: usize| points[b * w + a].0;
+    let mut out = Vec::with_capacity(side * side);
+    for b in 1..=side {
+        for a in 1..=side {
+            let (p, site) = points[b * w + a];
+            let du = at(a + 1, b) - at(a - 1, b);
+            let dv = at(a, b + 1) - at(a, b - 1);
+            let radial = p.normalize_or_zero();
+            let n = du.cross(dv).normalize_or_zero();
+            let n = if n == DVec3::ZERO {
+                radial
+            } else {
+                n * n.dot(radial).signum()
+            };
+            out.push(texel(n, river(site)));
+        }
+    }
+    out
+}
+
+/// The own level spread over the fine level's texels by the bilinear filter: a fine texel at the finer rung's column
+/// `a'` stands at the piece's `u = (a' − ½)/2`.
+fn spread_own(own: &[[u8; 4]]) -> Vec<[u8; 4]> {
+    let read = |a: i32, b: i32| -> [f64; 4] {
+        let a = (a - OWN_FIRST).clamp(0, OWN_TEXELS as i32 - 1) as usize;
+        let b = (b - OWN_FIRST).clamp(0, OWN_TEXELS as i32 - 1) as usize;
+        own[b * OWN_TEXELS + a].map(f64::from)
+    };
+    let mut out = Vec::with_capacity(FINE_TEXELS * FINE_TEXELS);
+    for j in 0..FINE_TEXELS as i32 {
+        for i in 0..FINE_TEXELS as i32 {
+            let u = (f64::from(FINE_FIRST + i) - 0.5) / 2.0;
+            let v = (f64::from(FINE_FIRST + j) - 0.5) / 2.0;
+            let (a, b) = (u.floor() as i32, v.floor() as i32);
+            let (fu, fv) = (u - u.floor(), v - v.floor());
+            let mut t = [0.0f64; 4];
+            for (k, w) in [
+                ((0, 0), (1.0 - fu) * (1.0 - fv)),
+                ((1, 0), fu * (1.0 - fv)),
+                ((0, 1), (1.0 - fu) * fv),
+                ((1, 1), fu * fv),
+            ] {
+                let s = read(a + k.0, b + k.1);
+                for c in 0..4 {
+                    t[c] += w * s[c];
+                }
+            }
+            out.push(t.map(|c| c.round().clamp(0.0, 255.0) as u8));
+        }
+    }
+    out
+}
+
+/// The narrower river's share at a column of `rung` over `field`: the fine water's wet share where no water holds the
+/// cell whole (`chunks::share_of`), nought on a corner phantom or without a field.
+fn river_at(field: Option<&SharedField>, rung: u8, site: Site) -> u8 {
+    match (field, Face::from_index(site.face)) {
+        (Some(f), Some(face)) if site.face != CORNER_FACE => {
+            crate::chunks::share_of(f.fine_water(face, rung, rung, site.i, site.j))
+        }
+        _ => 0,
+    }
+}
+
+/// The field a rung reads on a view: the artifact's (`ArtifactCache::field_at_rung`), or the recipe's own relief without
+/// one (`Some(None)`); `None` where the view holds none at that rung.
+fn rung_field(
+    body: &BodyDefinition,
+    view: Option<&ArtifactCache>,
+    rung: u8,
+) -> Option<Option<SharedField>> {
+    match (view, body.macro_lattice()) {
+        (Some(a), Some(lattice)) => a.field_at_rung(&lattice, rung).map(Some),
+        _ => Some(None),
+    }
+}
+
+/// ★ THE FINER RUNG'S PIECES UNDER A PIECE (ruling B124): the four whose columns its detail map's fine level reads —
+/// none at rung nought, and none past the body's edge.
+#[must_use]
+pub fn finer_keys(body: &BodyDefinition, key: ChunkKey) -> Vec<ChunkKey> {
+    if key.rung == 0 {
+        return Vec::new();
+    }
+    [(0, 0), (1, 0), (0, 1), (1, 1)]
+        .into_iter()
+        .map(|(i, j)| ChunkKey {
+            face: key.face,
+            rung: key.rung - 1,
+            x: 2 * key.x + i,
+            y: 2 * key.y + j,
+            z: 2 * key.z,
+        })
+        .filter(|k| vd_terrain::chunk::in_ladder(body, *k))
+        .collect()
+}
+
+/// ★ THE GROUND A PIECE'S FINE LEVEL STARTS ON, by the very predicate its rebuild reads (`ChunkLane::upgradable`): the
+/// rough view where a finer piece under it would stand on the rough ground, the view with the 16 m level off where one
+/// would stand on the 128 m ground under the 16 m level, else the piece's own view.
+#[must_use]
+pub fn fine_ground_of(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    key: ChunkKey,
+) -> FineGround {
+    let (Some(a), Some(lattice)) = (artifact, body.macro_lattice()) else {
+        return FineGround::Whole;
+    };
+    let finer = finer_keys(body, key);
+    if finer.iter().any(|k| a.is_rough(&lattice, *k)) {
+        FineGround::Rough
+    } else if finer.iter().any(|k| a.is_coarse(&lattice, *k)) {
+        FineGround::Coarse
+    } else {
+        FineGround::Whole
+    }
+}
+
+/// ★ THE DETAIL MAP OF A PIECE'S FOOTPRINT `(face, rung, x, y)` on the view `artifact` (the piece's own build view):
+/// the own level on the piece's own field, the fine level on the finer rung's from the ground `start`
+/// ([`fine_ground_of`]) — on that view where it holds every column the level reads, else on the next coarser view (a
+/// column past the finer pieces' own, on a tile not here), else the own level spread over it. `None` for rung nought
+/// (no finer rung) or where the own level's columns are not held.
+#[must_use]
+pub fn detail_map(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    start: FineGround,
+) -> Option<DetailMap> {
+    if rung == 0 {
+        return None;
+    }
+    let own_field = rung_field(body, artifact, rung)?;
+    let own_points = patch(
+        body,
+        own_field.as_ref(),
+        (face, rung, x, y),
+        OWN_FIRST,
+        OWN_TEXELS,
+    )?;
+    let own = level_texels(&own_points, OWN_TEXELS, &|s| {
+        river_at(own_field.as_ref(), rung, s)
+    });
+    let finer = rung - 1;
+    let coarse = artifact.map(ArtifactCache::coarse_view);
+    let rough = artifact.map(ArtifactCache::rough_view);
+    let views = [
+        (artifact, FineGround::Whole),
+        (coarse.as_ref(), FineGround::Coarse),
+        (rough.as_ref(), FineGround::Rough),
+    ];
+    let from = views.iter().position(|(_, g)| *g == start).unwrap_or(0);
+    let fine = views[from..].iter().find_map(|(view, ground)| {
+        let field = rung_field(body, *view, finer)?;
+        let points = patch(
+            body,
+            field.as_ref(),
+            (face, finer, 2 * x, 2 * y),
+            FINE_FIRST,
+            FINE_TEXELS,
+        )?;
+        Some((
+            level_texels(&points, FINE_TEXELS, &|s| {
+                river_at(field.as_ref(), finer, s)
+            }),
+            *ground,
+        ))
+    });
+    let (fine, fine_ground) = fine.unwrap_or_else(|| (spread_own(&own), FineGround::Own));
+    Some(DetailMap {
+        fine,
+        own,
+        fine_ground,
+    })
+}
+
+/// How many detail maps the workers keep: the pieces of one footprint stacked along the radial share one.
+pub const DETAIL_CACHE_ENTRIES: usize = 64;
+
+/// The key of a footprint's map: the realm, the view it stood on (`chunks::GroundId`), the ground its fine level started
+/// on, the face, rung and column.
+type DetailId = (RealmId, crate::chunks::GroundId, u8, u8, u8, i32, i32);
+
+/// The maps held, and their ids oldest first.
+type DetailStore = (BTreeMap<DetailId, Arc<DetailMap>>, VecDeque<DetailId>);
+
+/// ★ THE DETAIL MAPS THE WORKERS SHARE: a footprint's map is built once for the pieces stacked over it on one ground,
+/// the oldest forgotten past [`DETAIL_CACHE_ENTRIES`]. Two workers that miss together both build it (the same bytes).
+#[derive(Debug, Default)]
+pub struct DetailCache {
+    store: Mutex<DetailStore>,
+}
+
+impl DetailCache {
+    /// The map of `key`'s footprint on `artifact` from the ground `start`, from the cache or built now; `None` where
+    /// [`detail_map`] gives none.
+    pub fn map(
+        &self,
+        realm: RealmId,
+        body: &BodyDefinition,
+        artifact: Option<&ArtifactCache>,
+        key: ChunkKey,
+        start: FineGround,
+    ) -> Option<Arc<DetailMap>> {
+        let id = (
+            realm,
+            crate::chunks::ground_id(artifact),
+            start as u8,
+            key.face.index(),
+            key.rung,
+            key.x,
+            key.y,
+        );
+        if let Some(m) = self.lock().0.get(&id) {
+            return Some(Arc::clone(m));
+        }
+        let map = Arc::new(detail_map(
+            body,
+            artifact,
+            (key.face, key.rung, key.x, key.y),
+            start,
+        )?);
+        let mut store = self.lock();
+        if store.0.insert(id, Arc::clone(&map)).is_none() {
+            store.1.push_back(id);
+        }
+        while store.1.len() > DETAIL_CACHE_ENTRIES {
+            if let Some(old) = store.1.pop_front() {
+                store.0.remove(&old);
+            }
+        }
+        Some(map)
+    }
+
+    /// Forget a realm's maps.
+    pub fn forget(&self, realm: RealmId) {
+        let mut store = self.lock();
+        store.0.retain(|id, _| id.0 != realm);
+        store.1.retain(|id| id.0 != realm);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DetailStore> {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_texel_holds_its_normal_within_its_step_and_its_river_share() {
+        for n in [
+            DVec3::new(0.0, 0.0, 1.0),
+            DVec3::new(0.3, -0.5, 0.8).normalize(),
+            DVec3::new(-1.0, 0.2, 0.05).normalize(),
+        ] {
+            let t = texel(n, 77);
+            assert_eq!(t[3], 77);
+            // Each component within half a step of 2/255.
+            assert!(texel_normal(t).angle_between(n) < 0.01, "{n:?} → {t:?}");
+        }
+    }
+
+    /// The points of a tilted plane through the point `origin`, `side + 2` a row, as a patch reads them.
+    fn plane(origin: DVec3, u: DVec3, v: DVec3, side: usize) -> Vec<(DVec3, Site)> {
+        let site = Site {
+            face: 0,
+            i: 0,
+            j: 0,
+        };
+        (0..side + 2)
+            .flat_map(|b| (0..side + 2).map(move |a| (a, b)))
+            .map(|(a, b)| (origin + u * a as f64 + v * b as f64, site))
+            .collect()
+    }
+
+    #[test]
+    fn a_planes_texels_hold_its_normal_facing_out_and_their_river_by_site() {
+        let origin = DVec3::new(0.0, 0.0, 6.0e6);
+        let u = DVec3::new(10.0, 0.0, 3.0);
+        let v = DVec3::new(0.0, 10.0, -1.0);
+        let want = u.cross(v).normalize();
+        // The patch's axes wound either way: the normal faces out along the point's radial both times.
+        for (u, v) in [(u, v), (v, u)] {
+            let texels = level_texels(&plane(origin, u, v, 4), 4, &|_| 9);
+            assert_eq!(texels.len(), 16);
+            for t in texels {
+                assert!(texel_normal(t).angle_between(want) < 0.01);
+                assert_eq!(t[3], 9);
+            }
+        }
+        // A patch with no extent (every point one) reads the radial.
+        let flat = level_texels(&plane(origin, DVec3::ZERO, DVec3::ZERO, 2), 2, &|_| 0);
+        assert!(texel_normal(flat[0]).angle_between(DVec3::Z) < 0.01);
+    }
+
+    #[test]
+    fn the_own_level_spread_over_the_fine_one_keeps_an_even_level_even() {
+        let own = vec![[10, 200, 128, 40]; OWN_TEXELS * OWN_TEXELS];
+        let fine = spread_own(&own);
+        assert_eq!(fine.len(), FINE_TEXELS * FINE_TEXELS);
+        assert!(fine.iter().all(|t| *t == [10, 200, 128, 40]));
+    }
+
+    #[test]
+    fn a_piece_reads_the_four_finer_pieces_under_it_and_rung_nought_none() {
+        let body = vd_terrain::home::home_planet();
+        let key = ChunkKey {
+            face: Face::PosX,
+            rung: 5,
+            x: 3,
+            y: 7,
+            z: 2,
+        };
+        let finer = finer_keys(&body, key);
+        assert_eq!(finer.len(), 4);
+        for k in &finer {
+            assert_eq!((k.face, k.rung, k.z), (Face::PosX, 4, 4));
+            assert!((6..=7).contains(&k.x) && (14..=15).contains(&k.y));
+        }
+        assert!(finer_keys(&body, ChunkKey { rung: 0, ..key }).is_empty());
+        // Without an artifact every piece's fine level stands on the recipe's own relief.
+        assert_eq!(fine_ground_of(&body, None, key), FineGround::Whole);
+    }
+
+    #[test]
+    fn two_neighbouring_pieces_shade_their_shared_columns_alike_and_rung_nought_has_no_map() {
+        let body = vd_terrain::home::home_planet();
+        let (rung, x, y) = (6u8, 40, 21);
+        let map = |x: i32| {
+            detail_map(&body, None, (Face::PosY, rung, x, y), FineGround::Whole).expect("a map")
+        };
+        let (left, right) = (map(x), map(x + 1));
+        assert_eq!(left.fine.len(), FINE_TEXELS * FINE_TEXELS);
+        assert_eq!(left.own.len(), OWN_TEXELS * OWN_TEXELS);
+        assert_eq!(left.fine_ground, FineGround::Whole);
+        let edge = CHUNK_EDGE;
+        // The own level: the left piece's columns 61 and 62 are the right piece's −1 and 0.
+        for b in 0..OWN_TEXELS {
+            for a in 0..2 {
+                assert_eq!(
+                    left.own[b * OWN_TEXELS + edge + a],
+                    right.own[b * OWN_TEXELS + a],
+                    "own level, row {b}, column {a}"
+                );
+            }
+        }
+        // The fine level: the left piece's finer columns 122..=125 are the right piece's −2..=1.
+        for b in 0..FINE_TEXELS {
+            for a in 0..4 {
+                assert_eq!(
+                    left.fine[b * FINE_TEXELS + 2 * edge + a],
+                    right.fine[b * FINE_TEXELS + a],
+                    "fine level, row {b}, column {a}"
+                );
+            }
+        }
+        // The ground has relief: not every normal is the same.
+        assert!(left.fine.iter().any(|t| *t != left.fine[0]));
+        assert_eq!(
+            detail_map(&body, None, (Face::PosY, 0, x, y), FineGround::Whole),
+            None
+        );
+    }
+
+    #[test]
+    fn the_pieces_stacked_over_a_footprint_share_one_map_and_a_forgotten_realm_builds_again() {
+        let body = vd_terrain::home::home_planet();
+        let cache = DetailCache::default();
+        let realm = RealmId::Planet(7);
+        let key = ChunkKey {
+            face: Face::NegZ,
+            rung: 8,
+            x: 5,
+            y: 9,
+            z: 0,
+        };
+        let first = cache
+            .map(realm, &body, None, key, FineGround::Whole)
+            .expect("a map");
+        let stacked = cache
+            .map(
+                realm,
+                &body,
+                None,
+                ChunkKey { z: 1, ..key },
+                FineGround::Whole,
+            )
+            .expect("a map");
+        assert!(Arc::ptr_eq(&first, &stacked));
+        assert_eq!(
+            first.bytes(),
+            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS)
+        );
+        cache.forget(realm);
+        let again = cache
+            .map(realm, &body, None, key, FineGround::Whole)
+            .expect("a map");
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert_eq!(*first, *again);
+    }
+}

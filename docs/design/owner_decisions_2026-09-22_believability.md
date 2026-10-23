@@ -3006,3 +3006,36 @@ Asked, the owner: *"Yes, now it's better. What's next?"* and chose *"Two defects
 
 **Example.** From the old lake stand the near shore runs as a natural curve along a plain 0.2 m over the water; the next
 work makes the far water one colour of deep water to the horizon and lets the login's screen go once the ground is whole.
+
+## B124 (2026-10-22) — THE GROUND'S SHADE MOVES INTO A DETAIL MAP; THE GEOMETRY ONE RUNG COARSER
+
+THE SPEED WORK (parts one to four, `docs/investigation/2026-09-24/terrain_believability_status.md`): the ground's
+vertices were the GPU's frame — 59 million a look at the walker's stand, the main pass's vertex stage 27 ms and the
+window's depth prepass another ~14 ms on this M4 — and the builders' load at speed. Every coarser detail rule softened
+the slopes' gullies and the sunlit crests (MEASURED: a reference pixel ×2, 17 % of the pixels by more than 8 levels),
+because the ground's shading WAS its vertices; the registered cure was a normal map from the ground's own tiles (DEFERRED,
+"THE GROUND'S VERTICES ARE THE FRAME"). Asked what next — more optimisation, Bevy 0.20 first, or the storage — the owner
+took the recommendation: *"All right, let's do shading with normal maps. Give me comparison when done. Also measure
+performance on high speed flight"*; and on downloaded textures, *"If would be better to work with textures right away,
+please download them from free sources"* — answered: not for this step (the map must carry the ground's OWN shade so
+the pictures compare like for like; free art adds new detail, the look's own step, B99).
+
+1. **THE DETAIL MAP** (`vd_client::detail`, `vd_client_render::detail`): every drawn piece carries its footprint's map —
+   the next finer rung's columns over the piece (two to a cell: the fine level) and the piece's own (the own level), each
+   texel the surface's normal (its column's surface point and its four neighbours', `vd_terrain::chunk::column_patch`,
+   the very column rule the chunks read) and the narrower river's share; the shader blends the two levels across the
+   fade-out band as it blends the shape, so a handover moves no shade; the rock is the slope's law per pixel. Built by
+   the client from what it holds: no new data crosses any boundary (SL6 not engaged), the shape is untouched (SL10).
+2. **THE GEOMETRY ONE RUNG COARSER** (AMENDS T7 rule 3 for the drawn geometry): a rung hands over where its cell stands
+   TWO reference pixels (`vd_client::detail::DETAIL_PIXELS`, `ladder_view::pixel_rad`); the map carries the shade at one
+   texel a reference pixel, as the vertices did. The tiles the shard and the gateway send keep the reference pixel (the
+   fine level reads the finer rung's ground wherever the piece is drawn).
+3. **NOT DOWNLOADED TEXTURES NOW**: free (CC0) material textures for the near ground are the look's step, after this one,
+   on the owner's word.
+4. **THE OWNER'S COMPARISON**: the pictures beside today's on the stands, and the fast flights' numbers beside today's.
+   DELIVERED 2026-10-23 (the comparison page; the numbers in the status file); the owner: *"Commit all please"* — one
+   commit with part four, no push.
+
+**Example.** At the walker's stand a look holds 3 315 pieces and 14 million vertices instead of 13 269 and 52 million;
+a slope 9 km away is drawn by rung 4's 16 m cells and shaded by rung 3's 8 m columns from its map, as rung 3's vertices
+shaded it before.

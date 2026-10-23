@@ -189,6 +189,19 @@ pub fn column_surface_from(
 /// directions for one column.
 #[must_use]
 pub fn column_surface_at(charter: &PlanCharter, dir: [Gi; 3], read: &FieldRead) -> ColumnSurface {
+    // The biome reads the FINAL surface, because the biome reads where the ground actually stands.
+    let h = column_height_at(charter, dir, read);
+    ColumnSurface {
+        dir,
+        h,
+        biome: biome_of(&charter.biome, dir, h),
+    }
+}
+
+/// ★ THE SURFACE'S RADIUS ALONE (ruling B124: the ground's detail map shades by the surface and reads no biome): the
+/// radius [`column_surface_at`] answers, by the same arithmetic, without the biome's two noise octaves.
+#[must_use]
+pub fn column_height_at(charter: &PlanCharter, dir: [Gi; 3], read: &FieldRead) -> Gi {
     let FieldRead {
         z,
         first,
@@ -196,8 +209,7 @@ pub fn column_surface_at(charter: &PlanCharter, dir: [Gi; 3], read: &FieldRead) 
     } = *read;
     // ★ THE GROUND, THEN THE FINE OCTAVES, THEN THE BENCH. The ground is the radius, the field's
     // `z` and the coarse octaves the field did not replace (slice 8a stage 4: the octave sum
-    // answers the raw surface and the terrace then pulls it toward the nearest bed top). The biome
-    // below reads the FINAL surface, because the biome reads where the ground actually stands.
+    // answers the raw surface and the terrace then pulls it toward the nearest bed top).
     let parts = relief_parts_from(
         &charter.octaves,
         first,
@@ -207,12 +219,7 @@ pub fn column_surface_at(charter: &PlanCharter, dir: [Gi; 3], read: &FieldRead) 
         slope_share,
     );
     let base = charter.radius + z + parts.coarse;
-    let h = terrace(&charter.terrace, base + parts.fine);
-    ColumnSurface {
-        dir,
-        h,
-        biome: biome_of(&charter.biome, dir, h),
-    }
+    terrace(&charter.terrace, base + parts.fine)
 }
 
 /// THE CAVERN FIELD at a point of the body's frame, in `[0, 1)` at the noise's fraction bits: the

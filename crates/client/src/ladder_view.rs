@@ -198,14 +198,32 @@ pub fn in_fade_band(d_m: f64, rungs: u8) -> bool {
 
 /// The reference view's pixel, in radians: the drawable floor.
 #[must_use]
-pub fn pixel_rad() -> f64 {
+pub fn reference_pixel_rad() -> f64 {
     vd_core::geometry::drawable_theta_min_rad()
+}
+
+/// ★ THE DRAWN GEOMETRY'S PIXEL (ruling B124, the detail map): the reference pixel times [`crate::detail::DETAIL_PIXELS`] —
+/// a rung hands over where its cell stands that many reference pixels, because the piece's detail map carries the shade
+/// of the finer rung's cells, one texel a reference pixel, as that rung's vertices did. The tiles the shard and the
+/// gateway send still follow the reference pixel ([`reference_pixel_rad`], `vd_terrain::artifact::switch_m`): the fine
+/// level reads the finer rung's ground wherever the piece is drawn.
+#[must_use]
+pub fn pixel_rad() -> f64 {
+    reference_pixel_rad() * crate::detail::DETAIL_PIXELS
 }
 
 /// The distance at which one cell of `rung` stands one pixel high: `cell_m(rung) / pixel_rad`.
 #[must_use]
 pub fn switch_m(rung: u8) -> f64 {
     vd_terrain::artifact::switch_m(rung, pixel_rad())
+}
+
+/// ★ THE SAME DISTANCE AT THE REFERENCE PIXEL (ruling B124): where a cell of `rung` stood one reference pixel — what a
+/// reach stated in rungs before the detail map meant in metres (the sun's shadow reach), so it keeps its metres when the
+/// drawn geometry steps a rung coarser.
+#[must_use]
+pub fn reference_switch_m(rung: u8) -> f64 {
+    vd_terrain::artifact::switch_m(rung, reference_pixel_rad())
 }
 
 /// ★ THE STEP A HANDOVER MAKES, in metres — ruling T7 rules 2 and 3 both read this ONE number, and
@@ -1071,6 +1089,9 @@ pub struct WantedSet {
     /// eye and from the eye a step ahead ([`occluded_columns`]) — built and held like every wanted chunk (the next step
     /// may show them, the walk-gap cure of 2026-09-16), but not drawn while hidden.
     hidden: BTreeSet<ChunkKey>,
+    /// ★ EACH KEY'S PRIORITY, beside it in `keys` (the speed work, 2026-10-22): what [`WantedSet::priority_of`] answers,
+    /// stated by the descent's emission, which knows each key's class; empty for a set built key by key.
+    priorities: Vec<u32>,
     bounded: bool,
     /// THE ALTITUDE THIS DESCENT RAN AT, in metres over the DRAWN ground under the eye
     /// ([`crate::chunks::drawn_surface_m`]), floored as [`floored_altitude_m`] floors it. The bounded
@@ -1234,6 +1255,12 @@ impl WantedSet {
             .collect();
         self.casting = emitted.iter().filter(|e| e.2).map(|e| e.0).collect();
         self.keys = emitted.into_iter().map(|e| e.0).collect();
+        self.priorities = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| self.priority_by_sets(index, *key))
+            .collect();
         // The index: the keys by face and rung, then by column, each column's keys in request order (a stable sort).
         let mut by_column: Vec<(usize, ChunkKey)> = self.keys.iter().copied().enumerate().collect();
         by_column.sort_by_key(|(i, k)| (k.face, k.rung, k.x, k.y, *i));
@@ -1317,6 +1344,18 @@ impl WantedSet {
     /// already sorted by parent along the Morton curve.
     #[must_use]
     pub fn priority_of(&self, index: usize, key: ChunkKey) -> u32 {
+        if let Some(&priority) = self
+            .priorities
+            .get(index)
+            .filter(|_| self.keys.get(index) == Some(&key))
+        {
+            return priority;
+        }
+        self.priority_by_sets(index, key)
+    }
+
+    /// [`WantedSet::priority_of`] read from the class sets.
+    fn priority_by_sets(&self, index: usize, key: ChunkKey) -> u32 {
         let class: u32 = if self.urgent.contains(&key) {
             0
         } else if self.revealed.contains(&key) {
@@ -3287,7 +3326,13 @@ mod tests {
     #[test]
     fn the_tier_rule_is_the_finest_rung_with_a_cell_of_one_pixel() {
         let px = pixel_rad();
-        assert!((px - 2.0 * (std::f64::consts::FRAC_PI_4 * 0.5).tan() / 720.0).abs() < 1e-15);
+        assert!(
+            (reference_pixel_rad() - 2.0 * (std::f64::consts::FRAC_PI_4 * 0.5).tan() / 720.0).abs()
+                < 1e-15
+        );
+        // ★ THE DRAWN GEOMETRY'S PIXEL (ruling B124): the reference pixel times the detail map's span.
+        assert!((px - reference_pixel_rad() * crate::detail::DETAIL_PIXELS).abs() < 1e-15);
+        assert!((reference_switch_m(3) - 8.0 / reference_pixel_rad()).abs() < 1e-9);
         assert_eq!(rung_for_distance(0.0, 13), 0);
         assert_eq!(rung_for_distance(-5.0, 13), 0);
         assert_eq!(rung_for_distance(3.4, 13), 0);
@@ -3295,7 +3340,8 @@ mod tests {
         assert_eq!(rung_for_distance(switch_m(0) * 0.999, 13), 0);
         assert_eq!(rung_for_distance(switch_m(0) * 1.001, 13), 1);
         assert_eq!(rung_for_distance(switch_m(2), 13), 2);
-        assert_eq!(rung_for_distance(60_000.0, 13), 7);
+        // Rung 8 since ruling B124 (a cell of two reference pixels; rung 7 before).
+        assert_eq!(rung_for_distance(60_000.0, 13), 8);
         // Clamped to the top rung; a ladder of no rungs reads rung 0.
         assert_eq!(rung_for_distance(1e9, 13), 12);
         assert_eq!(rung_for_distance(1e9, 0), 0);
@@ -3700,22 +3746,29 @@ mod tests {
         // skyline-judged until well inside it, and the ones it clears are urgent (the true
         // horizon), never revealed.
         let culled_before = view.culled.clone();
-        let raised = view.wanted(
-            &body,
-            [
-                d[0] * (surface + 12.0),
-                d[1] * (surface + 12.0),
-                d[2] * (surface + 12.0),
-            ],
-            None,
-        );
+        let raise = |view: &mut LadderView, m: f64| {
+            view.wanted(
+                &body,
+                [
+                    d[0] * (surface + m),
+                    d[1] * (surface + m),
+                    d[2] * (surface + m),
+                ],
+                None,
+            )
+        };
+        let raised = raise(&mut view, 12.0);
         assert!(raised.len() > w.len());
+        // ★ RULING B124 (the drawn cell two reference pixels wide): a near column is four times the area it was and is
+        // rarely hidden whole, so every column the skyline culls from 3.4 m now stands past about 28 km (rungs 7 to 11,
+        // MEASURED), and 12 m's horizon (12 km) reaches none of them. The claim is read from an eye whose horizon passes
+        // them: 300 m, a 62 km horizon.
+        let high = raise(&mut view, 300.0);
         assert!(
-            raised
-                .keys
+            high.keys
                 .iter()
-                .any(|k| culled_before.contains(&Column::of(*k)) && raised.is_urgent(*k)),
-            "no column the ground culled is urgent from 12 m up"
+                .any(|k| culled_before.contains(&Column::of(*k)) && high.is_urgent(*k)),
+            "no column the ground culled is urgent from 300 m up"
         );
     }
 
@@ -3804,8 +3857,11 @@ mod tests {
             .map(|k| k.rung)
             .max()
             .expect("the ground under a standing eye names a rung");
+        // ★ ONE RUNG OF STRADDLE (ruling B124): a drawn cell spans two reference pixels, so a chunk of the rung past the
+        // reach's own is a seventh of its switch distance and can hold ground inside the reach where it straddles the
+        // edge (MEASURED: rung 11 at a reach of 349 096 m, whose own rung is 10).
         assert!(
-            drawn_max <= rung_for_distance(w.reach_m, body.ladder().rungs),
+            drawn_max <= rung_for_distance(w.reach_m, body.ladder().rungs) + 1,
             "the drawn ground reaches rung {drawn_max} at a reach of {} m",
             w.reach_m
         );
@@ -3908,8 +3964,9 @@ mod tests {
             .map(|k| (k.x, k.y))
             .collect();
         let columns0_n = columns0.len();
+        // ★ A QUARTER SINCE RULING B124 (the switch halved, the disc a quarter): between 100 and 300 (400 and 1 200 before).
         assert!(
-            (400..=1_200).contains(&columns0_n),
+            (100..=300).contains(&columns0_n),
             "rung 0 holds {columns0_n} columns"
         );
         let per = w.per_rung();
@@ -4018,13 +4075,15 @@ mod tests {
             let rule = rung_for_distance(d_eye, rungs);
             let coarser = rule.saturating_add(1).min(rungs - 1);
             let slack = f64::from(cell_m(coarser)) * CHUNK_EDGE as f64 * std::f64::consts::SQRT_2;
-            let mut near_band = false;
+            // ★ EACH EDGE BETWEEN TWO RUNGS' TERRITORIES within that reach lets one more column cover the point (ruling
+            // B124: a drawn cell spans two reference pixels, so a chunk is a seventh of its own switch distance and the
+            // next rung's straddling chunk can reach across a whole territory to the edge beyond it).
+            let mut near_edges = 0;
             let mut r = rule.saturating_sub(1);
             while r <= coarser {
-                let (fade_in, fade_out) = fade_bands(r, rungs);
-                for band in [fade_in, fade_out] {
-                    near_band |= (band[0] < d_eye + slack) & (band[1] > d_eye - slack);
-                }
+                let (_, fade_out) = fade_bands(r, rungs);
+                near_edges +=
+                    i32::from((fade_out[0] < d_eye + slack) & (fade_out[1] > d_eye - slack));
                 r += 1;
             }
             assert!(
@@ -4032,7 +4091,7 @@ mod tests {
                 "a point {dist:.0} m out ({d_eye:.0} m from the eye) is covered by no column"
             );
             assert!(
-                covering <= 1 + i32::from(near_band),
+                covering <= 1 + near_edges,
                 "a point {dist:.0} m out ({d_eye:.0} m from the eye) is covered by {covering} \
                  columns"
             );
@@ -4054,7 +4113,8 @@ mod tests {
         // nadir out to 14 at the horizon — and the ladder's own top (18, a 262 km cell) is six rungs
         // COARSER than any orbit needs. Before the extension the top rung was 12 and the cap stood
         // on it alone, because the ladder had nothing coarser to fall to.
-        assert_eq!((w.rung_min, w.rung_max), (11, 14));
+        // ★ One rung coarser since ruling B124 (12 to 15; the detail map carries the finer rung's shade).
+        assert_eq!((w.rung_min, w.rung_max), (12, 15));
         assert!(
             w.rung_max < top,
             "an orbit needs no top rung: {} of {top}",
@@ -4137,7 +4197,10 @@ mod tests {
             .iter()
             .map(|k| set(*k).len())
             .collect();
-        assert_eq!(walk, vec![1_015, 425, 214, 120, 61, 27, 6]);
+        // ★ RULING B124 (the detail map, a drawn cell of two reference pixels): every stand one rung coarser — 260, 140,
+        // 81, 61, 27, 6 and 6 against 1 015, 425, 214, 120, 61, 27 and 6; the globe reaches its six top-rung tiles from 20
+        // radii out instead of 34.
+        assert_eq!(walk, vec![260, 140, 81, 61, 27, 6, 6]);
         for pair in walk.windows(2) {
             assert!(pair[1] <= pair[0], "the count rose with distance: {walk:?}");
         }
@@ -4219,7 +4282,8 @@ mod tests {
             [d[0] * r * 1.5, d[1] * r * 1.5, d[2] * r * 1.5],
             None,
         );
-        assert_eq!((aloft.rung_min, aloft.rung_max), (12, 14));
+        // One rung coarser since ruling B124 (12 to 14 before).
+        assert_eq!((aloft.rung_min, aloft.rung_max), (13, 15));
     }
 
     #[test]
@@ -4362,8 +4426,11 @@ mod ask_bound_tests {
     #[test]
     fn a_ring_that_reaches_no_ground_costs_the_builders_nothing() {
         // A kilometre up, the rung-0 ring (869 m) holds no ground at all.
+        // Four times the flight's speed (ruling B124: a quarter of the pieces, so the measured builders hold the ask at
+        // 528 m/s and the bound binds only faster).
         let aloft = AskRate {
             altitude_m: 1_000.0,
+            speed_mps: 4.0 * fast().speed_mps,
             ..fast()
         };
         assert_eq!(ground_radius_m(switch_m(0), aloft.altitude_m), 0.0);
@@ -4373,8 +4440,12 @@ mod ask_bound_tests {
         assert!(bound.binds());
         // The rings the eye can actually see stand farther out than the same rings do for an eye
         // on the ground, whose rung-0 disc is full of ground and eats the budget.
-        assert!(bound.switch_m(1) > ask_bound(12, fast()).switch_m(1));
-        assert!(bound.switch_m(2) > ask_bound(12, fast()).switch_m(2));
+        let ground = AskRate {
+            speed_mps: aloft.speed_mps,
+            ..fast()
+        };
+        assert!(bound.switch_m(1) > ask_bound(12, ground).switch_m(1));
+        assert!(bound.switch_m(2) > ask_bound(12, ground).switch_m(2));
     }
 
     /// ★ THE FLIGHT'S OWN OPERATING POINTS (the moving eye at the average machine's three
@@ -4398,13 +4469,23 @@ mod ask_bound_tests {
             },
         );
         assert!(!steady.binds(), "{:?}", steady.horizons_m());
-        // The 528 m/s leg: 515 m/s, 766 m up, 193 chunks a second. The builders cannot hold the
-        // ask, and the finest rungs come in.
-        let fast = ask_bound(
+        // The 528 m/s leg: 515 m/s, 766 m up, 193 chunks a second — held since ruling B124 (a quarter of the pieces), so
+        // the leg at four times its speed: the builders cannot hold the ask, and the finest rungs come in.
+        let held = ask_bound(
             rungs,
             AskRate {
                 chunks_per_s: 193.0,
                 speed_mps: 515.0,
+                altitude_m: 766.0,
+                chunks_per_column: column,
+            },
+        );
+        assert!(!held.binds(), "{:?}", held.horizons_m());
+        let fast = ask_bound(
+            rungs,
+            AskRate {
+                chunks_per_s: 193.0,
+                speed_mps: 4.0 * 515.0,
                 altitude_m: 766.0,
                 chunks_per_column: column,
             },
@@ -4862,7 +4943,19 @@ mod ask_bound_tests {
         };
         let mut bulk = WantedSet::default();
         bulk.extend_emitted(emitted.clone());
-        assert_eq!(bulk, one_at_a_time(&emitted));
+        // Each key's priority stated beside it is the one its sets give.
+        let each = one_at_a_time(&emitted);
+        assert_eq!(bulk.priorities.len(), emitted.len());
+        for (index, key) in each.keys.iter().enumerate() {
+            assert_eq!(bulk.priority_of(index, *key), each.priority_of(index, *key));
+        }
+        // (A key read at another index reads its sets.)
+        assert_eq!(
+            bulk.priority_of(1, each.keys[0]),
+            each.priority_of(1, each.keys[0])
+        );
+        bulk.priorities.clear();
+        assert_eq!(bulk, each);
         assert_eq!(bulk.rung_min, 0);
         assert_eq!(bulk.rung_max, 3);
         let mut twice = emitted.clone();

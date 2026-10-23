@@ -12545,6 +12545,23 @@ generation alone), so a body solves once per generation on a machine, not once p
   B96, and the sum is not under the law's own threshold). Inert today: rungs 2–3 hand over by the tier rule, which is
   nearer than the bound's floor, and rungs 0–1 are not drawn. WHEN: before any rung under 4 hands over by the bound
   again (a per-tile bound from the tile's own numbers, or the bound read from the drawn ground).
+- 🟨 **THE GROUND'S VERTICES ARE THE FRAME — THE DETAIL MAP BUILT (ruling B124, 2026-10-22; NOT committed).** Each drawn
+  piece carries its footprint's detail map (`vd_client::detail`: the finer rung's column normals and narrow-river share two
+  to a cell, and its own; `vd_client_render::detail`: an atlas of two `Rgba8Unorm` texture arrays, a slot leased per
+  piece and freed with its entity), blended across the fade-out band as the shape is; the rock by the slope's law per
+  pixel; the geometry one rung coarser (`DETAIL_PIXELS` 2). MEASURED (headless, this M4, back to back; the status file's
+  change log, 2026-10-23): the walker's stand 15 258 → 3 960 pieces, 59.0 → 16.9 M vertices, the GPU frame 48.3 → 29.5 ms,
+  the login 38.3 → 22.2 s; the window's path 53.1 → 32.6 ms; the sea 45.9 → 32.6 ms; 7.6 % of the walker's pixels moved
+  by more than 8 levels (the coarser geometry alone 16.7 %; the map on today's geometry 3.9 % — the column normal against
+  the mesh's, the rock per pixel), on the crests' outlines; at 1–3 km/s the urgent pieces missing 2 161 / 3 738 → 4 / 311,
+  at 10–20 km/s the missing ground about today's. LEFT: the owner's look at the pairs (B124 item 4); the window's frame on
+  the owner's M4 Pro. The entry below is the measurement that led here.
+- 🟥 **THE SHADOW LADDER LEAKS LIGHT NEAR THE GROUND (MEASURED 2026-10-23, B124's 53 m stand).** Today's client draws thin
+  straight streaks and a wedge of sunlight across ground a hill shadows, where the coarse casters (one rung over the drawn
+  ground, `TerrainConfig::shadow_coarse_step` 1) leave gaps: with every piece casting itself (`VD_TERRAIN_SHADOW_COARSE_STEP=0`)
+  today's client draws the shadow whole, the same picture as the detail map's client draws with its default ladder. The cause
+  in the casters (their sink, their pieces' edges) UNMEASURED. WHEN: with the light's step (B35), or before it if a flight
+  shows the streaks.
 - 🟥 **THE GROUND'S VERTICES ARE THE FRAME (measured 2026-10-21, the speed work; the status file's change log).** At the
   walker's stand 15 252 pieces, 59 M vertices held; the GPU's main pass ~0.3 ms a million vertices over ~17 ms fixed, and
   the window's reconstruction pays the vertices again in its depth prepass (~14 ms). Only 802 of 9 559 drawn pieces stand
@@ -12586,7 +12603,27 @@ generation alone), so a body solves once per generation on a machine, not once p
 - 🟥 **THE FAST-SPEED STEP'S COVERAGE (2026-10-22, part three)**: unit tests added and run (`skyline`'s held walls and
   tangents, the occlusion over a set, the keys in one go, the parenting slices, the deposit and its mesh against
   `build_in`'s, the tubes' box skip); the client's landing log (`descents_by_realm`, `dropped`) has none, and HR5's
-  coverage run is owed (B74). WHEN: before the commit's gate, on the owner's word.
+  coverage run is owed (B74). WHEN: before the commit's gate, on the owner's word. ★ PART FOUR (2026-10-22) adds
+  `ChunkLane::changes_of` and `request_absent`, `WantedSet::priorities`, `waves::twiddles` (a bit-for-bit test) and the
+  engine-side skips (`terrain`'s release walk by realm, `place_chunks` by realm, the census's sum, the generator's bind
+  groups): the library's tests run (429), the engine's skips are measured by the still picture and the turn, not by a
+  unit test — owed with the same coverage run.
+- 🟨 **THE FRAME'S OWN WORK (MEASURED 2026-10-22, part four of the speed work).** The terrain's main-path work is ~1.2 ms a
+  frame at rest and ~5.7 ms in flight (1 km/s, this machine); left: the request walk reads every wanted key on a frame
+  with no new descent (~2.3 ms in flight; an incremental walk over the keys not resident, with the lane's log of wanted
+  keys that lost residency, would cut it on those frames), and the engine's own per-frame buffer writes (a staging buffer
+  for every uniform and storage write, the new meshes' slabs, the dev overlay's egui). WHEN: with the next frame step, or
+  the Bevy upgrade (B70) for the engine's part.
+- 🟥 **THE DETAIL MAP'S INTERIMS (ruling B124, 2026-10-22).** (1) THE NORMAL IN 8 BITS a component (`Rgba8Unorm`, ±0.4°):
+  the far rungs kept the engine's exact normal for the limb seen from orbit (`EXACT_NORMAL_RUNG`, ruling V18) — the
+  orbit stand is not measured with the map; a 16-bit map is the cure if it shows. (2) THE SNOW is the coarser vertices'
+  word over the line (its edge two to four pixels soft), not the map's. (3) THE MAP'S PRICE on the builders: ~3.9 ms a
+  piece on this M4 (the finer rung's 130 × 130 columns read through the column rule, without the biome and the province;
+  the bend and the normalise per column remain) — casters and stand-ins build a map they do not draw. (4) RUNG NOUGHT
+  has no map (no finer rung). (5) THE ATLAS is fixed at 96 pages (6 144 slots, 480 MB); a piece that finds no slot shades
+  with its vertices (counted, `THE DETAIL ATLAS` log line). (6) HR5: `vd_client::detail` and `vd_client_render::detail`
+  carry unit tests; the coverage run is owed (B74). WHEN: (1) with the orbit stand's look; (3) with the next builder
+  step; (5) if a flight's slots run out; (6) before the commit's gate, on the owner's word.
 - 🟥 **THE OPEN QUARTERS' TESTS (2026-10-22)**: `vd_client::arrival` and `vd_client::motion` hold the quarters' unit
   tests (run, 73 of 73 with chunks); `chunks::vertex_quarter` has one, `terrain::open_quarters` none, and HR5's coverage
   run is owed (B74). WHEN: before the commit's gate, on the owner's word.
