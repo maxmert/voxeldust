@@ -3484,6 +3484,7 @@ mod tests {
                     morph_fallbacks: 0,
                     morph_seam: 0,
                     vertices: 0,
+                    sea_vertices: 0,
                     bytes_drawn: 0,
                     shadow_casters: 0,
                     shadow_bytes: 0,

@@ -869,10 +869,16 @@ fn ground_vertex_layout(
             .vertex
             .shader_defs
             .push(SURFACE_SHADER_DEF.into());
-        descriptor.vertex.shader_defs.push("VERTEX_COLORS".into());
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader_defs.push(SURFACE_SHADER_DEF.into());
-            fragment.shader_defs.push("VERTEX_COLORS".into());
+        }
+        // ★ THE COLOUR GOES OUT ONLY WHERE IT IS READ (the speed step, part ten): a piece that paints from its detail map
+        // sends no colour (its snow word rides the tangent's fourth slot, `ladder_fade.wgsl`); the others paint from it.
+        if !layout.0.contains(ATTRIBUTE_DETAIL) {
+            descriptor.vertex.shader_defs.push("VERTEX_COLORS".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("VERTEX_COLORS".into());
+            }
         }
         // ★ THE DETAIL MAP (ruling B124): a piece that leased a slot shades with its map.
         if layout.0.contains(ATTRIBUTE_DETAIL) {

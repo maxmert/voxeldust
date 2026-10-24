@@ -256,20 +256,7 @@ impl ChunkGeometry {
     /// ★ THE THINNED PIECE'S VERTICES (ruling B127): every per-vertex word of a vertex no triangle names any longer is
     /// dropped, the rest keep their order, and the triangles are renumbered.
     fn drop_unused_vertices(&mut self) {
-        let n = self.vertices.len();
-        let mut map = vec![u32::MAX; n];
-        for t in &self.triangles {
-            for &v in t {
-                map[v as usize] = 0;
-            }
-        }
-        let mut next = 0u32;
-        for m in &mut map {
-            if *m == 0 {
-                *m = next;
-                next += 1;
-            }
-        }
+        let map = unused_map(self.vertices.len(), &self.triangles);
         keep_mapped(&mut self.vertices, &map);
         keep_mapped(&mut self.normals, &map);
         keep_mapped(&mut self.packed_normals, &map);
@@ -280,11 +267,7 @@ impl ChunkGeometry {
         keep_mapped(&mut self.quarters, &map);
         keep_mapped(&mut self.detail_uv, &map);
         keep_mapped(&mut self.morph_m, &map);
-        for t in &mut self.triangles {
-            for v in t.iter_mut() {
-                *v = map[*v as usize];
-            }
-        }
+        renumber(&mut self.triangles, &map);
     }
 
     /// THE BYTES THIS CHUNK UPLOADS (ruling V15 item 2, the harvest's byte budget): its vertices
@@ -419,6 +402,9 @@ pub struct ChunkJob {
     /// ★ THIN THE FLAT GROUND (ruling B127, `crate::thin`): a resident piece built again while the builders have nothing
     /// sooner to do; a first build lands unthinned, as fast as before.
     pub thin: bool,
+    /// ★ THE REALM'S SNOW LINE as the band table carries it ([`ChunkLane::snow_line`]): the sea floor's paint the sheet's
+    /// thinning reads (`thin_sheet`); `None` where the realm draws no snow.
+    pub snow: Option<[f32; 4]>,
 }
 
 /// A finished job, as the engine harvests it.
@@ -485,6 +471,7 @@ impl ChunkWorkers for InlineWorkers {
                 job.key,
                 &job.parents,
                 job.thin,
+                job.snow,
             )
             .map(|geometry| ChunkReady {
                 realm: job.realm,
@@ -1949,10 +1936,11 @@ pub fn geometry_with(
     key: ChunkKey,
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
-    geometry_with_thin(body, artifact, realm, key, parents, false)
+    geometry_with_thin(body, artifact, realm, key, parents, false, None)
 }
 
-/// [`geometry_with`], its flat ground thinned when `thin` (ruling B127, `crate::thin`).
+/// [`geometry_with`], its flat ground and its deep sea's sheet thinned when `thin` (ruling B127, `crate::thin`), the sea
+/// floor painted by the realm's `snow` line ([`ChunkJob::snow`]).
 #[must_use]
 pub fn geometry_with_thin(
     body: &BodyDefinition,
@@ -1961,6 +1949,7 @@ pub fn geometry_with_thin(
     key: ChunkKey,
     parents: &ParentCache,
     thin: bool,
+    snow: Option<[f32; 4]>,
 ) -> Option<ChunkGeometry> {
     let field = field_of(body, artifact, key)?;
     let read = field.as_deref().map(|f| f as &dyn ZField);
@@ -1968,7 +1957,8 @@ pub fn geometry_with_thin(
         .columns()
         .column(realm, ground_id(artifact), body, read, key)?;
     let samples = sample_box_in(body, read, key, &column)?;
-    let mut geometry = geometry_from_thin(body, artifact, realm, key, &samples, parents, thin)?;
+    let mut geometry =
+        geometry_from_thin(body, artifact, realm, key, &samples, parents, thin, snow)?;
     // ★ THE DETAIL MAP (ruling B124): the footprint's, for a piece with ground to shade; a fine level that starts on a
     // coarser ground than the piece's own builds the piece again once the finer ground lands (never a reason for the
     // login's loading screen to wait).
@@ -2004,11 +1994,16 @@ pub fn geometry_from(
     samples: &vd_terrain::lattice::SampleBox,
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
-    geometry_from_thin(body, artifact, realm, key, samples, parents, false)
+    geometry_from_thin(body, artifact, realm, key, samples, parents, false, None)
 }
 
-/// [`geometry_from`], its flat ground thinned when `thin` (ruling B127, `crate::thin`).
+/// [`geometry_from`], its flat ground and its deep sea's sheet thinned when `thin` (ruling B127, `crate::thin`), the sea
+/// floor painted by the realm's `snow` line.
 #[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the box's own inputs and the idle rebuild's two words"
+)]
 pub fn geometry_from_thin(
     body: &BodyDefinition,
     artifact: Option<&ArtifactCache>,
@@ -2017,6 +2012,7 @@ pub fn geometry_from_thin(
     samples: &vd_terrain::lattice::SampleBox,
     parents: &ParentCache,
     thin: bool,
+    snow: Option<[f32; 4]>,
 ) -> Option<ChunkGeometry> {
     // The drawn mesh reads the box with its sealed hollows as rock (see [`sealed_hollows`]).
     let sealed = sealed_hollows(body, samples);
@@ -2224,7 +2220,7 @@ pub fn geometry_from_thin(
     };
     // ★ THE SEA AGAIN (rulings B105 Q10, B106; slice S1): its sheet on the ground's own triangles, and the sea floor no
     // ray can reach under it left out of the drawn ground (B22 drew every ground triangle; the dry sea floor showed).
-    let (sea, ground_triangles, dry, sea_used) = sea_sheet_with(
+    let (mut sea, ground_triangles, dry, sheet_of) = sea_sheet_with(
         body,
         artifact,
         key,
@@ -2238,10 +2234,16 @@ pub fn geometry_from_thin(
     // sixteenth of a cell of the extracted surface and of its morph — every seam, quarter line, coast, sea floor and change
     // of rock or water kept (`thin_locks`); the sea floor no ray reaches stays at the list's end. Rung 0 draws no detail
     // map, so its vertices still carry its shade, and it keeps them all.
-    // A piece of rung 0 (no detail map) or with no ground has nothing to thin.
-    let thinnable = (key.rung > 0) & !ground_triangles.is_empty();
+    // A piece of rung 0 (no detail map) or with no ground has no ground to thin; a piece with a sea sheet has its sheet.
+    let sea_used: Vec<bool> = sheet_of.iter().map(|&i| i != u32::MAX).collect();
+    let ground_thinnable = (key.rung > 0) & !ground_triangles.is_empty();
+    let thinnable = ground_thinnable | !sea.triangles.is_empty();
     let thinned = thin & thinnable;
-    let ground_triangles = if thinned {
+    // ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): `thin_sheet`.
+    if thinned & !sea.triangles.is_empty() {
+        thin_sheet(&mut sea, &sheet_of, &mesh.vertices, body, (key.rung, snow));
+    }
+    let ground_triangles = if thin & ground_thinnable {
         let split = ground_triangles.len() - sea.floor_cut as usize;
         let targets: Vec<[f32; 3]> = vertices
             .iter()
@@ -2292,7 +2294,7 @@ pub fn geometry_from_thin(
         far: false,
         thinned: !thinnable | thinned,
     };
-    if thinned {
+    if thin & ground_thinnable {
         geometry.drop_unused_vertices();
     }
     geometry.sea.bounds = sea_bounds(&geometry.sea, geometry.sink_m, geometry.stand_in_sink_m);
@@ -2301,6 +2303,125 @@ pub fn geometry_from_thin(
     add_skirts(&mut geometry, drop_m, ceiling_m);
     geometry.bounds = geometry.measure_bounds();
     Some(geometry)
+}
+
+/// ★ THE SEA'S PAINT AND OPTICS AS THE SHADER STATES THEM (`ladder_fade.wgsl`; ruling B75 item 4's paint table, ruling
+/// B109's medium), linear, at the sRGB primaries' wavelengths: the rock's, the soil's and the snow's albedo; pure water's
+/// absorption (Pope & Fry 1997) and half Morel's (1974) backscattering, per metre; Austin's share passed up through the
+/// surface; Morel & Prieur's deep-water reflectance factor. The render crate's test holds them equal to the shader's.
+pub const PAINT_ROCK: [f64; 3] = [0.30, 0.29, 0.27];
+pub const PAINT_SOIL: [f64; 3] = [0.17, 0.12, 0.08];
+pub const PAINT_SNOW: [f64; 3] = [0.85, 0.87, 0.90];
+pub const WATER_ABSORB: [f64; 3] = [0.2644, 0.0565, 0.0101];
+pub const WATER_BACKSCATTER: [f64; 3] = [0.000601, 0.000962, 0.001989];
+pub const WATER_UP: f64 = 0.5386;
+pub const WATER_DEEP_SHARE: f64 = 0.33;
+/// ★ HOW FAR THE FLOOR MAY TINT A SHEET VERTEX that draws as the deep sea, in linear albedo: 5 × 10⁻⁴, a third of an 8-bit
+/// level at the sea's own brightness (the sea's ~70 of 255 in sRGB, where a level is 1.75 × 10⁻³ linear).
+pub const SEA_TINT_LIMIT: f64 = 5e-4;
+
+/// ★ THE SEA SHEET'S VERTICES WHOSE WATER DRAWS AS THE DEEP SEA'S: the floor's tint under [`SEA_TINT_LIMIT`] in every
+/// channel at both ends of the hand-over — the shader's own colour, `WATER_UP · (deep + (A − deep) e^{−2(a + b_b) d / μ})`
+/// with the floor's paint `A` (the rock by the hand-over's blend, the snow over the realm's line at the floor's height, the
+/// soil the rest, a narrower river's share as deep water) and `μ = 1`, the sun overhead, where the floor shows most — and
+/// deeper than the waves its wind raises reach (the shallow water's law, TMA, leaves a band's energy whole from `k·d = 4`;
+/// the bands with energy, from half the peak's wavenumber `k_p = 0.731 g / U²` — Pierson & Moskowitz's `0.855 g/U` — up,
+/// are whole from `d = 8/k_p`).
+fn sheet_vertex_deep(sea: &SeaSheet, i: usize, g_m_s2: f64, snow: Option<[f32; 4]>) -> bool {
+    let depth = f64::from(sea.depth_m[i][0].min(sea.depth_m[i][1]));
+    let wind = sea.wind[i];
+    let speed2 = f64::from(wind[0] * wind[0] + wind[1] * wind[1] + wind[2] * wind[2]);
+    if depth < 8.0 * speed2 / (0.731 * g_m_s2) {
+        return false;
+    }
+    let s = sea.floor_surface[i].map(|w| f64::from(w) / 255.0);
+    // The latitude's sine: the radial's part along the body's spin axis.
+    let sin_lat = f64::from(sea.radials[i][vd_terrain::surface::POLE_AXIS]);
+    // The shader's `snow_over`: the line `x + y·s² + z·|s|` metres over the ladder radius, where `w` is one.
+    let over = |height: f64| {
+        snow.is_some_and(|l| {
+            let line = f64::from(l[0])
+                + f64::from(l[1]) * sin_lat * sin_lat
+                + f64::from(l[2]) * sin_lat.abs();
+            (l[3] > 0.5) & (height >= line)
+        })
+    };
+    let height = f64::from(sea.floor_height_m[i]);
+    // Both ends of the hand-over: whole (`w` one, the own words) and at its far edge (`w` nought, the target's).
+    [
+        (s[0], s[2], height),
+        (s[1], s[3], height + f64::from(sea.morph_m[i])),
+    ]
+    .into_iter()
+    .all(|(rock, river, h)| {
+        let snowy = (1.0 - rock) * f64::from(u8::from(over(h)));
+        (0..3).all(|c| {
+            let deep = WATER_DEEP_SHARE * WATER_BACKSCATTER[c] / WATER_ABSORB[c];
+            let ground =
+                PAINT_ROCK[c] * rock + PAINT_SNOW[c] * snowy + PAINT_SOIL[c] * (1.0 - rock - snowy);
+            let paint = ground * (1.0 - river) + WATER_UP * deep * river;
+            let through = (-2.0 * (WATER_ABSORB[c] + WATER_BACKSCATTER[c]) * depth).exp();
+            WATER_UP * through * (paint - deep).abs() < SEA_TINT_LIMIT
+        })
+    })
+}
+
+/// ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten; ruling B127's thinning, MEASURED at the sea stand:
+/// the sheet held 7.95 M of the 11.8 M vertices drawn, 15.3 M of the 21.6 M triangles, every one on the floor's lattice
+/// though the floor under deep water is not drawn). The sheet stands on the sea's sphere, so it folds by the ground's own
+/// rule (`crate::thin`, a sixteenth of a cell of the sphere in its place and its morph) — but only among vertices whose
+/// water draws as the deep sea's ([`sheet_vertex_deep`]): every vertex of a triangle that touches shallower water stays, so
+/// a folded triangle joins deep vertices alone and draws the very colour and waves. Locked as the ground is: its seams (its
+/// ground vertex within two cells of the box) and both ends of every edge across a quarter line. The wind changes over
+/// hundreds of kilometres and is drawn linear between the kept vertices.
+fn thin_sheet(
+    sea: &mut SeaSheet,
+    sheet_of: &[u32],
+    quanta: &[[i16; 3]],
+    body: &BodyDefinition,
+    (rung, snow): (u8, Option<[f32; 4]>),
+) {
+    let n = sea.vertices.len();
+    let g_m_s2 = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+    let deep: Vec<bool> = (0..n)
+        .map(|i| sheet_vertex_deep(sea, i, g_m_s2, snow))
+        .collect();
+    // Each sheet vertex's ground vertex: its seam is the ground's.
+    let mut seam = vec![false; n];
+    let q = i32::from(vd_terrain::VERTEX_QUANTUM as i16);
+    let (lo, hi) = (2 * q, (CHUNK_EDGE as i32 - 3) * q);
+    for (g, &i) in sheet_of.iter().enumerate() {
+        if i != u32::MAX {
+            seam[i as usize] = quanta[g]
+                .iter()
+                .any(|&c| (i32::from(c) < lo) | (i32::from(c) > hi));
+        }
+    }
+    let mut locked: Vec<bool> = (0..n).map(|i| seam[i] | !deep[i]).collect();
+    for t in &sea.triangles {
+        let shallow = t.iter().any(|&i| !deep[i as usize]);
+        for k in 0..3 {
+            let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let held = shallow | (sea.quarters[a] != sea.quarters[b]);
+            locked[a] |= held;
+            locked[b] |= held;
+        }
+    }
+    let targets: Vec<[f32; 3]> = sea
+        .vertices
+        .iter()
+        .zip(&sea.radials)
+        .zip(&sea.morph_m)
+        .map(|((p, r), m)| [p[0] + r[0] * m, p[1] + r[1] * m, p[2] + r[2] * m])
+        .collect();
+    sea.triangles = crate::thin::thin(
+        &sea.triangles,
+        &sea.vertices,
+        &targets,
+        &locked,
+        vd_seed::ladder::cell_m(rung) as f32 * crate::thin::THIN_TOLERANCE_CELLS,
+    );
+    sea.drop_unused_vertices();
 }
 
 /// ★ THE VERTICES THE THINNING NEVER MOVES (ruling B127): those within two cells of the piece's box on any axis (its seams
@@ -2332,6 +2453,34 @@ fn thin_locks(
         }
     }
     locked
+}
+
+/// The renumbering that drops the vertices no triangle of `triangles` names: each kept vertex's new index in its order,
+/// `u32::MAX` for a dropped one.
+fn unused_map(vertices: usize, triangles: &[[u32; 3]]) -> Vec<u32> {
+    let mut map = vec![u32::MAX; vertices];
+    for t in triangles {
+        for &v in t {
+            map[v as usize] = 0;
+        }
+    }
+    let mut next = 0u32;
+    for m in &mut map {
+        if *m == 0 {
+            *m = next;
+            next += 1;
+        }
+    }
+    map
+}
+
+/// The triangles' indices renumbered by `map` ([`unused_map`]).
+fn renumber(triangles: &mut [[u32; 3]], map: &[u32]) {
+    for t in triangles {
+        for v in t.iter_mut() {
+            *v = map[*v as usize];
+        }
+    }
 }
 
 /// The words of `v` whose index `map` keeps (a renumbered index, `u32::MAX` dropped), in their order.
@@ -2608,7 +2757,7 @@ fn sea_sheet_with(
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
     origin_m: [f64; 3],
     own_water: Option<&[vd_terrain::fine::read::FineWater]>,
-) -> (SeaSheet, Vec<[u32; 3]>, bool, Vec<bool>) {
+) -> (SeaSheet, Vec<[u32; 3]>, bool, Vec<u32>) {
     let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry, Vec::new());
     if body.sea_m().is_none() {
         return none(false);
@@ -2732,9 +2881,9 @@ fn sea_sheet_with(
     let (cut, mut ground): (Vec<[u32; 3]>, Vec<[u32; 3]>) = triangles.iter().partition(|t| deep(t));
     sheet.floor_cut = cut.len() as u32;
     ground.extend(cut);
-    // The ground vertices the sheet stands on: its coasts and the floor under it (the thinning leaves them, B127).
-    let used = index.iter().map(|&i| i != u32::MAX).collect();
-    (sheet, ground, false, used)
+    // Each ground vertex's sheet vertex (`u32::MAX` for none): the ground vertices the sheet stands on, its coasts and the
+    // floor under it, the thinning leaves (B127).
+    (sheet, ground, false, index)
 }
 
 /// ★ COX & MUNK (1954): THE SEA SURFACE'S SLOPE VARIANCE under a wind of `speed_mps` (their clean-surface fit,
@@ -2783,6 +2932,23 @@ fn sea_wind_reader(
         let north_axis = d.cross(east_axis);
         let vector = (east_axis * east + north_axis * north).normalize_or_zero() * speed;
         (speed, vector)
+    }
+}
+
+impl SeaSheet {
+    /// Drop the vertices no triangle names any longer (after [`thin_sheet`]), every word of each kept one with it.
+    fn drop_unused_vertices(&mut self) {
+        let map = unused_map(self.vertices.len(), &self.triangles);
+        keep_mapped(&mut self.vertices, &map);
+        keep_mapped(&mut self.radials, &map);
+        keep_mapped(&mut self.morph_m, &map);
+        keep_mapped(&mut self.depth_m, &map);
+        keep_mapped(&mut self.floor_surface, &map);
+        keep_mapped(&mut self.floor_height_m, &map);
+        keep_mapped(&mut self.slope_var, &map);
+        keep_mapped(&mut self.wind, &map);
+        keep_mapped(&mut self.quarters, &map);
+        renumber(&mut self.triangles, &map);
     }
 }
 
@@ -3722,6 +3888,7 @@ impl ChunkLane {
             priority,
             artifact,
             thin: false,
+            snow: None,
         });
     }
 
@@ -3841,6 +4008,7 @@ impl ChunkLane {
             priority,
             artifact: artifact.map(|a| build_view(a, body, key)),
             thin,
+            snow: self.snow_line(realm),
         });
     }
 
@@ -4731,6 +4899,172 @@ mod tests {
                 .all(|v| (v - cox_munk_slope_var(7.0)).abs() < 1e-6),
             "{:?}",
             sheet.slope_var
+        );
+    }
+
+    /// A sheet of `n × n` vertices on the home planet's sphere over the pole, `cell` metres apart, its ground vertices
+    /// spanning the piece's box (so the outer band is the seam), every vertex `depth(i, j)` metres deep at both ends of the
+    /// hand-over over soil, under a 5 m/s wind; with each ground vertex's sheet vertex and its quanta.
+    fn sheet_patch(
+        n: usize,
+        cell: f64,
+        depth: impl Fn(usize, usize) -> f32,
+    ) -> (SeaSheet, Vec<u32>, Vec<[i16; 3]>) {
+        let r = 6.3e6;
+        let origin = [0.0, 0.0, r];
+        let mut sheet = SeaSheet::default();
+        let mut quanta = Vec::new();
+        let q = f64::from(vd_terrain::VERTEX_QUANTUM);
+        let span = q * f64::from(CHUNK_EDGE as u32) / (n - 1) as f64;
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (
+                    (i as f64 - n as f64 / 2.0) * cell,
+                    (j as f64 - n as f64 / 2.0) * cell,
+                );
+                let len = (x * x + y * y + r * r).sqrt();
+                let d = [x / len, y / len, r / len];
+                sheet.vertices.push([
+                    (d[0] * r - origin[0]) as f32,
+                    (d[1] * r - origin[1]) as f32,
+                    (d[2] * r - origin[2]) as f32,
+                ]);
+                sheet.radials.push([d[0] as f32, d[1] as f32, d[2] as f32]);
+                sheet.morph_m.push(0.0);
+                sheet.depth_m.push([depth(i, j); 2]);
+                sheet.floor_surface.push([0; 4]);
+                sheet.floor_height_m.push(-depth(i, j));
+                sheet.slope_var.push(cox_munk_slope_var(5.0));
+                sheet.wind.push([5.0, 0.0, 0.0]);
+                sheet.quarters.push(0);
+                quanta.push([
+                    (i as f64 * span) as i16,
+                    (j as f64 * span) as i16,
+                    (q * 8.0) as i16,
+                ]);
+            }
+        }
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let v = |a: usize, b: usize| (b * n + a) as u32;
+                sheet
+                    .triangles
+                    .push([v(i, j), v(i + 1, j), v(i + 1, j + 1)]);
+                sheet
+                    .triangles
+                    .push([v(i, j), v(i + 1, j + 1), v(i, j + 1)]);
+            }
+        }
+        let sheet_of = (0..(n * n) as u32).collect();
+        (sheet, sheet_of, quanta)
+    }
+
+    /// ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): a 40 × 40 sheet 4 m apart over a sea 1 km deep
+    /// keeps every seam vertex and under a fifth of the others (MEASURED 156 of 1 296: the fold's own limits, its fans and
+    /// slivers, hold the rest), and covers the same area (no hole); a strip 10 m
+    /// deep across it keeps every vertex of the strip and of the triangles that touch it, so the shallow water's colour and
+    /// waves are drawn from the very same vertices.
+    #[test]
+    fn the_sheet_thins_over_the_deep_sea_alone() {
+        let body = home_planet();
+        let area = |s: &SeaSheet| -> f64 {
+            s.triangles
+                .iter()
+                .map(|t| {
+                    let p = |k: usize| {
+                        vd_core::glam::Vec3::from_array(s.vertices[t[k] as usize]).as_dvec3()
+                    };
+                    (p(1) - p(0)).cross(p(2) - p(0)).length() / 2.0
+                })
+                .sum()
+        };
+        let (mut deep, sheet_of, quanta) = sheet_patch(40, 4.0, |_, _| 1_000.0);
+        let before = deep.clone();
+        let seam: Vec<[f32; 3]> = (0..before.vertices.len())
+            .filter(|&i| {
+                let q = i32::from(vd_terrain::VERTEX_QUANTUM as i16);
+                quanta[i]
+                    .iter()
+                    .any(|&c| (i32::from(c) < 2 * q) | (i32::from(c) > (CHUNK_EDGE as i32 - 3) * q))
+            })
+            .map(|i| before.vertices[i])
+            .collect();
+        thin_sheet(&mut deep, &sheet_of, &quanta, &body, (2, None));
+        let inner_before = before.vertices.len() - seam.len();
+        let inner_kept = deep.vertices.len() - seam.len();
+        assert!(
+            inner_kept * 5 < inner_before,
+            "{inner_kept} of {inner_before} inner vertices kept"
+        );
+        for v in &seam {
+            assert!(deep.vertices.contains(v), "the seam vertex {v:?} kept");
+        }
+        assert_eq!(deep.vertices.len(), deep.wind.len());
+        assert_eq!(deep.vertices.len(), deep.depth_m.len());
+        assert!(
+            (area(&deep) / area(&before) - 1.0).abs() < 1e-4,
+            "the same area"
+        );
+        // A strip 10 m deep across rows 18–21: its vertices and its neighbours' (rows 17–22) all kept.
+        let (mut strip, sheet_of, quanta) =
+            sheet_patch(
+                40,
+                4.0,
+                |_, j| if (18..22).contains(&j) { 10.0 } else { 1_000.0 },
+            );
+        let before = strip.clone();
+        thin_sheet(&mut strip, &sheet_of, &quanta, &body, (2, None));
+        for j in 17..23 {
+            for i in 0..40 {
+                let v = before.vertices[j * 40 + i];
+                assert!(
+                    strip.vertices.contains(&v),
+                    "the vertex ({i}, {j}) beside the shallow water kept"
+                );
+            }
+        }
+        assert!(
+            strip.vertices.len() < before.vertices.len(),
+            "the deep rest thinned"
+        );
+    }
+
+    /// ★ THE FLOOR TINTS THE SEA BY THE SHADER'S LAW: over soil the sheet draws as the deep sea from about 115 m, over rock
+    /// from about 223 m, over snow (the realm's line under the floor) from about 281 m — and never where the waves still
+    /// feel the floor.
+    #[test]
+    fn the_floor_tints_the_sea_by_the_shaders_law() {
+        let one = |depth: f32, rock: u8, snow: Option<[f32; 4]>, wind: f32| {
+            let sheet = SeaSheet {
+                vertices: vec![[0.0; 3]],
+                radials: vec![[0.0, 0.0, 1.0]],
+                morph_m: vec![0.0],
+                depth_m: vec![[depth; 2]],
+                floor_surface: vec![[rock, rock, 0, 0]],
+                floor_height_m: vec![-depth],
+                slope_var: vec![0.0],
+                wind: vec![[wind, 0.0, 0.0]],
+                quarters: vec![0],
+                ..SeaSheet::default()
+            };
+            sheet_vertex_deep(&sheet, 0, 9.81, snow)
+        };
+        let snowy = Some([-1.0e6, 0.0, 0.0, 1.0]);
+        assert!(
+            !one(105.0, 0, None, 5.0) & one(125.0, 0, None, 5.0),
+            "soil: about 115 m"
+        );
+        assert!(
+            !one(215.0, 255, None, 5.0) & one(230.0, 255, None, 5.0),
+            "rock: about 223 m"
+        );
+        assert!(
+            !one(275.0, 0, snowy, 5.0) & one(290.0, 0, snowy, 5.0),
+            "snow: about 281 m"
+        );
+        assert!(
+            !one(1_000.0, 0, None, 40.0),
+            "a gale's waves reach 1.1 km down"
         );
     }
 
@@ -5884,6 +6218,7 @@ mod tests {
             priority: 0,
             artifact: None,
             thin: false,
+            snow: None,
         };
         assert!(format!("{:?}", job.clone()).contains("ChunkJob"));
         let mut inline = InlineWorkers::default();

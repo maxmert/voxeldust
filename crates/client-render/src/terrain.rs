@@ -822,6 +822,7 @@ impl ThreadedWorkers {
                             job.key,
                             &job.parents,
                             job.thin,
+                            job.snow,
                         );
                         let took = started.elapsed().as_nanos() as u64;
                         nanos_by_me.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
@@ -1842,7 +1843,7 @@ struct Drawn {
     /// no entity, no draw and no placement. MEASURED at the hull stand: 4 655 of 17 036 built chunks are empty.
     entity: Option<Entity>,
     twin: Option<Entity>,
-    counts: [u64; 3],
+    counts: [u64; 4],
     /// The mesh's bytes as the engine uploads them (M8-2): the vertex buffer and the indices.
     bytes: u64,
     /// The coarse caster this chunk asked for (the shadow ladder), released with it.
@@ -1986,7 +1987,7 @@ pub struct Terrain {
     /// The wanted chunks resident and wanted, over every body the eye descends, while the ground loads.
     pub ground_progress: (u64, u64),
     /// The drawn chunks' morph counts, summed: fallbacks to the field, seam vertices, vertices.
-    morph_totals: [u64; 3],
+    morph_totals: [u64; 4],
     /// The drawn chunks' mesh bytes, summed (M8-2's census).
     bytes_drawn: u64,
     /// ★ THE BAND'S LAST GAP (2026-09-16, the walk-gap measurement): the last frame whose band
@@ -2169,7 +2170,7 @@ impl Terrain {
             water_materials: BTreeMap::new(),
             wave_bands: BTreeMap::new(),
             probe_materials: BTreeMap::new(),
-            morph_totals: [0; 3],
+            morph_totals: [0; 4],
             bytes_drawn: 0,
             last_gap: None,
             artifact_mismatch: BTreeMap::new(),
@@ -3960,7 +3961,7 @@ pub(crate) fn sync_terrain(
                         commands.entity(twin).despawn();
                     }
                     let mut i = 0;
-                    while i < 3 {
+                    while i < 4 {
                         morph_totals[i] -= drawn.counts[i];
                         i += 1;
                     }
@@ -4789,9 +4790,10 @@ pub(crate) fn sync_terrain(
             u64::from(ready.geometry.morph_fallbacks),
             u64::from(ready.geometry.morph_seam),
             ready.geometry.vertices.len() as u64,
+            ready.geometry.sea.vertices.len() as u64,
         ];
         let mut i = 0;
-        while i < 3 {
+        while i < 4 {
             terrain.morph_totals[i] += counts[i];
             i += 1;
         }
@@ -4818,7 +4820,7 @@ pub(crate) fn sync_terrain(
                 commands.entity(t).despawn();
             }
             let mut i = 0;
-            while i < 3 {
+            while i < 4 {
                 terrain.morph_totals[i] -= old.counts[i];
                 i += 1;
             }
@@ -5458,6 +5460,7 @@ pub(crate) fn sync_terrain(
                     morph_fallbacks: terrain.morph_totals[0],
                     morph_seam: terrain.morph_totals[1],
                     vertices: terrain.morph_totals[2],
+                    sea_vertices: terrain.morph_totals[3],
                     bytes_drawn: terrain.bytes_drawn,
                     shadow_casters: terrain.shadow_casters.len() as u64,
                     shadow_bytes: terrain.shadow_bytes,
@@ -6295,6 +6298,34 @@ mod worker_tests {
     use vd_client::chunks::ParentCache;
     use vd_seed::bend::Face;
 
+    /// ★ THE SEA SHEET'S THINNING READS THE SHADER'S OWN PAINT AND OPTICS (the speed step, part ten): the constants
+    /// `vd_client::chunks` copies for the sheet's deep test stand equal to `ladder_fade.wgsl`'s.
+    #[test]
+    fn the_sheets_thinning_reads_the_shaders_own_paint_and_optics() {
+        let src = include_str!("ladder_fade.wgsl");
+        let numbers = |name: &str| -> Vec<f64> {
+            let line = src
+                .lines()
+                .find(|l| l.starts_with(&format!("const {name}:")))
+                .unwrap_or_else(|| panic!("the shader states {name}"));
+            let value = line.split('=').nth(1).expect("a value");
+            let inner = value.split_once('(').map_or(value, |(_, rest)| rest);
+            inner
+                .trim_end_matches([';', ')', ' '])
+                .split(',')
+                .map(|x| x.trim().parse::<f64>().expect("a number"))
+                .collect()
+        };
+        use vd_client::chunks as c;
+        assert_eq!(numbers("ROCK_ALBEDO"), c::PAINT_ROCK);
+        assert_eq!(numbers("SOIL_ALBEDO"), c::PAINT_SOIL);
+        assert_eq!(numbers("SNOW_ALBEDO"), c::PAINT_SNOW);
+        assert_eq!(numbers("WATER_ABSORB"), c::WATER_ABSORB);
+        assert_eq!(numbers("WATER_BACKSCATTER"), c::WATER_BACKSCATTER);
+        assert_eq!(numbers("WATER_UP"), [c::WATER_UP]);
+        assert_eq!(numbers("WATER_DEEP_SHARE"), [c::WATER_DEEP_SHARE]);
+    }
+
     fn job(body: &Arc<vd_terrain::BodyDefinition>, x: i32, priority: u32) -> ChunkJob {
         ChunkJob {
             realm: RealmId::Planet(body.seed()),
@@ -6310,6 +6341,7 @@ mod worker_tests {
             priority,
             artifact: None,
             thin: false,
+            snow: None,
         }
     }
 

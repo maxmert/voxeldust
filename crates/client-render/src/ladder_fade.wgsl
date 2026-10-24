@@ -501,7 +501,7 @@ fn detail_shade(in: VertexOutput) -> DetailShade {
     let c = clamp(dot(n, radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let snow = (1.0 - rock) * in.color.a;
+    let snow = (1.0 - rock) * place.w;
     let ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
     return DetailShade(n, mix(ground, water_body(), texel.w));
 #else
@@ -575,22 +575,25 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     let w = whole(d) * ramp;
     let rock = mix(vertex.surface.y, vertex.surface.x, w);
     let over_line = snow_over(vertex.height_m + vertex.morph_m * (1.0 - w), dot(radial, table.pole.xyz));
+#ifdef DETAIL_MAP
+    // ★ THE DETAIL MAP (ruling B124): the fragment stage paints from the map; it takes the place and the slot in the
+    // tangent's slot, and the snow line's word in its fourth. ★ NO COLOUR OUT (the speed step, part ten): every output
+    // of a vertex goes through memory on a tiled GPU, and MEASURED at the walker's stand the main pass's vertex stage
+    // cost 8.35 ms against the prepass's 3.22 for the same vertices (20 numbers out against 12); a piece that paints
+    // from its map read only the colour's fourth word, so the colour is not sent at all.
+    out.world_tangent = vec4<f32>(
+        f32(vertex.detail.x) / DETAIL_QUANTUM - 1.0,
+        f32(vertex.detail.y) / DETAIL_QUANTUM - 1.0,
+        f32(vertex.detail.z),
+        over_line,
+    );
+#else
     let snow = (1.0 - rock) * over_line;
     let ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
     // ★ A NARROWER RIVER'S SHARE (slice W2): the part of the cell its water covers, by the same blend as the rock, seen as
     // deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore).
     let river = mix(vertex.surface.w, vertex.surface.z, w);
     out.color = vec4<f32>(mix(ground, water_body(), river), 1.0);
-#ifdef DETAIL_MAP
-    // ★ THE DETAIL MAP (ruling B124): the fragment stage paints from the map; it takes the snow line's word from here (the
-    // alpha), and the place and the slot in the tangent's slot.
-    out.color.a = over_line;
-    out.world_tangent = vec4<f32>(
-        f32(vertex.detail.x) / DETAIL_QUANTUM - 1.0,
-        f32(vertex.detail.y) / DETAIL_QUANTUM - 1.0,
-        f32(vertex.detail.z),
-        0.0,
-    );
 #endif
 #endif
 #ifdef WATER_SURFACE
@@ -607,9 +610,17 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     let through = exp(-2.0 * (WATER_ABSORB + WATER_BACKSCATTER) / mu * depth);
     let deep = WATER_DEEP_SHARE * WATER_BACKSCATTER / WATER_ABSORB;
     // The alpha carries the depth (the waves' shallow-water law reads it); the tangent's slot carries the wind, turned
-    // into render space by the piece's own placement (a turn and a shift: its length is kept).
+    // into render space by the piece's own placement (a turn and a shift: its length is kept), and in its fourth word
+    // ★ THE WATER'S OWN LEVEL (the speed step, part ten): how far along its radial the hand-over moved the vertex from
+    // its place at the water's level (the morph toward the coarser rung, the sink under the finer one, the arrival
+    // ramp), so the waves are read where the water stands. MEASURED before: the waves were read at the drawn place, and
+    // the plane waves' phase moved with the sink across a rung's hand-over band — the band's pattern slid as the eye
+    // moved, and changed with the sheet's own triangles (a thinned sheet interpolates its sink over larger ones).
     out.color = vec4<f32>(WATER_UP * mix(deep, out.color.rgb, through), depth);
-    out.world_tangent = vec4<f32>((world_from_local * vec4<f32>(vertex.wind, 0.0)).xyz, 0.0);
+    out.world_tangent = vec4<f32>(
+        (world_from_local * vec4<f32>(vertex.wind, 0.0)).xyz,
+        dot(out.world_position.xyz - own.xyz, radial),
+    );
 #endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
@@ -632,9 +643,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 #ifdef GROUND_SURFACE
+#ifndef DETAIL_MAP
     // ★ THE PAINT IS THE COLOUR (ruling B75 item 4): the engine multiplied it by the material's own colour, which stays
     // the look of a mesh with no surface.
     pbr_input.material.base_color = vec4<f32>(in.color.rgb, 1.0);
+#endif
 #endif
 #ifdef DETAIL_MAP
     // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias.
@@ -645,7 +658,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #ifdef WATER_SURFACE
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
     // slope of the rest (√σ²), the engine's perceptual roughness √α.
-    let sea = sea_waves(in.world_position.xyz, in.world_tangent.xyz, in.color.a, water_foot);
+    let level = in.world_position.xyz - normalize(in.world_position.xyz - table.centre.xyz) * in.world_tangent.w;
+    let sea = sea_waves(level, in.world_tangent.xyz, in.color.a, water_foot);
     pbr_input.N = sea.normal;
     pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.variance));
     // ★ THE WHITECAPS (slice S4, ruling B128): the pixel's share covered by fresh foam diffuses the light at the foam's own

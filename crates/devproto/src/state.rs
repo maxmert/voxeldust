@@ -500,6 +500,7 @@ pub(crate) mod tests {
                 morph_fallbacks: 3,
                 morph_seam: 0,
                 vertices: 2_000_000,
+                sea_vertices: 0,
                 bytes_drawn: 90_000_000,
                 shadow_casters: 52,
                 shadow_bytes: 15_000_000,
@@ -921,6 +922,9 @@ pub struct DevTerrainStamp {
     pub morph_fallbacks: u64,
     pub morph_seam: u64,
     pub vertices: u64,
+    /// ★ THE SEA SHEETS' VERTICES over the drawn chunks (the speed step, part ten: the sheet's thinning over the deep sea).
+    #[serde(default)]
+    pub sea_vertices: u64,
     /// The drawn chunks' mesh bytes as the engine uploads them (M8-2's census) — the built mesh,
     /// so under the flat-shading switch (vertices duplicated per face) they count the duplicates
     /// while `vertices` counts the library's.

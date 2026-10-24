@@ -3187,3 +3187,33 @@ the owner's look; THE HEIGHT NEAR THE EYE needs the owner's word (the sheet stan
 the 2 km sea, rung 2 the finest drawn; a dense water grid near the eye amends W18 there).
 - 2026-10-24 — RULING B129 ("Wait for the water volume" / "Commit now"): the waves' height waits for the water's own volume
 (B99 step 4), W18 stands; the whitecaps (S4) committed; the owner's look at them in the window owed.
+- 2026-10-24 — THE FAST-SPEED STEP, PART TEN: THE SEA'S SHEET THINNED, THE WAVES AT THE WATER'S LEVEL, THE GROUND'S COLOUR
+NOT SENT (the owner: "We need to make existing terrain and water super performant and believable"; NOT committed). THE
+MEASUREMENT FIRST: the per-pass stamps (`VD_GPU_CLOCK=passes`) named passes the frame does not run and moved their labels
+between runs, so the GPU's own record was read instead — Metal System Trace attached to the capture client after the settle
+(`xcrun xctrace record --template 'Metal System Trace' --attach`; the encoders joined to the GPU's intervals by encoder),
+in ms of GPU time a frame on the window's path. AT THE SEA STAND: vertex 14.6 (main 6.76, prepass 6.43), fragment 12.3 (main
+5.45, the reconstruction 1.92, the sky 1.39), compute 4.6 (wgpu's own staging copies "Blit Command 0" 2.7 — ~104 a frame,
+~11 µs each, and one of 0.6–2 ms nearly every frame; the atmosphere's tables 0.88); the per-pass stamps themselves ~1.2 ms
+(a measurement's own cost, absent from the game). `chunk_bench --draw-census` (new): at the sea stand the ground draws 3.86 M
+vertices (0.92 M skirts) and 6.26 M triangles, THE SEA'S SHEET 7.95 M vertices and 15.3 M triangles — the floor's own
+lattice over a floor the deep cut leaves undrawn (rung 0: 0.76 M sheet vertices over 0.10 M drawn ground). (1) THE SHEET
+THINNED OVER THE DEEP SEA (`chunks::thin_sheet`, B127's fold and idle rebuild): only among vertices whose water draws as the
+deep sea's (`sheet_vertex_deep`: the floor's tint under 5 × 10⁻⁴ by the shader's own paint and optics — `PAINT_*`,
+`WATER_*`, held equal to the shader's by `the_sheets_thinning_reads_the_shaders_own_paint_and_optics` — at both ends of the
+hand-over with the sun overhead, about 115 m over soil, 223 m over rock, 281 m over snow; and deeper than the waves its wind
+raises reach, `8/k_p`); every vertex of a triangle touching shallower water locked, the seams and quarter lines locked as
+the ground's; the realm's snow line rides the build job (`ChunkJob::snow`). The bench: the sheet 7.95 → 3.61 M vertices,
+15.3 → 6.65 M triangles; the GPU's record at the sea stand: vertex 14.6 → 9.3 ms (main 6.76 → 4.32, prepass 6.43 → 3.02);
+on the plain capture path (no reconstruction) the main pass 18.55 → 12.08 ms (medians of 20 seconds). On the window's path the
+frame barely moved (the vertex work overlaps the fragment work there). PICTURES (the plain path, the waves' clock held): two
+runs of one build 59 pixels by one level; thinning on against off 483 pixels past 2 levels, 13 past 8, at most 14, all in the
+nearest water — the finest ripples' highlights a few levels apart (the positions interpolated over larger triangles), the
+same at 8× to the eye. (2) THE WAVES AT THE WATER'S OWN LEVEL: the vertex stage sends how far along its radial the hand-over
+moved the vertex (the morph, the sink, the arrival ramp; the wind's fourth word) and the fragment reads the waves at the
+water's level — before, the plane waves' phase moved with the sink across a rung's hand-over band. (3) THE COLOUR NOT SENT
+FROM A PIECE THAT PAINTS FROM ITS DETAIL MAP (its snow word in the tangent's fourth slot): at the walker's stand the main
+pass's vertex stage 8.35 → 7.34 ms (the GPU's record; the prepass, already cut to its own small output, 3.2 ms); the pictures
+as two runs of one build (1 900–2 120 pixels, the ridges' run-to-run flecks). Also: the sheets' vertices in the stamp
+(`sea_vertices`). Tests: `vd-client` 446 (the sheet's deep thinning and its locks, the floor's tint law), `vd-client-render`
+20 (the shader's constants), `vd-devproto` 31; clippy clean on all three and the benches.

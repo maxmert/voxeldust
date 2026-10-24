@@ -12254,6 +12254,11 @@ generation alone), so a body solves once per generation on a machine, not once p
       the directions' reads waiting one after the other; the shader now walks `vd_client::waves::WALK` (4) directions at
       once (the place along each in periods, the weights four a row): 21.0 → 18.4–19.1 ms, the picture within two levels of
       255 at 0.03 % of its pixels. The rest is still the sum (8 directions a band measured 15.7 ms, one 13.3 — the look's).
+      ★ 2026-10-24 (part ten, the GPU's own record): the sea stand's frame on the window's path is set by the fragment work
+      (12 ms: the waves' sum ~4.8, the reconstruction ~2, the sky ~1.4–1.7) and wgpu's staging copies (~2.7 ms, ~104 copies a
+      frame, the engine's own uploads — unexplained: one of 0.6–2 ms nearly every frame); the sheet's vertices were cut (the
+      sheet thinned over the deep sea, the status file's entry). OPEN: the copies' cause; the waves' sum (the cache around the
+      eye benched before any height, B128 item 2).
     - 🟨 THE SEA HAS ITS LIGHT, NOT ITS WAVES — SLICES S1 AND S2 BUILT (rulings B105 Q10, B106–B109; 2026-10-18): the
       sheet on each chunk's own ground triangles, coloured by the water's depth law over its floor's paint and glinting by
       the wind's slope variance (`docs/investigation/2026-10-18/sea_light_design.md`). The waves as normals (S3, B107's

@@ -314,6 +314,22 @@ fn main() {
         wet.with_fine_band_m(cache.head.low_m, cache.head.high_m, cache.head.sea_m)
             .unwrap_or(wet),
     );
+    // ★ THE SNOW LINE as the lane reads it (`ChunkLane::snow_line`): the sea floor's paint the sheet's thinning reads.
+    let charter = vd_bins::body_charter(
+        universe_seed,
+        &std::collections::BTreeSet::from([vd_core::worldgen::HOME_SYSTEM]),
+        &std::collections::BTreeSet::from([vd_core::worldgen::GALAXY]),
+        realm,
+    )
+    .expect("a charter");
+    let snow = vd_client::surface::snow_line_of(&body, &charter, &cache).map(|l| {
+        [
+            l.base_m.to_f64() as f32,
+            l.per_sin2_m.to_f64() as f32,
+            l.per_sin_m.to_f64() as f32,
+            1.0,
+        ]
+    });
     let cache = Arc::new(cache);
     let lattice = body.macro_lattice().expect("a lattice");
     if args.iter().any(|a| a == "--fine-census") {
@@ -918,6 +934,7 @@ fn main() {
                             key,
                             &parents,
                             thin,
+                            snow,
                         );
                         let nanos = t.elapsed().as_nanos() as u64;
                         out.push((i, key, nanos, g));
@@ -963,6 +980,76 @@ fn main() {
             detail_maps.len(),
             detail_maps.values().sum::<usize>() as f64 / 1e6
         );
+        // `--draw-census`: what the renderer draws of each piece, by rung — the ground's vertices its drawn triangles use
+        // (the deep floor under the sea left out, as `vd_client_render::terrain` leaves it), of them the skirts', its
+        // drawn triangles, and the sea sheet's vertices and triangles.
+        if args.iter().any(|a| a == "--draw-census") && round + 1 == rounds {
+            #[derive(Default)]
+            struct Row {
+                pieces: usize,
+                ground_vertices: usize,
+                skirt_vertices: usize,
+                ground_triangles: usize,
+                sheet_pieces: usize,
+                sheet_vertices: usize,
+                sheet_triangles: usize,
+            }
+            let mut rows: BTreeMap<u8, Row> = BTreeMap::new();
+            for (_, key, _, g) in &built {
+                let Some(g) = g else { continue };
+                let row = rows.entry(key.rung).or_default();
+                row.pieces += 1;
+                let sea = !g.sea.triangles.is_empty();
+                let drawn = g.triangles.len() - if sea { g.sea.floor_cut as usize } else { 0 };
+                let mut used = vec![false; g.vertices.len()];
+                for t in &g.triangles[..drawn] {
+                    for &i in t {
+                        used[i as usize] = true;
+                    }
+                }
+                row.ground_vertices += used.iter().filter(|&&u| u).count();
+                row.skirt_vertices += used[g.skirt_start as usize..]
+                    .iter()
+                    .filter(|&&u| u)
+                    .count();
+                row.ground_triangles += drawn;
+                if sea {
+                    row.sheet_pieces += 1;
+                    row.sheet_vertices += g.sea.vertices.len();
+                    row.sheet_triangles += g.sea.triangles.len();
+                }
+            }
+            let mut all = Row::default();
+            for (rung, r) in &rows {
+                println!(
+                    "  drawn rung {rung:2}: {:5} pieces, ground {:9} vertices ({:8} skirts) {:9} triangles; sea on {:5} pieces, {:9} vertices {:9} triangles",
+                    r.pieces,
+                    r.ground_vertices,
+                    r.skirt_vertices,
+                    r.ground_triangles,
+                    r.sheet_pieces,
+                    r.sheet_vertices,
+                    r.sheet_triangles
+                );
+                all.pieces += r.pieces;
+                all.ground_vertices += r.ground_vertices;
+                all.skirt_vertices += r.skirt_vertices;
+                all.ground_triangles += r.ground_triangles;
+                all.sheet_pieces += r.sheet_pieces;
+                all.sheet_vertices += r.sheet_vertices;
+                all.sheet_triangles += r.sheet_triangles;
+            }
+            println!(
+                "  drawn ALL: {} pieces, ground {} vertices ({} skirts) {} triangles; sea on {} pieces, {} vertices {} triangles",
+                all.pieces,
+                all.ground_vertices,
+                all.skirt_vertices,
+                all.ground_triangles,
+                all.sheet_pieces,
+                all.sheet_vertices,
+                all.sheet_triangles
+            );
+        }
         // `--flat-census`: how flat the drawn ground stands — each inner vertex's height over the plane of its ring (the
         // mean of its neighbours, the normal of its triangles), in cells of its rung: the share a decimation could remove
         // under a tolerance.
