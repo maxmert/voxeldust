@@ -8673,6 +8673,12 @@ Design: `docs/investigation/2026-09-08/landforms/slice_8s_design.md`; the owner'
   `inscatter + transmittance × stars` — MEASURED: the orbit stand holds the galaxy over the blue rim, the noon ground stand
   none. Found on the way: `sync_star_sky` had been SKIPPED since slice 8p (`Single` over two cameras) — cured by naming
   the picture camera; the star and hull gates are green again.
+- 🟥 **THE STARS IN A DAY SKY** (found 2026-10-24, the waves' verdict pictures, headless, the window's path): over the open
+  sea with the star 26.4° up (`-405307,-2676215,-5739094`, 30 m over the sea, facing 60° off the star) the Milky Way and single
+  stars show through a clear blue day sky, and at 5.5° up (`1018066,-488306,-6244093`) the galaxy's band stands bright over
+  the sea. A day sky outshines the galaxy by many orders of magnitude, so the cloud's light against the sky's inscatter
+  is too strong (the composition `inscatter + transmittance × stars` above holds; the stars' own scale does not). WHEN:
+  the sky's next step; the cause first (the star cloud's radiance against the sky's, at the noon stand where none shows).
 - ~~**THE MODE (design §6, S5).**~~ 🟩 MEASURED AND DECIDED 2026-09-19: ONE MODE, the raymarched one, always; no switch.
   The lookup mode with its table stretched to the drawn radius (`lut_far_m`, per frame) differs from the raymarched
   picture by up to 142 channel steps at the ground stand and 136 aloft (half a million pixels), and from orbit it leaves
@@ -12225,8 +12231,13 @@ generation alone), so a body solves once per generation on a machine, not once p
       (JONSWAP needs the fetch up the wind to the shore — the shard could compute it from the coast mask and the wind);
       (2) NO SWELL from far storms (the weather step); (3) THE PROFILES MOVE BY THE DEEP-WATER DISPERSION, the shallow
       water's law scales their energy only; (4) THE SPREAD IS THE EYE'S (read once a frame under the eye; a far band's
-      directions follow the eye's wind, its energy its own place's); (5) NO HEIGHT (normals only; S5). WHEN: (1) with
-      S4 or the weather step, (2) the weather step, (3)–(5) S5.
+      directions follow the eye's wind, its energy its own place's); (5) NO HEIGHT (normals only; S5) — ★ RULING B129
+      (2026-10-24): the height WAITS FOR THE WATER'S OWN VOLUME (B99 step 4: the water's surface gets its own rungs by
+      distance; today's sheet stands on the floor's lattice, 4 m triangles over a 2 km sea), and the light through the
+      crests with it (it reads the crests' thickness); (6) THE WHITECAPS HOLD NO MEMORY (slice S4, 2026-10-24): the foam
+      stands where the breaking waves' convergence is under the law's threshold now, with no trail of older foam behind a
+      crest (stage B) — a memory needs the foam's history at each place. WHEN: (1) with the weather step, (2) the weather
+      step, (3)–(5) with the water's volume (B129), (6) with (5).
     - 🟥 THE WAVES' TESTS (HR5): `vd_client::waves` holds five unit tests (the transform, a profile's variance and time,
       the block, the directions, the spread); the snapshot's `universe_seconds`, the sheet's wind vector and the
       shader's sum have none. The five RUN 2026-10-22 (5 of 5, the block's test on the packed rows). WHEN: with S2's owed
@@ -12246,7 +12257,9 @@ generation alone), so a body solves once per generation on a machine, not once p
     - 🟨 THE SEA HAS ITS LIGHT, NOT ITS WAVES — SLICES S1 AND S2 BUILT (rulings B105 Q10, B106–B109; 2026-10-18): the
       sheet on each chunk's own ground triangles, coloured by the water's depth law over its floor's paint and glinting by
       the wind's slope variance (`docs/investigation/2026-10-18/sea_light_design.md`). The waves as normals (S3, B107's
-      plane waves), the foam (S4) and near displacement (S5) are owed. WHEN: S3–S5, each on the owner's look.
+      plane waves) BUILT (S3), the whitecaps BUILT (S4, 2026-10-24, ruling B128: Callaghan et al. 2008's share with its
+      onset, the breaking waves' convergence, fresh foam on 0.4 of a whitecap); near displacement (S5) waits for the water's
+      volume (B129). WHEN: S5 with B99 step 4; the owner's look at S4 owed.
     - 🟨 THE CHAIN'S SURFACE WIND IS WEAK BESIDE EARTH'S — A READING (2026-10-18, `water_bench wind`): the year's mean
       speed over the home planet's cells is 2.9 m/s at the median, 8.3 at the 95th percentile, 12.1 at most (1.9 at the
       coast stand), where Earth's oceans hold about 7 m/s; the glint is narrower than an Earth sea's. Not tuned (B23,

@@ -23,6 +23,11 @@
 //! - `wind WORLD.art X,Y,Z [THREADS]` — the sea's wind (ruling B109): the seasons' chain run once on the stored world, its
 //!   time, the speeds over the sea, and the wind at the stand `X,Y,Z`.
 //!
+//! - `windy SUN_X,SUN_Y,SUN_Z [COUNT [X,Y,Z ...]]` (`VD_REALM_STORE` names the home planet's store) — the open sea's windiest places
+//!   (the year's wind of the stored world, ruling B109): the speeds over the open sea (every 8 km node within 40 km the
+//!   sea's), then the windiest places with the sun's height there for the sun's direction `SUN_*` (the planet's frame),
+//!   each with its stand on the sea and the wind's direction — the stands for the waves' look at the planet's own wind.
+//!
 //! `VD_REALM_STORE=<a copy of the home planet's store> cargo run --release -p vd-bins --example water_bench -- pits
 //! -5919734.9,-1422233.0,-1789183.2 6 16`
 //!
@@ -62,6 +67,10 @@ fn main() {
     }
     if args.first().map(String::as_str) == Some("wind") {
         wind(&args);
+        return;
+    }
+    if args.first().map(String::as_str) == Some("windy") {
+        windy(&args);
         return;
     }
     if args.first().map(String::as_str) == Some("waves-cpu") {
@@ -594,4 +603,100 @@ fn wind(args: &[String]) {
         f64::from(w.speed_cms[c]) / 100.0,
         0.003 + 0.00512 * f64::from(w.speed_cms[c]) / 100.0
     );
+}
+
+/// `windy SUN_X,SUN_Y,SUN_Z [COUNT [X,Y,Z ...]]`: the wind at each stand named, then the open sea's windiest places on the
+/// stored world, with the sun's height there.
+fn windy(args: &[String]) {
+    use vd_terrain::artifact::{Side, coast_side};
+    let sun: Vec<f64> = args
+        .get(1)
+        .expect("SUN_X,SUN_Y,SUN_Z")
+        .split(',')
+        .map(|x| x.trim().parse().expect("a number"))
+        .collect();
+    let sun = DVec3::new(sun[0], sun[1], sun[2]).normalize();
+    let count: usize = args.get(2).map_or(20, |s| s.parse().expect("COUNT"));
+    let (body, lattice) = home_body();
+    let realm = RealmId::Planet(HOME);
+    let store = vd_bins::open_realm_store(&vd_bins::process_env(), realm)
+        .expect("the store opens")
+        .expect("VD_REALM_STORE names a file");
+    let artifact = vd_bins::artifact_store::read_artifact(
+        &store,
+        vd_terrain::artifact_world_tag(UNIVERSE),
+        &lattice,
+    )
+    .expect("the stored rows agree with their head")
+    .expect("an artifact is stored");
+    let wind =
+        vd_bins::artifact_store::read_sea_wind(&store, artifact.digest()).expect("a stored wind");
+    let sea_r = body.radius_m() + f64::from(artifact.sea_m);
+    // The wind at a direction as the client reads it (`vd_client::chunks::sea_wind_at`).
+    let at = |d: DVec3| vd_client::chunks::sea_wind_at(Some(&wind), d);
+    let open_sea = |d: DVec3| {
+        let east = DVec3::Z.cross(d).normalize();
+        let north = d.cross(east);
+        (-5..=5).all(|y| {
+            (-5..=5).all(|x| {
+                let off = (east * f64::from(x) + north * f64::from(y)) * (8_000.0 / sea_r);
+                let node = vd_bins::drainage_gates::node_under(&lattice, (d + off).normalize());
+                coast_side(&artifact.coast, node) == Some(Side::Sea)
+            })
+        })
+    };
+    // The wind at each stand named after the count (`X,Y,Z` in the planet's frame).
+    for stand in args.iter().skip(3) {
+        let p: Vec<f64> = stand
+            .split(',')
+            .map(|x| x.trim().parse().expect("a number"))
+            .collect();
+        let (speed, _) = at(DVec3::new(p[0], p[1], p[2]).normalize());
+        println!("at the stand {stand}: {speed:.2} m/s");
+    }
+    let mut spots = Vec::new();
+    let step = 0.5_f64.to_radians();
+    let mut lat = -std::f64::consts::FRAC_PI_2 + step / 2.0;
+    while lat < std::f64::consts::FRAC_PI_2 {
+        let mut lon = 0.0;
+        let lon_step = step / lat.cos().max(0.05);
+        while lon < std::f64::consts::TAU {
+            let d = DVec3::new(lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin());
+            if open_sea(d) {
+                let (speed, v) = at(d);
+                spots.push((speed, d, v));
+            }
+            lon += lon_step;
+        }
+        lat += step;
+    }
+    let mut speeds: Vec<f64> = spots.iter().map(|s| s.0).collect();
+    speeds.sort_by(f64::total_cmp);
+    let q = |p: f64| speeds[((speeds.len() - 1) as f64 * p) as usize];
+    println!(
+        "{} open-sea places (every 0.5°): the wind 5 % {:.1}, median {:.1}, 95 % {:.1}, most {:.1} m/s",
+        speeds.len(),
+        q(0.05),
+        q(0.5),
+        q(0.95),
+        q(1.0)
+    );
+    spots.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut shown = 0;
+    for (speed, d, v) in &spots {
+        let sun_up = sun.dot(*d).clamp(-1.0, 1.0).asin().to_degrees();
+        if !(5.0..=45.0).contains(&sun_up) {
+            continue;
+        }
+        let p = *d * sea_r;
+        let toward = v.normalize_or_zero();
+        println!(
+            "{speed:.1} m/s, the sun {sun_up:.1}° up: the sea at {:.1},{:.1},{:.1}; the wind toward {:.4},{:.4},{:.4}",
+            p.x, p.y, p.z, toward.x, toward.y, toward.z
+        );
+        shown += 1;
+        if shown >= count {
+            break;
+        }
+    }
 }

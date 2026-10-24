@@ -23,10 +23,10 @@ pub const PERIOD_WAVES: usize = 32;
 /// The fixed 3D directions of a band.
 pub const DIRECTIONS: usize = 48;
 /// The rows of a wave block (`[f32; 4]` each): the header, two rows per band, one row per band and kept direction (the
-/// list padded to [`DIRECTIONS`]), the directions' weights four a row, and the profiles' slopes two samples a row, each
-/// with its step to the next.
+/// list padded to [`DIRECTIONS`]), the directions' weights four a row with their convergence's weights beside them, and
+/// the profiles two samples a row (each sample's slope and convergence with their steps to the next, as half-float pairs).
 pub const BLOCK_ROWS: usize =
-    1 + 2 * BANDS + BANDS * DIRECTIONS + BANDS * DIRECTIONS / WALK + BANDS * SAMPLES / 2;
+    1 + 2 * BANDS + BANDS * DIRECTIONS + 2 * BANDS * DIRECTIONS / WALK + BANDS * SAMPLES / 2;
 /// The directions the shader walks at once: their reads stand in flight together.
 pub const WALK: usize = 4;
 // The shader wraps a sample's index by a mask, and walks a list in whole steps of WALK.
@@ -35,6 +35,10 @@ const _: () = assert!(DIRECTIONS.is_multiple_of(WALK));
 /// ★ THE FULLY DEVELOPED SEA's peak (Pierson & Moskowitz 1964): `ω_p = 0.855 g / U` at the 10 m wind; the shader's own
 /// constant of the same name reads the same number for the energy.
 pub const WAVE_PEAK: f64 = 0.855;
+/// ★ THE WHITECAPS' ONSET (slice S4, ruling B128): Callaghan, de Leeuw, Cohen & O'Dowd (2008) measured no whitecaps under a
+/// 10 m wind of 3.70 m/s (Monahan & O'Muircheartaigh 1986: whitecapping negligible under 3–4 m/s). A sea sheet whose wind
+/// passes it somewhere draws with the whitecaps' material; the shader's `whitecap_share` reads the same number.
+pub const WHITECAP_ONSET_M_S: f64 = 3.70;
 /// The share of a band's spread under which a direction is dropped from the band's list: it adds no visible slope.
 pub const SPREAD_KEEP: f64 = 1e-3;
 /// The seed's salt for the waves' phases and turns (an identity choice of the world, the same on every client).
@@ -45,6 +49,8 @@ const WAVE_SALT: u64 = 0x5741_5645_5300_0001;
 #[derive(Clone, Debug, PartialEq)]
 struct Band {
     period_m: f64,
+    /// The profile's slope variance (and its convergence's, the same sum): `Σ a² k² / 2`.
+    slope_var: f64,
     amp: Vec<f64>,
     phase: Vec<f64>,
     omega: Vec<f64>,
@@ -73,7 +79,12 @@ impl WaveBands {
                 let js = PERIOD_WAVES..2 * PERIOD_WAVES;
                 let raw: Vec<f64> = js.clone().map(|j| k(j).powf(-1.5)).collect();
                 let norm = (raw.iter().map(|a| a * a / 2.0).sum::<f64>()).sqrt();
-                let amp = raw.iter().map(|a| a / norm).collect();
+                let amp: Vec<f64> = raw.iter().map(|a| a / norm).collect();
+                let slope_var = amp
+                    .iter()
+                    .zip(js.clone())
+                    .map(|(a, j)| a * a * k(j) * k(j) / 2.0)
+                    .sum();
                 let phase = js
                     .clone()
                     .map(|_| rng.next_f64() * std::f64::consts::TAU)
@@ -83,6 +94,7 @@ impl WaveBands {
                 let dirs = base.map(|d| turn * d);
                 Band {
                     period_m,
+                    slope_var,
                     amp,
                     phase,
                     omega,
@@ -94,14 +106,28 @@ impl WaveBands {
     }
 
     /// ★ THE WAVE BLOCK's rows for the frame (the band table's, after the sun's row): the header (one, g, the bands,
-    /// the samples); each band's period, its wavenumbers' ends and its shortest wave, then its list's length; each
-    /// band's LIST of the directions its spread keeps under the wind over the eye (`wind_planet`, the planet's frame,
-    /// m/s), the strongest first, ONE ROW each: the direction turned into this frame's render space (`facing`) over the
-    /// band's period, and the eye's own place along it taken modulo the period in f64 (`eye_planet`, the eye in the
-    /// planet's frame), in periods — so a point's place in the profile is one dot product and one sum; each band's
-    /// WEIGHTS, the roots of the directions' shares of the band's energy, four a row in the list's order (nought past its
-    /// end); and each band's profile's slope at the universe's second `t_s`, two samples a row, each with its step to the
-    /// next (the period wrapped).
+    /// the samples); each band's period, its wavenumbers' ends and its shortest wave, then its list's length and its
+    /// CONVERGENCE'S VARIANCE (below); each band's LIST of the directions its spread keeps under the wind over the eye
+    /// (`wind_planet`, the planet's frame, m/s), the strongest first, ONE ROW each: the direction turned into this frame's
+    /// render space (`facing`) over the band's period, and the eye's own place along it taken modulo the period in f64
+    /// (`eye_planet`, the eye in the planet's frame), in periods — so a point's place in the profile is one dot product and
+    /// one sum; each band's WEIGHTS, four a row in the list's order (nought past its end), each row followed by its
+    /// CONVERGENCE'S WEIGHTS; and each band's profile at the universe's second `t_s`, TWO SAMPLES A ROW: each sample's slope
+    /// and its convergence, each with its step to the next (the period wrapped), as half-float pairs in the row's words. The
+    /// band's second row carries the logarithms of its wavenumbers' ends beside the list's length and the variance.
+    ///
+    /// ★ WHY HALF FLOATS (MEASURED 2026-10-24, slice S4): one sample a row in 32-bit floats doubled the profiles to 160 KB and
+    /// the sea stand's main pass rose by 2.3 ms (three pairs back to back: 18.6 / 19.7 / 18.9 → 22.0 / 21.3 / 20.8 ms);
+    /// half floats hold the profiles in the 80 KB the slope alone held, each value within a two-thousandth of itself.
+    ///
+    /// ★ THE CONVERGENCE (slice S4, ruling B128): as a wave passes, the water moves in orbits (linear theory: a wave
+    /// `a cos(k·x − ωt)` carries the water `−k̂ a sin(k·x − ωt)` along the sea, Gerstner's motion in deep water), so the
+    /// surface gathers under each crest and spreads under each trough. Its measure is the divergence of that motion, the
+    /// Jacobian's linear part `J = 1 + ∇·D`: a direction `d` adds `−|d_t| Σ a k cos(k s + ψ)` at `s = x · d`, the profile's
+    /// second channel weighed by the root of the direction's share times `|d_t|` (its part in the sea's plane, at the eye).
+    /// Over many directions `J − 1` is Gaussian with the variance the band row carries (the profile's `Σ a² k² / 2` times
+    /// `Σ share |d_t|²`), so the whitecaps' share the wind's law states sets the threshold under which the sea is white
+    /// (Dupuy & Bruneton 2012).
     ///
     /// ★ WHY ONE ROW A DIRECTION AND A SAMPLE WITH ITS STEP (measured 2026-10-22, the speed work): every sea pixel reads
     /// its bands' lists and profiles, and four reads a direction (the direction, its share, two samples) cost the sea's
@@ -137,6 +163,8 @@ impl WaveBands {
             .enumerate()
             .map(|(b, band)| self.spread(b, band, up, wind_planet))
             .collect();
+        // Each kept direction's part in the sea's plane at the eye, `|d_t|`.
+        let in_plane = |d: DVec3| (1.0 - d.dot(up) * d.dot(up)).max(0.0).sqrt();
         for (b, band) in self.bands.iter().enumerate() {
             rows.push([
                 band.period_m as f32,
@@ -144,7 +172,16 @@ impl WaveBands {
                 (tau / shortest_m(b)) as f32,
                 shortest_m(b) as f32,
             ]);
-            rows.push([lists[b].len() as f32, 0.0, 0.0, 0.0]);
+            let spread_in_plane: f64 = lists[b]
+                .iter()
+                .map(|&(d, share)| share * in_plane(d) * in_plane(d))
+                .sum();
+            rows.push([
+                lists[b].len() as f32,
+                (band.slope_var * spread_in_plane) as f32,
+                (tau / longest_m(b)).ln() as f32,
+                (tau / shortest_m(b)).ln() as f32,
+            ]);
         }
         for (band, list) in self.bands.iter().zip(&lists) {
             for k in 0..DIRECTIONS {
@@ -159,18 +196,40 @@ impl WaveBands {
         }
         for list in &lists {
             for k in (0..DIRECTIONS).step_by(WALK) {
-                let weight = |j: usize| {
-                    list.get(k + j)
-                        .map_or(0.0, |&(_, share)| share.sqrt() as f32)
+                let weight = |j: usize, planar: bool| {
+                    list.get(k + j).map_or(0.0, |&(d, share)| {
+                        (share.sqrt() * if planar { in_plane(d) } else { 1.0 }) as f32
+                    })
                 };
-                rows.push([weight(0), weight(1), weight(2), weight(3)]);
+                rows.push([
+                    weight(0, false),
+                    weight(1, false),
+                    weight(2, false),
+                    weight(3, false),
+                ]);
+                rows.push([
+                    weight(0, true),
+                    weight(1, true),
+                    weight(2, true),
+                    weight(3, true),
+                ]);
             }
         }
         for band in &self.bands {
-            let s = band.slope_profile(t_s);
-            let step = |n: usize| (s[(n + 1) % SAMPLES] - s[n]) as f32;
+            let s = band.transform(t_s, Channel::Slope);
+            let c = band.transform(t_s, Channel::Convergence);
+            // One sample's two pairs: its slope with its step to the next, its convergence with its step, each the low and
+            // high halves of one 32-bit word.
+            let pairs = |n: usize| {
+                let next = (n + 1) % SAMPLES;
+                [
+                    half_pair(s[n], s[next] - s[n]),
+                    half_pair(c[n], c[next] - c[n]),
+                ]
+            };
             for n in (0..SAMPLES).step_by(2) {
-                rows.push([s[n] as f32, step(n), s[n + 1] as f32, step(n + 1)]);
+                let ([a, b], [c2, d]) = (pairs(n), pairs(n + 1));
+                rows.push([a, b, c2, d].map(f32::from_bits));
             }
         }
         rows
@@ -224,18 +283,16 @@ impl Band {
     /// two inverse transforms of the band's wavenumbers, each phase `φ − ω t` taken modulo a turn in f64.
     #[cfg(test)]
     fn profile(&self, t_s: f64) -> (Vec<f64>, Vec<f64>) {
-        (self.transform(t_s, false), self.transform(t_s, true))
+        (
+            self.transform(t_s, Channel::Height),
+            self.transform(t_s, Channel::Slope),
+        )
     }
 
-    /// The slope of [`Band::profile`] alone: what the wave block carries. ★ THE HEIGHT IS NOT TRANSFORMED FOR IT (the speed
-    /// work, 2026-10-22): the block reads the slope only, and the two transforms are apart.
-    fn slope_profile(&self, t_s: f64) -> Vec<f64> {
-        self.transform(t_s, true)
-    }
-
-    /// The inverse transform of the band's wavenumbers at the universe's second `t_s`: the height's, or (`slope`) the
-    /// slope's along `s`, each phase `φ − ω t` taken modulo a turn in f64.
-    fn transform(&self, t_s: f64, slope: bool) -> Vec<f64> {
+    /// The inverse transform of the band's wavenumbers at the universe's second `t_s` for one [`Channel`] along `s`, each
+    /// phase `φ − ω t` taken modulo a turn in f64. ★ THE HEIGHT IS NOT TRANSFORMED FOR THE BLOCK (the speed work,
+    /// 2026-10-22): the block reads the slope and the convergence only, each its own transform.
+    fn transform(&self, t_s: f64, channel: Channel) -> Vec<f64> {
         let tau = std::f64::consts::TAU;
         let (mut re, mut im) = (vec![0.0; SAMPLES], vec![0.0; SAMPLES]);
         for (m, ((a, p), w)) in self
@@ -249,12 +306,67 @@ impl Band {
             let psi = (p - (w * t_s).rem_euclid(tau)).rem_euclid(tau);
             let k = tau * j as f64 / self.period_m;
             let (c, s) = (a * psi.cos(), a * psi.sin());
-            // The slope's coefficient: i·k times the height's.
-            (re[j], im[j]) = if slope { (-k * s, k * c) } else { (c, s) };
+            (re[j], im[j]) = match channel {
+                Channel::Height => (c, s),
+                // The slope's coefficient: i·k times the height's.
+                Channel::Slope => (-k * s, k * c),
+                // The convergence's: −k times the height's (the orbital motion `−a sin` along the direction, its
+                // derivative `−a k cos`).
+                Channel::Convergence => (-k * c, -k * s),
+            };
         }
         inverse_dft(&mut re, &mut im);
         re
     }
+}
+
+/// ★ A PROFILE'S CHANNELS along `s`: the height `Σ a cos(k s + ψ)`, its slope `−Σ a k sin(k s + ψ)`, and the
+/// convergence of the water's orbital motion `−Σ a k cos(k s + ψ)` (the derivative of the motion `−Σ a sin(k s + ψ)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Channel {
+    #[cfg_attr(not(test), allow(dead_code))]
+    Height,
+    Slope,
+    Convergence,
+}
+
+/// ★ TWO HALF FLOATS IN ONE WORD (the shader's `unpack2x16float`): `low` in the low sixteen bits, `high` in the high.
+fn half_pair(low: f64, high: f64) -> u32 {
+    u32::from(half_bits(low as f32)) | (u32::from(half_bits(high as f32)) << 16)
+}
+
+/// ★ A FLOAT AS A HALF FLOAT's bits (IEEE 754 binary16), rounded to the nearest, ties to even; past the half's range an
+/// infinity, under it a signed nought (the profiles' values stand far inside it).
+fn half_bits(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32;
+    let mantissa = bits & 0x007f_ffff;
+    if exponent == 0xff {
+        return sign | 0x7c00 | u16::from(mantissa != 0) << 9;
+    }
+    let e = exponent - 127 + 15;
+    if e >= 0x1f {
+        return sign | 0x7c00;
+    }
+    // The bits kept and the remainder rounded: a normal half drops 13 of the mantissa's bits, a subnormal more.
+    let (kept, shift) = if e > 0 {
+        ((e as u32) << 10 | mantissa >> 13, 13)
+    } else if e >= -10 {
+        let shift = (14 - e) as u32;
+        ((mantissa | 0x0080_0000) >> shift, shift)
+    } else {
+        return sign;
+    };
+    let full = if e > 0 {
+        mantissa
+    } else {
+        mantissa | 0x0080_0000
+    };
+    let rest = full & ((1 << shift) - 1);
+    let half_way = 1 << (shift - 1);
+    let up = rest > half_way || (rest == half_way && kept & 1 == 1);
+    sign | (kept + u32::from(up)) as u16
 }
 
 /// The longest wave of band `b`, metres.
@@ -445,9 +557,15 @@ mod tests {
         assert_eq!(rows[1][3], SHORTEST_M as f32);
         assert_eq!(rows[1][0], (PERIOD_WAVES as f64 * 1.0) as f32);
         // The first band's list: its strongest direction first, turned, over the period, with the eye's place along it
-        // in periods.
+        // in periods; its row beside the band's carries the list's length and the convergence's variance.
         let list = waves.spread(0, &waves.bands[0], up, wind);
         assert_eq!(rows[2][0], list.len() as f32);
+        let planar = |d: DVec3| (1.0 - d.dot(up) * d.dot(up)).sqrt();
+        let spread_in_plane: f64 = list.iter().map(|&(d, w)| w * planar(d) * planar(d)).sum();
+        assert_eq!(
+            rows[2][1],
+            (waves.bands[0].slope_var * spread_in_plane) as f32
+        );
         let (d, share) = list[0];
         let period = waves.bands[0].period_m;
         let r = facing * d / period;
@@ -459,26 +577,51 @@ mod tests {
         assert_eq!(row[3], (eye.dot(d).rem_euclid(period) / period) as f32);
         // The list padded with nought rows past its length.
         assert_eq!(rows[1 + 2 * BANDS + list.len()], [0.0; 4]);
-        // The weights, four a row: the roots of the shares in the list's order, nought past the list's end.
+        // The weights, four a row: the roots of the shares in the list's order, nought past the list's end; each row
+        // followed by the convergence's, the same roots times each direction's part in the sea's plane.
         let weights = 1 + 2 * BANDS + BANDS * DIRECTIONS;
         assert_eq!(rows[weights][0], share.sqrt() as f32);
         assert_eq!(rows[weights][1], list[1].1.sqrt() as f32);
+        assert_eq!(rows[weights + 1][0], (share.sqrt() * planar(d)) as f32);
         assert!(list.len() <= DIRECTIONS - WALK, "{}", list.len());
-        assert_eq!(rows[weights + DIRECTIONS / WALK - 1], [0.0; 4]);
-        // Two samples a row, each with its step to the next; the last step wraps to the first sample.
-        let (_, s) = waves.bands[0].profile(12.5);
-        let profiles = weights + BANDS * DIRECTIONS / WALK;
+        assert_eq!(rows[weights + 2 * DIRECTIONS / WALK - 2], [0.0; 4]);
+        assert_eq!(rows[weights + 2 * DIRECTIONS / WALK - 1], [0.0; 4]);
+        // Two samples a row: each sample's slope and convergence with their steps to the next as half-float pairs; the
+        // last step wraps to the first sample; each value within a two-thousandth of itself.
+        let s = waves.bands[0].transform(12.5, Channel::Slope);
+        let c = waves.bands[0].transform(12.5, Channel::Convergence);
+        let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
         assert_eq!(
-            rows[profiles],
+            rows[profiles].map(f32::to_bits),
             [
-                s[0] as f32,
-                (s[1] - s[0]) as f32,
-                s[1] as f32,
-                (s[2] - s[1]) as f32
+                half_pair(s[0], s[1] - s[0]),
+                half_pair(c[0], c[1] - c[0]),
+                half_pair(s[1], s[2] - s[1]),
+                half_pair(c[1], c[2] - c[1]),
             ]
         );
-        let last = rows[profiles + SAMPLES / 2 - 1];
-        assert_eq!(last[3], (s[0] - s[SAMPLES - 1]) as f32);
+        let last = profile_sample(&rows, profiles, 0, SAMPLES - 1);
+        assert_eq!(
+            last[1],
+            half_value(half_bits((s[0] - s[SAMPLES - 1]) as f32))
+        );
+        assert_eq!(
+            last[3],
+            half_value(half_bits((c[0] - c[SAMPLES - 1]) as f32))
+        );
+        for n in 0..SAMPLES {
+            let q = profile_sample(&rows, profiles, 0, n);
+            for (got, want) in [(q[0], s[n]), (q[2], c[n])] {
+                assert!(
+                    (f64::from(got) - want).abs() <= want.abs() / 2048.0 + 1e-7,
+                    "{n}: {got} {want}"
+                );
+            }
+        }
+        // The convergence carries the slope's variance: the same amplitudes and wavenumbers, a quarter turn apart.
+        let var = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>() / SAMPLES as f64;
+        assert!((var(&c) - waves.bands[0].slope_var).abs() < 1e-9 * waves.bands[0].slope_var);
+        assert!((var(&s) - waves.bands[0].slope_var).abs() < 1e-9 * waves.bands[0].slope_var);
     }
 
     /// ★ THE DIRECTIONS cover the sphere evenly (unit length, their mean near the centre), and a turn keeps their length.
@@ -522,15 +665,23 @@ mod tests {
         assert!(still.iter().all(|(_, w)| *w <= still[0].1));
     }
 
-    /// ★ THE WALKED BLOCK DRAWS THE SAME SEA (the speed step, part nine, 2026-10-23): the shader's sum over the walked
-    /// rows (the direction over the period with the eye's place in periods, the weights four a row, four directions a step,
-    /// the period turning the sum back) against the packed sum it replaced (one row a direction weighed by the root of its
-    /// share, the place in metres over the row's length; 2026-10-22), both in the shader's 32-bit arithmetic with its own
-    /// band weights (the spectrum's share and the pixel's filter, a pixel of a milliradian), at points from 20 m to 4 km
-    /// round the eye, each against the same sum in 64 bits: the walked sum stands no farther from it than the packed one
-    /// did, and both within a milliradian.
+    /// The spectrum's height variance in band `b` of the block `rows` over deep water under the wind `speed` (the shader's
+    /// `sea_waves`: Pierson & Moskowitz's closed integral over the band's wavenumbers).
+    fn band_energy(rows: &[[f32; 4]], b: usize, speed: f64) -> f64 {
+        let omega_p = WAVE_PEAK * 9.81 / speed;
+        let kp2 = (omega_p * omega_p / 9.81).powi(2);
+        let (k1, k2) = (f64::from(rows[1 + 2 * b][1]), f64::from(rows[1 + 2 * b][2]));
+        0.0081 / (4.0 * 1.25 * kp2)
+            * ((-1.25 * kp2 / (k2 * k2)).exp() - (-1.25 * kp2 / (k1 * k1)).exp())
+    }
+
+    /// ★ THE BLOCK DRAWS THE 64-BIT SEA (the speed step, part nine; slice S4): the shader's sum over the block's rows (the
+    /// direction over the period with the eye's place in periods, four directions a step, the weights and the convergence's
+    /// weights apart, two half-float samples a row; the band weighed by its energy and the pixel's filter at a footprint of a
+    /// milliradian) in 32 bits, at points from 20 m to 4 km round the eye, against the same sum in 64 bits: the normal within
+    /// a milliradian, the convergence within a thousandth.
     #[test]
-    fn the_walked_block_draws_the_same_sea_as_the_packed_block() {
+    fn the_block_draws_the_64_bit_sea() {
         use vd_core::glam::Vec3;
         let waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
         let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
@@ -541,103 +692,275 @@ mod tests {
         let rows = waves.block_rows(DQuat::IDENTITY, eye, 3_600.0, east * speed);
         let lists = 1 + 2 * BANDS;
         let weights = lists + BANDS * DIRECTIONS;
-        let profiles = weights + BANDS * DIRECTIONS / WALK;
+        let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
         let samples = SAMPLES as u32;
-        // The shader's band weight (`ladder_fade.wgsl` `sea_waves`): the spectrum's share of the band over deep water and
-        // the pixel's filter at a footprint of `foot` metres.
-        let omega_p = 0.855 * 9.81 / speed;
-        let kp2 = (omega_p * omega_p / 9.81).powi(2);
-        let weight = |b: usize, foot: f64| {
-            let (k1, k2) = (f64::from(rows[1 + 2 * b][1]), f64::from(rows[1 + 2 * b][2]));
-            let km = (k1 * k2).sqrt();
-            let e = 0.0081 / (4.0 * 1.25 * kp2)
-                * ((-1.25 * kp2 / (k2 * k2)).exp() - (-1.25 * kp2 / (k1 * k1)).exp());
-            let h2 = (-(km * foot) * (km * foot) / 12.0).exp();
-            if e < 1e-8 || h2 < 1e-4 {
-                0.0
-            } else {
-                (h2 * e).sqrt()
-            }
-        };
         let fract = |x: f32| x - x.floor();
         let lists_of: Vec<Vec<(DVec3, f64)>> = (0..BANDS)
             .map(|b| waves.spread(b, &waves.bands[b], n, east * speed))
             .collect();
-        let (mut worst_old, mut worst_new) = (0.0f64, 0.0f64);
+        let (mut worst_normal, mut worst_convergence) = (0.0f64, 0.0f64);
         for k in 0..400 {
             let a = k as f64 * 2.399_963;
             let r = 20.0 + 4_000.0 * (k as f64 * 0.618_034).fract();
             let p64 = (east * a.cos() + north * a.sin()) * r;
             let (p, nf) = (p64.as_vec3(), n.as_vec3());
             let foot = r * 1e-3;
-            let (mut old, mut new, mut exact) = (Vec3::ZERO, Vec3::ZERO, DVec3::ZERO);
+            let (mut grad, mut conv) = (Vec3::ZERO, 0.0f32);
+            let (mut exact, mut exact_conv) = (DVec3::ZERO, 0.0f64);
             for b in 0..BANDS {
-                let c = weight(b, foot);
-                if c == 0.0 {
+                let e = band_energy(&rows, b, speed);
+                let km = (f64::from(rows[1 + 2 * b][1]) * f64::from(rows[1 + 2 * b][2])).sqrt();
+                let h2 = (-(km * foot) * (km * foot) / 12.0).exp();
+                if e < 1e-8 || h2 < 1e-4 {
                     continue;
                 }
+                let c = (h2 * e).sqrt();
                 let period = rows[1 + 2 * b][0];
                 let count = rows[2 + 2 * b][0] as usize;
                 assert_eq!(count, lists_of[b].len());
-                let pair = |i: u32| rows[profiles + b * SAMPLES / 2 + (i >> 1) as usize];
-                let sample = |i: u32| pair(i)[2 * (i & 1) as usize];
-                let slope_at = |x: f32| {
-                    let i0 = (x as u32) & (samples - 1);
-                    let q = pair(i0);
-                    let (v, step) = if i0 & 1 == 0 {
-                        (q[0], q[1])
-                    } else {
-                        (q[2], q[3])
-                    };
-                    v + fract(x) * step
+                let sample = |i: u32| profile_sample(&rows, profiles, b, i as usize);
+                let read = |x: f32| {
+                    let q = sample((x as u32) & (samples - 1));
+                    (q[0] + fract(x) * q[1], q[2] + fract(x) * q[3])
                 };
-                // The packed sum it replaced: one row a direction weighed by the root of its share, the place in metres.
-                let mut band_old = Vec3::ZERO;
-                for &(d, share) in &lists_of[b] {
-                    let wd = (d * share.sqrt()).as_vec3();
-                    let offset = eye.dot(d).rem_euclid(f64::from(period)) as f32;
-                    let s = p.dot(wd) / wd.length() + offset;
-                    band_old += slope_at(fract(s / period) * samples as f32) * wd;
-                }
-                old += c as f32 * band_old;
-                // The walked sum: four directions a step, the weights apart, the period turning the sum back.
-                let mut band_new = Vec3::ZERO;
+                // The shader's walk: four directions a step, the weights and the convergence's weights apart.
+                let (mut band_grad, mut band_conv) = (Vec3::ZERO, 0.0f32);
                 for i in (0..count).step_by(WALK) {
-                    let w = rows[weights + b * DIRECTIONS / WALK + i / WALK];
-                    let term = |j: usize| {
+                    let w = rows[weights + b * 2 * DIRECTIONS / WALK + 2 * (i / WALK)];
+                    let wc = rows[weights + b * 2 * DIRECTIONS / WALK + 2 * (i / WALK) + 1];
+                    for j in 0..WALK {
                         let row = rows[lists + b * DIRECTIONS + i + j];
                         let dd = Vec3::new(row[0], row[1], row[2]);
-                        (w[j] * slope_at(fract(p.dot(dd) + row[3]) * samples as f32)) * dd
-                    };
-                    band_new += term(0) + term(1) + term(2) + term(3);
+                        let (sl, cv) = read(fract(p.dot(dd) + row[3]) * samples as f32);
+                        band_grad += (w[j] * sl) * dd;
+                        band_conv += wc[j] * cv;
+                    }
                 }
-                new += (c as f32 * period) * band_new;
+                grad += (c as f32 * period) * band_grad;
+                conv += c as f32 * band_conv;
                 // The same sum in 64 bits.
-                let mut band_exact = DVec3::ZERO;
                 for &(d, share) in &lists_of[b] {
                     let offset = eye.dot(d).rem_euclid(f64::from(period));
                     let x = ((p64.dot(d) + offset) / f64::from(period)).rem_euclid(1.0)
                         * f64::from(samples);
                     let i0 = (x.floor() as u32) % samples;
-                    let (s0, s1) = (f64::from(sample(i0)), f64::from(sample((i0 + 1) % samples)));
-                    band_exact += share.sqrt() * (s0 + (s1 - s0) * x.fract()) * (d - d.dot(n) * n);
+                    let (q0, q1) = (sample(i0), sample((i0 + 1) % samples));
+                    let at = |m: usize| {
+                        f64::from(q0[m]) + (f64::from(q1[m]) - f64::from(q0[m])) * x.fract()
+                    };
+                    let dt = d - d.dot(n) * n;
+                    exact += c * share.sqrt() * at(0) * dt;
+                    exact_conv += c * share.sqrt() * dt.length() * at(2);
                 }
-                exact += c * band_exact;
             }
-            old -= old.dot(nf) * nf;
-            new -= new.dot(nf) * nf;
+            grad -= grad.dot(nf) * nf;
             let truth = (n - exact).normalize();
-            let angle = |v: Vec3| (nf - v).normalize().as_dvec3().angle_between(truth);
-            worst_old = worst_old.max(angle(old));
-            worst_new = worst_new.max(angle(new));
+            let angle = (nf - grad).normalize().as_dvec3().angle_between(truth);
+            worst_normal = worst_normal.max(angle);
+            worst_convergence = worst_convergence.max((f64::from(conv) - exact_conv).abs());
         }
         assert!(
-            worst_new < 1e-3,
-            "the walked sum stands {worst_new} rad from the 64-bit sum"
+            worst_normal < 1e-3,
+            "the normal stands {worst_normal} rad from the 64-bit sum"
         );
         assert!(
-            worst_new <= 1.5 * worst_old + 1e-5,
-            "the walked sum {worst_new} rad against the packed one's {worst_old} rad from the 64-bit sum"
+            worst_convergence < 1e-3,
+            "the convergence stands {worst_convergence} from the 64-bit sum"
         );
+    }
+
+    /// ★ THE WHITECAPS' SHARE IS THE WIND'S LAW (slice S4, ruling B128): over the open sea under a 10 m/s wind, every band
+    /// resolved, the convergence `J − 1` of the waves that break (the shader's `sea_waves`: the bands between the peak's
+    /// wavenumber and 2.48² times it, Banner, Gemmrich & Farmer 2002, each by its share of that range) at 40 000 places 3 km
+    /// round the eye has the variance the band rows state (within a tenth), and the places under the threshold
+    /// `1 + σ Φ⁻¹(W)` cover the share Callaghan et al.'s (2008) law gives, `W = 3.18 × 10⁻⁵ (U − 3.70)³` (0.8 %), within a
+    /// fifth; over those white places fresh foam (where the waves too short to break converge most)
+    /// covers 0.22 / 0.55 = 0.4 of them (Koepke's mean over Whitlock's fresh foam), within 0.08.
+    #[test]
+    fn the_whitecaps_share_is_the_winds_law() {
+        let waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
+        let n = eye.normalize();
+        let east = DVec3::Z.cross(n).normalize();
+        let north = n.cross(east);
+        let speed = 10.0;
+        let rows = waves.block_rows(DQuat::IDENTITY, eye, 7_200.0, east * speed);
+        let lists = 1 + 2 * BANDS;
+        let weights = lists + BANDS * DIRECTIONS;
+        let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
+        let energies: Vec<f64> = (0..BANDS).map(|b| band_energy(&rows, b, speed)).collect();
+        // Each band's share of the breaking range, in octaves.
+        let omega_p = WAVE_PEAK * 9.81 / speed;
+        let (lo, hi) = (
+            (omega_p * omega_p / 9.81).ln(),
+            (omega_p * omega_p / 9.81 * 2.48 * 2.48).ln(),
+        );
+        let breaks: Vec<f64> = (0..BANDS)
+            .map(|b| {
+                let (k1, k2) = (f64::from(rows[1 + 2 * b][1]), f64::from(rows[1 + 2 * b][2]));
+                ((k2.ln().min(hi) - k1.ln().max(lo)) / (k2 / k1).ln()).clamp(0.0, 1.0)
+            })
+            .collect();
+        assert!(
+            breaks.iter().filter(|&&w| w > 0.0).count() >= 3,
+            "{breaks:?}"
+        );
+        // Each band's share of the waves too short to break (past the range), whose convergence sets the foam's density.
+        let shorter: Vec<f64> = (0..BANDS)
+            .map(|b| {
+                let (k1, k2) = (f64::from(rows[1 + 2 * b][1]), f64::from(rows[1 + 2 * b][2]));
+                ((k2.ln() - k1.ln().max(hi)) / (k2 / k1).ln()).clamp(0.0, 1.0)
+            })
+            .collect();
+        let short_var: f64 = (0..BANDS)
+            .map(|b| shorter[b] * shorter[b] * energies[b] * f64::from(rows[2 + 2 * b][1]))
+            .sum();
+        let shared_var: f64 = (0..BANDS)
+            .map(|b| breaks[b] * shorter[b] * energies[b] * f64::from(rows[2 + 2 * b][1]))
+            .sum();
+        let stated: f64 = (0..BANDS)
+            .map(|b| breaks[b] * breaks[b] * energies[b] * f64::from(rows[2 + 2 * b][1]))
+            .sum();
+        let lists_of: Vec<Vec<(DVec3, f64)>> = (0..BANDS)
+            .map(|b| waves.spread(b, &waves.bands[b], n, east * speed))
+            .collect();
+        let mut rng = vd_seed::rng::SplitMix64::new(99);
+        let places = 40_000;
+        let (convergence, short): (Vec<f64>, Vec<f64>) = (0..places)
+            .map(|_| {
+                let a = rng.next_f64() * std::f64::consts::TAU;
+                let r = 3_000.0 * rng.next_f64().sqrt();
+                let p = (east * a.cos() + north * a.sin()) * r;
+                let (mut sum, mut short) = (0.0, 0.0);
+                for b in 0..BANDS {
+                    let period = f64::from(rows[1 + 2 * b][0]);
+                    for &(d, share) in &lists_of[b] {
+                        let offset = eye.dot(d).rem_euclid(period);
+                        let x = ((p.dot(d) + offset) / period).rem_euclid(1.0) * SAMPLES as f64;
+                        let i0 = x.floor() as usize % SAMPLES;
+                        let q = profile_sample(&rows, profiles, b, i0);
+                        let cv = f64::from(q[2]) + f64::from(q[3]) * x.fract();
+                        let dt = (d - d.dot(n) * n).length();
+                        let term = energies[b].sqrt() * share.sqrt() * dt * cv;
+                        sum += breaks[b] * term;
+                        short += shorter[b] * term;
+                    }
+                }
+                (sum, short)
+            })
+            .unzip();
+        let mean = convergence.iter().sum::<f64>() / places as f64;
+        let var = convergence
+            .iter()
+            .map(|c| (c - mean) * (c - mean))
+            .sum::<f64>()
+            / places as f64;
+        assert!(
+            (var / stated - 1.0).abs() < 0.1,
+            "the variance {var} against the rows' {stated}"
+        );
+        // Callaghan et al. (2008), the lower branch: W = 3.18 × 10⁻⁵ (U − 3.70)³ (the shader's `whitecap_share`).
+        let share = 3.18e-5 * (speed - WHITECAP_ONSET_M_S).powi(3);
+        let threshold = inverse_normal(share) * stated.sqrt();
+        let under = convergence.iter().filter(|&&c| c < threshold).count() as f64 / places as f64;
+        assert!(
+            (under / share - 1.0).abs() < 0.2,
+            "the share under the threshold {under} against the law's {share}"
+        );
+        // Over the white places fresh foam covers Koepke's 0.22 over Whitlock's 0.55 = 0.4 (the shader's: the short waves'
+        // convergence less its regression on the breaking waves', J_own, under its own 0.4 threshold), so the whitecaps'
+        // mean reflectance stays Koepke's.
+        let lean = shared_var / stated;
+        let own_sd = (short_var - lean * shared_var).sqrt();
+        let gathered = inverse_normal(0.22 / 0.55) * own_sd;
+        let white: Vec<bool> = convergence
+            .iter()
+            .zip(&short)
+            .filter(|&(&c, _)| c < threshold)
+            .map(|(&c, &s)| s - lean * c < gathered)
+            .collect();
+        let fresh = white.iter().filter(|&&f| f).count() as f64 / white.len() as f64;
+        assert!(
+            (fresh - 0.4).abs() < 0.08,
+            "fresh foam covers {fresh} of {} white places",
+            white.len()
+        );
+    }
+
+    /// A half float's value from its bits (the shader's `unpack2x16float`, one half).
+    fn half_value(bits: u16) -> f32 {
+        let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+        let exponent = i32::from((bits >> 10) & 0x1f);
+        let mantissa = f32::from(bits & 0x3ff);
+        match exponent {
+            0 => sign * mantissa * 2f32.powi(-24),
+            0x1f => sign * f32::INFINITY,
+            _ => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
+        }
+    }
+
+    /// Sample `n` of band `b`'s profile in the block `rows` whose profiles start at `profiles`, as the shader reads it:
+    /// its slope, the slope's step, its convergence, the convergence's step.
+    fn profile_sample(rows: &[[f32; 4]], profiles: usize, b: usize, n: usize) -> [f32; 4] {
+        let row = rows[profiles + b * SAMPLES / 2 + n / 2];
+        let (slope, convergence) = (row[2 * (n & 1)].to_bits(), row[2 * (n & 1) + 1].to_bits());
+        [
+            half_value(slope as u16),
+            half_value((slope >> 16) as u16),
+            half_value(convergence as u16),
+            half_value((convergence >> 16) as u16),
+        ]
+    }
+
+    /// ★ THE HALF FLOATS ROUND TO THE NEAREST: known values to their bits, and every value within half its last place
+    /// across the half's normal and subnormal range, ties to even.
+    #[test]
+    fn the_half_floats_round_to_the_nearest() {
+        assert_eq!(half_bits(1.0), 0x3c00);
+        assert_eq!(half_bits(-2.0), 0xc000);
+        assert_eq!(half_bits(0.5), 0x3800);
+        assert_eq!(half_bits(65_504.0), 0x7bff);
+        assert_eq!(half_bits(1e6), 0x7c00);
+        assert_eq!(half_bits(0.0), 0x0000);
+        assert_eq!(half_bits(2f32.powi(-24)), 0x0001);
+        assert_eq!(half_bits(1.0 + 2f32.powi(-11)), 0x3c00);
+        assert_eq!(half_bits(1.0 + 3.0 * 2f32.powi(-11)), 0x3c02);
+        let mut rng = vd_seed::rng::SplitMix64::new(5);
+        for _ in 0..100_000 {
+            let x = ((rng.next_f64() - 0.5) * 2.0 * 10f64.powf(rng.next_f64() * 12.0 - 8.0)) as f32;
+            let back = half_value(half_bits(x));
+            let place = if x.abs() < 2f32.powi(-14) {
+                2f32.powi(-24)
+            } else {
+                2f32.powi(x.abs().log2().floor() as i32 - 10)
+            };
+            assert!((back - x).abs() <= place / 2.0, "{x}: {back}");
+        }
+    }
+
+    /// The standard normal law's cumulative (Abramowitz & Stegun 7.1.26's erf, as the shader's `normal_cumulative`).
+    fn normal_cumulative(x: f64) -> f64 {
+        let z = x.abs() / std::f64::consts::SQRT_2;
+        let t = 1.0 / (1.0 + 0.327_591_1 * z);
+        let poly = t
+            * (0.254_829_592
+                + t * (-0.284_496_736
+                    + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
+        let erf = 1.0 - poly * (-z * z).exp();
+        0.5 * (1.0 + erf.copysign(x))
+    }
+
+    /// The standard normal law's quantile at `p` by bisection over [`normal_cumulative`].
+    fn inverse_normal(p: f64) -> f64 {
+        let (mut lo, mut hi) = (-10.0, 10.0);
+        for _ in 0..100 {
+            let mid = 0.5 * (lo + hi);
+            if normal_cumulative(mid) < p {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
     }
 }

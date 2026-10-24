@@ -601,6 +601,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     place and in morph; seams, sea and quarter lines locked; a first build the plain one, byte for byte; a resident piece
     built again thinned only while the builders' queue holds nothing else) — the walker's stand 16.8 → 10.3 M vertices, the
     window's frame 20.4 → 16.5 ms on this M4, the flights within the control's spread.
+    ★ B128 (2026-10-24, the owner on the waves' verdict — the law is the open oceans', the wind calm, our drawing without
+    height, crests or foam: "Ok, proceed"): THE SEA'S DRAWING NOW (amends B112 item 2) — the height and sharp crests near
+    the eye (S5, linear theory's orbital motion, no chop setting), the whitecaps by the measured coverage law placed by the
+    Jacobian (S4; built on Callaghan et al. 2008, none under 3.70 m/s), the light through thin crests; judged at the planet's windy seas (6–8 m/s, `water_bench windy`); B107
+    stands; the wind's research beside.
+    ★ B129 (2026-10-24, "Wait for the water volume" / "Commit now"): THE WAVES' HEIGHT WAITS FOR THE WATER'S OWN VOLUME
+    (B99 step 4; no near grid, W18 stands; the light through the crests with it); THE WHITECAPS (S4) COMMITTED, the owner's
+    look owed.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

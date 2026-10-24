@@ -3107,3 +3107,48 @@ cost per piece in a fast flight, cracks and seams), the owner: *"Build it, let's
 **Example.** At the walker's stand the login lands 16.8 M drawn vertices as before; in the half minute after it the
 builders, idle, thin them to 10.3 M and the window's frame on this M4 drops from 20.4 to 16.5 ms; a flight at 10 km/s
 queues no thinning at all.
+
+## B128 (2026-10-24) — THE SEA'S DRAWING NOW: THE HEIGHT, THE CRESTS, THE WHITECAPS, THE LIGHT THROUGH THE CRESTS
+The owner, on the waves: *"I'm not happy how waves look today in general. They doesn't look like realistic sea waves at all.
+So if this shader do not allow to create realistically looking waves, we should use another one"*. MEASURED (the verdict
+page, `water_bench windy`, headless pictures on the window's path): the planet's own wind over its open sea is 2.3 m/s at
+the median, 4.9 at the 95th percentile, 8.2 at most (the sea stand 2.25 m/s; Earth's oceans about 7) — by the fully developed
+sea's law waves about 0.1 m high, whitecaps on 0.007 % of the sea; at the windiest sea (7.9 m/s) the same shader draws a
+believable glint on a flat sheet: no height, round crests, no whitecaps. The plane-wave law is the one the open oceans use
+(their FFT evaluates the same sum on a flat repeating square, a chart B107 refused); their seas look like seas by a 10–42 m/s
+wind set by hand and by the height, crests and foam ours lacks. Asked whether to lift B112's wait and build the missing parts
+now, the owner: *"Ok, proceed"*.
+
+1. **THE WAVES' DRAWING NOW** (amends B112 item 2): the height and the sharp crests near the eye (S5; the water's orbital
+   motion by linear theory, no "chop" setting), the whitecaps by law (S4; the coverage of Monahan & O'Muircheartaigh 1980
+   from the wind alone, placed where the surface converges, Dupuy & Bruneton 2012), the sun's light through thin crests by
+   the water's own absorption and scattering; judged at the planet's own windy seas (6–8 m/s) from the side at 5, 30 and
+   300 m.
+2. **B107 STANDS** (plane waves in the planet's own space, no chart, no seam; one fade rule with no rung, W16, B16); the
+   frame's cost measured at every step.
+3. **THE WIND'S RESEARCH STAYS BESIDE** (B113): most of the planet's sea stays calm until the wind's law and the storms' swell
+   (the weather step).
+
+**Example.** Over the windiest sea the walker at 30 m sees white horses on the steepest crests and the near swell rising and
+falling; at the sea stand under 2.25 m/s the sea stays glassy, as its wind makes it.
+
+*Built note (2026-10-24, reported to the owner, not the owner's words):* the whitecaps' coverage is the measured law WITH ITS
+ONSET — Callaghan, de Leeuw, Cohen & O'Dowd (2008): none up to 3.70 m/s, W = 3.18 × 10⁻⁵ (U − 3.70)³ to 10.18 m/s, then
+4.82 × 10⁻⁶ (U + 1.98)³ — in place of Monahan & O'Muircheartaigh's (1980) pure power law, which their own 1986 work and
+Callaghan's data show to overstate the share under 3–4 m/s; a sea sheet whose wind never passes the onset draws without the
+whitecaps' sums (they cost the calm sea stand about 2 ms).
+
+## B129 (2026-10-24) — THE HEIGHT WAITS FOR THE WATER'S VOLUME; THE WHITECAPS COMMITTED
+On the whitecaps built (slice S4: the breaking waves' convergence under the measured coverage law, fresh foam on 0.4 of each
+whitecap, a calm sheet drawing without them — the calm sea stand's cost unchanged) and on the height's question — the sea's
+sheet stands on the floor's own lattice (W18), 4 m triangles over a 2 km sea and an estimated 8–16 m over the deep ocean, so
+a near sea's height needs (a) a dense water grid near the eye (amending W18 there) or (b) the water's own volume — the owner
+chose:
+
+1. **THE HEIGHT WAITS FOR THE WATER'S OWN VOLUME** (B99 step 4, the one-volume water fill): the water's surface gets its own
+   rungs by distance there, fine near the eye; no near grid, W18 stands. The light through the crests waits with it (it reads
+   the crests' thickness).
+2. **THE WHITECAPS COMMITTED** (one local commit, no push); the owner's look in the window still owed.
+
+**Example.** Over the windy sea the walker at 30 m sees a few white flecks on the breaking crests of a flat sea; when the
+water's volume lands, the same crests rise and fall near the eye.

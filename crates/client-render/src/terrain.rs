@@ -1952,8 +1952,9 @@ pub struct Terrain {
     /// The ground's materials, one per realm and rung, each holding its row of the realm's band
     /// table, built on first use.
     materials: BTreeMap<(RealmId, u8), Handle<GroundMaterial>>,
-    /// ★ THE SEA'S MATERIAL of each realm's rung (slice S1): the ground's crossfade, the water's colour.
-    water_materials: BTreeMap<(RealmId, u8), Handle<GroundMaterial>>,
+    /// ★ THE SEA'S MATERIAL of each realm's rung (slice S1): the ground's crossfade, the water's colour; two for each, with
+    /// the whitecaps' variant or without (slice S4).
+    water_materials: BTreeMap<(RealmId, u8, bool), Handle<GroundMaterial>>,
     /// ★ THE WAVE BANDS of each realm with a sea (slice S3), built once from its body's seed and gravity.
     wave_bands: BTreeMap<RealmId, vd_client::waves::WaveBands>,
     /// The probe materials, one per realm, kind and rung, built on first use.
@@ -2502,18 +2503,19 @@ impl Terrain {
     /// ★ THE SEA'S MATERIAL for a realm's rung (slice S1; the old sheet's, ruling W18): the same crossfade the ground
     /// rides — so a rung's sea ends where the finer rung's begins and sinks and ramps with its ground — with the water's
     /// own plain colour (the light, the sky's reflection and the depth's clarity are slice S2's) and no culling. A sheet
-    /// mesh carries no surface attribute, so the ground's paint is off and the material's colour shows.
+    /// mesh carries no surface attribute, so the ground's paint is off and the material's colour shows. ★ `foam` (slice S4,
+    /// ruling B128): the variant that draws the whitecaps, for a sheet whose wind reaches their onset somewhere.
     fn water_material(
         &mut self,
         assets: &mut Assets<GroundMaterial>,
         realm: RealmId,
-        rung: u8,
+        (rung, foam): (u8, bool),
         body: &vd_terrain::BodyDefinition,
         gpu: &BandGpu,
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
         self.water_materials
-            .entry((realm, rung))
+            .entry((realm, rung, foam))
             .or_insert_with(|| {
                 assets.add(GroundMaterial {
                     // ★ THE SEA'S MATERIAL (ruling B109): its colour and its roughness are the shader's own, from the water's
@@ -2537,7 +2539,8 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
-                    ),
+                    )
+                    .with_foam(foam),
                 })
             })
             .clone()
@@ -4694,8 +4697,20 @@ pub(crate) fn sync_terrain(
                 // ★ THE SEA SHEET (slice S1; the old sheet's spawn) rides as the chunk's CHILD: placed with it, hidden
                 // with it, despawned with it; it casts no shadow, and it carries its OWN box (its morph and sinks).
                 if sea_drawn {
-                    let water =
-                        terrain.water_material(&mut ground_materials, realm, key.rung, &body, &gpu);
+                    // ★ THE WHITECAPS ONLY WHERE THEY FORM (slice S4, ruling B128): a sheet whose wind passes their onset at
+                    // some vertex draws with the foam's variant; a pixel's wind blends its vertices', so no pixel of a calm
+                    // sheet passes it, and a calm sheet pays nothing for the foam.
+                    let foam = ready.geometry.sea.wind.iter().any(|w| {
+                        f64::from(Vec3::from_array(*w).length())
+                            > vd_client::waves::WHITECAP_ONSET_M_S
+                    });
+                    let water = terrain.water_material(
+                        &mut ground_materials,
+                        realm,
+                        (key.rung, foam),
+                        &body,
+                        &gpu,
+                    );
                     let (lo, hi) = ready.geometry.sea.bounds;
                     let sheet = commands
                         .spawn((

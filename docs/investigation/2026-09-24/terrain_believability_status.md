@@ -3142,3 +3142,48 @@ once, their reads in flight together (a padded direction adds nought). MEASURED 
 in 46 pixels, the new against the old in 173 / 206 (0.03 %), none past 2 levels of 255. The unit test `the_walked_block_draws_
 the_same_sea_as_the_packed_block`: the slope's error against the 64-bit sum 1.70e-5 against the packed block's 1.69e-5 rad.
 Tests: `vd-client` waves 7 of 7; clippy clean on `vd-client` and `vd-client-render`.
+- 2026-10-24 — THE WAVES' VERDICT AND RULING B128 (the owner: "I'm not happy how waves look today in general ... if this
+shader do not allow to create realistically looking waves, we should use another one"). MEASURED (`water_bench windy`, the
+year's sea wind the shard stores, 118 962 open-sea places every 0.5°): the wind 1.0 / 2.3 / 4.9 / 8.2 m/s at 5 % / median /
+95 % / most (the sea stand 2.25 m/s; the home planet's g 9.82 m/s²); the windiest open sea 7.9 m/s at
+`1018061.7,-488304.1,-6244063.0` (the sun 5.5° up at the capture's tick), a 6.4 m/s sea at `-405305.2,-2676202.1,-5739066.4`
+(26.4° up). Pictures on the window's path at 5 / 30 / 300 m (the verdict page): the glint right for the wind; the water flat
+(no height, round crests, no whitecaps); at the sea stand the drawing matches its Beaufort-2 sea. The law is the open oceans'
+(an FFT evaluates the same plane-wave sum on a flat repeating square); THE OWNER: "Ok, proceed" — B128 (the height and
+crests, the whitecaps, the light through crests; B107 stands). Found on the way: the Milky Way shows in a day sky (DEFERRED,
+the stars in a day sky). Pose tool: the stand's sea point is `d × (radius + sea_m)`; the sea stand stands 81 m over the sea
+(317 m over its floor).
+- 2026-10-24 — SLICE S4, THE WHITECAPS (ruling B128; NOT committed). `vd_client::waves`: each profile sample carries a SECOND
+CHANNEL, the convergence of the water's orbital motion (linear theory, `−Σ a k cos(k s + ψ)`), one sample a row (the slope and
+the convergence, each with its step); each walk step's weights are followed by the convergence's (the roots of the shares
+times each direction's part in the sea's plane at the eye); the band's second row carries the convergence's variance (the
+profile's `Σ a² k² / 2` times `Σ share |d_t|²`). THE SHADER (`sea_waves` returns a `SeaSurface`): J = 1 + ∇·D summed under the
+pixel's filter as the slope is; the share white = Φ((J_w − J)/σ_hidden) with J_w = 1 + σ Φ⁻¹(W), W = 3.84 × 10⁻⁶ U^3.41
+(Monahan & O'Muircheartaigh 1980), the white diffusing at Koepke's (1984) effective reflectance 0.22 and the foam's roughness
+one; far out the share is W itself (no step at any distance). FIRST BUILT WITH EVERY BAND: the white stood in pixel-sized
+specks on the short waves (the 0.5–4 m bands carry as much of J's variance as the swell); NOW J sums the waves that BREAK,
+the bands between the peak's wavenumber and 2.48² times it (Banner, Gemmrich & Farmer 2002 measured the breaking from f_p to
+2.48 f_p), each by its share of that range. Tests: `the_whitecaps_share_is_the_winds_law` (10 m/s, 20 000 places: J's
+variance within 3 % of the rows', the share under J_w 0.92 % against the law's 0.99 %), `the_block_draws_the_64_bit_sea` (the
+normal within a milliradian, the convergence within a thousandth). The calm sea stand shows no white. THEN, ON THE PICTURES AND THE
+TIMING: (1) the breaking waves' white stood as smooth OVAL DISCS ("pills"), a density on them only mottled them — NOW FRESH
+FOAM: Whitlock, Bartlett & Gurganus (1982) measured fresh sea foam at 0.55, so Koepke's 0.22 is fresh foam on 0.4 of a
+whitecap's area; the foam stands where the waves too short to break converge most (their J less its regression on the
+breaking waves' J, so its share is 0.4 wherever the white stands; MEASURED first with the plain sum: a band across the
+range's edge feeds both sums and the foam stood 13 % denser on the white). (2) THE COST: the whitecaps' sums cost the calm sea
+stand's main pass about 2 ms (back to back, the machine shared: 18.6 / 19.7 / 18.9 → 22.0 / 21.3 / 20.8 ms; with the
+profiles in half floats, two samples a row as before — `vd_client::waves::half_pair`, each value within a two-thousandth —
+18.8 / 19.2 / 21.7 → 21.3 / 23.4 / 20.9: the profiles' size was not the cause). NOW THE ONSET: the coverage law is
+Callaghan, de Leeuw, Cohen & O'Dowd (2008), measured with its onset (none to 3.70 m/s, 3.18 × 10⁻⁵ (U − 3.70)³ to 10.18 m/s,
+then 4.82 × 10⁻⁶ (U + 1.98)³; 0.24 % at the windiest 7.9 m/s), and a sea sheet whose wind never passes the onset draws with
+the material WITHOUT the whitecaps (`LadderFadeKey::foam`, the `SEA_FOAM` define; a pixel's wind blends its vertices', so it
+never passes their strongest); the open sea's wind is 2.3 m/s at the median and 4.9 at the 95th percentile, so most of it draws no whitecaps. Tests:
+the whitecaps' share at 10 m/s 0.68 % against the law's 0.80 %, fresh foam on 0.44 of the white; `the_half_floats_round_to_
+the_nearest`; `vd-client` waves 9 of 9. MEASURED AFTER (back to back): the calm sea stand's main pass 18.89 / 18.67 /
+18.81 → 18.98 / 18.61 / 19.01 ms (the cost gone where no whitecap forms); the 6.4 m/s daylight sea on the window's path 9.04 /
+11.06 / 9.85 → 9.85 / 8.76 / 11.74 ms (inside the shared machine's noise). PICTURES: the whitecaps irregular white flecks on
+the breaking crests, a few in view at 6.4 m/s (0.06 % by the law), dim at dusk (the sun 5.5° up); the calm sea none. OWED:
+the owner's look; THE HEIGHT NEAR THE EYE needs the owner's word (the sheet stands on the floor's lattice: 4 m triangles over
+the 2 km sea, rung 2 the finest drawn; a dense water grid near the eye amends W18 there).
+- 2026-10-24 — RULING B129 ("Wait for the water volume" / "Commit now"): the waves' height waits for the water's own volume
+(B99 step 4), W18 stands; the whitecaps (S4) committed; the owner's look at them in the window owed.

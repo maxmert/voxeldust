@@ -261,15 +261,65 @@ const COX_MUNK_RATE: f32 = 0.00512;
 const WAVE_DIRECTIONS: u32 = 48u;
 // The directions walked at once (`vd_client::waves::WALK`).
 const WAVE_WALK: u32 = 4u;
+// ★ THE WHITECAPS (slice S4, ruling B128): Callaghan, de Leeuw, Cohen & O'Dowd (2008), the share of the sea white under a
+// 10 m wind U (m/s), measured with its onset: none up to 3.70 m/s, W = 3.18 × 10⁻⁵ (U − 3.70)³ to 10.18 m/s, where it meets
+// W = 4.82 × 10⁻⁶ (U + 1.98)³ (their two branches; Monahan & O'Muircheartaigh 1986 found whitecapping negligible under 3–4
+// m/s); and Koepke (1984), the whitecaps' effective reflectance over their life, 0.22.
+const WHITECAP_ONSET: f32 = 3.70;
+const WHITECAP_LOW: f32 = 3.18e-5;
+const WHITECAP_CROSS: f32 = 10.18;
+const WHITECAP_HIGH: f32 = 4.82e-6;
+const WHITECAP_SHIFT: f32 = 1.98;
+const WHITECAP_REFLECTANCE: f32 = 0.22;
+// Whitlock, Bartlett & Gurganus (1982): fresh sea foam's own reflectance in the visible, 0.55. Over a whitecap's area and life
+// the mean is Koepke's, so fresh foam covers WHITECAP_REFLECTANCE / FOAM_REFLECTANCE = 0.4 of a whitecap.
+const FOAM_REFLECTANCE: f32 = 0.55;
+// The waves that break white: Banner, Gemmrich & Farmer (2002) measured the breaking from the spectrum's peak frequency to
+// 2.48 times it; in deep water k ∝ f², so their wavenumbers run from the peak's to 2.48² times it.
+const BREAKING_TOP: f32 = 6.1504;
 
-// A band's profile's slope at `u` periods along a direction (its fraction the place within the period), from its first
-// row `row0` of `samples` samples, two to a row each with its step to the next: the wrap is the fraction's and a mask's.
-fn wave_slope_at(row0: u32, u: f32, samples: u32) -> f32 {
+// A band's profile at `u` periods along a direction (its fraction the place within the period), from its first row `row0`
+// of `samples` samples, two to a row — each sample's slope and convergence with their steps to the next, half-float pairs
+// in the row's words (`vd_client::waves::half_pair`): the wrap is the fraction's and a mask's.
+fn wave_profile_at(row0: u32, u: f32, samples: u32) -> vec2<f32> {
     let x = fract(u) * f32(samples);
     let i0 = u32(x) & (samples - 1u);
-    let r = table.rows[row0 + (i0 >> 1u)];
-    let pair = select(r.xy, r.zw, (i0 & 1u) != 0u);
-    return pair.x + fract(x) * pair.y;
+    let r = bitcast<vec4<u32>>(table.rows[row0 + (i0 >> 1u)]);
+    let words = select(r.xy, r.zw, (i0 & 1u) != 0u);
+    let slope = unpack2x16float(words.x);
+    let converge = unpack2x16float(words.y);
+    return vec2<f32>(slope.x, converge.x) + fract(x) * vec2<f32>(slope.y, converge.y);
+}
+
+// The standard normal law's cumulative, Φ(x) = ½ (1 + erf(x/√2)), by Abramowitz & Stegun 7.1.26 (|error| < 1.5 × 10⁻⁷).
+fn normal_cumulative(x: f32) -> f32 {
+    let z = abs(x) * 0.70710678;
+    let t = 1.0 / (1.0 + 0.3275911 * z);
+    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    let erf = 1.0 - poly * exp(-z * z);
+    return 0.5 + 0.5 * select(-erf, erf, x >= 0.0);
+}
+
+// The standard normal law's quantile at a share `p` in (0, 1), by Abramowitz & Stegun 26.2.23 (|error| < 4.5 × 10⁻⁴).
+fn normal_quantile(p: f32) -> f32 {
+    let q = min(p, 1.0 - p);
+    let t = sqrt(-2.0 * log(q));
+    let z = t - (2.515517 + t * (0.802853 + t * 0.010328)) / (1.0 + t * (1.432788 + t * (0.189269 + t * 0.001308)));
+    return select(z, -z, p < 0.5);
+}
+
+// ★ THE SHARE OF THE SEA WHITE under the 10 m wind `u` (m/s), Callaghan et al. (2008).
+fn whitecap_share(u: f32) -> f32 {
+    let low = max(u - WHITECAP_ONSET, 0.0);
+    let high = u + WHITECAP_SHIFT;
+    return select(WHITECAP_LOW * low * low * low, WHITECAP_HIGH * high * high * high, u > WHITECAP_CROSS);
+}
+
+// ★ THE SEA'S SURFACE at a pixel: its normal, the slope variance its glint keeps, and the share of it covered by foam.
+struct SeaSurface {
+    normal: vec3<f32>,
+    variance: f32,
+    foam: f32,
 }
 
 // ★ THE SEA'S NORMAL AND ITS GLINT'S SLOPE VARIANCE at a point `p` (render space) under the wind `wind` (render space,
@@ -278,14 +328,31 @@ fn wave_slope_at(row0: u32, u: f32, samples: u32) -> f32 {
 // second moment, a wave of wavenumber k keeping H² = exp(−(k·foot)²/12) of its slope variance in the drawn normal — and
 // the rest stays in Cox & Munk's variance, which the glint keeps less what the drawn waves show: one continuous rule with
 // no step at any distance (W16, B16).
-fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> {
+// ★ THE WHITECAPS BY THE SAME RULE (slice S4, ruling B128; `vd_client::waves`, the convergence): the water's orbital motion
+// gathers the surface under the crests; its measure J = 1 + ∇·D sums each band's second channel as the slope sums its first,
+// under the same filter. J − 1 is Gaussian with the variance the band rows state, so the share of the sea white under the
+// wind's law W sets the threshold J_w = 1 + σ Φ⁻¹(W) (Dupuy & Bruneton 2012), and a pixel is white by the chance that its
+// J — the drawn part plus the part its filter hides, Gaussian with the hidden variance — stands under it. Far out, where
+// every band is hidden, the pixel's share is W itself: no step at any distance. ★ THE WAVES THAT BREAK (MEASURED 2026-10-24:
+// with every band's convergence the white stood in pixel-sized specks on the short waves' crests, the 0.5–4 m bands carrying
+// as much of J's variance as the swell): J sums the bands between the peak's wavenumber and BREAKING_TOP times it, each by
+// its share of that range (in octaves), so the white stands on the crests of the waves that break. ★ THE FOAM GATHERS WHERE
+// THE SURFACE CONVERGES (MEASURED 2026-10-24: one reflectance over the whole white stood every whitecap as a smooth oval disc,
+// and a density on it as a mottled one): fresh foam (Whitlock's 0.55) covers 0.4 of a whitecap — Koepke's 0.22 its mean —
+// and stands where the waves too short to break converge most, the share 0.4 of their convergence J_own under its own
+// threshold, by the same chance rule under the pixel's filter. A band across the range's edge feeds both sums, so J_own is
+// the short waves' J less its regression on the breaking waves' J (the part that J predicts): the foam's share of every
+// whitecap is 0.4 wherever it stands, and the sea's mean reflectance W × 0.22. ★ ONLY WHERE THEY FORM (MEASURED 2026-10-24:
+// the whitecaps' sums cost the calm sea stand's main pass about 2 ms, three pairs back to back, the profiles' size not the
+// cause): the sums stand under the `SEA_FOAM` define, which a sheet's material carries only where its wind passes the onset.
+fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> SeaSurface {
     let n = normalize(p - table.centre.xyz);
     let base = 2u * table.clock.w + 2u;
     let head = table.rows[base];
     let speed = length(wind);
     let cox_munk = COX_MUNK_FLOOR + COX_MUNK_RATE * speed;
     if head.x < 0.5 || speed < 0.1 {
-        return vec4<f32>(n, cox_munk);
+        return SeaSurface(n, cox_munk, 0.0);
     }
     let g = head.y;
     let bands = u32(head.z);
@@ -294,12 +361,26 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
     let kp2 = (omega_p * omega_p / g) * (omega_p * omega_p / g);
     var grad = vec3<f32>(0.0);
     var resolved = 0.0;
+#ifdef SEA_FOAM
+    let breaking_lo = log(omega_p * omega_p / g);
+    let breaking_hi = breaking_lo + log(BREAKING_TOP);
+    // The convergence's drawn part, its whole variance and the part the pixel's filter hides.
+    var converge = 0.0;
+    var converge_var = 0.0;
+    var hidden_var = 0.0;
+    // The convergence of the waves too short to break: its drawn part and its whole variance.
+    var short_converge = 0.0;
+    var short_var = 0.0;
+    var short_hidden = 0.0;
+    var shared_var = 0.0;
+#endif
     let lists = base + 1u + 2u * bands;
     let weights = lists + bands * WAVE_DIRECTIONS;
-    let row0 = weights + bands * WAVE_DIRECTIONS / WAVE_WALK;
+    let row0 = weights + 2u * bands * WAVE_DIRECTIONS / WAVE_WALK;
     for (var b = 0u; b < bands; b++) {
         let band = table.rows[base + 1u + 2u * b];
-        let count = u32(table.rows[base + 2u + 2u * b].x);
+        let list = table.rows[base + 2u + 2u * b];
+        let count = u32(list.x);
         let k1 = band.y;
         let k2 = band.z;
         // The band's variance (the spectrum's closed integral over [k1, k2]) and the shallow water's factor.
@@ -310,6 +391,16 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
         // The share the pixel shows; a band under a ten-thousandth of it (its slopes a hundredth of their size, far under
         // one level of the picture) costs no reads.
         let h2 = exp(-(km * foot) * (km * foot) / 12.0);
+#ifdef SEA_FOAM
+        // The band's shares of the breaking range and of the waves past it, in octaves (the row's logarithms of k1, k2).
+        let breaks = clamp((min(list.w, breaking_hi) - max(list.z, breaking_lo)) / (list.w - list.z), 0.0, 1.0);
+        let shorter = clamp((list.w - max(list.z, breaking_hi)) / (list.w - list.z), 0.0, 1.0);
+        converge_var += breaks * breaks * e * list.y;
+        hidden_var += breaks * breaks * (1.0 - h2) * e * list.y;
+        short_var += shorter * shorter * e * list.y;
+        short_hidden += shorter * shorter * (1.0 - h2) * e * list.y;
+        shared_var += breaks * shorter * e * list.y;
+#endif
         if e < 1e-8 || h2 < 1e-4 {
             continue;
         }
@@ -320,26 +411,55 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
         // projection is linear, so the sum of the projections is the projection of the sum). ★ FOUR DIRECTIONS A STEP
         // (the speed step, part nine): their reads stand in flight together; a padded direction weighs nought.
         var band_grad = vec3<f32>(0.0);
+#ifdef SEA_FOAM
+        var band_converge = 0.0;
+#endif
         let entry0 = lists + b * WAVE_DIRECTIONS;
-        let weight0 = weights + b * WAVE_DIRECTIONS / WAVE_WALK;
+        let weight0 = weights + 2u * b * WAVE_DIRECTIONS / WAVE_WALK;
         let profile = row0 + b * samples / 2u;
         for (var i = 0u; i < count; i += WAVE_WALK) {
             let d0 = table.rows[entry0 + i];
             let d1 = table.rows[entry0 + i + 1u];
             let d2 = table.rows[entry0 + i + 2u];
             let d3 = table.rows[entry0 + i + 3u];
-            let w = table.rows[weight0 + i / WAVE_WALK];
-            let s0 = wave_slope_at(profile, dot(p, d0.xyz) + d0.w, samples);
-            let s1 = wave_slope_at(profile, dot(p, d1.xyz) + d1.w, samples);
-            let s2 = wave_slope_at(profile, dot(p, d2.xyz) + d2.w, samples);
-            let s3 = wave_slope_at(profile, dot(p, d3.xyz) + d3.w, samples);
-            band_grad += (w.x * s0) * d0.xyz + (w.y * s1) * d1.xyz + (w.z * s2) * d2.xyz + (w.w * s3) * d3.xyz;
+            let w = table.rows[weight0 + 2u * (i / WAVE_WALK)];
+            let s0 = wave_profile_at(profile, dot(p, d0.xyz) + d0.w, samples);
+            let s1 = wave_profile_at(profile, dot(p, d1.xyz) + d1.w, samples);
+            let s2 = wave_profile_at(profile, dot(p, d2.xyz) + d2.w, samples);
+            let s3 = wave_profile_at(profile, dot(p, d3.xyz) + d3.w, samples);
+            band_grad += (w.x * s0.x) * d0.xyz + (w.y * s1.x) * d1.xyz + (w.z * s2.x) * d2.xyz + (w.w * s3.x) * d3.xyz;
+#ifdef SEA_FOAM
+            let wc = table.rows[weight0 + 2u * (i / WAVE_WALK) + 1u];
+            band_converge += dot(wc, vec4<f32>(s0.y, s1.y, s2.y, s3.y));
+#endif
         }
         // The rows carry the directions over the period: the period turns them back.
         grad += (sqrt(h2 * e) * band.x) * band_grad;
+#ifdef SEA_FOAM
+        converge += breaks * sqrt(h2 * e) * band_converge;
+        short_converge += shorter * sqrt(h2 * e) * band_converge;
+#endif
     }
     grad = grad - dot(grad, n) * n;
-    return vec4<f32>(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR));
+#ifdef SEA_FOAM
+    // The share white: the law's share W of the sea under the threshold J_w; the pixel's chance that its convergence, the
+    // drawn part and the hidden Gaussian part, stands under it. A share stays short of the whole sea, the quantile's domain
+    // (the law reaches it only past 50 m/s).
+    let share = min(whitecap_share(speed), 0.9999999);
+    if share <= 0.0 {
+        return SeaSurface(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR), 0.0);
+    }
+    let below = sqrt(converge_var) * normal_quantile(share);
+    let white = normal_cumulative((below - converge) / max(sqrt(hidden_var), 1e-4));
+    let lean = shared_var / max(converge_var, 1e-12);
+    let own = short_converge - lean * converge;
+    let own_var = max(short_var - lean * shared_var, 1e-12);
+    let gathered = sqrt(own_var) * normal_quantile(WHITECAP_REFLECTANCE / FOAM_REFLECTANCE);
+    let fresh = normal_cumulative((gathered - own) / max(sqrt(min(short_hidden, own_var)), 1e-4));
+    return SeaSurface(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR), white * fresh);
+#else
+    return SeaSurface(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR), 0.0);
+#endif
 }
 
 // Deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore): what a
@@ -526,8 +646,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
     // slope of the rest (√σ²), the engine's perceptual roughness √α.
     let sea = sea_waves(in.world_position.xyz, in.world_tangent.xyz, in.color.a, water_foot);
-    pbr_input.N = sea.xyz;
-    pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.w));
+    pbr_input.N = sea.normal;
+    pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.variance));
+    // ★ THE WHITECAPS (slice S4, ruling B128): the pixel's share covered by fresh foam diffuses the light at the foam's own
+    // reflectance and scatters it at every angle (the foam's surface the roughest), over the water's own colour.
+    pbr_input.material.base_color = vec4<f32>(
+        mix(pbr_input.material.base_color.rgb, vec3<f32>(FOAM_REFLECTANCE), sea.foam),
+        pbr_input.material.base_color.a,
+    );
+    pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, 1.0, sea.foam);
     // ★ THE ALPHA CARRIED THE DEPTH, NEVER A COVER (2026-10-20, the owner's pale squares on the far water): the water is
     // opaque, so the mask (kept for the far edge's prepass) never reads the depth. MEASURED before: the mask's 0.5 dropped
     // every water pixel less than half a metre deep, while the deep floor is cut from a 128th of a cell (0.125 m at rung
