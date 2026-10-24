@@ -12238,7 +12238,11 @@ generation alone), so a body solves once per generation on a machine, not once p
       length) and a sample with its step to the next — 50.7 → 33.2 ms, the picture within float rounding (the closest
       pair of runs max 3 levels on 0.13 % of the pixels; the waves move with the clock between runs). The rest (~14 ms
       over open sea at this size) is the sum itself: fewer directions or bands per pixel would change the look (the
-      owner's, with S4/S5).
+      owner's, with S4/S5). ★ 2026-10-23 (the speed step, part nine; at the window's size, the sea stand, the waves' clock
+      held by `VD_WAVE_SECONDS`): the main pass 21.0 ms, 11.3 with a flat sea — 0.33 ms for each direction of every band,
+      the directions' reads waiting one after the other; the shader now walks `vd_client::waves::WALK` (4) directions at
+      once (the place along each in periods, the weights four a row): 21.0 → 18.4–19.1 ms, the picture within two levels of
+      255 at 0.03 % of its pixels. The rest is still the sum (8 directions a band measured 15.7 ms, one 13.3 — the look's).
     - 🟨 THE SEA HAS ITS LIGHT, NOT ITS WAVES — SLICES S1 AND S2 BUILT (rulings B105 Q10, B106–B109; 2026-10-18): the
       sheet on each chunk's own ground triangles, coloured by the water's depth law over its floor's paint and glinting by
       the wind's slope variance (`docs/investigation/2026-10-18/sea_light_design.md`). The waves as normals (S3, B107's

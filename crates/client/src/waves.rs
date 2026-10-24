@@ -23,10 +23,15 @@ pub const PERIOD_WAVES: usize = 32;
 /// The fixed 3D directions of a band.
 pub const DIRECTIONS: usize = 48;
 /// The rows of a wave block (`[f32; 4]` each): the header, two rows per band, one row per band and kept direction (the
-/// list padded to [`DIRECTIONS`]), and the profiles' slopes two samples a row, each with its step to the next.
-pub const BLOCK_ROWS: usize = 1 + 2 * BANDS + BANDS * DIRECTIONS + BANDS * SAMPLES / 2;
-// The shader wraps a sample's index by a mask.
+/// list padded to [`DIRECTIONS`]), the directions' weights four a row, and the profiles' slopes two samples a row, each
+/// with its step to the next.
+pub const BLOCK_ROWS: usize =
+    1 + 2 * BANDS + BANDS * DIRECTIONS + BANDS * DIRECTIONS / WALK + BANDS * SAMPLES / 2;
+/// The directions the shader walks at once: their reads stand in flight together.
+pub const WALK: usize = 4;
+// The shader wraps a sample's index by a mask, and walks a list in whole steps of WALK.
 const _: () = assert!(SAMPLES.is_power_of_two());
+const _: () = assert!(DIRECTIONS.is_multiple_of(WALK));
 /// ★ THE FULLY DEVELOPED SEA's peak (Pierson & Moskowitz 1964): `ω_p = 0.855 g / U` at the 10 m wind; the shader's own
 /// constant of the same name reads the same number for the energy.
 pub const WAVE_PEAK: f64 = 0.855;
@@ -91,14 +96,24 @@ impl WaveBands {
     /// ★ THE WAVE BLOCK's rows for the frame (the band table's, after the sun's row): the header (one, g, the bands,
     /// the samples); each band's period, its wavenumbers' ends and its shortest wave, then its list's length; each
     /// band's LIST of the directions its spread keeps under the wind over the eye (`wind_planet`, the planet's frame,
-    /// m/s), the strongest first, ONE ROW each: the direction turned into this frame's render space (`facing`) and
-    /// scaled by the root of its share of the band's energy (its weight is the row's length), and the eye's own place
-    /// along it taken modulo the period in f64 (`eye_planet`, the eye in the planet's frame); and each band's profile's
-    /// slope at the universe's second `t_s`, two samples a row, each with its step to the next (the period wrapped).
+    /// m/s), the strongest first, ONE ROW each: the direction turned into this frame's render space (`facing`) over the
+    /// band's period, and the eye's own place along it taken modulo the period in f64 (`eye_planet`, the eye in the
+    /// planet's frame), in periods — so a point's place in the profile is one dot product and one sum; each band's
+    /// WEIGHTS, the roots of the directions' shares of the band's energy, four a row in the list's order (nought past its
+    /// end); and each band's profile's slope at the universe's second `t_s`, two samples a row, each with its step to the
+    /// next (the period wrapped).
     ///
     /// ★ WHY ONE ROW A DIRECTION AND A SAMPLE WITH ITS STEP (measured 2026-10-22, the speed work): every sea pixel reads
     /// its bands' lists and profiles, and four reads a direction (the direction, its share, two samples) cost the sea's
     /// pixels more than their arithmetic; one row and one pair halve the reads with the same numbers.
+    ///
+    /// ★ WHY THE PLACE IN PERIODS AND THE WEIGHTS APART (measured 2026-10-23, the speed step, part nine): the sea's pixels
+    /// paid 0.33 ms a frame at the sea stand for each direction of every band (the main pass 21.0 ms with them all, 11.3 ms
+    /// with a flat sea, 12.4 ms with the directions' loop alone taken out), far more than a direction's few dozen
+    /// operations — each direction's two reads waited one after the other. The shader now walks [`WALK`] directions at
+    /// once, their reads in flight together (the main pass 18.4–19.1 ms, the picture within two levels of 255 at 0.03 % of
+    /// its pixels), and a padded direction (a nought row, a nought weight) adds nought where the old row's length divided
+    /// nought by nought.
     ///
     /// ★ WHY THE SPREAD IS THE EYE'S (measured 2026-10-18): the spread read at every pixel cost every pixel 48 weights a
     /// band; the waves a pixel can show lie within a few kilometres of the eye, where the wind and the sea's plane do
@@ -133,13 +148,22 @@ impl WaveBands {
         }
         for (band, list) in self.bands.iter().zip(&lists) {
             for k in 0..DIRECTIONS {
-                let Some(&(d, share)) = list.get(k) else {
+                let Some(&(d, _)) = list.get(k) else {
                     rows.push([0.0; 4]);
                     continue;
                 };
-                let r = facing * d * share.sqrt();
-                let offset = eye_planet.dot(d).rem_euclid(band.period_m);
+                let r = facing * d / band.period_m;
+                let offset = eye_planet.dot(d).rem_euclid(band.period_m) / band.period_m;
                 rows.push([r.x as f32, r.y as f32, r.z as f32, offset as f32]);
+            }
+        }
+        for list in &lists {
+            for k in (0..DIRECTIONS).step_by(WALK) {
+                let weight = |j: usize| {
+                    list.get(k + j)
+                        .map_or(0.0, |&(_, share)| share.sqrt() as f32)
+                };
+                rows.push([weight(0), weight(1), weight(2), weight(3)]);
             }
         }
         for band in &self.bands {
@@ -406,8 +430,8 @@ mod tests {
         assert_ne!(WaveBands::new(1, 9.81).bands[3].phase, band.phase);
     }
 
-    /// ★ THE BLOCK: its rows in order — the header, the bands, the directions turned into render space with the eye's
-    /// place along each modulo the period, the profiles.
+    /// ★ THE BLOCK: its rows in order — the header, the bands, the directions turned into render space over the period
+    /// with the eye's place along each in periods, the weights four a row, the profiles.
     #[test]
     fn the_block_holds_the_header_the_bands_the_directions_and_the_profiles() {
         let waves = WaveBands::new(7, 9.81);
@@ -420,28 +444,30 @@ mod tests {
         assert_eq!(rows[0], [1.0, 9.81, BANDS as f32, SAMPLES as f32]);
         assert_eq!(rows[1][3], SHORTEST_M as f32);
         assert_eq!(rows[1][0], (PERIOD_WAVES as f64 * 1.0) as f32);
-        // The first band's list: its strongest direction first, turned, with the eye's place along it.
+        // The first band's list: its strongest direction first, turned, over the period, with the eye's place along it
+        // in periods.
         let list = waves.spread(0, &waves.bands[0], up, wind);
         assert_eq!(rows[2][0], list.len() as f32);
-        // One row a direction: the direction turned and weighed by the root of its share, its length that weight.
         let (d, share) = list[0];
-        let r = facing * d * share.sqrt();
+        let period = waves.bands[0].period_m;
+        let r = facing * d / period;
         let row = rows[1 + 2 * BANDS];
         assert_eq!(
             [row[0], row[1], row[2]],
             [r.x as f32, r.y as f32, r.z as f32]
         );
-        assert_eq!(
-            row[3],
-            eye.dot(d).rem_euclid(waves.bands[0].period_m) as f32
-        );
-        let len = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
-        assert!((f64::from(len) - share.sqrt()).abs() < 1e-6, "{len}");
+        assert_eq!(row[3], (eye.dot(d).rem_euclid(period) / period) as f32);
         // The list padded with nought rows past its length.
         assert_eq!(rows[1 + 2 * BANDS + list.len()], [0.0; 4]);
+        // The weights, four a row: the roots of the shares in the list's order, nought past the list's end.
+        let weights = 1 + 2 * BANDS + BANDS * DIRECTIONS;
+        assert_eq!(rows[weights][0], share.sqrt() as f32);
+        assert_eq!(rows[weights][1], list[1].1.sqrt() as f32);
+        assert!(list.len() <= DIRECTIONS - WALK, "{}", list.len());
+        assert_eq!(rows[weights + DIRECTIONS / WALK - 1], [0.0; 4]);
         // Two samples a row, each with its step to the next; the last step wraps to the first sample.
         let (_, s) = waves.bands[0].profile(12.5);
-        let profiles = 1 + 2 * BANDS + BANDS * DIRECTIONS;
+        let profiles = weights + BANDS * DIRECTIONS / WALK;
         assert_eq!(
             rows[profiles],
             [
@@ -496,14 +522,15 @@ mod tests {
         assert!(still.iter().all(|(_, w)| *w <= still[0].1));
     }
 
-    /// ★ THE PACKED BLOCK DRAWS THE SAME SEA (the speed work, 2026-10-22): the shader's sum over the packed rows (one row a
-    /// direction weighed by the root of its share, a sample with its step to the next, the wrap a mask, the plane's
-    /// projection once) against the sum it replaced (the direction and its share apart, two samples, the wrap a remainder,
-    /// the projection per direction), both in the shader's 32-bit arithmetic with its own band weights (the spectrum's
-    /// share and the pixel's filter, a pixel of a milliradian), at points from 20 m to 4 km round the eye, each against the
-    /// same sum in 64 bits: the packed sum stands no farther from it than the old one did, and both within a milliradian.
+    /// ★ THE WALKED BLOCK DRAWS THE SAME SEA (the speed step, part nine, 2026-10-23): the shader's sum over the walked
+    /// rows (the direction over the period with the eye's place in periods, the weights four a row, four directions a step,
+    /// the period turning the sum back) against the packed sum it replaced (one row a direction weighed by the root of its
+    /// share, the place in metres over the row's length; 2026-10-22), both in the shader's 32-bit arithmetic with its own
+    /// band weights (the spectrum's share and the pixel's filter, a pixel of a milliradian), at points from 20 m to 4 km
+    /// round the eye, each against the same sum in 64 bits: the walked sum stands no farther from it than the packed one
+    /// did, and both within a milliradian.
     #[test]
-    fn the_packed_block_draws_the_same_sea_as_the_two_row_block() {
+    fn the_walked_block_draws_the_same_sea_as_the_packed_block() {
         use vd_core::glam::Vec3;
         let waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
         let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
@@ -513,7 +540,8 @@ mod tests {
         let speed = 6.0;
         let rows = waves.block_rows(DQuat::IDENTITY, eye, 3_600.0, east * speed);
         let lists = 1 + 2 * BANDS;
-        let profiles = lists + BANDS * DIRECTIONS;
+        let weights = lists + BANDS * DIRECTIONS;
+        let profiles = weights + BANDS * DIRECTIONS / WALK;
         let samples = SAMPLES as u32;
         // The shader's band weight (`ladder_fade.wgsl` `sea_waves`): the spectrum's share of the band over deep water and
         // the pixel's filter at a footprint of `foot` metres.
@@ -531,6 +559,10 @@ mod tests {
                 (h2 * e).sqrt()
             }
         };
+        let fract = |x: f32| x - x.floor();
+        let lists_of: Vec<Vec<(DVec3, f64)>> = (0..BANDS)
+            .map(|b| waves.spread(b, &waves.bands[b], n, east * speed))
+            .collect();
         let (mut worst_old, mut worst_new) = (0.0f64, 0.0f64);
         for k in 0..400 {
             let a = k as f64 * 2.399_963;
@@ -546,45 +578,53 @@ mod tests {
                 }
                 let period = rows[1 + 2 * b][0];
                 let count = rows[2 + 2 * b][0] as usize;
+                assert_eq!(count, lists_of[b].len());
                 let pair = |i: u32| rows[profiles + b * SAMPLES / 2 + (i >> 1) as usize];
                 let sample = |i: u32| pair(i)[2 * (i & 1) as usize];
-                let (mut band_old, mut band_new, mut band_exact) =
-                    (Vec3::ZERO, Vec3::ZERO, DVec3::ZERO);
-                for i in 0..count {
-                    let row = rows[lists + b * DIRECTIONS + i];
-                    let wd = Vec3::new(row[0], row[1], row[2]);
-                    let share = wd.length();
-                    let d = wd / share;
-                    // The sum it replaced: two rows, two samples, the wrap a remainder, the projection per direction.
-                    let x = ((p.dot(d) + row[3]) / period).rem_euclid(1.0) * samples as f32;
-                    let i0 = (x.floor() as u32) % samples;
-                    let slope = sample(i0) + (sample((i0 + 1) % samples) - sample(i0)) * x.fract();
-                    band_old += share * slope * (d - d.dot(nf) * nf);
-                    // The packed sum: one row, one pair, the wrap a mask, the projection once.
-                    let x = ((p.dot(wd) / wd.length() + row[3]) / period).rem_euclid(1.0)
-                        * samples as f32;
-                    let i0 = (x.floor() as u32) & (samples - 1);
+                let slope_at = |x: f32| {
+                    let i0 = (x as u32) & (samples - 1);
                     let q = pair(i0);
                     let (v, step) = if i0 & 1 == 0 {
                         (q[0], q[1])
                     } else {
                         (q[2], q[3])
                     };
-                    band_new += (v + x.fract() * step) * wd;
-                    // The same sum in 64 bits.
-                    let d64 = d.as_dvec3().normalize();
-                    let x = ((p64.dot(d64) + f64::from(row[3])) / f64::from(period))
-                        .rem_euclid(1.0)
+                    v + fract(x) * step
+                };
+                // The packed sum it replaced: one row a direction weighed by the root of its share, the place in metres.
+                let mut band_old = Vec3::ZERO;
+                for &(d, share) in &lists_of[b] {
+                    let wd = (d * share.sqrt()).as_vec3();
+                    let offset = eye.dot(d).rem_euclid(f64::from(period)) as f32;
+                    let s = p.dot(wd) / wd.length() + offset;
+                    band_old += slope_at(fract(s / period) * samples as f32) * wd;
+                }
+                old += c as f32 * band_old;
+                // The walked sum: four directions a step, the weights apart, the period turning the sum back.
+                let mut band_new = Vec3::ZERO;
+                for i in (0..count).step_by(WALK) {
+                    let w = rows[weights + b * DIRECTIONS / WALK + i / WALK];
+                    let term = |j: usize| {
+                        let row = rows[lists + b * DIRECTIONS + i + j];
+                        let dd = Vec3::new(row[0], row[1], row[2]);
+                        (w[j] * slope_at(fract(p.dot(dd) + row[3]) * samples as f32)) * dd
+                    };
+                    band_new += term(0) + term(1) + term(2) + term(3);
+                }
+                new += (c as f32 * period) * band_new;
+                // The same sum in 64 bits.
+                let mut band_exact = DVec3::ZERO;
+                for &(d, share) in &lists_of[b] {
+                    let offset = eye.dot(d).rem_euclid(f64::from(period));
+                    let x = ((p64.dot(d) + offset) / f64::from(period)).rem_euclid(1.0)
                         * f64::from(samples);
                     let i0 = (x.floor() as u32) % samples;
                     let (s0, s1) = (f64::from(sample(i0)), f64::from(sample((i0 + 1) % samples)));
-                    band_exact +=
-                        f64::from(share) * (s0 + (s1 - s0) * x.fract()) * (d64 - d64.dot(n) * n);
+                    band_exact += share.sqrt() * (s0 + (s1 - s0) * x.fract()) * (d - d.dot(n) * n);
                 }
-                old += c as f32 * band_old;
-                new += c as f32 * band_new;
                 exact += c * band_exact;
             }
+            old -= old.dot(nf) * nf;
             new -= new.dot(nf) * nf;
             let truth = (n - exact).normalize();
             let angle = |v: Vec3| (nf - v).normalize().as_dvec3().angle_between(truth);
@@ -593,11 +633,11 @@ mod tests {
         }
         assert!(
             worst_new < 1e-3,
-            "the packed sum stands {worst_new} rad from the 64-bit sum"
+            "the walked sum stands {worst_new} rad from the 64-bit sum"
         );
         assert!(
             worst_new <= 1.5 * worst_old + 1e-5,
-            "the packed sum {worst_new} rad against the old one's {worst_old} rad from the 64-bit sum"
+            "the walked sum {worst_new} rad against the packed one's {worst_old} rad from the 64-bit sum"
         );
     }
 }

@@ -181,6 +181,11 @@ pub struct TerrainConfig {
     pub water: bool,
     /// ★ THE WAVES (slice S3): the sea's waves as surface detail; `VD_TERRAIN_WAVES=0` takes them out for a measurement.
     pub waves: bool,
+    /// ★ THE WAVES' HELD SECOND (the speed step, part nine): `VD_WAVE_SECONDS=<universe seconds>` stands the waves still
+    /// at that second, so two pictures of the sea differ only by the change under test (MEASURED: two captures of the
+    /// same build on the moving clock differ in 44 % of the sea's pixels). A measurement's switch; `None` (the default)
+    /// moves them on the universe's clock.
+    pub wave_seconds: Option<f64>,
     /// ★ THE CULLING ABLATION (the coast flight's holes, 2026-09-20): `VD_TERRAIN_NO_CULL=1` spawns
     /// every chunk and its probe twin with the engine's frustum culling OFF, so a hole that
     /// vanishes under it is a culling box, not a missing mesh. A measurement's switch.
@@ -440,6 +445,9 @@ impl TerrainConfig {
             shadows: env_on(SHADOWS_ENV),
             water: env_on("VD_TERRAIN_WATER"),
             waves: env_on("VD_TERRAIN_WAVES"),
+            wave_seconds: std::env::var("VD_WAVE_SECONDS")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok()),
             hide_rung: std::env::var(HIDE_RUNG_ENV)
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok()),
@@ -5915,6 +5923,7 @@ pub(crate) fn place_chunks(
     // a ground, and the walk stays within the bodies drawn (SL9).
     // ★ THE UNIVERSE'S SECOND (slice S3; ruling T3): the waves move on the clock every client shares.
     let wave_s = snap.universe_seconds(now_s);
+    let wave_s = terrain.config.wave_seconds.or(wave_s);
     let mut waves_ns = 0u64;
     {
         let Terrain {

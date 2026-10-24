@@ -3129,3 +3129,16 @@ floor 748 / 588 / 521 / 1 069 against 723 / 714 / 1 187 / 2 019; thinnings withd
 pops 765–2 019 at 20 km/s). At the walker's stand the gate leaves the rethinning whole: 16.85 → 10.29 M in ~30 s after the
 login, then no build. Tests: `vd-client` 442 (the thinning's four, the lane's withdrawal and idle gate), clippy clean on
 `vd-client`, `vd-client-render` and the bench.
+- 2026-10-23 — THE FAST-SPEED STEP, PART NINE: THE SEA'S WAVES WALKED FOUR DIRECTIONS AT A TIME (no ruling needed: the
+picture unchanged). PRICED first at the sea stand at the window's size (the main pass; the waves' clock held by the new
+measurement switch `VD_WAVE_SECONDS`, since two captures on the moving clock differ in 44 % of the sea's pixels): today 21.0 ms;
+a flat sea 11.3; the directions' loop taken out 12.4; one direction a band 13.3; eight 15.7; half of them 18.4–19.7; no
+profile reads 18.6; the lighting with the smooth normal 21.2 (the light is not the cost) — 0.33 ms for each direction of
+every band, far more than its few dozen operations: each direction's two reads (its row, then its profile) waited one after
+the other. BUILT: each band's list row holds the direction over the period and the eye's place along it in periods (one dot
+product and one sum a direction), the directions' weights four a row apart, and the shader walks `WALK` = 4 directions at
+once, their reads in flight together (a padded direction adds nought). MEASURED back to back: the main pass 21.00 / 21.03 →
+19.07 / 18.43 ms, the frame 31.5 / 31.9 → 29.4 / 28.5 ms; the pictures with the clock held: two runs of the old shader differ
+in 46 pixels, the new against the old in 173 / 206 (0.03 %), none past 2 levels of 255. The unit test `the_walked_block_draws_
+the_same_sea_as_the_packed_block`: the slope's error against the 64-bit sum 1.70e-5 against the packed block's 1.69e-5 rad.
+Tests: `vd-client` waves 7 of 7; clippy clean on `vd-client` and `vd-client-render`.

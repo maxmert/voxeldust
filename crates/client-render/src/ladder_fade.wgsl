@@ -259,13 +259,14 @@ const WAVE_PEAK: f32 = 0.855;
 const COX_MUNK_FLOOR: f32 = 0.003;
 const COX_MUNK_RATE: f32 = 0.00512;
 const WAVE_DIRECTIONS: u32 = 48u;
+// The directions walked at once (`vd_client::waves::WALK`).
+const WAVE_WALK: u32 = 4u;
 
-// A band's profile's slope at `s` along its direction, read between its samples, its period wrapped: two samples a row,
-// each with its step to the next (`vd_client::waves::WaveBands::block_rows`), so one read gives a sample and its step. The
-// samples are a power of two, so the wrap is a mask.
-fn wave_slope_at(row0: u32, s: f32, period: f32, samples: u32) -> f32 {
-    let x = fract(s / period) * f32(samples);
-    let i0 = u32(floor(x)) & (samples - 1u);
+// A band's profile's slope at `u` periods along a direction (its fraction the place within the period), from its first
+// row `row0` of `samples` samples, two to a row each with its step to the next: the wrap is the fraction's and a mask's.
+fn wave_slope_at(row0: u32, u: f32, samples: u32) -> f32 {
+    let x = fract(u) * f32(samples);
+    let i0 = u32(x) & (samples - 1u);
     let r = table.rows[row0 + (i0 >> 1u)];
     let pair = select(r.xy, r.zw, (i0 & 1u) != 0u);
     return pair.x + fract(x) * pair.y;
@@ -294,7 +295,8 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
     var grad = vec3<f32>(0.0);
     var resolved = 0.0;
     let lists = base + 1u + 2u * bands;
-    let row0 = lists + bands * WAVE_DIRECTIONS;
+    let weights = lists + bands * WAVE_DIRECTIONS;
+    let row0 = weights + bands * WAVE_DIRECTIONS / WAVE_WALK;
     for (var b = 0u; b < bands; b++) {
         let band = table.rows[base + 1u + 2u * b];
         let count = u32(table.rows[base + 2u + 2u * b].x);
@@ -312,19 +314,29 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> vec4<f32> 
             continue;
         }
         resolved += h2 * e * k1 * k2;
-        // The band's list: the directions its spread keeps under the eye's wind, one row each — the direction weighed by
-        // the root of its share (its length is that weight) and the eye's place along it. Each direction's slope runs
-        // along its own direction; the part in the sea's plane is taken once, at the end (the projection is linear, so
-        // the sum of the projections is the projection of the sum).
+        // The band's list: the directions its spread keeps under the eye's wind, the strongest first — each row the
+        // direction over the band's period with the eye's place along it in periods, each weight the root of its share.
+        // Each direction's slope runs along its own direction; the part in the sea's plane is taken once, at the end (the
+        // projection is linear, so the sum of the projections is the projection of the sum). ★ FOUR DIRECTIONS A STEP
+        // (the speed step, part nine): their reads stand in flight together; a padded direction weighs nought.
         var band_grad = vec3<f32>(0.0);
         let entry0 = lists + b * WAVE_DIRECTIONS;
+        let weight0 = weights + b * WAVE_DIRECTIONS / WAVE_WALK;
         let profile = row0 + b * samples / 2u;
-        for (var i = 0u; i < count; i++) {
-            let dr = table.rows[entry0 + i];
-            let s = dot(p, dr.xyz) / length(dr.xyz) + dr.w;
-            band_grad += wave_slope_at(profile, s, band.x, samples) * dr.xyz;
+        for (var i = 0u; i < count; i += WAVE_WALK) {
+            let d0 = table.rows[entry0 + i];
+            let d1 = table.rows[entry0 + i + 1u];
+            let d2 = table.rows[entry0 + i + 2u];
+            let d3 = table.rows[entry0 + i + 3u];
+            let w = table.rows[weight0 + i / WAVE_WALK];
+            let s0 = wave_slope_at(profile, dot(p, d0.xyz) + d0.w, samples);
+            let s1 = wave_slope_at(profile, dot(p, d1.xyz) + d1.w, samples);
+            let s2 = wave_slope_at(profile, dot(p, d2.xyz) + d2.w, samples);
+            let s3 = wave_slope_at(profile, dot(p, d3.xyz) + d3.w, samples);
+            band_grad += (w.x * s0) * d0.xyz + (w.y * s1) * d1.xyz + (w.z * s2) * d2.xyz + (w.w * s3) * d3.xyz;
         }
-        grad += sqrt(h2 * e) * band_grad;
+        // The rows carry the directions over the period: the period turns them back.
+        grad += (sqrt(h2 * e) * band.x) * band_grad;
     }
     grad = grad - dot(grad, n) * n;
     return vec4<f32>(normalize(n - grad), max(cox_munk - resolved, COX_MUNK_FLOOR));
