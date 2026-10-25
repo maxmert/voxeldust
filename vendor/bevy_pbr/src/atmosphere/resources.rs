@@ -8,7 +8,7 @@ use bevy_core_pipeline::FullscreenShader;
 use bevy_derive::Deref;
 use bevy_ecs::{
     component::Component,
-    entity::Entity,
+    entity::{Entity, EntityHashMap},
     error::BevyError,
     query::With,
     resource::Resource,
@@ -16,7 +16,8 @@ use bevy_ecs::{
     world::{FromWorld, World},
 };
 use bevy_image::ToExtents;
-use bevy_math::{Affine3A, Mat4, Vec3, Vec3A};
+use bevy_math::{Affine3A, Mat4, UVec2, Vec3, Vec3A};
+use std::sync::{atomic::AtomicBool, Arc};
 use bevy_render::{
     camera::ExtractedCamera,
     extract_component::ComponentUniforms,
@@ -463,48 +464,114 @@ pub struct AtmosphereTextures {
     pub sky_air: Option<(CachedTexture, CachedTexture)>,
 }
 
+/// VOXELDUST PATCH (the air's still tables, 2026-10-24): the transmittance and the multiple-scattering
+/// tables read only the air's two radii, the ground's albedo, the medium's own two tables and their own
+/// sizes and samples — never the view, the sun or the planet's place — so each view keeps its own pair,
+/// built once for those words and again only when one of them changes. Upstream builds both every frame.
+#[derive(Resource, Default)]
+pub struct AtmosphereStillLuts(pub EntityHashMap<StillLuts>);
+
+/// One view's still tables, the words they were built for, and whether the build has been recorded.
+pub struct StillLuts {
+    pub key: StillKey,
+    pub transmittance: CachedTexture,
+    pub multiscattering: CachedTexture,
+    pub built: Arc<AtomicBool>,
+}
+
+/// Every word the still tables read (`transmittance_lut.wgsl`, `multiscattering_lut.wgsl`).
+#[derive(Clone, PartialEq, Debug)]
+pub struct StillKey {
+    radii_bits: [u32; 2],
+    albedo_bits: [u32; 3],
+    medium: Option<(TextureViewId, TextureViewId)>,
+    transmittance: (UVec2, u32),
+    multiscattering: (UVec2, u32, u32),
+}
+
+/// The view's flag the tables' node reads: once its still tables are recorded, it builds them no more.
+#[derive(Component, Clone)]
+pub struct AtmosphereStillBuilt(pub Arc<AtomicBool>);
+
 pub(super) fn prepare_atmosphere_textures(
     views: Query<
         (
             Entity,
             &GpuAtmosphereSettings,
+            &ExtractedAtmosphere,
             &Msaa,
             Option<&ExtractedCamera>,
         ),
         With<ExtractedAtmosphere>,
     >,
     render_device: Res<RenderDevice>,
+    gpu_media: Res<RenderAssets<GpuScatteringMedium>>,
+    mut still: ResMut<AtmosphereStillLuts>,
     mut texture_cache: ResMut<TextureCache>,
     mut commands: Commands,
 ) {
-    for (entity, lut_settings, msaa, camera) in &views {
-        let transmittance_lut = texture_cache.get(
-            &render_device,
-            TextureDescriptor {
-                label: Some("transmittance_lut"),
-                size: lut_settings.transmittance_lut_size.to_extents(),
+    // VOXELDUST PATCH (the air's still tables): a view gone takes its pair with it.
+    still.0.retain(|entity, _| views.contains(*entity));
+    for (entity, lut_settings, atmosphere, msaa, camera) in &views {
+        let key = StillKey {
+            radii_bits: [
+                atmosphere.bottom_radius.to_bits(),
+                atmosphere.top_radius.to_bits(),
+            ],
+            albedo_bits: atmosphere.ground_albedo.to_array().map(f32::to_bits),
+            medium: gpu_media
+                .get(atmosphere.medium)
+                .map(|m| (m.density_lut_view.id(), m.scattering_lut_view.id())),
+            transmittance: (
+                lut_settings.transmittance_lut_size,
+                lut_settings.transmittance_lut_samples,
+            ),
+            multiscattering: (
+                lut_settings.multiscattering_lut_size,
+                lut_settings.multiscattering_lut_dirs,
+                lut_settings.multiscattering_lut_samples,
+            ),
+        };
+        let persistent = |label: &'static str, size: UVec2| {
+            let texture = render_device.create_texture(&TextureDescriptor {
+                label: Some(label),
+                size: size.to_extents(),
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba16Float,
                 usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
-            },
-        );
-
-        let multiscattering_lut = texture_cache.get(
-            &render_device,
-            TextureDescriptor {
-                label: Some("multiscattering_lut"),
-                size: lut_settings.multiscattering_lut_size.to_extents(),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format: TextureFormat::Rgba16Float,
-                usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-        );
+            });
+            let default_view = texture.create_view(&TextureViewDescriptor::default());
+            CachedTexture {
+                texture,
+                default_view,
+            }
+        };
+        if still.0.get(&entity).is_none_or(|s| s.key != key) {
+            still.0.insert(
+                entity,
+                StillLuts {
+                    transmittance: persistent(
+                        "transmittance_lut",
+                        lut_settings.transmittance_lut_size,
+                    ),
+                    multiscattering: persistent(
+                        "multiscattering_lut",
+                        lut_settings.multiscattering_lut_size,
+                    ),
+                    key,
+                    built: Arc::new(AtomicBool::new(false)),
+                },
+            );
+        }
+        let held = &still.0[&entity];
+        let transmittance_lut = held.transmittance.clone();
+        let multiscattering_lut = held.multiscattering.clone();
+        commands
+            .entity(entity)
+            .insert(AtmosphereStillBuilt(Arc::clone(&held.built)));
 
         let sky_view_lut = texture_cache.get(
             &render_device,

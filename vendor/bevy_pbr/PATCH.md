@@ -123,7 +123,16 @@ prepares none of the generator's bind groups (`prepare_generated_environment_map
 that redraws prepares them anew). Behaviour for upstream users: one 3D camera holding its map, the default refresh: exactly
 upstream's work and picture.
 
-**Owed:** the upstream pull request (all nine changes); the patch dies at the Bevy upgrade gate (0.19).
+**The tenth change (2026-10-24, the air's still tables):** `atmosphere/resources.rs`, `atmosphere/node.rs`,
+`atmosphere/mod.rs` (marked `VOXELDUST PATCH (the air's still tables)`): the transmittance and the multiple-scattering
+tables read only the air's two radii, the ground's albedo, the medium's own two tables and their own sizes and samples —
+never the view, the sun or the planet's place — yet upstream built both every frame. Now each view holds its own pair as
+persistent textures (`AtmosphereStillLuts`, keyed by every word they read, the medium by its tables' view ids) and the
+tables' node builds them only until they are recorded for that key (`AtmosphereStillBuilt`); a changed word gives the view
+a fresh pair, built again. The sky-view and the aerial tables stay every frame. Behaviour for upstream users: the same
+tables, built once.
+
+**Owed:** the upstream pull request (all ten changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

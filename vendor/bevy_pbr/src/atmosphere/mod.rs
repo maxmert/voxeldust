@@ -153,6 +153,8 @@ impl Plugin for AtmospherePlugin {
             .init_resource::<AtmosphereSampler>()
             .init_resource::<AtmosphereLutPipelines>()
             .init_resource::<AtmosphereTransforms>()
+            // VOXELDUST PATCH (the air's still tables).
+            .init_resource::<resources::AtmosphereStillLuts>()
             .init_resource::<SpecializedRenderPipelines<RenderSkyBindGroupLayouts>>()
             .add_systems(
                 RenderStartup,

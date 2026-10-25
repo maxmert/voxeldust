@@ -12258,7 +12258,11 @@ generation alone), so a body solves once per generation on a machine, not once p
       (12 ms: the waves' sum ~4.8, the reconstruction ~2, the sky ~1.4–1.7) and wgpu's staging copies (~2.7 ms, ~104 copies a
       frame, the engine's own uploads — unexplained: one of 0.6–2 ms nearly every frame); the sheet's vertices were cut (the
       sheet thinned over the deep sea, the status file's entry). OPEN: the copies' cause; the waves' sum (the cache around the
-      eye benched before any height, B128 item 2).
+      eye benched before any height, B128 item 2). ★ THE COPIES' CAUSE FOUND (2026-10-24, part eleven): they are the
+      headless capture's own — its image copiers read the display picture, the probe and the render picture back on
+      EVERY frame (`ImageCopier::enabled` stays true), and the motion and depth readbacks with them; the probe camera
+      also draws its own main pass (~9 ms of vertex work in the trace). None of it runs in the game's window, so the
+      trace's "Blit Command 0" and the probe's pass are the measurement's cost, not the game's.
     - 🟨 THE SEA HAS ITS LIGHT, NOT ITS WAVES — SLICES S1 AND S2 BUILT (rulings B105 Q10, B106–B109; 2026-10-18): the
       sheet on each chunk's own ground triangles, coloured by the water's depth law over its floor's paint and glinting by
       the wind's slope variance (`docs/investigation/2026-10-18/sea_light_design.md`). The waves as normals (S3, B107's
@@ -12729,6 +12733,23 @@ generation alone), so a body solves once per generation on a machine, not once p
   detector). TRIED AND TAKEN OUT: the irradiance
   read at each sample's matching level (2 ms, 8.8 % of the pixels by one level). The water's reflection at 512 / 256 /
   128: see the status file's entry of 2026-10-22 (the sea stand).
+- 🟥 **THE STARVED STAND-IN'S CRACK (2026-10-24, found by the fast flights of part eleven; in part nine's build too).** When
+  the builders fall two rungs behind (a machine loaded by other programs: 47–66 pieces a second against 410–500), a coarse
+  stand-in (rung 11, ~70 cells out) is drawn sunk by its rung's sink (`chunks::stand_in_sink_m`: kilometres at rung 11) in
+  front of rung-9 ground whose skirts hang as curtains and stop short of it: the sky shows along their foot (226–2 443 px in
+  4 of 18 flights at 20 km/s, at 24.5–26.5 s; never in ~30 earlier flights under normal load). WHAT: a stand-in two rungs
+  coarser than its neighbour must meet it with no gap — the finer piece's skirts reaching the stand-in's sink, or the
+  stand-in's own edge raised where no finer piece covers it. WHEN: with the loading limit's cure (B86 item 4, the
+  send-ahead; B90), or as its own step on the owner's word.
+- 🟩 **THE AIR'S STILL TABLES WERE BUILT EVERY FRAME (2026-10-24, the speed step, part eleven) — CURED THE SAME DAY.**
+  The engine built the transmittance and the multiple-scattering tables every frame, though they read only the air's two
+  radii, the ground's albedo, the medium's own tables and their own sizes and samples — never the view, the sun or the
+  planet's place. BUILT: the vendored tenth change (`vendor/bevy_pbr/PATCH.md`; `AtmosphereStillLuts`, keyed by every word
+  the two tables read): each view keeps its pair and builds it again only when a word changes (a new body's air, a new
+  medium). MEASURED (the walker's stand, the window's path, Metal System Trace over 64 frames): the tables' pass 0.70 →
+  0.34 ms a frame (the sky-view and the aerial tables still every frame, as they read the eye and the sun); the pictures
+  the same — the plain path 27 pixels by one level at the sea stand and the walker's run-to-run flecks (1 770 pixels), the
+  window's path within two runs of one build (1.72 % past two levels against 1.60 %), the sky identical in both.
 - 🟨 **THE PER-FRAME UPGRADE CHECK (2026-10-14).** Every frame the client asked every chunk on a coarser ground again
   whether its tiles had landed (the field choice rebuilt for the chunk and its parents, twice). With the 16 m level many
   thousands of chunks wait on the 128 m ground, and the first window on the 16 m level ran 0.5–3 s a frame with one frame

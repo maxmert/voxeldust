@@ -13,7 +13,7 @@ use bevy_render::{
 
 use crate::{resources::GpuAtmosphere, ViewLightsUniformOffset};
 
-use super::resources::{AtmosphereTextures, SkyAirPipeline};
+use super::resources::{AtmosphereStillBuilt, AtmosphereTextures, SkyAirPipeline};
 
 use super::{
     resources::{
@@ -42,6 +42,7 @@ impl ViewNode for AtmosphereLutsNode {
         Read<AtmosphereTransformsOffset>,
         Read<ViewUniformOffset>,
         Read<ViewLightsUniformOffset>,
+        Read<AtmosphereStillBuilt>,
     );
 
     fn run(
@@ -56,6 +57,7 @@ impl ViewNode for AtmosphereLutsNode {
             atmosphere_transforms_offset,
             view_uniforms_offset,
             lights_uniforms_offset,
+            still_built,
         ): QueryItem<Self::ViewQuery>,
         world: &World,
     ) -> Result<(), NodeRunError> {
@@ -93,37 +95,44 @@ impl ViewNode for AtmosphereLutsNode {
             compute_pass.dispatch_workgroups(workgroups_x, workgroups_y, 1);
         }
 
-        // Transmittance LUT
+        // VOXELDUST PATCH (the air's still tables, `resources::AtmosphereStillLuts`): the transmittance and
+        // the multiple-scattering tables are built once for the words they read, then kept; a new key gives
+        // the view a fresh pair and builds it again.
+        let still_built_already = still_built.0.load(std::sync::atomic::Ordering::Acquire);
+        if !still_built_already {
+            // Transmittance LUT
 
-        luts_pass.set_pipeline(transmittance_lut_pipeline);
-        luts_pass.set_bind_group(
-            0,
-            &bind_groups.transmittance_lut,
-            &[
-                atmosphere_uniforms_offset.index(),
-                settings_uniforms_offset.index(),
-            ],
-        );
+            luts_pass.set_pipeline(transmittance_lut_pipeline);
+            luts_pass.set_bind_group(
+                0,
+                &bind_groups.transmittance_lut,
+                &[
+                    atmosphere_uniforms_offset.index(),
+                    settings_uniforms_offset.index(),
+                ],
+            );
 
-        dispatch_2d(&mut luts_pass, settings.transmittance_lut_size);
+            dispatch_2d(&mut luts_pass, settings.transmittance_lut_size);
 
-        // Multiscattering LUT
+            // Multiscattering LUT
 
-        luts_pass.set_pipeline(multiscattering_lut_pipeline);
-        luts_pass.set_bind_group(
-            0,
-            &bind_groups.multiscattering_lut,
-            &[
-                atmosphere_uniforms_offset.index(),
-                settings_uniforms_offset.index(),
-            ],
-        );
+            luts_pass.set_pipeline(multiscattering_lut_pipeline);
+            luts_pass.set_bind_group(
+                0,
+                &bind_groups.multiscattering_lut,
+                &[
+                    atmosphere_uniforms_offset.index(),
+                    settings_uniforms_offset.index(),
+                ],
+            );
 
-        luts_pass.dispatch_workgroups(
-            settings.multiscattering_lut_size.x,
-            settings.multiscattering_lut_size.y,
-            1,
-        );
+            luts_pass.dispatch_workgroups(
+                settings.multiscattering_lut_size.x,
+                settings.multiscattering_lut_size.y,
+                1,
+            );
+            still_built.0.store(true, std::sync::atomic::Ordering::Release);
+        }
 
         // Sky View LUT
 

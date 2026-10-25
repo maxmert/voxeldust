@@ -3217,3 +3217,28 @@ pass's vertex stage 8.35 → 7.34 ms (the GPU's record; the prepass, already cut
 as two runs of one build (1 900–2 120 pixels, the ridges' run-to-run flecks). Also: the sheets' vertices in the stamp
 (`sea_vertices`). Tests: `vd-client` 446 (the sheet's deep thinning and its locks, the floor's tint law), `vd-client-render`
 20 (the shader's constants), `vd-devproto` 31; clippy clean on all three and the benches.
+- 2026-10-24 — THE FAST-SPEED STEP, PART ELEVEN: THE AIR'S STILL TABLES BUILT ONCE; THE FAST FLIGHTS AFTER PART TEN (the
+owner: "Go through your optimisations recommendation. Again, we need to be sure that there are no visual degradation even
+on the fast fly"; committed on the owner's word "Do 1-4 please"). (1) THE AIR'S STILL TABLES (the vendored tenth change, `vendor/bevy_pbr/PATCH.md`): the
+transmittance and multiple-scattering tables read only the air's radii, the ground's albedo, the medium's tables and their
+own sizes, yet were built every frame; each view now keeps its pair, keyed by every word they read, built again only when
+one changes. The GPU's record (Metal System Trace, the walker's stand, the window's path, 64 frames): the tables' pass 0.70
+→ 0.34 ms a frame. Pictures: the plain path at the sea stand 27 pixels by one level, at the walker's stand the run-to-run
+flecks (1 770 pixels); the window's path 1.72 % of the pixels past two levels against 1.60 % for two runs of ONE build, the
+sky identical. (2) THE TRACE'S COPIES EXPLAINED: the ~2.5 ms of "Blit Command 0" and the probe camera's own ~9 ms main pass
+are the headless capture's (its image copiers read the display picture, the probe and the render picture back every frame,
+the motion and depth with them); none runs in the window. (3) THE STARS' CPU CUT REFUTED by the law's own numbers: a
+Sun-like star stays over the cull level to ~800 000 light years, so a cut by amplitude removes almost nothing; the stars'
+0.8 ms of vertex work is the 600 000 corners themselves (a per-star compute pass that draws only the visible stars is the
+lever, priced ~0.6 ms, not built). (4) THE FAST FLIGHTS (`fly4e.sh`, part nine's build against part ten's and eleven's, on a
+machine loaded by other programs: load average 17–42, the builders 47–66 pieces a second against 410–500 in the earlier
+flights): at 20 km/s the holes past 100 pixels — part nine 1 flight of 9 (226 px), the new build 3 of 6 (561, 1 280,
+2 443 px), the new build with the thinning off (`VD_TERRAIN_THIN=0`) 0 of 3; every one at 24.5–26.5 s of the flight and
+the SAME DEFECT in both builds: a coarse rung-11 stand-in ~70 cells out, sunk by its rung's sink (`chunks::stand_in_sink_m`,
+kilometres at rung 11), in front of rung-9 ground whose skirts hang as curtains and stop short of it, the sky seen under
+their foot. Neither the sink nor the skirts read the thinning; the difference in counts is not significant (p ≈ 0.1); the
+urgent backlog the same in both builds (rung 9's peak 35–163 against 39–173). `chunk_bench --thin --sheet-check` (new): at
+the sea stand 2 190 pieces with a sheet, 0 of 545 511 outline edges lost by the sheet's thinning, no triangle turned at
+rungs 3–11 (at rungs 0–2 the sheet's coast sides face against it before thinning too: 29 147 → 18 672 triangles at rung 0,
+their area 617 → 944 m²; the sea stand's pictures unchanged). The stand-in's crack REGISTERED (DEFERRED: the loading
+limit's starved crack). Flights at 1 / 3 / 10 km/s within the control's spread.

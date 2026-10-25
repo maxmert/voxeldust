@@ -1050,6 +1050,180 @@ fn main() {
                 all.sheet_triangles
             );
         }
+        // `--sheet-check` (with `--thin`): every piece with a sea sheet built again unthinned, and the thinned sheet held to
+        // it — each edge of the unthinned sheet's outline (an edge one triangle names) must stand in the thinned sheet, and
+        // the area it covers (across the piece's mean radial) must be the same; a lost outline edge is a hole a flight sees.
+        if args.iter().any(|a| a == "--sheet-check") && round + 1 == rounds {
+            let bits = |p: [f32; 3]| p.map(f32::to_bits);
+            let edges_of = |tris: &[[u32; 3]], verts: &[[f32; 3]]| {
+                let mut count: BTreeMap<([u32; 3], [u32; 3]), usize> = BTreeMap::new();
+                for t in tris {
+                    for k in 0..3 {
+                        let (a, b) = (
+                            bits(verts[t[k] as usize]),
+                            bits(verts[t[(k + 1) % 3] as usize]),
+                        );
+                        *count
+                            .entry(if a < b { (a, b) } else { (b, a) })
+                            .or_insert(0) += 1;
+                    }
+                }
+                count
+            };
+            let area_of = |tris: &[[u32; 3]], verts: &[[f32; 3]], up: [f64; 3]| {
+                tris.iter()
+                    .map(|t| {
+                        let p = |i: u32| verts[i as usize].map(f64::from);
+                        let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                        let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                        let n = [
+                            u[1] * w[2] - u[2] * w[1],
+                            u[2] * w[0] - u[0] * w[2],
+                            u[0] * w[1] - u[1] * w[0],
+                        ];
+                        0.5 * (n[0] * up[0] + n[1] * up[1] + n[2] * up[2]).abs()
+                    })
+                    .sum::<f64>()
+            };
+            let (mut pieces, mut lost_pieces, mut lost_edges, mut outline) =
+                (0usize, 0usize, 0usize, 0usize);
+            let mut worst_area: f64 = 0.0;
+            let mut by_rung: BTreeMap<u8, (usize, usize)> = BTreeMap::new();
+            let mut changes: Vec<(f64, ChunkKey, f64, f64, usize, usize)> = Vec::new();
+            let mut flips: BTreeMap<u8, (usize, usize, f64, f64, usize)> = BTreeMap::new();
+            for (_, key, _, g) in &built {
+                let Some(g) = g else { continue };
+                if g.sea.triangles.is_empty() {
+                    continue;
+                }
+                let view: Arc<ArtifactCache> = if cache.is_rough(&lattice, *key) {
+                    Arc::new(cache.rough_view())
+                } else if cache.is_coarse(&lattice, *key) {
+                    Arc::new(cache.coarse_view())
+                } else {
+                    Arc::clone(&cache)
+                };
+                let Some(plain) = vd_client::chunks::geometry_with_thin(
+                    &body,
+                    Some(&view),
+                    realm,
+                    *key,
+                    &parents,
+                    false,
+                    snow,
+                ) else {
+                    continue;
+                };
+                pieces += 1;
+                let mut up = [0.0f64; 3];
+                for r in &plain.sea.radials {
+                    for k in 0..3 {
+                        up[k] += f64::from(r[k]);
+                    }
+                }
+                let len = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2])
+                    .sqrt()
+                    .max(1e-9);
+                let up = up.map(|c| c / len);
+                let before = edges_of(&plain.sea.triangles, &plain.sea.vertices);
+                let after = edges_of(&g.sea.triangles, &g.sea.vertices);
+                let rim: Vec<_> = before
+                    .iter()
+                    .filter(|(_, n)| **n == 1)
+                    .map(|(e, _)| *e)
+                    .collect();
+                let lost = rim.iter().filter(|e| !after.contains_key(*e)).count();
+                outline += rim.len();
+                lost_edges += lost;
+                lost_pieces += usize::from(lost > 0);
+                let row = by_rung.entry(key.rung).or_default();
+                row.0 += 1;
+                row.1 += usize::from(lost > 0);
+                let (a0, a1) = (
+                    area_of(&plain.sea.triangles, &plain.sea.vertices, up),
+                    area_of(&g.sea.triangles, &g.sea.vertices, up),
+                );
+                worst_area = worst_area.max((a1 - a0).abs() / a0.max(1.0));
+                changes.push((
+                    (a1 - a0) / a0.max(1.0),
+                    *key,
+                    a0,
+                    a1,
+                    plain.sea.triangles.len(),
+                    g.sea.triangles.len(),
+                ));
+                // Triangles facing against the sheet's own majority (a flip the fold made): their count and area.
+                let facing = |tris: &[[u32; 3]], verts: &[[f32; 3]]| {
+                    let signed: Vec<f64> = tris
+                        .iter()
+                        .map(|t| {
+                            let p = |i: u32| verts[i as usize].map(f64::from);
+                            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                            let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                            let n = [
+                                u[1] * w[2] - u[2] * w[1],
+                                u[2] * w[0] - u[0] * w[2],
+                                u[0] * w[1] - u[1] * w[0],
+                            ];
+                            0.5 * (n[0] * up[0] + n[1] * up[1] + n[2] * up[2])
+                        })
+                        .collect();
+                    let total: f64 = signed.iter().sum();
+                    let against: Vec<f64> = signed
+                        .iter()
+                        .copied()
+                        .filter(|s| s.signum() != total.signum())
+                        .collect();
+                    (against.len(), against.iter().map(|s| s.abs()).sum::<f64>())
+                };
+                let (fb, ab) = facing(&plain.sea.triangles, &plain.sea.vertices);
+                let (fa, aa) = facing(&g.sea.triangles, &g.sea.vertices);
+                let f = flips.entry(key.rung).or_insert((0, 0, 0.0, 0.0, 0));
+                f.0 += fb;
+                f.1 += fa;
+                f.2 += ab;
+                f.3 += aa;
+                f.4 += usize::from(fa > fb);
+                if lost > 0 && lost_pieces <= 8 {
+                    println!(
+                        "  sheet-check: {key:?} lost {lost} of {} outline edges; area {a0:.0} -> {a1:.0} m²",
+                        rim.len()
+                    );
+                }
+            }
+            changes.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()).reverse());
+            for c in changes.iter().take(12) {
+                println!(
+                    "  sheet-check area: {:+.3} % {:?} {:.0} -> {:.0} m², triangles {} -> {}",
+                    100.0 * c.0,
+                    c.1,
+                    c.2,
+                    c.3,
+                    c.4,
+                    c.5
+                );
+            }
+            for (rung, f) in &flips {
+                println!(
+                    "  sheet-check flips rung {rung:2}: triangles against the sheet {} -> {} ({:.0} -> {:.0} m²), pieces with more {}",
+                    f.0, f.1, f.2, f.3, f.4
+                );
+            }
+            let over = |l: f64| changes.iter().filter(|c| c.0.abs() > l).count();
+            println!(
+                "  sheet-check area: pieces past 0.1 % {}, past 1 % {}, past 10 % {}",
+                over(0.001),
+                over(0.01),
+                over(0.1)
+            );
+            println!(
+                "chunk_bench: sheet-check: {pieces} pieces with a sheet, {lost_pieces} lost outline edges ({lost_edges} of \
+                 {outline}), the worst area change {:.4} %; by rung (pieces, with a loss) {by_rung:?}",
+                100.0 * worst_area
+            );
+        }
         // `--flat-census`: how flat the drawn ground stands — each inner vertex's height over the plane of its ring (the
         // mean of its neighbours, the normal of its triangles), in cells of its rung: the share a decimation could remove
         // under a tolerance.
