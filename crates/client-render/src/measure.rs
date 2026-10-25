@@ -58,6 +58,7 @@ const STARS_ENV: &str = "VD_STARS";
 const SENTINEL_ENV: &str = "VD_CLEAR_SENTINEL";
 const PRICE_G2_ENV: &str = "VD_PRICE_G2_TARGETS";
 const TEMPORAL_ENV: &str = "VD_TEMPORAL";
+const DEFERRED_ENV: &str = "VD_DEFERRED";
 const SHARPEN_ENV: &str = "VD_SHARPEN";
 
 /// What the measurement switches said at startup (ONE struct, read once).
@@ -75,6 +76,11 @@ pub(crate) struct RenderMeasure {
     pub temporal: bool,
     /// The sharpen's strength under the reconstruction (`VD_SHARPEN`; the owner's D7).
     pub sharpen: f32,
+    /// ★ THE ONE GEOMETRY PASS (the temporal path's T3, route G2; `VD_DEFERRED=1`): the ground draws once, in the
+    /// engine's deferred prepass, which writes its depth, its motion and its surface words; one light pass lights each
+    /// render pixel (the sea stays forward, `terrain::Terrain::water_material`). It rides the prepass (MSAA off), so it
+    /// turns the depth and motion prepass on.
+    pub deferred: bool,
 }
 
 impl Default for RenderMeasure {
@@ -87,6 +93,7 @@ impl Default for RenderMeasure {
             price_g2_targets: false,
             temporal: false,
             sharpen: vd_client::reconstruction::ReconstructionSettings::PROPOSED.sharpen as f32,
+            deferred: false,
         }
     }
 }
@@ -99,15 +106,22 @@ pub(crate) const WINDOW_RENDER_SCALE: f32 = 0.67;
 
 impl RenderMeasure {
     /// ★ THE WINDOW'S OWN SWITCHES (ruling B90, the owner: "let's take the most optimized version please"): the
-    /// reconstruction ON by default at [`WINDOW_RENDER_SCALE`]; `VD_TEMPORAL=0` turns it off for a run and
-    /// `VD_RENDER_SCALE` states another scale. The headless capture keeps [`RenderMeasure::from_env`]'s defaults: its
-    /// pictures are the gates' references, which change only on the owner's word (B71).
+    /// reconstruction ON by default at [`WINDOW_RENDER_SCALE`], and with it the one geometry pass; `VD_TEMPORAL=0` turns
+    /// both off for a run, `VD_DEFERRED=0` the pass alone, and `VD_RENDER_SCALE` states another scale. The headless
+    /// capture keeps [`RenderMeasure::from_env`]'s defaults: its pictures are the gates' references, which change only
+    /// on the owner's word (B71).
     pub(crate) fn from_env_window() -> RenderMeasure {
         let mut measure = RenderMeasure::from_env();
         measure.temporal = std::env::var(TEMPORAL_ENV).map_or(true, |v| v.trim() != "0");
         if measure.temporal && measure.render_scale.is_none() {
             measure.render_scale = Some(WINDOW_RENDER_SCALE);
         }
+        // ★ THE ONE GEOMETRY PASS IS THE WINDOW'S (T3, 2026-10-25; the owner: "Do 1-4 please"): on under the
+        // reconstruction, `VD_DEFERRED=0` turns it off for a run. MEASURED (the window's path, the GPU's record): the
+        // walker's stand's vertex work 17.5 → 13.4 ms, the sea stand's 12.8 → 9.1 ms and its fragment work 13.9 → 10.9;
+        // the pictures within two runs of one build.
+        measure.deferred =
+            measure.temporal && std::env::var(DEFERRED_ENV).map_or(true, |v| v.trim() != "0");
         measure
     }
 
@@ -128,6 +142,7 @@ impl RenderMeasure {
                 .and_then(|v| v.trim().parse::<f32>().ok())
                 .filter(|s| (0.0..=1.0).contains(s))
                 .unwrap_or(RenderMeasure::default().sharpen),
+            deferred: on(DEFERRED_ENV),
         }
     }
 
@@ -169,7 +184,7 @@ impl RenderMeasure {
     pub(crate) fn prepass_bundle(
         self,
     ) -> Option<(bevy::core_pipeline::prepass::DepthPrepass, Msaa)> {
-        (self.temporal || self.prepass != Prepass::Off)
+        (self.temporal || self.deferred || self.prepass != Prepass::Off)
             .then_some((bevy::core_pipeline::prepass::DepthPrepass, Msaa::Off))
     }
 
@@ -177,8 +192,15 @@ impl RenderMeasure {
     pub(crate) fn motion_prepass(
         self,
     ) -> Option<bevy::core_pipeline::prepass::MotionVectorPrepass> {
-        (self.temporal || self.prepass == Prepass::Motion)
+        (self.temporal || self.deferred || self.prepass == Prepass::Motion)
             .then_some(bevy::core_pipeline::prepass::MotionVectorPrepass)
+    }
+
+    /// ★ The engine's deferred prepass under `VD_DEFERRED=1` (T3): the ground's and the sea's surface words beside their
+    /// depth and motion, lit by the engine's deferred light pass.
+    pub(crate) fn deferred_prepass(self) -> Option<bevy::core_pipeline::prepass::DeferredPrepass> {
+        self.deferred
+            .then_some(bevy::core_pipeline::prepass::DeferredPrepass)
     }
 
     /// The picture camera's reconstruction under `VD_TEMPORAL=1`: its jitter, its mark, and the sharpen

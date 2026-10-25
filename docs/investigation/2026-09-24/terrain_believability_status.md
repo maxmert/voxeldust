@@ -3242,3 +3242,19 @@ the sea stand 2 190 pieces with a sheet, 0 of 545 511 outline edges lost by the 
 rungs 3–11 (at rungs 0–2 the sheet's coast sides face against it before thinning too: 29 147 → 18 672 triangles at rung 0,
 their area 617 → 944 m²; the sea stand's pictures unchanged). The stand-in's crack REGISTERED (DEFERRED: the loading
 limit's starved crack). Flights at 1 / 3 / 10 km/s within the control's spread.
+- 2026-10-25 — THE FAST-SPEED STEP, PART TWELVE: THE STARVED STAND-IN'S CRACK CURED; THE ONE GEOMETRY PASS (T3); THE
+STARS CULLED (the owner on the recommendation — the crack, T3, the stars' pass: "Do 1-4 please"; committed on the owner's word "Commit"). (1) THE
+CRACK: a late chunk opens the quarter of the NEAREST DRAWN coarser column (`vd_client::arrival::opened_quarter`, used by
+`open_quarters`), not only the next rung's, so ground two or more rungs up stands at its own height over finer ground that
+has not arrived. Alternating 20 km/s flights on a loaded machine (load average 30–41, the builders 51–58 pieces a
+second): the control's worst holes 4, 4 and 1 482 px, the cure's 12, 7, 8, 8 px; the widest pop 28–31 levels against
+22–29. (2) THE ONE GEOMETRY PASS (route G2; the window's default under the reconstruction, `VD_DEFERRED=0` off): the ground
+draws once, in the engine's deferred prepass, lit once a render pixel; the vendored eleventh change (the light pass's
+rectangle and viewport, the masked deferred skip); the sea stays forward, and `forward_prepass.rs` draws the forward
+materials' prepass on a deferred camera, which the engine skips. The window's path, the GPU's record: the walker's stand's
+vertex work 17.5 → 13.4 ms, the sea stand's 12.8 → 9.1 ms and its fragment work 13.9 → 10.9 ms; the pictures on the same
+geometry within two runs of one build (the walker 0.145 % past two levels against 0.103 %, the far stands within one
+level); every pixel with a depth holds its motion; flights at 1 km/s with no hole. (3) THE STARS' CULL (`star_cull.wgsl`):
+the stars' vertex work 0.80–1.10 → 0.013 ms, the pictures within the noise. Tests: `vd-client` 447 (with the quarter a late
+chunk opens), `vd-client-render` 20; clippy -D warnings clean on both. OWED: the owner's look in the window; the moving-eye
+gate and G-NO-STALL's reading on the owner's word (B74); a sea flight (the flight tool boards a hull).

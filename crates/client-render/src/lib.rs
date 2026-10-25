@@ -1134,6 +1134,7 @@ struct RenderEye {
 }
 
 mod detail;
+mod forward_prepass;
 pub mod gpu_check;
 mod gpu_clock;
 mod measure;
@@ -1340,6 +1341,14 @@ impl bevy::pbr::MaterialExtension for LadderFade {
     fn prepass_fragment_shader() -> ShaderRef {
         "embedded://vd_client_render/ladder_fade_prepass.wgsl".into()
     }
+    // ★ THE ONE GEOMETRY PASS (T3): the deferred prepass runs the picture's own stages (`ladder_fade.wgsl` under
+    // `PREPASS_PIPELINE`), which also place the vertex in last frame and write the surface words.
+    fn deferred_vertex_shader() -> ShaderRef {
+        "embedded://vd_client_render/ladder_fade.wgsl".into()
+    }
+    fn deferred_fragment_shader() -> ShaderRef {
+        "embedded://vd_client_render/ladder_fade.wgsl".into()
+    }
     fn specialize(
         _pipeline: &bevy::pbr::MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -1513,8 +1522,14 @@ fn run_windowed(handles: RenderHandles) {
         .insert_resource(sky::SkyConfig::from_env())
         .insert_resource(sky::SkyMedia::default())
         .insert_resource(
-            terrain::Terrain::new(terrain::TerrainConfig::from_env(), handles.world_declared)
-                .with_stamp_period(handles.stamp_period_s),
+            terrain::Terrain::new(
+                terrain::TerrainConfig {
+                    deferred: render_measure.deferred,
+                    ..terrain::TerrainConfig::from_env()
+                },
+                handles.world_declared,
+            )
+            .with_stamp_period(handles.stamp_period_s),
         )
         .init_resource::<DotEntities>()
         .init_resource::<RealmBoxEntities>()
@@ -1579,6 +1594,8 @@ fn run_windowed(handles: RenderHandles) {
             // T2: the reconstruction (it acts only on a camera the switch marks), then the points pass.
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
+            // T3: the forward materials' prepass on a camera with the deferred prepass.
+            forward_prepass::ForwardPrepassPlugin,
         ))
         .add_systems(Startup, (setup_scene, gpu_check::gpu_recipe_self_check))
         .add_systems(
@@ -1662,6 +1679,9 @@ fn setup_scene(
     }
     if let Some(motion) = render_measure.motion_prepass() {
         cam.insert(motion);
+    }
+    if let Some(deferred) = render_measure.deferred_prepass() {
+        cam.insert(deferred);
     }
     if let Some(reconstruction) = render_measure.reconstruction_bundle() {
         cam.insert(reconstruction);
@@ -2481,9 +2501,9 @@ fn sync_star_sky(
     // The points pass's copy of the law (the temporal path, T2), refreshed with the material's.
     for (_, cloud) in &mut clouds {
         if let Some(mut cloud) = cloud
-            && cloud.0 != params
+            && cloud.params() != &params
         {
-            cloud.0 = params.clone();
+            cloud.set_params(params.clone());
         }
     }
 
@@ -2597,7 +2617,7 @@ fn sync_star_sky(
                 && render_measure.temporal
             {
                 commands.entity(entity).insert((
-                    points::PointsCloud(params),
+                    points::PointsCloud::new(params, &cloud),
                     RenderLayers::layer(points::POINTS_LAYER),
                 ));
             }
@@ -3382,9 +3402,15 @@ fn run_capture(handles: RenderHandles) {
         .insert_resource(sky::SkyConfig::from_env())
         .insert_resource(sky::SkyMedia::default())
         .insert_resource(
-            terrain::Terrain::new(terrain::TerrainConfig::from_env(), handles.world_declared)
-                // The capture's pictures carry their stamp: every frame is read.
-                .with_reader_always(),
+            terrain::Terrain::new(
+                terrain::TerrainConfig {
+                    deferred: render_measure.deferred,
+                    ..terrain::TerrainConfig::from_env()
+                },
+                handles.world_declared,
+            )
+            // The capture's pictures carry their stamp: every frame is read.
+            .with_reader_always(),
         )
         .insert_resource(CaptureChannel(captures))
         .insert_resource(CaptureCfg {
@@ -3440,6 +3466,7 @@ fn run_capture(handles: RenderHandles) {
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
             render_picture::RenderPicturePlugin,
+            forward_prepass::ForwardPrepassPlugin,
         ))
         // ★ THE PACE (2026-09-23, the performance measurements): 60 Hz, so a headless flight
         // paces like a window; under `VD_CLIENT_UNPACED=1` the loop runs as fast as the work
@@ -3624,6 +3651,9 @@ fn setup_capture(
     }
     if let Some(motion) = render_measure.motion_prepass() {
         commands.entity(picture_cam).insert(motion);
+    }
+    if let Some(deferred) = render_measure.deferred_prepass() {
+        commands.entity(picture_cam).insert(deferred);
     }
     if let Some(reconstruction) = render_measure.reconstruction_bundle() {
         commands.entity(picture_cam).insert(reconstruction);

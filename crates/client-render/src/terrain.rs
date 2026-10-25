@@ -321,6 +321,10 @@ pub struct TerrainConfig {
     /// the hold is a true maximum over a window and not a decay, a hull that stops reads a still
     /// eye within that second instead of reading 194 m/s (review item 5).
     pub speed_hold_s: f64,
+    /// ★ THE ONE GEOMETRY PASS (T3; `crate::measure::RenderMeasure::deferred`, set from it): the ground's materials
+    /// render deferred — drawn once, in the camera's deferred prepass; the sea and the light casters stay forward (the
+    /// sea's waves after the depth prepass, the sun's views on the plain prepass).
+    pub deferred: bool,
 }
 const SHADOW_COARSE_STEP_ENV: &str = "VD_TERRAIN_SHADOW_COARSE_STEP";
 const SHADOW_COARSE_FROM_ENV: &str = "VD_TERRAIN_SHADOW_COARSE_FROM";
@@ -484,6 +488,17 @@ impl TerrainConfig {
             gpu_bound: env_armed(GPU_BOUND_ENV),
             gpu_flights: env_or(GPU_FLIGHTS_ENV, CARD_IN_FLIGHT).max(1),
             gpu_verify: env_armed(GPU_VERIFY_ENV),
+            deferred: false,
+        }
+    }
+
+    /// ★ The drawn ground's render method (T3): deferred under the one geometry pass, else forward. The engine
+    /// draws a deferred material only in a deferred prepass, so a camera without one would draw no ground.
+    fn opaque_render_method(&self) -> bevy::pbr::OpaqueRendererMethod {
+        if self.deferred {
+            bevy::pbr::OpaqueRendererMethod::Deferred
+        } else {
+            bevy::pbr::OpaqueRendererMethod::Forward
         }
     }
 }
@@ -2483,6 +2498,7 @@ impl Terrain {
                         // the extension's prepass fragment stage, which ends the rung past its
                         // far edge in the shadow map too.
                         alpha_mode: AlphaMode::Mask(0.5),
+                        opaque_render_method: self.config.opaque_render_method(),
                         ..default()
                     },
                     extension: LadderFade::new(
@@ -2529,6 +2545,12 @@ impl Terrain {
                         metallic: 0.0,
                         cull_mode: None,
                         alpha_mode: AlphaMode::Mask(0.5),
+                        // ★ THE SEA STAYS FORWARD under the one geometry pass (T3): its waves are the frame's dearest
+                        // fragment work, and after the depth prepass the forward pass runs it once a visible pixel;
+                        // in the deferred prepass it ran for every covered fragment, the far edge's discard keeping
+                        // the GPU from removing the hidden ones. MEASURED (the sea stand, the window's path): the
+                        // fragment work 11.01 ms forward against 16.94 with the sea deferred.
+                        opaque_render_method: bevy::pbr::OpaqueRendererMethod::Forward,
                         ..default()
                     },
                     extension: LadderFade::new(
@@ -2875,7 +2897,9 @@ fn geometry_part(
 /// starts on the coarser surface; the coarser one drops under it at once). MEASURED before (`examples/fast_flight`,
 /// 1 km/s): ~300 chunks a second rose out of their coarser ground sunk by its rung's sink (16 m at rung 3, 40 m at rung 4,
 /// 121 m at rung 6); a whole chunk held at its own height instead poked through the finer ground that had arrived beside
-/// the missing one.
+/// the missing one. ★ THE GROUND OVER A LATE CHUNK IS THE NEAREST DRAWN COARSER RUNG (2026-10-25,
+/// `vd_client::arrival::opened_quarter`), not always the next one: MEASURED before at 20 km/s with the builders starved, a
+/// rung-11 piece stood sunk by kilometres beside rung-9 ground, the sky under the rung-9 skirts.
 fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
     let mut open: BTreeMap<(RealmId, ChunkKey), u8> = BTreeMap::new();
     for (realm, key) in terrain.lane.pending_all() {
@@ -2889,19 +2913,30 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
         let Some(body) = terrain.lane.body(realm) else {
             continue;
         };
-        if key.rung + 1 >= body.ladder().rungs {
+        let rungs = body.ladder().rungs;
+        if key.rung + 1 >= rungs {
             continue;
         }
-        // The parent column, named by its key at the lowest height (the drawn chunks of every height are read below).
-        let column = ChunkKey {
-            face: key.face,
-            rung: key.rung + 1,
-            x: key.x.div_euclid(2),
-            y: key.y.div_euclid(2),
+        // ★ The nearest drawn coarser column (`vd_client::arrival::opened_quarter`): the next rung's, or further up when
+        // the builders fell more than a rung behind; named by its key at the lowest height (the drawn chunks of every
+        // height are read below).
+        let lowest = |c: vd_client::ladder_view::Column| ChunkKey {
+            face: c.face,
+            rung: c.rung,
+            x: c.x,
+            y: c.y,
             z: i32::MIN,
         };
-        *open.entry((realm, column)).or_insert(0) |=
-            1 << vd_client::arrival::quarter_of(key.x, key.y);
+        let entities = &terrain.entities;
+        let drawn = |c: vd_client::ladder_view::Column| {
+            let low = lowest(c);
+            entities
+                .range((realm, low)..=(realm, ChunkKey { z: i32::MAX, ..low }))
+                .next()
+                .is_some()
+        };
+        let (column, quarter) = vd_client::arrival::opened_quarter(&drawn, key, rungs);
+        *open.entry((realm, lowest(column))).or_insert(0) |= 1 << quarter;
     }
     let mut quartered: BTreeSet<(RealmId, ChunkKey)> = BTreeSet::new();
     let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| {

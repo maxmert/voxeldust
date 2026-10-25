@@ -132,7 +132,24 @@ tables' node builds them only until they are recorded for that key (`AtmosphereS
 a fresh pair, built again. The sky-view and the aerial tables stay every frame. Behaviour for upstream users: the same
 tables, built once.
 
-**Owed:** the upstream pull request (all ten changes); the patch dies at the Bevy upgrade gate (0.19).
+**The eleventh change (2026-10-25, the one geometry pass; the temporal path's T3, route G2 — the design's patches five,
+six and seven):** `deferred/mod.rs`, `deferred/pbr_deferred_functions.wgsl`, `material.rs` (marked `VOXELDUST PATCH (the
+deferred light's rectangle)` and `VOXELDUST PATCH (the masked deferred ground drawn once)`). (a) The deferred light pass
+sets the camera's viewport at the render size (`MainPassResolutionOverride`), as the main passes and the sky pass do;
+upstream lit the whole target. (b) The deferred light reads a pixel's place on the screen against the view's
+`main_pass_viewport`; upstream read `viewport`, so under a render size smaller than the target every lit pixel stood at a
+wrong world place (the design's F27). Without an override the two viewports are one. (c) The main pass skips a masked
+(alpha-mask) deferred material as it already skips an opaque one; upstream drew a masked deferred mesh in the deferred
+prepass AND in the forward alpha-mask pass. NOT changed: the clustered lights' lookup (`clustered_forward.wgsl`) still
+reads `viewport`, and its cluster factors are the whole target's — wrong under a render size, in the forward pass as
+in the deferred light; no clustered light exists in the game today (DEFERRED: the lamps' clusters under a render size).
+Behaviour for upstream users: with no resolution override, upstream's picture; a masked deferred material drawn once.
+TRIED AND TAKEN OUT: the shadows' bias along the geometric normal read from a normal prepass (the G-buffer holds only the
+shaded one) — not needed (on the pixels where both pictures hold the same geometry, deferred against forward 0.145 % past
+two levels against 0.103 % for two forward runs, the same largest difference), and the normal prepass made every forward
+material that never writes it read the ground's normals.
+
+**Owed:** the upstream pull request (all eleven changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

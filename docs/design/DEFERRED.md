@@ -12733,14 +12733,52 @@ generation alone), so a body solves once per generation on a machine, not once p
   detector). TRIED AND TAKEN OUT: the irradiance
   read at each sample's matching level (2 ms, 8.8 % of the pixels by one level). The water's reflection at 512 / 256 /
   128: see the status file's entry of 2026-10-22 (the sea stand).
-- 🟥 **THE STARVED STAND-IN'S CRACK (2026-10-24, found by the fast flights of part eleven; in part nine's build too).** When
-  the builders fall two rungs behind (a machine loaded by other programs: 47–66 pieces a second against 410–500), a coarse
-  stand-in (rung 11, ~70 cells out) is drawn sunk by its rung's sink (`chunks::stand_in_sink_m`: kilometres at rung 11) in
-  front of rung-9 ground whose skirts hang as curtains and stop short of it: the sky shows along their foot (226–2 443 px in
-  4 of 18 flights at 20 km/s, at 24.5–26.5 s; never in ~30 earlier flights under normal load). WHAT: a stand-in two rungs
-  coarser than its neighbour must meet it with no gap — the finer piece's skirts reaching the stand-in's sink, or the
-  stand-in's own edge raised where no finer piece covers it. WHEN: with the loading limit's cure (B86 item 4, the
-  send-ahead; B90), or as its own step on the owner's word.
+- 🟩 **THE STARVED STAND-IN'S CRACK (2026-10-24, found by the fast flights of part eleven; in part nine's build too) —
+  CURED 2026-10-25 (the speed step, part twelve; the owner: "Do 1-4 please").** When the builders fall two rungs behind
+  (a machine loaded by other programs: 47–66 pieces a second against 410–500), a coarse piece the release hold keeps
+  (rung 11, ~70 cells out) stood sunk by its own rung's sink (kilometres at rung 11) beside rung-9 ground whose skirts
+  stop short of it: the sky showed along their foot (226–2 443 px in 4 of 18 flights at 20 km/s; never in ~30 earlier
+  flights under normal load). CAUSE: the open quarters (`open_quarters`, 2026-10-22) opened only the NEXT rung's quarter
+  over a late chunk, so ground two or more rungs up stayed sunk over the finer ground that was not there. BUILT: a late
+  chunk opens the quarter of the NEAREST DRAWN coarser column (`vd_client::arrival::opened_quarter`, a unit test); a
+  quarter two or more rungs up holds several finer columns and stays open until the last lands (the coarser ground at
+  its own height under any that arrived — ground over ground, never sky). MEASURED (alternating 20 km/s flights, load
+  average 30–41, the builders 51–58 pieces a second): the control build's worst holes 4, 4 and 1 482 px (a fourth
+  flight failed to log in); the cure's 12, 7, 8, 8 px; the widest pop 28–31 levels against 22–29, the pops past the
+  floor 3 190–4 181 against 1 582–5 910.
+- 🟨 **THE ONE GEOMETRY PASS (the temporal path's T3, route G2) — BUILT 2026-10-25 (the speed step, part twelve; the owner:
+  "Do 1-4 please"), THE WINDOW'S DEFAULT under the reconstruction (`VD_DEFERRED=0` turns it off; the capture keeps its
+  reference defaults, `VD_DEFERRED=1` turns it on).** The ground draws ONCE, in the engine's deferred prepass (its own
+  stages, `ladder_fade.wgsl` under `PREPASS_PIPELINE`: the same vertex rule, last frame's place for the motion, the same
+  surface words into the G-buffer), and the engine's light pass lights each render pixel once. The vendored eleventh
+  change (`vendor/bevy_pbr/PATCH.md`): the light pass on the render rectangle, the pixel's place read against the main
+  pass's viewport, a masked deferred material skipped in the forward pass. THE SEA STAYS FORWARD (its waves after the
+  depth prepass, once a visible pixel; MEASURED deferred: the sea stand's fragment work 11.0 → 16.9 ms, the far edge's
+  discard keeping the GPU from removing hidden fragments), and since the engine skips its whole prepass on a deferred
+  camera, `forward_prepass.rs` draws the forward materials' prepass there (MEASURED without it: 20.9 % of the sea stand's
+  pixels held a depth and no motion; with it none). MEASURED (the window's path, the GPU's record, Metal System Trace, a
+  loaded machine): the walker's stand's vertex work 17.5 → 13.4 ms (fragment 13.3 → 13.2), the sea stand's 12.8 → 9.1 ms
+  (fragment 13.9 → 10.9). THE PICTURES (on the pixels where both pictures hold the same geometry — a capture taken while
+  a finer piece still loads differs by its rung, `samegeom.py`): deferred against forward at the walker's stand 0.145 %
+  past two levels against 0.103 % for two forward runs, the same largest difference (18); the sea, the mid-altitude and
+  the orbit stands within one level; on the window's path the sea within two runs of one build. Flights at 1 km/s on the
+  window's path: no hole, the widest pop 20–22 levels against 18. TRIED AND TAKEN OUT: the shadows' bias along the
+  geometric normal from a normal prepass (unneeded; it made forward materials read the ground's normals). OWED: the
+  owner's look in the window; the moving-eye gate (G-MOTION-TRUTH, G-MOTION-COVERAGE) and G-NO-STALL's reading on the
+  owner's word (B74); a flight over the sea (the flight tool boards a hull, and the sea stand has none).
+- 🟥 **THE LAMPS' CLUSTERS UNDER A RENDER SIZE (2026-10-25, found building T3).** The clustered lights' lookup
+  (`clustered_forward.wgsl`) reads the whole target's viewport and its cluster factors are the whole target's, so under
+  the reconstruction's render size a lamp's cluster is read at a wrong place, in the forward pass and the deferred light
+  alike (the design's F27). No clustered light exists in the game today. WHAT: the render size's viewport and factors for
+  the cluster lookup (a vendored change). WHEN: with the first lamp (ships' interiors, stations).
+- 🟩 **THE STARS' CORNERS DRAWN FOR STARS NO PIXEL SHOWS (2026-10-25, the speed step, part twelve) — CURED THE SAME DAY.**
+  The points pass ran its vertex stage (the air's transmittance table read at every corner) for all 600 000 corners of
+  the cloud, though the display shows a fraction of the sky. BUILT: the stars' cull (`star_cull.wgsl`, one thread a star,
+  the vertex stage's own arithmetic): a star whose grown sprite may cover a pixel writes its two triangles into the view's
+  list, one counter bump a workgroup, and the pass draws the list through an indirect draw (`VD_STAR_CULL=0` draws the
+  whole cloud). MEASURED (the walker's stand): the stars' vertex work 0.80–1.10 → 0.013 ms, the cull running beside the
+  reconstruction's own work; the pictures (cull on, off, on, the sky turning between captures) within the noise of two
+  runs with it on (the sea stand 0.19 % past two levels against 0.30 %, the orbit 0.20 % against 0.17 %).
 - 🟩 **THE AIR'S STILL TABLES WERE BUILT EVERY FRAME (2026-10-24, the speed step, part eleven) — CURED THE SAME DAY.**
   The engine built the transmittance and the multiple-scattering tables every frame, though they read only the air's two
   radii, the ground's albedo, the medium's own tables and their own sizes and samples — never the view, the sun or the

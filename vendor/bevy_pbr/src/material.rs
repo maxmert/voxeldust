@@ -1275,6 +1275,13 @@ pub fn queue_material_meshes(
                 }
                 // Alpha mask
                 RenderPhaseType::AlphaMask => {
+                    // VOXELDUST PATCH (the masked deferred ground drawn once): a deferred material
+                    // drew its masked meshes in the deferred prepass AND here, a second full draw of
+                    // every triangle; it is skipped as the opaque arm above skips it.
+                    if material.properties.render_method == OpaqueRendererMethod::Deferred {
+                        alpha_mask_phase.update_cache(*visible_entity, None, current_change_tick);
+                        continue;
+                    }
                     let Some(draw_function) = material
                         .properties
                         .get_draw_function(MainPassAlphaMaskDrawFunction)

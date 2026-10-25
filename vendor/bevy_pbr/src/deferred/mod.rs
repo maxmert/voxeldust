@@ -10,6 +10,9 @@ use crate::{
 };
 use bevy_app::prelude::*;
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetServer, Handle};
+// VOXELDUST PATCH (the deferred light's rectangle): the camera's viewport and the render size.
+use bevy_camera::{MainPassResolutionOverride, Viewport};
+use bevy_render::camera::ExtractedCamera;
 use bevy_core_pipeline::{
     core_3d::graph::{Core3d, Node3d},
     deferred::{
@@ -144,6 +147,9 @@ impl ViewNode for DeferredOpaquePass3dPbrLightingNode {
         &'static ViewTarget,
         &'static DeferredLightingIdDepthTexture,
         &'static DeferredLightingPipeline,
+        // VOXELDUST PATCH (the deferred light's rectangle)
+        &'static ExtractedCamera,
+        Option<&'static MainPassResolutionOverride>,
     );
 
     fn run(
@@ -161,6 +167,8 @@ impl ViewNode for DeferredOpaquePass3dPbrLightingNode {
             target,
             deferred_lighting_id_depth_texture,
             deferred_lighting_pipeline,
+            camera,
+            resolution_override,
         ): QueryItem<Self::ViewQuery>,
         world: &World,
     ) -> Result<(), NodeRunError> {
@@ -204,6 +212,15 @@ impl ViewNode for DeferredOpaquePass3dPbrLightingNode {
             occlusion_query_set: None,
         });
         let pass_span = diagnostics.pass_span(&mut render_pass, "deferred_lighting");
+
+        // VOXELDUST PATCH (the deferred light's rectangle): the geometry passes drew into the camera's
+        // viewport at the render size (`MainPassResolutionOverride`), so the light pass lights that
+        // rectangle and no more, as the main passes and the sky pass do. Upstream lit the whole target.
+        if let Some(viewport) =
+            Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+        {
+            render_pass.set_camera_viewport(&viewport);
+        }
 
         render_pass.set_render_pipeline(pipeline);
         render_pass.set_bind_group(

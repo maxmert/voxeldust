@@ -44,11 +44,27 @@
 #import bevy_pbr::{
     mesh_functions,
     mesh_view_bindings::view,
-    forward_io::{VertexOutput, FragmentOutput},
     view_transformations::position_world_to_clip,
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::alpha_discard,
 }
+
+// ★ THE ONE GEOMETRY PASS (the temporal path's T3, route G2; `crate::measure::RenderMeasure::deferred`): the engine runs
+// this shader's stages in its DEFERRED PREPASS too (the material's deferred stages), where the vertex stage also places
+// the vertex in last frame for the motion and the fragment stage writes the surface words the light pass lights,
+// instead of the light. The vertex rule and the surface words are this file's, so the two paths draw one ground.
+#ifdef PREPASS_PIPELINE
+#import bevy_pbr::{
+    prepass_io::{VertexOutput, FragmentOutput},
+    prepass_bindings,
+    pbr_deferred_functions::deferred_gbuffer_from_pbr_input,
+}
+#else
+#import bevy_pbr::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+}
+#endif
 
 struct LadderFade {
     // The rung's sink in metres (x), step 5; (z) this material's row of the band table.
@@ -156,6 +172,57 @@ fn sink_weight_at(tag: u32, quarter: u32) -> f32 {
 fn start_share(tag: u32) -> f32 {
     return select(1.0, 0.0, (tag & OWN_HEIGHT_FLAG) != 0u);
 }
+
+// The forward pass under a motion prepass defines the motion's switch too: the previous place is the deferred prepass's.
+#ifdef PREPASS_PIPELINE
+#ifdef MOTION_VECTOR_PREPASS
+// ★ LAST FRAME (the one geometry pass, T3): the motion prepass's own words (`ladder_fade_prepass.wgsl`, step for step) —
+// last frame's band row, the realm's step into last frame's render space, and the tag's age, ramp and sink at last
+// frame's clock.
+const MOTION_SENTINEL: f32 = 65504.0;
+
+fn last_bands() -> vec4<f32> {
+    return table.rows[table.clock.w + u32(fade.sink.z)];
+}
+
+fn step_point(y: vec3<f32>) -> vec3<f32> {
+    return step_turn(y) + vec3<f32>(table.step[0].w, table.step[1].w, table.step[2].w);
+}
+
+fn step_turn(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        dot(table.step[0].xyz, v),
+        dot(table.step[1].xyz, v),
+        dot(table.step[2].xyz, v),
+    );
+}
+
+fn age_last(tag: u32) -> f32 {
+    let diff = (table.clock.z - (tag & CLOCK_MASK)) & CLOCK_MASK;
+    let age = f32(bitcast<i32>(diff << 8u) >> 8u) / f32(max(table.clock.y, 1u));
+    return clamp(age, 0.0, 1.0);
+}
+
+fn last_arrival(instance_index: u32) -> f32 {
+    let tag = mesh_functions::get_tag(instance_index);
+    return select(1.0, age_last(tag), (tag & RAMP_FLAG) != 0u);
+}
+
+fn last_sink_weight_at(tag: u32, quarter: u32) -> f32 {
+    let covered = select(0.0, age_last(tag), (tag & COVERED_FLAG) != 0u);
+    let weight = select(1.0, covered, (tag & STAND_IN_FLAG) != 0u);
+    return select(weight, 0.0, quarter_open(tag, quarter));
+}
+
+fn whole_in(b: vec4<f32>, d: f32) -> f32 {
+    return clamp((b.w - d) / (b.w - b.z), 0.0, 1.0);
+}
+
+fn risen_in(b: vec4<f32>, d: f32) -> f32 {
+    return clamp((d - b.x) / (b.y - b.x), 0.0, 1.0);
+}
+#endif
+#endif
 
 struct FadeVertex {
     @builtin(instance_index) instance_index: u32,
@@ -622,6 +689,33 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
         dot(out.world_position.xyz - own.xyz, radial),
     );
 #endif
+#ifdef PREPASS_PIPELINE
+#ifdef MOTION_VECTOR_PREPASS
+    // ★ THE PREVIOUS PLACE (the one geometry pass, T3; the motion prepass's rule, `ladder_fade_prepass.wgsl`, step for step;
+    // `vd_client::motion::previous_placed`): the vertex's own place and radial carried into last frame's render space by
+    // its realm's step and placed there by the same rule as `morphed`, on last frame's band row and ramp weight.
+    let last_own = step_point(own.xyz);
+    let last_radial = step_turn(radial);
+    let last_d = length(last_own);
+    let last_b = last_bands();
+    let last_coarser = last_own + last_radial * vertex.morph_m;
+    let last_placed = mix(
+        last_coarser - last_radial * fade.sink.y * whole_in(last_b, last_d) * start_share(tag),
+        mix(last_coarser, last_own, whole_in(last_b, last_d))
+            - last_radial * fade.sink.x * (1.0 - risen_in(last_b, last_d))
+                * last_sink_weight_at(tag, vertex_quarter(vertex)),
+        last_arrival(vertex.instance_index),
+    );
+#ifdef SPLAT
+    let last_view = prepass_bindings::previous_view_uniforms.view_from_world;
+    let last_turn = mat3x3<f32>(last_view[0].xyz, last_view[1].xyz, last_view[2].xyz);
+    let last_corner = transpose(last_turn) * vec3<f32>(vertex.corner * fade.splat.x, 0.0);
+    out.previous_world_position = vec4<f32>(last_placed + last_corner, 1.0);
+#else
+    out.previous_world_position = vec4<f32>(last_placed, 1.0);
+#endif
+#endif
+#endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
 #endif
@@ -677,7 +771,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #endif
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
     var out: FragmentOutput;
+#ifdef PREPASS_PIPELINE
+    // ★ THE ONE GEOMETRY PASS (T3): the surface words go to the engine's G-buffer and its light pass lights them, once a
+    // render pixel; the motion is the motion prepass's rule (this frame's unjittered clip place less last frame's).
+    out.deferred = deferred_gbuffer_from_pbr_input(pbr_input);
+    out.deferred_lighting_pass_id = pbr_input.material.deferred_lighting_pass_id;
+#ifdef NORMAL_PREPASS
+    out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
+#endif
+#ifdef MOTION_VECTOR_PREPASS
+    let clip_position_t = view.unjittered_clip_from_world * in.world_position;
+    let clip_position = clip_position_t.xy / clip_position_t.w;
+    let previous_clip_position_t = prepass_bindings::previous_view_uniforms.clip_from_world * in.previous_world_position;
+    let previous_clip_position = previous_clip_position_t.xy / previous_clip_position_t.w;
+    let motion = (clip_position - previous_clip_position) * vec2<f32>(0.5, -0.5);
+    out.motion_vector = select(motion, vec2<f32>(MOTION_SENTINEL), fade.sink.w > 0.5);
+#endif
+#else
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+#endif
     return out;
 }

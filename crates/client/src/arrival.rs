@@ -150,6 +150,31 @@ pub fn quarter_of(x: i32, y: i32) -> u8 {
     (x.rem_euclid(2) + 2 * y.rem_euclid(2)) as u8
 }
 
+/// ★ THE QUARTER A LATE CHUNK OPENS (2026-10-25, the fast flights of the speed step's part eleven): the column whose drawn
+/// ground stands over a wanted chunk `key` still building, and the quarter of that column's footprint the chunk lies
+/// under — up the ladder from the next rung, the first column `drawn` names (the top rung's when none does). The ground
+/// drawn over a late chunk is the nearest coarser rung the release hold kept ([`crate::ladder_view::WantedSet`]'s
+/// `overlapping_missing`), and when the builders fall more than a rung behind that rung is two or more up. Opening only
+/// the next rung's quarter left such ground sunk by its own rung's sink beside the finer ground that had arrived, and the
+/// sky showed under the finer ground's skirts. MEASURED before (`fly4e.sh`, 20 km/s, the builders at 47–66 pieces a
+/// second): a rung-11 piece sunk by kilometres before rung-9 ground, 226–2 443 px of sky in 4 of 18 flights. A quarter
+/// two or more rungs up holds several finer columns, and it stays open until the last of them lands. The top rung's
+/// chunks have no next rung: the caller asks only for finer ones.
+#[must_use]
+pub fn opened_quarter(
+    drawn: &dyn Fn(crate::ladder_view::Column) -> bool,
+    key: vd_terrain::chunk::ChunkKey,
+    rungs: u8,
+) -> (crate::ladder_view::Column, u8) {
+    let mut child = crate::ladder_view::Column::of(key);
+    let mut col = crate::stand_in::next_column(child);
+    while !drawn(col) & (u16::from(col.rung) + 1 < u16::from(rungs)) {
+        child = col;
+        col = crate::stand_in::next_column(col);
+    }
+    (col, quarter_of(child.x, child.y))
+}
+
 /// Whether a tag's chunk rises from its stand-in (else it entered whole).
 #[must_use]
 pub fn tag_ramps(tag: u32) -> bool {
@@ -329,6 +354,58 @@ mod tests {
                 quarter_of(-1, -3)
             ),
             (0, 1, 2, 3)
+        );
+    }
+
+    /// ★ THE QUARTER A LATE CHUNK OPENS: its next rung's when that column is drawn; else up the ladder to the first drawn
+    /// column, the quarter being the one its own ancestor one rung under that column lies over; the top rung's column
+    /// when nothing is drawn.
+    #[test]
+    fn a_late_chunk_opens_the_quarter_of_the_nearest_drawn_coarser_column() {
+        use crate::ladder_view::Column;
+        use vd_seed::bend::Face;
+        let face = Face::PosX;
+        let col = |rung, x, y| Column { face, rung, x, y };
+        let key = vd_terrain::chunk::ChunkKey {
+            face,
+            rung: 9,
+            x: 13,
+            y: 6,
+            z: 2,
+        };
+        let drawn_at = |cols: &'static [(u8, i32, i32)]| {
+            move |c: Column| cols.iter().any(|&(r, x, y)| col(r, x, y) == c)
+        };
+        // The next rung drawn: its quarter as before (x 13 odd, y 6 even).
+        assert_eq!(
+            opened_quarter(&drawn_at(&[(10, 6, 3), (11, 3, 1)]), key, RUNGS),
+            (col(10, 6, 3), 1)
+        );
+        // Two rungs behind: rung 11's column, over the quarter rung 10's column (6, 3) lies in (x even, y odd).
+        assert_eq!(
+            opened_quarter(&drawn_at(&[(11, 3, 1)]), key, RUNGS),
+            (col(11, 3, 1), 2)
+        );
+        // Three rungs behind: rung 12's column (1, 0), over rung 11's (3, 1) — x odd, y odd.
+        assert_eq!(
+            opened_quarter(&drawn_at(&[(12, 1, 0)]), key, RUNGS),
+            (col(12, 1, 0), 3)
+        );
+        // Nothing drawn: the top rung's column.
+        let (top, _) = opened_quarter(&drawn_at(&[]), key, RUNGS);
+        assert_eq!(top.rung, RUNGS - 1);
+        assert_eq!(
+            (top.x, top.y),
+            (13 >> (RUNGS - 1 - 9), 6 >> (RUNGS - 1 - 9))
+        );
+        // A chunk of the rung under the top: the top's column, drawn or not.
+        let under_top = vd_terrain::chunk::ChunkKey {
+            rung: RUNGS - 2,
+            ..key
+        };
+        assert_eq!(
+            opened_quarter(&drawn_at(&[]), under_top, RUNGS).0.rung,
+            RUNGS - 1
         );
     }
 
