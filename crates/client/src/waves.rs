@@ -24,9 +24,45 @@ pub const PERIOD_WAVES: usize = 32;
 pub const DIRECTIONS: usize = 48;
 /// The rows of a wave block (`[f32; 4]` each): the header, two rows per band, one row per band and kept direction (the
 /// list padded to [`DIRECTIONS`]), the directions' weights four a row with their convergence's weights beside them, and
-/// the profiles two samples a row (each sample's slope and convergence with their steps to the next, as half-float pairs).
-pub const BLOCK_ROWS: usize =
-    1 + 2 * BANDS + BANDS * DIRECTIONS + 2 * BANDS * DIRECTIONS / WALK + BANDS * SAMPLES / 2;
+/// the profiles two samples a row (each sample's slope and convergence with their steps to the next, as half-float pairs);
+/// then ★ THE WAVES' MOTION (slice S5): its header and each band's height and motion two samples a row, this frame's
+/// and the frame before's ([`MOTION_ROWS`]).
+pub const BLOCK_ROWS: usize = 1
+    + 2 * BANDS
+    + BANDS * DIRECTIONS
+    + 2 * BANDS * DIRECTIONS / WALK
+    + BANDS * SAMPLES / 2
+    + MOTION_ROWS;
+/// ★ THE WAVES' MOTION ROWS (slice S5; rulings B128, B129): one header (the vertex's footprint per metre of its distance,
+/// nought where no height is drawn), then each band's profile of the height `Σ a cos(k s + ψ)` and of the water's motion
+/// along the direction `Σ a sin(k s + ψ)` two samples a row, at this frame's second and then at the frame before's.
+pub const MOTION_ROWS: usize = 1 + BANDS * SAMPLES;
+/// ★ THE VERTEX'S FOOTPRINT, in drawn pixels (slice S5): a vertex carries a wave by the fragment's filter
+/// `exp(−(k·f)²/12)` over two of the drawn geometry's pixels (`ladder_view::pixel_rad`, about a cell where its rung hands
+/// over, ruling B124), so a wave two cells long keeps under a fifth of its height and one eight cells long nine tenths —
+/// by the distance alone, never the rung (B16): a finer rung's vertex and the coarser one under it move alike.
+pub const VERTEX_FOOT_PIXELS: f64 = 2.0;
+/// ★ THE LEAST MOTION DRAWN, in the screen's pixels (slice S5): a band moves a water vertex only while its motion
+/// ([`MOTION_SIGMAS`] of its own height's `σ`) passes a quarter of the screen's pixel at the vertex's distance, fading in
+/// to a half — under it the geometry moves under half a pixel, which shifts the shaded pattern under the pixel and draws
+/// no shape; the slopes and the light still carry the band. MEASURED (2026-10-26, the windy sea 10 m over the water,
+/// 7 m/s, the waves' clock held): with every band summed out to the longest band's footprint (about 300 km), three times
+/// a frame, the frame 33.8 → 65.1 ms; the least motion at 1/16, 1/4, 1/2 and 1 pixel: 33.0, 28.6, 26.2 and 23.8 ms (no
+/// height 20.1 ms); against 1/16 the quarter's picture past 2 levels on 10.7 % of its pixels and past 4 on 0.07 %, a
+/// fine noise over the middle sea with no ring and no shape.
+pub const MOTION_FLOOR_PIXELS: f64 = 1.0 / 4.0;
+/// ★ A BAND'S MOTION IN ITS OWN `σ` (slice S5): three for the lift and three for the shift — a Gaussian sea passes three
+/// `σ` at about one place in a thousand (the shader's constant of the same name).
+pub const MOTION_SIGMAS: f64 = 6.0;
+/// ★ THE VERTEX'S VIEW OF THE WAVES' MOTION (slice S5): per metre of a vertex's distance, its footprint
+/// ([`VERTEX_FOOT_PIXELS`] drawn pixels) and the least motion drawn ([`MOTION_FLOOR_PIXELS`] of the screen's pixel).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionView {
+    /// The vertex's footprint per metre of its distance, radians.
+    pub foot_per_m: f64,
+    /// The least motion drawn per metre of its distance, radians.
+    pub least_per_m: f64,
+}
 /// The directions the shader walks at once: their reads stand in flight together.
 pub const WALK: usize = 4;
 // The shader wraps a sample's index by a mask, and walks a list in whole steps of WALK.
@@ -62,6 +98,9 @@ struct Band {
 pub struct WaveBands {
     g_m_s2: f64,
     bands: Vec<Band>,
+    /// The last call's second and motion rows (its bands' height and motion profiles), the frame before's for the next
+    /// call.
+    last_motion: Option<(f64, Vec<[f32; 4]>)>,
 }
 
 impl WaveBands {
@@ -77,9 +116,7 @@ impl WaveBands {
                 let period_m = PERIOD_WAVES as f64 * longest_m(b);
                 let k = |j: usize| std::f64::consts::TAU * j as f64 / period_m;
                 let js = PERIOD_WAVES..2 * PERIOD_WAVES;
-                let raw: Vec<f64> = js.clone().map(|j| k(j).powf(-1.5)).collect();
-                let norm = (raw.iter().map(|a| a * a / 2.0).sum::<f64>()).sqrt();
-                let amp: Vec<f64> = raw.iter().map(|a| a / norm).collect();
+                let amp = amplitudes(period_m);
                 let slope_var = amp
                     .iter()
                     .zip(js.clone())
@@ -102,7 +139,11 @@ impl WaveBands {
                 }
             })
             .collect();
-        WaveBands { g_m_s2, bands }
+        WaveBands {
+            g_m_s2,
+            bands,
+            last_motion: None,
+        }
     }
 
     /// ★ THE WAVE BLOCK's rows for the frame (the band table's, after the sun's row): the header (one, g, the bands,
@@ -145,13 +186,22 @@ impl WaveBands {
     /// band; the waves a pixel can show lie within a few kilometres of the eye, where the wind and the sea's plane do
     /// not change, so the spread is read once, under the eye, and each place keeps its own energy (its own wind's speed
     /// and depth, the shader's part).
+    ///
+    /// ★ THE WAVES' MOTION (slice S5; rulings B128, B129: the height and sharp crests near the eye, linear theory's orbital
+    /// motion, no chop setting): with a [`MotionView`] the block ends with [`MOTION_ROWS`]: the header
+    /// `[foot_per_m, least_per_m, the seconds since the last call's, 0]`, then each band's height and
+    /// motion profiles two samples a row at `t_s`, then the same at the last call's second (the frame before's, for the
+    /// motion prepass; this call's own on the first). In deep water's linear theory a component `a cos(k s + ψ)` carries
+    /// the surface's particle `a cos(k s + ψ)` up and `−a sin(k s + ψ)` along its direction (Phillips 1977), so the shader
+    /// moves each water vertex by the sum of both. `None`: the header nought, the profiles nought, nothing transformed.
     #[must_use]
     pub fn block_rows(
-        &self,
+        &mut self,
         facing: DQuat,
         eye_planet: DVec3,
         t_s: f64,
         wind_planet: DVec3,
+        view: Option<MotionView>,
     ) -> Vec<[f32; 4]> {
         let tau = std::f64::consts::TAU;
         let mut rows = Vec::with_capacity(BLOCK_ROWS);
@@ -232,6 +282,49 @@ impl WaveBands {
                 rows.push([a, b, c2, d].map(f32::from_bits));
             }
         }
+        match view {
+            Some(view) => {
+                let now = self.motion_rows(t_s);
+                let (last_s, last) = self
+                    .last_motion
+                    .replace((t_s, now.clone()))
+                    .unwrap_or_else(|| (t_s, now.clone()));
+                rows.push([
+                    view.foot_per_m as f32,
+                    view.least_per_m as f32,
+                    (t_s - last_s) as f32,
+                    0.0,
+                ]);
+                rows.extend_from_slice(&now);
+                rows.extend_from_slice(&last);
+            }
+            None => {
+                self.last_motion = None;
+                rows.resize(rows.len() + MOTION_ROWS, [0.0; 4]);
+            }
+        }
+        rows
+    }
+
+    /// Each band's height and motion profiles at `t_s`, two samples a row: each sample's height and its motion, each with
+    /// its step to the next (the period wrapped), as half-float pairs — the slope's and the convergence's own packing.
+    fn motion_rows(&self, t_s: f64) -> Vec<[f32; 4]> {
+        let mut rows = Vec::with_capacity(BANDS * SAMPLES / 2);
+        for band in &self.bands {
+            let h = band.transform(t_s, Channel::Height);
+            let m = band.transform(t_s, Channel::Motion);
+            let pairs = |n: usize| {
+                let next = (n + 1) % SAMPLES;
+                [
+                    half_pair(h[n], h[next] - h[n]),
+                    half_pair(m[n], m[next] - m[n]),
+                ]
+            };
+            for n in (0..SAMPLES).step_by(2) {
+                let ([a, b], [c, d]) = (pairs(n), pairs(n + 1));
+                rows.push([a, b, c, d].map(f32::from_bits));
+            }
+        }
         rows
     }
 }
@@ -290,8 +383,8 @@ impl Band {
     }
 
     /// The inverse transform of the band's wavenumbers at the universe's second `t_s` for one [`Channel`] along `s`, each
-    /// phase `φ − ω t` taken modulo a turn in f64. ★ THE HEIGHT IS NOT TRANSFORMED FOR THE BLOCK (the speed work,
-    /// 2026-10-22): the block reads the slope and the convergence only, each its own transform.
+    /// phase `φ − ω t` taken modulo a turn in f64. The height and the motion are transformed only for the waves' motion
+    /// rows (slice S5), the slope and the convergence for every block.
     fn transform(&self, t_s: f64, channel: Channel) -> Vec<f64> {
         let tau = std::f64::consts::TAU;
         let (mut re, mut im) = (vec![0.0; SAMPLES], vec![0.0; SAMPLES]);
@@ -313,6 +406,8 @@ impl Band {
                 // The convergence's: −k times the height's (the orbital motion `−a sin` along the direction, its
                 // derivative `−a k cos`).
                 Channel::Convergence => (-k * c, -k * s),
+                // The motion's `a sin(k s + ψ)`: −i times the height's.
+                Channel::Motion => (s, -c),
             };
         }
         inverse_dft(&mut re, &mut im);
@@ -320,14 +415,15 @@ impl Band {
     }
 }
 
-/// ★ A PROFILE'S CHANNELS along `s`: the height `Σ a cos(k s + ψ)`, its slope `−Σ a k sin(k s + ψ)`, and the
-/// convergence of the water's orbital motion `−Σ a k cos(k s + ψ)` (the derivative of the motion `−Σ a sin(k s + ψ)`).
+/// ★ A PROFILE'S CHANNELS along `s`: the height `Σ a cos(k s + ψ)`, its slope `−Σ a k sin(k s + ψ)`, the
+/// convergence of the water's orbital motion `−Σ a k cos(k s + ψ)` (the derivative of the motion `−Σ a sin(k s + ψ)`), and
+/// the motion's own profile `Σ a sin(k s + ψ)` (slice S5; the shader moves the water by its negative).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Channel {
-    #[cfg_attr(not(test), allow(dead_code))]
     Height,
     Slope,
     Convergence,
+    Motion,
 }
 
 /// ★ TWO HALF FLOATS IN ONE WORD (the shader's `unpack2x16float`): `low` in the low sixteen bits, `high` in the high.
@@ -379,6 +475,71 @@ pub fn longest_m(b: usize) -> f64 {
 #[must_use]
 pub fn shortest_m(b: usize) -> f64 {
     SHORTEST_M * f64::from(1u32 << b)
+}
+
+/// The wavenumbers' amplitudes of a band over its period `period_m`: the saturation slope `k⁻³` (amplitudes `k^-1.5`),
+/// scaled so the profile's height variance is one.
+fn amplitudes(period_m: f64) -> Vec<f64> {
+    let k = |j: usize| std::f64::consts::TAU * j as f64 / period_m;
+    let raw: Vec<f64> = (PERIOD_WAVES..2 * PERIOD_WAVES)
+        .map(|j| k(j).powf(-1.5))
+        .collect();
+    let norm = (raw.iter().map(|a| a * a / 2.0).sum::<f64>()).sqrt();
+    raw.iter().map(|a| a / norm).collect()
+}
+
+/// ★ PIERSON & MOSKOWITZ'S SPECTRUM (1964): Phillips's saturation constant and the peak's form, the shader's `WAVE_ALPHA`
+/// and `WAVE_BETA`.
+const PM_ALPHA: f64 = 0.0081;
+const PM_BETA: f64 = 1.25;
+
+/// ★ THE DEEP SEA'S HEIGHT `σ` on a body of gravity `g_m_s2` under a wind of `speed_m_s` (Pierson & Moskowitz's closed
+/// integral over every wavenumber, `σ² = α / (4 β k_p²)`; Hs = 4σ): the most any band's own `σ` or their sum reaches,
+/// since each band's variance is a part of the integral (the shallow factor and the footprint's filter at most one).
+#[must_use]
+pub fn sea_sigma_m(g_m_s2: f64, speed_m_s: f64) -> f64 {
+    if speed_m_s < 0.1 {
+        return 0.0;
+    }
+    let omega_p = WAVE_PEAK * g_m_s2 / speed_m_s;
+    let kp2 = (omega_p * omega_p / g_m_s2).powi(2);
+    (PM_ALPHA / (4.0 * PM_BETA * kp2)).sqrt()
+}
+
+/// ★ THE WAVES' MOTION AT A WATER VERTEX, as drawn (slice S5): [`MOTION_SIGMAS`] of the deep sea's `σ` — what the thinning
+/// compares with its tolerance (`crate::chunks`): a sheet vertex the waves move by more than the fold's own tolerance stays.
+#[must_use]
+pub fn sea_motion_m(g_m_s2: f64, speed_m_s: f64) -> f64 {
+    MOTION_SIGMAS * sea_sigma_m(g_m_s2, speed_m_s)
+}
+
+/// ★ THE FARTHEST THE WAVES MOVE A WATER VERTEX (slice S5) on a body of gravity `g_m_s2` under a wind of at most
+/// `speed_m_s`, metres along any axis: the shader's `sea_motion` bounded term by term — each band's deep-water variance (the
+/// shallow factor, the footprint's filter and the breaking hold each at most one), its profile's farthest reach (the sum of
+/// its wavenumbers' amplitudes, the height's and the motion's alike), a list of root shares summing to at most
+/// `√DIRECTIONS`, the lift and the shift together. A sea sheet's box grows by it, so the engine culls no piece whose moved
+/// vertex stands in view.
+#[must_use]
+pub fn motion_reach_m(g_m_s2: f64, speed_m_s: f64) -> f64 {
+    if speed_m_s < 0.1 {
+        return 0.0;
+    }
+    let tau = std::f64::consts::TAU;
+    let omega_p = WAVE_PEAK * g_m_s2 / speed_m_s;
+    let kp2 = (omega_p * omega_p / g_m_s2).powi(2);
+    let reach: f64 = (0..BANDS)
+        .map(|b| {
+            let (k1, k2) = (tau / longest_m(b), tau / shortest_m(b));
+            let e = PM_ALPHA / (4.0 * PM_BETA * kp2)
+                * ((-PM_BETA * kp2 / (k2 * k2)).exp() - (-PM_BETA * kp2 / (k1 * k1)).exp());
+            let farthest: f64 = amplitudes(PERIOD_WAVES as f64 * longest_m(b))
+                .iter()
+                .map(|a| a.abs())
+                .sum();
+            e.sqrt() * farthest
+        })
+        .sum();
+    2.0 * (DIRECTIONS as f64).sqrt() * reach
 }
 
 /// ★ SIXTEEN DIRECTIONS EVENLY OVER THE SPHERE: the spherical Fibonacci set (`z` in even steps, the longitude by the
@@ -546,12 +707,12 @@ mod tests {
     /// with the eye's place along each in periods, the weights four a row, the profiles.
     #[test]
     fn the_block_holds_the_header_the_bands_the_directions_and_the_profiles() {
-        let waves = WaveBands::new(7, 9.81);
+        let mut waves = WaveBands::new(7, 9.81);
         let facing = DQuat::from_rotation_z(0.3);
         let eye = DVec3::new(6.0e6, -1.0e6, 2.0e6);
         let up = eye.normalize();
         let wind = DVec3::Z.cross(up).normalize() * 7.0;
-        let rows = waves.block_rows(facing, eye, 12.5, wind);
+        let rows = waves.block_rows(facing, eye, 12.5, wind, None);
         assert_eq!(rows.len(), BLOCK_ROWS);
         assert_eq!(rows[0], [1.0, 9.81, BANDS as f32, SAMPLES as f32]);
         assert_eq!(rows[1][3], SHORTEST_M as f32);
@@ -671,8 +832,8 @@ mod tests {
         let omega_p = WAVE_PEAK * 9.81 / speed;
         let kp2 = (omega_p * omega_p / 9.81).powi(2);
         let (k1, k2) = (f64::from(rows[1 + 2 * b][1]), f64::from(rows[1 + 2 * b][2]));
-        0.0081 / (4.0 * 1.25 * kp2)
-            * ((-1.25 * kp2 / (k2 * k2)).exp() - (-1.25 * kp2 / (k1 * k1)).exp())
+        PM_ALPHA / (4.0 * PM_BETA * kp2)
+            * ((-PM_BETA * kp2 / (k2 * k2)).exp() - (-PM_BETA * kp2 / (k1 * k1)).exp())
     }
 
     /// ★ THE BLOCK DRAWS THE 64-BIT SEA (the speed step, part nine; slice S4): the shader's sum over the block's rows (the
@@ -683,13 +844,13 @@ mod tests {
     #[test]
     fn the_block_draws_the_64_bit_sea() {
         use vd_core::glam::Vec3;
-        let waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
         let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
         let n = eye.normalize();
         let east = DVec3::Z.cross(n).normalize();
         let north = n.cross(east);
         let speed = 6.0;
-        let rows = waves.block_rows(DQuat::IDENTITY, eye, 3_600.0, east * speed);
+        let rows = waves.block_rows(DQuat::IDENTITY, eye, 3_600.0, east * speed, None);
         let lists = 1 + 2 * BANDS;
         let weights = lists + BANDS * DIRECTIONS;
         let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
@@ -769,6 +930,184 @@ mod tests {
         );
     }
 
+    /// ★ THE WAVES' MOTION DRAWS THE 64-BIT SEA (slice S5): the vertex stage's sum (`sea_motion`, both shader files) over the
+    /// motion rows in 32 bits — four directions a step, each height up the radial and each motion along its direction turned
+    /// back by the period and laid into the sea's plane, each band under the vertex's footprint (two drawn pixels of a
+    /// thousandth of a radian each at the vertex's distance) — at points from 5 to 400 m round the eye under a 7 m/s wind,
+    /// against the direct 64-bit sum of every component (`a cos(k s + ψ)` up, `−a sin(k s + ψ)` along): within a twentieth
+    /// of the sea's own height `σ` (the profiles' 1 024 samples and half floats). Nought at the waterline (depth nought, the
+    /// breaking depth's hold) and nought past the footprint that keeps the longest band. ★ THE LEAST MOTION DRAWN (a
+    /// quarter of the reference pixel at the vertex): what it drops stays under a quarter of that pixel, and past the
+    /// distance where the whole sea's motion falls under it the vertex stands still; the deep sea's `σ` (the closed integral)
+    /// holds the bands' own variances within a twentieth.
+    #[test]
+    fn the_waves_motion_draws_the_64_bit_sea() {
+        use vd_core::glam::Vec3;
+        let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
+        let n = eye.normalize();
+        let east = DVec3::Z.cross(n).normalize();
+        let north = n.cross(east);
+        let speed = 7.0;
+        let t = 3_600.0;
+        let foot_per_m = 2e-3;
+        let pixel = crate::ladder_view::reference_pixel_rad();
+        let mut rows_at = |least_per_m: f64| {
+            waves.block_rows(
+                DQuat::IDENTITY,
+                eye,
+                t,
+                east * speed,
+                Some(MotionView {
+                    foot_per_m,
+                    least_per_m,
+                }),
+            )
+        };
+        // Every motion drawn, and the least motion an eye sees.
+        let rows = rows_at(1e-12);
+        let seen_rows = rows_at(pixel * MOTION_FLOOR_PIXELS);
+        let lists = 1 + 2 * BANDS;
+        let weights = lists + BANDS * DIRECTIONS;
+        let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
+        let motion = profiles + BANDS * SAMPLES / 2;
+        assert_eq!(motion, BLOCK_ROWS - MOTION_ROWS);
+        let samples = SAMPLES as u32;
+        let fract = |x: f32| x - x.floor();
+        let lists_of: Vec<Vec<(DVec3, f64)>> = (0..BANDS)
+            .map(|b| waves.spread(b, &waves.bands[b], n, east * speed))
+            .collect();
+        let tau = std::f64::consts::TAU;
+        // The shader's sum in 32 bits over the block `rows` at a rest place `p` over `depth` metres, `dist` metres from the
+        // eye.
+        let sum = |rows: &[[f32; 4]], p: Vec3, depth: f64, dist: f64| {
+            let foot = dist * f64::from(rows[motion][0]);
+            let least = (dist * f64::from(rows[motion][1])).max(1e-6);
+            if MOTION_SIGMAS * sea_sigma_m(9.81, speed) <= least {
+                return Vec3::ZERO;
+            }
+            let nf = n.as_vec3();
+            let (mut lift, mut shift, mut total) = (0.0f32, Vec3::ZERO, 0.0f64);
+            for b in 0..BANDS {
+                let e = band_energy(rows, b, speed);
+                total += e;
+                let km = (f64::from(rows[1 + 2 * b][1]) * f64::from(rows[1 + 2 * b][2])).sqrt();
+                let h2 = (-(km * foot) * (km * foot) / 12.0).exp();
+                let a = (h2 * e).sqrt();
+                let seen = (MOTION_SIGMAS * a / least - 1.0).clamp(0.0, 1.0);
+                if e < 1e-8 || h2 < 1e-4 || seen <= 0.0 {
+                    continue;
+                }
+                let c = (a * seen) as f32;
+                let period = rows[1 + 2 * b][0];
+                let count = rows[2 + 2 * b][0] as usize;
+                let read = |x: f32| {
+                    let q =
+                        profile_sample(rows, motion + 1, b, (x as u32 & (samples - 1)) as usize);
+                    (q[0] + fract(x) * q[1], q[2] + fract(x) * q[3])
+                };
+                let (mut band_lift, mut band_shift) = (0.0f32, Vec3::ZERO);
+                for i in (0..count).step_by(WALK) {
+                    let w = rows[weights + b * 2 * DIRECTIONS / WALK + 2 * (i / WALK)];
+                    for j in 0..WALK {
+                        let row = rows[lists + b * DIRECTIONS + i + j];
+                        let dd = Vec3::new(row[0], row[1], row[2]);
+                        let (h, m) = read(fract(p.dot(dd) + row[3]) * samples as f32);
+                        band_lift += w[j] * h;
+                        band_shift += (w[j] * m) * dd;
+                    }
+                }
+                lift += c * band_lift;
+                shift -= (c * period) * band_shift;
+            }
+            shift -= shift.dot(nf) * nf;
+            let hold = (0.78 * depth.max(0.0) / (4.0 * total.sqrt()).max(1e-6)).min(1.0) as f32;
+            (lift * nf + shift) * hold
+        };
+        // The direct sum in 64 bits, deep water.
+        let exact = |p: DVec3, dist: f64| {
+            let foot = dist * foot_per_m;
+            let mut out = DVec3::ZERO;
+            for b in 0..BANDS {
+                let e = band_energy(&rows, b, speed);
+                let km = (f64::from(rows[1 + 2 * b][1]) * f64::from(rows[1 + 2 * b][2])).sqrt();
+                let h2 = (-(km * foot) * (km * foot) / 12.0).exp();
+                if e < 1e-8 || h2 < 1e-4 {
+                    continue;
+                }
+                let band = &waves.bands[b];
+                for &(d, share) in &lists_of[b] {
+                    let s_m = (p + eye).dot(d);
+                    let dt = d - d.dot(n) * n;
+                    for (j, ((a, ph), w)) in band
+                        .amp
+                        .iter()
+                        .zip(&band.phase)
+                        .zip(&band.omega)
+                        .enumerate()
+                    {
+                        let k = tau * (PERIOD_WAVES + j) as f64 / band.period_m;
+                        let psi = ph - w * t;
+                        let amp = (h2 * e).sqrt() * share.sqrt() * a;
+                        out += amp * (k * s_m + psi).cos() * n - amp * (k * s_m + psi).sin() * dt;
+                    }
+                }
+            }
+            out
+        };
+        let sigma: f64 = (0..BANDS)
+            .map(|b| band_energy(&rows, b, speed))
+            .sum::<f64>()
+            .sqrt();
+        let drawn = |p: Vec3, depth: f64, dist: f64| sum(&rows, p, depth, dist);
+        let (mut worst, mut farthest, mut dropped) = (0.0f64, 0.0f64, 0.0f64);
+        for k in 0..300 {
+            let a = k as f64 * 2.399_963;
+            let r = 5.0 + 395.0 * (k as f64 * 0.618_034).fract();
+            let p = (east * a.cos() + north * a.sin()) * r;
+            let got = drawn(p.as_vec3(), 1e4, r).as_dvec3();
+            worst = worst.max((got - exact(p, r)).length());
+            farthest = farthest.max(got.abs().max_element());
+            let seen = sum(&seen_rows, p.as_vec3(), 1e4, r).as_dvec3();
+            dropped = dropped.max((got - seen).length() / (r * pixel));
+        }
+        assert!(
+            worst < 0.05 * sigma,
+            "the motion stands {worst} m from the 64-bit sum (the sea's σ {sigma} m)"
+        );
+        assert!(
+            dropped > 0.0 && dropped < 0.25,
+            "the least motion drawn dropped {dropped} of a pixel"
+        );
+        // Past the whole sea's motion over the least drawn, the vertex stands still; nearer, it moves.
+        let still_m = MOTION_SIGMAS * sea_sigma_m(9.81, speed) / (pixel * MOTION_FLOOR_PIXELS);
+        let p = |r: f64| (east * r).as_vec3();
+        assert_eq!(
+            sum(&seen_rows, p(1.01 * still_m), 1e4, 1.01 * still_m),
+            Vec3::ZERO
+        );
+        assert!(sum(&seen_rows, p(0.2 * still_m), 1e4, 0.2 * still_m).length() > 0.0);
+        let bands: f64 = (0..BANDS).map(|b| band_energy(&rows, b, speed)).sum();
+        let deep = sea_sigma_m(9.81, speed).powi(2);
+        assert!(
+            bands <= deep && bands > 0.95 * deep,
+            "the bands' variance {bands} m² against the deep sea's {deep} m²"
+        );
+        // Every moved vertex stays inside the reach its sheet's box grows by; no wind, no reach.
+        let reach = motion_reach_m(9.81, speed);
+        assert!(
+            farthest > 0.0 && farthest < reach,
+            "a vertex moved {farthest} m, the reach {reach} m"
+        );
+        assert_eq!(motion_reach_m(9.81, 0.0), 0.0);
+        assert!(motion_reach_m(9.81, 2.0 * speed) > reach);
+        // At the waterline the water stands still; past the longest band's footprint it does too.
+        let p = (east * 30.0).as_vec3();
+        assert_eq!(drawn(p, 0.0, 30.0), Vec3::ZERO);
+        assert!(drawn(p, 1e4, 30.0).length() > 0.0);
+        assert_eq!(drawn(p, 1e4, 1e7), Vec3::ZERO);
+    }
+
     /// ★ THE WHITECAPS' SHARE IS THE WIND'S LAW (slice S4, ruling B128): over the open sea under a 10 m/s wind, every band
     /// resolved, the convergence `J − 1` of the waves that break (the shader's `sea_waves`: the bands between the peak's
     /// wavenumber and 2.48² times it, Banner, Gemmrich & Farmer 2002, each by its share of that range) at 40 000 places 3 km
@@ -778,13 +1117,13 @@ mod tests {
     /// covers 0.22 / 0.55 = 0.4 of them (Koepke's mean over Whitlock's fresh foam), within 0.08.
     #[test]
     fn the_whitecaps_share_is_the_winds_law() {
-        let waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
         let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
         let n = eye.normalize();
         let east = DVec3::Z.cross(n).normalize();
         let north = n.cross(east);
         let speed = 10.0;
-        let rows = waves.block_rows(DQuat::IDENTITY, eye, 7_200.0, east * speed);
+        let rows = waves.block_rows(DQuat::IDENTITY, eye, 7_200.0, east * speed, None);
         let lists = 1 + 2 * BANDS;
         let weights = lists + BANDS * DIRECTIONS;
         let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
@@ -897,6 +1236,69 @@ mod tests {
             0x1f => sign * f32::INFINITY,
             _ => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
         }
+    }
+
+    /// ★ THE WAVES' MOTION ROWS (slice S5): with a footprint the block ends with its header and each band's height and
+    /// motion two samples a row — each sample within a two-thousandth of the 64-bit sums `Σ a cos(k s + ψ)` and
+    /// `Σ a sin(k s + ψ)` (the half floats' own error) — at this call's second, then at the last call's (this call's own
+    /// on the first); without a footprint, nought.
+    #[test]
+    fn the_motion_rows_hold_the_height_and_the_motion_now_and_the_frame_before() {
+        let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
+        let wind = DVec3::Z.cross(eye.normalize()).normalize() * 6.0;
+        let motion = BLOCK_ROWS - MOTION_ROWS;
+        let off = waves.block_rows(DQuat::IDENTITY, eye, 100.0, wind, None);
+        assert_eq!(off.len(), BLOCK_ROWS);
+        assert!(off[motion..].iter().all(|r| *r == [0.0; 4]));
+        let view = Some(MotionView {
+            foot_per_m: 0.002,
+            least_per_m: 1e-4,
+        });
+        let first = waves.block_rows(DQuat::IDENTITY, eye, 100.0, wind, view);
+        let second = waves.block_rows(DQuat::IDENTITY, eye, 100.25, wind, view);
+        assert_eq!((first.len(), second.len()), (BLOCK_ROWS, BLOCK_ROWS));
+        assert_eq!(first[motion], [0.002, 1e-4, 0.0, 0.0]);
+        assert_eq!(second[motion], [0.002, 1e-4, 0.25, 0.0]);
+        let half = BANDS * SAMPLES / 2;
+        let (now, before) = (motion + 1, motion + 1 + half);
+        assert_eq!(first[now..before], first[before..]);
+        assert_eq!(second[before..], first[now..before]);
+        let tau = std::f64::consts::TAU;
+        for b in [0, 4, BANDS - 1] {
+            let band = &waves.bands[b];
+            for n in [0, 1, 333, SAMPLES - 1] {
+                let at = band.period_m * n as f64 / SAMPLES as f64;
+                let (mut h, mut m) = (0.0, 0.0);
+                for (j, ((a, p), w)) in band
+                    .amp
+                    .iter()
+                    .zip(&band.phase)
+                    .zip(&band.omega)
+                    .enumerate()
+                {
+                    let k = tau * (PERIOD_WAVES + j) as f64 / band.period_m;
+                    let psi = p - w * 100.25;
+                    h += a * (k * at + psi).cos();
+                    m += a * (k * at + psi).sin();
+                }
+                let got = profile_sample(&second, now, b, n);
+                assert!(
+                    (f64::from(got[0]) - h).abs() < 2e-3 * h.abs().max(1.0),
+                    "band {b} sample {n}: the height {} against {h}",
+                    got[0]
+                );
+                assert!(
+                    (f64::from(got[2]) - m).abs() < 2e-3 * m.abs().max(1.0),
+                    "band {b} sample {n}: the motion {} against {m}",
+                    got[2]
+                );
+            }
+        }
+        // Off again: the frame before forgotten, so the next footprint's first call stands its own rows twice.
+        let _ = waves.block_rows(DQuat::IDENTITY, eye, 101.0, wind, None);
+        let again = waves.block_rows(DQuat::IDENTITY, eye, 102.0, wind, view);
+        assert_eq!(again[now..before], again[before..]);
     }
 
     /// Sample `n` of band `b`'s profile in the block `rows` whose profiles start at `profiles`, as the shader reads it:

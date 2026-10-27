@@ -74,7 +74,7 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("waves-cpu") {
-        let waves = vd_client::waves::WaveBands::new(HOME, 9.81);
+        let mut waves = vd_client::waves::WaveBands::new(HOME, 9.81);
         let started = std::time::Instant::now();
         let mut rows = 0;
         for f in 0..100 {
@@ -84,6 +84,12 @@ fn main() {
                     DVec3::new(6.0e6, 1.0e6, 2.0e6),
                     1.0e6 + f64::from(f) / 60.0,
                     DVec3::new(0.0, 0.0, 7.0),
+                    Some(vd_client::waves::MotionView {
+                        foot_per_m: vd_client::ladder_view::pixel_rad()
+                            * vd_client::waves::VERTEX_FOOT_PIXELS,
+                        least_per_m: vd_client::ladder_view::reference_pixel_rad()
+                            * vd_client::waves::MOTION_FLOOR_PIXELS,
+                    }),
                 )
                 .len();
         }

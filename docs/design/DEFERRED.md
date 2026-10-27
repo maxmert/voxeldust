@@ -10196,7 +10196,33 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   believability pictures; each picture is captioned "no far shadow" until it lands.
 - **THE WATER'S LOOK.** WHAT: one colour, `srgb(0.06, 0.24, 0.42)` (`client-render/src/terrain.rs:2034`), no depth,
   no foam, no shallow floor. WHEN: 8o (ruling W3: the waves and the current required).
-- **THE CLOUDS.** WHAT: none. WHEN: 18's state model, the weather list (ruling T3).
+- **THE CLOUDS.** 🟨 (rulings B131, B132, 2026-10-26: clouds first, as look; TAKRAM'S THREE-CLOUDS PORTED WHOLE (MIT), behind
+  `VD_CLOUDS=1` — K2 their textures, march, defaults and composite, the air's tables for the light; K4 their temporal
+  resolve (the grain gone); K3 their Beer shadow map, re-marched only where a cascade's square or the sun moved, read by the
+  clouds' march and by the sun's light on the ground and the sea (the vendored twelfth change). INTERIMS of K3: no shadow
+  resolve and no temporal jitter (their structured sampling stands still by itself); no filter at a low sun (their
+  `maxShadowFilterRadius`); no fade between cascades (a ring where the shadows soften at 27 and 54 km, if the look shows
+  it); no light shafts and no haze of their own (`lightShafts`, `haze`; our air draws its haze); the sky's light and the
+  environment's under an overcast, and a second sun, unshadowed. K5: the view from orbit (the air in front by the air's own
+  march; the sky's light by height and sun at every cloud; the step held inside a layer) and the weather on the planet's two
+  planes (no seam, no edge streaks). INTERIMS of K5: no cloud shadow from orbit (the map reaches 200 km round the eye); from
+  orbit takram's uniform weather reads as a speckle. B133: the shadows at every height (the map round the eye's foot, its
+  splits by the eye's height); C1 built (the record's version 2: each season's cover per cell by Sundqvist on the column's
+  saturation, RH_C 0.654 a named interim; the client's coverage table). INTERIMS of C1: THE LAW'S COVER IS FAR TOO LOW (the
+  column's saturation, not the cloud layer's humidity — the world reads nearly clear; the owner's word owed on the cure);
+  the year's mean (the season waits for the turning planet, WQ5); the high thin layer at takram's coverage; bilinear between
+  cells with no pole rule (CR8); the drawn cover is the weather's footprint (the shape's erosion makes the visible cloud
+  smaller). The C0 bench below is retired. Earlier (ruling B131; the plan
+  `docs/investigation/2026-10-26/clouds_first_slices.md`). BUILT: slice C0, THE BENCH, behind `VD_CLOUDS=1`
+  (`client-render/src/clouds.rs`, `clouds_march.wgsl`, `clouds_noise.wgsl`, `clouds_composite.wgsl`): one cumulus shell
+  1.5–4 km over the sea's sphere, the base Perlin–Worley noise built once on the card, the march (Wicked Engine's, MIT) at a
+  quarter of the display along unjittered rays, the light by the vendored air's tables, the droplets' extinction law and
+  phase function, eight octaves of multiple scattering, the air in front at the cloud's weighted depth, composited after the
+  reconstruction and the points pass. INTERIMS (each its slice): the cover is THE BENCH'S OWN SYNTHETIC FIELD (C1: the
+  planet's climate, the wind's record's version 2, WA2); no shadow map (C2); samples not on the planet's lattice (C3); no
+  history (C4); no detail octave, no mean-preserving filter, no orbit look (C5); the octaves' constants owe their path-traced
+  calibration (M-CLOUD-CAL); the composite blurs a cloud's edge against the ground over a quarter-display texel; a debug view
+  (`VD_CLOUDS_DEBUG=1`). WHEN: C1–C5 in order, after the owner sees C0's numbers (B131 item 4).
 - Built already, for the record: the blue haze with distance (8s) and the detail to the horizon (the ladder).
 
 ### D-TERRAIN-9 🟥 THE BELIEVABILITY DEFECTS FOUND 2026-09-24 — the dunes, the teeth, the water positions (ruling B6)
@@ -12238,6 +12264,21 @@ generation alone), so a body solves once per generation on a machine, not once p
       stands where the breaking waves' convergence is under the law's threshold now, with no trail of older foam behind a
       crest (stage B) — a memory needs the foam's history at each place. WHEN: (1) with the weather step, (2) the weather
       step, (3)–(5) with the water's volume (B129), (6) with (5).
+    - 🟨 THE WATER'S OWN SURFACE — THE TOP (ruling B130 item 3; B99 step 4; B129) — BUILT BEHIND `VD_WATER_TOP=1`
+      (2026-10-25, `docs/investigation/2026-10-25/water_top_build.md`): the top gap, the top box, the extractor's wet share
+      and the waterline vertex, the top's span, the client's build and split. INTERIMS: (1) OFF BY DEFAULT — the old sheet
+      on the floor's lattice draws the water until the flights (T7) and the owner's word (T8); (2) A COLUMN STATED DRY
+      BESIDE A WET ONE WHOSE GROUND STANDS UNDER THE WET ONE'S LEVEL draws a vertical face of water (the top is exact; the
+      shard's connection search never states that on its raster, a far rung's reader may) — looked for in the pictures and
+      flights; (3) HR5: the new functions carry unit tests (run 2026-10-25); the coverage gate not run (B74); (4) THE
+      WAVES' HEIGHT on the top's own vertices (B129) BUILT behind its own switch `VD_WAVE_HEIGHT=1` (2026-10-26, slice S5;
+      `vd_client::top::height_on`), OFF BY DEFAULT: +9 ms at the windy sea 10 m over the water (20.1 → 29.5 ms) with the
+      least motion a quarter of the screen's pixel (`waves::MOTION_FLOOR_PIXELS`) — the cure owed is the vertex's own sum
+      (each band's strongest directions in the vertex stage, the rest in the normals), measured against the look; its
+      tests: the motion against the 64-bit sum, the floor's drop under a quarter pixel, the reach bounding every vertex;
+      (5) T7's MOVING-EYE GATE NEVER FLEW
+      (2026-10-26): two far planets' first solves outlast its 9 000 s wait on generator 28 (B19's "every surfaced realm
+      solved"), the way to fly it the owner's choice. WHEN: T7–T8 with the owner's look.
     - 🟥 THE WAVES' TESTS (HR5): `vd_client::waves` holds five unit tests (the transform, a profile's variance and time,
       the block, the directions, the spread); the snapshot's `universe_seconds`, the sheet's wind vector and the
       shader's sum have none. The five RUN 2026-10-22 (5 of 5, the block's test on the packed rows). WHEN: with S2's owed
@@ -12763,7 +12804,10 @@ generation alone), so a body solves once per generation on a machine, not once p
   past two levels against 0.103 % for two forward runs, the same largest difference (18); the sea, the mid-altitude and
   the orbit stands within one level; on the window's path the sea within two runs of one build. Flights at 1 km/s on the
   window's path: no hole, the widest pop 20–22 levels against 18. TRIED AND TAKEN OUT: the shadows' bias along the
-  geometric normal from a normal prepass (unneeded; it made forward materials read the ground's normals). OWED: the
+  geometric normal from a normal prepass (unneeded; it made forward materials read the ground's normals); the deferred
+  stage's own output cut to what its fragment reads (15 numbers a detail-map vertex in place of 20; 2026-10-25, B130 item
+  2) — the same pictures (max one level) and NO measured gain (the deferred prepass's vertex work 6.05 / 6.17 ms against
+  6.54 / 5.90, alternating; the compiler drops the unread outputs itself). OWED: the
   owner's look in the window; the moving-eye gate (G-MOTION-TRUTH, G-MOTION-COVERAGE) and G-NO-STALL's reading on the
   owner's word (B74); a flight over the sea (the flight tool boards a hull, and the sea stand has none).
 - 🟥 **THE LAMPS' CLUSTERS UNDER A RENDER SIZE (2026-10-25, found building T3).** The clustered lights' lookup

@@ -3152,3 +3152,177 @@ chose:
 
 **Example.** Over the windy sea the walker at 30 m sees a few white flecks on the breaking crests of a flat sea; when the
 water's volume lands, the same crests rise and fall near the eye.
+
+## B130 (2026-10-25) — THE ONE GEOMETRY PASS IS THE WINDOW'S; THE ORDER KEPT: THE WATER'S VOLUME, THEN THE WEATHER
+On the speed step's recommendations after part eleven (commit it; cure the starved stand-in's crack now instead of with the
+send-ahead; build the one geometry pass, T3; a pass that draws only the stars a pixel shows), the owner: *"Do 1-4 please"*;
+on part twelve's numbers (the crack gone from the 20 km/s flights; the walker's stand's vertex work 17.5 → 13.4 ms and the
+sea stand's 12.8 → 9.1 ms on the window's path, the pictures within two runs of one build): *"Commit"*; on the next steps
+(the window's look — the owner is remote: *"can't do 1 myself"* —, the moving-eye gate, the deferred stage's outputs, and
+whether the clouds come now): *"Can you do 2-3"*, then, on the rulings' order (B35, B67, B99, B105, B129) and the weather
+design's open questions: *"I agree with your recommendation about the order, please proceed"*.
+
+1. **THE ONE GEOMETRY PASS IS THE WINDOW'S DEFAULT** under the reconstruction (amends B24 item 4's "MSAA stays the default
+   until D5/D14" for the window's path only, which B90 had already moved to the reconstruction; `VD_DEFERRED=0` turns it off
+   for a run; the capture keeps its reference defaults). The sea stays forward. The owner's look in the window stays owed.
+2. **THE MOVING-EYE GATE ON THE ONE GEOMETRY PASS** (G-MOTION-TRUTH, G-MOTION-COVERAGE, G-NO-STALL's reading; the owner's
+   word under B74) and **THE DEFERRED STAGE'S OUTPUTS CUT** (look-neutral: the same pictures, measured).
+3. **THE ORDER KEPT** (B35, B67, B99 item 4, B105, B129): this worktree's next step is THE WATER'S OWN VOLUME (B99 step 4:
+   the one-volume water fill, on the revision B105 ruled), which also carries the waves' height (B129). THE WEATHER STEP
+   comes after it and begins with its open questions (`docs/investigation/2026-10-08/weather_step_design.md` WQ1–WQ24 and
+   its SL6 asks WA1–WA3), not with code; the wind's research stays beside (B111, B113).
+
+**Example.** The owner flies the window after the commit: the ground drawn once, the sea forward under it; the next session
+opens the water's volume, and the clouds wait for it.
+
+## B131 (2026-10-26) — CLOUDS FIRST, PORTED FROM OPEN SOURCE; THE DESIGN'S DEFAULTS; THE CLOUDS' COST BENCHED FIRST
+On the water's own surface built (the top, behind `VD_WATER_TOP=1`; the waves' height on its vertices, behind its own
+switch), the moving-eye gate that never flew (two far planets' first solves outlast its wait), and the owner's wish
+(*"I really want to proceed with the game visuals and mechanics"*, then *"Ok, proceed please"*), the weather design's
+questions were checked against the rulings since 2026-10-08 (generator 27–28's climate answers WQ2 in substance and changes
+WQ1, WQ15, WQ17, WQ22, WA2; the design's wire numbers, frame and grid facts are stale). The owner chose:
+
+1. **CLOUDS FIRST** (amends the design's order, §10, which put the turning planet, WQ5, before any cloud): the clouds and
+   their shadows as LOOK, from the planet's own climate (generator 28's seasonal fields), drifting with the wind the shard
+   already ships; the climate's cloud fields cross ONCE PER SOLVE by the artifact's digest as the wind does (WA2: SL6 YES,
+   its bytes stated when built). Then the turning planet (WQ5, its own design with reviews), then the live storm list and its
+   lane (WA1, WA3).
+2. **THE CLOUDS PORTED FROM OPEN SOURCE** (WQ22; as B106 for the water): permissive (MIT/Apache) cloud renderers studied, the
+   proven method ported into our own drawing with notices, no plugin.
+3. **THE DESIGN'S RECOMMENDATIONS ACCEPTED** for WQ3 (snow drawn only, collision later), WQ6 (the HR4 fixture with the air
+   injected), WQ7 (the weather a closed form of a secret epoch and the tick), WQ8 (an OS-entropy seam for the epoch), WQ9 (the
+   named Earth constants list; Quaas 2012 for RH_c), WQ11 (a late list holds, then fades), WQ12 (clouds look only), WQ18
+   (stratocumulus decks), WQ20 (no drops without a helmet), WQ24 (the 72.65 h day, the 402-day year).
+4. **THE CLOUDS' COST BENCHED FIRST** (WQ17): a standalone bench measures the march before the build; the cheaper near
+   representation if the near pass is over its line; the owner sees the numbers before the build.
+
+**Example.** The walker on the coast at dusk sees a deck of stratocumulus drift in from the sea under the shipped wind, its
+shadows crossing the hills; the sun still stands where it stands today until the planet turns.
+
+## B132 (2026-10-26) — OUR OWN CLOUD ASSEMBLY STOPS; A COMPLETE PROVEN CLOUD RENDERER IS PORTED
+On slice C0 (a shell of noise: *"clouds are not really believable, as it's not as formations, but as a single carpet"*) and
+the first formations of C0b (cells of domes), the owner: *"Should we just take bevy [volumetric clouds] please? … What you
+have is absolutely not believable. Or bevy ones do not match our criteria? Maybe something else then can be ported?"*
+
+1. **NO MORE CLOUDS ASSEMBLED FROM PIECES**: the drawing is a COMPLETE, PROVEN volumetric cloud renderer ported whole
+   (amends B131 item 2's "the proven method ported into our own drawing": the renderer itself, not its parts re-derived).
+   Bevy 0.18 ships none (`VolumetricFog` is local fog volumes); the small Bevy cloud crates draw a sky box only (no
+   fly-through, no orbit) and fail the criteria.
+2. **THE CANDIDATE** (first recommended; SUPERSEDED the same day by item 4): mate-h's Bevy clouds,
+   branch `volumetric-clouds-nubis` of `mate-h/bevy` (MIT/Apache-2.0; Nubis³, built on the same atmosphere this tree
+   vendors, with its own path-traced reference), vendored beside the atmosphere and carried back from Bevy 0.20-dev to this
+   tree's 0.18; changed only where the rules force it — the cloud map round in the planet's frame (its own is flat), the
+   hand-over to the reconstruction, the orbit's look — with takram's globe mapping (MIT) as the reference for those.
+3. C0's code (`VD_CLOUDS=1`) stays a bench until the port replaces it; its findings (the cost by absence, the carpet, the
+   orbit's empty sky) are the port's checks.
+
+**Example.** The walker on the coast sees the same cumulus towers the Bevy clouds' own examples draw, standing on the
+planet's sphere instead of a flat map, and the same clouds from 6 km and from orbit.
+4. **TAKRAM'S THREE-CLOUDS IS PORTED** (2026-10-26, after its own published render over Fuji — cumulus fields, ground
+   shadows, cirrus over a true-scale globe — set beside mate-h's branch, which shows no picture of its result; the owner
+   first chose to port both and compare, then: *"Let's go with takram clouds"*): `takram-design-engineering/three-geospatial`
+   `packages/clouds` (MIT), its shaders carried into our own passes whole, its three.js glue replaced by Bevy's render graph,
+   its atmosphere calls read from the vendored air's tables; changed only where the rules force (its view from space, which
+   upstream marks as planned; our reconstruction; the planet's frame and climate as the weather's source in C1).
+
+## B133 (2026-10-26) — THE CLIMATE'S COVER MEASURED FIRST; CLOUD SHADOWS AT EVERY HEIGHT; THE ORBIT PICTURE IS THE BAR
+
+**Context.** Takram's clouds ported (K2–K5: the march, the temporal resolve, the Beer shadow map read by the ground's sun,
+the view from orbit, the weather on the planet's planes). From orbit the cover read as a uniform speckle (takram's weather
+repeats one pattern) and no cloud shadow reached past 200 km round the eye. C1's law could not be built as ruled: the
+design's "Quaas 2012 law of RH_c against the box size" is a vertical profile in the source, and the climate holds the
+column's saturation, not a layer's humidity. Three roads were offered: measure first (the column's humidity per climate
+cell and the cover the law gives, as a map, no world change), a layer humidity added to the climate, or the storm list
+first. The owner, with a reference render from orbit (cloud fields over a dark ocean and land, clear between them, lit and
+shaded, their shadows on the ground, the limb's glow, the sun low): *"Agree with the proposal, proceed. Now uniformly
+covered by clouds doesn't look believable. Also shadows should be present on all levels. We need this quality like on the
+attached image or better"*.
+
+1. **C1 MEASURED FIRST** (the recommended road): the home planet's column saturation per climate cell and the cover the
+   Sundqvist law gives with the sources' RH_c, as a map, no world change; then C1 built on what the map shows (the cover
+   from the climate, never a uniform field).
+2. **CLOUD SHADOWS AT EVERY HEIGHT**: on foot, in flight and from orbit the clouds' shadows lie on the ground and the sea
+   and the clouds shade one another; the map's reach and its texel follow the eye's height (no 200 km edge).
+3. **THE BAR IS THE OWNER'S ORBIT PICTURE (kept outside the repo) OR BETTER**: cloud fields with clear ground between them,
+   lit tops and shaded sides, shadows, the air's glow at the limb — the look judged against it.
+
+**Example.** From 400 km the deserts read clear and the rain belts clouded, each cloud field's shadow lying beside it on
+the plain, and the same fields from 6 km as the walker's sky.
+
+## B134 (2026-10-27) — THE CLOUD LAYER'S HUMIDITY BY THE BULK LAW, MEASURED FIRST; TAKRAM'S COVER UNTIL THE CURE
+
+**Context.** C1 built end to end on the ruled law (Sundqvist on the climate's column saturation, RH_c 0.654 named): the
+world read nearly clear (18 % of the globe, the land 6 %); Earth's low cover at a column saturation near 0.55 would need
+RH_c below nought — the column is far drier than the layer the clouds form in. Offered: the near-surface humidity from the
+climate's own evaporation, wind and temperature by the bulk aerodynamic law (one named Earth constant, the moisture transfer
+coefficient), measured first; the storm list first; or both. And which cover the bench shows meanwhile.
+
+1. **THE BULK LAW, MEASURED FIRST** (the owner: "Bulk law, measured first (Recommended)"): the cloud layer's humidity from the
+   climate's own fields by the bulk aerodynamic law, the cover law on it, a map and its numbers before the build.
+2. **TAKRAM'S UNIFORM COVER UNTIL THE CURE** (the owner: "Takram's uniform cover (Recommended)"): `VD_CLOUDS=1` draws takram's
+   one coverage; the climate's cover behind its own switch until the cure lands.
+
+**Example.** The trade-wind sea, its air near the surface at about three quarters of saturation by the bulk law, holds a
+broken field of small cumulus where the column's law held none.
+
+## B135 (2026-10-27) — THE TURNING PLANET FIRST, IN B131'S ORDER
+
+**Context.** B134's bulk law measured: read backward on the climate's evaporation (Priestley–Taylor's, energy-limited, not
+tied to its winds) it gives the tropical seas no humidity — the sea's median 0.39, a third of the cell-seasons asking more
+than the air can give, the cover inverted (the land 41 %, the sea 16 %); and the climate carries two humidities that
+disagree (0.8 in its moist energy, ~0.55 of saturation in its vapour). Offered: the storm list next (amending B131's order),
+the climate's humidity made one first (a world change), or the turning planet first as B131 ordered. The owner: *"Turning
+planet first (B131 order)"*.
+
+1. **THE TURNING PLANET NEXT** (the weather design §5.3, WQ5), then the live storm list; takram's uniform cover stays the
+   interim (B134 item 2); the cloud layer's humidity stays open, registered.
+
+**Example.** The sun crosses the home planet's sky in about 72.65 h and the clouds' light and shadows follow it, before any
+storm moves.
+
+## B136 (2026-10-27) — THE STAR SYSTEM AUTHORS EVERY CHILD'S PLACEMENT AND SPIN; ITS WHOLE PHYSICS GENERIC, NOT A SIM
+
+**Context.** WQ5 (the weather design §5.3) offered (a) the planet's frame turns, its physics taking the spin rate and pole
+from its own charter and counting its turning angle from its own origin, or (b) the frame inertial and the ground turning
+inside it by the planet's own charter; and asked whether the planet counting its own turning angle falls under SL1 clause 3.
+The owner: *"Read the ground laws before any implementation. Planet realm/shard doesn't know anything about its position.
+Only star system realm sets the spin and position. So we don't do the steam, we should implement whole star system physics
+now, generic, as we don't build sims"*; on SL1 clause 3: *"Forbidden"*.
+
+1. **THE PLANET NEVER COUNTS ITS OWN SPIN OR ANGLE** (SL1 clause 3 read as forbidding it): WQ5's roads (a) and (b) as
+   offered are refused — each had the planet derive its own turning from its charter.
+2. **THE STAR SYSTEM REALM SETS ITS CHILDREN'S POSITION AND SPIN** (SL1 clause 1: the parent is the only writer): the
+   spin is part of the placement the parent authors and may state (SL1 clause 2), as the position is.
+3. **THE WHOLE STAR SYSTEM'S PHYSICS NOW, GENERIC** ("we don't build sims"): one machinery that authors every child's
+   placement — position and turning — for any kind of child (a planet, a moon, a station, a ship), not a special spin for the
+   home planet; designed after reading the ground laws, before any implementation.
+
+**Example.** The star system realm turns the home planet once in 72.11 h (its sidereal day; the sun crosses its sky once in
+72.65 h) about the pole it authors, as it moves the planet along its orbit; the planet's shard never names its own angle,
+and the sun crosses the sky because the parent says where the planet faces.
+
+## B137 (2026-10-27) — THE STAR SYSTEM'S PHYSICS: THE FOUR ANSWERS
+
+**Context.** The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 2, two adversarial reviews
+answered: the ground laws, the code and the physics) asked four questions.
+
+1. **Q1 — THE SPIN RATE** (the owner: *"It's ok to read it from the parent, but not generate or apply by itself"*): the
+   planet's own physics may READ its spin rate FROM ITS PARENT — the angular velocity in the placement the parent authored
+   and told it (SL1 clause 2) — for the turning frame's two terms; it never GENERATES the rate (never from its own charter or
+   seed) and never APPLIES a spin to itself (its facing is the parent's, always).
+2. **Q2 — THE MOONS** (*"Star system authors them (Recommended)"*): the star system authors every generated body, a moon's
+   Kepler about its planet's closed-form position; the moon becomes the planet's realm sibling; a PRIMARY relation kept
+   apart from the realm parent keeps every charter byte-identical (the home tilt 55° stays); the planet's realm shrinks
+   inside its moons' orbits; the tides inside the planet wait for a later statement (registered).
+3. **Q3 — THE WEATHER'S SEASON AND HOUR** (*"Read its told placement (Recommended)"*): the weather reads the placement its
+   parent told it, through a NEW DOWN ARM — **SL6 YES**: the placement the parent authored (position, velocity, facing,
+   spin, instant), parent → child, per tick to a running child only, built with D-SL1-2's three fences (a stale reading is
+   refused and the weather holds, said aloud); used only by the weather, the melt, the light and (Q1) the turning frame's
+   terms; never passed on (one hop).
+4. **Q5 — THE CENTRIFUGAL ON A SPHERE** (*"Sphere as the level (Recommended)"*): the sphere stands for the equipotential —
+   the effective gravity is normal to the ground, the centrifugal's sideways part folded away (a stated approximation,
+   consistent with the spherical sea).
+
+**Example.** A hull in a low orbit over the home planet keeps its orbit under the Coriolis and centrifugal terms its
+planet's physics computes from the angular velocity the star system told the planet; the planet never names its own rate
+or angle; the moon, now the star system's child, keeps its orbit about the planet and the planet keeps its 55° tilt.

@@ -240,6 +240,10 @@ pub struct SeaSheet {
     /// ★ The quarter of the ground vertex each sheet vertex stands on ([`ChunkGeometry::quarters`]): the sea stands and
     /// sinks with its ground.
     pub quarters: Vec<u8>,
+    /// ★ THE WET SHARE of each point (the water's own surface, `crate::top`): 255 on the water, less across the shore's
+    /// one cell, where the water's look gives way to the floor's; the sheet on the ground's triangles is water at every
+    /// point (255).
+    pub share: Vec<u8>,
 }
 
 /// The widest angle between a vertex's narrowed radial and the exact one: `f32`'s own rounding,
@@ -671,6 +675,9 @@ impl ParentMesh {
         let samples = sample_box_in(body, field, key, &column)?;
         // The parent's surface with its sealed hollows as rock, as the drawn chunk reads its own.
         let samples = sealed_hollows(body, &samples).unwrap_or(samples);
+        // ★ ON THE TOP (`crate::top`): a finer piece's water morphs onto this piece's water, its dry ground under a lake
+        // of this rung onto that lake's level.
+        let samples = crate::top::top_of(body, artifact, &samples).unwrap_or(samples);
         Some(ParentMesh::of_sealed(body, key, (rough, coarse), &samples))
     }
 
@@ -1813,7 +1820,7 @@ pub(crate) fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
 /// The coarser surface along a direction, for a vertex with no parent triangle on its radial: the
 /// artifact's field at that rung (`None` where the field holds no row there), or the recipe's own
 /// relief without an artifact.
-fn coarser_field_m(
+pub(crate) fn coarser_field_m(
     body: &BodyDefinition,
     artifact: Option<&ArtifactCache>,
     dir: [f64; 3],
@@ -2016,10 +2023,18 @@ pub fn geometry_from_thin(
 ) -> Option<ChunkGeometry> {
     // The drawn mesh reads the box with its sealed hollows as rock (see [`sealed_hollows`]).
     let sealed = sealed_hollows(body, samples);
-    let samples = sealed.as_ref().unwrap_or(samples);
+    let ground = sealed.as_ref().unwrap_or(samples);
+    // ★ THE WATER'S OWN SURFACE (`crate::top`, `VD_WATER_TOP=1`): the box's top under its columns' water, where any holds
+    // water — the ground where dry, the water's level where wet, one vertex at the waterline.
+    let top = crate::top::top_of(body, artifact, ground);
+    let samples = top.as_ref().unwrap_or(ground);
     // ★ AND ITS FINER PIECES' PARENT MESH, made from the same box ([`ParentCache::deposit`]).
     deposit_parent(body, artifact, realm, key, samples, parents);
-    let mesh = extract(samples);
+    let (mesh, shares) = if top.is_some() {
+        vd_terrain::extract::extract_top(samples, ground)
+    } else {
+        (extract(samples), Vec::new())
+    };
     let half = (CHUNK_EDGE / 2) as i16 * vd_terrain::VERTEX_QUANTUM as i16;
     let origin = vertex_position_m(body, samples, [half, half, half]);
     let origin_m = [origin[0], origin[1], origin[2]];
@@ -2220,16 +2235,32 @@ pub fn geometry_from_thin(
     };
     // ★ THE SEA AGAIN (rulings B105 Q10, B106; slice S1): its sheet on the ground's own triangles, and the sea floor no
     // ray can reach under it left out of the drawn ground (B22 drew every ground triangle; the dry sea floor showed).
-    let (mut sea, ground_triangles, dry, sheet_of) = sea_sheet_with(
-        body,
-        artifact,
-        key,
-        &mesh.triangles,
-        (&ground_dirs, &ground_r, &morph),
-        (&surface, &heights, &quarters),
-        origin_m,
-        own_water.as_deref(),
-    );
+    let (mut sea, ground_triangles, dry, sheet_of) = match (top.is_some(), artifact) {
+        // ★ ON THE TOP (`crate::top`): the ground's triangles where a vertex is dry, the water's sheet on the top's own
+        // vertices for every other (wet or on the waterline at all three).
+        (true, Some(artifact)) => {
+            let (sea, ground_triangles, sheet_of) = crate::top::top_sheet(
+                body,
+                artifact,
+                key,
+                (&mesh, &shares, ground),
+                &vertices,
+                (&ground_dirs, &ground_r, &morph),
+                (&surface, &heights, &quarters),
+            );
+            (sea, ground_triangles, false, sheet_of)
+        }
+        _ => sea_sheet_with(
+            body,
+            artifact,
+            key,
+            &mesh.triangles,
+            (&ground_dirs, &ground_r, &morph),
+            (&surface, &heights, &quarters),
+            origin_m,
+            own_water.as_deref(),
+        ),
+    };
     // ★ THE FLAT GROUND THINNED (ruling B127, `crate::thin`): the drawn triangles over flat ground re-fanned within a
     // sixteenth of a cell of the extracted surface and of its morph — every seam, quarter line, coast, sea floor and change
     // of rock or water kept (`thin_locks`); the sea floor no ray reaches stays at the list's end. Rung 0 draws no detail
@@ -2407,6 +2438,17 @@ fn thin_sheet(
             locked[b] |= held;
         }
     }
+    // ★ THE WAVES' HEIGHT (slice S5): on the water's own surface the waves move each vertex by up to
+    // `waves::sea_motion_m` (its wind's sea); a vertex they move by more than the fold's own tolerance stays, so no folded
+    // triangle spans a wave it would draw flat: under a 7 m/s wind (1.65 m) rungs 0–4 (cells to 16 m) keep every vertex.
+    let tolerance =
+        f64::from(vd_seed::ladder::cell_m(rung)) * f64::from(crate::thin::THIN_TOLERANCE_CELLS);
+    if crate::top::height_on() {
+        for (lock, w) in locked.iter_mut().zip(&sea.wind) {
+            let speed = f64::from(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+            *lock |= crate::waves::sea_motion_m(g_m_s2, speed) > tolerance;
+        }
+    }
     let targets: Vec<[f32; 3]> = sea
         .vertices
         .iter()
@@ -2419,7 +2461,7 @@ fn thin_sheet(
         &sea.vertices,
         &targets,
         &locked,
-        vd_seed::ladder::cell_m(rung) as f32 * crate::thin::THIN_TOLERANCE_CELLS,
+        tolerance as f32,
     );
     sea.drop_unused_vertices();
 }
@@ -2864,6 +2906,7 @@ fn sea_sheet_with(
                 let (speed, vector) = wind(d);
                 sheet.slope_var.push(cox_munk_slope_var(speed));
                 sheet.wind.push(vector.as_vec3().to_array());
+                sheet.share.push(u8::MAX);
             }
             ids[k] = index[g];
         }
@@ -2906,7 +2949,7 @@ pub fn sea_wind_at(
 /// reading of the year's wind over the climate cells around it (`vd_terrain::seasons::grid::ClimateGrid::reading`, the
 /// longitude wrapped, no cell edge drawn), the vector's direction from the mean wind east and north and its length the
 /// mean speed (a monsoon that turns keeps its speed). Nought, and no direction, with no wind.
-fn sea_wind_reader(
+pub(crate) fn sea_wind_reader(
     wind: Option<&vd_terrain::sea_wind::SeaWind>,
 ) -> impl Fn(vd_core::glam::DVec3) -> (f64, vd_core::glam::DVec3) + '_ {
     use vd_core::glam::DVec3;
@@ -2948,6 +2991,7 @@ impl SeaSheet {
         keep_mapped(&mut self.slope_var, &map);
         keep_mapped(&mut self.wind, &map);
         keep_mapped(&mut self.quarters, &map);
+        keep_mapped(&mut self.share, &map);
         renumber(&mut self.triangles, &map);
     }
 }
@@ -4141,7 +4185,9 @@ impl ChunkLane {
                 self.unthinned.insert((ready.realm, ready.geometry.key));
             }
             self.waiting_at.remove(&(ready.realm, ready.geometry.key));
-            if ready.geometry.triangles.is_empty() {
+            // A piece is empty when it draws nothing: under the water's own surface (`crate::top`) a piece of open water
+            // holds the water's triangles and no ground's.
+            if ready.geometry.triangles.is_empty() & ready.geometry.sea.triangles.is_empty() {
                 self.counters.empty_chunks += 1;
                 self.empty_resident.insert(
                     (ready.realm, ready.geometry.key),
@@ -4701,6 +4747,8 @@ mod tests {
             east_cms: vec![0; 8],
             north_cms: vec![0; 8],
             speed_cms: vec![speed_cms; 8],
+            seasons: 0,
+            cover: Vec::new(),
         }
     }
 
@@ -5088,6 +5136,7 @@ mod tests {
             bounds: ([0.0; 3], [0.0; 3]),
             floor_cut: 0,
             quarters: vec![],
+            share: vec![],
         };
         assert_eq!(
             sea_bounds(&sheet, 2.0, 5.0),

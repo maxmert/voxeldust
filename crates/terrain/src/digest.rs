@@ -319,7 +319,12 @@ pub fn surface_column(body: &BodyDefinition, face: Face, rung: u8, x: i32, y: i3
         }
         i += 1;
     }
-    span_of(body, rung, &heights, column_bound(body, rung))
+    span_of(
+        body,
+        rung,
+        &heights,
+        &[column_bound(body, rung); COLUMN_SAMPLES],
+    )
 }
 
 /// ★ THE SPAN ON THE ARTIFACT'S FIELD (2026-09-20, the owner's coast flight: *"the water shores'
@@ -354,6 +359,30 @@ pub fn surface_column_field(
     x: i32,
     y: i32,
 ) -> Option<ColumnSpan> {
+    surface_column_over(body, field, (face, rung, x, y), &[Gi::ZERO; COLUMN_SAMPLES])
+}
+
+/// ★ THE SPAN OF A COLUMN'S TOP (the water's own surface; the build plan
+/// `docs/investigation/2026-10-25/water_top_build.md` step T4): [`surface_column_field`] with each sample's height the
+/// higher of its ground and its water — `levels` the samples' water radii (`crate::lattice::water_level`; nought for a
+/// dry sample) in the grid's own order — so a column asks for the chunks that hold its TOP: over deep water the water's
+/// level alone, never the floor under it (the one-volume design §1.3). Every water nought is the ground's own span.
+#[must_use]
+pub fn surface_column_top(
+    body: &BodyDefinition,
+    field: &dyn crate::artifact::ZField,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    levels: &[Gi; COLUMN_SAMPLES],
+) -> Option<ColumnSpan> {
+    surface_column_over(body, field, (face, rung, x, y), levels)
+}
+
+fn surface_column_over(
+    body: &BodyDefinition,
+    field: &dyn crate::artifact::ZField,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    levels: &[Gi; COLUMN_SAMPLES],
+) -> Option<ColumnSpan> {
     let lattice = body.macro_lattice()?.coarser(field.level())?;
     let edge = crate::chunk::CHUNK_EDGE as i32;
     let key = ChunkKey {
@@ -376,23 +405,32 @@ pub fn surface_column_field(
         n_cells,
     };
     let step = (edge - 1) >> SAMPLE_GAPS_LOG2;
-    let mut heights = [Gi::ZERO; COLUMN_SAMPLES];
+    let mut ground = [Gi::ZERO; COLUMN_SAMPLES];
     let mut i = 0;
     while i < COLUMN_SAMPLES_PER_EDGE {
         let mut j = 0;
         while j < COLUMN_SAMPLES_PER_EDGE {
-            heights[(i * COLUMN_SAMPLES_PER_EDGE + j) as usize] =
-                read.column(i * step, j * step)?.h;
+            ground[(i * COLUMN_SAMPLES_PER_EDGE + j) as usize] = read.column(i * step, j * step)?.h;
             j += 1;
         }
         i += 1;
     }
-    Some(span_of(
-        body,
-        rung,
-        &heights,
-        column_bound(body, rung) + field_step(&heights),
-    ))
+    // ★ THE BOUND IS THE GROUND'S (the water's own surface, step T4): a sample whose water stands over its ground is the
+    // water's level, exact, and asks no margin; a dry sample keeps the ground's bound, its field's own step read on the
+    // ground alone. MEASURED before (2026-10-25, the sea stand on the top): the ground's margin under a flat sea asked
+    // 2 865 more pieces that held no surface (958 → 3 823 empty).
+    let bound = column_bound(body, rung) + field_step(&ground);
+    let mut heights = [Gi::ZERO; COLUMN_SAMPLES];
+    let mut bounds = [bound; COLUMN_SAMPLES];
+    let mut at = 0;
+    while at < COLUMN_SAMPLES {
+        heights[at] = greater(ground[at], levels[at]);
+        if levels[at] > ground[at] {
+            bounds[at] = Gi::ZERO;
+        }
+        at += 1;
+    }
+    Some(span_of(body, rung, &heights, &bounds))
 }
 
 /// The field's own step: the widest height difference between two neighbouring samples of the
@@ -427,7 +465,7 @@ fn span_of(
     body: &BodyDefinition,
     rung: u8,
     heights: &[Gi; COLUMN_SAMPLES],
-    bound: Gi,
+    bounds: &[Gi; COLUMN_SAMPLES],
 ) -> ColumnSpan {
     let edge = crate::chunk::CHUNK_EDGE as i32;
     let floor = i64::from(body.ladder.floor_m);
@@ -437,11 +475,14 @@ fn span_of(
     let mut hi = i32::MIN;
     let mut low = Gi::ZERO;
     let mut high = Gi::ZERO;
+    let mut widest = Gi::ZERO;
     let mut i = 0;
     while i < COLUMN_SAMPLES_PER_EDGE {
         let mut j = 0;
         while j < COLUMN_SAMPLES_PER_EDGE {
             let h = heights[(i * COLUMN_SAMPLES_PER_EDGE + j) as usize];
+            let bound = bounds[(i * COLUMN_SAMPLES_PER_EDGE + j) as usize];
+            widest = greater(widest, bound);
             // One cell of margin at the bottom: the extractor gives an edge to the chunk that owns
             // its LOWER cell, so a crossing of a chunk's bottom boundary edge is drawn by the chunk
             // BELOW it; a surface whose low bound lands in a chunk's first cell may cross exactly
@@ -483,7 +524,7 @@ fn span_of(
         hi: hi.clamp(0, top),
         sampled_low_m: metres_of_q28(low),
         sampled_high_m: metres_of_q28(high),
-        peak_m: metres_of_q28(high + bound + dropped),
+        peak_m: metres_of_q28(high + widest + dropped),
     }
 }
 
@@ -922,6 +963,29 @@ mod tests {
                 assert!(span.sampled_low_m >= metres_of_q28(columns.lowest) - 0.001);
                 let recipe = surface_column(&moon, Face::PosZ, rung, x, y);
                 differ += i32::from((recipe.lo, recipe.hi) != (span.lo, span.hi));
+                // ★ THE TOP'S SPAN: every sample dry is the ground's own; a water over every sample, a cell over the
+                // highest ground, lifts the span to the water's level — its low end no lower, its high end the level's.
+                let place = (Face::PosZ, rung, x, y);
+                assert_eq!(
+                    surface_column_top(&moon, field, place, &[Gi::ZERO; COLUMN_SAMPLES]),
+                    Some(span)
+                );
+                let level_m = metres_floor(columns.highest) + (1i64 << rung);
+                let level = crate::lattice::water_level(level_m * STEPS_PER_M);
+                let top = surface_column_top(&moon, field, place, &[level; COLUMN_SAMPLES])
+                    .expect("a span");
+                assert!(
+                    (top.lo >= span.lo) & (top.hi >= span.hi),
+                    "{top:?} over {span:?}"
+                );
+                assert!(
+                    i64::from(top.hi) >= slice(level),
+                    "{top:?} reaches {level_m}"
+                );
+                assert!(
+                    top.sampled_low_m >= metres_of_q28(columns.highest),
+                    "{top:?}"
+                );
             }
         }
         assert!(differ > 0, "the artifact moved no column's slices");

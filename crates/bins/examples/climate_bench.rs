@@ -31,6 +31,15 @@
 //!   and the shape in `OUT_DIR/<tag>_meta.txt`; the cells' closure by row as `OUT_DIR/<tag>_rows.f32` (seasons × 5 × rows:
 //!   the energy transport W, the gross moist stability J/kg, the moist energy J/kg, the mass flux kg/s, the cells' share;
 //!   then the seasons' rising branch's sines), for an outside reading against ExoPlaSim's home run and NCEP's Earth.
+//! - `chain-cover FILE.art OUT_DIR [THREADS]`: THE CLOUDS' HUMIDITY (C1, ruling B133: measured first): the game's seasons
+//!   chain from a cold state on a stored home-planet world, each climate cell's COLUMN SATURATION (the column's water over
+//!   its saturated column, `r`), its year's mean and its seasons' spread, over the sea and the land and by latitude; and the
+//!   cover Sundqvist, Berge & Kristjánsson 1989 give it, `C = 1 − √((1 − r)/(1 − RH_c))`, read at the RH_c values the
+//!   sources give (a reading, never a choice): the maps `OUT_DIR/home_saturation.png`, `OUT_DIR/home_cover_<RHc>.png`.
+//!   ★ AND THE BULK LAW (ruling B134): each cell's near-surface humidity from its season's evaporation `E`, wind `U` and
+//!   temperature `T` by the bulk aerodynamic law `E = ρ·C_E·U·(q_s − q)` (C_E Large & Pond 1982's neutral 10 m value,
+//!   named), the cover on it, the calm cells (where the law asks more than the air can give), the maps
+//!   `OUT_DIR/home_bulk_rh.png` and `OUT_DIR/home_bulk_cover.png`.
 //! - `earth-s1 DIR [ROWS]`: THE ENERGY BALANCE AND THE RAIN BELT on Earth's charter over Earth's land and sea (S1): the
 //!   periodic year of `vd_terrain::seasons::balance` on the climate grid (ROWS latitude bands, 90 by default), its cost,
 //!   the zonal temperatures by season, a continental swing, and the energy-flux equator by month beside GPCP's zonal
@@ -1599,6 +1608,283 @@ fn chain_fixed(art: &str, threads: usize) {
 }
 
 /// ★ THE SEA'S WIND by season and part (the mode `chain-winds`).
+/// The RH_c values the cover is read at (C1's reading): Wang et al. 2022's refit of Quaas 2012's form at 850 hPa in the
+/// inner tropics and the subtropics (the two zones whose coefficients read cleanly), and the classic ECHAM profile's value
+/// there (Lohmann & Roeckner 1996).
+const COVER_RH_C: [f64; 3] = [0.556, 0.654, 0.816];
+
+/// ★ THE MOISTURE TRANSFER COEFFICIENT (the Dalton number) at 10 m over the sea in neutral air, Large & Pond 1982 (J. Phys.
+/// Oceanogr. 12, 464–482): a named Earth calibration for the bulk law's reading (B134).
+const DALTON: f64 = 1.15e-3;
+
+/// ★ C1'S MEASUREMENT: the column saturation of the home planet's climate and the cover the Sundqvist law gives it.
+fn chain_cover(world: &str, out: &Path, threads: usize) {
+    std::fs::create_dir_all(out).expect("the output folder");
+    let body = home_planet();
+    let fine = MacroLattice::of(&body).expect("the home planet's lattice");
+    let steps = vd_terrain::solve::Z_STEPS_PER_M;
+    let a = vd_bins::artifact_file::read(world).expect("the world reads");
+    let z: Vec<i32> = a.rows.iter().map(|r| i32::from(r.z_m) * steps).collect();
+    let ocean: Vec<bool> = a
+        .rows
+        .iter()
+        .map(|r| {
+            (r.receiver_facies >> vd_terrain::artifact::FACIES_SHIFT)
+                & vd_terrain::solve::FACIES_SEA
+                != 0
+        })
+        .collect();
+    let sea = vd_terrain::climate::SeaView {
+        level: i32::from(a.sea_m) * steps,
+        ocean: &ocean,
+    };
+    let words = vd_terrain::home::home_solve_words();
+    let mut state = vd_terrain::seasons::chain::SeasonState::new(&fine, threads);
+    let clock = std::time::Instant::now();
+    let _ = vd_terrain::seasons::chain::seasonal_climate(
+        &body,
+        &fine,
+        &words,
+        &z,
+        Some(sea),
+        threads,
+        &mut state,
+    );
+    println!(
+        "the chain in {:.0} s, the spin-up {:?}",
+        clock.elapsed().as_secs_f64(),
+        state.last_spin
+    );
+    let grid = ClimateGrid::new(
+        Gf::from_f64(body.ladder().radius_m()),
+        vd_terrain::seasons::chain::CLIMATE_ROWS,
+    );
+    let share: Vec<f64> = sea_share(&fine, &grid, &ocean)
+        .iter()
+        .map(|g| g.to_f64())
+        .collect();
+    let seasons = &state.last_season_saturation;
+    let n = grid.len();
+    let year: Vec<f64> = (0..n)
+        .map(|c| seasons.iter().map(|s| s[c].to_f64()).sum::<f64>() / seasons.len() as f64)
+        .collect();
+    let spread: Vec<f64> = (0..n)
+        .map(|c| {
+            let (lo, hi) = seasons.iter().fold((f64::MAX, f64::MIN), |(lo, hi), s| {
+                (lo.min(s[c].to_f64()), hi.max(s[c].to_f64()))
+            });
+            hi - lo
+        })
+        .collect();
+    let area = |c: usize| grid.area[grid.row(c)].to_f64();
+    // Area-weighted quantiles of a reading over the cells `keep` holds.
+    let quantiles = |v: &[f64], keep: &dyn Fn(usize) -> bool| -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = (0..n)
+            .filter(|&c| keep(c))
+            .map(|c| (v[c], area(c)))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * total {
+                        return x;
+                    }
+                }
+                xs.last().map_or(0.0, |x| x.0)
+            })
+            .collect()
+    };
+    let sea_cell = |c: usize| share[c] > 0.5;
+    let land_cell = |c: usize| share[c] <= 0.5;
+    println!(
+        "seasons {}; the year's column saturation, quantiles 5/25/50/75/95 %: sea {:.3?}, land {:.3?}; the seasons' spread: \
+         sea {:.3?}, land {:.3?}",
+        seasons.len(),
+        quantiles(&year, &sea_cell),
+        quantiles(&year, &land_cell),
+        quantiles(&spread, &sea_cell),
+        quantiles(&spread, &land_cell)
+    );
+    // The zonal mean by 10° bands.
+    for band in 0..18 {
+        let (lo, hi) = (
+            -90.0 + 10.0 * f64::from(band),
+            -80.0 + 10.0 * f64::from(band),
+        );
+        let (mut sum, mut w) = (0.0, 0.0);
+        for c in 0..n {
+            let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+            if lat >= lo && lat < hi {
+                sum += year[c] * area(c);
+                w += area(c);
+            }
+        }
+        println!("  {lo:>4}..{hi:>4}°: r {:.3}", sum / w.max(1e-9));
+    }
+    let cell_at = |lat: f64, lon: f64| -> usize {
+        let r = (((lat + 90.0) / 180.0 * grid.rows as f64) as usize).min(grid.rows - 1);
+        let col = ((lon / 360.0 * grid.cols as f64) as usize).min(grid.cols - 1);
+        r * grid.cols + col
+    };
+    let grey = |x: f64| {
+        let v = (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [v, v, v]
+    };
+    map_png(
+        &out.join("home_saturation.png"),
+        &|lat, lon| year[cell_at(lat, lon)],
+        &grey,
+    );
+    // The coast as a faint line on the cover maps: the land share's half.
+    for rh_c in COVER_RH_C {
+        let cover: Vec<f64> = (0..n)
+            .map(|c| {
+                seasons
+                    .iter()
+                    .map(|s| {
+                        let r = s[c].to_f64();
+                        if r > rh_c {
+                            1.0 - ((1.0 - r) / (1.0 - rh_c)).max(0.0).sqrt()
+                        } else {
+                            0.0
+                        }
+                    })
+                    .sum::<f64>()
+                    / seasons.len() as f64
+            })
+            .collect();
+        let mean = |keep: &dyn Fn(usize) -> bool| {
+            let (mut s, mut w) = (0.0, 0.0);
+            for c in (0..n).filter(|&c| keep(c)) {
+                s += cover[c] * area(c);
+                w += area(c);
+            }
+            s / w.max(1e-9)
+        };
+        println!(
+            "RH_c {rh_c:.3}: the year's cover, mean {:.3} (sea {:.3}, land {:.3}); quantiles over all {:.3?}",
+            mean(&|_| true),
+            mean(&sea_cell),
+            mean(&land_cell),
+            quantiles(&cover, &|_| true)
+        );
+        map_png(
+            &out.join(format!("home_cover_{rh_c:.3}.png")),
+            &|lat, lon| {
+                let c = cell_at(lat, lon);
+                cover[c] + if share[c] <= 0.5 { 1000.0 } else { 0.0 }
+            },
+            &|x| {
+                let land = x >= 1000.0;
+                let v = (x - if land { 1000.0 } else { 0.0 }).clamp(0.0, 1.0);
+                // The cover white over the ground: the sea dark blue, the land brown.
+                let base = if land {
+                    [110.0, 85.0, 60.0]
+                } else {
+                    [20.0, 40.0, 80.0]
+                };
+                base.map(|b| (b + (255.0 - b) * v).round() as u8)
+            },
+        );
+    }
+    // ★ THE BULK LAW (B134): the near-surface humidity each season from the evaporation, the wind and the temperature.
+    let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
+    let p = bw.p_surf_pa.to_f64();
+    let eps = bw.eps.to_f64();
+    let r_air = eps * vd_terrain::seasons::vapour::R_VAPOUR;
+    let airs = &state.last_season_air;
+    let (mut calm, mut cells) = (0usize, 0usize);
+    let mut bulk_rh = vec![0.0f64; n];
+    let mut bulk_cover = vec![0.0f64; n];
+    for air in airs {
+        for c in 0..n {
+            let t = air.t_k[c].to_f64();
+            let u = air.speed_m_s[c].to_f64();
+            let e = air.evaporation[c].to_f64();
+            let es = vd_terrain::climate::saturation_vapour_pa(air.t_k[c]).to_f64();
+            let qs = eps * es / (p - (1.0 - eps) * es);
+            let rho = p / (r_air * t);
+            let deficit = if u > 0.0 {
+                e / (rho * DALTON * u)
+            } else {
+                f64::INFINITY
+            };
+            let q = qs - deficit;
+            cells += 1;
+            if q < 0.0 {
+                calm += 1;
+            }
+            let rh = (q / qs).clamp(0.0, 1.0);
+            bulk_rh[c] += rh / airs.len() as f64;
+            let cover = vd_terrain::seasons::cover::cover_of(Gf::from_f64(rh)).to_f64();
+            bulk_cover[c] += cover / airs.len() as f64;
+        }
+    }
+    let mean = |v: &[f64], keep: &dyn Fn(usize) -> bool| {
+        let (mut s, mut w) = (0.0, 0.0);
+        for c in (0..n).filter(|&c| keep(c)) {
+            s += v[c] * area(c);
+            w += area(c);
+        }
+        s / w.max(1e-9)
+    };
+    println!(
+        "THE BULK LAW (C_E {DALTON}): the near-surface humidity, quantiles 5/25/50/75/95 %: sea {:.3?}, land {:.3?}; \
+         the calm cells-seasons (the law asks more than the air holds) {calm} of {cells}",
+        quantiles(&bulk_rh, &sea_cell),
+        quantiles(&bulk_rh, &land_cell)
+    );
+    println!(
+        "  its cover at RH_c {:.3}: mean {:.3} (sea {:.3}, land {:.3})",
+        vd_terrain::seasons::cover::RH_C,
+        mean(&bulk_cover, &|_| true),
+        mean(&bulk_cover, &sea_cell),
+        mean(&bulk_cover, &land_cell)
+    );
+    for band in 0..18 {
+        let (lo, hi) = (
+            -90.0 + 10.0 * f64::from(band),
+            -80.0 + 10.0 * f64::from(band),
+        );
+        let keep = |c: usize| {
+            let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+            lat >= lo && lat < hi
+        };
+        println!(
+            "  {lo:>4}..{hi:>4}°: rh {:.3} cover {:.3}",
+            mean(&bulk_rh, &keep),
+            mean(&bulk_cover, &keep)
+        );
+    }
+    map_png(
+        &out.join("home_bulk_rh.png"),
+        &|lat, lon| bulk_rh[cell_at(lat, lon)],
+        &grey,
+    );
+    map_png(
+        &out.join("home_bulk_cover.png"),
+        &|lat, lon| {
+            let c = cell_at(lat, lon);
+            bulk_cover[c] + if share[c] <= 0.5 { 1000.0 } else { 0.0 }
+        },
+        &|x| {
+            let land = x >= 1000.0;
+            let v = (x - if land { 1000.0 } else { 0.0 }).clamp(0.0, 1.0);
+            let base = if land {
+                [110.0, 85.0, 60.0]
+            } else {
+                [20.0, 40.0, 80.0]
+            };
+            base.map(|b| (b + (255.0 - b) * v).round() as u8)
+        },
+    );
+}
+
 fn chain_winds(world: &str, out: &Path, threads: usize) {
     std::fs::create_dir_all(out).expect("the output folder");
     let body = home_planet();
@@ -1999,6 +2285,11 @@ fn main() {
         ),
         Some("chain-winds") => chain_winds(
             args.get(1).expect("FILE.art or earth"),
+            Path::new(args.get(2).expect("an output folder")),
+            args.get(3).map_or(14, |t| t.parse().expect("threads")),
+        ),
+        Some("chain-cover") => chain_cover(
+            args.get(1).expect("FILE.art"),
             Path::new(args.get(2).expect("an output folder")),
             args.get(3).map_or(14, |t| t.parse().expect("threads")),
         ),

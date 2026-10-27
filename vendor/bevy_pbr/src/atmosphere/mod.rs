@@ -36,6 +36,8 @@
 mod environment;
 mod node;
 pub mod resources;
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+pub mod cloud_shadow;
 // VOXELDUST PATCH (the points pass, 2026-09-29): the air's graph labels, so a pass can stand after the sky
 // (the temporal path's reactive mask copies the picture after the sky, before the transparent pass).
 pub use node::AtmosphereNode;
@@ -101,6 +103,8 @@ impl Plugin for AtmospherePlugin {
         load_shader_library!(app, "functions.wgsl");
         load_shader_library!(app, "bruneton_functions.wgsl");
         load_shader_library!(app, "bindings.wgsl");
+        // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+        load_shader_library!(app, "cloud_shadow.wgsl");
 
         embedded_asset!(app, "transmittance_lut.wgsl");
         embedded_asset!(app, "multiscattering_lut.wgsl");
@@ -151,6 +155,8 @@ impl Plugin for AtmospherePlugin {
             .init_resource::<RenderSkyBindGroupLayouts>()
             .init_resource::<SkyAirPipeline>()
             .init_resource::<AtmosphereSampler>()
+            // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+            .init_resource::<cloud_shadow::CloudShadowFallback>()
             .init_resource::<AtmosphereLutPipelines>()
             .init_resource::<AtmosphereTransforms>()
             // VOXELDUST PATCH (the air's still tables).

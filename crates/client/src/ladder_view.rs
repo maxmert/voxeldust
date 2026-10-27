@@ -1640,6 +1640,49 @@ fn column_water_top_m(
     top
 }
 
+/// ★ THE SPAN OF A COLUMN'S TOP (the water's own surface, `crate::top`; the build plan
+/// `docs/investigation/2026-10-25/water_top_build.md` step T4): the span sampler's own grid read at the higher of each
+/// sample's ground and its water ([`crate::chunks::WaterReader`], the sheet's and the occlusion's reader), so the column
+/// asks for the chunk that holds its water's surface — over deep water that chunk alone, never the floor's. `None` with
+/// the switch off, with no reader, or where no sample holds water.
+fn top_span(
+    body: &BodyDefinition,
+    artifact: &ArtifactCache,
+    field: &dyn vd_terrain::artifact::ZField,
+    col: Column,
+) -> Option<vd_terrain::digest::ColumnSpan> {
+    if !crate::top::on() {
+        return None;
+    }
+    let reader = crate::chunks::WaterReader::new(body, artifact, col.rung)?;
+    let n_l = body.ladder().cells_per_edge(col.rung);
+    let last = n_l as i32 - 1;
+    let edge = CHUNK_EDGE as i32;
+    let step = (edge - 1) >> vd_terrain::digest::SAMPLE_GAPS_LOG2;
+    let (x0, y0) = (col.x * edge, col.y * edge);
+    let per = vd_terrain::digest::COLUMN_SAMPLES_PER_EDGE;
+    let mut wet = false;
+    let mut levels = [vd_terrain::lattice::water_level(0); vd_terrain::digest::COLUMN_SAMPLES];
+    for i in 0..per {
+        for j in 0..per {
+            let dir = direction(
+                col.face,
+                face_param((x0 + i * step).min(last), n_l),
+                face_param((y0 + j * step).min(last), n_l),
+            );
+            if let Some(r) = reader.level_r(dir) {
+                wet = true;
+                levels[(i * per + j) as usize] =
+                    vd_terrain::lattice::water_level(crate::top::level_gap_steps(r));
+            }
+        }
+    }
+    if !wet {
+        return None;
+    }
+    vd_terrain::digest::surface_column_top(body, field, (col.face, col.rung, col.x, col.y), &levels)
+}
+
 /// THE SPAN OF A COLUMN ON WHAT THE CLIENT HOLDS: the artifact's field at the column's rung when
 /// it is whole for the column (final), else the finest whole pyramid level (provisional), else
 /// the recipe's own relief (provisional with an artifact, final without one). Returns the span
@@ -1670,6 +1713,8 @@ pub fn column_span(
     if let Some(field) = artifact.field_at_rung(&lattice, col.rung)
         && let Some(span) = on(&*field)
     {
+        // ★ ON THE TOP (the water's own surface, `crate::top`): the span of the column's top.
+        let span = top_span(body, artifact, &*field, col).unwrap_or(span);
         return (span, artifact.finer_waits(col.face, col.rung, col.x, col.y));
     }
     // ★ THE ROUGH GROUND (ruling B86 item 7): where the fine ground's tiles have not landed, the column's chunks are built

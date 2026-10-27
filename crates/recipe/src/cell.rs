@@ -553,6 +553,24 @@ pub fn cell_word(charter: &CellCharter, at: &CellAt, value: Gi, tubes: &[Tube]) 
     pack(stratum, gap_code(gap_steps))
 }
 
+/// ★ THE TOP GAP (the one-volume model's top, `docs/investigation/2026-09-27/one_volume_design.md` §1.1; the build plan
+/// `docs/investigation/2026-10-25/water_top_build.md` step T1): a cell's gap to the HIGHER of its column's ground and its
+/// column's water level, `t = min(s, f)` — `s` the cell's own gap byte (`gap`, a code of [`gap_code`]) and `f` the gap to
+/// the water `(r − water) / cell`, floored by the kernel's one shift and clamped to the byte as the gap is. Because
+/// `min((r − h)/c, (r − λ)/c) = (r − max(h, λ))/c` and the minimum of two floors is the floor of the minimum, `t` is one
+/// signed distance to one surface, exact to the byte. A dry column states `water` ZERO: a radius is never under zero, so
+/// `f` is the top code and `t` is the gap itself. `r_steps` is the cell centre's radius in whole gap steps, `water` the
+/// column's water radius in gap steps at [`LENGTH_BITS`], `rung` the cell's rung.
+///
+/// **Example.** A cell 20 m out from a beach at rung 0 has its centre 0.3 m over the sea floor and 1.2 m under the sea's
+/// level: `s` is +38 and `f` −128 (clamped), so `t` is −128 — under the top, in the water.
+#[must_use]
+#[inline]
+pub fn top_gap_code(gap: Gi, r_steps: Gi, water: Gi, rung: u32) -> Gi {
+    let f = gap_code(((r_steps << LENGTH_BITS) - water) >> (rung + LENGTH_BITS));
+    lesser(gap, f)
+}
+
 /// The cell of a layer more than a cell ABOVE every surface of its column: the fluid at its radius
 /// under the column's water surface, at the top code. `r` is the cell centre's radius in gap steps
 /// at [`LENGTH_BITS`].
@@ -688,6 +706,27 @@ mod tests {
             bed_seed: Gi::new(0x5EED),
             provinces: [Gi::ZERO; PROVINCES],
         }
+    }
+
+    /// ★ THE TOP GAP: a dry column keeps the gap; under the water's level the gap to the level wins; over both the lesser;
+    /// the water's gap is floored by the cell's width and clamped to the byte, as the gap is.
+    #[test]
+    fn the_top_gap_is_the_gap_to_the_higher_of_the_ground_and_the_water() {
+        let r = Gi::new(10_000);
+        let level = |steps: i64| Gi::new(steps) << LENGTH_BITS;
+        // Dry: the water word ZERO reads the top code, so the gap stands.
+        assert_eq!(top_gap_code(Gi::new(-40), r, Gi::ZERO, 0), Gi::new(-40));
+        assert_eq!(top_gap_code(Gi::new(90), r, Gi::ZERO, 0), Gi::new(90));
+        // Rung 0: a level 30 steps over the centre — the cell is 30 steps under the water's top.
+        assert_eq!(top_gap_code(Gi::new(90), r, level(10_030), 0), Gi::new(-30));
+        // The ground higher than the level: the gap stands.
+        assert_eq!(top_gap_code(Gi::new(-5), r, level(9_980), 0), Gi::new(-5));
+        // Far under the level: clamped to the bottom code.
+        assert_eq!(top_gap_code(Gi::new(90), r, level(10_500), 0), GAP_BOTTOM);
+        // Rung 2: the gap to the water in steps of a 4 m cell, floored (−30 steps of metre is −7.5 of the cell: −8).
+        assert_eq!(top_gap_code(Gi::new(90), r, level(10_030), 2), Gi::new(-8));
+        // Over the level by a cell's 17 steps of metre at rung 2: floored to 4.
+        assert_eq!(top_gap_code(Gi::new(90), r, level(9_983), 2), Gi::new(4));
     }
 
     /// The same charter WITH a rock map: province 1 states 20 and 21 as its soft pair and 30 and 31

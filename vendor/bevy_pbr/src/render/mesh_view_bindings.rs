@@ -45,6 +45,8 @@ use crate::{
     },
     prepass,
     resources::{AtmosphereBuffer, AtmosphereData, AtmosphereSampler, AtmosphereTextures},
+    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+    atmosphere::cloud_shadow::{CloudShadowFallback, CloudShadowUniform, ViewCloudShadow},
     EnvironmentMapUniformBuffer, ExtractedAtmosphere, FogMeta, GlobalClusterableObjectMeta,
     GpuClusterableObjects, GpuFog, GpuLights, LightMeta, LightProbesBuffer, LightProbesUniform,
     MeshPipeline, MeshPipelineKey, RenderViewLightProbes, ScreenSpaceAmbientOcclusionResources,
@@ -407,6 +409,12 @@ fn layout_entries(
             (30, sampler(SamplerBindingType::Filtering)),
             // atmosphere data buffer
             (31, storage_buffer_read_only::<AtmosphereData>(false)),
+            // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the map and its statement.
+            (
+                32,
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+            ),
+            (33, uniform_buffer::<CloudShadowUniform>(false)),
         ));
     }
 
@@ -586,6 +594,8 @@ pub fn prepare_mesh_view_bind_groups(
         Has<OrderIndependentTransparencySettings>,
         Option<&AtmosphereTextures>,
         Has<ExtractedAtmosphere>,
+        // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+        Option<&ViewCloudShadow>,
     )>,
     (images, mut fallback_images, fallback_image, fallback_image_zero): (
         Res<RenderAssets<GpuImage>>,
@@ -599,11 +609,13 @@ pub fn prepare_mesh_view_bind_groups(
     visibility_ranges: Res<RenderVisibilityRanges>,
     ssr_buffer: Res<ScreenSpaceReflectionsBuffer>,
     oit_buffers: Res<OitBuffers>,
-    (decals_buffer, render_decals, atmosphere_buffer, atmosphere_sampler): (
+    (decals_buffer, render_decals, atmosphere_buffer, atmosphere_sampler, cloud_shadow_fallback): (
         Res<DecalsBuffer>,
         Res<RenderClusteredDecals>,
         Option<Res<AtmosphereBuffer>>,
         Option<Res<AtmosphereSampler>>,
+        // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+        Option<Res<CloudShadowFallback>>,
     ),
 ) {
     if let (
@@ -641,6 +653,7 @@ pub fn prepare_mesh_view_bind_groups(
             has_oit,
             atmosphere_textures,
             has_atmosphere,
+            cloud_shadow,
         ) in &views
         {
             let fallback_ssao = fallback_images
@@ -744,11 +757,19 @@ pub fn prepare_mesh_view_bind_groups(
                 && let Some(atmosphere_buffer) = atmosphere_buffer.as_ref()
                 && let Some(atmosphere_sampler) = atmosphere_sampler.as_ref()
                 && let Some(atmosphere_buffer_binding) = atmosphere_buffer.buffer.binding()
+                && let Some(cloud_shadow_fallback) = cloud_shadow_fallback.as_ref()
             {
+                // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the view's map, or the fallback's none.
+                let (cloud_shadow_texture, cloud_shadow_uniform) = cloud_shadow.map_or(
+                    (&cloud_shadow_fallback.texture, &cloud_shadow_fallback.uniform),
+                    |s| (&s.texture, &s.uniform),
+                );
                 entries = entries.extend_with_indices((
                     (29, &atmosphere_textures.transmittance_lut.default_view),
                     (30, &***atmosphere_sampler),
                     (31, atmosphere_buffer_binding),
+                    (32, cloud_shadow_texture),
+                    (33, cloud_shadow_uniform.as_entire_binding()),
                 ));
             }
 

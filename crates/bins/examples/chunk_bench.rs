@@ -1364,8 +1364,13 @@ fn main() {
         last = built
             .into_iter()
             .map(|(_, key, nanos, g)| {
-                let tris = g.as_ref().map_or(0, |g| g.triangles.len());
-                let verts = g.as_ref().map_or(0, |g| g.vertices.len());
+                // The ground's triangles and the water's: under the water's own surface a piece of open water holds only the latter.
+                let tris = g
+                    .as_ref()
+                    .map_or(0, |g| g.triangles.len() + g.sea.triangles.len());
+                let verts = g
+                    .as_ref()
+                    .map_or(0, |g| g.vertices.len() + g.sea.vertices.len());
                 let e = per_rung.entry(key.rung).or_insert((0, 0, 0, 0));
                 e.0 += 1;
                 e.1 += nanos;

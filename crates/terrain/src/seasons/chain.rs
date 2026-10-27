@@ -79,6 +79,20 @@ pub struct SeasonState {
     pub last_wind: Vec<[Gf; 3]>,
     /// Each season's surface wind in its two parts, the last call's, in the seasons' order (a bench reading).
     pub last_season_winds: Vec<SeasonWinds>,
+    /// ★ EACH SEASON'S COLUMN SATURATION per climate cell, the last call's, in the seasons' order: the column's water over
+    /// its saturated column (Bretherton, Peters & Back 2004's `r`), the clouds' humidity (C1).
+    pub last_season_saturation: Vec<Vec<Gf>>,
+    /// ★ EACH SEASON'S AIR AT THE SURFACE per climate cell, the last call's, in the seasons' order (a bench reading for the
+    /// clouds' humidity, ruling B134): the temperature, K; the wind's speed, m/s; the evaporation, kg/m²/s.
+    pub last_season_air: Vec<SeasonAir>,
+}
+
+/// One season's air at the surface per climate cell ([`SeasonState::last_season_air`]).
+#[derive(Clone, Debug, Default)]
+pub struct SeasonAir {
+    pub t_k: Vec<Gf>,
+    pub speed_m_s: Vec<Gf>,
+    pub evaporation: Vec<Gf>,
 }
 
 impl SeasonState {
@@ -117,6 +131,8 @@ impl SeasonState {
             cell_rain: Vec::new(),
             last_wind: Vec::new(),
             last_season_winds: Vec::new(),
+            last_season_saturation: Vec::new(),
+            last_season_air: Vec::new(),
         }
     }
 }
@@ -155,6 +171,8 @@ type NodeRow = (i16, u32, u8, u32, u32, i32, i32, u8);
 /// One season's answers inside a call: its winds (the cells' plus the departures), its water, its mountains' rain, and the
 /// next pass's departures' speed and land evaporation.
 struct SeasonOut {
+    /// The season's surface temperature per cell, K.
+    t: Vec<Gf>,
     /// The heated winds' drag rounds and whether they met their stop.
     drag: (usize, bool),
     east: Vec<Gf>,
@@ -493,6 +511,7 @@ fn climate_once(
             })
             .collect();
         SeasonOut {
+            t,
             drag: (dep.worst_iterations, dep.met),
             east,
             north,
@@ -542,6 +561,8 @@ fn climate_once(
     let (mut next_speed, mut next_land_evap) = (Vec::new(), Vec::new());
     let (mut next_rates, mut next_phi) = (Vec::new(), Vec::new());
     let mut season_winds = Vec::with_capacity(seasons);
+    let mut season_saturation = Vec::with_capacity(seasons);
+    let mut season_air = Vec::with_capacity(seasons);
     // Each thread takes the next season when it finishes one (a slow season holds only its own thread); the answers join
     // in the seasons' order, so the bytes are the same on any number of cores.
     let inner = (threads / seasons).max(1);
@@ -569,8 +590,28 @@ fn climate_once(
         next_rates.push(o.mr.cell_rate);
         next_phi.push(Some(o.mr.phi));
         season_winds.push(o.parts);
+        season_air.push(SeasonAir {
+            speed_m_s: o
+                .east
+                .iter()
+                .zip(&o.north)
+                .map(|(&e, &nn)| (e * e + nn * nn).sqrt())
+                .collect(),
+            evaporation: o.water.evaporation.clone(),
+            t_k: o.t.clone(),
+        });
+        season_saturation.push(
+            o.water
+                .column
+                .iter()
+                .zip(&o.water.saturation)
+                .map(|(&w, &ws)| w / ws)
+                .collect(),
+        );
     }
     state.last_season_winds = season_winds;
+    state.last_season_saturation = season_saturation;
+    state.last_season_air = season_air;
     let per = Gf::from_i64(seasons as i64);
     state.last_wind = surface_wind
         .into_iter()

@@ -493,7 +493,7 @@ fn prepare_points(
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct PointsLabel;
+pub(crate) struct PointsLabel;
 
 /// ★ THE PASS: onto the display picture (loaded, never cleared), the sun's triangle, then the cloud.
 #[derive(Default)]

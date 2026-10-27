@@ -39,6 +39,7 @@ pub mod surface;
 #[cfg(test)]
 mod test_solves;
 pub mod thin;
+pub mod top;
 pub mod tuning;
 pub mod view;
 pub mod waves;

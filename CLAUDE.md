@@ -609,6 +609,45 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B129 (2026-10-24, "Wait for the water volume" / "Commit now"): THE WAVES' HEIGHT WAITS FOR THE WATER'S OWN VOLUME
     (B99 step 4; no near grid, W18 stands; the light through the crests with it); THE WHITECAPS (S4) COMMITTED, the owner's
     look owed.
+    ★ B130 (2026-10-25, "Do 1-4 please" / "Commit" / "I agree with your recommendation about the order, please proceed"):
+    THE ONE GEOMETRY PASS (T3) IS THE WINDOW'S DEFAULT under the reconstruction (`VD_DEFERRED=0` off; the sea forward; the
+    owner's look owed); the moving-eye gate on it and the deferred stage's outputs cut; THE ORDER KEPT — THE WATER'S OWN
+    VOLUME (B99 step 4, with the waves' height, B129) NEXT, then THE WEATHER STEP beginning with its open questions
+    (WQ1–WQ24, WA1–WA3), not code; the wind's research beside.
+    ★ B131 (2026-10-26, "I really want to proceed with the game visuals and mechanics" / "Ok, proceed please", four answers):
+    CLOUDS FIRST (amends the weather design's order: the clouds and their shadows as look from generator 28's climate,
+    drifting with the shipped wind; the climate's cloud fields cross once per solve by digest — WA2 SL6 YES), then the
+    turning planet (WQ5), then the live storm list; THE CLOUDS PORTED FROM OPEN SOURCE into our own drawing, no plugin (WQ22,
+    as B106); the design's recommendations ACCEPTED for WQ3, 6, 7, 8, 9, 11, 12, 18, 20, 24; THE CLOUDS' COST BENCHED FIRST
+    (WQ17), the numbers before the build.
+    ★ B132 (2026-10-26, the owner on C0's carpet and C0b's domes: "absolutely not believable … Should we just take bevy
+    [volumetric clouds]? … Maybe something else then can be ported?"): OUR OWN CLOUD ASSEMBLY STOPS; A COMPLETE PROVEN
+    RENDERER IS PORTED WHOLE (amends B131 item 2); after takram's published render over Fuji, the owner: "Let's go with
+    takram clouds" — TAKRAM'S THREE-CLOUDS (`three-geospatial/packages/clouds`, MIT) ported whole into our passes, its
+    atmosphere calls on the vendored air's tables, changed only where the rules force (the view from space, our
+    reconstruction, the planet's frame and climate in C1); C0 stays a bench until replaced.
+    ★ B133 (2026-10-26, the owner with a reference render from orbit: "Agree with the proposal, proceed. Now uniformly covered
+    by clouds doesn't look believable. Also shadows should be present on all levels. We need this quality like on the
+    attached image or better"): C1 MEASURED FIRST (the column's saturation per climate cell and the cover the Sundqvist law
+    gives, a map, no world change; then the cover from the climate, never uniform); CLOUD SHADOWS AT EVERY HEIGHT (the map's
+    reach and texel follow the eye's height); THE ORBIT PICTURE (outside the repo) OR BETTER IS THE BAR.
+    ★ B134 (2026-10-27, after C1 on the column's saturation left the world nearly clear): THE CLOUD LAYER'S HUMIDITY BY THE
+    BULK AERODYNAMIC LAW (the climate's own evaporation, wind and temperature; one named transfer coefficient), MEASURED FIRST
+    (a map and its numbers), then built; TAKRAM'S UNIFORM COVER under `VD_CLOUDS=1` until the cure, the climate's cover
+    behind its own switch.
+    ★ B135 (2026-10-27, after the bulk law read backward gave the tropical seas no humidity and the climate's two humidities
+    were found to disagree): THE TURNING PLANET FIRST (the owner: "Turning planet first (B131 order)"), then the storm list;
+    takram's cover stays the interim; the cloud layer's humidity open, registered.
+    ★★ B136 (2026-10-27, the owner on WQ5: "Read the ground laws before any implementation. Planet realm/shard doesn't know
+    anything about its position. Only star system realm sets the spin and position … we should implement whole star system
+    physics now, generic, as we don't build sims"; SL1 clause 3: "Forbidden"): THE PLANET NEVER COUNTS ITS OWN SPIN OR ANGLE
+    (WQ5's (a) and (b) refused); THE STAR SYSTEM AUTHORS EVERY CHILD'S POSITION AND SPIN; THE WHOLE STAR SYSTEM'S PHYSICS,
+    GENERIC FOR EVERY KIND OF CHILD, designed after reading the ground laws, before any implementation.
+    ★ B137 (2026-10-27, the design `docs/investigation/2026-10-27/star_system_physics_design.md`'s four answers): Q1 the planet's
+    physics READS its spin rate FROM ITS PARENT (the told angular velocity) for the turning frame's terms, never generates it
+    and never applies a spin to itself; Q2 THE STAR SYSTEM AUTHORS THE MOONS (the moon the planet's sibling, a PRIMARY relation
+    apart from the realm parent keeps every charter); Q3 THE WEATHER READS ITS TOLD PLACEMENT through a NEW DOWN ARM (SL6 YES,
+    per tick to running children, D-SL1-2's fences); Q5 THE SPHERE STANDS AS THE LEVEL (the centrifugal's sideways part folded).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

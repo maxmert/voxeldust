@@ -105,6 +105,11 @@ pub const RESIDENCE_S: f64 = 8.9 * 86_400.0;
 #[derive(Clone, Debug)]
 pub struct Water {
     pub column: Vec<Gf>,
+    /// The saturated column per cell (kg/m²): the column over it is the column's saturation, the rain law's `r` (and the
+    /// clouds' humidity, `docs/investigation/2026-10-26/clouds_first_slices.md` C1).
+    pub saturation: Vec<Gf>,
+    /// The cell's evaporation (the sea's and the land's, kg/m²/s): the vapour's source, read by the clouds' bench (B134).
+    pub evaporation: Vec<Gf>,
     pub rain: Vec<Gf>,
     pub sea_evap: Vec<Gf>,
     pub pet: Vec<Gf>,
@@ -307,6 +312,8 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
         .collect();
     Water {
         column: w,
+        saturation: w_sat,
+        evaporation: source,
         rain,
         sea_evap,
         pet,

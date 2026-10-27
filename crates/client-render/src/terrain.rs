@@ -186,6 +186,10 @@ pub struct TerrainConfig {
     /// same build on the moving clock differ in 44 % of the sea's pixels). A measurement's switch; `None` (the default)
     /// moves them on the universe's clock.
     pub wave_seconds: Option<f64>,
+    /// ★ THE WAVES' LEAST MOTION DRAWN, in the screen's pixels (slice S5; `vd_client::waves::MOTION_FLOOR_PIXELS` by
+    /// default): `VD_WAVE_FLOOR_PX=<pixels>` draws the water vertices' motion from that size — a measurement's switch for
+    /// the motion's cost against its picture.
+    pub wave_floor_px: f64,
     /// ★ THE CULLING ABLATION (the coast flight's holes, 2026-09-20): `VD_TERRAIN_NO_CULL=1` spawns
     /// every chunk and its probe twin with the engine's frustum culling OFF, so a hole that
     /// vanishes under it is a culling box, not a missing mesh. A measurement's switch.
@@ -452,6 +456,7 @@ impl TerrainConfig {
             wave_seconds: std::env::var("VD_WAVE_SECONDS")
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok()),
+            wave_floor_px: env_or("VD_WAVE_FLOOR_PX", vd_client::waves::MOTION_FLOOR_PIXELS),
             hide_rung: std::env::var(HIDE_RUNG_ENV)
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok()),
@@ -2136,6 +2141,22 @@ pub struct Terrain {
 }
 
 impl Terrain {
+    /// ★ THE SKY'S BODY'S CLIMATE RECORD (the clouds' cover, ruling B133 C1): the climate record its realm shipped (the
+    /// sea's wind and, from its version 2, each season's cloud cover), `None` before it arrives or for a body with none.
+    pub(crate) fn sky_climate(&self) -> Option<Arc<vd_terrain::sea_wind::SeaWind>> {
+        self.sky_realm
+            .and_then(|r| self.lane.artifact(r))
+            .and_then(|a| a.wind().cloned())
+    }
+
+    /// ★ THE SKY'S BODY'S PLACEMENT (the clouds, rulings B131, B132): where the realm whose air the sky draws stands in render
+    /// space this frame — its drawn placement's centre and facing — `None` with no such realm drawn.
+    pub(crate) fn sky_placement(&self) -> Option<(DVec3, DQuat)> {
+        self.sky_realm
+            .and_then(|r| self.last_placements.get(&r))
+            .copied()
+    }
+
     /// The engine's terrain, for a client whose declared recipe tag is `declared`, over the threaded
     /// workers: every client draws the ladder of every body in its window (slice 8 step 2 — no flag).
     #[must_use]
@@ -2563,7 +2584,8 @@ impl Terrain {
                         table,
                         self.detail.arrays(),
                     )
-                    .with_foam(foam),
+                    .with_foam(foam)
+                    .with_height(vd_client::top::height_on()),
                 })
             })
             .clone()
@@ -2802,10 +2824,15 @@ fn sea_mesh_of(sea: &vd_client::chunks::SeaSheet) -> Mesh {
     .with_inserted_attribute(super::ATTRIBUTE_HEIGHT, sea.floor_height_m.clone())
     .with_inserted_attribute(
         super::ATTRIBUTE_WATER,
+        // ★ AND ITS WET SHARE (the water's own surface, `vd_client::top`): one on the water, less across the shore's cell.
         sea.depth_m
             .iter()
             .zip(&sea.slope_var)
-            .map(|(d, v)| [d[0], d[1], *v, 0.0])
+            .enumerate()
+            .map(|(i, (d, v))| {
+                let share = sea.share.get(i).map_or(1.0, |s| f32::from(*s) / 255.0);
+                [d[0], d[1], *v, share]
+            })
             .collect::<Vec<[f32; 4]>>(),
     )
     .with_inserted_attribute(super::ATTRIBUTE_WIND, sea.wind.clone())
@@ -4748,6 +4775,23 @@ pub(crate) fn sync_terrain(
                         &gpu,
                     );
                     let (lo, hi) = ready.geometry.sea.bounds;
+                    // ★ THE WAVES' REACH (slice S5): on the water's own surface the vertices move, so the box grows by
+                    // the farthest the sheet's strongest wind can move one.
+                    let reach = if vd_client::top::height_on() {
+                        let strongest = ready
+                            .geometry
+                            .sea
+                            .wind
+                            .iter()
+                            .map(|w| f64::from(Vec3::from_array(*w).length()))
+                            .fold(0.0, f64::max);
+                        vd_client::waves::motion_reach_m(
+                            f64::from(body.facts().gravity_mm_s2) / 1_000.0,
+                            strongest,
+                        ) as f32
+                    } else {
+                        0.0
+                    };
                     let sheet = commands
                         .spawn((
                             Mesh3d(meshes.add(sea_mesh_of(&ready.geometry.sea))),
@@ -4755,8 +4799,8 @@ pub(crate) fn sync_terrain(
                             Transform::default(),
                             bevy::light::NotShadowCaster,
                             bevy::camera::primitives::Aabb::from_min_max(
-                                Vec3::from_array(lo),
-                                Vec3::from_array(hi),
+                                Vec3::from_array(lo) - Vec3::splat(reach),
+                                Vec3::from_array(hi) + Vec3::splat(reach),
                             ),
                             bevy::mesh::MeshTag(stamp),
                         ))
@@ -6014,9 +6058,17 @@ pub(crate) fn place_chunks(
                 let (_, wind_planet) =
                     vd_client::chunks::sea_wind_at(wind, eye_planet.normalize_or_zero());
                 let waves_started = std::time::Instant::now();
+                // ★ THE WAVES' MOTION (slice S5): on the water's own surface the vertices move, at the footprint of
+                // `VERTEX_FOOT_PIXELS` drawn pixels, by the motion an eye can see (`MOTION_FLOOR_PIXELS` of the screen's).
+                let view = vd_client::top::height_on().then(|| vd_client::waves::MotionView {
+                    foot_per_m: vd_client::ladder_view::pixel_rad()
+                        * vd_client::waves::VERTEX_FOOT_PIXELS,
+                    least_per_m: vd_client::ladder_view::reference_pixel_rad()
+                        * config.wave_floor_px,
+                });
                 table
                     .words
-                    .set_waves(bands.block_rows(facing, eye_planet, t_s, wind_planet));
+                    .set_waves(bands.block_rows(facing, eye_planet, t_s, wind_planet, view));
                 waves_ns += waves_started.elapsed().as_nanos() as u64;
             }
             let now = DrawnPlacement { centre, facing };

@@ -594,6 +594,9 @@ const WATER_SHADER_LOCATION: u32 = 14;
 const WATER_SHADER_DEF: &str = "WATER_SURFACE";
 /// ★ THE WHITECAPS' DEFINE (slice S4): a sea sheet's material whose wind passes the whitecaps' onset.
 const SEA_FOAM_SHADER_DEF: &str = "SEA_FOAM";
+/// ★ THE WAVES' MOTION'S DEFINE (slice S5): a sea material on the water's own surface (`vd_client::top`), whose vertices
+/// move with the waves (`sea_motion` in both shader files' vertex stages).
+const SEA_HEIGHT_SHADER_DEF: &str = "SEA_HEIGHT";
 /// ★ THE WIND OVER EACH SEA POINT (slice S3): a vector in the planet's frame, m/s — shader location 15. The vertex stage
 /// turns it into render space and hands it to the fragment stage in the tangent's slot (`VERTEX_TANGENTS`), which the
 /// engine reads only for a normal or depth map, which the sea has none of.
@@ -1133,6 +1136,7 @@ struct RenderEye {
     track: vd_client::ladder_view::EyeTrack,
 }
 
+mod clouds;
 mod detail;
 mod forward_prepass;
 pub mod gpu_check;
@@ -1255,6 +1259,9 @@ pub(crate) struct LadderFade {
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
+    /// ★ THE WAVES' MOTION (slice S5): a sea material whose vertices are the water's own (the `SEA_HEIGHT` define) moves
+    /// them with the waves; a pipeline key, not a uniform.
+    height: bool,
     /// ★ THE REALM'S BAND TABLE (slice R1a): `(clock, rows[])` — one row per rung,
     /// `(in_lo, sink_end, out_lo, out_hi)` metres from the eye, and one always-passed row; the
     /// renderer rewrites it in its prepare stage every frame, in step with the placements.
@@ -1274,6 +1281,7 @@ pub(crate) struct LadderFade {
 pub(crate) struct LadderFadeKey {
     light_caster: bool,
     foam: bool,
+    height: bool,
 }
 
 impl From<&LadderFade> for LadderFadeKey {
@@ -1281,6 +1289,7 @@ impl From<&LadderFade> for LadderFadeKey {
         LadderFadeKey {
             light_caster: m.light_caster,
             foam: m.foam,
+            height: m.height,
         }
     }
 }
@@ -1298,6 +1307,7 @@ impl LadderFade {
         LadderFade {
             light_caster: false,
             foam: false,
+            height: false,
             sink: Vec4::new(sink_m as f32, stand_in_sink_m as f32, f32::from(row), 0.0),
             splat: Vec4::new(cell_m as f32, 0.0, 0.0, 0.0),
             table,
@@ -1317,6 +1327,12 @@ impl LadderFade {
     /// The same material drawing the whitecaps (a sea sheet whose wind passes their onset), or not.
     pub(crate) fn with_foam(mut self, foam: bool) -> LadderFade {
         self.foam = foam;
+        self
+    }
+
+    /// The same material moving its vertices with the waves (a sea material on the water's own surface), or not.
+    pub(crate) fn with_height(mut self, height: bool) -> LadderFade {
+        self.height = height;
         self
     }
 
@@ -1359,6 +1375,12 @@ impl bevy::pbr::MaterialExtension for LadderFade {
             && let Some(fragment) = descriptor.fragment.as_mut()
         {
             fragment.shader_defs.push(SEA_FOAM_SHADER_DEF.into());
+        }
+        if key.bind_group_data.height {
+            descriptor
+                .vertex
+                .shader_defs
+                .push(SEA_HEIGHT_SHADER_DEF.into());
         }
         ground_vertex_layout(descriptor, layout, key.bind_group_data.light_caster, true)
     }
@@ -1596,6 +1618,8 @@ fn run_windowed(handles: RenderHandles) {
             points::PointsPlugin,
             // T3: the forward materials' prepass on a camera with the deferred prepass.
             forward_prepass::ForwardPrepassPlugin,
+            // ★ The clouds' bench (ruling B131, slice C0), under `VD_CLOUDS=1`.
+            clouds::CloudsPlugin,
         ))
         .add_systems(Startup, (setup_scene, gpu_check::gpu_recipe_self_check))
         .add_systems(
@@ -1620,6 +1644,7 @@ fn run_windowed(handles: RenderHandles) {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        clouds::publish_cloud_frame,
                     )
                         .chain(),
                     // S11: the galaxy. Independent of the box/dot lanes — it re-spawns only on a
@@ -3467,6 +3492,7 @@ fn run_capture(handles: RenderHandles) {
             points::PointsPlugin,
             render_picture::RenderPicturePlugin,
             forward_prepass::ForwardPrepassPlugin,
+            clouds::CloudsPlugin,
         ))
         // ★ THE PACE (2026-09-23, the performance measurements): 60 Hz, so a headless flight
         // paces like a window; under `VD_CLIENT_UNPACED=1` the loop runs as fast as the work
@@ -3508,6 +3534,7 @@ fn run_capture(handles: RenderHandles) {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        clouds::publish_cloud_frame,
                     )
                         .chain(),
                     // S11: the galaxy. Independent of the box/dot lanes — it re-spawns only on a

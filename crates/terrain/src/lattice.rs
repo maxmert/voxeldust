@@ -598,6 +598,62 @@ pub fn sample_box_in(
     })
 }
 
+/// ★ THE TOP BOX (the one-volume model's top; the build plan `docs/investigation/2026-10-25/water_top_build.md` step T1):
+/// the box with every cell's gap byte replaced by its TOP gap under its column's water level
+/// ([`vd_recipe::cell::top_gap_code`]), so the extractor — which reads only the gap — draws THE TOP: the ground where a
+/// column is dry, the water's surface where it is wet, and one vertex where the two meet (no sky between the water and
+/// the land, ruling B20). `levels` holds each box column's water radius in gap steps at [`LENGTH_BITS`], at
+/// [`SampleBox::column_index`], and ZERO for a dry column; the substances stay the box's own. `None` when every column is
+/// dry: the box's own gap IS its top, byte for byte.
+///
+/// **Example.** A chunk on the coast at rung 0: its columns over the sea state the sea's radius, its columns on the beach
+/// ZERO. Over the sea every cell between the floor and the level turns from air (gap over nought) to under the top (gap
+/// under nought), so the extractor's crossing lands on the level; on the beach the gap stands, and the one vertex of a
+/// group that holds both is the average of the sand's crossings and the sea's.
+#[must_use]
+pub fn top_box(body: &BodyDefinition, samples: &SampleBox, levels: &[Gi]) -> Option<SampleBox> {
+    top_box_of(body, samples, levels)
+}
+
+/// ★ A COLUMN'S WATER as [`top_box`] reads it, from WHOLE gap steps (a 128th of a metre: the water map's quarter metres
+/// and the sea's whole metres exact) — the word at [`LENGTH_BITS`]; nought is a dry column.
+#[must_use]
+pub fn water_level(steps: i64) -> Gi {
+    Gi::new(steps) << LENGTH_BITS
+}
+
+fn top_box_of(body: &BodyDefinition, samples: &SampleBox, levels: &[Gi]) -> Option<SampleBox> {
+    if levels.iter().all(|level| *level == Gi::ZERO) {
+        return None;
+    }
+    let rung = samples.key.rung;
+    let k0 = samples.key.z * CHUNK_EDGE as i32;
+    let edge = CHUNK_EDGE as i32;
+    let mut top = samples.clone();
+    let mut c = -HALO;
+    while c < edge + HALO {
+        let r_steps = Gi::new(body.ladder.cell_radius_steps(k0 + c, rung));
+        let mut b = -HALO;
+        while b < edge + HALO {
+            let mut a = -HALO;
+            while a < edge + HALO {
+                let cell = &mut top.cells[SampleBox::index(a, b, c)];
+                cell.gap = vd_recipe::cell::top_gap_code(
+                    Gi::new(i64::from(cell.gap)),
+                    r_steps,
+                    levels[SampleBox::column_index(a, b)],
+                    u32::from(rung),
+                )
+                .raw() as i8;
+                a += 1;
+            }
+            b += 1;
+        }
+        c += 1;
+    }
+    Some(top)
+}
+
 #[cfg(test)]
 mod tests {
     //! ★ A TEST MAY DIVIDE (ruling F7's rule is about the SHIPPED path, not the measurement): a test
@@ -884,6 +940,46 @@ mod tests {
 
     /// The inverse of `site_of`: every column of a box, its own, its halo across each side and a
     /// partial chunk's columns beyond the face, maps back to itself; a phantom maps to nothing.
+    #[test]
+    fn the_top_box_is_the_box_where_dry_and_draws_the_level_where_wet() {
+        let m = home_planet();
+        let z = surface_chunk_z(&m, Face::PosX, 0, 300, 700);
+        let k = key(Face::PosX, 0, 300, 700, z);
+        let sb = sample_box(&m, None, k).expect("in the band");
+        // Every column dry: no top box, the box's gap is its top.
+        assert_eq!(top_box(&m, &sb, &vec![Gi::ZERO; BOX_EDGE * BOX_EDGE]), None);
+        // One column wet at the radius of its own top layer's corner: under it the gap to the level, over it the gap.
+        let mut levels = vec![Gi::ZERO; BOX_EDGE * BOX_EDGE];
+        let (wa, wb) = (5, 7);
+        let level_k = k.z * CHUNK_EDGE as i32 + 40;
+        let level = water_level(m.ladder.corner_radius_steps(level_k, 0));
+        assert_eq!(water_level(0), Gi::ZERO);
+        levels[SampleBox::column_index(wa, wb)] = level;
+        let top = top_box(&m, &sb, &levels).expect("a wet column");
+        let mut c = -HALO;
+        while c < CHUNK_EDGE as i32 + HALO {
+            let r = Gi::new(m.ladder.cell_radius_steps(k.z * CHUNK_EDGE as i32 + c, 0));
+            let own = sb.cell(wa, wb, c);
+            let expect = vd_recipe::cell::top_gap_code(Gi::new(i64::from(own.gap)), r, level, 0);
+            assert_eq!(
+                i64::from(top.cell(wa, wb, c).gap),
+                expect.raw(),
+                "layer {c}"
+            );
+            // The cell just under the level's corner is under the top; the one just over it is not, unless the ground is.
+            if c == 39 {
+                assert!(top.cell(wa, wb, c).gap < 0);
+            }
+            if c == 40 {
+                assert_eq!(top.cell(wa, wb, c).gap, own.gap.min(64));
+            }
+            // A dry column keeps every byte, the substance with it.
+            assert_eq!(top.cell(wa + 1, wb, c), sb.cell(wa + 1, wb, c));
+            assert_eq!(top.cell(wa, wb, c).stratum, own.stratum);
+            c += 1;
+        }
+    }
+
     #[test]
     fn local_of_site_inverts_site_of_over_the_whole_box() {
         let m = home_planet();

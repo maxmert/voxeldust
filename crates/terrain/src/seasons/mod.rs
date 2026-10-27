@@ -11,6 +11,7 @@
 //! 5. [`vapour`] — the evaporation, the vapour carried by the wind and the storms, and the rain of each season.
 //! 6. [`orography`] — the mountains' rain on the 8 km nodes: the windward ramp and the lee's shadow.
 //! 7. [`chain`] — the six laws as the solve's climate: today's rows, warm from pass to pass.
+//! 8. [`cover`] — the clouds' cover from each season's column saturation (C1; the clouds' look, never the solve's).
 //!
 //! **Example.** On the home planet (tilt 55°) the north pole gets no sun for a quarter of the year and more sun than the
 //! equator at midsummer; the table this chain starts from holds both, so the rain belt can follow the sun far north.
@@ -25,6 +26,7 @@
 pub mod accel;
 pub mod balance;
 pub mod chain;
+pub mod cover;
 pub mod gill;
 pub mod grid;
 pub mod orography;

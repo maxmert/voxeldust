@@ -149,7 +149,24 @@ shaded one) — not needed (on the pixels where both pictures hold the same geom
 two levels against 0.103 % for two forward runs, the same largest difference), and the normal prepass made every forward
 material that never writes it read the ground's normals.
 
-**Owed:** the upstream pull request (all eleven changes); the patch dies at the Bevy upgrade gate (0.19).
+**The twelfth change (2026-10-26, the clouds' shadow; ruling B132, the clouds' step K3):** `atmosphere/cloud_shadow.rs`
+(new), `atmosphere/cloud_shadow.wgsl` (new), `atmosphere/mod.rs`, `atmosphere/types.wgsl`, `render/mesh_view_bindings.rs`,
+`render/mesh_view_bindings.wgsl`, `render/pbr_lighting.wgsl` (every hunk marked `VOXELDUST PATCH (the clouds' shadow)`). The
+game's clouds (takram's three-clouds, MIT, ported in `vd-client-render`) march a Beer shadow map — per texel of each
+cascade's square across the sun, the front, the mean extinction and the optical depth of the clouds along the line toward
+the sun — before the main pass. The view layout under `ATMOSPHERE` gains two bindings, the map (32, a two-dimensional array)
+and its statement (33, `CloudShadowUniform`: the cascades' squares, splits and axes, the sun it was marched for, the
+planet's turn); the game states them on its view as a `ViewCloudShadow`, and a view without one binds
+`CloudShadowFallback` (one texel, nought cascades). `directional_light` multiplies the light the map was marched for (its
+direction within `CLOUD_SHADOW_SAME_LIGHT`) by `exp(−τ)`, τ read by `cloud_shadow_optical_depth` (takram's
+`readShadowOpticalDepth`; the cascade chosen by the point's distance from the eye's foot along the ground, the game's
+squares being concentric round that foot at every height of the eye — ruling B133), the same function the clouds' own march
+reads. NOT changed: the
+ambient and the environment's light under the clouds (the sky under an overcast is the clouds' later step), a second sun's
+shadow, the map's filter at a low sun. Behaviour for upstream users: the fallback's nought cascades leave every light as
+upstream lit it.
+
+**Owed:** the upstream pull request (all twelve changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

@@ -455,19 +455,159 @@ pub fn extract_all_edges(samples: &SampleBox) -> ChunkMesh {
     extract_with(samples, true)
 }
 
+/// ★ THE TOP'S MESH AND EACH VERTEX'S WET SHARE (the one-volume model's top, `one_volume_design.md` §1.2 item 3; the
+/// build plan `docs/investigation/2026-10-25/water_top_build.md` step T2): the chunk's surface extracted from its TOP box
+/// (`crate::lattice::top_box`) — the mesh [`extract`] gives that box, byte for byte — and for each vertex the share of its
+/// group's crossed edges whose not-gas end is WET ([`wet_share`]), on 0..=255. A dry box (`top` the box itself) gives
+/// today's mesh with every share nought.
+///
+/// ★ THE SHORE'S VERTEX ON THE WATERLINE ([`shore_vertex`]): a group whose crossings are both wet and dry (a share
+/// strictly between nought and 255) stands its vertex where the ground meets the water's level inside the group, not at
+/// the average of its crossings — which stands up the shore's slope by as much as half a cell, so the water seemed to
+/// climb the shore (MEASURED 2026-10-25 at the sea stand turned to its coast, rungs 3 and 4 at 2.8 km: the waterline two
+/// to three pixels up the hills' foot against the sheet's).
+#[must_use]
+pub fn extract_top(top: &SampleBox, ground: &SampleBox) -> (ChunkMesh, Vec<u8>) {
+    let (mut mesh, groups) = extract_groups(top, false);
+    let shares: Vec<u8> = groups
+        .iter()
+        .map(|origin| wet_share(top, ground, *origin))
+        .collect();
+    for ((v, origin), share) in mesh.vertices.iter_mut().zip(&groups).zip(&shares) {
+        if (*share > 0) & (*share < u8::MAX)
+            && let Some(on_line) = shore_vertex(top, ground, *origin)
+        {
+            *v = on_line;
+        }
+    }
+    (mesh, shares)
+}
+
+/// ★ THE WATERLINE INSIDE A SHORE GROUP (one exact rule, no float): the water's level stands in the group at the height
+/// where a WET column's top crosses (`t < s`, the top's crossing between the group's two layers, as the extractor places
+/// it); each of the four columns' GROUND gap is read at that height (between its two layers, a ratio of small integers);
+/// where the ground's sign changes along the four edges of that level plane, the ground meets the water, and the vertex
+/// is the exact average of those meetings at the level's height, rounded once to the quantum as every vertex is. `None`
+/// for a corner prism, a group with no wet column crossing, or a level plane the ground does not cross inside the group
+/// (the averaged vertex stands then).
+#[must_use]
+pub fn shore_vertex(top: &SampleBox, ground: &SampleBox, origin: [i32; 3]) -> Option<[i16; 3]> {
+    if phantom_corner(top, origin).is_some() {
+        return None;
+    }
+    let column = |k: usize| (origin[0] + (k & 1) as i32, origin[1] + (k >> 1) as i32);
+    // The level's height above the lower layer, `n / d` of a cell: the first wet column whose top crosses.
+    let mut level: Option<(i64, i64)> = None;
+    let mut k = 0;
+    while k < 4 {
+        let (a, b) = column(k);
+        let (t0, t1) = (
+            top.cell(a, b, origin[2]).gap,
+            top.cell(a, b, origin[2] + 1).gap,
+        );
+        let wet = t0 < ground.cell(a, b, origin[2]).gap;
+        if level.is_none() & wet & is_rock(t0) & !is_rock(t1) {
+            let (m0, m1) = (i64::from(t0).abs(), i64::from(t1).abs());
+            level = Some((m0, m0 + m1));
+        }
+        k += 1;
+    }
+    let (n, d) = level?;
+    // Each column's ground gap at the level's height, times `d`: `s0·d + (s1 − s0)·n`.
+    let at_level = |k: usize| {
+        let (a, b) = column(k);
+        let (s0, s1) = (
+            i64::from(ground.cell(a, b, origin[2]).gap),
+            i64::from(ground.cell(a, b, origin[2] + 1).gap),
+        );
+        s0 * d + (s1 - s0) * n
+    };
+    let g = [at_level(0), at_level(1), at_level(2), at_level(3)];
+    let mut avg = Average::new();
+    // The four edges of the level plane: along `a` at `b = 0, 1`, along `b` at `a = 0, 1`.
+    let edges: [(usize, usize, usize); 4] = [(0, 1, 0), (2, 3, 0), (0, 2, 1), (1, 3, 1)];
+    let mut e = 0;
+    while e < 4 {
+        let (p, q, axis) = edges[e];
+        if (g[p] < 0) != (g[q] < 0) {
+            let (mp, mq) = (g[p].abs(), g[q].abs());
+            let mut whole = [
+                i64::from(origin[0]) + (p & 1) as i64,
+                i64::from(origin[1]) + (p >> 1) as i64,
+                i64::from(origin[2]),
+            ];
+            whole[axis] = i64::from(origin[axis]);
+            let mut frac = [(0i64, 1i64), (0i64, 1i64), (n, d)];
+            frac[axis] = (mp, mp + mq);
+            avg.add(whole, frac);
+        }
+        e += 1;
+    }
+    avg.quantised()
+}
+
+/// ★ THE WET SHARE of the group at `origin` (`one_volume_design.md` §1.2 item 3): of the group's edges the TOP crosses
+/// (`top`'s gap changes sign along them), the share whose not-gas end is wet — its top under its ground's gap (`t < s`,
+/// the column's water standing over the ground there) — rounded to 0..=255, half to even. EVERY crossed edge of the group
+/// counts, owned or not, as the vertex's own position does, so two chunks that share the vertex give it one share. An
+/// edge to a corner phantom is no edge (the prism's ring and radials are the faces' own, so the three chunks at a cube
+/// corner count the same edges); a group no edge crosses reads nought.
+#[must_use]
+pub fn wet_share(top: &SampleBox, ground: &SampleBox, origin: [i32; 3]) -> u8 {
+    let corner = |k: u8| {
+        [
+            origin[0] + i32::from(k & 1),
+            origin[1] + i32::from((k >> 1) & 1),
+            origin[2] + i32::from(k >> 2),
+        ]
+    };
+    let mut crossed = 0i64;
+    let mut wet = 0i64;
+    let mut e = 0;
+    while e < EDGES_PER_GROUP {
+        let (p, q, _) = GROUP_EDGES[e];
+        let (cp, cq) = (corner(p), corner(q));
+        let real = (top.site(cp[0], cp[1]).face != CORNER_FACE)
+            & (top.site(cq[0], cq[1]).face != CORNER_FACE);
+        let (tp, tq) = (
+            top.cell(cp[0], cp[1], cp[2]).gap,
+            top.cell(cq[0], cq[1], cq[2]).gap,
+        );
+        if real & (is_rock(tp) != is_rock(tq)) {
+            // The not-gas end: the one under the top.
+            let (n, tn) = if is_rock(tp) { (cp, tp) } else { (cq, tq) };
+            crossed += 1;
+            wet += i64::from(tn < ground.cell(n[0], n[1], n[2]).gap);
+        }
+        e += 1;
+    }
+    let share = round_half_even(255 * wet, crossed.max(1));
+    u8::try_from(share).unwrap_or(u8::MAX)
+}
+
 fn extract_with(samples: &SampleBox, every_edge: bool) -> ChunkMesh {
+    extract_groups(samples, every_edge).0
+}
+
+/// [`extract_with`]'s mesh and each vertex's group origin, in the vertices' own order.
+fn extract_groups(samples: &SampleBox, every_edge: bool) -> (ChunkMesh, Vec<[i32; 3]>) {
     let edge = CHUNK_EDGE as i32;
     let mut vertex_of = vec![u32::MAX; GROUPS_PER_AXIS * GROUPS_PER_AXIS * GROUPS_PER_AXIS];
     let mut vertices: Vec<[i16; 3]> = Vec::new();
+    let mut groups: Vec<[i32; 3]> = Vec::new();
     let mut triangles: Vec<[u32; 3]> = Vec::new();
     // The vertex of a group, made on first use, in first-use order.
-    let vertex = |origin: [i32; 3], vertex_of: &mut Vec<u32>, vertices: &mut Vec<[i16; 3]>| {
+    let vertex = |origin: [i32; 3],
+                  vertex_of: &mut Vec<u32>,
+                  vertices: &mut Vec<[i16; 3]>,
+                  groups: &mut Vec<[i32; 3]>| {
         let gi = group_index(origin);
         if vertex_of[gi] == u32::MAX {
             let v =
                 vertex_of_group(samples, origin).expect("a group around a crossed edge crosses");
             vertex_of[gi] = u32::try_from(vertices.len()).expect("fewer than 2^32 vertices");
             vertices.push(v);
+            groups.push(origin);
         }
         vertex_of[gi]
     };
@@ -534,7 +674,8 @@ fn extract_with(samples: &SampleBox, every_edge: bool) -> ChunkMesh {
                         let mut quad = [0u32; 4];
                         let mut i = 0;
                         while i < 4 {
-                            quad[i] = vertex(origins[i], &mut vertex_of, &mut vertices);
+                            quad[i] =
+                                vertex(origins[i], &mut vertex_of, &mut vertices, &mut groups);
                             i += 1;
                         }
                         // Rock at `q` means the surface faces −axis: the cycle is reversed.
@@ -547,11 +688,14 @@ fn extract_with(samples: &SampleBox, every_edge: bool) -> ChunkMesh {
         }
         c += 1;
     }
-    ChunkMesh {
-        key: samples.key,
-        vertices,
-        triangles,
-    }
+    (
+        ChunkMesh {
+            key: samples.key,
+            vertices,
+            triangles,
+        },
+        groups,
+    )
 }
 
 /// Whether a triangle has zero area (three collinear or coincident vertices) — which surface nets
@@ -1074,6 +1218,88 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_top_is_the_ground_where_dry_and_the_flat_level_where_wet_with_a_shore_between() {
+        // The ground rises along `a` (its surface at cell `20 + a/2`), the water's level stands at 35.25 cells: the
+        // columns under it are wet, the rest dry, and the shore runs across the box at `a = 30.5`, between two columns.
+        let clamp = |v: i32| v.clamp(-128, 127) as i8;
+        let ground_gap = |a: i32, c: i32| clamp((2 * c - (40 + a)) * 64);
+        let water_gap = |c: i32| clamp((4 * c - 141) * 32);
+        let ground = synthetic(|a, _, c| ground_gap(a, c));
+        // Dry: the top is the box itself, the mesh today's, every share nought.
+        let (dry, dry_shares) = extract_top(&ground, &ground);
+        assert_eq!(dry, extract(&ground));
+        assert!(dry_shares.iter().all(|s| *s == 0));
+        // Wet under the level: the top gap `min(s, f)`.
+        let top = synthetic(|a, _, c| ground_gap(a, c).min(water_gap(c)));
+        let (mesh, shares) = extract_top(&top, &ground);
+        let plain = extract(&top);
+        assert_eq!(mesh.triangles, plain.triangles);
+        assert_eq!(shares.len(), mesh.vertices.len());
+        let level_q = (141 * VERTEX_QUANTUM) / 4;
+        let (mut wet, mut dry_count, mut shore) = (0, 0, 0);
+        for ((v, share), was) in mesh.vertices.iter().zip(&shares).zip(&plain.vertices) {
+            // Only the shore's vertices move: onto the waterline, where the ground (`20 + a/2`) meets the level, `a = 30.5`.
+            if (*share == 0) | (*share == u8::MAX) {
+                assert_eq!(v, was);
+            } else {
+                // On the level exactly; along `a` within a quantum (the byte's clamp at 127 leans the ground's gap).
+                assert_eq!(
+                    i32::from(v[2]),
+                    level_q,
+                    "a shore vertex off the level: {v:?} (averaged {was:?})"
+                );
+                assert!(
+                    (i32::from(v[0]) - (61 * VERTEX_QUANTUM) / 2).abs() <= 1,
+                    "a shore vertex off the waterline: {v:?} (averaged {was:?})"
+                );
+            }
+            match *share {
+                // Every fully wet vertex stands ON the level (G-FLAT), and only over the low ground.
+                255 => {
+                    assert_eq!(
+                        i32::from(v[2]),
+                        level_q,
+                        "a wet vertex off the level: {v:?}"
+                    );
+                    assert!(i32::from(v[0]) < 32 * VERTEX_QUANTUM);
+                    wet += 1;
+                }
+                // A dry vertex is the ground's own, over the level.
+                0 => {
+                    assert!(
+                        i32::from(v[2]) >= level_q,
+                        "a dry vertex under the level: {v:?}"
+                    );
+                    dry_count += 1;
+                }
+                _ => shore += 1,
+            }
+        }
+        assert!(
+            (wet > 1_000) & (dry_count > 1_000) & (shore > 0),
+            "{wet} {dry_count} {shore}"
+        );
+        // No waterline where no wet column's top crosses the group (high in the air), nor where the ground does not meet
+        // the level inside it (open water, both columns deep).
+        assert_eq!(shore_vertex(&top, &ground, [10, 5, 50]), None);
+        assert_eq!(shore_vertex(&top, &ground, [20, 5, 35]), None);
+        // The shore's one vertex per group: the dry mesh's vertices over the level stand where the top's do.
+        let over: BTreeSet<[i16; 3]> = dry
+            .vertices
+            .iter()
+            .filter(|v| i32::from(v[2]) > level_q + VERTEX_QUANTUM)
+            .copied()
+            .collect();
+        let top_over: BTreeSet<[i16; 3]> = mesh
+            .vertices
+            .iter()
+            .filter(|v| i32::from(v[2]) > level_q + VERTEX_QUANTUM)
+            .copied()
+            .collect();
+        assert_eq!(over, top_over);
+    }
+
+    #[test]
     fn a_home_planet_surface_is_well_formed_and_neighbours_share_no_triangle() {
         let m = home_planet();
         // ★ TWO NEIGHBOURING CHUNKS WHOSE SURFACE LIES IN THE SAME CHUNK ALONG THE RADIAL, so the
@@ -1219,6 +1445,8 @@ pub(crate) mod tests {
         while c < CHUNK_EDGE as i32 {
             let origin = [beyond - 1, beyond - 1, c];
             assert_eq!(phantom_corner(&boxes[0], origin), Some((1, 1)));
+            // The waterline's rule leaves a corner prism's vertex to the extractor's own.
+            assert_eq!(shore_vertex(&boxes[0], &boxes[0], origin), None);
             let vs = boxes.each_ref().map(|sb| vertex_of_group(sb, origin));
             assert_eq!(vs[0].is_some(), vs[1].is_some());
             assert_eq!(vs[0].is_some(), vs[2].is_some());

@@ -99,6 +99,9 @@ const VISIBILITY_RANGE_UNIFORM_BUFFER_SIZE: u32 = 64u;
 @group(0) @binding(29) var atmosphere_transmittance_texture: texture_2d<f32>;
 @group(0) @binding(30) var atmosphere_transmittance_sampler: sampler;
 @group(0) @binding(31) var<storage> atmosphere_data: atmosphere::AtmosphereData;
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the clouds' Beer shadow map and its statement.
+@group(0) @binding(32) var cloud_shadow_texture: texture_2d_array<f32>;
+@group(0) @binding(33) var<uniform> cloud_shadow: atmosphere::CloudShadow;
 #endif // ATMOSPHERE
 
 #ifdef MULTIPLE_LIGHT_PROBES_IN_ARRAY

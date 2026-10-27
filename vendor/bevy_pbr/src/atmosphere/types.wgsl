@@ -46,3 +46,17 @@ struct AtmosphereData {
     atmosphere: Atmosphere,
     settings: AtmosphereSettings,
 }
+
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the clouds' Beer shadow map's statement (`CloudShadowUniform`).
+struct CloudShadow {
+    cascades: array<vec4<f32>, 4>,
+    splits: vec4<f32>,
+    right: vec4<f32>,
+    up: vec4<f32>,
+    sun: vec4<f32>,
+    planet_from_render: mat4x4<f32>,
+    bottom_radius: f32,
+    top_height: f32,
+    bottom_height: f32,
+    count: u32,
+}

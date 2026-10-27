@@ -122,8 +122,20 @@ pub fn solve_home(body: &BodyDefinition, label: &str) -> SolvedHome {
         (body.seed(), body.radius_m().to_bits()),
         "the solve's body is the gate's home planet"
     );
+    // ★ THE SOLVE'S CORES (ruling B64): the shard's own rule — `VD_SOLVE_CORES` threads, or half the host's cores, at least
+    // one; the artifact is the same bytes on any number. MEASURED before (2026-10-25): on one thread the moving-eye gate spent
+    // 108 minutes (65 CPU-minutes) of a loaded machine in this solve before its first leg.
+    let cores = vd_terrain::par::Cores(
+        std::env::var("VD_SOLVE_CORES")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+            }),
+    );
     let started = Instant::now();
-    let artifact = crate::artifact_worker::run_solve(&job).expect("the home planet solves");
+    let artifact =
+        crate::artifact_worker::run_solve_on(&job, cores).expect("the home planet solves");
     eprintln!(
         "{label}: the home planet's artifact solved here in {:.1} s (digest {:?}, sea {:?} m)",
         started.elapsed().as_secs_f64(),

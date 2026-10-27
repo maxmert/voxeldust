@@ -4,12 +4,17 @@
     mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE,
     mesh_view_bindings as view_bindings,
     atmosphere::functions::{calculate_visible_sun_ratio, clamp_to_surface, below_transmittance},
+    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
+    atmosphere::cloud_shadow::cloud_shadow_optical_depth,
     atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv,
 }
 #import bevy_render::maths::PI
 
 const LAYER_BASE: u32 = 0;
 const LAYER_CLEARCOAT: u32 = 1;
+
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26): a directional light this near the clouds' map's own light is that light.
+const CLOUD_SHADOW_SAME_LIGHT: f32 = 0.99999;
 
 // From the Filament design doc
 // https://google.github.io/filament/Filament.html#table_symbols
@@ -924,6 +929,20 @@ color *= (*light).color.rgb * texture_sample;
     
     // Apply atmospheric effects
     color *= transmittance * sun_visibility;
+
+    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the light the map was marched for passes the clouds over the point
+    // (the eye planet-centred, as `get_eye_position` places it).
+    if dot(L, view_bindings::cloud_shadow.sun.xyz) > CLOUD_SHADOW_SAME_LIGHT {
+        let eye = view_bindings::view.world_position * view_bindings::atmosphere_data.settings.scene_units_to_m + O;
+        color *= exp(-cloud_shadow_optical_depth(
+            view_bindings::cloud_shadow,
+            view_bindings::cloud_shadow_texture,
+            view_bindings::atmosphere_transmittance_sampler,
+            P_as,
+            eye,
+            0.0,
+        ));
+    }
 #endif
 
     return color;

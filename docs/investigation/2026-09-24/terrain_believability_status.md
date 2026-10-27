@@ -3258,3 +3258,60 @@ level); every pixel with a depth holds its motion; flights at 1 km/s with no hol
 the stars' vertex work 0.80–1.10 → 0.013 ms, the pictures within the noise. Tests: `vd-client` 447 (with the quarter a late
 chunk opens), `vd-client-render` 20; clippy -D warnings clean on both. OWED: the owner's look in the window; the moving-eye
 gate and G-NO-STALL's reading on the owner's word (B74); a sea flight (the flight tool boards a hull).
+- 2026-10-25/26 — RULING B130 ITEM 3: THE WATER'S OWN SURFACE (THE TOP), BUILT BEHIND `VD_WATER_TOP=1` (NOT committed; the
+build plan `docs/investigation/2026-10-25/water_top_build.md`, steps T1–T4 and part of T5–T6). Every cell over a wet column
+reads its gap to the higher of its ground and its water's level (`vd_recipe::cell::top_gap_code`, `vd_terrain::lattice::
+top_box`), one extractor draws ONE surface (`vd_terrain::extract::extract_top` with each vertex's wet share), a column asks
+the slices of that surface (`vd_terrain::digest::surface_column_top`), and the client splits it: a triangle with a dry
+vertex is the ground's, every other the water's, on the top's own vertices (`vd_client::top`). TWO DEFECTS FOUND IN THE
+FIRST PICTURES AND CURED: (1) the span gave a wet sample the ground's margin, so a flat sea asked the floor's slices —
+now a wet sample is the level, exact, with no margin; (2) the shore group's one vertex stood up to half a cell over the
+level, so the water seemed to climb the hills' foot 2–3 px at 2.8 km — now a shore vertex stands ON THE WATERLINE (where the
+ground meets the level inside its group, `shore_vertex`). The instruments counted open water as empty pieces (cured: empty =
+neither ground nor water). MEASURED (the sea stand's login recording, `chunk_bench`, 5 workers, top off → on): 3 982 → 2 654
+pieces, 929 → 121 drawing nothing, 20.9 → 16.9 M vertices (ground and water), 35.6 → 23.8 s of building. PICTURES (the
+reconstruction off, the one geometry pass on; past 2 levels against the top off): the coast seen from the sea, turned to its
+hills, 0.064 % (0.316 % before the waterline's cure), the side coast 0.041 % (0.212 %), the sea 0.259 % (the near waves'
+grain over new vertices), the windy sea 0.005 %, the basin 2.5 % (the waves' seed, ≤ 4 levels), the walker 0.151 % (single
+pixels, no water in the frame). A lake district 350 km inland (the 8 km mask's lakes) draws NO water with either path at
+2.7 and 5.7 km up — those 8 km lakes drain at their 128 m spill (B115). THE DEEP LAKE (34 311 km², 2.5 km deep, its level
+900 m under the sea's, in a dry basin) from 200 m over its water once its 128 m tiles were solved (this store holds no far
+lake list: B116's list waits for every lake's tiles, hours of the shard's background work): top off → on 15.36 → 10.44 M
+vertices, 4 697 → 3 022 pieces, complete in 40 s (never with the top off), 0.116 % past 2 levels, the shores alike, no water
+face beside the dry floor. OWED: the flights (T7: rung changes, holes, pops, the frame's cost), the owner's look and word (T8). THE
+MOVING-EYE GATE WITH THE TOP ON (2026-10-26) NEVER FLEW: the test's own home solve 3 613 s, the cluster's home solve 8 177 s,
+and two far planets (`Planet(17313999383825979787)`, the desert world `Planet(17782101822166660494)`) not landed by the
+wait's 9 000 s deadline — no leg flew, T7 still owed; how to fly it (a longer wait, or the far planets solved once and the
+gate's stores taken from them) is the owner's choice. THE WAVES' HEIGHT ON THE TOP'S OWN VERTICES (slice S5,
+B128/B129; 2026-10-26) BUILT behind its own switch `VD_WAVE_HEIGHT=1` (with the top): the motion rows, one vertex sum for
+this frame and the frame before, the shore still by McCowan's 0.78, the culling box grown by the motion's bound, the sheet's
+thinning locked where the waves move a vertex past the fold's tolerance. MEASURED at the windy sea 10 m over the water
+(7 m/s): summed to ~300 km the frame 33.8 → 65.1 ms; with the least motion drawn a quarter of the screen's pixel (and no sum
+past the whole sea's σ, the frame before read only where it differs) 20.1 → 28.6 ms (29.5 on the final build), the picture
+against a sixteenth's past 4 levels on 0.07 % of its pixels; the top alone is the old sheet's cost and picture. OWED: the
+height's cost (each band's strongest directions in the vertex stage, measured against the look), T7, the owner's look.
+- 2026-10-26 — RULING B131: CLOUDS FIRST (the weather design's questions checked against the rulings since 2026-10-08;
+the owner: clouds first as look from the planet's climate, ported from open source, the design's defaults, the cost benched
+first). The plan `docs/investigation/2026-10-26/clouds_first_slices.md` (C0 the bench → C1 the climate's cover → C2 shadows
+→ C3 the lattice → C4 the far pass → C5 the detail and the orbit). C0 BUILT behind `VD_CLOUDS=1`: one cumulus shell
+1.5–4 km over the sea's sphere, Wicked Engine's march (MIT) with the vendored air's light, the droplets' laws (Stephens'
+extinction, Jendersie & d'Eon's phase), eight Wrenninge octaves, a quarter-display march composited after the
+reconstruction; the bench's synthetic cover. PICTURES: a broken deck from the sea stand and from 6 km; a flat fog bank at
+the default spawn; NO CLOUD FROM 400 km (CR2, slice C5). COST by absence at 1284 × 720: +0.1 to +1.0 ms (the runs' spread
+±0.5 ms); the precise reading (the march's own timestamps) owed before C1. The waves' height and the water's top stay behind
+their switches for the owner's look.
+- 2026-10-26 — RULING B132: THE OWN ASSEMBLY STOPS (the owner on C0's carpet: "absolutely not believable"; "Let's go with
+takram clouds"): TAKRAM'S THREE-CLOUDS (MIT) PORTED WHOLE behind `VD_CLOUDS=1` — K2 their four textures, march, defaults and
+composite with the air's tables for the light (cumulus fields from the sea stand and from 6 km; grain; nothing from orbit);
+K4 their temporal resolve (the grain gone); K3 their Beer shadow map with its structured sampling, three cascades of 512²
+concentric round the eye on a lattice standing on the planet, re-marched only where a square or the sun moved, read by
+the clouds' march (their dark bases) and by the sun's light on the ground and the sea (the vendored twelfth change). The
+pictures, the prices and the interims: the plan's progress, `clouds_first_slices.md`; DEFERRED's THE CLOUDS. K5: the view
+from orbit (the air in front by the air's own march, the sky's light by height and sun at every cloud, the step held inside
+a layer) and the weather on the planet's two planes (takram's cube faces stretched it into streaks across an edge). NEXT:
+C1 the planet's climate as the weather — its cover law waits for the owner (the design's RH_c source is a vertical profile,
+and the climate holds a column's saturation, not a layer's humidity).
+- 2026-10-27 — RULING B133 (the owner's orbit picture the bar): C1 MEASURED then BUILT end to end (the record's version 2,
+the coverage table) — on the column's saturation the law leaves the world nearly clear (18 % of the globe, the land 6 %),
+so its cure is the owner's word; THE CLOUDS' SHADOWS AT EVERY HEIGHT built (the map round the eye's foot sized by its
+height); takram's sky term ported as written (the clouds' shade brighter). `clouds_first_slices.md`.

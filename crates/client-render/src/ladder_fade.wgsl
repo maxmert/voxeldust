@@ -529,6 +529,133 @@ fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> SeaSurface
 #endif
 }
 
+// ★ THE BREAKING DEPTH (slice S5): McCowan (1894), a wave breaks when its height passes 0.78 of the water's depth; the
+// sea's significant height `4σ` is held under it, so the water's motion fades to nought at the waterline.
+const BREAKING_DEPTH: f32 = 0.78;
+
+// ★ A BAND'S MOTION IN ITS OWN σ (slice S5; `vd_client::waves::MOTION_SIGMAS`): three for the lift and three for the shift.
+const MOTION_SIGMAS: f32 = 6.0;
+
+// ★ THE WAVES' MOTION AT A WATER VERTEX (slice S5; rulings B128, B129; `vd_client::waves`, the motion rows): the water's
+// own vertex (`vd_client::top`) at its rest place `p` (render space) moves by the surface particle's motion of deep water's
+// linear theory — each component `a cos(k s + ψ)` up along the radial and `−a sin(k s + ψ)` along its direction (Phillips
+// 1977: Gerstner's motion with the sea's own steepness, no chop setting) — summed over the bands as the fragment's slopes
+// are (the same spectrum, shallow factor, spread and walk), at this frame's second (`now`) and the frame before's (`last`,
+// the motion prepass's), the two in one walk of the directions. A band keeps `exp(−(k·f)²/12)` of its height under THE
+// VERTEX'S FOOTPRINT `f` (the motion header's footprint per metre times the vertex's distance `dist` — the distance alone,
+// never the rung: a finer rung's vertex and the coarser one under it move alike, B16). ★ ONLY THE MOTION AN EYE CAN SEE
+// (`vd_client::waves::MOTION_FLOOR_PIXELS`): a band whose motion (MOTION_SIGMAS of its σ) stands under the header's least
+// motion at the vertex (a quarter of the screen's pixel) adds none, fading in to twice that; past the whole sea's σ
+// (Pierson & Moskowitz's closed integral, every band's variance a part of it) no band passes, and the vertex does no sum.
+// The motion header: the footprint and the least drawn per metre of distance, the seconds since the frame before's.
+// The sea's significant height stays under BREAKING_DEPTH of the depth, so the shore's vertex — shared with the ground's
+// triangles — never leaves its place. The picture's pass reads `now` alone, the same arithmetic as the prepass's, so the
+// two depths agree.
+struct WaveMotion {
+    now: vec3<f32>,
+    last: vec3<f32>,
+}
+
+fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotion {
+    let still = WaveMotion(vec3<f32>(0.0), vec3<f32>(0.0));
+    let base = 2u * table.clock.w + 2u;
+    let head = table.rows[base];
+    let speed = length(wind);
+    if head.x < 0.5 || speed < 0.1 {
+        return still;
+    }
+    let g = head.y;
+    let bands = u32(head.z);
+    let samples = u32(head.w);
+    let lists = base + 1u + 2u * bands;
+    let weights = lists + bands * WAVE_DIRECTIONS;
+    let profiles = weights + 2u * bands * WAVE_DIRECTIONS / WAVE_WALK;
+    let motion = profiles + bands * samples / 2u;
+    let motion_view = table.rows[motion];
+    let foot = dist * motion_view.x;
+    let least = max(dist * motion_view.y, 1e-6);
+    // The longest band (the last) is the last to fade: past its ten-thousandth no band moves the vertex.
+    let longest = table.rows[base + 1u + 2u * (bands - 1u)];
+    let k_long = sqrt(longest.y * longest.z) * foot;
+    let omega_p = WAVE_PEAK * g / speed;
+    let kp2 = (omega_p * omega_p / g) * (omega_p * omega_p / g);
+    if foot <= 0.0 || k_long * k_long > 110.5 || MOTION_SIGMAS * sqrt(WAVE_ALPHA / (4.0 * WAVE_BETA * kp2)) <= least {
+        return still;
+    }
+    let n = normalize(p - table.centre.xyz);
+    let frame_span = bands * samples / 2u;
+    var lift = vec2<f32>(0.0);
+    var shift_now = vec3<f32>(0.0);
+    var shift_last = vec3<f32>(0.0);
+    var total = 0.0;
+    for (var b = 0u; b < bands; b++) {
+        let band = table.rows[base + 1u + 2u * b];
+        let list = table.rows[base + 2u + 2u * b];
+        let count = u32(list.x);
+        let k1 = band.y;
+        let k2 = band.z;
+        let km = sqrt(k1 * k2);
+        let wh = sqrt(km * max(depth, 0.0));
+        let tma = select(select(1.0, 1.0 - 0.5 * (2.0 - wh) * (2.0 - wh), wh <= 2.0), 0.5 * wh * wh, wh <= 1.0);
+        let e = WAVE_ALPHA / (4.0 * WAVE_BETA * kp2) * (exp(-WAVE_BETA * kp2 / (k2 * k2)) - exp(-WAVE_BETA * kp2 / (k1 * k1))) * tma;
+        total += e;
+        let h2 = exp(-(km * foot) * (km * foot) / 12.0);
+        let a = sqrt(h2 * e);
+        let seen = clamp(MOTION_SIGMAS * a / least - 1.0, 0.0, 1.0);
+        if e < 1e-8 || h2 < 1e-4 || seen <= 0.0 {
+            continue;
+        }
+        // ★ THE FRAME BEFORE ONLY WHERE IT DIFFERS (the motion prepass's): a band whose motion changes by under the least
+        // drawn over the seconds since the frame before's (its deep-water frequency `√(g k)`, the fastest it turns) reads
+        // this frame's profiles for both.
+        let moving = MOTION_SIGMAS * a * sqrt(g * km) * motion_view.z >= least;
+        var band_lift = vec2<f32>(0.0);
+        var band_now = vec3<f32>(0.0);
+        var band_last = vec3<f32>(0.0);
+        let entry0 = lists + b * WAVE_DIRECTIONS;
+        let weight0 = weights + 2u * b * WAVE_DIRECTIONS / WAVE_WALK;
+        let rows_now = motion + 1u + b * samples / 2u;
+        let rows_last = rows_now + frame_span;
+        for (var i = 0u; i < count; i += WAVE_WALK) {
+            let d0 = table.rows[entry0 + i];
+            let d1 = table.rows[entry0 + i + 1u];
+            let d2 = table.rows[entry0 + i + 2u];
+            let d3 = table.rows[entry0 + i + 3u];
+            let w = table.rows[weight0 + 2u * (i / WAVE_WALK)];
+            let u0 = dot(p, d0.xyz) + d0.w;
+            let u1 = dot(p, d1.xyz) + d1.w;
+            let u2 = dot(p, d2.xyz) + d2.w;
+            let u3 = dot(p, d3.xyz) + d3.w;
+            let s0 = wave_profile_at(rows_now, u0, samples);
+            let s1 = wave_profile_at(rows_now, u1, samples);
+            let s2 = wave_profile_at(rows_now, u2, samples);
+            let s3 = wave_profile_at(rows_now, u3, samples);
+            var l0 = s0;
+            var l1 = s1;
+            var l2 = s2;
+            var l3 = s3;
+            if moving {
+                l0 = wave_profile_at(rows_last, u0, samples);
+                l1 = wave_profile_at(rows_last, u1, samples);
+                l2 = wave_profile_at(rows_last, u2, samples);
+                l3 = wave_profile_at(rows_last, u3, samples);
+            }
+            band_lift += vec2<f32>(dot(w, vec4<f32>(s0.x, s1.x, s2.x, s3.x)), dot(w, vec4<f32>(l0.x, l1.x, l2.x, l3.x)));
+            band_now += (w.x * s0.y) * d0.xyz + (w.y * s1.y) * d1.xyz + (w.z * s2.y) * d2.xyz + (w.w * s3.y) * d3.xyz;
+            band_last += (w.x * l0.y) * d0.xyz + (w.y * l1.y) * d1.xyz + (w.z * l2.y) * d2.xyz + (w.w * l3.y) * d3.xyz;
+        }
+        // The rows carry the directions over the period: the period turns them back.
+        let c = a * seen;
+        lift += c * band_lift;
+        shift_now -= (c * band.x) * band_now;
+        shift_last -= (c * band.x) * band_last;
+    }
+    shift_now = shift_now - dot(shift_now, n) * n;
+    shift_last = shift_last - dot(shift_last, n) * n;
+    let hold = min(1.0, BREAKING_DEPTH * max(depth, 0.0) / max(4.0 * sqrt(total), 1e-6));
+    return WaveMotion(hold * (lift.x * n + shift_now), hold * (lift.y * n + shift_last));
+}
+
 // Deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore): what a
 // narrower river's share paints.
 fn water_body() -> vec3<f32> {
@@ -683,11 +810,24 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     // ramp), so the waves are read where the water stands. MEASURED before: the waves were read at the drawn place, and
     // the plane waves' phase moved with the sink across a rung's hand-over band — the band's pattern slid as the eye
     // moved, and changed with the sheet's own triangles (a thinned sheet interpolates its sink over larger ones).
-    out.color = vec4<f32>(WATER_UP * mix(deep, out.color.rgb, through), depth);
+    // ★ THE WET SHARE (the water's own surface, `vd_client::top`; the water word's fourth): across the shore's one cell
+    // the water's colour gives way to the floor's own paint; on the water (one) the medium's law alone.
+    let water_colour = WATER_UP * mix(deep, out.color.rgb, through);
+    out.color = vec4<f32>(mix(out.color.rgb, water_colour, vertex.water.w), depth);
     out.world_tangent = vec4<f32>(
         (world_from_local * vec4<f32>(vertex.wind, 0.0)).xyz,
         dot(out.world_position.xyz - own.xyz, radial),
     );
+#ifdef SEA_HEIGHT
+    // ★ THE WAVES' MOTION (slice S5): the water's vertex drawn where its particle stands now; the place handed to the
+    // fragment stays its rest place, so the slopes, the whitecaps and the light read the particle the vertex moved. The
+    // prepass draws the moved place itself (its motion reads it) — the same sum on the same words, so the two depths agree.
+    let wave_motion = sea_motion(own.xyz, out.world_tangent.xyz, depth, d);
+    out.position = position_world_to_clip(out.world_position.xyz + wave_motion.now);
+#ifdef PREPASS_PIPELINE
+    out.world_position = vec4<f32>(out.world_position.xyz + wave_motion.now, 1.0);
+#endif
+#endif
 #endif
 #ifdef PREPASS_PIPELINE
 #ifdef MOTION_VECTOR_PREPASS
@@ -712,7 +852,12 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     let last_corner = transpose(last_turn) * vec3<f32>(vertex.corner * fade.splat.x, 0.0);
     out.previous_world_position = vec4<f32>(last_placed + last_corner, 1.0);
 #else
+#ifdef SEA_HEIGHT
+    // The waves' motion at the frame before's second, at the same particle, turned into last frame's render space.
+    out.previous_world_position = vec4<f32>(last_placed + step_turn(wave_motion.last), 1.0);
+#else
     out.previous_world_position = vec4<f32>(last_placed, 1.0);
+#endif
 #endif
 #endif
 #endif
