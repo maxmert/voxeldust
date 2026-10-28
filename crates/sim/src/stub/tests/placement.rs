@@ -1545,10 +1545,7 @@ fn a_driven_childs_published_row_moves_and_a_still_ones_does_not() {
     // The same forest, authored twice: once with the child pushing, once with it still.
     let mut flying = a_driven_child([4_000_000, 0, 0]);
     let mut still = a_driven_child([0, 0, 0]);
-    let ambient = crate::stub::drive::Ambient {
-        pull_mps2: DVec3::ZERO,
-        density_kgpm3: 0.0,
-    };
+    let ambient = crate::stub::drive::Ambient::uniform(DVec3::ZERO, 0.0);
     // Fifty universe ticks, one step each (2026-09-05: the step follows the universe tick, so a
     // tick that stands is no step — the fixture advances the tick as the clock would).
     for i in 0..50u64 {
@@ -1618,10 +1615,7 @@ fn the_velocity_a_parent_writes_travels_down_and_never_up() {
     // in the row its PARENT authored — which is the one place an authored velocity belongs.
     let regions = RealmRegions::new(vec![root_region(), own_region(), child_region()]);
     let mut driven = a_driven_child([4_000_000, 0, 0]);
-    let ambient = crate::stub::drive::Ambient {
-        pull_mps2: DVec3::ZERO,
-        density_kgpm3: 0.0,
-    };
+    let ambient = crate::stub::drive::Ambient::uniform(DVec3::ZERO, 0.0);
     driven.advance_all(
         UniverseTick(1),
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,

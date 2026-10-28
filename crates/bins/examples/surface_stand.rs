@@ -36,10 +36,9 @@ fn main() {
         DVec3::new(d[0].raw() as f64, d[1].raw() as f64, d[2].raw() as f64) / one
     };
     // THE STAR at the clock's start (the window stand's own rule): only ground it lights 20° up or more.
-    let orbit = vd_bins::home_orbit(vd_bins::DEV.universe_seed).expect("the home planet's orbit");
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
+    // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+    let sun = vd_bins::home_sun_in_body(vd_bins::DEV.universe_seed, 0.0)
+        .expect("the star over the home planet");
     let lit = 20.0_f64.to_radians().sin();
     let (mut best, mut best_z) = (0u32, i16::MIN);
     for (node, row) in solved.artifact.rows.iter().enumerate() {

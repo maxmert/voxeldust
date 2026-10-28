@@ -12,7 +12,7 @@
 
 use super::{
     Dot, Dots, OwnedTransients, RealmRegions, StubConfig, StubStats, adopt_transient_batch,
-    place_arriving_pose,
+    place_arriving_motion,
 };
 use crate::io::MsgClass;
 use crate::runtime::OutboundBox;
@@ -177,39 +177,43 @@ pub(crate) fn on_transfer_envelope(
             return;
         }
     };
-    // THE RECEIVER'S CONVERSION (see `place_arriving_pose` for the two directions and the third case
+    // THE RECEIVER'S CONVERSION (see `place_arriving_motion` for the two directions and the third case
     // that is a refusal). A pose this shard cannot measure is DROPPED, not applied: applying it would
     // put the entity at a number nobody computed — which, at the scales this arc exists for, is the
     // player standing at the star instead of on the planet.
-    let pose = match place_arriving_pose(pose, to_realm, config, regions, placements, stats) {
-        Ok(placed) => placed,
-        Err(err) => {
-            stats.arrivals_unplaceable += 1;
-            // Stage A: the refusal line carries the transfer id (joins the source's "CROSSING REQUEST
-            // EMITTED" and the orchestrator's "CROSSING SAGA STARTED") plus the pose's stamp and FULL
-            // position — a post-commit refusal here is the permanent strand (§4u refutation 4).
-            tracing::error!(
-                %err,
-                transfer = ?env.transfer_id,
-                arriving = ?pose.frame,
-                at_tick = pose.universe_tick.0,
-                pos_m = ?pose
-                    .pos
-                    .delta_m(vd_core::pose::LatticePos::ORIGIN, pose.frame.tier()),
-                into = ?to_realm,
-                own = ?config.realm,
-                %entity,
-                "refusing a crossing this shard cannot place — the entity is NOT adopted"
-            );
-            return;
-        }
-    };
+    // ★ A SHIP's exterior carries its spin, placed with its pose through the same book (the star system's physics,
+    // design §3.7): a crossing never changes how a hull turns.
+    let is_ship = vd_core::entity_kind::EntityKind::from_tag(entity.kind_tag()).ok()
+        == Some(vd_core::entity_kind::EntityKind::Ship);
+    let spin = crate::stub::exterior::shipped_spin(&state, is_ship);
+    let (pose, spin) =
+        match place_arriving_motion(pose, spin, to_realm, config, regions, placements, stats) {
+            Ok(placed) => placed,
+            Err(err) => {
+                stats.arrivals_unplaceable += 1;
+                // Stage A: the refusal line carries the transfer id (joins the source's "CROSSING REQUEST
+                // EMITTED" and the orchestrator's "CROSSING SAGA STARTED") plus the pose's stamp and FULL
+                // position — a post-commit refusal here is the permanent strand (§4u refutation 4).
+                tracing::error!(
+                    %err,
+                    transfer = ?env.transfer_id,
+                    arriving = ?pose.frame,
+                    at_tick = pose.universe_tick.0,
+                    pos_m = ?pose
+                        .pos
+                        .delta_m(vd_core::pose::LatticePos::ORIGIN, pose.frame.tier()),
+                    into = ?to_realm,
+                    own = ?config.realm,
+                    %entity,
+                    "refusing a crossing this shard cannot place — the entity is NOT adopted"
+                );
+                return;
+            }
+        };
     // The ruler switch, slice 2: a SHIP entity is a driven child's EXTERIOR (the transfer registry's
     // own policy for the kind: `transfer_protocol` §8, "what transfers is the ship's exterior") —
     // adopted here, at the envelope, onto this realm's roster.
-    if vd_core::entity_kind::EntityKind::from_tag(entity.kind_tag()).ok()
-        == Some(vd_core::entity_kind::EntityKind::Ship)
-    {
+    if is_ship {
         crate::stub::exterior::adopt_exterior(
             env.transfer_id,
             env.step_id,
@@ -217,6 +221,7 @@ pub(crate) fn on_transfer_envelope(
             entity,
             to_realm,
             pose,
+            spin,
             &state,
             config,
             regions,

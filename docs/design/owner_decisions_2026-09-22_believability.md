@@ -3326,3 +3326,286 @@ answered: the ground laws, the code and the physics) asked four questions.
 **Example.** A hull in a low orbit over the home planet keeps its orbit under the Coriolis and centrifugal terms its
 planet's physics computes from the angular velocity the star system told the planet; the planet never names its own rate
 or angle; the moon, now the star system's child, keeps its orbit about the planet and the planet keeps its 55° tilt.
+
+## B138 (2026-10-27) — A MOON ORBITS OUTSIDE ITS PLANET
+
+**Context.** Step (3) of the star system's physics (the moons as the star system's children, B137 Q2) measured THE world:
+12 815 of 935 224 moons (1.4 %, on 12 697 of 478 841 moon-holding planets) had their periapsis UNDER their planet's surface
+— the satellite ladder started at the fluid Roche radius in its mass form (the planet's radius cancels), which for a puffy
+planet lies inside it; the deepest at 0.35 of the planet's radius (`worldgen::tests::diag_moons_inside_their_planet`).
+
+**Ruling** (the owner: *"By law, now (Recommended)"*): THE SATELLITE DISC'S INNER EDGE IS THE LARGER OF THE ROCHE RADIUS AND
+THE PLANET'S SURFACE — a moon cannot orbit inside its primary; the ladder keeps its one-step offset from that edge. The home planet
+and its moon stay byte-identical. ★ CORRECTED THE SAME DAY (the owner: *"Keep the law as ruled (Recommended)"*): the first
+statement "only those planets' moons move" was WRONG — the law moves the ladder of EVERY planet whose Roche radius lies
+under its surface, MEASURED 141 130 of 2 098 980 planets (not the 12 697 that held a moon inside); their moons shift outward
+or drop out where no rung fits (their orbits, masses, bounds; their planets' tilts through the tidal torque); THE world's
+moons 935 224 → 910 358, on 462 304 planets; none inside its planet; a moon-holding planet's realm reaches at least 1.60 of
+its radius (median 3.98). The narrower variant (skip only the rungs under the surface) was offered and not taken.
+
+**Example.** Planet 17734…6003 of the home system (radius 37 922 km) held a moon at 34 415 km; its ladder now starts at its
+surface, so its first moon orbits at the surface times the ladder's ratio.
+
+## B139 (2026-10-27) — THE PARENT STATES THE SPIN; THE GATES AFTER STEP 4
+
+**Context.** Step (3) of the star system's physics built (the moons the star system's children, B137 Q2, B138). Two questions
+before step (4) turns the planet.
+
+1. **THE SPIN RATE IS THE PARENT'S STATEMENT, NOT A CHARTER WORD** (the owner: *"Parent states it"*, over the recommended
+   "charter word, one law"): the planet's charter loses its spin word (`day_s`); the star system states the rate to the
+   planet, and the planet's static solve (the climate's Coriolis, the cells, the winds) and every client wait for that
+   statement before they solve or draw the static shape. A new down statement (SL6, within B137 Q3's down arm); the static
+   world stays byte-identical where the parent states the same integer the charter held.
+2. **THE GATES AFTER STEP 4** (*"After step 4 (Recommended)"*): the render and cluster gates restated for the moon change run
+   once after the planet turns, then the owner's look and the re-freeze.
+
+3. **ALL MOTION AND ORBIT ARE THE PARENT'S STATEMENT** (the owner: *"All motion and orbit (Recommended)"*): everything about
+   WHERE a body is and HOW it moves — its spin rate, its pole's tilt, its tidal lock, its year, its eccentricity and the
+   insolation of its star at its distance — is its star system's statement; the charter keeps what the body IS (mass,
+   radius, density, composition, air, water by its formation history); the laws that read the motion (the temperatures,
+   the climate) read the stated words.
+
+**Example.** The home planet's 259 597 s day: stated by its star system to the planet's shard and to the clients through
+the composed picture; the climate solve reads that stated period; the charter carries no day of its own.
+
+## B140 (2026-10-27) — THE STAR SYSTEM COMPUTES AND STATES ITS CHILD'S WHOLE CHARTER
+
+**Context.** The adversarial review of the star system's physics design §11 (B139's motion statement) found that what a
+body IS (its radius, class, air, albedo, water, scale height) is generated from where it formed — its mean distance and its
+star — so the identity/motion split cannot be complete; that the temperatures come from the generator's unrounded numbers;
+and that the client's shape reads only gravity and density, the motion words only its snow line. Three answers.
+
+1. **THE PARENT COMPUTES IT ALL** (the owner: *"Parent computes it all"*, over the recommended "history, fenced"): the star
+   system computes each child's WHOLE charter — what it is, how it moves — with the one generator's laws and STATES it; the
+   planet holds a TOLD charter and no longer states its own physical facts (it still draws itself — its shape, its tiles,
+   its look — from what it is told: SL3 amended for the physical facts); the client takes a body's charter from its
+   parent's statement through the composed picture.
+2. **THE TEMPERATURES ARE CHARTER WORDS** (*"Identity words (Recommended)"*): the equilibrium and surface temperatures and
+   the greenhouse depth stay the charter's words, computed by the same law from the same unrounded numbers — now by the
+   parent; the static world stays byte-identical.
+3. **ONLY THE LOOK WAITS** (*"Only the look waits (Recommended)"*): a client draws a body's ground as soon as its charter and
+   tiles arrive (as today, the charter's source now the parent); a look that reads motion words (the snow line) draws when
+   they arrive and is recomputed if they change.
+
+**Example.** The home planet's shard boots, solves nothing until its star system's shard has told it its charter (gravity
+9 818 mm/s², day 259 597 s, tilt cos 586/1024, …), then solves its world from those words exactly as before; the client
+draws the home planet's ground from the same charter, relayed from the star system.
+
+## B141 (2026-10-27) — A STORED WORLD KNOWS THE WORDS IT WAS SOLVED FROM
+
+**Context.** B140 made a body's charter its parent's statement; the stored solved world (the artifact) was keyed by the
+generator's tag alone, so a planet told its charter could not tell whether its stored world was solved from those words —
+and B138 had changed some far planets' tilts, so their stored worlds were stale. Step (4a) measured in the cluster: the home
+planet told its charter, read its world from the store, drew as before.
+
+**Ruling** (the owner: *"Re-solve them once (Recommended)"*): the store keeps, beside each solved world, the digest of the
+FULL solve words it was solved from; a told charter whose words differ re-solves that body alone; a world stored before the
+record existed has none and is treated as stale — every stored world solves once more on its next start (the home planet
+about an hour on the idle cores, the far planets too), then carries its record.
+
+**Example.** A planet whose moon moved under B138 is told a new tilt; its stored world's record names the old words, so it
+solves again; the home planet, told the words its world was solved from, reads its store.
+
+## B142 (2026-10-27) — THE GATES AND THE LOOK AFTER STEP 5
+
+**Context.** Step (4b) built: the star system turns every planet and moon by the charter it states (the spin law, the
+parent-side azimuth and phase); headless in the cluster the home planet read its store, the ground and the clouds stood
+still on the planet, and the star the client drew matched the spin law's closed form to 1.3 × 10⁻⁶. B139 item 2 had put the
+gates after step 4.
+
+**Ruling** (the owner: *"After step 5 (Recommended)"*, twice): THE GATES (the suites, the pin gates, HR5 coverage of steps
+4a, 4b and 5) RUN ONCE AFTER STEP 5 (amends B139 item 2), and THE OWNER'S WINDOW LOOK comes then too — one look at the
+whole star system's physics (the turning sky, gravity as a field, the turning frame's flight), the stands re-derived by the
+tick and the references re-frozen on the owner's word. Until then step 4 stands on its targeted tests and the headless
+cluster.
+
+**Example.** Step 5 lands; the suites, the pins and coverage run once over 4a–5; then the owner flies the turning world in
+the window.
+
+## B143 (2026-10-27) — ONE LAW FOR EVERY OCCUPANT OF EVERY REALM
+
+**Context.** Step (5)'s map of the sim: gravity is a hard zero for everything; a driven hull has no ground contact (only a
+parked hull is stood on the ground once); walkers on foot are kinematic with a free vertical axis and an "up" fixed at birth
+(D-TERRAIN-4); loose things re-advance with no acceleration. Two questions were asked: the ground under a driven hull, and
+whether walkers join step (5).
+
+**Ruling.** (1) *"Contact on the ground now (Recommended)"*: an integrated occupant meets the realm's solved ground — the
+same ground parked hulls stand on — and rests on it until its own push lifts it; one generic contact, replaced later by the
+parallel track's solid-cell collision. (2) The owner, on walkers: *"Shouldn't it be all the generic law for all the occupants
+of the realms? We should not build sims"* — THE ONE LAW HOLDS FOR EVERY OCCUPANT: a walker, a hull, a suit and a loose rock
+move by the same law (the realm's gravity field, the turning frame's terms from the told rate, the ground contact, the
+occupant's own push from what it IS); no kinematic walker, no per-kind motion. D-TERRAIN-4 lands in step (5).
+
+**Example.** A player steps off a ramp: the field pulls them down, the ground holds them, their legs push them along it as a
+hull's engine pushes a hull; a rock thrown from the same ramp falls by the same law and rests where it lands.
+
+## B144 (2026-10-27) — THE OCCUPANT DOES NOT CHANGE; THE PHYSICS DOES
+
+**Context.** B143 put every occupant under one law. Three questions followed: where a walker's legs' numbers come from (today's
+walker cruises at 15 m/s and boosts to 500 m/s on foot and in space), the friction of the one contact, and how the tools'
+eye stays up once it falls (the headless stands hang an eye 60 km up and in orbit).
+
+**Ruling.** (1) The owner: *"If the same occupant is going from the star system eva, to the planet realm, occupant doesn't
+change - physics does. So it's the same ground rules - only parent set the position of the occupant."* — ONE OCCUPANT IN
+EVERY REALM: what it IS (its body, its legs, the suit it wears — each a record of facts) crosses with it unchanged; what
+differs between realms is only the realm's physics (its field, its turning, its ground, its medium); the realm holding the
+occupant is the only writer of its position (SL1). No walk mode and no fly mode: the legs push where the ground holds the
+occupant, the suit pushes wherever it is worn, by the same law in every realm. (2) *"Rock's published law
+(Recommended)"*: the one contact's friction is Coulomb's with Byerlee's rock-friction law (Byerlee 1978, μ 0.85 under
+200 MPa) on the solved ground until the ground's substances state their own; no new data crosses. (3) *"A suit, held by
+autopilot (Recommended)"*: the tools' eye wears a suit whose rating can hold it, and software presses the stick to hold
+it (an autopilot, no special path) — every stand also proves G-HOVER; test exactly production.
+
+**Example.** An occupant in a suit drifts from the star system into the home planet's realm: nothing about it changes at the
+crossing; the planet's field starts to pull it, its suit holds it up, it lands, and its legs walk it on the ground.
+
+## B145 (2026-10-27) — THE WALKER UNDER THE ONE LAW
+
+**Context.** Steps A–D of the one law built and measured headless (every running child holds its parent's told row, no
+lapse; the home planet reads its sidereal turn exactly; a hull falls, rests, lifts off and drifts east by the Coriolis
+term). The walker was still the kinematic speed law (15 m/s cruise, 500 m/s boost, on foot and in space); the design's §15
+proposed its law.
+
+**Ruling** (three answers, each *"(Recommended)"*): (1) BUILD AS PROPOSED (§15) — one record per character crossing with it
+unchanged: its BODY (legs: a rated push and pace, used only while the ground holds it; its figure; its mass and drag) and the
+SUIT it wears (a rated push and cruise, usable anywhere); the walker's speed law, the client's geometric throttle ladder and
+the dev tool's `walk_to` retire; the stick is a fraction of the rating, as a hull's. (2) THE LEGS ARE HUMAN FIGURES (walking
+about 1.4 m/s, running about 6 m/s, a start of about 3 m/s²) as a character-kind data record. (3) THE LOGIN SUIT is ONE EVA
+suit kind with today's figures (cruise about 15 m/s, boost to 500 m/s, a push of about 50 m/s², enough to hover on the home
+planet) until suits are built from parts.
+
+**Example.** A player logs in on the home planet's plain wearing the EVA suit: they walk at 1.4 m/s and run at 6 m/s on their
+legs; they fire the suit and rise; they cross to the moon at the suit's boost; landing, their legs walk them again.
+
+## B146 (2026-10-27) — THE CHARACTERS ARE THEIR OWN TRACK; NOW THE WEATHER'S FOUNDATION
+
+**Context.** Step (5) of the star system's physics had grown into the walker (B143–B145: its body and suit records, the speed
+law retired), after the told row, the turning terms, the field and the ground contact for driven hulls were built and
+measured.
+
+**Ruling** (the owner: *"We will build everything separately, including characters, animations, etc. at the moment we are
+building the foundation of the weather, that's why we needed the spin, planets position changing"*): THE CHARACTERS, THEIR
+MOVEMENT AND THEIR ANIMATIONS ARE BUILT SEPARATELY — the walker under the law (§15, B145's records and values) is PARKED for
+that track, unbuilt; the parts already built and measured (the told row, the turning terms, the field, the hulls' contact)
+stay. THE WORK NOW IS THE WEATHER'S FOUNDATION: the spin and the planets' moving positions exist for the weather — its
+season and hour from the told row (step 6), then the weather design's own order.
+
+**Example.** The home planet's weather reads where its star stands in its own sky this tick — from the row its star system
+tells it — and the clouds and the storms follow the season and the day; how a player walks under them is the character
+track's.
+
+## B147 (2026-10-27) — THE WEATHER'S FOUNDATION: THE ALMANAC, THEN THE LIVE STORM LIST AND ITS LANE (WA1 YES)
+
+**Context.** After B146 (the characters their own track) the owner named the work: *"Weather, clouds, storms, etc"*. The weather
+design (`docs/investigation/2026-10-08/weather_step_design.md`) orders: the turning planet (WP1, now built: the spin, the told
+row with its fences, the turning terms), the server's weather and its lane (WP2), the clouds from it (WP3), rain, snow and wind
+(WP4), lying snow and wet ground (WP5), the owner's look (WP6). WA3 (the orbit and the spin, star system → planet) is answered
+in substance by B137 Q3, B139 and B140: the star system tells the planet its charter and its live row; the planet holds no
+orbit elements (B136).
+
+**Ruling** (the owner: *"Yes, approve WA1 (Recommended)"*): WA1 — SL6 YES — the planet's shard states its live weather to the
+gateway, which serves every client whose picture holds the planet: a header, one row per storm system (centre, size, pressure,
+drift, life stage) and the changed snow and wetness cells (about 110–290 B every 10 s on the home planet, a few KB a step under
+a snowing storm), with a WANT arm (gateway → shard) and a HELD arm (client → gateway); built in WP2 with its bytes measured.
+THE ORDER: (1) the planet's ALMANAC from its told row (its season, its hour, its sub-solar point — a moon's alike, its star at
+the same parent's origin), checked against the drawn sun; (2) the live storm list and its lane (WP2); (3) the clouds read the
+storms (WP3; takram's uniform cover retires); then WP4–WP6.
+
+**Example.** The home planet's shard reads, each tick, where its star stands in its own sky from the row its star system
+told it; every ten seconds it states its storms to the gateway; the client draws the clouds those storms carry.
+
+## B148 (2026-10-27) — THE STORMS' LAWS HOLD; THE HOME PLANET'S CLIMATE IS CHECKED FIRST
+
+**Context.** WP2's first slice (`vd-weather-shard`: the storm zone by Stone's supercriticality and the Eady growth against the
+Ekman spin-down, read across a storm's own deformation radius) gave, on Earth's own words through the same climate chain (an
+aquaplanet), ~5 storms round each hemisphere — beside the published aquaplanet's ~5.4 (a reading). On the home planet's
+stored world the chain's air is almost isothermal (286–292 K pole to pole in every season, ±2–4 K of seasonal swing), so
+the laws give almost no storms (a few weak polar ones). The weather design §17.1 records the numbers.
+
+**Ruling** (the owner: *"Check the climate first (Recommended)"*): THE CHAIN'S SEASONS ARE MEASURED AGAINST PUBLISHED
+HIGH-OBLIQUITY CLIMATE RUNS FIRST (a reading, never a target, B38); if the chain damps the seasons wrongly, its cure is a
+climate change (a generator change and a re-solve, on the owner's word); MEANWHILE the storm list's machinery and its lane
+(WP2's W2.1–W2.3) are built, since they work whatever the count.
+
+**Example.** The bench reads the home planet's land and sea seasons by latitude beside a published 54°-obliquity slab-ocean
+run; if its high latitudes swing far more there, the chain's damping is the defect, cured before the storms are judged.
+
+**CORRECTED and ANSWERED (2026-10-27, the same day).** The question put to the owner said the chain's air was "286–292 K from
+pole to pole in every season, ±2–4 K of seasonal swing even at 80°" — A MISREADING: 286–292 K is the ANNUAL range, and the
+±2–4 K were the Earth-words aquaplanet's. The home planet's seasons swing ±9–14 K at the poles. THE CHECK (the weather
+design §17.4): the annual evenness, the sea's seasonal swing, the warm summer pole and the weak storms all AGREE with the
+published high-obliquity runs (Ferreira et al. 2014: at 54° "synoptic activity weak in both hemispheres"); the land's swing
+is about half the large-continent runs' (a reading, registered). The ruling's condition (a chain that damps the seasons
+wrongly) is NOT MET: the home planet is calm by law, and the list's build continues.
+
+## B149 (2026-10-27) — THE CLOUDS' FAR LOOK FIRST; THE CONVECTIVE LAW THE BASE COVER
+
+**Context.** WP3 begun (the weather design §17.9): each low of the live list draws Field & Wood 2007's published cyclone
+composite (MODIS, ~1 500 ocean cyclones; a named Earth calibration of a storm's cloud's shape, scaled by the storm's own
+radius). A headless A/B (the clouds off, on, on with an edited low) showed EVERY cloud from 1 500 and 8 000 km as dark
+speckle — the far look (slice C5, the design's CR2 mean-preserving filter) unbuilt, so nothing can be judged from above. The
+cover's laws measured on the home planet: C1's column law 18 % (nearly clear); the convective law on the climate's rain
+(Slingo 1987 as GFDL and PlaSim/ExoPlaSim state it) 28 %, even; with Wood & Bretherton's stratocumulus on EIS (the free
+troposphere by the climate's quasi-equilibrium `h_T`) 48 %, but in latitude bands with hard edges where the climate's cells end.
+
+**Ruling** (the owner: *"Far look first (Recommended)"*): (1) C5 — THE CLOUDS' FAR LOOK — NEXT: from altitude and orbit the
+clouds read as bright cloud fields carrying the right mean cover, no speckle (B133's orbit picture the bar); (2) THE
+CONVECTIVE LAW ON THE CLIMATE'S RAIN BECOMES THE BASE COVER (replacing C1's column law; the climate record's next version);
+(3) THE STRATOCUMULUS WAITS until the cells' hard edges are cured in the climate (registered); the storms' composites stay.
+
+**Example.** From the 1 500 km stand the sea under a 28 % cover shows a soft field of cloud with gaps, as bright as a sunlit
+cumulus field, never a scatter of dark dots; an edited low's comma reads as a shield east of its centre.
+
+## B150 (2026-10-28) — THE CLOUDS' LIGHT FITTED TO THE TWO-STREAM LAW (M-CLOUD-CAL)
+
+**Context.** C5's far look built headless (`clouds_first_slices.md`, 2026-10-28): the march's first step held to the layer, the
+gap crossed to its edge, the two-state mean, and the PARENT FIELD (Wood & Field 2011's cloud-size law on the sphere, the
+climate's mean cover kept exactly) — cloud masses and gaps at every scale from orbit. MEASURED beside it: the clouds read as
+bright as the sunlit land from above (display ~126 against ~103; Earth's clouds about three times the land) — takram's
+multiple-scattering octaves (Wrenninge et al. 2013, constants 0.5/0.5/0.5) give a thick slab under a high sun 0.29, the
+δ-Eddington two-stream law (Joseph, Wiscombe & Weinman 1976) 0.62 at τ = 20 and 0.90 at τ = 100. The owner on the pictures:
+"On the right I don't see cloud in closer look" (the 60 km stand stood in a clear gap of the field, drawn as haze), then on the
+question: **"Fit to the law (Recommended)"**.
+
+**Ruling.** (1) TAKRAM'S LIGHT MODEL STAYS; ITS THREE MULTIPLE-SCATTERING CONSTANTS ARE FITTED TO THE TWO-STREAM LAW — the
+plane-parallel reflection and diffuse transmission of cloud slabs (the droplets' g, a range of optical depths and sun
+heights), computed from the march's own terms, energy kept (the octaves' contribution never above their attenuation); the
+registered M-CLOUD-CAL; near and far change together (no seam). (2) THE LOOK FROM BELOW CHANGES WITH IT — before/after pairs
+from the ground, at 60 km and from orbit for the owner. (3) BESIDE IT: a nearly clear place draws clear air, never haze; a
+60 km stand under a cloud mass joins the stands.
+
+**Example.** A cloud mass under a high sun reads from orbit about three times as bright as the land beside it; a nearly clear
+gap of the field shows the ground sharp, with no veil.
+
+## B151 (2026-10-28) — THE CLOUDS' DIFFUSE LIGHT FROM THE TWO-STREAM SOLUTION (AMENDS B150 ITEM 1)
+
+**Context.** B150's fit was benched (`crates/bins/examples/cloud_light_fit.rs`): takram's octave model saturates past an
+optical depth of ~3 whatever its constants — the best fit (a 0.61, b 0.97, c 0) leaves a misfit of 8.4 against takram's own
+7.8 — and its own constants already break energy at a low sun (R + T = 1.37 at τ = 1, μ₀ = 0.2). The two-stream SOURCE
+benched beside it — each sample's diffuse light from the law's own solution inside the cloud (the diffuse fluxes of the
+conservative δ-Eddington slab, Meador & Weaver 1980, at the sample's depth toward the sun in a column of the shadow map's
+depth) — gives R / T 0.51 / 0.51, 0.80 / 0.28, 0.97 / 0.10 at τ = 10, 30, 100 under an overhead sun (the law 0.42 / 0.58,
+0.71 / 0.29, 0.90 / 0.10; takram 0.30 / 0.04, 0.30 / 0.01, 0.30 / 0.00); thin clouds (τ ≤ 3) pass less forward light than the
+law (takram's phase is far less forward than the droplets'). The owner: **"Two-stream source (Recommended)"**.
+
+**Ruling.** (1) TAKRAM'S OCTAVES PAST THE FIRST ARE REPLACED BY THE TWO-STREAM LAW'S DIFFUSE SOURCE at every sample of the
+march (near and far alike, no seam); their single-scattered sunlight (the first octave, their phase) stays; the depth toward
+the sun is the march's own, the column's the Beer shadow map's. (2) BEFORE/AFTER PAIRS from the ground, at 60 km and from
+orbit before it is kept (B150 item 2 stands). (3) B150 item 3 stands (a clear place draws clear air).
+
+**Example.** A thick cloud under a high sun reads from orbit about as bright as fresh snow; its base from the ground is grey
+with the light it lets through, not black.
+
+## B152 (2026-10-28) — COMMITTED ON THE PICTURES; THE WINDOW'S LOOK WHEN THE OWNER IS BACK
+
+**Context.** B151's before/after pairs and the clouds' shadows from seven heights (330 m to 1 500 km, as drawn and with the
+clouds hidden; `clouds_first_slices.md`) were sent; on the way a defect of C5 was found and cured (the shadow map's far texels
+read their cover a sun's elevation of arc away, so from 1 500 km the shadows under a cloud mass vanished). The owner, away from
+the machine: **"Im Remote, so can't test window. Please commit and recommend what's next"**.
+
+**Ruling.** (1) ONE LOCAL COMMIT of the work since the last commit (rulings B136–B152: the star system's physics and the told
+row, the weather's foundation, the storms' clouds, C5's far look, the two-stream light, the shadows' fix), no push. (2) B151
+IS KEPT ON THE PICTURES; the window's look (B142's gates and the owner's look) stays owed for when the owner is at the machine.
+
+**Example.** The commit carries the shadows' fix and the bench's view `VD_CLOUDS_DEBUG=10`; nothing has been judged in the
+window yet.

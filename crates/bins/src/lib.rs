@@ -21,9 +21,12 @@ pub mod artifact_file;
 pub mod artifact_source;
 pub mod artifact_store;
 pub mod artifact_worker;
+pub mod body_start;
 pub mod disk_cache;
 pub mod fine_source;
 pub mod ground;
+// ★ THE PLANET'S LIVE WEATHER (ruling B147): the storm list behind the sim's weather seam, its secret epoch in the realm store.
+pub mod weather_source;
 // ★ THE SOLVE'S CLASS (ruling B91): a solve thread lowers its own scheduling class below the tick and the window.
 pub mod thread_class;
 // ★ THE DRAINAGE GATES, ONE COPY (plan step 1, ruling B6): G-HACK, G-BREACH, the spill census and
@@ -1143,13 +1146,102 @@ pub fn home_orbit(universe_seed: u64) -> Option<vd_physics::celestial::OrbitalEl
     let body = home_body(universe_seed)?;
     let (_, movers) = home_system_boot(universe_seed);
     let planet = vd_core::pose::RealmId::Planet(body.seed());
-    movers
-        .into_iter()
-        .find_map(|(realm, elements)| (realm == planet).then_some(elements))
+    movers.into_iter().find_map(|(realm, motion)| {
+        (realm == planet)
+            .then(|| motion.kepler_elements())
+            .flatten()
+    })
 }
 
-/// The home system's world for a gate: its rows and its movers' orbits by realm — slice 8s S6 reads
-/// the airy planets' places at a tick to stand between two of them.
+/// ★ A PARENT'S GRAVITY FIELD (ruling B143; the design §3.3): the mass at its own origin and each child body at the place
+/// its own motion puts it at the instant — Newton's superposition of point masses, the integrators read it at an
+/// occupant's point. `None` where the parent holds no mass at all (the galaxy today, a hull). The walk over the parent's
+/// BODIES each read is registered beside the per-tick mover walk (SL9; a star system's few bodies).
+///
+/// **Example.** A hull in the home system between two planets feels the star's pull and both planets', each from where
+/// its orbit puts it now.
+#[must_use]
+pub fn field_of_parent(
+    masses: &vd_physics::worldgen::FieldMasses,
+    movers: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
+) -> Option<vd_core::law::FieldFn> {
+    let bodies: Vec<(f64, vd_physics::motion::Motion)> = masses
+        .children
+        .iter()
+        .filter_map(|(realm, gm)| movers.get(realm).map(|motion| (*gm, motion.clone())))
+        .collect();
+    if masses.central_gm.is_none() && bodies.is_empty() {
+        return None;
+    }
+    let central = masses.central_gm.unwrap_or(0.0);
+    Some(vd_core::law::FieldFn(std::sync::Arc::new(move |at, secs| {
+        bodies.iter().fold(
+            vd_core::law::point_mass_pull(central, at),
+            |pull, (gm, motion)| {
+                let centre = motion
+                    .state_at(secs)
+                    .anchor()
+                    .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
+                pull + vd_core::law::point_mass_pull(*gm, at - centre)
+            },
+        )
+    })))
+}
+
+/// ★ A BODY'S OWN PULL ADDED TO ITS REALM'S FIELD (rulings B140, B143): `G·M = g·R²` from the gravity word of the charter
+/// its parent told it and its own radius, at its centre — the field its occupants fall in — over whatever field its
+/// children already make.
+#[must_use]
+pub fn with_own_body(
+    field: Option<vd_core::law::FieldFn>,
+    gravity_mm_s2: u32,
+    radius_m: f64,
+) -> vd_core::law::FieldFn {
+    let gm = f64::from(gravity_mm_s2) / 1000.0 * radius_m * radius_m;
+    vd_core::law::FieldFn(std::sync::Arc::new(move |at, secs| {
+        vd_core::law::point_mass_pull(gm, at) + field.as_ref().map_or(vd_core::glam::DVec3::ZERO, |f| f.at(at, secs))
+    }))
+}
+
+/// ★ THE STAR'S DIRECTION IN A HOME-SYSTEM BODY'S OWN AXES at `secs` since genesis (rulings B136 and B140): the star
+/// system's closed form of the body's place and attitude, the star at the system's origin — what a gate or a stand tool
+/// (the generator, never a realm) reads to seat a stand where the star stands at a height; the body's pole is its own `+Z`.
+/// `None` for a body the home system does not move.
+///
+/// **Example.** The home planet at the clock's start: the star's direction in the ground's own axes, so the gate's circle
+/// where the star stands 15° up is the circle the turning planet shows at that tick.
+#[must_use]
+pub fn sun_in_body(
+    universe_seed: u64,
+    body: vd_core::pose::RealmId,
+    secs: f64,
+) -> Option<vd_core::glam::DVec3> {
+    let (_, movers) = home_system_boot(universe_seed);
+    let row = movers
+        .into_iter()
+        .find(|(realm, _)| *realm == body)?
+        .1
+        .state_at(secs);
+    let at = row
+        .anchor()
+        .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
+    Some(row.orientation.inverse() * -at.normalize())
+}
+
+/// The home planet's [`sun_in_body`].
+#[must_use]
+pub fn home_sun_in_body(universe_seed: u64, secs: f64) -> Option<vd_core::glam::DVec3> {
+    let body = home_body(universe_seed)?;
+    sun_in_body(
+        universe_seed,
+        vd_core::pose::RealmId::Planet(body.seed()),
+        secs,
+    )
+}
+
+/// The home system's world for a gate: its rows and its PLANETS' orbits by realm — slice 8s S6 reads
+/// the airy planets' places at a tick to stand between two of them. The moons the system authors (ruling B137 Q2) are
+/// satellites, not orbits about the system's origin, and are left out.
 #[must_use]
 pub fn home_system_world(
     universe_seed: u64,
@@ -1160,7 +1252,12 @@ pub fn home_system_world(
         vd_physics::celestial::OrbitalElements,
     )>,
 ) {
-    home_system_boot(universe_seed)
+    let (regions, movers) = home_system_boot(universe_seed);
+    let planets = movers
+        .into_iter()
+        .filter_map(|(realm, motion)| motion.kepler_elements().map(|e| (realm, e)))
+        .collect();
+    (regions, planets)
 }
 
 /// ★ THE SOLVE WORDS OF A CHARTER (slice 8c stage C3): the charter's ONE mapping (`vd_client::surface::charter_words`,
@@ -1179,10 +1276,7 @@ fn home_system_boot(
     universe_seed: u64,
 ) -> (
     Vec<vd_core::geometry::RealmRegion>,
-    Vec<(
-        vd_core::pose::RealmId,
-        vd_physics::celestial::OrbitalElements,
-    )>,
+    Vec<(vd_core::pose::RealmId, vd_physics::motion::Motion)>,
 ) {
     let config = vd_physics::worldgen::UniverseConfig::world(DEV.move_speed, DEV.tick_dt);
     let system_realm = vd_core::pose::RealmId::System(HOME_SYSTEM);
@@ -3067,7 +3161,7 @@ fn parse_spawn_poses(
 /// knows that, and the conversion happens there. Nothing is handed a chain any more.
 type BootWorld = (
     Vec<vd_core::geometry::RealmRegion>,
-    std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::celestial::OrbitalElements>,
+    std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
 );
 
 /// The containment region forest + the moving-child roster for a shard booting at `scale`, hosting
@@ -3176,7 +3270,7 @@ pub fn boot_regions_and_movers_in_lineage(
 /// the photometric draw of every lit body.
 pub type LitBootWorld = (
     Vec<vd_core::geometry::RealmRegion>,
-    std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::celestial::OrbitalElements>,
+    std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
     Vec<(
         vd_core::pose::RealmId,
         vd_physics::worldgen::StarPhotometrics,
@@ -3505,6 +3599,41 @@ pub struct WorldRoster {
     pub radial_gap_m: f64,
 }
 
+/// The planets of a system's mover roster: the movers on their own orbit about the system's origin (a moon the system
+/// authors is a satellite of one of them, ruling B137 Q2).
+fn planets_of(
+    movers: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
+) -> std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::celestial::OrbitalElements> {
+    movers
+        .iter()
+        .filter_map(|(realm, motion)| motion.kepler_elements().map(|e| (*realm, e)))
+        .collect()
+}
+
+/// ★ A PLANET WITH ITS MOONS, as one body for the corridor laws (ruling B137 Q2): each planet's shell is the larger of
+/// its own realm's and the farthest its moons reach about it (a moon's apoapsis about its planet and its own shell), so a
+/// ±Z corridor clear of the group is clear of every moon. A satellite names its primary (`about`).
+fn group_shells(
+    movers: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
+    shells: &std::collections::BTreeMap<vd_core::pose::RealmId, f64>,
+) -> std::collections::BTreeMap<vd_core::pose::RealmId, f64> {
+    let planets = planets_of(movers);
+    let mut groups: std::collections::BTreeMap<vd_core::pose::RealmId, f64> = planets
+        .keys()
+        .map(|realm| (*realm, shells.get(realm).copied().unwrap_or(0.0)))
+        .collect();
+    for (moon, motion) in movers {
+        if let vd_physics::motion::Motion::Satellite { about, orbit, .. } = motion.path() {
+            let reach = orbit.sma * (1.0 + orbit.ecc) + shells.get(moon).copied().unwrap_or(0.0);
+            let group = groups
+                .get_mut(about)
+                .expect("a satellite's primary is a planet of the same roster");
+            *group = group.max(reach);
+        }
+    }
+    groups
+}
+
 /// The three ±Z corridor margins over ONE system's mover set — one derivation for the home system
 /// AND its ring sibling, so the two cannot be computed by different arithmetic (the chain gate flies
 /// the same polar corridor into both).
@@ -3647,7 +3776,10 @@ pub fn world_roster(p: &DevClusterParams) -> WorldRoster {
         !movers.is_empty(),
         "THE world's home system authors orbiting movers — a moverless home has no flight law to check",
     );
-    let (inner, inner_elements) = movers
+    // ★ THE PLANETS: the movers on their own orbit about the system's origin; the moons the system authors (ruling B137
+    // Q2) are satellites of them, judged with their planet below.
+    let planets = planets_of(&movers);
+    let (inner, inner_elements) = planets
         .iter()
         .min_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
         .map(|(realm, elements)| (*realm, *elements))
@@ -3674,11 +3806,11 @@ pub fn world_roster(p: &DevClusterParams) -> WorldRoster {
             .shape
             .finite_extent()
     };
-    let home_shells = shells_of(&home_regions, home);
+    let home_shells = group_shells(&movers, &shells_of(&home_regions, home));
     let home_shell_m = shell_of_realm(&home_regions, home);
 
-    // I-AXIS / I-POLE / I-RADIAL over the HOME system's movers.
-    let home_margins = corridor_margins(&movers, &home_shells, config.band.outset_m);
+    // I-AXIS / I-POLE / I-RADIAL over the HOME system's planets, each with its moons.
+    let home_margins = corridor_margins(&planets, &home_shells, config.band.outset_m);
     assert_corridor_margins(
         "the home system",
         &home_margins,
@@ -3756,9 +3888,9 @@ pub fn world_roster(p: &DevClusterParams) -> WorldRoster {
     );
     let (sib_regions, _) =
         boot_regions_and_movers(p.universe_seed, &held_sib, sibling, p.move_speed, p.tick_dt);
-    let sib_shells = shells_of(&sib_regions, sibling);
+    let sib_shells = group_shells(&sib_movers, &shells_of(&sib_regions, sibling));
     let sib_shell_m = shell_of_realm(&sib_regions, sibling);
-    let sib_margins = corridor_margins(&sib_movers, &sib_shells, config.band.outset_m);
+    let sib_margins = corridor_margins(&planets_of(&sib_movers), &sib_shells, config.band.outset_m);
     assert_corridor_margins(
         "the ring sibling",
         &sib_margins,
@@ -4634,8 +4766,12 @@ mod world_roster_tests {
             DEV.move_speed,
             DEV.tick_dt,
         );
-        assert_eq!(movers.get(&roster.inner), Some(&roster.inner_elements));
-        for elements in movers.values() {
+        assert_eq!(
+            movers.get(&roster.inner).and_then(|m| m.kepler_elements()),
+            Some(roster.inner_elements)
+        );
+        // The innermost PLANET (the moons the system authors orbit their planets, ruling B137 Q2).
+        for elements in movers.values().filter_map(|m| m.kepler_elements()) {
             assert!(
                 roster.inner_elements.sma <= elements.sma,
                 "the inner mover has the smallest semi-major axis",

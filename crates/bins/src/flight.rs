@@ -125,9 +125,27 @@ pub fn rendezvous_into_planet(
     elements: &vd_physics::celestial::OrbitalElements,
     deadline: Duration,
 ) {
+    rendezvous_into_body(
+        devctl_port,
+        p,
+        planet,
+        &vd_physics::motion::Motion::Kepler(*elements),
+        deadline,
+    );
+}
+
+/// [`rendezvous_into_planet`] for any body its parent moves — a planet's orbit, or a MOON the star system authors about
+/// its planet (ruling B137 Q2), whose aim is the two closed forms added.
+pub fn rendezvous_into_body(
+    devctl_port: u16,
+    p: &crate::DevClusterParams,
+    body: vd_core::pose::RealmId,
+    motion: &vd_physics::motion::Motion,
+    deadline: Duration,
+) {
     assert!(
-        try_rendezvous_into_planet(devctl_port, p, planet, elements, deadline),
-        "NO CROSSING: the chase never reached {planet:?} within {deadline:?}",
+        try_rendezvous_into_body(devctl_port, p, body, motion, deadline),
+        "NO CROSSING: the chase never reached {body:?} within {deadline:?}",
     );
 }
 
@@ -150,17 +168,37 @@ pub fn try_rendezvous_into_planet(
     elements: &vd_physics::celestial::OrbitalElements,
     deadline: Duration,
 ) -> bool {
+    try_rendezvous_into_body(
+        devctl_port,
+        p,
+        planet,
+        &vd_physics::motion::Motion::Kepler(*elements),
+        deadline,
+    )
+}
+
+/// [`try_rendezvous_into_planet`] for any body its parent moves (a planet, or a moon, ruling B137 Q2).
+///
+/// # Panics
+/// As [`try_rendezvous_into_planet`].
+#[must_use]
+pub fn try_rendezvous_into_body(
+    devctl_port: u16,
+    p: &crate::DevClusterParams,
+    planet: vd_core::pose::RealmId,
+    motion: &vd_physics::motion::Motion,
+    deadline: Duration,
+) -> bool {
     let planet_seed = match planet {
         vd_core::pose::RealmId::Planet(s) => s,
         other => panic!("inner mover is a planet, got {other:?}"),
     };
     let tick_hz = 1.0 / p.tick_dt;
     let planet_at = |tick: u64| {
-        vd_physics::celestial::orbital_state(
-            elements,
-            vd_core::kinematics::secs_since_epoch(tick, tick_hz),
-        )
-        .position
+        motion
+            .state_at(vd_core::kinematics::secs_since_epoch(tick, tick_hz))
+            .anchor()
+            .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
     };
     // THE LEAD-AIM CHASE UNDER THE GOVERNOR (true-scale restatement of the Stage-B4 park-and-
     // sweep). The park-and-sweep flew 200-tick legs each ENDING IN A THROTTLE CUT — and under the

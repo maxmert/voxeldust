@@ -56,6 +56,9 @@ mod saga_arms;
 mod session;
 pub mod stand;
 mod stats;
+pub mod almanac;
+pub mod weather;
+pub mod told;
 mod transient;
 mod window;
 

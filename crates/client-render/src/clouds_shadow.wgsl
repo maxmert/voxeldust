@@ -11,7 +11,9 @@
 // that stands on the planet, so a cascade is marched again only when its square or the sun moved (theirs: every frame).
 
 #import bevy_pbr::atmosphere::types::CloudShadow
-#import vd_clouds::media::{globe, inside_layer_intervals, sample_weather, sample_media, layer_coverage}
+#import vd_clouds::media::{
+    globe, inside_layer_intervals, sample_weather, sample_media, layer_coverage, footprint_cover, footprint_optical_depth,
+}
 
 @group(0) @binding(0) var<uniform> shadow: CloudShadow;
 @group(0) @binding(1) var shadow_out: texture_storage_2d_array<rgba16float, write>;
@@ -84,7 +86,14 @@ fn structure_normal(direction: vec3<f32>, jitter: f32) -> vec3<f32> {
 
 // ★ THE MARCH (takram's `marchClouds` in `shadow.frag`): `origin` and `direction` in the planet's frame; returns the front's
 // distance (metres), the mean extinction, the optical depth and its tail.
-fn march_shadow(origin: vec3<f32>, direction: vec3<f32>, max_ray_distance: f32, mip_level: f32) -> vec4<f32> {
+// `footprint_m` the cascade's texel, metres (C5: the shape's expected value past it).
+fn march_shadow(
+    origin: vec3<f32>,
+    direction: vec3<f32>,
+    max_ray_distance: f32,
+    mip_level: f32,
+    footprint_m: f32,
+) -> vec4<f32> {
     let normal = structure_normal(direction, JITTER);
     let period = clamp(max_ray_distance / f32(MAX_ITERATION_COUNT), MIN_STEP_SIZE, MAX_STEP_SIZE);
     let n_dot_d = dot(direction, normal);
@@ -113,7 +122,7 @@ fn march_shadow(origin: vec3<f32>, direction: vec3<f32>, max_ray_distance: f32, 
         let g = globe(position);
         let weather = sample_weather(g, height, mip_level, SHADOW_LAYER_MASK, layer_coverage(position, mip_level));
         if any(weather.density > vec4<f32>(MIN_DENSITY)) {
-            let media = sample_media(weather, position, g, mip_level, JITTER);
+            let media = sample_media(weather, position, g, mip_level, JITTER, footprint_m);
             if media.extinction > MIN_EXTINCTION {
                 extinction_sum += media.extinction;
                 max_optical_depth += media.extinction * step_size;
@@ -171,6 +180,16 @@ fn march_shadow_map(@builtin(global_invocation_id) id: vec3<u32>) {
         far_crossing = -b + sqrt(disc_bottom);
     }
     let origin = point + sun * top_near;
-    let marched = march_shadow(origin, -sun, top_near - far_crossing, MIP_LEVELS[id.z]);
+    let texel_m = 2.0 * square.w / f32(size.x);
+    let raw = march_shadow(origin, -sun, top_near - far_crossing, MIP_LEVELS[id.z], texel_m);
+    // ★ THE TEXEL'S MEAN TRANSMITTANCE (C5): past the clouds' own scale the texel holds the place's cover of small clouds —
+    // its whole path's optical depth and its mean extinction to the two-state mean's, its tail in proportion. The cover is
+    // the place's where the line crosses the layers, midway along the marched stretch (the square's own point lies on the
+    // plane through the planet's centre, a sun's elevation of arc away: MEASURED 2026-10-28, from 1 500 km the shadows
+    // under a cloud mass read the cover of a clear place some 5 600 km off and all but vanished).
+    let c = footprint_cover(origin - sun * (0.5 * (top_near - far_crossing)), texel_m);
+    let depth = footprint_optical_depth(raw.z, c);
+    let scale = select(1.0, depth / raw.z, raw.z > 1.0e-6);
+    let marched = vec4<f32>(raw.x, raw.y * scale, depth, raw.w * scale);
     textureStore(shadow_out, id.xy, id.z, vec4<f32>(marched.x * 1.0e-3, marched.yzw));
 }

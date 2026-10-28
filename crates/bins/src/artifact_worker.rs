@@ -18,7 +18,7 @@ use std::sync::Arc;
 use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::Artifact;
 use vd_terrain::par::Cores;
-use vd_terrain::sea_wind::SeaWind;
+use vd_terrain::sea_wind::{SeaWind, SeasonRows};
 use vd_terrain::solve::{Schedule, SolveWords, solve_full_shipped_on};
 
 /// What the worker is asked: a body and its charter's words.
@@ -37,14 +37,35 @@ pub struct SolveDone {
     /// ★ THE SEA'S WIND (ruling B109), computed by the same worker on the solved or stored world; `None` where it has
     /// none (`vd_terrain::sea_wind::blows`).
     pub wind: Option<SeaWind>,
+    /// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147), from the same run of the chain: the storms' season, server-private.
+    pub rows: Option<SeasonRows>,
     pub millis: u64,
 }
 
-/// ★ THE SEA'S WIND of a world on the job's body (ruling B109): the seasons' chain once on its ground, on `cores`.
+impl SolveDone {
+    /// A job's answer: its world (if it solved one), the climate the chain gave on it, the wall time.
+    #[must_use]
+    pub fn of(
+        artifact: Option<Artifact>,
+        climate: Option<(SeaWind, SeasonRows)>,
+        millis: u64,
+    ) -> SolveDone {
+        let (wind, rows) = climate.unzip();
+        SolveDone {
+            artifact,
+            wind,
+            rows,
+            millis,
+        }
+    }
+}
+
+/// ★ THE SEA'S WIND of a world on the job's body (ruling B109), and each season's air by latitude for its storms (B147):
+/// the seasons' chain once on its ground, on `cores`.
 #[must_use]
-pub fn wind_of(job: &SolveJob, artifact: &Artifact, cores: Cores) -> Option<SeaWind> {
+pub fn wind_of(job: &SolveJob, artifact: &Artifact, cores: Cores) -> Option<(SeaWind, SeasonRows)> {
     let lattice = job.body.macro_lattice()?;
-    vd_terrain::sea_wind::sea_wind(&job.body, &lattice, &job.words, artifact, cores.threads())
+    vd_terrain::sea_wind::climate_of(&job.body, &lattice, &job.words, artifact, cores.threads())
 }
 
 /// THE SOLVE, as the worker runs it: the full schedule, the climate over the final relief, the
@@ -100,10 +121,9 @@ impl ArtifactWorker for InlineWorker {
             return false;
         }
         self.busy = true;
-        self.done = Some(run_solve(&job).map(|artifact| SolveDone {
-            wind: wind_of(&job, &artifact, Cores::default()),
-            artifact: Some(artifact),
-            millis: 0,
+        self.done = Some(run_solve(&job).map(|artifact| {
+            let climate = wind_of(&job, &artifact, Cores::default());
+            SolveDone::of(Some(artifact), climate, 0)
         }));
         true
     }
@@ -113,11 +133,11 @@ impl ArtifactWorker for InlineWorker {
             return false;
         }
         self.busy = true;
-        self.done = Some(Some(SolveDone {
-            artifact: None,
-            wind: wind_of(&job, &stored, Cores::default()),
-            millis: 0,
-        }));
+        self.done = Some(Some(SolveDone::of(
+            None,
+            wind_of(&job, &stored, Cores::default()),
+            0,
+        )));
         true
     }
 
@@ -166,10 +186,13 @@ impl ArtifactWorker for ThreadedWorker {
                 // ★ BELOW THE TICK AND THE WINDOW (ruling B91): this thread and every helper of the solve's steps.
                 vd_terrain::par::adopt_start_step(crate::thread_class::lower_to_solve_class);
                 let started = std::time::Instant::now();
-                let answer = run_solve_on(&job, cores).map(|artifact| SolveDone {
-                    wind: wind_of(&job, &artifact, cores),
-                    artifact: Some(artifact),
-                    millis: started.elapsed().as_millis() as u64,
+                let answer = run_solve_on(&job, cores).map(|artifact| {
+                    let climate = wind_of(&job, &artifact, cores);
+                    SolveDone::of(
+                        Some(artifact),
+                        climate,
+                        started.elapsed().as_millis() as u64,
+                    )
                 });
                 // The receiver may be gone (the shard shut down mid-solve): nobody to answer.
                 let _ = sender.send(answer);
@@ -191,11 +214,11 @@ impl ArtifactWorker for ThreadedWorker {
                 // ★ BELOW THE TICK AND THE WINDOW (ruling B91), as the solve's own thread.
                 vd_terrain::par::adopt_start_step(crate::thread_class::lower_to_solve_class);
                 let started = std::time::Instant::now();
-                let answer = SolveDone {
-                    artifact: None,
-                    wind: wind_of(&job, &stored, cores),
-                    millis: started.elapsed().as_millis() as u64,
-                };
+                let answer = SolveDone::of(
+                    None,
+                    wind_of(&job, &stored, cores),
+                    started.elapsed().as_millis() as u64,
+                );
                 let _ = sender.send(Some(answer));
             })
             .expect("a wind thread spawns");

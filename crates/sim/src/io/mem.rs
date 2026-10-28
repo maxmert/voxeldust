@@ -25,9 +25,20 @@ use vd_core::taxonomy::ProfileKind;
 use vd_core::{EpochId, MsgId, NodeId, TickId, UniverseTick};
 
 use super::{
-    BoundedInbox, Bytes, Clock, Inbound, MsgClass, RealmSpawner, SendError, SpawnError, Store,
-    Transport,
+    BoundedInbox, Bytes, Clock, Entropy, Inbound, MsgClass, RealmSpawner, SendError, SpawnError,
+    Store, Transport,
 };
+
+/// ★ The test twin of the entropy seam: the same draw every time (a harness fixes a planet's weather epoch with it), or
+/// none (`FixedEntropy(None)`: a source that cannot answer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FixedEntropy(pub Option<u64>);
+
+impl Entropy for FixedEntropy {
+    fn draw_u64(&mut self) -> Option<u64> {
+        self.0
+    }
+}
 
 /// The deterministic test clock: the topology driver advances it explicitly; nodes
 /// only ever READ it through the [`Clock`] trait. Shared-handle semantics (clone =

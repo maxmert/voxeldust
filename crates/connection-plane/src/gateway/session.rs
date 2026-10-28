@@ -611,6 +611,10 @@ pub struct GatewaySessions {
     pub(crate) artifacts: BTreeMap<RealmId, super::artifact::GatewayArtifact>,
     /// When each realm's artifact was last asked for, so a want goes out once a beat at most.
     pub(crate) artifact_wants: BTreeMap<RealmId, vd_core::TickId>,
+    /// ★ THE WEATHER'S NEWEST STATEMENT per drawn realm with air (ruling B147 WA1; `weather.rs`).
+    pub(crate) weather: BTreeMap<RealmId, super::weather::GatewayWeather>,
+    /// ★ THE STATEMENT EACH SESSION WAS LAST SENT per realm: its generation and step.
+    pub(crate) weather_sent: BTreeMap<(SessionId, RealmId), (u32, u64)>,
 }
 
 /// RLM 5f-3d — ONE realm's pre-Active home bootstrap: the state EVERY session booting into that realm

@@ -92,6 +92,9 @@ vd-physics = { workspace = true }
 vd-devproto = { workspace = true }
 vd-client = { workspace = true }
 vd-sim = { workspace = true }
+# The body start (ruling B140) writes the shard world's resources the tick a told charter lands; bevy_ecs is already
+# in this graph through vd-sim and vd-node.
+bevy_ecs = { workspace = true }
 vd-node = { workspace = true }
 vd-connection-plane = { workspace = true }
 vd-io-prod = { path = "../io-prod" }
@@ -116,6 +119,8 @@ postcard = { workspace = true }
 # its own scheduling class below the tick and the window (`thread_class`). Also the graceful-drain process test's
 # SIGTERM-send (sigterm_drain.rs, cloud-ready k3d Slice 1), which used it as a test-only dependency before.
 libc = { workspace = true }
+# ★ THE PLANET'S LIVE WEATHER (ruling B147): the storm list behind the shard's weather source (`weather_source`).
+vd-weather-shard = { workspace = true }
 
 [dev-dependencies]
 # The wire plant's size example (slice 4) states a `Serialize` bound; examples link dev-deps, so the

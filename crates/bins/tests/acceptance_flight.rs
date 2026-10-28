@@ -439,10 +439,11 @@ fn plan() -> Plan {
         DEV.move_speed,
         DEV.tick_dt,
     );
+    // The outermost PLANET (the moons the system authors orbit their planets, ruling B137 Q2).
     let (outer_realm, _) = movers
         .iter()
+        .filter_map(|(realm, m)| m.kepler_elements().map(|e| (*realm, e)))
         .max_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
-        .map(|(realm, elements)| (*realm, *elements))
         .expect("the home system authors orbiting movers");
     let outer = children
         .iter()

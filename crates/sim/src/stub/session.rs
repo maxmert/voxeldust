@@ -126,6 +126,7 @@ pub(crate) fn on_gateway_msg(
     pending_slots: &mut PendingInputSlots,
     windows: &mut OpenWindows,
     wants: &mut crate::stub::artifact_ship::ArtifactWants,
+    weather_wants: &mut crate::stub::weather::WeatherWants,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) {
@@ -353,6 +354,17 @@ pub(crate) fn on_gateway_msg(
                 ctx.clock.local_tick,
                 ctx.config,
                 wants,
+                stats,
+            );
+        }
+        // ★ THE WEATHER WANT (ruling B147 WA1): recorded for this beat; the answer goes after the inbound.
+        GatewayToShard::WeatherWant { realm, held } => {
+            crate::stub::weather::on_weather_want(
+                from,
+                realm,
+                held,
+                ctx.config.realm,
+                weather_wants,
                 stats,
             );
         }

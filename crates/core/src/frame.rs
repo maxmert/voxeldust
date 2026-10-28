@@ -32,12 +32,12 @@ pub(crate) const PLACEMENT_TIER: Tier = Tier::Fine;
 
 /// Where a frame's origin sits — and how it moves — relative to the COMMON PARENT at a
 /// universe tick. A rigid placement: position, velocity, orientation, angular velocity.
-/// All four are authored by the parent's physics writer; P1 uses the identity.
+/// All four are authored by the parent's physics writer; a turning body's attitude and angular velocity are its spin's
+/// closed form (rulings B136 and B140, `vd_physics::spin`).
 ///
 /// Serde-carried since the window lane (owner-approved 2026-08-15/16,
-/// `docs/design/window_lane.md` §2.2): the pre-inverted hop row (`vd-wire`
-/// `session_flow::HopRow.inv` — "my frame expressed in the child's frame at `at`", authored
-/// and inverted by the parent) ships this exact type shard→gateway, so the placement that
+/// `docs/design/window_lane.md` §2.2): the hop row (`vd-wire` `session_flow::HopRow.placement` — the
+/// parent's authored placement of the hop child at `at`) ships this exact type shard→gateway, so the placement that
 /// crosses is the one the frame core already folds — never a second rigid-transform shape.
 /// It remains OFF every realm-inbound lane: no `InterShardFlow` arm carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,7 +161,8 @@ pub enum FrameError {
     /// `RotatedFrameAcrossCells` predicate ("rotated AND `cell != ZERO`"), which the activation
     /// made active-hostile: with live cells essentially every hop is cross-cell, so the old rule
     /// would have refused every rotating realm outright (real-scale addendum §A4.6, H-11).
-    /// Unreachable in production today (every placement in the tree is identity-oriented).
+    /// Reached since the planets turn (rulings B136 and B140): a row past the reach from a turned frame is folded for the
+    /// picture by [`transfer_frame_for_picture`].
     #[error("the frame is rotated and the separation exceeds the tier's exact rotation reach")]
     RotationBeyondExactReach,
 }
@@ -194,8 +195,76 @@ pub fn transfer_frame(
     to: FrameRef,
     book: &PlacementBook,
 ) -> Result<StampedPose, FrameError> {
+    transfer(pose, DVec3::ZERO, to, book, Fold::Exact).map(|(pose, _)| pose)
+}
+
+/// ★ [`transfer_frame`] WITH THE THING'S OWN SPIN (the star system's physics, ruling B136, design §3.7): the pose and the
+/// spin (the angular velocity relative to the pose's frame, in that frame's axes) re-expressed together, through the same
+/// book — the spin turned into the destination's axes, the source frame's own spin added and the destination's taken off,
+/// so a crossing never changes how a thing turns (M-A). A hull's exterior crosses this way; a thing with no spin passes
+/// zero.
+///
+/// **Example.** A hull holding still over a planet that turns once in 72.11 h crosses into the star system: there it turns
+/// with the planet, 2.42 × 10⁻⁵ rad/s about the planet's pole, and back over the ground it holds still again.
+///
+/// # Errors
+/// [`FrameError`] exactly as [`transfer_frame`].
+pub fn transfer_motion(
+    pose: &StampedPose,
+    spin: DVec3,
+    to: FrameRef,
+    book: &PlacementBook,
+) -> Result<(StampedPose, DVec3), FrameError> {
+    transfer(pose, spin, to, book, Fold::Exact)
+}
+
+/// ★ [`transfer_frame`] FOR A PICTURE'S ROW (the star system's physics, ruling B136, design §3.7): the same transform,
+/// with every rotation folded through f64 metres and no reach ([`crate::pose::Separation::rotated_folded`]) — so a turning
+/// planet's picture keeps its star system's outer planets, whose separation the exact crossing refuses past 29.4 AU. For a
+/// picture only (the gateway's composition): never a crossing, a containment or an authority, which keep the exact form.
+///
+/// **Example.** From the home planet turning, the outermost planet 29.5 AU off at its worst: the exact form refuses it,
+/// this one places it within about a millimetre.
+///
+/// # Errors
+/// [`FrameError`] as [`transfer_frame`], except [`FrameError::RotationBeyondExactReach`], which this form never returns.
+pub fn transfer_frame_for_picture(
+    pose: &StampedPose,
+    to: FrameRef,
+    book: &PlacementBook,
+) -> Result<StampedPose, FrameError> {
+    transfer(pose, DVec3::ZERO, to, book, Fold::Picture).map(|(pose, _)| pose)
+}
+
+/// How a transform folds its rotations: the exact crossing's rule, or a picture's.
+#[derive(Clone, Copy)]
+enum Fold {
+    Exact,
+    Picture,
+}
+
+/// `sep` turned by `q` under `fold`.
+fn rotate(
+    sep: crate::pose::Separation,
+    q: DQuat,
+    fold: Fold,
+) -> Result<crate::pose::Separation, FrameError> {
+    match fold {
+        Fold::Exact => sep.rotated(q),
+        Fold::Picture => Ok(sep.rotated_folded(q)),
+    }
+}
+
+/// The one transform behind [`transfer_frame`], [`transfer_motion`] and [`transfer_frame_for_picture`].
+fn transfer(
+    pose: &StampedPose,
+    spin: DVec3,
+    to: FrameRef,
+    book: &PlacementBook,
+    fold: Fold,
+) -> Result<(StampedPose, DVec3), FrameError> {
     if pose.frame == to {
-        return Ok(*pose);
+        return Ok((*pose, spin));
     }
     if book.at() != pose.universe_tick {
         return Err(FrameError::InstantMismatch {
@@ -234,12 +303,14 @@ pub fn transfer_frame(
     // Converted to the book's rung FIRST, so the rotation, the add and the subtract below all happen in
     // one unit. Converting before rotating (rather than after) is deliberate: going to a coarser rung
     // shrinks the cell count, and the rotation's exact-reach bound is kinder to the smaller number.
-    let own = pose
-        .pos
-        .separation(LatticePos::ORIGIN, pose.frame.tier())
-        .convert_tier(tier)
-        .map_err(FrameError::CrossTierCrossing)?
-        .rotated(from.orientation)?;
+    let own = rotate(
+        pose.pos
+            .separation(LatticePos::ORIGIN, pose.frame.tier())
+            .convert_tier(tier)
+            .map_err(FrameError::CrossTierCrossing)?,
+        from.orientation,
+        fold,
+    )?;
     // The metre lever, for the Coriolis term (`ω × r`): needed EXACTLY when the frame spins, and
     // exactly then the rotation reach has already bounded it, so this flatten is exact.
     let lever = own.metres();
@@ -266,14 +337,16 @@ pub fn transfer_frame(
     // OUT: back into the DESTINATION frame's own rung, which is the last thing that happens to the
     // integer half. Refining can leave the finer rung's domain and is refused by name rather than
     // wrapped — a galaxy-wide distance genuinely has no millimetre count.
-    let rel = rel_parent
-        .rotated(inv)?
+    let rel = rotate(rel_parent, inv, fold)?
         .convert_tier(to.tier())
         .map_err(FrameError::CrossTierCrossing)?;
     let new_vel = inv * (world_vel - dest.velocity - dest.angular_velocity.cross(rel_parent_m));
     let new_orient = inv * world_orient;
+    // The spin, as the orientation: lifted into the parent's axes with the source frame's own spin added, then the
+    // destination's own spin taken off and turned into its axes.
+    let new_spin = inv * (from.orientation * spin + from.angular_velocity - dest.angular_velocity);
 
-    Ok(StampedPose {
+    let pose = StampedPose {
         frame: to,
         // NORMALIZED output (§A4.7): the integer half carries the whole-quantum part into the
         // destination frame, the residual stays sub-cell — the invariant every downstream consumer
@@ -289,7 +362,8 @@ pub fn transfer_frame(
         vel: new_vel,
         orient: new_orient.normalize(),
         universe_tick: pose.universe_tick,
-    })
+    };
+    Ok((pose, new_spin))
 }
 
 #[cfg(test)]
@@ -571,6 +645,135 @@ mod tests {
             "vel round-trips (Coriolis cancels): {:?} vs {:?}",
             back.vel,
             original.vel
+        );
+    }
+
+    /// ★ THE SPIN'S KNOWN ANSWER (the star system's physics, ruling B136; its design §3.7): a round trip cancels a
+    /// matching sign error on both sides, so this pins the TERMS themselves against the physics. A planet turning at the
+    /// home planet's sidereal rate about its +Z, its +X turned a quarter about +Z in the system at this instant: a point
+    /// at rest on its equator moves at `Ω × r` in the system, and a point at rest in the system drifts BACKWARD over the
+    /// turning ground at `−Ω × r`, both in the right axes.
+    ///
+    /// **Example.** At 6 341 670 m and Ω = 2π / 259 597 s the ground of the equator moves 153.5 m/s.
+    #[test]
+    fn a_point_on_a_turning_equator_moves_at_omega_cross_r_in_the_system() {
+        let omega = 2.0 * std::f64::consts::PI / 259_597.0;
+        let radius = 6_341_670.0;
+        let b = book(vec![(
+            planet(),
+            FramePlacement {
+                origin_cell: I64Vec3::ZERO,
+                origin: DVec3::ZERO,
+                velocity: DVec3::ZERO,
+                orientation: DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
+                angular_velocity: DVec3::new(0.0, 0.0, omega),
+            },
+        )]);
+        let speed = omega * radius;
+        // The ground's point at the planet's +X, at rest on the ground: the system sees it at +Y, moving toward −X.
+        let on_ground = pose_in(planet(), DVec3::new(radius, 0.0, 0.0), DVec3::ZERO);
+        let seen = transfer_frame(&on_ground, sys(), &b).expect("to the system");
+        let at = seen.pos.delta_m(LatticePos::ORIGIN, sys().tier());
+        assert!(
+            (at - DVec3::new(0.0, radius, 0.0)).length() < 1e-6,
+            "{at:?}"
+        );
+        assert!(
+            (seen.vel - DVec3::new(-speed, 0.0, 0.0)).length() < 1e-9,
+            "{:?}",
+            seen.vel
+        );
+        assert!((speed - 153.49).abs() < 0.01, "{speed}");
+        // A point at rest in the system over that ground: the turning planet sees it slide toward its own −Y.
+        let still = pose_in(sys(), DVec3::new(0.0, radius, 0.0), DVec3::ZERO);
+        let felt = transfer_frame(&still, planet(), &b).expect("to the planet");
+        let here = felt.pos.delta_m(LatticePos::ORIGIN, planet().tier());
+        assert!(
+            (here - DVec3::new(radius, 0.0, 0.0)).length() < 1e-6,
+            "{here:?}"
+        );
+        assert!(
+            (felt.vel - DVec3::new(0.0, -speed, 0.0)).length() < 1e-9,
+            "{:?}",
+            felt.vel
+        );
+    }
+
+    /// ★ THE PICTURE'S FOLD BEYOND THE EXACT REACH: a row 40 AU off under a turned destination — the exact crossing
+    /// refuses it, the picture's transform places it within a few millimetres of the true turn; inside the reach the two
+    /// forms agree bit for bit.
+    #[test]
+    fn the_pictures_fold_places_a_row_past_the_exact_reach() {
+        let b = book(vec![(
+            planet(),
+            FramePlacement {
+                origin_cell: I64Vec3::ZERO,
+                origin: DVec3::ZERO,
+                velocity: DVec3::ZERO,
+                orientation: DQuat::from_rotation_z(0.7),
+                angular_velocity: DVec3::ZERO,
+            },
+        )]);
+        let au = 1.495_978_707e11;
+        let far = DVec3::new(40.0 * au, 3.0 * au, -au);
+        let row = pose_in(sys(), far, DVec3::ZERO);
+        assert_eq!(
+            transfer_frame(&row, planet(), &b),
+            Err(FrameError::RotationBeyondExactReach)
+        );
+        let seen = transfer_frame_for_picture(&row, planet(), &b).expect("a picture's row");
+        let at = seen.pos.delta_m(LatticePos::ORIGIN, planet().tier());
+        let truth = DQuat::from_rotation_z(-0.7) * far;
+        assert!((at - truth).length() < 0.01, "{:?}", at - truth);
+        let near = pose_in(
+            sys(),
+            DVec3::new(1.0e9, -2.0e8, 5.0e7),
+            DVec3::new(3.0, 0.0, 1.0),
+        );
+        assert_eq!(
+            transfer_frame_for_picture(&near, planet(), &b),
+            transfer_frame(&near, planet(), &b)
+        );
+    }
+
+    /// ★ A CROSSING NEVER CHANGES HOW A THING TURNS (M-A; the star system's physics, design §3.7): a hull holding still
+    /// over a turning planet turns with the planet in the system, about the planet's pole; a spin stated in a turned
+    /// frame's axes reads in the system's axes; the round trip returns it; the same frame passes it as it is.
+    #[test]
+    fn a_spin_crosses_into_the_destinations_axes_with_the_frames_own_spin() {
+        let omega = 2.0 * std::f64::consts::PI / 259_597.0;
+        let b = book(vec![(
+            planet(),
+            FramePlacement {
+                origin_cell: I64Vec3::ZERO,
+                origin: DVec3::new(1.0e9, 0.0, 0.0),
+                velocity: DVec3::new(0.0, 3.0e4, 0.0),
+                orientation: DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2),
+                angular_velocity: DVec3::new(0.0, -omega, 0.0),
+            },
+        )]);
+        let hull = pose_in(planet(), DVec3::new(7.0e6, 0.0, 0.0), DVec3::ZERO);
+        // Still over the ground: in the system it turns with the planet (the planet's +Z is the system's −Y).
+        let (_, spin) = transfer_motion(&hull, DVec3::ZERO, sys(), &b).expect("to the system");
+        assert!(
+            (spin - DVec3::new(0.0, -omega, 0.0)).length() < 1e-18,
+            "{spin:?}"
+        );
+        // Its own turn about the planet's +X, stated in the planet's axes, reads about the system's +X.
+        let (up, spin) =
+            transfer_motion(&hull, DVec3::new(0.5, 0.0, 0.0), sys(), &b).expect("to the system");
+        assert!(
+            (spin - DVec3::new(0.5, -omega, 0.0)).length() < 1e-12,
+            "{spin:?}"
+        );
+        let (_, back) = transfer_motion(&up, spin, planet(), &b).expect("and back");
+        assert!(
+            (back - DVec3::new(0.5, 0.0, 0.0)).length() < 1e-12,
+            "{back:?}"
+        );
+        assert_eq!(
+            transfer_motion(&hull, DVec3::Y, planet(), &b),
+            Ok((hull, DVec3::Y))
         );
     }
 

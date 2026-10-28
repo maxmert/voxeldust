@@ -23,9 +23,12 @@ use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::Artifact;
 use vd_terrain::solve::SolveWords;
 
-use crate::artifact_store::{read_artifact, read_sea_wind, write_artifact, write_sea_wind};
+use crate::artifact_store::{
+    read_artifact, read_sea_wind, read_season_rows, read_words, words_digest, write_artifact,
+    write_sea_wind, write_season_rows, write_words,
+};
 use crate::artifact_worker::{ArtifactWorker, SolveJob};
-use vd_terrain::sea_wind::SeaWind;
+use vd_terrain::sea_wind::{SeaWind, SeasonRows};
 
 /// Why the worker was started, for the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +41,9 @@ pub enum SolveReason {
     NoStore,
     /// ★ The world is in the store but its sea's wind is not (ruling B109): the worker computes the wind alone.
     SeaWind,
+    /// ★ The world in the store was solved from OTHER words than the body's told charter — or before the record of its
+    /// words existed (ruling B141): solved again, for this body alone.
+    OtherWords,
 }
 
 /// ★ WHAT A JOB LANDED (ruling B109): its wall time, and whether a new world landed with it (a solve) or only the wind
@@ -51,9 +57,13 @@ pub struct Landed {
 /// The artifact's state on this shard.
 pub struct ArtifactBoot {
     world_tag: u64,
+    /// The digest of the words this body is solved from (ruling B141), written beside a world that lands.
+    words: u64,
     artifact: Option<Arc<Artifact>>,
     /// ★ THE SEA'S WIND (ruling B109), once computed or read; `None` while owed or where the world has none.
     wind: Option<Arc<SeaWind>>,
+    /// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147), once computed or read: the storms' season, server-private.
+    rows: Option<Arc<SeasonRows>>,
     worker: Box<dyn ArtifactWorker>,
     /// Why the worker runs, while it runs.
     pub solving: Option<SolveReason>,
@@ -75,15 +85,19 @@ impl ArtifactBoot {
         let lattice = body
             .macro_lattice()
             .ok_or("the body has no macro lattice")?;
+        let digest = words_digest(words);
         let reason = match store {
             None => SolveReason::NoStore,
             Some(store) => match read_artifact(store, world_tag, &lattice) {
-                Ok(Some(artifact)) => {
+                Ok(Some(artifact)) if read_words(store) == Some(digest) => {
                     // ★ THE SEA'S WIND (ruling B109): read beside the world, or computed once by the worker when the world
                     // has one and the store does not hold it yet (a world solved before the wind was kept).
                     let artifact = Arc::new(artifact);
                     let wind = read_sea_wind(store, artifact.digest()).map(Arc::new);
-                    let owed = wind.is_none() & vd_terrain::sea_wind::blows(words, &artifact);
+                    // ★ B147 — and the season rows from the same chain: a world kept before them computes both again.
+                    let rows = read_season_rows(store, artifact.digest()).map(Arc::new);
+                    let owed = (wind.is_none() | rows.is_none())
+                        & vd_terrain::sea_wind::blows(words, &artifact);
                     if owed {
                         let started = worker.start_wind(
                             SolveJob {
@@ -96,12 +110,16 @@ impl ArtifactBoot {
                     }
                     return Ok(ArtifactBoot {
                         world_tag,
+                        words: digest,
                         artifact: Some(artifact),
                         wind,
+                        rows,
                         worker,
                         solving: owed.then_some(SolveReason::SeaWind),
                     });
                 }
+                // ★ B141: a world solved from other words — or stored before its words were recorded — solves again.
+                Ok(Some(_)) => SolveReason::OtherWords,
                 Ok(None) => SolveReason::NeverSolved,
                 Err(reason) if reason.contains("world tag") || reason.contains("version") => {
                     SolveReason::AnotherBuild
@@ -116,8 +134,10 @@ impl ArtifactBoot {
         debug_assert!(started, "a fresh worker starts");
         Ok(ArtifactBoot {
             world_tag,
+            words: digest,
             artifact: None,
             wind: None,
+            rows: None,
             worker,
             solving: Some(reason),
         })
@@ -136,17 +156,29 @@ impl ArtifactBoot {
         let digest = self.artifact.as_ref().map(|a| a.digest());
         if let Some(store) = store {
             if new_artifact && let Some(artifact) = self.artifact.as_ref() {
+                // ★ B141: the words it was solved from, staged first so the world's one commit carries them.
+                write_words(store, self.words);
                 write_artifact(store, self.world_tag, artifact);
             }
             if let (Some(wind), Some(digest)) = (done.wind.as_ref(), digest) {
                 write_sea_wind(store, digest, wind);
             }
+            if let (Some(rows), Some(digest)) = (done.rows.as_ref(), digest) {
+                write_season_rows(store, digest, rows);
+            }
         }
         self.wind = done.wind.map(Arc::new);
+        self.rows = done.rows.map(Arc::new);
         Some(Landed {
             millis: done.millis,
             new_artifact,
         })
+    }
+
+    /// Each season's air by latitude, once it is here (ruling B147): the storms' season.
+    #[must_use]
+    pub fn season_rows(&self) -> Option<&Arc<SeasonRows>> {
+        self.rows.as_ref()
     }
 
     /// The sea's wind, once it is here (ruling B109).
@@ -221,6 +253,40 @@ mod tests {
         .expect("begins");
         assert!(!again.solving());
         assert_eq!(again.artifact().map(|a| a.as_ref()), Some(first.as_ref()));
+        // ★ B141: told OTHER words (a tilt moved), the stored world is solved again; and a world stored before its words
+        // were recorded is solved again too.
+        let tilted = SolveWords {
+            obliquity_cos_q1024: words.obliquity_cos_q1024.map(|c| c - 1),
+            ..words
+        };
+        assert_ne!(
+            crate::artifact_store::words_digest(&tilted),
+            crate::artifact_store::words_digest(&words)
+        );
+        let other = ArtifactBoot::begin(
+            Some(&store),
+            7,
+            &moon,
+            &tilted,
+            Box::new(InlineWorker::default()),
+        )
+        .expect("begins");
+        assert_eq!(other.solving, Some(SolveReason::OtherWords));
+        let mut unrecorded = MemStore::default();
+        crate::artifact_store::write_artifact(&mut unrecorded, 7, &first);
+        let old = ArtifactBoot::begin(
+            Some(&unrecorded),
+            7,
+            &moon,
+            &words,
+            Box::new(InlineWorker::default()),
+        )
+        .expect("begins");
+        assert_eq!(old.solving, Some(SolveReason::OtherWords));
+        assert_eq!(crate::artifact_store::read_words(&unrecorded), None);
+        crate::artifact_store::write_words(&mut unrecorded, 7);
+        unrecorded.commit();
+        assert_eq!(crate::artifact_store::read_words(&unrecorded), Some(7));
         // 3. Another build's head: re-solved and overwritten.
         let mut other = ArtifactBoot::begin(
             Some(&store),

@@ -124,8 +124,16 @@ pub(crate) fn flush_exterior(
     let pose = super::containment::exterior_pose(&region, &state, own_frame, tick);
     // The one conversion every flush takes, minus the stale-exit re-validation: the early start
     // means the hull is still INSIDE at flush time by design, and that is not a departure gone stale.
-    let Some(pose) = super::conversion::flush_pose_for_dest(
-        pose, to_realm, config, regions, placements, tick, stats, false,
+    let Some((pose, spin)) = super::conversion::flush_motion_for_dest(
+        pose,
+        state.spin_radps,
+        to_realm,
+        config,
+        regions,
+        placements,
+        tick,
+        stats,
+        false,
     ) else {
         stats.exterior_flush_unplaceable += 1;
         return;
@@ -137,10 +145,7 @@ pub(crate) fn flush_exterior(
     let mut row = region;
     row.center = ParentCentre::ORIGIN; // the child's placement in MY frame is not the destination's to read
     row.parent = None;
-    let blob = ExteriorState {
-        region: row,
-        spin: state.spin_radps,
-    };
+    let blob = ExteriorState { region: row, spin };
     stats.exterior_flushed += 1;
     tracing::info!(
         %child,
@@ -163,8 +168,18 @@ pub(crate) fn flush_exterior(
     );
 }
 
-/// THE DESTINATION ADOPTS an exterior that arrived on a `StubCrossing` envelope — `pose` already
-/// placed in THIS realm's frame by `place_arriving_pose`. Idempotent on the applied-steps journal,
+/// ★ THE SPIN A HULL'S EXTERIOR SHIPS (the star system's physics, design §3.7), stated for the shipped pose's frame, for
+/// the receiver to place with the pose (`place_arriving_motion`); nothing else that crosses turns (zero), and an unreadable
+/// blob reads zero here and is refused by [`adopt_exterior`].
+pub(crate) fn shipped_spin(state: &[u8], is_ship: bool) -> DVec3 {
+    if !is_ship {
+        return DVec3::ZERO;
+    }
+    ExteriorState::decode(state).map_or(DVec3::ZERO, |blob| blob.spin)
+}
+
+/// THE DESTINATION ADOPTS an exterior that arrived on a `StubCrossing` envelope — `pose` and `spin`
+/// already placed in THIS realm's frame by `place_arriving_motion`. Idempotent on the applied-steps journal,
 /// so a re-emitted envelope adopts once and acks every time. Refused and counted when the blob does
 /// not decode or the destination named is not this realm: an exterior lands only in the realm that
 /// will author it.
@@ -176,6 +191,7 @@ pub(crate) fn adopt_exterior(
     entity: EntityId,
     to_realm: RealmId,
     pose: StampedPose,
+    spin: DVec3,
     state: &[u8],
     config: &StubConfig,
     regions: &mut RealmRegions,
@@ -223,7 +239,7 @@ pub(crate) fn adopt_exterior(
                     pos_m: DVec3::ZERO,
                     vel_mps: now_pose.vel,
                     orient: now_pose.orient,
-                    spin_radps: blob.spin,
+                    spin_radps: spin,
                 },
                 drive: ([0; 3], [0; 3]),
                 drive_at: (Fence::GENESIS, tick),

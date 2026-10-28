@@ -180,6 +180,7 @@ mod tests {
             origin: None,
             sky: None,
             artifacts: vd_devproto::state::DevArtifacts::default(),
+            weather: Vec::new(),
             stars_drawn: 0,
             terrain_chunks_drawn: 0,
             terrain_chunks_pending: 0,

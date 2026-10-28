@@ -276,6 +276,72 @@ impl<'a> TlvReader<'a> {
             .map(|bytes| postcard::from_bytes(bytes).map_err(field_decode_err(tag)))
             .transpose()
     }
+
+    /// One field's raw payload, undecoded — what a forwarding node carries on losslessly.
+    #[must_use]
+    pub fn raw(&self, tag: u16) -> Option<&'a [u8]> {
+        self.fields.get(&tag).copied()
+    }
+
+    /// ★ THIS BLOB WITH ONE FIELD SPLICED IN (ruling B140: a gateway merges a parent's statement about a child into the
+    /// child's own bag): every field this blob holds re-emitted byte for byte — the unknown ones too — with `payload`
+    /// under `tag` added (or put in place of the one there), canonical order, the header's two maxima and its count
+    /// kept true. `required` raises the required maximum as [`TlvWriter::required`] would.
+    ///
+    /// **Example.** A planet's look bag (its outline, its surface, its artifact) and its star system's charter payload
+    /// become one bag whose charter field a client reads as if the planet had stated it.
+    #[must_use]
+    pub fn with_raw_field(&self, tag: u16, payload: &[u8], required: bool) -> Vec<u8> {
+        let mut fields = self.fields.clone();
+        fields.insert(tag, payload);
+        let writer_max_tag = self.writer_max_tag.max(tag);
+        let required_max_tag = self.required_max_tag.max(if required { tag } else { 0 });
+        self.emit(&fields, writer_max_tag, required_max_tag)
+    }
+
+    /// ★ THIS BLOB WITHOUT ONE FIELD (ruling B140: a gateway refuses a charter a realm states about itself): every other
+    /// field re-emitted byte for byte — the unknown ones too —, the header's two maxima kept (they state the writer's
+    /// vocabulary, not what this blob holds) and its count kept true. A blob without the field comes back unchanged.
+    ///
+    /// **Example.** A planet's own look bag carrying a charter of its own making loses that field at the gateway; its
+    /// outline, surface and artifact read as they were.
+    #[must_use]
+    pub fn without_field(&self, tag: u16) -> Vec<u8> {
+        let mut fields = self.fields.clone();
+        fields.remove(&tag);
+        self.emit(&fields, self.writer_max_tag, self.required_max_tag)
+    }
+
+    /// The canonical bytes of `fields` under this blob's schema and the given maxima.
+    fn emit(
+        &self,
+        fields: &BTreeMap<u16, &[u8]>,
+        writer_max_tag: u16,
+        required_max_tag: u16,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            HEADER_LEN
+                + fields
+                    .values()
+                    .map(|b| FIELD_PRELUDE_LEN + b.len())
+                    .sum::<usize>(),
+        );
+        out.extend_from_slice(&self.schema.0.to_le_bytes());
+        out.extend_from_slice(&writer_max_tag.to_le_bytes());
+        out.extend_from_slice(&required_max_tag.to_le_bytes());
+        // Field count is bounded by distinct u16 tags, so the cast is total.
+        #[allow(clippy::cast_possible_truncation)]
+        out.extend_from_slice(&(fields.len() as u16).to_le_bytes());
+        out.push(CODEC_FLAGS_V1);
+        for (tag, bytes) in fields {
+            out.extend_from_slice(&tag.to_le_bytes());
+            // A parsed field and a payload under the field cap fit the u32 prefix.
+            #[allow(clippy::cast_possible_truncation)]
+            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        out
+    }
 }
 
 /// Monomorphic error constructor so generic decode shims carry no per-type closure.
@@ -304,6 +370,59 @@ mod tests {
             .required(TAG_HEALTH, &100.0f32)
             .expect("health")
             .finish()
+    }
+
+    #[test]
+    fn a_field_spliced_in_reads_back_beside_every_field_the_blob_held() {
+        // An optional field spliced into a version-N blob: both old fields read as they were, the new one reads, the
+        // canonical writer would have produced the same bytes, and the required maximum did not move.
+        let blob = v_n_blob();
+        let reader = TlvReader::parse(SCHEMA, &blob).expect("parse");
+        let stamina = postcard::to_allocvec(&0.25f32).expect("encodes");
+        let spliced = reader.with_raw_field(TAG_STAMINA_OPTIONAL, &stamina, false);
+        let again = TlvReader::parse(SCHEMA, &spliced).expect("parse spliced");
+        assert_eq!(again.required::<f32>(TAG_HEALTH).expect("health"), 100.0);
+        assert_eq!(
+            again
+                .optional::<f32>(TAG_STAMINA_OPTIONAL)
+                .expect("stamina"),
+            Some(0.25)
+        );
+        assert_eq!(again.raw(TAG_POS), reader.raw(TAG_POS));
+        let canonical = TlvWriter::new(SCHEMA)
+            .required(TAG_POS, &[1.0f64, 2.0, 3.0])
+            .expect("pos")
+            .required(TAG_HEALTH, &100.0f32)
+            .expect("health")
+            .optional(TAG_STAMINA_OPTIONAL, &0.25f32)
+            .expect("stamina")
+            .finish();
+        assert_eq!(spliced, canonical);
+        // A REQUIRED field raises the required maximum; a field already there is replaced, not doubled.
+        let faction = postcard::to_allocvec(&9u8).expect("encodes");
+        let required = again.with_raw_field(TAG_FACTION_REQUIRED, &faction, true);
+        let third = TlvReader::parse(SCHEMA, &required).expect("parse required");
+        assert!(!third.floor_ok(TAG_STAMINA_OPTIONAL));
+        assert!(third.floor_ok(TAG_FACTION_REQUIRED));
+        let replaced = third.with_raw_field(
+            TAG_HEALTH,
+            &postcard::to_allocvec(&50.0f32).expect("encodes"),
+            true,
+        );
+        let fourth = TlvReader::parse(SCHEMA, &replaced).expect("parse replaced");
+        assert_eq!(fourth.required::<f32>(TAG_HEALTH).expect("health"), 50.0);
+        assert_eq!(fourth.raw(999), None);
+        // ★ A FIELD TAKEN OUT (ruling B140): the others byte for byte, the maxima kept, and a blob without it unchanged.
+        let removed = fourth.without_field(TAG_STAMINA_OPTIONAL);
+        let fifth = TlvReader::parse(SCHEMA, &removed).expect("parse removed");
+        assert_eq!(fifth.raw(TAG_STAMINA_OPTIONAL), None);
+        assert_eq!(fifth.raw(TAG_POS), reader.raw(TAG_POS));
+        assert_eq!(
+            fifth.raw(TAG_FACTION_REQUIRED),
+            fourth.raw(TAG_FACTION_REQUIRED)
+        );
+        assert!(fifth.floor_ok(TAG_FACTION_REQUIRED));
+        assert_eq!(fifth.without_field(TAG_STAMINA_OPTIONAL), removed);
     }
 
     #[test]

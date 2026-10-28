@@ -544,6 +544,161 @@ pub enum BulkMsg {
         parts: u32,
         bytes: Vec<u8>,
     },
+    /// ★ THE WEATHER'S STATEMENT (2026-10-27, ruling B147 WA1; SL6 owner-approved: "Yes, approve WA1"): the storm systems
+    /// alive on the realm's body at one weather step, in the body's own units ([`WeatherUnits`]). A shard answers
+    /// `GatewayToShard::WeatherWant` with it on the realm audience; the gateway keeps the newest per realm and relays each
+    /// to every session that draws the realm (inside `ServerControlMsg::ArtifactPart`, unread). Live state (T3 class 2):
+    /// the client never computes it. APPENDED (discriminant 10, minor 44).
+    ///
+    /// **Example.** The home planet at step 179 278 000: one southern low 3 000 km across, 16 hPa under its
+    /// surroundings, drifting east at 1.3 m/s — about 30 bytes.
+    WeatherStatement(WeatherStatement),
+}
+
+/// ★ ONE WEATHER STEP OF A REALM'S BODY (ruling B147 WA1; the weather design §4.1–§4.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeatherStatement {
+    /// The realm whose body the systems stand on.
+    pub realm: RealmId,
+    /// The GENERATION: changes when the body's weather epoch changes (a lost store), so a client drops its book and an
+    /// old id never names a new storm.
+    pub generation: u32,
+    /// The weather step's index (the step's start over the weather step's length) and its universe tick.
+    pub step: u64,
+    pub at: UniverseTick,
+    /// The systems alive then, by id.
+    pub systems: Vec<WeatherSystem>,
+}
+
+/// ★ ONE STORM SYSTEM on its body's own grids (the weather design §4.1): no field can reach its bound but by a defect,
+/// and a value outside its field is REFUSED by the writer ([`WeatherSystem::written`]), never clipped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeatherSystem {
+    /// Its identity within its generation.
+    pub id: u32,
+    /// Its centre, a unit direction in the body's own axes (its pole `+Z`, its prime meridian `+X`), in 1/32 767.
+    pub centre: [i16; 3],
+    /// Its radius, a share of half the body's circumference, in 1/65 535.
+    pub radius: u16,
+    /// Its central pressure against its surroundings, a share of the body's surface pressure, in 1/32 767.
+    pub dp: i16,
+    /// Its drift east and north, a share of the body's gravity-wave speed `√(g·H)`, in 1/32 767.
+    pub drift: [i16; 2],
+    /// Its strength on its life's curve (nought at its birth and its death, one at its peak), in 1/255 — the amplitude its
+    /// drawing reads (the design's §4.1 named the life's share; the drawing needs the curve's value, which only the shard's
+    /// laws give).
+    pub strength: u8,
+    /// 0 a low, 1 a high.
+    pub kind: u8,
+}
+
+/// ★ THE BODY'S OWN UNITS a weather statement is written in — each read off the body's charter by both hosts alike, so
+/// writer and reader agree to the bit: its radius `v_e²/(2g)` (the charter's escape velocity and gravity), its surface
+/// pressure and its gravity-wave speed `√(g·H)` (`H` the charter's scale height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeatherUnits {
+    pub radius_m: f64,
+    pub surface_pa: f64,
+    pub wave_speed_ms: f64,
+}
+
+/// A unit of 1/32 767.
+const WEATHER_I16: f64 = 32_767.0;
+/// A unit of 1/65 535.
+const WEATHER_U16: f64 = 65_535.0;
+/// A unit of 1/255.
+const WEATHER_U8: f64 = 255.0;
+
+impl WeatherUnits {
+    /// The units of a body under its charter; `None` for a charter with no air (no surface pressure or no scale height):
+    /// no weather to state.
+    #[must_use]
+    pub fn of(charter: &vd_core::look::BodyCharter) -> Option<WeatherUnits> {
+        let g = f64::from(charter.gravity_mm_s2) / 1_000.0;
+        let escape = f64::from(charter.escape_velocity_mps);
+        Some(WeatherUnits {
+            radius_m: escape * escape / (2.0 * g),
+            surface_pa: f64::from(charter.p_surf_pa?),
+            wave_speed_ms: (g * f64::from(charter.scale_height_m?)).sqrt(),
+        })
+    }
+}
+
+/// `value` over `unit` in `steps`, rounded to the nearest; `None` outside `[-steps, steps]` (or `[0, steps]` when `signed`
+/// is false) or not finite.
+fn on_grid(value: f64, unit: f64, steps: f64, signed: bool) -> Option<i32> {
+    let q = (value / unit * steps).round();
+    let low = if signed { -steps } else { 0.0 };
+    (q.is_finite() && (low..=steps).contains(&q)).then_some(q as i32)
+}
+
+impl WeatherSystem {
+    /// ★ A SYSTEM WRITTEN on its body's grids — its `id` (the low 32 bits name it within its generation), a low or a high,
+    /// its centre's unit direction `dir`, its radius, its central pressure, its drift east and north and its strength; `None` when any value lies outside its field (the caller counts it: a defect, never clipped).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn written(
+        units: &WeatherUnits,
+        id: u64,
+        low: bool,
+        dir: [f64; 3],
+        radius_m: f64,
+        dp_pa: f64,
+        drift_ms: [f64; 2],
+        strength: f64,
+    ) -> Option<WeatherSystem> {
+        let half_turn = std::f64::consts::PI * units.radius_m;
+        let c = |v: f64| on_grid(v, 1.0, WEATHER_I16, true).map(|q| q as i16);
+        let d = |v: f64| on_grid(v, units.wave_speed_ms, WEATHER_I16, true).map(|q| q as i16);
+        Some(WeatherSystem {
+            id: id as u32,
+            centre: [c(dir[0])?, c(dir[1])?, c(dir[2])?],
+            radius: on_grid(radius_m, half_turn, WEATHER_U16, false)? as u16,
+            dp: on_grid(dp_pa, units.surface_pa, WEATHER_I16, true)? as i16,
+            drift: [d(drift_ms[0])?, d(drift_ms[1])?],
+            strength: on_grid(strength, 1.0, WEATHER_U8, false)? as u8,
+            kind: u8::from(!low),
+        })
+    }
+
+    /// Its centre's unit direction in the body's own axes.
+    #[must_use]
+    pub fn dir(&self) -> [f64; 3] {
+        let v = self.centre.map(|q| f64::from(q) / WEATHER_I16);
+        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if n > 0.0 { v.map(|x| x / n) } else { v }
+    }
+
+    /// Its radius, metres.
+    #[must_use]
+    pub fn radius_m(&self, units: &WeatherUnits) -> f64 {
+        f64::from(self.radius) / WEATHER_U16 * std::f64::consts::PI * units.radius_m
+    }
+
+    /// Its central pressure against its surroundings, Pa.
+    #[must_use]
+    pub fn dp_pa(&self, units: &WeatherUnits) -> f64 {
+        f64::from(self.dp) / WEATHER_I16 * units.surface_pa
+    }
+
+    /// Its drift east and north, m/s.
+    #[must_use]
+    pub fn drift_ms(&self, units: &WeatherUnits) -> [f64; 2] {
+        self.drift
+            .map(|q| f64::from(q) / WEATHER_I16 * units.wave_speed_ms)
+    }
+
+    /// Its strength on its life's curve, nought to one.
+    #[must_use]
+    pub fn strength(&self) -> f64 {
+        f64::from(self.strength) / WEATHER_U8
+    }
+
+    /// Whether it is a low.
+    #[must_use]
+    pub fn is_low(&self) -> bool {
+        self.kind == 0
+    }
 }
 
 /// ★ ONE CHUNK ROW on the diff lane (R-3, R-13; the storage report's shape, §4.2): which chunk at
@@ -1559,6 +1714,24 @@ mod tests {
                 },
                 9,
             ),
+            (
+                BulkMsg::WeatherStatement(WeatherStatement {
+                    realm: RealmId::Planet(7),
+                    generation: 3,
+                    step: 179_278_000,
+                    at: UniverseTick(5),
+                    systems: vec![WeatherSystem {
+                        id: 1,
+                        centre: [0, 0, 32_767],
+                        radius: 300,
+                        dp: -500,
+                        drift: [40, -2],
+                        strength: 128,
+                        kind: 0,
+                    }],
+                }),
+                10,
+            ),
         ];
         for (msg, index) in bulk {
             let bytes = postcard::to_allocvec(&msg).expect("encode");
@@ -1568,6 +1741,98 @@ mod tests {
                 msg
             );
         }
+    }
+
+    #[test]
+    fn a_weather_system_is_written_on_its_bodys_grids_and_a_value_outside_them_is_refused() {
+        let charter = vd_core::look::BodyCharter {
+            gravity_mm_s2: 9_810,
+            bulk_density_kgm3: 5_514,
+            escape_velocity_mps: 11_190,
+            insolation_q12: 3_065,
+            t_eq_mk: 236_795,
+            t_surface_mk: Some(288_000),
+            bond_albedo_q12: 1_228,
+            mu_q8: Some(7_168),
+            scale_height_m: Some(8_500),
+            p_surf_pa: Some(101_325),
+            tau_vis_q12: None,
+            tau_ir_q12: None,
+            day_s: None,
+            obliquity_cos_q1024: None,
+            water_km3: None,
+            sea_offset_mm: None,
+            elastic_thickness_m: None,
+            ecc_q16: 0,
+            year_s: 31_557_600,
+            flags: vd_core::look::CHARTER_FLAG_HAS_AIR,
+        };
+        let units = WeatherUnits::of(&charter).expect("air");
+        assert!((units.wave_speed_ms - (9.81f64 * 8_500.0).sqrt()).abs() < 1.0e-9);
+        // The radius off the escape velocity and the gravity: Earth's within a part in a thousand.
+        assert!(
+            (units.radius_m / 6.371e6 - 1.0).abs() < 2.0e-3,
+            "{}",
+            units.radius_m
+        );
+        let dir = [0.6, 0.0, 0.8];
+        let low = WeatherSystem::written(
+            &units,
+            0x1_0000_0007,
+            true,
+            dir,
+            9.0e5,
+            -1_800.0,
+            [12.0, -1.5],
+            0.5,
+        )
+        .expect("in its fields");
+        assert_eq!((low.id, low.kind, low.is_low()), (7, 0, true));
+        for (a, b) in low.dir().iter().zip(dir) {
+            assert!((a - b).abs() < 1.0e-4);
+        }
+        // Each field read back within half its step.
+        assert!(
+            (low.radius_m(&units) - 9.0e5).abs() < 0.5 * std::f64::consts::PI * 6.371e6 / 65_535.0
+        );
+        assert!((low.dp_pa(&units) + 1_800.0).abs() < 0.5 * 101_325.0 / 32_767.0);
+        let drift = low.drift_ms(&units);
+        assert!((drift[0] - 12.0).abs() < 0.01 && (drift[1] + 1.5).abs() < 0.01);
+        assert!((low.strength() - 0.5).abs() < 0.5 / 255.0);
+        let high = WeatherSystem::written(&units, 8, false, dir, 9.0e5, 900.0, [0.0, 0.0], 1.0)
+            .expect("a high");
+        assert!(!high.is_low());
+        // Outside its field: refused, never clipped.
+        let refused = |r: f64, dp: f64, drift: f64, strength: f64| {
+            WeatherSystem::written(&units, 1, true, dir, r, dp, [drift, 0.0], strength)
+        };
+        assert_eq!(refused(-1.0e6, 0.0, 0.0, 0.0), None);
+        assert_eq!(refused(1.0e9, 0.0, 0.0, 0.0), None);
+        assert_eq!(refused(1.0, -2.0e5, 0.0, 0.0), None);
+        assert_eq!(refused(1.0, 0.0, 1.0e3, 0.0), None);
+        assert_eq!(refused(1.0, 0.0, 0.0, 1.5), None);
+        assert_eq!(refused(1.0, f64::NAN, 0.0, 0.0), None);
+        assert_eq!(
+            WeatherSystem::written(&units, 1, true, [2.0, 0.0, 0.0], 1.0, 0.0, [0.0, 0.0], 0.0),
+            None
+        );
+        // A zero centre reads back as zero (no direction to scale).
+        let zero = WeatherSystem {
+            centre: [0, 0, 0],
+            ..low
+        };
+        assert_eq!(zero.dir(), [0.0, 0.0, 0.0]);
+        // An airless charter has no weather units.
+        let airless = vd_core::look::BodyCharter {
+            p_surf_pa: None,
+            ..charter
+        };
+        assert_eq!(WeatherUnits::of(&airless), None);
+        let no_column = vd_core::look::BodyCharter {
+            scale_height_m: None,
+            ..charter
+        };
+        assert_eq!(WeatherUnits::of(&no_column), None);
     }
 
     #[test]

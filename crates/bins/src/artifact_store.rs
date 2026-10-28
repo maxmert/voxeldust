@@ -19,7 +19,7 @@
 //! 181 parts, and states its surface within the boot — no solve.
 
 use std::collections::BTreeSet;
-use vd_terrain::sea_wind::SeaWind;
+use vd_terrain::sea_wind::{SeaWind, SeasonRows};
 
 use vd_sim::io::Store;
 use vd_sim::stub::built_store::{
@@ -37,6 +37,98 @@ use vd_terrain::artifact::{
     tile_width,
 };
 use vd_terrain::macro_lattice::MacroLattice;
+use vd_terrain::solve::SolveWords;
+
+/// ★ THE WORDS A WORLD WAS SOLVED FROM (ruling B141): one fold over EVERY solve word in its declared order (the
+/// destructure makes a word added to the solve a compile error here until it is folded too).
+///
+/// **Example.** The home planet's words fold to one number written beside its artifact; told the same charter, its next
+/// boot reads the store; told another tilt, it solves again.
+#[must_use]
+pub fn words_digest(words: &SolveWords) -> u64 {
+    let SolveWords {
+        water_km3,
+        elastic_thickness_m,
+        insolation_q12,
+        t_eq_mk,
+        t_surface_mk,
+        bond_albedo_q12,
+        mu_q8,
+        scale_height_m,
+        p_surf_pa,
+        tau_ir_q12,
+        day_s,
+        obliquity_cos_q1024,
+        ecc_q16,
+        year_s,
+        flags,
+        age_yr,
+    } = *words;
+    let mut bytes = Vec::with_capacity(128);
+    bytes.extend_from_slice(&water_km3.to_le_bytes());
+    bytes.extend_from_slice(&elastic_thickness_m.to_le_bytes());
+    bytes.extend_from_slice(&insolation_q12.to_le_bytes());
+    bytes.extend_from_slice(&t_eq_mk.to_le_bytes());
+    for word in [
+        t_surface_mk,
+        mu_q8,
+        scale_height_m,
+        p_surf_pa,
+        tau_ir_q12,
+        day_s,
+    ] {
+        // Present or absent, never confused with a zero.
+        bytes.extend_from_slice(&word.map_or([0u8; 5], |w| {
+            let [a, b, c, d] = w.to_le_bytes();
+            [1, a, b, c, d]
+        }));
+    }
+    bytes.extend_from_slice(&bond_albedo_q12.to_le_bytes());
+    bytes.extend_from_slice(&obliquity_cos_q1024.map_or([0u8; 5], |w| {
+        let [a, b, c, d] = w.to_le_bytes();
+        [1, a, b, c, d]
+    }));
+    bytes.extend_from_slice(&ecc_q16.to_le_bytes());
+    bytes.extend_from_slice(&year_s.to_le_bytes());
+    bytes.extend_from_slice(&flags.to_le_bytes());
+    bytes.extend_from_slice(&age_yr.to_le_bytes());
+    vd_sim::stub::relay::statement_digest(&bytes)
+}
+
+/// ★ The words' digest written beside the artifact (ruling B141; staged — written before [`write_artifact`], whose one
+/// commit carries it, so a store never holds a world without the words it was solved from).
+pub fn write_words(store: &mut dyn Store, digest: u64) {
+    store.put(
+        &vd_sim::stub::built_store::artifact_words_key(),
+        &digest.to_le_bytes().to_vec().into(),
+    );
+}
+
+/// The words' digest the store holds beside its artifact; `None` for a world stored before the record existed (or a row
+/// that is not one word).
+#[must_use]
+pub fn read_words(store: &dyn Store) -> Option<u64> {
+    let bytes = store.get(&vd_sim::stub::built_store::artifact_words_key())?;
+    let word: [u8; 8] = bytes.as_ref().try_into().ok()?;
+    Some(u64::from_le_bytes(word))
+}
+
+/// ★ EACH SEASON'S AIR BY LATITUDE BESIDE THE WORLD (ruling B147): written (staged; the caller commits) under the
+/// artifact's digest — server-private, the storms' season.
+pub fn write_season_rows(store: &mut dyn Store, digest: [u64; 2], rows: &SeasonRows) {
+    store.put(
+        &vd_sim::stub::built_store::season_rows_key(digest),
+        &rows.to_bytes().into(),
+    );
+}
+
+/// The season rows the store holds for the artifact of `digest`; `None` with no row or one of another version (the shard
+/// computes them again with the wind).
+#[must_use]
+pub fn read_season_rows(store: &dyn Store, digest: [u64; 2]) -> Option<SeasonRows> {
+    let bytes = store.get(&vd_sim::stub::built_store::season_rows_key(digest))?;
+    SeasonRows::from_bytes(&bytes)
+}
 
 /// ★ THE SEA'S WIND BESIDE THE WORLD (ruling B109): written (staged; the caller commits) under the artifact's digest.
 pub fn write_sea_wind(store: &mut dyn Store, digest: [u64; 2], wind: &SeaWind) {

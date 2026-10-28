@@ -263,12 +263,10 @@ fn column_runs(lattice: &ChunkLattice, a: usize, b: usize) -> String {
 
 /// The seven stands' eye points in the planet's frame, named.
 fn stands(body: &vd_terrain::BodyDefinition) -> Vec<(&'static str, DVec3)> {
-    let Some(orbit) = vd_bins::home_orbit(DEV.universe_seed) else {
+    // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+    let Some(sun) = vd_bins::home_sun_in_body(DEV.universe_seed, 0.0) else {
         return Vec::new();
     };
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
     let along = sun.cross(DVec3::Z).normalize();
     let zenith = (90.0_f64 - SUN_ELEVATION_DEG).to_radians();
     let d = (sun * zenith.cos() + along * zenith.sin()).normalize();

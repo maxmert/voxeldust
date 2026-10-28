@@ -117,6 +117,14 @@ pub(crate) enum Placement {
     /// governs (audit finding 28); the producer test
     /// `the_world_produces_an_orbital_planet_in_every_system` makes the claim a measurement now.
     Orbital(OrbitalElements),
+    /// ★ A SATELLITE (the star system's physics, ruling B137 Q2): a Kepler `orbit` about its `primary` — a sibling in the
+    /// same parent, itself `Orbital` — never about the parent's origin. A moon: the star system's child, its planet its
+    /// primary. Its motion in the parent's frame is the primary's ephemeris and its own, added ([`Motion::Satellite`]),
+    /// lowered through the forest ([`motion_in_forest`]), since this row alone does not hold the primary's orbit.
+    Satellite {
+        primary: RealmId,
+        orbit: OrbitalElements,
+    },
 }
 
 /// The region CENTER a body's boundary sits at IN ITS OWN FRAME, as a `cell == ZERO` [`LatticePos`]:
@@ -148,7 +156,9 @@ fn region_center_of(placement: Placement, parent_tier: Tier) -> LatticePos {
     // between them — MEASURED at exactly 2048x, which put a star system 3.07e18 m from a galaxy centre
     // whose interior ends at 2.25e15 m, and the boot fence refused the world. Correctly.
     match placement {
-        Placement::Orbital(_) => LatticePos::from_metres(DVec3::ZERO, parent_tier),
+        Placement::Orbital(_) | Placement::Satellite { .. } => {
+            LatticePos::from_metres(DVec3::ZERO, parent_tier)
+        }
         Placement::StaticOffset(_) => {
             LatticePos::from_metres(placement_offset(placement), parent_tier)
         }
@@ -157,10 +167,16 @@ fn region_center_of(placement: Placement, parent_tier: Tier) -> LatticePos {
 
 /// The frame-local offset of a placement. `Orbital` evaluates [`orbital_state`] ONCE at tick 0
 /// (Tier-2 libm is boot-time here, not a per-tick oracle — the cross-host gate is SPIKE-6a).
+///
+/// A `Satellite`'s offset is from its PRIMARY's centre (its row holds no primary's orbit); every caller reads systems and
+/// static bodies, which are never satellites.
 pub(crate) fn placement_offset(placement: Placement) -> DVec3 {
     match placement {
         Placement::StaticOffset(v) => v,
-        Placement::Orbital(elements) => orbital_state(&elements, 0.0).position,
+        Placement::Orbital(elements)
+        | Placement::Satellite {
+            orbit: elements, ..
+        } => orbital_state(&elements, 0.0).position,
     }
 }
 
@@ -204,6 +220,7 @@ fn band_for(config: &UniverseConfig, body: &GeneratedBody) -> vd_core::geometry:
 /// keeping the input-side containment seam and the output-side `transfer_frame` conversions in
 /// agreement.
 pub(crate) fn to_regions(bodies: &[GeneratedBody], config: &UniverseConfig) -> Vec<RealmRegion> {
+    let motions = motions_by_realm(bodies);
     bodies
         .iter()
         .map(|b| {
@@ -212,7 +229,10 @@ pub(crate) fn to_regions(bodies: &[GeneratedBody], config: &UniverseConfig) -> V
             // motion discriminant ([`Motion::closing_speed_mps`]) — the fifth rival has-orbit test
             // (`orbital_of(..).map_or(0.0, v_peri)`) collapsed into that accessor (D-PLACE-1; the
             // batch review caught the accessor dead beside the still-live test).
-            let v_child = motion_of(b.placement).closing_speed_mps();
+            let v_child = motions
+                .get(&b.realm)
+                .expect("a satellite's primary is a body of the same forest")
+                .closing_speed_mps();
             let aoi = config
                 .interest
                 .build(b.shape.finite_extent(), v_child)
@@ -261,7 +281,30 @@ pub(crate) fn to_regions(bodies: &[GeneratedBody], config: &UniverseConfig) -> V
 pub(crate) fn orbital_of(placement: Placement) -> Option<OrbitalElements> {
     match placement {
         Placement::Orbital(elements) => Some(elements),
+        Placement::StaticOffset(_) | Placement::Satellite { .. } => None,
+    }
+}
+
+/// ★ THE BODY'S OWN ORBIT about whatever it orbits (the star system's physics, ruling B137 Q2) — a planet's about its
+/// system's origin, a moon's about its planet: what its charter reads (its year, its day's lock, its tilt's companions).
+/// [`orbital_of`] is the orbit about the PARENT's origin alone, which a satellite does not have.
+pub(crate) fn own_orbit_of(placement: Placement) -> Option<OrbitalElements> {
+    match placement {
+        Placement::Orbital(elements)
+        | Placement::Satellite {
+            orbit: elements, ..
+        } => Some(elements),
         Placement::StaticOffset(_) => None,
+    }
+}
+
+/// ★ THE BODY IT ORBITS (ruling B137 Q2): a satellite's primary, any other body's realm parent. The charter's moons, the
+/// formation zone and the census read this, never the realm parent, so a moon the star system authors is still its
+/// planet's moon.
+pub(crate) fn primary_of(body: &GeneratedBody) -> Option<RealmId> {
+    match body.placement {
+        Placement::Satellite { primary, .. } => Some(primary),
+        Placement::Orbital(_) | Placement::StaticOffset(_) => body.parent,
     }
 }
 
@@ -270,9 +313,37 @@ pub(crate) fn orbital_of(placement: Placement) -> Option<OrbitalElements> {
 /// discriminant, so every scalar motion property the lowering needs (`closing_speed_mps` today) is
 /// read off the accessor instead of re-running a has-orbit test beside it (D-PLACE-1's fifth rival).
 /// Monomorphic; both arms covered by the `to_regions` AoI tests.
-fn motion_of(placement: Placement) -> Motion {
+///
+/// A `Satellite` lowers through its PRIMARY's own motion, read from `motions` (every body lowered before it, by realm —
+/// a planet's orbit, another satellite's chain, a fixed body's place: any depth, any kind); a primary that is not there is
+/// a forest the generator never makes, and the satellite then lowers as `None`.
+pub(crate) fn motion_of(
+    placement: Placement,
+    motions: &std::collections::BTreeMap<RealmId, std::sync::Arc<Motion>>,
+) -> Option<Motion> {
     match placement {
-        Placement::Orbital(elements) => Motion::Kepler(elements),
-        Placement::StaticOffset(at) => Motion::Fixed(FramePlacement::moving(at, DVec3::ZERO)),
+        Placement::Orbital(elements) => Some(Motion::Kepler(elements)),
+        Placement::StaticOffset(at) => Some(Motion::Fixed(FramePlacement::moving(at, DVec3::ZERO))),
+        Placement::Satellite { primary, orbit } => {
+            motions.get(&primary).map(|motion| Motion::Satellite {
+                about: primary,
+                primary: std::sync::Arc::clone(motion),
+                orbit,
+            })
+        }
     }
+}
+
+/// Every body's motion, by realm, lowered in FOREST ORDER — a primary is emitted before its satellites, so each
+/// satellite reads its primary's motion already lowered (a moon of a moon reads its moon's chain).
+pub(crate) fn motions_by_realm(
+    bodies: &[GeneratedBody],
+) -> std::collections::BTreeMap<RealmId, std::sync::Arc<Motion>> {
+    let mut motions = std::collections::BTreeMap::new();
+    for b in bodies {
+        if let Some(motion) = motion_of(b.placement, &motions) {
+            motions.insert(b.realm, std::sync::Arc::new(motion));
+        }
+    }
+    motions
 }

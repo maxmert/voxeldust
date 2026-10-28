@@ -2606,10 +2606,9 @@ fn the_band_stays_complete_on_a_walk_and_on_two_hull_legs() {
     // THE STAND: the day side, the star `SUN_ELEVATION_DEG` up over the shoulder — on the SOLVED
     // ground, the first walkable land along the circle where the star stands that high
     // (`walkable_stand`). The nose points along the ground.
-    let orbit = vd_bins::home_orbit(DEV.universe_seed).expect("the home planet's orbit");
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
+    // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+    let sun =
+        vd_bins::home_sun_in_body(DEV.universe_seed, 0.0).expect("the star over the home planet");
     let along = sun.cross(DVec3::Z).normalize();
     let zenith = (90.0_f64 - SUN_ELEVATION_DEG).to_radians();
     let d0 = (sun * zenith.cos() + along * zenith.sin()).normalize();
@@ -3567,10 +3566,9 @@ fn the_air_reaches_every_ground_under_the_sea() {
     let _tier = vd_bins::cluster_tier();
     let body = vd_bins::home_body(DEV.universe_seed).expect("the home planet");
     let planet = RealmId::Planet(body.seed());
-    let orbit = vd_bins::home_orbit(DEV.universe_seed).expect("the home planet's orbit");
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
+    // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+    let sun =
+        vd_bins::home_sun_in_body(DEV.universe_seed, 0.0).expect("the star over the home planet");
     let along = sun.cross(DVec3::Z).normalize();
     let zenith = (90.0_f64 - SUN_ELEVATION_DEG).to_radians();
     let d0 = (sun * zenith.cos() + along * zenith.sin()).normalize();

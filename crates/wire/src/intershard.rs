@@ -36,6 +36,8 @@
 //!   YES ON TRIAL): `ChildFelt` (the felt acceleration DOWN to a driven child, on change — the downward
 //!   twin of `ChildDrive`; producer behind the `felt_down` capability, default OFF). The ONLY inter-shard
 //!   arm the plant adds: every other YES row is a client-facing or gateway-facing shape.
+//! - The star system's physics (rulings B136–B140, SL6 YES): `PlacementTold` (what a parent tells its child about
+//!   itself — today its whole charter, static, re-stated on every head read; the live placement with its consumer).
 //!
 //! RESERVED (variant lands with its consumer): `BlockEdit` (P6 — the cross-realm edit forward and its
 //! ack, R-1/R-2, POSTPONED by the owner 2026-09-07; step ids 19 and 20 stay free), `Coupling`
@@ -631,6 +633,129 @@ pub enum InterShardFlow {
     /// derives its occupants' felt acceleration from the forces it already states, with no crossing,
     /// accepting the error near a planet or a star. APPENDED (discriminant 44, minor 31).
     ChildFelt(ChildFelt),
+    /// ★ WHAT A PARENT TELLS ITS CHILD ABOUT ITSELF (the star system's physics, rulings B136, B137 Q3, B139, B140; SL1
+    /// clause 2 — the downward statement core's vocabulary reserved): parent → ONE direct child, on the route the parent
+    /// already resolves for its head reads. Its STATIC part (`Told::Charter`, ruling B140, SL6 YES): the child's whole
+    /// charter — what it IS and how it MOVES — computed by the parent with the one generator's laws; the child holds it
+    /// as a stamped, read-only reading, draws itself and solves its static world from it, and never passes it on (one
+    /// hop). Re-stated on every head read of the child (the lineage statement's rhythm), so a loss heals at the next
+    /// read; applied only from the node the directory names as the parent realm's, with the parent's fence, and only for
+    /// the world it names (D-SL1-2's fences). Its LIVE part (`Told::Row`, B137 Q3, mesh minor 43): the row the parent
+    /// authored for the child this tick, sent each tick to each RUNNING child it holds a node for, on the unreliable
+    /// carrier (the next tick restates it whole); its first consumer is the turning frame's terms (B137 Q1). APPENDED
+    /// (discriminant 45, mesh minor 42).
+    PlacementTold(PlacementTold),
+}
+
+/// The payload of [`InterShardFlow::PlacementTold`]. Example: the home system's shard tells the home planet's shard its
+/// charter — gravity 9 818 mm/s², day 259 597 s, tilt cosine 586/1024 — and the planet solves its world from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacementTold {
+    /// The receiving child's full lineage coord (the routing key; the child refuses a statement whose coord does not
+    /// lower to its OWN realm, as every down-lane does).
+    pub child: RealmCoord,
+    /// The PARENT's own realm fence at authoring (the child's zombie guard against a deposed parent).
+    pub parent_fence: Fence,
+    /// The instant it was stated (SL1 clause 6: every statement carries its instant).
+    pub at: UniverseTick,
+    /// The world the statement belongs to — the generator's declared tag; a statement of another world is refused.
+    pub world: u64,
+    /// What the parent tells.
+    pub told: Told,
+}
+
+/// What a parent tells its child about itself ([`PlacementTold`]). Appended variants only (postcard is positional).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Told {
+    /// ★ THE CHILD'S WHOLE CHARTER (ruling B140): `vd_core::look::charter_bag`'s bytes — what the child IS and how it
+    /// MOVES (its spin, its tilt, its lock, its year, its eccentricity, its light), static, re-stated until held.
+    Charter {
+        /// The canonical TLV bag holding the charter alone.
+        bag: Vec<u8>,
+    },
+    /// ★ THE ROW THE PARENT AUTHORED FOR THE CHILD, LIVE (ruling B137 Q3, SL6 YES; mesh minor 43): where the child is in
+    /// its parent's frame, how it moves, how it faces and how it turns, at the statement's instant — per tick, to a
+    /// running child. The child holds it as a stamped reading, refused past its bound (SL1 clause 6), and never passes it
+    /// on (clause 4).
+    Row(ToldRow),
+}
+
+/// ★ THE TOLD ROW ON INTEGER GRIDS (every physics→control boundary is quantised): a [`vd_core::frame::FramePlacement`]
+/// as the parent authored it, each field on its own grid — the origin's integer cell and its offset in micrometres, the
+/// velocity in micrometres per second, the facing in [`TOLD_FACING_UNITS`], the angular velocity in picoradians per
+/// second. Every grid is finer than the world's millimetre ruler where it lands (a picoradian per second turns the home
+/// planet's surface by six nanometres a second).
+///
+/// **Example.** The home planet's row at one tick: its cell and offset in the system, its 30 km/s along its orbit, its
+/// facing, and a spin of 24 204 182 picoradians per second about its tilted pole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToldRow {
+    /// The origin's integer cell anchor in the parent's frame.
+    pub origin_cell: [i64; 3],
+    /// The origin's offset within its cell, in [`TOLD_LENGTH_UNITS_PER_M`].
+    pub origin: [i64; 3],
+    /// The velocity, in [`TOLD_LENGTH_UNITS_PER_M`] per second.
+    pub velocity: [i64; 3],
+    /// The facing quaternion `[x, y, z, w]`, in [`TOLD_FACING_UNITS`].
+    pub facing: [i32; 4],
+    /// The angular velocity in the PARENT's axes, in [`TOLD_SPIN_UNITS_PER_RADPS`].
+    pub spin: [i64; 3],
+}
+
+/// The told row's length grid: a micrometre.
+pub const TOLD_LENGTH_UNITS_PER_M: f64 = 1.0e6;
+/// The told row's facing grid: a quaternion component in units of 2⁻³⁰ (an attitude to about two nanoradians).
+pub const TOLD_FACING_UNITS: f64 = 1_073_741_824.0;
+/// The told row's spin grid: a picoradian per second.
+pub const TOLD_SPIN_UNITS_PER_RADPS: f64 = 1.0e12;
+
+impl ToldRow {
+    /// The row a parent authored, onto its grids (rounded half away from zero; a non-finite field becomes nought, as the
+    /// drive grid's does — a row is never a panic).
+    #[must_use]
+    pub fn of(placement: &vd_core::frame::FramePlacement) -> ToldRow {
+        let on = |v: f64, per: f64| -> i64 {
+            let scaled = (v * per).round();
+            if scaled.is_finite() { scaled as i64 } else { 0 }
+        };
+        let q = placement.orientation;
+        ToldRow {
+            origin_cell: placement.origin_cell.to_array(),
+            origin: placement
+                .origin
+                .to_array()
+                .map(|v| on(v, TOLD_LENGTH_UNITS_PER_M)),
+            velocity: placement
+                .velocity
+                .to_array()
+                .map(|v| on(v, TOLD_LENGTH_UNITS_PER_M)),
+            facing: [q.x, q.y, q.z, q.w].map(|v| on(v, TOLD_FACING_UNITS) as i32),
+            spin: placement
+                .angular_velocity
+                .to_array()
+                .map(|v| on(v, TOLD_SPIN_UNITS_PER_RADPS)),
+        }
+    }
+
+    /// The row back as a placement (the facing renormalised: its grid is not exactly unit).
+    #[must_use]
+    pub fn placement(&self) -> vd_core::frame::FramePlacement {
+        let off = |v: i64, per: f64| v as f64 / per;
+        let f = self.facing.map(|v| f64::from(v) / TOLD_FACING_UNITS);
+        vd_core::frame::FramePlacement {
+            origin_cell: vd_core::glam::I64Vec3::from_array(self.origin_cell),
+            origin: vd_core::glam::DVec3::from_array(
+                self.origin.map(|v| off(v, TOLD_LENGTH_UNITS_PER_M)),
+            ),
+            velocity: vd_core::glam::DVec3::from_array(
+                self.velocity.map(|v| off(v, TOLD_LENGTH_UNITS_PER_M)),
+            ),
+            orientation: vd_core::glam::DQuat::from_xyzw(f[0], f[1], f[2], f[3]).normalize(),
+            angular_velocity: vd_core::glam::DVec3::from_array(
+                self.spin.map(|v| off(v, TOLD_SPIN_UNITS_PER_RADPS)),
+            ),
+        }
+    }
 }
 
 /// The payload of [`InterShardFlow::ChildFelt`]: the proper acceleration the parent integrated for
@@ -728,7 +853,10 @@ pub struct ExteriorMoved {
 pub struct ExteriorState {
     /// The child's region row as the old parent held it, centre zeroed.
     pub region: vd_core::geometry::RealmRegion,
-    /// The angular velocity the old parent authored (rad/s), in the old parent's frame.
+    /// The angular velocity the old parent authored (rad/s), relative to the frame the shipped pose names and in its
+    /// axes — converted with the pose link by link and placed with it by the new parent
+    /// (`vd_core::frame::transfer_motion`; the star system's physics, design §3.7), so a crossing never changes how the
+    /// hull turns (M-A).
     pub spin: vd_core::glam::DVec3,
 }
 
@@ -1011,6 +1139,9 @@ impl InterShardFlow {
             // The lineage statement (the ruler switch, slice 3) carries authority for nothing: the
             // receiver attests the sender against the directory before it believes a word.
             InterShardFlow::LineageStated(_) => EffectClass::FireAndForget,
+            // What a parent tells its child (B140) carries authority for nothing either: the child attests the sender
+            // against the directory and the parent's fence before it holds a word.
+            InterShardFlow::PlacementTold(_) => EffectClass::FireAndForget,
             InterShardFlow::ExteriorMoved(_) => EffectClass::FireAndForget,
             InterShardFlow::PeerLocate(_) | InterShardFlow::PeerLocated(_) => {
                 EffectClass::FireAndForget
@@ -1152,6 +1283,8 @@ impl InterShardFlow {
             InterShardFlow::RealmInterest(_) => FlowDurabilityClass::ReDriven,
             // Re-stated on every head read of the child until its facts arrive.
             InterShardFlow::LineageStated(_) => FlowDurabilityClass::ReDriven,
+            // Re-stated on every head read of the child (B140): a loss heals at the next read.
+            InterShardFlow::PlacementTold(_) => FlowDurabilityClass::ReDriven,
             // A one-shot nobody re-drives: the reparent note is consumed at the CAS. Pushed `Retained`.
             InterShardFlow::ExteriorMoved(_) => FlowDurabilityClass::ProducerLessReliable,
             // The asker re-asks every tick while its frame waits; the answer is re-answered on the
@@ -2028,6 +2161,43 @@ pub enum TransferStepRejectReason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ THE LIVE TOLD ROW (B137 Q3): a placement onto its grids and back within each grid's step, the facing kept unit,
+    /// a non-finite field nought.
+    #[test]
+    fn a_told_row_carries_a_placement_on_its_grids_and_back() {
+        use vd_core::glam::{DQuat, DVec3, I64Vec3};
+        let placement = vd_core::frame::FramePlacement {
+            origin_cell: I64Vec3::new(1_224_164_246, -5_358_613_050, -3_578_065_940),
+            origin: DVec3::new(0.000_279_96, 0.000_290_15, 0.000_529_75),
+            velocity: DVec3::new(29_780.123_456, -12.5, 0.25),
+            orientation: DQuat::from_axis_angle(DVec3::new(0.3, -0.4, 0.866).normalize(), 2.1),
+            angular_velocity: DVec3::new(1.1e-5, -2.0e-6, 2.1e-5),
+        };
+        let row = ToldRow::of(&placement);
+        let back = row.placement();
+        assert_eq!(back.origin_cell, placement.origin_cell);
+        assert!((back.origin - placement.origin).abs().max_element() <= 0.5e-6);
+        assert!((back.velocity - placement.velocity).abs().max_element() <= 0.5e-6);
+        assert!(back.orientation.angle_between(placement.orientation) < 1.0e-8);
+        assert!((back.orientation.length() - 1.0).abs() < 1.0e-12);
+        assert!(
+            (back.angular_velocity - placement.angular_velocity)
+                .abs()
+                .max_element()
+                <= 0.5e-12
+        );
+        assert_eq!(
+            ToldRow::of(&back),
+            row,
+            "a row read back states itself again"
+        );
+        let broken = vd_core::frame::FramePlacement {
+            velocity: DVec3::new(f64::NAN, 1.0, f64::INFINITY),
+            ..placement
+        };
+        assert_eq!(ToldRow::of(&broken).velocity, [0, 1_000_000, 0]);
+    }
     use vd_core::UniverseTick;
     use vd_core::entity_kind::EntityKind;
     use vd_core::glam::DVec3;

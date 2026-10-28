@@ -17,6 +17,8 @@
 //! - `water1 PLANET WORLD.art F,TX,TY OUT_DIR`: B99 step 4's slice W1 on the bench — the 128 m tile under today's outlets
 //!   and under each standing water's (B105 Q1 (b)), each filled by the same first water map, the readings and side views;
 //! - `words PLANET`: the solve's words as the shard reads them from the charter;
+//! - `store-wind PLANET [cores]` (the store file named by `VD_REALM_STORE`, no cluster up): the sea's wind and the season
+//!   rows beside the stored world, by the shard's own wind job.
 //! - `store-get PLANET OUT.art` / `store-put PLANET IN.art` (the store file named by `VD_REALM_STORE`): a stored world out
 //!   to a file under the key its own head names, or a solved world into the store under this build's key by the shard's
 //!   own writer and read back as the shard reads it.
@@ -3527,7 +3529,11 @@ fn store_water(body: &BodyDefinition, lattice: &MacroLattice, args: &[String], p
         .split(',')
         .map(|v| v.parse().expect("a version"))
         .collect();
-    let level = if versions.len() > 1 { FineLevel::L2 } else { FineLevel::L1 };
+    let level = if versions.len() > 1 {
+        FineLevel::L2
+    } else {
+        FineLevel::L1
+    };
     let out = args.get(4).expect("OUT_DIR");
     std::fs::create_dir_all(out).expect("the output directory");
     let input = {
@@ -3597,7 +3603,12 @@ fn store_water(body: &BodyDefinition, lattice: &MacroLattice, args: &[String], p
             continue;
         }
         let (x, y) = (c % w, c / w);
-        for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+        for (nx, ny) in [
+            (x.wrapping_sub(1), y),
+            (x + 1, y),
+            (x, y.wrapping_sub(1)),
+            (x, y + 1),
+        ] {
             if nx < w && ny < h {
                 let o = ny * w + nx;
                 if lv[o] == MISSING && z[o] != MISSING && z[o] < lv[c] {
@@ -5125,6 +5136,163 @@ fn main() {
                 artifact.sea_m
             );
         }
+        Some("store-wind") => {
+            // ★ THE SEA'S WIND AND EACH SEASON'S AIR BESIDE A STORED WORLD (rulings B109, B147), by the shard's own wind job
+            // (`artifact_worker::wind_of`) on `cores`: the job a shard runs once at its boot for a world kept before them,
+            // run here with every core while no cluster holds the store.
+            use vd_sim::io::Store as _;
+            let cores: usize = args.get(2).map_or(8, |s| s.parse().expect("cores"));
+            let mut store =
+                vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                    .expect("the store opens")
+                    .expect("VD_REALM_STORE names a file");
+            let head = vd_sim::stub::built_store::decode_artifact_head(
+                &store
+                    .get(&vd_sim::stub::built_store::artifact_head_key())
+                    .expect("the store holds a world"),
+            )
+            .expect("the head decodes");
+            let artifact = vd_bins::artifact_store::read_artifact(&store, head.world_tag, &lattice)
+                .expect("the stored world reads")
+                .expect("the stored world is whole");
+            let words = vd_bins::solve_words_of(&charter);
+            assert_eq!(
+                vd_bins::artifact_store::read_words(&store),
+                Some(vd_bins::artifact_store::words_digest(&words)),
+                "the stored world was solved from these words (B141), or the shard would solve it again"
+            );
+            let started = std::time::Instant::now();
+            let (wind, rows) = vd_bins::artifact_worker::wind_of(
+                &vd_bins::artifact_worker::SolveJob { body, words },
+                &artifact,
+                vd_terrain::par::Cores(cores),
+            )
+            .expect("the world has a climate");
+            let digest = artifact.digest();
+            vd_bins::artifact_store::write_sea_wind(&mut store, digest, &wind);
+            vd_bins::artifact_store::write_season_rows(&mut store, digest, &rows);
+            store.commit();
+            store.flush();
+            drop(store);
+            let store = vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                .expect("the store opens again")
+                .expect("VD_REALM_STORE names a file");
+            assert_eq!(
+                vd_bins::artifact_store::read_season_rows(&store, digest),
+                Some(rows.clone()),
+                "the store gives back the rows it took"
+            );
+            assert!(vd_bins::artifact_store::read_sea_wind(&store, digest).is_some());
+            println!(
+                "the wind and {} seasons' rows written beside digest [{:#x}, {:#x}] in {:.1} s",
+                rows.seasons,
+                digest[0],
+                digest[1],
+                started.elapsed().as_secs_f64()
+            );
+        }
+        Some("store-storm") => {
+            // ★ AN EDITED STORM INTO A REALM'S STORE (the weather design §17 W2.2, the owner's tool's door; for a picture of
+            // a storm's cloud on a calm planet): a low at LAT_DEG, LON_DEG, born so that the list's own laws put its peak at
+            // the universe's PEAK_S — in the season SEASON_DEG on a body turning at SPIN_RADPS (both read off a run's log:
+            // the shard's "the weather" and "the told rows" lines). The store must be the cluster's, the cluster down.
+            use vd_sim::io::Store as _;
+            let arg = |k: usize, what: &str| -> f64 {
+                args.get(k)
+                    .unwrap_or_else(|| panic!("{what}"))
+                    .parse()
+                    .expect(what)
+            };
+            let (lat, lon) = (
+                arg(2, "LAT_DEG").to_radians(),
+                arg(3, "LON_DEG").to_radians(),
+            );
+            let (season, spin, peak_s) = (
+                arg(4, "SEASON_DEG").to_radians(),
+                arg(5, "SPIN_RADPS"),
+                arg(6, "PEAK_S"),
+            );
+            let mut store =
+                vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                    .expect("the store opens")
+                    .expect("VD_REALM_STORE names a file");
+            let head = vd_sim::stub::built_store::decode_artifact_head(
+                &store
+                    .get(&vd_sim::stub::built_store::artifact_head_key())
+                    .expect("the store holds a world"),
+            )
+            .expect("the head decodes");
+            let rows = vd_bins::artifact_store::read_season_rows(&store, head.digest)
+                .expect("the store holds the season rows (store-wind)");
+            let mut body = vd_bins::weather_source::storm_body(body.radius_m(), &charter, rows)
+                .expect("the planet has air");
+            body.air.spin_radps = spin;
+            // ★ THE SEASON AT ITS BIRTH, as the shard reads it: the season at the peak carried back at the told year's rate
+            // (the charter's year), the time back its own growth — a fixed point.
+            let season_rate = std::f64::consts::TAU / charter.year_s as f64;
+            let (mut life, mut grow) = (0.0, 0.0);
+            for _ in 0..8 {
+                (life, grow) =
+                    vd_weather_shard::list::edited_life(&body, season - season_rate * grow, lat)
+                        .expect("a season");
+            }
+            let storm = vd_weather_shard::list::EditedStorm {
+                id: 0x4544_4954_4544_0001,
+                kind: vd_weather_shard::list::StormKind::Low,
+                born_s: peak_s - grow,
+                lat,
+                lon,
+            };
+            // What the list draws of it at its peak: its radius and its centre then (it drifts from its birth's place).
+            let drawn = vd_weather_shard::list::storms_at(
+                0,
+                vd_bins::weather_source::WEATHER_STEP_S,
+                &body,
+                vd_weather_shard::list::Now {
+                    now_s: peak_s,
+                    season_angle: season,
+                    season_rate,
+                },
+                &[storm],
+            )
+            .into_iter()
+            .find(|x| x.id == storm.id)
+            .expect("alive at its peak");
+            if args.get(7).map(String::as_str) != Some("dry-run") {
+                vd_bins::weather_source::write_edited_storm(&mut store, &storm);
+                store.commit();
+                store.flush();
+            }
+            println!(
+                "an edited low born at {:.2}°, {:.2}° at {:.0} s; at its peak ({peak_s:.0} s) it stands at {:.2}°, {:.2}°, its \
+                 radius {:.0} km, strength {:.3}, {:.1} hPa; its life {:.2} d ({:.2} d growing)",
+                lat.to_degrees(),
+                lon.to_degrees(),
+                storm.born_s,
+                drawn.lat.to_degrees(),
+                drawn.lon.to_degrees(),
+                drawn.radius_m / 1_000.0,
+                drawn.strength,
+                drawn.dp_pa / 100.0,
+                life / 86_400.0,
+                grow / 86_400.0
+            );
+        }
+        Some("store-storm-clear") => {
+            // Every edited storm out of the realm's store (the cluster down).
+            use vd_sim::io::Store as _;
+            let mut store =
+                vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                    .expect("the store opens")
+                    .expect("VD_REALM_STORE names a file");
+            let rows = store.scan(&vd_sim::stub::built_store::edited_storms_prefix());
+            for (key, _) in &rows {
+                store.delete(key);
+            }
+            store.commit();
+            store.flush();
+            println!("{} edited storms removed", rows.len());
+        }
         Some("store-put") => {
             // ★ A SOLVED WORLD INTO A REALM'S STORE under this build's key, by the shard's own writer
             // (`artifact_store::write_artifact`), then read back as the shard reads it at its boot.
@@ -5135,6 +5303,12 @@ fn main() {
             let artifact = vd_bins::artifact_file::read(args.get(2).expect("IN.art"))
                 .expect("the world reads");
             let tag = vd_terrain::artifact_world_tag(UNIVERSE);
+            // ★ AND THE WORDS IT WAS SOLVED FROM (ruling B141) — the planet's charter as its parent states it — or the shard
+            // would solve the world again; staged first, so the world's one commit carries them.
+            vd_bins::artifact_store::write_words(
+                &mut store,
+                vd_bins::artifact_store::words_digest(&vd_bins::solve_words_of(&charter)),
+            );
             vd_bins::artifact_store::write_artifact(&mut store, tag, &artifact);
             // The store commits behind the call, so a read in the same opening can still see the older head: closed and
             // opened again, as a shard opens it at its boot.
@@ -5470,10 +5644,9 @@ fn main() {
             let eye = up * (r + 1.7);
             let hull_up = (up * r + level * 60.0).normalize();
             let hull = hull_up * (r + 4.0);
-            let orbit = vd_bins::home_orbit(UNIVERSE).expect("the home planet's orbit");
-            let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-                .position
-                .normalize();
+            // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+            let sun =
+                vd_bins::home_sun_in_body(UNIVERSE, 0.0).expect("the star over the home planet");
             println!(
                 "the star {:.1}° up at the floor",
                 up.dot(sun).clamp(-1.0, 1.0).asin().to_degrees()
@@ -5523,10 +5696,9 @@ fn main() {
             let artifact = vd_bins::artifact_file::read(world).expect("the world reads");
             let digest = artifact.digest();
             println!("the world's digest [{:#x}, {:#x}]", digest[0], digest[1]);
-            let orbit = vd_bins::home_orbit(UNIVERSE).expect("the home planet's orbit");
-            let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-                .position
-                .normalize();
+            // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+            let sun =
+                vd_bins::home_sun_in_body(UNIVERSE, 0.0).expect("the star over the home planet");
             let rel = relief25(&artifact, &lattice);
             let s40 = (1u64 << 40) as f64;
             let lit: Vec<((u8, i32, i32), f32)> = tile_medians(&rel, &lattice)
@@ -6037,13 +6209,23 @@ fn main() {
         Some("cell-dir") => {
             // ★ A BENCH SQUARE'S CELL AS A DIRECTION: `cell-dir PLANET F,TX,TY X,Y` — the unit direction of cell (X, Y) of the
             // 3 × 3 square of 128 m tiles centred on tile (TX, TY) of face F (`water-game`'s dumps), for a window's stand.
-            let t: Vec<i32> = args[2].split(',').map(|v| v.parse().expect("an integer")).collect();
-            let c: Vec<i32> = args[3].split(',').map(|v| v.parse().expect("an integer")).collect();
+            let t: Vec<i32> = args[2]
+                .split(',')
+                .map(|v| v.parse().expect("an integer"))
+                .collect();
+            let c: Vec<i32> = args[3]
+                .split(',')
+                .map(|v| v.parse().expect("an integer"))
+                .collect();
             let rung = vd_terrain::fine::l1::L1_RUNG;
-            let shift = vd_terrain::fine::l1::cells_per_node_shift(&body, &lattice, rung).expect("the rung nests");
+            let shift = vd_terrain::fine::l1::cells_per_node_shift(&body, &lattice, rung)
+                .expect("the rung nests");
             let n_r = body.ladder().cells_per_edge(rung) as i32;
             let tn = vd_terrain::fine::l1::TILE_NODES;
-            let (gi, gj) = ((t[1] - 1) * (tn << shift) + c[0], (t[2] - 1) * (tn << shift) + c[1]);
+            let (gi, gj) = (
+                (t[1] - 1) * (tn << shift) + c[0],
+                (t[2] - 1) * (tn << shift) + c[1],
+            );
             let cell = vd_terrain::fine::points::chart_cell(
                 vd_seed::bend::Face::from_index(t[0] as u8).expect("a face"),
                 gi,
@@ -6051,10 +6233,19 @@ fn main() {
                 n_r,
             )
             .expect("a cell");
-            let g = vd_recipe::bend::direction(i32::from(cell.face), cell.i, cell.j, vd_recipe::bend::inv_n_of(n_r as u32));
+            let g = vd_recipe::bend::direction(
+                i32::from(cell.face),
+                cell.i,
+                cell.j,
+                vd_recipe::bend::inv_n_of(n_r as u32),
+            );
             let s = (1u64 << 40) as f64;
-            let up = vd_core::glam::DVec3::new(g[0].raw() as f64 / s, g[1].raw() as f64 / s, g[2].raw() as f64 / s)
-                .normalize();
+            let up = vd_core::glam::DVec3::new(
+                g[0].raw() as f64 / s,
+                g[1].raw() as f64 / s,
+                g[2].raw() as f64 / s,
+            )
+            .normalize();
             println!("{:?},{:?},{:?}", up.x, up.y, up.z);
         }
         Some("l2") => {
@@ -6790,7 +6981,7 @@ fn main() {
             println!("pictures in {out}");
         }
         _ => panic!(
-            "solve PLANET OUT.art [cores] | maps PLANET WORLD.art OUT_DIR TAG [LAT0 LAT1 LON0 LON1] | words PLANET | store-get PLANET OUT.art | store-put PLANET IN.art | stands PLANET WORLD.art OUT_DIR | forms PLANET WORLD.art F,TX,TY OUT_DIR [EARTH.hgt…]"
+            "solve PLANET OUT.art [cores] | maps PLANET WORLD.art OUT_DIR TAG [LAT0 LAT1 LON0 LON1] | words PLANET | store-get PLANET OUT.art | store-put PLANET IN.art | store-wind PLANET [cores] | store-storm PLANET LAT_DEG LON_DEG SEASON_DEG SPIN_RADPS PEAK_S [dry-run] | store-storm-clear PLANET | stands PLANET WORLD.art OUT_DIR | forms PLANET WORLD.art F,TX,TY OUT_DIR [EARTH.hgt…]"
         ),
     }
 }

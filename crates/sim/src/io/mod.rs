@@ -79,8 +79,10 @@ pub enum MsgClass {
     /// through FA-2b; FA-2c wires the shard emit + gateway forward + client consume.
     RealmSnapshot,
     /// Cross-shard SIGNAL DELTAs (the SL7 `ChildLive` bit + the up-observation lanes): the UNRELIABLE
-    /// child→parent latest-wins datagrams (a lost one self-heals on the next cadence/tick). A dedicated
-    /// lane, sent shard→shard directly (never to a gateway). APPEND-ONLY (see the header).
+    /// child→parent latest-wins datagrams (a lost one self-heals on the next cadence/tick) — and, down one
+    /// hop, the parent's per-tick told row (`PlacementTold`'s `Told::Row`, ruling B137 Q3), restated whole
+    /// each tick by the same rule. A dedicated lane, sent shard→shard directly (never to a gateway).
+    /// APPEND-ONLY (see the header).
     SignalDelta,
     /// ★ THE BULK LANE (the voxel foundation, slice 4; SL6 row R-3, owner YES, ruling V6): the
     /// GATEWAY→CLIENT class of the diff lane's chunk rows and manifests
@@ -389,6 +391,15 @@ pub trait Clock {
     fn universe_tick(&self) -> vd_core::UniverseTick;
     /// The persisted universe epoch this node is participating in.
     fn epoch(&self) -> vd_core::EpochId;
+}
+
+/// ★ THE ENTROPY SEAM (the weather design WQ8 (a), ruling B131): a source of numbers nobody can predict from the world's
+/// facts — the ONE way sim and node code reach randomness that is not a counter hash of a seed (the seed ruling's S3: live
+/// state is not seed-derived). Production: the operating system's own random source (`vd_io_prod::entropy::OsEntropy`).
+/// Test: [`mem::FixedEntropy`]. Drawn once per planet ever, for its weather epoch, and kept in its realm store.
+pub trait Entropy {
+    /// One fresh 64-bit draw; `None` when the source cannot answer (the caller waits and says so).
+    fn draw_u64(&mut self) -> Option<u64>;
 }
 
 /// The message-I/O half of `ShardIo`.

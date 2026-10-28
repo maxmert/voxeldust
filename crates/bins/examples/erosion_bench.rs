@@ -1763,10 +1763,8 @@ fn main() {
         use vd_terrain::fine::l1::TileKey;
         use vd_terrain::fine::stitch::Field;
         let seed = vd_bins::DEV.universe_seed;
-        let orbit = vd_bins::home_orbit(seed).expect("the home planet's orbit");
-        let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-            .position
-            .normalize();
+        // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+        let sun = vd_bins::home_sun_in_body(seed, 0.0).expect("the star over the home planet");
         let planet_seed = vd_bins::home_body(seed).expect("the home planet").seed();
         let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
         let dir_of = |node: u32| {

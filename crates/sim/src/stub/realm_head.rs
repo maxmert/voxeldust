@@ -551,6 +551,8 @@ pub(crate) fn on_directory_reply(
     // Look horizon slice 4 — the interest byte's holder the `RealmInterest` receive writes.
     interest_held: &mut InterestHeld,
     holds: &mut HandoffHolds,
+    // B140 — what this realm tells its bodied children, and what its own parent told it.
+    told: crate::stub::told::ToldSide<'_>,
 ) {
     // Decode the Saga-class envelope once and dispatch by arm. The orchestrator wraps a directory
     // answer in DirectoryReply; the 1d.1 transfer machinery adds the SOURCE's FlushSource request
@@ -579,6 +581,20 @@ pub(crate) fn on_directory_reply(
         // 2026-08-17 — look_horizon.md §2 ASK B): the parent's one-byte "somebody may look
         // inside you", on the same reliable peer carrier the relay rides, admitted fail-closed
         // against the resolved PARENT head.
+        // ★ B140 — my parent tells me what I am and how I move (my charter), attested against the directory.
+        Ok(InterShardFlow::PlacementTold(pt)) => {
+            crate::stub::told::on_placement_told(
+                pt,
+                from,
+                config,
+                parent_node,
+                told.world,
+                told.held,
+                told.row,
+                stats,
+            );
+            return;
+        }
         // The ruler switch, slice 3 — my parent tells me where I now stand in the tree.
         Ok(InterShardFlow::LineageStated(ls)) => {
             crate::stub::lineage::on_lineage_stated(
@@ -857,6 +873,18 @@ pub(crate) fn on_directory_reply(
                 authority.0,
                 clock.universe_tick,
                 lineage.owed,
+                outbox,
+                stats,
+            );
+            // ★ B140 — and a bodied child is told its charter, again on every read.
+            crate::stub::told::tell_charter(
+                realm,
+                child_nodes.0.get(&realm).copied(),
+                config,
+                authority.0,
+                told.world,
+                clock.universe_tick,
+                told.charters,
                 outbox,
                 stats,
             );

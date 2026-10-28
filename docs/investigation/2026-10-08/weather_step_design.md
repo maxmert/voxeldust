@@ -1848,3 +1848,252 @@ answered in revision 3**
 | V-20 | The stale bound's lower end is a floor | FIXED — named as the lane's own law (§4.4, §11 row 7) |
 
 All 20 are FIXED. The coordinator's rule (no gendered pronoun for any person anywhere) is checked: none remains.
+
+---
+
+## 17. WP2's build plan after the rulings to B147 (2026-10-27)
+
+**What changed since this design was written.** The turning planet is built (WP1's substance: the star system turns every
+body by the charter it states, rulings B136–B140; the told row `PlacementTold`/`Told::Row` per tick with D-SL1-2's fences,
+mesh minor 43; the planet's almanac off it, `vd_core::almanac`, G-ALMANAC-AGREE measured to 4 × 10⁻¹⁰). WA3 is answered by
+B137/B139/B140 (no orbit elements cross; the charter and the live row do). WQ4 (b′)'s client almanac is WITHDRAWN (B136: the
+client derives no pose; the season's look comes from the composed picture). WQ2 is answered in substance by generator
+27–28's seasons chain (16 seasons on 90 climate rows: each season's surface air, winds and saturation per cell). WA1 is SL6
+YES (B147). The wire's numbers in §4.7 are stale (today minor 43, floor 40; `PlacementTold` is disc 45, built).
+
+**The season from the almanac.** The chain's seasons are even steps of the season's angle `λ` along the year with
+`sin δ = sin ε·sin λ`; the live weather places itself between two chain seasons by `λ` — `sin λ` from the almanac's
+declination and the told tilt word, the sign of `cos λ` from whether the declination rises, read off the told row's own
+velocity (the star's apparent motion in the body's axes). Nothing is computed about the body's orbit (B136).
+
+**The slices** (each with its tests; HR5 owed with B142's gates):
+1. **W2.1 — the laws and the list, pure** (`vd-weather-shard`, server only, Tier-A): the body's facts and the season fields
+   in; WL12–WL14 (the thermal wind, the deformation radius, the Eady growth, the Ekman spin-down, the storm zone, the
+   equatorial β-plane form where `f → 0`), WL16 (the Poisson count), WL17 (the drift), WL18 (the life), WL27 (the central
+   pressure by gradient balance); the closed form of (the epoch, the tick) with incremental steps (§3.6). Its named Earth
+   constants (§3.4 rows 5–6) fixed from their sources before any reading. Its first reading on the home planet: N by season,
+   the sizes, the drifts.
+2. **W2.2 — the shard**: the weather system by the body's facts (air and a told row), the epoch from an OS-entropy seam in a
+   new store family (WQ8), the boot and wake rule (§3.6), the stamp row and the log line; ★ AN EDITED STORM'S FAMILY (the
+   owner's question on 2026-10-27, "will that weather design allow editing in the future?"): a stored row family of systems
+   that are not the formula's — each with its birth, its laws' life and drift, merged into the list by one rule and
+   surviving a sleep and a restart as the anomaly does; no tool writes it yet (an owner's tool, as the terrain's authored
+   override, B23's "fully generated" kept for the formula).
+3. **W2.3 — the lane** (WA1): `BulkMsg::WeatherStatement`, `GatewayToShard::WeatherWant`, `ServerControlMsg::WeatherPart`,
+   `ClientControlMsg::WeatherHeld`, at the next minor; the gateway's per-realm cache; the client's book (two statements, one
+   back, interpolated; WQ11's hold and fade).
+4. **W2.4 — the census**: a globe map of the list from the stamp rows on the three bodies' stands, its numbers by season; the
+   owner's look at the list before the clouds read it (WP3).
+
+### 17.1 W2.1's first readings (2026-10-27) — the laws hold; the home planet's chain climate has no contrast to feed storms
+
+Built: `vd_weather_shard::{laws, season}` — f, β, N on the climate's own lapse, the deformation radius with its equatorial
+β-plane form, the Eady wave, the Ekman spin-down (K = 5 m²/s, named), the thermal wind, and THE ZONE: Stone's supercriticality
+`ξ = |f|·g·|∂T/∂y| / (β·N²·H·T) > 1` (Phillips 1954's criterion; Stone 1978) AND `σ > 1/τ_E`, the gradient read across the
+row's own deformation radius north and south (the Eady problem's meridional scale; a 2° row's land-and-sea scatter split
+every belt before it). The chain's season rows kept server-private (`SeasonRows`). The reading tool `examples/storm_belts.rs`.
+
+MEASURED (the skin-law tropopause; the Robinson & Catling column alike):
+- **The aquaplanet on Earth's own words** (an all-sea world through the same chain): a belt in each hemisphere every season,
+  45–89°, its core at ±61–65°, ξ 2.4–3.2, storms growing e-fold in 1.3–1.5 days against 7.2 days of friction, L_R ≈ 950 km,
+  λ ≈ 3 700 km, a mean count of 4.6–5.1 round each belt — beside the published aquaplanet's ~5.4 storms present a hemisphere
+  (Sinclair et al. 2020, a reading). Its temperature by latitude: 298 K at the equator, 285 K at 45°, 272 K at 60°, 256 K at
+  80° — two-thirds of QOBS's equator-to-45° contrast (Neale & Hoskins 2000's SST: 27 °C, 4 °C, 0 °C).
+- **The home planet on its stored world** (zonal and cell by cell): its chain's ANNUAL air is almost even — 287–289 K at every
+  latitude (the design's T₂ = +0.21 K) — and its seasons swing ±9–14 K at the poles, ±1 K at the equator (§17.4; CORRECTED
+  2026-10-27: this line first said "286–292 K in every season, ±2–4 K of seasonal swing even at 80°", a misreading — the
+  ±2–4 K were the Earth-words aquaplanet's, and 286–292 K was the annual range). Its storm-scale contrast is 2–4 K across
+  ±28° in most seasons, a storm needs ~22 days to grow e-fold against ~15 days of friction, and the zone holds almost
+  nowhere: zonally one weak polar belt in one season; cell by cell 1–15 % of a hemisphere's cells (far less by area), all
+  near the poles (mean ±82–86°), e-fold 3–5 days.
+- THE QUESTION THIS RAISED (the owner's, B148): the laws read the climate they are given; whether a 55°-tilt, 78 %-sea world
+  is this calm, or the chain damps its seasons, is the climate's question — answered by §17.4.
+
+Sources read for the named constants (2026-10-27, a research agent's report; the values not yet fixed): lifetimes median
+2–4.5 d by tracking filter (Laurila et al. 2021; Besson et al. 2026; Sinclair et al. 2020); genesis to peak 51 h median
+(Cornér, Bouvier & Sinclair 2026); peak 925 hPa wind 39 m/s for the strongest, 30 m/s for an average storm (Catto et al. 2010;
+Cornér et al. 2025) — no paper states a wind share of the shear velocity (an estimate of ~0.9); extratropical storms move with
+the 1000–500 hPa thermal wind and the 250 hPa wind (Booth et al. 2017; Crawford et al. 2023) — no source found for the
+design's 0.7·p_s steering rule; no extratropical synthetic-track model adds a β drift (Tamarin & Kaspi 2016's baroclinic
+drift ~20° poleward of east); Robinson & Catling's law reads the body's own infrared depth (`p_tp = p_s·(0.1/(D·τ₀))^½`).
+
+### 17.2 The list's named constants, fixed before any reading (2026-10-27; WQ9, B38 item 4)
+
+Each is ONE value from its source, an Earth calibration with the law it waits for (registered in DEFERRED):
+
+| Constant | Value | Source | The law owed |
+|---|---|---|---|
+| The growth's e-folds, genesis to peak, `n_g` | 1.76 = 51 h ÷ 29 h | Cornér, Bouvier & Sinclair 2026 (WCD 7, §2.4: median genesis to peak 850 hPa vorticity 51 h, ERA5, 7 361 North Atlantic tracks) over the laws' own Earth growth (`σ⁻¹` = 29 h on Earth's winter gradient, 40 K over 4 500 km, the laws' test) | a finite-amplitude growth law |
+| The decay's share of the spin-down, peak to death, `n_d` | 0.165 = 1.3 d ÷ 7.9 d | Laurila et al. 2021 (WCD 2, §5: median life 3.4 d, the cold season) less the 51 h to the peak, over the laws' own Earth spin-down at 45° (7.9 d) | a decay law of a mature storm |
+| The wind share of the shear velocity | 1.12 = 30.2 m/s ÷ 27 m/s | Cornér et al. 2025 (NHESS 25: the "most average" ERA5 storm, 850 hPa wind 30.2 m/s) over the laws' own shear velocity at the Earth-words aquaplanet's core (2.4 m/s/km × 11.3 km) | an eddy energy law |
+| The steering layer | the mean wind of the lower half of the air's mass (surface to half the surface pressure), at the mass-weighted mean height `H·ln(4/3)` of that layer | Booth, Dunn-Sigouin & Pfahl 2017 (GRL 44: cyclones move with the 1000–500 hPa layer's flow; Sutcliffe 1947) — REPLACES §3.4 row 5's 0.7·p_s, for which no source was found | an eddy steering law |
+
+Not used: an extratropical β drift (no synthetic-track model adds one; registered); the storm's radius is a quarter of its own
+Eady wavelength (half a wave a low), its central pressure the gradient balance at its deformation radius (WL27).
+
+### 17.3 The list built and read (2026-10-27)
+
+`vd_weather_shard::list::storms_at(epoch, now, setting, edited)` — births per hemisphere and kind in buckets of the weather step
+by a counter hash of the epoch at the belts' laws' rate (`m / L`), the life by the laws (`n_g/σ` growing, `n_d·τ_E` decaying,
+nought at both ends), the track along the steering layer's wind, the central pressure by the gradient balance at the
+deformation radius (a high inside `f·R/2`), edited storms merged by the same laws. Tested: a closed form (the same epoch and
+tick give the same list; ten seconds on, the same storms ten seconds older), the counts the laws' Poisson means, an edited
+storm born, drifting east and dying by the laws.
+
+THE CENSUS (24 samples six hours apart, epoch 1, the skin-law tropopause):
+- **The Earth-words aquaplanet**: 3.3–4.9 lows a hemisphere and as many highs a sample, a life of 3.6 days, a radius of about
+  920 km, a drift of 11.3–12.3 m/s, a mean central pressure of 18 hPa against its surroundings, the deepest about −60 hPa —
+  beside Earth's published readings (lives 2–4.5 d by filter; travel ~9–10 m/s; typical deficits 10–30 hPa, deep ones under
+  40 hPa; Catto et al. 2010's strongest at 956 hPa).
+- **The home planet**: one low in one season (season 8, southern, a life of 19.5 days, a radius of 3 066 km, drifting
+  1.3 m/s, −16 hPa) — B148's climate check owns the question.
+
+### 17.4 B148's climate check: the chain's seasons beside published high-obliquity runs (2026-10-27)
+
+The chain's zonal season rows (`SeasonRows`, 16 seasons, 90 rows) read beside published climate models (a research agent's
+report; every number a READING, never a target, B38). The home planet: tilt 55.1°, a 50 m mixed layer, a 402-day year, a
+72 h day, 0.75 of Earth's sunlight, 78 % sea.
+
+| Reading | The chain | Published | Verdict |
+|---|---|---|---|
+| Annual pole-to-equator contrast | 287–289 K at every latitude (≈ 0 K) | "nearly flat" at 54° (Ferreira et al. 2014, Icarus 243, Appendix A); pole ~8 K warmer at 60° (Linsenmeier et al. 2015, PSS 105, Fig. 3); the annual sunlight 260 / 258 / 266 W/m² at 0° / 60° / 90° (the agent's arithmetic) | AGREES |
+| Seasonal swing over the sea, high latitudes | ±12–14 K south, ±8–9 K north (zonal; the cells' sea 18–26 K max−min) | 50 m slab: 300–318 K at the pole at 60° (Linsenmeier, ±9 K); 17–38 °C at 90° (Ferreira Fig. 11, ±10.5 K); a linear slab ±5–8 K before transport (the agent's estimate) | AGREES (the upper end) |
+| Seasonal swing at the equator | ±1 K | 280–287 K at 54° on a 10 m slab (Guendelman & Kaspi 2019, ApJ 881, Fig. 6a) | AGREES (deeper slab) |
+| The summer pole the warmest place | yes (season 7: the north pole 296.5 K, the equator 287.4 K) | yes at ≥ 54° with an Earth-length year (Guendelman & Kaspi 2019; Linsenmeier Fig. 4b) | AGREES |
+| Storms | almost none (§17.1, §17.3) | at 54°: "synoptic activity weak in both hemispheres", the summer gradient ~10 K (Ferreira 2014 App. A); summer-only storm tracks at higher tilts (Ferreira at 90°; Linsenmeier; Kang et al. 2019) | AGREES |
+| Seasonal swing over land | ±15–17 K (land cells, southern mid to high latitudes, 30–34 K max−min) | tens of K over large continents: −30 to +45 °C zonal at 50–80° N at 60° (Jernigan et al. 2023, arXiv:2303.02188, Fig. 3); 80–100 °C summer peaks on large high-latitude continents at ≥ 54° (Williams & Pollard 2003, IJA 2, abstract) | ABOUT HALF — a READING (the home planet's land is 22 %, in pieces, its large continents absent; Earth's continents in those runs); registered for the climate's research (B111–B113) |
+| The Earth-words aquaplanet (23.4°, 50 m) | ±2.5–3.8 K poleward of 60° | ≈ 3 K for a 50 m slab at 23.4° (Donohoe, Frierson & Battisti 2014, Clim. Dyn. 43, Fig. 1) | AGREES |
+
+THE VERDICT: the chain does not damp the home planet's seasons over the sea, and its annual evenness, its warm summer pole and
+its weak storms are what the published runs give a world of this tilt — THE HOME PLANET IS CALM BY LAW. The land's seasons are
+about half the large-continent runs' (registered beside the climate's open research, not a cure now). Not part of this check:
+the agent notes Linsenmeier's 60° aquaplanet freezes at 0.75 of Earth's sunlight under 380 ppm, so the home planet's 287 K
+rests on its charter's greenhouse (its thermostat, stage 4), a separate fact.
+
+### 17.5 W2.2 built: the shard steps its weather (2026-10-27)
+
+- **The list fixed at birth** (amends §3.6's "the list reads the season now"): measured on the first form, a storm's count,
+  belt and life read the season NOW, so a belt that closed took its living storms away at once (the home planet's one
+  polar belt would have popped 19-day storms in and out). Now a birth reads its own bucket's season — the almanac's angle
+  carried back at its own rate (`vd_core::almanac::Sun::orbit_rate`, the told row's apparent motion), in 1 024 quanta a
+  year — and keeps its belt, its life and its season's place; its track is walked an hour at a time along the season of
+  its own track. A fresh list equals one stepped to the same instant (tested to 10⁻⁹ rad over a day and a half of
+  10-second steps); a restart can differ only for a bucket within the orbit's eccentricity's error of a quantum's edge.
+- **The seam** (`vd_sim::stub::weather`): the composition root injects the source; each weather step (10 s, the
+  composition root's `WEATHER_STEP_S`) reads the season and its rate off the almanac and the spin off the told turn — an
+  almanac older than one step, no told tilt or no told turn waits, counted (SL1 clause 6).
+- **The epoch** (WQ8 (a)): `vd_sim::io::Entropy`, the OS's random device in production, a fixed draw in tests; drawn once
+  at the planet's first armed boot, kept in the realm store's weather family (16: the epoch, the edited storms), never
+  logged or shipped.
+- **The cost** (MEASURED, release, this M4): a fresh list — a shard's first weather step, the year's 1 024 quanta for its
+  window and the catch-up — 7.9 ms on the Earth-words aquaplanet and 3.7 ms on the home planet, inside one 50 ms tick; a
+  step after it draws one bucket and walks each living track at most one hour on.
+- **The source** (`vd_bins::weather_source`): the air from the told charter (the tropopause by the skin law — U-W3's
+  other law measured beside, the owner's word owed), the list built at the first step on the told spin and again only if
+  it moves past the told row's grid; armed with the world's other sources and again when the season rows land.
+
+### 17.6 W2.3 built: the lane (2026-10-27; WA1, minor 44)
+
+The smallest form of §4.5 that carries the list: TWO arms, not four — the statement rides the bulk relay every realm's bytes
+already ride, so `ServerControlMsg::WeatherPart` and `ClientControlMsg::WeatherHeld` are not needed for the statement (they
+stay owed with the weather maps, WA2, whose size needs the client's acknowledgement).
+- **The wire**: `BulkMsg::WeatherStatement` (disc 10) — the realm, the GENERATION, the step, its tick and the systems on the
+  body's own grids (`WeatherSystem`: centre 3 × i16 of the unit direction, radius u16 of half the circumference, pressure
+  i16 of the surface pressure, drift 2 × i16 of the gravity-wave speed `√(g·H)` — `H` the charter's scale height, which the
+  client holds, in place of §4.1's tropopause, which it does not —, stage u8, kind u8), every unit read off the charter by
+  both hosts (`WeatherUnits::of`: the radius `v_e²/(2g)`); a value outside its field is REFUSED by the writer and counted,
+  never clipped. `GatewayToShard::WeatherWant { realm, held }` (disc 9). PROTO_MINOR 44, the floor unmoved.
+- **The shard** (`stub::weather`): the want recorded in the inbound (`WeatherWants`), answered right after it with the last
+  step's statement when newer than what the gateway holds; nothing kept of who asked.
+- **The gateway** (`gateway/weather.rs`): once a beat, for every drawn realm whose COMPOSED look (the parent's charter
+  spliced in, B140) states air, a want with what it holds; the newest statement kept per realm; relayed unread inside
+  `ServerControlMsg::ArtifactPart` to each session that draws the realm and negotiated 44, once per statement; forgotten
+  with the realm. Counters on the admin view.
+- **The client** (`vd_client::weather_book`): two statements a realm, drawn one back between their instants and never
+  extrapolated (a system in one statement alone rises from, or falls to, no pressure); a new generation drops the book; the
+  vdctl stamp row `weather` (each realm's newest statement: generation, step, tick, systems, lows).
+OWED: the hold's bound and the fade (WQ11) with the clouds that read the book (WP3); the census (W2.4).
+
+### 17.7 W2.4 the census picture, and the two cures it showed (2026-10-27)
+
+`examples/storm_belts.rs` with `VD_CENSUS_PNG`: four seasons (λ 0°, 90°, 180°, 270°), each row the globe from over the north
+pole and the south pole, the season's air as the tint, the storms alive as discs of their own radius (lows blue, highs red,
+opacity their strength) and three days of tracks; one list stepped hour by hour, each row 97 days after the last.
+
+THE FIRST PICTURE (Earth's words, an all-sea world) showed two defects of the list, both cured by the laws already read:
+1. **Every storm on one line of latitude** (the belt's core row): the zone spans many rows. CURED: a birth's row is drawn
+   across the belt by each row's own net growth `σ − 1/τ_E`; the belt's rate keeps `m` waves alive on average over its rows'
+   own lives (`m` at its fastest row — the reading that matched the published aquaplanet counts).
+2. **Highs born on top of lows** (independent draws). CURED: each birth is ONE Eady wave — its low, and its high half its
+   wavelength east on the same circle (the Eady mode's surface pressure is a sinusoid along the belt), sharing one life; the
+   same mean of each kind.
+AFTER: on the aquaplanet the belts span 45–89° in every season, 4.6–5.1 waves alive a hemisphere, a birth's mean life
+4.1–4.3 days (5.1 days alive-weighted, beside the published 5.5); the count over 100 instants a week apart: mean 10.2–10.5
+lows on the globe against 9.8 expected, variance 8.0–8.8 (Poisson). The home planet: storms only at λ 180°, 83–89° S, 0.4
+waves alive, a life of 26 days — calm by law (§17.4).
+REGISTERED (no cure without the owner's word): (a) the tracks are purely zonal — the season rows' meridional wind is near
+nought where storms live, and the published poleward baroclinic drift (Tamarin & Kaspi 2016, about 20° poleward of east)
+is a law owed; (b) two DIFFERENT waves may still overlap (no mutual exclusion of systems; a birth does not see the storms
+alive at its site); (c) the aquaplanet's belt reaches the pole, where `β → 0` makes Stone's supercriticality grow without
+bound — about 11 % of the storms alive stand poleward of 80° (Earth has polar cyclones too; its storm tracks peak at
+45–60°); the chain's aquaplanet gradient is steepest between 45° and 80° (Neale & Hoskins' QOBS between 20° and 40°), a
+reading of the climate, not the list.
+
+### 17.8 The lane live (2026-10-27, headless, r19 servers, one client at agent 0's stand, 300 s)
+
+- The home planet's store held its world but not its season rows (kept before B147): its wind job, competing with two far
+  planets' first solves, had not landed in 11 minutes, and a 30-minute run ended when THE DISK FILLED (the shards' stores
+  refused their writes; the machine at 1.1 GB free). The rows were then written by the shard's own wind job run offline
+  on 14 cores (`planet_stand store-wind`, 243 s; the store read whole after the fault, its digest unchanged).
+- LIVE: the home planet's weather armed at its boot ("the live weather is armed", its epoch drawn and kept), 29 steps and
+  no wait in five minutes, the season −83° (late northern winter by the told row), no storm alive — the calm of §17.4; the
+  moon armed too, its epoch READ (drawn in the run the disk ended, and kept through it). The client's vdctl `weather` row
+  held both realms' newest statements, one a weather step (step 2 → 29 in 300 s), each generation steady.
+- OWED: G-RESUME (a restart's list equal to an unbroken one) on a body with storms — the home planet has none to compare.
+
+### 17.9 WP3 begun: the storms' clouds, and the cover's laws read (2026-10-27)
+
+**The storm's cloud by its published composite** (`vd_client_render::storm_composite`, `clouds_media.wgsl` `storms_clear`):
+Field & Wood 2007 (J. Climate 20, 233–254) — about 1 500 ocean cyclones, MODIS cloud seen from above, a 4 000 km box at
+100 km, east across and poleward up, not rotated or rescaled — read from the authors' own composite files (their four
+basins' mean). A NAMED Earth calibration (the shape of a storm's cloud; the law owed is the storm's own conveyor belts),
+scaled by the storm's own radius (the composite's size index 400–500 km is an eighth of the wavelength by its authors, so its
+radius in the list's sense is 900 km), split into the storm track's background (a line fit by latitude of the composite's
+outermost ring, 62 % at its centre, cloudier equatorward) and the storm's own clear-sky ratio, eased to one over the box's
+outer half radius. Each LOW multiplies the planet's own clear sky by its ratio to the power of its strength on its life's
+curve; a high draws nothing of its own (NO published anticyclone composite exists — registered). The low and the middle
+layers read the result through C1's coverage table, so the march and the shadow map draw one field (CR1); a storm that moves
+past an eighth of the shadow map's nearest texel marches it again. FOUND AND CURED: the wire's `WeatherSystem` carried the
+storm's STRENGTH in a field named `stage` (the design's §4.1 "the life's share") — renamed `strength` before minor 44 ships.
+The storms ride C1's climate cover only (`VD_CLOUDS_CLIMATE_COVER=1`); takram's uniform interim draws none.
+
+**The cover's laws, read** (a research agent, 2026-10-27; every number a reading): no published law takes a cover from the
+column's saturation (Quaas's own inversion of Sundqvist needs RH_c < 0 at r 0.55 for Earth's cover). The published
+diagnostic schemes that read our climate's fields:
+- CONVECTIVE CLOUD FROM THE RAIN, `C = 0.245 + 0.125·ln P` (P mm/day; zero under 0.14 mm/day, at most 0.8), Slingo 1987 as
+  the GFDL and PlaSim/ExoPlaSim codes state it (ExoPlaSim: an exoplanet model, the law applied to other bodies), with
+  anvil cirrus `2(C − 0.3)` above 0.3.
+- STRATOCUMULUS FROM THE STABILITY, Wood & Bretherton 2006: `CF = 0.14 + 0.060·EIS` (K; r 0.92), EIS = LTS − Γm(850)·(z700 −
+  LCL) — needs the free troposphere's temperature at 700 hPa, which our climate's fixed lapse cannot give (EIS ≈ 0
+  everywhere); the weak-temperature-gradient balance (the convecting regions' moist adiabat) is its lawful source.
+- Stratiform and frontal cloud by layer humidity with a rising-motion gate (ECMWF RM3 / PlaSim: `((RH − RH_c)/(1 − RH_c))²`);
+  the total by random overlap `1 − Π(1 − C_k)`.
+- Earth's readings (MODIS, King et al. 2013): 67 % global, 72 % sea, 55 % land.
+MEASURED on the home planet's chain (`climate_bench chain-cover`, the generator-28 world): the convective law on each
+season's rain gives a year's mean of 28 % (sea 29 %, land 25 %; quantiles 21–32 %) — EVEN, since the high-tilt planet rains
+1.4–5 mm/day almost everywhere; the summer hemisphere cloudier, the desert interiors clearer. Beside it C1's column law
+gives 18 % (the land 6 %).
+MEASURED beside it (the same bench): THE STRATOCUMULUS by Wood & Bretherton on EIS, the 700 level's temperature from the
+climate's own quasi-equilibrium `h_T` inside the cells (weighed by the row's cells' share) and the local lapse in the eddy
+belts, the LCL at SEA_RH: EIS 4.2–4.6 K over the sea from 60° S to 50° N (0.2–0.7 K poleward), the cover 0.39 there and 0.16
+near the poles — the TOTAL by random overlap with the convective 48 % (sea 54 %, land 25 %; Earth's MODIS 67 / 72 / 55 %).
+SEEN ON THE SEASON MAPS: the total stands in LATITUDE BANDS WITH HARD EDGES where the climate's cells end (their share steps
+from one row to the next), and with almost no structure east and west (the slab sea has no currents or upwelling, so no cold
+coasts and no subtropical decks) — not believable as it stands; the cells' edge is a climate defect to cure before the law
+reads it.
+SEEN IN THE WINDOW'S CAPTURE (headless, 1 284 × 720, the client with the storms): from 1 500 km and 8 000 km EVERY cloud reads
+as DARK SPECKLE (A/B: the clouds off — a clean sea; the clouds on without the storm — the same speckle): the orbit's far look
+is C5's (the mean-preserving filter, CR2) and stands unbuilt, so no storm and no cover can be judged from above yet. AND the
+edited low the stand tool wrote stood at −0.9 hPa at the capture, not the −18 hPa it predicted: the tool held the season
+still while the shard carries each birth's season back along the year (about 23° over a 25-day growth) — the tool now
+carries it back at the told year's rate.

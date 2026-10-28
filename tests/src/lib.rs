@@ -91,7 +91,7 @@ pub fn stub_config() -> StubConfig {
         boundary: vd_core::geometry::BoundaryTuning::DEFAULT,
         // The scenario library's stub realms state no seed-shaped surface (slice 5).
         surface: None,
-        charter: None,
+        sea_mm: None,
         artifact: None,
         // D-WORLD-2: ARMED via THE production derivation (`crossing_redrive_env` — the same pair
         // every launcher hands its shards), so an unresolved-dest crossing re-drives a bounded
@@ -666,6 +666,8 @@ fn build_cluster_kinds(
                 declared: 0,
                 measured: 0,
             },
+            // The send-ahead's lead, as the gateway binary states it (ruling B86 item 4).
+            fine_lead: vd_connection_plane::gateway::FineLead::STATED,
             trace_realm_kind: None,
             // D-3 INERT: the cluster scenarios do not exercise the session heartbeat (the D-3 cells do).
             lease_renew_interval_ticks: 0,

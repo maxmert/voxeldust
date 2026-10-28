@@ -166,14 +166,10 @@ impl Standing {
             }
             self.patches_of.insert(child, patches);
         }
-        let Some(highest) = dirs
-            .iter()
-            .map(|d| ground.radius_m(*d))
-            .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)))
-        else {
+        let Some((need, _)) = floor_of(ground, at, parked.shape, parked.facing) else {
             return; // some of its ground is not held: it waits for the change that brings it
         };
-        let need = highest + support(half, axes, up) + STAND_CLEARANCE_M;
+        let highest = need - support(half, axes, up) - STAND_CLEARANCE_M;
         if !(self.standing.contains(&child) | (at.length() <= need + STAND_CLEARANCE_M)) {
             return; // it hovers over its ground: parked high, never moved
         }
@@ -248,6 +244,28 @@ fn land(regions: &mut RealmRegions, driven: &mut DrivenChildren, child: RealmId)
     if let Some(held) = driven.0.get_mut(&child) {
         held.state.pos_m = DVec3::ZERO;
     }
+}
+
+/// ★ THE FLOOR UNDER A BODY (rulings B81 Q6 and B143): the radius its centre stands at on its realm's ground — the highest
+/// ground under its footprint, how far it reaches below its centre along the radial "up", and [`STAND_CLEARANCE_M`] —
+/// with that up. The ONE rule a parked child is stood by and an integrated one rests on (the law's contact), so the two
+/// never disagree. `None` where some of its ground is not held, or at the realm's very centre.
+pub(crate) fn floor_of(
+    ground: &dyn Ground,
+    at: DVec3,
+    shape: Boundary,
+    facing: DQuat,
+) -> Option<(f64, DVec3)> {
+    let up = at.normalize_or_zero();
+    if up == DVec3::ZERO {
+        return None;
+    }
+    let (half, axes) = box_of(shape, facing);
+    let highest = footprint(at, half, axes)
+        .iter()
+        .map(|d| ground.radius_m(*d))
+        .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)))?;
+    Some((highest + support(half, axes, up) + STAND_CLEARANCE_M, up))
 }
 
 /// A bound as a box in this realm's frame: its half extents and its three axes (a shell its enclosing cube).

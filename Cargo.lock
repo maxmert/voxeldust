@@ -6337,6 +6337,7 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "axum",
+ "bevy_ecs",
  "crossbeam-channel",
  "ed25519-dalek",
  "fastlem",
@@ -6362,6 +6363,7 @@ dependencies = [
  "vd-seed",
  "vd-sim",
  "vd-terrain",
+ "vd-weather-shard",
  "vd-wire",
 ]
 
@@ -6591,6 +6593,15 @@ dependencies = [
  "vd-sim",
  "vd-terrain",
  "vd-wire",
+]
+
+[[package]]
+name = "vd-weather-shard"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "vd-core",
+ "vd-terrain",
 ]
 
 [[package]]

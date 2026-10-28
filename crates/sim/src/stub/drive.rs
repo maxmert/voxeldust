@@ -107,16 +107,66 @@ pub struct DrivenState {
 
 /// WHAT A REALM IS MADE OF, where its children fly — the ambient the parent adds to every child's own
 /// push (D-MOVE-1 M2a: *"the realm holds its own medium; nothing about the medium crosses in either
-/// direction"*).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// direction"*) — and, since the one law (rulings B137 Q1, B143), its gravity FIELD and its own TURN.
+#[derive(Clone, Debug)]
 pub struct Ambient {
-    /// The pull this realm applies, in its own frame, in metres per second, per second. A child's own
-    /// mass CANCELS out of gravity, so this is an acceleration and the same for everything.
-    pub pull_mps2: glam::DVec3,
+    /// ★ THE REALM'S GRAVITY FIELD (ruling B143, the design §3.3): the pull at a point and an instant, built by the
+    /// composition root from what the realm IS and what it authors. A child's own mass CANCELS out of gravity, so it is
+    /// an acceleration. `None` where the realm was given no field (a rig, the galaxy today).
+    pub field: Option<vd_core::law::FieldFn>,
+    /// ★ THE REALM'S OWN TURN in its own axes (ruling B137 Q1), off the row its parent tells it ([`FrameTurn`]); `None`
+    /// where it is told none, or the reading is past its bound.
+    pub turn: Option<glam::DVec3>,
     /// How thick the medium is, in kilograms per cubic metre. Zero in space, which makes the drag term
     /// below exactly zero without a special case.
     pub density_kgpm3: f64,
+    /// The instant the field is read at, seconds since the universe's epoch.
+    pub now_s: f64,
 }
+
+impl Ambient {
+    /// A pull the same everywhere and a medium — a fixture's ambient (no turn, the field read at nought).
+    #[must_use]
+    pub fn uniform(pull_mps2: glam::DVec3, density_kgpm3: f64) -> Ambient {
+        Ambient {
+            field: Some(vd_core::law::FieldFn(std::sync::Arc::new(move |_, _| {
+                pull_mps2
+            }))),
+            turn: None,
+            density_kgpm3,
+            now_s: 0.0,
+        }
+    }
+}
+
+/// ★ THE REALM'S GRAVITY FIELD as the shard holds it (ruling B143): injected by the composition root once the realm knows
+/// what it is (a body when its told charter lands, a star system at its boot); `None` until then.
+#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+pub struct RealmField(pub Option<vd_core::law::FieldFn>);
+
+/// ★ WHERE A DRIVEN CHILD IS IN ITS REALM, for the law (ruling B143): its berth's centre in the realm's frame (its drive
+/// state is an offset from it) and the contact with the realm's ground under it, if any.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// The berth's centre, metres in the realm's own frame.
+    pub centre: glam::DVec3,
+    /// The contact with the ground under the child, where the realm holds ground there.
+    pub contact: Option<vd_core::law::Contact>,
+}
+
+impl Place {
+    /// Open space at the frame's origin: no ground.
+    pub const OPEN: Place = Place {
+        centre: glam::DVec3::ZERO,
+        contact: None,
+    };
+}
+
+/// ★ THIS REALM'S OWN TURN (rulings B137 Q1 and B143): the angular velocity of this realm's frame in its OWN axes, read
+/// off the row its parent tells it (`stub::told::turn_of_told`) — `None` where it is told no turn or the reading is past
+/// its bound. The turning terms read it; nothing here computes it.
+#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameTurn(pub Option<glam::DVec3>);
 
 /// ★ ONE TICK OF A DRIVEN CHILD — the parent's whole job, and the step the movement contract exists
 /// for (D-MOVE-2).
@@ -144,6 +194,31 @@ pub fn advance_driven(
     ambient: &Ambient,
     dt_s: f64,
 ) -> DrivenState {
+    advance_driven_at(
+        state,
+        push_units,
+        turn_units,
+        facts,
+        ambient,
+        &Place::OPEN,
+        dt_s,
+    )
+}
+
+/// ★ ONE TICK OF A DRIVEN CHILD AT ITS PLACE (ruling B143: the one law) — [`advance_driven`] with the child's berth and
+/// the ground under it: the field read at its true point (`centre + pos_m`), the turning terms of the realm's told turn
+/// there, and the step through the contact ([`vd_core::law::step_with_contact`], on the offset, so a child far out in a
+/// star system keeps every digit of its motion).
+#[must_use]
+pub fn advance_driven_at(
+    state: &DrivenState,
+    push_units: [i64; 3],
+    turn_units: [i64; 3],
+    facts: Option<&BodyFacts>,
+    ambient: &Ambient,
+    place: &Place,
+    dt_s: f64,
+) -> DrivenState {
     // 1. THE CHILD'S OWN-FRAME PUSH, ROTATED INTO MINE. The child cannot do this itself: it does not
     //    know where its nose points in my frame, and telling it would be telling it where it is.
     let own_push = glam::DVec3::new(
@@ -161,11 +236,27 @@ pub fn advance_driven(
     let drag = facts.map_or(glam::DVec3::ZERO, |f| {
         drag_accel(state.vel_mps, f, ambient.density_kgpm3)
     });
-    let accel = pushed + ambient.pull_mps2 + drag;
+    // ★ THE ONE LAW (B143): the field at the child's true point and the turning terms of my own told turn there.
+    let at = place.centre + state.pos_m;
+    let pull = ambient
+        .field
+        .as_ref()
+        .map_or(glam::DVec3::ZERO, |f| f.at(at, ambient.now_s));
+    let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
+        vd_core::law::turning_terms(w, at, state.vel_mps)
+    });
+    let accel = pushed + pull + frame + drag;
     // 3. ADVANCE. Velocity first, then position from the NEW velocity (semi-implicit): it is stable
-    //    under a strong pull where the naive order quietly gains energy every tick.
-    let vel = state.vel_mps + accel * dt_s;
-    let pos = state.pos_m + vel * dt_s;
+    //    under a strong pull where the naive order quietly gains energy every tick — through the
+    //    ground's contact where there is one.
+    let (pos, vel) = vd_core::law::step_with_contact(
+        place.centre,
+        state.pos_m,
+        state.vel_mps,
+        accel,
+        place.contact,
+        dt_s,
+    );
     // The turn, by the same route: the child states it about its own axes, so the parent rotates it.
     let own_turn = glam::DVec3::new(
         off_grid(turn_units[0], TURN_UNITS_PER_RADPS2),
@@ -436,6 +527,7 @@ impl DrivenChildren {
     /// **NO WALK OF ANYTHING BUT THE DRIVEN SET (SL9).** A realm may hold a hundred and fifty thousand
     /// children; this touches only the ones that push themselves, which is the set that actually needs
     /// integrating.
+    #[cfg(test)]
     pub(crate) fn advance_all(
         &mut self,
         now: vd_core::ids::UniverseTick,
@@ -443,11 +535,25 @@ impl DrivenChildren {
         ambient: &Ambient,
         dt_s: f64,
     ) {
+        self.advance_all_in(now, stale_after_ticks, ambient, dt_s, &|_, _| Place::OPEN);
+    }
+
+    /// ★ [`advance_all`](Self::advance_all) WITH EACH CHILD'S PLACE (ruling B143): `place_of` answers where a child's
+    /// berth is and what ground is under it now — read afresh every step, so a falling hull meets the ground the step it
+    /// reaches it.
+    pub(crate) fn advance_all_in(
+        &mut self,
+        now: vd_core::ids::UniverseTick,
+        stale_after_ticks: u64,
+        ambient: &Ambient,
+        dt_s: f64,
+        place_of: &dyn Fn(vd_core::pose::RealmId, &DrivenState) -> Place,
+    ) {
         // The first advance ever is one step; after that, one step per universe tick elapsed.
         let steps = self.1.map_or(1, |last| now.0.saturating_sub(last.0));
         self.1 = Some(now);
         for _ in 0..steps {
-            for child in self.0.values_mut() {
+            for (realm, child) in &mut self.0 {
                 // A frozen child coasts: its drive is withheld, never its motion (the ruler switch,
                 // slice 2). A child without its facts coasts and is pushed, without drag.
                 let (push, turn) = if child.frozen {
@@ -455,12 +561,14 @@ impl DrivenChildren {
                 } else {
                     fresh_drive(child, now, stale_after_ticks)
                 };
-                child.state = advance_driven(
+                let place = place_of(*realm, &child.state);
+                child.state = advance_driven_at(
                     &child.state,
                     push,
                     turn,
                     child.facts.as_ref(),
                     ambient,
+                    &place,
                     dt_s,
                 );
             }
@@ -716,8 +824,8 @@ pub(crate) fn emit_child_facts(
 #[cfg(test)]
 mod tests {
     use super::{
-        Ambient, BodyFacts, DrivenState, EngineRating, advance_driven, clamp_to_unit,
-        drive_from_stick, on_grid,
+        Ambient, BodyFacts, DrivenState, EngineRating, Place, advance_driven, advance_driven_at,
+        clamp_to_unit, drive_from_stick, on_grid,
     };
     use glam::{DQuat, DVec3};
     use vd_wire::intershard::DRIVE_UNITS_PER_MPS2;
@@ -738,10 +846,7 @@ mod tests {
         }
     }
     fn vacuum() -> Ambient {
-        Ambient {
-            pull_mps2: DVec3::ZERO,
-            density_kgpm3: 0.0,
-        }
+        Ambient::uniform(DVec3::ZERO, 0.0)
     }
 
     fn rating() -> EngineRating {
@@ -910,13 +1015,109 @@ mod tests {
         );
     }
 
+    /// The home planet's radius and its surface pull (the test's own numbers, the home charter's words).
+    const R_HOME: f64 = 6.4e6;
+    const G_HOME: f64 = 9.818;
+
+    /// A body's field: its point mass at the frame's origin.
+    fn body_field(turn: Option<DVec3>) -> Ambient {
+        let gm = G_HOME * R_HOME * R_HOME;
+        Ambient {
+            field: Some(vd_core::law::FieldFn(std::sync::Arc::new(move |at, _| {
+                vd_core::law::point_mass_pull(gm, at)
+            }))),
+            turn,
+            density_kgpm3: 0.0,
+            now_s: 0.0,
+        }
+    }
+
+    /// ★ B143 — THE ONE LAW ON A BODY: a hull let go over its ground falls, lands on the floor the stand would stand it
+    /// on and rests there exactly; its pilot pushing harder than the field lifts it off.
+    #[test]
+    fn a_hull_falls_lands_rests_and_lifts_off_by_the_one_law() {
+        let ambient = body_field(None);
+        let up = DVec3::Z;
+        let floor = R_HOME + 5.0;
+        let place = Place {
+            centre: up * (R_HOME + 25.0),
+            contact: Some(vd_core::law::Contact {
+                floor_m: floor,
+                up,
+                mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+            }),
+        };
+        let mut s = at_rest();
+        for _ in 0..200 {
+            s = advance_driven_at(&s, [0; 3], [0; 3], Some(&hull()), &ambient, &place, 0.02);
+        }
+        assert!(
+            ((place.centre + s.pos_m).length() - floor).abs() < 1.0e-6,
+            "landed"
+        );
+        assert_eq!(s.vel_mps, DVec3::ZERO, "at rest on its floor");
+        let rested = s;
+        for _ in 0..100 {
+            s = advance_driven_at(&s, [0; 3], [0; 3], Some(&hull()), &ambient, &place, 0.02);
+        }
+        assert_eq!(s, rested, "it rests, exactly");
+        // A push of twice the pull, up: it lifts off and climbs.
+        let (push, _) = drive_from_stick(
+            DVec3::Z,
+            [0.0; 3],
+            &EngineRating {
+                max_push_mps2: 2.0 * G_HOME,
+                max_turn_radps2: 0.0,
+            },
+        );
+        for _ in 0..50 {
+            s = advance_driven_at(&s, push, [0; 3], Some(&hull()), &ambient, &place, 0.02);
+        }
+        assert!((place.centre + s.pos_m).length() > floor + 1.0);
+        assert!(s.vel_mps.z > 0.0);
+    }
+
+    /// ★ B137 Q1 and B143 — THE TURNING TERMS IN THE INTEGRATOR: a hull dropped from rest 100 m over a turning body's
+    /// equator lands EAST of the point under it, by the Coriolis term's own amount — `(2/3)·Ω·√(2h³/g)` (the classical
+    /// result for a body falling from rest in a turning frame).
+    #[test]
+    fn a_hull_dropped_over_a_turning_equator_lands_east_by_the_coriolis_term() {
+        let omega = 7.292e-5;
+        let turn = DVec3::new(0.0, 0.0, omega);
+        let ambient = body_field(Some(turn));
+        let r0 = DVec3::new(R_HOME + 100.0, 0.0, 0.0);
+        let place = Place {
+            centre: r0,
+            contact: Some(vd_core::law::Contact {
+                floor_m: R_HOME,
+                up: DVec3::X,
+                mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+            }),
+        };
+        let mut s = at_rest();
+        let dt = 0.001;
+        let mut east = 0.0;
+        for _ in 0..10_000 {
+            let before = (place.centre + s.pos_m).length();
+            s = advance_driven_at(&s, [0; 3], [0; 3], None, &ambient, &place, dt);
+            if before > R_HOME + vd_core::law::CONTACT_SLOP_M {
+                east = s.pos_m.y;
+            }
+        }
+        // g at the equator, lightened by the centrifugal's radial part.
+        let g = G_HOME - omega * omega * R_HOME;
+        let expected = 2.0 / 3.0 * omega * (2.0 * 100.0_f64.powi(3) / g).sqrt();
+        assert!(east > 0.0, "east of the point under it: {east}");
+        assert!(
+            (east - expected).abs() < 0.03 * expected,
+            "{east} against {expected}"
+        );
+    }
+
     #[test]
     fn a_realms_pull_applies_with_no_push_at_all() {
         // Gravity needs no engine and no mass: an empty ship falls exactly like a full one.
-        let pulled = Ambient {
-            pull_mps2: DVec3::new(0.0, -9.81, 0.0),
-            density_kgpm3: 0.0,
-        };
+        let pulled = Ambient::uniform(DVec3::new(0.0, -9.81, 0.0), 0.0);
         let after = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &pulled, 1.0);
         assert!((after.vel_mps.y + 9.81).abs() < 1e-12);
     }
@@ -924,10 +1125,7 @@ mod tests {
     #[test]
     fn a_heavy_hull_and_a_light_one_fall_identically_but_drag_differently() {
         // ★ THE WHOLE REASON MASS CROSSES. It cancels out of gravity and does NOT cancel out of drag.
-        let pulled = Ambient {
-            pull_mps2: DVec3::new(0.0, -9.81, 0.0),
-            density_kgpm3: 0.0,
-        };
+        let pulled = Ambient::uniform(DVec3::new(0.0, -9.81, 0.0), 0.0);
         let light = BodyFacts {
             mass_kg: 5_000.0,
             ..hull()
@@ -936,10 +1134,7 @@ mod tests {
         let b = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&light), &pulled, 1.0);
         assert_eq!(a.vel_mps, b.vel_mps, "gravity must not care about mass");
 
-        let air = Ambient {
-            pull_mps2: DVec3::ZERO,
-            density_kgpm3: 1.225,
-        };
+        let air = Ambient::uniform(DVec3::ZERO, 1.225);
         let moving = DrivenState {
             vel_mps: DVec3::new(100.0, 0.0, 0.0),
             ..at_rest()
@@ -969,10 +1164,7 @@ mod tests {
 
     #[test]
     fn drag_opposes_travel_and_never_reverses_it() {
-        let air = Ambient {
-            pull_mps2: DVec3::ZERO,
-            density_kgpm3: 1.225,
-        };
+        let air = Ambient::uniform(DVec3::ZERO, 1.225);
         let moving = DrivenState {
             vel_mps: DVec3::new(10.0, 0.0, 0.0),
             ..at_rest()
@@ -992,10 +1184,7 @@ mod tests {
     fn a_massless_hull_coasts_rather_than_producing_a_broken_position() {
         // The false arm of the finite guard: dividing by a zero mass must not put a NaN into a
         // position, because a NaN position is unrecoverable and a coast is not.
-        let air = Ambient {
-            pull_mps2: DVec3::ZERO,
-            density_kgpm3: 1.225,
-        };
+        let air = Ambient::uniform(DVec3::ZERO, 1.225);
         let broken = BodyFacts {
             mass_kg: 0.0,
             ..hull()
@@ -1403,10 +1592,7 @@ mod tests {
         );
         let child = ship_coord().lowered();
         held.0.get_mut(&child).expect("held").state.vel_mps = DVec3::new(1.0, 0.0, 0.0);
-        let air = Ambient {
-            pull_mps2: DVec3::ZERO,
-            density_kgpm3: 1.2,
-        };
+        let air = Ambient::uniform(DVec3::ZERO, 1.2);
         held.advance_all(UniverseTick(9), 5, &air, 1.0);
         let s = held.state_of(child).expect("held");
         assert!(
@@ -2230,10 +2416,7 @@ mod tests {
                 &mut held,
                 &mut stats,
             );
-            let air = Ambient {
-                pull_mps2: DVec3::ZERO,
-                density_kgpm3: density,
-            };
+            let air = Ambient::uniform(DVec3::ZERO, density);
             for tick in 0..50 {
                 let at = UniverseTick(1 + tick);
                 on_child_drive(

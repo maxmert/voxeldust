@@ -624,4 +624,38 @@ pub struct StubStats {
     pub fine_parts_sent: u64,
     /// THE FINE SHIP — finished fine tiles whose every part went out, each once per session.
     pub fine_tiles_sent: u64,
+    /// ★ THE TOLD CHARTER (ruling B140) — charters this parent told its children, one per head read of a bodied child.
+    pub told_sent: u64,
+    /// THE TOLD CHARTER — charters this child held from its parent.
+    pub told_applied: u64,
+    /// THE TOLD CHARTER — a statement about a realm that is not this one: refused.
+    pub told_misrouted: u64,
+    /// THE TOLD CHARTER — a statement from a node the directory does not name as the parent's: refused, re-told later.
+    pub told_unattested: u64,
+    /// THE TOLD CHARTER — a statement of another world: refused.
+    pub told_other_world: u64,
+    /// THE TOLD CHARTER — a statement under an older parent fence than the one held: refused.
+    pub told_stale: u64,
+    /// THE TOLD CHARTER — a statement whose bag carries no readable charter: refused.
+    pub told_undecodable: u64,
+    /// ★ THE TOLD ROW (ruling B137 Q3) — rows this parent told its running children, one a child a tick.
+    pub told_rows_sent: u64,
+    /// THE TOLD ROW — rows this child held from its parent.
+    pub told_row_applied: u64,
+    /// THE TOLD ROW — a row no newer (by parent fence, then instant) than the one held: refused.
+    pub told_row_stale: u64,
+    /// THE TOLD ROW — ticks on which the held row fell past its bound and the turning terms stopped.
+    pub told_row_lapsed: u64,
+    /// ★ THE LIVE WEATHER (B147) — weather steps taken: the storms asked of the source.
+    pub weather_steps: u64,
+    /// THE LIVE WEATHER — due steps that waited: no fresh almanac, no told tilt or no told turn (SL1 clause 6).
+    pub weather_waits: u64,
+    /// THE WEATHER'S LANE (WA1) — wants received for this realm.
+    pub weather_wants_received: u64,
+    /// THE WEATHER'S LANE — wants for another realm: refused.
+    pub weather_wants_foreign: u64,
+    /// THE WEATHER'S LANE — statements sent to a gateway (each newer than what it held).
+    pub weather_statements_sent: u64,
+    /// THE WEATHER'S LANE — systems outside their body's grids, left out of a statement (a defect, never clipped).
+    pub weather_rows_refused: u64,
 }

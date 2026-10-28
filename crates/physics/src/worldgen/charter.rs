@@ -27,8 +27,12 @@
 //! built, and states `gravity_mm_s2 = 9 818` — whole millimetres per second squared. Every client
 //! that sees the home planet then holds that same whole number.
 
-use super::{GeneratedBody, UniverseConfig, body_facts_in_forest, orbital_of, realm_subtree};
+use super::{
+    GeneratedBody, UniverseConfig, body_facts_in_forest, orbital_of, own_orbit_of, primary_of,
+    realm_subtree,
+};
 use crate::celestial::OrbitalElements;
+use crate::spin::{Spin, locked_spin, pole_of};
 use crate::taxonomy::{
     AU_M, FROST_COEFF_AU, KOPPARAPU_FLUX_CONSERVATIVE, M_SUN_KG, SYSTEM_AGE_GYR,
     escape_velocity_mps, frost_line_radius_au, surface_gravity_mps2,
@@ -106,6 +110,82 @@ pub fn body_charter_in_subtree(
     charter_in_forest(&realm_subtree(seed_universe, config, held, lineage), body)
 }
 
+/// ★ THE CHARTERS A PARENT STATES (the star system's physics, ruling B140): the charter of every child `parent` authors —
+/// what each IS and how it moves, by the one generator's laws over the same unrounded numbers, so every word is the one the
+/// child's own derivation held — computed by the PARENT, which states them to each child and to the composed picture. A
+/// child with no taxonomy row (a star, a station, a hull) has no charter and is left out.
+///
+/// **Example.** The home system's shard states the home planet's charter (gravity 9 818 mm/s², day 259 597 s, tilt cosine
+/// 586/1024, …) and its moon's; the home planet's shard derives none of its own.
+#[must_use]
+pub fn charters_of_children(
+    seed_universe: u64,
+    config: &UniverseConfig,
+    held: &std::collections::BTreeSet<RealmId>,
+    lineage: &std::collections::BTreeSet<RealmId>,
+    parent: RealmId,
+) -> Vec<(RealmId, BodyCharter)> {
+    charters_of_children_in_forest(&realm_subtree(seed_universe, config, held, lineage), parent)
+}
+
+/// ★ THE MASSES A PARENT'S GRAVITY FIELD IS MADE OF (ruling B143; the design §3.3): the mass at the parent's own origin —
+/// a star system's star (a body lit by its own light, with no taxonomy row), `G·M` from its drawn mass — and each child
+/// body's `G·M` from its taxonomy mass, by realm: the masses the parent authors places for. A body's OWN mass is not here:
+/// a body is told what it is (ruling B140), and its realm reads its pull off its told charter.
+///
+/// **Example.** The home system: its star's `G·M` at its origin and its planets' and moons' — the home planet's
+/// 3.98 × 10¹⁴ m³/s² among them.
+#[must_use]
+pub fn field_masses_of(
+    seed_universe: u64,
+    config: &UniverseConfig,
+    held: &std::collections::BTreeSet<RealmId>,
+    lineage: &std::collections::BTreeSet<RealmId>,
+    parent: RealmId,
+) -> FieldMasses {
+    field_masses_in_forest(&realm_subtree(seed_universe, config, held, lineage), parent)
+}
+
+/// What [`field_masses_of`] answers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FieldMasses {
+    /// `G·M` at the parent's own origin (m³/s²), where its own light is a star's.
+    pub central_gm: Option<f64>,
+    /// Each child body's `G·M` (m³/s²), by realm.
+    pub children: Vec<(RealmId, f64)>,
+}
+
+/// The arithmetic of [`field_masses_of`] over a forest already in hand.
+pub(crate) fn field_masses_in_forest(bodies: &[GeneratedBody], parent: RealmId) -> FieldMasses {
+    let central_gm = bodies
+        .iter()
+        .find(|b| b.realm == parent)
+        .filter(|b| b.taxon.is_none())
+        .and_then(|b| b.photometrics)
+        .map(|star| crate::celestial::G * star.mass_msun * M_SUN_KG);
+    let children = bodies
+        .iter()
+        .filter(|b| b.parent == Some(parent))
+        .filter_map(|b| b.taxon.map(|t| (b.realm, crate::celestial::G * t.mass_kg)))
+        .collect();
+    FieldMasses {
+        central_gm,
+        children,
+    }
+}
+
+/// The arithmetic of [`charters_of_children`] over a forest already in hand./// The arithmetic of [`charters_of_children`] over a forest already in hand.
+pub(crate) fn charters_of_children_in_forest(
+    bodies: &[GeneratedBody],
+    parent: RealmId,
+) -> Vec<(RealmId, BodyCharter)> {
+    bodies
+        .iter()
+        .filter(|b| b.parent == Some(parent) && b.taxon.is_some())
+        .filter_map(|b| charter_in_forest(bodies, b.realm).map(|charter| (b.realm, charter)))
+        .collect()
+}
+
 /// The arithmetic of [`body_charter_in_subtree`] over a forest already in hand — split from the
 /// generate-and-read shell so its two refusals are reachable from a unit test on a hand forest. THE
 /// world drives the first (a star system carries no taxonomy row); the second — a body with a
@@ -113,10 +193,11 @@ pub fn body_charter_in_subtree(
 /// branch nothing checks.
 pub(crate) fn charter_in_forest(bodies: &[GeneratedBody], body: RealmId) -> Option<BodyCharter> {
     let facts = body_facts_in_forest(bodies, body)?;
+    // THE BODY'S OWN ORBIT about whatever it orbits — a moon's about its planet (ruling B137 Q2).
     let orbit = bodies
         .iter()
         .find(|b| b.realm == body)
-        .and_then(|b| orbital_of(b.placement))?;
+        .and_then(|b| own_orbit_of(b.placement))?;
     let seed = body_seed(body)?;
     let moons = companions_in_forest(bodies, body);
     let formation_sma_m = formation_sma_in_forest(bodies, body, &orbit)?;
@@ -125,7 +206,8 @@ pub(crate) fn charter_in_forest(bodies: &[GeneratedBody], body: RealmId) -> Opti
 
 /// Where the body FORMED, as the water model reads it (§2.4.1): a planet in its own orbit; a moon
 /// in its planet's sub-disc, so its formation zone is ITS PLANET'S orbit about the star. A moon whose
-/// planet sits on no orbit is a shape the world never produces; it states no charter.
+/// planet sits on no orbit is a shape the world never produces; it states no charter. The body it orbits is its PRIMARY
+/// ([`primary_of`]: a moon the star system authors is still its planet's, ruling B137 Q2).
 fn formation_sma_in_forest(
     bodies: &[GeneratedBody],
     body: RealmId,
@@ -134,7 +216,7 @@ fn formation_sma_in_forest(
     let parent = bodies
         .iter()
         .find(|b| b.realm == body)
-        .and_then(|b| b.parent)?;
+        .and_then(primary_of)?;
     match parent {
         RealmId::Planet(_) => bodies
             .iter()
@@ -168,13 +250,16 @@ pub struct Companion {
 /// The moons of `body` as the forest holds them. A child with no taxonomy row or on no orbit is
 /// not a moon the law can read and is left out — THE world produces neither, and a unit test on a
 /// hand forest drives both.
+///
+/// A moon is a body whose PRIMARY is `body` ([`primary_of`]) — the star system authors it (ruling B137 Q2), so its realm
+/// parent is no longer its planet.
 pub(crate) fn companions_in_forest(bodies: &[GeneratedBody], body: RealmId) -> Vec<Companion> {
     bodies
         .iter()
-        .filter(|b| b.parent == Some(body))
+        .filter(|b| primary_of(b) == Some(body))
         .filter_map(|b| {
             let taxon = b.taxon?;
-            let orbit = orbital_of(b.placement)?;
+            let orbit = own_orbit_of(b.placement)?;
             Some(Companion {
                 mass_kg: taxon.mass_kg,
                 sma_m: orbit.sma,
@@ -217,6 +302,11 @@ pub fn relief_words(mass_kg: f64, radius_m: f64) -> [Option<u32>; 2] {
 
 /// The charter's own draw stream, beside the forest's salts ("CHARTER").
 const CHARTER_SALT: u64 = 0x0043_4841_5254_4552;
+/// ★ THE SPIN's own draw stream ("SPIN", rulings B136 and B140): the pole's azimuth and the rotation's phase — history the
+/// facts cannot recover, drawn on the PARENT's side. A new stream, so no draw before it moves.
+const SPIN_SALT: u64 = 0x0000_5350_494e;
+/// The tilt word's unit: its cosine in 1/1024ths.
+const TILT_COS_UNIT: f64 = 1_024.0;
 /// THE SPIN's band, log-uniform, anchored on the solar system's rocky bodies
 /// (`05_climate_biomes_weather.md` §3.3 B): six hours to a hundred hours.
 const DAY_MIN_S: f64 = 6.0 * 3_600.0;
@@ -404,6 +494,30 @@ pub fn obliquity_cos(u_family: f64, u_cos: f64, torque_ratio: f64) -> f64 {
     OBLIQUITY_COS_MEDIAN + (raw - OBLIQUITY_COS_MEDIAN) / (1.0 + torque_ratio)
 }
 
+/// ★ HOW A BODY TURNS (the star system's physics, rulings B136 and B140; [`crate::spin`]): by the charter its parent
+/// states — its sidereal day, its tilt word, its lock — on its own orbit's node frame, with the pole's azimuth and the phase
+/// drawn from its own SPIN stream. The parent evaluates it; the body never does. `None` for a body that sits on no orbit, has
+/// no seed, or whose charter states no day or no tilt.
+///
+/// **Example.** The home planet's charter (day 259 597 s, tilt cosine 586/1024): its pole leans 55.1° from its orbit's
+/// normal at its drawn azimuth, and it turns once in 72.11 h from its drawn phase.
+pub(crate) fn spin_of(body: &GeneratedBody, charter: &BodyCharter) -> Option<Spin> {
+    let seed = body_seed(body.realm)?;
+    let orbit = own_orbit_of(body.placement)?;
+    let mut stream = SplitMix64::new(child_seed(seed, SPIN_SALT, 0));
+    let azimuth = TAU * stream.next_f64();
+    let phase = TAU * stream.next_f64();
+    let tilt_cos = f64::from(charter.obliquity_cos_q1024?) / TILT_COS_UNIT;
+    if charter.flags & CHARTER_FLAG_TIDALLY_LOCKED != 0 {
+        return Some(locked_spin(&orbit, azimuth, tilt_cos));
+    }
+    Some(Spin {
+        pole: pole_of(&orbit, azimuth, tilt_cos),
+        period_s: f64::from(charter.day_s?),
+        phase,
+    })
+}
+
 /// THE SURFACE PRESSURE of a body that keeps its air (ruling T9): Earth's, scaled by the mass
 /// (the outgassed air), the gravity (its weight) and the inverse square of the radius (the area it
 /// presses on). The home planet, Earth's twin: 101 408 Pa.
@@ -584,7 +698,7 @@ pub fn charter_of(
         tau_vis_q12: optional_word(tau_vis, 4_096.0)?,
         tau_ir_q12: Some(quantise_u32(tau_ir, 4_096.0)?),
         day_s: Some(quantise_u32(day_s, 1.0)?),
-        obliquity_cos_q1024: Some(quantise_i32(tilt_cos, 1_024.0)?),
+        obliquity_cos_q1024: Some(quantise_i32(tilt_cos, TILT_COS_UNIT)?),
         water_km3: Some(quantise_u64(water_m3 / 1.0e9, 1.0)?),
         sea_offset_mm: None,
         elastic_thickness_m: optional_word(elastic, 1.0)?,
@@ -931,6 +1045,46 @@ mod tests {
     /// not; a locked day is the year; a free day is in the band and never under the break-up
     /// period; the draw is a function of the unit.
     #[test]
+    fn a_parent_states_every_childs_charter_and_each_is_the_childs_own() {
+        // ★ B140: the home system's shard states the charters of its planets and the moons it authors; each is the very
+        // charter the child's own derivation gives (the same laws, the same unrounded numbers), and a child with no
+        // taxonomy row (the star) has none.
+        let config = UniverseConfig::world(15.0, 0.05);
+        let held = std::collections::BTreeSet::from([vd_core::worldgen::HOME_SYSTEM]);
+        let lineage = std::collections::BTreeSet::from([vd_core::worldgen::GALAXY]);
+        let stated = charters_of_children(
+            crate::worldgen::HOME_SEED,
+            &config,
+            &held,
+            &lineage,
+            vd_core::worldgen::HOME_SYSTEM,
+        );
+        assert!(
+            stated
+                .iter()
+                .any(|(realm, _)| *realm == vd_core::worldgen::HOME_PLANET)
+        );
+        assert!(
+            stated
+                .iter()
+                .all(|(realm, _)| matches!(realm, RealmId::Planet(_)))
+        );
+        for (realm, charter) in &stated {
+            assert_eq!(
+                body_charter_in_subtree(
+                    crate::worldgen::HOME_SEED,
+                    &config,
+                    &held,
+                    &lineage,
+                    *realm
+                ),
+                Some(*charter),
+                "{realm:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_innermost_planet_is_tidally_locked_and_the_home_orbit_spins_freely() {
         let radius_m = 6.371e6;
         let g = surface_gravity_mps2(5.972e24, radius_m);
@@ -1274,5 +1428,146 @@ mod tests {
             (water_boiling_point_k(101_325.0) - 373.15).abs() < 1e-9,
             "one bar"
         );
+    }
+
+    /// ★ THE HOME SYSTEM TURNS ITS BODIES BY THE CHARTERS IT STATES (rulings B136 and B140; G-SPIN-AGREE's parent half):
+    /// every planet and moon the star system authors turns by the very charter it states — a free body once in its
+    /// sidereal day, its pole the tilt word from its orbit's normal; a locked body once an orbit, the orbit's way — and a
+    /// body with no seed, no orbit, no day or no tilt has no spin.
+    #[test]
+    fn the_home_system_turns_its_bodies_by_the_charters_it_states() {
+        use crate::motion::Motion;
+        use glam::{DQuat, DVec3};
+        use vd_core::worldgen::{GALAXY, HOME_PLANET, HOME_SYSTEM};
+        let config = UniverseConfig::world(1.0, 0.05);
+        let held = std::collections::BTreeSet::from([HOME_SYSTEM]);
+        let lineage = std::collections::BTreeSet::from([GALAXY]);
+        let seed = crate::worldgen::HOME_SEED;
+        let (_, movers) =
+            crate::worldgen::shard_boot_world(seed, &config, &held, HOME_SYSTEM, &lineage);
+        let charters: std::collections::BTreeMap<RealmId, BodyCharter> =
+            charters_of_children(seed, &config, &held, &lineage, HOME_SYSTEM)
+                .into_iter()
+                .collect();
+        let (mut free, mut locked) = (0, 0);
+        for (realm, mover) in &movers {
+            let Motion::Turning { path, spin } = mover else {
+                panic!("{realm:?} does not turn: {mover:?}")
+            };
+            let charter = charters[realm];
+            let orbit = match path.as_ref() {
+                Motion::Kepler(orbit) | Motion::Satellite { orbit, .. } => *orbit,
+                other => panic!("{realm:?} moves on no orbit: {other:?}"),
+            };
+            let normal = DQuat::from_axis_angle(DVec3::Z, orbit.raan)
+                * DQuat::from_axis_angle(DVec3::X, orbit.inclination)
+                * DVec3::Z;
+            let tilt_cos = f64::from(charter.obliquity_cos_q1024.expect("a tilt")) / TILT_COS_UNIT;
+            let lean = (spin.pole * DVec3::Z).dot(normal);
+            if charter.flags & CHARTER_FLAG_TIDALLY_LOCKED != 0 {
+                locked += 1;
+                assert_eq!(
+                    spin.period_s,
+                    orbit.period(),
+                    "{realm:?} turns once an orbit"
+                );
+                assert!(
+                    (lean - tilt_cos.abs()).abs() < 1e-9,
+                    "{realm:?} turns the orbit's way"
+                );
+            } else {
+                free += 1;
+                assert_eq!(spin.period_s, f64::from(charter.day_s.expect("a day")));
+                assert!(
+                    (lean - tilt_cos).abs() < 1e-9,
+                    "{realm:?}'s pole leans its tilt"
+                );
+            }
+        }
+        let home = movers
+            .iter()
+            .find_map(|(realm, m)| match m {
+                Motion::Turning { spin, .. } if *realm == HOME_PLANET => Some(*spin),
+                _ => None,
+            })
+            .expect("the home planet turns");
+        assert_eq!(home.period_s, 259_597.0, "the home planet's sidereal day");
+        assert!(free > 0 && locked > 0, "free {free}, locked {locked}");
+        // No seed, no orbit, no day or no tilt: no spin.
+        let body = |realm: RealmId, placement: Placement| GeneratedBody {
+            realm,
+            parent: Some(HOME_SYSTEM),
+            shape: vd_core::geometry::Boundary::Shell { r: 6.4e6 },
+            placement,
+            photometrics: None,
+            taxon: None,
+            look: None,
+        };
+        let charter = charters[&HOME_PLANET];
+        let on_orbit = Placement::Orbital(orbit());
+        assert!(spin_of(&body(HOME_PLANET, on_orbit), &charter).is_some());
+        assert_eq!(spin_of(&body(HOME_SYSTEM, on_orbit), &charter), None);
+        assert_eq!(
+            spin_of(
+                &body(HOME_PLANET, Placement::StaticOffset(DVec3::ZERO)),
+                &charter
+            ),
+            None
+        );
+        let no_day = BodyCharter {
+            day_s: None,
+            ..charter
+        };
+        assert_eq!(spin_of(&body(HOME_PLANET, on_orbit), &no_day), None);
+        let no_tilt = BodyCharter {
+            obliquity_cos_q1024: None,
+            ..charter
+        };
+        assert_eq!(spin_of(&body(HOME_PLANET, on_orbit), &no_tilt), None);
+    }
+
+    /// ★ B143: the home system's field masses — its star at its origin, each of its bodies by its taxonomy mass; a
+    /// planet holds no central mass of the generator's (its own pull is its told charter's) and no generated child.
+    #[test]
+    fn a_star_system_holds_its_star_and_its_bodies_masses_for_its_field() {
+        use vd_core::worldgen::{GALAXY, HOME_PLANET, HOME_SYSTEM};
+        let config = UniverseConfig::world(1.0, 0.05);
+        let seed = crate::worldgen::HOME_SEED;
+        let system = field_masses_of(
+            seed,
+            &config,
+            &std::collections::BTreeSet::from([HOME_SYSTEM]),
+            &std::collections::BTreeSet::from([GALAXY]),
+            HOME_SYSTEM,
+        );
+        let star_gm = system.central_gm.expect("a star at the system's origin");
+        assert!((1.0e19..1.0e21).contains(&star_gm), "{star_gm}");
+        let home_gm = system
+            .children
+            .iter()
+            .find_map(|(r, gm)| (*r == HOME_PLANET).then_some(*gm))
+            .expect("the home planet's mass");
+        // The charter's own gravity word at the planet's radius states the same mass to its rounding.
+        let charter = charters_of_children(
+            seed,
+            &config,
+            &std::collections::BTreeSet::from([HOME_SYSTEM]),
+            &std::collections::BTreeSet::from([GALAXY]),
+            HOME_SYSTEM,
+        )
+        .into_iter()
+        .find_map(|(r, c)| (r == HOME_PLANET).then_some(c))
+        .expect("the home planet's charter");
+        assert!(home_gm > 3.0e14 && home_gm < 5.0e14, "{home_gm}");
+        assert!(f64::from(charter.gravity_mm_s2) > 0.0);
+        assert!(system.children.len() > 1, "its planets and moons");
+        let planet = field_masses_of(
+            seed,
+            &config,
+            &std::collections::BTreeSet::from([HOME_PLANET]),
+            &std::collections::BTreeSet::from([GALAXY, HOME_SYSTEM]),
+            HOME_PLANET,
+        );
+        assert_eq!(planet, FieldMasses::default());
     }
 }

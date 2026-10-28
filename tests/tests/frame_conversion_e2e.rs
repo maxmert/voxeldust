@@ -39,12 +39,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vd_core::UniverseTick;
 use vd_core::glam::DVec3;
-use vd_core::pose::{FrameRef, RealmId};
+use vd_core::pose::{FrameRef, LatticePos, RealmId, Tier};
 use vd_core::{AccountId, EntityId, NodeId};
 use vd_harness::client::ScriptedClient;
 use vd_harness::fabric::FaultFabric;
 use vd_harness::topology::{InspectReport, Topology};
-use vd_physics::celestial::{G, OrbitalElements, orbital_state};
+use vd_physics::celestial::{G, OrbitalElements};
+use vd_physics::motion::Motion;
 use vd_physics::worldgen::{UniverseConfig, WorldView, moving_children_for_config};
 use vd_sim::stub::PlacementCarry;
 use vd_tests::frame_fixture::{
@@ -637,8 +638,10 @@ fn demand_system_soi_m() -> f64 {
 /// (D-REAL-1), read off the same roster, against the SAME entry margin ([`demand_band`]'s inset).
 fn demand_planet_soi_m() -> f64 {
     let cfg = demand_config();
+    // The innermost PLANET (the moons the system authors orbit their planets, ruling B137 Q2).
     let inner = moving_children_for_config(DEMAND_SEED, &cfg, SYSTEM)
         .into_iter()
+        .filter_map(|(r, m)| m.kepler_elements().map(|e| (r, e)))
         .min_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
         .map(|(r, _)| r)
         .expect("THE world's home system authors movers");
@@ -655,8 +658,8 @@ fn demand_planet_soi_m() -> f64 {
 fn demand_inner_elements() -> OrbitalElements {
     moving_children_for_config(DEMAND_SEED, &demand_config(), SYSTEM)
         .into_iter()
-        .min_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
-        .map(|(_, e)| e)
+        .filter_map(|(_, m)| m.kepler_elements())
+        .min_by(|a, b| a.sma.total_cmp(&b.sma))
         .expect("THE world's home system authors movers")
 }
 
@@ -1327,16 +1330,15 @@ const CHORD_SEARCH_CEILING: u64 = 2_000;
 /// The reference is the body's OWN per-tick motion on purpose. It makes the criterion scale-free — it holds
 /// the same way for a 12-second demo orbit and a real planetary year — and it needs no invented tolerance,
 /// because it compares the approximation against the resolution of the thing being approximated.
-fn admissible_skew_ticks(e: &OrbitalElements, tick_hz: u32) -> u64 {
+fn admissible_skew_ticks(e: &Motion, tick_hz: u32) -> u64 {
     let dt_s = 1.0 / f64::from(tick_hz);
-    let base = orbital_state(e, 0.0);
-    let per_tick = base.velocity.length() * dt_s;
+    let (position, velocity) = state_m(e, 0.0);
+    let per_tick = velocity.length() * dt_s;
     let mut admissible = 0u64;
     for ticks in 1..=CHORD_SEARCH_CEILING {
         #[allow(clippy::cast_precision_loss)] // a tick count in the thousands
         let secs = ticks as f64 * dt_s;
-        let chord =
-            ((base.position + base.velocity * secs) - orbital_state(e, secs).position).length();
+        let chord = ((position + velocity * secs) - state_m(e, secs).0).length();
         if chord > per_tick {
             break;
         }
@@ -1352,7 +1354,27 @@ fn admissible_skew_ticks(e: &OrbitalElements, tick_hz: u32) -> u64 {
 /// authors no orbital child at any seed — so it is swept and returns nothing. It is swept anyway so that
 /// the day the walk preset grows a mover, this measurement already covers it rather than needing to be
 /// remembered.
-fn shipped_movers() -> Vec<(String, RealmId, OrbitalElements)> {
+/// A mover's place (metres, in its parent's frame) and velocity at `secs` — a planet's orbit, or a moon's about its
+/// planet's (ruling B137 Q2), whose chord error is the two orbits' added.
+fn state_m(m: &Motion, secs: f64) -> (DVec3, DVec3) {
+    let at = m.state_at(secs);
+    (
+        at.anchor().delta_m(LatticePos::ORIGIN, Tier::Fine),
+        at.velocity,
+    )
+}
+
+/// The period that bends a mover's chord: a planet's own, a moon's about its planet (the faster of the two); a turning
+/// body's path's (its spin moves no centre, rulings B136 and B140).
+fn period_of(m: &Motion) -> f64 {
+    match m {
+        Motion::Kepler(e) | Motion::Satellite { orbit: e, .. } => e.period(),
+        Motion::Turning { path, .. } => period_of(path),
+        Motion::Fixed(_) | Motion::Integrated { .. } => f64::INFINITY,
+    }
+}
+
+fn shipped_movers() -> Vec<(String, RealmId, Motion)> {
     let mut movers = Vec::new();
     for seed in 0..SKEW_SEED_SWEEP {
         for (name, config) in [
@@ -1407,7 +1429,7 @@ fn the_linear_carry_chord_error_sizes_the_placement_skew_cap() {
     // quadratic growth is visible in the output rather than taken on trust.
     let hz = SHIPPED_TICK_HZ;
     let dt_s = 1.0 / f64::from(hz);
-    let mut by_admissible: Vec<(u64, &(String, RealmId, OrbitalElements))> = movers
+    let mut by_admissible: Vec<(u64, &(String, RealmId, Motion))> = movers
         .iter()
         .map(|m| (admissible_skew_ticks(&m.2, hz), m))
         .collect();
@@ -1416,18 +1438,17 @@ fn the_linear_carry_chord_error_sizes_the_placement_skew_cap() {
         by_admissible.first().expect("at least one mover"),
         by_admissible.last().expect("at least one mover"),
     ] {
-        let base = orbital_state(e, 0.0);
-        let per_tick = base.velocity.length() * dt_s;
+        let (position, velocity) = state_m(e, 0.0);
+        let per_tick = velocity.length() * dt_s;
         for probe in CHORD_PROBE_TICKS {
             #[allow(clippy::cast_precision_loss)] // a handful of ticks
             let secs = probe as f64 * dt_s;
-            let chord =
-                ((base.position + base.velocity * secs) - orbital_state(e, secs).position).length();
+            let chord = ((position + velocity * secs) - state_m(e, secs).0).length();
             println!(
                 "[chord] {name} {realm:?} period {:.2} s |v| {:.3} m/s at {hz} Hz — {probe} tick(s): \
                  error {chord:.6e} m (one tick of its own motion {per_tick:.6e} m)",
-                e.period(),
-                base.velocity.length(),
+                period_of(e),
+                velocity.length(),
             );
         }
         println!("[chord] {name} {realm:?}: admissible skew {ticks} ticks at {hz} Hz");
@@ -1441,7 +1462,7 @@ fn the_linear_carry_chord_error_sizes_the_placement_skew_cap() {
             let ticks = admissible_skew_ticks(e, rate);
             if ticks < worst {
                 worst = ticks;
-                worst_who = format!("{name} {realm:?} period {:.2} s", e.period());
+                worst_who = format!("{name} {realm:?} period {:.2} s", period_of(e));
             }
         }
         #[allow(clippy::cast_precision_loss)] // a tick count in the tens

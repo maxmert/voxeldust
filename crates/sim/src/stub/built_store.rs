@@ -153,8 +153,21 @@ const SEA_WIND: u8 = 11;
 /// ★ THE FAR LAKES (ruling B116 part 2): one row per fine input word, the generator's own record.
 const FAR_LAKES: u8 = 12;
 /// ★ THE ARTIFACT'S LAKES' RECORD (ruling B121): one row beside the artifact's head, the generator's own bytes (each lake
-/// node's age and the rock laid in it). Append-only numbering: 14 is the next free tag.
+/// node's age and the rock laid in it). Append-only numbering.
 const ARTIFACT_LAKES: u8 = 13;
+/// ★ THE WORDS THE ARTIFACT WAS SOLVED FROM (ruling B141): one row beside the head, the digest of the full solve words;
+/// a told charter whose words differ solves that body again. Append-only numbering.
+const ARTIFACT_WORDS: u8 = 14;
+/// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147): one row per artifact digest, the generator's own record, server-private
+/// (the storms read it; it never crosses). Append-only numbering.
+const SEASON_ROWS: u8 = 15;
+/// ★ THE WEATHER'S FAMILY (ruling B147; the weather design §3.6 and WQ8): its own sub-tags, append-only — 1 the epoch (one
+/// row, eight bytes, drawn once from the entropy seam and never shipped), 2 the edited storms (one row an id). Append-only
+/// numbering: 17 is the next free tag.
+const WEATHER: u8 = 16;
+/// The weather family's sub-tags.
+const WEATHER_EPOCH: u8 = 1;
+const WEATHER_EDITED: u8 = 2;
 
 /// The artifact rows' tags — their own numbering, one schema each, append-only.
 mod art {
@@ -498,6 +511,41 @@ pub fn artifact_lakes_key() -> Vec<u8> {
     vec![ARTIFACT_LAKES]
 }
 
+/// ★ The key of the season rows (ruling B147) of the artifact of `digest`: the family, then the digest's two words.
+#[must_use]
+pub fn season_rows_key(digest: [u64; 2]) -> Vec<u8> {
+    let mut k = vec![SEASON_ROWS];
+    k.extend_from_slice(&digest[0].to_be_bytes());
+    k.extend_from_slice(&digest[1].to_be_bytes());
+    k
+}
+
+/// ★ The key of the planet's weather epoch (ruling B147, WQ8): one row per realm store.
+#[must_use]
+pub fn weather_epoch_key() -> Vec<u8> {
+    vec![WEATHER, WEATHER_EPOCH]
+}
+
+/// ★ The prefix of the edited storms' rows (the weather design §17 W2.2): one row an edited storm, keyed by its id.
+#[must_use]
+pub fn edited_storms_prefix() -> Vec<u8> {
+    vec![WEATHER, WEATHER_EDITED]
+}
+
+/// The key of the edited storm `id`: the prefix, then the id.
+#[must_use]
+pub fn edited_storm_key(id: u64) -> Vec<u8> {
+    let mut k = edited_storms_prefix();
+    k.extend_from_slice(&id.to_be_bytes());
+    k
+}
+
+/// ★ The key of the artifact's words' digest (ruling B141): the family tag alone, one row per realm store.
+#[must_use]
+pub fn artifact_words_key() -> Vec<u8> {
+    vec![ARTIFACT_WORDS]
+}
+
 /// The key of the artifact's head: the family tag alone.
 #[must_use]
 pub fn artifact_head_key() -> Vec<u8> {
@@ -827,6 +875,10 @@ mod tests {
         berth_key, berth_prefix, body_key, decode_berth, decode_body, encode_berth, encode_body,
         owner_fence_key,
     };
+    use super::{
+        artifact_words_key, edited_storm_key, edited_storms_prefix, season_rows_key,
+        weather_epoch_key,
+    };
     use vd_core::built::{Berth, BlueprintId, BuiltBody, BuiltFacts};
     use vd_core::entity_kind::EntityKind;
     use vd_core::entity_kind::SchemaId;
@@ -892,6 +944,18 @@ mod tests {
         // ★ The far lakes' row (ruling B116): its own family, then the fine input word.
         assert_eq!(far_lakes_key(3), vec![12, 0, 0, 0, 0, 0, 0, 0, 3]);
         assert_eq!(artifact_lakes_key(), vec![13]);
+        // ★ The words the world was solved from (ruling B141): one row beside the head.
+        assert_eq!(artifact_words_key(), vec![14]);
+        // ★ Each season's air by latitude (ruling B147): its own family, then the digest's two words.
+        assert_eq!(
+            season_rows_key([1, 2]),
+            vec![15, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2]
+        );
+        // ★ The weather's family (ruling B147): the epoch's one row, then the edited storms' rows by id, under the prefix.
+        assert_eq!(weather_epoch_key(), vec![16, 1]);
+        assert_eq!(edited_storms_prefix(), vec![16, 2]);
+        assert_eq!(edited_storm_key(5), vec![16, 2, 0, 0, 0, 0, 0, 0, 0, 5]);
+        assert!(edited_storm_key(5).starts_with(&edited_storms_prefix()));
         assert_eq!(artifact_pyramid_key(), vec![6]);
         assert_eq!(artifact_tile_prefix(), vec![5]);
         assert_eq!(artifact_pyramid_part_prefix(), vec![7]);

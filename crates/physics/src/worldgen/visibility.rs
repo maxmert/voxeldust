@@ -54,12 +54,32 @@ pub struct GrandchildVisibleOutside {
 /// TEST-ONLY since look_horizon slice 2: the boot fence measures with the CAPPED excursion
 /// ([`worst_hop_excursion_capped_m`] — the solve's own worst case); the drawn-eccentricity walk
 /// below stays as the pinned drawn-margin history.
+///
+/// A SATELLITE's hop (ruling B137 Q2) is its primary's own hop and its orbit's apoapsis in line, the primary read from
+/// `by_id` (a sibling of the same forest).
 #[cfg(test)]
-pub(crate) fn worst_hop_excursion_m(placement: &Placement) -> f64 {
+pub(crate) fn worst_hop_excursion_m(
+    placement: &Placement,
+    by_id: &std::collections::BTreeMap<RealmId, &GeneratedBody>,
+) -> f64 {
     match placement {
         Placement::StaticOffset(at) => at.length(),
         Placement::Orbital(elements) => Motion::Kepler(*elements).max_excursion_m(Tier::Fine),
+        Placement::Satellite { primary, orbit } => {
+            worst_hop_excursion_m(&primary_of_satellite(by_id, *primary).placement, by_id)
+                + Motion::Kepler(*orbit).max_excursion_m(Tier::Fine)
+        }
     }
+}
+
+/// A satellite's primary, a body of the same forest by construction.
+fn primary_of_satellite<'a>(
+    by_id: &std::collections::BTreeMap<RealmId, &'a GeneratedBody>,
+    primary: RealmId,
+) -> &'a GeneratedBody {
+    by_id
+        .get(&primary)
+        .expect("a satellite's primary is a body of the same forest")
 }
 
 /// The two-level VERDICT NUMBERS for EVERY `(body, ancestor)` pair — ancestor two or more levels
@@ -85,7 +105,7 @@ pub(crate) fn grandchild_visibility_pairs(
         let Some(look) = body.look else { continue };
         let extent_m = look.finite_extent();
         // Walk the ancestor chain, accumulating the worst-instant centre distance hop by hop.
-        let mut worst_dist_m = worst_hop_excursion_m(&body.placement);
+        let mut worst_dist_m = worst_hop_excursion_m(&body.placement, &by_id);
         let mut hops = 1_usize;
         let mut cursor = body.parent;
         while let Some(ancestor_id) = cursor {
@@ -104,7 +124,7 @@ pub(crate) fn grandchild_visibility_pairs(
                     required_m,
                 });
             }
-            worst_dist_m += worst_hop_excursion_m(&ancestor.placement);
+            worst_dist_m += worst_hop_excursion_m(&ancestor.placement, &by_id);
             hops += 1;
             cursor = ancestor.parent;
         }
@@ -139,10 +159,23 @@ pub(crate) fn grandchild_visibility_offences(
 /// makes the measured stopping slack and the solve's reserved margin ONE equation written twice
 /// (§3.3.2's identity; the drawn-eccentricity margin is the LOOSER `FROZEN_TWO_LEVEL_WORST_MARGIN_M`
 /// — the engineering-relevant number is the reserved one). Straight-line per arm (HR5).
-pub(crate) fn worst_hop_excursion_capped_m(placement: &Placement, ecc_cap: f64) -> f64 {
+///
+/// A SATELLITE's hop (ruling B137 Q2) is its primary's own capped hop and its orbit's, in line.
+pub(crate) fn worst_hop_excursion_capped_m(
+    placement: &Placement,
+    ecc_cap: f64,
+    by_id: &std::collections::BTreeMap<RealmId, &GeneratedBody>,
+) -> f64 {
     match placement {
         Placement::StaticOffset(at) => at.length(),
         Placement::Orbital(elements) => elements.sma * (1.0 + ecc_cap),
+        Placement::Satellite { primary, orbit } => {
+            worst_hop_excursion_capped_m(
+                &primary_of_satellite(by_id, *primary).placement,
+                ecc_cap,
+                by_id,
+            ) + orbit.sma * (1.0 + ecc_cap)
+        }
     }
 }
 
@@ -184,7 +217,7 @@ pub(crate) fn visibility_climbs(
         let Some(look) = body.look else { continue };
         let extent_m = look.finite_extent();
         let required_m = vd_core::geometry::visibility_reach_m(extent_m, theta_min_rad);
-        let mut worst_dist_m = worst_hop_excursion_capped_m(&body.placement, ecc_cap);
+        let mut worst_dist_m = worst_hop_excursion_capped_m(&body.placement, ecc_cap, &by_id);
         let mut levels = 1_usize;
         let mut top = body.realm;
         let mut slack_m = f64::INFINITY;
@@ -202,7 +235,7 @@ pub(crate) fn visibility_climbs(
             // the picture must travel one level further.
             top = ancestor_id;
             levels += 1;
-            worst_dist_m += worst_hop_excursion_capped_m(&ancestor.placement, ecc_cap);
+            worst_dist_m += worst_hop_excursion_capped_m(&ancestor.placement, ecc_cap, &by_id);
             cursor = ancestor.parent;
         }
         climbs.push(VisibilityClimb {

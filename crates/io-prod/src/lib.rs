@@ -37,6 +37,7 @@
 
 pub mod admin;
 pub mod boot;
+pub mod entropy;
 pub mod mesh;
 pub mod outbox;
 pub mod probe;

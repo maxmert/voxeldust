@@ -146,6 +146,11 @@ pub fn gateway_view(
         window_part_ticks_expired,
         window_parts_malformed,
         window_pictures_awaiting_parts,
+        weather_wants_sent,
+        weather_wants_unresolved,
+        weather_statements_cached,
+        weather_statements_stale,
+        weather_statements_served,
     } = *stats;
     GatewayView {
         logins_rejected,
@@ -258,6 +263,11 @@ pub fn gateway_view(
         window_part_ticks_expired,
         window_parts_malformed,
         window_pictures_awaiting_parts,
+        weather_wants_sent,
+        weather_wants_unresolved,
+        weather_statements_cached,
+        weather_statements_stale,
+        weather_statements_served,
         sessions_open,
         dynamic_shards,
         windows_open,
@@ -437,6 +447,11 @@ mod tests {
             window_part_ticks_expired: 100,
             window_parts_malformed: 101,
             window_pictures_awaiting_parts: 102,
+            weather_wants_sent: 103,
+            weather_wants_unresolved: 104,
+            weather_statements_cached: 105,
+            weather_statements_stale: 106,
+            weather_statements_served: 107,
         };
         let view = gateway_view(&stats, 24, 25, 37);
         assert_eq!(view.logins_rejected, 1);
@@ -549,6 +564,11 @@ mod tests {
         assert_eq!(view.window_part_ticks_expired, 100);
         assert_eq!(view.window_parts_malformed, 101);
         assert_eq!(view.window_pictures_awaiting_parts, 102);
+        assert_eq!(view.weather_wants_sent, 103);
+        assert_eq!(view.weather_wants_unresolved, 104);
+        assert_eq!(view.weather_statements_cached, 105);
+        assert_eq!(view.weather_statements_stale, 106);
+        assert_eq!(view.weather_statements_served, 107);
         assert_eq!(view.sessions_open, 24);
         assert_eq!(view.dynamic_shards, 25);
         assert_eq!(view.windows_open, 37);

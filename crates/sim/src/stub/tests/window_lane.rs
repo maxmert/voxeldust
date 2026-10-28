@@ -511,17 +511,20 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
         |system: RealmId, t: u64| -> (Vec<u8>, Vec<vd_wire::intershard::InteriorRelay>) {
             let at = UniverseTick(t);
             let movers = vd_physics::worldgen::moving_children_for_config(0, &cfg_w, system);
+            // The 9 planets, and the moons the system authors about them (ruling B137 Q2).
             assert_eq!(
-                movers.len(),
+                movers
+                    .iter()
+                    .filter(|(_, m)| m.kepler_elements().is_some())
+                    .count(),
                 9,
                 "THE world's systems orbit the derived 9 planets"
             );
             let sys_frame = vd_core::pose::frame_for_realm(system, Some(galaxy)).expect("frame");
             let rows: Vec<vd_wire::channels::RealmSnap> = movers
                 .iter()
-                .map(|(p, e)| {
-                    let st = vd_physics::motion::Motion::Kepler(*e)
-                        .state_at(t as f64 * cfg_w.interest.tick_dt_s);
+                .map(|(p, m)| {
+                    let st = m.state_at(t as f64 * cfg_w.interest.tick_dt_s);
                     vd_wire::channels::RealmSnap {
                         realm: *p,
                         frame: vd_core::pose::frame_for_realm(*p, Some(system)).expect("frame"),
@@ -721,8 +724,11 @@ fn slice6_relay_egress_measured_equals_w_times_c_times_blob_times_rate() {
     // earth-like one, which the galaxy places 1.9 × 10¹⁸ m from its origin, so every pose of the
     // departure fixture carries a large integer cell and its postcard varint grows (+89 B over the
     // fixture's rows). Schema unchanged, PROTO_MINOR unmoved.
+    // ★ RE-BASELINED 2213 → 2692 B on 2026-10-27 (ruling B137 Q2): the star system authors its planets' MOONS, so the
+    // home system's departure batch carries a row, a marker and an interior for each of its moons as well as its planets
+    // (+479 B). Schema unchanged, PROTO_MINOR unmoved.
     assert_eq!(
-        blob, 2213,
+        blob, 2692,
         "the pinned departure-fixture relay blob (bytes)"
     );
     eprintln!(
@@ -1443,6 +1449,66 @@ fn an_occupants_window_ships_rows_bodies_and_membership_send_on_change() {
     assert_eq!(stats.windows_open, 1);
 }
 
+/// ★ B140: a parent STATES each bodied child's charter on the window body lane — only for a child the window holds in
+/// range (SL9: never the whole roster), send-on-change.
+#[test]
+fn a_parent_states_its_in_range_childs_charter_and_says_it_once() {
+    let mut rig = window_rig();
+    let charter = |g: u32| {
+        vd_core::look::charter_bag(&vd_core::look::BodyCharter {
+            gravity_mm_s2: g,
+            bulk_density_kgm3: 5_513,
+            escape_velocity_mps: 11_185,
+            insolation_q12: 3_065,
+            t_eq_mk: 236_785,
+            t_surface_mk: None,
+            bond_albedo_q12: 1_228,
+            mu_q8: None,
+            scale_height_m: None,
+            p_surf_pa: None,
+            tau_vis_q12: None,
+            tau_ir_q12: None,
+            day_s: Some(259_597),
+            obliquity_cos_q1024: Some(586),
+            water_km3: None,
+            sea_offset_mm: None,
+            elastic_thickness_m: None,
+            ecc_q16: 1_130,
+            year_s: 34_766_100,
+            flags: vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+        })
+    };
+    let quiet = RealmId::Planet(43);
+    rig.world
+        .resource_mut::<crate::stub::window::ChildCharters>()
+        .0
+        .extend([(OTHER_REALM, charter(9_818)), (quiet, charter(1_620))]);
+    let open = GatewayToShard::WindowOpen {
+        window: WindowId(1),
+        scope: WindowScope::Occupants,
+        static_held: None,
+    };
+    let sent = rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]);
+    let bodies = window_bodies(&sent);
+    assert_eq!(
+        bodies
+            .iter()
+            .map(|(_, _, subject, stmt)| (*subject, stmt.clone()))
+            .filter(|(subject, _)| *subject != OWN_REALM)
+            .collect::<Vec<_>>(),
+        vec![(
+            OTHER_REALM,
+            BodyStmt::Charter {
+                bag: charter(9_818)
+            }
+        )],
+        "the child in range is stated; the sleeping child is not"
+    );
+    // Send-on-change: nothing on the next tick.
+    rig.set_local_tick(2);
+    assert_eq!(window_bodies(&rig.tick(vec![])), vec![]);
+}
+
 /// THE PRESENCE FLOOR's producer half (look_horizon.md slice 1, Q2 APPROVED 2026-08-17 — the
 /// STATION-LAPSE gate's root cause, DECLARED RED BEFORE THE SLICE): EVERY direct child states
 /// a point-of-light marker — a glowing child's carries its photometric datum plus its
@@ -2065,9 +2131,10 @@ fn inv_body_at_origin_and_the_rotated_hop_inertness_are_pinned_on_the_world() {
     // forest and asked for that parent's movers — and each ask rebuilt the WHOLE galaxy. On THE
     // world that is 233 221 rebuilds of 3 500 479 bodies. The pins below are unchanged; only the
     // way the same movers are gathered is.
-    let movers: BTreeMap<RealmId, vd_physics::celestial::OrbitalElements> =
+    let movers: BTreeMap<RealmId, vd_physics::motion::Motion> =
         vd_physics::worldgen::all_movers_for_config(0, &cfg);
-    let regions = RealmRegions::new(forest).with_moving_children(kepler_motion_fns(movers));
+    let regions =
+        RealmRegions::new(forest).with_moving_children(vd_physics::motion::motion_fns(movers));
     let tick_hz = 1.0 / vd_physics::worldgen::AOI_TICK_DT_S;
     let mut rows_pinned = 0usize;
     let mut moved_since_epoch = 0usize;
@@ -2675,30 +2742,8 @@ fn a_seed_shaped_realm_states_its_surface_beside_its_look_and_a_hull_states_none
         frame: vd_core::pose::FrameRef::PlanetCentered { planet_seed: 2298 },
         generator: 0xcbf2_9ce4_8422_2325,
     };
-    // ★ THE CHARTER RIDES WITH IT (slice 8b stage 2): the body's physical facts as whole numbers.
-    // The words a later stage draws are ABSENT, never zero.
-    let charter = vd_core::look::BodyCharter {
-        gravity_mm_s2: 9_821,
-        bulk_density_kgm3: 5_514,
-        escape_velocity_mps: 11_190,
-        insolation_q12: 3_065,
-        t_eq_mk: 236_795,
-        t_surface_mk: None,
-        bond_albedo_q12: 1_228,
-        mu_q8: Some(7_168),
-        scale_height_m: Some(7_161),
-        p_surf_pa: None,
-        tau_vis_q12: None,
-        tau_ir_q12: None,
-        day_s: None,
-        obliquity_cos_q1024: None,
-        water_km3: None,
-        sea_offset_mm: None,
-        elastic_thickness_m: None,
-        ecc_q16: 1_130,
-        year_s: 34_766_100,
-        flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
-    };
+    // ★ NO CHARTER RIDES WITH IT ANY MORE (ruling B140): the body's physical facts are its PARENT's statement; the
+    // planet states its own solved SEA beside its surface instead.
     let open = GatewayToShard::WindowOpen {
         window: WindowId(1),
         scope: WindowScope::Occupants,
@@ -2708,15 +2753,20 @@ fn a_seed_shaped_realm_states_its_surface_beside_its_look_and_a_hull_states_none
     let mut rig = Rig::new();
     rig.grant_realm();
     rig.world.resource_mut::<StubConfig>().surface = Some(surface);
-    rig.world.resource_mut::<StubConfig>().charter = Some(charter);
+    rig.world.resource_mut::<StubConfig>().sea_mm = Some(3_591);
     plant_aoi(&mut rig, vec![root_region(), own_region()]);
     insert_owned_dot(&mut rig, TRIG_SESSION, player(7), DVec3::ZERO);
     let bodies = window_bodies(&rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]));
     assert_eq!(bodies.len(), 1, "exactly one body: this realm's own look");
     // Compared as a WHOLE constructed value (HR5: a `let…else { panic! }` leaves an uncoverable
     // false arm): the statement IS a self-look of the outline with the surface beside it.
-    let planet_bag =
-        vd_core::look::surface_look_bag(&own_region().shape, None, &surface, Some(&charter));
+    let planet_bag = vd_core::look::surface_look_bag_told(
+        &own_region().shape,
+        None,
+        &surface,
+        None,
+        Some(3_591),
+    );
     assert_eq!(
         bodies[0].3,
         BodyStmt::SelfLook {
@@ -2727,14 +2777,19 @@ fn a_seed_shaped_realm_states_its_surface_beside_its_look_and_a_hull_states_none
     assert_eq!(vd_core::look::surface_of(&planet_bag), Ok(Some(surface)));
     assert_eq!(
         vd_core::look::charter_of_bag(&planet_bag),
-        Ok(Some(charter)),
-        "the planet states its physical facts beside its surface"
+        Ok(None),
+        "the planet states NO physical facts about itself — its parent does (B140)"
+    );
+    assert_eq!(
+        vd_core::look::sea_of_bag(&planet_bag),
+        Ok(Some(3_591)),
+        "it states its own solved sea beside its surface"
     );
     // A hull: no surface, the outline alone.
     let mut rig = Rig::new();
     rig.grant_realm();
     rig.world.resource_mut::<StubConfig>().surface = None;
-    rig.world.resource_mut::<StubConfig>().charter = None;
+    rig.world.resource_mut::<StubConfig>().sea_mm = None;
     plant_aoi(&mut rig, vec![root_region(), own_region()]);
     insert_owned_dot(&mut rig, TRIG_SESSION, player(7), DVec3::ZERO);
     let bodies = window_bodies(&rig.tick(vec![wire_msg(GATEWAY, MsgClass::Control, &open)]));
@@ -2791,7 +2846,7 @@ fn measure_the_galaxy_shards_tick_against_its_census() {
     let mut rig = Rig::with_config(cfg);
     grant_realm_for(&mut rig, galaxy);
     let regions = RealmRegions::new(forest)
-        .with_moving_children(kepler_motion_fns(movers.into_iter().collect()))
+        .with_moving_children(vd_physics::motion::motion_fns(movers))
         .with_own_realm(galaxy);
     *rig.world.resource_mut::<RealmRegions>() = regions;
     // One occupant at the galaxy's centre, in the galaxy's own frame.
@@ -2920,7 +2975,7 @@ fn measure_the_home_systems_window_frame_size() {
         &lineage,
     );
     let regions = RealmRegions::new(forest)
-        .with_moving_children(kepler_motion_fns(movers.into_iter().collect()))
+        .with_moving_children(vd_physics::motion::motion_fns(movers))
         .with_own_realm(home);
     let book = regions.author_book(home, 50.0, UniverseTick(100));
     let driven = crate::stub::drive::DrivenChildren::default();

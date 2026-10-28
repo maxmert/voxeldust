@@ -3315,3 +3315,28 @@ and the climate holds a column's saturation, not a layer's humidity).
 the coverage table) — on the column's saturation the law leaves the world nearly clear (18 % of the globe, the land 6 %),
 so its cure is the owner's word; THE CLOUDS' SHADOWS AT EVERY HEIGHT built (the map round the eye's foot sized by its
 height); takram's sky term ported as written (the clouds' shade brighter). `clouds_first_slices.md`.
+- 2026-10-27 — RULINGS B134–B148 (the turning planet, the star system's physics, the weather's foundation): the almanac off
+the told row; WP2 begun — the storms' laws on the body's own facts (`vd-weather-shard`), the list of storm systems as a
+closed form of a secret epoch and the tick, each storm fixed at its birth (no storm pops when the season moves), the
+shard's weather step on the almanac and the told turn, the epoch from the OS's entropy kept in the realm store. THE
+CHECK (B148): on Earth's words an aquaplanet holds ~4 lows and ~4 highs a hemisphere (3.6-day lives, ~920 km, 12 m/s) as
+published; the home planet is CALM BY LAW — its yearly evenness, its sea's seasonal swing (±9–14 K at the poles), its warm
+summer pole and its weak storms agree with published high-tilt runs (Ferreira et al. 2014 at 54°); the land's swing about
+half the large-continent runs' (registered). NEXT: the lane (WA1), the census, then the clouds read the list (WP3).
+- 2026-10-28 — RULING B149 (the far look first): WP3's storms' clouds and the lane built (the weather design §17.9); C5's
+far look built headless — the march's first step held to the layer (from 8 000 km it started under the ground), the gap
+between the layers crossed to its edge (the rings), the two-state mean in the shadows and the far field, and THE PARENT
+FIELD (Wood & Field 2011's cloud-size law on the sphere, the climate's mean cover kept exactly): cloud masses and gaps at
+every scale from 8 000 and 1 500 km. FOUND: the clouds too dark from above (takram's octaves 0.29 against the two-stream
+law's 0.62–0.90; the owner's word owed); a nearly clear place draws haze; AND A GROUND DEFECT — at the 1 500 km stand
+(`4375669.7, −2040408.3, −6179580.3` in the home planet's frame, looking down) black holes stand in the ground (chunk-sized
+squares and a coast-shaped region), with the clouds off as well: a hole is a defect (F9), registered here, its cause owed.
+`clouds_first_slices.md`.
+- 2026-10-28 — RULINGS B150–B151: the clouds' light by the two-stream law (takram's octaves could not be fitted: they saturate
+past τ ≈ 3) — from 60 km the cumulus tops 129 → 187 in display luminance, from orbit 130 → 165–170, from the ground the bases
+light grey; no sub-visible cloud (the 60 km clear gap sharp); residuals registered; the owner's look owed.
+`clouds_first_slices.md`.
+- 2026-10-28 — THE CLOUDS' SHADOWS FROM SEVEN HEIGHTS (330 m to 1 500 km, as drawn and with the clouds hidden, headless): the
+shadows sit beside their clouds at every height; C5's far shadow texels read their cover 5 600 km off (from 1 500 km the
+shadows under a cloud mass vanished) — CURED; registered: soft shadows near the eye (116 m texels), the blocky ring of the
+second cascade from 150 km, the far texels' speckle. `clouds_first_slices.md`.

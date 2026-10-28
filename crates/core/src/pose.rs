@@ -904,6 +904,26 @@ impl Separation {
     }
 }
 
+impl Separation {
+    /// ★ THE PICTURE'S FOLD (the star system's physics, ruling B136, design §3.7): this separation turned by `q` through f64
+    /// metres with NO reach — for a row of a picture only, never a crossing, a containment or an authority. Within the
+    /// exact reach it is [`Separation::rotated`]'s answer bit for bit; beyond it the fold costs `L · f64::EPSILON` (about 2 mm
+    /// at 60 AU at FINE), which no drawn pixel can show. A turning planet's picture holds its star system's outer planets
+    /// this way, where the exact crossing refuses them.
+    #[must_use]
+    pub fn rotated_folded(self, q: DQuat) -> Separation {
+        if q == DQuat::IDENTITY {
+            return self;
+        }
+        let folded = LatticePos::from_metres(q * self.metres(), self.tier);
+        Separation {
+            cells: folded.cell,
+            residual: folded.offset,
+            tier: self.tier,
+        }
+    }
+}
+
 /// The largest lever a rotation may fold through f64 metres while costing at most ONE cell
 /// (§A4.6): `cell_edge / f64::EPSILON`. DERIVED from the tier — no literal, and it re-derives
 /// itself the day the COARSE tier lights up. FINE: `2⁻¹⁰ / 2⁻⁵² = 2⁴² m ≈ 29.399 AU` (= 2⁵²

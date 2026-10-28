@@ -648,6 +648,61 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     and never applies a spin to itself; Q2 THE STAR SYSTEM AUTHORS THE MOONS (the moon the planet's sibling, a PRIMARY relation
     apart from the realm parent keeps every charter); Q3 THE WEATHER READS ITS TOLD PLACEMENT through a NEW DOWN ARM (SL6 YES,
     per tick to running children, D-SL1-2's fences); Q5 THE SPHERE STANDS AS THE LEVEL (the centrifugal's sideways part folded).
+    ★ B138 (2026-10-27, owner: "By law, now"): A MOON ORBITS OUTSIDE ITS PLANET — the satellite disc's inner edge is the larger
+    of the Roche radius and the planet's surface (12 815 of 935 224 moons had orbited inside their planet); CORRECTED: the ladder
+    moves on every planet whose Roche radius lies under its surface (141 130 planets; moons 935 224 → 910 358), "as ruled".
+    ★ B139 (2026-10-27): THE PARENT STATES THE SPIN ("Parent states it") — the charter loses its spin word, the star system states
+    the rate to the planet, the static solve and every client wait for that statement; THE GATES AFTER STEP 4. Item 3: ALL MOTION AND
+    ORBIT are the parent's statement (spin, tilt, lock, year, eccentricity, insolation).
+    ★ B140 (2026-10-27, the review of the design's §11): THE STAR SYSTEM COMPUTES AND STATES ITS CHILD'S WHOLE CHARTER ("Parent
+    computes it all"; the planet holds a told charter, no longer states its physical facts — SL3 amended for them — and draws
+    itself from it; the client takes it from the parent's statement); the temperatures stay charter words (world byte-identical);
+    only the look that reads motion words waits on the client.
+    ★ B141 (2026-10-27, "Re-solve them once"): A STORED WORLD KNOWS THE WORDS IT WAS SOLVED FROM — a digest row of the full solve
+    words beside each artifact; different words re-solve that body alone; a world stored without the row solves once more.
+    ★ B142 (2026-10-27, "After step 5", twice): the world turns (step 4b built); THE GATES (suites, pins, HR5 of 4a–5) AND THE
+    OWNER'S WINDOW LOOK COME ONCE AFTER STEP 5 (amends B139 item 2); step 4 stands on targeted tests and the headless cluster.
+    ★★ B143 (2026-10-27, "Contact on the ground now"; "Shouldn't it be all the generic law for all the occupants of the realms?
+    We should not build sims"): ONE LAW FOR EVERY OCCUPANT — walkers, hulls, suits and loose rocks move by the realm's gravity
+    field, the turning frame's terms from the told rate, ONE ground contact on the solved ground and their own push; no
+    kinematic walker, no per-kind motion; D-TERRAIN-4 lands in step 5.
+    ★★ B144 (2026-10-27): THE OCCUPANT DOES NOT CHANGE, THE PHYSICS DOES ("occupant doesn't change - physics does … only parent
+    set the position of the occupant") — what an occupant IS (body, legs, suit: records of facts) crosses unchanged; only the
+    realm's physics differs; no walk or fly mode (legs push where the ground holds it, a suit anywhere); the contact's friction
+    by Byerlee's rock law; the tools' eye wears a suit held by an autopilot (G-HOVER).
+    ★ B145 (2026-10-27, three "(Recommended)"): THE WALKER UNDER THE ONE LAW — a BODY record (legs: human figures, walk ~1.4,
+    run ~6 m/s, ~3 m/s²; used only on the ground) and a SUIT record (login: ONE EVA suit with today's figures, cruise ~15, boost
+    500 m/s, ~50 m/s²) cross with the occupant unchanged; the walker's speed law, the client's throttle ladder and `walk_to`
+    retire; the stick is a fraction of the rating.
+    ★★ B146 (2026-10-27, "We will build everything separately, including characters, animations … at the moment we are building
+    the foundation of the weather"): THE CHARACTERS ARE THEIR OWN TRACK — the walker under the law (§15, B145) PARKED unbuilt;
+    the built told row, turning terms, field and hull contact stay; NOW THE WEATHER'S FOUNDATION (its season and hour from the
+    told row, step 6, then the weather design's order).
+    ★ B147 (2026-10-27, "Weather, clouds, storms, etc"; WA1 "Yes"): THE WEATHER'S FOUNDATION — (1) the planet's ALMANAC from its
+    told row (season, hour, sub-solar point), (2) the LIVE STORM LIST and its lane (WP2; WA1 SL6 YES: header + system rows +
+    changed snow/wet cells, ~110–290 B / 10 s, want and held arms; WA3 answered by B137/B139/B140), (3) the clouds read the
+    storms (WP3; takram's uniform cover retires), then WP4–WP6.
+    ★ B148 (2026-10-27, "Check the climate first"): the storm laws hold (Earth-words aquaplanet ~5 storms a hemisphere, as
+    published) but the home planet gives almost no storms; THE CHAIN'S SEASONS MEASURED against published high-obliquity runs
+    first — DONE (design §17.4; the question's "±2–4 K seasons" was a misreading, the poles swing ±9–14 K): the annual
+    evenness, the sea's swing, the warm summer pole and the weak storms AGREE (Ferreira 2014 at 54°) → CALM BY LAW, no cure;
+    the land's swing ~half the large-continent runs' (registered); the list and its lane continue.
+    ★ B149 (2026-10-27, "Far look first"): WP3 begun — each low draws Field & Wood 2007's published cyclone composite; from
+    altitude EVERY cloud reads as dark speckle (A/B), so C5 THE CLOUDS' FAR LOOK NEXT (bright fields with the right mean cover,
+    B133's orbit picture the bar); THE CONVECTIVE LAW ON THE CLIMATE'S RAIN (Slingo/PlaSim, 28 %) BECOMES THE BASE COVER (the
+    record's next version); the stratocumulus (EIS, 48 % total) waits for the cells' hard edges to be cured in the climate.
+    ★ B150 (2026-10-28, "Fit to the law"): C5's far look built (the march's first step held to the layer, the gap crossed to
+    its edge, the two-state mean, THE PARENT FIELD — Wood & Field 2011's cloud-size law on the sphere, the climate's mean cover
+    kept exactly); the clouds measured too dark from above (takram's octaves 0.29 against the two-stream law's 0.62–0.90) —
+    TAKRAM'S THREE MULTIPLE-SCATTERING CONSTANTS FITTED TO THE TWO-STREAM LAW (M-CLOUD-CAL; near and far together, energy kept);
+    before/after pairs from the ground, 60 km and orbit; a nearly clear place draws clear air, not haze.
+    ★ B151 (2026-10-28, "Two-stream source"): B150's fit BENCHED IMPOSSIBLE (takram's octaves saturate past τ ≈ 3 whatever
+    their constants; misfit 8.4) — TAKRAM'S OCTAVES PAST THE FIRST REPLACED BY THE TWO-STREAM LAW'S DIFFUSE SOURCE per sample
+    (the δ-Eddington slab's fluxes at the sample's depth toward the sun in the shadow map's column; R 0.97 / T 0.10 at τ 100
+    against the law's 0.90 / 0.10); their single-scattered sunlight stays; pairs before it is kept (amends B150 item 1).
+    ★ B152 (2026-10-28, the owner remote: "Please commit and recommend what's next"): the shadows seen from seven heights
+    (C5's far shadow texels read their cover a sun's elevation of arc away — CURED); ONE LOCAL COMMIT of B136–B152, no push;
+    B151 KEPT ON THE PICTURES; the window's look stays owed until the owner is at the machine.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

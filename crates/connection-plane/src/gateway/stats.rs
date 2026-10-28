@@ -156,6 +156,16 @@ pub struct GatewayStats {
     pub artifact_held_stated: u64,
     /// ★ THE FAR-VIEW SHIP: wants sent to realms' shards for artifacts the pictures name.
     pub artifact_wants_sent: u64,
+    /// ★ THE WEATHER'S LANE (ruling B147 WA1): wants sent to the shards of drawn realms with air, once a beat each.
+    pub weather_wants_sent: u64,
+    /// A drawn realm with air whose head is not resolved yet: its want waits for the head poll.
+    pub weather_wants_unresolved: u64,
+    /// Statements kept (a realm's first, a new generation or a later step).
+    pub weather_statements_cached: u64,
+    /// Statements no newer than the one kept: dropped.
+    pub weather_statements_stale: u64,
+    /// Statements relayed to sessions.
+    pub weather_statements_served: u64,
     /// THE FAR-VIEW SHIP: wants withheld because the realm's head is not resolved yet.
     pub artifact_wants_unresolved: u64,
     /// THE FAR-VIEW SHIP: heads and parts cached from shards.

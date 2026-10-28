@@ -218,17 +218,11 @@ pub struct StubConfig {
     /// (a hull, a station, a star system), which then states no surface and a client draws none from
     /// the seed. Derived at boot from the realm's frame, never from a realm kind.
     pub surface: Option<vd_core::look::SurfaceStmt>,
-    /// ★ THE CHARTER THIS REALM STATES ABOUT ITSELF (the landform arc, slice 8b stage 2; ruling V13
-    /// L12, crossing A1): `Some` for a body whose own shard could derive its physical facts from the
-    /// subtree it already boots — gravity, bulk density, escape velocity, insolation, the
-    /// equilibrium temperature, the atmosphere, the orbit. Stated in the self-look bag under
-    /// `TAG_CHARTER`, beside the surface, once per subscriber on change.
-    ///
-    /// **It travels WITH the surface or not at all.** A shard that cannot derive its charter states
-    /// no surface (slice 8b §4.2 rule 2): it does not guess and it does not default. `None` here
-    /// with `surface: Some` is what a test rig produces, and the client refuses that realm's ground
-    /// and counts the refusal.
-    pub charter: Option<vd_core::look::BodyCharter>,
+    /// ★ THE SEA THIS REALM SOLVED (ruling B140): the level of its own LIQUID sea over its datum, whole millimetres —
+    /// solved from the charter its parent TOLD it and its own ground — stated in its self-look under `TAG_SEA` beside the
+    /// surface. `None` while the solve runs, on a dry or frozen world, and for a realm with no surface. A realm states NO
+    /// charter about itself any more: its parent states it (`BodyStmt::Charter`), and the gateway composes the two.
+    pub sea_mm: Option<i32>,
     /// ★ THE ARTIFACT THIS REALM STATES ABOUT ITSELF (slice 8c, the far-view ship; SL3): the digest
     /// of the solved artifact its shard serves, stated in the self-look bag under `TAG_ARTIFACT`
     /// beside the surface, once per subscriber on change. `None` while the solve runs and for a

@@ -102,7 +102,7 @@ use vd_wire::session_flow::{BodyStmt, GatewayToShard, ShardToGateway, WindowId, 
 use vd_core::pose::LatticePos; // only the tests construct a LatticePos directly; prod uses .map_offset/.offset
 use vd_core::{MsgId, UniverseTick};
 use vd_physics::celestial::{OrbitalElements, orbital_state};
-use vd_physics::motion::kepler_motion_fns;
+use vd_physics::motion::{Motion, kepler_motion_fns, motion_fns};
 use vd_wire::intershard::{DEMOTE_STEP, FLUSH_SOURCE_STEP, RE_SOLICIT_STEP, STUB_CROSSING_STEP};
 
 const SHARD: NodeId = NodeId(10);
@@ -131,7 +131,7 @@ fn config() -> StubConfig {
     init_test_tracing(); // every test builds a config, so every test gets the TRACE sink
     StubConfig {
         // A rig realm is not a seed-shaped body, so it states neither a surface nor a charter.
-        charter: None,
+        sea_mm: None,
         artifact: None,
         realm: RealmId::System(7),
         held_realms: StubConfig::single_realm(RealmId::System(7)),
@@ -1197,7 +1197,7 @@ impl Story {
         let mut elements = vd_physics::worldgen::moving_children_for_config(0, &config, system)
             .into_iter()
             .find(|(r, _)| *r == planets[0])
-            .map(|(_, e)| e)
+            .and_then(|(_, m)| m.kepler_elements())
             .expect("a generated planet is an orbital child of its star");
         elements.raan = 0.0;
         elements.arg_periapsis = 0.0;
@@ -1257,21 +1257,31 @@ impl Story {
     /// The `RealmRegions` the shard hosting `held` boots with: the PRODUCTION neighbourhood scope
     /// (own realm, ancestors, direct children — never a sibling) through the PRODUCTION builders.
     fn regions(&self, held: RealmId) -> RealmRegions {
-        let moving = vd_physics::worldgen::moving_children_for_config(0, &self.config, held)
+        let roster = vd_physics::worldgen::moving_children_for_config(0, &self.config, held);
+        // The story planet's moons (satellites the system authors, ruling B137 Q2) follow its pinned phases with it.
+        let pinned = std::sync::Arc::new(Motion::Kepler(self.elements));
+        let moving: Vec<(RealmId, Motion)> = roster
             .into_iter()
-            .map(|(realm, e)| {
-                if realm == self.planet {
-                    (realm, self.elements)
-                } else {
-                    (realm, e)
-                }
+            .map(|(realm, m)| {
+                let pinned_path = match m.path() {
+                    _ if realm == self.planet => Some(Motion::Kepler(self.elements)),
+                    Motion::Satellite { about, orbit, .. } if *about == self.planet => {
+                        Some(Motion::Satellite {
+                            about: *about,
+                            primary: std::sync::Arc::clone(&pinned),
+                            orbit: *orbit,
+                        })
+                    }
+                    _ => None,
+                };
+                (realm, pinned_path.unwrap_or(m))
             })
             .collect();
         RealmRegions::new(
             self.world
                 .neighbourhood(&std::collections::BTreeSet::from([held])),
         )
-        .with_moving_children(kepler_motion_fns(moving))
+        .with_moving_children(motion_fns(moving))
     }
 
     /// The authored book that shard converts through, at tick 0 — the production `author_book`.

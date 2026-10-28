@@ -149,6 +149,20 @@ pub enum DevTransferView {
     None,
 }
 
+/// ★ ONE REALM'S WEATHER AS THE CLIENT HOLDS IT (ruling B147 WA1): its newest statement.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevWeather {
+    /// The realm, as `{:?}`.
+    pub realm: String,
+    /// The statement's generation, step and universe tick.
+    pub generation: u32,
+    pub step: u64,
+    pub at: u64,
+    /// Its systems, and of them the lows.
+    pub systems: u64,
+    pub lows: u64,
+}
+
 /// ★ WHAT THE CLIENT HOLDS OF THE REALMS' ARTIFACTS (slice 8c stage C4c).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DevArtifacts {
@@ -263,6 +277,10 @@ pub struct DevState {
     /// name — so a flight can prove a client RECEIVED a planet's shape, and what it did not.
     #[serde(default)]
     pub artifacts: DevArtifacts,
+    /// ★ THE WEATHER THE CLIENT HOLDS (ruling B147 WA1): per realm, its newest statement's generation, step and age, and
+    /// its systems — so a headless run proves a client RECEIVED a planet's storms, and how old they are.
+    #[serde(default)]
+    pub weather: Vec<DevWeather>,
     /// ★ THE STARS ON SCREEN (owner ruling 2026-09-02 R9 step 1): how many points of light the
     /// renderer's star cloud holds RIGHT NOW. Zero while nothing is drawn.
     ///
@@ -422,6 +440,14 @@ pub(crate) mod tests {
             origin: Some(("System(7)".to_owned(), 1)),
             sky: None,
             artifacts: DevArtifacts::default(),
+            weather: vec![DevWeather {
+                realm: "Planet(7)".to_owned(),
+                generation: 3,
+                step: 8,
+                at: 300,
+                systems: 2,
+                lows: 1,
+            }],
             stars_drawn: 0,
             terrain_chunks_drawn: 0,
             terrain_chunks_pending: 0,

@@ -237,7 +237,7 @@ fn star_shard(star: RealmId) -> (Vec<RealmRegion>, RealmRegions) {
         vd_bins::DEV.tick_dt,
     );
     let planted = RealmRegions::new(regions.clone())
-        .with_moving_children(vd_physics::motion::kepler_motion_fns(moving));
+        .with_moving_children(vd_physics::motion::motion_fns(moving));
     (regions, planted)
 }
 
@@ -614,7 +614,7 @@ fn every_planets_apoapsis_plus_its_soi_stays_inside_its_systems_shell() {
     for r in regions {
         // A mover, and the parent whose shell must contain it. A static child has no apoapsis to
         // escape with, and the ambient root has no parent to escape from.
-        let (Some(parent), Some(elements)) = (r.parent, movers.get(&r.realm)) else {
+        let (Some(parent), Some(motion)) = (r.parent, movers.get(&r.realm)) else {
             continue;
         };
         let shell = *extent_of
@@ -623,7 +623,8 @@ fn every_planets_apoapsis_plus_its_soi_stays_inside_its_systems_shell() {
         let soi = *extent_of
             .get(&r.realm)
             .expect("every region states its own extent");
-        let apoapsis = elements.sma * (1.0 + elements.ecc);
+        // A planet's apoapsis, or a moon's about its planet's (ruling B137 Q2) — the one worst-instant accessor.
+        let apoapsis = motion.max_excursion_m(vd_core::pose::Tier::Fine);
         if apoapsis + soi + release_outset_m > shell {
             escapes.push(format!(
                 "  {:?} under {:?}: apoapsis {:.6} m + soi {:.6} m + release outset {:.6} m \
@@ -669,8 +670,8 @@ fn a_shard_that_does_not_host_a_movers_parent_still_judges_it_at_apoapsis() {
     );
     let (planet, elements) = star_movers
         .iter()
+        .filter_map(|(realm, m)| m.kepler_elements().map(|e| (*realm, e)))
         .min_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
-        .map(|(realm, elements)| (*realm, *elements))
         .expect("THE world's home system authors movers");
 
     // The PLANET shard's own boot — the shard that does NOT host the mover's parent.

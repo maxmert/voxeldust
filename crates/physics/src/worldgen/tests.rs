@@ -64,6 +64,17 @@ fn world_config() -> UniverseConfig {
 }
 
 /// THE world, at a galaxy a test can hold. See [`TEST_GALAXY_SYSTEMS`].
+/// ★ A MOON (the star system's physics, ruling B137 Q2): a satellite of its planet, which the star system authors — its
+/// realm parent is the system, so a moon is found by its placement, never by a planet parent.
+fn is_moon(b: &GeneratedBody) -> bool {
+    matches!(b.placement, Placement::Satellite { .. })
+}
+
+/// A planet: a Planet realm on its own orbit about its system (not a moon).
+fn is_planet(b: &GeneratedBody) -> bool {
+    matches!(b.realm, RealmId::Planet(_)) && matches!(b.placement, Placement::Orbital(_))
+}
+
 fn test_world() -> UniverseConfig {
     galaxy_holding(&UniverseConfig::world(15.0, 0.05), 0, TEST_GALAXY_SYSTEMS)
 }
@@ -701,7 +712,7 @@ fn moving_children_selects_only_direct_orbital_children() {
     let bodies = [orbital_child, static_child, orbital_non_child];
     assert_eq!(
         moving_children(&bodies, RealmId::System(7)),
-        vec![(RealmId::Planet(1), elements)],
+        vec![(RealmId::Planet(1), Motion::Kepler(elements))],
     );
 }
 
@@ -1036,17 +1047,23 @@ fn direct_child_levels_from_seed() {
     // Visual System A hosts N orbiting planets; the roster is exactly those planet levels.
     let config = test_visual();
     let levels = direct_child_levels(0, &config, SYSTEM_A);
+    // ★ AND ITS PLANETS' MOONS, which the star system authors (ruling B137 Q2).
+    let moons = generate_system_forest(0, &config)
+        .iter()
+        .filter(|b| is_moon(b) && b.parent == Some(SYSTEM_A))
+        .count();
     assert_eq!(
         levels.len(),
-        world_n_planets() as usize + 1,
-        "9 planets + the star (T2)"
+        world_n_planets() as usize + 1 + moons,
+        "9 planets + the star (T2) + the moons (B137 Q2)"
     );
     assert_eq!(
         levels
             .iter()
             .filter(|l| l.kind == RealmKindTag::Planet)
             .count(),
-        world_n_planets() as usize
+        world_n_planets() as usize + moons,
+        "a moon IS a planet — the planets and the moons"
     );
     assert_eq!(
         levels
@@ -1075,12 +1092,13 @@ fn outer_planet_orbit(config: &UniverseConfig) -> (RealmRegion, f64) {
     let regions = realm_regions_for_config(0, config);
     moving_children_for_config(0, config, SYSTEM_A)
         .iter()
+        .filter_map(|(realm, m)| m.kepler_elements().map(|el| (*realm, el)))
         .map(|(realm, el)| {
             let region = *regions
                 .iter()
-                .find(|r| r.realm == *realm)
+                .find(|r| r.realm == realm)
                 .expect("every mover has a region");
-            (region, orbital_state(el, 0.0).position.length())
+            (region, orbital_state(&el, 0.0).position.length())
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .expect("a planet mover is present")
@@ -1123,28 +1141,24 @@ fn the_world_produces_an_orbital_planet_in_every_system() {
         "every star system of THE world holds at least one Orbital planet"
     );
     assert!(!stars.is_empty(), "THE world holds star systems");
-    // …and T3's moon-hosting planets hold Orbital children of their own (the same shape
-    // one level down — a moon is a planet under a planet).
+    // …and T3's moon-hosting planets are the primaries of satellites (a moon is a planet the star system authors
+    // about its planet, ruling B137 Q2).
+    let hosts: std::collections::BTreeSet<RealmId> = bodies
+        .iter()
+        .filter_map(|c| match c.placement {
+            Placement::Satellite { primary, .. } => Some(primary),
+            _ => None,
+        })
+        .collect();
     let moon_hosts = bodies
         .iter()
-        .filter(|b| {
-            matches!(b.realm, RealmId::Planet(_))
-                && bodies
-                    .iter()
-                    .any(|c| c.parent == Some(b.realm) && orbital_of(c.placement).is_some())
-        })
+        .filter(|b| is_planet(b) && hosts.contains(&b.realm))
         .count();
     // ★ DERIVED, NOT REMEMBERED (S12/G8, 2026-08-28). A count of moon-hosting planets is a count OF
     // the population, so it moves with it. What the test means is that SOME planets hold moons and
     // not all of them do — the moon ladder emits by drawn mass, so a galaxy where every planet had
     // moons, or none did, would mean the gate stopped discriminating.
-    let planets = bodies
-        .iter()
-        .filter(|b| {
-            matches!(b.realm, RealmId::Planet(_))
-                && b.parent.is_some_and(|p| matches!(p, RealmId::System(_)))
-        })
-        .count();
+    let planets = bodies.iter().filter(|b| is_planet(b)).count();
     assert!(
         moon_hosts > 0 && moon_hosts < planets,
         "some planets hold moons and some do not ({moon_hosts} of {planets}) — the ladder \
@@ -1621,8 +1635,7 @@ fn g_climb_the_worlds_measured_climb_at_the_true_size_resolve() {
         bodies
             .iter()
             .find(|b| b.realm == realm)
-            .and_then(|b| b.parent)
-            .is_some_and(|p| matches!(p, RealmId::Planet(_)))
+            .is_some_and(is_moon)
     };
     let planet_slack_m = climbs
         .iter()
@@ -2126,17 +2139,22 @@ fn the_seeded_placements_are_three_dimensional_and_the_fence_judges_the_point_se
 /// mass around its star's REAL drawn mass. The half-worst-instant-gap clamp is the
 /// inert-but-live second arm: MEASURED never to bind on any lawful draw (the fence below
 /// prints the closest ratio and fails if it ever does silently).
+///
+/// ★ AMENDED BY RULING B137 Q2 (the star system's physics): a planet with moons — which the star system now authors as
+/// its siblings — ends where its moons begin, so its shell is the SOI or the ROOM inside its moons (each moon's periapsis
+/// less its own bound and both bands' outer edges), whichever is smaller; and (ruling B138) every planet's realm still
+/// holds its ground (its shell beyond its surface).
 #[test]
 fn realm_shell_equals_the_gravitational_soi_at_the_drawn_mass_d_real_1() {
     let cfg = test_world();
     let bodies = generate_system_forest(0, &cfg);
-    // The parent's REAL mass: a planet's is its star's drawn mass; a MOON's is its parent
-    // PLANET's drawn mass (T3 — the same one law, different arguments, kind-blind).
-    let parent_mass_kg = |parent: Option<RealmId>| -> f64 {
+    // The REAL mass of the body a body orbits: a planet's is its star's drawn mass; a MOON's is its PRIMARY planet's
+    // drawn mass (T3 — the same one law, different arguments, kind-blind).
+    let mass_of = |primary: Option<RealmId>| -> f64 {
         let p = bodies
             .iter()
-            .find(|b| Some(b.realm) == parent)
-            .expect("every taxon-bearing body has a rostered parent");
+            .find(|b| Some(b.realm) == primary)
+            .expect("every taxon-bearing body orbits a rostered body");
         p.taxon.map_or_else(
             || {
                 p.photometrics
@@ -2147,26 +2165,55 @@ fn realm_shell_equals_the_gravitational_soi_at_the_drawn_mass_d_real_1() {
             |t| t.mass_kg,
         )
     };
+    let band_out = |r: f64| {
+        cfg.band
+            .build_for_shape(&Boundary::Shell { r })
+            .expect("a band")
+            .outset()
+    };
     let mut planets = 0usize;
+    let mut shrunk = 0usize;
     let mut worst_clamp_ratio = 0.0_f64;
+    let mut tightest_ground = f64::INFINITY;
     for b in bodies.iter().filter(|b| b.taxon.is_some()) {
         let taxon = b.taxon.expect("filtered on presence");
-        let central_kg = parent_mass_kg(b.parent);
-        let elements = orbital_of(b.placement).expect("a generated planet is Orbital");
+        let central_kg = mass_of(primary_of(b));
+        let elements = own_orbit_of(b.placement).expect("a generated planet or moon orbits");
         let soi = crate::celestial::planet_soi(elements.sma, taxon.mass_kg, central_kg);
-        // THE EQUALITY (bit-for-bit): the emitted shell IS the gravitational SOI.
+        // THE ROOM INSIDE ITS MOONS (B137 Q2), infinite for a body nothing orbits.
+        let room = bodies
+            .iter()
+            .filter(|m| is_moon(m) && primary_of(m) == Some(b.realm))
+            .map(|m| {
+                let orbit = own_orbit_of(m.placement).expect("a moon orbits");
+                let here = orbit.sma * (1.0 - orbit.ecc) - m.shape.finite_extent();
+                here - band_out(m.shape.finite_extent()) - band_out(here)
+            })
+            .fold(f64::INFINITY, f64::min);
+        // THE EQUALITY (bit-for-bit): the emitted shell IS the gravitational SOI, or the room inside its moons.
         assert_eq!(
             b.shape,
-            Boundary::Shell { r: soi },
-            "{:?}: realm extent == gravitational SOI (D-REAL-1)",
+            Boundary::Shell { r: soi.min(room) },
+            "{:?}: realm extent == gravitational SOI or the room inside its moons (D-REAL-1, B137 Q2)",
+            b.realm
+        );
+        shrunk += usize::from(room < soi);
+        // ★ THE REALM HOLDS ITS GROUND (B138): the shell lies beyond the body's own surface.
+        let ground = b.shape.finite_extent() / taxon.radius_m;
+        tightest_ground = tightest_ground.min(ground);
+        assert!(
+            ground > 1.0,
+            "{:?}: the realm ends inside its own ground",
             b.realm
         );
         // The drawn mass round-trips the central mass law (a moon orbits its planet's
         // REAL drawn mass; a planet its star's).
         assert_eq!(elements.central_mass, central_kg);
-        // The clamp arm's margin: soi against the half-worst-instant gap it is min'd with.
-        let ratio = soi / b.shape.finite_extent();
-        worst_clamp_ratio = worst_clamp_ratio.max(ratio);
+        // The clamp arm's margin: soi against the half-worst-instant gap it is min'd with (a body its moons bound is
+        // judged by the room, above).
+        if room == f64::INFINITY {
+            worst_clamp_ratio = worst_clamp_ratio.max(soi / b.shape.finite_extent());
+        }
         planets += 1;
     }
     // ★ RE-PINNED IN S12 (2026-08-28), ONE CAUSE FOR ALL OF THEM. The placement became a SHAPE and
@@ -2181,9 +2228,22 @@ fn realm_shell_equals_the_gravitational_soi_at_the_drawn_mass_d_real_1() {
         planets, with_taxon,
         "every planet AND every moon of THE world was judged"
     );
+    let hosts: std::collections::BTreeSet<RealmId> = bodies
+        .iter()
+        .filter(|m| is_moon(m))
+        .filter_map(primary_of)
+        .collect();
+    assert_eq!(
+        shrunk,
+        hosts.len(),
+        "every moon-holding planet ends inside its moons"
+    );
     // The clamp never bound: shell == unclamped soi everywhere (ratio exactly 1.0), so the
     // min's second arm is inert-but-live on THE world — printed, fenced.
-    println!("[d-real-1] worst soi/shell ratio = {worst_clamp_ratio}");
+    println!(
+        "[d-real-1] worst soi/shell ratio = {worst_clamp_ratio}; {shrunk} planets end inside their moons; the tightest \
+         realm reaches {tightest_ground} of its body's radius"
+    );
     assert_eq!(worst_clamp_ratio, 1.0);
 }
 
@@ -2369,14 +2429,20 @@ fn the_planted_pair_nests_and_stands_clear_of_the_plane_and_the_polar_axes() {
     let regions = realm_regions_for_config(0, &config);
     // The boot's own reach map: a mover at its closed-form apoapsis, a static child at its
     // authored offset — the same shape the bins boot states (`child_reaches`).
+    let motions = motions_by_realm(&bodies);
     let reaches: std::collections::BTreeMap<_, _> = bodies
         .iter()
         .filter(|b| b.parent.is_some())
         .map(|b| {
             let reach = match b.placement {
-                Placement::Orbital(e) => vd_core::geometry::ChildReach::Excursion(
-                    Motion::Kepler(e).max_excursion_m(Tier::Fine),
-                ),
+                Placement::Orbital(_) | Placement::Satellite { .. } => {
+                    vd_core::geometry::ChildReach::Excursion(
+                        motions
+                            .get(&b.realm)
+                            .expect("a satellite's primary is in the forest")
+                            .max_excursion_m(Tier::Fine),
+                    )
+                }
                 Placement::StaticOffset(at) => vd_core::geometry::ChildReach::Fixed(at),
             };
             (b.realm, reach)
@@ -2526,7 +2592,7 @@ fn q3_the_twenty_metre_structure_is_admitted_at_true_scale_and_the_fence_still_r
         .find(|b| {
             matches!(b.realm, RealmId::System(_))
                 && b.parent == Some(GALAXY)
-                && worst_hop_excursion_m(&b.placement) == 0.0
+                && worst_hop_excursion_m(&b.placement, &std::collections::BTreeMap::new()) == 0.0
         })
         .expect("THE world's system 0 sits at the galactic origin")
         .realm;
@@ -2752,7 +2818,7 @@ fn siblings_disjoint_static_vs_orbital_the_star_clears_every_planets_annulus() {
         let star_bound = star.shape.finite_extent();
         for planet in bodies
             .iter()
-            .filter(|p| p.parent == star.parent && matches!(p.realm, RealmId::Planet(_)))
+            .filter(|p| p.parent == star.parent && is_planet(p))
         {
             let el = orbital_of(planet.placement).expect("a planet is Orbital");
             let peri_reach = el.sma * (1.0 - cfg.planet.ecc_cap) - planet.shape.finite_extent();
@@ -2789,14 +2855,14 @@ fn siblings_disjoint_static_vs_orbital_the_star_clears_every_planets_annulus() {
 fn g_moon_census_seven_moons_on_the_outer_planets_pinned_as_f_of_seed() {
     let cfg = test_world();
     let bodies = generate_system_forest(0, &cfg);
-    let moon_of = |b: &GeneratedBody| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_)));
+    let moon_of = is_moon;
     // Per-system, per-rung counts: [0×8,1] / [0×7,1,2] / [0×7,1,2] — the census.
     let mut census: Vec<(RealmId, Vec<usize>)> = Vec::new();
     for i in 0..3u32 {
         let sys = RealmId::System(system_seed_at(i));
         let mut planets: Vec<(RealmId, f64)> = bodies
             .iter()
-            .filter(|b| b.parent == Some(sys) && matches!(b.realm, RealmId::Planet(_)))
+            .filter(|b| b.parent == Some(sys) && is_planet(b))
             .map(|b| {
                 (
                     b.realm,
@@ -2807,7 +2873,7 @@ fn g_moon_census_seven_moons_on_the_outer_planets_pinned_as_f_of_seed() {
         planets.sort_by(|a, b| a.1.total_cmp(&b.1));
         let counts: Vec<usize> = planets
             .iter()
-            .map(|(p, _)| bodies.iter().filter(|b| b.parent == Some(*p)).count())
+            .map(|(p, _)| bodies.iter().filter(|b| primary_of(b) == Some(*p)).count())
             .collect();
         census.push((sys, counts));
     }
@@ -2833,11 +2899,11 @@ fn g_moon_census_seven_moons_on_the_outer_planets_pinned_as_f_of_seed() {
         "the moon ladder emits moons on the world under test"
     );
     for m in &moons {
-        let el = orbital_of(m.placement).expect("a moon is Orbital");
+        let el = own_orbit_of(m.placement).expect("a moon orbits its planet");
         let taxon = m.taxon.expect("a moon carries its taxon");
         let parent_mass_kg = bodies
             .iter()
-            .find(|b| Some(b.realm) == m.parent)
+            .find(|b| Some(b.realm) == primary_of(m))
             .and_then(|b| b.taxon)
             .expect("a moon's planet carries its taxon")
             .mass_kg;
@@ -2884,7 +2950,7 @@ fn g_moon_census_seven_moons_on_the_outer_planets_pinned_as_f_of_seed() {
         std::collections::BTreeMap::new();
     for m in &moons {
         hosts
-            .entry(m.parent.expect("parented"))
+            .entry(primary_of(m).expect("a moon orbits its planet"))
             .or_default()
             .push(m);
     }
@@ -2895,7 +2961,7 @@ fn g_moon_census_seven_moons_on_the_outer_planets_pinned_as_f_of_seed() {
         let mut anns: Vec<(f64, f64)> = ms
             .iter()
             .map(|m| {
-                let el = orbital_of(m.placement).expect("Orbital");
+                let el = own_orbit_of(m.placement).expect("a moon orbits its planet");
                 (el.sma, m.shape.finite_extent())
             })
             .collect();
@@ -2928,10 +2994,7 @@ fn the_potato_floor_rejects_sub_equilibrium_moons_and_the_count_law_still_ran() 
     // floor exactly; the moon budget 1e-4·M then sits under the potato radius everywhere.
     cfg.planet.mass_cap_mearth = cfg.planet.mass_lo_mearth;
     let bodies = generate_system_forest(0, &cfg);
-    let moons = bodies
-        .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        .count();
+    let moons = bodies.iter().filter(|b| is_moon(b)).count();
     assert_eq!(moons, 0, "no Mercury-mass planet keeps a hydrostatic moon");
     // …and the world's own census (the emit arm) is the 7-moon pin above — both arms live.
 }
@@ -2940,27 +3003,46 @@ fn the_potato_floor_rejects_sub_equilibrium_moons_and_the_count_law_still_ran() 
 /// own five-level ancestor chain + nothing else; its coord resolves the full lineage; its
 /// frame is the SAME total map arm every planet takes (a moon IS a planet — HR4's sharpest
 /// statement, they are literally the same kind).
+/// ★ A MOON IS THE STAR SYSTEM'S CHILD (the star system's physics, ruling B137 Q2): depth three, its planet its primary,
+/// never its realm parent — the star system authors where it is, and the planet's turning frame authors nothing.
 #[test]
-fn a_moon_is_a_planet_at_depth_four_scope_coord_and_frame() {
+fn a_moon_is_a_planet_at_depth_three_under_its_system_scope_coord_and_frame() {
     let cfg = test_world();
     let regions = realm_regions_for_config(0, &cfg);
+    let bodies = generate_system_forest(0, &cfg);
+    let moon_body = bodies
+        .iter()
+        .find(|b| is_moon(b))
+        .expect("THE world holds moons");
     let moon = regions
         .iter()
-        .find(|r| {
-            matches!(r.realm, RealmId::Planet(_))
-                && r.parent.is_some_and(|p| matches!(p, RealmId::Planet(_)))
-        })
-        .expect("THE world holds moons");
+        .find(|r| r.realm == moon_body.realm)
+        .expect("a moon is a region");
+    let Placement::Satellite { primary, .. } = moon_body.placement else {
+        unreachable!("found as a satellite")
+    };
+    let planet = regions
+        .iter()
+        .find(|r| r.realm == primary)
+        .expect("its planet is a region");
+    assert!(
+        matches!(moon.parent, Some(RealmId::System(_))),
+        "the star system authors the moon"
+    );
+    assert_eq!(
+        moon.parent, planet.parent,
+        "the moon and its planet are siblings"
+    );
     // Scope: ancestors ∪ direct children — a moon shard evaluates exactly its chain.
     let scope = vd_core::worldgen::neighbourhood_scope(
         &regions,
         &std::collections::BTreeSet::from([moon.realm]),
     );
-    assert_eq!(scope.len(), 5, "universe, galaxy, system, planet, moon");
-    // Coord: the full root-rooted five-level lineage (depth 4).
+    assert_eq!(scope.len(), 4, "universe, galaxy, system, moon");
+    // Coord: the full root-rooted four-level lineage (depth 3).
     let coord =
         vd_core::worldgen::coord_of_realm(&regions, moon.realm).expect("a moon's lineage resolves");
-    assert_eq!(coord.path().levels().len(), 5);
+    assert_eq!(coord.path().levels().len(), 4);
     // Frame: the SAME one-field lift every planet takes — nothing can tell them apart.
     assert_eq!(
         moon.frame,
@@ -3153,7 +3235,10 @@ fn the_ranking_weights_are_absent_from_the_one_config() {
 fn worst_hop_excursion_is_the_offset_for_a_static_and_the_apoapsis_for_a_mover() {
     // Static: the authored offset's magnitude, exactly.
     assert_eq!(
-        worst_hop_excursion_m(&Placement::StaticOffset(DVec3::new(3.0, 0.0, 4.0))),
+        worst_hop_excursion_m(
+            &Placement::StaticOffset(DVec3::new(3.0, 0.0, 4.0)),
+            &std::collections::BTreeMap::new()
+        ),
         5.0
     );
     // Mover: THE one closed-form worst-instant accessor — never a re-derived `a·(1+e)` beside it.
@@ -3163,9 +3248,25 @@ fn worst_hop_excursion_is_the_offset_for_a_static_and_the_apoapsis_for_a_mover()
         .find(|b| matches!(b.placement, Placement::Orbital(_)))
         .expect("THE world has orbital movers");
     let elements = orbital_of(mover.placement).expect("a mover is Orbital");
+    let by_id: std::collections::BTreeMap<RealmId, &GeneratedBody> =
+        bodies.iter().map(|b| (b.realm, b)).collect();
     assert_eq!(
-        worst_hop_excursion_m(&mover.placement),
+        worst_hop_excursion_m(&mover.placement, &by_id),
         Motion::Kepler(elements).max_excursion_m(Tier::Fine)
+    );
+    // ★ A SATELLITE (ruling B137 Q2): its primary's hop and its own apoapsis, in line.
+    let moon = bodies
+        .iter()
+        .find(|b| matches!(b.placement, Placement::Satellite { .. }))
+        .expect("THE world has moons");
+    let Placement::Satellite { primary, orbit } = moon.placement else {
+        unreachable!("found as a satellite")
+    };
+    let planet = orbital_of(by_id[&primary].placement).expect("a moon's primary orbits");
+    assert_eq!(
+        worst_hop_excursion_m(&moon.placement, &by_id),
+        Motion::Kepler(planet).max_excursion_m(Tier::Fine)
+            + Motion::Kepler(orbit).max_excursion_m(Tier::Fine)
     );
 }
 
@@ -3275,7 +3376,7 @@ fn world_geometry_is_true_size_and_the_ladder_is_luminosity_anchored() {
         * crate::taxonomy::AU_M;
     let smas: Vec<f64> = bodies
         .iter()
-        .filter(|b| b.parent == Some(SYSTEM_A) && matches!(b.realm, RealmId::Planet(_)))
+        .filter(|b| b.parent == Some(SYSTEM_A) && is_planet(b))
         .map(|b| orbital_of(b.placement).expect("a planet is Orbital").sma)
         .collect();
     assert_eq!(smas.len(), 9);
@@ -3377,10 +3478,7 @@ fn generate_system_forest_emits_the_ambient_forest_plus_n_orbital_planets() {
     let n_sys = systems_in(&test_visual());
     // 2 ambient + per system: itself + its planets + its STAR (T2) + the census moons (T3
     // — the MEASURED 7, pinned exactly by `g_moon_census…`).
-    let moons = bodies
-        .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        .count();
+    let moons = bodies.iter().filter(|b| is_moon(b)).count();
     assert_eq!(
         bodies.len(),
         2 + n_sys * (1 + world_n_planets() as usize + 1) + moons
@@ -3410,9 +3508,7 @@ fn generate_system_forest_emits_the_ambient_forest_plus_n_orbital_planets() {
     // Planet-kind under a planet (T3); nothing else in the plain world.
     let planet_ids: std::collections::BTreeSet<RealmId> = bodies
         .iter()
-        .filter(|b| {
-            matches!(b.realm, RealmId::Planet(_)) && b.parent.is_some_and(|p| systems.contains(&p))
-        })
+        .filter(|b| is_planet(b) && b.parent.is_some_and(|p| systems.contains(&p)))
         .map(|b| b.realm)
         .collect();
     for b in bodies.iter().skip(2) {
@@ -3425,10 +3521,18 @@ fn generate_system_forest_emits_the_ambient_forest_plus_n_orbital_planets() {
         } else if planet_ids.contains(&b.realm) {
             assert!(orbital_of(b.placement).is_some());
         } else {
-            // A MOON: Planet-kind, parented to a planet, orbiting it.
+            // A MOON: Planet-kind, the star system's child, a satellite of one of its planets (ruling B137 Q2).
             assert!(matches!(b.realm, RealmId::Planet(_)));
-            assert!(planet_ids.contains(&b.parent.expect("a moon has a planet")));
-            assert!(orbital_of(b.placement).is_some());
+            assert!(systems.contains(&b.parent.expect("a moon has a system")));
+            let Placement::Satellite { primary, .. } = b.placement else {
+                panic!("a moon is a satellite: {b:?}")
+            };
+            assert!(planet_ids.contains(&primary));
+            assert_eq!(
+                orbital_of(b.placement),
+                None,
+                "a moon orbits its planet, not its system's origin"
+            );
         }
     }
 }
@@ -3465,7 +3569,7 @@ fn a_galaxy_of_several_systems_gives_each_its_own_seed_place_and_planets() {
     for sys in &systems {
         let mine = bodies
             .iter()
-            .filter(|b| b.parent == Some(sys.realm) && matches!(b.realm, RealmId::Planet(_)))
+            .filter(|b| b.parent == Some(sys.realm) && is_planet(b))
             .count();
         assert_eq!(
             mine,
@@ -3482,9 +3586,7 @@ fn a_galaxy_of_several_systems_gives_each_its_own_seed_place_and_planets() {
     }
     let planets: std::collections::BTreeSet<_> = bodies
         .iter()
-        .filter(|b| {
-            b.parent.is_some_and(|p| ids.contains(&p)) && matches!(b.realm, RealmId::Planet(_))
-        })
+        .filter(|b| b.parent.is_some_and(|p| ids.contains(&p)) && is_planet(b))
         .map(|b| b.realm)
         .collect();
     assert_eq!(
@@ -3498,12 +3600,7 @@ fn a_galaxy_of_several_systems_gives_each_its_own_seed_place_and_planets() {
     // seed-DEPENDENT by design (T3: the count follows each star's drawn ladder and each
     // planet's drawn mass through the potato floor), so the structural comparison counts
     // the non-moon prefix kinds.
-    let non_moon = |forest: &[GeneratedBody]| {
-        forest
-            .iter()
-            .filter(|b| !b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-            .count()
-    };
+    let non_moon = |forest: &[GeneratedBody]| forest.iter().filter(|b| !is_moon(b)).count();
     let other = generate_system_forest(99, &cfg);
     assert_eq!(
         non_moon(&other),
@@ -3622,12 +3719,9 @@ fn the_sibling_fence_declines_to_judge_orbits_rather_than_guessing() {
     let bodies = generate_system_forest(0, &cfg);
     let orbiting = bodies
         .iter()
-        .filter(|b| orbital_of(b.placement).is_some())
+        .filter(|b| own_orbit_of(b.placement).is_some())
         .count();
-    let moons = bodies
-        .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        .count();
+    let moons = bodies.iter().filter(|b| is_moon(b)).count();
     assert_eq!(
         orbiting,
         (world_system_count() * world_n_planets()) as usize + moons,
@@ -3752,7 +3846,11 @@ fn realm_regions_for_config_gives_each_moving_planet_a_zero_center() {
         .zip(&regions)
         .filter(|(b, _)| matches!(b.realm, RealmId::Planet(_)))
     {
-        assert!(orbital_of(body.placement).is_some(), "a planet is Orbital");
+        // A planet's orbit, or a moon's about its planet (ruling B137 Q2) — both authored live.
+        assert!(
+            own_orbit_of(body.placement).is_some(),
+            "a planet or moon orbits"
+        );
         assert_eq!(region.center.in_parents_frame().cell(), glam::I64Vec3::ZERO);
         assert_eq!(region.center.in_parents_frame().offset(), DVec3::ZERO);
     }
@@ -3773,7 +3871,10 @@ fn a_moving_planet_soi_is_centered_on_its_live_position_not_double_counted() {
     use vd_core::pose::StampedPose;
     let config = test_visual();
     let regions = realm_regions_for_config(0, &config);
-    let movers = moving_children_for_config(0, &config, SYSTEM_A);
+    let movers: Vec<(RealmId, OrbitalElements)> = moving_children_for_config(0, &config, SYSTEM_A)
+        .iter()
+        .filter_map(|(realm, m)| m.kepler_elements().map(|el| (*realm, el)))
+        .collect();
     let (realm, elements) = movers
         .iter()
         .min_by(|a, b| {
@@ -3843,14 +3944,55 @@ fn a_moving_planet_soi_is_centered_on_its_live_position_not_double_counted() {
 fn moving_children_for_config_lists_every_planet_as_a_mover() {
     let config = test_visual();
     let movers = moving_children_for_config(0, &config, SYSTEM_A);
-    assert_eq!(movers.len(), world_n_planets() as usize);
+    // ★ THE PLANETS, AND THE MOONS THE STAR SYSTEM AUTHORS (ruling B137 Q2): every planet is a Kepler mover, every moon
+    // a satellite of one of them.
+    let planets: Vec<&(RealmId, Motion)> = movers
+        .iter()
+        .filter(|(_, m)| m.kepler_elements().is_some())
+        .collect();
+    assert_eq!(planets.len(), world_n_planets() as usize);
     // Each mover pairs the planet realm with its exact elements (the FIRST non-empty roster —
     // the orbital_of Some-arm + moving_children filter-true in a live path).
     let bodies = generate_system_forest(0, &config);
-    for (body, mover) in bodies.iter().skip(3).zip(&movers) {
+    for (body, mover) in bodies.iter().skip(3).zip(&planets) {
         assert_eq!(mover.0, body.realm);
-        assert_eq!(Some(mover.1), orbital_of(body.placement));
+        assert_eq!(mover.1.kepler_elements(), orbital_of(body.placement));
     }
+    for (realm, mover) in movers.iter().filter(|(_, m)| m.kepler_elements().is_none()) {
+        let moon = bodies
+            .iter()
+            .find(|b| b.realm == *realm)
+            .expect("a mover is a body");
+        let Placement::Satellite { primary, orbit } = moon.placement else {
+            panic!("a mover that is not a planet is a moon: {moon:?}")
+        };
+        let planet = bodies
+            .iter()
+            .find(|b| b.realm == primary)
+            .expect("its planet");
+        assert_eq!(
+            *path_of(mover),
+            Motion::Satellite {
+                about: primary,
+                primary: std::sync::Arc::new(Motion::Kepler(
+                    orbital_of(planet.placement).expect("a planet orbits")
+                )),
+                orbit
+            }
+        );
+    }
+    // ★ EVERY PLANET AND MOON TURNS (rulings B136, B140): by the spin its charter states, about its own path.
+    for (_, mover) in &movers {
+        path_of(mover);
+    }
+}
+
+/// A turning mover's path (rulings B136 and B140: every body with a charter turns) — panics on one that does not turn.
+fn path_of(mover: &Motion) -> &Motion {
+    let Motion::Turning { path, .. } = mover else {
+        panic!("every planet and moon turns: {mover:?}")
+    };
+    path
 }
 
 #[test]
@@ -3897,7 +4039,8 @@ fn generate_system_forest_is_deterministic_and_in_domain() {
             .iter()
             .filter(|b| matches!(b.realm, RealmId::Planet(_)))
         {
-            let e = orbital_of(body.placement).expect("a planet is Orbital");
+            // A planet's orbit, or a moon's about its planet (ruling B137 Q2).
+            let e = own_orbit_of(body.placement).expect("a planet or moon orbits");
             assert!(e.ecc >= 0.0);
             assert!(e.ecc <= KEPLER_ECC_MAX);
             assert!(e.inclination >= 0.0);
@@ -3933,7 +4076,7 @@ fn the_worlds_orbits_are_real_kepler_around_the_real_drawn_star_mass() {
     let day_s = 86_400.0;
     let mut periods: Vec<f64> = bodies
         .iter()
-        .filter(|b| b.parent == Some(SYSTEM_A) && matches!(b.realm, RealmId::Planet(_)))
+        .filter(|b| b.parent == Some(SYSTEM_A) && is_planet(b))
         .map(|b| orbital_of(b.placement).expect("a planet is Orbital"))
         .inspect(|el| {
             assert_eq!(el.central_mass, star.mass_msun * crate::taxonomy::M_SUN_KG);
@@ -3967,7 +4110,7 @@ fn true_size_containment_and_sibling_annulus_non_overlap() {
         let ecc_cap = test_visual().planet.ecc_cap;
         for p in bodies
             .iter()
-            .filter(|b| b.parent == Some(sys.realm) && matches!(b.realm, RealmId::Planet(_)))
+            .filter(|b| b.parent == Some(sys.realm) && is_planet(b))
         {
             let el = orbital_of(p.placement).expect("a planet is Orbital");
             let apo = el.sma * (1.0 + ecc_cap);
@@ -3982,7 +4125,7 @@ fn true_size_containment_and_sibling_annulus_non_overlap() {
         // shell) never touch — provable at every instant for every seed (§3.3.4).
         let mut rungs: Vec<(f64, f64)> = bodies
             .iter()
-            .filter(|b| b.parent == Some(sys.realm) && matches!(b.realm, RealmId::Planet(_)))
+            .filter(|b| b.parent == Some(sys.realm) && is_planet(b))
             .map(|p| {
                 let el = orbital_of(p.placement).expect("Orbital");
                 (el.sma, p.shape.finite_extent())
@@ -4015,10 +4158,7 @@ fn walk_path_is_untouched_and_visual_planet_ids_are_distinct() {
     // EVERY planet of EVERY star, not just one star's — the salt/index avalanche must keep them
     // distinct ACROSS systems too, or two stars would quietly claim the same planet realm.
     let forest = visual_forest();
-    let moons = forest
-        .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        .count();
+    let moons = forest.iter().filter(|b| is_moon(b)).count();
     let ids: Vec<RealmId> = forest
         .iter()
         .filter(|b| matches!(b.realm, RealmId::Planet(_)))
@@ -4378,10 +4518,7 @@ fn the_worlds_systems_draw_their_pinned_photometrics() {
         .filter(|(realm, _)| matches!(realm, RealmId::Planet(_)))
         .collect();
     let world_bodies = generate_system_forest(0, &cfg);
-    let moons_n = world_bodies
-        .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        .count();
+    let moons_n = world_bodies.iter().filter(|b| is_moon(b)).count();
     // The COHERENCE check counts every system of the world; `draws` above is a bounded SAMPLE of the
     // stellar goldens and must not be mistaken for the census.
     assert_eq!(
@@ -4397,32 +4534,24 @@ fn the_worlds_systems_draw_their_pinned_photometrics() {
             .find(|r| r.realm == *realm)
             .expect("a drawn planet is a region of THE world");
         // A MOON's illuminating geometry (T3): the star is still the illuminator and the
-        // DILUTION DISTANCE is its parent PLANET's orbit — resolve the star through the
-        // grandparent and the distance through the parent's own elements.
+        // DILUTION DISTANCE is its PLANET's orbit — the star system authors the moon (ruling B137 Q2), so its parent is
+        // the system and its planet is the satellite's primary.
         let parent = region.parent.expect("parented");
-        let (illuminating_system, dilution_sma_m) = match parent {
-            RealmId::Planet(_) => {
-                let grandparent = world_bodies
-                    .iter()
-                    .find(|b| b.realm == parent)
-                    .and_then(|b| b.parent)
-                    .expect("a moon's planet nests in a system");
-                let planet_el = moving_children_for_config(0, &cfg, grandparent)
-                    .into_iter()
-                    .find(|(child, _)| *child == parent)
-                    .map(|(_, el)| el)
-                    .expect("the moon's planet orbits its system");
-                (grandparent, planet_el.sma)
+        let mover = moving_children_for_config(0, &cfg, parent)
+            .into_iter()
+            .find(|(child, _)| *child == *realm)
+            .map(|(_, m)| m)
+            .expect("a planet or moon of THE world moves");
+        let dilution_sma_m = match path_of(&mover) {
+            Motion::Satellite { primary, .. } => {
+                primary
+                    .kepler_elements()
+                    .expect("a moon's planet orbits")
+                    .sma
             }
-            _ => (
-                parent,
-                moving_children_for_config(0, &cfg, parent)
-                    .into_iter()
-                    .find(|(child, _)| *child == *realm)
-                    .map(|(_, el)| el.sma)
-                    .expect("a planet of THE world orbits"),
-            ),
+            other => other.kepler_elements().expect("a planet orbits").sma,
         };
+        let illuminating_system = parent;
         let star = systems
             .iter()
             .find(|(sys, _)| *sys == illuminating_system)
@@ -4472,7 +4601,7 @@ fn the_marker_datum_frames_the_pinned_draw_through_the_one_shared_codec() {
     let draws = system_photometrics_for_config(0, &cfg);
     let moons = generate_system_forest(0, &cfg)
         .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
+        .filter(|b| is_moon(b))
         .count();
     // DERIVED: the two `3`s were a retired census. Per system: itself, its star child, and one
     // reflector per planet — plus every moon's.
@@ -4582,19 +4711,9 @@ fn the_photometric_draw_is_deterministic_and_dynamics_blind() {
         expected.push(RealmId::Star(child_seed(s, STAR_SALT, 0)));
         // T3: then the census MOONS, planet order then rung order — read from the forest
         // (the emission is potato-gated, so the roster states what actually exists).
-        for b in world
-            .bodies
-            .iter()
-            .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
-        {
-            let parent = b.parent.expect("a moon has a planet");
-            let in_this_system = world
-                .bodies
-                .iter()
-                .find(|q| q.realm == parent)
-                .and_then(|q| q.parent)
-                == Some(RealmId::System(s));
-            if in_this_system {
+        // The star system authors them (ruling B137 Q2), so a moon's parent IS the system.
+        for b in world.bodies.iter().filter(|b| is_moon(b)) {
+            if b.parent == Some(RealmId::System(s)) {
                 expected.push(b.realm);
             }
         }
@@ -4606,7 +4725,7 @@ fn the_photometric_draw_is_deterministic_and_dynamics_blind() {
     let moons: std::collections::BTreeSet<RealmId> = world
         .bodies
         .iter()
-        .filter(|b| b.parent.is_some_and(|p| matches!(p, RealmId::Planet(_))))
+        .filter(|b| is_moon(b))
         .map(|b| b.realm)
         .collect();
     let without_new: Vec<RealmId> = starred
@@ -4846,11 +4965,7 @@ fn the_earth_like_sweep_skips_an_orphan_and_a_starless_chain() {
     // the moon arm it exists to drive.
     let host = world
         .iter()
-        .find(|b| {
-            matches!(b.realm, RealmId::Planet(_))
-                && b.realm != body.realm
-                && b.parent == Some(earthlike[0].system)
-        })
+        .find(|b| is_planet(b) && b.realm != body.realm && b.parent == Some(earthlike[0].system))
         .copied()
         .expect("the candidate's own system holds another planet");
     let system_row = world
@@ -4961,8 +5076,10 @@ fn the_moon_ladder_mints_nothing_when_the_first_rung_would_breach_the_soi() {
     // edge, so the disc-edge break cannot pre-empt the clearance clamp under test.
     let hosts: std::collections::BTreeSet<RealmId> = world
         .iter()
-        .filter(|b| matches!(b.parent, Some(RealmId::Planet(_))))
-        .filter_map(|b| b.parent)
+        .filter_map(|b| match b.placement {
+            Placement::Satellite { primary, .. } => Some(primary),
+            _ => None,
+        })
         .collect();
     let host = world
         .iter()
@@ -4989,22 +5106,28 @@ fn the_moon_ladder_mints_nothing_when_the_first_rung_would_breach_the_soi() {
     pinched.shape = Boundary::Shell { r: pinched_shell_m };
     let realm = pinched.realm;
     let mut bodies = vec![pinched];
-    let minted = append_moons(
+    let room_m = append_moons(
         &mut bodies,
         &cfg,
         0,
         7,
+        RealmId::System(7),
         &star,
-        realm,
-        // The moon stream's own salt — any seed states the same clamp; the clamp is
-        // geometry, not chance.
-        12_345,
-        sma_m,
-        taxon.mass_kg,
-        0.3,
-        pinched_shell_m,
+        &MoonHost {
+            realm,
+            // The moon stream's own salt — any seed states the same clamp; the clamp is
+            // geometry, not chance.
+            seed: 12_345,
+            sma_m,
+            mass_kg: taxon.mass_kg,
+            albedo_u01: 0.3,
+            soi_m: pinched_shell_m,
+            radius_m: taxon.radius_m,
+            ix: 0,
+        },
     );
-    assert_eq!(minted, 0);
+    // No moon minted: the room is unbounded and nothing was appended.
+    assert_eq!(room_m, f64::INFINITY);
     assert_eq!(bodies.len(), 1);
 }
 
@@ -5589,8 +5712,13 @@ fn sizing_the_bands_does_not_coarsen_the_child_lookup() {
     // 664 worlds. A wider sweep reaches a system whose children cluster slightly more tightly than
     // any of the first 284 did. The claim this test actually makes is the BEFORE/AFTER equality above,
     // and that is untouched: max 13 both ways, mean 7.3797 both ways, to the last digit.
+    //
+    // ★ RE-BASED AGAIN 13 → 68 (the star system's physics, ruling B137 Q2), for the same stated cause: the star system
+    // now authors its planets' MOONS, so a system's children are its planets, its star AND every moon; every mover's
+    // centre is zero here (its place is the book's), so they all share the cell. The BEFORE/AFTER equality above holds
+    // to the last digit (max 68 both ways, mean 14.9537 both ways); the shipped lookup indexes only fixed children.
     assert_eq!(
-        worst_candidates, 13,
+        worst_candidates, 68,
         "the widest lookup answer moved. It is set by how tightly a system's children cluster relative \
          to its own size, NOT by the band — the equality above is what proves that"
     );
@@ -7568,5 +7696,80 @@ fn body_facts_reads_the_lit_chain_and_refuses_what_it_cannot_name() {
     assert_eq!(
         census::body_facts_in_subtree(HOME_SEED, &config, &held, &lineage, RealmId::Planet(1)),
         None
+    );
+}
+
+/// DIAGNOSTIC (the star system's physics, step 3; rulings B137 Q2, B138): over THE world, every moon against its planet —
+/// how many orbit under their planet's surface (zero since B138), and every moon-holding planet's realm against its own
+/// ground (its bound ends inside its moons, B137 Q2, and must still lie beyond its surface).
+#[test]
+#[ignore = "diagnostic: counts the moons inside their planet and the planets' room inside their moons"]
+fn diag_moons_inside_their_planet() {
+    let config = UniverseConfig::world(15.0, 0.05);
+    let bodies = system_forest_cached(HOME_SEED, &config);
+    let by_realm: std::collections::BTreeMap<RealmId, &GeneratedBody> =
+        bodies.iter().map(|b| (b.realm, b)).collect();
+    let (mut moons, mut inside) = (0u64, 0u64);
+    let mut hosts = std::collections::BTreeSet::new();
+    let mut worst = 0.0_f64;
+    for b in bodies.iter().filter(|b| is_moon(b)) {
+        let planet = by_realm[&primary_of(b).expect("a moon orbits a planet")];
+        let (Some(orbit), Some(Boundary::Shell { r: surface })) =
+            (own_orbit_of(b.placement), planet.look)
+        else {
+            continue;
+        };
+        moons += 1;
+        hosts.insert(planet.realm);
+        let periapsis = orbit.sma * (1.0 - orbit.ecc);
+        if periapsis < surface {
+            inside += 1;
+            worst = worst.max(surface / periapsis);
+        }
+    }
+    let (mut tightest, mut median) = (f64::INFINITY, Vec::new());
+    for host in &hosts {
+        let planet = by_realm[host];
+        let surface = planet.look.expect("a planet has a look").finite_extent();
+        let reach = planet.shape.finite_extent() / surface;
+        tightest = tightest.min(reach);
+        median.push(reach);
+    }
+    median.sort_by(f64::total_cmp);
+    // B138's REACH: every planet whose Roche radius (its moons' density by the frost line) lies under its surface has its
+    // ladder start at the surface instead — whether or not a rung of it fell inside.
+    let (mut edge_moved, mut planets) = (0u64, 0u64);
+    for p in bodies.iter().filter(|b| is_planet(b)) {
+        let (Some(taxon), Some(orbit), Some(system)) = (
+            p.taxon,
+            orbital_of(p.placement),
+            p.parent.and_then(|s| by_realm.get(&s)),
+        ) else {
+            continue;
+        };
+        let Some(star) = system.photometrics else {
+            continue;
+        };
+        planets += 1;
+        let frost_au =
+            crate::taxonomy::frost_line_radius_au(star.luma_lsun, config.planet.frost_coeff_au);
+        let rho = if orbit.sma / crate::taxonomy::AU_M < frost_au {
+            crate::taxonomy::RHO_ROCK_KGM3
+        } else {
+            crate::taxonomy::RHO_ICE_KGM3
+        };
+        if crate::taxonomy::roche_radius_m(taxon.mass_kg, rho) < taxon.radius_m {
+            edge_moved += 1;
+        }
+    }
+    println!(
+        "B138's reach: {edge_moved} of {planets} planets have their moon ladder start at their surface"
+    );
+    println!(
+        "THE world: {moons} moons on {} planets; {inside} moons with a periapsis under their planet's surface \
+         (deepest: the surface {worst:.2}x the periapsis); a moon-holding planet's realm reaches {tightest:.3} of its \
+         radius at the tightest, {:.2} at the median",
+        hosts.len(),
+        median.get(median.len() / 2).copied().unwrap_or(0.0)
     );
 }

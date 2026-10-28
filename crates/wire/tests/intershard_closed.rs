@@ -597,6 +597,28 @@ fn every_arm() -> Vec<InterShardFlow> {
             at: UniverseTick(25),
             felt: [0, -29_430_000, 0],
         }),
+        // The star system's physics (minor 42, B140): what a parent tells its child — its charter.
+        InterShardFlow::PlacementTold(vd_wire::intershard::PlacementTold {
+            child: demand_child_coord(),
+            parent_fence: Fence(4),
+            at: UniverseTick(26),
+            world: 0x2298,
+            told: vd_wire::intershard::Told::Charter { bag: vec![6, 1] },
+        }),
+        // Minor 43 (B137 Q3): the parent's live row for a running child.
+        InterShardFlow::PlacementTold(vd_wire::intershard::PlacementTold {
+            child: demand_child_coord(),
+            parent_fence: Fence(4),
+            at: UniverseTick(27),
+            world: 0x2298,
+            told: vd_wire::intershard::Told::Row(vd_wire::intershard::ToldRow {
+                origin_cell: [1, -2, 3],
+                origin: [4, 5, -6],
+                velocity: [29_780_000_000, 0, 0],
+                facing: [0, 0, 0, 1_073_741_824],
+                spin: [0, 0, 24_204_182],
+            }),
+        }),
     ]
 }
 
@@ -673,7 +695,8 @@ fn arm_tripwire(flow: &InterShardFlow) {
         | InterShardFlow::PeerLocate(_)
         | InterShardFlow::PeerLocated(_)
         | InterShardFlow::ReachStated(_)
-        | InterShardFlow::ChildFelt(_) => {}
+        | InterShardFlow::ChildFelt(_)
+        | InterShardFlow::PlacementTold(_) => {}
     }
 }
 
@@ -856,6 +879,8 @@ fn every_arm_encodes_its_declared_discriminant_index() {
             InterShardFlow::ReachStated(_) => 43,
             // The voxel wire plant (minor 31) holds 44 forever.
             InterShardFlow::ChildFelt(_) => 44,
+            // The star system's physics (minor 42) holds 45 forever.
+            InterShardFlow::PlacementTold(_) => 45,
         }
     }
     // Every fixture's real leading byte matches its declared index (all indices < 128, so the
@@ -868,9 +893,9 @@ fn every_arm_encodes_its_declared_discriminant_index() {
     }
     // …and the fixture set spans the WHOLE contiguous index space, so a missing fixture (or a
     // gap postcard would assign past a deleted arm) cannot pass vacuously.
-    assert_eq!(seen.len(), 45);
+    assert_eq!(seen.len(), 46);
     assert_eq!(seen.first().copied(), Some(0));
-    assert_eq!(seen.last().copied(), Some(44));
+    assert_eq!(seen.last().copied(), Some(45));
 }
 
 /// THE TOMBSTONE GOLDEN SET — the discriminants no producer may ever fill again, stated as data.
@@ -913,6 +938,7 @@ fn the_tombstoned_discriminants_are_exactly_this_golden_set() {
             | InterShardFlow::PeerLocated(_)
             | InterShardFlow::ReachStated(_)
             | InterShardFlow::ChildFelt(_)
+            | InterShardFlow::PlacementTold(_)
             | InterShardFlow::ChildFacts(_)
             | InterShardFlow::Ghost(_)
             | InterShardFlow::Transfer(_)
@@ -983,6 +1009,9 @@ fn no_living_inter_shard_payload_carries_a_realm_placement_or_a_centre() {
         "RealmShape",
         "RealmSnap", // also catches `RealmSnapshotDatagram`
         "FramePlacement",
+        // ★ What a parent TELLS a child about itself (B136–B140): its charter (its spin, its orbit, its light) and,
+        // with its consumer, its placement — carried by the downward statement alone.
+        "Told",
     ];
     /// Field NAMES that smuggle the same thing past the type check — the opaque
     /// already-serialized datagram the two deleted relay lanes carried, and any centre.
@@ -990,9 +1019,9 @@ fn no_living_inter_shard_payload_carries_a_realm_placement_or_a_centre() {
     // ★ SL1 CLAUSE 3 (owner reversal 2026-08-24; re-pointed 2026-09-05): a parent MAY state a
     // placement DOWN one hop; a child NEVER states its own. So a living arm may carry a placement
     // only if it is the downward statement named in core's vocabulary — none exists yet, so the
-    // set is empty and every placement-carrying living arm is an offender. When `PlacementTold`
-    // lands it joins this set (and ONLY it), and the scan keeps refusing every other arm.
-    const DOWNWARD_STATEMENTS: &[&str] = &[];
+    // set is empty and every placement-carrying living arm is an offender. `PlacementTold` landed (the star system's
+    // physics, B140) and joins this set (and ONLY it); the scan keeps refusing every other arm.
+    const DOWNWARD_STATEMENTS: &[&str] = &["PlacementTold"];
     /// The payload structs whose lane is DELETED. They still declare placement fields — that is
     /// the point of a tombstone (the shape stays pinned) — and they are also this test's proof
     /// that the scan below can fail.

@@ -385,7 +385,21 @@ pub const PROTO_MAJOR: u16 = 1;
 /// its wet share, water level and wet floor, folded from its finished 128 m tiles) in parts of at most 32 KiB, late and
 /// unannounced by the head. APPENDED, so the floor does not move: a gateway sends it only to a session that negotiated
 /// 41, and an older client keeps the 8 km lakes far away.
-pub const PROTO_MINOR: u16 = 41;
+/// **42** — THE STAR SYSTEM STATES ITS CHILDREN'S CHARTERS (owner-approved 2026-10-27 under SL6, rulings B139 and B140:
+/// "Parent states it", "Parent computes it all"): a new `InterShardFlow::PlacementTold` (disc 45, APPENDED) — what a parent
+/// tells a direct child about itself, today its whole charter (`Told::Charter`), re-stated on every head read — and a
+/// new `BodyStmt::Charter` (index 2, APPENDED) on the window body lane, the parent's statement of a direct child's
+/// charter, which the gateway splices into the child's own look bag when it composes. Mesh-only: the composed bag a
+/// client reads is byte for byte the bag a realm stating its own charter used to produce, so the floor does not move.
+/// **43** — THE LIVE TOLD ROW (owner-approved 2026-10-27 under SL6, ruling B137 Q3): `Told::Row` (APPENDED to the told
+/// statement of minor 42) — the row a parent authored for a running child, per tick, on integer grids; its first
+/// consumer is the turning frame's terms (B137 Q1). Mesh-only, so the floor does not move.
+/// **44** — THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1: "Yes, approve WA1"): a new
+/// `BulkMsg::WeatherStatement` (disc 10) — the storm systems alive on a realm's body at one weather step, in the body's
+/// own units — and a new `GatewayToShard::WeatherWant` (disc 9), the gateway's once-a-beat ask for the newer statement
+/// of a drawn realm with air. APPENDED, so the floor does not move: a gateway relays a statement only to a session that
+/// negotiated 44, and an older client draws no live weather.
+pub const PROTO_MINOR: u16 = 44;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -572,9 +586,10 @@ mod tests {
         );
         // The refusal SENTENCE distinguishes the two causes; reported identically they send an operator
         // hunting a version generation mismatch when the real answer is "your client is stale".
+        // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36.
         assert_eq!(
             ours.refusal_reason(below),
-            "protocol minor below the floor (36): the scene is server-composed from v1.36"
+            "protocol minor below the floor (40): the scene is server-composed from v1.40"
         );
         assert_eq!(
             ours.refusal_reason(ProtoVersion::speaking(PROTO_MAJOR + 1, PROTO_MINOR)),
@@ -651,8 +666,13 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 39,
-            "minor 39 is THE FINE TILES HELD (owner-approved 2026-10-11 under SL6, ruling B81 Q3): FineHeld (disc 9) on ClientControlMsg, the finest level of each fine tile the client holds, appended, the floor unmoved; \
+            PROTO_MINOR, 44,
+            "minor 44 is THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1): WeatherStatement (disc 10) on BulkMsg and WeatherWant (disc 9) on GatewayToShard, appended, the floor unmoved; \
+             minor 43 is THE LIVE TOLD ROW (owner-approved 2026-10-27 under SL6, ruling B137 Q3): Told::Row appended to PlacementTold, the parent's authored row per tick to a running child, mesh-only, the floor unmoved; \
+             minor 42 is THE STAR SYSTEM STATES ITS CHILDREN'S CHARTERS (owner-approved 2026-10-27 under SL6, rulings B139 and B140): PlacementTold (disc 45) on InterShardFlow and BodyStmt::Charter (index 2) on the window body lane, appended and mesh-only, the floor unmoved; \
+             minor 41 is THE FAR LAKES (owner-approved 2026-10-19 under SL6, ruling B116 part 2): ArtifactLakes (disc 9) on BulkMsg, appended, the floor unmoved; \
+             minor 40 is THE SEA'S WIND (owner-approved 2026-10-17 under SL6, rulings B107 and B109): ArtifactHead carries wind_parts and ArtifactWind (disc 8) ships the climate cells' wind, a field append, the floor at 40; \
+             minor 39 is THE FINE TILES HELD (owner-approved 2026-10-11 under SL6, ruling B81 Q3): FineHeld (disc 9) on ClientControlMsg, the finest level of each fine tile the client holds, appended, the floor unmoved; \
              minor 38 is THE FINE TILES' LEVELS (owner-approved 2026-10-12, ruling B86 item 3): a FineTilePart's record carries a range of a tile's levels, the variant's shape unchanged, fine parts relayed only at 38, the floor unmoved; \
              minor 37 is THE FINE TILES (owner-approved 2026-10-11 under SL6, ruling B81 Q3): FineTilePart (disc 7) on BulkMsg, one part of one finished fine tile with its level and key, appended, the floor unmoved; \
              minor 36 is THE DRAWN GROUND'S RANGE (owner-approved 2026-10-05 under SL6, ruling B55): ArtifactHead carries low_m and high_m, a field append, the floor at 36; \
@@ -754,8 +774,10 @@ mod tests {
              minor 2 OwnEntity, minor 1 UniverseRate"
         );
         assert_eq!(
-            PROTO_MINOR_FLOOR, 36,
-            "the floor tracks the last break a peer cannot be served across, and minor 36 IS one \
+            PROTO_MINOR_FLOOR, 40,
+            "the floor tracks the last break a peer cannot be served across, and minor 40 IS one \
+             (owner-approved 2026-10-17, ruling B109): ArtifactHead gained wind_parts in place, so a \
+             minor-39 peer mis-frames the head. Minor 36 was one of the same kind \
              (owner-approved 2026-10-05, ruling B55): ArtifactHead gained low_m and high_m in place, so a \
              minor-35 peer mis-frames the head. Minor 34 was one of the same kind \
              (owner-approved 2026-09-22, ruling W10): ArtifactHead gained coast_parts in place, so a \
@@ -774,7 +796,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.39");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.44");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

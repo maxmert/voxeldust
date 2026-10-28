@@ -143,6 +143,9 @@ pub struct ClientState {
     /// ★ THE ARTIFACTS (slice 8c stage C4c): the receiver of every realm's head, pyramid and
     /// tiles, whose book the render snapshot shares by pointer.
     artifacts: ArtifactReceiver,
+    /// ★ THE WEATHER BOOK (ruling B147 WA1): each drawn planet's last two weather statements, drawn one back — by pointer,
+    /// replaced copy-on-write as a statement lands, so a snapshot's clone is a pointer bump.
+    weather: Arc<crate::weather_book::WeatherBook>,
     /// THE STATEMENTS WAITING TO GO OUT (slice 8c stage C4c): the realms whose pyramid became
     /// whole, with the digest held, each stated once as `ArtifactHeld` on the next send.
     pending_artifact_held: Vec<(vd_core::pose::RealmId, [u64; 2])>,
@@ -202,6 +205,7 @@ impl ClientState {
             sky: crate::star_sky::StarSky::default(),
             pending_sky_held: None,
             artifacts: ArtifactReceiver::default(),
+            weather: Arc::default(),
             pending_artifact_held: Vec::new(),
             fine_held_sent: 0,
             sky_draw: None,
@@ -435,6 +439,10 @@ impl ClientState {
             // the shard stops shipping those parts to this session.
             ServerControlMsg::ArtifactPart { bytes } => {
                 match postcard::from_bytes::<BulkMsg>(&bytes) {
+                    // ★ A WEATHER STATEMENT (ruling B147 WA1) rides the same relay: it goes to the weather book.
+                    Ok(BulkMsg::WeatherStatement(statement)) => {
+                        let _ = Arc::make_mut(&mut self.weather).accept(statement);
+                    }
                     Ok(msg) => {
                         // ★ THE ARTIFACT IS WHOLE when the pyramid AND the coast mask are here
                         // (2026-09-22, ruling W10): either the last pyramid part or the last coast
@@ -538,6 +546,12 @@ impl ClientState {
     #[must_use]
     pub fn artifacts(&self) -> &ArtifactReceiver {
         &self.artifacts
+    }
+
+    /// The weather book (ruling B147 WA1).
+    #[must_use]
+    pub fn weather(&self) -> &crate::weather_book::WeatherBook {
+        &self.weather
     }
 
     fn state_sky_held(&mut self, generation: u64) {
@@ -878,6 +892,8 @@ impl ClientState {
         .with_sky(self.sky_draw.clone())
         // The artifact book, by pointer (slice 8c stage C4c).
         .with_artifacts(self.artifacts.book())
+        // The weather book, by pointer (ruling B147 WA1).
+        .with_weather(Arc::clone(&self.weather))
         .with_origin(self.origin)
         // Where the galaxy is, as last stated — the one thing that places the sky (2026-09-02).
         .with_sky_anchor(self.sky_anchor)
@@ -1012,6 +1028,19 @@ impl ClientState {
                 .origin
                 .map(|o| (format!("{o:?}"), self.realm_view.epoch())),
             // THE SKY (S11) — the whole catalogue this client holds, or nothing while it is partial.
+            // ★ B147 WA1 — the weather the client holds: each realm's newest statement.
+            weather: self
+                .weather
+                .newest_all()
+                .map(|w| vd_devproto::state::DevWeather {
+                    realm: format!("{:?}", w.realm),
+                    generation: w.generation,
+                    step: w.step,
+                    at: w.at.0,
+                    systems: w.systems.len() as u64,
+                    lows: w.systems.iter().filter(|s| s.is_low()).count() as u64,
+                })
+                .collect(),
             artifacts: vd_devproto::state::DevArtifacts {
                 realms: self.artifacts.book().len() as u64,
                 whole: self
@@ -1582,6 +1611,38 @@ mod tests {
     /// the pyramid whole and the client states `ArtifactHeld` once on the next send, a tile lands,
     /// a torn part is a decode error, the render snapshot shares the book, the dev state counts
     /// it, and a realm that leaves the drawn set takes its artifact with it.
+    #[test]
+    fn a_weather_statement_on_the_artifact_relay_goes_to_the_weather_book() {
+        let realm = vd_core::pose::RealmId::Planet(7);
+        let statement = vd_wire::channels::WeatherStatement {
+            realm,
+            generation: 1,
+            step: 4,
+            at: vd_core::UniverseTick(40),
+            systems: Vec::new(),
+        };
+        let mut c = core();
+        activate(&mut c);
+        c.transport.deliver(
+            GATEWAY,
+            MsgClass::Control,
+            postcard::to_allocvec(&ServerControlMsg::ArtifactPart {
+                bytes: postcard::to_allocvec(&BulkMsg::WeatherStatement(statement.clone()))
+                    .expect("fixture"),
+            })
+            .expect("fixture"),
+        );
+        c.step(0.0);
+        assert_eq!(c.state().weather().newest(realm), Some(&statement));
+        assert_eq!(c.state().weather().held, 1);
+        // The renderer reads the same book off the snapshot, by pointer.
+        assert_eq!(
+            c.state().render_snapshot().weather().newest(realm),
+            Some(&statement)
+        );
+        assert_eq!(c.state().artifacts().counters.heads, 0);
+    }
+
     #[test]
     fn artifact_parts_are_assembled_and_the_held_word_goes_out_once() {
         use vd_terrain::home::{HOME_SYSTEM_AGE_YR, home_moon, home_moon_solve_words};

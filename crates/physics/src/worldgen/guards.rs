@@ -16,7 +16,6 @@ use super::{
     imf_mass_hi_msun, moving_children_for_config, placement_offset, realm_subtree,
     system_forest_cached, system_layer_cached,
 };
-use crate::celestial::OrbitalElements;
 use crate::motion::Motion;
 use glam::DVec3;
 use std::collections::BTreeMap;
@@ -187,7 +186,7 @@ pub fn child_reaches_for_config(
 ) -> std::collections::BTreeMap<RealmId, vd_core::geometry::ChildReach> {
     let parents: std::collections::BTreeSet<RealmId> =
         regions.iter().filter_map(|r| r.parent).collect();
-    let movers: std::collections::BTreeMap<RealmId, OrbitalElements> = parents
+    let movers: std::collections::BTreeMap<RealmId, Motion> = parents
         .iter()
         .flat_map(|p| moving_children_for_config(seed_universe, config, *p))
         .collect();
@@ -210,7 +209,7 @@ pub fn child_reaches_planted(
     let subtree = realm_subtree(seed_universe, config, held, lineage);
     let parents: std::collections::BTreeSet<RealmId> =
         regions.iter().filter_map(|r| r.parent).collect();
-    let movers: std::collections::BTreeMap<RealmId, OrbitalElements> = parents
+    let movers: std::collections::BTreeMap<RealmId, Motion> = parents
         .iter()
         .flat_map(|p| super::moving_children(&subtree, *p))
         .collect();
@@ -220,7 +219,7 @@ pub fn child_reaches_planted(
 /// The reach arithmetic over regions and movers already in hand (the shared body of both readers).
 fn child_reaches_with_movers(
     regions: &[RealmRegion],
-    movers: &std::collections::BTreeMap<RealmId, OrbitalElements>,
+    movers: &std::collections::BTreeMap<RealmId, Motion>,
 ) -> std::collections::BTreeMap<RealmId, vd_core::geometry::ChildReach> {
     let by_realm: std::collections::BTreeMap<RealmId, &RealmRegion> =
         regions.iter().map(|r| (r.realm, r)).collect();
@@ -240,11 +239,11 @@ fn child_reaches_with_movers(
 fn one_child_reach(
     parent: &RealmRegion,
     child: &RealmRegion,
-    mover: Option<&OrbitalElements>,
+    mover: Option<&Motion>,
 ) -> vd_core::geometry::ChildReach {
     use vd_core::geometry::ChildReach;
     match mover {
-        Some(e) => ChildReach::Excursion(Motion::Kepler(*e).max_excursion_m(child.frame.tier())),
+        Some(m) => ChildReach::Excursion(m.max_excursion_m(child.frame.tier())),
         // The stored offset is measured in the PARENT's frame, and `metres_in` reads the step off
         // the parent itself.
         //

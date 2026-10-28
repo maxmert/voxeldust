@@ -19,5 +19,6 @@
 
 pub mod celestial;
 pub mod motion;
+pub mod spin;
 pub mod taxonomy;
 pub mod worldgen;

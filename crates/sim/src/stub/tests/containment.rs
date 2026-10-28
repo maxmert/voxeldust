@@ -22,7 +22,7 @@ fn a_look_less_realm_states_no_body_and_states_nothing_about_its_children() {
     own.look = None;
     let regions = RealmRegions::new(vec![root_region(), own, lit, dark]);
     let luma = BTreeMap::new();
-    let stated: Vec<RealmId> = current_bodies(&config(), &regions, &luma)
+    let stated: Vec<RealmId> = current_bodies(&config(), &regions, &luma, &BTreeMap::new())
         .into_iter()
         .map(|(realm, _)| realm)
         .collect();
@@ -3363,6 +3363,259 @@ fn a_hull_applies_a_lineage_only_from_the_node_the_directory_names_as_its_exteri
     assert_eq!(stats.lineage_discarded, 1);
 }
 
+// ===================== the star system's physics, B140: a child is told its charter =====================
+
+fn told_statements(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+) -> Vec<(NodeId, vd_wire::intershard::PlacementTold)> {
+    told_on(sent, MsgClass::Saga)
+}
+
+/// The told statements a tick sent on `class` — the charter rides the reliable carrier, the live row the unreliable one.
+fn told_on(
+    sent: &[(NodeId, MsgClass, Vec<u8>)],
+    class: MsgClass,
+) -> Vec<(NodeId, vd_wire::intershard::PlacementTold)> {
+    sent.iter()
+        .filter(|(_, c, _)| *c == class)
+        .filter_map(
+            |(to, _, b)| match postcard::from_bytes::<InterShardFlow>(b) {
+                Ok(InterShardFlow::PlacementTold(pt)) => Some((*to, pt)),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// A charter shaped like the home planet's words (the values are the test's own).
+fn told_charter_words() -> vd_core::look::BodyCharter {
+    vd_core::look::BodyCharter {
+        gravity_mm_s2: 9_818,
+        bulk_density_kgm3: 5_513,
+        escape_velocity_mps: 11_185,
+        insolation_q12: 3_065,
+        t_eq_mk: 236_785,
+        t_surface_mk: Some(288_000),
+        bond_albedo_q12: 1_228,
+        mu_q8: Some(7_168),
+        scale_height_m: Some(7_161),
+        p_surf_pa: Some(101_325),
+        tau_vis_q12: Some(400),
+        tau_ir_q12: Some(4_000),
+        day_s: Some(259_597),
+        obliquity_cos_q1024: Some(586),
+        water_km3: Some(1_300_000_000),
+        sea_offset_mm: None,
+        elastic_thickness_m: Some(40_000),
+        ecc_q16: 1_130,
+        year_s: 34_766_100,
+        flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+    }
+}
+
+/// ★ B140: a parent TELLS a bodied child its charter at the node the directory names for it, on every read of its head
+/// — the charter its boot computed, under its own realm fence and the world it names; a child it holds no charter for is
+/// told nothing.
+#[test]
+fn a_parent_tells_a_bodied_child_its_charter_on_every_head_read() {
+    let (child, _) = hull_child();
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    plant_escape_regions_with_hull(&mut rig, child);
+    let bag = vd_core::look::charter_bag(&told_charter_words());
+    rig.world
+        .resource_mut::<crate::stub::window::ChildCharters>()
+        .0
+        .insert(child, bag.clone());
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(9);
+    let head = |realm: RealmId, node: u64| {
+        wire_msg(
+            ORCH,
+            MsgClass::Saga,
+            &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+                key: DirectoryKey::Realm(realm),
+                record: Some(vd_wire::seams::directory::OwnerRecord {
+                    authority: AuthorityRef::Shard(NodeId(node)),
+                    fence: Fence(2),
+                    lease_expires: UniverseTick(1_000),
+                    in_transfer: None,
+                }),
+            }),
+        )
+    };
+    let sent = rig.tick(vec![head(child, 77)]);
+    let told = told_statements(&sent);
+    assert_eq!(told.len(), 1, "told once the node is known: {told:?}");
+    let (to, pt) = &told[0];
+    assert_eq!(*to, NodeId(77));
+    assert_eq!(
+        pt.child,
+        config().own_coord.child(vd_core::worldgen::level_of(child))
+    );
+    assert_eq!(pt.parent_fence, Fence(1));
+    assert_eq!(pt.world, 9);
+    assert_eq!(pt.told, vd_wire::intershard::Told::Charter { bag });
+    // Re-told on the next read.
+    let sent = rig.tick(vec![head(child, 77)]);
+    assert_eq!(told_statements(&sent).len(), 1);
+    assert_eq!(rig.world.resource::<StubStats>().told_sent, 2);
+    // My own parent's head names a realm I hold no charter for: nothing is told.
+    let sent = rig.tick(vec![head(PARENT_REALM, 78)]);
+    assert!(told_statements(&sent).is_empty());
+}
+
+/// ★ B140: a child HOLDS a told charter only from the node the directory names as its parent's, for its own world,
+/// under a parent fence no older than the one it holds, and only when the bag carries a charter; every refusal is
+/// counted, and the newest statement wins.
+#[test]
+fn a_child_holds_a_told_charter_only_from_its_attested_parent_for_its_own_world() {
+    use crate::stub::told::{ToldCharter, ToldPlacement, WorldTag, on_placement_told};
+    let (child, _) = hull_child();
+    let cfg = StubConfig {
+        realm: child,
+        own_coord: child_coord_of(OWN_REALM, child),
+        ..config()
+    };
+    let parent = ParentRealmNode(Some(NodeId(70)));
+    let world = WorldTag(9);
+    let mut held = ToldCharter::default();
+    let mut row = ToldPlacement::default();
+    let mut stats = StubStats::default();
+    let bag = vd_core::look::charter_bag(&told_charter_words());
+    let told = |coord: RealmCoord, fence: u64, world: u64, bag: Vec<u8>| {
+        vd_wire::intershard::PlacementTold {
+            child: coord,
+            parent_fence: Fence(fence),
+            at: UniverseTick(50),
+            world,
+            told: vd_wire::intershard::Told::Charter { bag },
+        }
+    };
+    let mine = child_coord_of(OWN_REALM, child);
+    // About another realm: refused.
+    on_placement_told(
+        told(child_coord_of(OWN_REALM, PARENT_REALM), 3, 9, bag.clone()),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_misrouted, 1);
+    // From a node the directory does not name: refused.
+    on_placement_told(
+        told(mine.clone(), 3, 9, bag.clone()),
+        NodeId(71),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_unattested, 1);
+    // Of another world: refused.
+    on_placement_told(
+        told(mine.clone(), 3, 8, bag.clone()),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_other_world, 1);
+    // A bag with no charter: refused.
+    on_placement_told(
+        told(mine.clone(), 3, 9, vec![1, 2]),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_undecodable, 1);
+    assert_eq!(held.0, None, "nothing held yet");
+    // The attested statement: held.
+    on_placement_told(
+        told(mine.clone(), 3, 9, bag.clone()),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_applied, 1);
+    assert_eq!(
+        held.0,
+        Some(crate::stub::told::HeldCharter {
+            charter: told_charter_words(),
+            parent_fence: Fence(3),
+            at: UniverseTick(50),
+        })
+    );
+    // An older parent fence: refused; the same or a newer one: held.
+    on_placement_told(
+        told(mine.clone(), 2, 9, bag.clone()),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_stale, 1);
+    on_placement_told(
+        told(mine, 4, 9, bag),
+        NodeId(70),
+        &cfg,
+        &parent,
+        world,
+        &mut held,
+        &mut row,
+        &mut stats,
+    );
+    assert_eq!(stats.told_applied, 2);
+    assert_eq!(held.0.map(|h| h.parent_fence), Some(Fence(4)));
+    assert_eq!(row.0, None, "a charter is not a row");
+}
+
+/// ★ B140, through the shard's own dispatch: the statement arrives on the reliable peer carrier and is held.
+#[test]
+fn a_told_charter_arrives_through_the_shards_dispatch() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    rig.world.resource_mut::<ParentRealmNode>().0 = Some(NodeId(70));
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(9);
+    let statement = InterShardFlow::PlacementTold(vd_wire::intershard::PlacementTold {
+        child: config().own_coord,
+        parent_fence: Fence(3),
+        at: UniverseTick(50),
+        world: 9,
+        told: vd_wire::intershard::Told::Charter {
+            bag: vd_core::look::charter_bag(&told_charter_words()),
+        },
+    });
+    rig.tick(vec![wire_msg(NodeId(70), MsgClass::Saga, &statement)]);
+    assert_eq!(rig.world.resource::<StubStats>().told_applied, 1);
+    assert_eq!(
+        rig.world
+            .resource::<crate::stub::told::ToldCharter>()
+            .0
+            .as_ref()
+            .map(|h| h.charter),
+        Some(told_charter_words())
+    );
+}
+
 // ===================== the ruler switch: the exterior lane's own refusals =====================
 
 #[test]
@@ -3695,5 +3948,344 @@ fn a_realm_that_is_not_a_hull_holds_an_unattested_lineage_and_a_rootward_move_re
         regions.parent_of(OWN_REALM),
         Some(ROOT_REALM),
         "no new parent is named, so the roster stands"
+    );
+}
+
+/// ★ B137 Q3: a parent tells each RUNNING child it holds a node for the row it authored for it this tick, on the
+/// unreliable carrier, every tick — the row of this tick's own book; a rig (world tag nought) tells nothing.
+#[test]
+fn a_parent_tells_each_running_child_its_row_each_tick() {
+    let (child, _) = hull_child();
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    plant_escape_regions_with_hull(&mut rig, child);
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(9);
+    let head = wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::DirectoryReply(DirectoryReply::Head {
+            key: DirectoryKey::Realm(child),
+            record: Some(vd_wire::seams::directory::OwnerRecord {
+                authority: AuthorityRef::Shard(NodeId(77)),
+                fence: Fence(2),
+                lease_expires: UniverseTick(1_000),
+                in_transfer: None,
+            }),
+        }),
+    );
+    rig.tick(vec![head]);
+    // The next book (the rig's clock moves only when it is set).
+    let advance = |rig: &mut Rig| {
+        let now = rig.world.resource::<ClockSample>().universe_tick.0;
+        rig.world.resource_mut::<ClockSample>().universe_tick = UniverseTick(now + 1);
+    };
+    advance(&mut rig);
+    let sent = rig.tick(vec![]);
+    let rows = told_on(&sent, MsgClass::SignalDelta);
+    assert_eq!(rows.len(), 1, "one row to the one running child: {rows:?}");
+    let (to, pt) = &rows[0];
+    assert_eq!(*to, NodeId(77));
+    assert_eq!(
+        pt.child,
+        config().own_coord.child(vd_core::worldgen::level_of(child))
+    );
+    assert_eq!(pt.parent_fence, Fence(1));
+    assert_eq!(pt.world, 9);
+    let book = rig
+        .world
+        .resource::<crate::stub::placement::Placements>()
+        .0
+        .head(OWN_REALM)
+        .expect("this tick's book")
+        .clone();
+    let row = vd_core::pose::frame_for_realm(child, Some(OWN_REALM))
+        .and_then(|frame| book.of(frame))
+        .expect("the child's row");
+    assert_eq!(pt.at, book.at());
+    assert_eq!(
+        pt.told,
+        vd_wire::intershard::Told::Row(vd_wire::intershard::ToldRow::of(&row))
+    );
+    // Each NEW book, unprompted; a tick that authors no newer book tells nothing.
+    assert!(told_on(&rig.tick(vec![]), MsgClass::SignalDelta).is_empty());
+    advance(&mut rig);
+    assert_eq!(told_on(&rig.tick(vec![]), MsgClass::SignalDelta).len(), 1);
+    assert_eq!(rig.world.resource::<StubStats>().told_rows_sent, 2);
+    // A rig tells nothing.
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(0);
+    advance(&mut rig);
+    assert!(told_on(&rig.tick(vec![]), MsgClass::SignalDelta).is_empty());
+}
+
+/// ★ B137 Q1 and Q3: a child holds its parent's live row newest first (by parent fence, then instant; a late datagram
+/// refused), and reads its frame's turn off it in its OWN axes — the told angular velocity carried back through the told
+/// facing — until the row falls past the drive's stale bound, when the turn is refused and the lapse counted.
+#[test]
+fn a_child_reads_its_frames_turn_off_its_parents_row_until_the_row_is_stale() {
+    use vd_core::glam::{DQuat, DVec3};
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    rig.world.resource_mut::<ParentRealmNode>().0 = Some(NodeId(70));
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(9);
+    let facing = DQuat::from_axis_angle(DVec3::new(0.0, 1.0, 0.4).normalize(), 0.96);
+    let rate = 2.42e-5;
+    let placed = vd_core::frame::FramePlacement {
+        orientation: facing,
+        angular_velocity: facing * DVec3::new(0.0, 0.0, rate),
+        ..vd_core::frame::FramePlacement::moving(
+            DVec3::new(1.5e11, 0.0, 0.0),
+            DVec3::new(0.0, 3.0e4, 0.0),
+        )
+    };
+    let row_at = |at: u64, fence: u64| {
+        wire_msg(
+            NodeId(70),
+            MsgClass::SignalDelta,
+            &InterShardFlow::PlacementTold(vd_wire::intershard::PlacementTold {
+                child: config().own_coord,
+                parent_fence: Fence(fence),
+                at: UniverseTick(at),
+                world: 9,
+                told: vd_wire::intershard::Told::Row(vd_wire::intershard::ToldRow::of(&placed)),
+            }),
+        )
+    };
+    let now = rig.world.resource::<ClockSample>().universe_tick.0;
+    rig.tick(vec![row_at(now + 1, 3)]);
+    assert_eq!(rig.world.resource::<StubStats>().told_row_applied, 1);
+    // A late datagram (an older instant under the same fence) is refused, a newer one held.
+    rig.tick(vec![row_at(now, 3)]);
+    assert_eq!(rig.world.resource::<StubStats>().told_row_stale, 1);
+    rig.tick(vec![row_at(now + 2, 3)]);
+    assert_eq!(rig.world.resource::<StubStats>().told_row_applied, 2);
+    // The turn, in the frame's own axes: about its own pole, to the spin grid's own step (a picoradian per second, each
+    // component rounded half a step).
+    let turn = rig
+        .world
+        .resource::<crate::stub::drive::FrameTurn>()
+        .0
+        .expect("a fresh row turns the frame");
+    assert!(
+        (turn - DVec3::new(0.0, 0.0, rate)).length() < 2.0e-12,
+        "{turn}"
+    );
+    // ★ B147 — the almanac off the same held row (read, as the turn is, at the head of the next tick): the star at the
+    // parent's origin, seen in this body's own axes, stamped with the row's instant.
+    rig.tick(vec![]);
+    let held = vd_wire::intershard::ToldRow::of(&placed).placement();
+    assert_eq!(
+        rig.world.resource::<crate::stub::almanac::Almanac>().0,
+        vd_core::almanac::sun_of_row(&held).map(|sun| (sun, UniverseTick(now + 2)))
+    );
+    let sun = rig
+        .world
+        .resource::<crate::stub::almanac::Almanac>()
+        .0
+        .expect("a sun")
+        .0;
+    assert!((sun.dir - facing.inverse() * DVec3::NEG_X).length() < 1.0e-8);
+    // Within the bound the turn holds; past it the turn is refused and the lapse counted once (the rig's clock moves
+    // only when it is set).
+    rig.world.resource_mut::<ClockSample>().universe_tick =
+        UniverseTick(now + 2 + crate::stub::drive::DRIVE_STALE_AFTER_TICKS);
+    rig.tick(vec![]);
+    assert!(
+        rig.world
+            .resource::<crate::stub::drive::FrameTurn>()
+            .0
+            .is_some()
+    );
+    rig.world.resource_mut::<ClockSample>().universe_tick =
+        UniverseTick(now + 3 + crate::stub::drive::DRIVE_STALE_AFTER_TICKS);
+    rig.tick(vec![]);
+    rig.tick(vec![]);
+    assert_eq!(
+        rig.world.resource::<crate::stub::drive::FrameTurn>().0,
+        None
+    );
+    assert_eq!(rig.world.resource::<StubStats>().told_row_lapsed, 1);
+}
+
+/// A weather source that records what it was asked and answers one storm.
+struct RecordingWeather(std::sync::Arc<std::sync::Mutex<Vec<(f64, f64, f64)>>>);
+
+impl crate::stub::weather::WeatherProvider for RecordingWeather {
+    fn step_s(&self) -> f64 {
+        0.1
+    }
+    fn generation(&self) -> u32 {
+        3
+    }
+    fn storms(
+        &mut self,
+        now_s: f64,
+        season_angle: f64,
+        season_rate: f64,
+        spin_radps: f64,
+    ) -> Vec<crate::stub::weather::WeatherRow> {
+        assert!(season_rate > 0.0, "the told row moves along its orbit");
+        self.0
+            .lock()
+            .expect("the record")
+            .push((now_s, season_angle, spin_radps));
+        vec![crate::stub::weather::WeatherRow {
+            id: 7,
+            low: true,
+            lat: 1.0,
+            lon: 2.0,
+            radius_m: 9.0e5,
+            dp_pa: -1_800.0,
+            drift_east_ms: 12.0,
+            drift_north_ms: 1.0,
+            strength: 0.5,
+        }]
+    }
+}
+
+#[test]
+fn the_weather_steps_on_its_told_season_and_turn_and_waits_on_a_stale_one() {
+    use vd_core::glam::{DQuat, DVec3};
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    rig.world.resource_mut::<ParentRealmNode>().0 = Some(NodeId(70));
+    *rig.world.resource_mut::<crate::stub::told::WorldTag>() = crate::stub::told::WorldTag(9);
+    let tilt = 0.96_f64;
+    rig.world.resource_mut::<crate::stub::told::ToldCharter>().0 =
+        Some(crate::stub::told::HeldCharter {
+            charter: vd_core::look::BodyCharter {
+                obliquity_cos_q1024: Some((tilt.cos() * 1_024.0).round() as i32),
+                ..told_charter_words()
+            },
+            parent_fence: Fence(3),
+            at: UniverseTick(1),
+        });
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    rig.world
+        .resource_mut::<crate::stub::weather::WeatherSource>()
+        .0 = Some(Box::new(RecordingWeather(asked.clone())));
+    let facing = DQuat::from_rotation_y(-tilt);
+    let rate = 2.42e-5;
+    let placed = vd_core::frame::FramePlacement {
+        orientation: facing,
+        angular_velocity: facing * DVec3::new(0.0, 0.0, rate),
+        ..vd_core::frame::FramePlacement::moving(
+            DVec3::new(1.5e11, 2.0e10, 0.0),
+            DVec3::new(-4.0e3, 3.0e4, 0.0),
+        )
+    };
+    let now = rig.world.resource::<ClockSample>().universe_tick.0;
+    let row = wire_msg(
+        NodeId(70),
+        MsgClass::SignalDelta,
+        &InterShardFlow::PlacementTold(vd_wire::intershard::PlacementTold {
+            child: config().own_coord,
+            parent_fence: Fence(3),
+            at: UniverseTick(now),
+            world: 9,
+            told: vd_wire::intershard::Told::Row(vd_wire::intershard::ToldRow::of(&placed)),
+        }),
+    );
+    // No row held yet: the due step waits, counted, and the source is never asked.
+    rig.tick(vec![row]);
+    assert_eq!(rig.world.resource::<StubStats>().weather_waits, 1);
+    assert!(asked.lock().expect("the record").is_empty());
+    // The row held: the next tick reads its almanac and steps on its season and its turn.
+    rig.tick(vec![]);
+    assert_eq!(rig.world.resource::<StubStats>().weather_steps, 1);
+    let held = vd_wire::intershard::ToldRow::of(&placed).placement();
+    let sun = vd_core::almanac::sun_of_row(&held).expect("a sun");
+    let season = sun
+        .season_angle(f64::from((tilt.cos() * 1_024.0).round() as i32) / 1_024.0)
+        .expect("a tilted body");
+    {
+        let calls = asked.lock().expect("the record");
+        assert_eq!(calls.len(), 1);
+        assert!(
+            (calls[0].1 - season).abs() < 1.0e-12,
+            "{} against {season}",
+            calls[0].1
+        );
+        assert!((calls[0].2 - rate).abs() < 2.0e-12, "{}", calls[0].2);
+    }
+    let list = rig.world.resource::<crate::stub::weather::WeatherList>();
+    assert_eq!(list.at, Some(UniverseTick(now)));
+    assert_eq!(list.rows.len(), 1);
+    assert_eq!(list.rows[0].id, 7);
+    // ★ WA1 — a gateway's want is answered with the step's statement on the realm audience; a want that holds it is not; a
+    // want of another generation is; a want for another realm is refused and counted.
+    let gateway = NodeId(2);
+    let own = config().realm;
+    let want = |held: Option<(u32, u64)>, realm: RealmId| {
+        wire_msg(
+            gateway,
+            MsgClass::Control,
+            &vd_wire::session_flow::GatewayToShard::WeatherWant { realm, held },
+        )
+    };
+    let statements =
+        |out: &[(NodeId, MsgClass, Vec<u8>)]| -> Vec<vd_wire::channels::WeatherStatement> {
+            out.iter()
+                .filter(|(to, class, _)| *to == gateway && *class == MsgClass::Control)
+                .filter_map(|(_, _, bytes)| {
+                    match postcard::from_bytes::<vd_wire::session_flow::ShardToGateway>(bytes) {
+                        Ok(vd_wire::session_flow::ShardToGateway::BulkFor {
+                            audience: vd_wire::session_flow::BulkAudience::Realm(realm),
+                            bytes,
+                            ..
+                        }) if realm == own => {
+                            match postcard::from_bytes::<vd_wire::channels::BulkMsg>(&bytes) {
+                                Ok(vd_wire::channels::BulkMsg::WeatherStatement(s)) => Some(s),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                })
+                .collect()
+        };
+    let got = statements(&rig.tick(vec![want(None, own)]));
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].generation, got[0].at), (3, UniverseTick(now)));
+    assert_eq!(got[0].systems.len(), 1);
+    assert_eq!(
+        (got[0].systems[0].id, got[0].systems[0].is_low()),
+        (7, true)
+    );
+    let step = got[0].step;
+    assert!(statements(&rig.tick(vec![want(Some((3, step)), own)])).is_empty());
+    assert_eq!(
+        statements(&rig.tick(vec![want(Some((4, step)), own)])).len(),
+        1
+    );
+    assert!(statements(&rig.tick(vec![want(None, RealmId::Planet(999))])).is_empty());
+    let st = rig.world.resource::<StubStats>();
+    assert_eq!(
+        (
+            st.weather_wants_received,
+            st.weather_wants_foreign,
+            st.weather_statements_sent
+        ),
+        (3, 1, 2)
+    );
+    // Within the step: not due, not asked again.
+    rig.tick(vec![]);
+    assert_eq!(asked.lock().expect("the record").len(), 1);
+    // Two steps on with no newer row: the almanac is older than a step — refused, the step waits.
+    rig.world.resource_mut::<ClockSample>().universe_tick = UniverseTick(now + 4);
+    rig.tick(vec![]);
+    assert_eq!(asked.lock().expect("the record").len(), 1);
+    assert_eq!(rig.world.resource::<StubStats>().weather_waits, 2);
+    // An unarmed shard never steps.
+    rig.world
+        .resource_mut::<crate::stub::weather::WeatherSource>()
+        .0 = None;
+    rig.tick(vec![]);
+    assert_eq!(rig.world.resource::<StubStats>().weather_waits, 2);
+    assert_eq!(
+        format!(
+            "{:?}",
+            rig.world.resource::<crate::stub::weather::WeatherSource>()
+        ),
+        "WeatherSource { armed: false }"
     );
 }

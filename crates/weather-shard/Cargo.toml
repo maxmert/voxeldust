@@ -1,0 +1,14 @@
+[package]
+name = "vd-weather-shard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "THE PLANET'S LIVE WEATHER, server only (the weather design §3.3, §3.6, §17; ruling B147): the storm laws on the body's own facts and its season, and the closed-form list of (a secret epoch, the tick). The client never links it: the weather is live state from a server-private epoch (SL10, T3 class 2)."
+
+[dependencies]
+vd-core = { workspace = true }
+vd-terrain = { workspace = true }
+glam = { workspace = true }
+
+[lints]
+workspace = true

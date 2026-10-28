@@ -1375,12 +1375,11 @@ fn g_look_wake_the_derived_login_set_holds_and_a_vacated_system_reaps() {
     let placement_at = |row: &vd_core::geometry::RealmRegion, tick: u64| -> DVec3 {
         movers.get(&row.realm).map_or_else(
             || row.center.in_parents_frame().offset(),
-            |elements| {
-                vd_physics::celestial::orbital_state(
-                    elements,
-                    vd_core::kinematics::secs_since_epoch(tick, tick_hz),
-                )
-                .position
+            |motion| {
+                motion
+                    .state_at(vd_core::kinematics::secs_since_epoch(tick, tick_hz))
+                    .anchor()
+                    .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
             },
         )
     };
@@ -1395,7 +1394,7 @@ fn g_look_wake_the_derived_login_set_holds_and_a_vacated_system_reaps() {
     const FLAP_WINDOW_S: f64 = 600.0;
     let worst_orbital_mps = movers
         .values()
-        .map(vd_physics::celestial::OrbitalElements::v_peri)
+        .map(vd_physics::motion::Motion::closing_speed_mps)
         .fold(0.0_f64, f64::max);
     assert!(
         worst_orbital_mps > 0.0,
@@ -1410,9 +1409,9 @@ fn g_look_wake_the_derived_login_set_holds_and_a_vacated_system_reaps() {
     // THE CHILD COUNT IS THE WORLD'S OWN: its derived planet count (`PlanetConfig::n_planets`,
     // which `UniverseConfig::world` fills from `derived_planet_count` — a scale-free derivation,
     // not a knob) plus ONE for the Star realm the system also parents. The old bare 10 was a
-    // transcription of exactly this sum and could not follow it. Moons are children of their
-    // planets, never of the system, so they are correctly outside this count; `>=` leaves room
-    // for anything planted beside the generated bodies.
+    // transcription of exactly this sum and could not follow it. Moons are the system's children too since ruling B137 Q2
+    // (the star system authors them about their planets); `>=` leaves room for them and for anything planted beside the
+    // generated bodies.
     let expected_children =
         usize::try_from(config.planet.n_planets).expect("the planet count fits usize") + 1;
     assert!(

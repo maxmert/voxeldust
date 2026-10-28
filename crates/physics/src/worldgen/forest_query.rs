@@ -11,9 +11,9 @@
 
 use super::{
     GeneratedBody, Placement, StarPhotometrics, UniverseConfig, generate_system_forest,
-    generate_walk_forest, orbital_of, realm_regions_for, system_forest_cached, to_regions,
+    generate_walk_forest, realm_regions_for, system_forest_cached, to_regions,
 };
-use crate::celestial::OrbitalElements;
+use crate::motion::Motion;
 use glam::DVec3;
 use vd_core::geometry::RealmRegion;
 use vd_core::pose::RealmId;
@@ -29,15 +29,78 @@ use vd_core::worldgen::{ancestor_realms, level_of, neighbourhood_scope};
 /// the `Orbital`/`StaticOffset` match lives in the monomorphic [`orbital_of`] helper, not this closure.
 /// The walk roster is ALL `StaticOffset`, so this is EMPTY at walk scale (byte-identity); the canonical
 /// seed generation (P4/FA-5) is what populates it.
+///
+/// ★ A MOVER IS A MOTION (the star system's physics, ruling B137 Q2): a planet's [`Motion::Kepler`], a moon's
+/// [`Motion::Satellite`] about its planet — its primary, a sibling under the same parent, whose orbit is read off the same
+/// children (a lookup of the parent's own children, never a walk of the forest: SL9).
+///
+/// ★ A MOVER TURNS (rulings B136 and B140): each mover with a charter turns by the spin that charter states
+/// ([`Motion::Turning`]); the parent evaluates it, the child never does.
 pub(crate) fn moving_children(
     bodies: &[GeneratedBody],
     hosted_realm: RealmId,
-) -> Vec<(RealmId, OrbitalElements)> {
-    bodies
+) -> Vec<(RealmId, Motion)> {
+    let children: Vec<GeneratedBody> = bodies
         .iter()
         .filter(|b| b.parent == Some(hosted_realm))
-        .filter_map(|b| orbital_of(b.placement).map(|e| (b.realm, e)))
+        .copied()
+        .collect();
+    let hosted = bodies.iter().find(|b| b.realm == hosted_realm).copied();
+    let above = hosted
+        .and_then(|h| h.parent)
+        .and_then(|p| bodies.iter().find(|b| b.realm == p))
+        .copied();
+    family_movers(children, hosted_realm, [hosted, above])
+}
+
+/// The movers of one parent from its FAMILY alone — its children, itself and its own parent — so a charter's lookups
+/// (the light, the primary, the moons) never leave it: a few bodies, never the forest (SL9).
+fn family_movers(
+    children: Vec<GeneratedBody>,
+    hosted_realm: RealmId,
+    elders: [Option<GeneratedBody>; 2],
+) -> Vec<(RealmId, Motion)> {
+    let motions = super::motions_by_realm(&children);
+    let mut family = children.clone();
+    family.extend(elders.into_iter().flatten());
+    let charters: std::collections::BTreeMap<RealmId, vd_core::look::BodyCharter> =
+        super::charters_of_children_in_forest(&family, hosted_realm)
+            .into_iter()
+            .collect();
+    children
+        .iter()
+        .filter_map(|b| {
+            moving_motion(b, &motions).map(|m| (b.realm, turning(m, b, charters.get(&b.realm))))
+        })
         .collect()
+}
+
+/// A mover's motion with the spin its charter states; a mover with no charter (a hull, a station) keeps its path.
+fn turning(
+    path: Motion,
+    b: &GeneratedBody,
+    charter: Option<&vd_core::look::BodyCharter>,
+) -> Motion {
+    match charter.and_then(|c| super::spin_of(b, c)) {
+        Some(spin) => Motion::Turning {
+            path: std::sync::Arc::new(path),
+            spin,
+        },
+        None => path,
+    }
+}
+
+/// A child's motion when it moves (an orbit or a satellite's), `None` for a fixed child — monomorphic (HR5).
+fn moving_motion(
+    b: &GeneratedBody,
+    motions: &std::collections::BTreeMap<RealmId, std::sync::Arc<Motion>>,
+) -> Option<Motion> {
+    match b.placement {
+        Placement::StaticOffset(_) => None,
+        Placement::Orbital(_) | Placement::Satellite { .. } => {
+            motions.get(&b.realm).map(|m| Motion::clone(m))
+        }
+    }
 }
 
 /// The direct-child `RealmLevel` roster for `hosted` — from the SAME `(seed, config)` forest
@@ -65,10 +128,7 @@ pub fn direct_child_levels(
 /// `hosted_realm` (its direct `Orbital` children, each `(realm, elements)`). Closed-form
 /// `f(seed, hosted_realm)`; EMPTY at walk scale (byte-identity), populated at canonical scale (P4/FA-5).
 #[must_use]
-pub fn moving_children_for(
-    _seed_universe: u64,
-    hosted_realm: RealmId,
-) -> Vec<(RealmId, OrbitalElements)> {
+pub fn moving_children_for(_seed_universe: u64, hosted_realm: RealmId) -> Vec<(RealmId, Motion)> {
     let config = UniverseConfig::walk_scale();
     moving_children(&generate_walk_forest(&config), hosted_realm)
 }
@@ -119,7 +179,7 @@ pub fn shard_boot_world(
     held: &std::collections::BTreeSet<RealmId>,
     hosted: RealmId,
     lineage: &std::collections::BTreeSet<RealmId>,
-) -> (Vec<RealmRegion>, Vec<(RealmId, OrbitalElements)>) {
+) -> (Vec<RealmRegion>, Vec<(RealmId, Motion)>) {
     let (regions, movers, _) = shard_boot_world_lit(seed_universe, config, held, hosted, lineage);
     (regions, movers)
 }
@@ -128,7 +188,7 @@ pub fn shard_boot_world(
 /// photometric draw of every lit body.
 pub type LitBootWorld = (
     Vec<RealmRegion>,
-    Vec<(RealmId, OrbitalElements)>,
+    Vec<(RealmId, Motion)>,
     Vec<(RealmId, StarPhotometrics)>,
 );
 
@@ -403,10 +463,28 @@ pub fn realm_regions_for_config(seed_universe: u64, config: &UniverseConfig) -> 
 pub fn all_movers_for_config(
     seed_universe: u64,
     config: &UniverseConfig,
-) -> std::collections::BTreeMap<RealmId, OrbitalElements> {
-    generate_system_forest(seed_universe, config)
-        .iter()
-        .filter_map(|b| super::orbital_of(b.placement).map(|e| (b.realm, e)))
+) -> std::collections::BTreeMap<RealmId, Motion> {
+    let bodies = generate_system_forest(seed_universe, config);
+    // Each parent's movers from its own family, as a shard hosting it reads them — grouped once, a lookup each.
+    let index: std::collections::BTreeMap<RealmId, GeneratedBody> =
+        bodies.iter().map(|b| (b.realm, *b)).collect();
+    let mut by_parent: std::collections::BTreeMap<RealmId, Vec<GeneratedBody>> =
+        std::collections::BTreeMap::new();
+    for b in &bodies {
+        if let Some(parent) = b.parent {
+            by_parent.entry(parent).or_default().push(*b);
+        }
+    }
+    by_parent
+        .into_iter()
+        .flat_map(|(parent, children)| {
+            let hosted = index.get(&parent).copied();
+            let above = hosted
+                .and_then(|h| h.parent)
+                .and_then(|p| index.get(&p))
+                .copied();
+            family_movers(children, parent, [hosted, above])
+        })
         .collect()
 }
 
@@ -418,7 +496,7 @@ pub fn moving_children_for_config(
     seed_universe: u64,
     config: &UniverseConfig,
     hosted: RealmId,
-) -> Vec<(RealmId, OrbitalElements)> {
+) -> Vec<(RealmId, Motion)> {
     moving_children(&system_forest_cached(seed_universe, config), hosted)
 }
 
@@ -550,7 +628,7 @@ impl WorldView {
                     let bound = b.shape.finite_extent();
                     (at.length() < bound).then_some(2.0 * bound)
                 }
-                Placement::Orbital(_) => None,
+                Placement::Orbital(_) | Placement::Satellite { .. } => None,
             })
             .fold(0.0, f64::max);
         DVec3::new(0.0, 0.0, clearing_z)

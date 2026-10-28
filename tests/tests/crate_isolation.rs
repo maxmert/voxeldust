@@ -56,6 +56,7 @@ const TIER_A: &[&str] = &[
     "vd-terrain",
     "vd-core",
     "vd-physics",
+    "vd-weather-shard",
     "vd-wire",
     "vd-sim",
     "vd-node",

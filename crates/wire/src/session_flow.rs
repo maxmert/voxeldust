@@ -202,6 +202,15 @@ pub enum GatewayToShard {
         digest: [u64; 2],
         view: Option<ArtifactView>,
     },
+    /// ★ THE WEATHER WANT (2026-10-27, ruling B147 WA1; SL6 owner-approved): the gateway asks, once a beat, the shard of a
+    /// drawn realm whose look states air for its weather statement newer than `held` (the generation and the step the
+    /// gateway holds; `None` for none). The shard answers only with what is newer — `BulkMsg::WeatherStatement` on the
+    /// realm audience — and keeps no list of subscribers; a want for another realm is dropped and counted. APPENDED
+    /// (discriminant 9, minor 44).
+    WeatherWant {
+        realm: RealmId,
+        held: Option<(u32, u64)>,
+    },
 }
 
 /// ★ A VIEWER'S VIEW OF A REALM, for the tiles it needs: the unit direction from the realm's
@@ -742,6 +751,13 @@ pub enum BodyStmt {
     /// bend of SL3, named in the ask; superseded by data presence the instant the child states
     /// its own look). NO look field exists here — a marker can never carry an outline.
     Marker { luma: Vec<u8> },
+    /// ★ THE CHARTER A PARENT STATES ABOUT ITS CHILD (the star system's physics, ruling B140, mesh minor 42): what the
+    /// child IS and how it MOVES, as the child's whole [`vd_core::look::BodyCharter`] in a canonical
+    /// [`vd_core::tlv`] blob (TAG_CHARTER alone, `vd_core::look::charter_bag`) — computed by the parent with the one
+    /// generator's laws. Legal ONLY when the subject is one of the sender's DIRECT children (as a marker); a realm states
+    /// no charter about itself any more. The gateway splices it into the child's own look bag when it composes
+    /// (`vd_core::look::with_parents_charter`), so a client reads the composed bag as before. NO outline, NO placement.
+    Charter { bag: Vec<u8> },
 }
 
 /// THE WINDOW-LANE ADMISSION RULE for placement frames and membership verdicts
@@ -771,7 +787,7 @@ pub fn window_body_admissible(
 ) -> bool {
     match stmt {
         BodyStmt::SelfLook { .. } => subject == sender_realm,
-        BodyStmt::Marker { .. } => sender_children.contains(&subject),
+        BodyStmt::Marker { .. } | BodyStmt::Charter { .. } => sender_children.contains(&subject),
     }
 }
 
@@ -1519,6 +1535,10 @@ mod tests {
                     radial_m: 1.5e6,
                 }),
             },
+            GatewayToShard::WeatherWant {
+                realm: RealmId::Planet(7),
+                held: Some((3, 179_278_000)),
+            },
         ]
     }
 
@@ -1575,6 +1595,8 @@ mod tests {
                 GatewayToShard::SessionAction { .. } => 7,
                 // The far-view ship holds 8 (minor 32) forever.
                 GatewayToShard::ArtifactWant { .. } => 8,
+                // The weather's want holds 9 (minor 44) forever.
+                GatewayToShard::WeatherWant { .. } => 9,
             }
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -1592,9 +1614,9 @@ mod tests {
             assert_eq!(bytes[0], g2s_index(&msg));
             seen.insert(bytes[0]);
         }
-        assert_eq!(seen.len(), 9);
+        assert_eq!(seen.len(), 10);
         assert_eq!(seen.first().copied(), Some(0));
-        assert_eq!(seen.last().copied(), Some(8));
+        assert_eq!(seen.last().copied(), Some(9));
     }
 
     /// THE PART'S PLACE IN ITS TICK rides right after the stamp (minor 35): the tag, the fence, the
@@ -1628,8 +1650,10 @@ mod tests {
         // Standalone: the nested enum's own leading byte IS its declared index.
         let look = BodyStmt::SelfLook { bag: vec![1] };
         let marker = BodyStmt::Marker { luma: vec![2] };
+        let charter = BodyStmt::Charter { bag: vec![3] };
         assert_eq!(postcard::to_allocvec(&look).expect("encode")[0], 0);
         assert_eq!(postcard::to_allocvec(&marker).expect("encode")[0], 1);
+        assert_eq!(postcard::to_allocvec(&charter).expect("encode")[0], 2);
         let occupants = WindowScope::Occupants;
         let child = WindowScope::Child(RealmId::Planet(7));
         assert_eq!(postcard::to_allocvec(&occupants).expect("encode")[0], 0);
@@ -1794,6 +1818,13 @@ mod tests {
         assert!(!window_body_admissible(&marker, sender, sender, &children));
         assert!(!window_body_admissible(
             &marker, stranger, sender, &children
+        ));
+        // ★ B140: a charter, like a marker, ONLY about a direct child — a realm states none about itself.
+        let charter = BodyStmt::Charter { bag: vec![3] };
+        assert!(window_body_admissible(&charter, child, sender, &children));
+        assert!(!window_body_admissible(&charter, sender, sender, &children));
+        assert!(!window_body_admissible(
+            &charter, stranger, sender, &children
         ));
     }
 

@@ -5,8 +5,10 @@
 //! same bytes on any number of cores (the chain joins its seasons in their order).
 //!
 //! ★ VERSION 2 (ruling B133, C1): the record also carries each season's CLOUD COVER per cell
-//! ([`crate::seasons::cover`], Sundqvist's law on the season's column saturation), one byte a cell a season — the climate's
-//! cloud fields, crossing once per solve with the record (the weather design's WA2, SL6 yes by ruling B131).
+//! ([`crate::seasons::cover`]), one byte a cell a season — the climate's cloud fields, crossing once per solve with the
+//! record (the weather design's WA2, SL6 yes by ruling B131). ★ VERSION 3 (ruling B149): the cover is the CONVECTIVE LAW on
+//! the season's rain ([`crate::seasons::cover::convective_cover`]), no longer Sundqvist's on the column's saturation; a
+//! version-2 record recomputes through the wind job.
 //!
 //! **Example.** The home planet's shard loads its stored world, runs the chain once (about twelve calls of spin-up on 14
 //! cores), and ships 16 200 cells of six bytes and sixteen seasons' covers of a byte (356 KB): the trade wind east of the
@@ -20,7 +22,7 @@ use crate::seasons::chain::{CLIMATE_ROWS, SeasonState, seasonal_climate};
 use crate::solve::{FACIES_SEA, SolveWords, WORD_FLAG_TIDALLY_LOCKED, Z_STEPS_PER_M};
 
 /// The surface wind's version word: a reader refuses any other.
-pub const SEA_WIND_VERSION: u32 = 2;
+pub const SEA_WIND_VERSION: u32 = 3;
 
 /// ★ THE YEAR'S SURFACE WIND of each cell of the climate grid (`crate::seasons::grid::ClimateGrid` of [`SeaWind::rows`]
 /// latitude bands over the body's radius), whole centimetres a second: the mean of the seasons' winds east and north,
@@ -82,6 +84,20 @@ pub fn sea_wind(
     artifact: &Artifact,
     threads: usize,
 ) -> Option<SeaWind> {
+    climate_of(body, lattice, words, artifact, threads).map(|(wind, _)| wind)
+}
+
+/// ★ THE STORED WORLD'S CLIMATE (rulings B109, B147): the sea's wind that ships and, from the same one run of the chain,
+/// each season's air by latitude ([`SeasonRows`]) that the planet's shard keeps for its storms; `None` where the world has
+/// no wind ([`blows`]).
+#[must_use]
+pub fn climate_of(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &SolveWords,
+    artifact: &Artifact,
+    threads: usize,
+) -> Option<(SeaWind, SeasonRows)> {
     if !blows(words, artifact) {
         return None;
     }
@@ -104,17 +120,130 @@ pub fn sea_wind(
     let _ = seasonal_climate(body, lattice, words, &z, Some(sea), threads, &mut state);
     let mut wind = quantised(CLIMATE_ROWS as u32, &state.last_wind);
     wind.seasons = state.last_season_saturation.len() as u32;
-    wind.cover = covers(&state.last_season_saturation);
-    Some(wind)
+    wind.cover = covers(
+        &state
+            .last_season_air
+            .iter()
+            .map(|air| air.rain.clone())
+            .collect::<Vec<_>>(),
+    );
+    Some((wind, season_rows(&state, CLIMATE_ROWS)))
 }
 
-/// Each season's cover in 255ths, rounded to the nearest, season after season.
-fn covers(saturation: &[Vec<Gf>]) -> Vec<u8> {
-    saturation
-        .iter()
+/// The season rows' version word: a reader refuses any other.
+pub const SEASON_ROWS_VERSION: u32 = 1;
+
+/// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147; the weather design §17 W2.1): the zonal means of the chain's surface air on
+/// the climate grid's equal-angle rows (row 0 the southernmost), season after season in the chain's order through the year
+/// — the temperature in millikelvin and the wind east and north in millimetres a second. SERVER-PRIVATE: the planet's storms
+/// read it; it never crosses (the shipped record is [`SeaWind`]).
+///
+/// **Example.** The home planet's northern winter: its row at 55° N about 255 K with a westerly of a few metres a second, its
+/// equator about 300 K — the gradient its storms grow on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeasonRows {
+    /// The climate grid's rows.
+    pub rows: u32,
+    /// The seasons through the year.
+    pub seasons: u32,
+    /// Each season's rows' mean temperature, mK (`seasons · rows` words).
+    pub t_mk: Vec<i32>,
+    /// Each season's rows' mean wind toward the east, mm/s.
+    pub east_mms: Vec<i32>,
+    /// Each season's rows' mean wind toward the north, mm/s.
+    pub north_mms: Vec<i32>,
+}
+
+impl SeasonRows {
+    /// The bytes the store keeps: the version, the rows, the seasons, then the three columns, little-endian.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::with_capacity(12 + 12 * self.t_mk.len());
+        b.extend_from_slice(&SEASON_ROWS_VERSION.to_le_bytes());
+        b.extend_from_slice(&self.rows.to_le_bytes());
+        b.extend_from_slice(&self.seasons.to_le_bytes());
+        for column in [&self.t_mk, &self.east_mms, &self.north_mms] {
+            for v in column {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        b
+    }
+
+    /// The rows out of [`SeasonRows::to_bytes`]'s form; `None` for another version or a short or long record.
+    #[must_use]
+    pub fn from_bytes(b: &[u8]) -> Option<SeasonRows> {
+        let word = |i: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(
+                b.get(4 * i..4 * i + 4)?.try_into().ok()?,
+            ))
+        };
+        let (rows, seasons) = (word(1)?, word(2)?);
+        let n = rows as usize * seasons as usize;
+        if (word(0)? != SEASON_ROWS_VERSION) | (b.len() != 12 + 12 * n) {
+            return None;
+        }
+        let column = |k: usize| -> Vec<i32> {
+            b[12 + 4 * n * k..12 + 4 * n * (k + 1)]
+                .chunks_exact(4)
+                .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect()
+        };
+        Some(SeasonRows {
+            rows,
+            seasons,
+            t_mk: column(0),
+            east_mms: column(1),
+            north_mms: column(2),
+        })
+    }
+}
+
+/// A field's mean over each of `rows` equal rows (row-major), in `scale`ths of its unit, rounded to the nearest.
+fn zonal_means(field: &[Gf], rows: usize, scale: i64) -> Vec<i32> {
+    let cols = field.len().div_euclid(rows);
+    (0..rows)
+        .map(|r| {
+            let sum = field[r * cols..(r + 1) * cols]
+                .iter()
+                .fold(Gf::ZERO, |acc, &v| acc + v);
+            (sum / Gf::from_i64(cols as i64) * Gf::from_i64(scale) + Gf::HALF).to_i64_floor() as i32
+        })
+        .collect()
+}
+
+/// Each season's zonal means off the chain's last run on `rows` climate rows, rounded to the nearest whole unit.
+#[must_use]
+pub fn season_rows(state: &SeasonState, rows: usize) -> SeasonRows {
+    let mean_rows = |field: &[Gf], scale: i64| zonal_means(field, rows, scale);
+    let sum = |a: &[Gf], b: &[Gf]| -> Vec<Gf> { a.iter().zip(b).map(|(x, y)| *x + *y).collect() };
+    SeasonRows {
+        rows: rows as u32,
+        seasons: state.last_season_air.len() as u32,
+        t_mk: state
+            .last_season_air
+            .iter()
+            .flat_map(|air| mean_rows(&air.t_k, 1_000))
+            .collect(),
+        east_mms: state
+            .last_season_winds
+            .iter()
+            .flat_map(|w| mean_rows(&sum(&w.cell_east, &w.dep_east), 1_000))
+            .collect(),
+        north_mms: state
+            .last_season_winds
+            .iter()
+            .flat_map(|w| mean_rows(&sum(&w.cell_north, &w.dep_north), 1_000))
+            .collect(),
+    }
+}
+
+/// Each season's cover in 255ths from its rain per cell (kg/m²/s), rounded to the nearest, season after season.
+fn covers(rain: &[Vec<Gf>]) -> Vec<u8> {
+    rain.iter()
         .flat_map(|season| {
             season.iter().map(|&r| {
-                (crate::seasons::cover::cover_of(r) * Gf::from_i64(255) + Gf::HALF)
+                (crate::seasons::cover::convective_cover(r) * Gf::from_i64(255) + Gf::HALF)
                     .to_i64_floor()
                     .clamp(0, 255) as u8
             })
@@ -228,6 +357,33 @@ mod tests {
 
     /// ★ THE YEAR'S COVER is the seasons' mean in whole parts; a record with no season, or a short cover, holds none.
     #[test]
+    fn the_season_rows_round_trip_and_a_wrong_record_is_refused() {
+        let r = SeasonRows {
+            rows: 2,
+            seasons: 2,
+            t_mk: vec![250_000, 300_000, 260_000, 299_000],
+            east_mms: vec![-3_000, 7_500, 0, 1],
+            north_mms: vec![10, -10, 20, -20],
+        };
+        let b = r.to_bytes();
+        assert_eq!(SeasonRows::from_bytes(&b), Some(r.clone()));
+        assert_eq!(SeasonRows::from_bytes(&b[..b.len() - 1]), None);
+        let mut other = b.clone();
+        other[0] = 9;
+        assert_eq!(SeasonRows::from_bytes(&other), None);
+        assert_eq!(SeasonRows::from_bytes(&[1, 2]), None);
+    }
+
+    #[test]
+    fn a_rows_mean_is_its_cells_mean() {
+        let field: Vec<Gf> = [250.0, 252.0, 254.0, 300.0, 301.0, 302.5]
+            .iter()
+            .map(|&v| Gf::from_f64(v))
+            .collect();
+        assert_eq!(zonal_means(&field, 2, 1_000), vec![252_000, 301_167]);
+    }
+
+    #[test]
     fn the_years_cover_is_the_seasons_mean() {
         let mut w = SeaWind {
             rows: 90,
@@ -248,13 +404,14 @@ mod tests {
     /// ★ EACH SEASON'S COVER BY THE LAW, in 255ths, season after season.
     #[test]
     fn the_covers_follow_the_law_season_by_season() {
+        let per_day = |mm: f64| Gf::from_f64(mm / 86_400.0);
         let c = covers(&[
-            vec![Gf::from_f64(0.5), Gf::ONE],
-            vec![Gf::from_f64(0.8), Gf::from_f64(2.0)],
+            vec![per_day(0.0), per_day(1.0e4)],
+            vec![per_day(1.0), per_day(0.1)],
         ]);
-        let mid =
-            (crate::seasons::cover::cover_of(Gf::from_f64(0.8)).to_f64() * 255.0).round() as u8;
-        assert_eq!(c, vec![0, 255, mid, 255]);
+        let one_mm =
+            (crate::seasons::cover::convective_cover(per_day(1.0)).to_f64() * 255.0).round() as u8;
+        assert_eq!(c, vec![0, 204, one_mm, 0]);
     }
 
     /// ★ THE YEAR'S WIND IN WHOLE cm/s: rounded to the nearest and held inside its word.

@@ -214,10 +214,11 @@ fn census(home: &vd_terrain::BodyDefinition) -> Vec<(String, vd_terrain::BodyDef
     let (rows, movers) =
         vd_physics::worldgen::shard_boot_world(DEV.universe_seed, &config, &held, system, &lineage);
     let at = |realm: vd_core::pose::RealmId| -> Option<DVec3> {
-        movers
-            .iter()
-            .find(|(r, _)| *r == realm)
-            .map(|(_, o)| vd_physics::celestial::orbital_state(o, 0.0).position)
+        movers.iter().find(|(r, _)| *r == realm).map(|(_, m)| {
+            m.state_at(0.0)
+                .anchor()
+                .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine)
+        })
     };
     let home_realm = vd_core::pose::RealmId::Planet(home.seed());
     let Some(home_at) = at(home_realm) else {

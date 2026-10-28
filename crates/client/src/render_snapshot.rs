@@ -60,6 +60,9 @@ pub struct RenderSnapshot {
     /// levels that are whole and the tiles, by pointer: the core replaces the book copy-on-write
     /// as parts land, and a snapshot's clone is a pointer bump.
     artifacts: Arc<crate::artifact_book::ArtifactBook>,
+    /// ★ THE WEATHER THE CLIENT HOLDS (ruling B147 WA1) — each drawn body's last two weather statements, by pointer: the
+    /// core replaces the book copy-on-write as statements land; the renderer draws the storms one statement back.
+    weather: Arc<crate::weather_book::WeatherBook>,
     /// THE REALM THE SESSION IS STANDING IN (S11) — the composed scene's own origin.
     ///
     /// Carried so the renderer can find the observer's ANCHOR in the star catalogue. It adds no wire
@@ -294,6 +297,7 @@ impl RenderSnapshot {
             realm_view,
             sky: None,
             artifacts: Arc::default(),
+            weather: Arc::default(),
             origin: None,
             sky_anchor: None,
             sky_anchor_track: None,
@@ -340,6 +344,19 @@ impl RenderSnapshot {
     #[must_use]
     pub fn artifacts(&self) -> &Arc<crate::artifact_book::ArtifactBook> {
         &self.artifacts
+    }
+
+    /// The same snapshot, carrying the weather book the client holds (ruling B147 WA1).
+    #[must_use]
+    pub fn with_weather(mut self, book: Arc<crate::weather_book::WeatherBook>) -> RenderSnapshot {
+        self.weather = book;
+        self
+    }
+
+    /// The weather book (ruling B147 WA1).
+    #[must_use]
+    pub fn weather(&self) -> &Arc<crate::weather_book::WeatherBook> {
+        &self.weather
     }
 
     /// The realm the session is standing in — the composed scene's origin.

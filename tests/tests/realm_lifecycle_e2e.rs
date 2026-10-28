@@ -605,6 +605,8 @@ impl Gw {
                     declared: 0,
                     measured: 0,
                 },
+                // The send-ahead's lead, as the gateway binary states it (ruling B86 item 4).
+                fine_lead: vd_connection_plane::gateway::FineLead::STATED,
                 trace_realm_kind: None,
                 // MF2: the lease-liveness heartbeat is LIVE (a derived cadence, not a literal) — a login held
                 // across a whole pod boot must keep its committed lease renewed.

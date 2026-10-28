@@ -137,7 +137,8 @@ pub fn earth_like_t_bound_k(s_rel: f64) -> f64 {
 /// whether it is the world the pictures should be taken on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BodyFacts {
-    /// The star system that lights the body (its parent, or its parent's parent for a moon).
+    /// The star system that lights the body (its parent — a moon's too, since the star system authors it, ruling B137
+    /// Q2).
     pub system: RealmId,
     pub star: StarPhotometrics,
     pub taxon: crate::taxonomy::BodyTaxon,
@@ -208,8 +209,9 @@ fn forest_index(bodies: &[GeneratedBody]) -> std::collections::BTreeMap<RealmId,
         .collect()
 }
 
-/// The STAR that lights a body: its parent system (a planet) or its grandparent (a moon), with that
-/// system's photometrics; `None` when the chain names no system or the system carries no star.
+/// The STAR that lights a body: its parent system (a planet, and a moon the star system authors, ruling B137 Q2) or its
+/// grandparent (a body under a planet), with that system's photometrics; `None` when the chain names no system or the
+/// system carries no star.
 fn illuminating_star(
     bodies: &[GeneratedBody],
     index: &std::collections::BTreeMap<RealmId, usize>,
@@ -243,7 +245,7 @@ pub(crate) fn earth_like_in_forest(bodies: &[GeneratedBody]) -> Vec<EarthLikeCan
     let mut out = Vec::new();
     for b in bodies.iter().filter(|b| b.taxon.is_some()) {
         let taxon = b.taxon.expect("filtered on presence");
-        // The illuminating STAR: the body's parent system (a planet) or grandparent (a moon), by
+        // The illuminating STAR: the body's parent system (a planet or a moon) or grandparent, by
         // the index; a body whose chain names no system or no star is skipped.
         let Some((system, star)) = illuminating_star(bodies, &index, b) else {
             continue;
@@ -267,7 +269,7 @@ pub(crate) fn earth_like_in_forest(bodies: &[GeneratedBody]) -> Vec<EarthLikeCan
                 has_atmosphere: taxon.atmosphere.is_some(),
                 system_planets,
                 system_moons,
-                own_moons: children_of(bodies, b.realm),
+                own_moons: satellites_of(bodies, b.realm),
                 sibling_count,
                 nearest_sibling_m,
                 farthest_sibling_m,
@@ -277,25 +279,29 @@ pub(crate) fn earth_like_in_forest(bodies: &[GeneratedBody]) -> Vec<EarthLikeCan
     out
 }
 
-/// How many bodies name `parent` as their parent — the ONE counting expression the census reads
-/// (a monomorphic helper: the report needs it for a system's planets and for a planet's moons).
-fn children_of(bodies: &[GeneratedBody], parent: RealmId) -> u32 {
-    let n = bodies.iter().filter(|b| b.parent == Some(parent)).count();
+/// How many bodies orbit `primary` — name it as their PRIMARY ([`super::primary_of`]): a planet's moons, which the star
+/// system authors (ruling B137 Q2). The ONE counting expression the census reads (monomorphic).
+fn satellites_of(bodies: &[GeneratedBody], primary: RealmId) -> u32 {
+    let n = bodies
+        .iter()
+        .filter(|b| super::primary_of(b) == Some(primary))
+        .count();
     // Branchless (HR5): the clamp is a `min`, never a fallible conversion with an unreachable arm.
     n.min(u32::MAX as usize) as u32
 }
 
-/// `(planets, moons)` of one system: its direct children that are NOT its star, and their own
-/// children. Counted off the forest already generated — no second world, no second walk law.
+/// `(planets, moons)` of one system: the bodies that orbit it (its primary-children that are NOT its star — a moon orbits
+/// its planet), and the bodies that orbit those. Counted off the forest already generated — no second world, no second
+/// walk law.
 fn system_census(bodies: &[GeneratedBody], system: RealmId) -> (u32, u32) {
     let mut planets = 0u32;
     let mut moons = 0u32;
     for b in bodies
         .iter()
-        .filter(|b| b.parent == Some(system) && !matches!(b.realm, RealmId::Star(_)))
+        .filter(|b| super::primary_of(b) == Some(system) && !matches!(b.realm, RealmId::Star(_)))
     {
         planets = planets.saturating_add(1);
-        moons = moons.saturating_add(children_of(bodies, b.realm));
+        moons = moons.saturating_add(satellites_of(bodies, b.realm));
     }
     (planets, moons)
 }
@@ -313,7 +319,7 @@ fn sibling_star_gaps(
     let offset_of = |realm: RealmId| {
         index.get(&realm).and_then(|i| match bodies[*i].placement {
             Placement::StaticOffset(at) => Some(at),
-            Placement::Orbital(_) => None,
+            Placement::Orbital(_) | Placement::Satellite { .. } => None,
         })
     };
     let Some(here) = offset_of(system) else {

@@ -10,22 +10,45 @@
 
 use std::sync::Arc;
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 use vd_core::frame::FramePlacement;
 use vd_core::placement::MotionFn;
 use vd_core::pose::Tier;
 
 use crate::celestial::{OrbitalElements, orbital_state};
+use crate::spin::Spin;
 
 /// How ONE child moves in its parent's frame. PRIVATE knowledge of this crate's callers (boot
 /// composition, the demand spawner): consumers read rows, never arms.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Motion {
     /// A child that never moves off its authored placement (a station parked in space, every
     /// walk-scale body).
     Fixed(FramePlacement),
     /// A Keplerian orbit — the closed-form Category-A ephemeris ([`orbital_state`]).
     Kepler(OrbitalElements),
+    /// ★ A SATELLITE OF A MOVING PRIMARY (the star system's physics, ruling B137 Q2): a Kepler orbit (`orbit`, about the
+    /// primary's centre, in the parent's axes) about a PRIMARY — a sibling under the same parent, named by `about` — that
+    /// moves by its OWN motion (`primary`): a moon the star system authors about its planet, a moon of a moon, a body about
+    /// any moving thing, to any depth. The closed form is the primary's row and the satellite's ephemeris added, position
+    /// and velocity (each body's two-body orbit about its primary's centre; the barycentre's wobble left out — registered).
+    Satellite {
+        /// The primary the satellite orbits — a sibling under the same parent.
+        about: vd_core::pose::RealmId,
+        /// The primary's own motion in the parent's frame.
+        primary: Arc<Motion>,
+        /// The satellite's orbit about the primary's centre.
+        orbit: OrbitalElements,
+    },
+    /// ★ A TURNING BODY (the star system's physics, rulings B136 and B140; [`crate::spin`]): any path — an orbit, a
+    /// satellite's chain, a fixed place — with the body's own spin about its pole. The row is the path's; its attitude and
+    /// angular velocity are the spin's closed form at the instant. The parent writes it; the body never counts its angle.
+    Turning {
+        /// Where the body is: its path's own motion.
+        path: Arc<Motion>,
+        /// How it turns.
+        spin: Spin,
+    },
     /// Integrator-carried state: an epoch placement advanced ballistically under a constant
     /// acceleration (closed form: `p + v·t + a·t²/2`, `v + a·t` — deterministic, no per-tick
     /// accumulation). The P5/P8 rapier checkpoint rides this arm; today it is the HR4/G-IDENTICAL
@@ -50,6 +73,25 @@ impl Motion {
                 let st = orbital_state(elements, secs);
                 FramePlacement::moving(st.position, st.velocity)
             }
+            Motion::Satellite { primary, orbit, .. } => {
+                // The primary's row with the satellite's own orbit added on its INTEGER anchor — the one in-frame move,
+                // as the integrated arm takes it, so a deep chain is never flattened through one float sum.
+                let (centre, own) = (primary.state_at(secs), orbital_state(orbit, secs));
+                let at = centre.anchor().translated(own.position, Tier::Fine);
+                // The primary's CENTRE only: its attitude is its own (a satellite turns by its own spin, if any).
+                FramePlacement {
+                    origin_cell: at.cell(),
+                    origin: at.offset(),
+                    velocity: centre.velocity + own.velocity,
+                    orientation: DQuat::IDENTITY,
+                    angular_velocity: DVec3::ZERO,
+                }
+            }
+            Motion::Turning { path, spin } => FramePlacement {
+                orientation: spin.orientation_at(secs),
+                angular_velocity: spin.angular_velocity(),
+                ..path.state_at(secs)
+            },
             Motion::Integrated {
                 placement,
                 acceleration,
@@ -96,10 +138,37 @@ impl Motion {
                 .delta_m(vd_core::pose::LatticePos::ORIGIN, tier)
                 .length(),
             Motion::Kepler(elements) => elements.sma * (1.0 + elements.ecc),
+            // The primary's worst instant and the satellite's apoapsis, in line: the bound is reached when both are.
+            Motion::Satellite { primary, orbit, .. } => {
+                primary.max_excursion_m(tier) + orbit.sma * (1.0 + orbit.ecc)
+            }
+            Motion::Turning { path, .. } => path.max_excursion_m(tier),
             Motion::Integrated { placement, .. } => placement
                 .anchor()
                 .delta_m(vd_core::pose::LatticePos::ORIGIN, tier)
                 .length(),
+        }
+    }
+
+    /// ★ WHERE THE BODY GOES, its spin set aside (rulings B136 and B140): a turning body's path, any other motion itself
+    /// — what a question about the path (its primary, its orbit) reads, so a turning moon is still its planet's satellite.
+    #[must_use]
+    pub fn path(&self) -> &Motion {
+        match self {
+            Motion::Turning { path, .. } => path.path(),
+            other => other,
+        }
+    }
+
+    /// ★ THE ORBIT ABOUT THE PARENT'S ORIGIN, when this child has one (a planet's) — what a flight planner aims by;
+    /// a satellite's orbit is about its primary and answers `None`, as a fixed or integrated child does.
+    #[must_use]
+    pub fn kepler_elements(&self) -> Option<OrbitalElements> {
+        match self {
+            Motion::Kepler(elements) => Some(*elements),
+            // A turning body aims by its path's orbit.
+            Motion::Turning { path, .. } => path.kepler_elements(),
+            Motion::Fixed(_) | Motion::Satellite { .. } | Motion::Integrated { .. } => None,
         }
     }
 
@@ -111,6 +180,11 @@ impl Motion {
         match self {
             Motion::Fixed(_) => 0.0,
             Motion::Kepler(elements) => elements.v_peri(),
+            // Each speed's own bound, added: the fastest the satellite can move in the parent's frame.
+            Motion::Satellite { primary, orbit, .. } => {
+                primary.closing_speed_mps() + orbit.v_peri()
+            }
+            Motion::Turning { path, .. } => path.closing_speed_mps(),
             Motion::Integrated { placement, .. } => placement.velocity.length(),
         }
     }
@@ -127,6 +201,15 @@ pub fn motion_fn(motion: Motion) -> MotionFn {
 #[must_use]
 pub fn kepler_motion_fn(elements: OrbitalElements) -> MotionFn {
     motion_fn(Motion::Kepler(elements))
+}
+
+/// A whole seed-derived mover roster of MOTIONS (planets and the moons the star system authors, ruling B137 Q2), wrapped
+/// for injection — the one conversion the boot makes between "what the generator knows" and "what the simulation may hold".
+#[must_use]
+pub fn motion_fns<K: Ord>(
+    movers: impl IntoIterator<Item = (K, Motion)>,
+) -> std::collections::BTreeMap<K, MotionFn> {
+    movers.into_iter().map(|(k, m)| (k, motion_fn(m))).collect()
 }
 
 /// A whole seed-derived mover roster, wrapped for injection — the one conversion the boot makes
@@ -181,6 +264,91 @@ mod tests {
             "a Kepler child's row IS the closed-form ephemeris"
         );
 
+        // A satellite's row is its primary's ephemeris and its own, added — a moon about a moving planet.
+        let moon = OrbitalElements {
+            sma: 3.0e7,
+            ecc: 0.02,
+            central_mass: 7.3e22,
+            ..elements()
+        };
+        let satellite = Motion::Satellite {
+            about: vd_core::pose::RealmId::Planet(1),
+            primary: Arc::new(Motion::Kepler(elements())),
+            orbit: moon,
+        };
+        let (p, m) = (
+            orbital_state(&elements(), 137.0),
+            orbital_state(&moon, 137.0),
+        );
+        let metres = |row: FramePlacement| {
+            row.anchor()
+                .delta_m(vd_core::pose::LatticePos::ORIGIN, Tier::Fine)
+        };
+        let at = satellite.state_at(137.0);
+        assert!(
+            (metres(at) - (p.position + m.position)).length() < 1.0e-3,
+            "a satellite's row is the two closed forms added"
+        );
+        assert_eq!(at.velocity, p.velocity + m.velocity);
+        // ★ ANY DEPTH: a satellite of that satellite adds its own orbit once more — the primary is a motion, never a
+        // fixed kind.
+        let tiny = OrbitalElements {
+            sma: 4.0e5,
+            central_mass: 1.0e20,
+            ..moon
+        };
+        let deeper = Motion::Satellite {
+            about: vd_core::pose::RealmId::Planet(2),
+            primary: Arc::new(satellite.clone()),
+            orbit: tiny,
+        };
+        let t = orbital_state(&tiny, 137.0);
+        let below = deeper.state_at(137.0);
+        assert!((metres(below) - (metres(at) + t.position)).length() < 1.0e-3);
+        assert_eq!(below.velocity, at.velocity + t.velocity);
+
+        // ★ A TURNING BODY (B140): its path's row with the spin's attitude and rate; a satellite of it reads its CENTRE
+        // only, never its attitude.
+        let spin = Spin {
+            pole: DQuat::from_axis_angle(DVec3::X, 0.96),
+            period_s: 259_597.0,
+            phase: 0.3,
+        };
+        let turning = Motion::Turning {
+            path: Arc::new(Motion::Kepler(elements())),
+            spin,
+        };
+        let row = turning.state_at(137.0);
+        assert_eq!(
+            row,
+            FramePlacement {
+                orientation: spin.orientation_at(137.0),
+                angular_velocity: spin.angular_velocity(),
+                ..kepler.state_at(137.0)
+            }
+        );
+        assert_ne!(row.orientation, DQuat::IDENTITY);
+        let about_turning = Motion::Satellite {
+            about: vd_core::pose::RealmId::Planet(1),
+            primary: Arc::new(turning.clone()),
+            orbit: moon,
+        }
+        .state_at(137.0);
+        assert_eq!(about_turning, satellite.state_at(137.0));
+        assert_eq!(about_turning.orientation, DQuat::IDENTITY);
+        assert_eq!(about_turning.angular_velocity, DVec3::ZERO);
+        assert_eq!(turning.kepler_elements(), Some(elements()));
+        assert_eq!(turning.path(), &kepler);
+        assert_eq!(satellite.path(), &satellite);
+        assert_eq!(
+            Motion::Turning {
+                path: Arc::new(satellite.clone()),
+                spin
+            }
+            .kepler_elements(),
+            None
+        );
+
         let integrated = Motion::Integrated {
             placement: FramePlacement::moving(DVec3::new(1.0, 0.0, 0.0), DVec3::new(0.0, 2.0, 0.0)),
             acceleration: DVec3::new(0.0, 0.0, 4.0),
@@ -212,6 +380,21 @@ mod tests {
             1.2e7 * 1.3,
             "a Kepler child's worst instant is its apoapsis"
         );
+        let moon = OrbitalElements {
+            sma: 2.0e6,
+            ecc: 0.5,
+            ..elements()
+        };
+        assert_eq!(
+            Motion::Satellite {
+                about: vd_core::pose::RealmId::Planet(1),
+                primary: Arc::new(Motion::Kepler(elements())),
+                orbit: moon
+            }
+            .max_excursion_m(Tier::Fine),
+            1.2e7 * 1.3 + 2.0e6 * 1.5,
+            "a satellite's worst instant is both apoapses in line"
+        );
         assert_eq!(
             Motion::Integrated {
                 placement: FramePlacement::moving(DVec3::new(0.0, 3.0, 4.0), DVec3::X),
@@ -219,6 +402,19 @@ mod tests {
             }
             .max_excursion_m(Tier::Fine),
             5.0
+        );
+        // A turning body's worst instant is its path's.
+        assert_eq!(
+            Motion::Turning {
+                path: Arc::new(Motion::Kepler(elements())),
+                spin: Spin {
+                    pole: DQuat::IDENTITY,
+                    period_s: 1.0,
+                    phase: 0.0
+                }
+            }
+            .max_excursion_m(Tier::Fine),
+            1.2e7 * 1.3
         );
         // H-16 DRIVEN: a fixed child whose anchor rides the INTEGER half (a ring star's shape) —
         // the residual is zero, and the excursion is still the full flattened magnitude, not ≈ 0.
@@ -240,6 +436,19 @@ mod tests {
             Motion::Kepler(elements()).closing_speed_mps(),
             elements().v_peri()
         );
+        let moon = OrbitalElements {
+            sma: 2.0e6,
+            ..elements()
+        };
+        assert_eq!(
+            Motion::Satellite {
+                about: vd_core::pose::RealmId::Planet(1),
+                primary: Arc::new(Motion::Kepler(elements())),
+                orbit: moon
+            }
+            .closing_speed_mps(),
+            elements().v_peri() + moon.v_peri()
+        );
         assert_eq!(
             Motion::Integrated {
                 placement: FramePlacement::moving(DVec3::ZERO, DVec3::new(3.0, 4.0, 0.0)),
@@ -247,6 +456,19 @@ mod tests {
             }
             .closing_speed_mps(),
             5.0
+        );
+        // A turning body closes at its path's speed (its spin moves no centre).
+        assert_eq!(
+            Motion::Turning {
+                path: Arc::new(Motion::Kepler(elements())),
+                spin: Spin {
+                    pole: DQuat::IDENTITY,
+                    period_s: 1.0,
+                    phase: 0.0
+                }
+            }
+            .closing_speed_mps(),
+            elements().v_peri()
         );
     }
 
@@ -274,7 +496,7 @@ mod tests {
         // The seam: the closure's answers are the motion's answers, bit for bit — and its type names
         // nothing (the simulation can run it, never ask what it is).
         let m = Motion::Kepler(elements());
-        let f = motion_fn(m);
+        let f = motion_fn(m.clone());
         for secs in [0.0, 1.0, 999.5] {
             assert_eq!((f.0)(secs), m.state_at(secs));
         }

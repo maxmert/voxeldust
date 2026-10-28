@@ -11,7 +11,8 @@
 
 use super::{RealmRegions, StubConfig, StubStats, arrival_book};
 use vd_core::UniverseTick;
-use vd_core::frame::{FrameError, transfer_frame};
+use vd_core::frame::{FrameError, transfer_motion};
+use vd_core::glam::DVec3;
 use vd_core::placement::PlacementLedger;
 use vd_core::pose::{FrameRef, RealmId, StampedPose, frame_for_realm};
 
@@ -69,6 +70,30 @@ pub(crate) fn place_arriving_pose(
     placements: &PlacementLedger,
     stats: &mut StubStats,
 ) -> Result<StampedPose, UnplaceableArrival> {
+    place_arriving_motion(
+        pose,
+        DVec3::ZERO,
+        to_realm,
+        config,
+        regions,
+        placements,
+        stats,
+    )
+    .map(|(pose, _)| pose)
+}
+
+/// [`place_arriving_pose`] WITH THE THING'S OWN SPIN (the star system's physics, design §3.7): the spin, stated
+/// relative to the arriving pose's frame in its axes, placed through the same book as the pose
+/// (`vd_core::frame::transfer_motion`) — a crossing never changes how a thing turns (M-A).
+pub(crate) fn place_arriving_motion(
+    pose: StampedPose,
+    spin: DVec3,
+    to_realm: RealmId,
+    config: &StubConfig,
+    regions: &RealmRegions,
+    placements: &PlacementLedger,
+    stats: &mut StubStats,
+) -> Result<(StampedPose, DVec3), UnplaceableArrival> {
     let Some(own) = arrival_frame(to_realm, config, regions) else {
         return Err(UnplaceableArrival::UnnameableOwnFrame);
     };
@@ -95,7 +120,7 @@ pub(crate) fn place_arriving_pose(
             unit_m_per_cell = pose.frame.tier().cell_edge_m(),
             "ARRIVAL: accepting my parent's number as given, no arithmetic of my own",
         );
-        return Ok(pose);
+        return Ok((pose, spin));
     }
     // The book holds the destination realm's DIRECT CHILDREN and nothing else, so this lookup is
     // itself the direct-child test: a sibling or an ancestor has no row and comes back as a typed
@@ -117,7 +142,7 @@ pub(crate) fn place_arriving_pose(
         universe_tick: at,
         ..pose
     };
-    Ok(transfer_frame(&pose, own, book)?)
+    Ok(transfer_motion(&pose, spin, own, book)?)
 }
 
 /// The frame the arriving occupant is to be measured in: the DESTINATION realm's own frame.
@@ -187,12 +212,41 @@ pub(crate) fn flush_pose_for_dest(
     placements: &PlacementLedger,
     tick: UniverseTick,
     stats: &mut StubStats,
+    stale_exit_check: bool,
+) -> Option<StampedPose> {
+    flush_motion_for_dest(
+        pose,
+        DVec3::ZERO,
+        to_realm,
+        config,
+        regions,
+        placements,
+        tick,
+        stats,
+        stale_exit_check,
+    )
+    .map(|(pose, _)| pose)
+}
+
+/// [`flush_pose_for_dest`] WITH THE THING'S OWN SPIN (the star system's physics, design §3.7): the spin, stated
+/// relative to the pose's frame in its axes, converted link by link with the pose (`vd_core::frame::transfer_motion`)
+/// and shipped stated for the pose's shipped frame — a crossing never changes how a thing turns (M-A).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn flush_motion_for_dest(
+    pose: StampedPose,
+    spin: DVec3,
+    to_realm: RealmId,
+    config: &StubConfig,
+    regions: &RealmRegions,
+    placements: &PlacementLedger,
+    tick: UniverseTick,
+    stats: &mut StubStats,
     // Re-validate that the subject really left this realm and really reached the destination (an
     // occupant's flush) — or neither (an exterior's, whose early start ships while the hull is still
     // inside this realm and still short of the destination's shell, by design). Bitwise `&` with the
     // direction test below, so both arms are one region each (HR5).
     stale_exit_check: bool,
-) -> Option<StampedPose> {
+) -> Option<(StampedPose, DVec3)> {
     // THE FLUSH READS THE WORLD OF NOW (the placement arc S2 — the B-1 fix). The decision to leave was
     // made ticks ago and a latched dot's stamp FROZE there, while every moving placement swept on: at
     // the measured latch→flush gap the world moved gap × v(mover) under the very departure/entry
@@ -318,7 +372,7 @@ pub(crate) fn flush_pose_for_dest(
             pos_m = %vd_core::pose::describe(pose.pos, pose.frame),
             "HAND-OFF VERBATIM: the dest is not my direct child — shipping the pose un-converted",
         );
-        return Some(pose);
+        return Some((pose, spin));
     };
     // CONVERT, one authored link at a time (SL1): ascending links first (each parent ADDS the one
     // placement it authors — child frame → parent frame, in the parent's context), then descending
@@ -341,6 +395,7 @@ pub(crate) fn flush_pose_for_dest(
         }))
         .collect();
     let mut placed = pose;
+    let mut spin = spin;
     let mut last: Result<(), FrameError> = Ok(());
     for &(target, parent) in &steps {
         // Every link's parent was authored this same tick by the one writer, so each head book
@@ -350,8 +405,8 @@ pub(crate) fn flush_pose_for_dest(
             stats.placement_book_miss += 1;
             return None;
         };
-        match transfer_frame(&placed, target, book) {
-            Ok(next) => placed = next,
+        match transfer_motion(&placed, spin, target, book) {
+            Ok((next, turned)) => (placed, spin) = (next, turned),
             Err(err) => {
                 last = Err(err);
                 break;
@@ -464,7 +519,7 @@ pub(crate) fn flush_pose_for_dest(
                     .length(),
                 "HAND-OFF DOWN: subtracting my child's placement from the occupant's position",
             );
-            Some(placed)
+            Some((placed, spin))
         }
         Err(err) => {
             stats.flush_unplaceable_child += 1;

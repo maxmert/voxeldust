@@ -201,6 +201,10 @@ pub struct WindowIngest {
     look_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
     /// Latest `Marker` per direct child (same newest-wins).
     marker_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
+    /// ★ Latest `Charter` per direct child (ruling B140; same newest-wins): the charter the PARENT states about a child,
+    /// spliced into the child's own look when a row is composed ([`composed_look`]). Never pruned, as a marker: a static
+    /// fact of the child, re-served on every keep-alive.
+    charter_of: BTreeMap<RealmId, (UniverseTick, Vec<u8>)>,
     /// The parent's SL7 membership verdict, ids only (gates BODIES/interiors in the client cut —
     /// stored now, read by Slice C1; the composed placement rows are deliberately NOT filtered
     /// by it: markers/placements always ship the full roster, §2.2).
@@ -395,12 +399,13 @@ impl WindowIngest {
         let slot = match stmt {
             BodyStmt::SelfLook { .. } => &mut self.look_of,
             BodyStmt::Marker { .. } => &mut self.marker_of,
+            BodyStmt::Charter { .. } => &mut self.charter_of,
         };
         if slot.get(&subject).is_some_and(|(at, _)| *at > authored_at) {
             return false;
         }
         let bag = match stmt {
-            BodyStmt::SelfLook { bag } => bag.clone(),
+            BodyStmt::SelfLook { bag } | BodyStmt::Charter { bag } => bag.clone(),
             BodyStmt::Marker { luma } => luma.clone(),
         };
         slot.insert(subject, (authored_at, bag));
@@ -633,6 +638,12 @@ impl WindowIngest {
     #[must_use]
     pub fn marker_of(&self, subject: RealmId) -> Option<&[u8]> {
         self.marker_of.get(&subject).map(|(_, bag)| bag.as_slice())
+    }
+
+    /// The newest charter bag `subject`'s parent stated about it (ruling B140), if any.
+    #[must_use]
+    pub fn charter_of(&self, subject: RealmId) -> Option<&[u8]> {
+        self.charter_of.get(&subject).map(|(_, bag)| bag.as_slice())
     }
 
     /// Every tick the ring currently retains, ascending (the common-tick fold's raw material).
@@ -996,6 +1007,21 @@ pub fn compose_in(
                     out.far_rows += 1;
                     row.pose
                 }
+                // ★ THE FAR ROW IN ANY OTHER FRAME (the star system's physics, ruling B136): turned through f64 for the
+                // picture alone (`transfer_frame_for_picture`, about a millimetre at 30 AU) — a turning planet's
+                // picture keeps its star system's outer planets, which the exact crossing refuses past 29.4 AU.
+                Err(FrameError::RotationBeyondExactReach) => {
+                    match map_down_for_picture(&row.pose, &frames, &books, k) {
+                        Ok(pose) => {
+                            out.far_rows += 1;
+                            pose
+                        }
+                        Err(e) => {
+                            count_refusal(&mut out, e);
+                            continue;
+                        }
+                    }
+                }
                 Err(e) => {
                     count_refusal(&mut out, e);
                     continue;
@@ -1082,8 +1108,8 @@ pub fn compose_in(
             let c_frame = placement.frame;
             // The parent-authored placement of the relayed child, as the one hop book entry —
             // orientation/velocity carried from the authored row; angular velocity is not on the
-            // level wire (identity through P3; the rotated-hop composition is the ledgered P10
-            // owe, exactly like `HopRow::inv`'s note).
+            // level wire (`StampedPose` has no field for it), so a turning child's interior rows
+            // lose `ω×r` in their velocity — registered (D-SPIN-1), positions and attitude exact.
             let hop_book = PlacementBook::new(
                 rframes[k],
                 t,
@@ -1130,8 +1156,8 @@ pub fn compose_in(
                 };
                 // ONE fallible pipeline, ONE refusal arm (HR5): the hop transfer feeds the chain
                 // descent through `and_then`, so a refusal at either stage lands on the same
-                // counted arm (the descent stage alone cannot fail until P10's rotated hops —
-                // its books are anchored identities at the fold's tick).
+                // counted arm (a descent through a turned frame past the exact rotation reach is
+                // refused there and rides as a far row, below).
                 // The hop transfer lifts the relayed row into the relaying author's frame (exact
                 // at the author's step); the chain descent then turns it down to the origin. A
                 // descent refused for rotation from the SKY's frame rides as a far row in that
@@ -1148,6 +1174,18 @@ pub fn compose_in(
                     Err(FrameError::RotationBeyondExactReach) if Some(rframes[k]) == sky_frame => {
                         out.far_rows += 1;
                         lifted
+                    }
+                    Err(FrameError::RotationBeyondExactReach) => {
+                        match map_down_for_picture(&lifted, &rframes, &rbooks, k) {
+                            Ok(pose) => {
+                                out.far_rows += 1;
+                                pose
+                            }
+                            Err(e) => {
+                                count_refusal(&mut out, e);
+                                continue;
+                            }
+                        }
                     }
                     Err(e) => {
                         count_refusal(&mut out, e);
@@ -1254,6 +1292,21 @@ fn map_down(
     Ok(pose)
 }
 
+/// [`map_down`] for a picture's row past the exact rotation reach: every hop folded through f64
+/// (`vd_core::frame::transfer_frame_for_picture`), never a crossing.
+fn map_down_for_picture(
+    pose: &StampedPose,
+    frames: &[FrameRef],
+    books: &[PlacementBook],
+    k: usize,
+) -> Result<StampedPose, FrameError> {
+    let mut pose = *pose;
+    for j in (1..=k).rev() {
+        pose = vd_core::frame::transfer_frame_for_picture(&pose, frames[j - 1], &books[j - 1])?;
+    }
+    Ok(pose)
+}
+
 /// Drop every stamped entry older than `cutoff`, returning how many went. Generic over the stored
 /// payload (a look is a TLV bag, a relayed level is typed rows) and deliberately BRANCHLESS per
 /// HR5's generic-code discipline: the retain predicate is ONE comparison expression, so there is
@@ -1310,13 +1363,34 @@ pub fn scene_bag(realm: RealmId, authors: &[RealmId], ingests: &[&WindowIngest])
     let member = authors.contains(&realm)
         || ingests.iter().any(|i| i.members().contains(&realm))
         || ingests.iter().any(|i| i.interior_admitted(realm));
-    if member && let Some(look) = ingests.iter().find_map(|i| i.look_of(realm)) {
-        return look.to_vec();
+    if member && let Some(look) = composed_look(realm, ingests) {
+        return look;
     }
     // ★ No marker fallback (step 5, 2026-09-04): a realm that states no look is not drawn. A
     // marker a shard still stated is stored, admitted and never read — the store is a tombstone
     // that leaves with the wire arm's reservation.
     Vec::new()
+}
+
+/// ★ A REALM'S LOOK AS A CLIENT READS IT (ruling B140): its own look from any chain window, with the charter its PARENT
+/// stated about it — from any chain window — spliced in (`vd_core::look::with_parents_charter`); the look alone where no
+/// charter is held (a hull, a star, a body whose parent's statement has not landed) or where the splice is refused (a
+/// malformed bag: the look is never lost to a bad charter). `None` when no window holds the realm's look. Example: the
+/// home planet's own bag (outline, surface, artifact) and the home system's charter make the one bag the client draws the
+/// planet's ground from.
+#[must_use]
+pub fn composed_look(realm: RealmId, ingests: &[&WindowIngest]) -> Option<Vec<u8>> {
+    let look = ingests.iter().find_map(|i| i.look_of(realm))?;
+    // ★ SL1 clause 3: a charter the realm states about ITSELF is refused — only its parent's reaches a client. A bag that
+    // does not parse passes as it came (no reader can find a charter in it).
+    let own = vd_core::look::without_own_charter(look).unwrap_or_else(|_| look.to_vec());
+    Some(
+        ingests
+            .iter()
+            .find_map(|i| i.charter_of(realm))
+            .and_then(|charter| vd_core::look::with_parents_charter(&own, charter).ok())
+            .unwrap_or(own),
+    )
 }
 
 /// THE LOOK SHELF (2026-09-04, the seventeenth flight — the star blinked at every hand-over).
@@ -3201,7 +3275,15 @@ mod tests {
             2,
             &[],
         );
-        assert_eq!((exact.rotated_refused, exact.far_rows), (1, 0));
+        // No sky named: the picture's fold turns it (B136), and the millimetre step then refuses a galaxy's distance.
+        assert_eq!(
+            (
+                exact.rotated_refused,
+                exact.cross_tier_refused,
+                exact.far_rows
+            ),
+            (0, 1, 0)
+        );
         assert!(exact.rows.iter().all(|r| r.realm != RealmId::System(9)));
         let with_sky = compose_in(
             RealmId::System(7),
@@ -3234,7 +3316,14 @@ mod tests {
             Some(FrameRef::GalaxySpace { galaxy_seed: 2 }),
             TEST_TICK_HZ,
         );
-        assert_eq!((other_sky.rotated_refused, other_sky.far_rows), (1, 0));
+        assert_eq!(
+            (
+                other_sky.rotated_refused,
+                other_sky.cross_tier_refused,
+                other_sky.far_rows
+            ),
+            (0, 1, 0)
+        );
     }
 
     /// ★ THE SAME FAR-ROW LAW ON THE RELAY LANE (2026-09-04). A neighbour system's own interior
@@ -3342,9 +3431,13 @@ mod tests {
         // Two rows refuse without a sky — the neighbour's own placement and its relayed interior;
         // both ride as far rows once the galaxy is named.
         assert_eq!(
-            (exact.rotated_refused, exact.far_rows),
-            (2, 0),
-            "no sky: both refuse"
+            (
+                exact.rotated_refused,
+                exact.cross_tier_refused,
+                exact.far_rows
+            ),
+            (0, 2, 0),
+            "no sky: both refuse (the picture's fold turns them, the millimetre step refuses the galaxy's distance)"
         );
         assert_eq!(
             (with_sky.rotated_refused, with_sky.far_rows),
@@ -3356,9 +3449,103 @@ mod tests {
         let other_sky = fold(Some(FrameRef::GalaxySpace { galaxy_seed: 2 }));
         assert_eq!(other_sky.relay_rows, 0, "a foreign sky admits nothing");
         assert_eq!(
-            (other_sky.rotated_refused, other_sky.far_rows),
-            (2, 0),
+            (
+                other_sky.rotated_refused,
+                other_sky.cross_tier_refused,
+                other_sky.far_rows
+            ),
+            (0, 2, 0),
             "it refuses exactly what the plain fold refuses"
+        );
+    }
+
+    /// ★ A TURNING PLANET'S PICTURE KEEPS ITS STAR SYSTEM'S OUTER PLANETS (the star system's physics, ruling B136,
+    /// design §3.7). The planet's hop is turned; a sibling planet 40 AU off in the system's frame lies past the exact
+    /// rotation reach (29.4 AU), so the exact descent refuses it — and the picture's fold places it in the planet's own
+    /// frame, counted far, within a few millimetres of the true turn. Its relayed interior (a moon 40 m off it) rides the
+    /// same way.
+    #[test]
+    fn a_turning_planets_picture_keeps_a_planet_past_the_exact_reach() {
+        let au = 1.495_978_707e11;
+        let turn = DQuat::from_rotation_z(0.7);
+        let t = tuning();
+        let sibling = RealmId::Planet(9);
+        let sibling_frame = FrameRef::PlanetCentered { planet_seed: 9 };
+        let far = DVec3::new(40.0 * au, 3.0 * au, -au);
+        let parent_level = level(
+            T,
+            Some(HopRow {
+                child: RealmId::Planet(7),
+                placement: vd_core::frame::FramePlacement {
+                    origin_cell: vd_core::glam::I64Vec3::ZERO,
+                    origin: DVec3::ZERO,
+                    velocity: DVec3::ZERO,
+                    orientation: turn,
+                    angular_velocity: DVec3::new(0.0, 0.0, 2.4e-5),
+                },
+            }),
+            vec![row(sibling, sibling_frame, sys(), far, T)],
+        );
+        let leaf_level = level(T, None, vec![]);
+        let interior = vec![row(
+            RealmId::Planet(10),
+            FrameRef::PlanetCentered { planet_seed: 10 },
+            sibling_frame,
+            DVec3::new(40.0, 0.0, 0.0),
+            T,
+        )];
+        let mut leaf = WindowIngest::default();
+        assert_eq!(leaf.ingest_frame(leaf_level.clone(), &t), Ingested::Applied);
+        let mut parent = WindowIngest::default();
+        assert_eq!(
+            parent.ingest_frame(parent_level.clone(), &t),
+            Ingested::Applied
+        );
+        parent.ingest_membership(&[sibling], &[]);
+        assert!(parent.ingest_relay_level(sibling, T, interior, &t));
+        let out = compose_in(
+            RealmId::Planet(7),
+            planet(),
+            T,
+            &[RealmId::Planet(7), RealmId::System(7)],
+            &[&leaf_level, &parent_level],
+            2,
+            &[&leaf, &parent],
+            None,
+            TEST_TICK_HZ,
+        );
+        assert_eq!(
+            (out.rotated_refused, out.far_rows, out.relay_rows),
+            (0, 2, 1)
+        );
+        let truth = turn.inverse() * far;
+        let seen = out
+            .rows
+            .iter()
+            .find(|r| r.realm == sibling)
+            .expect("the far planet rides");
+        assert_eq!(
+            seen.pose.frame,
+            planet(),
+            "in the turning planet's own frame"
+        );
+        let at = seen
+            .pose
+            .pos
+            .delta_m(vd_core::pose::LatticePos::ORIGIN, planet().tier());
+        assert!((at - truth).length() < 0.01, "{:?}", at - truth);
+        let moon = out
+            .rows
+            .iter()
+            .find(|r| r.realm == RealmId::Planet(10))
+            .expect("its relayed moon rides");
+        let at = moon
+            .pose
+            .pos
+            .delta_m(vd_core::pose::LatticePos::ORIGIN, planet().tier());
+        assert!(
+            (at - turn.inverse() * (far + DVec3::new(40.0, 0.0, 0.0))).length() < 0.01,
+            "{at:?}"
         );
     }
 
@@ -3981,6 +4168,129 @@ mod tests {
     /// chain author's) self-look wins; a non-member's look is WITHHELD and falls to its marker
     /// (markers are never membership-filtered — stars stay in the sky); neither statement means
     /// an EMPTY bag (tracked, not drawn).
+    /// ★ B140: the composed look carries the charter the realm's PARENT stated about it, from whichever chain window
+    /// holds it — the bag a client reads exactly as a realm stating its own charter used to produce; the look alone where
+    /// no charter is held or the charter's bag is unreadable; nothing where no look is held. Newest charter wins.
+    #[test]
+    fn a_realms_composed_look_carries_its_parents_charter() {
+        let realm = RealmId::Planet(7);
+        let outline = vd_core::geometry::Boundary::Shell { r: 6.37e6 };
+        let surface = vd_core::look::SurfaceStmt {
+            frame: FrameRef::PlanetCentered { planet_seed: 7 },
+            generator: 0x2298,
+        };
+        let charter = |g: u32| vd_core::look::BodyCharter {
+            gravity_mm_s2: g,
+            bulk_density_kgm3: 5_513,
+            escape_velocity_mps: 11_185,
+            insolation_q12: 3_065,
+            t_eq_mk: 236_785,
+            t_surface_mk: None,
+            bond_albedo_q12: 1_228,
+            mu_q8: None,
+            scale_height_m: None,
+            p_surf_pa: None,
+            tau_vis_q12: None,
+            tau_ir_q12: None,
+            day_s: Some(259_597),
+            obliquity_cos_q1024: Some(586),
+            water_km3: None,
+            sea_offset_mm: None,
+            elastic_thickness_m: None,
+            ecc_q16: 1_130,
+            year_s: 34_766_100,
+            flags: vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+        };
+        let own =
+            vd_core::look::surface_look_bag_told(&outline, None, &surface, Some([1, 2]), None);
+        let mut child_window = WindowIngest::default();
+        let mut parent_window = WindowIngest::default();
+        // No look held: nothing composes.
+        assert_eq!(composed_look(realm, &[&child_window, &parent_window]), None);
+        assert!(child_window.ingest_body(realm, &BodyStmt::SelfLook { bag: own.clone() }, T));
+        // The look alone, before the parent's statement lands.
+        assert_eq!(
+            composed_look(realm, &[&child_window, &parent_window]),
+            Some(own.clone())
+        );
+        // The parent's charter, on the PARENT's window: composed in.
+        assert!(parent_window.ingest_body(
+            realm,
+            &BodyStmt::Charter {
+                bag: vd_core::look::charter_bag(&charter(9_818))
+            },
+            T
+        ));
+        assert_eq!(
+            parent_window.charter_of(realm),
+            Some(vd_core::look::charter_bag(&charter(9_818)).as_slice())
+        );
+        let composed = composed_look(realm, &[&child_window, &parent_window]).expect("composes");
+        assert_eq!(
+            composed,
+            vd_core::look::surface_look_bag_with(
+                &outline,
+                None,
+                &surface,
+                Some(&charter(9_818)),
+                Some([1, 2])
+            )
+        );
+        // The bag selection serves the composed look to a member.
+        child_window.ingest_membership(&[realm], &[]);
+        assert_eq!(
+            scene_bag(realm, &[], &[&child_window, &parent_window]),
+            composed
+        );
+        // An older charter is refused; a newer one wins.
+        assert!(!parent_window.ingest_body(
+            realm,
+            &BodyStmt::Charter {
+                bag: vd_core::look::charter_bag(&charter(1))
+            },
+            UniverseTick(T.0 - 1)
+        ));
+        // An unreadable charter bag never costs the look: the look alone composes.
+        assert!(parent_window.ingest_body(realm, &BodyStmt::Charter { bag: vec![9] }, T));
+        assert_eq!(
+            composed_look(realm, &[&child_window, &parent_window]),
+            Some(own.clone())
+        );
+        // ★ SL1 clause 3: a charter the realm states about ITSELF never reaches a client — taken out where the parent
+        // states none, replaced by the parent's where it does.
+        let self_stated = vd_core::look::surface_look_bag_with(
+            &outline,
+            None,
+            &surface,
+            Some(&charter(1_234)),
+            Some([1, 2]),
+        );
+        assert!(child_window.ingest_body(
+            realm,
+            &BodyStmt::SelfLook {
+                bag: self_stated.clone()
+            },
+            UniverseTick(T.0 + 1)
+        ));
+        assert_eq!(
+            composed_look(realm, &[&child_window, &parent_window])
+                .map(|bag| { vd_core::look::charter_of_bag(&bag).expect("a window body") }),
+            Some(None)
+        );
+        assert!(parent_window.ingest_body(
+            realm,
+            &BodyStmt::Charter {
+                bag: vd_core::look::charter_bag(&charter(9_818))
+            },
+            UniverseTick(T.0 + 1)
+        ));
+        assert_eq!(
+            composed_look(realm, &[&child_window, &parent_window])
+                .map(|bag| { vd_core::look::charter_of_bag(&bag).expect("a window body") }),
+            Some(Some(charter(9_818)))
+        );
+    }
+
     #[test]
     fn scene_bag_is_the_membership_gated_presence_selection() {
         let realm = RealmId::Planet(7);

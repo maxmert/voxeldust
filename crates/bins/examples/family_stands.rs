@@ -61,14 +61,13 @@ struct Body {
     sun: DVec3,
 }
 
-/// The star's direction at genesis for a body on `elements` (minus its place on its orbit at tick 0).
-fn sun_of(elements: &vd_physics::celestial::OrbitalElements) -> DVec3 {
-    let p = vd_physics::celestial::orbital_state(elements, 0.0).position;
-    -DVec3::new(p.x, p.y, p.z).normalize()
+/// The star's direction at genesis in a home-system body's own axes (rulings B136 and B140: the body turns).
+fn sun_of(realm: RealmId) -> DVec3 {
+    vd_bins::sun_in_body(UNIVERSE, realm, 0.0).expect("a body the home system moves")
 }
 
 fn bodies(wanted: &BTreeSet<String>) -> Vec<Body> {
-    let home_sun = sun_of(&vd_bins::home_orbit(UNIVERSE).expect("the home planet's orbit"));
+    let home_sun = vd_bins::home_sun_in_body(UNIVERSE, 0.0).expect("the star over the home planet");
     let mut out = Vec::new();
     if wanted.contains("home") {
         let def = home_planet();
@@ -93,7 +92,7 @@ fn bodies(wanted: &BTreeSet<String>) -> Vec<Body> {
     if wanted.contains("third") {
         let system = vd_core::worldgen::HOME_SYSTEM;
         let galaxy = vd_core::worldgen::GALAXY;
-        let (rows, movers) = vd_bins::home_system_world(UNIVERSE);
+        let (rows, _) = vd_bins::home_system_world(UNIVERSE);
         let realm = RealmId::Planet(THIRD_BODY_SEED);
         let radius_m = rows
             .iter()
@@ -116,16 +115,12 @@ fn bodies(wanted: &BTreeSet<String>) -> Vec<Body> {
             vd_bins::facts_of_charter(&charter),
         )
         .expect("the third body has a ladder");
-        let elements = movers
-            .iter()
-            .find_map(|(r, e)| (*r == realm).then_some(*e))
-            .expect("the third body's orbit");
         out.push(Body {
             name: "the third body (the desert world)",
             realm,
             def,
             words: vd_bins::solve_words_of(&charter),
-            sun: sun_of(&elements),
+            sun: sun_of(realm),
         });
     }
     out

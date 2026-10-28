@@ -366,6 +366,13 @@ pub struct GatewayView {
     /// THE WINDOW FRAME'S PARTS — composer passes in which a window's newest tick still missed a
     /// part: before minor 35, each one a picture with the late part's realms left out.
     pub window_pictures_awaiting_parts: u64,
+    /// ★ THE WEATHER'S LANE (ruling B147 WA1): wants sent, wants waiting for a head, statements kept, stale ones
+    /// dropped, statements relayed to sessions.
+    pub weather_wants_sent: u64,
+    pub weather_wants_unresolved: u64,
+    pub weather_statements_cached: u64,
+    pub weather_statements_stale: u64,
+    pub weather_statements_served: u64,
     /// Gauge: sessions currently open on this gateway.
     pub sessions_open: u64,
     /// Gauge: demand-spawned home shards on the runtime routable roster — nonzero iff the dynamic-home
@@ -866,6 +873,11 @@ mod tests {
                 window_part_ticks_expired: 100,
                 window_parts_malformed: 101,
                 window_pictures_awaiting_parts: 102,
+                weather_wants_sent: 103,
+                weather_wants_unresolved: 104,
+                weather_statements_cached: 105,
+                weather_statements_stale: 106,
+                weather_statements_served: 107,
                 sessions_open: 24,
                 dynamic_shards: 25,
                 windows_open: 37,

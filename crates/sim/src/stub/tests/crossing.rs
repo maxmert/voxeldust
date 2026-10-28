@@ -1762,22 +1762,24 @@ fn arriving_at_a_star_system_lands_on_its_edge_and_shows_its_planets() {
         .copied()
         .expect("its parent is in the same world");
     let held = BTreeSet::from([system.realm]);
-    let regions =
-        RealmRegions::new(world.neighbourhood(&held)).with_moving_children(kepler_motion_fns(
-            vd_physics::worldgen::moving_children_for_config(0, &cfg, system.realm)
-                .into_iter()
-                .collect(),
-        ));
+    let regions = RealmRegions::new(world.neighbourhood(&held)).with_moving_children(
+        vd_physics::motion::motion_fns(vd_physics::worldgen::moving_children_for_config(
+            0,
+            &cfg,
+            system.realm,
+        )),
+    );
     // THE SOURCE shard — the one the occupant is leaving, which holds the PARENT realm. It is the only
     // side that can do this conversion, and under the ground rule it is the side that must: it authored
     // where this system sits, so it knows; the system itself does not and never will.
     let src_held = BTreeSet::from([parent.realm]);
-    let src_regions =
-        RealmRegions::new(world.neighbourhood(&src_held)).with_moving_children(kepler_motion_fns(
-            vd_physics::worldgen::moving_children_for_config(0, &cfg, parent.realm)
-                .into_iter()
-                .collect(),
-        ));
+    let src_regions = RealmRegions::new(world.neighbourhood(&src_held)).with_moving_children(
+        vd_physics::motion::motion_fns(vd_physics::worldgen::moving_children_for_config(
+            0,
+            &cfg,
+            parent.realm,
+        )),
+    );
     let tick_hz = 50.0;
     let tick = UniverseTick(0);
     let extent = system.shape.circumscribed_extent();

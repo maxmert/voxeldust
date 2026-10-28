@@ -48,16 +48,30 @@ pub(crate) fn author_placements(
     regions: Res<RealmRegions>,
     mut placements: ResMut<Placements>,
     mut driven: ResMut<crate::stub::drive::DrivenChildren>,
+    // ★ THE ONE LAW (rulings B137 Q1, B143): this realm's field, its own turn and its ground.
+    (field, turn, ground): (
+        Res<crate::stub::drive::RealmField>,
+        Res<crate::stub::drive::FrameTurn>,
+        Res<crate::stub::stand::GroundSource>,
+    ),
 ) {
     // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). The order is the
     // movement ruling's own: take what each child stated it is DOING, add this realm's own ambient,
     // advance one tick, and write down where each child now is. Authoring from a book computed BEFORE
     // the pass would publish last tick's positions for ever.
-    driven.advance_all(
+    let ambient = crate::stub::drive::Ambient {
+        field: field.0.clone(),
+        turn: turn.0,
+        now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
+        ..ambient_of(&config)
+    };
+    let ground = ground.0.as_deref();
+    driven.advance_all_in(
         clock.universe_tick,
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
-        &ambient_of(&config),
+        &ambient,
         config.tick_dt_s * config.time_multiplier,
+        &|child, state| place_of(&regions, ground, child, state),
     );
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
@@ -69,18 +83,44 @@ pub(crate) fn author_placements(
 /// WHAT THIS REALM IS MADE OF, for the children flying inside it (D-MOVE-1 M2a: *"the realm holds its
 /// own medium; nothing about the medium crosses in either direction"*).
 ///
-/// ⚠ **BOTH NUMBERS ARE ZERO TODAY, AND THAT IS AN HONEST STUB RATHER THAN A CHOICE.** A realm's pull
-/// belongs to the physics phase, which is not built: the generator states masses for closed-form orbit
-/// sums and nothing turns one into a pull on an arbitrary child. Its medium is owed too — no realm
-/// states a density anywhere (D-MOVE-1's own "what this defers" list).
-///
-/// Zero pull and zero density mean a driven child flies on its own engines alone, in a vacuum. That is
-/// exactly right for a ship in open space and exactly wrong near a planet, which is why this is
-/// ledgered rather than left to be discovered.
+/// ★ THE PULL IS THE REALM'S FIELD (ruling B143), injected by the composition root and read by the
+/// writer above with the realm's own told turn; this states the rest — the medium, which is still
+/// owed: no realm states a density anywhere (D-MOVE-1's own "what this defers" list), so a driven child
+/// flies in a vacuum under its realm's pull.
 fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     crate::stub::drive::Ambient {
-        pull_mps2: DVec3::ZERO,
+        field: None,
+        turn: None,
         density_kgpm3: 0.0,
+        now_s: 0.0,
+    }
+}
+
+/// ★ WHERE A DRIVEN CHILD IS, for the one law (ruling B143): its berth's centre in this realm's frame, and the contact
+/// with this realm's ground under it — the floor the stand would stand it on ([`crate::stub::stand::floor_of`], the ONE
+/// rule), the radial up and Byerlee's rock friction (ruling B144). Open space where it has no berth here or the realm
+/// holds no ground under it.
+fn place_of(
+    regions: &RealmRegions,
+    ground: Option<&dyn crate::stub::stand::Ground>,
+    child: RealmId,
+    state: &crate::stub::drive::DrivenState,
+) -> crate::stub::drive::Place {
+    let Some(parked) = regions.parked_at(child) else {
+        return crate::stub::drive::Place::OPEN;
+    };
+    let contact = ground
+        .and_then(|g| {
+            crate::stub::stand::floor_of(g, parked.centre + state.pos_m, parked.shape, state.orient)
+        })
+        .map(|(floor_m, up)| vd_core::law::Contact {
+            floor_m,
+            up,
+            mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+        });
+    crate::stub::drive::Place {
+        centre: parked.centre,
+        contact,
     }
 }
 

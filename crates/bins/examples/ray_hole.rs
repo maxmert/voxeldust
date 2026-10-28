@@ -27,10 +27,9 @@ fn main() {
     let eye_height_m: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1.8);
     let ground_tilt_deg: f64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(8.0);
     let body = vd_bins::home_body(vd_bins::DEV.universe_seed).expect("the home planet");
-    let orbit = vd_bins::home_orbit(vd_bins::DEV.universe_seed).expect("the orbit");
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
+    // ★ THE STAR IN THE PLANET'S OWN AXES (rulings B136 and B140: the planet turns).
+    let sun = vd_bins::home_sun_in_body(vd_bins::DEV.universe_seed, 0.0)
+        .expect("the star over the home planet");
     let along = sun.cross(DVec3::Z).normalize();
     let zenith = (90.0_f64 - SUN_ELEVATION_DEG).to_radians();
     let d = (sun * zenith.cos() + along * zenith.sin()).normalize();

@@ -43,6 +43,7 @@ pub mod top;
 pub mod tuning;
 pub mod view;
 pub mod waves;
+pub mod weather_book;
 
 /// Universe ticks as f64 for the continuous render cursor. Exact for any realistic
 /// runtime (a 20 Hz universe reaches 2^53 ticks only after ~14 million years), and

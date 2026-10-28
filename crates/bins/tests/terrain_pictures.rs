@@ -137,9 +137,6 @@ const FAR_FRAME_SHARE: f64 = 0.25;
 /// has not looked at this stand yet. When the owner accepts it, the picture moves to `exact/` and
 /// the stand joins the five frozen ones.
 const CANDIDATE_DIR: &str = "candidate";
-/// A day of universe ticks at the dev cluster's rate (`DEV.tick_hz`): the bound on how far from the
-/// clock's genesis a picture may be taken while its day side is computed at genesis.
-const TICKS_PER_DAY: u64 = 86_400 * DEV.tick_hz as u64;
 /// The login and the terrain's arrival, in client ticks (20 Hz): a planet shard must boot and the
 /// workers must build the ladder — MEASURED about 4 300 chunks from the ground at 4 ms each on one
 /// thread, so a few seconds on every core; the wait allows a slow machine three minutes.
@@ -1626,11 +1623,17 @@ fn take_picture(
             right.dot(radial).clamp(-1.0, 1.0).asin().to_degrees()
         );
     }
-    // The day side was computed at the clock's genesis: the login must be within a day of it (an
-    // orbit is a year long; a day moves the star under one degree).
+    // The day side was computed at the clock's genesis: the planet TURNS (rulings B136 and B140; the
+    // star crosses a degree of its sky in about twelve minutes), so the star at the landed tick must
+    // stand within a degree of where the stand was seated by it.
+    let landed_s = landed.universe_tick.unwrap_or(0) as f64 * DEV.tick_dt;
+    let drift = vd_bins::home_sun_in_body(DEV.universe_seed, 0.0)
+        .zip(vd_bins::home_sun_in_body(DEV.universe_seed, landed_s))
+        .map(|(a, b)| a.angle_between(b).to_degrees())
+        .expect("the star over the home planet");
     assert!(
-        landed.universe_tick.unwrap_or(0) < TICKS_PER_DAY,
-        "{name}: the clock is not near its genesis: {:?}",
+        drift < 1.0,
+        "{name}: the clock is {:?} ticks past genesis, the star {drift:.2}° off the stand's",
         landed.universe_tick
     );
     // The terrain arrives: the instrument, never a sleep.
@@ -2991,17 +2994,11 @@ fn the_home_planet_is_seen_from_the_ground_and_from_aloft() {
     let _tier = vd_bins::cluster_tier();
     let body = vd_bins::home_body(DEV.universe_seed).expect("the home planet");
     let planet = vd_core::pose::RealmId::Planet(body.seed());
-    // THE DAY SIDE: the star's direction from the planet's centre is minus the planet's position on
-    // its orbit at the clock's genesis (the cluster boots at tick 0 — the universe tick read after
-    // the login is asserted small below; the picture is taken seconds later, an orbital motion far
-    // under one cell). The planet's frame is its parent's while the planet does not spin — ASSUMED
-    // here (the renderer's debug line showed the identity facing on 2026-09-08); a planet that
-    // spins one day makes this gate red with "the ground is not in the picture", and the fix is to
-    // read the row's facing off the state, which does not carry it yet.
-    let orbit = vd_bins::home_orbit(DEV.universe_seed).expect("the home planet's orbit");
-    let sun = -vd_physics::celestial::orbital_state(&orbit, 0.0)
-        .position
-        .normalize();
+    // THE DAY SIDE: the star's direction in the planet's OWN axes at the clock's genesis (rulings
+    // B136 and B140: the planet turns, its star system's closed form of its place and attitude; the
+    // cluster boots at tick 0 — the star at the landed tick is asserted within a degree of it below).
+    let sun =
+        vd_bins::home_sun_in_body(DEV.universe_seed, 0.0).expect("the star over the home planet");
     // ★ ON THE SOLVED GROUND (2026-10-01, the owner: "Wait for the solve"; ruling B19 items 2 and 3):
     // the gate solves the home planet itself, by its shard's own code, and seats every stand on the
     // solved ground; the stands that share the star's light stand on the first dry land along their

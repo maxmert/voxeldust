@@ -16,7 +16,7 @@
 //! across, a thin high layer at 7.5 km — over the planet, lit by the sun through the air's own tables.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -40,8 +40,9 @@ use bevy::render::render_graph::{
     NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
 };
 use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_sized, texture_2d, texture_2d_array, texture_3d, texture_depth_2d,
-    texture_storage_2d, texture_storage_2d_array, texture_storage_3d, uniform_buffer,
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_2d_array,
+    texture_3d, texture_depth_2d, texture_storage_2d, texture_storage_2d_array, texture_storage_3d,
+    uniform_buffer,
 };
 use bevy::render::render_resource::{
     AddressMode, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
@@ -58,6 +59,17 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+
+/// ★ THE BENCH'S DEBUG VIEW (`VD_CLOUDS_DEBUG=n`): one term of the march drawn as grey (1 the shadow map's optical depth
+/// at the first cloud, 2 the march's toward the sun, 3 the far field's weight, 4 its cover, 5 the weather's level, 6 the
+/// march's opacity, 7 its luminance, 8 the extinction); 9 the picture with the near march alone, 10 the picture with no
+/// cloud and their shadows kept; read once at start.
+static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+    std::env::var("VD_CLOUDS_DEBUG")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+});
 
 /// The clouds' switch (`VD_CLOUDS=1`), off by default until the owner's look.
 const CLOUDS_ENV: &str = "VD_CLOUDS";
@@ -149,6 +161,60 @@ pub(crate) struct CloudFrame {
     placement: Option<(DVec3, DQuat)>,
     /// ★ THE SKY'S BODY'S CLIMATE RECORD (C1): the year's cloud cover per climate cell rides it.
     climate: Option<Arc<vd_terrain::sea_wind::SeaWind>>,
+    /// ★ THE SKY'S BODY'S STORMS (ruling B147 item 3, WP3): its storm systems as the weather book draws them at this
+    /// frame's instant (one statement back), on the card's record.
+    storms: Vec<GpuStorm>,
+}
+
+/// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wgsl`): its centre's unit direction in the planet's frame, its
+/// angular radius (its radius over the body's), its drift east and north (m/s), its central pressure's share of the
+/// body's surface pressure (negative a low), and its strength on its life's curve.
+#[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
+struct GpuStorm {
+    centre: Vec3,
+    reach: f32,
+    drift: Vec2,
+    depth: f32,
+    strength: f32,
+}
+
+impl GpuStorm {
+    /// The record of a system drawn by the weather book, on a body of `units`.
+    fn of(
+        system: &vd_client::weather_book::DrawnSystem,
+        units: &vd_client::weather_book::WeatherUnits,
+    ) -> GpuStorm {
+        GpuStorm {
+            centre: DVec3::from_array(system.dir).as_vec3(),
+            reach: (system.radius_m / units.radius_m) as f32,
+            drift: Vec2::new(system.drift_ms[0] as f32, system.drift_ms[1] as f32),
+            depth: (system.dp_pa / units.surface_pa) as f32,
+            strength: system.strength as f32,
+        }
+    }
+}
+
+/// ★ THE STORMS DRAWN THIS FRAME on the sky's body: the weather book's systems at the display's instant, on the body's
+/// own units off its charter; none with no sky body, no charter with air, or no statement.
+fn storms_of(terrain: &crate::terrain::Terrain) -> Vec<GpuStorm> {
+    let Some(realm) = terrain.sky_realm else {
+        return Vec::new();
+    };
+    let Some((book, tick)) = terrain.weather_now.as_ref() else {
+        return Vec::new();
+    };
+    let Some(units) = terrain
+        .sky_bodies
+        .iter()
+        .find(|b| b.realm == realm)
+        .and_then(|b| vd_client::weather_book::WeatherUnits::of(&b.charter))
+    else {
+        return Vec::new();
+    };
+    book.systems_at(realm, *tick, &units)
+        .iter()
+        .map(|system| GpuStorm::of(system, &units))
+        .collect()
 }
 
 /// The plug-in: the frame's extraction, the textures and the pipelines, the per-view march, and the node after the points
@@ -208,6 +274,7 @@ pub(crate) fn publish_cloud_frame(
         return;
     };
     frame.climate = terrain.sky_climate();
+    frame.storms = storms_of(&terrain);
     let now = terrain.sky_placement();
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
@@ -236,6 +303,8 @@ struct CloudsUniform {
     last_clip_from_world: Mat4,
     pixel_rad: f32,
     frame: u32,
+    /// The bench's debug view (`VD_CLOUDS_DEBUG`, nought for the picture): one term of the march as grey.
+    debug: u32,
 }
 
 /// The resolve's uniform: `Resolve` in `clouds_resolve.wgsl` (takram's `temporalAlpha` 0.1).
@@ -313,6 +382,29 @@ struct CloudTextures {
     cover_histogram: Buffer,
     coverage_lut: TextureView,
     _coverage_lut: Texture,
+    /// ★ THE STORM'S CLOUD (WP3, `storm_composite`): the composite's clear-sky ratio over its background, halved into a
+    /// byte (the ratio lies under two), on the composite's own 41 × 41 grid.
+    storm_table: TextureView,
+    _storm_table: Texture,
+    /// ★ THE SHAPE'S EXPECTED VALUE (C5, `clouds_cover.wgsl`'s `shape_mean`): across the weather's density, a layer a channel.
+    shape_mean: TextureView,
+    _shape_mean: Texture,
+    /// ★ THE VISIBLE COVER's counts and THE SHARE that draws a cover (C5, `clouds_cover.wgsl`'s `cover_visible`, `cover_share`).
+    visible_counts: Buffer,
+    cover_share: TextureView,
+    _cover_share: Texture,
+    /// ★ THE FAR PROFILE (C5): the near field's mean extinction by height for each visible cover, and its sums.
+    profile_sums: Buffer,
+    far_profile: TextureView,
+    _far_profile: Texture,
+    /// ★ THE PARENT FIELD (C5, `clouds_cover.wgsl`'s `parent_sample`, `parent_table`): its samples, the body's radius, the
+    /// threshold table, and the radius (its bits) the table is wanted for and was built for — built again for each body.
+    parent_samples: Buffer,
+    parent_body: Buffer,
+    parent_table: TextureView,
+    _parent_table: Texture,
+    parent_want: AtomicU32,
+    parent_built: AtomicU32,
     /// Longitude repeating, latitude (and the table's cover) clamped.
     cover_sampler: Sampler,
     linear_repeat: Sampler,
@@ -343,6 +435,13 @@ struct CloudsPipeline {
     sky: CachedComputePipelineId,
     cover_histogram: CachedComputePipelineId,
     cover_lut: CachedComputePipelineId,
+    shape_mean: CachedComputePipelineId,
+    visible_layout: BindGroupLayoutDescriptor,
+    cover_visible: CachedComputePipelineId,
+    cover_share: CachedComputePipelineId,
+    parent_layout: BindGroupLayoutDescriptor,
+    parent_sample: CachedComputePipelineId,
+    parent_table: CachedComputePipelineId,
     composite_shader: Handle<Shader>,
     fullscreen: VertexState,
     textures: CloudTextures,
@@ -450,6 +549,27 @@ fn init_clouds(
                     35,
                     texture_2d(TextureSampleType::Float { filterable: true }),
                 ),
+                (36, storage_buffer_read_only_sized(false, None)),
+                (
+                    37,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    38,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    39,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    50,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    47,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
             ),
         ),
     );
@@ -515,6 +635,23 @@ fn init_clouds(
                 (
                     35,
                     texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (36, storage_buffer_read_only_sized(false, None)),
+                (
+                    37,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    38,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    39,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (
+                    50,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
                 ),
             ),
         ),
@@ -599,6 +736,14 @@ fn init_clouds(
                     41,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 ),
+                (
+                    21,
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    42,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
             ),
         ),
     );
@@ -614,6 +759,161 @@ fn init_clouds(
     };
     let cover_histogram = cover_pass("cover_histogram");
     let cover_lut = cover_pass("cover_lut");
+    let shape_mean = cover_pass("shape_mean");
+    // ★ THE VISIBLE COVER (C5): the full near medium's bindings at the media module's numbers, the counts and the share table.
+    let visible_layout = BindGroupLayoutDescriptor::new(
+        "vd_clouds_visible_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (
+                    21,
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                ),
+                (22, sampler(SamplerBindingType::Filtering)),
+                (
+                    25,
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    26,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    27,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    38,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (43, storage_buffer_sized(false, None)),
+                (
+                    44,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
+                (45, storage_buffer_sized(false, None)),
+                (
+                    46,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
+            ),
+        ),
+    );
+    // ★ THE PARENT FIELD'S THRESHOLD TABLE (C5): its samples, the table and the body's radius.
+    let parent_layout = BindGroupLayoutDescriptor::new(
+        "vd_clouds_parent_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (48, storage_buffer_sized(false, None)),
+                (
+                    49,
+                    texture_storage_2d(TextureFormat::Rgba32Float, StorageTextureAccess::WriteOnly),
+                ),
+                (51, uniform_buffer::<Vec4>(false)),
+            ),
+        ),
+    );
+    let parent_pass = |entry: &'static str| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("vd_clouds_{entry}").into()),
+            layout: vec![parent_layout.clone()],
+            shader: cover_shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let parent_sample = parent_pass("parent_sample");
+    let parent_table = parent_pass("parent_table");
+    let parent_samples = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("vd_clouds_parent_samples"),
+        contents: &vec![0u8; (PARENT_SAMPLES * 4) as usize],
+        usage: BufferUsages::STORAGE,
+    });
+    let parent_body = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("vd_clouds_parent_body"),
+        contents: &[0u8; 16],
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+    });
+    let parent_texture = device.create_texture(&TextureDescriptor {
+        label: Some("vd_clouds_parent_table"),
+        size: Extent3d {
+            width: PARENT_TABLE_STEPS,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba32Float,
+        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let visible_pass = |entry: &'static str| {
+        cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("vd_clouds_{entry}").into()),
+            layout: vec![visible_layout.clone()],
+            shader: cover_shader.clone(),
+            entry_point: Some(entry.into()),
+            ..default()
+        })
+    };
+    let cover_visible = visible_pass("cover_visible");
+    let cover_share = visible_pass("cover_share");
+    let visible_counts = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("vd_clouds_visible_counts"),
+        contents: &vec![0u8; (VISIBLE_STEPS * 2 * 4) as usize],
+        usage: BufferUsages::STORAGE,
+    });
+    let profile_sums = device.create_buffer_with_data(&BufferInitDescriptor {
+        label: Some("vd_clouds_profile_sums"),
+        contents: &vec![0u8; (VISIBLE_STEPS * COLUMN_SAMPLES * 4) as usize],
+        usage: BufferUsages::STORAGE,
+    });
+    let far_profile = device.create_texture(&TextureDescriptor {
+        label: Some("vd_clouds_far_profile"),
+        size: Extent3d {
+            width: COVER_SHARE_STEPS,
+            height: COLUMN_SAMPLES,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let cover_share_table = device.create_texture(&TextureDescriptor {
+        label: Some("vd_clouds_cover_share"),
+        size: Extent3d {
+            width: COVER_SHARE_STEPS,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    // ★ THE SHAPE'S EXPECTED VALUE (C5): a table across the weather's density, a layer a channel.
+    let shape_mean_table = device.create_texture(&TextureDescriptor {
+        label: Some("vd_clouds_shape_mean"),
+        size: Extent3d {
+            width: SHAPE_MEAN_STEPS,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
     let weather_levels = WEATHER_SIZE.ilog2() + 1;
     let cover_counts = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("vd_clouds_cover_histogram"),
@@ -634,6 +934,30 @@ fn init_clouds(
         usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
+    // ★ THE STORM'S CLOUD (WP3): the published composite's clear-sky ratio, built once.
+    let cells = crate::storm_composite::COMPOSITE_CELLS as u32;
+    let storm_table = device.create_texture_with_data(
+        &queue,
+        &TextureDescriptor {
+            label: Some("vd_clouds_storm_table"),
+            size: Extent3d {
+                width: cells,
+                height: cells,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::R8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        TextureDataOrder::LayerMajor,
+        &crate::storm_composite::clear_ratio()
+            .iter()
+            .map(|r| (r * 0.5 * 255.0).round() as u8)
+            .collect::<Vec<u8>>(),
+    );
     let cover_sampler = device.create_sampler(&SamplerDescriptor {
         label: Some("vd_clouds_cover_sampler"),
         address_mode_u: AddressMode::Repeat,
@@ -680,6 +1004,7 @@ fn init_clouds(
         ..default()
     });
     commands.insert_resource(CloudCover::of(&device, &queue, None));
+    commands.insert_resource(CloudStorms::of(&device, &[]));
     commands.insert_resource(CloudsPipeline {
         out3d_layout,
         out2d_layout,
@@ -701,6 +1026,13 @@ fn init_clouds(
         sky,
         cover_histogram,
         cover_lut,
+        shape_mean,
+        visible_layout,
+        cover_visible,
+        cover_share,
+        parent_layout,
+        parent_sample,
+        parent_table,
         composite_shader: load_embedded_asset!(assets.as_ref(), "clouds_composite.wgsl"),
         fullscreen: fullscreen.to_vertex_state(),
         textures: CloudTextures {
@@ -723,6 +1055,22 @@ fn init_clouds(
             cover_histogram: cover_counts,
             coverage_lut: coverage_table.create_view(&TextureViewDescriptor::default()),
             _coverage_lut: coverage_table,
+            storm_table: storm_table.create_view(&TextureViewDescriptor::default()),
+            _storm_table: storm_table,
+            shape_mean: shape_mean_table.create_view(&TextureViewDescriptor::default()),
+            _shape_mean: shape_mean_table,
+            visible_counts,
+            cover_share: cover_share_table.create_view(&TextureViewDescriptor::default()),
+            _cover_share: cover_share_table,
+            profile_sums,
+            far_profile: far_profile.create_view(&TextureViewDescriptor::default()),
+            _far_profile: far_profile,
+            parent_samples,
+            parent_body,
+            parent_table: parent_texture.create_view(&TextureViewDescriptor::default()),
+            _parent_table: parent_texture,
+            parent_want: AtomicU32::new(0),
+            parent_built: AtomicU32::new(0),
             cover_sampler,
             linear_repeat,
             march_sampler,
@@ -915,6 +1263,8 @@ struct ShadowMap {
     _texture: Texture,
     view: TextureView,
     marched: Option<ShadowGeometry>,
+    /// The storms it was last marched with (WP3).
+    storms: Vec<GpuStorm>,
     mask: UniformBuffer<UVec4>,
     statement: UniformBuffer<CloudShadowUniform>,
 }
@@ -944,6 +1294,7 @@ impl ShadowMap {
             _texture: texture,
             view,
             marched: None,
+            storms: Vec::new(),
             mask: UniformBuffer::default(),
             statement: UniformBuffer::default(),
         }
@@ -961,6 +1312,70 @@ static PREPARE_SKIPPED: AtomicBool = AtomicBool::new(false);
 static PREPARED: AtomicBool = AtomicBool::new(false);
 static WAITING: AtomicBool = AtomicBool::new(false);
 static MARCHED: AtomicBool = AtomicBool::new(false);
+
+/// ★ THE STORMS ON THE CARD (WP3): this frame's systems, one record at least (an empty record reaches nowhere, so a body
+/// with no storm reads none); written again only when the systems changed.
+#[derive(Resource)]
+struct CloudStorms {
+    buffer: Buffer,
+    drawn: Vec<GpuStorm>,
+}
+
+impl CloudStorms {
+    /// The buffer of `storms` (an empty record for none).
+    fn of(device: &RenderDevice, storms: &[GpuStorm]) -> CloudStorms {
+        let records: Vec<GpuStorm> = if storms.is_empty() {
+            vec![GpuStorm::default()]
+        } else {
+            storms.to_vec()
+        };
+        let mut bytes = bevy::render::render_resource::encase::StorageBuffer::new(Vec::<u8>::new());
+        bytes
+            .write(&records)
+            .expect("the storms' records write into a growing buffer");
+        let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("vd_clouds_storms"),
+            contents: bytes.as_ref(),
+            usage: BufferUsages::STORAGE,
+        });
+        CloudStorms {
+            buffer,
+            drawn: storms.to_vec(),
+        }
+    }
+}
+
+/// ★ THE SHAPE'S EXPECTED-VALUE TABLE's steps across the weather's density (C5).
+const SHAPE_MEAN_STEPS: u32 = 64;
+/// ★ THE VISIBLE COVER's coverages and columns (`clouds_cover.wgsl`'s `VISIBLE_STEPS`, `VISIBLE_COLUMNS`), and the share
+/// table's steps across the cover.
+const VISIBLE_STEPS: u32 = 64;
+const VISIBLE_COLUMNS: u32 = 4096;
+const COVER_SHARE_STEPS: u32 = 64;
+/// ★ THE PARENT FIELD's samples and its threshold table's steps across the mean cover (`clouds_cover.wgsl`'s
+/// `PARENT_SAMPLES`, the table's width).
+const PARENT_SAMPLES: u32 = 4096;
+const PARENT_TABLE_STEPS: u32 = 64;
+/// The far profile's heights (`clouds_cover.wgsl`'s `COLUMN_SAMPLES`).
+const COLUMN_SAMPLES: u32 = 48;
+
+/// ★ THE STORMS' TOLERANCE for the shadow map: the map is marched again when a storm's centre or edge has moved by more
+/// than this share of the map's nearest texel on the ground, or its depth by more than [`SHADOW_STORM_DEPTH`] of itself, or
+/// a storm was born or died — the sun's own rule ([`SHADOW_SUN_TEXELS`]) for the weather's motion.
+const SHADOW_STORM_DEPTH: f32 = 1.0 / 64.0;
+
+/// Whether `now`'s storms moved past the shadow map's tolerance since `marched` (radius `radius_m`, nearest texel `texel_m`).
+fn storms_moved(marched: &[GpuStorm], now: &[GpuStorm], radius_m: f64, texel_m: f64) -> bool {
+    if marched.len() != now.len() {
+        return true;
+    }
+    let shift = (SHADOW_SUN_TEXELS * texel_m / radius_m) as f32;
+    marched.iter().zip(now).any(|(a, b)| {
+        a.centre.angle_between(b.centre) > shift
+            || (a.reach - b.reach).abs() > shift
+            || (a.depth - b.depth).abs() > SHADOW_STORM_DEPTH * a.depth.abs().max(b.depth.abs())
+    })
+}
 
 /// ★ THE CLIMATE'S COVER ON THE CARD (C1): the year's cover of the sky's body's climate cells, an even latitude–longitude
 /// texture (one byte a cell), built when the record arrives or changes; one texel of no cover before it (no record, no
@@ -1095,6 +1510,7 @@ fn prepare_clouds(
     mut state: ResMut<CloudsViews>,
     mut textures: ResMut<TextureCache>,
     mut cover: ResMut<CloudCover>,
+    mut storms: ResMut<CloudStorms>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
@@ -1134,6 +1550,10 @@ fn prepare_clouds(
             "THE CLOUDS: the climate's cover changed"
         );
     }
+    // ★ THE STORMS (WP3): their buffer written again when they changed.
+    if frame.storms != storms.drawn {
+        *storms = CloudStorms::of(&device, &frame.storms);
+    }
     // The shadow's pass can march this frame: its pipeline and the clouds' textures are ready.
     let shadow_ready = pipeline.textures.built.load(Ordering::Relaxed)
         && cache.get_compute_pipeline(pipeline.shadow).is_some();
@@ -1145,6 +1565,20 @@ fn prepare_clouds(
         let Some(target_size) = camera.physical_target_size else {
             continue;
         };
+        // ★ THE PARENT'S TABLE wanted for this body's radius (C5): the radius written once a change.
+        let radius_bits = air.bottom_radius.to_bits();
+        if pipeline
+            .textures
+            .parent_want
+            .swap(radius_bits, Ordering::Relaxed)
+            != radius_bits
+        {
+            queue.write_buffer(
+                &pipeline.textures.parent_body,
+                0,
+                &[air.bottom_radius.to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
+            );
+        }
         let size = UVec2::new(
             target_size.x.div_ceil(MARCH_DIVISOR).max(1),
             target_size.y.div_ceil(MARCH_DIVISOR).max(1),
@@ -1168,10 +1602,24 @@ fn prepare_clouds(
             Some(sun) => {
                 let sun = shadow_sun(shadow_map.marched.as_ref(), to_planet * sun, eye);
                 let geometry = ShadowGeometry::new(eye, sun, f64::from(air.bottom_radius));
-                let mask = geometry.changed_since(shadow_map.marched.as_ref());
+                // ★ A STORM THAT MOVED past the map's tolerance marches every cascade again (its cloud moved).
+                let moved = storms_moved(
+                    &shadow_map.storms,
+                    &frame.storms,
+                    f64::from(air.bottom_radius),
+                    geometry.nearest_texel(),
+                );
+                let mask = if moved {
+                    (1 << SHADOW_CASCADES) - 1
+                } else {
+                    geometry.changed_since(shadow_map.marched.as_ref())
+                };
                 // Held as marched only once the pass can march it (else every cascade again next frame).
                 if shadow_ready {
                     shadow_map.marched = Some(geometry);
+                    if moved {
+                        shadow_map.storms.clone_from(&frame.storms);
+                    }
                 }
                 (geometry.statement(facing, air.bottom_radius), mask)
             }
@@ -1197,6 +1645,7 @@ fn prepare_clouds(
             last_clip_from_world: previous.map_or(Mat4::IDENTITY, |p| p.clip_from_world),
             pixel_rad: 2.0 / (projection.y_axis.y * size.y as f32),
             frame: count,
+            debug: *CLOUDS_DEBUG,
         });
         uniform.write_buffer(&device, &queue);
         // ★ A HISTORY only after a resolve at this size, with last frame's camera and the planet's step both known.
@@ -1241,6 +1690,55 @@ fn prepare_clouds(
     state.shadow_maps.retain(|entity, _| seen.contains(entity));
 }
 
+/// ★ THE PARENT FIELD'S THRESHOLD TABLE (C5), for the body's radius whenever it changes (whichever node runs first): its
+/// samples on the sphere, then each mean cover's threshold. False while its pipelines are not ready or no radius is known.
+fn build_parent(
+    render_context: &mut RenderContext,
+    pipeline: &CloudsPipeline,
+    cache: &PipelineCache,
+) -> bool {
+    let textures = &pipeline.textures;
+    let want = textures.parent_want.load(Ordering::Relaxed);
+    if want == 0 {
+        return false;
+    }
+    if textures.parent_built.load(Ordering::Relaxed) == want {
+        return true;
+    }
+    let (Some(sample), Some(table)) = (
+        cache.get_compute_pipeline(pipeline.parent_sample),
+        cache.get_compute_pipeline(pipeline.parent_table),
+    ) else {
+        return false;
+    };
+    let group = render_context.render_device().create_bind_group(
+        "vd_clouds_parent_group",
+        &cache.get_bind_group_layout(&pipeline.parent_layout),
+        &BindGroupEntries::with_indices((
+            (48, textures.parent_samples.as_entire_binding()),
+            (49, &textures.parent_table),
+            (51, textures.parent_body.as_entire_binding()),
+        )),
+    );
+    let mut pass = render_context
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some("vd_clouds_parent"),
+            timestamp_writes: None,
+        });
+    pass.set_bind_group(0, &group, &[]);
+    pass.set_pipeline(sample);
+    pass.dispatch_workgroups(PARENT_SAMPLES.div_ceil(64), 1, 1);
+    pass.set_pipeline(table);
+    pass.dispatch_workgroups(PARENT_TABLE_STEPS.div_ceil(64), 1, 1);
+    textures.parent_built.store(want, Ordering::Relaxed);
+    tracing::info!(
+        radius_m = f32::from_bits(want),
+        "THE CLOUDS: the parent field's table built for the body"
+    );
+    true
+}
+
 /// ★ THE TEXTURES, ONCE (whichever node runs first): each generated, then each 2D texture's levels each the mean of the
 /// one under it. False while a generator's pipeline is not ready.
 fn build_textures(
@@ -1260,6 +1758,9 @@ fn build_textures(
         Some(downsample),
         Some(histogram),
         Some(lut),
+        Some(shape_mean),
+        Some(cover_visible),
+        Some(cover_share),
     ) = (
         cache.get_compute_pipeline(pipeline.local_weather),
         cache.get_compute_pipeline(pipeline.turbulence),
@@ -1268,6 +1769,9 @@ fn build_textures(
         cache.get_compute_pipeline(pipeline.downsample),
         cache.get_compute_pipeline(pipeline.cover_histogram),
         cache.get_compute_pipeline(pipeline.cover_lut),
+        cache.get_compute_pipeline(pipeline.shape_mean),
+        cache.get_compute_pipeline(pipeline.cover_visible),
+        cache.get_compute_pipeline(pipeline.cover_share),
     )
     else {
         return false;
@@ -1333,6 +1837,8 @@ fn build_textures(
             (26, &textures.local_weather.sampled),
             (40, textures.cover_histogram.as_entire_binding()),
             (41, &textures.coverage_lut),
+            (21, &textures.shape.sampled),
+            (42, &textures.shape_mean),
         )),
     );
     let mut pass = render_context
@@ -1351,6 +1857,38 @@ fn build_textures(
         textures.local_weather.levels.len() as u32,
         1,
     );
+    // ★ THE SHAPE'S EXPECTED VALUE (C5), once.
+    pass.set_pipeline(shape_mean);
+    pass.dispatch_workgroups(SHAPE_MEAN_STEPS.div_ceil(64), 1, 1);
+    drop(pass);
+    // ★ THE VISIBLE COVER AND THE SHARE THAT DRAWS IT (C5), once, in their own pass (they read the shape's mean).
+    let group = device.create_bind_group(
+        "vd_clouds_visible_group",
+        &cache.get_bind_group_layout(&pipeline.visible_layout),
+        &BindGroupEntries::with_indices((
+            (21, &textures.shape.sampled),
+            (22, &textures.linear_repeat),
+            (25, &textures.shape_detail.sampled),
+            (26, &textures.local_weather.sampled),
+            (27, &textures.turbulence.sampled),
+            (38, &textures.shape_mean),
+            (43, textures.visible_counts.as_entire_binding()),
+            (44, &textures.cover_share),
+            (45, textures.profile_sums.as_entire_binding()),
+            (46, &textures.far_profile),
+        )),
+    );
+    let mut pass = render_context
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some("vd_clouds_visible_cover"),
+            timestamp_writes: None,
+        });
+    pass.set_bind_group(0, &group, &[]);
+    pass.set_pipeline(cover_visible);
+    pass.dispatch_workgroups(VISIBLE_COLUMNS.div_ceil(64), VISIBLE_STEPS, 1);
+    pass.set_pipeline(cover_share);
+    pass.dispatch_workgroups(COVER_SHARE_STEPS.div_ceil(64), 1, 1);
     true
 }
 
@@ -1382,7 +1920,9 @@ impl ViewNode for CloudShadowNode {
         let Some(shadow) = cache.get_compute_pipeline(pipeline.shadow) else {
             return Ok(());
         };
-        if !build_textures(render_context, pipeline, cache) {
+        if !build_textures(render_context, pipeline, cache)
+            || !build_parent(render_context, pipeline, cache)
+        {
             return Ok(());
         }
         if clouds_view.shadow_mask == 0 {
@@ -1396,7 +1936,10 @@ impl ViewNode for CloudShadowNode {
             return Ok(());
         };
         let textures = &pipeline.textures;
-        let Some(cover) = world.get_resource::<CloudCover>() else {
+        let (Some(cover), Some(storms)) = (
+            world.get_resource::<CloudCover>(),
+            world.get_resource::<CloudStorms>(),
+        ) else {
             return Ok(());
         };
         let group = render_context.render_device().create_bind_group(
@@ -1414,6 +1957,11 @@ impl ViewNode for CloudShadowNode {
                 (33, &cover.view),
                 (34, &textures.cover_sampler),
                 (35, &textures.coverage_lut),
+                (36, storms.buffer.as_entire_binding()),
+                (37, &textures.storm_table),
+                (38, &textures.shape_mean),
+                (39, &textures.cover_share),
+                (50, &textures.parent_table),
             )),
         );
         let diagnostics = render_context.diagnostic_recorder();
@@ -1494,7 +2042,9 @@ impl ViewNode for CloudsNode {
             tracing::warn!("THE CLOUDS: the view holds no depth prepass");
             return Ok(());
         };
-        if !build_textures(render_context, pipeline, cache) {
+        if !build_textures(render_context, pipeline, cache)
+            || !build_parent(render_context, pipeline, cache)
+        {
             return Ok(());
         }
         let device = render_context.render_device().clone();
@@ -1522,7 +2072,10 @@ impl ViewNode for CloudsNode {
         else {
             return Ok(());
         };
-        let Some(cover) = world.get_resource::<CloudCover>() else {
+        let (Some(cover), Some(storms)) = (
+            world.get_resource::<CloudCover>(),
+            world.get_resource::<CloudStorms>(),
+        ) else {
             return Ok(());
         };
         let (
@@ -1578,6 +2131,12 @@ impl ViewNode for CloudsNode {
                 (33, &cover.view),
                 (34, &textures.cover_sampler),
                 (35, &textures.coverage_lut),
+                (36, storms.buffer.as_entire_binding()),
+                (37, &textures.storm_table),
+                (38, &textures.shape_mean),
+                (39, &textures.cover_share),
+                (50, &textures.parent_table),
+                (47, &textures.far_profile),
             )),
         );
         // ★ THE PASSES' OWN SPANS (the frame's anatomy): the march's compute pass reads `vd_clouds_march`, the composite

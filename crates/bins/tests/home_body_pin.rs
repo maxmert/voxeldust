@@ -84,11 +84,29 @@ fn the_forests_home_moon_is_the_generators_home_moon() {
         vd_core::worldgen::GALAXY,
         vd_core::worldgen::HOME_SYSTEM,
     ]);
-    let (rows, _) =
-        vd_physics::worldgen::shard_boot_world(HOME_SEED, &config, &held, home_realm, &lineage);
+    // ★ THE STAR SYSTEM AUTHORS THE MOON (ruling B137 Q2): its realm parent is the home system and its PRIMARY the home
+    // planet — found as the satellite about the planet's own orbit in the system's roster.
+    let system_held = std::collections::BTreeSet::from([vd_core::worldgen::HOME_SYSTEM]);
+    let system_lineage = std::collections::BTreeSet::from([vd_core::worldgen::GALAXY]);
+    let (rows, movers) = vd_physics::worldgen::shard_boot_world(
+        HOME_SEED,
+        &config,
+        &system_held,
+        vd_core::worldgen::HOME_SYSTEM,
+        &system_lineage,
+    );
+    let satellites: Vec<vd_core::pose::RealmId> = movers
+        .iter()
+        .filter_map(|(realm, m)| match m.path() {
+            vd_physics::motion::Motion::Satellite { about, .. } if *about == home_realm => {
+                Some(*realm)
+            }
+            _ => None,
+        })
+        .collect();
     let moons: Vec<(vd_core::pose::RealmId, f64)> = rows
         .iter()
-        .filter(|r| r.parent == Some(home_realm))
+        .filter(|r| satellites.contains(&r.realm))
         .filter_map(|r| match (r.realm, r.look) {
             (
                 realm @ vd_core::pose::RealmId::Planet(_),

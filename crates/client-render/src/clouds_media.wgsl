@@ -17,6 +17,89 @@
 @group(0) @binding(33) var cover_tex: texture_2d<f32>;
 @group(0) @binding(34) var cover_sampler: sampler;
 @group(0) @binding(35) var coverage_lut: texture_2d<f32>;
+// ★ THE SKY BODY'S STORMS (WP3, ruling B147 item 3): its systems as the weather book draws them this frame (`GpuStorm` in
+// `clouds.rs`; one empty record when none), and the storm's cloud by its published composite (Field & Wood 2007's clear-sky
+// ratio over its background, halved into a byte, on its 41 × 41 grid of 100 km, east across and poleward up).
+struct Storm {
+    // The centre's unit direction in the planet's frame, and the angular radius (the radius over the body's).
+    centre: vec3<f32>,
+    reach: f32,
+    // The drift east and north, m/s; the central pressure's share of the surface pressure (negative a low); the strength
+    // on its life's curve.
+    drift: vec2<f32>,
+    depth: f32,
+    strength: f32,
+}
+@group(0) @binding(36) var<storage, read> storms: array<Storm>;
+@group(0) @binding(37) var storm_table: texture_2d<f32>;
+// ★ THE SHAPE'S EXPECTED VALUE (slice C5, the design's CR2: an octave under the footprint becomes its expected effect): for
+// each layer (x, y, z, w) and a weather density from nought to one (64 texels across), the shape's threshold
+// `remap(d, (1 − s)·amount, 1)` averaged over the shape noise's own values — measured once on the card from the shape
+// texture itself (`clouds_cover.wgsl`'s `shape_mean`), so the far field carries the near field's mean.
+@group(0) @binding(38) var shape_mean_tex: texture_2d<f32>;
+// ★ THE SHARE THAT DRAWS A COVER (C5): for a visible cover (64 texels across, nought to one), the share of the weather's
+// footprint whose eroded clouds show it — the shape and the detail noise erode each footprint to a smaller visible cloud,
+// so the footprint must be larger than the cover (`clouds_cover.wgsl`'s `cover_visible` and `cover_share`, measured once on
+// the card); the coverage table then draws that share at every level.
+@group(0) @binding(39) var cover_share_tex: texture_2d<f32>;
+// ★ THE FAR PROFILE (C5): for each visible cover across (64) and each height of the low and middle layers down (48, from the
+// low layer's base to the middle layer's top), the near field's mean extinction there (`clouds_cover.wgsl`).
+@group(0) @binding(47) var far_profile_tex: texture_2d<f32>;
+
+// ★ THE IN-CLOUD DEPTHS of the far field at a place (ruling B151): its clouds' vertical optical depth from `height` up to the
+// layers' top, and their whole column — the mean's over the cover's share (the clouds stand on that share), from the table's
+// second channel. The two-stream law's slab where the shadow map's coarse cascades hold only a mean transmittance.
+fn far_in_cloud_depths(position: vec3<f32>, height: f32) -> vec2<f32> {
+    let cover = max(local_cover(position), 1.0e-3);
+    let dims = vec2<f32>(textureDimensions(far_profile_tex));
+    let x = clamp(cover, 0.0, 1.0) * (dims.x - 1.0);
+    let i = u32(floor(x));
+    let i1 = min(i + 1u, u32(dims.x) - 1u);
+    let fx = x - f32(i);
+    let z = clamp((height - MIN_LAYER_HEIGHTS.x) / (MAX_LAYER_HEIGHTS.y - MIN_LAYER_HEIGHTS.x) * dims.y - 0.5, 0.0, dims.y - 1.0);
+    let j = u32(floor(z));
+    let j1 = min(j + 1u, u32(dims.y) - 1u);
+    let fz = z - f32(j);
+    let a = mix(textureLoad(far_profile_tex, vec2<u32>(i, j), 0).g, textureLoad(far_profile_tex, vec2<u32>(i1, j), 0).g, fx);
+    let b = mix(textureLoad(far_profile_tex, vec2<u32>(i, j1), 0).g, textureLoad(far_profile_tex, vec2<u32>(i1, j1), 0).g, fx);
+    let bottom = mix(textureLoad(far_profile_tex, vec2<u32>(i, 0u), 0).g, textureLoad(far_profile_tex, vec2<u32>(i1, 0u), 0).g, fx);
+    return vec2<f32>(mix(a, b, fz), bottom) / cover;
+}
+
+// ★ THE FAR FIELD'S MEAN EXTINCTION at a place and a height (C5), and the cover there: the table at the place's cover,
+// between its texels; nought outside the low and middle layers.
+fn far_mean_extinction(position: vec3<f32>, height: f32) -> vec2<f32> {
+    let cover = local_cover(position);
+    let dims = vec2<f32>(textureDimensions(far_profile_tex));
+    let z = (height - MIN_LAYER_HEIGHTS.x) / (MAX_LAYER_HEIGHTS.y - MIN_LAYER_HEIGHTS.x) * dims.y - 0.5;
+    if z < -0.5 || z > dims.y - 0.5 {
+        return vec2<f32>(0.0, cover);
+    }
+    let x = clamp(cover, 0.0, 1.0) * (dims.x - 1.0);
+    let zc = clamp(z, 0.0, dims.y - 1.0);
+    let i = u32(floor(x));
+    let j = u32(floor(zc));
+    let i1 = min(i + 1u, u32(dims.x) - 1u);
+    let j1 = min(j + 1u, u32(dims.y) - 1u);
+    let fx = x - f32(i);
+    let fz = zc - f32(j);
+    let a = mix(textureLoad(far_profile_tex, vec2<u32>(i, j), 0).r, textureLoad(far_profile_tex, vec2<u32>(i1, j), 0).r, fx);
+    let b = mix(textureLoad(far_profile_tex, vec2<u32>(i, j1), 0).r, textureLoad(far_profile_tex, vec2<u32>(i1, j1), 0).r, fx);
+    return vec2<f32>(mix(a, b, fz), cover);
+}
+
+// ★ THE FOOTPRINT SHARE that draws the visible cover `cover` (the table's two texels around it, linearly).
+fn cover_share(cover: f32) -> f32 {
+    let last = f32(textureDimensions(cover_share_tex).x - 1u);
+    let x = clamp(cover, 0.0, 1.0) * last;
+    let i = u32(floor(x));
+    let j = min(i + 1u, u32(last));
+    return mix(
+        textureLoad(cover_share_tex, vec2<u32>(i, 0u), 0).r,
+        textureLoad(cover_share_tex, vec2<u32>(j, 0u), 0).r,
+        x - f32(i),
+    );
+}
 
 // ★ TAKRAM'S DEFAULTS. The effect's: the coverage, the textures' repeats, the turbulence's displacement, the medium.
 const COVERAGE: f32 = 0.3;
@@ -49,6 +132,51 @@ const WEATHER_SIZE: f32 = 512.0;
 
 const TWO_PI: f32 = 6.283185307179586;
 const PI_MEDIA: f32 = 3.14159265358979;
+// The composite's storm radius and its half width, km (`storm_composite.rs`), and its grid.
+const COMPOSITE_RADIUS_KM: f32 = 900.0;
+const COMPOSITE_HALF_KM: f32 = 2000.0;
+const COMPOSITE_CELL_KM: f32 = 100.0;
+const COMPOSITE_CELLS: f32 = 41.0;
+
+// ★ THE STORMS' CLEAR SKY at a place (`n`, a unit direction in the planet's frame): over the sky body's lows, the product of
+// each one's composite clear-sky ratio at the place's offset from its centre — in its own radii, east and poleward (the
+// southern hemisphere's mirrored, as the composite's), along the great circle from its centre — to the power of its
+// strength, so a storm born at nought clouds nothing and a full-strength storm multiplies the planet's clear sky by its
+// composite. A high draws nothing of its own (no published composite of an anticyclone's cloud).
+fn storms_clear(n: vec3<f32>) -> f32 {
+    var clear = 1.0;
+    let count = arrayLength(&storms);
+    for (var i = 0u; i < count; i++) {
+        let s = storms[i];
+        if s.reach <= 0.0 || s.depth >= 0.0 || s.strength <= 0.0 {
+            continue;
+        }
+        let cos_d = dot(n, s.centre);
+        let radii = acos(clamp(cos_d, -1.0, 1.0)) / s.reach;
+        if radii * COMPOSITE_RADIUS_KM >= COMPOSITE_HALF_KM {
+            continue;
+        }
+        // The centre's east and north (at a pole, any east: the composite's ring is round there).
+        var east = cross(vec3<f32>(0.0, 0.0, 1.0), s.centre);
+        if dot(east, east) < 1.0e-12 {
+            east = vec3<f32>(0.0, 1.0, 0.0);
+        }
+        east = normalize(east);
+        let north = cross(s.centre, east);
+        let along = n - s.centre * cos_d;
+        let length_along = length(along);
+        var heading = vec2<f32>(1.0, 0.0);
+        if length_along > 1.0e-9 {
+            heading = vec2<f32>(dot(along, east), dot(along, north)) / length_along;
+        }
+        let poleward = select(-1.0, 1.0, s.centre.z >= 0.0);
+        let km = vec2<f32>(heading.x, heading.y * poleward) * radii * COMPOSITE_RADIUS_KM;
+        let uv = ((km + COMPOSITE_HALF_KM) / COMPOSITE_CELL_KM + 0.5) / COMPOSITE_CELLS;
+        let ratio = 2.0 * textureSampleLevel(storm_table, cover_sampler, uv, 0.0).r;
+        clear *= pow(ratio, s.strength);
+    }
+    return clear;
+}
 
 // ★ THE CLIMATE'S COVER at a place (`position` in the planet's frame): the climate cells' year cover, between their centres.
 fn climate_cover(position: vec3<f32>) -> f32 {
@@ -56,6 +184,148 @@ fn climate_cover(position: vec3<f32>) -> f32 {
     let lat = asin(clamp(n.z, -1.0, 1.0));
     let lon = atan2(n.y, n.x);
     return textureSampleLevel(cover_tex, cover_sampler, vec2<f32>(lon / TWO_PI + 1.0, lat / PI_MEDIA + 0.5), 0.0).r;
+}
+
+// ★ THE PARENT FIELD (C5; Wood & Field 2011 §4, after Marshak et al. 1994): a cloud stands where the parent field — the air's
+// water column — passes a threshold, and a near-Kolmogorov parent (H = 1/3, the paper's Kolmogorov value; its fits read
+// 0.2–0.35) gives the measured size law n(L) ∝ L^−1.66 from 0.1 km to its break at 1 500 km (MODIS, near-global; the
+// calibration body Earth). The weather tile draws the parent below its own coarsest cells (eight a repeat); this field draws
+// it from those cells to the size law's break, on the sphere — no tile, no repeat. A parent of exponent H holds its variance
+// per log of scale as L^2H, so the share above the tile's cells is σ_L² = (B^2H − s^2H) / (B^2H − f^2H) (B the break, s the
+// cells, f the law's floor) and the tile's σ_s² the rest: on the home planet σ_L² = 0.96 (the cells 12.5 km), as Earth's
+// cloud fields hold most of their variance past a few tens of kilometres (Sèze & Rossow 1991). The climate states the MEAN
+// cover; the place's cover is the parent's share over its threshold given the field resolved here, Φ((σ_L·n − t)/σ_s), with
+// `t` measured on the card so its mean over the sphere is the climate's cover exactly (`clouds_cover.wgsl`'s `parent_table`).
+const PARENT_H: f32 = 0.33333334;
+const PARENT_BREAK_M: f32 = 1.5e6;
+const PARENT_FLOOR_M: f32 = 100.0;
+// The weather tile's coarsest cells a repeat (`clouds_noise.wgsl`'s middle layer: eight Worley cells).
+const TILE_COARSEST_CELLS: f32 = 8.0;
+const PARENT_MAX_OCTAVES: i32 = 16;
+const INV_SQRT2: f32 = 0.70710678;
+
+// @group(0) @binding(50): the parent's threshold table — for each mean cover across (64), the threshold `t`, the parent's mean
+// and its reciprocal spread over the sphere (`clouds_cover.wgsl`'s `parent_table`).
+@group(0) @binding(50) var parent_tex: texture_2d<f32>;
+
+struct Parent {
+    // Its octaves (the last one's weight its fraction) and the two spreads.
+    octaves: f32,
+    large: f32,
+    small: f32,
+}
+
+// The parent on a body of `radius`: the tile's cells there, the octaves from the break down to them, the variance's split.
+fn parent_of(radius: f32) -> Parent {
+    let cells = HALF_PI * radius / LOCAL_WEATHER_REPEAT.x / TILE_COARSEST_CELLS;
+    let two_h = 2.0 * PARENT_H;
+    let top = pow(PARENT_BREAK_M, two_h);
+    let mid = pow(min(cells, PARENT_BREAK_M), two_h);
+    let floor = pow(PARENT_FLOOR_M, two_h);
+    var parent: Parent;
+    parent.octaves = clamp(log2(PARENT_BREAK_M / cells), 0.0, f32(PARENT_MAX_OCTAVES));
+    parent.large = sqrt(max(top - mid, 0.0) / (top - floor));
+    parent.small = sqrt(max(mid - floor, 0.0) / (top - floor));
+    return parent;
+}
+
+// A lattice corner's gradient (a PCG hash of its cell, Jarzynski & Olano 2020).
+fn parent_gradient(cell: vec3<i32>) -> vec3<f32> {
+    var v = vec3<u32>(bitcast<vec3<u32>>(cell)) * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) / 8388608.0 - 1.0;
+}
+
+// Gradient noise at `p` (Perlin's, the quintic fade).
+fn parent_noise(p: vec3<f32>) -> f32 {
+    let i = vec3<i32>(floor(p));
+    let f = p - floor(p);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    var corners: array<f32, 8>;
+    for (var k = 0; k < 8; k++) {
+        let o = vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        corners[k] = dot(parent_gradient(i + o), f - vec3<f32>(o));
+    }
+    let x00 = mix(corners[0], corners[1], u.x);
+    let x10 = mix(corners[2], corners[3], u.x);
+    let x01 = mix(corners[4], corners[5], u.x);
+    let x11 = mix(corners[6], corners[7], u.x);
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+}
+
+// ★ THE PARENT'S RESOLVED PART at the unit `direction` on a body of `radius`: its octaves from the break down to the tile's
+// cells, each weighted by its scale to the H (the last by its fraction), each its own offset.
+fn parent_raw(direction: vec3<f32>, radius: f32, parent: Parent) -> f32 {
+    var sum = 0.0;
+    var scale = PARENT_BREAK_M;
+    let count = i32(ceil(parent.octaves));
+    for (var k = 0; k < count; k++) {
+        let weight = min(parent.octaves - f32(k), 1.0);
+        let offset = vec3<f32>(17.31, 31.73, 7.13) * f32(k + 1);
+        sum += weight * pow(scale, PARENT_H) * parent_noise(direction * (radius / scale) + offset);
+        scale *= 0.5;
+    }
+    return sum;
+}
+
+// The standard normal's distribution (erf after Abramowitz & Stegun 7.1.26, within 1.5 × 10⁻⁷).
+fn normal_cdf(x: f32) -> f32 {
+    let z = abs(x) * INV_SQRT2;
+    let t = 1.0 / (1.0 + 0.3275911 * z);
+    let poly = ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    return 0.5 * (1.0 + sign(x) * (1.0 - poly * exp(-z * z)));
+}
+
+// ★ THE PLACE'S COVER UNDER THE PARENT (C5): the share of the parent's tile part over its threshold, given the resolved part
+// here, for the climate's mean cover `cover` (the table's two texels around it).
+fn parent_cover(position: vec3<f32>, cover: f32) -> f32 {
+    let radius = length(position);
+    let parent = parent_of(radius);
+    if parent.large <= 0.0 || parent.small <= 0.0 {
+        return cover;
+    }
+    let last = f32(textureDimensions(parent_tex).x - 1u);
+    let x = clamp(cover, 0.0, 1.0) * last;
+    let i = u32(floor(x));
+    let j = min(i + 1u, u32(last));
+    let a = textureLoad(parent_tex, vec2<u32>(i, 0u), 0);
+    let b = textureLoad(parent_tex, vec2<u32>(j, 0u), 0);
+    let t = mix(a.r, b.r, x - f32(i));
+    let n = (parent_raw(position / radius, radius, parent) - a.g) * a.b;
+    return normal_cdf((parent.large * n - t) / parent.small);
+}
+
+// ★ THE COVER AT A PLACE (WP3, C5): the climate's mean cover drawn through the parent field, its clear sky multiplied by each
+// low's composite.
+fn local_cover(position: vec3<f32>) -> f32 {
+    let cover = parent_cover(position, climate_cover(position));
+    return 1.0 - (1.0 - cover) * storms_clear(normalize(position));
+}
+
+// ★ THE SHARE OF A FOOTPRINT UNDER CLOUD, for its mean transmittance (C5, the design's CR2): where a footprint `footprint_m`
+// is finer than the clouds' own scale every point is in cloud or not (one), past it the place's cover (the share of its
+// area the clouds stand on, which C1's coverage table holds at every level) — by the footprint alone, smooth between.
+// Under takram's interim coverage no cover is known: one.
+fn footprint_cover(position: vec3<f32>, footprint_m: f32) -> f32 {
+#ifdef TAKRAM_COVER
+    return 1.0;
+#else
+    return mix(1.0, max(local_cover(position), 1.0e-3), shape_far_weight(footprint_m));
+#endif
+}
+
+// ★ THE MEAN TRANSMITTANCE OF A FOOTPRINT AS AN OPTICAL DEPTH (C5): a footprint of mean optical depth `tau` whose share `c`
+// is under cloud passes `1 − c·(1 − e^(−τ/c))` of the light (the clouds `τ/c` deep, the clear rest whole), not the plain
+// `e^(−τ)` of the mean — which darkened every footprint holding a few small clouds (Jensen's inequality, the design's CR2).
+fn footprint_optical_depth(tau: f32, c: f32) -> f32 {
+    let t = 1.0 - c * (1.0 - exp(-tau / c));
+    return -log(max(t, 1.0e-6));
 }
 
 // ★ EACH LAYER'S COVERAGE at a place and a weather level (under `TAKRAM_COVER`, the interim of ruling B134, takram's own): the low and the middle layer's from the climate's cover there
@@ -68,8 +338,10 @@ fn layer_coverage(position: vec3<f32>, mip_level: f32) -> vec4<f32> {
     return vec4<f32>(COVERAGE);
 #endif
     let levels = vec2<f32>(textureDimensions(coverage_lut));
+    // ★ THE FOOTPRINT SHARE that shows the place's cover once eroded (C5), drawn at the weather's level by the table.
+    let cover = cover_share(local_cover(position));
     let at = vec2<f32>(
-        (climate_cover(position) * (levels.x - 1.0) + 0.5) / levels.x,
+        (cover * (levels.x - 1.0) + 0.5) / levels.x,
         (mip_level + 0.5) / levels.y,
     );
     let low_mid = textureSampleLevel(coverage_lut, cover_sampler, at, 0.0).xy;
@@ -187,6 +459,28 @@ fn sample_weather(g: Globe, height: f32, mip_level: f32, layer_mask: vec4<f32>, 
     return weather;
 }
 
+// ★ THE SHAPE'S EXPECTED THRESHOLD of each layer's weather density `d` (the table's two texels around it, linearly).
+fn shape_expected(d: vec4<f32>) -> vec4<f32> {
+    let last = f32(textureDimensions(shape_mean_tex).x - 1u);
+    var out = vec4<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let x = clamp(d[k], 0.0, 1.0) * last;
+        let i = u32(floor(x));
+        let j = min(i + 1u, u32(last));
+        let a = textureLoad(shape_mean_tex, vec2<u32>(i, 0u), 0)[k];
+        let b = textureLoad(shape_mean_tex, vec2<u32>(j, 0u), 0)[k];
+        out[k] = mix(a, b, x - f32(i));
+    }
+    return out;
+}
+
+// ★ HOW FAR THE SHAPE IS PAST ITS OWN FOOTPRINT (C5): nought while a sample's footprint `footprint_m` (metres) stays under a
+// quarter of the shape noise's period, one from a whole period on (each sample then reads the shape's mean, no longer one
+// random point of it), smooth between — by the distance alone, no rung.
+fn shape_far_weight(footprint_m: f32) -> f32 {
+    return smoothstep(0.25, 1.0, footprint_m * SHAPE_REPEAT.x);
+}
+
 fn layer_density(height_fraction: vec4<f32>) -> vec4<f32> {
     return DENSITY_EXP_TERMS * exp(DENSITY_EXPONENTS * height_fraction) + DENSITY_LINEAR_TERMS * height_fraction
         + DENSITY_CONSTANT_TERMS;
@@ -198,14 +492,30 @@ struct MediaSample {
     extinction: f32,
 }
 
-// `position` planet-centred in the PLANET'S frame, metres.
-fn sample_media(weather: WeatherSample, position: vec3<f32>, g: Globe, mip_level: f32, jitter: f32) -> MediaSample {
+// `position` planet-centred in the PLANET'S frame, metres; `footprint_m` the sample's footprint, metres (C5).
+fn sample_media(
+    weather: WeatherSample,
+    position: vec3<f32>,
+    g: Globe,
+    mip_level: f32,
+    jitter: f32,
+    footprint_m: f32,
+) -> MediaSample {
     var density = weather.density;
     let turbulence = TURBULENCE_DISPLACEMENT
         * (on_globe(turbulence_tex, g, TURBULENCE_REPEAT.x, 0.0).rgb * 2.0 - 1.0)
         * dot(density, remap_clamped4(weather.height_fraction, vec4<f32>(0.3), vec4<f32>(0.0)));
-    let shape = textureSampleLevel(shape_tex, linear_repeat, (position + turbulence) * SHAPE_REPEAT, 0.0).r;
-    density = remap_clamped4(density, vec4<f32>(1.0 - shape) * SHAPE_AMOUNTS, vec4<f32>(1.0));
+    // ★ THE SHAPE, AND ITS EXPECTED VALUE PAST ITS FOOTPRINT (C5): the near threshold on the noise, the far one its mean.
+    let far = shape_far_weight(footprint_m);
+    var shaped = vec4<f32>(0.0);
+    if far < 1.0 {
+        let shape = textureSampleLevel(shape_tex, linear_repeat, (position + turbulence) * SHAPE_REPEAT, 0.0).r;
+        shaped = remap_clamped4(density, vec4<f32>(1.0 - shape) * SHAPE_AMOUNTS, vec4<f32>(1.0));
+    }
+    if far > 0.0 {
+        shaped = mix(shaped, shape_expected(density), far);
+    }
+    density = shaped;
     if mip_level * 0.5 + (jitter - 0.5) * 0.5 < 0.5 {
         let detail = textureSampleLevel(shape_detail_tex, linear_repeat, (position + turbulence) * SHAPE_DETAIL_REPEAT, 0.0).r;
         // Fluffy at the top and whippy at the bottom.
@@ -218,6 +528,14 @@ fn sample_media(weather: WeatherSample, position: vec3<f32>, g: Globe, mip_level
         density = remap_clamped4(density * 2.0, modifier * 0.5, vec4<f32>(1.0));
     }
     density = clamp(density * DENSITY_SCALES * layer_density(weather.height_fraction), vec4<f32>(0.0), vec4<f32>(1.0));
+    // ★ NO SUB-VISIBLE CLOUD (ruling B150 item 3): the cover counts a column as cloud where its optical depth across the layer
+    // reaches one (`clouds_cover.wgsl`'s `cover_visible`), so a medium too thin to reach one across its whole layer is no
+    // cloud by the same measure — takram's soft coverage ramp drew such wisps everywhere, and along an oblique ray over a
+    // nearly clear place they read as a haze (60 km: σ ≈ 0.0004 m⁻¹ under a cover of 0.003). The tables are measured with it.
+    // The low and the middle layers only — the cover's own; cirrus is thin by nature (τ 0.03–3) and keeps every wisp.
+    let layer_thickness = max(MAX_LAYER_HEIGHTS - MIN_LAYER_HEIGHTS, vec4<f32>(1.0));
+    let sub_visible = density * layer_thickness < vec4<f32>(1.0);
+    density = select(density, vec4<f32>(0.0), sub_visible & vec4<bool>(true, true, false, false));
     var media: MediaSample;
     let sum = density.x + density.y + density.z + density.w;
     media.weight = density / max(sum, 1.0e-12);

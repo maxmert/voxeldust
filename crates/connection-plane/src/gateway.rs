@@ -43,6 +43,7 @@ mod session;
 mod shard;
 mod stats;
 mod transfer;
+mod weather;
 mod window_lane;
 
 #[cfg(test)]

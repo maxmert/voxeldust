@@ -2087,6 +2087,9 @@ pub struct Terrain {
     /// window with a charter, the brightest luminous row's luminosity, the sun disc last sized,
     /// the body whose air the camera holds.
     pub(crate) sky_bodies: Vec<crate::sky::SkyBody>,
+    /// ★ THE WEATHER AT THIS FRAME'S INSTANT (ruling B147 WA1, WP3): the book the frame's snapshot holds and the display
+    /// cursor's universe tick (fractional), for the clouds to draw each body's storms one statement back.
+    pub(crate) weather_now: Option<(Arc<vd_client::weather_book::WeatherBook>, f64)>,
     /// The brightest luminous row's luminosity and the EYE's distance to it, metres (the sun disc
     /// is the eye's own, S6).
     pub(crate) sun_star: Option<(f64, f64)>,
@@ -2231,6 +2234,7 @@ impl Terrain {
             harvest_nanos: 0,
             sun: None,
             sky_bodies: Vec::new(),
+            weather_now: None,
             sun_star: None,
             sun_disk: None,
             sky_realm: None,
@@ -6013,6 +6017,10 @@ pub(crate) fn place_chunks(
             ),
         );
     }
+    // ★ THE WEATHER AT THE FRAME'S INSTANT (WP3): the book and the display cursor, read by the clouds.
+    terrain.weather_now = snap
+        .cursor(now_s)
+        .map(|tick| (Arc::clone(snap.weather()), tick));
     // ★ THE REALMS' STEPS (the temporal path's T1, `vd_client::motion`): each drawn ground's step
     // from this frame's render space to last frame's, from the two placements the window drew, into
     // its realm's band table (the fill wrote the identity earlier this frame, which stands for a

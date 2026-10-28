@@ -196,3 +196,92 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   its vapour (the residence law) holds a column at 0.55 of its saturation, which under the vapour's own scale-height
   assumption IS the surface humidity. No law in today's climate gives the cloud layer's humidity consistently; the owner's
   word owed on the road.
+- **2026-10-27, RULING B149 — THE FAR LOOK FIRST; THE CONVECTIVE BASE COVER.** WP3's storms' clouds built (the weather design
+  §17.9: each low draws Field & Wood 2007's published cyclone composite). A headless A/B from 1 500 km (the clouds off, on,
+  on with an edited low) showed EVERY cloud as dark speckle — the far look unbuilt. FOUND: `sample_media` thresholds the
+  SHAPE noise (period 3.3 km) at its finest level at every distance, so beyond its Nyquist footprint each pixel reads one
+  random point of it. BUILT, C5's FIRST STEP: the shape's EXPECTED threshold over its own values (`clouds_cover.wgsl`'s
+  `shape_mean`, measured once on the card from the shape texture: a table across the weather's density, a layer a channel)
+  blended in by each sample's footprint — nought under a quarter of the shape's period, whole from a period on, smooth
+  between (`shape_far_weight`; the march's footprint from its weather level, the shadow map's its cascade's texel) — so the
+  far field carries the near field's mean and no rung decides it. AND THE BASE COVER (B149 item 2): the climate record's
+  version 3 carries the convective law on each season's rain (`seasons::cover::convective_cover`, Slingo 1987 as GFDL and
+  PlaSim/ExoPlaSim state it), 28 % of the home planet's globe; the home planet's store rewritten by the shard's own wind job
+  (`planet_stand store-wind`, 234 s on 14 cores).
+- **2026-10-28, C5's NEXT STEPS — THE FAR LOOK BUILT, THE LIGHT MEASURED (headless; the owner's look owed).** The owner: "I still
+  didn't see the clouds on the far view." FOUR CAUSES FOUND AND CURED, one at a time, each by its picture:
+  1. **The shadows' two-state mean (step 2).** The Beer shadow map and the march read a footprint's MEAN transmittance,
+     `1 − c·(1 − e^(−τ/c))` for a share `c` under cloud (`footprint_optical_depth`; the plain `e^(−τ)` darkened every footprint
+     holding a few small clouds, Jensen's inequality), each sample's footprint the pixel's angle at its own distance.
+  2. **The first step held to the layer's crossing.** From far off takram's perspective step (a hundredth of the distance:
+     80 km from 8 000 km) outgrew the whole deck (7.25 km at the nadir), so the jittered start put most rays under the ground —
+     the "no clouds" and the speckle. The start is jittered over the step the layer allows (`march_clouds`).
+  3. **The gap crossed to its edge.** A fixed kilometre stride over the gap between the high and the low layers left each ray
+     inside the low layer at a depth that saw-toothed with its angle — RINGS of light round the eye's foot (measured: the
+     opacity had none, the light had them). The march now steps to the gap's exact exit and enters the layer by the jittered
+     share of its own step (`gap_exit`).
+  4. **THE PARENT FIELD (a new law, Wood & Field 2011, J. Climate 24, §4, after Marshak et al. 1994).** Earth's clouds follow
+     ONE size law, n(L) ∝ L^−1.66 ± 0.04, from 0.1 km to a break at 1 500 km (MODIS, near-global; clouds ≥ 200 km carry half
+     the cover, < 10 km some 15 %), and a near-Kolmogorov PARENT FIELD (the water column, H = 1/3) thresholded at the cover
+     reproduces it. The climate states only the MEAN cover; the weather tile (a 100 km repeat) drew everything under it, so
+     from altitude the clouds were a featureless veil, or the tile's repeat. Now the parent's resolved part (gradient-noise
+     octaves on the sphere, each weighted by its scale to the H, from the break down to the tile's coarsest cells — 12.5 km
+     on the home planet, 6.9 octaves) and the tile's part split the parent's variance by the law (σ_L² = 0.96, σ_s² = 0.04
+     at home); a place's cover is Φ((σ_L·n − t)/σ_s), its threshold `t` measured on the card for each mean cover so the
+     sphere's mean is the climate's cover EXACTLY (`clouds_cover.wgsl`'s `parent_sample`, `parent_table`; built again for
+     each body's radius). Every reader of the cover (the near march, the far field, the shadows, the ground's sun) reads it.
+     MEASURED: from 8 000 and 1 500 km cloud masses, sheets, clusters and clear gaps at every scale, no repeat, no ring.
+  Built beside them: THE VISIBLE COVER (`cover_visible`, `cover_share`: 4 096 columns through the full near medium; the cover
+  is the share of columns whose optical depth from above reaches one, the coverage table then draws the footprint share that
+  shows it) and THE FAR FIELD past the shape's period (`far_mean_extinction`: the near field's mean extinction by height per
+  cover, measured from the same columns; the far march draws the in-cloud medium on the cover's share of the pixel). A bench
+  view: `VD_CLOUDS_DEBUG=n` (1 the shadow map's depth at the first cloud, 2 the march's toward the sun, 3 the far weight, 4
+  the cover, 5 the weather's level, 6 the opacity, 7 the light, 8 the extinction; 9 the near march alone).
+  FOUND, NOT CURED (the owner's word owed on the first): (a) **THE CLOUDS ARE TOO DARK FROM ABOVE** — the brightest clouds
+  read display luminance ~126 against sunlit land's ~103 (Earth from orbit: clouds about three times the land); takram's
+  multiple-scattering octaves (Wrenninge et al. 2013, "art-directable") give a thick slab seen from above under an overhead
+  sun a reflectance of 0.29 (computed from the ported terms), the δ-Eddington two-stream law (Joseph, Wiscombe & Weinman
+  1976) 0.62 at τ = 20 and 0.90 at τ = 100 (our clouds are τ ≥ 100 a kilometre); (b) **a nearly clear place draws haze** —
+  at 60 km the parent field puts the stand where the cover is ~0.003; takram's soft coverage ramp there draws wisps of
+  σ ~ 0.0004 m⁻¹, invisible alone, a haze along an oblique ray (the opacity view shows them; the picture shows a veil);
+  (c) the black holes in the ground at 1 500 km (present with the clouds off: a ground defect, registered in the status file).
+- **2026-10-28, RULINGS B150–B151 — THE CLOUDS' LIGHT BY THE TWO-STREAM LAW (built headless; the owner's look owed).**
+  B150's fit benched first (`crates/bins/examples/cloud_light_fit.rs`: the march's own terms on plane-parallel cloud slabs
+  against the conservative δ-Eddington law for droplets, τ 1–1 000, μ₀ 0.2–1): takram's octaves saturate past τ ≈ 3 whatever
+  their constants (best a 0.61, b 0.97, c 0: misfit 8.4 against their own 7.8) and break energy at a low sun (R + T 1.37 at
+  τ 1, μ₀ 0.2) — no fit reaches the law. B151 BUILT: their octaves past the first replaced by the law's diffuse source at
+  every sample (`two_stream_source`: the slab's fluxes at the sample's depth toward the sun in its column, `I₀ + g·μ·I₁`);
+  their single scattering stays. The column: the Beer shadow map's whole column near (`cloud_shadow_column`, the vendored
+  reader's new twin), never under the far profile's in-cloud column at the place's cover; FAR, the far profile's own in-cloud
+  depths (`far_in_cloud_depths`: the profile's second channel, the depth from each height to the top over the cover's share) —
+  the coarse cascades hold a mean transmittance that capped a half-covered texel's column near τ 0.7 (the first build drew
+  the far clouds DARKER, a seam with the near). BENCH, overhead sun: R / T 0.51 / 0.51, 0.80 / 0.28, 0.98 / 0.10 at τ 10, 30,
+  100 (the law 0.42 / 0.58, 0.71 / 0.29, 0.90 / 0.10; takram 0.30 / 0.04, 0.30 / 0.01, 0.30 / 0.00). RESIDUALS (registered):
+  thick clouds 6–8 % over the law (R + T up to 1.08: takram's single-scattering phase backscatters ~4× the droplets', counted
+  beside the law's own first scattering; giving the two-stream's first split takram's asymmetry, 1.06); thin clouds (τ ≤ 3)
+  pass less forward light than the law (their phase far less forward than the droplets'). AND NO SUB-VISIBLE CLOUD (B150
+  item 3): a low or middle layer's medium too thin to reach one optical depth across its layer is no cloud, the cover's own
+  measure (the cirrus keeps its wisps). MEASURED in the pictures (display luminance, the brightest clouds p99): from 60 km
+  over a cloud mass 129 → 187; from the ground looking up 135 → 183 (the bases light grey where takram's were near black —
+  the law passes 0.3–0.6 of the sun through τ 10–30); from 1 500 km 130 → 170 and 8 000 km 130 → 165 (the land ~105; Earth's
+  clouds about three times the land in radiance: still under it, the tone map's shoulder and the air in front); the 60 km
+  stand in the field's clear gap now shows the ground sharp, no veil. Stands added under a cloud mass (`cl60n`, `cl60o`,
+  `cl8o`, `cl0u`: 60 km down and oblique, 8 km oblique, 300 m looking up, at `3201448, −2255563, −4992633` in the home planet's
+  frame, cast from the 1 500 km picture).
+- **2026-10-28, THE SHADOWS FROM SEVEN HEIGHTS (headless; the owner asked to see them).** One stand on the home planet's land
+  under a field of cumulus, the sun 51° up across the view (the ground point `−1499707, −3280695, −5220683` in the planet's
+  frame, cast from the 60 km probe; the sun's direction found from three stands' readings), looked at from 330 m, 580 m,
+  3.3 km, 8.3 km, 30 km, 150 km and 1 500 km; each picture twice — as drawn, and with the clouds hidden and their shadows kept
+  (the bench's new view `VD_CLOUDS_DEBUG=10`); each picture the FIRST login of its own cluster (a second login straight after
+  a logout drew a far planet from 33 000 km — not chased; the storms move between logins), on the fine ground the shard had
+  stored (a new place's 16 m tiles arrived over several visits, and the first pictures stood on the coarser ground: pairs
+  apart by 16 levels — the ground, never the shadows; on the same ground a pair agrees within 0.6–2 levels). A DEFECT FOUND AND
+  CURED (C5's): the shadow map's far texels read the place's cover for the two-state mean at the texel's point on the plane
+  through the planet's centre — a sun's elevation of arc away (~5 600 km here) — so from 1 500 km the shadows under a cloud
+  mass all but vanished; now the cover where the texel's line crosses the layers (`clouds_shadow.wgsl`). Two suspects
+  measured innocent on the way (the sub-visible cut and the detail erosion faded by the far weight: no change). REGISTERED:
+  the shadows near the eye are soft — from the ground to 30 km the nearest cascade reaches 27.6 km on 512 texels (116 m; a
+  cumulus shadow's edge is some 10–20 m); from 150 km the second cascade's 1.2 km texels point-sample the clouds into blocky
+  squares, a ring where the shadows coarsen (K3's interim "no fade between cascades", now seen); from 1 500 km the far texels
+  speckle (the weather and the parent's octaves finer than a texel, point-sampled); the shadowed ground lit by the sky alone
+  (dark and blue; the law's diffuse transmission owed, as registered).

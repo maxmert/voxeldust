@@ -40,13 +40,18 @@ fn main() {
                 .iter()
                 .find(|r| r.realm == *realm)
                 .expect("a mover has a row");
-            let state = vd_physics::celestial::orbital_state(orbit, secs);
+            let state = orbit.state_at(secs);
             RealmSnap {
                 realm: *realm,
                 frame: region.frame,
                 pose: StampedPose {
                     frame: own.frame,
-                    pos: LatticePos::from_metres(state.position, tier),
+                    pos: LatticePos::from_metres(
+                        state
+                            .anchor()
+                            .delta_m(LatticePos::ORIGIN, vd_core::pose::Tier::Fine),
+                        tier,
+                    ),
                     vel: state.velocity,
                     orient: DQuat::IDENTITY,
                     universe_tick: vd_core::UniverseTick(1),

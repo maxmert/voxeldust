@@ -10196,13 +10196,41 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   believability pictures; each picture is captioned "no far shadow" until it lands.
 - **THE WATER'S LOOK.** WHAT: one colour, `srgb(0.06, 0.24, 0.42)` (`client-render/src/terrain.rs:2034`), no depth,
   no foam, no shallow floor. WHEN: 8o (ruling W3: the waves and the current required).
-- **THE CLOUDS.** 🟨 (rulings B131, B132, 2026-10-26: clouds first, as look; TAKRAM'S THREE-CLOUDS PORTED WHOLE (MIT), behind
+- **THE CLOUDS.** 🟨 ★ C5 THE FAR LOOK (2026-10-28, ruling B149; `clouds_first_slices.md`'s entry of that day): 🟩 the march's
+  first step held to the layer, the gap between the layers crossed to its edge (the rings), the shadows' and the far field's
+  two-state mean, the visible cover's table, and THE PARENT FIELD (Wood & Field 2011's size law: a near-Kolmogorov parent from
+  the weather tile's cells to the 1 500 km break, the climate's mean cover kept exactly by a threshold table measured on the
+  card) — from 8 000 and 1 500 km cloud masses and gaps at every scale. 🟩 THE LIGHT (B150–B151): takram's octaves past the
+  first replaced by the two-stream law's diffuse source (M-CLOUD-CAL answered by the law, the bench
+  `examples/cloud_light_fit.rs`); no sub-visible cloud in the low and middle layers. 🟥 OWED: the light's residuals (thick
+  clouds 6–8 % over the law — takram's single-scattering phase beside the law's first scattering; thin clouds pass less
+  forward light — takram's phase); THE GROUND UNDER A CLOUD still lit by the Beer shadow (the law's diffuse transmission, 0.1–0.6
+  of the sun, not yet on the ground and the sea); the owner's look at B151's pairs; THE PARENT'S TIME (today it stands still
+  on the planet: its drift with the climate's wind and its decorrelation over an eddy's turnover owed); the break is
+  Earth's 1 500 km (a body's own synoptic scale owed); the parent's octaves finer than a pixel are not yet folded into the
+  tile's share (aliasing past ~16 000 km); the high layer still at takram's one coverage. ★ THE SHADOWS LOOKED AT FROM SEVEN
+  HEIGHTS (2026-10-28, `clouds_first_slices.md`; the bench's view `VD_CLOUDS_DEBUG=10` hides the clouds and keeps their
+  shadows): 🟩 a far texel's cover read where its line crosses the layers (it read a place a sun's elevation of arc away:
+  from 1 500 km the shadows under a cloud mass vanished). 🟥 OWED: THE SHADOWS NEAR THE EYE SOFT (from the ground to 30 km
+  the nearest cascade's texel is 116 m against a cumulus shadow's 10–20 m edge: the cascades' count, size or fit, the owner's
+  word); THE SECOND CASCADE BLOCKY FROM 150 km (1.2 km texels point-sample ~1 km clouds; the two-state mean begins only at
+  the shape's quarter period); THE FAR TEXELS SPECKLE (the weather's and the parent's octaves finer than a texel, point-
+  sampled; a footprint's own mean owed). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
+  multiplies the planet's clear sky by Field & Wood 2007's published cyclone composite (MODIS, 1 500 storms; a NAMED Earth
+  calibration of the storm's cloud's shape, scaled by the storm's own radius, its storm-track background split off) to the
+  power of its strength; one field for the march and the shadow map; the weather book on the render snapshot, the storms
+  drawn one statement back. REGISTERED: no anticyclone composite (highs draw nothing); one cover for the low and middle
+  layers (the composite's high comma drawn as low and middle cloud; its kinds by layer owed); the storms only on C1's
+  climate cover; the law owed for the storm's own cloud (its conveyor belts). 🟥 THE COVER'S ROAD (B134/B135's open
+  question, measured 2026-10-27): the convective law on the climate's rain (Slingo/PlaSim) gives an even 28 %; the
+  stratocumulus law (Wood & Bretherton's EIS) needs the free troposphere by the weak-temperature-gradient balance; the
+  owner's word owed. Earlier (rulings B131, B132, 2026-10-26: clouds first, as look; TAKRAM'S THREE-CLOUDS PORTED WHOLE (MIT), behind
   `VD_CLOUDS=1` — K2 their textures, march, defaults and composite, the air's tables for the light; K4 their temporal
   resolve (the grain gone); K3 their Beer shadow map, re-marched only where a cascade's square or the sun moved, read by the
   clouds' march and by the sun's light on the ground and the sea (the vendored twelfth change). INTERIMS of K3: no shadow
   resolve and no temporal jitter (their structured sampling stands still by itself); no filter at a low sun (their
   `maxShadowFilterRadius`); no fade between cascades (a ring where the shadows soften at 27 and 54 km, if the look shows
-  it); no light shafts and no haze of their own (`lightShafts`, `haze`; our air draws its haze); the sky's light and the
+  it — SEEN 2026-10-28 from 150 km, where the second cascade turns them blocky); no light shafts and no haze of their own (`lightShafts`, `haze`; our air draws its haze); the sky's light and the
   environment's under an overcast, and a second sun, unshadowed. K5: the view from orbit (the air in front by the air's own
   march; the sky's light by height and sun at every cloud; the step held inside a layer) and the weather on the planet's two
   planes (no seam, no edge streaks). INTERIMS of K5: no cloud shadow from orbit (the map reaches 200 km round the eye); from
@@ -12899,3 +12927,125 @@ generation alone), so a body solves once per generation on a machine, not once p
   uncommitted generator changes writes its own slot), and each record notes its writer's source fingerprint so a tool finds
   "the same key, other sources" (a forgotten key bump). The fingerprint is NOT part of the key: that would solve the home
   planet again after every generator edit, against B22's key generation.
+
+### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
+
+The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 3, §8 the order). Built so far — STEP (1),
+the foundations that turn nothing (no world moves, no pin moves):
+- 🟩 **THE SPIN'S KNOWN ANSWER** — `vd_core::frame::tests::a_point_on_a_turning_equator_moves_at_omega_cross_r_in_the_system`
+  pins `transfer_frame`'s spin terms against the physics (153.5 m/s at the home equator), which a round trip cannot.
+- 🟩 **A CROSSING NEVER CHANGES HOW A THING TURNS** — `vd_core::frame::transfer_motion` converts a spin with its pose
+  (turned into the destination's axes, the source frame's own spin added, the destination's taken off); the sim's
+  conversions carry it link by link (`flush_motion_for_dest`, `place_arriving_motion`), so a hull's exterior ships its
+  spin stated for the shipped pose's frame (`ExteriorState.spin`'s meaning, no new data) and is placed with its pose.
+- 🟩 **A TURNING PLANET'S PICTURE KEEPS ITS OUTER PLANETS** — `vd_core::frame::transfer_frame_for_picture` folds a rotation
+  through f64 with no reach (`Separation::rotated_folded`, ~2 mm at 60 AU); the gateway's composition falls back to it
+  for a row past the exact reach (29.4 AU) in any frame, counted far; crossings, containment and authority keep the
+  exact form. A galaxy's distance still refuses in the millimetre step (`cross_tier_refused`).
+- 🟩 **B136's FENCE** — `crates/bins/tests/own_motion_fence.rs`: a shard evaluates its direct children's motion only, never
+  its own or an ancestor's (the home planet's roster is its moon; the control, the star system's roster, holds the
+  planet's orbit).
+
+- 🟩 **STEP (3) — THE MOONS ARE THE STAR SYSTEM'S CHILDREN** (B137 Q2, B138): `Placement::Satellite`, `Motion::Satellite`, every
+  mover roster of motions, the planet's bound the smaller of its SOI and the room inside its moons (the home planet's realm
+  ends at 30 127 km, 4.73 radii), every charter byte-identical where its moons did not move (`home_body_pin` green), the
+  satellite ladder starting at the planet's surface where the Roche radius lies under it (910 358 moons, none inside its
+  planet); the satellite arm GENERIC (its primary named and moving by its own motion, any depth). The design §10. 🟥 SL9:
+  the system's placement writer evaluates every mover each tick, moons now included (~3.9 a system) — to be measured on a
+  system with many children and cured by interest before any system holds hundreds. 🟥 OWED from it: the render and cluster gates restated for the new shape but NOT RUN (B74:
+  `look_pixels`' park and moon chase, `acceptance_flight`, `render_crossing_smoke`, `rlm_demand_login`, the `vd-tests`
+  e2e suites); the realm stores and the dev cluster see a moon's coord change (depth 4 → 3) — its stored tiles are keyed
+  by its realm and stay; the moons' orbital plane against their planet's equator (registered).
+
+- 🟩 **STEP (4a) — THE STAR SYSTEM STATES ITS CHILDREN'S CHARTERS** (rulings B139, B140; the design §12): the parent computes
+  every bodied child's whole charter (`worldgen::charters_of_children`, the one generator's laws, every word today's) and
+  states it twice — to the child (`InterShardFlow::PlacementTold`, disc 45, its `Told::Charter`, re-told on every head
+  read; the child holds it in `ToldCharter` only from the node the directory names as its parent's, for its own world,
+  under the newest parent fence — D-SL1-2's three fences for a static statement) and on the window body lane
+  (`BodyStmt::Charter`, index 2, a parent's statement about a direct child in range); the gateway splices it into the
+  child's own look (`vd_core::look::with_parents_charter`, lossless `TlvReader::with_raw_field`), with the realm's own
+  solved sea (`TAG_SEA`), so the client reads the composed bag as before; a realm states no charter about itself
+  (`StubConfig.charter` deleted, `sea_mm` in its place); the shard's body, surface and first solve start the tick the
+  told charter lands (`vd_bins::body_start`); mesh minor 42, the floor unmoved; the serving code's source fence
+  (`own_motion_fence.rs`); the gateway REFUSES a charter a realm states about itself (`vd_core::look::without_own_charter`
+  in `window::composed_look`, SL1 clause 3 — only the parent's reaches a client). ★ THE WORDS ROW (ruling B141): the
+  digest of the full solve words beside each stored world (`artifact_store::words_digest`, family 14, staged before the
+  world's one commit); other words, or no row, solve that body again (`SolveReason::OtherWords`) — every world stored
+  before the row solves once (MEASURED: the home planet's once-more solve, 87 min, landed with its old digest; the moon's
+  too). 🟥 OWED from it: a body whose charter cannot come (a word out of its unit) answers nothing —
+  registered; a far planet's view now needs its system's shard to tell it (B87/B88's cost, to be measured); HR5 coverage
+  of the step's new code (B74: on the owner's word).
+
+- 🟨 **STEP (4b) — THE WORLD TURNS** (the design §3.2, §12.2): `vd_physics::spin` (the pole on the orbit's node frame
+  `R_z(Ω)·R_x(i)·R_z(α)·R_x(ε)` from the charter's own tilt word; the sidereal day; a locked body once an orbit, the
+  orbit's way, its meridian toward its primary at periapsis) and `Motion::Turning` (any path with its spin; a satellite
+  reads its primary's CENTRE only; `Motion::path` sets the spin aside); the azimuth and the phase from a new parent-side
+  SPIN stream (`worldgen::spin_of`); every mover with a charter turns (`moving_children`, each parent's family alone, so
+  the galaxy-wide roster stays a lookup a parent); the gates' and tools' stands read the star in the planet's own axes
+  (`vd_bins::sun_in_body`). The picture path MEASURED by a read-only sweep: correct from inside a turning planet (the sky
+  turns about the eye) and from outside (the ground drawn turned). 🟥 REGISTERED from the sweep, each small: the gateway's
+  tile lead reads no spin (`artifact.rs` `session_motion`, prefetch only); a relayed hop's book and `StampedPose` carry no
+  angular velocity (a turning live child's interior rows lose `ω×r` in their velocity — the hold's advance and the lead);
+  a held stratum keeps its attitude over a hold (`advanced_ballistic`; ~7 × 10⁻⁵ rad over three seconds, then a snap); a
+  far row past 29.4 AU keeps the galaxy's facing (a hull in galaxy space drawn with the wrong attitude from inside a turned
+  planet; spheres and points unaffected) and a galaxy-level row crossing 29.4 AU from the planet flips its tier (a one-tick
+  hitch); a body that never moves cannot turn (`StaticOffset`); stale comments that a rotated hop is unreachable
+  (`frame.rs`, `window.rs`, corrected). MEASURED headless in the cluster: the star the client draws is the spin law's to
+  1.3 × 10⁻⁶. OWED by B142: the gates (suites, pins, HR5 of 4a–5) and the owner's window look ONCE AFTER STEP (5), the
+  stands re-derived by the tick and the references re-frozen on the owner's word.
+
+- 🟨 **STEP (5) — ONE LAW FOR EVERY OCCUPANT** (rulings B143–B145; the design §13–§15): 🟩 BUILT — the LIVE told row
+  (`Told::Row`, mesh minor 43, per tick on the unreliable carrier to each running child; D-SL1-2's THIRD fence: the drive's
+  stale bound, a lapse counted and said; the frame's turn `q⁻¹·ω` into `drive::FrameTurn`); the law's parts
+  (`vd_core::law`: the field, the turning terms with Q5's fold, Byerlee's 0.85, the contact on the berth's offset, the
+  actuators' rated push); the parent's integrator on the law for driven hulls (`advance_driven_at`, the ONE floor rule of the
+  stand); the fields (`worldgen::field_masses_of`, `vd_bins::field_of_parent`, `with_own_body`). MEASURED headless: every
+  running child holds its parent's row, no lapse, the home planet's turn its sidereal day exactly, its moon's its locked
+  orbit. 🟥 OWED: the walker under the law (B145: its body and suit records, the speed law and the throttle ladder retired),
+  loose things under the law, the tools' eye in a suit, G-ORBIT / G-HOVER / G-IDENTICAL, B142's gates. REGISTERED: a PARKED
+  child states no drive and is not integrated (a child parked high hovers); the contact's normal is the radial (the slope's
+  own normal owed with the solid cells: uphill costs a walker nothing); the field walks a star system's bodies each read
+  (beside the per-tick mover walk, SL9); the galaxy's own field; a binary's second star; ~10 % of told rows refused as
+  duplicates or reorders of the unreliable carrier.
+
+- 🟨 **B146 — THE WALKER PARKED** for the character track (the design §15, B145's records and values, unbuilt).
+- 🟨 **B147 — THE WEATHER'S FOUNDATION** (the weather design §17): 🟩 THE ALMANAC (`vd_core::almanac`: the star in the body's
+  own sky off its told row — season, hour, the season's angle `λ` from the declination and its rate; `stub::almanac::Almanac`
+  each tick; G-ALMANAC-AGREE measured to 4 × 10⁻¹⁰); each book's rows told once (`told::ToldRowsAt`). 🟨 WP2's W2.1 BEGUN:
+  `vd-weather-shard` (Tier-A, server only) with the storms' laws (`laws`: f, β, N from the climate's own lapse, the
+  deformation radius with its equatorial β-plane form, the Eady wave, the Ekman spin-down with K a named Earth calibration,
+  the thermal wind, the zone's net growth) and the season (`season`: the chain's seasons blended at `λ`, the gradient, the
+  belts, both tropopause laws for U-W3); the chain's season rows kept server-private beside the wind
+  (`vd_terrain::sea_wind::SeasonRows`, store family 15, computed with the wind; a world stored before them runs the wind job
+  once). 🟩 THE LIST (`vd_weather_shard::list::StormList`, the design §17.3): births by the belts' Poisson means in weather-step
+  buckets from a counter hash of the epoch, each storm FIXED AT ITS BIRTH (its belt, life and season's place — the season
+  carried back along the year at the almanac's `orbit_rate`, 1 024 quanta a year), its track walked an hour at a time on
+  the sphere, the life's curve, the gradient-balance pressure, the edited storms by the same laws; a stepped list equals
+  the fresh closed form; a closed belt takes no living storm away. B148: the home planet calm by law (§17.4). 🟩 THE SHARD
+  (W2.2): `stub::weather` (the seam: `WeatherProvider`, `WeatherSource`, `WeatherList`, `step_weather` after the almanac,
+  a stale almanac or no told turn waits, counted), `vd_sim::io::Entropy` (WQ8 (a)) with `mem::FixedEntropy` and
+  `vd_io_prod::entropy::OsEntropy` (the OS's random device, no crate), the realm store's weather family 16 (the epoch row,
+  the edited storms' rows), `vd_bins::weather_source` (the epoch drawn once and kept, the air from the told charter, the
+  tropopause by the skin law, the list rebuilt only when the told spin moves past its grid), `body_start::arm_weather`
+  (armed with the world's sources, and when the season rows land with the wind), the pace log's "the weather" line.
+  FOUND AND CURED BESIDE IT: a world held in the store while only its wind was owed armed no fine tiles and no ground for
+  that boot (the start armed only when nothing was solving) — now the sources arm whenever the world is in hand. 🟩 THE LANE (W2.3,
+  WA1, minor 44; the design §17.6): `BulkMsg::WeatherStatement` and `GatewayToShard::WeatherWant` (two arms — the statement
+  rides the bulk relay; the design's `WeatherPart`/`WeatherHeld` stay owed with the maps, WA2), the shard's answer, the
+  gateway's per-realm keep and relay, the client's book drawn one statement back, the vdctl `weather` row. 🟩 THE CENSUS
+  PICTURE (W2.4, §17.7; the aquaplanet and the home planet; the desert world when its store holds its season rows) and its
+  two cures (births across the belt by net growth; a wave = a low and a high half a wavelength apart). REGISTERED: the
+  storms' poleward drift (Tamarin & Kaspi 2016, a law owed), two waves' systems may overlap (no mutual exclusion), the
+  polar end of the zone (`β → 0`). 🟥 OWED: the hold's bound and the fade (WQ11) with the clouds (WP3), HR5 of `vd-weather-shard` and
+  the new seams, G-RESUME on a real restart, U-W3 (the tropopause law: the skin law serves, Robinson & Catling measured beside — the owner's word owed),
+  the anomaly (WM8), the owner's tool for edited storms. REGISTERED (B148): the land's seasonal swing about half the
+  large-continent runs' (the climate's research, B111–B113).
+
+OWED, in the design's order: (2) the DOWN ARM's LIVE part — BUILT with step (5) above; (4) THE SPIN LAW in the movers and the two
+parent-side draws (azimuth, phase), the locked bodies' Cassini state — the world turns, the pins and the stands by tick;
+(5) the integrated half — gravity as a field, the turning frame's terms from the TOLD rate (B137 Q1), the sphere as the
+level (Q5), G-ORBIT, G-HOVER, G-IDENTICAL on a planet and a spinning hull; (6) the weather's season and hour from the told
+placement; the owner's look and the re-freeze. REGISTERED: the charter's `day_s` read by the static solve and the climate
+(whether it counts as the planet "generating" its rate, asked at step 4); the gateway's relayed hop and `StampedPose`
+carry no spin (`window.rs`'s relay builds ω = 0 — an SL6 ask at step 4); a moon's equatorial plane; the tides under Q2 (a);
+a binary's second sun.

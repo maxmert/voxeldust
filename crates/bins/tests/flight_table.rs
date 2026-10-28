@@ -87,8 +87,10 @@ fn home_legs() -> HomeLegs {
             .shape
             .finite_extent()
     };
+    // The outermost PLANET (the moons the system authors orbit their planets, ruling B137 Q2).
     let (outer, _) = movers
         .iter()
+        .filter_map(|(realm, m)| m.kepler_elements().map(|e| (realm, e)))
         .max_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
         .expect("THE world's home system authors movers");
     HomeLegs {

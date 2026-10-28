@@ -525,6 +525,10 @@ pub(crate) fn cache_artifact_part(
             cache.last_part_at = now;
             stats.artifact_parts_cached += 1;
         }
+        // ★ THE WEATHER'S STATEMENT (ruling B147 WA1): kept apart from the artifact, newest per realm (`weather.rs`).
+        Ok(BulkMsg::WeatherStatement(statement)) if statement.realm == realm => {
+            super::weather::cache_statement(from, &statement, bytes, sessions, stats);
+        }
         _ => stats.artifact_parts_stray += 1,
     }
 }
@@ -696,12 +700,9 @@ fn beat_views(
                 continue;
             };
             let step_m = session_view(session, *realm).and_then(|view| {
-                let bag = sessions
-                    .windows
-                    .values()
-                    .find_map(|w| w.ingest.look_of(*realm))?;
+                let bag = composed_look_in(&sessions.windows, *realm)?;
                 vd_terrain::artifact::fine_reach_least_of_head(
-                    &body_of_bag(bag)?,
+                    &body_of_bag(&bag)?,
                     cache.band,
                     view.radial_m,
                     pixel_rad,
@@ -714,6 +715,19 @@ fn beat_views(
         }
     }
     out
+}
+
+/// A realm's look as the gateway composes it over every window it holds — its own look with the charter its parent
+/// stated about it spliced in (ruling B140; [`crate::window::composed_look`]).
+pub(crate) fn composed_look_in(
+    windows: &std::collections::BTreeMap<
+        vd_wire::session_flow::WindowId,
+        super::session::GatewayWindow,
+    >,
+    realm: RealmId,
+) -> Option<Vec<u8>> {
+    let ingests: Vec<&crate::window::WindowIngest> = windows.values().map(|w| &w.ingest).collect();
+    crate::window::composed_look(realm, &ingests)
 }
 
 /// The body a realm's look bag states, for the tile reach: its seed off the surface's frame, its
@@ -805,7 +819,7 @@ pub(crate) fn drawn_artifacts(sessions: &GatewaySessions) -> BTreeMap<RealmId, [
 /// asked for every planet in the sky except the one the pilot stood over, and the globe under
 /// the pilot switched to its solved shape only when a boarded hull made the planet an ancestor.
 /// A realm draws itself whoever looks (SL3), the occupant inside it included.
-fn drawn_realms(session: &Session) -> impl Iterator<Item = RealmId> + '_ {
+pub(crate) fn drawn_realms(session: &Session) -> impl Iterator<Item = RealmId> + '_ {
     let mut seen: BTreeSet<RealmId> = BTreeSet::new();
     session
         .shadow
@@ -962,11 +976,8 @@ pub(crate) fn serve_artifacts(
                 continue;
             };
             if let Some(seen) = seen_by.get(&(*sid, *realm))
-                && let Some(bag) = sessions
-                    .windows
-                    .values()
-                    .find_map(|w| w.ingest.look_of(*realm))
-                && let Some(body) = body_of_bag(bag)
+                && let Some(bag) = composed_look_in(&sessions.windows, *realm)
+                && let Some(body) = body_of_bag(&bag)
             {
                 // Each fine level by the one call, in the shard's own order (`vd_bins::fine_source`, ruling B95): the
                 // 128 m tiles nearest first, then the 16 m tiles nearest first — the coarser level first (the way-in
@@ -1051,8 +1062,8 @@ pub(crate) fn serve_artifacts(
             // pilot in orbit over the home planet reaches nine tiles; the gateway hands her as
             // many as the beat's megabyte holds, and the rest the next beat.
             if let Some(seen) = seen_by.get(&(*sid, realm))
-                && let Some(bag) = windows.values().find_map(|w| w.ingest.look_of(realm))
-                && let Some(body) = body_of_bag(bag)
+                && let Some(bag) = composed_look_in(windows, realm)
+                && let Some(body) = body_of_bag(&bag)
             {
                 let sent = session.artifact_tiles_sent.entry(realm).or_default();
                 // The session's own view first, then the views ahead (ruling B86 item 4), each tile once.

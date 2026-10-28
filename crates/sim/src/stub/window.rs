@@ -121,6 +121,14 @@ impl OpenWindow {
 #[derive(Resource, Debug, Default)]
 pub struct ChildLuma(pub BTreeMap<RealmId, (u8, f64)>);
 
+/// ★ THE CHARTERS THIS REALM STATES ABOUT ITS CHILDREN (the star system's physics, ruling B140): per DIRECT child that
+/// has a body, its whole charter as `vd_core::look::charter_bag`'s bytes — computed by the boot with the one generator's
+/// laws (the parent's work, never the child's) and planted here the way the marker roster is. Stated on the window body
+/// lane ([`BodyStmt::Charter`], send-on-change, the children in a window's range) and in the relay, and told to each
+/// child itself (`PlacementTold`). DEFAULT EMPTY ⇒ byte-identical rigs; a realm with no bodied child states none.
+#[derive(Resource, Debug, Default)]
+pub struct ChildCharters(pub BTreeMap<RealmId, Vec<u8>>);
+
 /// THE WINDOW LANE's subscription open (Slice A — docs/design/window_lane.md §2.3): register the
 /// window under `(opener, id)` — the opener is the transport sender, exactly the attestation
 /// source every other gateway-lane arm trusts (`dot.gateway = from`). IDEMPOTENT per the wire
@@ -403,7 +411,7 @@ pub(crate) fn emit_window_rosters(
     mut outbox: ResMut<OutboundBox>,
     lane: RosterLane,
 ) {
-    let (mut windows, child_luma, driven) = lane;
+    let (mut windows, child_luma, driven, charters) = lane;
     let Some(realm_fence) = authority.0 else {
         return;
     };
@@ -417,11 +425,20 @@ pub(crate) fn emit_window_rosters(
     let movers: BTreeSet<RealmId> = regions.moving_children_of(config.realm, &driven);
     for ((gateway, window), held) in &mut windows.0 {
         let admitted = window_admitted(&regions, held, &movers);
-        for (subject, stmt) in current_bodies(&config, &regions, &child_luma.0) {
-            // One bag either way: a realm's own look or a parent-authored marker. The marker arm is
-            // no longer built here (`current_bodies` states looks alone since the marker's deletion,
+        for (subject, stmt) in current_bodies(&config, &regions, &child_luma.0, &charters.0) {
+            // One bag either way: a realm's own look, a parent-authored marker, or a parent-authored charter (B140).
+            // The marker arm is no longer built here (`current_bodies` states no marker since the marker's deletion,
             // 2026-09-04); the pattern keeps the lane honest if the wire ever carries one again.
-            let (BodyStmt::SelfLook { bag } | BodyStmt::Marker { luma: bag }) = &stmt;
+            let (BodyStmt::SelfLook { bag }
+            | BodyStmt::Marker { luma: bag }
+            | BodyStmt::Charter { bag }) = &stmt;
+            // ★ A CHILD'S CHARTER RIDES ONLY TO A WINDOW THAT HOLDS THE CHILD IN RANGE (B140; SL9: the children in
+            // range, never the whole roster), as its static row does; with no live band every child is in range.
+            if (subject != config.realm)
+                & admitted.as_ref().is_some_and(|set| !set.contains(&subject))
+            {
+                continue;
+            }
             let digest = crate::stub::relay::statement_digest(bag);
             if held.sent_bodies.get(&subject) == Some(&digest) {
                 continue; // unchanged — send-on-change holds its tongue
@@ -484,10 +501,14 @@ pub(crate) fn emit_window_rosters(
 /// `circumscribed_extent()` the parent's SL7 proxy fold already reads. Shared by
 /// [`emit_window_bodies`] and the Q2 relay ship, so the direct lane and the relayed lane can
 /// never state different bodies.
+///
+/// ★ AND ONE CHARTER PER BODIED DIRECT CHILD (ruling B140): the charter the parent computed for it
+/// ([`ChildCharters`]) — what the child IS and how it moves, which the child itself no longer states.
 pub(crate) fn current_bodies(
     config: &StubConfig,
     regions: &RealmRegions,
     child_luma: &BTreeMap<RealmId, (u8, f64)>,
+    charters: &BTreeMap<RealmId, Vec<u8>>,
 ) -> Vec<(RealmId, BodyStmt)> {
     let mut bodies: Vec<(RealmId, BodyStmt)> = Vec::new();
     // THE BOUND/LOOK SPLIT (real-scale design §3.0): what a realm STATES about its appearance
@@ -503,18 +524,18 @@ pub(crate) fn current_bodies(
                 // are future tags on this same bag (skip-unknown makes them free).
                 // ★ THE SURFACE TAG (slice 5, R-8): a seed-shaped realm states its frame and the
                 // declared generator tag beside its outline; a hull states none.
-                // ★ THE CHARTER TAG (slice 8b stage 2, crossing A1): the body's physical
-                // facts as whole numbers, beside the surface. A realm without a charter states
-                // none — absence of the tag is absence of the datum, never a default.
+                // ★ NO CHARTER TAG (ruling B140): the body's physical facts are its PARENT's
+                // statement now; the realm states its own solved SEA beside the surface instead
+                // (`TAG_SEA`), and the gateway composes the two.
                 bag: match config.surface {
                     // ★ THE ARTIFACT TAG (the far-view ship): the digest of the artifact this
                     // realm serves, so every gateway that draws it asks for the shape.
-                    Some(surface) => vd_core::look::surface_look_bag_with(
+                    Some(surface) => vd_core::look::surface_look_bag_told(
                         &look,
                         child_luma.get(&config.realm).copied(),
                         &surface,
-                        config.charter.as_ref(),
                         config.artifact,
+                        config.sea_mm,
                     ),
                     None => {
                         vd_core::look::self_look_bag(&look, child_luma.get(&config.realm).copied())
@@ -528,7 +549,12 @@ pub(crate) fn current_bodies(
     // direct child this loop used to state is gone. A child in reach runs and draws itself; a child
     // out of reach is drawn by nobody. The galaxy's star field is the one exception and it is the
     // galaxy's OWN look, shipped once by the gateway. Example: System 7 states its own shell here
-    // and nothing about its planets; a planet the pilot can see is awake and states its own.
+    // and nothing about its planets' looks; a planet the pilot can see is awake and states its own.
+    bodies.extend(
+        charters
+            .iter()
+            .map(|(child, bag)| (*child, BodyStmt::Charter { bag: bag.clone() })),
+    );
     bodies
 }
 
@@ -567,7 +593,8 @@ pub(crate) fn emit_realm_frames(
     // arity fix). Destructured below.
     window_lane: WindowLaneStores,
 ) {
-    let (mut windows, child_luma, mut relay_ship, mut relay_held, verdict, driven) = window_lane;
+    let (mut windows, child_luma, mut relay_ship, mut relay_held, verdict, driven, charters) =
+        window_lane;
     let Some(realm_fence) = authority.0 else {
         return;
     };
@@ -652,7 +679,7 @@ pub(crate) fn emit_realm_frames(
             Some(set) => regions.snaps_for(config.realm, head, set.iter().copied()),
             None => regions.authored_realm_snaps(config.realm, head),
         };
-        let mut bodies = current_bodies(&config, &regions, &child_luma.0);
+        let mut bodies = current_bodies(&config, &regions, &child_luma.0, &charters.0);
         // ★ A BODY RIDES ONLY BESIDE ITS ROW (2026-09-04, the sixth flight): the gateway vouches a
         // relayed body against THIS relay's own level, so a child the rows do not carry yet — a
         // hull adopted this tick, whose placement the book states next tick — must not be named by
@@ -711,6 +738,7 @@ type RosterLane<'w> = (
     ResMut<'w, OpenWindows>,
     Res<'w, ChildLuma>,
     Res<'w, crate::stub::drive::DrivenChildren>,
+    Res<'w, ChildCharters>,
 );
 
 type WindowLaneStores<'w> = (
@@ -722,6 +750,8 @@ type WindowLaneStores<'w> = (
     // D-MOVE-2 — the driven children this realm holds. The lane split below must ask it, or a ship
     // under thrust is filed as STANDING STILL. See the split for what that costs.
     Res<'w, crate::stub::drive::DrivenChildren>,
+    // B140 — the charters this realm states about its bodied children (the relay carries them).
+    Res<'w, ChildCharters>,
 );
 
 /// One window's SL7 membership VERDICT (`docs/design/window_lane.md` §2.2/§2.9): for an

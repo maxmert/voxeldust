@@ -148,6 +148,18 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(crate::stub::drive::StatedFacts::default());
     world.insert_resource(InterestEmitLatch::default());
     world.insert_resource(ChildLuma::default());
+    // B140 — the charters this realm states about its bodied children; planted by the boot, empty on most realms.
+    world.insert_resource(crate::stub::window::ChildCharters::default());
+    world.insert_resource(crate::stub::told::WorldTag::default());
+    world.insert_resource(crate::stub::told::ToldCharter::default());
+    world.insert_resource(crate::stub::told::ToldPlacement::default());
+    world.insert_resource(crate::stub::drive::FrameTurn::default());
+    world.insert_resource(crate::stub::drive::RealmField::default());
+    world.insert_resource(crate::stub::almanac::Almanac::default());
+    world.insert_resource(crate::stub::weather::WeatherSource::default());
+    world.insert_resource(crate::stub::weather::WeatherList::default());
+    world.insert_resource(crate::stub::weather::WeatherWants::default());
+    world.insert_resource(crate::stub::told::ToldRowsAt::default());
     // `feed_source_ghosts` runs AFTER `process_inbound` (this tick's promote has registered the
     // neighbor + the dest dot is Owned) and BEFORE `emit_frames` (the source consumes the Delta it
     // received this tick before emitting) — the dest→source ghost collider feed (1d.5b.3b).
@@ -184,14 +196,31 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
             // consumer — so every system this tick reads the SAME authored rows. `has_synced`-gated:
             // a pre-sync clock must not author placements (D-Finding-1, same gate as every author).
             // ★ THE PARKED CHILDREN STAND ON THE GROUND FIRST (ruling B81 Q6): the lifts this tick's rows carry.
-            (crate::stub::stand::stand_on_ground, author_placements)
+            // ★ THE FRAME'S TURN IS READ FIRST (B137 Q1), off the row held as the tick begins; and the rows the writer
+            // just authored are told to the running children right after it (B137 Q3).
+            (
+                crate::stub::stand::stand_on_ground,
+                crate::stub::told::turn_of_told,
+                // ★ B147 — the body's almanac off the same held row: its season and its hour.
+                crate::stub::almanac::read_almanac,
+                // ★ B147 — the live weather steps on the almanac it just read (a no-op until its source is armed).
+                crate::stub::weather::step_weather,
+                author_placements,
+                crate::stub::told::tell_rows,
+            )
                 .chain()
                 .run_if(has_synced),
             request_pending_grants,
             // ★ THE HELD STICK WALKS EVERY TICK (2026-10-01): right after this tick's inbound, so an input
             // that arrived this tick moves its walker this tick; nested to stay within the chain's
             // arity (the same total order).
-            (process_inbound, crate::stub::dot::walk_held_sticks).chain(),
+            // ★ B147 WA1 — the weather's wants of this inbound are answered right after it.
+            (
+                process_inbound,
+                crate::stub::dot::walk_held_sticks,
+                crate::stub::weather::answer_weather_wants,
+            )
+                .chain(),
             // D-MOVE-2 — a self-driven realm states its push AFTER this tick's inbound, so a stick that
             // arrived this tick is the one that travels. Placed here rather than at the head for that
             // reason: at the head it would always send yesterday's stick, adding a tick of lag to every
@@ -308,6 +337,13 @@ type VuAoiInbound<'w> = (
         ResMut<'w, InterestEmitLatch>,
         ResMut<'w, crate::stub::relay::InBandVerdict>,
         ResMut<'w, ChildLuma>,
+        // B140 — what a parent tells its children and what this child was told (the world they belong to, the held
+        // charter, the charters this realm states).
+        Res<'w, crate::stub::told::WorldTag>,
+        ResMut<'w, crate::stub::told::ToldCharter>,
+        Res<'w, crate::stub::window::ChildCharters>,
+        // B137 Q3 — the live row this child was told.
+        ResMut<'w, crate::stub::told::ToldPlacement>,
     ),
 );
 
@@ -360,6 +396,13 @@ fn took_child_facts(
     }
 }
 
+/// The gateways' wants the inbound records — the artifact's and the weather's (ruling B147 WA1) — one tuple, to keep the
+/// inbound system inside bevy's parameter count.
+type InboundWants<'w> = (
+    ResMut<'w, crate::stub::artifact_ship::ArtifactWants>,
+    ResMut<'w, crate::stub::weather::WeatherWants>,
+);
+
 /// Does THIS shard do the physics for what is inside it (D-MOVE-2)?
 ///
 /// Read from the node's own identity, which already carries its profile — so the capability decides
@@ -402,7 +445,7 @@ fn process_inbound(
         ResMut<PendingCrossings>,
         ResMut<PendingInputSlots>,
         ResMut<OpenWindows>,
-        ResMut<crate::stub::artifact_ship::ArtifactWants>,
+        InboundWants<'_>,
     ),
     // The ghost-path store (slice F shrank the pair to one: the source-side feed mirror died with
     // the pose feed).
@@ -436,10 +479,20 @@ fn process_inbound(
         mut was_occupied,
         mut owed,
         mut pending_lineage,
-        (mut aoi_rows, mut interest_latch, mut in_band, mut luma),
+        (
+            mut aoi_rows,
+            mut interest_latch,
+            mut in_band,
+            mut luma,
+            world_tag,
+            mut told,
+            charters,
+            mut told_row,
+        ),
     ) = vu_aoi;
     let (mut in_flight, mut progress, mut holds, mut pending_flushes) = crossing;
-    let (mut pending, mut pending_slots, mut open_windows, mut artifact_wants) = pending;
+    let (mut pending, mut pending_slots, mut open_windows, (mut artifact_wants, mut weather_wants)) =
+        pending;
     let (mut authority, mut confirmed, mut cohosted) = realm_auth;
     // UNGATED, and first: an expired hold must be reclaimed even on a shard that has lost its lease and
     // is doing nothing else, or the ledger would outlive the thing it describes. Inert at a zero budget.
@@ -471,6 +524,7 @@ fn process_inbound(
                     &mut pending_slots,
                     &mut open_windows,
                     &mut artifact_wants,
+                    &mut weather_wants,
                     &mut stats,
                     &mut outbox,
                 );
@@ -542,6 +596,12 @@ fn process_inbound(
                 &mut relay_held,
                 &mut interest_held,
                 &mut holds,
+                crate::stub::told::ToldSide {
+                    world: *world_tag,
+                    held: &mut told,
+                    row: &mut told_row,
+                    charters: &charters,
+                },
             ),
             // 1d.5b.3b: the SOURCE-side ghost feed consumer — Spawn/Delta/Despawn from the dest owner
             // refresh this shard's RETAINED ghost dot (kinematic collider; pose+GhostRefresh, never a
@@ -575,6 +635,19 @@ fn process_inbound(
                 // D-MOVE-2 — a child realm's per-tick push and turn, in its OWN frame. The carrier is
                 // the unreliable up-lane because the next tick restates the whole intent: a lost
                 // datagram is corrected before anybody could read the gap.
+                // ★ B137 Q3 — my parent's live row for me, on the unreliable carrier (the next tick restates it).
+                Ok(InterShardFlow::PlacementTold(pt)) => {
+                    crate::stub::told::on_placement_told(
+                        pt,
+                        *from,
+                        &config,
+                        &parent_node,
+                        *world_tag,
+                        &mut told,
+                        &mut told_row,
+                        &mut stats,
+                    );
+                }
                 Ok(InterShardFlow::ChildDrive(cd)) => {
                     let parked = (
                         regions.facing_of(cd.child.lowered()),

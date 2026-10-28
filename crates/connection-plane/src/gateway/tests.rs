@@ -269,7 +269,8 @@ fn a_peer_below_the_protocol_floor_is_closed_with_the_floor_named() {
     assert_eq!(
         decode_controls(&sent, CLIENT),
         vec![ServerControlMsg::Close {
-            reason: "protocol minor below the floor (36): the scene is server-composed from v1.36"
+            // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this still named 36.
+            reason: "protocol minor below the floor (40): the scene is server-composed from v1.40"
                 .to_owned()
         }]
     );
@@ -12098,7 +12099,8 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
     let mut rig = Rig::new();
     let _ = rig.login(); // window 1 = Occupants(System 7) on SHARD
     let digest = [0xA1u64, 0xB2];
-    // The planet states a surface, a charter and an artifact: enough for a body with a lattice.
+    // The planet states a surface and an artifact, its star system its charter (ruling B140): enough for a body with a
+    // lattice.
     let charter = vd_core::look::BodyCharter {
         gravity_mm_s2: 9_818,
         bulk_density_kgm3: 5_513,
@@ -12128,7 +12130,7 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
             frame: FrameRef::PlanetCentered { planet_seed: 7 },
             generator: 7,
         },
-        Some(&charter),
+        None,
         Some(digest),
     );
     let body =
@@ -12165,6 +12167,19 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
     let _ = rig.tick(vec![
         wire(SHARD, MsgClass::Control, &frame),
         wire(SHARD, MsgClass::RealmSnapshot, &frame),
+        wire(
+            SHARD,
+            MsgClass::Control,
+            &ShardToGateway::WindowBody {
+                realm_fence: Fence(1),
+                window: WindowId(1),
+                subject: RealmId::Planet(7),
+                stmt: BodyStmt::Charter {
+                    bag: vd_core::look::charter_bag(&charter),
+                },
+                authored_at: vd_core::UniverseTick(5),
+            },
+        ),
         wire(
             SHARD,
             MsgClass::Control,
@@ -14243,10 +14258,10 @@ fn several_views_needs_follow_each_other_and_a_finer_need_comes_again() {
     assert_eq!(super::artifact::merge_needs(std::iter::empty()), Vec::new());
 }
 
-/// A planet's look bag as its window states it: a surface, a charter and an artifact at `digest` — enough for a body with
-/// a lattice.
-fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
-    let charter = vd_core::look::BodyCharter {
+/// The charter a planet's PARENT states about it (ruling B140) — with the planet's own look, enough for a body with a
+/// lattice.
+fn planet_charter_bag() -> Vec<u8> {
+    vd_core::look::charter_bag(&vd_core::look::BodyCharter {
         gravity_mm_s2: 9_818,
         bulk_density_kgm3: 5_513,
         escape_velocity_mps: 11_186,
@@ -14267,7 +14282,12 @@ fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
         ecc_q16: 1_130,
         year_s: 34_766_100,
         flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
-    };
+    })
+}
+
+/// A planet's look bag as its window states it: a surface and an artifact at `digest` — its charter is its parent's
+/// statement ([`planet_charter_bag`]).
+fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
     vd_core::look::surface_look_bag_with(
         &vd_core::geometry::Boundary::Shell { r: radius_m },
         None,
@@ -14275,7 +14295,7 @@ fn planet_look_bag(seed: u64, radius_m: f64, digest: [u64; 2]) -> Vec<u8> {
             frame: FrameRef::PlanetCentered { planet_seed: seed },
             generator: 7,
         },
-        Some(&charter),
+        None,
         Some(digest),
     )
 }
@@ -14298,6 +14318,14 @@ fn a_moving_session_states_its_views_ahead_to_the_realms_shard() {
                 home,
                 &BodyStmt::SelfLook {
                     bag: planet_look_bag(10, radius, [1, 2]),
+                },
+                UniverseTick(5),
+            ));
+            // ★ B140: its charter is its parent's statement.
+            assert!(ingest.ingest_body(
+                home,
+                &BodyStmt::Charter {
+                    bag: planet_charter_bag(),
                 },
                 UniverseTick(5),
             ));
@@ -14609,4 +14637,162 @@ fn a_realm_with_no_view_this_beat_keeps_its_fine_cache() {
         records(),
         "a realm with no view this beat keeps every record"
     );
+}
+
+/// ★ THE WEATHER'S LANE (ruling B147 WA1): a drawn realm whose composed look states air is asked once a beat with what
+/// the gateway holds; a statement is kept newest per realm and relayed to a session that negotiated minor 44, once; an
+/// older statement is dropped; an airless realm is never asked; an unresolved head waits; a realm nobody draws is
+/// forgotten.
+#[test]
+fn a_drawn_realm_with_airs_weather_is_asked_kept_newest_and_relayed_once() {
+    use vd_wire::channels::{BulkMsg, WeatherStatement};
+    let home = RealmId::Planet(10);
+    let mut sessions = GatewaySessions::default();
+    let mut ingest = window::WindowIngest::default();
+    assert!(ingest.ingest_body(
+        home,
+        &BodyStmt::SelfLook {
+            bag: planet_look_bag(10, 6.4e6, [1, 2]),
+        },
+        UniverseTick(5),
+    ));
+    assert!(ingest.ingest_body(
+        home,
+        &BodyStmt::Charter {
+            bag: planet_charter_bag(),
+        },
+        UniverseTick(5),
+    ));
+    sessions.windows.insert(
+        WindowId(1),
+        GatewayWindow {
+            shard: SHARD,
+            scope: WindowScope::Occupants,
+            author_realm: home,
+            ingest,
+            parked_bodies: BTreeMap::new(),
+            parked_relays: BTreeMap::new(),
+        },
+    );
+    let mut session = session_drawing(home, &[RealmId::Planet(11)]);
+    session.negotiated_minor = super::weather::WEATHER_MINOR;
+    let client = session.client;
+    sessions.by_session.insert(SessionId(1), session);
+    let mut stats = GatewayStats::default();
+    let beat = |sessions: &mut GatewaySessions, stats: &mut GatewayStats| {
+        let mut outbox = OutboundBox::default();
+        super::weather::serve_weather(sessions, stats, &mut outbox);
+        outbox.0
+    };
+    let wants = |sent: &[(NodeId, MsgClass, vd_sim::io::Bytes, vd_sim::io::Durability)]| -> Vec<GatewayToShard> {
+        sent.iter()
+            .filter(|(to, _, _, _)| *to == DEST)
+            .filter_map(|(_, _, b, _)| postcard::from_bytes::<GatewayToShard>(b).ok())
+            .collect()
+    };
+    let relayed =
+        |sent: &[(NodeId, MsgClass, vd_sim::io::Bytes, vd_sim::io::Durability)]| -> Vec<Vec<u8>> {
+            sent.iter()
+                .filter(|(to, _, _, _)| *to == client)
+                .filter_map(
+                    |(_, _, b, _)| match postcard::from_bytes::<ServerControlMsg>(b) {
+                        Ok(ServerControlMsg::ArtifactPart { bytes }) => Some(bytes),
+                        _ => None,
+                    },
+                )
+                .collect()
+        };
+    // No head resolved: the want waits; the airless second planet is never asked.
+    assert!(wants(&beat(&mut sessions, &mut stats)).is_empty());
+    assert_eq!(stats.weather_wants_unresolved, 1);
+    sessions.realm_heads.insert(home, DEST);
+    assert_eq!(
+        wants(&beat(&mut sessions, &mut stats)),
+        vec![GatewayToShard::WeatherWant {
+            realm: home,
+            held: None
+        }]
+    );
+    // The shard answers on the realm audience: kept, relayed once, and the next want says what is held.
+    let statement = |step: u64| {
+        let msg = BulkMsg::WeatherStatement(WeatherStatement {
+            realm: home,
+            generation: 3,
+            step,
+            at: UniverseTick(step),
+            systems: Vec::new(),
+        });
+        postcard::to_allocvec(&msg).expect("encode")
+    };
+    let clock_tick = TickId(30);
+    super::artifact::cache_artifact_part(
+        DEST,
+        home,
+        statement(7),
+        clock_tick,
+        &mut sessions,
+        &mut stats,
+    );
+    let sent = beat(&mut sessions, &mut stats);
+    assert_eq!(relayed(&sent), vec![statement(7)]);
+    assert_eq!(
+        wants(&sent),
+        vec![GatewayToShard::WeatherWant {
+            realm: home,
+            held: Some((3, 7))
+        }]
+    );
+    assert!(relayed(&beat(&mut sessions, &mut stats)).is_empty());
+    // An older statement is dropped; a later one is kept and relayed.
+    super::artifact::cache_artifact_part(
+        DEST,
+        home,
+        statement(6),
+        clock_tick,
+        &mut sessions,
+        &mut stats,
+    );
+    assert_eq!(stats.weather_statements_stale, 1);
+    super::artifact::cache_artifact_part(
+        DEST,
+        home,
+        statement(8),
+        clock_tick,
+        &mut sessions,
+        &mut stats,
+    );
+    assert_eq!(
+        relayed(&beat(&mut sessions, &mut stats)),
+        vec![statement(8)]
+    );
+    assert_eq!(
+        (
+            stats.weather_statements_cached,
+            stats.weather_statements_served
+        ),
+        (2, 2)
+    );
+    // A session that negotiated an older minor is never relayed one.
+    sessions
+        .by_session
+        .get_mut(&SessionId(1))
+        .expect("the session")
+        .negotiated_minor = super::weather::WEATHER_MINOR - 1;
+    super::artifact::cache_artifact_part(
+        DEST,
+        home,
+        statement(9),
+        clock_tick,
+        &mut sessions,
+        &mut stats,
+    );
+    assert!(relayed(&beat(&mut sessions, &mut stats)).is_empty());
+    // Nobody draws the realm any more: its statement and the session's mark are forgotten, and nobody is asked.
+    sessions
+        .by_session
+        .get_mut(&SessionId(1))
+        .expect("the session")
+        .phase = SessionPhase::AwaitingDirectory;
+    assert!(wants(&beat(&mut sessions, &mut stats)).is_empty());
+    assert!(sessions.weather.is_empty() && sessions.weather_sent.is_empty());
 }

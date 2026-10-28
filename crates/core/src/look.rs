@@ -78,6 +78,11 @@ pub const TAG_BODIES: u16 = 5;
 ///
 /// Example: the home planet states its gravity in whole mm/s², once, on change; every client that
 /// sees the planet then holds the same integer the planet's own shard holds.
+///
+/// ★ SINCE RULING B140 (2026-10-27) THE PARENT STATES IT: the star system computes each child's charter (what it is and
+/// how it moves, the one generator's laws) and states it about the child in its own [`charter_bag`] (the window body
+/// `Charter`, a parent's statement about a direct child); a planet states no charter in its self-look. The payload is the
+/// same [`BodyCharter`], so the tag keeps its number; its CARRIER moved (SL3 amended by B140 for the physical facts).
 pub const TAG_CHARTER: u16 = 6;
 /// ★ THE ARTIFACT THIS REALM HOLDS (slice 8c, the far-view ship; SL3: a realm authors how it
 /// looks): the two-word digest of the solved artifact the realm's shard serves, stated beside the
@@ -86,6 +91,13 @@ pub const TAG_CHARTER: u16 = 6;
 /// the tag is absence of the datum (a realm still solving, a hull, a station). Appended: a reader
 /// that knows only the surface skips it.
 pub const TAG_ARTIFACT: u16 = 7;
+/// ★ THE SEA THIS REALM SOLVED (ruling B140): the level of the realm's own sea over its datum, whole millimetres, stated
+/// beside its surface once its solve placed a LIQUID sea there — the realm's own fact, solved from the charter it was told
+/// and its own ground, never a told word passed on. The gateway sets it into the charter its parent stated when it
+/// composes the realm's bag (`sea_offset_mm`, the sea flag), so a client reads the composed charter as it always did.
+/// Absent where no liquid sea stands (a dry world, an ice world, a realm still solving). Appended: a reader that knows
+/// only the surface skips it.
+pub const TAG_SEA: u16 = 8;
 
 /// ★ THE BODY CHARTER (ruling V13 L12: about twenty quantised integers, authored once and stored;
 /// the landform arc's `slice_8b_design.md` §4.1) — a round body's physical facts as WHOLE NUMBERS.
@@ -377,6 +389,84 @@ pub fn surface_look_bag_with(
     .finish()
 }
 
+/// ★ A REALM'S SELF-LOOK SINCE RULING B140: its outline, its luma, its surface, its artifact and its own solved SEA
+/// ([`TAG_SEA`]) — and NO charter, which its parent states about it. The bag a seed-shaped realm states once on change.
+#[must_use]
+pub fn surface_look_bag_told(
+    outline: &Boundary,
+    luma: Option<(u8, f64)>,
+    surface: &SurfaceStmt,
+    artifact: Option<[u64; 2]>,
+    sea_mm: Option<i32>,
+) -> Vec<u8> {
+    let bag = surface_look_bag_with(outline, luma, surface, None, artifact);
+    match sea_mm {
+        Some(mm) => TlvReader::parse(WINDOW_BODY_SCHEMA, &bag)
+            .expect("a bag this module just wrote parses")
+            .with_raw_field(
+                TAG_SEA,
+                &postcard::to_allocvec(&mm).expect("an i32 encodes"),
+                true,
+            ),
+        None => bag,
+    }
+}
+
+/// The SEA a self-look bag states ([`TAG_SEA`]); `None` for a realm that states none.
+///
+/// # Errors
+/// [`TlvError`] when the blob is not a well-formed window-body bag, or its `TAG_SEA` payload is not one integer.
+pub fn sea_of_bag(bag: &[u8]) -> Result<Option<i32>, TlvError> {
+    TlvReader::parse(WINDOW_BODY_SCHEMA, bag)?.optional(TAG_SEA)
+}
+
+/// ★ THE CHARTER A PARENT STATES ABOUT ITS CHILD (ruling B140): a window-body bag holding [`TAG_CHARTER`] alone, read
+/// by [`charter_of_bag`] like any bag that carries the tag.
+///
+/// **Example.** The home system's shard states its planet's charter in this bag; the client reads the planet's gravity
+/// from it, never from the planet.
+#[must_use]
+pub fn charter_bag(charter: &BodyCharter) -> Vec<u8> {
+    TlvWriter::new(WINDOW_BODY_SCHEMA)
+        .required(TAG_CHARTER, charter)
+        .expect("a fresh writer holds no duplicate tag, twenty whole numbers")
+        .finish()
+}
+
+/// ★ A REALM'S LOOK WITH ITS PARENT'S CHARTER (ruling B140): the realm's own look bag with the charter field of the
+/// bag its parent stated about it spliced in — every field of the look kept byte for byte — so a reader of the composed
+/// bag finds the charter where a realm used to state it. The gateway composes this; no realm does.
+///
+/// # Errors
+/// [`TlvError`] when either blob is not a well-formed window-body bag, or the parent's bag carries no charter.
+///
+/// ★ AND THE REALM'S OWN SEA (`TAG_SEA`): where the realm states one, the composed charter carries it — its
+/// `sea_offset_mm` and the sea flag — exactly as the realm's own charter used to after its solve.
+pub fn with_parents_charter(look_bag: &[u8], charter_bag: &[u8]) -> Result<Vec<u8>, TlvError> {
+    let look = TlvReader::parse(WINDOW_BODY_SCHEMA, look_bag)?;
+    let mut charter: BodyCharter =
+        TlvReader::parse(WINDOW_BODY_SCHEMA, charter_bag)?.required(TAG_CHARTER)?;
+    if let Some(mm) = look.optional::<i32>(TAG_SEA)? {
+        charter.sea_offset_mm = Some(mm);
+        charter.flags |= CHARTER_FLAG_HAS_SEA;
+    }
+    let payload = postcard::to_allocvec(&charter).expect("a charter encodes");
+    Ok(look.with_raw_field(TAG_CHARTER, &payload, true))
+}
+
+/// ★ A REALM'S OWN LOOK WITHOUT A CHARTER OF ITS OWN MAKING (ruling B140; SL1 clause 3: a statement a realm makes
+/// about what it is and how it moves is refused): the bag with its [`TAG_CHARTER`] field taken out, every other field
+/// byte for byte. Only the parent's statement ([`with_parents_charter`]) puts a charter into a look a client reads.
+///
+/// # Errors
+/// [`TlvError`] when the blob is not a well-formed window-body bag.
+///
+/// **Example.** A shard of an older build still states its planet's charter in its own look; the gateway serves that
+/// look without it, so the client reads the planet's gravity from the star system or not at all.
+pub fn without_own_charter(look_bag: &[u8]) -> Result<Vec<u8>, TlvError> {
+    Ok(TlvReader::parse(WINDOW_BODY_SCHEMA, look_bag)?.without_field(TAG_CHARTER))
+}
+
 /// The ARTIFACT digest a self-look bag states; `None` for a realm that states none (solving, or
 /// no solid surface), a typed refusal for a bag that is not a window body.
 ///
@@ -618,6 +708,8 @@ mod surface_tests {
             TAG_SURFACE,
             TAG_BODIES,
             TAG_CHARTER,
+            TAG_ARTIFACT,
+            TAG_SEA,
         ];
         let distinct: std::collections::BTreeSet<u16> = tags.iter().copied().collect();
         assert_eq!(
@@ -625,7 +717,63 @@ mod surface_tests {
             tags.len(),
             "a window-body tag is numbered twice"
         );
-        assert_eq!(tags, [1, 2, 3, 4, 5, 6], "the numbering moved");
+        assert_eq!(tags, [1, 2, 3, 4, 5, 6, 7, 8], "the numbering moved");
+    }
+
+    #[test]
+    fn a_look_with_its_parents_charter_reads_every_word_and_refuses_a_bag_without_one() {
+        // ★ B140: the planet's own bag (outline, surface, artifact) and its star system's charter, composed.
+        let outline = Boundary::Shell { r: 6.37e6 };
+        let own = surface_look_bag_with(&outline, None, &moon(), None, Some([3, 4]));
+        let composed = with_parents_charter(&own, &charter_bag(&charter())).expect("composes");
+        assert_eq!(charter_of_bag(&composed), Ok(Some(charter())));
+        assert_eq!(surface_of(&composed), Ok(Some(moon())));
+        assert_eq!(artifact_of_bag(&composed), Ok(Some([3, 4])));
+        assert_eq!(look_of(&composed), Ok(outline));
+        // The very bag a realm stating its own charter used to produce.
+        assert_eq!(
+            composed,
+            surface_look_bag_with(&outline, None, &moon(), Some(&charter()), Some([3, 4]))
+        );
+        assert_eq!(
+            with_parents_charter(&own, &own),
+            Err(TlvError::MissingRequiredTag(TAG_CHARTER))
+        );
+        assert!(with_parents_charter(&[0u8; 2], &charter_bag(&charter())).is_err());
+        assert!(with_parents_charter(&own, &[0u8; 2]).is_err());
+        // ★ THE REALM'S OWN SEA: its told-form bag states the solved sea; the composed charter carries it, byte for byte
+        // the bag a realm stating its own charter with its sea used to produce.
+        let told = surface_look_bag_told(&outline, None, &moon(), Some([3, 4]), Some(3_591));
+        assert_eq!(sea_of_bag(&told), Ok(Some(3_591)));
+        assert_eq!(sea_of_bag(&own), Ok(None));
+        let with_sea = with_parents_charter(&told, &charter_bag(&charter())).expect("composes");
+        let wet = BodyCharter {
+            sea_offset_mm: Some(3_591),
+            flags: charter().flags | CHARTER_FLAG_HAS_SEA,
+            ..charter()
+        };
+        assert_eq!(charter_of_bag(&with_sea), Ok(Some(wet)));
+        assert_eq!(
+            surface_look_bag_told(&outline, None, &moon(), Some([3, 4]), None),
+            own
+        );
+        // ★ SL1 clause 3: a charter of the realm's own making is taken out, the rest of its look kept; a look without one
+        // comes back as it was; a blob that is no window body is refused.
+        let self_stated =
+            surface_look_bag_with(&outline, None, &moon(), Some(&charter()), Some([3, 4]));
+        assert_eq!(without_own_charter(&self_stated), Ok(own.clone()));
+        assert_eq!(without_own_charter(&own), Ok(own.clone()));
+        assert!(without_own_charter(&[0u8; 2]).is_err());
+    }
+
+    #[test]
+    fn a_parents_charter_bag_reads_back_as_the_charter_and_states_nothing_else() {
+        // ★ B140: the bag a parent states about its child carries the charter and nothing else.
+        let c = charter();
+        let bag = charter_bag(&c);
+        assert_eq!(charter_of_bag(&bag), Ok(Some(c)));
+        assert_eq!(surface_of(&bag), Ok(None));
+        assert_eq!(artifact_of_bag(&bag), Ok(None));
     }
 
     fn moon() -> SurfaceStmt {

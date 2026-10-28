@@ -381,6 +381,8 @@ pub(crate) fn drive_windows(
             &mut stats,
             &mut outbox,
         );
+        // ★ THE WEATHER (ruling B147 WA1): asked each beat, kept once, relayed per session (`weather.rs`).
+        super::weather::serve_weather(&mut sessions, &mut stats, &mut outbox);
         for parent in parents {
             push_directory(
                 &mut outbox,

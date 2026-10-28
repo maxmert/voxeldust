@@ -207,19 +207,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &boot_berths,
         own_row,
     );
-    // ★ THE CHARTER THIS REALM STATES ABOUT ITSELF (the landform arc, slice 8b stage 2; crossing A1,
-    // approved in V13). Derived from the subtree this shard already boots — its own mass, its own
-    // radius, its illuminating star and its own orbit — and floored into whole numbers through the
-    // ONE door in `vd-physics`. NOTHING CROSSES A REALM BOUNDARY: V13's A2 lane is measured
-    // unnecessary and stays unspent (slice 8b §4.2).
-    let own_charter = vd_bins::boot_charter(
-        universe_seed,
-        &held_realms,
-        own_realm,
-        move_speed * time_multiplier,
-        tick_dt,
-        &boot_lineage,
-    );
+    // ★ A REALM DERIVES NO CHARTER OF ITS OWN (ruling B140): what its body IS and how it moves is its PARENT's statement,
+    // told to it (`PlacementTold`) and held in `ToldCharter`; its body, its surface and its first solve start the tick it
+    // lands (below, in the loop).
 
     // ★ A SHARD MUST BE ABLE TO PLACE ITSELF, AND IT MUST SAY SO CLEARLY WHEN IT CANNOT
     // (owner ruling 2026-08-30). A realm the star-system LAYER names — the universe, the galaxy, a
@@ -278,48 +268,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // that leaned on it proved nothing about the game as shipped. THE world's own shells are the only
     // crossing boundaries a shard ever arms.
     let regions = seed_regions;
-    // ★ THE SURFACE (slice 5, R-8; HR3): a realm states a surface if and only if THE RECIPE DEFINES
-    // ITS BODY — its frame carries a seed and the ladder accepts its look radius — AND ITS CHARTER IS
-    // IN HAND (slice 8b §4.2 rule 2: a shard that cannot derive its charter states no surface; it does
-    // not guess and it does not default). A gas giant above the address has a seed and no body, and
-    // states none; a hull has no seed and states none. A capability of the body, never a kind test.
-    //
-    // ★ AND THE BODY IS DRAWN FROM THE CHARTER'S OWN INTEGERS (slice 8b stage 3): the relief law
-    // reads this realm's stated gravity and density, and the client that draws this realm reads the
-    // same two whole numbers off the same bag. One derivation, two hosts, no drift.
-    let own_body = own_charter.and_then(|charter| match own_frame {
-        vd_core::pose::FrameRef::PlanetCentered { planet_seed } => regions
-            .iter()
-            .find(|r| r.realm == own_realm)
-            .and_then(|r| match r.look {
-                Some(vd_core::geometry::Boundary::Shell { r }) => {
-                    vd_terrain::BodyDefinition::from_seed(
-                        planet_seed,
-                        r,
-                        vd_terrain::BodyFacts::new(
-                            charter.gravity_mm_s2,
-                            charter.bulk_density_kgm3,
-                        ),
-                    )
-                }
-                _ => None,
-            }),
-        _ => None,
-    });
-    // ★ A BODY WITH NO SOLID SURFACE STATES NO SURFACE (slice 8c stage C4, the owner's answer to
-    // ask F): a giant's charter clears the solid-surface flag, so it gets no solve, no artifact and
-    // no chunk — the client draws its look bag (its outline and its luma) until the cloud shell of
-    // its own slice lands.
-    let own_solid = own_charter
-        .as_ref()
-        .is_some_and(|c| c.flags & vd_core::look::CHARTER_FLAG_SOLID_SURFACE != 0);
-    let own_surface = own_body
-        .as_ref()
-        .filter(|_| own_solid)
-        .map(|_| vd_core::look::SurfaceStmt {
-            frame: own_frame,
-            generator: vd_terrain::declared_world_tag(universe_seed),
-        });
     // ★ THE FIRST SOLVE'S CORES (ruling B64): `VD_SOLVE_CORES` threads for the solve's steps, or — unset — HALF the
     // host's cores (the share the client's terrain workers take, ruling B20), at least one. The artifact is the same
     // bytes on any number.
@@ -327,43 +275,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vd_terrain::par::Cores(env.parse::<usize>("VD_SOLVE_CORES").unwrap_or_else(|_| {
             std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
         }));
-    // ★ THE ARTIFACT (slice 8c stage C4; the owner's ruling of 2026-09-19): read from this realm's
-    // own store, or solved ONCE on a worker thread off the tick and written when it lands. A store
-    // whose rows lie refuses the boot here, by name.
-    let mut artifact_boot = match (&own_body, &own_charter) {
-        (Some(body), Some(charter)) if own_solid => Some(
-            vd_bins::artifact_boot::ArtifactBoot::begin(
-                realm_store.as_ref().map(|s| s as &dyn vd_sim::io::Store),
-                // The artifact's OWN key (ruling B22 step 1): a column rule's change leaves it valid.
-                vd_terrain::artifact_world_tag(universe_seed),
-                body,
-                &vd_bins::solve_words_of(charter),
-                Box::new(vd_bins::artifact_worker::ThreadedWorker::with_cores(
-                    solve_cores,
-                )),
-            )
-            .map_err(|reason| format!("this realm's store holds a wrong artifact: {reason}"))?,
-        ),
-        _ => None,
-    };
-    if let Some(boot) = &artifact_boot {
-        match boot.solving {
-            Some(reason) => tracing::info!(?reason, "the artifact is being solved off the tick"),
-            None => tracing::info!(
-                digest = ?boot.artifact().map(|a| a.digest()),
-                "the artifact was read from this realm's store"
-            ),
-        }
-    }
-    // ★ THE SEA (slice 8b stage 6, ruling T8; slice 8c stage C5): the artifact's own level, stated
-    // in the charter as whole millimetres and given to this realm's body; a realm still solving
-    // states no sea until the artifact lands (below), and its clients read the sea off the head.
-    let own_sea = artifact_boot
-        .as_ref()
-        .and_then(|b| b.artifact())
-        .and_then(|a| a.sea());
-    let own_charter = own_charter.map(|charter| vd_bins::charter_with_sea(charter, own_sea));
-    let mut own_body = own_body.map(|b| b.with_sea_m(own_sea));
+    // ★ THE BODY, THE SURFACE AND THE FIRST SOLVE WAIT FOR THE TOLD CHARTER (ruling B140). A realm states a surface iff
+    // THE RECIPE DEFINES ITS BODY (its frame carries a seed and the ladder accepts its look radius) AND ITS CHARTER IS IN
+    // HAND — and the charter is now its parent's, told: so all three start in the loop, the tick it lands
+    // (`start_body`), never at boot. A hull, a station and a star system are told none and start none.
+    let mut own_body: Option<vd_terrain::BodyDefinition> = None;
+    let mut own_charter: Option<vd_core::look::BodyCharter> = None;
+    let mut artifact_boot: Option<vd_bins::artifact_boot::ArtifactBoot> = None;
     // This line used to print the SCALE this shard booted, and reading it across a live cluster is
     // how the two-worlds defect was caught: the orchestrator said one thing and its gateway another.
     // There is no scale to print now. The seed is, because one world generated from one seed is
@@ -491,19 +409,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // trigger's `RealmBoundaries` registry is empty ⇒ `evaluate_realm_boundaries` early-returns,
             // behaviour-identical); the tuning is validated at `register_stub_shard` regardless.
             boundary: vd_core::geometry::BoundaryTuning::DEFAULT,
-            // The surface and the charter, derived together above.
-            surface: own_surface,
-            // The charter rides WITH the surface, in the same bag, on the same on-change lane — and
-            // only with it. A body the recipe refuses (a gas giant above the address) derives a
-            // charter and states no surface, so it states no charter either: a fact about a ground
-            // nobody draws is 127 bytes saying nothing.
-            charter: own_surface.and(own_charter),
-            // ★ THE ARTIFACT WORD (the far-view ship): the digest the store gave at boot; a
-            // realm still solving states none until the solve lands (below).
-            artifact: artifact_boot
-                .as_ref()
-                .and_then(|b| b.artifact())
-                .map(|a| a.digest()),
+            // ★ THE SURFACE, THE SEA AND THE ARTIFACT WORD wait for the told charter (ruling B140): stated from the tick
+            // the body starts (`start_body`), the sea and the artifact once the solve is in hand.
+            surface: None,
+            sea_mm: None,
+            artifact: None,
             // D-WORLD-2 — the crossing-latch ttl + re-drive budget (resolved from the launcher-derived
             // env above): a delivered-but-unresolved crossing re-drives a bounded number of times, then
             // takes the LOCAL pre-CAS abort that clears the strand latch.
@@ -532,59 +442,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *world.resource_mut::<vd_sim::stub::exterior::RealmStore>() =
             vd_sim::stub::exterior::RealmStore(Some(Box::new(store)));
     }
-    // ★ THE ARTIFACT SHIP'S SOURCE (slice 8c stage C4c): an artifact read from the store at boot
-    // is installed now; one still solving is installed on the tick it lands (below). ★ So is one whose sea's wind the
-    // worker still computes (ruling B109): the head announces the wind's parts, so the ship waits for them.
-    if let Some((boot, body)) = artifact_boot.as_ref().zip(own_body.as_ref())
-        && !boot.solving()
-        && let Some(artifact) = boot.artifact()
-        && let Some(source) = vd_bins::artifact_source::artifact_source_of(
-            own_realm,
-            vd_terrain::artifact_world_tag(universe_seed),
-            body,
-            artifact,
-            boot.wind().map(AsRef::as_ref),
-        )
-    {
-        *world.resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
-            vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
-        tracing::info!("the artifact ship is armed from the store");
-    }
     // ★ THE FINE WORK'S METER (send-ahead's first step): kept here after the work goes to the sim, read at each pace line.
+    // The sources it measures are armed by `arm_sources` once the body has started and its solve is in hand.
     let mut fine_meter: Option<std::sync::Arc<vd_bins::fine_source::FineMeter>> = None;
-    // ★ THE FINE TILES (the fine ground's way in, B2): armed beside the artifact ship where the 128 m level applies to the
-    // body (its artifact states a sea), its workers on the solve's share of the cores.
-    let mut ground_book = None;
-    if let Some((boot, body)) = artifact_boot.as_ref().zip(own_body.as_ref())
-        && let Some(artifact) = boot.artifact()
-        && let Some(work) = vd_bins::fine_source::FineWork::new(
-            own_realm,
-            *body,
-            std::sync::Arc::clone(artifact),
-            solve_cores.0,
-        )
-    {
-        fine_meter = Some(work.meter());
-        ground_book = Some(work.ground_book());
-        *world.resource_mut::<vd_sim::stub::fine_ship::FineSource>() =
-            vd_sim::stub::fine_ship::FineSource(Some(Box::new(work)));
-        tracing::info!(
-            threads = solve_cores.0,
-            "the fine tiles are armed from the store"
-        );
-    }
-    // ★ THE REALM'S GROUND (ruling B81 Q6): its parked children stand on what it holds — the fine tiles, and the coarser
-    // ground where it holds none.
-    if let Some((boot, body)) = artifact_boot.as_ref().zip(own_body.as_ref())
-        && let Some(artifact) = boot.artifact()
-    {
-        *world.resource_mut::<vd_sim::stub::stand::GroundSource>() =
-            vd_sim::stub::stand::GroundSource(Some(Box::new(vd_bins::ground::ShardGround::new(
-                *body,
-                std::sync::Arc::clone(artifact),
-                ground_book,
-            ))));
-    }
     if let Some(body) = stored_body {
         *world.resource_mut::<vd_sim::stub::drive::OwnBody>() =
             vd_sim::stub::drive::OwnBody(Some(body));
@@ -676,11 +536,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // a draw — such a child still states an extent-only point of light (look_horizon.md slice 1,
     // the presence floor), built by the sim through the one marker-bag codec.
     let child_luma = vd_bins::child_luma_from_draws(&regions, &held_realms, &boot_lit);
+    // ★ THE CHARTERS THIS REALM STATES ABOUT ITS BODIED CHILDREN (ruling B140): what each child IS and how it moves, by
+    // the one generator's laws — the parent's work — stated on the window lane and TOLD to each child. Computed from the
+    // same subtree before the boot caches go; empty on a realm with no bodied child.
+    let child_charters: std::collections::BTreeMap<vd_core::pose::RealmId, Vec<u8>> =
+        vd_physics::worldgen::charters_of_children(
+            universe_seed,
+            &vd_bins::process_world_config(move_speed * time_multiplier, tick_dt),
+            &held_realms,
+            &boot_lineage,
+            own_realm,
+        )
+        .into_iter()
+        .map(|(child, charter)| (child, vd_core::look::charter_bag(&charter)))
+        .collect();
+    // ★ THIS REALM'S GRAVITY FIELD (ruling B143): the mass at its own origin (a star system's star) and each child body at
+    // the place its own motion puts it — the masses it authors places for; a body adds its own pull when its charter is
+    // told (`body_start`). From the same subtree, before the boot caches go.
+    let own_field = vd_bins::field_of_parent(
+        &vd_physics::worldgen::field_masses_of(
+            universe_seed,
+            &vd_bins::process_world_config(move_speed * time_multiplier, tick_dt),
+            &held_realms,
+            &boot_lineage,
+            own_realm,
+        ),
+        &moving,
+    );
+    // This realm's own outline radius — the body it defines once its charter is told.
+    let own_look_r = regions
+        .iter()
+        .find(|r| r.realm == own_realm)
+        .and_then(|r| match r.look {
+            Some(vd_core::geometry::Boundary::Shell { r }) => Some(r),
+            _ => None,
+        });
     // The world is planted; the boot caches have done their one job (slice 5).
     vd_physics::worldgen::release_boot_caches();
     let child_light = child_luma.clone();
     *node.world_mut().resource_mut::<vd_sim::stub::ChildLuma>() =
         vd_sim::stub::ChildLuma(child_luma);
+    tracing::info!(
+        children = child_charters.len(),
+        "the charters this realm states about its bodied children"
+    );
+    *node
+        .world_mut()
+        .resource_mut::<vd_sim::stub::ChildCharters>() =
+        vd_sim::stub::ChildCharters(child_charters);
+    *node
+        .world_mut()
+        .resource_mut::<vd_sim::stub::drive::RealmField>() =
+        vd_sim::stub::drive::RealmField(own_field);
+    // The world every told statement names (a statement of another world is refused).
+    *node
+        .world_mut()
+        .resource_mut::<vd_sim::stub::told::WorldTag>() =
+        vd_sim::stub::told::WorldTag(vd_terrain::declared_world_tag(universe_seed));
     // THE SHARD FOLDS NO SKY (S11, owner ruling 2026-08-27 — "we're passing the Galaxy just once over
     // reliable lane"). This boot used to fold a catalogue from THIS shard's own forest and hand it to
     // the simulation. That made the sky a property of which shard you were subscribed to: a home star
@@ -694,7 +606,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // ★ THE ATTITUDES THIS REALM PARKED ITS BUILT CHILDREN IN (2026-09-27): each stored berth's
         // facing, so a parked hull's row and its first driven state start as it was parked.
         .with_berthed_facings(stored_berths.iter().map(|b| (b.child, b.facing)).collect())
-        .with_moving_children(vd_physics::motion::kepler_motion_fns(moving))
+        .with_moving_children(vd_physics::motion::motion_fns(moving))
         // THE CHILD INDEX (SL9). Naming the hosted realm is what lets the forest be split into "my own
         // direct children" (which a lookup can answer for) and "everything else" (always evaluated), so
         // the containment fold stops walking every child for every occupant on every tick. Without this
@@ -766,6 +678,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut fine_tiles_sent_before = 0u64;
     while !shutdown.load(std::sync::atomic::Ordering::Relaxed) {
         let started = std::time::Instant::now();
+        // ★ THE BODY STARTS THE TICK ITS CHARTER IS TOLD (ruling B140): its definition, its surface, its first solve.
+        if own_charter.is_none()
+            && let Some(told) = node
+                .world_mut()
+                .resource::<vd_sim::stub::told::ToldCharter>()
+                .0
+                .as_ref()
+                .map(|h| h.charter)
+        {
+            own_charter = Some(told);
+            let started_body = vd_bins::body_start::start_body(
+                node.world_mut(),
+                own_realm,
+                own_frame,
+                own_look_r,
+                universe_seed,
+                &told,
+                solve_cores,
+                &mut fine_meter,
+            )?;
+            own_body = started_body.body;
+            artifact_boot = started_body.boot;
+        }
         // ★ WORK IN HAND (ruling B91, SL7 amended): while this realm's first solve has not landed it does not report
         // itself empty, so it stays up until the solve lands (or ends with nothing) — a player who saw it for a minute
         // never leaves it half solved, and the next start reads the rows instead of solving again.
@@ -820,6 +755,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
                     tracing::info!("the artifact ship is armed with its sea's wind");
                 }
+                // ★ B147 — the season rows came with the wind: the live weather is armed now.
+                if let Some(body) = own_body.as_ref() {
+                    vd_bins::body_start::arm_weather(node.world_mut(), body, boot);
+                }
             }
             if let Some(millis) = landed.filter(|l| l.new_artifact).map(|l| l.millis) {
                 tracing::info!(
@@ -828,68 +767,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "the artifact landed and was written to this realm's store"
                 );
                 // ★ THE SHIP IS ARMED the tick the artifact lands (slice 8c stage C4c), and the
-                // realm's body and charter take the solved sea (C5): the charter is re-stated on
-                // the window from this tick on.
+                // realm's body takes the solved sea (C5), which it states beside its surface from this
+                // tick on (ruling B140: its own solved fact; the charter is its parent's).
                 if let Some(artifact) = boot.artifact() {
                     let sea = artifact.sea();
                     own_body = own_body.map(|b| b.with_sea_m(sea));
                     let mut config = node.world_mut().resource_mut::<vd_sim::stub::StubConfig>();
-                    config.charter = config
-                        .charter
-                        .map(|charter| vd_bins::charter_with_sea(charter, sea));
+                    config.sea_mm = own_charter
+                        .as_ref()
+                        .and_then(|charter| vd_bins::body_start::told_sea_mm(charter, sea));
                     config.artifact = Some(artifact.digest());
                 }
-                if let Some((artifact, body)) = boot.artifact().zip(own_body.as_ref())
-                    && let Some(source) = vd_bins::artifact_source::artifact_source_of(
+                // ★ THE SOURCES THE WORLD FEEDS are armed the same tick (the artifact ship, the fine tiles, the ground).
+                if let Some(body) = own_body.as_ref() {
+                    vd_bins::body_start::arm_sources(
+                        node.world_mut(),
                         own_realm,
-                        vd_terrain::artifact_world_tag(universe_seed),
+                        universe_seed,
                         body,
-                        artifact,
-                        boot.wind().map(AsRef::as_ref),
-                    )
-                {
-                    *node
-                        .world_mut()
-                        .resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
-                        vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
-                    tracing::info!(
-                        sea_m = ?artifact.sea(),
-                        "the artifact ship is armed from the solve"
+                        boot,
+                        solve_cores,
+                        &mut fine_meter,
                     );
-                }
-                // ★ THE FINE TILES (B2) are armed the same tick, where the level applies.
-                let mut ground_book = None;
-                if let Some((artifact, body)) = boot.artifact().zip(own_body.as_ref())
-                    && let Some(work) = vd_bins::fine_source::FineWork::new(
-                        own_realm,
-                        *body,
-                        std::sync::Arc::clone(artifact),
-                        solve_cores.0,
-                    )
-                {
-                    fine_meter = Some(work.meter());
-                    ground_book = Some(work.ground_book());
-                    *node
-                        .world_mut()
-                        .resource_mut::<vd_sim::stub::fine_ship::FineSource>() =
-                        vd_sim::stub::fine_ship::FineSource(Some(Box::new(work)));
-                    tracing::info!(
-                        threads = solve_cores.0,
-                        "the fine tiles are armed from the solve"
-                    );
-                }
-                // ★ THE REALM'S GROUND (ruling B81 Q6), the same tick.
-                if let Some((artifact, body)) = boot.artifact().zip(own_body.as_ref()) {
-                    *node
-                        .world_mut()
-                        .resource_mut::<vd_sim::stub::stand::GroundSource>() =
-                        vd_sim::stub::stand::GroundSource(Some(Box::new(
-                            vd_bins::ground::ShardGround::new(
-                                *body,
-                                std::sync::Arc::clone(artifact),
-                                ground_book,
-                            ),
-                        )));
                 }
             }
         }
@@ -923,6 +822,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window_frames = st.window_frames_sent,
                     "tick pace"
                 );
+                // ★ THE TOLD ROWS AND THE FRAME'S TURN (rulings B137 Q1, Q3): a line only where rows travel, so a lapse
+                // or a refusal names itself.
+                let turn = world.resource::<vd_sim::stub::drive::FrameTurn>().0;
+                let sun = world.resource::<vd_sim::stub::almanac::Almanac>().0;
+                if (st.told_rows_sent | st.told_row_applied | st.told_row_lapsed) != 0 {
+                    tracing::info!(
+                        rows_sent = st.told_rows_sent,
+                        rows_held = st.told_row_applied,
+                        rows_refused = st.told_row_stale,
+                        lapses = st.told_row_lapsed,
+                        turn_radps = ?turn.map(|w| w.to_array()),
+                        // ★ B147 — the almanac: the star's direction in the body's own axes, its season and its hour.
+                        sun_dir = ?sun.map(|(s, _)| s.dir.to_array()),
+                        sun_declination_deg = ?sun.map(|(s, _)| s.declination.to_degrees()),
+                        subsolar_longitude_deg = ?sun.map(|(s, _)| s.subsolar_longitude.to_degrees()),
+                        sun_at_tick = ?sun.map(|(_, at)| at.0),
+                        "the told rows"
+                    );
+                }
+                // ★ B147 — THE LIVE WEATHER: its steps, its waits and the storms alive at its last step (counts and the
+                // deepest low only; the epoch is never logged). A line only where the weather is armed.
+                if (st.weather_steps | st.weather_waits) != 0 {
+                    let list = world.resource::<vd_sim::stub::weather::WeatherList>();
+                    let lows = list.rows.iter().filter(|r| r.low).count();
+                    tracing::info!(
+                        steps = st.weather_steps,
+                        waits = st.weather_waits,
+                        storms = list.rows.len(),
+                        lows,
+                        highs = list.rows.len() - lows,
+                        season_deg = list.season_angle.to_degrees(),
+                        deepest_hpa = list.rows.iter().map(|r| r.dp_pa).fold(0.0, f64::min) / 100.0,
+                        at_tick = ?list.at.map(|t| t.0),
+                        "the weather"
+                    );
+                }
                 // ★ THE FINE WORK OVER THE SAME WINDOW (send-ahead's first step): what waits for a solve and what was
                 // shipped. A line only when the work did something or holds a backlog.
                 if let Some(meter) = &fine_meter {

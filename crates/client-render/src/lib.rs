@@ -1156,6 +1156,8 @@ mod render_picture;
 /// would make a headless capture — and a deployed client — depend on finding a file beside the
 /// binary. Embedding it removes that failure mode entirely: the shader ships inside the executable.
 mod sky;
+// ★ THE STORM'S CLOUD BY ITS PUBLISHED COMPOSITE (WP3): Field & Wood 2007's cyclone cover, the clouds' storm table.
+mod storm_composite;
 pub mod terrain;
 
 struct StarSkyShaderPlugin;

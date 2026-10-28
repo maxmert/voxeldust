@@ -919,7 +919,9 @@ fn g_render_crossing_smoke_dot_pixels_leave_the_home_shell_and_return() {
             roster.home,
         )
         .iter()
-        .map(|(realm, e)| planet_annulus_px(&plan_camera, e, shell_of(*realm)))
+        // The planets' annuli (a moon the system authors rides its planet's, ruling B137 Q2).
+        .filter_map(|(realm, m)| m.kepler_elements().map(|e| (realm, e)))
+        .map(|(realm, e)| planet_annulus_px(&plan_camera, &e, shell_of(*realm)))
         .collect();
         let park = clean_home_park(
             &plan_camera,

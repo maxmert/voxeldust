@@ -83,7 +83,7 @@ pub struct SeasonState {
     /// its saturated column (Bretherton, Peters & Back 2004's `r`), the clouds' humidity (C1).
     pub last_season_saturation: Vec<Vec<Gf>>,
     /// ★ EACH SEASON'S AIR AT THE SURFACE per climate cell, the last call's, in the seasons' order (a bench reading for the
-    /// clouds' humidity, ruling B134): the temperature, K; the wind's speed, m/s; the evaporation, kg/m²/s.
+    /// clouds' humidity, ruling B134): the temperature, K; the wind's speed, m/s; the evaporation and the rain, kg/m²/s.
     pub last_season_air: Vec<SeasonAir>,
 }
 
@@ -93,6 +93,8 @@ pub struct SeasonAir {
     pub t_k: Vec<Gf>,
     pub speed_m_s: Vec<Gf>,
     pub evaporation: Vec<Gf>,
+    /// ★ The season's rain per climate cell, kg/m²/s (a bench reading for the clouds' convective cover, WP3).
+    pub rain: Vec<Gf>,
 }
 
 impl SeasonState {
@@ -598,6 +600,7 @@ fn climate_once(
                 .map(|(&e, &nn)| (e * e + nn * nn).sqrt())
                 .collect(),
             evaporation: o.water.evaporation.clone(),
+            rain: o.water.rain.clone(),
             t_k: o.t.clone(),
         });
         season_saturation.push(

@@ -74,7 +74,6 @@ use vd_core::glam::DVec3;
 use vd_core::pose::{LatticePos, RealmId, frame_for_realm};
 use vd_devproto::{DevPhase, DevRequest, DevResponse, DevState};
 use vd_io_prod::trust::ClusterTrust;
-use vd_physics::celestial::OrbitalElements;
 use vd_physics::motion::Motion;
 use vd_physics::worldgen::{StationAreaPlant, UniverseConfig, station_area_plant};
 
@@ -239,7 +238,7 @@ const STABLE_HOLDS: u32 = 5;
 /// `cot(θ_min/2)`.
 struct Oracle {
     regions: Vec<vd_core::geometry::RealmRegion>,
-    movers: BTreeMap<RealmId, OrbitalElements>,
+    movers: BTreeMap<RealmId, Motion>,
     factor: f64,
 }
 
@@ -305,13 +304,13 @@ impl Oracle {
     /// authored static offset otherwise — the same split the boot's reach map states.
     fn local_pos(&self, realm: RealmId, tick: u64) -> DVec3 {
         match self.movers.get(&realm) {
-            Some(e) => {
+            Some(m) => {
                 // THE WHOLE placement, not its sub-cell remainder: `FramePlacement` normalizes a
                 // position into an integer CELL anchor plus a residual, so reading `.origin`
                 // alone reports a body at essentially its own origin (measured: a planet 5.1e9 m
                 // out read as 0 m, and the nothing-owed law then judged it against the eye's own
                 // standoff). `anchor()` is the lattice position that carries both halves.
-                let at = Motion::Kepler(*e).state_at(tick as f64 * DEV.tick_dt);
+                let at = m.state_at(tick as f64 * DEV.tick_dt);
                 let r = self.region(realm);
                 let tier = r
                     .parent
@@ -1273,19 +1272,20 @@ fn derived() -> Derived {
     // makes the flight fail for a reason that has nothing to do with what this gate measures. So
     // the park planet is the outermost planet THAT HOSTS A MOON: still the outer body a single
     // in-system park watches at true size, and phase 5's subject exists by construction.
-    let moon_hosts: std::collections::BTreeSet<RealmId> = world
-        .regions()
+    // ★ A MOON HOST is the primary a satellite the system authors names (ruling B137 Q2).
+    let primaries: BTreeSet<RealmId> = movers
         .iter()
-        .filter(|r| matches!(r.realm, RealmId::Planet(_)))
-        .filter_map(|r| r.parent)
-        .filter(|parent| matches!(parent, RealmId::Planet(_)))
+        .filter_map(|(_, m)| match m.path() {
+            Motion::Satellite { about, .. } => Some(*about),
+            _ => None,
+        })
         .collect();
     let (outer, _) = movers
         .iter()
-        .filter(|(realm, _)| moon_hosts.contains(realm))
+        .filter_map(|(realm, m)| m.kepler_elements().map(|e| (*realm, e)))
+        .filter(|(realm, _)| primaries.contains(realm))
         .max_by(|a, b| a.1.sma.total_cmp(&b.1.sma))
-        .copied()
-        .expect("the home system holds a planet that hosts a moon (T3's depth-4 subject)");
+        .expect("the home system holds a planet that hosts a moon (T3's subject)");
     let outer_look = world
         .regions()
         .iter()
@@ -1368,20 +1368,17 @@ fn g_true_scale_budgets_and_parks_are_derived_and_lawful() {
     assert!((d.star_bound < d.star_spin) & (d.star_spin < d.star_tear));
     // The out-park is past the tear with a full tear of margin, still inside the home shell.
     assert!(d.star_out_z > d.star_tear && d.star_out_z < d.shell);
-    // THE BOUND/LOOK INVERSION, pinned with both numbers: a planet's visibility reach
-    // (look × factor) sits INSIDE its own gravitational shell on THE world, so there is no
-    // vantage OUTSIDE a planet from which the planet draws its own picture — the sky is real,
-    // and you see a world by going to it. The park is therefore inside the shell, and the
-    // phase that uses it crosses in.
+    // ★ THE BOUND/LOOK INVERSION UN-INVERTED (ruling B137 Q2): the moon host's realm now ends inside its moons, so its
+    // visibility reach (look × factor) reaches PAST its bound, and the old (bound, reach) park window is restored as this
+    // assert's own text foresaw — the ship parks outside the planet's realm, in its star system, inside its reach, and
+    // the planet draws its own picture there. Pinned with both numbers.
     let outer_bound = oracle.extent(d.outer);
     assert!(
-        d.outer_look * oracle.factor < outer_bound,
-        "the outer planet's visibility reach ({:.4e} m) must sit inside its own shell \
-         ({outer_bound:.4e} m) — if this ever un-inverts, an outside-the-shell park exists \
-         again and the old (bound, reach) park window should be restored",
+        outer_bound < d.outer_park_range && d.outer_park_range < d.outer_look * oracle.factor,
+        "the park ({:.4e} m) lies in the (bound {outer_bound:.4e} m, reach {:.4e} m) window",
+        d.outer_park_range,
         d.outer_look * oracle.factor,
     );
-    assert!(d.outer_park_range < outer_bound);
     // The planted pair are pinned as world numbers (their PIXEL phases are parked — see the
     // gate's park note): the city under the home system and the structure on the inner planet,
     // at the two extents the PLANT SPEC itself states — the only numbers in this file that are
@@ -1685,7 +1682,7 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
         "the star's wake handover blew the derived budget",
     );
 
-    // ============= PHASE 4 — THE OUTER PLANET: cross in, the body draws (T2/T3) =============
+    // ===== PHASE 4 — THE OUTER PLANET: park in its reach, outside its realm, the body draws (T2/T3, B137 Q2) =====
     // The aim comes from the ORACLE (a test flies with out-of-band knowledge; the planet is
     // below the visibility angle from here — that IS the true-size sky).
     let st_now = vd_bins::pixel::poll(devctl);
@@ -1693,10 +1690,11 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
     let here_now = own_pose(&st_now).map_or(DVec3::ZERO, |(p, _)| p);
     let planet_pos = oracle.abs_pos(d.outer, tick_now);
     let park_planet = planet_pos * (1.0 - d.outer_park_range / planet_pos.length());
-    let planet_label = label_of(d.outer);
+    // The park lies outside the planet's realm (its moons bound it), so the ship stays in its star system.
+    let planet_label = label_of(d.home);
     cross_leg(
         devctl,
-        "to the outer planet (governed, crossing in)",
+        "to the outer planet (governed, inside its reach)",
         move |_tick| park_planet,
         &planet_label,
         // DERIVED, not a flat five minutes: THIS leg's own length — from where the ship stands to
@@ -1732,7 +1730,7 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
         assert_eq!(
             s.presence,
             Presence::Drawn(Author::SelfLook),
-            "inside its bound, the planet's own body draws",
+            "inside its reach, the planet's own body draws",
         );
         let model = model_radius_px(&cap_planet.camera, s.centre_m, d.outer_look);
         assert!(
@@ -1756,12 +1754,14 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
     // Planet realm under a Planet realm — demand-spawns as the occupant approaches, the
     // occupant CROSSES IN (depth 4), and its body draws. Which of the host's moons is taken is the
     // roster's own first, so the pick is the world's ordering and not the gate's preference.
-    let moon = oracle
-        .regions
+    let (moon, moon_motion) = oracle
+        .movers
         .iter()
-        .find(|r| r.parent == Some(d.outer) && matches!(r.realm, RealmId::Planet(_)))
-        .map(|r| r.realm)
-        .expect("the park planet was derived as a moon host, so it rosters a moon");
+        .find(|(_, m)| matches!(m.path(), Motion::Satellite { about, .. } if *about == d.outer))
+        .map(|(realm, m)| (*realm, m.clone()))
+        .expect(
+            "the park planet was derived as a moon host, so the system authors a moon about it",
+        );
     let moon_look = oracle.look(moon).expect("a moon draws itself");
     let moon_label = label_of(moon);
     let tick_now = vd_bins::pixel::poll(devctl)
@@ -1787,23 +1787,13 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
     // under the approach governor rather than a parked epsilon. The moon's elements are read from
     // the HOST's own boot — the parent authors its children's orbits (SL1) — so the aim is the
     // world's own arithmetic, never a remembered coordinate.
-    let (_, moon_movers) = vd_bins::boot_regions_and_movers(
-        DEV.universe_seed,
-        &std::collections::BTreeSet::from([d.outer]),
-        d.outer,
-        DEV.move_speed,
-        DEV.tick_dt,
-    );
-    let moon_elements = moon_movers
-        .iter()
-        .find(|(realm, _)| **realm == moon)
-        .map(|(_, e)| *e)
-        .expect("the host planet authors its moon's orbit");
-    vd_bins::flight::rendezvous_into_planet(
+    // ★ THE STAR SYSTEM AUTHORS THE MOON (ruling B137 Q2): its aim is its planet's closed form and its own, added — the
+    // system's roster, the parent that authors it (SL1).
+    vd_bins::flight::rendezvous_into_body(
         devctl,
         &DEV,
         moon,
-        &moon_elements,
+        &moon_motion,
         // DERIVED: the run is inside the host planet's own space, at the host's own ceiling.
         vd_bins::flight::planet_exit_budget(&DEV, d.outer),
     );
@@ -1822,7 +1812,7 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
         assert_eq!(
             s.presence,
             Presence::Drawn(Author::SelfLook),
-            "THE MOON DRAWS ITS OWN BODY at depth 4",
+            "THE MOON DRAWS ITS OWN BODY at depth 3 (the star system's child, B137 Q2)",
         );
         let model = model_radius_px(&cap_moon.camera, s.centre_m, moon_look);
         assert!(
@@ -1841,7 +1831,8 @@ fn g_true_scale_star_body_and_depth_four_moon_draw_themselves() {
 
     // ================== PHASE 6 — BACK OUT: depth-4 teardown-behind ==========================
     let reap_before_moon = settle_gauge(a.admin, Duration::from_secs(5), |r| r.teardowns_reaped);
-    let planet_label_again = label_of(d.outer);
+    // Leaving the moon lands in its parent — the star system (ruling B137 Q2).
+    let planet_label_again = label_of(d.home);
     // ★ THE LIFT OUT IS STATED IN THE SESSION'S OWN FRAME (the walk gate's polar-lift law): the
     // ship now stands INSIDE the moon, so the origin is the MOON — and `park_planet`, an absolute
     // computed back when the session stood in the system, names nothing here (MEASURED: the label

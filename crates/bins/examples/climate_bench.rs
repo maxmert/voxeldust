@@ -1792,6 +1792,228 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
             },
         );
     }
+    // ★ THE CONVECTIVE COVER (WP3, measured first): Slingo 1987's law as the GFDL and PlaSim/ExoPlaSim codes state it,
+    // `C = 0.245 + 0.125·ln P` (P the rain, mm/day), nought below its own zero (0.14 mm/day) and at most 0.8 (the law's
+    // stated ceiling) — on each season's mean rain per cell (the law was fitted to instantaneous rain: a reading).
+    let convective = |rain_kg_m2_s: f64| -> f64 {
+        let p = rain_kg_m2_s * 86_400.0;
+        if p <= (-0.245f64 / 0.125).exp() {
+            0.0
+        } else {
+            (0.245 + 0.125 * p.ln()).min(0.8)
+        }
+    };
+    let conv_seasons: Vec<Vec<f64>> = state
+        .last_season_air
+        .iter()
+        .map(|air| (0..n).map(|c| convective(air.rain[c].to_f64())).collect())
+        .collect();
+    let conv_year: Vec<f64> = (0..n)
+        .map(|c| conv_seasons.iter().map(|s| s[c]).sum::<f64>() / conv_seasons.len() as f64)
+        .collect();
+    let mean_of = |v: &[f64], keep: &dyn Fn(usize) -> bool| {
+        let (mut s, mut w) = (0.0, 0.0);
+        for c in (0..n).filter(|&c| keep(c)) {
+            s += v[c] * area(c);
+            w += area(c);
+        }
+        s / w.max(1e-9)
+    };
+    println!(
+        "THE CONVECTIVE COVER (Slingo/PlaSim on each season's rain): the year's mean {:.3} (sea {:.3}, land {:.3}); quantiles {:.3?}",
+        mean_of(&conv_year, &|_| true),
+        mean_of(&conv_year, &sea_cell),
+        mean_of(&conv_year, &land_cell),
+        quantiles(&conv_year, &|_| true)
+    );
+    for band in 0..18 {
+        let (lo, hi) = (-90.0 + 10.0 * f64::from(band), -80.0 + 10.0 * f64::from(band));
+        let (mut s, mut w, mut sr) = (0.0, 0.0, 0.0);
+        for c in 0..n {
+            let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+            if lat >= lo && lat < hi {
+                s += conv_year[c] * area(c);
+                sr += state
+                    .last_season_air
+                    .iter()
+                    .map(|a| a.rain[c].to_f64() * 86_400.0)
+                    .sum::<f64>()
+                    / state.last_season_air.len() as f64
+                    * area(c);
+                w += area(c);
+            }
+        }
+        println!(
+            "  {lo:>4}..{hi:>4}°: convective cover {:.3}, rain {:.2} mm/day",
+            s / w.max(1e-9),
+            sr / w.max(1e-9)
+        );
+    }
+    let cover_map = |path: &std::path::Path, v: &[f64]| {
+        map_png(
+            path,
+            &|lat, lon| {
+                let c = cell_at(lat, lon);
+                v[c] + if share[c] <= 0.5 { 1000.0 } else { 0.0 }
+            },
+            &|x| {
+                let land = x >= 1000.0;
+                let v = (x - if land { 1000.0 } else { 0.0 }).clamp(0.0, 1.0);
+                let base = if land {
+                    [110.0, 85.0, 60.0]
+                } else {
+                    [20.0, 40.0, 80.0]
+                };
+                base.map(|b| (b + (255.0 - b) * v).round() as u8)
+            },
+        );
+    };
+    cover_map(&out.join("home_cover_convective_year.png"), &conv_year);
+    for m in [0usize, 4, 8, 12] {
+        if let Some(season) = conv_seasons.get(m) {
+            cover_map(&out.join(format!("home_cover_convective_s{m:02}.png")), season);
+        }
+    }
+    // ★ THE STRATOCUMULUS (WP3, measured first): Wood & Bretherton 2006's `CF = 0.14 + 0.060·EIS` over the sea, EIS =
+    // LTS − Γm(850)·(z700 − LCL) (their eqs 4–6), "700 hPa" as 0.7 of the body's surface pressure (Earth's practice as a share).
+    // THE FREE TROPOSPHERE by the climate's own quasi-equilibrium: inside the overturning cells its moist energy is the
+    // cells' `h_T` (the row's gross moist stability plus its moist energy), the 700 level's temperature the one whose
+    // saturated moist energy is `h_T` (the weak-temperature-gradient balance); in the eddy belts the local lapse (the
+    // climate's own); the two weighed by the row's cells' share. The LCL of the sea's air at the climate's own SEA_RH.
+    let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
+    let p = bw.p_surf_pa.to_f64();
+    let eps = bw.eps.to_f64();
+    let r_air = eps * vd_terrain::seasons::vapour::R_VAPOUR;
+    let airs = &state.last_season_air;
+    let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+    let cp = bw.cp_j_kg_k.to_f64();
+    let rd = r_air;
+    let kappa = rd / cp;
+    let lv = vd_terrain::seasons::balance::LATENT_J_KG;
+    let rv = vd_terrain::seasons::vapour::R_VAPOUR;
+    let lapse = vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
+    let es = |t: f64| vd_terrain::climate::saturation_vapour_pa(Gf::from_f64(t)).to_f64();
+    let qsat = |t: f64, pp: f64| {
+        let e = es(t);
+        eps * e / (pp - (1.0 - eps) * e)
+    };
+    let p700 = 0.7 * p;
+    let ln_ratio = (p / p700).ln();
+    // The 700 level's temperature whose saturated moist energy (cp·T + g·z + L·q*) is `h`, z by the hypsometric law over the
+    // layer's mean temperature with the surface's `ts`; bisection.
+    let t700_of_h = |h: f64, ts: f64| {
+        let (mut lo, mut hi) = (100.0, ts + 60.0);
+        for _ in 0..60 {
+            let t = 0.5 * (lo + hi);
+            let z = rd * 0.5 * (ts + t) / g * ln_ratio;
+            if cp * t + g * z + lv * qsat(t, p700) > h {
+                hi = t;
+            } else {
+                lo = t;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let sea_rh = vd_terrain::seasons::chain::SEA_RH;
+    let lcl = |ts: f64| {
+        let qv = sea_rh * qsat(ts, p);
+        let (mut lo, mut hi) = (0.0, 6_000.0);
+        for _ in 0..50 {
+            let z = 0.5 * (lo + hi);
+            let t = ts - g / cp * z;
+            let pp = p * (t / ts).powf(1.0 / kappa);
+            if qsat(t, pp) > qv {
+                lo = z;
+            } else {
+                hi = z;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let winds = &state.last_season_winds;
+    let mut sc_seasons: Vec<Vec<f64>> = Vec::new();
+    let mut eis_seasons: Vec<Vec<f64>> = Vec::new();
+    for (m, air) in airs.iter().enumerate() {
+        let w = &winds[m];
+        let mut cf = vec![0.0f64; n];
+        let mut eis_v = vec![0.0f64; n];
+        for c in 0..n {
+            let r = grid.row(c);
+            let ts = air.t_k[c].to_f64();
+            let h_t = w.row_gms[r].to_f64() + w.row_h[r].to_f64();
+            let share_r = w.row_share[r].to_f64();
+            let t_qe = t700_of_h(h_t, ts);
+            let z_local = rd * ts / g * ln_ratio;
+            let t_local = ts - lapse * z_local;
+            let t700 = share_r * t_qe + (1.0 - share_r) * t_local;
+            let lts = t700 * (p / p700).powf(kappa) - ts;
+            let tm = 0.5 * (ts + t700);
+            let qs = qsat(tm, 0.85 * p);
+            let gamma_m = g / cp * (1.0 - (1.0 + lv * qs / (rd * tm)) / (1.0 + lv * lv * qs / (cp * rv * tm * tm)));
+            let z700 = rd * tm / g * ln_ratio;
+            let eis = lts - gamma_m * (z700 - lcl(ts));
+            eis_v[c] = eis;
+            cf[c] = if sea_cell(c) {
+                (0.14 + 0.060 * eis).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+        }
+        sc_seasons.push(cf);
+        eis_seasons.push(eis_v);
+    }
+    let sc_year: Vec<f64> = (0..n)
+        .map(|c| sc_seasons.iter().map(|s| s[c]).sum::<f64>() / sc_seasons.len() as f64)
+        .collect();
+    let eis_year: Vec<f64> = (0..n)
+        .map(|c| eis_seasons.iter().map(|s| s[c]).sum::<f64>() / eis_seasons.len() as f64)
+        .collect();
+    let total_year: Vec<f64> = (0..n)
+        .map(|c| {
+            sc_seasons
+                .iter()
+                .zip(&conv_seasons)
+                .map(|(sc, cv)| 1.0 - (1.0 - sc[c]) * (1.0 - cv[c]))
+                .sum::<f64>()
+                / sc_seasons.len() as f64
+        })
+        .collect();
+    println!(
+        "THE STRATOCUMULUS (Wood & Bretherton on EIS, the free troposphere by the cells' h_T): over the sea the year's mean \
+         {:.3}, EIS quantiles over the sea {:.2?} K; THE TOTAL (random overlap with the convective): mean {:.3} (sea {:.3}, land {:.3})",
+        mean_of(&sc_year, &sea_cell),
+        quantiles(&eis_year, &sea_cell),
+        mean_of(&total_year, &|_| true),
+        mean_of(&total_year, &sea_cell),
+        mean_of(&total_year, &land_cell)
+    );
+    for band in 0..18 {
+        let (lo, hi) = (-90.0 + 10.0 * f64::from(band), -80.0 + 10.0 * f64::from(band));
+        let (mut s1, mut s2, mut s3, mut w) = (0.0, 0.0, 0.0, 0.0);
+        for c in 0..n {
+            let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+            if lat >= lo && lat < hi && sea_cell(c) {
+                s1 += sc_year[c] * area(c);
+                s2 += eis_year[c] * area(c);
+                s3 += total_year[c] * area(c);
+                w += area(c);
+            }
+        }
+        println!(
+            "  {lo:>4}..{hi:>4}° over the sea: stratocumulus {:.3}, EIS {:.2} K, total {:.3}",
+            s1 / w.max(1e-9),
+            s2 / w.max(1e-9),
+            s3 / w.max(1e-9)
+        );
+    }
+    cover_map(&out.join("home_cover_stratocumulus_year.png"), &sc_year);
+    cover_map(&out.join("home_cover_total_year.png"), &total_year);
+    for m in [0usize, 4, 8, 12] {
+        if let (Some(sc), Some(cv)) = (sc_seasons.get(m), conv_seasons.get(m)) {
+            let t: Vec<f64> = (0..n).map(|c| 1.0 - (1.0 - sc[c]) * (1.0 - cv[c])).collect();
+            cover_map(&out.join(format!("home_cover_total_s{m:02}.png")), &t);
+        }
+    }
     // ★ THE BULK LAW (B134): the near-surface humidity each season from the evaporation, the wind and the temperature.
     let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
     let p = bw.p_surf_pa.to_f64();

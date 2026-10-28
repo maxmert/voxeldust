@@ -1168,7 +1168,7 @@ fn append_system_contents(
     let frost_line_au = crate::taxonomy::frost_line_radius_au(star.luma_lsun, pl.frost_coeff_au);
     let th = pl.frost_thresholds();
     let mut planet_bodies = Vec::with_capacity(element_draws.len());
-    let mut moon_inputs: Vec<(RealmId, u64, f64, f64, f64, f64)> = Vec::new();
+    let mut moon_inputs: Vec<MoonHost> = Vec::new();
     for (n, (draws, mass_mearth)) in element_draws.iter().zip(&masses_mearth).enumerate() {
         let planet_seed = child_seed(seed, PLANET_SALT, n as u64);
         let elements = planet_orbital_elements(config, *draws, n as u32, &star);
@@ -1199,17 +1199,20 @@ fn append_system_contents(
             f_env,
         );
         let soi_m = planet_bound_m(pl, &star, n as u32, *mass_mearth);
-        moon_inputs.push((
-            RealmId::Planet(planet_seed),
-            planet_seed,
-            elements.sma,
-            taxon.mass_kg,
-            albedo_draws[n],
+        moon_inputs.push(MoonHost {
+            realm: RealmId::Planet(planet_seed),
+            seed: planet_seed,
+            sma_m: elements.sma,
+            mass_kg: taxon.mass_kg,
+            albedo_u01: albedo_draws[n],
             // ★ THE PLANET'S OWN SHELL, CARRIED (perf fix 2026-08-28). The moon pass used to
             // SEARCH the whole accumulated body list for this planet to read exactly this
             // number back off it. See `append_moons`.
             soi_m,
-        ));
+            radius_m: taxon.radius_m,
+            // Where its row lands in `bodies`: the planets are appended in order just below.
+            ix: bodies.len() + n,
+        });
         planet_bodies.push(GeneratedBody {
             realm: RealmId::Planet(planet_seed),
             parent: Some(system),
@@ -1269,29 +1272,29 @@ fn append_system_contents(
     // Pushed AFTER the star, planet order then rung order (the §7.1 append-only forest
     // order); every moon draws from its OWN per-moon lineage (the Stream Law one level
     // down: a count correction adds or removes moons without shifting a sibling's draws).
-    for (
-        planet_realm,
-        planet_seed,
-        planet_sma_m,
-        planet_mass_kg,
-        planet_albedo_u01,
-        planet_soi_m,
-    ) in moon_inputs
-    {
-        append_moons(
-            bodies,
-            config,
-            seed_universe,
-            seed,
-            &star,
-            planet_realm,
-            planet_seed,
-            planet_sma_m,
-            planet_mass_kg,
-            planet_albedo_u01,
-            planet_soi_m,
-        );
+    //
+    // ★ A MOON IS THE STAR SYSTEM'S CHILD, ITS PLANET ITS PRIMARY (the star system's physics, ruling B137 Q2): the system
+    // authors every generated body — a moon on its Kepler orbit about its planet, which is itself on its Kepler orbit — so
+    // the planet's realm, whose frame will turn, authors none. Siblings may not overlap (SL9), so the planet's realm bound
+    // becomes the smaller of its sphere of influence and the room inside its moons ([`append_moons`]'s answer). The system
+    // shell's solve keeps the sphere of influence at the mass cap, so no star and no galaxy moves.
+    for host in moon_inputs {
+        let room_m = append_moons(bodies, config, seed_universe, seed, system, &star, &host);
+        bodies[host.ix].shape = shell(host.soi_m.min(room_m));
     }
+}
+
+/// One planet as its moon pass reads it — its realm, seed, orbit, mass, albedo, sphere of influence and radius, and where
+/// its own row sits in the body list (its bound is set there once its moons are known).
+pub(crate) struct MoonHost {
+    pub(crate) realm: RealmId,
+    pub(crate) seed: u64,
+    pub(crate) sma_m: f64,
+    pub(crate) mass_kg: f64,
+    pub(crate) albedo_u01: f64,
+    pub(crate) soi_m: f64,
+    pub(crate) radius_m: f64,
+    pub(crate) ix: usize,
 }
 
 /// ★ ONE REALM'S OWN SUBTREE — its chain, itself, and the children it authors (owner ruling
@@ -1655,22 +1658,38 @@ fn star_bound_m(star: &StarPhotometrics) -> f64 {
 /// `RealmId::Planet` under a planet: its bound is its OWN gravitational SOI (Hill-class,
 /// the same `celestial::planet_soi`, different arguments), its look its own derived radius,
 /// its taxon the ONE `body_params` path with the illuminator at its PARENT's orbit.
-#[allow(clippy::too_many_arguments)] // one private pass; every argument is the parent's own datum
+///
+/// ★ THE STAR SYSTEM AUTHORS THE MOON (ruling B137 Q2): its realm parent is the system, its PRIMARY the planet
+/// ([`Placement::Satellite`]). ★ THE DISC'S INNER EDGE IS THE LARGER OF THE ROCHE RADIUS AND THE PLANET'S SURFACE (ruling
+/// B138): a moon cannot orbit inside its primary — the mass form of the Roche radius lies under a puffy planet's surface.
+///
+/// Returns the ROOM the planet's realm has inside its moons: the least, over its moons, of the moon's periapsis less its
+/// own bound and both containment bands' outer edges (the planet's taken at the largest shell it could hold, the wider
+/// band), so the planet and every moon stay apart at every instant; infinite for a planet with no moon.
+///
+/// **Example.** The home planet's moon orbits at 31 218 km (e 0.0086) with a bound of 794 km: the home planet's realm
+/// ends about 30 155 km out, 4.73 of its radii.
 pub(crate) fn append_moons(
     bodies: &mut Vec<GeneratedBody>,
     config: &UniverseConfig,
     seed_universe: u64,
     system_seed: u64,
+    system: RealmId,
     star: &StarPhotometrics,
-    planet_realm: RealmId,
-    planet_seed: u64,
-    planet_sma_m: f64,
-    planet_mass_kg: f64,
-    planet_albedo_u01: f64,
-    // The planet's own solved shell — its caller has it (`shape: shell(soi_m)`) and passes it,
-    // where this used to search the whole body list for it. See the note at the first use.
-    planet_soi_m: f64,
-) -> u32 {
+    host: &MoonHost,
+) -> f64 {
+    let MoonHost {
+        realm: planet_realm,
+        seed: planet_seed,
+        sma_m: planet_sma_m,
+        mass_kg: planet_mass_kg,
+        albedo_u01: planet_albedo_u01,
+        // The planet's own solved shell — its caller has it (`shape: shell(soi_m)`) and passes it,
+        // where this used to search the whole body list for it. See the note at the first use.
+        soi_m: planet_soi_m,
+        radius_m: planet_radius_m,
+        ix: _,
+    } = *host;
     use crate::taxonomy::{
         MOON_ECC_SIGMA, MOON_INCL_SIGMA, MOON_MIN_RADIUS_M, RHO_ICE_KGM3, RHO_ROCK_KGM3,
         SATELLITE_DISC_HILL_FRACTION, SATELLITE_MASS_FRACTION, hill_radius_m, roche_radius_m,
@@ -1686,7 +1705,8 @@ pub(crate) fn append_moons(
     } else {
         RHO_ICE_KGM3
     };
-    let roche_m = roche_radius_m(planet_mass_kg, rho_moon);
+    // THE DISC'S INNER EDGE (ruling B138): the Roche radius, or the planet's surface where that lies inside it.
+    let inner_edge_m = roche_radius_m(planet_mass_kg, rho_moon).max(planet_radius_m);
     let star_mass_kg = star.mass_msun * crate::taxonomy::M_SUN_KG;
     let disc_edge_m = satellite_disc_edge_m(
         hill_radius_m(planet_sma_m, planet_mass_kg, star_mass_kg),
@@ -1714,7 +1734,7 @@ pub(crate) fn append_moons(
     let worst_moon_mass_kg = MOON_MASS_MULTIPLIER_BOUNDS.1 * budget_kg;
     let mut rungs_m: Vec<f64> = Vec::new();
     for k in 0..64u32 {
-        let a_k = satellite_ladder_a_m(k, roche_m, pl.orbital_ratio);
+        let a_k = satellite_ladder_a_m(k, inner_edge_m, pl.orbital_ratio);
         if a_k > disc_edge_m {
             break;
         }
@@ -1737,7 +1757,7 @@ pub(crate) fn append_moons(
     }
     let share_denominator: f64 = rungs_m.iter().sum();
     let th = pl.frost_thresholds();
-    let mut emitted = 0u32;
+    let mut room_m = f64::INFINITY;
     for (k, a_k) in rungs_m.iter().enumerate() {
         let moon_seed = child_seed(planet_seed, MOON_SALT, k as u64);
         // THE PER-MOON STREAM (M.1..M.6, frozen order): mass multiplier, ecc, incl, Ω, ω, M₀
@@ -1787,24 +1807,36 @@ pub(crate) fn append_moons(
         if taxon.radius_m < MOON_MIN_RADIUS_M {
             continue;
         }
-        emitted += 1;
+        // Its bound is its OWN gravitational SOI (Hill-class — the same one function).
+        let moon_bound_m = crate::celestial::planet_soi(*a_k, mass_kg, planet_mass_kg);
+        // THE ROOM ITS PLANET KEEPS: the moon's nearest approach, less its own bound and both bands' outer edges.
+        let periapsis_m = a_k * (1.0 - ecc);
+        let band_out = |r: f64| {
+            config
+                .band
+                .build_for_shape(&Boundary::Shell { r })
+                .expect("containment band edges are valid by construction")
+                .outset()
+        };
+        let room_here_m = periapsis_m - moon_bound_m;
+        room_m = room_m.min(room_here_m - band_out(moon_bound_m) - band_out(room_here_m));
         bodies.push(GeneratedBody {
-            // A MOON IS A PLANET (the ruling, literally): same kind, parent = a planet.
+            // A MOON IS A PLANET (the ruling, literally): same kind — the star system's child, its planet its primary.
             realm: RealmId::Planet(moon_seed),
-            parent: Some(planet_realm),
-            // Its bound is its OWN gravitational SOI (Hill-class — the same one function).
-            shape: Boundary::Shell {
-                r: crate::celestial::planet_soi(*a_k, mass_kg, planet_mass_kg),
+            parent: Some(system),
+            shape: Boundary::Shell { r: moon_bound_m },
+            placement: Placement::Satellite {
+                primary: planet_realm,
+                orbit: OrbitalElements {
+                    sma: *a_k,
+                    ecc,
+                    inclination,
+                    raan,
+                    arg_periapsis,
+                    mean_anomaly_epoch,
+                    central_mass: planet_mass_kg,
+                },
             },
-            placement: Placement::Orbital(OrbitalElements {
-                sma: *a_k,
-                ecc,
-                inclination,
-                raan,
-                arg_periapsis,
-                mean_anomaly_epoch,
-                central_mass: planet_mass_kg,
-            }),
             // A moon's marker IS reflected light — the one existing function, the star as
             // illuminator, the PLANET's orbit as the dilution distance. Its albedo reuses its
             // parent planet's drawn u01 (per-moon albedo variety is the design's own named
@@ -1819,7 +1851,7 @@ pub(crate) fn append_moons(
             look: Some(Boundary::Shell { r: taxon.radius_m }),
         });
     }
-    emitted
+    room_m
 }
 
 /// THE SYSTEM SHELL SOLVE (real-scale design §3.2): `max` over the ladder rungs of

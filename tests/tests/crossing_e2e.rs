@@ -80,7 +80,7 @@ fn unmeasured_sweep(gap_ticks: u64) -> String {
         .regions()
         .iter()
         .flat_map(|r| moving_children_for_config(HOME_SEED, &world, r.realm))
-        .map(|(_, e)| e.v_peri())
+        .map(|(_, m)| m.closing_speed_mps())
         .fold(0.0_f64, f64::max);
     let tick_dt_s = shard.tick_dt_s;
     let inset_m = world.band.inset_m;
