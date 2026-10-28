@@ -10222,9 +10222,8 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   scale carried by the climate's lower-branch wind, renewed over its eddy's turnover). 🟥 OWED: THE CLOUDS' WATER BY THE
   ADIABATIC LAW (B154: measured, the cloud bodies already τ 20–50 with cores past 50 and their shadows by the law class by class;
   owed as the law in place of takram's density scale and linear profile — the liquid water over the base by the body's own
-  air, the extinction from water and droplet number — with the coverage tables built per body); each season's WIND for the
-  drift (the record carries the year's mean; each season's per cell is computed by the planet's shard and not shipped — an
-  SL6 ask, the owner's word owed); the cover map's cap reaches the horizon over the cloud tops, so the last shadow cascade's
+  air, the extinction from water and droplet number — with the coverage tables built per body); (each season's wind for the drift: 🟩 B156,
+  the record's version 4); the cover map's cap reaches the horizon over the cloud tops, so the last shadow cascade's
   corners read the field directly (slow, correct). 🟩 B154: the motion recorded (a 60× time-lapse, a real-time clip without
   a pop). 🟩 B155: THE CLOUDS BY SEASON (the record's sixteen seasons' cover blended round the season's angle, read off the
   drawn sky by the almanac's law; the client's −83.2757° against the shard's −83.2756°). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list

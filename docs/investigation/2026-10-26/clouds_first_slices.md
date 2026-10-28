@@ -326,3 +326,14 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   the year's mean (each season's per cell an SL6 ask). SEEN TWICE, NOT CHASED: a login drawing the planet from the wrong
   place — once a second login straight after a logout (a far planet from 33 000 km), once a first login of a fresh cluster
   (the home planet from 43 879 km instead of 8 000 km); a rerun lands right.
+- **2026-10-28, RULING B156 — EACH SEASON'S WIND CROSSES (SL6 yes).** The climate record's version 4 (`SEA_WIND_VERSION`)
+  carries the sixteen seasons' wind per cell east and north in whole cm/s (the cells' law plus the heated winds' land–sea
+  departures, as the season rows sum them); 1.04 MB more, the record 1.39 MB on the existing `ArtifactWind` arm (the ask's
+  0.5 MB was one byte a component; corrected to the owner). The client blends the season's wind with its cover
+  (`season_wind`), and the drift's turnover and tolerances read that season's mean and fastest wind. A DEFECT FOUND ON THE
+  WAY AND CURED (`artifact_boot::poll`): the world's write commits itself, but the wind and the season rows were staged
+  after that commit and nothing committed them — a wind computed again over a stored world (here, the version's change)
+  was lost at every stop and computed again at every start, unless some other write happened to commit it; the landing
+  now commits its own rows. The record's job on the home planet: ~8 minutes on the shard's solve threads. MEASURED headless:
+  the record landed in 560 s and was written; the next start read the world and the wind from the store (no re-solve); the
+  client's season wind at the north's midwinter 2.93 m/s mean, 11.2 m/s fastest; the clouds from 3 km drawn on it as before.

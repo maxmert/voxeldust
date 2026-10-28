@@ -3674,3 +3674,23 @@ planet's shard but does not cross (an SL6 ask, the owner's word owed). (4) A ben
 
 **Example.** From orbit the home planet's convective cloud stands over the northern land at the north's midsummer, over the
 southern sea at its autumn equinox, and is sparse at its midwinter, where it stands today.
+
+## B156 (2026-10-28) — EACH SEASON'S WIND CROSSES TO THE CLIENT (SL6 YES); B155 COMMITTED
+
+**Context.** The clouds by season (B155) drifted with the record's year-mean wind; each season's wind per cell is computed by
+the planet's shard in the same run of the chain and was not shipped. The ask: each season's wind per cell, once per climate
+solve, with the record that already crosses (stated as ~0.5 MB). The owner: **"Commit, agree to send it to the client"**.
+
+**Ruling.** (1) B155 committed locally, no push. (2) SL6 YES: THE CLIMATE RECORD'S VERSION 4 carries each of the sixteen
+seasons' wind per cell east and north, whole centimetres a second (the cells' law plus the heated winds' land–sea
+departures, the season's own) — CORRECTED SIZE: 1.04 MB more (four bytes a cell a season; the ask's 0.5 MB counted one
+byte a component), the whole record 1.39 MB in 43 parts of the existing `ArtifactWind` arm (no new arm); a version-3 record
+recomputes through the planet's wind job. (3) THE CLOUDS DRIFT WITH THE SEASON'S WIND: the climate texture's wind between
+the two seasons round the season's angle, as the cover; the drift's turnover and tolerances read that season's mean and
+fastest wind. (4) CURED ON THE WAY: the planet's shard staged a recomputed wind and the season rows after the world's own
+commit and never committed them, so a wind computed again over a stored world was lost at every stop; the landing commits its
+rows (`artifact_boot::poll`). MEASURED headless: the home planet's record landed in 560 s, the next start read it from the
+store, the client's season wind 2.9 m/s mean and 11.2 m/s fastest at the north's midwinter. One local commit, no push (the
+owner: "Please commit").
+
+**Example.** At the north's midwinter the clouds over the home planet's trades ride that season's wind, not the year's.

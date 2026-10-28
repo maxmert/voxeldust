@@ -166,6 +166,11 @@ impl ArtifactBoot {
             if let (Some(rows), Some(digest)) = (done.rows.as_ref(), digest) {
                 write_season_rows(store, digest, rows);
             }
+            // ★ THE LANDING'S OWN COMMIT (2026-10-28, found by the climate record's version 4): the world's write commits
+            // itself, but the sea's wind and the season rows were staged after it and nothing committed them — a wind
+            // computed again over a world the store already held was lost at the shard's stop and computed once more at
+            // every start, unless some other write (a fine tile's) happened to commit it first.
+            store.commit();
         }
         self.wind = done.wind.map(Arc::new);
         self.rows = done.rows.map(Arc::new);

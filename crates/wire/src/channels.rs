@@ -521,7 +521,8 @@ pub enum BulkMsg {
     /// minor 40).
     ///
     /// **Example.** The home planet's wind is 16 200 cells of six bytes, 97 KB in three parts; the sun's glint on the sea
-    /// off the coast stand reads its 1.9 m/s.
+    /// off the coast stand reads its 1.9 m/s. (Since the record's version 4, ruling B156: with the seasons' covers and
+    /// winds, 1.39 MB in 43 parts.)
     ArtifactWind {
         realm: RealmId,
         part: u32,

@@ -4749,6 +4749,8 @@ mod tests {
             speed_cms: vec![speed_cms; 8],
             seasons: 0,
             cover: Vec::new(),
+            season_east_cms: Vec::new(),
+            season_north_cms: Vec::new(),
         }
     }
 

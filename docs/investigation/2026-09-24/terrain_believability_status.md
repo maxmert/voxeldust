@@ -3349,3 +3349,6 @@ passes on the ground (shadowed/sunlit 0.25 → 0.59 from 330 m, less blue), the 
 orbit: −83.2757° against the shard's −83.2756°). REGISTERED, a defect seen twice: a login drawing its body from the wrong
 place (43 879 km instead of 8 000 km on a fresh cluster's first login; a far planet from 33 000 km on a second login), its
 cause owed. `clouds_first_slices.md`.
+- 2026-10-28 — RULING B156: each season's wind crosses (the climate record's version 4, 1.39 MB); the clouds drift with the
+season's wind. CURED on the way: a recomputed wind was never committed to the realm's store (the landing commits its rows).
+`clouds_first_slices.md`.

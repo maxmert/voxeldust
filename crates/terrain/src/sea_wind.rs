@@ -8,11 +8,15 @@
 //! ([`crate::seasons::cover`]), one byte a cell a season — the climate's cloud fields, crossing once per solve with the
 //! record (the weather design's WA2, SL6 yes by ruling B131). ★ VERSION 3 (ruling B149): the cover is the CONVECTIVE LAW on
 //! the season's rain ([`crate::seasons::cover::convective_cover`]), no longer Sundqvist's on the column's saturation; a
-//! version-2 record recomputes through the wind job.
+//! version-2 record recomputes through the wind job. ★ VERSION 4 (ruling B156, SL6 yes: "agree to send it to the client"):
+//! the record also carries EACH SEASON'S WIND per cell east and north, whole centimetres a second (the cells' law and the
+//! heated winds' land–sea departures, the season's own) — the clouds drift with the season's wind; a version-3 record
+//! recomputes through the wind job.
 //!
 //! **Example.** The home planet's shard loads its stored world, runs the chain once (about twelve calls of spin-up on 14
-//! cores), and ships 16 200 cells of six bytes and sixteen seasons' covers of a byte (356 KB): the trade wind east of the
-//! coast stand blows about 7 m/s from the east, and the subtropics' cells hold no cloud.
+//! cores), and ships 16 200 cells of six bytes, sixteen seasons' covers of a byte and sixteen seasons' winds of four
+//! (1.39 MB): the trade wind east of the coast stand blows about 7 m/s from the east, and the subtropics' cells hold no
+//! cloud.
 
 use crate::BodyDefinition;
 use crate::artifact::{Artifact, DRY_M, FACIES_SHIFT};
@@ -22,7 +26,7 @@ use crate::seasons::chain::{CLIMATE_ROWS, SeasonState, seasonal_climate};
 use crate::solve::{FACIES_SEA, SolveWords, WORD_FLAG_TIDALLY_LOCKED, Z_STEPS_PER_M};
 
 /// The surface wind's version word: a reader refuses any other.
-pub const SEA_WIND_VERSION: u32 = 3;
+pub const SEA_WIND_VERSION: u32 = 4;
 
 /// ★ THE YEAR'S SURFACE WIND of each cell of the climate grid (`crate::seasons::grid::ClimateGrid` of [`SeaWind::rows`]
 /// latitude bands over the body's radius), whole centimetres a second: the mean of the seasons' winds east and north,
@@ -41,6 +45,10 @@ pub struct SeaWind {
     pub seasons: u32,
     /// ★ EACH SEASON'S CLOUD COVER per cell, in 255ths, season after season (`seasons · cells` bytes).
     pub cover: Vec<u8>,
+    /// ★ EACH SEASON'S WIND per cell east and north, whole cm/s, season after season (`seasons · cells` words each; ruling
+    /// B156).
+    pub season_east_cms: Vec<i16>,
+    pub season_north_cms: Vec<i16>,
 }
 
 impl SeaWind {
@@ -120,6 +128,17 @@ pub fn climate_of(
     let _ = seasonal_climate(body, lattice, words, &z, Some(sea), threads, &mut state);
     let mut wind = quantised(CLIMATE_ROWS as u32, &state.last_wind);
     wind.seasons = state.last_season_saturation.len() as u32;
+    // ★ B156: each season's own wind, the cells' law plus the heated winds' departures, as the year's columns are written.
+    wind.season_east_cms = state
+        .last_season_winds
+        .iter()
+        .flat_map(|w| sum(&w.cell_east, &w.dep_east).into_iter().map(whole_cms))
+        .collect();
+    wind.season_north_cms = state
+        .last_season_winds
+        .iter()
+        .flat_map(|w| sum(&w.cell_north, &w.dep_north).into_iter().map(whole_cms))
+        .collect();
     wind.cover = covers(
         &state
             .last_season_air
@@ -216,7 +235,6 @@ fn zonal_means(field: &[Gf], rows: usize, scale: i64) -> Vec<i32> {
 #[must_use]
 pub fn season_rows(state: &SeasonState, rows: usize) -> SeasonRows {
     let mean_rows = |field: &[Gf], scale: i64| zonal_means(field, rows, scale);
-    let sum = |a: &[Gf], b: &[Gf]| -> Vec<Gf> { a.iter().zip(b).map(|(x, y)| *x + *y).collect() };
     SeasonRows {
         rows: rows as u32,
         seasons: state.last_season_air.len() as u32,
@@ -251,31 +269,39 @@ fn covers(rain: &[Vec<Gf>]) -> Vec<u8> {
         .collect()
 }
 
+/// A season's wind: the cells' law and the heated winds' departures, cell by cell.
+fn sum(a: &[Gf], b: &[Gf]) -> Vec<Gf> {
+    a.iter().zip(b).map(|(x, y)| *x + *y).collect()
+}
+
+/// A wind in whole cm/s, rounded to the nearest, held inside its word.
+fn whole_cms(v: Gf) -> i16 {
+    (v * Gf::from_i64(100) + Gf::HALF)
+        .to_i64_floor()
+        .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+}
+
 /// The year's winds in whole cm/s, rounded to the nearest, held inside their words.
 fn quantised(rows: u32, wind: &[[Gf; 3]]) -> SeaWind {
     let cms = |v: Gf| (v * Gf::from_i64(100) + Gf::HALF).to_i64_floor();
     SeaWind {
         rows,
-        east_cms: wind
-            .iter()
-            .map(|w| cms(w[0]).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
-            .collect(),
-        north_cms: wind
-            .iter()
-            .map(|w| cms(w[1]).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
-            .collect(),
+        east_cms: wind.iter().map(|w| whole_cms(w[0])).collect(),
+        north_cms: wind.iter().map(|w| whole_cms(w[1])).collect(),
         speed_cms: wind
             .iter()
             .map(|w| cms(w[2]).clamp(0, i64::from(u16::MAX)) as u16)
             .collect(),
         seasons: 0,
         cover: Vec::new(),
+        season_east_cms: Vec::new(),
+        season_north_cms: Vec::new(),
     }
 }
 
 impl SeaWind {
     /// The bytes the store keeps and the wire carries: the version, the rows, the cell count, the seasons, then the three
-    /// wind columns, little-endian, and the seasons' covers.
+    /// wind columns, little-endian, the seasons' covers, and the seasons' winds east then north.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.east_cms.len();
@@ -294,6 +320,9 @@ impl SeaWind {
             b.extend_from_slice(&v.to_le_bytes());
         }
         b.extend_from_slice(&self.cover);
+        for v in self.season_east_cms.iter().chain(&self.season_north_cms) {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
         b
     }
 
@@ -307,9 +336,16 @@ impl SeaWind {
         };
         let n = word(2)? as usize;
         let seasons = word(3)?;
-        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 16 + 6 * n + seasons as usize * n) {
+        let m = seasons as usize * n;
+        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 16 + 6 * n + 5 * m) {
             return None;
         }
+        let words = |from: usize| -> Vec<i16> {
+            b[from..from + 2 * m]
+                .chunks_exact(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect()
+        };
         let column = |k: usize| -> Vec<[u8; 2]> {
             b[16 + 2 * n * k..16 + 2 * n * (k + 1)]
                 .chunks_exact(2)
@@ -322,7 +358,9 @@ impl SeaWind {
             north_cms: column(1).into_iter().map(i16::from_le_bytes).collect(),
             speed_cms: column(2).into_iter().map(u16::from_le_bytes).collect(),
             seasons,
-            cover: b[16 + 6 * n..].to_vec(),
+            cover: b[16 + 6 * n..16 + 6 * n + m].to_vec(),
+            season_east_cms: words(16 + 6 * n + m),
+            season_north_cms: words(16 + 6 * n + 3 * m),
         })
     }
 }
@@ -343,9 +381,11 @@ mod tests {
             speed_cms: vec![720, 30, 310],
             seasons: 2,
             cover: vec![0, 128, 255, 255, 0, 64],
+            season_east_cms: vec![-650, 10, 280, -720, -15, 330],
+            season_north_cms: vec![40, -25, 5, 60, -10, -5],
         };
         let b = w.to_bytes();
-        assert_eq!(b.len(), 16 + 18 + 6);
+        assert_eq!(b.len(), 16 + 18 + 6 + 24);
         assert_eq!(SeaWind::from_bytes(&b), Some(w));
         assert_eq!(SeaWind::from_bytes(&b[..b.len() - 1]), None);
         let mut other = b.clone();
@@ -392,6 +432,8 @@ mod tests {
             speed_cms: vec![0, 0],
             seasons: 2,
             cover: vec![0, 255, 255, 255],
+            season_east_cms: Vec::new(),
+            season_north_cms: Vec::new(),
         };
         assert_eq!(w.year_cover(), Some(vec![0.5, 1.0]));
         w.cover.pop();

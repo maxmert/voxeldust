@@ -717,6 +717,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     drawn again each 1/256 of a season; the season READ OFF THE DRAWN SKY by the almanac's law (the sun's angle along the
     orbit from the equinox's node, in the star system's axes; −83.2757° on the client, −83.2756° on the shard); the wind
     stays the year's mean (each season's wind per cell an SL6 ask, the owner's word owed); `VD_CLOUDS_SEASON` a bench's hold.
+    ★ B156 (2026-10-28, "Commit, agree to send it to the client"): B155 committed; SL6 YES — THE CLIMATE RECORD'S VERSION 4
+    carries each season's wind per cell (cm/s; 1.04 MB more, the record 1.39 MB — the ask's 0.5 MB corrected), on the existing
+    `ArtifactWind` arm; the clouds drift with the season's wind (its mean and fastest for the turnover and the tolerances); a
+    recomputed wind is committed to the realm's store at its landing (it was lost at every stop); one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

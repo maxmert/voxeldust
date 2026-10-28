@@ -1760,27 +1760,60 @@ fn season_step(season: f64, seasons: u32) -> i64 {
     (place * SEASON_STEPS).floor() as i64
 }
 
+/// The two seasons whose centres stand round a season's step on a record of `seasons`, and the later one's weight.
+fn season_pair(step: i64, seasons: usize) -> (usize, usize, f32) {
+    let place = step as f64 / SEASON_STEPS;
+    let first = place.floor() as i64;
+    (
+        first.rem_euclid(seasons as i64) as usize,
+        (first + 1).rem_euclid(seasons as i64) as usize,
+        (place - first as f64) as f32,
+    )
+}
+
 /// ★ THE COVER AT A SEASON'S STEP (ruling B155): each cell's cover between the two seasons whose centres stand round the step,
 /// linearly (the record's seasons in the chain's order through the year), nought to one.
 fn season_cover(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f32>> {
     let n = record.east_cms.len();
-    let seasons = record.seasons as i64;
-    if seasons == 0 || record.cover.len() != seasons as usize * n {
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.cover.len() != seasons * n {
         return None;
     }
-    let place = step as f64 / SEASON_STEPS;
-    let first = place.floor() as i64;
-    let w = (place - first as f64) as f32;
-    let (a, b) = (
-        first.rem_euclid(seasons) as usize,
-        (first + 1).rem_euclid(seasons) as usize,
-    );
+    let (a, b, w) = season_pair(step, seasons);
     Some(
         (0..n)
             .map(|c| {
                 (f32::from(record.cover[a * n + c]) * (1.0 - w)
                     + f32::from(record.cover[b * n + c]) * w)
                     / 255.0
+            })
+            .collect(),
+    )
+}
+
+/// ★ THE WIND AT A SEASON'S STEP (ruling B156): each cell's wind east and north between the two seasons round the step,
+/// m/s; `None` for a record without the seasons' winds.
+fn season_wind(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<(f64, f64)>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0
+        || record.season_east_cms.len() != seasons * n
+        || record.season_north_cms.len() != seasons * n
+    {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let at = |column: &[i16], c: usize| {
+        (f64::from(column[a * n + c]) * (1.0 - w) + f64::from(column[b * n + c]) * w) / 100.0
+    };
+    Some(
+        (0..n)
+            .map(|c| {
+                (
+                    at(&record.season_east_cms, c),
+                    at(&record.season_north_cms, c),
+                )
             })
             .collect(),
     )
@@ -1801,6 +1834,8 @@ impl CloudCover {
                 .map(|c| (r, c))
         });
         let held = year.is_some();
+        // ★ B156: the season's wind where the record carries it, the year's otherwise.
+        let winds = record.and_then(|r| step.and_then(|k| season_wind(r, k)));
         let (mut mean_wind, mut max_wind) = (0.0, 0.0);
         let (width, height, data) = match year {
             Some((r, cover)) => {
@@ -1808,9 +1843,12 @@ impl CloudCover {
                 let mut texels = Vec::with_capacity(cover.len() * 8);
                 let (mut sum, mut area) = (0.0, 0.0);
                 for (i, c) in cover.iter().enumerate() {
-                    let (east, north) = (
-                        f64::from(r.east_cms[i]) / 100.0,
-                        f64::from(r.north_cms[i]) / 100.0,
+                    let (east, north) = winds.as_ref().map_or(
+                        (
+                            f64::from(r.east_cms[i]) / 100.0,
+                            f64::from(r.north_cms[i]) / 100.0,
+                        ),
+                        |w| w[i],
                     );
                     let speed = east.hypot(north);
                     let lat = ((i / columns) as f64 + 0.5) / rows as f64 * std::f64::consts::PI
@@ -1978,6 +2016,8 @@ fn prepare_clouds(
         tracing::info!(
             cover = address.is_some(),
             season_deg = frame.season.map(f64::to_degrees),
+            mean_wind_ms = cover.mean_wind,
+            max_wind_ms = cover.max_wind,
             "THE CLOUDS: the climate's cover changed (its record or its season's step)"
         );
     }
@@ -3042,6 +3082,8 @@ mod tests {
             speed_cms: vec![0, 0],
             seasons: 4,
             cover: vec![0, 255, 51, 102, 102, 51, 204, 0],
+            season_east_cms: vec![100, -100, 200, -200, 300, -300, 400, -400],
+            season_north_cms: vec![0, 10, 0, 20, 0, 30, 0, 40],
         };
         let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
         let step = season_step(centre_of_second, 4);
@@ -3050,7 +3092,11 @@ mod tests {
         assert!(
             (cover[0] - 51.0 / 255.0).abs() < 1.0e-6 && (cover[1] - 102.0 / 255.0).abs() < 1.0e-6
         );
+        let wind = season_wind(&record, step).expect("winds held");
+        assert_eq!(wind, vec![(2.0, 0.0), (-2.0, 0.2)]);
         let equinox = season_cover(&record, season_step(0.0, 4)).expect("seasons held");
+        let equinox_wind = season_wind(&record, season_step(0.0, 4)).expect("winds held");
+        assert_eq!(equinox_wind, vec![(2.5, 0.0), (-2.5, 0.25)]);
         assert!((equinox[0] - (204.0 + 0.0) / 2.0 / 255.0).abs() < 1.0e-6);
         assert!((equinox[1] - (0.0 + 255.0) / 2.0 / 255.0).abs() < 1.0e-6);
     }
