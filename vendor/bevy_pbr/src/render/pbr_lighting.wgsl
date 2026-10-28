@@ -4,8 +4,8 @@
     mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE,
     mesh_view_bindings as view_bindings,
     atmosphere::functions::{calculate_visible_sun_ratio, clamp_to_surface, below_transmittance},
-    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26).
-    atmosphere::cloud_shadow::cloud_shadow_optical_depth,
+    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26; the light they pass, ruling B153).
+    atmosphere::cloud_shadow::{cloud_shadow_optical_depth, cloud_diffuse_transmittance},
     atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv,
 }
 #import bevy_render::maths::PI
@@ -930,18 +930,27 @@ color *= (*light).color.rgb * texture_sample;
     // Apply atmospheric effects
     color *= transmittance * sun_visibility;
 
-    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the light the map was marched for passes the clouds over the point
-    // (the eye planet-centred, as `get_eye_position` places it).
+    // VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the light the map was marched for passes the clouds over the point.
+    // ★ AND THE LIGHT THEY PASS (ruling B153): a cloud column sends on, as diffuse light from its underside, the slab law's
+    // whole transmission less the beam the shadow keeps — on the ground's diffuse colour, from the sky's half over the
+    // surface (a horizontal one takes it all), with the beam's own air and sun. Before it, a shaded ground had the sky
+    // alone: dark and blue under a cloud that passes a quarter of the sun.
     if dot(L, view_bindings::cloud_shadow.sun.xyz) > CLOUD_SHADOW_SAME_LIGHT {
-        let eye = view_bindings::view.world_position * view_bindings::atmosphere_data.settings.scene_units_to_m + O;
-        color *= exp(-cloud_shadow_optical_depth(
+        let column = cloud_shadow_optical_depth(
             view_bindings::cloud_shadow,
             view_bindings::cloud_shadow_texture,
             view_bindings::atmosphere_transmittance_sampler,
             P_as,
-            eye,
             0.0,
-        ));
+        );
+        color *= exp(-column);
+        if enable_diffuse && column > 0.0 {
+            let mu0 = max(mu_light, 0.0);
+            let through = cloud_diffuse_transmittance(column, max(mu0, 1.0e-3));
+            let hemisphere = 0.5 * (1.0 + dot(N, local_up));
+            color += diffuse_color * (1.0 / PI) * (*light).color.rgb * transmittance * sun_visibility * mu0 * through
+                * hemisphere;
+        }
     }
 #endif
 

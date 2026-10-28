@@ -20,10 +20,8 @@ use bevy_render::{
 /// The map's statement: `CloudShadow` in `types.wgsl`. Every vector in render axes, every place planet-centred, metres.
 #[derive(ShaderType, Clone, Copy, Default, Debug)]
 pub struct CloudShadowUniform {
-    /// Each cascade's square: its centre (xyz) and its half width (w).
-    pub cascades: [Vec4; 4],
-    /// Each cascade's far end, metres from the eye.
-    pub splits: Vec4,
+    /// Each cascade's square, finest first: its centre (xyz) and its half width (w); up to eight (ruling B153).
+    pub cascades: [Vec4; 8],
     /// The squares' axes and the direction toward the sun the map was marched for.
     pub right: Vec4,
     pub up: Vec4,

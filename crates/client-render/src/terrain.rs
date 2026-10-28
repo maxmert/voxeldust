@@ -186,6 +186,14 @@ pub struct TerrainConfig {
     /// same build on the moving clock differ in 44 % of the sea's pixels). A measurement's switch; `None` (the default)
     /// moves them on the universe's clock.
     pub wave_seconds: Option<f64>,
+    /// ★ THE CLOUDS' HELD SECOND (ruling B153): `VD_CLOUDS_SECONDS=<universe seconds>` draws the clouds' drift at that second
+    /// (a bench's picture of the field at another hour; the storms stay on the display's own instant). A measurement's
+    /// switch; `None` (the default) moves them on the universe's clock.
+    pub cloud_seconds: Option<f64>,
+    /// ★ THE CLOUDS' TIME-LAPSE (ruling B154): `VD_CLOUDS_TIME_RATE=<factor>` runs the clouds' clock that many times the
+    /// universe's from the first frame (from the held second when one is given) — a bench's time-lapse of the drift. A
+    /// measurement's switch; `None` (the default) is the universe's own rate.
+    pub cloud_rate: Option<f64>,
     /// ★ THE WAVES' LEAST MOTION DRAWN, in the screen's pixels (slice S5; `vd_client::waves::MOTION_FLOOR_PIXELS` by
     /// default): `VD_WAVE_FLOOR_PX=<pixels>` draws the water vertices' motion from that size — a measurement's switch for
     /// the motion's cost against its picture.
@@ -457,6 +465,12 @@ impl TerrainConfig {
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok()),
             wave_floor_px: env_or("VD_WAVE_FLOOR_PX", vd_client::waves::MOTION_FLOOR_PIXELS),
+            cloud_seconds: std::env::var("VD_CLOUDS_SECONDS")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok()),
+            cloud_rate: std::env::var("VD_CLOUDS_TIME_RATE")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok()),
             hide_rung: std::env::var(HIDE_RUNG_ENV)
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok()),
@@ -2090,6 +2104,11 @@ pub struct Terrain {
     /// ★ THE WEATHER AT THIS FRAME'S INSTANT (ruling B147 WA1, WP3): the book the frame's snapshot holds and the display
     /// cursor's universe tick (fractional), for the clouds to draw each body's storms one statement back.
     pub(crate) weather_now: Option<(Arc<vd_client::weather_book::WeatherBook>, f64)>,
+    /// ★ THE CLOUDS' SECOND (ruling B153): the universe's second at this frame's instant (the clock every client shares, as
+    /// the waves'), or the bench's held one.
+    pub(crate) cloud_seconds: Option<f64>,
+    /// The time-lapse's start (ruling B154): the clouds' second and the universe's at the first frame it ran.
+    pub(crate) cloud_clock_start: Option<(f64, f64)>,
     /// The brightest luminous row's luminosity and the EYE's distance to it, metres (the sun disc
     /// is the eye's own, S6).
     pub(crate) sun_star: Option<(f64, f64)>,
@@ -2235,6 +2254,8 @@ impl Terrain {
             sun: None,
             sky_bodies: Vec::new(),
             weather_now: None,
+            cloud_seconds: None,
+            cloud_clock_start: None,
             sun_star: None,
             sun_disk: None,
             sky_realm: None,
@@ -6028,6 +6049,17 @@ pub(crate) fn place_chunks(
     // a ground, and the walk stays within the bodies drawn (SL9).
     // ★ THE UNIVERSE'S SECOND (slice S3; ruling T3): the waves move on the clock every client shares.
     let wave_s = snap.universe_seconds(now_s);
+    terrain.cloud_seconds = match (
+        terrain.config.cloud_seconds.or(wave_s),
+        wave_s,
+        terrain.config.cloud_rate,
+    ) {
+        (Some(clouds), Some(universe), Some(rate)) => {
+            let (from, at) = *terrain.cloud_clock_start.get_or_insert((clouds, universe));
+            Some(from + rate * (universe - at))
+        }
+        (clouds, _, _) => clouds,
+    };
     let wave_s = terrain.config.wave_seconds.or(wave_s);
     let mut waves_ns = 0u64;
     {

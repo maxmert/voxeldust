@@ -3340,3 +3340,8 @@ light grey; no sub-visible cloud (the 60 km clear gap sharp); residuals register
 shadows sit beside their clouds at every height; C5's far shadow texels read their cover 5 600 km off (from 1 500 km the
 shadows under a cloud mass vanished) — CURED; registered: soft shadows near the eye (116 m texels), the blocky ring of the
 second cascade from 150 km, the far texels' speckle. `clouds_first_slices.md`.
+- 2026-10-28 — RULING B153: the shadows' nearest texel the penumbra (9 m against 116 m; six cascades), the light a cloud
+passes on the ground (shadowed/sunlit 0.25 → 0.59 from 330 m, less blue), the cover map (the march 23.7 → ~8–13 ms at
+50 m), and THE CLOUDS MOVE (carried by the climate's wind, renewed over each scale's eddy turnover). `clouds_first_slices.md`.
+- 2026-10-28 — RULING B154: the clouds' optical depths measured (bodies τ 20–50, cores past 50; shadows 0.39 of sunlit at
+20–50, the law's) — the adiabatic water law not built now, owed for its own sake; the motion recorded. `clouds_first_slices.md`.

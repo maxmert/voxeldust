@@ -47,10 +47,10 @@ struct AtmosphereData {
     settings: AtmosphereSettings,
 }
 
-// VOXELDUST PATCH (the clouds' shadow, 2026-10-26): the clouds' Beer shadow map's statement (`CloudShadowUniform`).
+// VOXELDUST PATCH (the clouds' shadow, 2026-10-26; its cascades by ruling B153): the clouds' Beer shadow map's statement
+// (`CloudShadowUniform`).
 struct CloudShadow {
-    cascades: array<vec4<f32>, 4>,
-    splits: vec4<f32>,
+    cascades: array<vec4<f32>, 8>,
     right: vec4<f32>,
     up: vec4<f32>,
     sun: vec4<f32>,

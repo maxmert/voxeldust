@@ -3,8 +3,8 @@
 // THIRD_PARTY_NOTICES.md): each texel of each cascade's square marches the shadowing layers along the line toward the sun
 // through it, from where that line meets their top, and stores what the readers need for the optical depth at any point of
 // the line (`bevy_pbr::atmosphere::cloud_shadow`): the transmittance-weighted front, the mean extinction, the optical depth
-// and its tail. Ported as written with their defaults (three cascades of 512², fifty steps of 100–1 000 m, the low and middle
-// layers shadowing between 750 and 2 200 m). What differs: no temporal jitter and so no shadow resolve (their structured
+// and its tail. Ported as written with their defaults (cascades of 512², fifty steps of 100–1 000 m, the low and middle layers
+// shadowing between 750 and 2 200 m; the cascades' count and splits by ruling B153). What differs: no temporal jitter and so no shadow resolve (their structured
 // sampling is stable by itself; the resolve is K3's second half if the look asks for it), the front stored in kilometres (a
 // half float's 65 504 would drop a low sun's fronts), the line found in the planet's own frame from the square's centre and
 // axes the prepare states (their light camera's inverse matrices), and the squares concentric round the eye on a lattice
@@ -12,7 +12,8 @@
 
 #import bevy_pbr::atmosphere::types::CloudShadow
 #import vd_clouds::media::{
-    globe, inside_layer_intervals, sample_weather, sample_media, layer_coverage, footprint_cover, footprint_optical_depth,
+    place_now, inside_layer_intervals, sample_weather, sample_media, layer_coverage, footprint_cover, footprint_optical_depth,
+    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, HALF_PI,
 }
 
 @group(0) @binding(0) var<uniform> shadow: CloudShadow;
@@ -31,8 +32,13 @@ const MIN_TRANSMITTANCE: f32 = 1.0e-4;
 const OPTICAL_DEPTH_TAIL_SCALE: f32 = 2.0;
 // The layers that cast shadows (`CloudLayers.DEFAULT`'s `shadow`: the low and the middle layer).
 const SHADOW_LAYER_MASK: vec4<f32> = vec4<f32>(1.0, 1.0, 0.0, 0.0);
-// Each cascade's weather level (`shadow.frag`'s `mipLevels`).
-const MIP_LEVELS: vec4<f32> = vec4<f32>(0.0, 0.5, 1.0, 2.0);
+// ★ EACH CASCADE'S WEATHER LEVEL (ruling B153; `shadow.frag`'s `mipLevels` were takram's three cascades' 0, 0.5, 1): the
+// march's own rule (`clouds_march.wgsl`) for a footprint of the cascade's texel, so any number of cascades reads the weather
+// at the level its texel spans.
+fn texel_weather_level(texel_m: f32) -> f32 {
+    let footprint_texels = texel_m / (HALF_PI * shadow.bottom_radius) * LOCAL_WEATHER_REPEAT.x * WEATHER_SIZE;
+    return 0.5 * log2(max(1.0, footprint_texels * footprint_texels * 0.1));
+}
 // The jitter's middle: one structure plane for every texel (no temporal jitter).
 const JITTER: f32 = 0.5;
 
@@ -119,10 +125,10 @@ fn march_shadow(
             ray_distance += step_size;
             continue;
         }
-        let g = globe(position);
-        let weather = sample_weather(g, height, mip_level, SHADOW_LAYER_MASK, layer_coverage(position, mip_level));
+        let place = place_now(position);
+        let weather = sample_weather(place, height, mip_level, SHADOW_LAYER_MASK, layer_coverage(position, mip_level));
         if any(weather.density > vec4<f32>(MIN_DENSITY)) {
-            let media = sample_media(weather, position, g, mip_level, JITTER, footprint_m);
+            let media = sample_media(weather, place, mip_level, JITTER, footprint_m);
             if media.extinction > MIN_EXTINCTION {
                 extinction_sum += media.extinction;
                 max_optical_depth += media.extinction * step_size;
@@ -181,7 +187,7 @@ fn march_shadow_map(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let origin = point + sun * top_near;
     let texel_m = 2.0 * square.w / f32(size.x);
-    let raw = march_shadow(origin, -sun, top_near - far_crossing, MIP_LEVELS[id.z], texel_m);
+    let raw = march_shadow(origin, -sun, top_near - far_crossing, texel_weather_level(texel_m), texel_m);
     // ★ THE TEXEL'S MEAN TRANSMITTANCE (C5): past the clouds' own scale the texel holds the place's cover of small clouds —
     // its whole path's optical depth and its mean extinction to the two-state mean's, its tail in proportion. The cover is
     // the place's where the line crosses the layers, midway along the marched stretch (the square's own point lies on the

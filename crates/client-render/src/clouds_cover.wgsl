@@ -7,8 +7,8 @@
 // is the climate's at every distance (the design's CR2: a far, coarser level keeps the near cover).
 
 #import vd_clouds::media::{
-    local_weather_tex, shape_tex, COVERAGE_FILTER_WIDTHS, SHAPE_AMOUNTS, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, remap_clamped4,
-    globe, sample_weather, sample_media, parent_of, parent_raw, normal_cdf,
+    local_weather_tex, shape_tex, shape_detail_tex, COVERAGE_FILTER_WIDTHS, SHAPE_AMOUNTS, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS,
+    remap_clamped4, still_place, sample_weather, sample_media, parent_of, parent_raw, normal_cdf,
 }
 
 @group(0) @binding(40) var<storage, read_write> histogram: array<atomic<u32>>;
@@ -41,6 +41,31 @@ fn shape_mean(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     textureStore(shape_mean_out, vec2<u32>(id.x, 0u), sum / count);
+    // ★ THE NOISES' OWN MEANS (ruling B153), the second row's first texel: the shape noise's and the detail noise's, about
+    // which their two drawn instants turn.
+    if id.x == 0u {
+        var shape_sum = 0.0;
+        var shape_count = 0.0;
+        for (var z = 0u; z < dims.z; z += stride.z) {
+            for (var y = 0u; y < dims.y; y += stride.y) {
+                for (var x = 0u; x < dims.x; x += stride.x) {
+                    shape_sum += textureLoad(shape_tex, vec3<u32>(x, y, z), 0).r;
+                    shape_count += 1.0;
+                }
+            }
+        }
+        let detail_dims = textureDimensions(shape_detail_tex);
+        var detail_sum = 0.0;
+        for (var z = 0u; z < detail_dims.z; z++) {
+            for (var y = 0u; y < detail_dims.y; y++) {
+                for (var x = 0u; x < detail_dims.x; x++) {
+                    detail_sum += textureLoad(shape_detail_tex, vec3<u32>(x, y, z), 0).r;
+                }
+            }
+        }
+        let detail_count = f32(detail_dims.x * detail_dims.y * detail_dims.z);
+        textureStore(shape_mean_out, vec2<u32>(0u, 1u), vec4<f32>(shape_sum / shape_count, detail_sum / detail_count, 0.0, 0.0));
+    }
 }
 
 const BINS: u32 = 256u;
@@ -135,7 +160,6 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
     let phi = unit_f32(column * 2u + 1u) * 6.283185307;
     let ring = sqrt(max(0.0, 1.0 - z * z));
     let n = vec3<f32>(ring * cos(phi), ring * sin(phi), z);
-    let g = globe(n);
     let bottom = MIN_LAYER_HEIGHTS.x;
     let top = MAX_LAYER_HEIGHTS.y;
     let dz = (top - bottom) / f32(COLUMN_SAMPLES);
@@ -145,15 +169,16 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < COLUMN_SAMPLES; k++) {
         let height = bottom + (f32(k) + 0.5) * dz;
         let position = n * (COLUMN_RADIUS_M + height);
-        let weather = sample_weather(g, height, 0.0, mask, layers);
-        let media = sample_media(weather, position, g, 0.0, 0.5, 0.0);
+        let place = still_place(position);
+        let weather = sample_weather(place, height, 0.0, mask, layers);
+        let media = sample_media(weather, place, 0.0, 0.5, 0.0);
         depth += media.extinction * dz;
         atomicAdd(&profile_sums[level * COLUMN_SAMPLES + k], u32(media.extinction * PROFILE_UNIT + 0.5));
     }
     let low_mid = 0.5 * (MIN_LAYER_HEIGHTS.x + MAX_LAYER_HEIGHTS.x);
     let mid_mid = 0.5 * (MIN_LAYER_HEIGHTS.y + MAX_LAYER_HEIGHTS.y);
-    let a = sample_weather(g, low_mid, 0.0, mask, layers).density;
-    let b = sample_weather(g, mid_mid, 0.0, mask, layers).density;
+    let a = sample_weather(still_place(n), low_mid, 0.0, mask, layers).density;
+    let b = sample_weather(still_place(n), mid_mid, 0.0, mask, layers).density;
     if depth >= VISIBLE_DEPTH {
         atomicAdd(&visible_counts[level * 2u], 1u);
     }

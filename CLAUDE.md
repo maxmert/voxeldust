@@ -703,6 +703,16 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B152 (2026-10-28, the owner remote: "Please commit and recommend what's next"): the shadows seen from seven heights
     (C5's far shadow texels read their cover a sun's elevation of arc away — CURED); ONE LOCAL COMMIT of B136–B152, no push;
     B151 KEPT ON THE PICTURES; the window's look stays owed until the owner is at the machine.
+    ★ B153 (2026-10-28, "Do 1 and 2"): THE NEAREST SHADOW TEXEL IS THE PENUMBRA (the star's disc × the layers' bottom ÷ sin e,
+    9 m at 51°; six cascades in one ratio to the horizon, the finest square holding the point, a band between, no pad); THE
+    LIGHT A CLOUD PASSES on the ground and the sea (the two-stream slab less the Beer beam, one source with the clouds' own);
+    THE COVER MAP (the parent, the climate and the storms baked over the eye's cap — the march 23.7 → ~8–13 ms at 50 m);
+    THE DRIFT BY LAW (every scale carried by the climate's lower-branch wind, renewed over its eddy's turnover
+    `(L/U)(l/L)^(2/3)`, two draws turned into each other keeping mean and spread; the shadows re-marched by their own texel).
+    ★ B154 (2026-10-28, "Agree, please proceed"): THE CLOUDS' WATER MEASURED FIRST — the cloud bodies stand at τ 20–50 with
+    cores past 50 and their shadows follow the law class by class (0.39 of sunlit at 20–50), so the adiabatic water law is NOT
+    built now (its premise false; OWED as the law in place of takram's density scale, the tables per body); the motion recorded
+    (a 60× time-lapse, a real-time clip; `VD_CLOUDS_TIME_RATE`); one local commit of B153–B154, no push.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

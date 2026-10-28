@@ -285,3 +285,33 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   squares, a ring where the shadows coarsen (K3's interim "no fade between cascades", now seen); from 1 500 km the far texels
   speckle (the weather and the parent's octaves finer than a texel, point-sampled); the shadowed ground lit by the sky alone
   (dark and blue; the law's diffuse transmission owed, as registered).
+- **2026-10-28, RULING B153 — THE SHADOWS FROM THE GROUND, THE COVER MAP AND THE DRIFT (built headless).** (1) THE NEAREST
+  SHADOW TEXEL IS THE PENUMBRA (`θ·750 m / sin e` from the sky's own star disc: 9 m at 51°, against 116 m), six cascades in one
+  ratio to the horizon, the vendored reader picking the finest square that holds the point's own place across the sun (the
+  2.2 km margin for the layers dropped) with a band to the next; each cascade's weather level by its texel (takram's fixed
+  0/0.5/1 retire). Its four tests (`every_point_lies_in_a_square`, `the_nearest_texel_is_the_penumbra`, the lattice's, the
+  sun's). (2) THE LIGHT A CLOUD PASSES: the ground and the sea under a cloud take the two-stream slab's transmission less the
+  Beer beam as diffuse light from the sky's half (`cloud_diffuse_transmittance` in the vendored reader; the march's slab
+  reflectance now the same function). MEASURED from 330 m: shadowed over sunlit (linear, the region's 5th over 95th
+  percentile) 0.25 → 0.59, the shadow's blue share 0.42 → 0.35 (sunlit 0.31); thick cores stay dark and sharp, thin cloud
+  casts a pale shadow (τ 5 passes ~0.74 of the beam as diffuse) — and the old map's 116 m texels had smeared every thick
+  core's depth over its neighbours (fat, dark shadows). (3) THE COVER MAP (`clouds_cover_map.wgsl`, 1024² half floats per view
+  over the eye's cap: the place's cover and the climate's wind): MEASURED the parent field summed per sample was 20 of the
+  march's 23.7 ms (the noise switched off: 3.9 ms); with the map the march 23.7 → 8–13 ms at 50 m and 23 → 3–17 ms at 8 km
+  (with the field in view), the frame's GPU at 50 m 76 → ~30 ms; the still field through the map against the direct one:
+  0.6 levels mean. The climate texture carries the wind (half floats; `half_bits` tested). (4) THE DRIFT (`drift_now`: the
+  turnover law, two draws a scale; `VD_CLOUDS_SECONDS` a bench's held second; three tests): from 8.4 km the field shifts and
+  its small clouds re-form within ten minutes, an hour on it has thinned and turned. The drifting field is another
+  realization of the parent than the still one (new draws): the B152 stand now stands under clear sky, and the series was
+  shot at a stand cast from 1 500 km at the bench's second. Bench views 10 (no cloud, shadows kept), 11 (every cascade every
+  frame), 12 (the field still). REGISTERED: the shadows pale under thin clouds — the law at takram's density scale (many
+  cumulus τ 5–10 along the beam; Earth's 20–100 by their liquid water): the clouds' water by the adiabatic law owed; the
+  motion's continuity (the shadows' re-marches, the map's bakes) judged in frames, not yet in a recorded flight; a faint
+  diagonal streak on cloud tops from 3 km, present before the drift.
+- **2026-10-28, RULING B154 — THE CLOUDS' WATER MEASURED FIRST (corrects B153's "pale under thin clouds").** The bench's view
+  13 (`VD_CLOUDS_DEBUG=13`: the ground coloured by the optical depth along the beam over it) at the stand under the cloud mass,
+  from 600 m and 3.4 km: of the shadowed ground 12–13 % under τ 2, 19–24 % at 2–5, 9–17 % at 5–10, 10–17 % at 10–20, 32–37 % at
+  20–50, 5 % past 50 — cloud bodies at Earth's cumulus depths, thin only at their margins. Shadowed over sunlit by class (600 m,
+  the clouds hidden): 0.87, 0.78, 0.69, 0.52, 0.39, 0.32 — the two-stream slab's 0.36–0.45 at τ 20–50. So the adiabatic water
+  law is not built now (it would swap takram's 0.2 m⁻¹ top for the law's ~0.16 at a 650 m layer's top under maritime droplets,
+  at the price of tables per body); it stays owed for its own sake. The motion recorded headless (`VD_CLOUDS_TIME_RATE`).

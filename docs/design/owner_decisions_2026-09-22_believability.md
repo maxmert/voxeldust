@@ -3609,3 +3609,50 @@ IS KEPT ON THE PICTURES; the window's look (B142's gates and the owner's look) s
 
 **Example.** The commit carries the shadows' fix and the bench's view `VD_CLOUDS_DEBUG=10`; nothing has been judged in the
 window yet.
+
+## B153 (2026-10-28) — THE SHADOWS FROM THE GROUND, AND THE CLOUDS MOVE
+
+**Context.** The shadows seen from seven heights (B152) left, from the ground, two faults: the shadows near the eye soft
+(the nearest cascade's texel 116 m against a cumulus shadow's 10–20 m edge) and a shaded ground lit by the sky alone (dark
+and blue, where the two-stream law passes a cloud's diffuse light to the ground); and the clouds stood still on the planet
+(C5's parent field had no time). MEASURED on the way: the parent field, summed per sample, was 20 of the cloud march's
+23.7 ms. The owner, away from the machine: **"Do 1 and 2"** (1: the shadows from the ground; 2: the clouds move).
+
+**Ruling.** (1) THE NEAREST SHADOW TEXEL IS THE PENUMBRA — the star's disc (the sky's own, the eye's distance) over the
+light's path from the shadowing layers' bottom, `θ·750 m / sin e` (9 m at 51°) — and at least half the eye's height; SIX
+cascades of 512² in one ratio to the horizon over the clouds' tops; the reader takes the finest square holding the point's
+own place across the sun (no margin for the layers, which had made the 116 m) with a band where the next takes over (no
+ring); each cascade's weather level by its texel. (2) THE LIGHT A CLOUD PASSES: the ground and the sea under a cloud take
+the slab's two-stream transmission less the Beer beam, as diffuse light from the sky's half over the surface — the same law
+as the clouds' own light, one source in the vendored reader (`cloud_slab_reflectance`). (3) THE COVER MAP: the place's cover
+(the climate's through the parent field, under the storms) and the climate's wind baked over the eye's visible cap (1024²,
+0.6 km texels from the ground) and read in one fetch; baked again when the eye, a storm or the drift moves it on, read along
+the wind between bakes. (4) THE DRIFT, BY LAW: every scale stands on the air, carried by the climate's lower-branch wind,
+and renews itself over its eddy's turnover `T(l) = (L/U)·(l/L)^(2/3)` (the parent's own H = 1/3; the size law's break turning
+over at the body's mean wind — named): two independent draws a scale, each carried since its birth, turned into each other
+by `(cos θ, sin θ)` so the field's mean and spread hold at every instant; the parent's octaves in the bake, the weather tile,
+the shape and the detail noise per sample; on the universe's clock every client shares. Each shadow cascade is marched
+again when the fastest wind has carried the clouds an eighth of its own texel since its own march.
+
+**Example.** From 8 km the cumulus field shifts and its small clouds re-form within ten minutes; an hour on the field has
+thinned and turned; from the ground a thick cloud's shadow is sharp-edged and a thin one's pale.
+
+## B154 (2026-10-28) — THE CLOUDS' WATER MEASURED FIRST; THE MOTION RECORDED; ONE COMMIT
+
+**Context.** After B153 the shadows under some clouds read pale, and the clouds' water by the adiabatic law was recommended to
+thicken them, with a recorded flight under the moving field and a commit. The owner: **"Agree, please proceed"**. MEASURED
+first (the bench's view 13, the ground coloured by the clouds' optical depth along the beam over it, from 600 m and 3.4 km at
+a stand under a cloud mass): the cloud bodies stand at τ 20–50 (37 % of the shadowed ground) with cores past 50, only their
+margins thin (2–5); and the shadows follow the law class by class — shadowed over sunlit 0.32 past τ 50, 0.39 at 20–50, 0.52
+at 10–20, 0.69–0.87 under the thin margins (the law's 0.36–0.45 at 20–50). The pale shadows of B153's first stand were thin
+cloud; the clouds are as thick as Earth's cumulus.
+
+**Ruling.** (1) THE CLOUDS' WATER BY THE ADIABATIC LAW IS NOT BUILT NOW — its premise (clouds too thin) measured false; it stays
+OWED as the law in place of takram's density scale and linear profile (the liquid water rising with the height over the base
+by the body's own air — its surface temperature, pressure and molecular weight are charter words — the extinction from the
+water and the droplets' number; the coverage tables built per body), with the near-identical magnitude measured (0.16 m⁻¹ at a
+650 m layer's top against takram's 0.2). (2) THE MOTION RECORDED headless: a time-lapse at the clouds' clock 60× from 3.4 km
+and a real-time clip from 600 m (`VD_CLOUDS_TIME_RATE`, a bench's rate). (3) ONE LOCAL COMMIT of B153–B154, no push.
+
+**Example.** Under a cumulus a hiker stands in a shadow two fifths as bright as the sunlit ground; under its ragged margin, in
+a pale one.

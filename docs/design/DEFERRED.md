@@ -10215,7 +10215,16 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   the nearest cascade's texel is 116 m against a cumulus shadow's 10–20 m edge: the cascades' count, size or fit, the owner's
   word); THE SECOND CASCADE BLOCKY FROM 150 km (1.2 km texels point-sample ~1 km clouds; the two-state mean begins only at
   the shape's quarter period); THE FAR TEXELS SPECKLE (the weather's and the parent's octaves finer than a texel, point-
-  sampled; a footprint's own mean owed). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
+  sampled; a footprint's own mean owed). ★ B153 (2026-10-28): 🟩 the nearest shadow texel the penumbra (9 m; six cascades in
+  one ratio, the finest square holding the point, a band between — the near softness and the 150 km ring answered); 🟩 the
+  light a cloud passes on the ground and the sea (the two-stream slab less the Beer beam; THE GROUND UNDER A CLOUD above
+  answered); 🟩 THE COVER MAP (the march 23.7 → ~8–13 ms at 50 m); 🟩 THE PARENT'S TIME above answered — THE DRIFT (every
+  scale carried by the climate's lower-branch wind, renewed over its eddy's turnover). 🟥 OWED: THE CLOUDS' WATER BY THE
+  ADIABATIC LAW (B154: measured, the cloud bodies already τ 20–50 with cores past 50 and their shadows by the law class by class;
+  owed as the law in place of takram's density scale and linear profile — the liquid water over the base by the body's own
+  air, the extinction from water and droplet number — with the coverage tables built per body); the drift's season (the record's year-mean wind; each season's owed with the cover's);
+  the motion judged in a recorded flight; the cover map's cap reaches the horizon over the cloud tops, so the last shadow
+  cascade's corners read the field directly (slow, correct). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
   multiplies the planet's clear sky by Field & Wood 2007's published cyclone composite (MODIS, 1 500 storms; a NAMED Earth
   calibration of the storm's cloud's shape, scaled by the storm's own radius, its storm-track background split off) to the
   power of its strength; one field for the march and the shadow map; the weather book on the render snapshot, the storms

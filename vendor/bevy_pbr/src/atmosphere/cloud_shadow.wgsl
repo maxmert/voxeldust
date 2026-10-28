@@ -4,51 +4,36 @@
 
 // VOXELDUST PATCH (the clouds' shadow, 2026-10-26; ruling B132): the clouds' optical depth toward the sun over a point,
 // read from their Beer shadow map (takram's three-clouds, MIT, © 2024 Shota Matsuda — `readShadowOpticalDepth`). The
-// cascades are concentric squares round the eye's foot, each holding every point within its split of the foot along the
-// ground at any height of the eye, so the cascade is chosen by that distance (takram chooses by the view's depth over squares
-// fitted to the view's frustum, which every turn of the head moves). `p` and `eye` planet-centred in render axes, metres; `offset` the metres toward the sun already
-// marched by the caller. Nought with no map, past the map, or where the map's top is behind the point.
+// cascades are concentric squares round the eye's foot on the plane across the sun, finest first. `p` planet-centred in
+// render axes, metres; `offset` the metres toward the sun already marched by the caller. Nought with no map, past the map,
+// or where the map's top is behind the point.
 fn cloud_shadow_optical_depth(
     shadow: CloudShadow,
     map: texture_2d_array<f32>,
     map_sampler: sampler,
     p: vec3<f32>,
-    eye: vec3<f32>,
     offset: f32,
 ) -> f32 {
-    return cloud_shadow_column(shadow, map, map_sampler, p, eye, offset).x;
+    return cloud_shadow_column(shadow, map, map_sampler, p, offset).x;
 }
 
-// VOXELDUST PATCH (ruling B151, 2026-10-28): the same reading and, beside it, the whole column's optical depth along the line
-// toward the sun at the point's texel (the map's largest depth and its tail) — the slab the two-stream law lights the cloud by.
+// VOXELDUST PATCH (ruling B153, 2026-10-28): the share of a cascade's half width where the next, coarser cascade takes over
+// smoothly — no ring where the shadows coarsen.
+const CLOUD_SHADOW_BAND: f32 = 0.2;
+
+// VOXELDUST PATCH (ruling B151, 2026-10-28; its cascade by ruling B153): the same reading and, beside it, the whole column's
+// optical depth along the line toward the sun at the point's texel (the map's largest depth and its tail) — the slab the
+// two-stream law lights the cloud by. THE CASCADE is the finest whose square holds the point's own place on the plane across
+// the sun (its line toward the sun is all a texel holds), so a square needs no margin for the layers over its ground; in the
+// outer band of a square the next one takes over smoothly.
 fn cloud_shadow_column(
     shadow: CloudShadow,
     map: texture_2d_array<f32>,
     map_sampler: sampler,
     p: vec3<f32>,
-    eye: vec3<f32>,
     offset: f32,
 ) -> vec2<f32> {
     if shadow.count == 0u {
-        return vec2<f32>(0.0);
-    }
-    // The point's distance from the eye's foot along the ground: its offset from the eye less its part along the eye's up.
-    let up = normalize(eye);
-    let from_eye = p - eye;
-    let distance = length(from_eye - up * dot(from_eye, up));
-    if distance >= shadow.splits[shadow.count - 1u] {
-        return vec2<f32>(0.0);
-    }
-    var cascade = 0u;
-    for (var i = 0u; i + 1u < shadow.count; i++) {
-        if distance >= shadow.splits[i] {
-            cascade = i + 1u;
-        }
-    }
-    let square = shadow.cascades[cascade];
-    let d = p - square.xyz;
-    let uv = vec2<f32>(dot(d, shadow.right.xyz), -dot(d, shadow.up.xyz)) / (2.0 * square.w) + 0.5;
-    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return vec2<f32>(0.0);
     }
     // The map's rays began where the shadowing layers' top meets the line toward the sun.
@@ -62,9 +47,71 @@ fn cloud_shadow_column(
     if to_top <= 0.0 {
         return vec2<f32>(0.0);
     }
-    // r: the front's distance from the top, KILOMETRES (a low sun's front past 65 km stays inside a half float); g: the mean
-    // extinction; b: the largest optical depth; a: its tail.
+    // The finest square holding the point, half a texel inside its edge (the bilinear read stays within it).
+    let inner = 0.5 - 0.5 / f32(textureDimensions(map).x);
+    var cascade = shadow.count;
+    var q = vec2<f32>(0.0);
+    for (var i = 0u; i < shadow.count; i++) {
+        let square = shadow.cascades[i];
+        let d = p - square.xyz;
+        q = vec2<f32>(dot(d, shadow.right.xyz), -dot(d, shadow.up.xyz)) / (2.0 * square.w);
+        if max(abs(q.x), abs(q.y)) < inner {
+            cascade = i;
+            break;
+        }
+    }
+    if cascade == shadow.count {
+        return vec2<f32>(0.0);
+    }
+    let here = cloud_shadow_texel(map, map_sampler, q + 0.5, cascade, to_top, offset);
+    let edge = max(abs(q.x), abs(q.y)) / inner;
+    let next = smoothstep(1.0 - CLOUD_SHADOW_BAND, 1.0, edge);
+    if next <= 0.0 || cascade + 1u >= shadow.count {
+        return here;
+    }
+    let square = shadow.cascades[cascade + 1u];
+    let d = p - square.xyz;
+    let q_next = vec2<f32>(dot(d, shadow.right.xyz), -dot(d, shadow.up.xyz)) / (2.0 * square.w);
+    let there = cloud_shadow_texel(map, map_sampler, q_next + 0.5, cascade + 1u, to_top, offset);
+    return mix(here, there, next);
+}
+
+// One cascade's reading at `uv`: the depth beyond the point and the whole column. r: the front's distance from the top,
+// KILOMETRES (a low sun's front past 65 km stays inside a half float); g: the mean extinction; b: the largest optical depth;
+// a: its tail.
+fn cloud_shadow_texel(
+    map: texture_2d_array<f32>,
+    map_sampler: sampler,
+    uv: vec2<f32>,
+    cascade: u32,
+    to_top: f32,
+    offset: f32,
+) -> vec2<f32> {
     let texel = textureSampleLevel(map, map_sampler, uv, cascade, 0.0);
     let to_front = max(0.0, to_top - offset - texel.r * 1000.0);
     return vec2<f32>(min(texel.b + texel.a, texel.g * to_front), texel.b + texel.a);
+}
+
+// VOXELDUST PATCH (rulings B151, B153, 2026-10-28): THE CLOUD SLAB'S LAW, one source for the clouds' own light and the
+// ground's under them. A cloud column is a conservative plane-parallel slab of water droplets (`g` 0.85, Hansen & Travis
+// 1974) under the δ-Eddington two-stream solution (Meador & Weaver 1980, the Eddington case; Joseph, Wiscombe & Weinman
+// 1976's δ scaling, the forward peak `g²` left in the beam).
+const CLOUD_DROPLET_G: f32 = 0.85;
+
+// The slab's reflectance (its whole flux back up, a share of the beam's) for a column `column` deep along the beam (optical,
+// unscaled) under a sun `mu0` over the local up.
+fn cloud_slab_reflectance(column: f32, mu0: f32) -> f32 {
+    let f = CLOUD_DROPLET_G * CLOUD_DROPLET_G;
+    let g_d = CLOUD_DROPLET_G / (1.0 + CLOUD_DROPLET_G);
+    let gamma = 0.75 * (1.0 - g_d);
+    let gamma3 = (2.0 - 3.0 * g_d * mu0) / 4.0;
+    let tau = (1.0 - f) * column * mu0;
+    return (gamma * tau + (gamma3 - gamma * mu0) * (1.0 - exp(-(1.0 - f) * column))) / (1.0 + gamma * tau);
+}
+
+// ★ THE LIGHT A CLOUD PASSES TO THE GROUND AS DIFFUSE LIGHT (ruling B153), a share of the beam's flux: the slab's whole
+// transmission (one less its reflectance — a conservative slab absorbs nothing) less the Beer beam the shadow already keeps
+// (`e^−column`, the forward peak with it). Nought with no cloud; at τ 30 overhead about a quarter of the sun.
+fn cloud_diffuse_transmittance(column: f32, mu0: f32) -> f32 {
+    return max(1.0 - cloud_slab_reflectance(column, mu0) - exp(-column), 0.0);
 }

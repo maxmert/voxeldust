@@ -63,7 +63,9 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 /// ★ THE BENCH'S DEBUG VIEW (`VD_CLOUDS_DEBUG=n`): one term of the march drawn as grey (1 the shadow map's optical depth
 /// at the first cloud, 2 the march's toward the sun, 3 the far field's weight, 4 its cover, 5 the weather's level, 6 the
 /// march's opacity, 7 its luminance, 8 the extinction); 9 the picture with the near march alone, 10 the picture with no
-/// cloud and their shadows kept; read once at start.
+/// cloud and their shadows kept, 11 the picture with every shadow cascade marched every frame (the map's whole cost), 12 the
+/// picture with the field standing still (no drift), 13 the ground coloured by the clouds' optical depth along the beam over it
+/// (blue under 2, cyan to 5, green to 10, yellow to 20, orange to 50, red past); read once at start.
 static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     std::env::var("VD_CLOUDS_DEBUG")
         .ok()
@@ -117,28 +119,24 @@ const SKY_TABLE_HEIGHTS: u32 = 9;
 const COVER_STEPS: u32 = 256;
 const COVER_BINS: u32 = 256;
 
-/// ★ TAKRAM'S SHADOW DEFAULTS (`qualityPresets`' `shadow`, `CloudsEffect`'s `splitLambda`, `CloudLayers.DEFAULT`): three
-/// cascades of 512², split between even and logarithmic by λ 0.6, the low and middle layers shadowing between 750 and
-/// 2 200 m.
-const SHADOW_CASCADES: u32 = 3;
+/// ★ THE SHADOW MAP (takram's `qualityPresets`' `shadow` and `CloudLayers.DEFAULT`: squares of 512², the low and middle
+/// layers shadowing between 750 and 2 200 m; ruling B153: SIX cascades, finest first, in place of their three).
+const SHADOW_CASCADES: u32 = 6;
 const SHADOW_MAP_SIZE: u32 = 512;
-const SHADOW_SPLIT_LAMBDA: f64 = 0.6;
 const SHADOW_BOTTOM_HEIGHT: f32 = 750.0;
 const SHADOW_TOP_HEIGHT: f32 = 2200.0;
-/// The map's far end, metres from the eye: the clouds' own reach (takram's `maxRayDistance`, the march's
-/// `MAX_RAY_DISTANCE`; their map ends at the camera's far plane, which ours does not have).
+/// The map's least far end, metres from the eye: the clouds' own reach (takram's `maxRayDistance`, the march's
+/// `MAX_RAY_DISTANCE`).
 const SHADOW_FAR_M: f64 = 2.0e5;
-/// The splits' near end. takram reads the camera's near plane; ours is derived from what is drawn each frame, and a split
-/// that moved with it would move every square. At λ 0.6 the logarithmic term is under a thousandth of each split for any
-/// near plane under a few metres, so a metre stands for all of them.
-const SHADOW_NEAR_M: f64 = 1.0;
-/// ★ THE SPLITS BY THE EYE'S HEIGHT (ruling B133: the clouds' shadows at every height). A pixel's footprint on the ground at
-/// a distance `d` from the eye's foot grows as `(h² + d²)/h` for an eye `h` high, so the nearest cascade reaches at least
-/// half the height and the next twice it (a texel then spans about two pixels' footprint at the cascade's edge, as on the
-/// ground), and the last at least the horizon over the clouds' tops (every cloud the eye sees). Each split is rounded up
-/// to a step of a quarter octave, so the squares hold still while the eye climbs within a step.
+/// ★ THE SPLITS (ruling B153; B133: the clouds' shadows at every height). The nearest cascade's texel is THE PENUMBRA — a
+/// cloud's shadow edge on the ground is blurred by the star's disc over the light's path from the shadowing layers' bottom
+/// to the sea's level, `θ·bottom/sin e` (9 m under the home planet's star at 51°), so the map draws the edge as sharp as
+/// the sky makes it and no sharper; it reaches at least half the eye's height (a pixel's footprint at the foot grows with
+/// the height). The last reaches the horizon over the clouds' tops (every cloud the eye sees), and the cascades between
+/// stand in one ratio, so each texel grows with its distance as a pixel's footprint does. Each split is rounded up to a step
+/// of a quarter octave, so the squares hold still while the eye climbs within a step. (takram split between even and
+/// logarithmic by λ 0.6 from the camera's near plane: from the ground, 116 m texels round the eye's feet.)
 const SHADOW_NEAR_HEIGHTS: f64 = 0.5;
-const SHADOW_MID_HEIGHTS: f64 = 2.0;
 const SHADOW_SPLIT_STEPS_AN_OCTAVE: f64 = 4.0;
 /// The cloud shell's top (`clouds_media.wgsl`'s `MAX_HEIGHT`): the last cascade reaches the horizon over it.
 const CLOUD_TOP_M: f64 = 8000.0;
@@ -147,6 +145,171 @@ const CLOUD_TOP_M: f64 = 8000.0;
 /// elevation `e`); the elevation's sine is held at least this (a sun at the horizon casts no shadow worth a re-march).
 const SHADOW_SUN_TEXELS: f64 = 0.125;
 const SHADOW_LOW_SUN_SIN: f64 = 0.05;
+/// ★ THE DRIFT'S TOLERANCE FOR THE SHADOWS (ruling B153): a cascade is marched again when the fastest wind has carried the
+/// clouds an eighth of its texel since its own march (the sun's rule, [`SHADOW_SUN_TEXELS`], for the clouds' motion).
+const SHADOW_DRIFT_TEXELS: f64 = 0.125;
+
+/// ★ THE COVER MAP (ruling B153; `clouds_cover_map.wgsl`): a square of half floats a side over the eye's visible cap — from
+/// the ground a texel of 0.6 km, a twentieth of the parent field's finest cells.
+const COVER_MAP_SIZE: u32 = 1024;
+/// It is baked again when the eye's foot has moved an eighth of its texel, its reach has changed step, the fastest wind has
+/// carried the cover a texel since the bake (the readers follow the wind in between), a storm has moved an eighth of a
+/// texel, or the climate's record changed.
+const COVER_MAP_EYE_TEXELS: f64 = 0.125;
+const COVER_MAP_DRIFT_TEXELS: f64 = 1.0;
+
+/// ★ THE EDDIES' TURNOVER (ruling B153): an eddy of size `l` turns over in `l / δu(l)`, its speed `δu(l) = U·(l/L)^H` — the
+/// parent field's own exponent (H = 1/3, Kolmogorov's: the same law that sets the field's spectrum sets its eddies'
+/// speeds), the size law's break `L` turning over at the body's mean wind `U` (the largest eddies at the mean flow's own
+/// speed; named). The home planet's 6 m/s: the break turns over in three days, the parent's 12.5 km cells in three hours, a
+/// cumulus's 3.3 km shape in an hour, its 170 m detail in ten minutes.
+const DRIFT_PARENT_H: f64 = 1.0 / 3.0;
+const DRIFT_BREAK_M: f64 = 1.5e6;
+/// The parent's octaves the drift states (the media's `PARENT_MAX_OCTAVES`).
+const DRIFT_PARENT_OCTAVES: usize = 16;
+/// The tile's sizes (the media's): the weather tile repeats every hundredth of a face's quarter turn and holds eight cells, the
+/// shape and the detail noise repeat every `1/repeat` metres.
+const DRIFT_WEATHER_REPEAT: f64 = 100.0;
+const DRIFT_TILE_CELLS: f64 = 8.0;
+const DRIFT_SHAPE_M: f64 = 1.0 / 3.0e-4;
+const DRIFT_DETAIL_M: f64 = 1.0 / 6.0e-3;
+
+/// The turnover of an eddy `size_m` across under a mean wind `wind_ms`, seconds ([`DRIFT_PARENT_H`]).
+fn turnover_s(size_m: f64, wind_ms: f64) -> f64 {
+    DRIFT_BREAK_M / wind_ms * (size_m / DRIFT_BREAK_M).powf(1.0 - DRIFT_PARENT_H)
+}
+
+/// The drift's statement on the card: `CloudsDrift` in `clouds_media.wgsl`.
+#[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
+struct DriftPair {
+    /// The turn's cosine and sine, and the two draws' ages, seconds.
+    turn: Vec4,
+    /// Each draw's own offset (xyz, in its field's units).
+    a: Vec4,
+    b: Vec4,
+}
+
+#[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
+struct CloudsDrift {
+    parent: [DriftPair; DRIFT_PARENT_OCTAVES],
+    weather: DriftPair,
+    shape: DriftPair,
+    detail: DriftPair,
+}
+
+/// A draw's offset: three fractions of `span` from the draw's own number (`field`, `octave`, `draw`), splitmix64's.
+fn draw_offset(field: u64, octave: u64, draw: i64, span: f64) -> Vec4 {
+    let mut x = (field << 56) ^ (octave << 48) ^ (draw as u64);
+    let mut next = || {
+        x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    Vec4::new(
+        (next() * span) as f32,
+        (next() * span) as f32,
+        (next() * span) as f32,
+        0.0,
+    )
+}
+
+/// ★ ONE SCALE'S TWO DRAWS at `seconds` (universe seconds) for a turnover `period`: the draw born a period before the current
+/// one fades as the next grows, `(cos θ, sin θ)` with `θ` a quarter turn over a period, each carried since its own birth.
+fn drift_pair(seconds: f64, period: f64, field: u64, octave: u64, span: f64) -> DriftPair {
+    let s = seconds / period;
+    let n = s.floor();
+    let frac = s - n;
+    let theta = std::f64::consts::FRAC_PI_2 * frac;
+    DriftPair {
+        turn: Vec4::new(
+            theta.cos() as f32,
+            theta.sin() as f32,
+            ((frac + 1.0) * period) as f32,
+            (frac * period) as f32,
+        ),
+        a: draw_offset(field, octave, n as i64, span),
+        b: draw_offset(field, octave, n as i64 + 1, span),
+    }
+}
+
+/// ★ THE DRIFT AT `seconds` (ruling B153) on a body of `radius_m` under a mean wind `wind_ms`; the field standing still (one
+/// draw of each, the parent's octaves at their still offsets) with no time or no wind.
+fn drift_now(seconds: Option<f64>, wind_ms: f64, radius_m: f64) -> CloudsDrift {
+    let still = DriftPair {
+        turn: Vec4::new(1.0, 0.0, 0.0, 0.0),
+        ..default()
+    };
+    let mut drift = CloudsDrift {
+        parent: std::array::from_fn(|k| DriftPair {
+            a: (Vec3::new(17.31, 31.73, 7.13) * (k + 1) as f32).extend(0.0),
+            ..still
+        }),
+        weather: still,
+        shape: still,
+        detail: still,
+    };
+    let Some(seconds) = seconds.filter(|_| wind_ms > 0.0) else {
+        return drift;
+    };
+    for (k, pair) in drift.parent.iter_mut().enumerate() {
+        let size = DRIFT_BREAK_M / 2f64.powi(k as i32);
+        *pair = drift_pair(seconds, turnover_s(size, wind_ms), 0, k as u64, 1000.0);
+    }
+    let cells = std::f64::consts::FRAC_PI_2 * radius_m / DRIFT_WEATHER_REPEAT / DRIFT_TILE_CELLS;
+    let tile = std::f64::consts::FRAC_PI_2 * radius_m / DRIFT_WEATHER_REPEAT;
+    drift.weather = drift_pair(seconds, turnover_s(cells, wind_ms), 1, 0, tile);
+    drift.shape = drift_pair(
+        seconds,
+        turnover_s(DRIFT_SHAPE_M, wind_ms),
+        2,
+        0,
+        DRIFT_SHAPE_M,
+    );
+    drift.detail = drift_pair(
+        seconds,
+        turnover_s(DRIFT_DETAIL_M, wind_ms),
+        3,
+        0,
+        DRIFT_DETAIL_M,
+    );
+    drift
+}
+
+/// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wgsl`.
+#[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
+struct CoverMapUniform {
+    centre: Vec4,
+    east: Vec4,
+    north: Vec4,
+    /// The cap's angular radius, the seconds since the bake, one once baked, the body's radius.
+    reach: Vec4,
+}
+
+/// What a view's cover map was last baked for: its centre (the eye's foot, a unit vector in the planet's frame), its reach
+/// (radians), the second, the storms and the climate's record.
+#[derive(Clone, Debug, PartialEq)]
+struct CoverBake {
+    centre: DVec3,
+    reach: f64,
+    seconds: f64,
+    storms: Vec<GpuStorm>,
+    record: Option<usize>,
+}
+
+/// ★ THE CAP'S REACH, radians: the horizon over the clouds' tops from an eye `height_m` over a body of `radius_m` (every cloud
+/// the eye sees, as the last shadow cascade's), at least [`SHADOW_FAR_M`], rounded up to a quarter octave.
+fn cover_map_reach(height_m: f64, radius_m: f64) -> f64 {
+    let h = height_m.max(0.0);
+    let horizon =
+        ((2.0 * radius_m * h).sqrt() + (2.0 * radius_m * CLOUD_TOP_M).sqrt()).max(SHADOW_FAR_M);
+    (horizon.log2() * SHADOW_SPLIT_STEPS_AN_OCTAVE)
+        .ceil()
+        .exp2()
+        .powf(1.0 / SHADOW_SPLIT_STEPS_AN_OCTAVE)
+        / radius_m
+}
 
 /// ★ THE PLANET'S TURN FOR THE CLOUDS: the turn from render space into the frame of the planet whose air the sky draws (its
 /// drawn placement's facing, inverted), so the weather and the volumes stand on the planet; `None` with no such realm drawn.
@@ -164,6 +327,11 @@ pub(crate) struct CloudFrame {
     /// ★ THE SKY'S BODY'S STORMS (ruling B147 item 3, WP3): its storm systems as the weather book draws them at this
     /// frame's instant (one statement back), on the card's record.
     storms: Vec<GpuStorm>,
+    /// ★ THE STAR'S DISC across the eye's sky, radians (the sky's own: the star's luminosity over the eye's distance): the
+    /// shadows' penumbra (ruling B153); `None` with no star lighting the eye, and then no map.
+    sun_disk: Option<f32>,
+    /// ★ THE CLOUDS' SECOND (ruling B153): the universe's second this frame, the drift's clock; `None` before a snapshot.
+    seconds: Option<f64>,
 }
 
 /// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wgsl`): its centre's unit direction in the planet's frame, its
@@ -233,6 +401,7 @@ impl Plugin for CloudsPlugin {
         embedded_asset!(app, "clouds_shadow.wgsl");
         embedded_asset!(app, "clouds_sky.wgsl");
         embedded_asset!(app, "clouds_cover.wgsl");
+        embedded_asset!(app, "clouds_cover_map.wgsl");
         bevy::shader::load_shader_library!(app, "clouds_media.wgsl");
         app.init_resource::<CloudFrame>()
             .add_plugins(ExtractResourcePlugin::<CloudFrame>::default());
@@ -275,6 +444,8 @@ pub(crate) fn publish_cloud_frame(
     };
     frame.climate = terrain.sky_climate();
     frame.storms = storms_of(&terrain);
+    frame.sun_disk = terrain.sun_disk;
+    frame.seconds = terrain.cloud_seconds;
     let now = terrain.sky_placement();
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
@@ -442,6 +613,8 @@ struct CloudsPipeline {
     parent_layout: BindGroupLayoutDescriptor,
     parent_sample: CachedComputePipelineId,
     parent_table: CachedComputePipelineId,
+    cover_map_layout: BindGroupLayoutDescriptor,
+    cover_map: CachedComputePipelineId,
     composite_shader: Handle<Shader>,
     fullscreen: VertexState,
     textures: CloudTextures,
@@ -488,91 +661,102 @@ fn init_clouds(
             ),
         ),
     );
-    // The air's own bindings at the air's own numbers (`bevy_pbr::atmosphere::bindings`), then the march's.
-    let march_layout = BindGroupLayoutDescriptor::new(
-        "vd_clouds_march_layout",
-        &BindGroupLayoutEntries::with_indices(
-            ShaderStages::COMPUTE,
+    // The air's own bindings at the air's own numbers (`bevy_pbr::atmosphere::bindings`), then the march's (past the
+    // builder's thirty-two, the cover map's and the drift's apart).
+    let mut march_entries = BindGroupLayoutEntries::with_indices(
+        ShaderStages::COMPUTE,
+        (
+            (0, uniform_buffer::<GpuAtmosphere>(true)),
+            (1, uniform_buffer::<GpuAtmosphereSettings>(true)),
+            (3, uniform_buffer::<bevy::render::view::ViewUniform>(true)),
+            (4, uniform_buffer::<GpuLights>(true)),
+            (5, texture_2d(TextureSampleType::Float { filterable: true })),
+            (6, texture_2d(TextureSampleType::Float { filterable: true })),
+            (7, sampler(SamplerBindingType::Filtering)),
+            (8, texture_2d(TextureSampleType::Float { filterable: true })),
+            (9, texture_2d(TextureSampleType::Float { filterable: true })),
+            (12, sampler(SamplerBindingType::Filtering)),
+            (20, uniform_buffer::<CloudsUniform>(false)),
             (
-                (0, uniform_buffer::<GpuAtmosphere>(true)),
-                (1, uniform_buffer::<GpuAtmosphereSettings>(true)),
-                (3, uniform_buffer::<bevy::render::view::ViewUniform>(true)),
-                (4, uniform_buffer::<GpuLights>(true)),
-                (5, texture_2d(TextureSampleType::Float { filterable: true })),
-                (6, texture_2d(TextureSampleType::Float { filterable: true })),
-                (7, sampler(SamplerBindingType::Filtering)),
-                (8, texture_2d(TextureSampleType::Float { filterable: true })),
-                (9, texture_2d(TextureSampleType::Float { filterable: true })),
-                (12, sampler(SamplerBindingType::Filtering)),
-                (20, uniform_buffer::<CloudsUniform>(false)),
-                (
-                    21,
-                    texture_3d(TextureSampleType::Float { filterable: true }),
-                ),
-                (22, sampler(SamplerBindingType::Filtering)),
-                (23, texture_depth_2d()),
-                (
-                    24,
-                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
-                ),
-                (
-                    25,
-                    texture_3d(TextureSampleType::Float { filterable: true }),
-                ),
-                (
-                    26,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (
-                    27,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (
-                    28,
-                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
-                ),
-                (
-                    29,
-                    texture_2d_array(TextureSampleType::Float { filterable: true }),
-                ),
-                (30, uniform_buffer::<CloudShadowUniform>(false)),
-                (
-                    31,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (
-                    33,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (34, sampler(SamplerBindingType::Filtering)),
-                (
-                    35,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (36, storage_buffer_read_only_sized(false, None)),
-                (
-                    37,
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                ),
-                (
-                    38,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                ),
-                (
-                    39,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                ),
-                (
-                    50,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                ),
-                (
-                    47,
-                    texture_2d(TextureSampleType::Float { filterable: false }),
-                ),
+                21,
+                texture_3d(TextureSampleType::Float { filterable: true }),
+            ),
+            (22, sampler(SamplerBindingType::Filtering)),
+            (23, texture_depth_2d()),
+            (
+                24,
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+            ),
+            (
+                25,
+                texture_3d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                26,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                27,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                28,
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+            ),
+            (
+                29,
+                texture_2d_array(TextureSampleType::Float { filterable: true }),
+            ),
+            (30, uniform_buffer::<CloudShadowUniform>(false)),
+            (
+                31,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                33,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (34, sampler(SamplerBindingType::Filtering)),
+            (
+                35,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (36, storage_buffer_read_only_sized(false, None)),
+            (
+                37,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                38,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
+            (
+                39,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
+            (
+                50,
+                texture_2d(TextureSampleType::Float { filterable: false }),
+            ),
+            (
+                47,
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
-    );
+    )
+    .to_vec();
+    march_entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
+        ShaderStages::COMPUTE,
+        (
+            (
+                52,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (53, uniform_buffer::<CoverMapUniform>(false)),
+            (54, uniform_buffer::<CloudsDrift>(false)),
+        ),
+    ));
+    let march_layout = BindGroupLayoutDescriptor::new("vd_clouds_march_layout", &march_entries);
     // The sky table's pass: the air's own bindings at the air's own numbers, then the table.
     let sky_layout = BindGroupLayoutDescriptor::new(
         "vd_clouds_sky_layout",
@@ -653,6 +837,12 @@ fn init_clouds(
                     50,
                     texture_2d(TextureSampleType::Float { filterable: false }),
                 ),
+                (
+                    52,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (53, uniform_buffer::<CoverMapUniform>(false)),
+                (54, uniform_buffer::<CloudsDrift>(false)),
             ),
         ),
     );
@@ -744,6 +934,10 @@ fn init_clouds(
                     42,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 ),
+                (
+                    25,
+                    texture_3d(TextureSampleType::Float { filterable: true }),
+                ),
             ),
         ),
     );
@@ -824,6 +1018,43 @@ fn init_clouds(
             ..default()
         })
     };
+    // ★ THE COVER MAP'S BAKE (ruling B153): the climate, the storms, the parent's table, the map's statement, the drift, the map.
+    let cover_map_layout = BindGroupLayoutDescriptor::new(
+        "vd_clouds_cover_map_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (
+                    33,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (34, sampler(SamplerBindingType::Filtering)),
+                (36, storage_buffer_read_only_sized(false, None)),
+                (
+                    37,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    50,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                ),
+                (53, uniform_buffer::<CoverMapUniform>(false)),
+                (54, uniform_buffer::<CloudsDrift>(false)),
+                (
+                    55,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                ),
+            ),
+        ),
+    );
+    let cover_map = cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("vd_clouds_cover_map".into()),
+        layout: vec![cover_map_layout.clone()],
+        shader_defs: cover_defs(),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_cover_map.wgsl"),
+        entry_point: Some("bake_cover_map".into()),
+        ..default()
+    });
     let parent_sample = parent_pass("parent_sample");
     let parent_table = parent_pass("parent_table");
     let parent_samples = device.create_buffer_with_data(&BufferInitDescriptor {
@@ -904,7 +1135,8 @@ fn init_clouds(
         label: Some("vd_clouds_shape_mean"),
         size: Extent3d {
             width: SHAPE_MEAN_STEPS,
-            height: 1,
+            // The table, and (ruling B153) the noises' own means in its second row.
+            height: 2,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -1033,6 +1265,8 @@ fn init_clouds(
         parent_layout,
         parent_sample,
         parent_table,
+        cover_map_layout,
+        cover_map,
         composite_shader: load_embedded_asset!(assets.as_ref(), "clouds_composite.wgsl"),
         fullscreen: fullscreen.to_vertex_state(),
         textures: CloudTextures {
@@ -1121,19 +1355,25 @@ impl SpecializedRenderPipeline for CloudsPipeline {
     }
 }
 
-/// ★ THE SPLITS, metres of ground from the eye's foot: takram's practical split (Zhang et al.'s parallel-split shadow maps,
-/// GPU Gems 3 ch. 10) from [`SHADOW_NEAR_M`] to [`SHADOW_FAR_M`], widened by the eye's height `height_m` over a body of
-/// radius `radius_m` ([`SHADOW_NEAR_HEIGHTS`]) and rounded up to a quarter octave.
-fn shadow_splits(height_m: f64, radius_m: f64) -> [f64; SHADOW_CASCADES as usize] {
-    let (near, far) = (SHADOW_NEAR_M, SHADOW_FAR_M);
+/// ★ THE PENUMBRA (ruling B153), metres: a star's disc `disc_rad` across (its angular diameter) blurs a cloud's shadow edge
+/// over the light's path from the shadowing layers' bottom to the sea's level under a sun `sin_e` over the horizon (held at
+/// least [`SHADOW_LOW_SUN_SIN`]).
+fn shadow_penumbra(disc_rad: f64, sin_e: f64) -> f64 {
+    disc_rad * f64::from(SHADOW_BOTTOM_HEIGHT) / sin_e.max(SHADOW_LOW_SUN_SIN)
+}
+
+/// ★ THE SPLITS, metres of ground from the eye's foot (ruling B153): the nearest the reach of a square whose texel is the
+/// penumbra `penumbra_m` and at least [`SHADOW_NEAR_HEIGHTS`] of the eye's height `height_m`, the last the horizon over the
+/// clouds' tops on a body of radius `radius_m` (and at least [`SHADOW_FAR_M`]), the ones between in one ratio; each rounded
+/// up to a quarter octave.
+fn shadow_splits(height_m: f64, radius_m: f64, penumbra_m: f64) -> [f64; SHADOW_CASCADES as usize] {
     let h = height_m.max(0.0);
     let horizon = (2.0 * radius_m * h).sqrt() + (2.0 * radius_m * CLOUD_TOP_M).sqrt();
-    let floor = [SHADOW_NEAR_HEIGHTS * h, SHADOW_MID_HEIGHTS * h, horizon];
+    let near = (0.5 * penumbra_m * f64::from(SHADOW_MAP_SIZE)).max(SHADOW_NEAR_HEIGHTS * h);
+    let far = horizon.max(SHADOW_FAR_M).max(near);
     std::array::from_fn(|i| {
-        let t = (i + 1) as f64 / f64::from(SHADOW_CASCADES);
-        let even = near + (far - near) * t;
-        let logarithmic = near * (far / near).powf(t);
-        let split = (even + (logarithmic - even) * SHADOW_SPLIT_LAMBDA).max(floor[i]);
+        let t = i as f64 / f64::from(SHADOW_CASCADES - 1);
+        let split = near * (far / near).powf(t);
         (split.log2() * SHADOW_SPLIT_STEPS_AN_OCTAVE)
             .ceil()
             .exp2()
@@ -1142,12 +1382,13 @@ fn shadow_splits(height_m: f64, radius_m: f64) -> [f64; SHADOW_CASCADES as usize
 }
 
 /// A cascade's half width: its split (ground from the eye's foot) as the chord it can reach on a body of `radius_m` (the
-/// horizontal distance the readers measure falls short of the chord by `1 + θ²/8`), the shadowing layers' height over that
-/// ground, and the half texel its centre's snap may leave uncovered.
+/// horizontal distance falls short of the chord by `1 + θ²/8`), and the half texel its centre's snap may leave uncovered.
+/// No margin for the layers over that ground: the readers take the finest square holding a point's own place across the
+/// sun (ruling B153; the margin of the layers' top height made the nearest texel 116 m from the ground).
 fn shadow_half_width(split: f64, radius_m: f64) -> f64 {
     let size = f64::from(SHADOW_MAP_SIZE);
     let angle = split / radius_m;
-    (split * (1.0 + angle * angle / 8.0) + f64::from(SHADOW_TOP_HEIGHT)) * size / (size - 1.0)
+    split * (1.0 + angle * angle / 8.0) * size / (size - 1.0)
 }
 
 /// ★ THE MAP'S GEOMETRY, in the PLANET'S frame: the sun it is marched for, the squares' axes across it (the planet's own Z
@@ -1167,8 +1408,8 @@ struct ShadowGeometry {
 
 impl ShadowGeometry {
     /// The geometry over `eye` (planet-centred) for `sun` (toward the sun), both in the planet's frame, on a body whose
-    /// sea's sphere is `radius_m`.
-    fn new(eye: DVec3, sun: DVec3, radius_m: f64) -> ShadowGeometry {
+    /// sea's sphere is `radius_m`, under a star whose disc is `disc_rad` across.
+    fn new(eye: DVec3, sun: DVec3, radius_m: f64, disc_rad: f64) -> ShadowGeometry {
         let sun = sun.normalize();
         let mut right = DVec3::Z.cross(sun);
         if right.length_squared() < 1.0e-12 {
@@ -1177,7 +1418,8 @@ impl ShadowGeometry {
         let right = right.normalize();
         let up = sun.cross(right);
         let r = eye.length();
-        let splits = shadow_splits(r - radius_m, radius_m);
+        let penumbra = shadow_penumbra(disc_rad, sun.dot(eye / r));
+        let splits = shadow_splits(r - radius_m, radius_m, penumbra);
         let foot = eye * (radius_m / r);
         let keys = std::array::from_fn(|i| {
             let texel = 2.0 * shadow_half_width(splits[i], radius_m) / f64::from(SHADOW_MAP_SIZE);
@@ -1198,7 +1440,12 @@ impl ShadowGeometry {
 
     /// The nearest cascade's texel, metres.
     fn nearest_texel(&self) -> f64 {
-        2.0 * shadow_half_width(self.splits[0], self.radius_m) / f64::from(SHADOW_MAP_SIZE)
+        self.texel(0)
+    }
+
+    /// Cascade `i`'s texel, metres.
+    fn texel(&self, i: usize) -> f64 {
+        2.0 * shadow_half_width(self.splits[i], self.radius_m) / f64::from(SHADOW_MAP_SIZE)
     }
 
     /// The readers' statement: each square's centre (on the plane through the planet's centre across the sun; the line
@@ -1222,7 +1469,6 @@ impl ShadowGeometry {
             let (x, y) = self.keys[i];
             let centre = self.right * (x as f64 * texel) + self.up * (y as f64 * texel);
             uniform.cascades[i] = (facing * centre).as_vec3().extend(half as f32);
-            uniform.splits[i] = split as f32;
         }
         uniform
     }
@@ -1263,10 +1509,15 @@ struct ShadowMap {
     _texture: Texture,
     view: TextureView,
     marched: Option<ShadowGeometry>,
-    /// The storms it was last marched with (WP3).
-    storms: Vec<GpuStorm>,
+    /// ★ Each cascade's last march, universe seconds (ruling B153: the drift's tolerance is its own texel's).
+    marched_at: [f64; SHADOW_CASCADES as usize],
     mask: UniformBuffer<UVec4>,
     statement: UniformBuffer<CloudShadowUniform>,
+    /// ★ THE VIEW'S COVER MAP (ruling B153): its texture, its statement and what it was last baked for.
+    _cover_texture: Texture,
+    cover_view: TextureView,
+    cover_statement: UniformBuffer<CoverMapUniform>,
+    cover_baked: Option<CoverBake>,
 }
 
 impl ShadowMap {
@@ -1290,13 +1541,32 @@ impl ShadowMap {
             dimension: Some(TextureViewDimension::D2Array),
             ..default()
         });
+        let cover_texture = device.create_texture(&TextureDescriptor {
+            label: Some("vd_clouds_cover_map"),
+            size: Extent3d {
+                width: COVER_MAP_SIZE,
+                height: COVER_MAP_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let cover_view = cover_texture.create_view(&TextureViewDescriptor::default());
         ShadowMap {
             _texture: texture,
             view,
             marched: None,
-            storms: Vec::new(),
+            marched_at: [f64::NEG_INFINITY; SHADOW_CASCADES as usize],
             mask: UniformBuffer::default(),
             statement: UniformBuffer::default(),
+            _cover_texture: cover_texture,
+            cover_view,
+            cover_statement: UniformBuffer::default(),
+            cover_baked: None,
         }
     }
 }
@@ -1377,36 +1647,77 @@ fn storms_moved(marched: &[GpuStorm], now: &[GpuStorm], radius_m: f64, texel_m: 
     })
 }
 
-/// ★ THE CLIMATE'S COVER ON THE CARD (C1): the year's cover of the sky's body's climate cells, an even latitude–longitude
-/// texture (one byte a cell), built when the record arrives or changes; one texel of no cover before it (no record, no
-/// cloud: a cover is computed, never assumed).
+/// ★ THE CLIMATE'S COVER ON THE CARD (C1): the year's cover of the sky's body's climate cells and (ruling B153) their year-mean
+/// lower-branch wind east and north, m/s — an even latitude–longitude texture of half floats, built when the record arrives
+/// or changes; one texel of no cover and no wind before it (no record, no cloud: a cover is computed, never assumed). Beside
+/// it the wind's mean speed over the sphere (each cell by its area) and its fastest, for the drift's turnover and its
+/// tolerances.
 #[derive(Resource)]
 struct CloudCover {
     view: TextureView,
     _texture: Texture,
     /// The record the texture holds (its address), `None` for the empty texel.
     from: Option<usize>,
+    /// The wind's mean and fastest speed, m/s (nought with no record).
+    mean_wind: f64,
+    max_wind: f64,
+}
+
+/// An f32 as IEEE half-float bits, rounded to nearest (the climate's values lie well inside a half's range).
+fn half_bits(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
+    let mantissa = bits & 0x7f_ffff;
+    if exponent >= 31 {
+        return sign | 0x7c00;
+    }
+    if exponent <= 0 {
+        if exponent < -10 {
+            return sign;
+        }
+        let full = mantissa | 0x80_0000;
+        let shift = (14 - exponent) as u32;
+        return sign | ((full + (1 << (shift - 1))) >> shift) as u16;
+    }
+    // Rounding may carry into the exponent, which is the right result (the next power of two).
+    sign | ((((exponent as u32) << 10) | (mantissa >> 13)) + ((mantissa >> 12) & 1)) as u16
 }
 
 impl CloudCover {
-    /// The texture of `record`'s year cover, or the empty texel.
+    /// The texture of `record`'s year cover and wind, or the empty texel.
     fn of(
         device: &RenderDevice,
         queue: &RenderQueue,
         record: Option<&Arc<vd_terrain::sea_wind::SeaWind>>,
     ) -> CloudCover {
-        let year = record.and_then(|r| r.year_cover().map(|c| (r.rows, c)));
+        let year = record.and_then(|r| r.year_cover().map(|c| (r, c)));
         let held = year.is_some();
+        let (mut mean_wind, mut max_wind) = (0.0, 0.0);
         let (width, height, data) = match year {
-            Some((rows, cover)) => (
-                2 * rows,
-                rows,
-                cover
-                    .iter()
-                    .map(|c| (c * 255.0).round() as u8)
-                    .collect::<Vec<u8>>(),
-            ),
-            None => (1, 1, vec![0u8]),
+            Some((r, cover)) => {
+                let (rows, columns) = (r.rows as usize, 2 * r.rows as usize);
+                let mut texels = Vec::with_capacity(cover.len() * 8);
+                let (mut sum, mut area) = (0.0, 0.0);
+                for (i, c) in cover.iter().enumerate() {
+                    let (east, north) = (
+                        f64::from(r.east_cms[i]) / 100.0,
+                        f64::from(r.north_cms[i]) / 100.0,
+                    );
+                    let speed = east.hypot(north);
+                    let lat = ((i / columns) as f64 + 0.5) / rows as f64 * std::f64::consts::PI
+                        - std::f64::consts::FRAC_PI_2;
+                    sum += speed * lat.cos();
+                    area += lat.cos();
+                    max_wind = f64::max(max_wind, speed);
+                    for v in [*c, east as f32, north as f32, 0.0] {
+                        texels.extend_from_slice(&half_bits(v).to_le_bytes());
+                    }
+                }
+                mean_wind = sum / area.max(f64::MIN_POSITIVE);
+                (columns as u32, rows as u32, texels)
+            }
+            None => (1, 1, vec![0u8; 8]),
         };
         let texture = device.create_texture_with_data(
             queue,
@@ -1420,7 +1731,7 @@ impl CloudCover {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: TextureFormat::R8Unorm,
+                format: TextureFormat::Rgba16Float,
                 usage: TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },
@@ -1431,6 +1742,8 @@ impl CloudCover {
             view: texture.create_view(&TextureViewDescriptor::default()),
             _texture: texture,
             from: held.then(|| record.map_or(0, |r| Arc::as_ptr(r) as usize)),
+            mean_wind,
+            max_wind,
         }
     }
 }
@@ -1442,6 +1755,8 @@ struct CloudsViews {
     uniforms: std::collections::BTreeMap<Entity, UniformBuffer<CloudsUniform>>,
     resolves: std::collections::BTreeMap<Entity, (UniformBuffer<ResolveUniform>, UVec2, u32)>,
     shadow_maps: std::collections::BTreeMap<Entity, ShadowMap>,
+    /// ★ THE DRIFT'S STATEMENT this frame (ruling B153), one for every view.
+    drift: UniformBuffer<CloudsDrift>,
     frame: u32,
 }
 
@@ -1456,6 +1771,9 @@ struct CloudsView {
     shadow_map: TextureView,
     /// The cascades the shadow's pass marches this frame (nought: none).
     shadow_mask: u32,
+    /// ★ The view's cover map (ruling B153), and whether the shadow's pass bakes it this frame.
+    cover_map: TextureView,
+    bake_cover: bool,
     size: UVec2,
     composite: CachedRenderPipelineId,
 }
@@ -1589,8 +1907,13 @@ fn prepare_clouds(
         let b = march_texture(&mut textures, &device, "vd_clouds_resolve_b", size);
         let (resolved, history) = if write_a { (a, b) } else { (b, a) };
         let projection = view.clip_from_view;
-        // ★ THE MAP: its geometry over this eye in the planet's frame, the cascades that moved since their last march (all
-        // of them under a new sun), and the readers' statement — no cascades without a sun.
+        // ★ THE DRIFT this frame (ruling B153): every view's.
+        let radius = f64::from(air.bottom_radius);
+        let now_s = frame.seconds.unwrap_or(0.0);
+        // (The bench's view 12 holds the field still: the cover map against the field it bakes.)
+        let clock = frame.seconds.filter(|_| *CLOUDS_DEBUG != 12);
+        state.drift.set(drift_now(clock, cover.mean_wind, radius));
+        state.drift.write_buffer(&device, &queue);
         let shadow_map = state
             .shadow_maps
             .entry(entity)
@@ -1598,27 +1921,87 @@ fn prepare_clouds(
         let to_planet = facing.inverse();
         let eye = to_planet
             * (view.world_from_view.translation().as_dvec3() - air.planet_center.as_dvec3());
-        let (statement, shadow_mask) = match sun {
-            Some(sun) => {
+        // ★ THE COVER MAP (ruling B153): baked again over the eye's cap when the eye, the drift, a storm or the climate has
+        // moved it on, once its pass can run; between bakes its readers follow the wind.
+        let foot = eye.normalize();
+        let reach = cover_map_reach(eye.length() - radius, radius);
+        let texel_rad = 2.0 * reach / f64::from(COVER_MAP_SIZE);
+        let cover_ready = shadow_ready
+            && cache.get_compute_pipeline(pipeline.cover_map).is_some()
+            && cache.get_compute_pipeline(pipeline.parent_sample).is_some()
+            && cache.get_compute_pipeline(pipeline.parent_table).is_some();
+        let stale = shadow_map.cover_baked.as_ref().is_none_or(|b| {
+            b.reach != reach
+                || b.record != cover.from
+                || b.centre.angle_between(foot) > COVER_MAP_EYE_TEXELS * texel_rad
+                || now_s < b.seconds
+                || cover.max_wind * (now_s - b.seconds)
+                    > COVER_MAP_DRIFT_TEXELS * texel_rad * radius
+                || storms_moved(&b.storms, &frame.storms, radius, texel_rad * radius)
+        });
+        let bake_cover = stale && cover_ready;
+        if bake_cover {
+            shadow_map.cover_baked = Some(CoverBake {
+                centre: foot,
+                reach,
+                seconds: now_s,
+                storms: frame.storms.clone(),
+                record: cover.from,
+            });
+        }
+        let cover_statement = match &shadow_map.cover_baked {
+            Some(b) => {
+                let mut east = DVec3::Z.cross(b.centre);
+                if east.length_squared() < 1.0e-12 {
+                    east = DVec3::X.cross(b.centre);
+                }
+                let east = east.normalize();
+                CoverMapUniform {
+                    centre: b.centre.as_vec3().extend(0.0),
+                    east: east.as_vec3().extend(0.0),
+                    north: b.centre.cross(east).as_vec3().extend(0.0),
+                    reach: Vec4::new(
+                        b.reach as f32,
+                        (now_s - b.seconds) as f32,
+                        1.0,
+                        radius as f32,
+                    ),
+                }
+            }
+            None => CoverMapUniform {
+                reach: Vec4::new(reach as f32, 0.0, 0.0, radius as f32),
+                ..default()
+            },
+        };
+        shadow_map.cover_statement.set(cover_statement);
+        shadow_map.cover_statement.write_buffer(&device, &queue);
+        // ★ THE MAP: its geometry over this eye in the planet's frame, the cascades that moved since their last march (all
+        // of them under a new sun or a new cover map; ruling B153: each by its own texel's drift since its own march), and
+        // the readers' statement — no cascades without a sun.
+        let (statement, shadow_mask) = match sun.zip(frame.sun_disk) {
+            Some((sun, disc)) => {
                 let sun = shadow_sun(shadow_map.marched.as_ref(), to_planet * sun, eye);
-                let geometry = ShadowGeometry::new(eye, sun, f64::from(air.bottom_radius));
-                // ★ A STORM THAT MOVED past the map's tolerance marches every cascade again (its cloud moved).
-                let moved = storms_moved(
-                    &shadow_map.storms,
-                    &frame.storms,
-                    f64::from(air.bottom_radius),
-                    geometry.nearest_texel(),
-                );
-                let mask = if moved {
+                let geometry = ShadowGeometry::new(eye, sun, radius, f64::from(disc));
+                let drifted = (0..SHADOW_CASCADES as usize)
+                    .filter(|&i| {
+                        now_s < shadow_map.marched_at[i]
+                            || cover.max_wind * (now_s - shadow_map.marched_at[i])
+                                > SHADOW_DRIFT_TEXELS * geometry.texel(i)
+                    })
+                    .fold(0, |mask, i| mask | 1 << i);
+                // (The bench's view 11 marches every cascade every frame: the map's whole cost.)
+                let mask = if bake_cover || *CLOUDS_DEBUG == 11 {
                     (1 << SHADOW_CASCADES) - 1
                 } else {
-                    geometry.changed_since(shadow_map.marched.as_ref())
+                    geometry.changed_since(shadow_map.marched.as_ref()) | drifted
                 };
                 // Held as marched only once the pass can march it (else every cascade again next frame).
                 if shadow_ready {
                     shadow_map.marched = Some(geometry);
-                    if moved {
-                        shadow_map.storms.clone_from(&frame.storms);
+                    for (i, at) in shadow_map.marched_at.iter_mut().enumerate() {
+                        if mask & 1 << i != 0 {
+                            *at = now_s;
+                        }
                     }
                 }
                 (geometry.statement(facing, air.bottom_radius), mask)
@@ -1636,6 +2019,7 @@ fn prepare_clouds(
             });
         }
         let shadow_view = shadow_map.view.clone();
+        let cover_map = shadow_map.cover_view.clone();
         let uniform = state.uniforms.entry(entity).or_default();
         uniform.set(CloudsUniform {
             view_from_clip: projection.inverse(),
@@ -1680,6 +2064,8 @@ fn prepare_clouds(
             history,
             shadow_map: shadow_view,
             shadow_mask,
+            cover_map,
+            bake_cover,
             size,
             composite,
         });
@@ -1839,6 +2225,7 @@ fn build_textures(
             (41, &textures.coverage_lut),
             (21, &textures.shape.sampled),
             (42, &textures.shape_mean),
+            (25, &textures.shape_detail.sampled),
         )),
     );
     let mut pass = render_context
@@ -1925,13 +2312,15 @@ impl ViewNode for CloudShadowNode {
         {
             return Ok(());
         }
-        if clouds_view.shadow_mask == 0 {
-            return Ok(());
-        }
-        let Some((Some(statement), Some(mask))) = state
-            .shadow_maps
-            .get(&graph.view_entity())
-            .map(|m| (m.statement.binding(), m.mask.binding()))
+        let Some((Some(statement), Some(mask), Some(cover_map), Some(drift))) =
+            state.shadow_maps.get(&graph.view_entity()).map(|m| {
+                (
+                    m.statement.binding(),
+                    m.mask.binding(),
+                    m.cover_statement.binding(),
+                    state.drift.binding(),
+                )
+            })
         else {
             return Ok(());
         };
@@ -1942,6 +2331,42 @@ impl ViewNode for CloudShadowNode {
         ) else {
             return Ok(());
         };
+        // ★ THE COVER MAP'S BAKE (ruling B153), before the shadow's march and the clouds' march read it.
+        if clouds_view.bake_cover
+            && let Some(bake) = cache.get_compute_pipeline(pipeline.cover_map)
+        {
+            let group = render_context.render_device().create_bind_group(
+                "vd_clouds_cover_map_group",
+                &cache.get_bind_group_layout(&pipeline.cover_map_layout),
+                &BindGroupEntries::with_indices((
+                    (33, &cover.view),
+                    (34, &textures.cover_sampler),
+                    (36, storms.buffer.as_entire_binding()),
+                    (37, &textures.storm_table),
+                    (50, &textures.parent_table),
+                    (53, cover_map.clone()),
+                    (54, drift.clone()),
+                    (55, &clouds_view.cover_map),
+                )),
+            );
+            let diagnostics = render_context.diagnostic_recorder();
+            let mut pass =
+                render_context
+                    .command_encoder()
+                    .begin_compute_pass(&ComputePassDescriptor {
+                        label: Some("vd_clouds_cover_map"),
+                        timestamp_writes: None,
+                    });
+            let span = diagnostics.pass_span(&mut pass, "vd_clouds_cover_map");
+            pass.set_pipeline(bake);
+            pass.set_bind_group(0, &group, &[]);
+            let groups = COVER_MAP_SIZE.div_ceil(MARCH_GROUP);
+            pass.dispatch_workgroups(groups, groups, 1);
+            span.end(&mut pass);
+        }
+        if clouds_view.shadow_mask == 0 {
+            return Ok(());
+        }
         let group = render_context.render_device().create_bind_group(
             "vd_clouds_shadow_group",
             &cache.get_bind_group_layout(&pipeline.shadow_layout),
@@ -1962,6 +2387,9 @@ impl ViewNode for CloudShadowNode {
                 (38, &textures.shape_mean),
                 (39, &textures.cover_share),
                 (50, &textures.parent_table),
+                (52, &clouds_view.cover_map),
+                (53, cover_map),
+                (54, drift),
             )),
         );
         let diagnostics = render_context.diagnostic_recorder();
@@ -2102,42 +2530,58 @@ impl ViewNode for CloudsNode {
         else {
             return Ok(());
         };
+        let (Some(cover_map), Some(drift)) = (
+            state
+                .shadow_maps
+                .get(&graph.view_entity())
+                .and_then(|m| m.cover_statement.binding()),
+            state.drift.binding(),
+        ) else {
+            return Ok(());
+        };
+        let mut march_entries = BindGroupEntries::with_indices((
+            (0, atmosphere.clone()),
+            (1, settings.clone()),
+            (3, view),
+            (4, lights.clone()),
+            (5, &medium.density_lut_view),
+            (6, &medium.scattering_lut_view),
+            (7, medium_sampler.sampler()),
+            (8, &air.transmittance_lut.default_view),
+            (9, &air.multiscattering_lut.default_view),
+            (12, &**air_sampler),
+            (20, clouds),
+            (21, &textures.shape.sampled),
+            (22, &textures.linear_repeat),
+            (23, depth),
+            (24, &clouds_view.march.default_view),
+            (28, &clouds_view.motion.default_view),
+            (25, &textures.shape_detail.sampled),
+            (26, &textures.local_weather.sampled),
+            (27, &textures.turbulence.sampled),
+            (29, &clouds_view.shadow_map),
+            (30, shadow),
+            (31, &textures.sky_table),
+            (33, &cover.view),
+            (34, &textures.cover_sampler),
+            (35, &textures.coverage_lut),
+            (36, storms.buffer.as_entire_binding()),
+            (37, &textures.storm_table),
+            (38, &textures.shape_mean),
+            (39, &textures.cover_share),
+            (50, &textures.parent_table),
+            (47, &textures.far_profile),
+        ))
+        .to_vec();
+        march_entries.extend_from_slice(&BindGroupEntries::with_indices((
+            (52, &clouds_view.cover_map),
+            (53, cover_map),
+            (54, drift),
+        )));
         let march_group = device.create_bind_group(
             "vd_clouds_march_group",
             &cache.get_bind_group_layout(&pipeline.march_layout),
-            &BindGroupEntries::with_indices((
-                (0, atmosphere.clone()),
-                (1, settings.clone()),
-                (3, view),
-                (4, lights.clone()),
-                (5, &medium.density_lut_view),
-                (6, &medium.scattering_lut_view),
-                (7, medium_sampler.sampler()),
-                (8, &air.transmittance_lut.default_view),
-                (9, &air.multiscattering_lut.default_view),
-                (12, &**air_sampler),
-                (20, clouds),
-                (21, &textures.shape.sampled),
-                (22, &textures.linear_repeat),
-                (23, depth),
-                (24, &clouds_view.march.default_view),
-                (28, &clouds_view.motion.default_view),
-                (25, &textures.shape_detail.sampled),
-                (26, &textures.local_weather.sampled),
-                (27, &textures.turbulence.sampled),
-                (29, &clouds_view.shadow_map),
-                (30, shadow),
-                (31, &textures.sky_table),
-                (33, &cover.view),
-                (34, &textures.cover_sampler),
-                (35, &textures.coverage_lut),
-                (36, storms.buffer.as_entire_binding()),
-                (37, &textures.storm_table),
-                (38, &textures.shape_mean),
-                (39, &textures.cover_share),
-                (50, &textures.parent_table),
-                (47, &textures.far_profile),
-            )),
+            &march_entries,
         );
         // ★ THE PASSES' OWN SPANS (the frame's anatomy): the march's compute pass reads `vd_clouds_march`, the composite
         // `vd_clouds_composite`.
@@ -2290,34 +2734,42 @@ mod tests {
         DVec3::new(0.3, 0.8, -0.2).normalize()
     }
 
-    /// ★ EVERY GROUND POINT WITHIN A CASCADE'S SPLIT OF THE EYE'S FOOT, AND THE SHADOWING LAYERS OVER IT, LIES IN ITS SQUARE
-    /// — on foot, at 60 km and at 400 km; the splits rise, and the last reaches the horizon over the clouds' tops.
+    /// A star's disc as wide as the Sun's from Earth, radians.
+    const DISC: f64 = 0.0093;
+
+    /// The finest square holding `p` (render axes) as the vendored reader picks it — half a texel inside its edge, a metre
+    /// of slack for f32 places at the planet's radius — or `None` past the map.
+    fn reader_cascade(s: &CloudShadowUniform, p: DVec3) -> Option<usize> {
+        let (right, up) = (s.right.truncate().as_dvec3(), s.up.truncate().as_dvec3());
+        let inner = 0.5 - 0.5 / f64::from(SHADOW_MAP_SIZE);
+        (0..s.count as usize).find(|&i| {
+            let half = f64::from(s.cascades[i].w);
+            let d = p - s.cascades[i].truncate().as_dvec3();
+            d.dot(right).abs().max(d.dot(up).abs()) / (2.0 * half) < inner + 1.0 / (2.0 * half)
+        })
+    }
+
+    /// ★ EVERY POINT THE READERS ASK ABOUT LIES IN A SQUARE (ruling B153): a ground point within a cascade's split of the
+    /// eye's foot lies in that square or a finer one, the shadowing layers' top over it in that one or the next, and the
+    /// ground at the last split in the map — on foot, at 60 km and at 400 km; the splits rise in one ratio and the last
+    /// reaches the horizon over the clouds' tops.
     #[test]
-    fn each_square_holds_its_ground() {
+    fn every_point_lies_in_a_square() {
         for height in [2.0, 60_000.0, 400_000.0] {
             let e = eye_at(0.0, height);
-            let g = ShadowGeometry::new(e, sun(), RADIUS);
+            let g = ShadowGeometry::new(e, sun(), RADIUS, DISC);
             let facing = DQuat::from_rotation_y(0.7);
             let s = g.statement(facing, RADIUS as f32);
             assert_eq!(s.count, SHADOW_CASCADES);
-            let (right, up, toward) = (
-                s.right.truncate().as_dvec3(),
-                s.up.truncate().as_dvec3(),
-                s.sun.truncate().as_dvec3(),
-            );
-            assert!(right.dot(toward).abs() < 1.0e-6);
-            assert!(up.dot(toward).abs() < 1.0e-6);
+            let toward = s.sun.truncate().as_dvec3();
+            assert!(s.right.truncate().as_dvec3().dot(toward).abs() < 1.0e-6);
+            assert!(s.up.truncate().as_dvec3().dot(toward).abs() < 1.0e-6);
             let horizon = (2.0 * RADIUS * height).sqrt() + (2.0 * RADIUS * CLOUD_TOP_M).sqrt();
-            assert!(f64::from(s.splits[SHADOW_CASCADES as usize - 1]) >= horizon.max(SHADOW_FAR_M));
-            let mut last = 0.0;
-            for i in 0..SHADOW_CASCADES as usize {
-                let split = f64::from(s.splits[i]);
-                assert!(
-                    split > last,
-                    "{height} m: split {i} at {split} not past {last}"
-                );
-                let square = s.cascades[i].truncate().as_dvec3();
-                let half = f64::from(s.cascades[i].w);
+            assert!(g.splits[SHADOW_CASCADES as usize - 1] >= horizon.max(SHADOW_FAR_M));
+            for i in 1..SHADOW_CASCADES as usize {
+                assert!(g.splits[i] > g.splits[i - 1], "{height} m: split {i}");
+            }
+            for (i, &split) in g.splits.iter().enumerate() {
                 for k in 0..64 {
                     // A ground point `split` along the surface from the foot in direction `a`, and the layers' top over it.
                     let a = f64::from(k) * 0.37;
@@ -2325,47 +2777,126 @@ mod tests {
                     let ground =
                         DVec3::new(angle.sin() * a.cos(), angle.cos(), angle.sin() * a.sin())
                             * RADIUS;
-                    for lift in [0.0, f64::from(SHADOW_TOP_HEIGHT)] {
-                        let p = facing * (ground * ((RADIUS + lift) / RADIUS)) - square;
-                        // f32 places at the planet's radius: a metre of slack.
-                        assert!(
-                            p.dot(right).abs() <= half + 1.0,
-                            "{height} m: cascade {i} off the right axis"
-                        );
-                        assert!(
-                            p.dot(up).abs() <= half + 1.0,
-                            "{height} m: cascade {i} off the up axis"
-                        );
-                    }
+                    let on_ground = reader_cascade(&s, facing * ground);
+                    assert!(
+                        on_ground.is_some_and(|c| c <= i),
+                        "{height} m: the ground at split {i} read in {on_ground:?}"
+                    );
+                    let lifted = ground * ((RADIUS + f64::from(SHADOW_TOP_HEIGHT)) / RADIUS);
+                    let over = reader_cascade(&s, facing * lifted);
+                    let last = SHADOW_CASCADES as usize - 1;
+                    assert!(
+                        over.is_some_and(|c| c <= (i + 1).min(last)),
+                        "{height} m: the layers' top over split {i} read in {over:?}"
+                    );
                 }
-                last = split;
             }
         }
+    }
+
+    /// ★ THE NEAREST TEXEL IS THE PENUMBRA on foot (rounded up a quarter octave at most), and the nearest split at least half
+    /// the eye's height from on high; a lower sun widens the penumbra and the nearest square.
+    #[test]
+    fn the_nearest_texel_is_the_penumbra() {
+        let e = eye_at(0.0, 2.0);
+        let g = ShadowGeometry::new(e, sun(), RADIUS, DISC);
+        let w = shadow_penumbra(DISC, sun().dot(e.normalize()));
+        let size = f64::from(SHADOW_MAP_SIZE);
+        assert!(g.nearest_texel() >= w);
+        assert!(g.nearest_texel() <= w * 2f64.powf(0.25) * size / (size - 1.0) * (1.0 + 1.0e-9));
+        let high = ShadowGeometry::new(eye_at(0.0, 400_000.0), sun(), RADIUS, DISC);
+        assert!(high.splits[0] >= 0.5 * 400_000.0);
+        let low_sun = DVec3::new(0.95, 0.2, 0.0).normalize();
+        let low = ShadowGeometry::new(e, low_sun, RADIUS, DISC);
+        assert!(low.splits[0] > g.splits[0]);
     }
 
     /// ★ THE LATTICE STANDS ON THE PLANET: an eye moved a tenth of the nearest texel keeps every square; one moved a whole
     /// texel across the sun moves the nearest; a new sun moves them all; a climb within a split's step keeps them.
     #[test]
     fn a_square_moves_only_with_its_texel() {
-        let a = ShadowGeometry::new(eye_at(0.0, 2.0), sun(), RADIUS);
+        let a = ShadowGeometry::new(eye_at(0.0, 2.0), sun(), RADIUS, DISC);
         let texel = a.nearest_texel();
-        let near = ShadowGeometry::new(eye_at(0.1 * texel, 2.0), sun(), RADIUS);
+        let near = ShadowGeometry::new(eye_at(0.1 * texel, 2.0), sun(), RADIUS, DISC);
         assert_eq!(near.changed_since(Some(&a)), 0);
-        let far = ShadowGeometry::new(eye_at(0.0, 2.0) + a.right * (1.5 * texel), sun(), RADIUS);
+        let far = ShadowGeometry::new(
+            eye_at(0.0, 2.0) + a.right * (1.5 * texel),
+            sun(),
+            RADIUS,
+            DISC,
+        );
         assert_eq!(far.changed_since(Some(&a)) & 1, 1);
-        let turned = ShadowGeometry::new(eye_at(0.0, 2.0), DVec3::new(0.31, 0.8, -0.2), RADIUS);
+        let turned =
+            ShadowGeometry::new(eye_at(0.0, 2.0), DVec3::new(0.31, 0.8, -0.2), RADIUS, DISC);
         assert_eq!(turned.changed_since(Some(&a)), (1 << SHADOW_CASCADES) - 1);
         assert_eq!(a.changed_since(None), (1 << SHADOW_CASCADES) - 1);
-        let high = ShadowGeometry::new(eye_at(0.0, 100_000.0), sun(), RADIUS);
-        let higher = ShadowGeometry::new(eye_at(0.0, 100_010.0), sun(), RADIUS);
+        let high = ShadowGeometry::new(eye_at(0.0, 100_000.0), sun(), RADIUS, DISC);
+        let higher = ShadowGeometry::new(eye_at(0.0, 100_010.0), sun(), RADIUS, DISC);
         assert_eq!(high.splits, higher.splits);
+    }
+
+    /// ★ THE CLIMATE'S HALF FLOATS: the half's own values exact, rounding to nearest, the range's ends.
+    #[test]
+    fn half_bits_are_ieee_halves() {
+        assert_eq!(half_bits(0.0), 0x0000);
+        assert_eq!(half_bits(1.0), 0x3c00);
+        assert_eq!(half_bits(0.5), 0x3800);
+        assert_eq!(half_bits(-2.5), 0xc100);
+        assert_eq!(half_bits(65504.0), 0x7bff);
+        assert_eq!(half_bits(1.0e9), 0x7c00);
+        assert_eq!(half_bits(2f32.powi(-24)), 0x0001);
+        assert_eq!(half_bits(2f32.powi(-14)), 0x0400);
+        // 1 + 2⁻¹¹ lies half way: it rounds away from 1 (to 1 + 2⁻¹⁰).
+        assert_eq!(half_bits(1.0 + 2f32.powi(-10)), 0x3c01);
+        assert_eq!(half_bits(1.0 + 2f32.powi(-12)), 0x3c00);
+    }
+
+    /// ★ THE TURNOVER LAW: the break turns over in its size over the mean wind, a twentieth of its size in a twentieth to the
+    /// two-thirds as long.
+    #[test]
+    fn eddies_turn_over_by_their_size() {
+        assert!((turnover_s(DRIFT_BREAK_M, 6.0) - DRIFT_BREAK_M / 6.0).abs() < 1.0e-6);
+        let ratio = turnover_s(DRIFT_BREAK_M / 20.0, 6.0) / turnover_s(DRIFT_BREAK_M, 6.0);
+        assert!((ratio - (1.0f64 / 20.0).powf(2.0 / 3.0)).abs() < 1.0e-12);
+    }
+
+    /// ★ THE FIELD STANDS STILL with no clock or no wind: one draw of each, the parent's octaves at their still offsets.
+    #[test]
+    fn the_drift_stands_still_without_a_clock() {
+        for d in [
+            drift_now(None, 6.0, RADIUS),
+            drift_now(Some(1.0e9), 0.0, RADIUS),
+        ] {
+            assert_eq!(d.weather.turn, Vec4::new(1.0, 0.0, 0.0, 0.0));
+            assert_eq!(
+                d.parent[2].a,
+                (Vec3::new(17.31, 31.73, 7.13) * 3.0).extend(0.0)
+            );
+            assert_eq!(d.parent[2].turn.y, 0.0);
+        }
+    }
+
+    /// ★ A DRAW NEVER JUMPS: across a turnover's end the draw that grew in is the one that then fades, at the same age, and
+    /// the turn keeps the field's spread (cos² + sin² = 1).
+    #[test]
+    fn a_draw_carries_across_its_turnover() {
+        let period = 3600.0;
+        let edge = 1.792e9_f64.div_euclid(period) * period + period;
+        let before = drift_pair(edge - 1.0e-3, period, 2, 0, 3333.0);
+        let after = drift_pair(edge + 1.0e-3, period, 2, 0, 3333.0);
+        assert_eq!(before.b, after.a);
+        assert!((before.turn.w - after.turn.z).abs() < 0.01);
+        assert!(before.turn.y > 0.9999 && after.turn.x > 0.9999);
+        let mid = drift_pair(edge + 0.37 * period, period, 2, 0, 3333.0);
+        assert!((mid.turn.x.powi(2) + mid.turn.y.powi(2) - 1.0).abs() < 1.0e-6);
+        assert_ne!(after.a, after.b);
     }
 
     /// ★ THE SUN IS HELD within its tolerance and let go past it.
     #[test]
     fn the_sun_is_held_within_its_tolerance() {
         let e = eye_at(0.0, 2.0);
-        let held = ShadowGeometry::new(e, sun(), RADIUS);
+        let held = ShadowGeometry::new(e, sun(), RADIUS, DISC);
         let nudged = (sun() + DVec3::new(1.0e-7, 0.0, 0.0)).normalize();
         assert_eq!(shadow_sun(Some(&held), nudged, e), held.sun);
         let moved = (sun() + DVec3::new(1.0e-2, 0.0, 0.0)).normalize();

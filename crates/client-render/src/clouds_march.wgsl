@@ -20,14 +20,14 @@
 #import bevy_pbr::atmosphere::{
     bindings::{atmosphere, settings, view, lights, atmosphere_lut_sampler},
     types::CloudShadow,
-    cloud_shadow::{cloud_shadow_optical_depth, cloud_shadow_column},
+    cloud_shadow::{cloud_shadow_column, cloud_slab_reflectance, CLOUD_DROPLET_G},
     functions::{get_eye_position, sample_transmittance_lut, raymarch_atmosphere, RAY_TO_SURFACE},
     bruneton_functions::ray_intersects_ground,
 }
 
 #import vd_clouds::media::{
     MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS,
-    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, globe,
+    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, place_now,
     inside_layer_intervals, sample_weather, sample_media, layer_coverage, local_cover, far_mean_extinction, far_in_cloud_depths,
     shape_far_weight, remap_clamped4, WeatherSample, MediaSample,
 }
@@ -134,10 +134,10 @@ fn march_optical_depth(
     for (var i = 0; i < iterations; i++) {
         let position = next_distance * direction + origin;
         let planet = to_planet(position);
-        let g = globe(planet);
+        let place = place_now(planet);
         let height = length(position) - atmosphere.bottom_radius;
-        let weather = sample_weather(g, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
-        let media = sample_media(weather, planet, g, mip_level, jitter, footprint_m);
+        let weather = sample_weather(place, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
+        let media = sample_media(weather, place, mip_level, jitter, footprint_m);
         optical_depth += media.extinction * step_size;
         next_distance += step_size;
         step_size *= SECONDARY_STEP_SCALE;
@@ -152,26 +152,24 @@ fn march_optical_depth(
 // Joseph, Wiscombe & Weinman 1976's δ scaling) for water droplets (`g` 0.85, Hansen & Travis 1974); the source is the
 // Eddington field's `I₀ + g·μ·I₁`. Takram's octaves past the first saturate past an optical depth of ~3 (from above a thick
 // cloud reflected 0.30 of the light, the law 0.90 at τ 100); this source reaches the law (0.97; through the base 0.10, the
-// law 0.10) — `crates/bins/examples/cloud_light_fit.rs`.
-const DROPLET_G: f32 = 0.85;
-
+// law 0.10) — `crates/bins/examples/cloud_light_fit.rs`. The slab's law is the vendored reader's, one source with the ground's
+// light under the cloud (ruling B153).
 fn two_stream_source(depth: f32, column: f32, mu0: f32, mu: f32) -> f32 {
-    let f = DROPLET_G * DROPLET_G;
-    let g_d = DROPLET_G / (1.0 + DROPLET_G);
+    let f = CLOUD_DROPLET_G * CLOUD_DROPLET_G;
+    let g_d = CLOUD_DROPLET_G / (1.0 + CLOUD_DROPLET_G);
     let gamma = 0.75 * (1.0 - g_d);
     let gamma3 = (2.0 - 3.0 * g_d * mu0) / 4.0;
     let gamma4 = 1.0 - gamma3;
     // δ-scaled vertical depths; `t / μ₀` is the δ-scaled depth along the beam.
-    let tau = (1.0 - f) * column * mu0;
     let t = (1.0 - f) * min(depth, column) * mu0;
-    let r = (gamma * tau + (gamma3 - gamma * mu0) * (1.0 - exp(-(1.0 - f) * column))) / (1.0 + gamma * tau);
+    let r = cloud_slab_reflectance(column, mu0);
     let e = exp(-(1.0 - f) * min(depth, column));
     let net = r * mu0 + mu0 * (e - 1.0);
     let net_integral = r * mu0 * t + mu0 * (mu0 * (1.0 - e) - t);
     let sum = r * mu0 + 2.0 * gamma * net_integral + (gamma4 - gamma3) * mu0 * (1.0 - e);
     let i0 = sum / (2.0 * PI);
     let i1 = 3.0 * net / (4.0 * PI);
-    return max(i0 + DROPLET_G * mu * i1, 0.0);
+    return max(i0 + CLOUD_DROPLET_G * mu * i1, 0.0);
 }
 
 // ★ MULTIPLE SCATTERING (Wrenninge et al. 2013, as takram writes it) — no longer called by the march (ruling B151): octaves each attenuated, contributing and flattening
@@ -348,7 +346,6 @@ fn march_clouds(
         }
         let crossing = layer_step(height, dot(ray_direction, position) / (height + atmosphere.bottom_radius));
         let planet = to_planet(position);
-        let g = globe(planet);
         var weather: WeatherSample;
         var media: MediaSample;
         if far {
@@ -368,14 +365,15 @@ fn march_clouds(
             media.scattering = media.extinction;
             media.weight = vec4<f32>(0.5, 0.5, 0.0, 0.0);
         } else {
-            weather = sample_weather(g, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
+            let place = place_now(planet);
+            weather = sample_weather(place, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
             if !any(weather.density > vec4<f32>(MIN_DENSITY)) {
                 step_size *= PERSPECTIVE_STEP_SCALE;
                 ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
                 continue;
             }
             // ★ THE SAMPLE'S FOOTPRINT (C5): the pixel's angle at the sample's distance from the eye.
-            media = sample_media(weather, planet, g, mip_level, jitter, (near_far.x + ray_distance) * clouds.pixel_rad);
+            media = sample_media(weather, place, mip_level, jitter, (near_far.x + ray_distance) * clouds.pixel_rad);
         }
         let step = min(step_size, crossing);
         let footprint_m = (near_far.x + ray_distance) * clouds.pixel_rad;
@@ -401,7 +399,6 @@ fn march_clouds(
                     cloud_shadow_map,
                     atmosphere_lut_sampler,
                     position,
-                    get_eye_position(),
                     to_sun.distance,
                 );
                 optical_depth += shadowed.x;
@@ -541,6 +538,36 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
         let hit = view.view_from_clip * vec4<f32>(ndc, depth, 1.0);
         scene_distance = length(hit.xyz / hit.w);
     }
+    // The bench's view 13: the ground coloured by the clouds' optical depth along the beam over it (blue under 2, cyan to 5,
+    // green to 10, yellow to 20, orange to 50, red past; clear ground as drawn).
+    if clouds.debug == 13u {
+        var tint = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        if depth > 0.0 && dot(sun_direction(), cloud_shadow.sun.xyz) > SAME_LIGHT {
+            let tau = cloud_shadow_column(
+                cloud_shadow,
+                cloud_shadow_map,
+                atmosphere_lut_sampler,
+                camera + ray_direction * scene_distance,
+                0.0,
+            ).x;
+            if tau >= 50.0 {
+                tint = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+            } else if tau >= 20.0 {
+                tint = vec4<f32>(1.0, 0.5, 0.0, 0.0);
+            } else if tau >= 10.0 {
+                tint = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+            } else if tau >= 5.0 {
+                tint = vec4<f32>(0.0, 1.0, 0.0, 0.0);
+            } else if tau >= 2.0 {
+                tint = vec4<f32>(0.0, 1.0, 1.0, 0.0);
+            } else if tau >= 0.5 {
+                tint = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+            }
+        }
+        textureStore(march_out, id.xy, tint);
+        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        return;
+    }
     if any(near_far < vec2<f32>(0.0)) || near_far.y < near_far.x {
         textureStore(march_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
         textureStore(motion_out, id.xy, vec4<f32>(scene_distance, motion(uv, ray_direction, scene_distance), 0.0));
@@ -583,7 +610,7 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var color = marched.color;
     var front_depth = scene_distance;
-    if clouds.debug > 0u && clouds.debug != 9u {
+    if clouds.debug > 0u && clouds.debug != 9u && clouds.debug != 11u && clouds.debug != 12u {
         let p = marched.probe;
         var v = 0.0;
         switch clouds.debug {
