@@ -713,6 +713,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     cores past 50 and their shadows follow the law class by class (0.39 of sunlit at 20–50), so the adiabatic water law is NOT
     built now (its premise false; OWED as the law in place of takram's density scale, the tables per body); the motion recorded
     (a 60× time-lapse, a real-time clip; `VD_CLOUDS_TIME_RATE`); one local commit of B153–B154, no push.
+    ★ B155 (2026-10-28, "Do 1"): THE CLOUDS BY SEASON — the cover between the record's two seasons round the season's angle,
+    drawn again each 1/256 of a season; the season READ OFF THE DRAWN SKY by the almanac's law (the sun's angle along the
+    orbit from the equinox's node, in the star system's axes; −83.2757° on the client, −83.2756° on the shard); the wind
+    stays the year's mean (each season's wind per cell an SL6 ask, the owner's word owed); `VD_CLOUDS_SEASON` a bench's hold.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

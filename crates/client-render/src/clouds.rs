@@ -295,7 +295,7 @@ struct CoverBake {
     reach: f64,
     seconds: f64,
     storms: Vec<GpuStorm>,
-    record: Option<usize>,
+    record: Option<(usize, Option<i64>)>,
 }
 
 /// ★ THE CAP'S REACH, radians: the horizon over the clouds' tops from an eye `height_m` over a body of `radius_m` (every cloud
@@ -332,6 +332,33 @@ pub(crate) struct CloudFrame {
     sun_disk: Option<f32>,
     /// ★ THE CLOUDS' SECOND (ruling B153): the universe's second this frame, the drift's clock; `None` before a snapshot.
     seconds: Option<f64>,
+    /// ★ THE SEASON (ruling B155): the season's angle `λ` along the sky body's year, radians (the almanac's own: `sin δ =
+    /// sin ε·sin λ`, nought at the north's spring equinox); `None` for an untilted body or before the declination's motion
+    /// is read.
+    season: Option<f64>,
+    /// The orbit's probe: the universe's second and the body's place from its star system's origin (in the system's axes)
+    /// at its last reading, and the orbit's normal then read (unit, the system's axes).
+    season_probe: Option<(f64, DVec3)>,
+    orbit_normal: Option<DVec3>,
+}
+
+/// ★ THE ORBIT'S PROBE (ruling B155): the body's motion round its star is read across at least this many seconds of the
+/// universe's clock (tens of kilometres on the home planet's orbit, far past the placements' f64 rounding).
+const SEASON_PROBE_S: f64 = 1.0;
+
+/// ★ THE SEASON'S ANGLE (ruling B155; the almanac's `λ`, `sin δ = sin ε·sin λ`, nought at the north's spring equinox): the sun's
+/// angle along the orbit from the node where it crosses the body's equator going north — `at` the body from its star, `pole`
+/// its north and `normal` its orbit's normal, all in one set of axes that does not turn. No sign to guess near a solstice:
+/// the declination's own rate vanishes there, the orbit's motion never. `None` for an untilted body.
+fn season_angle(at: DVec3, pole: DVec3, normal: DVec3) -> Option<f64> {
+    let node = pole.cross(normal);
+    if node.length_squared() < 1.0e-12 {
+        return None;
+    }
+    let node = node.normalize();
+    let quarter = normal.cross(node);
+    let sun = -at.normalize();
+    Some(sun.dot(quarter).atan2(sun.dot(node)))
 }
 
 /// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wgsl`): its centre's unit direction in the planet's frame, its
@@ -446,6 +473,43 @@ pub(crate) fn publish_cloud_frame(
     frame.storms = storms_of(&terrain);
     frame.sun_disk = terrain.sun_disk;
     frame.seconds = terrain.cloud_seconds;
+    // ★ THE SEASON (ruling B155): the body's place from its star system's origin (where the almanac's star stands) and its
+    // pole, in the system's own axes (which do not turn), and the orbit's normal off that place's motion over the probe's
+    // span — then the sun's angle along the orbit from the equinox's node.
+    let sky = terrain
+        .sky_placement()
+        .zip(terrain.system_row)
+        .zip(terrain.universe_seconds);
+    match sky {
+        Some((((centre, facing), (origin, system)), now)) => {
+            let to_system = system.inverse();
+            let at = to_system * (centre - origin);
+            let pole = to_system * (facing * DVec3::Z);
+            match frame.season_probe {
+                Some((then, before)) if now - then >= SEASON_PROBE_S => {
+                    let normal = before.cross(at);
+                    if normal.length_squared() > 0.0 {
+                        frame.orbit_normal = Some(normal.normalize());
+                    }
+                    frame.season_probe = Some((now, at));
+                }
+                Some((then, _)) if now >= then => {}
+                _ => frame.season_probe = Some((now, at)),
+            }
+            frame.season = frame
+                .orbit_normal
+                .and_then(|normal| season_angle(at, pole, normal));
+            // (A bench's held season stands in for the sky's.)
+            if let Some(deg) = terrain.config.cloud_season_deg {
+                frame.season = Some(deg.to_radians());
+            }
+        }
+        _ => {
+            frame.season = None;
+            frame.season_probe = None;
+            frame.orbit_normal = None;
+        }
+    }
     let now = terrain.sky_placement();
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
@@ -1235,7 +1299,7 @@ fn init_clouds(
         min_filter: FilterMode::Linear,
         ..default()
     });
-    commands.insert_resource(CloudCover::of(&device, &queue, None));
+    commands.insert_resource(CloudCover::of(&device, &queue, None, None));
     commands.insert_resource(CloudStorms::of(&device, &[]));
     commands.insert_resource(CloudsPipeline {
         out3d_layout,
@@ -1656,8 +1720,9 @@ fn storms_moved(marched: &[GpuStorm], now: &[GpuStorm], radius_m: f64, texel_m: 
 struct CloudCover {
     view: TextureView,
     _texture: Texture,
-    /// The record the texture holds (its address), `None` for the empty texel.
-    from: Option<usize>,
+    /// The record the texture holds (its address) and its season's step ([`season_step`]; `None` the year's mean), `None`
+    /// for the empty texel.
+    from: Option<(usize, Option<i64>)>,
     /// The wind's mean and fastest speed, m/s (nought with no record).
     mean_wind: f64,
     max_wind: f64,
@@ -1684,14 +1749,57 @@ fn half_bits(x: f32) -> u16 {
     sign | ((((exponent as u32) << 10) | (mantissa >> 13)) + ((mantissa >> 12) & 1)) as u16
 }
 
+/// ★ THE SEASON'S STEPS (ruling B155): a season's cover is drawn again each 1/256 of a season (about two hours of the home
+/// planet's year) — the blend between two seasons changes by under half a percent of the cover between two draws.
+const SEASON_STEPS: f64 = 256.0;
+
+/// The season `season` (the angle `λ`, radians) on a record of `seasons` even seasons (season 0 starting at the north's
+/// spring equinox, the chain's own): its place among the seasons' centres, in their steps.
+fn season_step(season: f64, seasons: u32) -> i64 {
+    let place = (season / std::f64::consts::TAU).rem_euclid(1.0) * f64::from(seasons) - 0.5;
+    (place * SEASON_STEPS).floor() as i64
+}
+
+/// ★ THE COVER AT A SEASON'S STEP (ruling B155): each cell's cover between the two seasons whose centres stand round the step,
+/// linearly (the record's seasons in the chain's order through the year), nought to one.
+fn season_cover(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f32>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as i64;
+    if seasons == 0 || record.cover.len() != seasons as usize * n {
+        return None;
+    }
+    let place = step as f64 / SEASON_STEPS;
+    let first = place.floor() as i64;
+    let w = (place - first as f64) as f32;
+    let (a, b) = (
+        first.rem_euclid(seasons) as usize,
+        (first + 1).rem_euclid(seasons) as usize,
+    );
+    Some(
+        (0..n)
+            .map(|c| {
+                (f32::from(record.cover[a * n + c]) * (1.0 - w)
+                    + f32::from(record.cover[b * n + c]) * w)
+                    / 255.0
+            })
+            .collect(),
+    )
+}
+
 impl CloudCover {
-    /// The texture of `record`'s year cover and wind, or the empty texel.
+    /// The texture of `record`'s cover at the season `season` (the year's mean with none) and its wind, or the empty texel.
     fn of(
         device: &RenderDevice,
         queue: &RenderQueue,
         record: Option<&Arc<vd_terrain::sea_wind::SeaWind>>,
+        season: Option<f64>,
     ) -> CloudCover {
-        let year = record.and_then(|r| r.year_cover().map(|c| (r, c)));
+        let step = record.zip(season).map(|(r, l)| season_step(l, r.seasons));
+        let year = record.and_then(|r| {
+            step.and_then(|k| season_cover(r, k))
+                .or_else(|| r.year_cover())
+                .map(|c| (r, c))
+        });
         let held = year.is_some();
         let (mut mean_wind, mut max_wind) = (0.0, 0.0);
         let (width, height, data) = match year {
@@ -1741,7 +1849,7 @@ impl CloudCover {
         CloudCover {
             view: texture.create_view(&TextureViewDescriptor::default()),
             _texture: texture,
-            from: held.then(|| record.map_or(0, |r| Arc::as_ptr(r) as usize)),
+            from: held.then(|| (record.map_or(0, |r| Arc::as_ptr(r) as usize), step)),
             mean_wind,
             max_wind,
         }
@@ -1853,19 +1961,24 @@ fn prepare_clouds(
         .iter()
         .max_by(|a, b| a.illuminance.total_cmp(&b.illuminance))
         .map(|light| light.transform.back().as_dvec3());
-    // ★ THE CLIMATE'S COVER: built again when the record changes, and every shadow map marched again on it.
+    // ★ THE CLIMATE'S COVER: built again when the record changes or (ruling B155) its season steps on, and every shadow map
+    // marched again on it.
     let record = frame.climate.as_ref();
-    let address = record
-        .filter(|r| r.year_cover().is_some())
-        .map(|r| Arc::as_ptr(r) as usize);
+    let address = record.filter(|r| r.year_cover().is_some()).map(|r| {
+        (
+            Arc::as_ptr(r) as usize,
+            frame.season.map(|l| season_step(l, r.seasons)),
+        )
+    });
     if address != cover.from {
-        *cover = CloudCover::of(&device, &queue, record);
+        *cover = CloudCover::of(&device, &queue, record, frame.season);
         for map in state.shadow_maps.values_mut() {
             map.marched = None;
         }
         tracing::info!(
             cover = address.is_some(),
-            "THE CLOUDS: the climate's cover changed"
+            season_deg = frame.season.map(f64::to_degrees),
+            "THE CLOUDS: the climate's cover changed (its record or its season's step)"
         );
     }
     // ★ THE STORMS (WP3): their buffer written again when they changed.
@@ -2890,6 +3003,56 @@ mod tests {
         let mid = drift_pair(edge + 0.37 * period, period, 2, 0, 3333.0);
         assert!((mid.turn.x.powi(2) + mid.turn.y.powi(2) - 1.0).abs() < 1.0e-6);
         assert_ne!(after.a, after.b);
+    }
+
+    /// ★ THE SEASON'S ANGLE agrees with the almanac's law round a whole orbit: a body orbiting in the XY plane with its pole
+    /// tilted 55° — at every place `sin δ = sin ε·sin λ`, and λ grows as the body goes round; none for an untilted body.
+    #[test]
+    fn the_season_follows_the_orbit() {
+        let normal = DVec3::Z;
+        let pole = DQuat::from_axis_angle(DVec3::Y, 55f64.to_radians()) * DVec3::Z;
+        let tilt = pole.angle_between(normal);
+        let mut last: Option<f64> = None;
+        for k in 0..64 {
+            let a = f64::from(k) / 64.0 * std::f64::consts::TAU;
+            let at = DVec3::new(a.cos(), a.sin(), 0.0) * 1.5e11;
+            let l = season_angle(at, pole, normal).expect("tilted");
+            let sin_dec = (-at.normalize()).dot(pole);
+            assert!(
+                (sin_dec - tilt.sin() * l.sin()).abs() < 1.0e-9,
+                "{k}: δ against λ"
+            );
+            if let Some(prev) = last {
+                let step = (l - prev).rem_euclid(std::f64::consts::TAU);
+                assert!(step > 0.0 && step < 0.2, "{k}: λ moves on with the orbit");
+            }
+            last = Some(l);
+        }
+        assert!(season_angle(DVec3::X, DVec3::Z, DVec3::Z).is_none());
+    }
+
+    /// ★ A SEASON'S STEP draws its own season at its centre and the two seasons' mean at the equinox between the last and
+    /// the first.
+    #[test]
+    fn a_season_draws_its_own_cover() {
+        let record = vd_terrain::sea_wind::SeaWind {
+            rows: 1,
+            east_cms: vec![0, 0],
+            north_cms: vec![0, 0],
+            speed_cms: vec![0, 0],
+            seasons: 4,
+            cover: vec![0, 255, 51, 102, 102, 51, 204, 0],
+        };
+        let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
+        let step = season_step(centre_of_second, 4);
+        assert_eq!(step, 256);
+        let cover = season_cover(&record, step).expect("seasons held");
+        assert!(
+            (cover[0] - 51.0 / 255.0).abs() < 1.0e-6 && (cover[1] - 102.0 / 255.0).abs() < 1.0e-6
+        );
+        let equinox = season_cover(&record, season_step(0.0, 4)).expect("seasons held");
+        assert!((equinox[0] - (204.0 + 0.0) / 2.0 / 255.0).abs() < 1.0e-6);
+        assert!((equinox[1] - (0.0 + 255.0) / 2.0 / 255.0).abs() < 1.0e-6);
     }
 
     /// ★ THE SUN IS HELD within its tolerance and let go past it.

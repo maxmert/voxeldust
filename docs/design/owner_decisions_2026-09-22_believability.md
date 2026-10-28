@@ -3656,3 +3656,21 @@ and a real-time clip from 600 m (`VD_CLOUDS_TIME_RATE`, a bench's rate). (3) ONE
 
 **Example.** Under a cumulus a hiker stands in a shadow two fifths as bright as the sunlit ground; under its ragged margin, in
 a pale one.
+
+## B155 (2026-10-28) — THE CLOUDS BY SEASON
+
+**Context.** The moving clouds (B153) drew the climate record's year-mean cover; the record holds each of the chain's sixteen
+seasons' cover per cell (season 0 starting at the north's spring equinox), and the year-mean wind only. The owner: **"Do 1"**
+(the clouds by season).
+
+**Ruling.** (1) THE CLOUDS' COVER IS THE SEASON'S: the climate texture's cover between the two seasons whose centres stand
+round the season's angle `λ`, linearly, drawn again each 1/256 of a season (about two hours of the home planet's year;
+the cover map baked and the shadows marched again on it). (2) THE SEASON IS READ OFF THE DRAWN SKY by the almanac's own law:
+the sun's angle along the orbit from the node where it crosses the body's equator going north — the body's place from its
+star system's origin and its pole in the system's axes, the orbit's normal off that place's motion over a second — the
+same `λ` the planet's shard reads off its told row for its weather (MEASURED: −83.2757° on the client against the shard's
+−83.2756°; the north's midwinter). (3) THE WIND STAYS THE YEAR'S MEAN: each season's wind per cell is computed by the
+planet's shard but does not cross (an SL6 ask, the owner's word owed). (4) A bench's held season, `VD_CLOUDS_SEASON`.
+
+**Example.** From orbit the home planet's convective cloud stands over the northern land at the north's midsummer, over the
+southern sea at its autumn equinox, and is sparse at its midwinter, where it stands today.

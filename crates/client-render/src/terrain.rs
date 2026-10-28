@@ -194,6 +194,10 @@ pub struct TerrainConfig {
     /// universe's from the first frame (from the held second when one is given) — a bench's time-lapse of the drift. A
     /// measurement's switch; `None` (the default) is the universe's own rate.
     pub cloud_rate: Option<f64>,
+    /// ★ THE CLOUDS' HELD SEASON (ruling B155): `VD_CLOUDS_SEASON=<degrees>` draws the clouds' cover at that season's angle
+    /// (nought at the north's spring equinox) — a bench's picture of another season. A measurement's switch; `None` (the
+    /// default) reads the season off the drawn sky.
+    pub cloud_season_deg: Option<f64>,
     /// ★ THE WAVES' LEAST MOTION DRAWN, in the screen's pixels (slice S5; `vd_client::waves::MOTION_FLOOR_PIXELS` by
     /// default): `VD_WAVE_FLOOR_PX=<pixels>` draws the water vertices' motion from that size — a measurement's switch for
     /// the motion's cost against its picture.
@@ -469,6 +473,9 @@ impl TerrainConfig {
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok()),
             cloud_rate: std::env::var("VD_CLOUDS_TIME_RATE")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok()),
+            cloud_season_deg: std::env::var("VD_CLOUDS_SEASON")
                 .ok()
                 .and_then(|v| v.parse::<f64>().ok()),
             hide_rung: std::env::var(HIDE_RUNG_ENV)
@@ -2112,6 +2119,11 @@ pub struct Terrain {
     /// The brightest luminous row's luminosity and the EYE's distance to it, metres (the sun disc
     /// is the eye's own, S6).
     pub(crate) sun_star: Option<(f64, f64)>,
+    /// ★ THE STAR SYSTEM'S ROW in the render frame (ruling B155): its centre (the origin its star stands at, the almanac's
+    /// own) and its facing (its axes do not turn) — with the sky body's placement, the season the clouds stand in.
+    pub(crate) system_row: Option<(DVec3, DQuat)>,
+    /// The universe's second at this frame's instant (the clock every client shares; no bench's hold).
+    pub(crate) universe_seconds: Option<f64>,
     pub(crate) sun_disk: Option<f32>,
     pub(crate) sky_realm: Option<RealmId>,
     /// The tangent of the sun's incidence at the eye, as the sun was last placed (capped as the
@@ -2257,6 +2269,8 @@ impl Terrain {
             cloud_seconds: None,
             cloud_clock_start: None,
             sun_star: None,
+            system_row: None,
+            universe_seconds: None,
             sun_disk: None,
             sky_realm: None,
             sun_tan_i: None,
@@ -3571,6 +3585,10 @@ pub(crate) fn sync_terrain(
         })
         .collect();
     terrain.sun_star = brightest.map(|(lux, centre)| (lux, centre.length()));
+    terrain.system_row = centres
+        .iter()
+        .find(|(realm, _)| matches!(realm, RealmId::System(_)))
+        .map(|(_, row)| *row);
     // THE SHADOW'S REACH for the casters (item 18): the cascades' reach, the sun's tangent as it
     // was last placed (the cap's worth before the sun is born: the longest shadows, so no caster
     // is missed), and the ladder's step. A change past the hysteresis recomputes the wanted set.
@@ -6049,6 +6067,7 @@ pub(crate) fn place_chunks(
     // a ground, and the walk stays within the bodies drawn (SL9).
     // ★ THE UNIVERSE'S SECOND (slice S3; ruling T3): the waves move on the clock every client shares.
     let wave_s = snap.universe_seconds(now_s);
+    terrain.universe_seconds = wave_s;
     terrain.cloud_seconds = match (
         terrain.config.cloud_seconds.or(wave_s),
         wave_s,

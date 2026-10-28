@@ -315,3 +315,14 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   the clouds hidden): 0.87, 0.78, 0.69, 0.52, 0.39, 0.32 — the two-stream slab's 0.36–0.45 at τ 20–50. So the adiabatic water
   law is not built now (it would swap takram's 0.2 m⁻¹ top for the law's ~0.16 at a 650 m layer's top under maritime droplets,
   at the price of tables per body); it stays owed for its own sake. The motion recorded headless (`VD_CLOUDS_TIME_RATE`).
+- **2026-10-28, RULING B155 — THE CLOUDS BY SEASON.** The climate texture's cover is the record's season at the sky's own
+  `λ`: between the two seasons whose centres stand round it (season 0 starting at the north's spring equinox, the chain's
+  own), drawn again each 1/256 of a season. `λ` is read off the drawn sky: the body's place from its star system's origin
+  and its pole in the system's axes, the orbit's normal off that place's motion over a second, the sun's angle from the
+  equinox's node (no declination-rate sign to guess near a solstice). MEASURED: −83.2757° on the client against the planet's
+  shard's −83.2756° for its weather (a first comparison read another planet's log line). From 8 000 km at one cloud second:
+  the convective cover over the northern land at λ 90°, over the southern sea at 180°, sparse at 270° and today. Tests:
+  `the_season_follows_the_orbit` (sin δ = sin ε·sin λ round a whole orbit), `a_season_draws_its_own_cover`. The wind stays
+  the year's mean (each season's per cell an SL6 ask). SEEN TWICE, NOT CHASED: a login drawing the planet from the wrong
+  place — once a second login straight after a logout (a far planet from 33 000 km), once a first login of a fresh cluster
+  (the home planet from 43 879 km instead of 8 000 km); a rerun lands right.

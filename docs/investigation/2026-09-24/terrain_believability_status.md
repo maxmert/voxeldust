@@ -3345,3 +3345,7 @@ passes on the ground (shadowed/sunlit 0.25 → 0.59 from 330 m, less blue), the 
 50 m), and THE CLOUDS MOVE (carried by the climate's wind, renewed over each scale's eddy turnover). `clouds_first_slices.md`.
 - 2026-10-28 — RULING B154: the clouds' optical depths measured (bodies τ 20–50, cores past 50; shadows 0.39 of sunlit at
 20–50, the law's) — the adiabatic water law not built now, owed for its own sake; the motion recorded. `clouds_first_slices.md`.
+- 2026-10-28 — RULING B155: the clouds by season (the record's sixteen seasons' cover at the sky's own λ, read off the drawn
+orbit: −83.2757° against the shard's −83.2756°). REGISTERED, a defect seen twice: a login drawing its body from the wrong
+place (43 879 km instead of 8 000 km on a fresh cluster's first login; a far planet from 33 000 km on a second login), its
+cause owed. `clouds_first_slices.md`.
