@@ -34,6 +34,9 @@ pub struct CloudShadowUniform {
     pub bottom_height: f32,
     /// The cascades in the map; nought states no map.
     pub count: u32,
+    /// ★ The cloud droplets' asymmetry (ruling B157): the slab law's `g`, the droplets' phase's mean cosine at the body's
+    /// droplets (the clouds' own light and the ground's under them read one value).
+    pub droplet_g: f32,
 }
 
 /// A view's map (a two-dimensional array, a layer a cascade) and its statement's buffer.

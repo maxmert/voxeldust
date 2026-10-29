@@ -31,6 +31,7 @@ pub mod realm_view;
 pub mod reconstruction;
 pub mod render_clock;
 pub mod render_snapshot;
+pub mod season;
 pub mod sky;
 pub mod skyline;
 pub mod stand_in;

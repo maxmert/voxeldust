@@ -1,9 +1,9 @@
 // ★ THE COVERAGE THAT DRAWS A COVER (C1, ruling B133): takram's weather draws a layer's cloud where `mix(w, 1, f) > 1 − c`
 // at its widest height (`clouds_media.wgsl`'s `sample_weather`: the weather `w`, the coverage filter's width `f`, the
 // coverage `c`), so the share of the ground under cloud is the share of the weather over `1 − c/(1 − f)`. This pass counts
-// the weather texture's values at every level (the low layer's channel and the middle layer's) and writes, for each cover
-// `C` from nought to one and each level, the coverage whose cloud covers exactly `C` of the ground: `c = (1 − f)(1 − q)`, `q`
-// the weather's `(1 − C)` quantile. The march reads it at the climate's cover and its own weather level, so the drawn cover
+// the weather texture's values at every level (the low layer's channel, the middle layer's and the high layer's) and
+// writes, for each cover `C` from nought to one and each level, the coverage whose cloud covers exactly `C` of the ground:
+// `c = (1 − f)(1 − q)`, `q` the weather's `(1 − C)` quantile. The march reads it at the climate's cover and its own weather level, so the drawn cover
 // is the climate's at every distance (the design's CR2: a far, coarser level keeps the near cover).
 
 #import vd_clouds::media::{
@@ -79,8 +79,10 @@ fn cover_histogram(@builtin(global_invocation_id) id: vec3<u32>) {
             let w = textureLoad(local_weather_tex, vec2<i32>(id.xy), i32(l));
             let low = min(u32(w.r * f32(BINS)), BINS - 1u);
             let mid = min(u32(w.g * f32(BINS)), BINS - 1u);
-            atomicAdd(&histogram[(l * 2u) * BINS + low], 1u);
-            atomicAdd(&histogram[(l * 2u + 1u) * BINS + mid], 1u);
+            let high = min(u32(w.b * f32(BINS)), BINS - 1u);
+            atomicAdd(&histogram[(l * 3u) * BINS + low], 1u);
+            atomicAdd(&histogram[(l * 3u + 1u) * BINS + mid], 1u);
+            atomicAdd(&histogram[(l * 3u + 2u) * BINS + high], 1u);
         }
     }
 }
@@ -92,9 +94,9 @@ fn cover_lut(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let cover = f32(id.x) / f32(size.x - 1u);
-    var coverage = vec2<f32>(0.0);
-    for (var channel = 0u; channel < 2u; channel++) {
-        let base = (id.y * 2u + channel) * BINS;
+    var coverage = vec3<f32>(0.0);
+    for (var channel = 0u; channel < 3u; channel++) {
+        let base = (id.y * 3u + channel) * BINS;
         var total = 0u;
         for (var b = 0u; b < BINS; b++) {
             total += atomicLoad(&histogram[base + b]);
@@ -113,7 +115,7 @@ fn cover_lut(@builtin(global_invocation_id) id: vec3<u32>) {
         }
         coverage[channel] = (1.0 - COVERAGE_FILTER_WIDTHS[channel]) * (1.0 - q);
     }
-    textureStore(lut_out, id.xy, vec4<f32>(coverage, 0.0, 1.0));
+    textureStore(lut_out, id.xy, vec4<f32>(coverage, 1.0));
 }
 
 // ★ THE VISIBLE COVER OF A COVERAGE (C5): for each coverage across `VISIBLE_STEPS`, columns at random places through the low
@@ -132,6 +134,8 @@ const PROFILE_UNIT: f32 = 1.0e6;
 const VISIBLE_STEPS: u32 = 64u;
 const VISIBLE_COLUMNS: u32 = 4096u;
 const COLUMN_SAMPLES: u32 = 48u;
+// ★ Each table over the sea's droplets (0), then over land's (1) (ruling B157): their extinction differs by `(N·k)^⅓`.
+const SURFACES: u32 = 2u;
 // A column's place: on a sphere of the home planet's size (the noise's statistics do not depend on the radius).
 const COLUMN_RADIUS_M: f32 = 6.342e6;
 // The optical depth from above at which a column shows as cloud (the light's e-fold).
@@ -151,9 +155,12 @@ fn unit_f32(x: u32) -> f32 {
 fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
     let column = id.x;
     let level = id.y;
-    if column >= VISIBLE_COLUMNS || level >= VISIBLE_STEPS {
+    let surface = id.z;
+    if column >= VISIBLE_COLUMNS || level >= VISIBLE_STEPS || surface >= SURFACES {
         return;
     }
+    let land = f32(surface);
+    let row = surface * VISIBLE_STEPS + level;
     let coverage = f32(level) / f32(VISIBLE_STEPS - 1u);
     // A uniform place on the sphere (the column's own, the same for every coverage).
     let z = unit_f32(column * 2u) * 2.0 - 1.0;
@@ -171,19 +178,19 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
         let position = n * (COLUMN_RADIUS_M + height);
         let place = still_place(position);
         let weather = sample_weather(place, height, 0.0, mask, layers);
-        let media = sample_media(weather, place, 0.0, 0.5, 0.0);
+        let media = sample_media(weather, place, 0.0, 0.5, 0.0, land);
         depth += media.extinction * dz;
-        atomicAdd(&profile_sums[level * COLUMN_SAMPLES + k], u32(media.extinction * PROFILE_UNIT + 0.5));
+        atomicAdd(&profile_sums[row * COLUMN_SAMPLES + k], u32(media.extinction * PROFILE_UNIT + 0.5));
     }
     let low_mid = 0.5 * (MIN_LAYER_HEIGHTS.x + MAX_LAYER_HEIGHTS.x);
     let mid_mid = 0.5 * (MIN_LAYER_HEIGHTS.y + MAX_LAYER_HEIGHTS.y);
     let a = sample_weather(still_place(n), low_mid, 0.0, mask, layers).density;
     let b = sample_weather(still_place(n), mid_mid, 0.0, mask, layers).density;
     if depth >= VISIBLE_DEPTH {
-        atomicAdd(&visible_counts[level * 2u], 1u);
+        atomicAdd(&visible_counts[row * 2u], 1u);
     }
     if a.x > 0.0 || b.y > 0.0 {
-        atomicAdd(&visible_counts[level * 2u + 1u], 1u);
+        atomicAdd(&visible_counts[row * 2u + 1u], 1u);
     }
 }
 
@@ -193,28 +200,31 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(64, 1, 1)
 fn cover_share(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(share_out);
-    if id.x >= size.x {
+    let surface = id.y;
+    if id.x >= size.x || surface >= SURFACES {
         return;
     }
+    // The surface's rows of the counts and the sums.
+    let first = surface * VISIBLE_STEPS;
     let target_cover = f32(id.x) / f32(size.x - 1u);
     let total = f32(VISIBLE_COLUMNS);
-    var share = f32(atomicLoad(&visible_counts[(VISIBLE_STEPS - 1u) * 2u + 1u])) / total;
+    var share = f32(atomicLoad(&visible_counts[(first + VISIBLE_STEPS - 1u) * 2u + 1u])) / total;
     var lo = VISIBLE_STEPS - 1u;
     var t = 0.0;
     for (var i = 0u; i + 1u < VISIBLE_STEPS; i++) {
-        let f0 = f32(atomicLoad(&visible_counts[i * 2u])) / total;
-        let f1 = f32(atomicLoad(&visible_counts[(i + 1u) * 2u])) / total;
+        let f0 = f32(atomicLoad(&visible_counts[(first + i) * 2u])) / total;
+        let f1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * 2u])) / total;
         if f1 >= target_cover && f1 > f0 {
             t = clamp((target_cover - f0) / (f1 - f0), 0.0, 1.0);
-            let s0 = f32(atomicLoad(&visible_counts[i * 2u + 1u])) / total;
-            let s1 = f32(atomicLoad(&visible_counts[(i + 1u) * 2u + 1u])) / total;
+            let s0 = f32(atomicLoad(&visible_counts[(first + i) * 2u + 1u])) / total;
+            let s1 = f32(atomicLoad(&visible_counts[(first + i + 1u) * 2u + 1u])) / total;
             share = mix(s0, s1, t);
             lo = i;
             break;
         }
     }
     let none = target_cover <= 0.0;
-    textureStore(share_out, vec2<u32>(id.x, 0u), vec4<f32>(select(share, 0.0, none)));
+    textureStore(share_out, vec2<u32>(id.x, surface), vec4<f32>(select(share, 0.0, none)));
     // The far profile at that coverage: the mean extinction by height over all columns (r), and (g) the mean optical depth
     // from each height up to the layers' top (the two-stream law's depth toward an overhead sun, ruling B151).
     let hi = min(lo + 1u, VISIBLE_STEPS - 1u);
@@ -222,11 +232,15 @@ fn cover_share(@builtin(global_invocation_id) id: vec3<u32>) {
     var above = 0.0;
     for (var k = COLUMN_SAMPLES; k > 0u; k--) {
         let row = k - 1u;
-        let a = f32(atomicLoad(&profile_sums[lo * COLUMN_SAMPLES + row]));
-        let b = f32(atomicLoad(&profile_sums[hi * COLUMN_SAMPLES + row]));
+        let a = f32(atomicLoad(&profile_sums[(first + lo) * COLUMN_SAMPLES + row]));
+        let b = f32(atomicLoad(&profile_sums[(first + hi) * COLUMN_SAMPLES + row]));
         let mean = select(mix(a, b, t) / (total * PROFILE_UNIT), 0.0, none);
         // The row's centre lies half a row under the depth above it.
-        textureStore(far_out, vec2<u32>(id.x, row), vec4<f32>(mean, above + 0.5 * mean * dz, 0.0, 0.0));
+        textureStore(
+            far_out,
+            vec2<u32>(id.x, surface * COLUMN_SAMPLES + row),
+            vec4<f32>(mean, above + 0.5 * mean * dz, 0.0, 0.0),
+        );
         above += mean * dz;
     }
 }

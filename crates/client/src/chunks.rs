@@ -409,6 +409,29 @@ pub struct ChunkJob {
     /// ★ THE REALM'S SNOW LINE as the band table carries it ([`ChunkLane::snow_line`]): the sea floor's paint the sheet's
     /// thinning reads (`thin_sheet`); `None` where the realm draws no snow.
     pub snow: Option<[f32; 4]>,
+    /// ★ THE SEASON'S STEP on the realm's climate record ([`ChunkLane::season_step`], ruling B157): the waves' wind each
+    /// water vertex carries; `None` where none is read.
+    pub season: Option<i64>,
+}
+
+impl ChunkJob {
+    /// The water's words the build reads beside its artifact.
+    #[must_use]
+    pub fn words(&self) -> SheetWords {
+        SheetWords {
+            snow: self.snow,
+            season: self.season,
+        }
+    }
+}
+
+/// ★ THE WATER'S WORDS a build reads beside its artifact (the lane's, per realm): the realm's snow line (the sea floor's
+/// paint the sheet's thinning reads) and (ruling B157) the season's step on its climate record (the waves' wind, read
+/// between the record's two seasons round it; a water piece waits for it where the record holds the seasons' winds).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SheetWords {
+    pub snow: Option<[f32; 4]>,
+    pub season: Option<i64>,
 }
 
 /// A finished job, as the engine harvests it.
@@ -475,7 +498,7 @@ impl ChunkWorkers for InlineWorkers {
                 job.key,
                 &job.parents,
                 job.thin,
-                job.snow,
+                job.words(),
             )
             .map(|geometry| ChunkReady {
                 realm: job.realm,
@@ -677,7 +700,7 @@ impl ParentMesh {
         let samples = sealed_hollows(body, &samples).unwrap_or(samples);
         // ★ ON THE TOP (`crate::top`): a finer piece's water morphs onto this piece's water, its dry ground under a lake
         // of this rung onto that lake's level.
-        let samples = crate::top::top_of(body, artifact, &samples).unwrap_or(samples);
+        let samples = crate::top::top_of(body, artifact, &samples).map_or(samples, |t| t.top);
         Some(ParentMesh::of_sealed(body, key, (rough, coarse), &samples))
     }
 
@@ -1943,11 +1966,19 @@ pub fn geometry_with(
     key: ChunkKey,
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
-    geometry_with_thin(body, artifact, realm, key, parents, false, None)
+    geometry_with_thin(
+        body,
+        artifact,
+        realm,
+        key,
+        parents,
+        false,
+        SheetWords::default(),
+    )
 }
 
 /// [`geometry_with`], its flat ground and its deep sea's sheet thinned when `thin` (ruling B127, `crate::thin`), the sea
-/// floor painted by the realm's `snow` line ([`ChunkJob::snow`]).
+/// floor painted by the realm's snow line and the waves' wind at its season ([`SheetWords`]).
 #[must_use]
 pub fn geometry_with_thin(
     body: &BodyDefinition,
@@ -1956,7 +1987,7 @@ pub fn geometry_with_thin(
     key: ChunkKey,
     parents: &ParentCache,
     thin: bool,
-    snow: Option<[f32; 4]>,
+    words: SheetWords,
 ) -> Option<ChunkGeometry> {
     let field = field_of(body, artifact, key)?;
     let read = field.as_deref().map(|f| f as &dyn ZField);
@@ -1965,7 +1996,7 @@ pub fn geometry_with_thin(
         .column(realm, ground_id(artifact), body, read, key)?;
     let samples = sample_box_in(body, read, key, &column)?;
     let mut geometry =
-        geometry_from_thin(body, artifact, realm, key, &samples, parents, thin, snow)?;
+        geometry_from_thin(body, artifact, realm, key, &samples, parents, thin, words)?;
     // ★ THE DETAIL MAP (ruling B124): the footprint's, for a piece with ground to shade; a fine level that starts on a
     // coarser ground than the piece's own builds the piece again once the finer ground lands (never a reason for the
     // login's loading screen to wait).
@@ -2001,11 +2032,20 @@ pub fn geometry_from(
     samples: &vd_terrain::lattice::SampleBox,
     parents: &ParentCache,
 ) -> Option<ChunkGeometry> {
-    geometry_from_thin(body, artifact, realm, key, samples, parents, false, None)
+    geometry_from_thin(
+        body,
+        artifact,
+        realm,
+        key,
+        samples,
+        parents,
+        false,
+        SheetWords::default(),
+    )
 }
 
 /// [`geometry_from`], its flat ground and its deep sea's sheet thinned when `thin` (ruling B127, `crate::thin`), the sea
-/// floor painted by the realm's `snow` line.
+/// floor painted by the realm's snow line and the waves' wind at its season ([`SheetWords`]).
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -2019,21 +2059,21 @@ pub fn geometry_from_thin(
     samples: &vd_terrain::lattice::SampleBox,
     parents: &ParentCache,
     thin: bool,
-    snow: Option<[f32; 4]>,
+    words: SheetWords,
 ) -> Option<ChunkGeometry> {
     // The drawn mesh reads the box with its sealed hollows as rock (see [`sealed_hollows`]).
     let sealed = sealed_hollows(body, samples);
     let ground = sealed.as_ref().unwrap_or(samples);
-    // ★ THE WATER'S OWN SURFACE (`crate::top`, `VD_WATER_TOP=1`): the box's top under its columns' water, where any holds
-    // water — the ground where dry, the water's level where wet, one vertex at the waterline.
+    // ★ THE WATER'S OWN SURFACE (`crate::top`, on by default, `VD_WATER_TOP=0` off): the box's top under its columns'
+    // water, where any holds water — the ground where dry, the water's level where wet, one vertex at the waterline.
     let top = crate::top::top_of(body, artifact, ground);
-    let samples = top.as_ref().unwrap_or(ground);
+    let samples = top.as_ref().map_or(ground, |t| &t.top);
     // ★ AND ITS FINER PIECES' PARENT MESH, made from the same box ([`ParentCache::deposit`]).
     deposit_parent(body, artifact, realm, key, samples, parents);
-    let (mesh, shares) = if top.is_some() {
-        vd_terrain::extract::extract_top(samples, ground)
-    } else {
-        (extract(samples), Vec::new())
+    let (mesh, shares) = match &top {
+        // ★ THE SHARE ON EACH COLUMN'S OWN SIDE (ruling B158, `crate::top::TopBox::share`).
+        Some(t) => vd_terrain::extract::extract_top(&t.top, &t.share),
+        None => (extract(samples), Vec::new()),
     };
     let half = (CHUNK_EDGE / 2) as i16 * vd_terrain::VERTEX_QUANTUM as i16;
     let origin = vertex_position_m(body, samples, [half, half, half]);
@@ -2241,14 +2281,17 @@ pub fn geometry_from_thin(
         (true, Some(artifact)) => {
             let (sea, ground_triangles, sheet_of) = crate::top::top_sheet(
                 body,
-                artifact,
+                (artifact, words.season),
                 key,
                 (&mesh, &shares, ground),
                 &vertices,
                 (&ground_dirs, &ground_r, &morph),
                 (&surface, &heights, &quarters),
             );
-            (sea, ground_triangles, false, sheet_of)
+            // ★ A WIND OR A SEASON STILL ON ITS WAY (rulings B109, B157): the piece stands and is built again when it lands
+            // (the top path never waited: a piece built before the wind kept a calm sea for good).
+            let waiting = !artifact.wind_held() || waits_for_season(artifact, words.season);
+            (sea, ground_triangles, waiting, sheet_of)
         }
         _ => sea_sheet_with(
             body,
@@ -2257,7 +2300,7 @@ pub fn geometry_from_thin(
             &mesh.triangles,
             (&ground_dirs, &ground_r, &morph),
             (&surface, &heights, &quarters),
-            origin_m,
+            (origin_m, words.season),
             own_water.as_deref(),
         ),
     };
@@ -2272,7 +2315,13 @@ pub fn geometry_from_thin(
     let thinned = thin & thinnable;
     // ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): `thin_sheet`.
     if thinned & !sea.triangles.is_empty() {
-        thin_sheet(&mut sea, &sheet_of, &mesh.vertices, body, (key.rung, snow));
+        thin_sheet(
+            &mut sea,
+            &sheet_of,
+            &mesh.vertices,
+            body,
+            (key.rung, words.snow),
+        );
     }
     let ground_triangles = if thin & ground_thinnable {
         let split = ground_triangles.len() - sea.floor_cut as usize;
@@ -2779,7 +2828,14 @@ pub fn sea_sheet(
     origin_m: [f64; 3],
 ) -> (SeaSheet, Vec<[u32; 3]>, bool) {
     let (sheet, ground, dry, _) = sea_sheet_with(
-        body, artifact, key, triangles, ground, paint, origin_m, None,
+        body,
+        artifact,
+        key,
+        triangles,
+        ground,
+        paint,
+        (origin_m, None),
+        None,
     );
     (sheet, ground, dry)
 }
@@ -2797,7 +2853,7 @@ fn sea_sheet_with(
     triangles: &[[u32; 3]],
     (dirs, ground_r, morph): (&[vd_core::glam::DVec3], &[f64], &[f32]),
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
-    origin_m: [f64; 3],
+    (origin_m, season): ([f64; 3], Option<i64>),
     own_water: Option<&[vd_terrain::fine::read::FineWater]>,
 ) -> (SeaSheet, Vec<[u32; 3]>, bool, Vec<u32>) {
     let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry, Vec::new());
@@ -2811,11 +2867,11 @@ fn sea_sheet_with(
         // A mask still on its way: no sea yet, and built again when it lands.
         return none(artifact.head.coast_parts > 0);
     }
-    if !artifact.wind_held() {
-        // ★ A WIND STILL ON ITS WAY (ruling B109): no sea yet, and built again when it lands.
+    if !artifact.wind_held() || waits_for_season(artifact, season) {
+        // ★ A WIND (ruling B109) OR ITS SEASON (ruling B157) STILL ON ITS WAY: no sea yet, and built again when it lands.
         return none(true);
     }
-    let wind = sea_wind_reader(artifact.wind().map(AsRef::as_ref));
+    let wind = sea_wind_reader(artifact.wind().map(AsRef::as_ref), season);
     // The reader stands now (a sea, a mask): only a body with no macro lattice has none.
     let Some(reader) = WaterReader::new(body, artifact, key.rung) else {
         return none(false);
@@ -2940,17 +2996,34 @@ pub fn cox_munk_slope_var(speed_mps: f64) -> f32 {
 #[must_use]
 pub fn sea_wind_at(
     wind: Option<&vd_terrain::sea_wind::SeaWind>,
+    season: Option<i64>,
     d: vd_core::glam::DVec3,
 ) -> (f64, vd_core::glam::DVec3) {
-    sea_wind_reader(wind)(d)
+    sea_wind_reader(wind, season)(d)
+}
+
+/// ★ WHETHER A WATER PIECE WAITS FOR ITS SEASON (ruling B157): its realm's record holds the seasons' winds and the lane has
+/// read no season yet — a piece built on the year's wind beside pieces on the season's would draw two seas at one seam.
+#[must_use]
+pub fn waits_for_season(artifact: &ArtifactCache, season: Option<i64>) -> bool {
+    season.is_none() && artifact.wind().is_some_and(|w| holds_season_winds(w))
+}
+
+/// Whether a record carries each season's wind (its version 4, ruling B156).
+fn holds_season_winds(w: &vd_terrain::sea_wind::SeaWind) -> bool {
+    w.seasons > 0 && w.season_east_cms.len() == w.seasons as usize * w.east_cms.len()
 }
 
 /// ★ THE WIND AT A DIRECTION: its speed, m/s, and its vector in the planet's frame along the sea's plane — the bilinear
 /// reading of the year's wind over the climate cells around it (`vd_terrain::seasons::grid::ClimateGrid::reading`, the
 /// longitude wrapped, no cell edge drawn), the vector's direction from the mean wind east and north and its length the
-/// mean speed (a monsoon that turns keeps its speed). Nought, and no direction, with no wind.
+/// mean speed (a monsoon that turns keeps its speed). ★ AT A SEASON (ruling B157): with `season` a step on a record that
+/// holds each season's wind, each cell's wind is the season's (between the two seasons round the step,
+/// `crate::season::season_cell_wind`) and its speed that wind's own (the chain's season speed is its mean wind's). Nought,
+/// and no direction, with no wind.
 pub(crate) fn sea_wind_reader(
     wind: Option<&vd_terrain::sea_wind::SeaWind>,
+    season: Option<i64>,
 ) -> impl Fn(vd_core::glam::DVec3) -> (f64, vd_core::glam::DVec3) + '_ {
     use vd_core::glam::DVec3;
     use vd_terrain::gf::Gf;
@@ -2966,9 +3039,18 @@ pub(crate) fn sea_wind_reader(
             grid.reading([Gf::from_f64(d.x), Gf::from_f64(d.y), Gf::from_f64(d.z)])
         {
             let weight = weight.to_f64() / 100.0;
-            speed += weight * f64::from(w.speed_cms.get(cell).copied().unwrap_or(0));
-            east += weight * word(&w.east_cms, cell);
-            north += weight * word(&w.north_cms, cell);
+            match season.and_then(|step| crate::season::season_cell_wind(w, cell, step)) {
+                Some((e, n)) => {
+                    speed += weight * 100.0 * e.hypot(n);
+                    east += weight * 100.0 * e;
+                    north += weight * 100.0 * n;
+                }
+                None => {
+                    speed += weight * f64::from(w.speed_cms.get(cell).copied().unwrap_or(0));
+                    east += weight * word(&w.east_cms, cell);
+                    north += weight * word(&w.north_cms, cell);
+                }
+            }
         }
         // The sea's plane at the point: east round the spin axis, north toward it.
         let east_axis = DVec3::Z.cross(d).normalize_or_zero();
@@ -3392,6 +3474,8 @@ pub struct ChunkLane {
     /// ★ THE SNOW LINE of each realm whose artifact is whole and whose body has snow (ruling B75 item 4;
     /// [`crate::surface::snow_line_of`]): the drawing paints snow over it.
     snow_lines: BTreeMap<RealmId, vd_terrain::surface::SnowLine>,
+    /// ★ THE SEASON'S STEP on each realm's climate record (ruling B157, [`ChunkLane::set_season_step`]).
+    season_steps: BTreeMap<RealmId, i64>,
     /// ★ THE ARTIFACT EACH REALM STATES it serves (the far-view ship): a realm that states a
     /// digest is built on that artifact and on nothing else — a request while the head at that
     /// digest is not here WAITS (counted), and the recipe's own relief is never drawn for it.
@@ -3429,9 +3513,9 @@ pub struct ChunkLane {
     thinning: BTreeSet<(RealmId, ChunkKey)>,
     upgrading: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ THE ARTIFACT'S EPOCH AT WHICH A ROUGH OR COARSE CHUNK WAS LAST FOUND WAITING (ruling B95): whether it may be built
-    /// again depends on its realm's artifact alone, so the check is made again only when that changed — never on every
-    /// frame for every waiting chunk (the 16 m level leaves many thousands of chunks on the 128 m ground until its tiles
-    /// land).
+    /// again depends on its realm's artifact (and, for a dry piece, whether its season is read, ruling B157), so the check
+    /// is made again only when that changed — never on every frame for every waiting chunk (the 16 m level leaves many
+    /// thousands of chunks on the 128 m ground until its tiles land).
     waiting_at: BTreeMap<(RealmId, ChunkKey), u64>,
     /// ★ HOW MANY TIMES THE LANE'S STATE CHANGED (the speed step, 2026-10-20): a body or an artifact stated, a chunk
     /// asked, harvested, rebuilt or released. The engine walks a ladder's wanted set only when this or the set moved
@@ -3453,6 +3537,7 @@ impl ChunkLane {
             bodies: BTreeMap::new(),
             charters: BTreeMap::new(),
             snow_lines: BTreeMap::new(),
+            season_steps: BTreeMap::new(),
             refused: BTreeSet::new(),
             artifacts: BTreeMap::new(),
             expected: BTreeMap::new(),
@@ -3792,6 +3877,29 @@ impl ChunkLane {
         })
     }
 
+    /// ★ THE SEASON'S STEP a realm's builds read its climate record at (ruling B157: the waves' wind), stated by the engine
+    /// each frame from the sky it draws (`vd_client::season`); `None` forgets it.
+    pub fn set_season_step(&mut self, realm: RealmId, step: Option<i64>) {
+        let before = match step {
+            Some(step) => self.season_steps.insert(realm, step),
+            None => self.season_steps.remove(&realm),
+        };
+        // ★ A SEASON READ OR FORGOTTEN frees the realm's waiting pieces: a dry water piece waits for its season as well as
+        // for its artifact ([`ChunkLane::upgradable`]), so the marks made at the artifact's epoch are forgotten and the walk
+        // runs again. MEASURED before: pieces built before the season was read stood waterless for good, their sea floor a
+        // pale veil over the sea from orbit, bounded by the pieces' straight edges and changing from run to run.
+        if before.is_some() != step.is_some() {
+            self.waiting_at.retain(|(r, _), _| *r != realm);
+            self.changed(realm, 1);
+        }
+    }
+
+    /// The season's step the lane holds for a realm.
+    #[must_use]
+    pub fn season_step(&self, realm: RealmId) -> Option<i64> {
+        self.season_steps.get(&realm).copied()
+    }
+
     /// The artifact the lane holds for a realm.
     #[must_use]
     pub fn artifact(&self, realm: RealmId) -> Option<&Arc<ArtifactCache>> {
@@ -3933,6 +4041,7 @@ impl ChunkLane {
             artifact,
             thin: false,
             snow: None,
+            season: self.season_step(realm),
         });
     }
 
@@ -3962,8 +4071,13 @@ impl ChunkLane {
         else {
             return false;
         };
-        // ★ A DRY CHUNK (slice S1) waits for its realm's coast mask; a dry chunk on the finished ground needs nothing more.
-        if dry & !(artifact.coast_held() & artifact.wind_held()) {
+        // ★ A DRY CHUNK (slice S1) waits for its realm's coast mask, its wind (B109) and its season (B157); a dry chunk on the
+        // finished ground needs nothing more.
+        if dry
+            & !(artifact.coast_held()
+                & artifact.wind_held()
+                & !waits_for_season(artifact, self.season_step(realm)))
+        {
             return false;
         }
         // ★ A FAR PIECE (ruling B116 part 2) waits for its realm's far lakes; once they are folded in it needs nothing more.
@@ -4053,6 +4167,7 @@ impl ChunkLane {
             artifact: artifact.map(|a| build_view(a, body, key)),
             thin,
             snow: self.snow_line(realm),
+            season: self.season_step(realm),
         });
     }
 
@@ -4622,6 +4737,34 @@ mod tests {
         assert!(!lane.unthinned.contains(&(planet(), key)));
     }
 
+    /// ★ A SEASON READ FREES THE REALM'S WAITING PIECES (ruling B157): a dry piece found waiting at its artifact's epoch is
+    /// asked again once its realm's season is read, though the artifact did not change; another realm's marks stay, and a
+    /// season that only steps on frees nothing.
+    ///
+    /// **Example.** From orbit the sea's pieces are built before the drawn sky gives the season and wait dry; the season is
+    /// read a few frames later and each is built again with its sea.
+    #[test]
+    fn a_season_read_frees_the_realms_waiting_pieces() {
+        let home = RealmId::Planet(HOME_PLANET_SEED);
+        let other = RealmId::Planet(0);
+        let key = surface_key(&home_planet(), 4, 300, 700);
+        let mut lane = lane();
+        lane.waiting_at.insert((home, key), 3);
+        lane.waiting_at.insert((other, key), 3);
+        let changes = lane.changes;
+        lane.set_season_step(home, Some(17));
+        assert_eq!(lane.waiting_at.get(&(home, key)), None, "asked again");
+        assert_eq!(lane.waiting_at.get(&(other, key)), Some(&3));
+        assert_eq!(lane.changes, changes + 1, "the walk runs again");
+        lane.waiting_at.insert((home, key), 3);
+        lane.set_season_step(home, Some(18));
+        assert_eq!(lane.waiting_at.get(&(home, key)), Some(&3), "a step on");
+        assert_eq!(lane.changes, changes + 1);
+        lane.set_season_step(home, None);
+        assert_eq!(lane.waiting_at.get(&(home, key)), None, "forgotten");
+        assert_eq!(lane.season_step(home), None);
+    }
+
     #[test]
     fn a_realm_may_upgrade_only_while_one_of_its_own_chunks_waits_for_finer_ground() {
         let home = RealmId::Planet(HOME_PLANET_SEED);
@@ -5009,11 +5152,12 @@ mod tests {
         (sheet, sheet_of, quanta)
     }
 
-    /// ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): a 40 × 40 sheet 4 m apart over a sea 1 km deep
-    /// keeps every seam vertex and under a fifth of the others (MEASURED 156 of 1 296: the fold's own limits, its fans and
-    /// slivers, hold the rest), and covers the same area (no hole); a strip 10 m
+    /// ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): a 40 × 40 sheet 4 m apart over a calm sea 1 km
+    /// deep keeps every seam vertex and under a fifth of the others (MEASURED 156 of 1 296: the fold's own limits, its fans
+    /// and slivers, hold the rest), and covers the same area (no hole); a strip 10 m
     /// deep across it keeps every vertex of the strip and of the triangles that touch it, so the shallow water's colour and
-    /// waves are drawn from the very same vertices.
+    /// waves are drawn from the very same vertices. ★ UNDER THE WAVES' HEIGHT (on with the top, ruling B157) a 5 m/s sea
+    /// moves its vertices by more than the fold's tolerance at 4 m cells, so the same sheet keeps every vertex.
     #[test]
     fn the_sheet_thins_over_the_deep_sea_alone() {
         let body = home_planet();
@@ -5028,7 +5172,17 @@ mod tests {
                 })
                 .sum()
         };
+        let calm = |sheet: &mut SeaSheet| sheet.wind.iter_mut().for_each(|w| *w = [0.0; 3]);
+        let (mut windy, sheet_of, quanta) = sheet_patch(40, 4.0, |_, _| 1_000.0);
+        let kept = windy.vertices.len();
+        thin_sheet(&mut windy, &sheet_of, &quanta, &body, (2, None));
+        assert_eq!(
+            windy.vertices.len() == kept,
+            crate::top::height_on(),
+            "the waves' height keeps every vertex, and only it"
+        );
         let (mut deep, sheet_of, quanta) = sheet_patch(40, 4.0, |_, _| 1_000.0);
+        calm(&mut deep);
         let before = deep.clone();
         let seam: Vec<[f32; 3]> = (0..before.vertices.len())
             .filter(|&i| {
@@ -5062,6 +5216,7 @@ mod tests {
                 4.0,
                 |_, j| if (18..22).contains(&j) { 10.0 } else { 1_000.0 },
             );
+        calm(&mut strip);
         let before = strip.clone();
         thin_sheet(&mut strip, &sheet_of, &quanta, &body, (2, None));
         for j in 17..23 {
@@ -6270,6 +6425,7 @@ mod tests {
             artifact: None,
             thin: false,
             snow: None,
+            season: None,
         };
         assert!(format!("{:?}", job.clone()).contains("ChunkJob"));
         let mut inline = InlineWorkers::default();

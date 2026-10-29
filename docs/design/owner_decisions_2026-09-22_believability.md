@@ -3694,3 +3694,72 @@ store, the client's season wind 2.9 m/s mean and 11.2 m/s fastest at the north's
 owner: "Please commit").
 
 **Example.** At the north's midwinter the clouds over the home planet's trades ride that season's wind, not the year's.
+
+## B157 (2026-10-28) — THE CLOUDS' LEFTOVERS BY LAW; THEN THE WATER'S SURFACE AND THE WAVES' HEIGHT BY DEFAULT
+
+**Context.** After B156 the clouds' register held: the light's residuals (thick cloud 6–8 % over the two-stream law, thin
+cloud passing far less forward light — takram's phase), the clouds' water at takram's density scale (B154: owed for its own
+sake), the sky's light under an overcast still the open sky's, the far field's octaves finer than a texel point-sampled, a
+pinwheel at the climate texture's poles, the high layer at takram's one coverage, faint diagonal streaks on cloud tops, the
+parent's break at Earth's 1 500 km, no shadow filter at a low sun; the low flat sheets (EIS) and the cloud layer's humidity
+wait for the climate. The owner: **"Let's finish clouds leftovers. Then let's enable the water surface and height of waves
+based on the winds and climate we implemented. After we can decide on what's next"**.
+
+**Ruling.** (1) THE LEFTOVERS DONE BY LAW where the client holds the inputs:
+- THE LIGHT BY THE DROPLETS: the single scattering by the droplets' own phase (Jendersie & d'Eon 2023: a Henyey–Greenstein
+  forward peak blended with Draine's phase, fitted to Mie by the droplets' mean diameter), lit by the δ-scaled beam
+  `e^(−(1−g²)τ)` (the light scattered into the forward peak still travels along the beam — the two-stream law's own δ
+  scaling), the law's `g` the phase's own mean cosine (0.884 on the home planet). MEASURED on the slab bench
+  (`cloud_light_fit droplets own-g`): reflection and transmission within 0.03 of the law under a high sun, 0.06 short at a low
+  one (the law's own weak case); thin cloud's transmission 0.60 against the law's 0.60 (takram's 0.27). From above the
+  clouds read about 5 % darker than takram's light (which made light).
+- THE CLOUDS' WATER BY THE ADIABATIC LAW: `LWC = Γ_l·h` over each water layer's base, `Γ_l` from the body's own air (its
+  charter's gravity, surface temperature and pressure and molar mass; the heat capacity an ideal diatomic gas's; the home
+  planet 1.97 × 10⁻⁶ kg m⁻⁴, the textbook's 2 × 10⁻⁶ for Earth), `β = (3/2)·LWC/(ρ_w r_e)`, the weather's fullness the
+  share of the adiabatic water kept (inhomogeneous mixing: the droplets keep their size); the droplets a NAMED Earth
+  calibration (ACE-2's cleanest and most polluted stratocumulus, 55 and 244 cm⁻³, Pawlowska & Brenguier 2000; the spectrum's
+  `k` 0.80 / 0.67, Martin et al. 1994) over the sea and over land by the land's share of each climate cell, which the client
+  folds from its own coast counts (no byte crosses); the visible-cover and far-profile tables measured per body over both.
+- THE POWDER NAMED: takram's powder stays as the stand-in for the diffuse light's thinning at a cloud's free surface (the
+  Milne boundary layer) that the column law cannot see — on the diffuse light only, never the beam's single scattering.
+  MEASURED: without it the tops read as one flat sheet (the A/B at 3 km); its law (the optical distance to the boundary)
+  owed.
+- THE CLOUDS IN THE SKY'S LIGHT: the air's sky-light cube takes the clouds over the air (a pass between the air's drawing and
+  the engine's filtering), so the ground under an overcast and the water's reflection read the clouds (the vendored
+  thirteenth change exports the probe's textures; the statement gains the droplets' `g`).
+- THE FAR FIELD FOLDED: the parent field's octaves finer than the cover map's texel fade out and their variance joins the
+  unresolved spread (the mean cover held).
+- THE POLES: the climate texture gains a ghost row past each pole, so its read at the pole is the polar row's mean (the
+  wind's mean as one vector).
+- THE HIGH LAYER BY THE ANVILS: Slingo 1987's anvil cirrus `2·(C − 0.3)` over the climate's convective cover (the scheme
+  whose convective law the cover already is), through the coverage table's third channel; the storms' composite kept off it
+  (MEASURED: it drew its 4 000 km square as a veil from 8 000 km).
+- THE STREAKS MEASURED GONE: the same stand from 3 km on the B156 build and now shows none; they went with B153's penumbra
+  texel.
+- THE LOW-SUN FILTER ANSWERED by B153's penumbra texel (the star's disc across the sun's line, stretched on the ground as
+  the shadow is).
+(2) THE OWNER'S WORD OWED: the parent's break by the body's own deformation radius (the climate's static stability is the
+server's alone — one number per body would cross, an SL6 ask); the low flat sheets and the cloud layer's humidity (the
+climate solved again: every planet's first solve once more).
+(3) THE WATER'S SURFACE AND THE WAVES' HEIGHT ON BY DEFAULT after their flights (T7) and their cost; the waves read the
+season's wind (the season read once a frame by the terrain, `vd_client::season`, for the clouds and the waves alike; a water
+piece waits for its season as it waits for its wind).
+
+**Example.** Over the sea at 600 m a cumulus base thins to a veil the ground shows through (its water grows from nought at
+the base); over land the same cloud is a third thicker (more, smaller droplets); thin cloud before the sun shines at its rim.
+
+## B158 (2026-10-29) — THE TOP'S FAR COAST FIRST, THEN THE DEFAULT; ONE MOTION SUM A VERTEX
+
+**Context.** B157's leftovers landed (the orbit's veil cured: water pieces built before the season was read were never
+asked again). The water's own surface passed its glides over the sunlit sea (no hole, no more frame-to-frame change than
+the old sheet at ~300 and ~1 400 m/s) and its cost was measured (the window's path at a windy sea: the waves' height 22.3 →
+32.0 ms at 10 m, 26.5 → 33.7 ms at 100 m, because the prepass and the picture's pass each sum the motion) — but switched on,
+from 8 000 km its far rungs drew hundreds of kilometres of a coast's shallow sea as land, where both paths draw sea from
+400 km and 60 km (W16). The recommendations: find that cause, cure it, look at the orbit again, then the default on; then
+one motion sum a vertex for both passes. The owner: **"Please proceed with all recommendations"**.
+
+**Ruling.** (1) THE TOP'S FAR COAST: the cause measured first, the cure by the one-shape law (W16, W18: a finer rung
+refines a coarser one and never contradicts it), the orbit's picture and the nearer stands again; THEN the top and the
+waves' height ON BY DEFAULT (B157 (3)). (2) ONE MOTION SUM A VERTEX: the waves' motion summed once a frame for each water
+vertex and read by both vertex stages, priced first, the same picture. (3) The parent's break by the deformation radius
+(an SL6 ask) and the low sheets / the cloud layer's humidity (a re-solve) stay owed the owner's word.

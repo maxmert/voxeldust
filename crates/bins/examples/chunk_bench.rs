@@ -934,7 +934,10 @@ fn main() {
                             key,
                             &parents,
                             thin,
-                            snow,
+                            vd_client::chunks::SheetWords {
+                                snow,
+                                season: bench_season(&cache),
+                            },
                         );
                         let nanos = t.elapsed().as_nanos() as u64;
                         out.push((i, key, nanos, g));
@@ -993,6 +996,7 @@ fn main() {
                 sheet_pieces: usize,
                 sheet_vertices: usize,
                 sheet_triangles: usize,
+                sheet_km2: f64,
             }
             let mut rows: BTreeMap<u8, Row> = BTreeMap::new();
             for (_, key, _, g) in &built {
@@ -1017,19 +1021,31 @@ fn main() {
                     row.sheet_pieces += 1;
                     row.sheet_vertices += g.sea.vertices.len();
                     row.sheet_triangles += g.sea.triangles.len();
+                    // ★ THE SHEET'S AREA (ruling B158: the far coast's water, the old sheet against the top).
+                    let p = |i: u32| {
+                        vd_core::glam::Vec3::from_array(g.sea.vertices[i as usize]).as_dvec3()
+                    };
+                    row.sheet_km2 += g
+                        .sea
+                        .triangles
+                        .iter()
+                        .map(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length() / 2.0)
+                        .sum::<f64>()
+                        / 1e6;
                 }
             }
             let mut all = Row::default();
             for (rung, r) in &rows {
                 println!(
-                    "  drawn rung {rung:2}: {:5} pieces, ground {:9} vertices ({:8} skirts) {:9} triangles; sea on {:5} pieces, {:9} vertices {:9} triangles",
+                    "  drawn rung {rung:2}: {:5} pieces, ground {:9} vertices ({:8} skirts) {:9} triangles; sea on {:5} pieces, {:9} vertices {:9} triangles, {:.0} km²",
                     r.pieces,
                     r.ground_vertices,
                     r.skirt_vertices,
                     r.ground_triangles,
                     r.sheet_pieces,
                     r.sheet_vertices,
-                    r.sheet_triangles
+                    r.sheet_triangles,
+                    r.sheet_km2
                 );
                 all.pieces += r.pieces;
                 all.ground_vertices += r.ground_vertices;
@@ -1111,7 +1127,10 @@ fn main() {
                     *key,
                     &parents,
                     false,
-                    snow,
+                    vd_client::chunks::SheetWords {
+                        snow,
+                        season: bench_season(&cache),
+                    },
                 ) else {
                     continue;
                 };
@@ -2264,4 +2283,12 @@ fn print_step_census(steps: &[(u8, f64, f64, usize)]) {
     println!(
         "  in all: {kept} of {all} pieces, {kept_v} of {all_v} vertices stand nearer than their own step's switch"
     );
+}
+
+/// ★ THE BENCH'S SEASON (ruling B157): the waves' wind at the north's spring equinox on the realm's climate record (the window
+/// reads its season off the drawn sky; the bench draws none).
+fn bench_season(cache: &vd_client::artifact_book::ArtifactCache) -> Option<i64> {
+    cache
+        .wind()
+        .map(|w| vd_client::season::season_step(0.0, w.seasons))
 }

@@ -946,7 +946,11 @@ color *= (*light).color.rgb * texture_sample;
         color *= exp(-column);
         if enable_diffuse && column > 0.0 {
             let mu0 = max(mu_light, 0.0);
-            let through = cloud_diffuse_transmittance(column, max(mu0, 1.0e-3));
+            let through = cloud_diffuse_transmittance(
+                column,
+                max(mu0, 1.0e-3),
+                view_bindings::cloud_shadow.droplet_g,
+            );
             let hemisphere = 0.5 * (1.0 + dot(N, local_up));
             color += diffuse_color * (1.0 / PI) * (*light).color.rgb * transmittance * sun_visibility * mu0 * through
                 * hemisphere;

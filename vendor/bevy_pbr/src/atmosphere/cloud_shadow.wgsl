@@ -92,17 +92,16 @@ fn cloud_shadow_texel(
     return vec2<f32>(min(texel.b + texel.a, texel.g * to_front), texel.b + texel.a);
 }
 
-// VOXELDUST PATCH (rulings B151, B153, 2026-10-28): THE CLOUD SLAB'S LAW, one source for the clouds' own light and the
-// ground's under them. A cloud column is a conservative plane-parallel slab of water droplets (`g` 0.85, Hansen & Travis
-// 1974) under the δ-Eddington two-stream solution (Meador & Weaver 1980, the Eddington case; Joseph, Wiscombe & Weinman
-// 1976's δ scaling, the forward peak `g²` left in the beam).
-const CLOUD_DROPLET_G: f32 = 0.85;
+// VOXELDUST PATCH (rulings B151, B153, B157, 2026-10-28): THE CLOUD SLAB'S LAW, one source for the clouds' own light and the
+// ground's under them. A cloud column is a conservative plane-parallel slab of water droplets of asymmetry `g` (the
+// droplets' phase's mean cosine, the statement's `droplet_g`; ruling B157) under the δ-Eddington two-stream solution (Meador
+// & Weaver 1980, the Eddington case; Joseph, Wiscombe & Weinman 1976's δ scaling, the forward peak `g²` left in the beam).
 
 // The slab's reflectance (its whole flux back up, a share of the beam's) for a column `column` deep along the beam (optical,
 // unscaled) under a sun `mu0` over the local up.
-fn cloud_slab_reflectance(column: f32, mu0: f32) -> f32 {
-    let f = CLOUD_DROPLET_G * CLOUD_DROPLET_G;
-    let g_d = CLOUD_DROPLET_G / (1.0 + CLOUD_DROPLET_G);
+fn cloud_slab_reflectance(column: f32, mu0: f32, g: f32) -> f32 {
+    let f = g * g;
+    let g_d = g / (1.0 + g);
     let gamma = 0.75 * (1.0 - g_d);
     let gamma3 = (2.0 - 3.0 * g_d * mu0) / 4.0;
     let tau = (1.0 - f) * column * mu0;
@@ -112,6 +111,6 @@ fn cloud_slab_reflectance(column: f32, mu0: f32) -> f32 {
 // ★ THE LIGHT A CLOUD PASSES TO THE GROUND AS DIFFUSE LIGHT (ruling B153), a share of the beam's flux: the slab's whole
 // transmission (one less its reflectance — a conservative slab absorbs nothing) less the Beer beam the shadow already keeps
 // (`e^−column`, the forward peak with it). Nought with no cloud; at τ 30 overhead about a quarter of the sun.
-fn cloud_diffuse_transmittance(column: f32, mu0: f32) -> f32 {
-    return max(1.0 - cloud_slab_reflectance(column, mu0) - exp(-column), 0.0);
+fn cloud_diffuse_transmittance(column: f32, mu0: f32, g: f32) -> f32 {
+    return max(1.0 - cloud_slab_reflectance(column, mu0, g) - exp(-column), 0.0);
 }

@@ -179,3 +179,70 @@ function of the cells and the shipped map), HR5 (Tier-A at 100 %).
   (a 1 m sea at 6 km is a tenth of a pixel). OPEN: the height's cost (+9 ms at a low windy sea) keeps it off by default —
   the next cure is the vertex's own sum (each band's strongest directions in the vertex stage, the rest in the normals,
   measured against the look); the flights (T7) and the owner's look (T8).
+- **2026-10-28, RULING B157: the waves read the season's wind, and the vertex's own sum measured.** The waves' wind is the
+  season's (`sea_wind_reader(wind, season)`; the season read once a frame by the terrain, `vd_client::season`) and a water
+  piece waits for its season as it waits for its wind (`waits_for_season`) — on BOTH paths: the top path had never waited
+  for the wind (a piece built before it kept a calm sea for good), now it marks the piece dry and builds it again. A
+  DEFECT OF THE WAIT FOUND AND CURED: the lane asks a waiting piece again only when its realm's artifact changes, so pieces
+  built before the season was read stood without their sea for good (from orbit a pale veil over the sea, bounded by the
+  pieces' edges, different from run to run); a season read now forgets the realm's waiting marks
+  (`ChunkLane::set_season_step`). THE VERTEX'S OWN SUM: a fixed share of each band's spread (strongest directions first,
+  `VD_WAVE_VERTEX_KEEP`, now gone) was MEASURED lossy — at 0.8 of the spread 40.5 % of the pixels past 2 levels against
+  every direction (0.6: 42.1 %, 0.4: 44.7 %), for 4.6–7.4 ms. Built instead: THE LEAST MOTION DRAWN, DIRECTION BY DIRECTION
+  (`waves::MOTION_REST`, both vertex stages): a vertex stops once the directions it has not read move it by under half the
+  least motion drawn (their `σ` the band's over the spread's share left). The motion test's worst dropped motion 0.114 →
+  0.149 of a pixel (at the whole floor 0.248: at the bound, refused). MEASURED (the windy sea 10 m up, 1284 × 720, the
+  waves' clock held, two runs each): against every direction 0.18 % of the pixels past 2 levels and 0.065 % past 4 (a
+  repeat of one run: 0.002 % past 2); GPU frame, top alone 22.3 / 20.3 ms, with the height 31.2 / 30.3 ms (every
+  direction 31.9) — the cut saves about a millisecond, since near the eye every direction is seen; at 100 m 24.3 → 31.7 ms.
+  The height's price stays +7–10 ms at a low windy sea.
+- **2026-10-28, T7 FLOWN BY THE GLIDES; T8 HELD — THE TOP'S FAR RUNGS DRAW SEA AS LAND.** The hull flight
+  (`fast_flight fly`) could not fly the sea: a hull planted 1 000 m over the sunlit sea was never boarded (the walk to its
+  berth never reached the hull's realm; not chased). Built instead: `fast_flight glide` — the logged-in eye along its
+  level facing at a share of the stick, sampled and recorded as the flight's coast. Flown 30 m over the sunlit sea for
+  20 s at ~300 m/s (share 0.6) and ~1 400 m/s (share 1.0), the old sheet against the top with the height (the waves'
+  clock live): NO HOLE COLUMN on the top's glides (one on the old sheet's at 1 400 m/s); THE POP DETECTOR IS BLIND TO THE WATER — the
+  probe marks no water of the top (0 pixels judged) and the old sheet's 893 / 906 pixels past the floor are the sea floor's
+  piece walls under the water, which the picture never shows; judged instead on the pictures (27 consecutive pairs each,
+  the rows under the horizon): past 13 levels 4 088 → 4 005 pixels a pair at 300 m/s and 3 013 → 2 856 at 1 400 m/s, the
+  worst pair 7 406 → 4 995 and 7 421 → 5 165, the fullest 16-pixel block 19–20 % in all (the moving waves' glitter, no
+  patch). THE COST on the window's path (the reconstruction at 0.67 and the one geometry pass, 1284 × 720 rendered): the
+  top alone 22.3 ms at 10 m and 26.5 ms at 100 m over the windy sea, with the height 32.0 and 33.7 ms — the prepass
+  2.3 → 7.0 ms and the picture's pass 8.9 → 14.1 ms, each summing the motion (the capture's own reference path, no
+  prepass and a heavier main pass: 33.9 → 43.2 ms). THE DEFAULT HELD: switched on, the orbit's picture from 8 000 km
+  changed on 4.4 % of its pixels past 8 levels — the top draws a coast's shallow sea (its drowned valleys, hundreds of
+  kilometres) as land where the old sheet draws sea, and looked at from 400 km and 60 km straight down BOTH paths draw it
+  as sea: the top's far rungs (13–15) break W16. The top stays behind `VD_WATER_TOP=1` (the height comes with it, off by
+  `VD_WAVE_HEIGHT=0`) until the cause is found and cured (DEFERRED, the top's interim (1c)). The thinning's test states
+  both seas (a calm one thins; a 5 m/s one at 4 m cells keeps every vertex exactly when the height is on). OWED: (1c),
+  one motion sum a vertex for both passes, the probe's water kind, the old sheet's retirement and the owner's look.
+- **2026-10-29, RULING B158: THE FAR COAST CURED, THE TOP AND THE HEIGHT ON BY DEFAULT.** THE CAUSE MEASURED (a login's
+  parts recorded 8 000 km over the sunlit sea, `chunk_bench --draw-census` with the sheet's area): the extractor's share
+  (`vd_terrain::extract::wet_share`) reads an edge wet only where its top's code stands under its ground's (`t < s`), and on
+  a shelf shallower than a gap step — 128 m at rung 14, 256 m at rung 15 — the two codes tie, so the top drew 8.6 % less
+  sea than the old sheet at rung 14 (11 million km²), 8.2 % at rung 15 and 1.8 % at rung 13: the old sheet's W18 rule
+  (a vertex's side is its columns' word, the true ground deciding within two steps of the level) had never reached the
+  top. THE CURE (`vd_client::top::top_of`): each box column's side by that rule (`column_under`: the box's ground more
+  than two steps from the level decides, else the rung's field; a ground under or over the whole box by the box's edge),
+  a dry column's water dropped, and the extractor reading its share and its waterline against `share_box` — the ground,
+  a step over the top wherever a wet column's codes tie (`max(s, t + 1)`), so nothing but the ties moves. MEASURED after:
+  the drawn sea within 0.5 / 0.5 / 0.6 % of the old sheet's at rungs 14 / 15 / 13 (the sea on 190 of rung 14's pieces, as
+  the old sheet's); the orbit's picture 4.4 → 1.4 % of its pixels past 8 levels of the old sheet's (the drowned valleys
+  back); from 400 km the old sheet's rectangular islands gone and the uncured top's swollen land back to the old outline;
+  at the windy sea 10 m up 0.004 % of the pixels past 2 levels (the near rungs' steps are centimetres). Tests:
+  `a_columns_side_is_its_own_word`, `a_wet_columns_ties_read_wet` (on a real piece whose top ties its ground on every
+  cell: every vertex dry against the ground, the wet columns' crossings wet against the share box, the same mesh).
+  THEN THE DEFAULTS: `VD_WATER_TOP=0` and `VD_WAVE_HEIGHT=0` turn them off for a run; the client's suite 460 of 460.
+- **2026-10-29, B158: ONE MOTION SUM A VERTEX — THE SIMPLE FORM MEASURED AND REFUSED.** Built: one motion buffer every
+  material binds (binding 105, 2 M slots of a `vec4`, 32 MB), a run of slots leased to each sheet whose rung starts within
+  the distance its strongest wind's waves move a vertex visibly (a slot attribute on each vertex, freed with the sheet's
+  entity), the prepass's vertex stage writing each slotted vertex's motion now (wgpu's vertex-stage storage writes, which
+  Metal offers) and the picture's pass of a view with a depth prepass reading it back (`MOTION_WRITE`, `MOTION_READ`;
+  without a prepass the picture summed its own). It ran clean on every path, the bench path's picture within 0.002 % past
+  2 levels. MEASURED (the windy sea; the window's path; the GPU's frame, the prepass, the picture's pass): 10 m 32.0 /
+  7.0 / 14.1 → 43.5 / 18.7 / 13.7 ms, 100 m 33.7 / 6.3 / 16.1 → 44.4 / 16.8 / 16.2 ms — a vertex stage that stores is far
+  dearer on this GPU, and the slots were all held (2 095 632 of 2 097 152, 1 191 sheets refused) by the coarse sheets that
+  land first at a login, so the near pieces that do the work summed their own. Refused and taken out (its patch kept
+  outside the repo). THE COMPUTE FORM's price is in DEFERRED (the owner's word owed): at most one of the two sums back
+  (~+5 ms of the height's ~+10), a slot for every moving vertex — more than 2 M at the windy sea — and a placement table
+  each frame.

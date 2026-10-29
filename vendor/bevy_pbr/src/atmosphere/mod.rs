@@ -73,8 +73,11 @@ use bevy_shader::load_shader_library;
 use environment::{
     init_atmosphere_probe_layout, init_atmosphere_probe_pipeline,
     prepare_atmosphere_probe_bind_groups, prepare_atmosphere_probe_components,
-    prepare_probe_textures, AtmosphereEnvironmentMap, EnvironmentNode,
+    prepare_probe_textures, EnvironmentNode,
 };
+// VOXELDUST PATCH (the clouds in the sky light, ruling B157): the probe's map and its textures, for a pass that draws into
+// the map between its drawing and its filtering.
+pub use environment::{AtmosphereEnvironmentMap, AtmosphereProbeTextures};
 use resources::{
     prepare_atmosphere_transforms, prepare_atmosphere_uniforms, queue_render_sky_pipelines,
     AtmosphereTransforms, GpuAtmosphere, RenderSkyBindGroupLayouts, SkyAirPipeline,

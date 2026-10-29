@@ -164,9 +164,18 @@ squares being concentric round that foot at every height of the eye — ruling B
 reads. NOT changed: the
 ambient and the environment's light under the clouds (the sky under an overcast is the clouds' later step), a second sun's
 shadow, the map's filter at a low sun. Behaviour for upstream users: the fallback's nought cascades leave every light as
-upstream lit it.
+upstream lit it. AMENDED (rulings B151, B153, B157, 2026-10-28): `cloud_shadow.wgsl` holds THE CLOUD SLAB'S LAW
+(`cloud_slab_reflectance`, `cloud_diffuse_transmittance`: the δ-Eddington two-stream slab of water droplets), read by the
+game's march and by `directional_light`, which adds the light a cloud column passes as diffuse light on the ground's diffuse
+colour (the slab's transmission less the Beer beam); the statement gains `droplet_g`, the droplets' asymmetry the slab law
+reads (the game states it from the droplets' phase; the fallback's nought is never read, its count being nought).
 
-**Owed:** the upstream pull request (all twelve changes); the patch dies at the Bevy upgrade gate (0.19).
+**The thirteenth change (2026-10-28, the clouds in the sky light; ruling B157):** `atmosphere/mod.rs` (the hunk marked
+`VOXELDUST PATCH (the clouds in the sky light)`) exports `AtmosphereEnvironmentMap` and `AtmosphereProbeTextures`, so the
+game's pass between the air's environment drawing and the generator's filtering can write the clouds into the same cube.
+Behaviour for upstream users: none (two items made public).
+
+**Owed:** the upstream pull request (all thirteen changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

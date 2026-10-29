@@ -3352,3 +3352,20 @@ cause owed. `clouds_first_slices.md`.
 - 2026-10-28 — RULING B156: each season's wind crosses (the climate record's version 4, 1.39 MB); the clouds drift with the
 season's wind. CURED on the way: a recomputed wind was never committed to the realm's store (the landing commits its rows).
 `clouds_first_slices.md`.
+- 2026-10-28 — RULING B157: the clouds' leftovers by law (the droplets' phase on the δ-scaled beam, the adiabatic water by
+land and sea, the powder named, the clouds in the sky's light, the far fold, the poles, the anvils; the streaks gone).
+CURED on the way: water pieces built before the season was read stood dry for good (a pale veil over the sea from orbit,
+bounded by the pieces' edges) — a season read now frees the waiting pieces. From orbit the clouds read 7 % dimmer by the
+droplets' law. `clouds_first_slices.md`.
+- 2026-10-28 — RULING B157 (the water): the glides over the sunlit sea pass (no hole, no more frame-to-frame change than
+the old sheet at ~300 and ~1 400 m/s) and the cost is measured (the window's path at a windy sea: 22.3 → 32.0 ms at 10 m,
+26.5 → 33.7 ms at 100 m; one motion sum a vertex owed) — BUT THE DEFAULT IS HELD: from 8 000 km the top's far rungs draw a
+coast's shallow sea as land (both paths draw it as sea from 400 and 60 km; W16), the cause owed. The vertex sums a band's
+directions until the rest move it by under half the least motion drawn (a fixed share was measured lossy); the waves read
+the season's wind. `water_top_build.md`.
+- 2026-10-29 — RULING B158: THE TOP'S FAR COAST CURED (a shelf shallower than a gap step tied the extractor's codes and read
+dry: 8.6 % less sea at rung 14 from orbit; each column's side now its own word, W18 — within 0.5 % of the old sheet's sea,
+the orbit's picture 4.4 → 1.4 % past 8 levels); THE WATER'S OWN SURFACE AND THE WAVES' HEIGHT ON BY DEFAULT. ONE MOTION SUM A
+VERTEX PRICED: the prepass writing each vertex's motion for the picture's pass was built and REFUSED (the frame 32.0 → 43.5 ms:
+a storing vertex stage is far dearer here, and the slots went to the coarse sheets first); the compute form's price in
+DEFERRED, the owner's word owed. `water_top_build.md`.

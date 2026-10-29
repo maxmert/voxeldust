@@ -13,7 +13,7 @@
 #import bevy_pbr::atmosphere::types::CloudShadow
 #import vd_clouds::media::{
     place_now, inside_layer_intervals, sample_weather, sample_media, layer_coverage, footprint_cover, footprint_optical_depth,
-    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, HALF_PI,
+    land_share, LOCAL_WEATHER_REPEAT, WEATHER_SIZE, HALF_PI,
 }
 
 @group(0) @binding(0) var<uniform> shadow: CloudShadow;
@@ -128,7 +128,7 @@ fn march_shadow(
         let place = place_now(position);
         let weather = sample_weather(place, height, mip_level, SHADOW_LAYER_MASK, layer_coverage(position, mip_level));
         if any(weather.density > vec4<f32>(MIN_DENSITY)) {
-            let media = sample_media(weather, place, mip_level, JITTER, footprint_m);
+            let media = sample_media(weather, place, mip_level, JITTER, footprint_m, land_share(position));
             if media.extinction > MIN_EXTINCTION {
                 extinction_sum += media.extinction;
                 max_optical_depth += media.extinction * step_size;

@@ -10226,7 +10226,17 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   the record's version 4); the cover map's cap reaches the horizon over the cloud tops, so the last shadow cascade's
   corners read the field directly (slow, correct). 🟩 B154: the motion recorded (a 60× time-lapse, a real-time clip without
   a pop). 🟩 B155: THE CLOUDS BY SEASON (the record's sixteen seasons' cover blended round the season's angle, read off the
-  drawn sky by the almanac's law; the client's −83.2757° against the shard's −83.2756°). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
+  drawn sky by the almanac's law; the client's −83.2757° against the shard's −83.2756°). 🟩 B157 (2026-10-28): THE LIGHT BY THE DROPLETS' PHASE
+  (Jendersie & d'Eon 2023) on the δ-scaled beam, the law's `g` the phase's own (the residuals above answered: the slab within
+  0.03 of the law under a high sun, 0.06 short at a low one); THE CLOUDS' WATER BY THE ADIABATIC LAW (the charter's air; the
+  droplets by land and sea, a NAMED Earth calibration, ACE-2's 55 / 244 cm⁻³; the tables per body over both); THE CLOUDS IN
+  THE SKY'S LIGHT (the ground under an overcast, the water's reflection); the far field's octaves folded; the poles' ghost
+  rows; the high layer by Slingo's anvils; the streaks measured gone (B153's penumbra texel); the low-sun filter answered by
+  the penumbra. 🟥 STILL OWED: THE POWDER'S LAW (takram's powder named as the diffuse light's thinning at a free surface; its
+  law the optical distance to the boundary); the high layer's ice (its crystals' phase, its extinction law) and the storms'
+  own high cloud (the kinds by layer); the parent's break by the body's deformation radius (an SL6 ask: one number per body);
+  the low flat sheets (EIS) and the cloud layer's humidity (the climate solved again); a moon's second air; a second sun's
+  shadow; the cover map's corners (the last cascade's, read directly: slow, correct). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
   multiplies the planet's clear sky by Field & Wood 2007's published cyclone composite (MODIS, 1 500 storms; a NAMED Earth
   calibration of the storm's cloud's shape, scaled by the storm's own radius, its storm-track background split off) to the
   power of its strength; one field for the march and the shadow map; the weather book on the render snapshot, the storms
@@ -12303,21 +12313,43 @@ generation alone), so a body solves once per generation on a machine, not once p
       stands where the breaking waves' convergence is under the law's threshold now, with no trail of older foam behind a
       crest (stage B) — a memory needs the foam's history at each place. WHEN: (1) with the weather step, (2) the weather
       step, (3)–(5) with the water's volume (B129), (6) with (5).
-    - 🟨 THE WATER'S OWN SURFACE — THE TOP (ruling B130 item 3; B99 step 4; B129) — BUILT BEHIND `VD_WATER_TOP=1`
-      (2026-10-25, `docs/investigation/2026-10-25/water_top_build.md`): the top gap, the top box, the extractor's wet share
-      and the waterline vertex, the top's span, the client's build and split. INTERIMS: (1) OFF BY DEFAULT — the old sheet
-      on the floor's lattice draws the water until the flights (T7) and the owner's word (T8); (2) A COLUMN STATED DRY
+    - 🟨 THE WATER'S OWN SURFACE — THE TOP (ruling B130 item 3; B99 step 4; B129) — ON BY DEFAULT SINCE RULING B158
+      (2026-10-29; built 2026-10-25, `docs/investigation/2026-10-25/water_top_build.md`): the top gap, the top box, the
+      extractor's wet share and the waterline vertex, the top's span, the client's build and split; `VD_WATER_TOP=0` draws
+      the old sheet for a run. INTERIMS: (1) THE OLD SHEET IS NOT YET RETIRED (its code stays behind the switch until the
+      owner's look in the window); (1c) 🟩 THE FAR RUNGS DREW SEA AS LAND — CURED (2026-10-29, B158): the extractor read an
+      edge wet only where the top's code stood under the ground's, and on a shelf shallower than a gap step (128 m at rung
+      14) the codes tie; now each column's side is its own word (W18's rule: the box's ground over two steps from the level,
+      the rung's field nearer) and the share reads a wet column's ties wet (`vd_client::top::share_box`). MEASURED at the
+      orbit's pieces: the drawn sea 8.6 / 8.2 / 1.8 % under the old sheet's at rungs 14 / 15 / 13 before, 0.5 / 0.5 / 0.6 %
+      after; the orbit's picture 4.4 → 1.4 % of its pixels past 8 levels of the old sheet's; near the eye unchanged (the
+      windy sea 0.004 % past 2 levels); (1b) THE POP DETECTOR IS BLIND TO THE WATER (found 2026-10-28, the glides): the probe
+      marks no water of the top, and on the old path its only water-side pixels are the sea floor's piece walls under the
+      water, which the picture never shows — the glides were judged on the pictures' own frame-to-frame change instead; the
+      probe's water kind is owed for B27's measured pop check on water; (2) A COLUMN STATED DRY
       BESIDE A WET ONE WHOSE GROUND STANDS UNDER THE WET ONE'S LEVEL draws a vertical face of water (the top is exact; the
       shard's connection search never states that on its raster, a far rung's reader may) — looked for in the pictures and
       flights; (3) HR5: the new functions carry unit tests (run 2026-10-25); the coverage gate not run (B74); (4) THE
-      WAVES' HEIGHT on the top's own vertices (B129) BUILT behind its own switch `VD_WAVE_HEIGHT=1` (2026-10-26, slice S5;
-      `vd_client::top::height_on`), OFF BY DEFAULT: +9 ms at the windy sea 10 m over the water (20.1 → 29.5 ms) with the
-      least motion a quarter of the screen's pixel (`waves::MOTION_FLOOR_PIXELS`) — the cure owed is the vertex's own sum
-      (each band's strongest directions in the vertex stage, the rest in the normals), measured against the look; its
-      tests: the motion against the 64-bit sum, the floor's drop under a quarter pixel, the reach bounding every vertex;
-      (5) T7's MOVING-EYE GATE NEVER FLEW
-      (2026-10-26): two far planets' first solves outlast its 9 000 s wait on generator 28 (B19's "every surfaced realm
-      solved"), the way to fly it the owner's choice. WHEN: T7–T8 with the owner's look.
+      WAVES' HEIGHT on the top's own vertices (B129; slice S5; `vd_client::top::height_on`) ON WITH THE TOP SINCE B158
+      (`VD_WAVE_HEIGHT=0` off), with the least motion drawn direction by direction (`waves::MOTION_REST`: the vertex
+      stops once the directions left move it by under half the floor; the picture within 0.18 % of the pixels past 2
+      levels of every direction's): ITS PRICE STAYS — the window's path at the windy sea, the GPU's frame 22.3 → 32.0 ms
+      10 m over the water and 26.5 → 33.7 ms at 100 m, because the prepass and the picture's pass each sum the motion.
+      ONE SUM A VERTEX PRICED (B158, 2026-10-29): THE PREPASS WRITING EACH VERTEX'S MOTION FOR THE PICTURE'S PASS TO READ
+      (a run of slots a sheet, the vertex stage's storage writes) WAS BUILT, MEASURED AND REFUSED — the prepass 7.0 →
+      18.7 ms at 10 m and 6.3 → 16.8 ms at 100 m (a vertex stage that stores is far dearer on this GPU), the picture's
+      pass unchanged (the 2 M slots, 32 MB, were all held by the coarse sheets that land first, so the near pieces were
+      refused): the frame 32.0 → 43.5 ms. THE REMAINING FORM, A COMPUTE PASS (each moving vertex's motion now and the
+      frame before's summed once before the prepass, both vertex stages reading it): saves at most one of the two sums
+      (the picture's +5.1 ms, less the compute's own and the reads), needs a slot for every moving vertex — more than 2 M
+      at the windy sea (all 2 M slots held and 1 191 sheets refused; the waves move vertices out to rung 5), 32 bytes
+      each for the two motions, more for copies of their inputs unless the mesh slabs are bound as storage — a per-sheet placement table each frame and slots leased nearest
+      first; THE OWNER'S WORD OWED before it is built. Its tests: the
+      motion against the 64-bit sum, the floor's drop under a quarter pixel (0.149 of a pixel with the direction cut), the
+      reach bounding every vertex; (5) T7's MOVING-EYE GATE NEVER FLEW (2026-10-26: two far planets' first solves outlast
+      its 9 000 s wait on generator 28); FLOWN INSTEAD BY THE GLIDES (2026-10-28, `fast_flight glide`, 30 m over the
+      sunlit sea at ~300 and ~1 400 m/s): no hole column, the frame-to-frame change no more than the old sheet's. WHEN:
+      the old sheet retires and (1b) with the owner's look in the window; the compute pass on the owner's word.
     - 🟥 THE WAVES' TESTS (HR5): `vd_client::waves` holds five unit tests (the transform, a profile's variance and time,
       the block, the directions, the spread); the snapshot's `universe_seconds`, the sheet's wind vector and the
       shader's sum have none. The five RUN 2026-10-22 (5 of 5, the block's test on the packed rows). WHEN: with S2's owed

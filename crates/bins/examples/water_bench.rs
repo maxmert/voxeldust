@@ -89,6 +89,7 @@ fn main() {
                             * vd_client::waves::VERTEX_FOOT_PIXELS,
                         least_per_m: vd_client::ladder_view::reference_pixel_rad()
                             * vd_client::waves::MOTION_FLOOR_PIXELS,
+                        keep: vd_client::waves::VERTEX_KEEP,
                     }),
                 )
                 .len();
@@ -639,7 +640,7 @@ fn windy(args: &[String]) {
         vd_bins::artifact_store::read_sea_wind(&store, artifact.digest()).expect("a stored wind");
     let sea_r = body.radius_m() + f64::from(artifact.sea_m);
     // The wind at a direction as the client reads it (`vd_client::chunks::sea_wind_at`).
-    let at = |d: DVec3| vd_client::chunks::sea_wind_at(Some(&wind), d);
+    let at = |d: DVec3| vd_client::chunks::sea_wind_at(Some(&wind), None, d);
     let open_sea = |d: DVec3| {
         let east = DVec3::Z.cross(d).normalize();
         let north = d.cross(east);

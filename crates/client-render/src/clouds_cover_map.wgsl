@@ -3,7 +3,7 @@
 // storms) and the climate's wind there — the field the march and the shadow map then read in one fetch, carried by that
 // wind until the next bake (`clouds_media.wgsl`'s `local_cover`). Texels past the cap's disc a texel are left at nought.
 
-#import vd_clouds::media::{cover_map, place_cover, climate_wind}
+#import vd_clouds::media::{cover_map, place_cover_over, climate_wind}
 
 @group(0) @binding(55) var cover_map_out: texture_storage_2d<rgba16float, write>;
 
@@ -25,5 +25,11 @@ fn bake_cover_map(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = normalize(
         cover_map.centre.xyz * cos(alpha) + (cover_map.east.xyz * bearing.x + cover_map.north.xyz * bearing.y) * sin(alpha),
     );
-    textureStore(cover_map_out, id.xy, vec4<f32>(place_cover(n * cover_map.reach.w), climate_wind(n)));
+    // ★ The texel's footprint on the ground (ruling B157): the parent's octaves finer than it are folded, never point-sampled.
+#ifdef NO_FOLD
+    let footprint_m = 0.0;
+#else
+    let footprint_m = 2.0 * cover_map.reach.x / f32(size.x) * cover_map.reach.w;
+#endif
+    textureStore(cover_map_out, id.xy, vec4<f32>(place_cover_over(n * cover_map.reach.w, footprint_m), climate_wind(n)));
 }

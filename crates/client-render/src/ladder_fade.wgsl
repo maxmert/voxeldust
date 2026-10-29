@@ -535,6 +535,8 @@ const BREAKING_DEPTH: f32 = 0.78;
 
 // ★ A BAND'S MOTION IN ITS OWN σ (slice S5; `vd_client::waves::MOTION_SIGMAS`): three for the lift and three for the shift.
 const MOTION_SIGMAS: f32 = 6.0;
+// ★ THE REST OF A BAND'S SPREAD'S SHARE OF THE LEAST MOTION DRAWN (ruling B157; `vd_client::waves::MOTION_REST`).
+const MOTION_REST: f32 = 0.5;
 
 // ★ THE WAVES' MOTION AT A WATER VERTEX (slice S5; rulings B128, B129; `vd_client::waves`, the motion rows): the water's
 // own vertex (`vd_client::top`) at its rest place `p` (render space) moves by the surface particle's motion of deep water's
@@ -616,6 +618,11 @@ fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotio
         let weight0 = weights + 2u * b * WAVE_DIRECTIONS / WAVE_WALK;
         let rows_now = motion + 1u + b * samples / 2u;
         let rows_last = rows_now + frame_span;
+        // ★ THE LEAST MOTION DRAWN, DIRECTION BY DIRECTION (ruling B157; `vd_client::waves::MOTION_FLOOR_PIXELS`): the
+        // directions come strongest first with their shares summing to one, and the vertex stops once the ones it has not
+        // read move it by under half the least motion drawn (their σ the band's over the share left; the other half is the
+        // whole bands' rule) — the fragment's slopes still read every one.
+        var spread = 0.0;
         for (var i = 0u; i < count; i += WAVE_WALK) {
             let d0 = table.rows[entry0 + i];
             let d1 = table.rows[entry0 + i + 1u];
@@ -643,6 +650,10 @@ fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotio
             band_lift += vec2<f32>(dot(w, vec4<f32>(s0.x, s1.x, s2.x, s3.x)), dot(w, vec4<f32>(l0.x, l1.x, l2.x, l3.x)));
             band_now += (w.x * s0.y) * d0.xyz + (w.y * s1.y) * d1.xyz + (w.z * s2.y) * d2.xyz + (w.w * s3.y) * d3.xyz;
             band_last += (w.x * l0.y) * d0.xyz + (w.y * l1.y) * d1.xyz + (w.z * l2.y) * d2.xyz + (w.w * l3.y) * d3.xyz;
+            spread += dot(w, w);
+            if MOTION_SIGMAS * a * sqrt(max(1.0 - spread, 0.0)) <= MOTION_REST * least {
+                break;
+            }
         }
         // The rows carry the directions over the period: the period turns them back.
         let c = a * seen;

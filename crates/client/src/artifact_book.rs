@@ -359,6 +359,13 @@ impl ArtifactCache {
         self.coast.as_ref()
     }
 
+    /// ★ The coast counts folded from the mask and the fine lattice's edge they fold (the clouds' land share, ruling
+    /// B157), to share by pointer; `None` while the mask assembles.
+    #[must_use]
+    pub fn counts(&self) -> Option<(&Arc<CoastCounts>, u32)> {
+        self.counts.as_ref().map(|c| (c, self.head.edge))
+    }
+
     /// How many levels are here.
     #[must_use]
     pub fn levels_held(&self) -> usize {

@@ -1646,6 +1646,7 @@ fn run_windowed(handles: RenderHandles) {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
                         .chain(),
@@ -3536,6 +3537,7 @@ fn run_capture(handles: RenderHandles) {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
                         .chain(),

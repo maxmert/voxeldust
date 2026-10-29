@@ -863,7 +863,7 @@ impl ThreadedWorkers {
                             job.key,
                             &job.parents,
                             job.thin,
-                            job.snow,
+                            job.words(),
                         );
                         let took = started.elapsed().as_nanos() as u64;
                         nanos_by_me.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
@@ -2126,6 +2126,9 @@ pub struct Terrain {
     pub(crate) universe_seconds: Option<f64>,
     pub(crate) sun_disk: Option<f32>,
     pub(crate) sky_realm: Option<RealmId>,
+    /// ★ THE SEASON (rulings B155, B157): the sky body's season angle this frame (`read_season`), and its reader.
+    pub(crate) season: Option<f64>,
+    season_reader: vd_client::season::SeasonReader,
     /// The tangent of the sun's incidence at the eye, as the sun was last placed (capped as the
     /// shadow bias caps it): the shadow's reach for the casters reads it (item 18).
     sun_tan_i: Option<f32>,
@@ -2172,6 +2175,41 @@ pub struct Terrain {
     landing_census: BTreeMap<u8, [u64; 4]>,
     /// Chunks built and dropped at the harvest, no longer wanted when they landed, since the start (the landing log's).
     dropped: u64,
+}
+
+/// ★ THE SEASON (rulings B155, B157), once a frame after the placements: the sky body's place from its star system's origin
+/// (where the almanac's star stands) and its pole, in the system's own axes (which do not turn), read by the season's reader
+/// (the orbit's normal off that place's motion, then the sun's angle along the orbit from the equinox's node); a bench's held
+/// season stands in for the sky's. The clouds read it (`clouds::publish_cloud_frame`), and the lane's builders read its step
+/// on the sky body's record for the waves' wind.
+pub(crate) fn read_season(terrain: Option<ResMut<Terrain>>) {
+    let Some(mut terrain) = terrain else {
+        return;
+    };
+    let sky = terrain
+        .sky_placement()
+        .zip(terrain.system_row)
+        .zip(terrain.universe_seconds)
+        .map(|(((centre, facing), (origin, system)), now)| {
+            let to_system = system.inverse();
+            (
+                to_system * (centre - origin),
+                to_system * (facing * DVec3::Z),
+                now,
+            )
+        });
+    let held = sky
+        .and(terrain.config.cloud_season_deg)
+        .map(f64::to_radians);
+    let read = terrain.season_reader.read(sky);
+    terrain.season = held.or(read);
+    if let Some(realm) = terrain.sky_realm {
+        let step = terrain
+            .season
+            .zip(terrain.sky_climate())
+            .map(|(l, r)| vd_client::season::season_step(l, r.seasons));
+        terrain.lane.set_season_step(realm, step);
+    }
 }
 
 impl Terrain {
@@ -2273,6 +2311,8 @@ impl Terrain {
             universe_seconds: None,
             sun_disk: None,
             sky_realm: None,
+            season: None,
+            season_reader: vd_client::season::SeasonReader::default(),
             sun_tan_i: None,
             ruler: None,
             ruler_assets: None,
@@ -6114,8 +6154,11 @@ pub(crate) fn place_chunks(
                 let wind = lane
                     .artifact(*realm)
                     .and_then(|a| a.wind().map(AsRef::as_ref));
-                let (_, wind_planet) =
-                    vd_client::chunks::sea_wind_at(wind, eye_planet.normalize_or_zero());
+                let (_, wind_planet) = vd_client::chunks::sea_wind_at(
+                    wind,
+                    lane.season_step(*realm),
+                    eye_planet.normalize_or_zero(),
+                );
                 let waves_started = std::time::Instant::now();
                 // ★ THE WAVES' MOTION (slice S5): on the water's own surface the vertices move, at the footprint of
                 // `VERTEX_FOOT_PIXELS` drawn pixels, by the motion an eye can see (`MOTION_FLOOR_PIXELS` of the screen's).
@@ -6488,6 +6531,7 @@ mod worker_tests {
             artifact: None,
             thin: false,
             snow: None,
+            season: None,
         }
     }
 

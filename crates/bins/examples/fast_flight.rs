@@ -10,8 +10,14 @@
 //!     builds hull seq 7 forty metres along the planet's +x from the spawn, parked in the spawn's LEVEL attitude, and
 //!     prints the spawn entry to log in with (the same place, the nose level)
 //! fly   (the cluster UP):   fast_flight fly <devctl port> <speed m/s> <push m/s²> <coast s> <samples.jsonl> <label>
+//! glide (the cluster UP):   fast_flight glide <devctl port> <stick share> <secs> <samples.jsonl> <label>
 //! read  (after):            fast_flight read <samples.jsonl>
 //! ```
+//!
+//! ★ THE GLIDE (ruling B157, the water's flights): a hull planted 1 000 m over the open sea was never boarded (the walk to
+//! its berth never reached the hull's realm; the cause not chased), and a flight low over the sea needs no hull: the glide
+//! moves the logged-in eye itself (the walker, whose law B146 parks) along its facing at a share of the stick for `secs`,
+//! with the same samples and recordings as `fly`.
 //!
 //! The hull flies a straight line along its nose: over a round body the ground falls away under it as `d²/2R` (at 20 km/s
 //! for 20 s from 3.2 km, ~16 km up at the end). The rating is the test hull's own (a fact of what it is); the live ambient
@@ -69,8 +75,9 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("plant") => plant(&args[1..]),
         Some("fly") => fly(&args[1..]),
+        Some("glide") => glide(&args[1..]),
         Some("read") => read(&args[1..]),
-        _ => panic!("usage: fast_flight plant|fly|read …"),
+        _ => panic!("usage: fast_flight plant|fly|glide|read …"),
     }
 }
 
@@ -216,6 +223,58 @@ fn sample_line(t: f64, phase: &str, state: &DevState) -> serde_json::Value {
         }
     }
     row
+}
+
+/// ★ THE GLIDE: the eye along its facing at `share` of the stick for `secs`, sampled and recorded as [`fly`]'s coast is.
+fn glide(args: &[String]) {
+    let port: u16 = args[0].parse().expect("devctl port");
+    let share: f32 = args[1].parse().expect("stick share");
+    let span = Duration::from_secs_f64(args[2].parse().expect("secs"));
+    let mut out = std::fs::File::create(&args[3]).expect("samples file");
+    let label = args[4].clone();
+    settle(port, "the stand");
+    let started = Instant::now();
+    let _ = send(
+        port,
+        &DevRequest::Move {
+            axes: [share, 0.0, 0.0],
+        },
+    );
+    let mut next_record = Instant::now() + RECORD_EVERY;
+    let mut k = 0u32;
+    while started.elapsed() < span {
+        if let Some(state) = poll(port) {
+            let row = sample_line(started.elapsed().as_secs_f64(), "glide", &state);
+            writeln!(out, "{row}").expect("write");
+        }
+        if Instant::now() >= next_record {
+            next_record += RECORD_EVERY;
+            let rec = format!("{label}-{k:02}");
+            k += 1;
+            let reply = send(
+                port,
+                &DevRequest::Record {
+                    fps: RECORD_FPS,
+                    secs: f64::from(RECORD_FRAMES) / f64::from(RECORD_FPS),
+                    label: Some(rec.clone()),
+                    consecutive: true,
+                    around_swap: None,
+                },
+            );
+            if let Some(DevResponse::Recorded { path, frames }) = reply {
+                let row = serde_json::json!({ "t": started.elapsed().as_secs_f64(), "record": rec, "path": path, "frames": frames });
+                writeln!(out, "{row}").expect("write");
+            }
+        }
+        std::thread::sleep(SAMPLE);
+    }
+    let _ = send(
+        port,
+        &DevRequest::Move {
+            axes: [0.0, 0.0, 0.0],
+        },
+    );
+    println!("glided {:.1} s", started.elapsed().as_secs_f64());
 }
 
 fn fly(args: &[String]) {

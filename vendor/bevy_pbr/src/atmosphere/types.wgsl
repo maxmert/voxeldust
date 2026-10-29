@@ -59,4 +59,6 @@ struct CloudShadow {
     top_height: f32,
     bottom_height: f32,
     count: u32,
+    // VOXELDUST PATCH (ruling B157): the cloud droplets' asymmetry, the slab law's `g` (the droplets' phase's mean cosine).
+    droplet_g: f32,
 }

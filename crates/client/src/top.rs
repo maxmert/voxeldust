@@ -13,7 +13,8 @@
 //! the box's own ground cells), its floor's paint, the wind over it and its WET SHARE
 //! (`vd_terrain::extract::wet_share`), by which the water's look gives way to the floor's across the shore's one cell.
 //!
-//! `VD_WATER_TOP=1` turns it on for a run (the build plan's T3; off by default until its pictures and flights).
+//! ON BY DEFAULT (rulings B157, B158: after its flights, its cost and the far coast's cure); `VD_WATER_TOP=0` draws the
+//! old sheet for a run.
 //!
 //! **Example.** A rung-0 piece on the beach: its columns over the sea state the sea's radius and its beach columns none.
 //! The top's mesh holds the sand up to the waterline and the sea's flat surface at its level beyond, the waterline's
@@ -30,57 +31,172 @@ use vd_terrain::position::vertex_position_m;
 use crate::artifact_book::ArtifactCache;
 use crate::chunks::{SeaSheet, WaterReader};
 
-/// The top's switch (`VD_WATER_TOP=1`).
+/// The top's switch (`VD_WATER_TOP=0` turns it off).
 const TOP_ENV: &str = "VD_WATER_TOP";
 
-/// Whether the pieces are built on the top ([`TOP_ENV`]); off by default until the build plan's checks.
+/// ★ WHETHER THE PIECES ARE BUILT ON THE TOP ([`TOP_ENV`]): on by default (rulings B157, B158). MEASURED (2026-10-28/29):
+/// the glides 30 m over the sunlit sea at ~300 and ~1 400 m/s (`fast_flight glide`) hold no hole column and no more
+/// change between consecutive frames than the old sheet's (past 13 levels 4 005 against 4 088 pixels a pair at 300 m/s,
+/// the fullest 16-pixel block 19 % in both); from 8 000 km, with each column's side its own word ([`top_of`]), the orbit's
+/// picture within 1.4 % of its pixels past 8 levels of the old sheet's (4.4 % on the codes alone).
 #[must_use]
 pub fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var(TOP_ENV).is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| !std::env::var(TOP_ENV).is_ok_and(|v| v.trim() == "0"))
 }
 
-/// The waves' height's switch (`VD_WAVE_HEIGHT=1`).
+/// The waves' height's switch (`VD_WAVE_HEIGHT=0` turns it off).
 const HEIGHT_ENV: &str = "VD_WAVE_HEIGHT";
 
 /// ★ WHETHER THE WAVES MOVE THE TOP'S WATER VERTICES (slice S5; `crate::waves`, the motion rows): on the top only
-/// ([`on`]), and apart from it — the top alone draws fewer pieces than the old sheet, while the height costs the vertex
-/// stage (MEASURED 2026-10-26, the windy sea 10 m over the water, the least motion a quarter of a pixel: the frame
-/// 20.1 → 28.6 ms with the waves' clock held), so each has its own word. Off by default until the owner's look.
+/// ([`on`]), and apart from it — the top alone draws fewer pieces than the old sheet, while the height costs both vertex
+/// stages, so each has its own word. On with the top (ruling B157). MEASURED (2026-10-28, the windy sea, the window's path:
+/// the reconstruction at 0.67 and the one geometry pass, 1284 × 720 rendered, the waves' clock held): the GPU's frame
+/// 22.3 → 32.0 ms at 10 m over the water and 26.5 → 33.7 ms at 100 m — the prepass and the picture's pass each sum the
+/// motion; one sum a vertex for both is the cure owed (DEFERRED).
 #[must_use]
 pub fn height_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| on() && std::env::var(HEIGHT_ENV).is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| on() && !std::env::var(HEIGHT_ENV).is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ THE TOP'S TWO BOXES: the top itself, and the box its wet share reads ([`top_of`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TopBox {
+    /// The box with every cell's gap to the higher of its ground and its column's water: what the extractor draws.
+    pub top: SampleBox,
+    /// The box the extractor reads as the ground (`vd_terrain::extract::extract_top`: its wet share and its waterline):
+    /// the ground itself, but on a wet column a step over the top wherever the top's code ties the ground's — so a wet
+    /// column's edges read wet where its ground stands under its water by less than a gap step.
+    pub share: SampleBox,
 }
 
 /// ★ THE BOX'S TOP: the box with every cell's gap to the higher of its ground and its column's water
 /// (`vd_terrain::lattice::top_box`), each column's water read by the sheet's own reader at the column's direction; `None`
 /// with the switch off, on a body or a view that holds no water to read (no sea, no coast mask, no wind yet — the sheet's
 /// own path says which, and builds again), and where no column of the box holds water.
+///
+/// ★ A COLUMN'S SIDE IS ITS OWN WORD (W18; ruling B158): a column with water over it is wet where its ground stands
+/// under that water — read off the box where the box's ground stands more than two gap steps from the level, and from the
+/// rung's field (the true ground) nearer — as the old sheet reads its vertices' sides; a dry column keeps its ground as
+/// its top, and the extractor reads each wet column's share against [`share_box`]. MEASURED (2026-10-29, the pieces a
+/// login 8 000 km over the sunlit sea wants, `chunk_bench --draw-census`): the extractor's share reads an edge wet only
+/// where its top's code stands under its ground's, and on a shelf shallower than a gap step (128 m at rung 14) the two
+/// codes tie — on the codes alone the top drew 8.6 % less sea than the old sheet at rung 14 (11 million km², a coast's
+/// shallow sea for hundreds of kilometres, where the old sheet and every nearer rung draw sea: W16), 8.2 % at rung 15,
+/// 1.8 % at rung 13; on each column's own side 0.5 %, 0.5 % and 0.6 % (the sea on 190 of rung 14's pieces, as the old
+/// sheet's).
 #[must_use]
 pub fn top_of(
     body: &BodyDefinition,
     artifact: Option<&ArtifactCache>,
     samples: &SampleBox,
-) -> Option<SampleBox> {
+) -> Option<TopBox> {
     if !on() {
         return None;
     }
     let artifact = artifact.filter(|a| a.wind_held())?;
-    let reader = WaterReader::new(body, artifact, samples.key.rung)?;
-    let levels: Vec<_> = samples
+    let rung = samples.key.rung;
+    let reader = WaterReader::new(body, artifact, rung)?;
+    let step_m =
+        f64::from(vd_seed::ladder::cell_m(rung)) / vd_terrain::chunk::GAP_STEPS_PER_CELL as f64;
+    let wet: Vec<Option<f64>> = samples
         .dirs
         .iter()
-        .map(|d| {
+        .enumerate()
+        .map(|(i, d)| {
             // The column's direction at the bend's fraction bits: its own scale, normalised.
             let dir = DVec3::new(d[0].raw() as f64, d[1].raw() as f64, d[2].raw() as f64)
-                .normalize_or_zero();
-            vd_terrain::lattice::water_level(
-                reader.level_r(dir.to_array()).map_or(0, level_gap_steps),
-            )
+                .normalize_or_zero()
+                .to_array();
+            let level = reader.level_r(dir)?;
+            let (a, b) = column_of(i);
+            let field = || crate::chunks::coarser_field_m(body, Some(artifact), dir, rung);
+            column_under(column_ground(body, samples, a, b), level, step_m, field).then_some(level)
         })
         .collect();
-    vd_terrain::lattice::top_box(body, samples, &levels)
+    let levels: Vec<_> = wet
+        .iter()
+        .map(|w| vd_terrain::lattice::water_level(w.map_or(0, level_gap_steps)))
+        .collect();
+    let top = vd_terrain::lattice::top_box(body, samples, &levels)?;
+    let wet: Vec<bool> = wet.iter().map(Option::is_some).collect();
+    let share = share_box(samples, &top, &wet);
+    Some(TopBox { top, share })
+}
+
+/// ★ THE BOX THE SHARE READS ([`TopBox::share`]): the `ground` box, and on each `wet` column (one word a box column, at
+/// [`SampleBox::column_index`]) every cell a step over the `top` where the top's code ties the ground's — `max(s, t + 1)`,
+/// which changes only the ties (on a wet column the top is never over the ground: `t ≤ s`), so the extractor reads that
+/// column's edges wet and its waterline from the ground as before.
+fn share_box(ground: &SampleBox, top: &SampleBox, wet: &[bool]) -> SampleBox {
+    let mut share = ground.clone();
+    for (i, _) in wet.iter().enumerate().filter(|(_, w)| **w) {
+        let (a, b) = column_of(i);
+        for c in -HALO..vd_terrain::chunk::CHUNK_EDGE as i32 + HALO {
+            let k = SampleBox::index(a, b, c);
+            let g = &mut share.cells[k].gap;
+            *g = (*g).max(top.cells[k].gap.saturating_add(1));
+        }
+    }
+    share
+}
+
+/// A box column's local `(a, b)` from its index ([`SampleBox::column_index`]).
+fn column_of(i: usize) -> (i32, i32) {
+    let e = vd_terrain::lattice::BOX_EDGE;
+    ((i % e) as i32 - HALO, (i / e) as i32 - HALO)
+}
+
+/// Where a box column's ground stands, as the box holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ColumnGround {
+    /// Its crossing from air into rock, a radius in metres.
+    At(f64),
+    /// Under the box: the radius of the box's lowest cell centre.
+    Under(f64),
+    /// Over the box: the radius of the box's highest cell centre.
+    Over(f64),
+}
+
+/// The ground of box column `(a, b)`: its highest crossing from air into rock ([`floor_r_m`] from the box's top), or
+/// the box's own edge where the column holds none.
+fn column_ground(body: &BodyDefinition, ground: &SampleBox, a: i32, b: i32) -> ColumnGround {
+    let q = VERTEX_QUANTUM as i16;
+    let top_c = vd_terrain::chunk::CHUNK_EDGE as i16;
+    let at = |c: i16| {
+        DVec3::from_array(vertex_position_m(
+            body,
+            ground,
+            [a as i16 * q, b as i16 * q, c * q],
+        ))
+        .length()
+    };
+    match floor_r_m(body, ground, [a as i16 * q, b as i16 * q, top_c * q]) {
+        Some(r) => ColumnGround::At(r),
+        None if ground.cell(a, b, -HALO).gap >= 0 => ColumnGround::Under(at(-HALO as i16)),
+        None => ColumnGround::Over(at(top_c)),
+    }
+}
+
+/// ★ WHETHER A COLUMN STANDS UNDER ITS WATER at `level_m` (the old sheet's rule for its vertices, W18): its ground off the
+/// box where that stands more than two gap steps (`step_m`) from the level, else the rung's `field` (the true ground; the
+/// box's word where the field holds no row).
+fn column_under(
+    ground: ColumnGround,
+    level_m: f64,
+    step_m: f64,
+    field: impl FnOnce() -> Option<f64>,
+) -> bool {
+    let near = 2.0 * step_m;
+    match ground {
+        ColumnGround::At(r) if (r - level_m).abs() > near => r < level_m,
+        ColumnGround::At(r) => field().unwrap_or(r) < level_m,
+        ColumnGround::Under(bottom) if level_m > bottom + near => true,
+        ColumnGround::Over(top) if level_m < top - near => false,
+        ColumnGround::Under(bottom) => field().map_or(level_m > bottom, |g| g < level_m),
+        ColumnGround::Over(_) => field().is_some_and(|g| g < level_m),
+    }
 }
 
 /// A water radius in metres in whole gap steps, as the top box reads it (a 128th of a metre: the levels' quarter metres
@@ -149,14 +265,14 @@ fn floor_rock(ground: &SampleBox, v: [i16; 3]) -> u8 {
 #[must_use]
 pub fn top_sheet(
     body: &BodyDefinition,
-    artifact: &ArtifactCache,
+    (artifact, season): (&ArtifactCache, Option<i64>),
     key: ChunkKey,
     (mesh, shares, ground): (&ChunkMesh, &[u8], &SampleBox),
     positions: &[[f32; 3]],
     (dirs, top_r, morph): (&[DVec3], &[f64], &[f32]),
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
 ) -> (SeaSheet, Vec<[u32; 3]>, Vec<u32>) {
-    let wind = crate::chunks::sea_wind_reader(artifact.wind().map(AsRef::as_ref));
+    let wind = crate::chunks::sea_wind_reader(artifact.wind().map(AsRef::as_ref), season);
     let field =
         |d: DVec3| crate::chunks::coarser_field_m(body, Some(artifact), d.to_array(), key.rung);
     sheet_on_top(
@@ -244,6 +360,152 @@ mod tests {
     use vd_terrain::digest::surface_chunk_z;
     use vd_terrain::home::home_planet;
     use vd_terrain::lattice::BOX_EDGE;
+
+    /// ★ A COLUMN'S SIDE (ruling B158, W18's rule): over two gap steps from its level the box's ground decides; nearer, the
+    /// rung's field (the true ground), or the box's own word where the field holds no row; a ground under or over the
+    /// whole box decides by the box's edge where the level stands two steps clear of it.
+    #[test]
+    fn a_columns_side_is_its_own_word() {
+        let (step, level) = (128.0, 6_345_330.0);
+        let none = || None;
+        let under = |g: f64| move || Some(g);
+        // Far from the level: the box's ground alone (the field is never read).
+        let unread = || -> Option<f64> { panic!("the field is read only near the level") };
+        assert!(column_under(
+            ColumnGround::At(level - 300.0),
+            level,
+            step,
+            unread
+        ));
+        assert!(!column_under(
+            ColumnGround::At(level + 300.0),
+            level,
+            step,
+            unread
+        ));
+        // A shelf 40 m deep whose box ground reads 60 m over the level: the field's true ground decides.
+        assert!(column_under(
+            ColumnGround::At(level + 60.0),
+            level,
+            step,
+            under(level - 40.0)
+        ));
+        assert!(!column_under(
+            ColumnGround::At(level - 60.0),
+            level,
+            step,
+            under(level + 5.0)
+        ));
+        assert!(column_under(
+            ColumnGround::At(level - 60.0),
+            level,
+            step,
+            none
+        ));
+        assert!(!column_under(
+            ColumnGround::At(level + 60.0),
+            level,
+            step,
+            none
+        ));
+        // The ground under the whole box.
+        assert!(column_under(
+            ColumnGround::Under(level - 300.0),
+            level,
+            step,
+            unread
+        ));
+        assert!(column_under(
+            ColumnGround::Under(level - 100.0),
+            level,
+            step,
+            under(level - 150.0)
+        ));
+        assert!(!column_under(
+            ColumnGround::Under(level - 100.0),
+            level,
+            step,
+            under(level + 1.0)
+        ));
+        assert!(column_under(
+            ColumnGround::Under(level - 100.0),
+            level,
+            step,
+            none
+        ));
+        assert!(!column_under(
+            ColumnGround::Under(level + 10.0),
+            level,
+            step,
+            none
+        ));
+        // The ground over the whole box.
+        assert!(!column_under(
+            ColumnGround::Over(level + 300.0),
+            level,
+            step,
+            unread
+        ));
+        assert!(column_under(
+            ColumnGround::Over(level + 100.0),
+            level,
+            step,
+            under(level - 1.0)
+        ));
+        assert!(!column_under(
+            ColumnGround::Over(level + 100.0),
+            level,
+            step,
+            under(level + 1.0)
+        ));
+        assert!(!column_under(
+            ColumnGround::Over(level + 100.0),
+            level,
+            step,
+            none
+        ));
+    }
+
+    /// ★ THE SHARE ON A WET COLUMN'S SIDE (ruling B158): on a real piece whose top ties its ground on every cell (the
+    /// water's code no lower than the ground's — a shelf shallower than a gap step), the extractor reads every vertex dry
+    /// against the ground, and against [`share_box`] it reads the wet columns' crossings wet; the mesh is the same, and a
+    /// dry column's share box is its ground.
+    #[test]
+    fn a_wet_columns_ties_read_wet() {
+        let m = home_planet();
+        let key = ChunkKey {
+            face: Face::PosX,
+            rung: 0,
+            x: 300,
+            y: 700,
+            z: surface_chunk_z(&m, Face::PosX, 0, 300, 700),
+        };
+        let ground = vd_terrain::sample_box(&m, None, key).expect("in the band");
+        let top = ground.clone();
+        let (mesh, shares) = vd_terrain::extract::extract_top(&top, &ground);
+        assert!(!mesh.vertices.is_empty());
+        assert!(shares.iter().all(|&s| s == 0), "a tie reads dry");
+        // Half the box's columns wet.
+        let wet: Vec<bool> = (0..BOX_EDGE * BOX_EDGE)
+            .map(|i| column_of(i).0 < 31)
+            .collect();
+        let share = share_box(&ground, &top, &wet);
+        for (i, &w) in wet.iter().enumerate() {
+            let (a, b) = column_of(i);
+            assert_eq!(
+                share.cell(a, b, 10).gap,
+                ground.cell(a, b, 10).gap + i8::from(w)
+            );
+        }
+        let (sided, sided_shares) = vd_terrain::extract::extract_top(&top, &share);
+        assert_eq!(sided.triangles, mesh.triangles, "the same mesh");
+        let wet_vertices = sided_shares.iter().filter(|&&s| s > 0).count();
+        assert!(
+            wet_vertices > 0 && wet_vertices < sided_shares.len(),
+            "{wet_vertices} of {} vertices wet",
+            sided_shares.len()
+        );
+    }
 
     /// ★ THE TOP'S SPLIT on a real piece of the home planet with a water stated over half its columns: every ground
     /// triangle dry at a vertex at least, every water triangle wet or on the waterline at all three; the sheet's words one a point; a

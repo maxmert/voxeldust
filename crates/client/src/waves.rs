@@ -54,6 +54,12 @@ pub const MOTION_FLOOR_PIXELS: f64 = 1.0 / 4.0;
 /// ★ A BAND'S MOTION IN ITS OWN `σ` (slice S5): three for the lift and three for the shift — a Gaussian sea passes three
 /// `σ` at about one place in a thousand (the shader's constant of the same name).
 pub const MOTION_SIGMAS: f64 = 6.0;
+/// ★ THE REST OF A BAND'S SPREAD (ruling B157): a vertex sums a band's directions strongest first and stops once the ones
+/// it has not read move it by under this share of the least motion drawn (their `σ` the band's over the spread's share
+/// left; the shader's constant of the same name) — the fragment's slopes still read every one. MEASURED (the motion's
+/// 64-bit test, 7 m/s, 300 points from 5 to 400 m): the worst motion dropped 0.114 of a pixel with every direction read,
+/// 0.149 at a half, 0.248 at the whole floor (at the bound); a half keeps the floor's quarter pixel with room.
+pub const MOTION_REST: f64 = 0.5;
 /// ★ THE VERTEX'S VIEW OF THE WAVES' MOTION (slice S5): per metre of a vertex's distance, its footprint
 /// ([`VERTEX_FOOT_PIXELS`] drawn pixels) and the least motion drawn ([`MOTION_FLOOR_PIXELS`] of the screen's pixel).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -937,7 +943,8 @@ mod tests {
     /// against the direct 64-bit sum of every component (`a cos(k s + ψ)` up, `−a sin(k s + ψ)` along): within a twentieth
     /// of the sea's own height `σ` (the profiles' 1 024 samples and half floats). Nought at the waterline (depth nought, the
     /// breaking depth's hold) and nought past the footprint that keeps the longest band. ★ THE LEAST MOTION DRAWN (a
-    /// quarter of the reference pixel at the vertex): what it drops stays under a quarter of that pixel, and past the
+    /// quarter of the reference pixel at the vertex; a whole band, and from ruling B157 the rest of a band's spread past its
+    /// strongest directions): what it drops stays under a quarter of that pixel, and past the
     /// distance where the whole sea's motion falls under it the vertex stands still; the deep sea's `σ` (the closed integral)
     /// holds the bands' own variances within a twentieth.
     #[test]
@@ -1006,7 +1013,7 @@ mod tests {
                         profile_sample(rows, motion + 1, b, (x as u32 & (samples - 1)) as usize);
                     (q[0] + fract(x) * q[1], q[2] + fract(x) * q[3])
                 };
-                let (mut band_lift, mut band_shift) = (0.0f32, Vec3::ZERO);
+                let (mut band_lift, mut band_shift, mut spread) = (0.0f32, Vec3::ZERO, 0.0f64);
                 for i in (0..count).step_by(WALK) {
                     let w = rows[weights + b * 2 * DIRECTIONS / WALK + 2 * (i / WALK)];
                     for j in 0..WALK {
@@ -1015,6 +1022,11 @@ mod tests {
                         let (h, m) = read(fract(p.dot(dd) + row[3]) * samples as f32);
                         band_lift += w[j] * h;
                         band_shift += (w[j] * m) * dd;
+                        spread += f64::from(w[j] * w[j]);
+                    }
+                    // The rest of the spread under the least motion drawn: the shader stops there.
+                    if MOTION_SIGMAS * a * (1.0 - spread).max(0.0).sqrt() <= MOTION_REST * least {
+                        break;
                     }
                 }
                 lift += c * band_lift;
@@ -1077,7 +1089,7 @@ mod tests {
         );
         assert!(
             dropped > 0.0 && dropped < 0.25,
-            "the least motion drawn dropped {dropped} of a pixel"
+            "the least motion drawn dropped {dropped} of a pixel (worst {worst} m)"
         );
         // Past the whole sea's motion over the least drawn, the vertex stands still; nearer, it moves.
         let still_m = MOTION_SIGMAS * sea_sigma_m(9.81, speed) / (pixel * MOTION_FLOOR_PIXELS);

@@ -337,3 +337,31 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   now commits its own rows. The record's job on the home planet: ~8 minutes on the shard's solve threads. MEASURED headless:
   the record landed in 560 s and was written; the next start read the world and the wind from the store (no re-solve); the
   client's season wind at the north's midwinter 2.93 m/s mean, 11.2 m/s fastest; the clouds from 3 km drawn on it as before.
+- **2026-10-28, RULING B157 — THE CLOUDS' LEFTOVERS BY LAW.** (1) THE DROPLETS' LIGHT: `droplet_phase` (Jendersie & d'Eon
+  2023, the diameter held to 5–50 µm) for the single scattering, lit by the δ-scaled beam `e^(−(1−g²)τ)`; the two-stream
+  source, the ground's slab (`cloud_slab_reflectance`, `cloud_diffuse_transmittance`) and the shadow's statement
+  (`droplet_g`) read the phase's own mean cosine (0.884 on the home planet). The slab bench (`cloud_light_fit droplets
+  [own-g] [bare-beam|peak-beam]`): R and T within 0.03 of the law at a high sun, 0.06 short at a low one; thin cloud's T 0.60
+  against the law's 0.60. (2) THE POWDER kept on the diffuse light only (the A/B: without it the tops read as one sheet),
+  named as the Milne boundary layer's stand-in, its law owed. (3) THE ADIABATIC WATER: `CloudWater` (binding 56) from the
+  charter's air (`condensation_rate`, Bolton's saturation, a diatomic `c_p`; Γ_l 1.97 × 10⁻⁶ kg m⁻⁴), the droplets 55 / 244
+  cm⁻³ and `k` 0.80 / 0.67 over sea and land; the land's share per climate cell folded from the coast counts
+  (`land_shares`, the climate texture's fourth channel, `land_share()`); the visible-cover and far-profile tables measured
+  over both surfaces (`SURFACES` 2), again whenever the water changes. (4) THE FAR FOLD (`parent_raw_now` with the
+  footprint; the cover map's bake passes its texel's; `VD_CLOUDS_NO_FOLD=1` a bench's switch). (5) THE POLES' GHOST ROWS
+  (`with_poles`, `climate_uv`). (6) THE ANVILS `clamp(2·(C − 0.3), 0, 1)` through the coverage table's third channel
+  (`VD_CLOUDS_HIGH_TAKRAM=1` a bench's switch). (7) THE CLOUDS IN THE SKY'S LIGHT (`sky_light_clouds`, `CloudsSkyLightNode`
+  between the air's cube and the engine's filtering, sharing the march's bind group through `march_group`; climbing rays
+  marched, the rest the air's sky-view table; `VD_CLOUDS_SKY_LIGHT=0` a bench's switch): MEASURED under the cloud mass from
+  260 m, the ground 12 % brighter than under the open sky's light with the clouds hidden from it, its blue share 0.288 →
+  0.283. (8) THE SEASON SHARED (`vd_client::season`; `terrain::read_season` once a frame for the clouds and the waves).
+  A DEFECT OF THIS STEP FOUND AND CURED: from 8 000 km a pale veil lay over the sea in regions bounded by straight lines,
+  different from run to run (and not seen on one run, which first blamed the sky-light pass: the pass off, then everything
+  but its dispatch, drew it alike). CAUSE: a water piece built before the season was read waits dry, and the lane asks a
+  waiting piece again only when its realm's artifact changes (`waiting_at`, ruling B95) — the season's arrival is not one,
+  so those pieces stood without their sea for good (their floor the veil, their edges the lines). CURE
+  (`ChunkLane::set_season_step`): a season read or forgotten forgets the realm's waiting marks and the walk runs again
+  (test `a_season_read_frees_the_realms_waiting_pieces`). MEASURED: two runs on the cure draw the same picture, the sea
+  whole; against B156's picture 2.33 levels mean (the clouds' change). SEEN FROM ORBIT, by law: the clouds read 7 % dimmer
+  (mean 136 → 126 on the cloud pixels) and their thin margins fainter (26 % fewer pixels 60 levels over the clear ground) —
+  already so on the build with the droplets' light and water alone, before the other items.

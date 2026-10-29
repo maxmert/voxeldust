@@ -1,0 +1,270 @@
+//! ★ THE CLIMATE RECORD AT A SEASON (rulings B155–B157): the record carries each of the chain's seasons' cover and wind per
+//! climate cell; a reader at the sky's own season (the angle `λ` along the year, nought at the north's spring equinox, read off
+//! the drawn sky by the almanac's law in `vd-client-render`) takes each cell between the two seasons whose centres stand round
+//! it, linearly, in steps of 1/256 of a season. One rule for the clouds' cover and wind and (ruling B157) the waves' wind.
+
+use vd_core::glam::DVec3;
+
+/// ★ THE SEASON'S STEPS (ruling B155): a season's cover is drawn again each 1/256 of a season (about two hours of the home
+/// planet's year) — the blend between two seasons changes by under half a percent of the cover between two draws.
+pub const SEASON_STEPS: f64 = 256.0;
+
+/// The season `season` (the angle `λ`, radians) on a record of `seasons` even seasons (season 0 starting at the north's
+/// spring equinox, the chain's own): its place among the seasons' centres, in their steps.
+#[must_use]
+pub fn season_step(season: f64, seasons: u32) -> i64 {
+    let place = (season / std::f64::consts::TAU).rem_euclid(1.0) * f64::from(seasons) - 0.5;
+    (place * SEASON_STEPS).floor() as i64
+}
+
+/// The two seasons whose centres stand round a season's step on a record of `seasons`, and the later one's weight.
+#[must_use]
+pub fn season_pair(step: i64, seasons: usize) -> (usize, usize, f32) {
+    let place = step as f64 / SEASON_STEPS;
+    let first = place.floor() as i64;
+    (
+        first.rem_euclid(seasons as i64) as usize,
+        (first + 1).rem_euclid(seasons as i64) as usize,
+        (place - first as f64) as f32,
+    )
+}
+
+/// ★ THE COVER AT A SEASON'S STEP (ruling B155): each cell's cover between the two seasons whose centres stand round the step,
+/// linearly (the record's seasons in the chain's order through the year), nought to one.
+#[must_use]
+pub fn season_cover(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f32>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.cover.len() != seasons * n {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    Some(
+        (0..n)
+            .map(|c| {
+                (f32::from(record.cover[a * n + c]) * (1.0 - w)
+                    + f32::from(record.cover[b * n + c]) * w)
+                    / 255.0
+            })
+            .collect(),
+    )
+}
+
+/// ★ THE WIND AT A SEASON'S STEP (ruling B156): each cell's wind east and north between the two seasons round the step,
+/// m/s; `None` for a record without the seasons' winds.
+#[must_use]
+pub fn season_wind(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<(f64, f64)>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0
+        || record.season_east_cms.len() != seasons * n
+        || record.season_north_cms.len() != seasons * n
+    {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let at = |column: &[i16], c: usize| {
+        (f64::from(column[a * n + c]) * (1.0 - w) + f64::from(column[b * n + c]) * w) / 100.0
+    };
+    Some(
+        (0..n)
+            .map(|c| {
+                (
+                    at(&record.season_east_cms, c),
+                    at(&record.season_north_cms, c),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// ★ THE ORBIT'S PROBE (ruling B155): the body's motion round its star is read across at least this many seconds of the
+/// universe's clock (tens of kilometres on the home planet's orbit, far past the placements' f64 rounding).
+pub const SEASON_PROBE_S: f64 = 1.0;
+
+/// ★ THE SEASON'S ANGLE (ruling B155; the almanac's `λ`, `sin δ = sin ε·sin λ`, nought at the north's spring equinox): the sun's
+/// angle along the orbit from the node where it crosses the body's equator going north — `at` the body from its star, `pole`
+/// its north and `normal` its orbit's normal, all in one set of axes that does not turn. No sign to guess near a solstice:
+/// the declination's own rate vanishes there, the orbit's motion never. `None` for an untilted body.
+#[must_use]
+pub fn season_angle(at: DVec3, pole: DVec3, normal: DVec3) -> Option<f64> {
+    let node = pole.cross(normal);
+    if node.length_squared() < 1.0e-12 {
+        return None;
+    }
+    let node = node.normalize();
+    let quarter = normal.cross(node);
+    let sun = -at.normalize();
+    Some(sun.dot(quarter).atan2(sun.dot(node)))
+}
+
+/// ★ THE SEASON READ OFF THE DRAWN SKY (ruling B155; one reading for the clouds and, ruling B157, the waves): each frame the
+/// sky body's place from its star system's origin and its pole (in the system's own axes, which do not turn), the orbit's
+/// normal off that place's motion over [`SEASON_PROBE_S`], then the season's angle.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SeasonReader {
+    /// The universe's second and the body's place at the probe's last reading.
+    probe: Option<(f64, DVec3)>,
+    /// The orbit's normal last read (unit).
+    normal: Option<DVec3>,
+}
+
+impl SeasonReader {
+    /// The season this frame: `sky` the body's place and pole in its system's axes and the universe's second; `None` (no sky
+    /// body, no system, no clock) forgets the probe.
+    pub fn read(&mut self, sky: Option<(DVec3, DVec3, f64)>) -> Option<f64> {
+        let Some((at, pole, now)) = sky else {
+            *self = SeasonReader::default();
+            return None;
+        };
+        match self.probe {
+            Some((then, before)) if now - then >= SEASON_PROBE_S => {
+                let normal = before.cross(at);
+                if normal.length_squared() > 0.0 {
+                    self.normal = Some(normal.normalize());
+                }
+                self.probe = Some((now, at));
+            }
+            Some((then, _)) if now >= then => {}
+            _ => self.probe = Some((now, at)),
+        }
+        self.normal
+            .and_then(|normal| season_angle(at, pole, normal))
+    }
+}
+
+/// ★ ONE CELL'S WIND AT A SEASON'S STEP (ruling B157, the waves' reader): east and north, m/s, between the two seasons round
+/// the step; `None` for a record without the seasons' winds or a cell past it.
+#[must_use]
+pub fn season_cell_wind(
+    record: &vd_terrain::sea_wind::SeaWind,
+    cell: usize,
+    step: i64,
+) -> Option<(f64, f64)> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0
+        || cell >= n
+        || record.season_east_cms.len() != seasons * n
+        || record.season_north_cms.len() != seasons * n
+    {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let at = |column: &[i16]| {
+        (f64::from(column[a * n + cell]) * (1.0 - w) + f64::from(column[b * n + cell]) * w) / 100.0
+    };
+    Some((at(&record.season_east_cms), at(&record.season_north_cms)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ★ A SEASON'S STEP draws its own season at its centre and the two seasons' mean at the equinox between the last and
+    /// the first.
+    #[test]
+    fn a_season_draws_its_own_cover() {
+        let record = vd_terrain::sea_wind::SeaWind {
+            rows: 1,
+            east_cms: vec![0, 0],
+            north_cms: vec![0, 0],
+            speed_cms: vec![0, 0],
+            seasons: 4,
+            cover: vec![0, 255, 51, 102, 102, 51, 204, 0],
+            season_east_cms: vec![100, -100, 200, -200, 300, -300, 400, -400],
+            season_north_cms: vec![0, 10, 0, 20, 0, 30, 0, 40],
+        };
+        let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
+        let step = season_step(centre_of_second, 4);
+        assert_eq!(step, 256);
+        let cover = season_cover(&record, step).expect("seasons held");
+        assert!(
+            (cover[0] - 51.0 / 255.0).abs() < 1.0e-6 && (cover[1] - 102.0 / 255.0).abs() < 1.0e-6
+        );
+        let wind = season_wind(&record, step).expect("winds held");
+        assert_eq!(wind, vec![(2.0, 0.0), (-2.0, 0.2)]);
+        let equinox = season_cover(&record, season_step(0.0, 4)).expect("seasons held");
+        let equinox_wind = season_wind(&record, season_step(0.0, 4)).expect("winds held");
+        assert_eq!(equinox_wind, vec![(2.5, 0.0), (-2.5, 0.25)]);
+        assert!((equinox[0] - (204.0 + 0.0) / 2.0 / 255.0).abs() < 1.0e-6);
+        assert!((equinox[1] - (0.0 + 255.0) / 2.0 / 255.0).abs() < 1.0e-6);
+    }
+
+    /// ★ THE SEASON'S ANGLE agrees with the almanac's law round a whole orbit: a body orbiting in the XY plane with its pole
+    /// tilted 55° — at every place `sin δ = sin ε·sin λ`, and λ grows as the body goes round; none for an untilted body.
+    #[test]
+    fn the_season_follows_the_orbit() {
+        let normal = DVec3::Z;
+        let pole = vd_core::glam::DQuat::from_axis_angle(DVec3::Y, 55f64.to_radians()) * DVec3::Z;
+        let tilt = pole.angle_between(normal);
+        let mut last: Option<f64> = None;
+        for k in 0..64 {
+            let a = f64::from(k) / 64.0 * std::f64::consts::TAU;
+            let at = DVec3::new(a.cos(), a.sin(), 0.0) * 1.5e11;
+            let l = season_angle(at, pole, normal).expect("tilted");
+            let sin_dec = (-at.normalize()).dot(pole);
+            assert!(
+                (sin_dec - tilt.sin() * l.sin()).abs() < 1.0e-9,
+                "{k}: δ against λ"
+            );
+            if let Some(prev) = last {
+                let step = (l - prev).rem_euclid(std::f64::consts::TAU);
+                assert!(step > 0.0 && step < 0.2, "{k}: λ moves on with the orbit");
+            }
+            last = Some(l);
+        }
+        assert!(season_angle(DVec3::X, DVec3::Z, DVec3::Z).is_none());
+    }
+
+    /// ★ THE READER waits a probe's span for the orbit's normal, then reads the season every frame; a lost sky forgets it.
+    #[test]
+    fn the_reader_reads_the_orbit_off_the_motion() {
+        let pole = vd_core::glam::DQuat::from_axis_angle(DVec3::Y, 55f64.to_radians()) * DVec3::Z;
+        let place = |s: f64| {
+            let a = s * 1.0e-6;
+            DVec3::new(a.cos(), a.sin(), 0.0) * 1.5e11
+        };
+        let mut reader = SeasonReader::default();
+        assert_eq!(reader.read(Some((place(0.0), pole, 0.0))), None);
+        assert_eq!(reader.read(Some((place(0.5), pole, 0.5))), None);
+        let season = reader
+            .read(Some((place(1.0), pole, 1.0)))
+            .expect("the normal read");
+        assert_eq!(Some(season), season_angle(place(1.0), pole, DVec3::Z));
+        // A clock that runs back starts the probe again, the normal kept.
+        assert!(reader.read(Some((place(0.2), pole, 0.2))).is_some());
+        assert_eq!(reader.read(None), None);
+        assert_eq!(reader, SeasonReader::default());
+    }
+
+    /// ★ ONE CELL'S WIND agrees with the whole record's, and a record without the seasons' winds has none.
+    #[test]
+    fn one_cell_reads_the_seasons_wind() {
+        let record = vd_terrain::sea_wind::SeaWind {
+            rows: 1,
+            east_cms: vec![0, 0],
+            north_cms: vec![0, 0],
+            speed_cms: vec![0, 0],
+            seasons: 4,
+            cover: vec![0; 8],
+            season_east_cms: vec![100, -100, 200, -200, 300, -300, 400, -400],
+            season_north_cms: vec![0, 10, 0, 20, 0, 30, 0, 40],
+        };
+        let step = season_step(0.0, 4);
+        let all = season_wind(&record, step).expect("winds held");
+        assert_eq!(season_cell_wind(&record, 1, step), Some(all[1]));
+        assert_eq!(season_cell_wind(&record, 2, step), None);
+        let bare = vd_terrain::sea_wind::SeaWind {
+            seasons: 0,
+            season_east_cms: Vec::new(),
+            season_north_cms: Vec::new(),
+            ..record
+        };
+        assert_eq!(season_cell_wind(&bare, 0, step), None);
+        assert_eq!(season_wind(&bare, step), None);
+        assert_eq!(season_cover(&bare, step), None);
+    }
+}

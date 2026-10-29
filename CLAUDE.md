@@ -721,6 +721,17 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     carries each season's wind per cell (cm/s; 1.04 MB more, the record 1.39 MB — the ask's 0.5 MB corrected), on the existing
     `ArtifactWind` arm; the clouds drift with the season's wind (its mean and fastest for the turnover and the tolerances); a
     recomputed wind is committed to the realm's store at its landing (it was lost at every stop); one local commit.
+    ★ B157 (2026-10-28, "Let's finish clouds leftovers. Then let's enable the water surface and height of waves …"): THE CLOUDS'
+    LEFTOVERS BY LAW — the droplets' phase (Jendersie & d'Eon 2023) on the δ-scaled beam, the law's `g` the phase's own; THE
+    CLOUDS' WATER BY THE ADIABATIC LAW from the charter's air, the droplets by land and sea (a named Earth calibration); the
+    powder NAMED (the diffuse light's thinning at a free surface, on the diffuse light only); THE CLOUDS IN THE SKY'S LIGHT;
+    the far field's octaves folded; the poles' ghost rows; the high layer by Slingo's anvils; the streaks measured gone; the
+    parent's break by the deformation radius (an SL6 ask) and the low sheets / the layer's humidity (a re-solve) owed the
+    owner's word; THEN THE WATER'S SURFACE AND THE WAVES' HEIGHT BY DEFAULT on the season's wind after their flights and cost.
+    ★ B158 (2026-10-29, "Please proceed with all recommendations"): THE TOP'S FAR COAST FIRST (from 8 000 km its far rungs
+    drew a coast's shallow sea as land, both paths draw sea from 400 and 60 km: W16) — the cause, the cure, the orbit again,
+    THEN the top and the waves' height ON BY DEFAULT; then ONE MOTION SUM A VERTEX for both vertex stages (the height's
+    +7–10 ms at a low windy sea), priced first; the deformation radius (SL6) and the re-solve stay owed the owner's word.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
