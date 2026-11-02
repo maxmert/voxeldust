@@ -50,6 +50,59 @@ pub fn season_cover(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option
     )
 }
 
+/// ★ THE CLOUDS' BASE AT A SEASON'S STEP (ruling B161): each cell's condensation level over its ground between the two seasons
+/// round the step, metres; `None` for a record without the seasons' bases.
+#[must_use]
+pub fn season_base(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<f64>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    if seasons == 0 || record.season_base_m.len() != seasons * n {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    Some(
+        (0..n)
+            .map(|c| {
+                f64::from(record.season_base_m[a * n + c]) * (1.0 - w)
+                    + f64::from(record.season_base_m[b * n + c]) * w
+            })
+            .collect(),
+    )
+}
+
+/// ★ THE CLOUDS' COLUMN AT A SEASON'S STEP (ruling B162): each cell's bases' spread, clouds' depth over their condensation
+/// level and tops' spread between the two seasons round the step, metres; `None` for a record without the seasons' columns.
+#[must_use]
+pub fn season_column(record: &vd_terrain::sea_wind::SeaWind, step: i64) -> Option<Vec<[f64; 3]>> {
+    let n = record.east_cms.len();
+    let seasons = record.seasons as usize;
+    let held = |column: &[u16]| column.len() == seasons * n;
+    if seasons == 0
+        || !held(&record.season_spread_m)
+        || !held(&record.season_depth_m)
+        || !held(&record.season_top_spread_m)
+    {
+        return None;
+    }
+    let (a, b, w) = season_pair(step, seasons);
+    let w = f64::from(w);
+    let at = |column: &[u16], c: usize| {
+        f64::from(column[a * n + c]) * (1.0 - w) + f64::from(column[b * n + c]) * w
+    };
+    Some(
+        (0..n)
+            .map(|c| {
+                [
+                    at(&record.season_spread_m, c),
+                    at(&record.season_depth_m, c),
+                    at(&record.season_top_spread_m, c),
+                ]
+            })
+            .collect(),
+    )
+}
+
 /// ★ THE WIND AT A SEASON'S STEP (ruling B156): each cell's wind east and north between the two seasons round the step,
 /// m/s; `None` for a record without the seasons' winds.
 #[must_use]
@@ -176,6 +229,11 @@ mod tests {
             cover: vec![0, 255, 51, 102, 102, 51, 204, 0],
             season_east_cms: vec![100, -100, 200, -200, 300, -300, 400, -400],
             season_north_cms: vec![0, 10, 0, 20, 0, 30, 0, 40],
+            synoptic_m: 0,
+            season_base_m: vec![400, 1_600, 500, 1_800, 600, 2_000, 700, 2_200],
+            season_spread_m: vec![40, 120, 50, 130, 60, 140, 70, 150],
+            season_depth_m: vec![200, 2_000, 300, 2_200, 400, 2_400, 500, 2_600],
+            season_top_spread_m: vec![0, 900, 0, 1_000, 0, 1_100, 0, 1_200],
         };
         let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
         let step = season_step(centre_of_second, 4);
@@ -189,6 +247,17 @@ mod tests {
         let equinox = season_cover(&record, season_step(0.0, 4)).expect("seasons held");
         let equinox_wind = season_wind(&record, season_step(0.0, 4)).expect("winds held");
         assert_eq!(equinox_wind, vec![(2.5, 0.0), (-2.5, 0.25)]);
+        // ★ The clouds' base (ruling B161): the second season's own at its centre, the last and the first's mean between.
+        assert_eq!(season_base(&record, step), Some(vec![500.0, 1_800.0]));
+        assert_eq!(
+            season_base(&record, season_step(0.0, 4)),
+            Some(vec![550.0, 1_900.0])
+        );
+        // ★ The clouds' column (ruling B162): the second season's own at its centre.
+        assert_eq!(
+            season_column(&record, step),
+            Some(vec![[50.0, 300.0, 0.0], [130.0, 2_200.0, 1_000.0]])
+        );
         assert!((equinox[0] - (204.0 + 0.0) / 2.0 / 255.0).abs() < 1.0e-6);
         assert!((equinox[1] - (0.0 + 255.0) / 2.0 / 255.0).abs() < 1.0e-6);
     }
@@ -252,6 +321,11 @@ mod tests {
             cover: vec![0; 8],
             season_east_cms: vec![100, -100, 200, -200, 300, -300, 400, -400],
             season_north_cms: vec![0, 10, 0, 20, 0, 30, 0, 40],
+            synoptic_m: 0,
+            season_base_m: Vec::new(),
+            season_spread_m: Vec::new(),
+            season_depth_m: Vec::new(),
+            season_top_spread_m: Vec::new(),
         };
         let step = season_step(0.0, 4);
         let all = season_wind(&record, step).expect("winds held");
@@ -266,5 +340,7 @@ mod tests {
         assert_eq!(season_cell_wind(&bare, 0, step), None);
         assert_eq!(season_wind(&bare, step), None);
         assert_eq!(season_cover(&bare, step), None);
+        assert_eq!(season_base(&bare, step), None);
+        assert_eq!(season_column(&bare, step), None);
     }
 }

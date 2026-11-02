@@ -8,6 +8,7 @@
 
 #import vd_clouds::media::{
     local_weather_tex, shape_tex, shape_detail_tex, COVERAGE_FILTER_WIDTHS, SHAPE_AMOUNTS, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS,
+    TAKRAM_LAYERS,
     remap_clamped4, still_place, sample_weather, sample_media, parent_of, parent_raw, normal_cdf,
 }
 
@@ -177,15 +178,15 @@ fn cover_visible(@builtin(global_invocation_id) id: vec3<u32>) {
         let height = bottom + (f32(k) + 0.5) * dz;
         let position = n * (COLUMN_RADIUS_M + height);
         let place = still_place(position);
-        let weather = sample_weather(place, height, 0.0, mask, layers);
+        let weather = sample_weather(place, height, TAKRAM_LAYERS, 0.0, mask, layers);
         let media = sample_media(weather, place, 0.0, 0.5, 0.0, land);
         depth += media.extinction * dz;
         atomicAdd(&profile_sums[row * COLUMN_SAMPLES + k], u32(media.extinction * PROFILE_UNIT + 0.5));
     }
     let low_mid = 0.5 * (MIN_LAYER_HEIGHTS.x + MAX_LAYER_HEIGHTS.x);
     let mid_mid = 0.5 * (MIN_LAYER_HEIGHTS.y + MAX_LAYER_HEIGHTS.y);
-    let a = sample_weather(still_place(n), low_mid, 0.0, mask, layers).density;
-    let b = sample_weather(still_place(n), mid_mid, 0.0, mask, layers).density;
+    let a = sample_weather(still_place(n), low_mid, TAKRAM_LAYERS, 0.0, mask, layers).density;
+    let b = sample_weather(still_place(n), mid_mid, TAKRAM_LAYERS, 0.0, mask, layers).density;
     if depth >= VISIBLE_DEPTH {
         atomicAdd(&visible_counts[row * 2u], 1u);
     }
@@ -250,6 +251,7 @@ fn cover_share(@builtin(global_invocation_id) id: vec3<u32>) {
 // the place's cover keeps the climate's mean exactly whatever the noise's own distribution. Built again for each body.
 @group(0) @binding(48) var<storage, read_write> parent_samples: array<f32>;
 @group(0) @binding(49) var parent_out: texture_storage_2d<rgba32float, write>;
+// x: the body's radius, y: its parent's break (ruling B159), metres.
 @group(0) @binding(51) var<uniform> parent_body: vec4<f32>;
 
 const PARENT_SAMPLES: u32 = 4096u;
@@ -266,7 +268,7 @@ fn parent_sample(@builtin(global_invocation_id) id: vec3<u32>) {
     let phi = unit_f32(id.x * 2u + 7920u) * 6.283185307;
     let ring = sqrt(max(0.0, 1.0 - z * z));
     let n = vec3<f32>(ring * cos(phi), ring * sin(phi), z);
-    parent_samples[id.x] = parent_raw(n, radius, parent_of(radius));
+    parent_samples[id.x] = parent_raw(n, radius, parent_of(radius, parent_body.y));
 }
 
 @compute @workgroup_size(64, 1, 1)
@@ -275,7 +277,7 @@ fn parent_table(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= size.x {
         return;
     }
-    let parent = parent_of(parent_body.x);
+    let parent = parent_of(parent_body.x, parent_body.y);
     let count = f32(PARENT_SAMPLES);
     var mean = 0.0;
     for (var k = 0u; k < PARENT_SAMPLES; k++) {

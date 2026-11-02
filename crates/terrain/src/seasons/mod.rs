@@ -12,6 +12,7 @@
 //! 6. [`orography`] — the mountains' rain on the 8 km nodes: the windward ramp and the lee's shadow.
 //! 7. [`chain`] — the six laws as the solve's climate: today's rows, warm from pass to pass.
 //! 8. [`cover`] — the clouds' cover from each season's column saturation (C1; the clouds' look, never the solve's).
+//! 9. [`condensation`] — the clouds' base: each season's surface air lifted to its condensation level (ruling B161).
 //!
 //! **Example.** On the home planet (tilt 55°) the north pole gets no sun for a quarter of the year and more sun than the
 //! equator at midsummer; the table this chain starts from holds both, so the rain belt can follow the sun far north.
@@ -26,9 +27,12 @@
 pub mod accel;
 pub mod balance;
 pub mod chain;
+pub mod cloud_heights;
+pub mod condensation;
 pub mod cover;
 pub mod gill;
 pub mod grid;
+pub mod layer;
 pub mod orography;
 pub mod sun;
 pub mod vapour;

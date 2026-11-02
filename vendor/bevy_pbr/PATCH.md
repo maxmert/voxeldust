@@ -175,7 +175,17 @@ reads (the game states it from the droplets' phase; the fallback's nought is nev
 game's pass between the air's environment drawing and the generator's filtering can write the clouds into the same cube.
 Behaviour for upstream users: none (two items made public).
 
-**Owed:** the upstream pull request (all thirteen changes); the patch dies at the Bevy upgrade gate (0.19).
+**The fourteenth change (2026-10-31, the eye straight over its ground; ruling B160):** `atmosphere/functions.wgsl`'s
+`direction_world_to_atmosphere` reads the frame the sky-view table was drawn in (`atmosphere_transforms`, by its transpose)
+instead of rebuilding it from the camera's forward, which had no fallback: a camera looking straight down normalised a zero
+vector, the sky-light cube took not-a-number texels and every ground pixel lit by its rough mips drew black. And
+`resources.rs`'s `prepare_atmosphere_transforms` (the hunk marked `VOXELDUST PATCH (the eye straight over its ground)`)
+takes the longer of the camera's two rejections, so the frame is orthonormal at every view (upstream's fallback took the
+back axis's rejection whenever it normalised: at the nadir, the 32-bit rounding, a skewed frame). Behaviour for upstream
+users: none at any view within 45° of the horizontal; past it the table's azimuth starts from the camera's up axis (the
+table is drawn and read in the same frame, so the sky is the same); a straight-down view no longer goes black.
+
+**Owed:** the upstream pull request (all fourteen changes); the patch dies at the Bevy upgrade gate (0.19).
 
 **Known upstream limit kept:** `write_atmosphere_buffer` takes `.single()` over cameras with an
 atmosphere, so the ground term is written for ONE atmosphere camera at a time.

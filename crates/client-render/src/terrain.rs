@@ -4326,8 +4326,12 @@ pub(crate) fn sync_terrain(
     // is, the screen goes for the session: in flight the ladder never stands in again.
     if !terrain.ground_ready {
         let own_in_picture = picture_realm.is_some_and(|r| scene.get(r).is_some());
+        // ★ THE EYE'S OWN BODY IS WAITED FOR (2026-10-31): a realm that states a surface holds no body until its parent's
+        // charter lands (`ChunkLane::state_surface`), and a realm with no body is in no loop below — MEASURED, the screen
+        // went on the first frame with the home planet not yet drawn, at every login whose planet's row came first.
+        let own_body_waits = picture_realm.is_some_and(|r| terrain.lane.waits_for_charter(r));
         let (mut resident, mut wanted) = (0u64, 0u64);
-        let mut whole = own_in_picture;
+        let mut whole = own_in_picture & !own_body_waits;
         for eb in &with_bodies {
             // ★ A FAR BODY WHOSE WORLD HAS NOT ARRIVED IS NOT WAITED FOR (2026-10-20, the owner stuck on the screen at the
             // old lake: the large planet and the desert world, 196 and 208 million km out, were still in their first solves

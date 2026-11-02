@@ -70,6 +70,8 @@ pub struct Winds {
     pub east: Vec<Gf>,
     pub north: Vec<Gf>,
     pub rising_sin_lat: Gf,
+    /// The transport's upward crossings (a reading: more than one is a double rising branch).
+    pub crossings: usize,
     /// Each ROW's mean cells' share of the transport (nought in the eddy belts): the vapour's eddy diffusion carries the
     /// rest (Siler, Roe & Armour 2018's partition).
     pub cell_share: Vec<Gf>,
@@ -92,6 +94,11 @@ pub struct StepFields<'a> {
     pub a_olr: Gf,
     /// ★ THE BENCH'S SWITCH (ruling B38): whether the land–sea departures (Lindzen & Nigam 1987) run.
     pub departures: bool,
+    /// ★ THE BENCH'S SWITCH (B169): the rising branch at the transport's zero itself (interpolated between the two row edges
+    /// it falls between), not the row edge past it.
+    pub exact_crossing: bool,
+    /// ★ THE BENCH'S SWITCH (B170): every upward crossing of the transport a rising branch, each weighted by its own ascent.
+    pub both_branches: bool,
 }
 
 /// ★ THE STEP'S WINDS on a body spinning at `omega` rad/s.
@@ -109,6 +116,8 @@ pub fn winds(
         rh,
         a_olr,
         departures,
+        exact_crossing,
+        both_branches,
     } = step_fields;
     let rows = grid.rows;
     let cols = grid.cols;
@@ -152,13 +161,20 @@ pub fn winds(
     };
     let mut rising = grid.sin_lat[hmax_row];
     let mut best = usize::MAX;
+    let mut crossings = 0;
     for r in 0..rows - 1 {
         let below = if r == 0 { Gf::ZERO } else { f_edge[r - 1] };
         if below < Gf::ZERO && f_edge[r] >= Gf::ZERO {
+            crossings += 1;
             let d = r.abs_diff(hmax_row);
             if d < best {
                 best = d;
-                rising = edge_sin(r);
+                rising = if exact_crossing {
+                    let x0 = edge_sin(r - 1);
+                    x0 + (edge_sin(r) - x0) * (-below) / (f_edge[r] - below)
+                } else {
+                    edge_sin(r)
+                };
             }
         }
     }
@@ -180,17 +196,63 @@ pub fn winds(
     } else {
         super::grid::cos_series(Gf::from_f64(std::f64::consts::FRAC_PI_2) - edge_rad)
     };
-    let (lo, hi) = (rising.lesser(-s_d), rising.greater(s_d));
+    // ★ BOTH RISING BRANCHES (B170; the bench's switch): every upward crossing of the transport is a rising branch (the
+    // energy flux equators, Bischoff & Schneider 2016), at the transport's zero itself, weighted by its own ascent — the net
+    // energy input at it (Neelin & Held 1987's closure: the ascent carries the column's net input over its gross moist
+    // stability), read off the rows' slopes `dF/d(sin φ)` interpolated between the rows' centres to the crossing, so a branch's
+    // weight moves with it and a branch is born (at a tangent crossing) with almost none. One branch is today's law.
+    let branches: Vec<(Gf, Gf)> = if both_branches {
+        let edge_x = |e: usize| if e == 0 { -Gf::ONE } else { edge_sin(e - 1) };
+        let edge_f = |e: usize| if e == 0 { Gf::ZERO } else { f_edge[e - 1] };
+        // Row r's slope, between its southern edge (edge r) and its northern (edge r + 1) in the shifted numbering.
+        let slope = |r: usize| (edge_f(r + 1) - edge_f(r)) / (edge_x(r + 1) - edge_x(r));
+        let mut found = Vec::new();
+        for r in 1..rows {
+            let (below, above) = (edge_f(r), edge_f(r + 1));
+            if below < Gf::ZERO && above >= Gf::ZERO {
+                let (x0, x1) = (edge_x(r), edge_x(r + 1));
+                let x = x0 + (x1 - x0) * (-below) / (above - below);
+                let c = grid.sin_lat[r];
+                let q = if x >= c && r + 1 < rows {
+                    let c1 = grid.sin_lat[r + 1];
+                    slope(r) + (slope(r + 1) - slope(r)) * (x - c) / (c1 - c)
+                } else if x < c {
+                    let c0 = grid.sin_lat[r - 1];
+                    slope(r - 1) + (slope(r) - slope(r - 1)) * (x - c0) / (c - c0)
+                } else {
+                    slope(r)
+                };
+                found.push((x, q.greater(Gf::ZERO)));
+            }
+        }
+        let total = found.iter().fold(Gf::ZERO, |a, b| a + b.1);
+        if found.is_empty() {
+            vec![(grid.sin_lat[hmax_row], Gf::ONE)]
+        } else if total > Gf::ZERO {
+            found.into_iter().map(|(x, q)| (x, q / total)).collect()
+        } else {
+            let each = Gf::ONE / Gf::from_i64(found.len() as i64);
+            found.into_iter().map(|(x, _)| (x, each)).collect()
+        }
+    } else {
+        vec![(rising, Gf::ONE)]
+    };
+    let rising = if branches.len() == 1 {
+        branches[0].0
+    } else {
+        branches.iter().fold(Gf::ZERO, |a, b| a + b.0 * b.1)
+    };
     // The mean cells' share of the transport inside each cell (Siler et al.'s Gaussian about the rising branch, its width
     // the cell's own: Earth's 0.3 over Earth's half-width 0.5 in sin φ), less its own value at the edge and renormalised,
     // so it falls to nought AT the edge: the cells' wind dies away into the calm of the sinking air (the horse latitudes)
     // and no wind jumps at an edge.
-    let gauss = |x: Gf, half: Gf| {
-        let sigma = Gf::from_f64(CELL_SHARE_WIDTH / EARTH_HALF_WIDTH) * half;
-        let u = (x - rising) / sigma;
-        (-(u * u)).exp()
-    };
-    let share = |x: Gf| {
+    let share_of = |x: Gf, rising: Gf| {
+        let (lo, hi) = (rising.lesser(-s_d), rising.greater(s_d));
+        let gauss = |x: Gf, half: Gf| {
+            let sigma = Gf::from_f64(CELL_SHARE_WIDTH / EARTH_HALF_WIDTH) * half;
+            let u = (x - rising) / sigma;
+            (-(u * u)).exp()
+        };
         if x < lo || x > hi {
             return Gf::ZERO;
         }
@@ -207,7 +269,8 @@ pub fn winds(
     };
     // The eddy belts' own weight: nought at the edge, growing over the cell's own Gaussian width beyond it, so the
     // storms' westerlies rise out of the same calm.
-    let eddy_weight = |x: Gf| {
+    let eddy_of = |x: Gf, rising: Gf| {
+        let (lo, hi) = (rising.lesser(-s_d), rising.greater(s_d));
         let beyond = if x > hi {
             x - hi
         } else if x < lo {
@@ -221,6 +284,16 @@ pub fn winds(
         let u = beyond / sigma;
         Gf::ONE - (-(u * u)).exp()
     };
+    // Each branch's own cell, weighted by its ascent (one branch: its own, as it stands).
+    let weighted = |x: Gf, f: &dyn Fn(Gf, Gf) -> Gf| {
+        if branches.len() == 1 {
+            f(x, branches[0].0)
+        } else {
+            branches.iter().fold(Gf::ZERO, |a, &(r, w)| a + w * f(x, r))
+        }
+    };
+    let share = |x: Gf| weighted(x, &share_of);
+    let eddy_weight = |x: Gf| weighted(x, &eddy_of);
     // Each row's zonal-mean meridional wind at its centre: the mean cells' lower branch.
     let two_pi_a = Gf::TWO * pi * grid.radius_m;
     let low_mass = Gf::from_f64(LOWER_BRANCH_SHARE) * words.column_kg_m2;
@@ -340,6 +413,7 @@ pub fn winds(
         east,
         north,
         rising_sin_lat: rising,
+        crossings,
         cell_share,
         row_transport,
         row_gms,
@@ -354,17 +428,12 @@ pub fn winds(
 /// pressure falls to [`TROPOPAUSE_PA`] along that lapse, `D = (T/Γ)·(1 − (p_tp/p_s)^{R·Γ/g})`. Air no thicker than the
 /// tropopause's pressure has no troposphere to spread a temperature: the band is the equator's row alone (a sine of
 /// nought); a band past the pole is the whole globe.
-fn tropics_band_sin(words: &BalanceWords, omega: Gf, radius_m: Gf, t_k: Gf) -> Gf {
+pub(crate) fn tropics_band_sin(words: &BalanceWords, omega: Gf, radius_m: Gf, t_k: Gf) -> Gf {
     let p_tp = Gf::from_f64(TROPOPAUSE_PA);
     if words.p_surf_pa <= p_tp || omega <= Gf::ZERO {
         return Gf::ZERO;
     }
-    let g = gravity_from(words);
-    let dry = g / words.cp_j_kg_k;
-    let lapse = Gf::from_f64(crate::climate::LAPSE_MOIST_SHARE) * dry;
-    let r_gas = words.cp_j_kg_k / Gf::from_f64(3.5);
-    let depth = t_k / lapse * (Gf::ONE - ((p_tp / words.p_surf_pa).ln() * r_gas * lapse / g).exp());
-    let n = (g / t_k * (dry - lapse)).sqrt();
+    let (n, depth) = column_stability(gravity_from(words), words.p_surf_pa, words.cp_j_kg_k, t_k);
     let c = n * depth / Gf::from_f64(std::f64::consts::PI);
     let phi = (c / (Gf::TWO * omega * radius_m)).sqrt();
     if phi >= Gf::from_f64(std::f64::consts::FRAC_PI_2) {
@@ -373,6 +442,77 @@ fn tropics_band_sin(words: &BalanceWords, omega: Gf, radius_m: Gf, t_k: Gf) -> G
         super::grid::cos_series(Gf::from_f64(std::f64::consts::FRAC_PI_2) - phi)
     }
 }
+
+/// ★ THE COLUMN'S STABILITY at `t_k`: the buoyancy frequency `N = √((g/T)·(g/c_p − Γ))` under the body's own lapse `Γ`
+/// ([`crate::climate::LAPSE_MOIST_SHARE`] of the dry adiabat) and the troposphere's depth `D = (T/Γ)·(1 − (p_tp/p_s)^{R·Γ/g})`,
+/// the height where the pressure falls to [`TROPOPAUSE_PA`] along that lapse; for air thicker than the tropopause's
+/// pressure (`p_s` over it).
+fn column_stability(g: Gf, p_surf_pa: Gf, cp_j_kg_k: Gf, t_k: Gf) -> (Gf, Gf) {
+    let p_tp = Gf::from_f64(TROPOPAUSE_PA);
+    let dry = g / cp_j_kg_k;
+    let lapse = Gf::from_f64(crate::climate::LAPSE_MOIST_SHARE) * dry;
+    let r_gas = cp_j_kg_k / Gf::from_f64(3.5);
+    let depth = t_k / lapse * (Gf::ONE - ((p_tp / p_surf_pa).ln() * r_gas * lapse / g).exp());
+    let n = (g / t_k * (dry - lapse)).sqrt();
+    (n, depth)
+}
+
+/// ★ THE SYNOPTIC SCALE (ruling B159): the deformation radius at 45° of the body's mean air, metres — the size of the
+/// mid-latitude weather systems, which Wood & Field (2011, J. Climate 24, §3d) take to set the break of the cloud sizes'
+/// power law (their `L*` about 2 000 km in Earth's mid-latitudes against a Rossby radius of about 1 000 km). The f-plane's
+/// `N·D/|f|` (Gill 1982) or, where it is the smaller, the equatorial β-plane's `√(N·D/β)` (Matsuno 1966), with the column's
+/// stability ([`column_stability`]) at `t_k` and `f = β·a = 2Ω·sin 45°`. `None` for air no thicker than the tropopause's
+/// pressure or a body that does not turn.
+#[must_use]
+pub fn synoptic_radius_m(
+    gravity_mps2: Gf,
+    p_surf_pa: Gf,
+    cp_j_kg_k: Gf,
+    t_k: Gf,
+    omega: Gf,
+    radius_m: Gf,
+) -> Option<Gf> {
+    if p_surf_pa <= Gf::from_f64(TROPOPAUSE_PA) || omega <= Gf::ZERO || t_k <= Gf::ZERO {
+        return None;
+    }
+    let (n, depth) = column_stability(gravity_mps2, p_surf_pa, cp_j_kg_k, t_k);
+    let f = Gf::TWO * omega * Gf::HALF.sqrt();
+    let nd = n * depth;
+    Some((nd / f).lesser((nd * radius_m / f).sqrt()))
+}
+
+/// ★ THE SYNOPTIC SCALE OF A BODY'S BALANCE: [`synoptic_radius_m`] on its balance's words at its mean surface temperature,
+/// turning at `omega`.
+#[must_use]
+pub fn synoptic_radius_of(words: &BalanceWords, omega: Gf, radius_m: Gf) -> Option<Gf> {
+    synoptic_radius_m(
+        gravity_from(words),
+        words.p_surf_pa,
+        words.cp_j_kg_k,
+        words.t_mean_k,
+        omega,
+        radius_m,
+    )
+}
+
+/// ★ EARTH'S SYNOPTIC SCALE by the same law on Earth's own words (its gravity, sea-level pressure, air of molar mass
+/// 28.97 g/mol, mean surface temperature, spin and radius) — the calibration body of the cloud sizes' break (ruling B159).
+#[must_use]
+pub fn earth_synoptic_radius_m() -> Gf {
+    let mu = Gf::from_f64(EARTH_AIR_KG_MOL);
+    synoptic_radius_m(
+        Gf::from_f64(crate::belts::EARTH_GRAVITY_M_S2),
+        Gf::from_f64(crate::climate::EARTH_P_SURF_PA),
+        Gf::from_f64(3.5) * Gf::from_f64(crate::climate::GAS_CONSTANT_J_MOL_K) / mu,
+        Gf::from_f64(crate::climate::EARTH_MEAN_SURFACE_K),
+        Gf::from_f64(EARTH_SPIN_RAD_S),
+        Gf::from_f64(EARTH_RADIUS_M),
+    )
+    .unwrap_or(Gf::ZERO)
+}
+
+/// Earth's air's mean molar mass, kg/mol.
+pub const EARTH_AIR_KG_MOL: f64 = 0.028_97;
 
 /// The surface gravity, m/s², from the balance's column and pressure (`g = p_s/(p_s/g)`).
 fn gravity_from(words: &BalanceWords) -> Gf {
@@ -389,6 +529,41 @@ mod tests {
     use super::*;
     use crate::seasons::balance::tests::aquaplanet;
     use crate::seasons::balance::{mean_sun, periodic_year};
+
+    /// ★ THE SYNOPTIC SCALE (ruling B159) on Earth's words: the f-plane's radius at 45°, about 1 600 km with the 0.1 bar's
+    /// depth (a reading); a third of the spin on a wide body triples it, on a narrow one the β-plane's form holds and it
+    /// grows by √3; thin air and a still body have none.
+    #[test]
+    fn the_synoptic_scale_grows_as_the_spin_slows() {
+        let earth = earth_synoptic_radius_m().to_f64();
+        assert!((1.2e6..2.0e6).contains(&earth), "{earth}");
+        let at = |omega: f64, radius: f64| {
+            synoptic_radius_m(
+                Gf::from_f64(9.81),
+                Gf::from_f64(101_325.0),
+                Gf::from_f64(1_004.5),
+                Gf::from_f64(288.0),
+                Gf::from_f64(omega),
+                Gf::from_f64(radius),
+            )
+            .map(Gf::to_f64)
+        };
+        let wide = |omega| at(omega, 1.0e9).expect("air");
+        assert!((wide(EARTH_SPIN_RAD_S / 3.0) / wide(EARTH_SPIN_RAD_S) - 3.0).abs() < 1.0e-9);
+        let narrow = |omega| at(omega, 1.0e5).expect("air");
+        let ratio = narrow(EARTH_SPIN_RAD_S / 3.0) / narrow(EARTH_SPIN_RAD_S);
+        assert!((ratio - 3f64.sqrt()).abs() < 1.0e-9, "{ratio}");
+        assert_eq!(at(0.0, EARTH_RADIUS_M), None);
+        let thin = synoptic_radius_m(
+            Gf::from_f64(9.81),
+            Gf::from_f64(5_000.0),
+            Gf::from_f64(1_004.5),
+            Gf::from_f64(288.0),
+            Gf::from_f64(EARTH_SPIN_RAD_S),
+            Gf::from_f64(EARTH_RADIUS_M),
+        );
+        assert_eq!(thin, None);
+    }
 
     /// ★ THE WINDS OF AN AQUAPLANET WITH NO TILT, at its equinox: the rain belt at the equator, the trades from the east
     /// at 15° and blowing toward the equator, the westerlies at 50°, and the calm at the cells' 30° edge.
@@ -426,6 +601,8 @@ mod tests {
                 rh: &surface.rh,
                 a_olr,
                 departures: false,
+                exact_crossing: false,
+                both_branches: false,
             },
         );
         assert!(

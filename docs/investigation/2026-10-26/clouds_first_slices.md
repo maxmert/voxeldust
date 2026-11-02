@@ -365,3 +365,182 @@ clamp), T3 class 3 (the weather never changes the land), B35's "the light" (the 
   whole; against B156's picture 2.33 levels mean (the clouds' change). SEEN FROM ORBIT, by law: the clouds read 7 % dimmer
   (mean 136 → 126 on the cloud pixels) and their thin margins fainter (26 % fewer pixels 60 levels over the clear ground) —
   already so on the build with the droplets' light and water alone, before the other items.
+- **2026-10-29, RULING B159 (1) — THE PARENT'S BREAK BY THE BODY'S SYNOPTIC SCALE (SL6 yes).** Wood & Field 2011 (J. Climate 24,
+  §3d) place the cloud sizes' break `L*` near 2 000 km in Earth's mid-latitudes and take the Rossby radius (~1 000 km), which
+  sets the size of the mid-latitude weather systems, to set it. The climate record's version 5 (`SEA_WIND_VERSION`) carries
+  the body's SYNOPTIC SCALE (`vd_terrain::seasons::wind::synoptic_radius_m`: the deformation radius at 45° of its mean air,
+  the f-plane's `N·D/|f|` or the equatorial β-plane's `√(N·D/β)` where smaller, `N` and `D` the chain's own column stability
+  — the 0.1 bar depth along the body's lapse — at the charter's mean temperature, `f` from the told spin; 4 bytes more); the
+  client breaks its parent field at Earth's 1 500 km times the body's scale over Earth's by the same law
+  (`earth_synoptic_radius_m`, ~1 613 km with the 0.1 bar's depth), and the drift's turnover reads the same break. The spin is
+  not stated to the client and a spin read off the drawn turning differs between clients, while the field must be one on
+  every client — so the number crosses. MEASURED: the home planet's record recomputed in 545 s on the r23 shard; the client's
+  break 4 598 km (3.07 × Earth's: the spin a third of Earth's, the β-plane form on its smaller radius). From 8 000 km the cloud
+  masses stand larger with wider clear gaps (past 8 levels 18 % of the orbit picture against the 1 500 km break); the mean
+  cover is the climate's by the threshold table, unchanged. Tests: `the_synoptic_scale_grows_as_the_spin_slows`,
+  `the_break_follows_the_synoptic_scale`, the record's round trip at version 5.
+- **2026-10-31, RULING B160 — THE CLOUDS ON BY DEFAULT; THE BLACK GROUND FROM 1 500 KM CURED.** (1) `VD_CLOUDS` is on unless
+  `0`, and the climate's cover (C1, the parent field, the storms) is the default with it (`VD_CLOUDS_CLIMATE_COVER=0` draws
+  takram's uniform coverage, a bench control). (2) THE BLACK GROUND (registered 2026-10-28) had three causes, found with a
+  shading diagnostic (`VD_TERRAIN_DEBUG=1`, the forward path: each term of the ground's light tested for not-a-number BY ITS
+  BITS — Metal compiles with fast math, which folds `x != x` to false — in dim hues the tone map keeps): (a) at a login the
+  realm's own look reached the client before its parent's charter, and `ChunkLane::state_surface` refused the realm for the
+  session — MEASURED, the home planet undrawn in three logins of four (its row held the charter by the shot); a surface now
+  WAITS for its charter (`waits_for_charter`, counted once a wait; test `a_surface_without_a_charter_waits_for_it_and_is_counted`);
+  (b) the loading screen asked only of the bodies held, so it went on frame 1 with the planet missing; it now waits while the
+  eye's own realm waits for its charter; (c) the vendored `direction_world_to_atmosphere` rebuilt the sky-view table's frame
+  from the camera's forward with no fallback (the CPU's `prepare_atmosphere_transforms` had one), so a camera looking straight
+  down (the stand: 1e-6° off the nadir) normalised a zero vector — the sky-light cube took not-a-number texels and its rough
+  mips (the ground's 0.95) spread them; MEASURED term by term: the normal, the paint, the light, its shadow, the air's
+  transmittance, the air under the sphere and the sun's share all finite, the pixel clean when lit again at the sea's
+  roughness; looking straight down 100, 400 and 8 000 km clean, 1 500 km all land black, 3 000 km the far land black; tilted
+  1° clean. Every reader now takes the frame the table was drawn in (`atmosphere_transforms`, its transpose; the clouds'
+  sky-light pass binds it, its dynamic offset last in its layout's own order), and the CPU's frame takes the longer of the
+  camera's two rejections (upstream's at every view within 45° of the horizontal; orthonormal at every view). MEASURED after:
+  1 500 and 400 km looking straight down, the ground lit, nothing flagged.
+- **2026-10-31, THE OWNER'S WINDOW ON THE CLOUDS BY DEFAULT — five cures and the clouds' cost.** (1) THE UPSCALE REFUSED: a
+  quarter-resolution march with a temporal upscale ran the clouds 1.9–12× faster (13.95 → 2.51 ms at the 600 m stand) but lost
+  the small cumulus seen from altitude (blur and grain) — reverted ("Don't decrease the picture quality please"); the shared
+  readings (`Here`, `here_of`, `place_at`, `layer_coverage_at`) kept. (2) A SQUARE WITHOUT CLOUDS AND CLOUDS SLIDING OVER THE
+  GROUND: under the window's render scale the scene's depth fills only the top-left `main_pass_viewport` of its target, while
+  the clouds lie over the display picture — the march read the depth at the display's own coordinates; it now reads it at the
+  main pass's place (`clouds_march.wgsl`). (3) THE PICTURE TOO BRIGHT: the clouds' sky-light pass (B157) lit the ground 13
+  levels over the engine's own sky light at the ground stand and 3.9 at 8 km with no cloud over the eye (its control,
+  `VD_CLOUDS_SKY_LIGHT=air`, the air's own texel alone) — its clear sky is not the engine's; the pass is OFF by default until
+  the control equals it (`=1` a bench's); with it off the ground under the clouds stands within 0.6 levels of the clouds off.
+  (4) THE SHADOWS GLIDE: a cascade is marched again only when the wind has carried it an eighth of its texel, so between marches
+  it stood still and then jumped — each cascade now states its drift since its march (`CloudShadowUniform::shift`, the wind
+  over the eye × its age) and the ground reads it where the cloud now over a point then stood. MEASURED with the eye still and
+  the clouds drifting in real time (11 s, the 600 m stand): no 32-pixel block of the ground changed more than 1.2 levels
+  between frames, the same as the control that marches every cascade every frame (`VD_CLOUDS_DEBUG=11`). (5) THE SHADOWS'
+  EDGES SMOOTH: the ground reads the map by the cubic B-spline (Sigg & Hadwiger 2005: four bilinear taps), its contours no
+  longer turning in each texel (the owner: "still squared"); the clouds' own march keeps the bilinear read.
+  ★ THE WINDOW'S FRAME (the owner: "movement is still very discrete"): in the minutes the owner flew, frames of 70–97 ms
+  (10–14 fps); at the owner's last view, 1 021 m over the sea and inside the low layer (750–2 200 m over the SEA: on ground a
+  kilometre high the low clouds lie on it — the base by the lifting condensation level over the ground is owed), the GPU
+  57 ms with the clouds and 32 without at the capture's 1284 × 720, the march 20 ms (it grows with the window's pixels).
+  THE MARCH'S PARTS (the 600 m stand, three rounds alternating, `VD_CLOUDS_COST`, bench only): 15.3 ms; takram's march toward
+  the ground 4.0, the noises' second draws 4.2, the short march toward the sun 3.1. THE CLOUD UNDER A SAMPLE FROM ITS OWN
+  COLUMN (the two-stream slab's: `(column − depth)·μ₀`, in place of takram's three steps down, which stopped ~230 m down):
+  −22 % at 57 m over the ground, nothing at 600 m (there the march down was one or two steps); the picture within the
+  repeats' own spread, the cloud band 0.2–0.6 levels darker (the whole cloud below counts). ONE READING OF THE PLACE A SAMPLE:
+  its cover and land's share read once for the coverage, the far profile's column and the ground's bounce (the far profile's
+  unused depth no longer loaded) — −4.5 % at 600 m.
+  ★ THE SMALL CLOUDS FLICKERING IN A FAST FLIGHT (the owner, 2026-10-31) — FOUND AND CURED: every draw of the field stands
+  where the wind has carried it since its birth (`wind × age`, ages of hours: the weather tile's draws up to six), and the
+  march read that wind from the cover map, resampled at each bake as half floats — so each bake (an eighth of a texel of the
+  eye's travel, ~75 m from the 600 m stand; each quarter octave of its reach) moved the noises by tens of metres and the cloud
+  tops' turrets jumped. MEASURED on the clouds' opacity under a still eye, the clouds frozen, the map baked every frame
+  (bench views 14–16): its
+  centre moved within half a texel, 32-pixel blocks of the cloud band jumped 32 levels at the median (59 at most), 15 blocks a
+  frame past 3; its reach a quarter octave out, 29 and 12; baked where it stands, 0.13 and none (the bake repeats); every
+  cascade of the shadow map marched every frame, 0.59 and none (the march repeats). The wind is now read from the climate's
+  own texture at the place, between the cells' centres in full precision (two gathers: the sampler's own weights hold a few
+  bits, a 256th of a cell — 860 m — whose steps times hours of age would leave seams in the noise); the map carries the cover
+  alone. After, on the opacity: the centre moved, 0.16 at the median, none past 1; the reach out, 0.16, none. The shadows'
+  glide reads the eye's wind by the same interpolation.
+- **2026-10-31, RULING B161 (4) — THE CLOUDS STAND ON THEIR FLOOR (SL6 yes: "Yes, build it").** The climate record's version 6
+  (`vd_terrain::sea_wind`) carries each cell's base each season, whole metres over the cell's ground: the season's surface air
+  at the ground (its temperature less the lapse over the cell's height, the pressure by the barometric law) with the energy
+  balance's surface humidity, lifted to its condensation level by Romps 2017 (`vd_terrain::seasons::condensation`; tests: the
+  paper's values within a centimetre, Lambert's lower branch to 10⁻¹²). The planet's shard recomputes a version-5 record at
+  load (no world change). The client folds its own ground onto a half-degree grid (`cloud_ground`: the pyramid's 32 km level
+  over the sea's level, the sea's level under the sea; holes near the poles from their neighbours) and adds the season's base
+  between the cells' centres (`cloud_floor`, an R16 texture rebuilt with the climate's at each season step): the low and the
+  middle layers stand on that floor (`clouds_media.wgsl`'s `cloud_lift`, read once a sample with its place; the gaps, the
+  layer steps, the far profile, the droplets and the ground's bounce all read the lifted heights), the high layer keeps its
+  height over the sea; the clouds' shell and the shadow map's slab span the lowest and the highest floor over the eye's cap
+  in 250 m steps (a change of slab marches every cascade again). `VD_CLOUDS_FLOOR=0` draws takram's layers from the same record
+  (the control). MEASURED (the home planet, the floor 415–5 272 m over the sea, median 431): from 57 m over a plain the cumulus
+  stand overhead and run to the horizon (takram's: a low wall along it), the march 23.0 against 23.8 ms; from the 600 m stand
+  the deck stands over the eye (its own level before), 13.3 against 15.6 ms; at the owner's view (1 025 m over the sea on high
+  ground) the march 5.0–5.2 ms against 20 ms inside the low layer before, the frame 94 → 38–53 ms (the GPU 57 → 31–41); at the
+  login spawn (4 668 m, the cap's floor 415–4 800 m) 12.4 against 6.4 ms — the deck now lies just under the eye and its rays
+  graze it. OWED: the clouds' water by the adiabatic law at the lifted base (`CloudWater` still reads takram's base heights);
+  the shadow's penumbra from the base over the ground (it reads 750 m: an edge sharper than the sky's, never softer).
+- **2026-11-01 — THE CLOUDS FROM ORBIT BLINKED OVER THE SEA (the owner: "from the orbit water and cloud patches are fighting
+  each other — from time to time I see blinking water squares through clouds") — FOUND AND CURED.** The march stopped each ray
+  at the scene's depth, read at one render pixel; under the reconstruction that pixel's sample stands up to a render pixel off
+  the march's own (unjittered) ray, by a different offset each phase of the jitter. A surface seen aslant changes its distance
+  by kilometres across a pixel — from 4 750 km, the far side of the disc — more than the clouds stand over it (0.4–2 km), so in
+  some phases whole regions' rays stopped short of their clouds and the sea showed through. MEASURED (the owner's 4 750 km view,
+  the eye still, 32-pixel blocks between frames): at the window's 0.67 the blocks jumped up to 46 levels, 139 blocks a frame past
+  3, repeating exactly every 18 frames (the jitter's phases at 0.67: 8 × (1/0.67)²); at full scale 82 levels every 8 frames; with
+  no reconstruction (no jitter) under 4.4; the march alone (`VD_CLOUDS_NO_HISTORY=1`, a bench switch) as the resolved picture,
+  so the march's input, not the history; without clouds the planet under 3 levels. The scene's depth itself stood still but at
+  the limb. NOW the scene stops a ray at the farthest of the 3 × 3 render pixels' depths round it (its own surface lies among
+  them; the sky's nought lets it run on): after, the blocks under 2.8 levels at 0.67 and none at full scale, the clouds over the
+  sea whole in every frame. A cloud's edge over a near ridge may lie a render pixel over it (the composite already blurred it
+  over a march texel). Bench view 6 (`VD_CLOUDS_DEBUG=6`): red the first cloud's distance, green the ray's end, over 400 km.
+  SEEN BESIDE (not cured): from the owner's close view (≈300 m over a slope) the soft blotches under the shadows are the
+  ground's own surface at its 16 m detail — the same with `VD_CLOUDS=0`; a 2048² local weather (49 m texels against 512²'s
+  195 m) changed no shadow's outline seen from 1.8 km straight down, so it was not kept. The far band of clouds over the
+  horizon is the flat layer seen edge-on, its farthest clouds hazed into the sky's colour, its lower edge the far ridges (the
+  march reaches it at 500 steps as at 2 000).
+
+- **2026-11-01 (later) — THE SHADOWS' GRID CURED; THE FLAT BASE'S FIRST TWO SUSPECTS MEASURED (the owner: "shadow still patchy,
+  not smooth … smoothen squares", "I'm talking about … shadows … for somebody who is walking on the surface"; "3. please
+  proceed with the fix").** THE SHADOWS: the owner's near blotches ARE cloud shadows (the morning's retake had no cloud over
+  the spot). Straight down from 1 km on held clouds (`VD_CLOUDS_SECONDS`, the bench's view 13), a map whose nearest texel is a
+  quarter of today's drew OTHER shadows — pieces joined and split, straight cuts gone: one line through each texel's centre read
+  the shape noise (26 m cells) and its detail (5 m cells) at points a texel apart (7 m nearest, to 360 m farther), so the map
+  sampled the noises' grids and the grid decided the shapes. Refuted on the way: the detail left out of a coarse texel (the
+  shadows went pale — takram's detail step also doubles the density); the noises read blurred to the texel (thin clouds moved:
+  a blur before the cloud's threshold is not the light's mean after it). NOW (`clouds_shadow.wgsl`): each texel the MEAN LIGHT
+  of four lines over its footprint (a rotated grid), its optical depth that mean's from the least deep line
+  (`τ_min − ln mean e^−(τ−τ_min)`; a floor of a millionth held every column at τ 13.8 and paled the shadows through the slab's
+  diffuse light — MEASURED, then cured), each line reading the noises at the level its own spacing resolves (the volumes now
+  carry mip chains, `downsample_3d`); MEASURED on the owner's s2 view held at 8 520 s: the depth's red and orange zones (τ 20–50)
+  as before, their isolated holes and specks gone; against the quarter-texel reference the shapes now agree. THE COST: a full
+  march of the map ~11 → ~33 ms (view 11), so THE RE-MARCH RULE by law: the readers already carry each cascade with the eye's
+  wind, so a cascade is marched again when its shadows move an eighth of its texel against the drawing — the wind's departure
+  from the eye's at the cascade's edges plus the clouds' own reshaping (each noise's cells over its turnover), not the fastest
+  wind on the body (the nearest cascade had been re-marched ~11 times a second); the window's frame not worse in the readings.
+  THE FLAT BASE: (1) each cloud's own base by its parcel — the multiparcel picture (Neggers, Siebesma & Jonker 2002; Neggers'
+  thesis: the thermals' different temperature and humidity give different condensation levels) with the surface layer's
+  spread (Wyngaard, Coté & Izumi 1971, σ_θ = 0.95 θ*(−z/L)^(−1/3); the heat flux by the climate's own surface balance) gives
+  10–30 m of spread — real cumulus bases are flat; not built. (2) the clouds' shadow on the air (the beam by Beer's law through
+  the map, the slab's diffuse light at first order, the multiple scattering by the light that passes; a vendored change) —
+  built and measured on the owner's s2 view: at most 9 levels (the deck there is broken, most of the air toward the horizon
+  lit), ~1.5 ms in the sky pass and more in the sky light; reverted, a priced option for an overcast. What reads flat stays
+  owed its cause; the suspect: the layers' fixed thickness (takram's 650 m and 1.2 km) seen edge-on as stacked thin sheets.
+- **2026-11-01 (evening) — EACH CLOUD ON ITS OWN BASE AND TOP (ruling B162; the owner: "Agree to send").** The law
+  (`vd_terrain::seasons::cloud_heights`, `docs/investigation/2026-11-01/cloud_heights_by_law.md`) runs on the planet's shard at
+  load and the climate record carries each season's bases' spread, depth and tops' spread per cell (version 7, then 8). The
+  client reads them into a second texture beside the floor (binding 59: spread, depth, tops' spread, the condensation level
+  over the ground) and stands each place's cloud on its parcel: a standard deviate from two octaves of the media's gradient
+  noise as wide as the mixed layer (its spread 0.2138 and largest excursion 4.59 of it, MEASURED over 2·10⁵ points), the base
+  `floor − spread·ξ`, the top `floor + depth + tops' spread·ξ`, takram's low and middle layers in their own shares of the
+  column (0–0.448 and 0.172–1); the gaps skipped outside the column's reach, the shell and the shadow slab over every parcel's
+  reach (4.6 spreads), the far tables at the column's height fraction scaled by the adiabatic water's depth law. TWO DEFECTS
+  MEASURED AND CURED ON THE WAY: (1) the parcels' field read the body's metres over the local width — a width changing between
+  floor texels moved the field by tens of cells and cut the clouds along the texels' rows (straight vertical edges looking
+  west); now the field at the two whole powers of two round the width, blended by its logarithm and held at one field's
+  spread; (2) the spread of ALL the air at the layer's top (Sorbjan's) hung 300 m clouds' bases a kilometre in the owner's
+  view (σ 240–280 m there): only the moist tail condenses (Weckwerth 1996; Berg & Stull 2004), the cover's share, so the
+  record's spreads are the truncated Gaussian's past the cover's quantile, `√(1 + aλ − λ²)` (version 8). The law's clouds
+  are thinner than takram's (the shadows' depth τ 0.5–10 against 20–50 in the owner's view): τ grows as the depth to the 5/3.
+  THE RECORD DID NOT REACH THE CLIENT AT VERSION 8 (the disk cache, keyed by the artifact's digest, read back every version's
+  climate parts together; the new reader refused the old bytes): the cache keeps no climate record now, nor reads one back.
+  THE PICTURE (the owner's s2 view held at 8 520 s): the flat overcast deck became a broken field of thinner clouds standing
+  at several heights, the far band's lower edge ragged; a near cloud's base a lens, lowest at its moist core. OWED: the cover
+  tables were measured on takram's 1 450 m column, so the thinner columns draw less than the climate's cover.
+
+### 2026-11-01 — B163–B164: the interim depth, the day and the ice, the climate's boundary layer owed
+
+- THE LOOK on the law's own depths (client `w88`): "It's way worse now - clouds became super dark and thin" — the depths a few
+  hundred metres, little water, the powder's dark diffuse light. THE CLIENT'S INTERIM (`w89`): takram's 1 450 m depth with the
+  law's bases' spread; one section of a continuous deck droops a few hundred metres where the spread is large.
+- THE LAW'S TWO INPUTS ADDED (the climate record's version 9; servers not yet rebuilt): the land's day (the noon's surplus of
+  sunlight by the sun's `cos(φ − δ)` over its day's mean, shared by the land's evaporative fraction) and the ice's heat in the
+  rising parcel. `climate_bench chain-bl`: the depth's median 375 m over the sea, 625 m over land (Earth's cumulus 1–3 km).
+- THE THIRD INPUT, the free troposphere's humidity, traced to the climate's evaporation (Priestley–Taylor) and its named surface
+  humidity; two bench structures refuted (the study §5d–5e); THE CLIMATE'S BOUNDARY LAYER is designed first (B164).
+
+### 2026-11-02 — B173: the interim kept as it is
+
+- The two-layer climate parked (B173); the owner on the interim's pictures (client `w89`, 600 m / 1 500 km / 8 000 km and the
+  ground stand): "Ok, let's keep them". REGISTERED, not cured: one section of a continuous deck droops a few hundred metres
+  where the bases' spread is large (the ground stand); small dark square holes in the deck from 1 500 km; faint horizontal
+  streaks in the near cloud texture (600 m); soft, low-detail edges and a few dark dots from orbit. The low sheets and the
+  layer's humidity (B159 item 3) open with the parked climate.

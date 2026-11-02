@@ -572,15 +572,22 @@ fn banded_solve(m: &[Row], b: &[Gf], half: usize) -> Vec<Gf> {
             x.swap(k, p);
         }
         let pivot = a[at(k, k)];
+        // Row k's entries k + 1 … jmax, and each row below it over the same columns: two runs of the band storage, so the
+        // update is one pass over two slices (the same multiply and subtract an entry, in any order the machine likes —
+        // each entry's own two operations, so the answer is the same word for word; ruling B159's speed).
+        let span = jmax - k;
+        let (head, tail) = a.split_at_mut((k + 1) * width);
+        let pivot_row = &head[at(k, k + 1)..at(k, k + 1) + span];
         for i in k + 1..=last {
-            let l = a[at(i, k)] / pivot;
+            let row = &mut tail[(i - k - 1) * width..(i - k) * width];
+            let lead = k + kl - i;
+            let l = row[lead] / pivot;
             if l == Gf::ZERO {
                 continue;
             }
-            a[at(i, k)] = Gf::ZERO;
-            for j in k + 1..=jmax {
-                let akj = a[at(k, j)];
-                a[at(i, j)] -= l * akj;
+            row[lead] = Gf::ZERO;
+            for (aij, &akj) in row[lead + 1..lead + 1 + span].iter_mut().zip(pivot_row) {
+                *aij -= l * akj;
             }
             let xk = x[k];
             x[i] -= l * xk;
@@ -601,4 +608,110 @@ fn banded_solve(m: &[Row], b: &[Gf], half: usize) -> Vec<Gf> {
 #[must_use]
 pub fn latent_w_m2(x: Gf) -> Gf {
     Gf::from_f64(LATENT_J_KG) * x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The elimination as it stood before ruling B159's speed: each entry by its index (the reference the band's runs must
+    /// equal word for word).
+    fn banded_solve_by_index(m: &[Row], b: &[Gf], half: usize) -> Vec<Gf> {
+        let n = b.len();
+        let (kl, ku) = (half, half);
+        let width = 2 * kl + ku + 1;
+        let mut a = vec![Gf::ZERO; n * width];
+        let at = |i: usize, j: usize| i * width + (j + kl - i);
+        for (i, row) in m.iter().enumerate() {
+            for t in 0..row.len {
+                a[at(i, row.col[t] as usize)] += row.val[t];
+            }
+        }
+        let mut x = b.to_vec();
+        for k in 0..n {
+            let last = (k + kl).min(n - 1);
+            let mut p = k;
+            for i in k + 1..=last {
+                if a[at(i, k)].abs() > a[at(p, k)].abs() {
+                    p = i;
+                }
+            }
+            let jmax = (k + kl + ku).min(n - 1);
+            if p != k {
+                for j in k..=jmax {
+                    let (ik, ip) = (at(k, j), at(p, j));
+                    a.swap(ik, ip);
+                }
+                x.swap(k, p);
+            }
+            let pivot = a[at(k, k)];
+            for i in k + 1..=last {
+                let l = a[at(i, k)] / pivot;
+                if l == Gf::ZERO {
+                    continue;
+                }
+                a[at(i, k)] = Gf::ZERO;
+                for j in k + 1..=jmax {
+                    let akj = a[at(k, j)];
+                    a[at(i, j)] -= l * akj;
+                }
+                let xk = x[k];
+                x[i] -= l * xk;
+            }
+        }
+        for k in (0..n).rev() {
+            let jmax = (k + kl + ku).min(n - 1);
+            let mut sum = x[k];
+            for j in k + 1..=jmax {
+                sum -= a[at(k, j)] * x[j];
+            }
+            x[k] = sum / a[at(k, k)];
+        }
+        x
+    }
+
+    /// ★ THE BAND'S RUNS ARE THE ELIMINATION BY INDEX, WORD FOR WORD (ruling B159: the climate's speed, the same bytes): a
+    /// banded system of the operator's shape (a cell, its row's neighbours two places either side and the rows a band away)
+    /// with weak diagonals, so the pivots move rows, solved both ways.
+    #[test]
+    fn the_bands_runs_are_the_elimination_by_index() {
+        let (rows, cols) = (9, 14);
+        let n = rows * cols;
+        let half = cols + 2;
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut draw = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            Gf::from_f64(((seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0)
+        };
+        let mut m = vec![Row::new(); n];
+        for (k, row) in m.iter_mut().enumerate() {
+            for d in [
+                0i64,
+                -2,
+                -1,
+                1,
+                2,
+                -(cols as i64),
+                cols as i64,
+                -(cols as i64) - 1,
+                cols as i64 + 1,
+            ] {
+                let j = k as i64 + d;
+                if (0..n as i64).contains(&j) {
+                    let scale = if d == 0 { Gf::from_f64(0.1) } else { Gf::ONE };
+                    row.add(j as usize, draw() * scale);
+                }
+            }
+        }
+        let b: Vec<Gf> = (0..n).map(|_| draw()).collect();
+        let fast = banded_solve(&m, &b, half);
+        let plain = banded_solve_by_index(&m, &b, half);
+        assert!(fast.iter().all(|v| v.is_finite()));
+        assert_eq!(
+            fast.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            plain.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+    }
 }

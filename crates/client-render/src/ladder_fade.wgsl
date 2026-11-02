@@ -64,6 +64,15 @@
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 }
+#ifdef TERRAIN_DEBUG
+#import bevy_pbr::{
+    mesh_view_bindings as debug_views,
+    atmosphere::functions::{calculate_visible_sun_ratio, clamp_to_surface, below_transmittance},
+    atmosphere::cloud_shadow::cloud_shadow_optical_depth,
+    atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv,
+    shadows::fetch_directional_shadow,
+}
+#endif
 #endif
 
 struct LadderFade {
@@ -926,6 +935,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color.a = 1.0;
 #endif
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+#ifdef TERRAIN_DEBUG
+    // ★ THE SHADING'S DIAGNOSTIC (`VD_TERRAIN_DEBUG=1`, the forward path): what a black piece is, in dim hues the tone map
+    // keeps (a bright flag turns white) — a normal that is not a number blue, a paint that is not a number yellow, a black
+    // paint white-grey; then the lit colour below. The tests read the bits: Metal compiles with fast math, which folds
+    // `x != x` to false.
+    let paint = pbr_input.material.base_color.rgb;
+    var flag = vec3<f32>(-1.0);
+    if not_finite(pbr_input.N) {
+        flag = vec3<f32>(0.0, 0.0, 0.4);
+    } else if not_finite(paint) {
+        flag = vec3<f32>(0.4, 0.4, 0.0);
+    } else if dot(paint, vec3<f32>(1.0)) < 1.0e-4 {
+        flag = vec3<f32>(0.2, 0.2, 0.2);
+    }
+#endif
     var out: FragmentOutput;
 #ifdef PREPASS_PIPELINE
     // ★ THE ONE GEOMETRY PASS (T3): the surface words go to the engine's G-buffer and its light pass lights them, once a
@@ -946,6 +970,109 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #else
     out.color = apply_pbr_lighting(pbr_input);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+#ifdef TERRAIN_DEBUG
+    // The lit colour (the forward path), in dim hues the tone map keeps: not a number green (cyan on a piece with no
+    // detail map), black red (magenta with no detail map) — so a piece still black after both is blackened past the
+    // ground's own pass.
+    var no_map = 0.4;
+#ifdef DETAIL_MAP
+    no_map = 0.0;
+#endif
+    if flag.x >= 0.0 {
+        out.color = vec4<f32>(flag, 1.0);
+    } else if not_finite(out.color.rgb) {
+        let term = light_term_flag(in.world_position, pbr_input.world_normal);
+        // The sky's light, split: lit again at the sea's roughness (the environment's finer mips), and lit again with
+        // no diffuse colour (no irradiance) — red: only the roughness clears it; yellow: only the diffuse; blue: either;
+        // green: neither.
+        var finer = pbr_input;
+        finer.material.perceptual_roughness = 0.45;
+        var dark = pbr_input;
+        dark.material.base_color = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        let finer_ok = !not_finite(apply_pbr_lighting(finer).rgb);
+        let dark_ok = !not_finite(apply_pbr_lighting(dark).rgb);
+        var split = vec3<f32>(0.0, 0.4, 0.0);
+        if finer_ok && dark_ok {
+            split = vec3<f32>(0.0, 0.0, 0.4);
+        } else if finer_ok {
+            split = vec3<f32>(0.4, 0.0, 0.0);
+        } else if dark_ok {
+            split = vec3<f32>(0.4, 0.4, 0.0);
+        }
+        out.color = select(vec4<f32>(split, 1.0), vec4<f32>(term, 1.0), term.x >= 0.0);
+    } else if dot(out.color.rgb, vec3<f32>(1.0)) < 1.0e-6 {
+        out.color = vec4<f32>(0.4, 0.0, no_map, 1.0);
+    }
+#endif
 #endif
     return out;
 }
+
+#ifdef TERRAIN_DEBUG
+// Whether any of `v` is infinite or not a number, by its bits (an exponent of all ones).
+fn not_finite(v: vec3<f32>) -> bool {
+    let e = bitcast<vec3<u32>>(v) & vec3<u32>(0x7f800000u);
+    return any(e == vec3<u32>(0x7f800000u));
+}
+
+#ifndef PREPASS_PIPELINE
+// The first term of the sun's light (`bevy_pbr::lighting::directional_light` and its shadow) that is not a number at a
+// point, as a dim hue: the geometric normal blue, the light's colour grey, its shadow pink, the air's transmittance red,
+// the air under the sphere orange, the sun's visible share yellow, the clouds' column purple; none, −1 (the sky's light).
+fn light_term_flag(p: vec4<f32>, geometric: vec3<f32>) -> vec3<f32> {
+    if not_finite(geometric) {
+        return vec3<f32>(0.0, 0.0, 0.4);
+    }
+    let light = debug_views::lights.directional_lights[0];
+    if not_finite(light.color.rgb) {
+        return vec3<f32>(0.3, 0.3, 0.3);
+    }
+    let L = light.direction_to_light;
+    let view_z = dot(vec4<f32>(
+        debug_views::view.view_from_world[0].z,
+        debug_views::view.view_from_world[1].z,
+        debug_views::view.view_from_world[2].z,
+        debug_views::view.view_from_world[3].z,
+    ), p);
+    if not_finite(vec3<f32>(fetch_directional_shadow(0u, p, geometric, view_z))) {
+        return vec3<f32>(0.4, 0.1, 0.25);
+    }
+#ifdef ATMOSPHERE
+    let atmosphere = debug_views::atmosphere_data.atmosphere;
+    let p_as = p.xyz * vec3<f32>(debug_views::atmosphere_data.settings.scene_units_to_m) - atmosphere.planet_center;
+    let p_clamped = clamp_to_surface(atmosphere, p_as);
+    let r = length(p_clamped);
+    let mu = dot(L, normalize(p_clamped));
+    let uv = transmittance_lut_r_mu_to_uv(atmosphere, r, mu);
+    let t = textureSampleLevel(
+        debug_views::atmosphere_transmittance_texture,
+        debug_views::atmosphere_transmittance_sampler,
+        uv,
+        0.0,
+    ).rgb;
+    if not_finite(t) {
+        return vec3<f32>(0.4, 0.0, 0.0);
+    }
+    if not_finite(below_transmittance(atmosphere, length(p_as), dot(L, normalize(p_as)))) {
+        return vec3<f32>(0.4, 0.2, 0.0);
+    }
+    if not_finite(vec3<f32>(calculate_visible_sun_ratio(atmosphere, r, mu, light.sun_disk_angular_size))) {
+        return vec3<f32>(0.4, 0.4, 0.0);
+    }
+    if dot(L, debug_views::cloud_shadow.sun.xyz) > 0.99999 {
+        let column = cloud_shadow_optical_depth(
+            debug_views::cloud_shadow,
+            debug_views::cloud_shadow_texture,
+            debug_views::atmosphere_transmittance_sampler,
+            p_as,
+            0.0,
+        );
+        if not_finite(vec3<f32>(column)) {
+            return vec3<f32>(0.3, 0.0, 0.4);
+        }
+    }
+#endif
+    return vec3<f32>(-1.0);
+}
+#endif
+#endif

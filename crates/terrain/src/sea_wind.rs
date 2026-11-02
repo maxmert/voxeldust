@@ -11,12 +11,27 @@
 //! version-2 record recomputes through the wind job. ★ VERSION 4 (ruling B156, SL6 yes: "agree to send it to the client"):
 //! the record also carries EACH SEASON'S WIND per cell east and north, whole centimetres a second (the cells' law and the
 //! heated winds' land–sea departures, the season's own) — the clouds drift with the season's wind; a version-3 record
-//! recomputes through the wind job.
+//! recomputes through the wind job. ★ VERSION 5 (ruling B159, SL6 yes: "Agree with both"): the record also carries the
+//! body's SYNOPTIC SCALE, the deformation radius at 45° of its mean air under its told spin
+//! ([`crate::seasons::wind::synoptic_radius_m`], whole metres) — the client sizes its cloud fields' largest scale by it
+//! (Wood & Field 2011's break) and cannot read the spin exactly; a version-4 record recomputes through the wind job.
+//! ★ VERSION 6 (ruling B161, SL6 yes: "Yes, build it"): the record also carries EACH SEASON'S CLOUD BASE per cell, whole
+//! metres over the cell's ground — the season's surface air lifted to its condensation level
+//! ([`crate::seasons::condensation`], Romps 2017, on the energy balance's surface humidity); the client stands its low cloud
+//! layers on it over its own ground; a version-5 record recomputes through the wind job.
+//! ★ VERSION 7 (ruling B162, SL6 yes: "Agree to send"): the record also carries EACH SEASON'S CLOUD COLUMN per cell — the bases'
+//! spread, the clouds' depth over their condensation level and the tops' spread, whole metres ([`crate::seasons::
+//! cloud_heights`]: the boundary layer's laws on the climate's own state) — so the client stands each cloud on its own base
+//! and its own top; a version-6 record recomputes through the wind job. ★ VERSION 8 (the same ruling, the same day): the
+//! spreads are THE CLOUDS' OWN — the moist tail of the parcels that condense, the season's cover's share of them (the
+//! truncated Gaussian's spread); a version-7 record (the spread of all the air at the layer's top) recomputes. ★ VERSION 9
+//! (2026-11-01, ruling B163): the columns at THE DAY'S HEIGHT (over land the noon's surplus of sunlight shared by the land's
+//! evaporative fraction) and with THE ICE'S HEAT in the rising parcel; a version-8 record recomputes.
 //!
 //! **Example.** The home planet's shard loads its stored world, runs the chain once (about twelve calls of spin-up on 14
-//! cores), and ships 16 200 cells of six bytes, sixteen seasons' covers of a byte and sixteen seasons' winds of four
-//! (1.39 MB): the trade wind east of the coast stand blows about 7 m/s from the east, and the subtropics' cells hold no
-//! cloud.
+//! cores), and ships 16 200 cells of six bytes, sixteen seasons' covers of a byte, sixteen seasons' winds of four, sixteen
+//! seasons' cloud bases of two and their cloud columns of six (3.46 MB): the trade wind east of the coast stand blows about
+//! 7 m/s from the east, the subtropics' cells hold no cloud, and the sea's cumulus stand some 430 m over the water.
 
 use crate::BodyDefinition;
 use crate::artifact::{Artifact, DRY_M, FACIES_SHIFT};
@@ -26,7 +41,7 @@ use crate::seasons::chain::{CLIMATE_ROWS, SeasonState, seasonal_climate};
 use crate::solve::{FACIES_SEA, SolveWords, WORD_FLAG_TIDALLY_LOCKED, Z_STEPS_PER_M};
 
 /// The surface wind's version word: a reader refuses any other.
-pub const SEA_WIND_VERSION: u32 = 4;
+pub const SEA_WIND_VERSION: u32 = 9;
 
 /// ★ THE YEAR'S SURFACE WIND of each cell of the climate grid (`crate::seasons::grid::ClimateGrid` of [`SeaWind::rows`]
 /// latitude bands over the body's radius), whole centimetres a second: the mean of the seasons' winds east and north,
@@ -49,6 +64,17 @@ pub struct SeaWind {
     /// B156).
     pub season_east_cms: Vec<i16>,
     pub season_north_cms: Vec<i16>,
+    /// ★ THE SYNOPTIC SCALE, whole metres (ruling B159): the deformation radius at 45° of the body's mean air; nought for
+    /// none.
+    pub synoptic_m: u32,
+    /// ★ EACH SEASON'S CLOUD BASE per cell, whole metres over the cell's ground, season after season (`seasons · cells`
+    /// words; ruling B161).
+    pub season_base_m: Vec<u16>,
+    /// ★ EACH SEASON'S CLOUD COLUMN per cell, whole metres, season after season (`seasons · cells` words each; ruling B162):
+    /// the bases' spread (one standard deviation), the clouds' depth over their condensation level, the tops' spread.
+    pub season_spread_m: Vec<u16>,
+    pub season_depth_m: Vec<u16>,
+    pub season_top_spread_m: Vec<u16>,
 }
 
 impl SeaWind {
@@ -139,6 +165,15 @@ pub fn climate_of(
         .iter()
         .flat_map(|w| sum(&w.cell_north, &w.dep_north).into_iter().map(whole_cms))
         .collect();
+    // ★ B159: the synoptic scale of the body's mean air under its told spin (the chain's own `Ω`).
+    let omega = Gf::TWO * Gf::from_f64(std::f64::consts::PI)
+        / Gf::from_i64(i64::from(words.day_s.unwrap_or(0).max(1)));
+    wind.synoptic_m = crate::seasons::wind::synoptic_radius_of(
+        &crate::seasons::balance::balance_words(body, words),
+        omega,
+        lattice.radius_m(),
+    )
+    .map_or(0, |l| u32::try_from(l.to_i64_floor()).unwrap_or(u32::MAX));
     wind.cover = covers(
         &state
             .last_season_air
@@ -146,7 +181,43 @@ pub fn climate_of(
             .map(|air| air.rain.clone())
             .collect::<Vec<_>>(),
     );
+    wind.season_base_m = cloud_bases(body, words, &state);
+    // ★ B162: each season's cloud column by the boundary layer's laws.
+    let [spread, depth, top_spread] =
+        crate::seasons::cloud_heights::columns(body, words, lattice, &state, threads);
+    wind.season_spread_m = spread;
+    wind.season_depth_m = depth;
+    wind.season_top_spread_m = top_spread;
     Some((wind, season_rows(&state, CLIMATE_ROWS)))
+}
+
+/// ★ EACH SEASON'S CLOUD BASE per cell (ruling B161), whole metres over the cell's ground: the season's surface air at the
+/// cell's ground (its sea-level temperature less the lapse over the ground's height, the body's sea-level pressure by the
+/// barometric law over the mean of the two temperatures) with the energy balance's surface humidity, lifted to its
+/// condensation level ([`crate::seasons::condensation::condensation_level_m`]), held inside its word.
+fn cloud_bases(body: &BodyDefinition, words: &SolveWords, state: &SeasonState) -> Vec<u16> {
+    let g = Gf::from_i64(i64::from(body.facts().gravity_mm_s2)) / Gf::from_i64(1_000);
+    let lapse = crate::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8);
+    let p_sea = crate::seasons::balance::balance_words(body, words).p_surf_pa;
+    let r_dry = Gf::from_f64(287.04);
+    state
+        .last_season_air
+        .iter()
+        .flat_map(|air| {
+            air.t_k
+                .iter()
+                .zip(&state.last_height_m)
+                .zip(&state.last_rh)
+                .map(move |((&t0, &h), &rh)| {
+                    let t = t0 - lapse * h;
+                    let p = p_sea * (-(g * h) / (r_dry * Gf::HALF * (t0 + t))).exp();
+                    let base = crate::seasons::condensation::condensation_level_m(p, t, rh, g);
+                    (base + Gf::HALF)
+                        .to_i64_floor()
+                        .clamp(0, i64::from(u16::MAX)) as u16
+                })
+        })
+        .collect()
 }
 
 /// The season rows' version word: a reader refuses any other.
@@ -296,12 +367,18 @@ fn quantised(rows: u32, wind: &[[Gf; 3]]) -> SeaWind {
         cover: Vec::new(),
         season_east_cms: Vec::new(),
         season_north_cms: Vec::new(),
+        synoptic_m: 0,
+        season_base_m: Vec::new(),
+        season_spread_m: Vec::new(),
+        season_depth_m: Vec::new(),
+        season_top_spread_m: Vec::new(),
     }
 }
 
 impl SeaWind {
     /// The bytes the store keeps and the wire carries: the version, the rows, the cell count, the seasons, then the three
-    /// wind columns, little-endian, the seasons' covers, and the seasons' winds east then north.
+    /// wind columns, little-endian, the seasons' covers, the seasons' winds east then north, the synoptic scale, the
+    /// seasons' cloud bases and their cloud columns (the bases' spread, the depth, the tops' spread).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.east_cms.len();
@@ -323,6 +400,16 @@ impl SeaWind {
         for v in self.season_east_cms.iter().chain(&self.season_north_cms) {
             b.extend_from_slice(&v.to_le_bytes());
         }
+        b.extend_from_slice(&self.synoptic_m.to_le_bytes());
+        for v in self
+            .season_base_m
+            .iter()
+            .chain(&self.season_spread_m)
+            .chain(&self.season_depth_m)
+            .chain(&self.season_top_spread_m)
+        {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
         b
     }
 
@@ -337,13 +424,19 @@ impl SeaWind {
         let n = word(2)? as usize;
         let seasons = word(3)?;
         let m = seasons as usize * n;
-        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 16 + 6 * n + 5 * m) {
+        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 20 + 6 * n + 13 * m) {
             return None;
         }
         let words = |from: usize| -> Vec<i16> {
             b[from..from + 2 * m]
                 .chunks_exact(2)
                 .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect()
+        };
+        let unsigned = |from: usize| -> Vec<u16> {
+            b[from..from + 2 * m]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect()
         };
         let column = |k: usize| -> Vec<[u8; 2]> {
@@ -361,6 +454,13 @@ impl SeaWind {
             cover: b[16 + 6 * n..16 + 6 * n + m].to_vec(),
             season_east_cms: words(16 + 6 * n + m),
             season_north_cms: words(16 + 6 * n + 3 * m),
+            synoptic_m: u32::from_le_bytes(
+                b[16 + 6 * n + 5 * m..20 + 6 * n + 5 * m].try_into().ok()?,
+            ),
+            season_base_m: unsigned(20 + 6 * n + 5 * m),
+            season_spread_m: unsigned(20 + 6 * n + 7 * m),
+            season_depth_m: unsigned(20 + 6 * n + 9 * m),
+            season_top_spread_m: unsigned(20 + 6 * n + 11 * m),
         })
     }
 }
@@ -383,9 +483,14 @@ mod tests {
             cover: vec![0, 128, 255, 255, 0, 64],
             season_east_cms: vec![-650, 10, 280, -720, -15, 330],
             season_north_cms: vec![40, -25, 5, 60, -10, -5],
+            synoptic_m: 4_321_000,
+            season_base_m: vec![430, 1_600, 2_800, 425, 1_550, 2_900],
+            season_spread_m: vec![40, 130, 0, 55, 90, 12],
+            season_depth_m: vec![214, 2_400, 25, 600, 5_450, 75],
+            season_top_spread_m: vec![0, 900, 0, 0, 1_200, 98],
         };
         let b = w.to_bytes();
-        assert_eq!(b.len(), 16 + 18 + 6 + 24);
+        assert_eq!(b.len(), 16 + 18 + 6 + 24 + 4 + 12 + 36);
         assert_eq!(SeaWind::from_bytes(&b), Some(w));
         assert_eq!(SeaWind::from_bytes(&b[..b.len() - 1]), None);
         let mut other = b.clone();
@@ -434,6 +539,11 @@ mod tests {
             cover: vec![0, 255, 255, 255],
             season_east_cms: Vec::new(),
             season_north_cms: Vec::new(),
+            synoptic_m: 0,
+            season_base_m: Vec::new(),
+            season_spread_m: Vec::new(),
+            season_depth_m: Vec::new(),
+            season_top_spread_m: Vec::new(),
         };
         assert_eq!(w.year_cover(), Some(vec![0.5, 1.0]));
         w.cover.pop();

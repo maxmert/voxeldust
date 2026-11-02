@@ -3763,3 +3763,313 @@ refines a coarser one and never contradicts it), the orbit's picture and the nea
 waves' height ON BY DEFAULT (B157 (3)). (2) ONE MOTION SUM A VERTEX: the waves' motion summed once a frame for each water
 vertex and read by both vertex stages, priced first, the same picture. (3) The parent's break by the deformation radius
 (an SL6 ask) and the low sheets / the cloud layer's humidity (a re-solve) stay owed the owner's word.
+
+**Measured after the ruling (2026-10-29).** (1) THE FAR COAST'S CAUSE: the extractor's `wet_share` reads a column wet when its
+ground code is under the level's (`t < s`); on a shelf shallower than one gap step (128 m at rung 14) the two codes TIE and
+the column read dry — from 8 000 km the top drew 8.6 / 8.2 / 1.8 % less sea than the old sheet at rungs 14 / 15 / 13. THE
+CURE (`vd_client::top`): each column's side is its own word (`column_under`, W18's rule: the box's ground when it stands
+more than two gap steps from the level, the rung's field otherwise) and a wet column's tie reads wet (`share_box`); the sea
+within 0.5 / 0.5 / 0.6 % of the old sheet's, past 8 levels against it 4.4 → 1.4 % of the orbit's picture, the windy sea
+near the eye unchanged (0.004 %), the old sheet's rectangular islands gone from 400 km. THE TOP AND THE HEIGHT ON BY
+DEFAULT (`VD_WATER_TOP=0`, `VD_WAVE_HEIGHT=0` switch them off). (2) ONE MOTION SUM A VERTEX REFUSED BY MEASUREMENT: the
+prepass's vertex stage writing motion slots the picture's pass reads took the window's path at 10 m from 32.0 to 43.5 ms
+(the prepass 7.0 → 18.7 ms; the 2 M slots all held by the far sheets, 1 191 sheets refused) — reverted; a compute pass
+priced in DEFERRED (at most ~5 ms saved, more than 2 M slots), the owner's word owed.
+
+## B159 (2026-10-29) — COMMIT; THE BREAK BY THE DEFORMATION RADIUS; THE LOW SHEETS AND THE LAYER'S HUMIDITY BY A RE-SOLVE; SPEED
+
+**Context.** B158 landed (the top's far coast cured, the top and the waves' height on by default; one motion sum a vertex
+refused by its price). Owed the owner's word: the parent's break by the body's own deformation radius (one number per body
+crossing, SL6), the low flat sheets and the cloud layer's humidity (the climate solved again, every planet's first solve
+once more), and the compute pass for the waves' motion. The owner: **"Commit. Agree with both, please proceed. Also
+optimisations of the climate and clouds would be great"**.
+
+**Ruling.** (1) ONE LOCAL COMMIT of B157–B158, no push (`17c7c3d`). (2) THE PARENT'S BREAK BY THE BODY'S SYNOPTIC SCALE —
+SL6 YES: the climate record (version 5) carries one number per body, the deformation radius at 45° of its mean air under
+its told spin by the chain's own column stability (`vd_terrain::seasons::wind::synoptic_radius_m`); the client breaks its
+parent field at Earth's 1 500 km in that radius's share of Earth's (Wood & Field 2011 §3d: the Rossby radius sets the size
+of the mid-latitude weather systems and so the cloud sizes' break; Earth the named calibration body), and its drift's
+turnover reads the same break. The client cannot compute it: the spin is not stated to it, and a spin read off the drawn
+turning differs between clients, while the cloud field must be one on every client. (3) THE LOW SHEETS AND THE CLOUD
+LAYER'S HUMIDITY BY THE CLIMATE SOLVED AGAIN: the right published laws researched and measured first on the bench (one
+humidity for the moist energy, the evaporation and the vapour; the stratocumulus on a free troposphere with no edge at the
+cells'), then built as a generator change and every planet solved once more; the gates' runs asked when due (B74). (4) THE
+CLIMATE'S AND THE CLOUDS' SPEED, NO QUALITY LOST: the climate the same bytes (B64's rule), the clouds the same picture
+within the picture gates. The compute pass for the waves' motion was not part of "both" and stays owed.
+
+**Example.** On the home planet, turning a third as fast as Earth, the largest cloud masses seen from orbit stand about three
+times as wide as Earth's (MEASURED: the break 4 598 km instead of 1 500 km), and they turn over more slowly.
+
+## B160 (2026-10-31) — THE CLOUDS BY DEFAULT; THE THREE DEFECTS UNDER THE BLACK GROUND CURED
+
+**Context.** The black ground from the 1 500 km stand was traced to three defects. (a) At a login the realm's own look
+reached the client a few frames before its parent's charter (the gateway splices the charter in once it holds it, ruling
+B140), and the client's lane refused a surface without a charter FOR THE SESSION: MEASURED, the home planet was never drawn
+in three logins of four. (b) The loading screen asked only of the bodies the client held, so it went on the first frame with
+the planet not drawn. (c) The vendored air rebuilt the sky-view table's frame on the GPU from the camera's forward with no
+fallback, so a camera looking STRAIGHT DOWN (the stand: 1e-6° off the nadir) normalised a zero vector; the sky-light cube
+took not-a-number texels, the rough mips spread them, and every ground pixel lit by them drew black (MEASURED term by term:
+the normal, the paint, the light, its shadow, the air's transmittance and the sun's share all finite; at the sea's roughness
+the pixel clears; tilted 1°, no defect). The owner, asked whether it was only at 1 500 km: **"Enable clouds by default
+please"**, then on the causes and cures: **"Agree, please proceed"**.
+
+**Ruling.** (1) THE CLOUDS ARE ON BY DEFAULT with the climate's cover (C1, the parent field, the storms); `VD_CLOUDS=0`
+draws none and `VD_CLOUDS_CLIMATE_COVER=0` draws takram's one uniform coverage, both bench controls only (B133: the uniform
+cover is the look refused). (2) A SURFACE WAITS FOR ITS CHARTER (`vd_client::chunks::ChunkLane::state_surface`): no body is
+built without one (slice 8b's rule kept), and none is refused for lacking one; the loading screen waits while the eye's own
+realm waits for its charter. (3) EVERY READER OF THE AIR'S TABLES TAKES THE FRAME THEY WERE DRAWN IN (the vendored
+`direction_world_to_atmosphere` reads `atmosphere_transforms`, the clouds' sky-light pass binds it), and that frame is
+orthonormal at every view (the longer of the camera's two rejections; upstream's frame at every view within 45° of the
+horizontal).
+
+**Example.** A pilot hovering over the pole and looking straight down at the ground sees it lit; before, the whole ground
+under the camera drew black while the sea beside it shone.
+
+## B161 (2026-10-31) — THE CLOUDS' COST BY ITS PARTS; THE FLICKER'S CAUSE CURED; THE CLOUDS' BASE BY THE CONDENSATION LEVEL BENCHED
+
+**Context.** In the window on the clouds by default the owner judged the shadows' edges better, then: **"Yes, it's better,
+but movement is still very discrete"** and **"Also, are you sure that the height of the clouds is enough. Isusally it's
+connecting the ground, but maybe I spawn in the mountain area"**. MEASURED: in the minutes the owner flew, frames of 70–97 ms
+(10–14 fps); at the owner's last view, 1 021 m over the sea on ground about a kilometre high, inside takram's low layers
+(750–2 200 m over the SEA), the GPU 57 ms with the clouds and 32 without at the capture's quarter of the window's pixels. With
+the eye still, the shadows glide (no step past 1.2 levels, the same as marching every cascade every frame). On the plan —
+the clouds' speed with no picture lost, the base by the lifting condensation level measured first and its data asked with
+the numbers — the owner: **"Proceed"**.
+
+**Ruling.** (1) THE CLOUDS' COST IS CUT ONLY WHERE THE PICTURE HOLDS (B159 item 4's rule): the march's parts timed alone by a
+bench switch (`VD_CLOUDS_COST`; the 600 m stand: 15.3 ms, takram's march toward the ground 4.0, the second draws 4.2, the
+short march toward the sun 3.1); THE CLOUD UNDER A SAMPLE IS ITS OWN COLUMN'S REST (the two-stream slab's `(column − depth)·μ₀`
+in place of takram's three steps down; −22 % at the ground, within the repeats' spread, the cloud band 0.2–0.6 levels darker
+as the whole cloud below counts); ONE READING OF A PLACE A SAMPLE (its cover and land's share). (2) THE WIND THAT CARRIES THE
+FIELD IS ONE FUNCTION OF THE PLACE: read from the climate's own texture between the cells' centres in full precision, never
+from a bake — the cover map's resampled half-float wind times draws hours old moved the cloud tops at every bake (MEASURED:
+32-pixel blocks 32 levels at the median a frame under a still eye with the map's centre moved half a texel; after the cure
+0.16), the small clouds' flicker in a fast flight. (3) THE CLOUDS' BASE BY THE LIFTING CONDENSATION LEVEL (Romps 2017) OVER
+THE GROUND, BENCHED (`climate_bench chain-lcl`, the home planet's 16 seasons): under the energy balance's surface humidity
+the sea 429 m, the land 1 600 m at the median (5–95 %: 967–2 781 m), the seasons' spread 38 / 250 m — Earth's pattern; under
+the column's saturation the sea 1 494 m and fog in some seasons at the owner's stand — refused as the base's humidity. THE
+BASE'S DATA CROSSING (each climate cell's base for each season, ~0.52 MB in the climate record) was asked with these numbers
+— the owner: **"Yes, build it"** (SL6 YES; the window's look **"Later"**). (4) THE CLOUDS STAND ON THEIR FLOOR: the climate
+record's version 6 carries each cell's base each season (`vd_terrain::seasons::condensation`, computed by the planet's shard
+at load, no world change); the client folds its own ground (the pyramid's 32 km level over the sea's level, the sea's level
+under the sea) onto a half-degree grid and adds the season's base between the cells' centres — the low and middle layers
+stand on that floor, the high layer at its height over the sea; the clouds' shell and the shadow map's slab follow the
+lowest and highest floor over the eye's cap.
+
+**Example.** A pilot flying fast over a cloud deck sees the turrets hold their shapes; before, each 75 m of travel re-baked
+the cover map and the turrets jumped.
+
+## B162 (2026-11-01) — THE CLOUDS' SHADOWS OFF THE MAP'S GRID; EACH CLOUD ON ITS OWN BASE AND TOP BY THE BOUNDARY LAYER'S LAWS
+
+**Asked.** After the window (2026-10-31): "shadow still patchy, not smooth … smoothen squares" (then: "I'm talking about …
+shadows … for somebody who is walking on the surface"), "the bottom line is the flat surface, not believable" ("3. please
+proceed with the fix"), and — once the parcel's own spread was measured at 10–30 m and the base laws researched — "Investigate
+cloud height please — they all should not start from exactly same height by law"; on the bench's numbers **"Go"**, on the
+tops **"Go"**, and on the data's crossing **"Agree to send"**.
+
+**Ruling.** (1) THE SHADOWS' GRID CURED (`clouds_shadow.wgsl`): straight down on held clouds a map four times finer drew other
+shadows — one line through a texel's centre sampled the shape noise's and the detail noise's own grids, so the grid decided the
+shapes (the owner's near blotches were cloud shadows); now each texel is the MEAN LIGHT of four lines over its footprint (a
+rotated grid), its depth that mean's from the least deep line (a floor of a millionth held every column at τ 13.8 and paled the
+shadows — measured, cured), each line reading the noises at the level its spacing resolves (the noise volumes' mip chains); and a
+cascade is MARCHED AGAIN BY ITS RESIDUAL DRIFT (the wind's departure from the eye's over its square and the clouds' reshaping by
+the turnover law), not by the body's fastest wind (~11 marches a second of the nearest). Refused on the way, measured: the detail
+left out of coarse texels (pale shadows: takram's detail step doubles the density) and the noises blurred to the texel (thin
+clouds moved). The clouds' shadow on the air was built and measured (≤ 9 levels in the owner's view under a broken deck, ~1.5 ms
++ the sky light's share) and reverted — a priced option for an overcast. (2) THE CLOUDS' HEIGHTS BY THE BOUNDARY LAYER
+(`vd_terrain::seasons::cloud_heights`; `docs/investigation/2026-11-01/cloud_heights_by_law.md`): per climate cell and season, from
+the climate's own state — the sensible heat by the surface's balance, where the air sinks by the surface wind's divergence and
+how fast by the radiative–subsidence balance, the capped layer's top by Lilly 1968 (the 0.2 entrainment ratio), the rising air's
+tops by an entraining parcel (Neggers, Siebesma & Jonker 2002, τ_c 300 s an Earth LES number, η BOMEX's 0.9 over the sea and
+SCMS's 1.2 over land), the bases' spread by Sorbjan 2005 at the mixed layer's top (the interfacial layer Deardorff, Willis &
+Stockton 1980's measured 0.2–0.4 of the layer, its middle 0.3); MEASURED on the home planet: capped layers' bases spread σ 40–130 m
+and their clouds a few hundred metres deep, the rising air's tops 0.5–6 km over the sea, a moister parcel rising higher. (3) SL6
+YES: the climate record's VERSION 7 carries each season's BASES' SPREAD, DEPTH and TOPS' SPREAD per cell (three words a cell a
+season, ~1.56 MB on the home planet; the planet's shard computes them at load as it does the base; no world change). (4) THE
+CLIENT stands each place's cloud on its own parcel: a standard deviate as wide as the thermals (two octaves of the media's
+gradient noise over the mixed layer's depth, carried with the clouds' shape draws; its spread 0.2138 and reach 4.6 measured), the
+base `floor − spread·ξ`, the top `floor + depth + top spread·ξ`, takram's low and middle layers in their own shares of that
+column; the far tables read at the column's height fraction, scaled by the adiabatic water's depth law; the shell and the shadow
+slab cover every parcel's reach. (5) ONLY THE MOIST TAIL CONDENSES (version 8, the same day): the spread of all the air at the
+layer's top hung 300 m clouds a kilometre in the owner's view (σ 240–280 m there); the record's spreads are the clouds' own, the
+truncated Gaussian's past the season's cover's quantile (`√(1 + aλ − λ²)`; Weckwerth 1996, Berg & Stull 2004) — the home
+planet's median 62 → 33 m. (6) THE PLAYER'S DISK CACHE KEEPS NO CLIMATE RECORD (`vd_bins::disk_cache`): keyed by the artifact's
+digest, every version of the record sat in one directory and came back together, and the new reader refused the old bytes
+(MEASURED: version 8 never reached the client); the wire brings it at every login. OWED: the visible cover with the thinner
+columns (the cover tables were measured on takram's 1 450 m: thinner clouds draw less than the climate's cover); the day (the
+land's afternoon heating), the ice's heat for the deep tops, the sea's named surface humidity 0.8, τ_c's own law; the owner's
+look.
+
+**Example.** Under a field of fair-weather cumulus a walker sees one cloud's flat base a hundred metres under its neighbour's,
+and a moist thermal's tower climbing a kilometre past the rest.
+
+## B163 — THE CLIMATE'S EVAPORATION BY THE WIND AND THE BOUNDARY LAYER: BENCH NOW, THE WORLD MOVES LATER (2026-11-01)
+
+The owner in the window on the law's depths: **"It's way worse now - clouds became super dark and thin"** → **"Can we add those
+inputs?"** → **"Yes please, fix it. Also I'd rather use existing crates for those calculations if there are any, then invent
+ours. Of course and AS USUAL, we are building everything generic, not sims, so all laws should be applicable to any other
+planets/moons"** → **"i'd rather try to find crates that does whole calculations of the weather, complexly"** → on the world
+change: **"Bench now, move later (Recommended)"**.
+
+(1) THE CLIENT'S INTERIM: takram's 1 450 m depth with the law's bases' spread until the law's depths stand on complete inputs.
+(2) THE LAW'S TWO INPUTS ADDED (no world change): THE DAY'S HEIGHT over land (the noon's surplus of sunlight, the sun's
+`cos(φ − δ)` over its day's mean, shared by the land's daily evaporative fraction, Crago 1996) and THE ICE (the condensate
+freezes between nought and −40 °C, its fusion heat in the liquid–ice static energy, Romps 2017's ice branch). MEASURED: the
+land's depth median 625 m, the sea's 375 m, against Earth's 1–3 km. (3) THE CRATES SEARCHED: no Rust crate runs a whole
+atmosphere; the planet-generic models (SpeedyWeather.jl, ExoPlaSim, Isca) cost tens of minutes to hours a planet, give machine-
+dependent bytes (B64) and draw clouds by humidity thresholds; the thermodynamics crates hard-code Earth's air — nothing to adopt,
+the published forms ported with each body's constants (`docs/investigation/2026-11-01/cloud_heights_by_law.md` §5d).
+(4) THE HUMIDITY SPLIT INSIDE THE CLOUDS' LAW REFUTED (the layer's budget with the climate's evaporation: 31 % of the area
+saturated, the rest dry with 3–4 km bases): THE CAUSE IS THE CLIMATE'S EVAPORATION (Priestley–Taylor's, `α = 1.26`, reads the
+surface's energy alone, never the wind or the air's dryness). (5) THE CURE BENCHED NOW: the climate's evaporation by the
+surface layer's bulk law and the boundary layer's budget in series (Betts 1976; McNaughton & Spriggs 1986; Betts & Ridgway
+1989), the layer's humidity from the same budget in place of the named 0.8, the free troposphere's from the column's own water —
+on three bodies with Earth's readings and pictures; THE WORLD MOVES ONCE (a generator change, every first solve again, the ground
+re-carved by the new rain) ON THE OWNER'S WORD, with the items already queued for the next generator change.
+
+## B164 — THE CLIMATE'S BOUNDARY LAYER: DESIGN FIRST, THEN BUILD (2026-11-01)
+
+On the bench of B163: the humidity split under the free troposphere put the clouds' bases at 3–4 km; the trade-wind layer
+(Betts & Ridgway 1989) holds for a trade sea but runs away over land (its inversion at 40 km at noon) — a lawful layer needs
+four pieces: THE RADIATIVE COOLING PER CELL, THE INVERSION BY THE CUMULUS' OWN TOPS (or the land's day-long growth), DEEP
+CONVECTION'S VENTILATION, THE SURFACE WIND (registered B111–B113). The owner: **"Design first, then build"**. (1) ONE DESIGN of
+the climate's boundary layer (the four pieces, their published laws, the readings against Earth and ExoPlaSim, the prices) with
+reviews, for the owner's word before any more code. (2) THE INTERIM CLOUDS STAY (takram's 1 450 m depth, the law's bases' spread).
+(3) THE BENCH CODE PARKED (`docs/investigation/2026-11-01/b163_bench/`; `vd_terrain::seasons::layer` bench-only, the vapour solve's
+`Forcing::layer` its switch, `None` in the game); THE CLIMATE CHAIN ON TODAY'S LAW (Priestley–Taylor, the named 0.8) — the world
+does not move. (4) The clouds' law keeps the day's height and the ice (B163 item 2; the record's version 9).
+
+## B165 — THE CLIMATE'S BOUNDARY LAYER: THE DESIGN ACCEPTED, THE BENCH STARTS (2026-11-01)
+
+The design (`docs/investigation/2026-11-01/climate_boundary_layer_design.md`, revision 2: two adversarial reviews of revision 1,
+21 defects answered). The owner: **"I accept all that do not contradict main ground laws and rules, but accept the data transfer to
+the client when necessary"**. (1) §9's ten recommendations ACCEPTED where they keep the ground laws: the bench now on three bodies
+(the maps first, the cold/warm settle gate binding), the world moving ONCE WITH THE WIND'S CURE (B111/B113); the downdraughts by a
+named precipitation efficiency, its loop's gain measured; α benched both ways; the column's radiation terms by Prata 1996 and Lacis
+& Hansen 1974 (named), the water molecule's law for the shape; the land's evaporation kept (Turc–Pike), registered; the sea's skin
+by its energy budget; the energy balance reads the layer's humidity only after its maps and the owner's word; the vapour's
+residence time and the lapse's share NAMED Earth calibrations for this step, their laws registered as their own steps; built
+ground on the home planet checked read-only before the world moves. (2) SL6 YES WHEN NECESSARY: data the client needs from the
+layer may cross in the climate record, each crossing stated with its size when built.
+
+## B166 — THE ATMOSPHERE'S ENERGY CLOSURE NEXT (2026-11-01)
+
+Bench round 1 of B165 (the design §11): the cooling per cell (the aquaplanet 1.30 K/day, the home planet 0.76; subsidence 3.7–5.4
+mm/s over the aquaplanet's sinking seas); the sea's layer coupled into the chain (the climate's temperature the sea's surface, the
+air by the subcloud layer's heat budget) — the aquaplanet's air Earth-like (RH 0.71, base 692 m, inversion 2.1 km, the free
+troposphere 0.22, air–sea 1.7 K) but its evaporation 55 % of Earth's; the home planet (wind median 1.9 m/s) dries to half today's
+evaporation; on both the atmosphere's radiative loss is met only half by latent and sensible heat — the one-layer energy balance
+never lets the evaporation's heat act on a temperature, so nothing bounds the evaporation by energy. The owner: **"Energy closure
+next"**: the atmosphere's energy closure researched and benched (a column whose free troposphere has its own temperature by
+radiative–convective / convective quasi-equilibrium, or the published closure the research finds), then deep convection, the land
+and the settle gate; the wind's cure its own track; the world moves once with both.
+
+## B167 — THE TWO-LAYER CLIMATE: BUILD IT (2026-11-01)
+
+The design `docs/investigation/2026-11-01/two_layer_climate_design.md` revision 2 (§11; two adversarial reviews of revision 1,
+14 joined defects answered). The owner: **"Let's fix it please after it's done. Please remember the main rules and laws and don't
+break them. We also need to have a very performant solution. For all changes please check visuals to be believable"**. (1) THE
+FIVE RECOMMENDATIONS ACCEPTED (§11.3 Q1–Q5): stage A′ as written; the transport's RH 0.8 a named calibration of Siler's
+transport; one lapse this step; the radiation partition by Lacis & Hansen and the charter's own infrared optical depth with
+water's increment; B114's basin cure joins the one world move. (2) THE BUILD STARTS ON THE BENCH behind its switch; the stages in
+order (A′ → B′ → C′ → the moist adiabat …); the world moves once with the wind's cure, on the owner's word. (3) THE GROUND RULES
+AND LAWS KEPT throughout (SL5 one world, B23/B38 no caps and named laws, B64 the same bytes, B101 one climate — the settle gate).
+(4) PERFORMANCE IS A GATE: every stage timed (the year's step, the chain's call, the shard's cold spin-up at load) and kept fast.
+(5) EVERY CHANGE CHECKED BY ITS VISUALS for believability (the clouds and the ground from the side, the census's pictures) before
+it is called done.
+
+## B168 — STEP THE WATER (2026-11-01)
+
+On the two-layer bench (B167; the design `two_layer_climate_design.md` §11.4–11.7): the energy closes exactly and the converged
+readings are Earth-like (latent ~85–95, sensible ~17–22 W/m², the surface RH ~0.7–0.8), but THE SETTLE GATE FAILS whatever the
+layer's closure — the cause the evaporation–water loop (the bulk law's evaporation reads the column's water, the column's water is
+made from it; the chain solves it a season per call, one enormous time step). The owner: **"Step the water"**: THE VAPOUR SOLVE
+MOVES INTO THE YEAR'S STEPS (the column's water time-stepped beside the slab and the air; each step the sea layers, the water and
+the temperatures solved in turn, the evaporation `A − B·W` implicit in the step's water), on the bench behind the switch; the
+settle gate binding; the cost measured (performance a gate, B167); the game's path byte-identical until the owner's word.
+
+## B169 — THE HEAT AT THE RAIN (2026-11-02)
+
+On the two-layer bench with the water stepped (B168; `two_layer_climate_design.md` §11.8): the radiation in the step still rings;
+WITH THE WINDS HELD the settle gate PASSES (the air 0.02 K, the slab 0.04 K, the rain 0.001 mm/day; latent 92.7 + sensible 19.1 =
+111.9 W/m²) — the loop left is the wind's; Anderson's acceleration across calls does not settle it; THE WINDS STEPPED make every
+year aperiodic (a ~26-day oscillation, the column's air swinging 4–7 K, the calms' sea to 309 K) — the air takes `L·E` as heat in
+the step the water evaporates. The owner chose **"Heat at the rain"** (over "Speed first" and "Park the two-layer climate"): THE
+AIR'S BUDGET TAKES THE LATENT HEAT WHEN THE VAPOUR LEAVES THE COLUMN (as rain or carried away) — `L·E` less the column's vapour
+storage `L·ΔW/Δt`, the moist energy conserved, the calibrated moist transport kept (the split D′ only if the readings demand it);
+on the bench, the season's winds first, the settle gate binding, the cost measured; the game's path byte-identical; the world does
+not move.
+
+## B170 — BOTH RISING BRANCHES (2026-11-02)
+
+The heat at the rain (B169) leaves the call-to-call ringing unchanged (it vanishes in the season's mean). THE ROOT MEASURED
+(`two_layer_climate_design.md` §11.9): under the two-layer law the aquaplanet's transport turns north TWICE in 75–100 % of most
+seasons' steps — a double ITCZ (the evaporation now reads the wind: Numaguti 1993) — and the cells' law keeps ONE rising branch,
+chosen all-or-nothing ("the upward crossing nearest the moist energy's maximum"), so the cells jump 4–20° season to season and the
+winds ~11 m/s: the winds' law is discontinuous and nothing can settle it. The owner chose **"Both branches"** (over the equatorial
+expansion and the moist energy's maximum): EVERY UPWARD CROSSING OF THE TRANSPORT IS A RISING BRANCH (the energy flux equators,
+Bischoff & Schneider 2016), at the transport's zero itself; the cells' share about each WEIGHTED BY ITS OWN ASCENT (the net energy
+input at it — the gross moist stability's closure, Neelin & Held 1987); one branch is today's law. On the bench behind its switch,
+the settle gate binding, the cost measured; the game's path byte-identical; the world does not move.
+
+## B171 — STAGE B: THE AIR ON THE LAYER'S MOIST ADIABAT (2026-11-02)
+
+Both rising branches benched (B170): the flip gone, the calls still ring (the rain 6–24× its stop over calls 2–8 with the season's
+winds); with the winds stepped no year is periodic (the year's change 3–23 K after 40 years) — the probe shows the equator's air
+swinging 293–304 K over a 299–302 K sea, above it in 7 of 64 steps: each cell's air a free budget fed by its own latent heat, the
+wind–evaporation loop with nothing to hold the air (design §11.10). The owner chose **"Build stage B"** (over parking the two-layer
+climate and the held winds with Anderson's): CONVECTIVE QUASI-EQUILIBRIUM as the design's §5 states it — where the column
+convects the air stands on the boundary layer's moist adiabat (`T_a` by `h*_+ = h_b`), the air's budget's residual is the
+convective rain (O'Gorman et al. 2012 eq. 1), the vapour solve takes it as its sink there; the same law the one-layer chain uses
+for `h_T` (B101, Neelin & Held 1987), generic for every body. On the bench behind its switch, the settle gate binding, the cost
+measured, the visuals checked; the game's path byte-identical; the world does not move.
+
+## B172 — THE FLAT TROPICAL AIR (2026-11-02)
+
+Stage B per cell (B171) built and measured infeasible: the moist energy's diffusion couples neighbouring air at ~850 W/m²/K
+(170× the column's capacity over a step), so holding one cell on its own adiabat against neighbours 0.1 K apart costs ~67 kg/m²
+of condensation; 89 % of the cell-steps ran dry, every step met the 200-pass bound, the state went not-a-number (design §11.11).
+The owner chose **"Flat tropical air"** (over parking the two-layer climate): THE WEAK TEMPERATURE GRADIENT — the tropical free
+troposphere flat within the equatorial deformation radius (the body's own `√(c/β)`, Gill 1980, the winds' band), its
+temperature the adiabat of the convecting regions' boundary-layer energy (Sobel & Bretherton 2000; Emanuel, Neelin & Bretherton
+1994); each sea's boundary layer adjusts to it (the existing layer-side hold). On the bench behind its switch, the settle gate
+binding, the cost measured, the visuals checked; the game's path byte-identical; the world does not move.
+
+## B173 — THE TWO-LAYER CLIMATE PARKED (2026-11-02)
+
+The flat tropical air (B172) benched: the band's air within 0.4 K over a year (the per-cell runs swung 11 K), but the settle gate
+still fails — with the season's winds the calls ring and drift apart (rain 9–32× its stop), with the winds stepped the band swings
+294–302 K and runs away; one loop under every variant since §11.6 (the winds solved a step or a call behind the evaporation they
+drive), and a two-layer solve ~1 h against today's chain's 17 s (design §11.12). The owner: **"Park two-layer climate for now"**
+(over the winds solved inside the step). THE GAME KEEPS TODAY'S CHAIN (the world does not move; the clouds' interim stays); the
+two-layer code (stages A′, the stepped water and winds, the heat at the rain, both branches, stage B per cell, the flat air) stays
+on the bench behind its switches with its findings in the design §11; the low sheets and the layer's humidity (B159 item 3) stay
+open, registered.
+
+## B174 — THE MOVE TO BEVY 0.20 NOW; THE SURFACE PHOTOREAL FROM THE START (2026-11-02)
+
+After B173 the recommended next big thing was the ground's surface by law (B99 step 4's substance half; B75 named "no cover"
+among the worst). The owner: "Should we work on this with textures right away instead of just with colours, so we don't waist
+time on something to be thrown away?" — the answer: the laws of WHAT THE GROUND IS (the substance, the wetness, the cover's kind
+and density) are built once and read by every drawing; only a colour-only DRAWING would be thrown away, so the drawing is
+designed as the final textured one from the start (material layers with their maps, blended by their heights, projected from
+three sides on steep ground, no visible repeat, wetness and snow from the climate; the far end the material's own mean, one
+material at every distance — W16). The owner: "Please proceed. Yes Crimson Desert, hyper-realistic. I have bought some assets
+for unity, not sure that it helps." — **B36 Q14 ANSWERED: THE ART DIRECTION IS PHOTOREAL** (hyper-realistic; the Crimson Desert
+reference). Then: "Should we commit and move to bevy 0.20 first? I think we can get different quality and performance from this
+update" — the answer: the move by itself changes little on screen or in the frame (the ground, the clouds, the sky patch and the
+reconstruction are our own; the frame's cost is the clouds' march and the ground's vertices), but it is the base the textures,
+the cover and the trees are built on (partial bindless on Metal, the texture compression tool, GPU-driven drawing of many
+instances, mesh shaders as a forest road, contact shadows); since the migration design (2026-10-09) Bevy 0.20.1 (2026-10-28) and
+a stable `bevy_egui` 0.43.1 (2026-10-10) were published, so road (b)'s two timing reasons are gone. The owner chose **"Commit,
+straight to 0.20.1"** and **"Design beside the move"**:
+1. ONE LOCAL COMMIT of everything since `17c7c3d` (B159–B174; the temporary bench names removed), no push.
+2. THE MOVE TO BEVY 0.20.1 NOW, IN ONE STEP (amends B75's "Bevy 0.20 waits" and the migration design's road (b): no stop at
+   0.19.1). The design's S0 first (the GPU recipe on naga 30, the GPU clock on wgpu 30), then the before record; the design's
+   other recommendations as written; the checks by B74 (by look and targeted tests, heavy gates on the owner's word); a
+   re-estimate after S0.
+3. THE SURFACE DESIGN BESIDE THE MOVE — documents only, with reviews: textures from the start, photoreal; the substance and
+   cover laws in the one generator (SL10); trees, grass and rocks art assets (V4); the open source to port named, the memory
+   and frame budget measured; no code until the move closes and the design's rulings.
+4. THE OWNER'S UNITY ASSETS: the only package on this machine is More Mountains' "Feel" (a C# effects kit, no use here);
+   any other pack's textures and meshes are usable where its licence allows use outside Unity, checked per pack.

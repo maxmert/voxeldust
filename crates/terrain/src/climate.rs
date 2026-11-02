@@ -164,7 +164,7 @@ pub const EARTH_PET_MM_YR: f64 = 1_000.0;
 pub const ARIDITY_WET_RATIO: f64 = 0.5;
 pub const ARIDITY_HYPER_RATIO: f64 = 20.0;
 /// The mean molecular weight's unit, 1/256 of an atomic unit, in kg/mol.
-const MU_Q8_KG_MOL: f64 = 1.0e-3 / 256.0;
+pub(crate) const MU_Q8_KG_MOL: f64 = 1.0e-3 / 256.0;
 /// The sines of the Hadley edge at which the cell count changes: `round(90°/φ_H) = k` when
 /// `φ_H` lies in `(90/(k+½), 90/(k−½)]`, so the count is 1 above `sin 60°`, 2 above `sin 36°`, 3
 /// above `sin 25.7°`, 4 above `sin 20°`, 5 above `sin 16.4°`, else 6 — literal sines, never a call.

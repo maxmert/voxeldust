@@ -89,7 +89,6 @@ fn main() {
                             * vd_client::waves::VERTEX_FOOT_PIXELS,
                         least_per_m: vd_client::ladder_view::reference_pixel_rad()
                             * vd_client::waves::MOTION_FLOOR_PIXELS,
-                        keep: vd_client::waves::VERTEX_KEEP,
                     }),
                 )
                 .len();

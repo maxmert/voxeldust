@@ -14,7 +14,7 @@ fn cloud_shadow_optical_depth(
     p: vec3<f32>,
     offset: f32,
 ) -> f32 {
-    return cloud_shadow_column(shadow, map, map_sampler, p, offset).x;
+    return cloud_shadow_column_read(shadow, map, map_sampler, p, offset, true).x;
 }
 
 // VOXELDUST PATCH (ruling B153, 2026-10-28): the share of a cascade's half width where the next, coarser cascade takes over
@@ -33,6 +33,21 @@ fn cloud_shadow_column(
     p: vec3<f32>,
     offset: f32,
 ) -> vec2<f32> {
+    return cloud_shadow_column_read(shadow, map, map_sampler, p, offset, false);
+}
+
+// The column's reading, `smooth` by the cubic B-spline (the ground's: VOXELDUST PATCH, 2026-10-31, the owner on the shadows
+// from the ground: "still squared" — a bilinear read's contours turn in each texel, so a shadow's edge ran in the map's
+// stairs where a texel spans several pixels; the B-spline's are smooth, at a texel's softening, about the star's own
+// penumbra at the nearest cascade) or bilinear (the clouds' march, whose reads are integrated along each ray).
+fn cloud_shadow_column_read(
+    shadow: CloudShadow,
+    map: texture_2d_array<f32>,
+    map_sampler: sampler,
+    p: vec3<f32>,
+    offset: f32,
+    smooth_read: bool,
+) -> vec2<f32> {
     if shadow.count == 0u {
         return vec2<f32>(0.0);
     }
@@ -47,13 +62,14 @@ fn cloud_shadow_column(
     if to_top <= 0.0 {
         return vec2<f32>(0.0);
     }
-    // The finest square holding the point, half a texel inside its edge (the bilinear read stays within it).
-    let inner = 0.5 - 0.5 / f32(textureDimensions(map).x);
+    // The finest square holding the point, inside its edge by the read's reach (half a texel bilinear, two the B-spline's).
+    let inner = 0.5 - select(0.5, 2.0, smooth_read) / f32(textureDimensions(map).x);
     var cascade = shadow.count;
     var q = vec2<f32>(0.0);
     for (var i = 0u; i < shadow.count; i++) {
         let square = shadow.cascades[i];
-        let d = p - square.xyz;
+        // The point where the cloud now over `p` stood when this cascade was marched (the clouds' drift since then).
+        let d = p - shadow.shift[i].xyz - square.xyz;
         q = vec2<f32>(dot(d, shadow.right.xyz), -dot(d, shadow.up.xyz)) / (2.0 * square.w);
         if max(abs(q.x), abs(q.y)) < inner {
             cascade = i;
@@ -63,16 +79,16 @@ fn cloud_shadow_column(
     if cascade == shadow.count {
         return vec2<f32>(0.0);
     }
-    let here = cloud_shadow_texel(map, map_sampler, q + 0.5, cascade, to_top, offset);
+    let here = cloud_shadow_texel(map, map_sampler, q + 0.5, cascade, to_top, offset, smooth_read);
     let edge = max(abs(q.x), abs(q.y)) / inner;
     let next = smoothstep(1.0 - CLOUD_SHADOW_BAND, 1.0, edge);
     if next <= 0.0 || cascade + 1u >= shadow.count {
         return here;
     }
     let square = shadow.cascades[cascade + 1u];
-    let d = p - square.xyz;
+    let d = p - shadow.shift[cascade + 1u].xyz - square.xyz;
     let q_next = vec2<f32>(dot(d, shadow.right.xyz), -dot(d, shadow.up.xyz)) / (2.0 * square.w);
-    let there = cloud_shadow_texel(map, map_sampler, q_next + 0.5, cascade + 1u, to_top, offset);
+    let there = cloud_shadow_texel(map, map_sampler, q_next + 0.5, cascade + 1u, to_top, offset, smooth_read);
     return mix(here, there, next);
 }
 
@@ -86,10 +102,37 @@ fn cloud_shadow_texel(
     cascade: u32,
     to_top: f32,
     offset: f32,
+    smooth_read: bool,
 ) -> vec2<f32> {
-    let texel = textureSampleLevel(map, map_sampler, uv, cascade, 0.0);
+    var texel = textureSampleLevel(map, map_sampler, uv, cascade, 0.0);
+    if smooth_read {
+        texel = cloud_shadow_bspline(map, map_sampler, uv, cascade);
+    }
     let to_front = max(0.0, to_top - offset - texel.r * 1000.0);
     return vec2<f32>(min(texel.b + texel.a, texel.g * to_front), texel.b + texel.a);
+}
+
+// THE CUBIC B-SPLINE READ of a layer at `uv` from four bilinear taps (Sigg & Hadwiger 2005, GPU Gems 2 ch. 20): each pair of
+// the 4 × 4 texels' weights folded into one tap between them.
+fn cloud_shadow_bspline(map: texture_2d_array<f32>, map_sampler: sampler, uv: vec2<f32>, layer: u32) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size - 0.5;
+    let cell = floor(at);
+    let f = at - cell;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+    let w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+    let w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+    let w3 = f3 / 6.0;
+    let s0 = w0 + w1;
+    let s1 = w2 + w3;
+    let a = (cell - 0.5 + w1 / s0) / size;
+    let b = (cell + 1.5 + w3 / s1) / size;
+    return s0.y * (s0.x * textureSampleLevel(map, map_sampler, a, layer, 0.0)
+            + s1.x * textureSampleLevel(map, map_sampler, vec2<f32>(b.x, a.y), layer, 0.0))
+        + s1.y * (s0.x * textureSampleLevel(map, map_sampler, vec2<f32>(a.x, b.y), layer, 0.0)
+            + s1.x * textureSampleLevel(map, map_sampler, b, layer, 0.0));
 }
 
 // VOXELDUST PATCH (rulings B151, B153, B157, 2026-10-28): THE CLOUD SLAB'S LAW, one source for the clouds' own light and the

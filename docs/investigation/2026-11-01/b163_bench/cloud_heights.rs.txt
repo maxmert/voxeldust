@@ -1,0 +1,761 @@
+//! ★ THE CLOUDS' HEIGHTS BY THE BOUNDARY LAYER (ruling B162, 2026-11-01; the owner: "they all should not start from exactly
+//! same height by law", then "Agree to send"; `docs/investigation/2026-11-01/cloud_heights_by_law.md`): per climate cell and
+//! season, from the climate's own state, how far the clouds' bases spread, how deep the clouds stand over their condensation
+//! level, and how far their tops spread — every term a published law:
+//!
+//! - THE SURFACE'S FLUXES AT THE DAY'S HEIGHT (2026-11-01, the owner on the law's first clouds: "clouds became super dark and
+//!   thin" → "Can we add those inputs?"): cumulus are the afternoon's clouds, and the climate's seasons hold the day's MEAN.
+//!   Over land the surface's sunlight at noon is the day's mean times the sun's own `cos(φ − δ)` over the day's mean of its
+//!   elevation's sine (the declination by the season's angle and the tilt), the net longwave the day's; the land shares that
+//!   surplus between its sensible and latent heat by its own daily evaporative fraction (nearly constant through a day:
+//!   Crago 1996; Shuttleworth et al. 1989); the sea takes its surplus into its store (its fluxes barely turn with the day).
+//!   The sensible heat the available energy less the latent, `H = R_n − G − L·E`; the buoyancy flux `F = H/(ρ c_p) +
+//!   0.61·T·E/ρ`.
+//! - WHERE THE AIR SINKS: the divergence of the climate's own surface wind; HOW FAST: the radiative–subsidence balance, the free
+//!   troposphere cooled at the rate the surface's turbulent fluxes heat it on the body's mean (energy conserved),
+//!   `Q_r = R̄·g/(c_p·p_s)`, sinking at `Q_r/γ` (`γ = Γ_d − Γ`, the climate's lapse against the dry adiabat).
+//! - THE CAPPED LAYER (sinking air whose mixed layer reaches its condensation level): Lilly 1968's mass budget in steady state,
+//!   the entrainment the subsidence, `w_e = 0.2·F/Δθ` (the entrainment ratio) with the jump `Δθ = γ·z_i`: the top
+//!   `z_i = 0.2·F/Q_r`; the clouds fill the layer from the condensation level to the inversion, their tops flat under it.
+//! - THE LIFTED AIR (rising, or a mixed layer under its condensation level): the mixed layer as deep as the condensation level,
+//!   the clouds' tops where an ENTRAINING PARCEL's rise ends (Neggers, Siebesma & Jonker 2002, JAS 59, 1655:
+//!   `dw/dz = B/w − εw`, `ε = η/(τ_c·w)`; τ_c 300 s, an Earth LES number; η each surface's own measured case, BOMEX's 0.9
+//!   over the sea, SCMS's 1.2 over land, between them by the sea's share), its moist static energy and its water mixed toward
+//!   the environment's, its buoyancy with its vapour and its condensate's weight; ITS CONDENSATE FREEZES between nought and
+//!   −40 °C (the homogeneous freezing point) and gives its fusion heat (the liquid–ice static energy conserved; saturation
+//!   over the mixed phase, Romps 2017's ice branch).
+//! - THE BASES' SPREAD: the humidity's variance where the mixed layer meets the air over it (Sorbjan 2005, BLM 116, 467:
+//!   `σ_q² = 0.175·(g_i·w*/N_i)²`, the interfacial layer's humidity gradient and buoyancy frequency, the layer 0.3 of the mixed
+//!   layer's depth — Deardorff, Willis & Stockton 1980's measured 0.2–0.4, its middle — its jump and the stratification over
+//!   it), turned into height by the dry adiabat's saturation rate `−d ln q_s/dz = (g/T)(L/(c_p R_v T) − 1/R_d)`; THE TOPS'
+//!   SPREAD the rise of a parcel one such spread moister. ONLY THE MOIST TAIL MAKES CLOUD (Weckwerth et al. 1996: the bases
+//!   match the moistest updrafts; Berg & Stull 2004): the parcels that condense are the share the climate's cover states, so
+//!   the spread among THE CLOUDS is the Gaussian's tail past the cover's quantile, `√(1 + aλ − λ²)` of the whole (`a =
+//!   Φ⁻¹(1 − C)`, `λ = φ(a)/C`) — the variance at the layer's top is mostly the dry air mixed down, and with it whole a 300 m
+//!   cloud hung its bases a kilometre (MEASURED in the owner's view, 2026-11-01).
+//!
+//! The environment of the free troposphere: the climate's lapse over the mixed layer, its water the column's (the climate's
+//! saturation of its saturated column) less the mixed layer's, decaying over the vapour's scale height under the lapse and the
+//! air's own. MEASURED on the home planet (`climate_bench chain-bl`): capped layers 21 % of the sea's seasons and 5 % of land's,
+//! their bases spread 40–130 m and their clouds a few hundred metres deep; the rising air's tops 0.5–6 km over the sea.
+//!
+//! **Example.** Sinking air over a warm sea, its surface heating the air by 20 mK·m/s against a free troposphere cooling at
+//! 0.6 K/day: the layer's top 0.2·0.020/6.9·10⁻⁶ ≈ 580 m, its condensation level 430 m, a stratocumulus 150 m deep whose
+//! bases spread some tens of metres; the same sea under converging air lifts a parcel to the level of its own rise's end.
+
+use super::condensation::{condensation_level_m, saturation_pa};
+use crate::gf::Gf;
+
+/// Sorbjan 2005's constant of the humidity's variance at the mixed layer's top (free convection, LES).
+const SORBJAN_CQ: f64 = 0.175;
+/// The entrainment zone's thickness over the mixed layer's depth (Deardorff, Willis & Stockton 1980, J. Fluid Mech. 100, 41:
+/// measured 0.2–0.4; its middle).
+const ENTRAINMENT_ZONE_SHARE: f64 = 0.3;
+/// Neggers, Siebesma & Jonker 2002's turnover of a cloud's mixing, s (an Earth LES number), and their two cases' η: BOMEX over
+/// the sea, SCMS over land.
+const TAU_C_S: f64 = 300.0;
+const ETA_SEA: f64 = 0.9;
+const ETA_LAND: f64 = 1.2;
+/// The day's layer's passes (its depth and its air read the humidities and the evaporation they set).
+const NOON_PASSES: usize = 8;
+/// The parcel's step, metres.
+const STEP_M: f64 = 25.0;
+/// The latent heat of vaporisation (the climate's), J/kg, and the vapour's gas constant, J/kg/K.
+const L_J_KG: f64 = super::balance::LATENT_J_KG;
+const R_V: f64 = super::vapour::R_VAPOUR;
+
+pub use super::layer::{BodyAir, divergence};
+use super::layer::{Layer, LayerCell, layer};
+
+/// ★ ONE CELL'S SEASON the law reads: the climate's own (ruling B163).
+#[derive(Clone, Copy, Debug)]
+pub struct CellAir {
+    /// The surface air's temperature at the sea's level, K, and the ground's height, m.
+    pub t_sea_k: Gf,
+    pub ground_m: Gf,
+    /// The surface's available energy, W/m²; the cell's evaporation, kg/m²/s, and the land's per its square metre.
+    pub available_w_m2: Gf,
+    pub evaporation: Gf,
+    pub land_evaporation: Gf,
+    /// The surface air's relative humidity and the free troposphere's the climate's layer holds (the day's mean).
+    pub rh: Gf,
+    pub rh_free: Gf,
+    /// The surface wind's speed, m/s, and divergence, 1/s.
+    pub wind_m_s: Gf,
+    pub divergence: Gf,
+    /// The cell's sea share.
+    pub sea: Gf,
+    /// The season's cloud cover there (the climate's, the convective law's), nought to one.
+    pub cover: Gf,
+    /// The season's sunlight absorbed at the surface, W/m², and the day's noon over its mean ([`noon_factor`]).
+    pub sunlit_w_m2: Gf,
+    pub noon: Gf,
+}
+
+/// ★ THE DAY'S NOON OVER ITS MEAN: the sun's elevation's sine at noon, `cos(φ − δ)`, over its mean through the whole day
+/// (`crate::seasons::sun::daily_mean_w_m2` at a unit flux) at the latitude and the declination given by their sines and
+/// cosines; one where the sun does not rise (no day to peak).
+#[must_use]
+pub fn noon_factor(sin_lat: Gf, cos_lat: Gf, sin_dec: Gf, cos_dec: Gf) -> Gf {
+    let mean = super::sun::daily_mean_w_m2(Gf::ONE, sin_lat, cos_lat, sin_dec, cos_dec);
+    let noon = sin_lat * sin_dec + cos_lat * cos_dec;
+    if (mean <= Gf::ZERO) | (noon <= Gf::ZERO) {
+        return Gf::ONE;
+    }
+    noon / mean
+}
+
+/// ★ THE CLOUDS' COLUMN of a cell's season, metres: the bases' spread (one standard deviation), the clouds' depth over the
+/// condensation level, the tops' spread (one standard deviation).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CloudColumn {
+    pub spread_m: Gf,
+    pub depth_m: Gf,
+    pub top_spread_m: Gf,
+    /// The clouds' base over the ground (the layer's air's condensation level), m, and the budget's two relative
+    /// humidities: the surface air's and the free troposphere's (a reading past one: condensate in the column).
+    pub base_m: Gf,
+    pub rh_surface: Gf,
+    pub rh_free: Gf,
+}
+
+/// ★ THE TAIL'S SPREAD (the truncated Gaussian's): the standard deviation of a standard normal's share `c` past its quantile
+/// `a = Φ⁻¹(1 − c)`, `√(1 + aλ − λ²)` with `λ = φ(a)/c`; nought for no share, one for the whole. The quantile by Acklam's
+/// rational approximation (its relative error under 1.2·10⁻⁹) through the fenced logarithm and root.
+#[must_use]
+pub fn tail_spread(c: Gf) -> Gf {
+    if c <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    if c >= Gf::ONE {
+        return Gf::ONE;
+    }
+    let a = normal_quantile(Gf::ONE - c);
+    let phi = (-(a * a) / Gf::TWO).exp() / Gf::from_f64((2.0 * std::f64::consts::PI).sqrt());
+    let lambda = phi / c;
+    (Gf::ONE + a * lambda - lambda * lambda)
+        .greater(Gf::ZERO)
+        .sqrt()
+}
+
+/// The standard normal's quantile at `p` in (0, 1) (Acklam's algorithm: a rational function in the middle, in `√(−2 ln p)` in
+/// the tails).
+fn normal_quantile(p: Gf) -> Gf {
+    const A: [f64; 6] = [
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
+        1.383_577_518_672_69e2,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239,
+    ];
+    const B: [f64; 5] = [
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838,
+        -2.549_732_539_343_734,
+        4.374_664_141_464_968,
+        2.938_163_982_698_783,
+    ];
+    const D: [f64; 4] = [
+        7.784_695_709_041_462e-3,
+        3.224_671_290_700_398e-1,
+        2.445_134_137_142_996,
+        3.754_408_661_907_416,
+    ];
+    let poly = |k: &[f64], x: Gf| k.iter().fold(Gf::ZERO, |acc, &v| acc * x + Gf::from_f64(v));
+    let low = Gf::from_f64(0.024_25);
+    let tail = |q: Gf| {
+        let x = (-(Gf::TWO * q.ln())).sqrt();
+        poly(&C, x) / (poly(&D, x) * x + Gf::ONE)
+    };
+    if p < low {
+        return tail(p);
+    }
+    if p > Gf::ONE - low {
+        return -tail(Gf::ONE - p);
+    }
+    let q = p - Gf::HALF;
+    let r = q * q;
+    poly(&A, r) * q / (poly(&B, r) * r + Gf::ONE)
+}
+
+/// The specific humidity of vapour at `e_pa` in air at `p_pa`, with `eps = R_d/R_v`.
+fn specific(e_pa: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    eps * e_pa / (p_pa - (Gf::ONE - eps) * e_pa)
+}
+
+/// The saturation specific humidity at `t_k` and `p_pa` (the vapour's pressure held under half the air's).
+fn saturated(t_k: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    specific(saturation_pa(t_k).lesser(Gf::HALF * p_pa), p_pa, eps)
+}
+
+/// The melting point and the homogeneous freezing point of water, K, and the latent heat of fusion at the triple point,
+/// J/kg (Romps 2017's `E0s`).
+const MELTING_K: f64 = 273.15;
+const HOMOGENEOUS_K: f64 = 233.15;
+const FUSION_J_KG: f64 = 0.3337e6;
+
+/// ★ THE CONDENSATE'S ICE SHARE at `t_k`: nought at the melting point, one at the homogeneous freezing point, linear between
+/// (the mixed phase).
+fn ice_share(t_k: Gf) -> Gf {
+    ((Gf::from_f64(MELTING_K) - t_k) / Gf::from_f64(MELTING_K - HOMOGENEOUS_K))
+        .clamp(Gf::ZERO, Gf::ONE)
+}
+
+/// The saturation specific humidity over the mixed phase at `t_k` and `p_pa`: liquid's and ice's by the ice share.
+fn saturated_mixed(t_k: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    let f = ice_share(t_k);
+    let ice = specific(
+        super::condensation::saturation_ice_pa(t_k).lesser(Gf::HALF * p_pa),
+        p_pa,
+        eps,
+    );
+    (Gf::ONE - f) * saturated(t_k, p_pa, eps) + f * ice
+}
+
+/// ★ THE CLOUDS' COLUMN of one cell's season ([`CloudColumn`]) under the body's air: the climate's boundary layer at the day's
+/// height ([`super::layer`]; its passes from the climate's own humidity and evaporation), the parcel in its free troposphere.
+#[must_use]
+pub fn cloud_column(air: &BodyAir, cell: &CellAir) -> CloudColumn {
+    let (g, r_d, c_p) = (air.g, air.r_d, air.c_p);
+    let l = Gf::from_f64(L_J_KG);
+    let r_v = Gf::from_f64(R_V);
+    let gamma_d = g / c_p;
+    let gamma = gamma_d - air.lapse_k_m;
+    // A body with no lapse has no free troposphere over a mixed layer (no air: no clouds to stand).
+    if air.lapse_k_m <= Gf::ZERO {
+        return CloudColumn {
+            spread_m: Gf::ZERO,
+            depth_m: Gf::ZERO,
+            top_spread_m: Gf::ZERO,
+            base_m: Gf::ZERO,
+            rh_surface: Gf::ZERO,
+            rh_free: Gf::ZERO,
+        };
+    }
+    // The day's height: the land's noon surplus of sunlight, shared by its daily evaporative fraction (its domain nought to
+    // one: a day that evaporates more than its whole available energy gives the surplus to evaporation, one that evaporates
+    // none to the sensible heat).
+    let surplus = cell.sunlit_w_m2 * (cell.noon - Gf::ONE).greater(Gf::ZERO);
+    let fraction = if cell.available_w_m2 > Gf::ZERO {
+        (l * cell.evaporation / cell.available_w_m2).clamp(Gf::ZERO, Gf::ONE)
+    } else {
+        Gf::ZERO
+    };
+    let land = Gf::ONE - cell.sea;
+    let land_e = cell.land_evaporation + fraction * surplus / l;
+    let available = cell.available_w_m2 + land * surplus;
+    // ★ THE DAY'S LAYER: the climate's law under its free troposphere held (the free troposphere barely turns with the day,
+    // the layer does), its passes from the climate's humidity and evaporation.
+    let (mut rh, mut e) = (cell.rh, cell.evaporation + land * fraction * surplus / l);
+    let mut held = (Layer::default(), super::layer::Humidity::default());
+    for _ in 0..NOON_PASSES {
+        let lay = layer(
+            air,
+            &LayerCell {
+                t_sea_k: cell.t_sea_k,
+                ground_m: cell.ground_m,
+                wind_m_s: cell.wind_m_s,
+                divergence: cell.divergence,
+                sea: cell.sea,
+                available_w_m2: available,
+                evaporation: e,
+                rh,
+            },
+        );
+        e = cell.sea * lay.sea_under(cell.rh_free, cell.sea, land_e) + land * land_e;
+        let h = lay.humidities_under(air, cell.rh_free, e);
+        rh = h.rh_surface;
+        held = (lay, h);
+    }
+    let (lay, hum) = held;
+    let (t, p, q, flux, z_lcl, h) = (lay.t_k, lay.p_pa, hum.q, lay.flux, lay.z_lcl, lay.depth_m);
+    // The humidity's spread where the thermals' layer meets the air over it (no thermals with no buoyancy flux; no
+    // stratification over an absolutely unstable lapse): under a stratocumulus at the inversion, its temperature jump the
+    // layer's and its humidity jump the budget's; under cumulus at the clouds' base, the cumulus layer's stratification over it
+    // and the transition layer's jump the clouds' mass flux carries (`E/(ρ·M)`).
+    let q_top = hum.rh_free * lay.q_top_sat;
+    let (thermals, jump_k, jump_q) = if lay.capped {
+        (h, lay.jump_k, (q - q_top).abs())
+    } else if lay.venting > Gf::ZERO {
+        (z_lcl, Gf::ZERO, e / (lay.rho * lay.venting))
+    } else {
+        (z_lcl, Gf::ZERO, Gf::ZERO)
+    };
+    let sq = if (flux <= Gf::ZERO) | (gamma <= Gf::ZERO) | (thermals <= Gf::ZERO) {
+        Gf::ZERO
+    } else {
+        let delta = Gf::from_f64(ENTRAINMENT_ZONE_SHARE) * thermals;
+        let n = (g / t * (jump_k / delta + gamma)).sqrt();
+        Gf::from_f64(SORBJAN_CQ).sqrt() * jump_q / delta * lay.w_star / n
+    };
+    // A humidity spread as the bases' spread: the dry adiabat's saturation rate at the condensation level.
+    let t_lcl = t - gamma_d * z_lcl;
+    let rate = g / t_lcl * (l / (c_p * r_v * t_lcl) - Gf::ONE / r_d);
+    // (The clouds' share of the parcels: the spread among them, [`tail_spread`].)
+    let tail = tail_spread(cell.cover);
+    let spread_m = if q > Gf::ZERO {
+        tail * sq / (q * rate)
+    } else {
+        Gf::ZERO
+    };
+    if lay.capped {
+        return CloudColumn {
+            spread_m,
+            depth_m: h - z_lcl,
+            top_spread_m: Gf::ZERO,
+            base_m: z_lcl,
+            rh_surface: rh,
+            rh_free: hum.rh_free,
+        };
+    }
+    // The lifted air: the mixed layer as deep as the condensation level, the clouds' tops by the entraining parcel.
+    let eta = Gf::from_f64(ETA_SEA) * cell.sea + Gf::from_f64(ETA_LAND) * land;
+    let parcel = Parcel {
+        air,
+        t,
+        p,
+        q,
+        rh,
+        z_ml: z_lcl,
+        top_m: h,
+        q_top,
+        rh_free: hum.rh_free,
+        flux,
+        eta,
+    };
+    let top = parcel.top(Gf::ZERO);
+    let moist = parcel.top(sq);
+    CloudColumn {
+        spread_m,
+        depth_m: top - z_lcl,
+        top_spread_m: tail * (moist - top),
+        base_m: z_lcl,
+        rh_surface: rh,
+        rh_free: hum.rh_free,
+    }
+}
+
+/// ★ THE CLOUDS' COLUMNS of a body's climate (ruling B162; the climate record's version 9): each season's bases' spread, the
+/// clouds' depth over their condensation level, the tops' spread and the bases' height over the ground per cell, whole
+/// metres held inside their words, season after season ([`cloud_columns`]).
+#[must_use]
+pub fn columns(
+    body: &crate::BodyDefinition,
+    words: &crate::solve::SolveWords,
+    lattice: &crate::macro_lattice::MacroLattice,
+    state: &super::chain::SeasonState,
+    threads: usize,
+) -> [Vec<u16>; 4] {
+    let whole = |v: Gf| (v + Gf::HALF).to_i64_floor().clamp(0, i64::from(u16::MAX)) as u16;
+    let all = cloud_columns(body, words, lattice, state, threads);
+    let pick = |f: fn(&CloudColumn) -> Gf| all.iter().map(|c| whole(f(c))).collect();
+    [
+        pick(|c| c.spread_m),
+        pick(|c| c.depth_m),
+        pick(|c| c.top_spread_m),
+        pick(|c| c.base_m),
+    ]
+}
+
+/// ★ EVERY CELL'S SEASON'S COLUMN ([`CloudColumn`]), season after season: the law ([`cloud_column`]) on the chain's last
+/// call (`state`: its body's air, its boundary layer's season), on `threads` threads (each cell its own: the same bytes on any
+/// number).
+#[must_use]
+pub fn cloud_columns(
+    body: &crate::BodyDefinition,
+    words: &crate::solve::SolveWords,
+    lattice: &crate::macro_lattice::MacroLattice,
+    state: &super::chain::SeasonState,
+    threads: usize,
+) -> Vec<CloudColumn> {
+    let _ = body;
+    let air = state.last_body_air;
+    let grid = super::grid::ClimateGrid::new(lattice.radius_m(), super::chain::CLIMATE_ROWS);
+    let n = grid.len();
+    let divergences: Vec<Vec<Gf>> = state
+        .last_season_winds
+        .iter()
+        .map(|w| {
+            let east: Vec<Gf> = w
+                .cell_east
+                .iter()
+                .zip(&w.dep_east)
+                .map(|(a, b)| *a + *b)
+                .collect();
+            let north: Vec<Gf> = w
+                .cell_north
+                .iter()
+                .zip(&w.dep_north)
+                .map(|(a, b)| *a + *b)
+                .collect();
+            divergence(&grid, &east, &north)
+        })
+        .collect();
+    let seasons = state.last_season_air.len();
+    // The day's noon over its mean per season and row: the season's centre on the year, the declination by the tilt.
+    let cos_tilt =
+        Gf::from_i64(i64::from(words.obliquity_cos_q1024.unwrap_or(1_024))) / Gf::from_i64(1_024);
+    let sin_tilt = (Gf::ONE - cos_tilt * cos_tilt).greater(Gf::ZERO).sqrt();
+    let circle = super::sun::year_circle(super::chain::SEASONS_SHIFT + 1);
+    let noons: Vec<Vec<Gf>> = (0..seasons)
+        .map(|s| {
+            // The season's centre: angle `2π·(s + ½)/seasons`, the circle's odd point `2s + 1`.
+            let sin_dec = sin_tilt * circle[(2 * s + 1) % circle.len()].1;
+            let cos_dec = (Gf::ONE - sin_dec * sin_dec).greater(Gf::ZERO).sqrt();
+            (0..grid.rows)
+                .map(|r| noon_factor(grid.sin_lat[r], grid.cos_lat[r], sin_dec, cos_dec))
+                .collect()
+        })
+        .collect();
+    crate::par::map(seasons * n, threads, |i| {
+        let (s, c) = (i / n, i % n);
+        let season = &state.last_season_air[s];
+        cloud_column(
+            &air,
+            &CellAir {
+                t_sea_k: season.t_k[c],
+                ground_m: state.last_height_m[c],
+                available_w_m2: season.available_w_m2[c],
+                evaporation: season.evaporation[c],
+                land_evaporation: season.land_evaporation[c],
+                rh: season.rh_surface[c],
+                rh_free: season.rh_free[c],
+                wind_m_s: season.speed_m_s[c],
+                divergence: divergences[s][c],
+                sea: state.last_sea_share[c],
+                cover: super::cover::convective_cover(season.rain[c]),
+                sunlit_w_m2: season.sunlit_w_m2[c],
+                noon: noons[s][grid.row(c)],
+            },
+        )
+    })
+}
+
+/// An entraining parcel's start and environment ([`cloud_column`]'s lifted air).
+struct Parcel<'a> {
+    air: &'a BodyAir,
+    /// The surface air's temperature, pressure, specific and relative humidity.
+    t: Gf,
+    p: Gf,
+    q: Gf,
+    rh: Gf,
+    /// The subcloud layer's top (the mean parcel's condensation level), the inversion over the cumulus layer and the free
+    /// troposphere's water just over it, the free troposphere's relative humidity, the surface's buoyancy flux, the mixing's η.
+    z_ml: Gf,
+    top_m: Gf,
+    q_top: Gf,
+    rh_free: Gf,
+    flux: Gf,
+    eta: Gf,
+}
+
+impl Parcel<'_> {
+    /// ★ THE TOP over the ground of a parcel `extra` moister than the surface air: where its rise ends.
+    fn top(&self, extra: Gf) -> Gf {
+        let (g, r_d, c_p) = (self.air.g, self.air.r_d, self.air.c_p);
+        let l = Gf::from_f64(L_J_KG);
+        let r_v = Gf::from_f64(R_V);
+        let eps = r_d / r_v;
+        let gamma_d = g / c_p;
+        let lapse = self.air.lapse_k_m;
+        let q_s = self.q + extra;
+        let rh = (q_s / saturated(self.t, self.p, eps))
+            .lesser(Gf::ONE)
+            .greater(self.rh);
+        let z_lcl = condensation_level_m(self.p, self.t, rh, g);
+        let t_ml = self.t - gamma_d * self.z_ml;
+        let p_ml = self.p * (t_ml / self.t).powf(g / (r_d * gamma_d));
+        // The environment at `z`: the subcloud layer (dry adiabatic, the surface air's water) to its top; the cumulus layer on
+        // the lapse to the inversion, its water on the mixing line to the free troposphere's; over the inversion the free
+        // troposphere on the climate's lapse from the ground, at its relative humidity.
+        let t_inv = t_ml - lapse * (self.top_m - self.z_ml);
+        let p_inv = p_ml * (t_inv / t_ml).powf(g / (r_d * lapse));
+        let t_free = self.t - lapse * self.top_m;
+        let env = |z: Gf| -> (Gf, Gf, Gf) {
+            if z <= self.z_ml {
+                let te = self.t - gamma_d * z;
+                return (te, self.p * (te / self.t).powf(g / (r_d * gamma_d)), self.q);
+            }
+            if z <= self.top_m {
+                let te = t_ml - lapse * (z - self.z_ml);
+                let pe = p_ml * (te / t_ml).powf(g / (r_d * lapse));
+                let beta = (z - self.z_ml) / (self.top_m - self.z_ml);
+                let qe =
+                    (self.q + (self.q_top - self.q) * beta).lesser(saturated_mixed(te, pe, eps));
+                return (te, pe, qe);
+            }
+            let te = t_free - lapse * (z - self.top_m);
+            let pe = p_inv * (te / t_free).powf(g / (r_d * lapse));
+            let qe = (self.rh_free * saturated(te, pe, eps)).lesser(saturated_mixed(te, pe, eps));
+            (te, pe, qe)
+        };
+        let w0 = if self.flux > Gf::ZERO {
+            (g / self.t * self.flux * z_lcl).powf(Gf::ONE / Gf::from_i64(3))
+        } else {
+            Gf::ZERO
+        };
+        let mut t_p = self.t - gamma_d * z_lcl;
+        let mut h_p = c_p * t_p + g * z_lcl + l * q_s;
+        let mut q_t = q_s;
+        let mut w2 = w0 * w0;
+        let mut z = z_lcl;
+        let step = Gf::from_f64(STEP_M);
+        let tau = Gf::from_f64(TAU_C_S);
+        loop {
+            let next = z + step;
+            let (te, pe, qe) = env(next);
+            if (te <= Gf::ZERO) | !te.is_finite() {
+                return z;
+            }
+            z = next;
+            let w = w2.greater(Gf::ZERO).sqrt().greater(Gf::from_f64(1.0e-3));
+            let mix = (-(self.eta * step / (tau * w))).exp();
+            let h_e = c_p * te + g * z + l * qe;
+            h_p = h_e + (h_p - h_e) * mix;
+            q_t = qe + (q_t - qe) * mix;
+            // Saturated where its water passes saturation at its energy's dry temperature: the liquid–ice static energy
+            // `c_p·T + g·z + L_v·q_v − L_f·f_ice(T)·q_c` held, Newton's steps from the last (the slope by a hundredth of a
+            // kelvin).
+            let dry = (h_p - g * z - l * q_t) / c_p;
+            let q_v = if q_t > saturated_mixed(dry, pe, eps) {
+                let lf = Gf::from_f64(FUSION_J_KG);
+                let energy = |t: Gf| {
+                    let qv = saturated_mixed(t, pe, eps).lesser(q_t);
+                    c_p * t + l * qv - lf * ice_share(t) * (q_t - qv) - (h_p - g * z)
+                };
+                let dt = Gf::from_f64(0.01);
+                for _ in 0..6 {
+                    let e0 = energy(t_p);
+                    let slope = (energy(t_p + dt) - e0) / dt;
+                    t_p -= e0 / slope;
+                }
+                saturated_mixed(t_p, pe, eps).lesser(q_t)
+            } else {
+                t_p = dry;
+                q_t
+            };
+            let q_l = (q_t - q_v).greater(Gf::ZERO);
+            let tv_p = t_p * (Gf::ONE + Gf::from_f64(0.61) * q_v - q_l);
+            let tv_e = te * (Gf::ONE + Gf::from_f64(0.61) * qe);
+            let b = g * (tv_p - tv_e) / tv_e;
+            w2 += Gf::TWO * (b - self.eta / tau * w) * step;
+            if w2 <= Gf::ZERO {
+                return z;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn earthlike() -> BodyAir {
+        let g = Gf::from_f64(9.81);
+        let r_d = Gf::from_f64(287.04);
+        let c_p = Gf::from_f64(3.5) * r_d;
+        BodyAir {
+            g,
+            r_d,
+            c_p,
+            lapse_k_m: Gf::from_f64(0.666) * g / c_p,
+            p_sea_pa: Gf::from_f64(101_325.0),
+            cooling_k_s: Gf::from_f64(0.8 / 86_400.0),
+        }
+    }
+
+    fn sea(divergence: f64, available: f64, evaporation: f64) -> CellAir {
+        CellAir {
+            t_sea_k: Gf::from_f64(298.0),
+            ground_m: Gf::ZERO,
+            rh: Gf::from_f64(0.8),
+            available_w_m2: Gf::from_f64(available),
+            evaporation: Gf::from_f64(evaporation),
+            land_evaporation: Gf::from_f64(evaporation),
+            rh_free: Gf::from_f64(0.7),
+            wind_m_s: Gf::from_f64(7.0),
+            divergence: Gf::from_f64(divergence),
+            sea: Gf::ONE,
+            cover: Gf::from_f64(0.3),
+            sunlit_w_m2: Gf::from_f64(180.0),
+            noon: Gf::from_f64(2.5),
+        }
+    }
+
+    /// ★ THE DAY'S NOON OVER ITS MEAN: at the equinox on the equator the sun's sine peaks at one against a mean of 1/π (π);
+    /// a polar night has no noon (one).
+    #[test]
+    fn the_noon_is_the_suns_own_peak_over_its_mean() {
+        let at_equinox = noon_factor(Gf::ZERO, Gf::ONE, Gf::ZERO, Gf::ONE).to_f64();
+        assert!(
+            (at_equinox - std::f64::consts::PI).abs() < 1.0e-9,
+            "{at_equinox}"
+        );
+        let (s, c) = (Gf::from_f64(0.9), Gf::from_f64((1.0f64 - 0.81).sqrt()));
+        let (sd, cd) = (Gf::from_f64(-0.5), Gf::from_f64(0.75f64.sqrt()));
+        assert_eq!(noon_factor(s, c, sd, cd), Gf::ONE);
+    }
+
+    /// ★ THE LAND'S DAY RAISES ITS THERMALS: the same air over land with the noon's surplus stands a cloud no lower than at
+    /// the day's mean; ice forms past the melting point and is whole past the homogeneous freezing point.
+    #[test]
+    fn the_lands_day_and_the_ice_feed_the_clouds() {
+        let land = |noon: f64| CellAir {
+            sea: Gf::ZERO,
+            noon: Gf::from_f64(noon),
+            ..sea(-2.0e-6, 120.0, 2.0e-5)
+        };
+        let mean = cloud_column(&earthlike(), &land(1.0));
+        let noon = cloud_column(&earthlike(), &land(2.5));
+        assert!(noon.depth_m >= mean.depth_m, "{noon:?} {mean:?}");
+        assert_eq!(ice_share(Gf::from_f64(280.0)), Gf::ZERO);
+        assert_eq!(ice_share(Gf::from_f64(220.0)), Gf::ONE);
+        assert!((ice_share(Gf::from_f64(253.15)).to_f64() - 0.5).abs() < 1.0e-9);
+        // A day that evaporates past its available energy, and a night's: the fraction's own ends.
+        let wet = cloud_column(
+            &earthlike(),
+            &CellAir {
+                evaporation: Gf::from_f64(1.0e-4),
+                ..land(2.5)
+            },
+        );
+        let night = cloud_column(
+            &earthlike(),
+            &CellAir {
+                available_w_m2: Gf::from_f64(-20.0),
+                ..land(2.5)
+            },
+        );
+        assert!(wet.depth_m >= Gf::ZERO && night.depth_m >= Gf::ZERO);
+    }
+
+    /// ★ THE TAIL'S SPREAD: half a standard normal past its median keeps √(1 − 2/π) of the spread; a tenth past its quantile
+    /// about 0.41; none and all at the ends.
+    #[test]
+    fn the_tails_spread_is_the_truncated_gaussians() {
+        let half = tail_spread(Gf::HALF).to_f64();
+        assert!(
+            (half - (1.0 - 2.0 / std::f64::consts::PI).sqrt()).abs() < 1.0e-6,
+            "{half}"
+        );
+        let tenth = tail_spread(Gf::from_f64(0.1)).to_f64();
+        assert!((tenth - 0.4127).abs() < 2.0e-3, "{tenth}");
+        let thin = tail_spread(Gf::from_f64(0.01)).to_f64();
+        assert!(thin > 0.2 && thin < 0.35, "{thin}");
+        let full = tail_spread(Gf::from_f64(0.99)).to_f64();
+        assert!(full > 0.8 && full < 1.0, "{full}");
+        assert_eq!(tail_spread(Gf::ZERO), Gf::ZERO);
+        assert_eq!(tail_spread(Gf::ONE), Gf::ONE);
+    }
+
+    /// ★ THE CAPPED LAYER: sinking air whose mixed layer passes its condensation level holds a cloud from that level to the
+    /// inversion, its top flat, its bases spread by the humidity jump over the layer.
+    #[test]
+    fn a_capped_layer_holds_a_flat_topped_cloud_with_spread_bases() {
+        let c = cloud_column(&earthlike(), &sea(2.0e-6, 200.0, 4.0e-5));
+        assert!(
+            c.depth_m.to_f64() > 50.0 && c.depth_m.to_f64() < 3_000.0,
+            "{c:?}"
+        );
+        assert_eq!(c.top_spread_m, Gf::ZERO);
+        assert!(
+            c.spread_m.to_f64() > 1.0 && c.spread_m.to_f64() < 1_000.0,
+            "{c:?}"
+        );
+    }
+
+    /// ★ THE RISING AIR: a parcel lifted from the condensation level rises to where its buoyancy and its mixing end; a moister
+    /// parcel rises no lower; the bases spread.
+    #[test]
+    fn rising_air_lifts_an_entraining_parcel_and_a_moister_one_rises_higher() {
+        let c = cloud_column(&earthlike(), &sea(-2.0e-6, 200.0, 4.0e-5));
+        assert!(
+            c.depth_m.to_f64() >= STEP_M && c.depth_m.to_f64() < 20_000.0,
+            "{c:?}"
+        );
+        assert!(c.top_spread_m >= Gf::ZERO, "{c:?}");
+        assert!(c.spread_m > Gf::ZERO, "{c:?}");
+        // The land's mixing (SCMS's η) stops the same parcel no higher than the sea's.
+        let air = earthlike();
+        let parcel = |eta: f64| Parcel {
+            air: &air,
+            t: Gf::from_f64(298.0),
+            p: Gf::from_f64(101_325.0),
+            q: Gf::from_f64(0.016),
+            rh: Gf::from_f64(0.8),
+            z_ml: Gf::from_f64(600.0),
+            top_m: Gf::from_f64(1_800.0),
+            q_top: Gf::from_f64(0.006),
+            rh_free: Gf::from_f64(0.7),
+            flux: Gf::from_f64(0.05),
+            eta: Gf::from_f64(eta),
+        };
+        assert!(parcel(ETA_LAND).top(Gf::ZERO) <= parcel(ETA_SEA).top(Gf::ZERO));
+    }
+
+    /// ★ A COOLED SURFACE (no buoyancy flux) lifts no thermals: the bases do not spread, the parcel starts at rest.
+    #[test]
+    fn a_cooled_surface_spreads_no_bases() {
+        let c = cloud_column(&earthlike(), &sea(2.0e-6, -50.0, 0.0));
+        assert_eq!(c.spread_m, Gf::ZERO);
+        assert_eq!(c.top_spread_m, Gf::ZERO);
+        assert!(c.depth_m >= Gf::ZERO);
+    }
+
+    /// ★ A SINKING LAYER UNDER ITS CONDENSATION LEVEL (a weak flux) is lifted air; a body with no cooling caps nothing.
+    #[test]
+    fn a_shallow_sinking_layer_and_a_body_without_cooling_lift_their_clouds() {
+        let shallow = cloud_column(&earthlike(), &sea(2.0e-6, 30.0, 1.0e-5));
+        assert!(shallow.depth_m >= Gf::ZERO);
+        let air = BodyAir {
+            cooling_k_s: Gf::ZERO,
+            ..earthlike()
+        };
+        let c = cloud_column(&air, &sea(2.0e-6, 200.0, 4.0e-5));
+        assert!(c.depth_m >= Gf::ZERO);
+        // A drier free troposphere entrains the parcel to a lower top.
+        let dry = cloud_column(
+            &earthlike(),
+            &CellAir {
+                rh_free: Gf::from_f64(0.2),
+                ..sea(-2.0e-6, 200.0, 4.0e-5)
+            },
+        );
+        let moist = cloud_column(&earthlike(), &sea(-2.0e-6, 200.0, 4.0e-5));
+        assert!(dry.depth_m <= moist.depth_m, "{dry:?} {moist:?}");
+    }
+
+    /// ★ A PARCEL IN AN ABSOLUTELY UNSTABLE COLUMN rises until its environment's temperature leaves the scale: the loop ends,
+    /// and no stratification spreads its bases; a body with no lapse stands no cloud.
+    #[test]
+    fn a_parcel_in_an_unbounded_warm_column_ends_at_the_scales_floor() {
+        let air = BodyAir {
+            lapse_k_m: Gf::from_f64(0.03),
+            ..earthlike()
+        };
+        let c = cloud_column(
+            &air,
+            &CellAir {
+                rh: Gf::ONE,
+                ..sea(-2.0e-6, 400.0, 1.0e-4)
+            },
+        );
+        assert!(c.depth_m >= Gf::ZERO, "{c:?}");
+        assert_eq!(c.spread_m, Gf::ZERO);
+        let none = BodyAir {
+            lapse_k_m: Gf::ZERO,
+            ..earthlike()
+        };
+        let c = cloud_column(&none, &sea(-2.0e-6, 200.0, 4.0e-5));
+        assert_eq!(c.depth_m, Gf::ZERO);
+    }
+}

@@ -619,6 +619,9 @@ pub(crate) const ATTRIBUTE_DETAIL: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderDetail", 0x5741_001E, VertexFormat::Uint16x4);
 const DETAIL_SHADER_LOCATION: u32 = 17;
 const DETAIL_SHADER_DEF: &str = "DETAIL_MAP";
+/// The shading's diagnostic switch and its define (`VD_TERRAIN_DEBUG=1`).
+const TERRAIN_DEBUG_ENV: &str = "VD_TERRAIN_DEBUG";
+const TERRAIN_DEBUG_SHADER_DEF: &str = "TERRAIN_DEBUG";
 const LIGHT_CASTER_SHADER_DEF: &str = "LIGHT_CASTER";
 const LIGHT_CASTER_ENV: &str = "VD_TERRAIN_LIGHT_CASTER";
 /// ★ THE MOTION'S CONTROL (the temporal path's T1, the design's control 1): `VD_MOTION_CONTROL=engine`
@@ -921,6 +924,14 @@ fn ground_vertex_layout(
             .vertex
             .shader_defs
             .push(MOTION_CONTROL_SHADER_DEF.into());
+    }
+    // ★ THE SHADING'S DIAGNOSTIC (2026-10-30, the black pieces from 1 500 km): `VD_TERRAIN_DEBUG=1` paints a fragment whose
+    // normal is not a number magenta, whose paint is not a number yellow and whose paint is black cyan, glowing, so the
+    // picture says which of them a black piece is. A measurement's switch.
+    if std::env::var(TERRAIN_DEBUG_ENV).as_deref() == Ok("1")
+        && let Some(fragment) = descriptor.fragment.as_mut()
+    {
+        fragment.shader_defs.push(TERRAIN_DEBUG_SHADER_DEF.into());
     }
     descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
     Ok(())

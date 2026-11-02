@@ -3397,8 +3397,8 @@ pub struct ChunkCounters {
     /// A surface statement whose frame carries no seed, or whose radius the ladder refuses.
     pub no_body: u64,
     /// ★ A surface statement with NO CHARTER (slice 8b stage 1): the realm states it is seed-shaped
-    /// and states none of its physical facts, so the lane refuses THIS realm's ground and counts it.
-    /// One realm's ground is missing; the world stands.
+    /// and none of its physical facts reached the client yet, so the lane builds no ground for it
+    /// until its charter lands (counted once a wait). One realm's ground waits; the world stands.
     pub no_charter: u64,
     /// Surface statements accepted WITH a charter in hand — the presence counter beside the
     /// refusal, so "nobody ships a charter" and "everybody does" are two different readings.
@@ -3468,6 +3468,8 @@ pub struct ChunkLane {
     charters: BTreeMap<RealmId, vd_core::look::BodyCharter>,
     /// Realms whose surface statement was refused: counted ONCE, never re-read each frame.
     refused: BTreeSet<RealmId>,
+    /// ★ Realms whose surface came without its charter and waits for it (ruling B140): counted once, read again each frame.
+    charterless: BTreeSet<RealmId>,
     /// ★ THE ARTIFACTS the realms shipped (slice 8c stage C4c), by pointer, refreshed when the
     /// book's epoch for a realm changes.
     artifacts: BTreeMap<RealmId, Arc<ArtifactCache>>,
@@ -3539,6 +3541,7 @@ impl ChunkLane {
             snow_lines: BTreeMap::new(),
             season_steps: BTreeMap::new(),
             refused: BTreeSet::new(),
+            charterless: BTreeSet::new(),
             artifacts: BTreeMap::new(),
             expected: BTreeMap::new(),
             resident: BTreeSet::new(),
@@ -3681,15 +3684,18 @@ impl ChunkLane {
 
     /// State a realm's surface: its statement, its CHARTER and its look. The body is built from the
     /// seed in the statement's frame and the look shell's radius. A statement with a foreign recipe
-    /// tag, NO CHARTER, a frame without a seed, or a radius the ladder refuses is counted and the
-    /// realm gets no body. Stating the same surface twice keeps the body; a refused realm is counted
-    /// once and then ignored until it is forgotten (a refusal used to be re-counted and the body
-    /// re-derived on every frame — the refuter's finding).
+    /// tag, a frame without a seed, or a radius the ladder refuses is counted and the realm gets no
+    /// body. Stating the same surface twice keeps the body; a refused realm is counted once and then
+    /// ignored until it is forgotten (a refusal used to be re-counted and the body re-derived on every
+    /// frame — the refuter's finding).
     ///
-    /// ★ THE CHARTER IS REQUIRED (slice 8b §4.1/§4.2 rule 3). A shard that cannot derive its charter
-    /// states no surface, so in the shipped path the two always arrive together. A surface that
-    /// arrives alone is a fault, and the lane says so with a counter instead of inventing a gravity.
-    /// The charter is HELD, not yet read: stage 3 is where the relief law takes it.
+    /// ★ THE CHARTER IS REQUIRED (slice 8b §4.1/§4.2 rule 3): no body is built from numbers nobody
+    /// authored, and the lane counts the surface that came without one. ★ IT WAITS, NEVER REFUSES
+    /// (2026-10-31): since ruling B140 the charter is the PARENT's statement, which the gateway splices
+    /// into the realm's own look once it holds it (`vd_connection_plane::window::composed_look`), so at
+    /// a login the realm's surface may land a few frames before its charter. MEASURED: refused for
+    /// good, the home planet was never drawn in three logins of four at the 1 500 km stand. The
+    /// surface without its charter is counted once and read again each frame until the charter lands.
     pub fn state_surface(
         &mut self,
         realm: RealmId,
@@ -3700,17 +3706,17 @@ impl ChunkLane {
         if self.bodies.contains_key(&realm) | self.refused.contains(&realm) {
             return;
         }
+        let Some(charter) = charter else {
+            self.counters.no_charter += u64::from(self.charterless.insert(realm));
+            return;
+        };
+        self.charterless.remove(&realm);
         self.changed(realm, 1);
         if surface.generator != self.declared {
             self.counters.foreign_generator += 1;
             self.refused.insert(realm);
             return;
         }
-        let Some(charter) = charter else {
-            self.counters.no_charter += 1;
-            self.refused.insert(realm);
-            return;
-        };
         // ★ THE CLIENT BUILDS THE BODY FROM THE SAME INTEGERS THE SHARD USED (slice 8b stage 3).
         // The two words come off the realm's own charter, not off anything the client derives, so
         // the client's chunks equal the shard's byte for byte and the no-drift gate stays a
@@ -3749,6 +3755,12 @@ impl ChunkLane {
         self.bodies.get(&realm)
     }
 
+    /// Whether a realm stated its surface and waits for its charter (no body yet; [`Self::state_surface`]).
+    #[must_use]
+    pub fn waits_for_charter(&self, realm: RealmId) -> bool {
+        self.charterless.contains(&realm)
+    }
+
     /// Forget a realm: its body, its artifact and every chunk of it.
     pub fn forget(&mut self, realm: RealmId) {
         self.changed(realm, 1);
@@ -3756,6 +3768,7 @@ impl ChunkLane {
         self.charters.remove(&realm);
         self.snow_lines.remove(&realm);
         self.refused.remove(&realm);
+        self.charterless.remove(&realm);
         self.artifacts.remove(&realm);
         self.expected.remove(&realm);
         self.drop_chunks(realm);
@@ -4894,6 +4907,11 @@ mod tests {
             cover: Vec::new(),
             season_east_cms: Vec::new(),
             season_north_cms: Vec::new(),
+            synoptic_m: 0,
+            season_base_m: Vec::new(),
+            season_spread_m: Vec::new(),
+            season_depth_m: Vec::new(),
+            season_top_spread_m: Vec::new(),
         }
     }
 
@@ -6132,27 +6150,35 @@ mod tests {
         );
     }
 
-    /// ★ G-REFUSE (slice 8b stage 1): a realm that states a surface and NO CHARTER is refused, and
+    /// ★ G-REFUSE (slice 8b stage 1): a realm that states a surface and NO CHARTER gets no body, and
     /// the counter says so. The observed-failing control of the A1 crossing — without it a client
-    /// would build a planet from numbers nobody authored.
+    /// would build a planet from numbers nobody authored. ★ AND IT WAITS (2026-10-31, ruling B140): the
+    /// charter is the parent's statement and may land frames after the surface, so the body is built
+    /// the frame it does — no forgetting needed.
     #[test]
-    fn a_surface_without_a_charter_is_refused_and_counted() {
+    fn a_surface_without_a_charter_waits_for_it_and_is_counted() {
         let mut lane = lane();
         lane.state_surface(planet(), &surface(77), None, &look());
-        assert_eq!(lane.counters().no_charter, 1, "the refusal is counted");
+        assert_eq!(lane.counters().no_charter, 1, "the wait is counted");
+        assert!(lane.waits_for_charter(planet()));
         assert!(lane.body(planet()).is_none(), "no body is built");
         assert!(lane.charter(planet()).is_none());
-        // Counted ONCE: a refused realm is ignored until it is forgotten.
+        // Counted ONCE a wait.
         lane.state_surface(planet(), &surface(77), None, &look());
         assert_eq!(lane.counters().no_charter, 1);
         assert_eq!(lane.counters().charters_held, 0);
-        // Forgotten, then stated WITH a charter: the body is built and the charter is held.
-        lane.forget(planet());
+        // The charter lands: the body is built and the charter is held.
         lane.state_surface(planet(), &surface(77), Some(&charter()), &look());
         assert_eq!(lane.body(planet()).map(|b| **b), Some(home_planet()));
         assert_eq!(lane.charter(planet()), Some(&charter()));
+        assert!(!lane.waits_for_charter(planet()));
         assert_eq!(lane.counters().charters_held, 1);
         assert_eq!(lane.counters().no_charter, 1);
+        // Forgotten, then stated alone again: a new wait, counted again.
+        lane.forget(planet());
+        lane.state_surface(planet(), &surface(77), None, &look());
+        assert_eq!(lane.counters().no_charter, 2);
+        assert!(lane.body(planet()).is_none());
     }
 
     /// A synthetic box of rung `rung`: rock (gap −20) under the layer `ground`, air (gap 20) over

@@ -9,12 +9,18 @@
 //! passes over.
 //!
 //! **What is read back, and when.** When a realm's head names an artifact the disk holds, its own parts (the pyramid, the
-//! tiles, the coast, the wind, the lakes) follow the head at once: the gateway serves them whole to every session that
+//! tiles, the coast, the lakes) follow the head at once: the gateway serves them whole to every session that
 //! draws the realm. Its FINE TILES are read BY NEED, never all at once: the renderer states where its eyes stand on each
 //! body (`vd_client::artifact_book::FineEye`), the cache names the tiles those eyes read by the one call the gateway and
 //! the realm's shard make (`vd_terrain::artifact::fine_needs_of_head`: the 128 m ring first, then the 16 m level, each the
 //! nearest first) and reads, within [`READ_BYTES_A_STEP`] a step, the records that bring each named tile to its level —
 //! so a body visited once and seen far away later costs its far copies, not the whole of what the disk keeps for it.
+//!
+//! **The climate record is never kept** (2026-11-01, ruling B162): the planet's shard computes it from the stored world and
+//! its laws, so a new law gives a new record under the SAME artifact's digest — kept by its bytes, every version's parts sat
+//! in one directory and came back together at a head; a reader of the new version refused the old bytes and, its parts
+//! already in, drew the clouds with no record (MEASURED: the record's version 8 never reached the client). It is a few
+//! megabytes the wire brings at every login; parts of it kept by an older client are not read back either.
 //!
 //! **What is kept, and how.** One directory per artifact: its digest and the two fine levels' input words
 //! (`vd_terrain::fine::tile::input_word_of`), so a new world version, or a new version of the fine tiles' law, names a
@@ -237,6 +243,9 @@ impl DiskCache {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(dir.join(name)) {
+                if is_climate_record(&bytes) {
+                    continue;
+                }
                 self.counts.parts_read += 1;
                 self.counts.read_bytes += bytes.len() as u64;
                 parts.push(bytes);
@@ -523,16 +532,23 @@ fn part_name(bytes: &[u8]) -> String {
     )
 }
 
-/// The realm an artifact part (not its head, not a fine part) belongs to.
+/// The realm an artifact part the cache keeps (not its head, not a fine part, not the climate record) belongs to.
 fn realm_of(msg: &BulkMsg) -> Option<RealmId> {
     match msg {
         BulkMsg::ArtifactPyramid { realm, .. }
         | BulkMsg::ArtifactTile { realm, .. }
         | BulkMsg::ArtifactCoast { realm, .. }
-        | BulkMsg::ArtifactWind { realm, .. }
         | BulkMsg::ArtifactLakes { realm, .. } => Some(*realm),
         _ => None,
     }
+}
+
+/// Whether a kept part's bytes are the climate record's (never read back: the module's note).
+fn is_climate_record(bytes: &[u8]) -> bool {
+    matches!(
+        postcard::from_bytes::<BulkMsg>(bytes),
+        Ok(BulkMsg::ArtifactWind { .. })
+    )
 }
 
 /// The finished files of a directory (never a temporary one), by name.
@@ -694,6 +710,31 @@ mod tests {
             (4, 0, 0)
         );
         pyramid
+    }
+
+    /// ★ THE CLIMATE RECORD IS NEVER KEPT (ruling B162): a wind part passing a named head writes nothing, and a wind part an
+    /// older client left in the artifact's directory is not read back with the head — the pyramid alone comes back.
+    #[test]
+    fn the_climate_record_is_neither_kept_nor_read_back() {
+        let root = temp_root("wind");
+        let pyramid = first_run(&root);
+        let wind = postcard::to_allocvec(&BulkMsg::ArtifactWind {
+            realm: R,
+            part: 0,
+            parts: 1,
+            bytes: vec![8, 0, 0, 0],
+        })
+        .expect("encode");
+        let mut cache = DiskCache::open(&root, 64).expect("a cache");
+        assert_eq!(cache.pass(&head(R, [1, 2])), vec![pyramid.clone()]);
+        let written = cache.counts().written;
+        assert!(cache.pass(&wind).is_empty());
+        assert_eq!(cache.counts().written, written, "the wind is not kept");
+        // An older client's wind part in the directory.
+        let dir = root.join(dir_name([1, 2]));
+        std::fs::write(dir.join(part_name(&wind)), &wind).expect("an old part");
+        let mut next = DiskCache::open(&root, 64).expect("a cache");
+        assert_eq!(next.pass(&head(R, [1, 2])), vec![pyramid]);
     }
 
     /// ★ THE HEAD BRINGS THE ARTIFACT'S PARTS, THE NEEDS BRING THE FINE RECORDS: the next run's head returns the pyramid

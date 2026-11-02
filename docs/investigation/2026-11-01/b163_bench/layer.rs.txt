@@ -1,0 +1,573 @@
+//! ★ THE BOUNDARY LAYER (ruling B163, 2026-11-01; the owner: "Yes please, fix it … all laws should be applicable to any other
+//! planets/moons"; `docs/investigation/2026-11-01/cloud_heights_by_law.md` §5d): per climate cell and season, the layer of air
+//! the surface mixes, what leaves it through its top, the sea's evaporation into it, and the humidities of the layer and of the
+//! free troposphere over it — ONE law the climate's water and the clouds' heights both read:
+//!
+//! - THE LAYER (Lilly 1968): the surface's buoyancy flux `F = H/(ρ c_p) + 0.61·T·E/ρ`, the sensible heat the available energy
+//!   less the latent; where the air sinks (the surface wind's divergence) and the layer's top, `z_i = 0.2·F/Q_r` (the
+//!   entrainment ratio over the free troposphere's radiative cooling), passes the condensation level, the layer is CAPPED there
+//!   (a stratocumulus fills it, its air well mixed).
+//! - ELSEWHERE THE CUMULUS-TOPPED LAYER (Betts 1985's mixing line; Betts & Ridgway 1989, as restated by Stevens 2006 eqs.
+//!   42–44): the subcloud layer to its air's condensation level, over it the cumulus layer to the inversion, its air on the
+//!   mixing line between the subcloud air and the free troposphere's just over the inversion, its temperature on the climate's
+//!   lapse. THE INVERSION'S HEIGHT BY THE LAYER'S ENERGY: the whole layer's moist static energy in steady state — the surface's
+//!   fluxes in, the free troposphere's air entering, the radiation out — gives the cumulus layer's depth `2·H/(ρ·c_p·Q_r)` (the
+//!   latent heat drops out: what the sea evaporates leaves as the entering air's deficit).
+//! - WHAT ENTERS THROUGH THE TOP: the clear air sinking at the radiative balance's `Q_r/γ` (`γ = Γ_d − Γ`; between the clouds
+//!   the air sinks so wherever the climate's net air rises or sinks — the weak temperature gradient; the net is the column's own
+//!   water and rain). The layer's water over the entering air is `E/(ρ·w_s·(1 − φ))` at the surface, `φ` half the cumulus
+//!   layer's share of the layer's mass (the mixing line's mean).
+//! - THE SEA'S EVAPORATION, TWO RESISTANCES IN SERIES (Betts 1976; McNaughton & Spriggs 1986; Betts & Ridgway 1989): the
+//!   surface layer's bulk law `E = ρ·C_E·U·(q*_s − q)` and the layer's budget `q = q_+ + E/(ρ·w_e)` — the evaporation the
+//!   sea's saturation less the air entering from above, over the surface's resistance and the top's. `C_E` by the neutral log
+//!   law `κ²/(ln(z/z_0m)·ln(z/z_0q))` at the wind's 10 m, the sea's roughness by Charnock's law `z_0m = α·u*²/g + 0.11·ν/u*`
+//!   (Smith 1988; `α = 0.011`, the body's own gravity, the air's own viscosity by Sutherland's law), the vapour's by
+//!   Brutsaert 1982 `z_0q = z_0m·exp(2 − 2.46·Re*^¼)`; the wind with the thermals' gusts `U = √(u² + (1.2·w*)²)` (Beljaars
+//!   1995, Godfrey & Beljaars 1991). The neutral stability (no Monin–Obukhov correction) and the sea's surface at the air's
+//!   temperature are stated simplifications.
+//! - THE HUMIDITIES: the free troposphere at ONE relative humidity over the layer (Romps 2014's solution under one lapse), the
+//!   column holding the climate's own water (the layer's on its mixing line, `W*_free` the saturated column over it by the
+//!   climate's own `e_s·H₀/(R_v·T)`); with the budget both close: `RH_free = (W − m·E/(ρ w_s))/(m·q*_+ + W*_free)`,
+//!   `q = RH_free·q*_+ + E/(ρ w_s (1 − φ))`, `m` the layer's mass. Over land the layer takes the land's own evaporation (its water's law, Turc–
+//!   Pike's); the sea's then follows from the column. A layer nothing enters saturates (it evaporates nothing more).
+//!
+//! The climate's water reads the sea's evaporation as `A − B·W` (it falls as the column fills) on its solve's diagonal, and the
+//! energy balance reads the layer's relative humidity; the clouds read the same law at the day's height.
+//!
+//! **Example.** A warm trade-wind sea at 299 K under air sinking at 2 mm/s, a 7 m/s wind (`C_E ≈ 1.1·10⁻³`): the surface's
+//! resistance 130 s/m, the top's some 450 s/m, the free troposphere at 40 % over the layer — the sea evaporates about 3 mm a day
+//! and its air stands near 80 % humid, its clouds' bases some 500 m up.
+
+use super::condensation::condensation_level_m;
+use crate::climate::saturation_vapour_pa;
+use crate::gf::Gf;
+
+/// The entrainment ratio: the buoyancy flux down through the layer's top over the surface's (Lilly 1968; Tennekes 1973).
+pub const ENTRAINMENT_RATIO: f64 = 0.2;
+/// The cumulus' mass flux through their base over the thermals' velocity (Grant 2001, QJRMS 127, 407: LES of Earth's trade
+/// cumulus): the transition layer's jump at the clouds' base, `E/(ρ·M)`, the bases' spread reads.
+pub const MASS_FLUX_SHARE: f64 = 0.03;
+/// Von Kármán's constant.
+pub const KARMAN: f64 = 0.4;
+/// Charnock's constant of the sea's roughness (Smith 1988, the open sea's moderate winds).
+pub const CHARNOCK: f64 = 0.011;
+/// The smooth flow's roughness over the viscous length (Smith 1988).
+pub const SMOOTH_SHARE: f64 = 0.11;
+/// The gusts' share of the thermals' velocity (Beljaars 1995).
+pub const GUSTINESS: f64 = 1.2;
+/// The height the climate's surface wind stands at, m (the bulk law's reference).
+pub const WIND_HEIGHT_M: f64 = 10.0;
+/// Sutherland's law for the air's dynamic viscosity, `μ = b·T^1.5/(T + S)` (dry air's constants).
+const SUTHERLAND_B: f64 = 1.458e-6;
+const SUTHERLAND_S_K: f64 = 110.4;
+/// The latent heat of vaporisation (the climate's), J/kg, and the vapour's gas constant, J/kg/K.
+const L_J_KG: f64 = super::balance::LATENT_J_KG;
+const R_V: f64 = super::vapour::R_VAPOUR;
+
+/// ★ THE BODY'S AIR the layer reads: gravity, the dry air's gas constant and heat capacity, the climate's lapse, the sea-level
+/// pressure and the free troposphere's radiative cooling.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BodyAir {
+    pub g: Gf,
+    pub r_d: Gf,
+    pub c_p: Gf,
+    pub lapse_k_m: Gf,
+    pub p_sea_pa: Gf,
+    /// The free troposphere's radiative cooling, K/s: the surface's turbulent fluxes on the body's mean heat it at the rate
+    /// it radiates (energy conserved), `Q_r = (s_sw − s_lw)·kept̄·g/(c_p·p_s)` by the evaporation law's surface shares.
+    pub cooling_k_s: Gf,
+}
+
+impl BodyAir {
+    /// The body's air from its facts and words, the body's global annual mean of the kept sunlight `kept_mean`, W/m².
+    #[must_use]
+    pub fn of(
+        body: &crate::BodyDefinition,
+        words: &crate::solve::SolveWords,
+        kept_mean: Gf,
+    ) -> BodyAir {
+        let g = Gf::from_i64(i64::from(body.facts().gravity_mm_s2)) / Gf::from_i64(1_000);
+        let mu = Gf::from_i64(i64::from(words.mu_q8.unwrap_or(0)))
+            * Gf::from_f64(crate::climate::MU_Q8_KG_MOL);
+        let r_d =
+            Gf::from_f64(crate::climate::GAS_CONSTANT_J_MOL_K) / mu.greater(Gf::from_f64(1.0e-9));
+        let c_p = Gf::from_f64(3.5) * r_d;
+        let p_sea = super::balance::balance_words(body, words).p_surf_pa;
+        let available =
+            Gf::from_f64(super::vapour::SURFACE_SW_SHARE - super::vapour::SURFACE_LW_SHARE)
+                * kept_mean;
+        BodyAir {
+            g,
+            r_d,
+            c_p,
+            lapse_k_m: crate::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8),
+            p_sea_pa: p_sea,
+            cooling_k_s: available * g / (c_p * p_sea.greater(Gf::ONE)),
+        }
+    }
+}
+
+/// ★ ONE CELL'S SEASON the layer reads: the surface air's temperature at the sea's level, K, and the ground's height, m; the
+/// wind's speed, m/s, and its divergence, 1/s; the sea's share; the available energy, W/m²; and the surface's evaporation,
+/// kg/m²/s, and its air's relative humidity the layer stands on (the last pass's).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LayerCell {
+    pub t_sea_k: Gf,
+    pub ground_m: Gf,
+    pub wind_m_s: Gf,
+    pub divergence: Gf,
+    pub sea: Gf,
+    pub available_w_m2: Gf,
+    pub evaporation: Gf,
+    pub rh: Gf,
+}
+
+/// ★ THE LAYER of one cell's season ([`layer`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Layer {
+    /// The surface air at the ground: temperature, K, pressure, Pa, density, kg/m³.
+    pub t_k: Gf,
+    pub p_pa: Gf,
+    pub rho: Gf,
+    /// The surface's buoyancy flux, m·K/s, the thermals' velocity, m/s.
+    pub flux: Gf,
+    pub w_star: Gf,
+    /// The condensation level of the layer's air over the ground, m.
+    pub z_lcl: Gf,
+    /// Whether the layer is capped under a stratocumulus, its top (the inversion), m, and the inversion's temperature jump, K.
+    pub capped: bool,
+    pub depth_m: Gf,
+    pub jump_k: Gf,
+    /// The entering air's speed the surface's air reads, `w_s·(1 − φ)`, m/s (nought: the layer saturates), and the cumulus'
+    /// mass flux at their base, m/s (nought under a stratocumulus).
+    pub entering: Gf,
+    pub venting: Gf,
+    /// The layer's mass and its water's share over the entering air's (`m·(1 − φ)`), kg/m², the saturation specific humidity
+    /// just over the inversion, and the saturated column over it, kg/m².
+    pub mass: Gf,
+    pub wet_mass: Gf,
+    pub q_top_sat: Gf,
+    pub free_sat: Gf,
+    /// The sea's surface: its saturation specific humidity, and the bulk law's conductance `C_E·U`, m/s (nought for no sea
+    /// to evaporate: a frozen sea, no wind and no thermals).
+    pub q_sea_sat: Gf,
+    pub transfer: Gf,
+}
+
+/// ★ THE HUMIDITIES a layer holds under a column: the surface air's relative humidity, the free troposphere's, and the layer's
+/// specific humidity.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Humidity {
+    pub rh_surface: Gf,
+    pub rh_free: Gf,
+    pub q: Gf,
+}
+
+/// The specific humidity of a vapour pressure `e_pa` in air at `p_pa`.
+fn specific(e_pa: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    eps * e_pa / (p_pa - (Gf::ONE - eps) * e_pa)
+}
+
+/// The saturation specific humidity at `t_k` and `p_pa` (the climate's saturation; the vapour's pressure held under half the
+/// air's).
+fn saturated(t_k: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    specific(saturation_vapour_pa(t_k).lesser(Gf::HALF * p_pa), p_pa, eps)
+}
+
+/// The vapour's pressure of air at `p_pa` holding `q`.
+fn vapour_pa(q: Gf, p_pa: Gf, eps: Gf) -> Gf {
+    q * p_pa / (eps + (Gf::ONE - eps) * q)
+}
+
+/// ★ THE BULK LAW'S CONDUCTANCE over the sea, `C_E·U`, m/s: the neutral log law at the wind's height over Charnock's and
+/// Brutsaert's roughness (the friction velocity by six fixed-point steps from a thirtieth of the wind), for air of density
+/// `rho` at `t_k` under gravity `g`, the wind `u` (gusts included).
+#[must_use]
+pub fn sea_conductance(u: Gf, rho: Gf, t_k: Gf, g: Gf) -> Gf {
+    if u <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    let kappa = Gf::from_f64(KARMAN);
+    let z = Gf::from_f64(WIND_HEIGHT_M);
+    let nu =
+        Gf::from_f64(SUTHERLAND_B) * t_k * t_k.sqrt() / (t_k + Gf::from_f64(SUTHERLAND_S_K)) / rho;
+    let roughness = |u_star: Gf| {
+        Gf::from_f64(CHARNOCK) * u_star * u_star / g + Gf::from_f64(SMOOTH_SHARE) * nu / u_star
+    };
+    let mut u_star = u / Gf::from_i64(30);
+    for _ in 0..6 {
+        u_star = kappa * u / (z / roughness(u_star)).ln();
+    }
+    let z0m = roughness(u_star);
+    let reynolds = u_star * z0m / nu;
+    let z0q = z0m * (Gf::TWO - Gf::from_f64(2.46) * reynolds.sqrt().sqrt()).exp();
+    kappa * kappa / ((z / z0m).ln() * (z / z0q).ln()) * u
+}
+
+/// ★ THE LAYER of one cell's season under the body's air ([`Layer`]).
+#[must_use]
+pub fn layer(air: &BodyAir, cell: &LayerCell) -> Layer {
+    let (g, r_d, c_p) = (air.g, air.r_d, air.c_p);
+    let l = Gf::from_f64(L_J_KG);
+    let eps = r_d / Gf::from_f64(R_V);
+    // No air or no lapse: no layer and no free troposphere over it.
+    if (air.lapse_k_m <= Gf::ZERO) | (air.p_sea_pa <= Gf::ZERO) {
+        return Layer::default();
+    }
+    let gamma_d = g / c_p;
+    let gamma = gamma_d - air.lapse_k_m;
+    let t = cell.t_sea_k - air.lapse_k_m * cell.ground_m;
+    let p = air.p_sea_pa * (-(g * cell.ground_m) / (r_d * Gf::HALF * (cell.t_sea_k + t))).exp();
+    let rh = cell.rh.clamp(Gf::from_f64(1.0e-3), Gf::ONE);
+    let q = specific(rh * saturation_vapour_pa(t).lesser(Gf::HALF * p), p, eps);
+    let rho = p / (r_d * t * (Gf::ONE + Gf::from_f64(0.61) * q));
+    let sensible = cell.available_w_m2 - l * cell.evaporation;
+    let flux = sensible / (rho * c_p) + Gf::from_f64(0.61) * t * cell.evaporation / rho;
+    let z_lcl = condensation_level_m(p, t, rh, g);
+    let cooling = air.cooling_k_s;
+    let sinks = cell.divergence > Gf::ZERO;
+    let z_i = if cooling > Gf::ZERO {
+        Gf::from_f64(ENTRAINMENT_RATIO) * flux / cooling
+    } else {
+        Gf::ZERO
+    };
+    let capped = sinks & (flux > Gf::ZERO) & (z_i > z_lcl);
+    // The clear air's subsidence over the layer by the radiative balance.
+    let w_s = if (cooling > Gf::ZERO) & (gamma > Gf::ZERO) {
+        cooling / gamma
+    } else {
+        Gf::ZERO
+    };
+    let dry = |z: Gf| -> (Gf, Gf) {
+        let tz = t - gamma_d * z;
+        (tz, p * (tz / t).powf(g / (r_d * gamma_d)))
+    };
+    // The layer's top and its pressure, the cumulus layer's mass share's half `φ`, the thermals' layer.
+    let (h, p_top, phi, thermals) = if capped {
+        (z_i, dry(z_i).1, Gf::ZERO, z_i)
+    } else {
+        let (t_lcl, p_lcl) = dry(z_lcl);
+        let cumulus = if (sensible > Gf::ZERO) & (cooling > Gf::ZERO) {
+            Gf::TWO * sensible / (rho * c_p * cooling)
+        } else {
+            Gf::ZERO
+        };
+        let t_top = (t_lcl - air.lapse_k_m * cumulus).greater(Gf::ONE);
+        let p_top = p_lcl * (t_top / t_lcl).powf(g / (r_d * air.lapse_k_m));
+        let phi = Gf::HALF * (p_lcl - p_top) / (p - p_top).greater(Gf::from_f64(1.0e-9));
+        (z_lcl + cumulus, p_top, phi, z_lcl)
+    };
+    let w_star = if flux > Gf::ZERO {
+        (g / t * flux * thermals).powf(Gf::ONE / Gf::from_i64(3))
+    } else {
+        Gf::ZERO
+    };
+    // The free troposphere just over the inversion stands on the climate's lapse from the ground.
+    let t_up = (t - air.lapse_k_m * h).greater(Gf::ONE);
+    let t_layer_top = if capped {
+        dry(z_i).0
+    } else {
+        dry(z_lcl).0 - air.lapse_k_m * (h - z_lcl)
+    };
+    let mass = (p - p_top) / g;
+    // The sea's surface: at the sea's level and the air's temperature; a frozen sea evaporates nothing (the phase rule).
+    let sea_frozen = cell.t_sea_k <= Gf::from_f64(super::vapour::SEA_FREEZING_K);
+    let gusts = Gf::from_f64(GUSTINESS) * w_star;
+    let u = (cell.wind_m_s * cell.wind_m_s + gusts * gusts).sqrt();
+    let rho_sea = air.p_sea_pa / (r_d * cell.t_sea_k);
+    Layer {
+        t_k: t,
+        p_pa: p,
+        rho,
+        flux,
+        w_star,
+        z_lcl,
+        capped,
+        depth_m: h,
+        jump_k: t_up - t_layer_top,
+        entering: w_s * (Gf::ONE - phi),
+        venting: if capped {
+            Gf::ZERO
+        } else {
+            Gf::from_f64(MASS_FLUX_SHARE) * w_star
+        },
+        mass,
+        wet_mass: mass * (Gf::ONE - phi),
+        q_top_sat: saturated(t_up, p_top, eps),
+        free_sat: saturation_vapour_pa(t_up) * t_up / (l * air.lapse_k_m),
+        q_sea_sat: saturated(cell.t_sea_k, air.p_sea_pa, eps),
+        transfer: if sea_frozen {
+            Gf::ZERO
+        } else {
+            sea_conductance(u, rho_sea, cell.t_sea_k, g)
+        },
+    }
+}
+
+impl Layer {
+    /// ★ THE SEA'S EVAPORATION per square metre of sea as `A − B·W` in the column's water `W` (kg/m²): the bulk law and the
+    /// layer's budget in series with the column's free troposphere, the cell's land giving `land_kg_m2_s` (its share `1 − sea`
+    /// of the cell) — `(A, B)`, kg/m²/s and 1/s; nought where nothing can carry vapour away.
+    #[must_use]
+    pub fn sea_law(&self, sea: Gf, land_kg_m2_s: Gf) -> (Gf, Gf) {
+        let s = self.mass * self.q_top_sat + self.free_sat;
+        if (self.entering <= Gf::ZERO) | (self.transfer <= Gf::ZERO) | (s <= Gf::ZERO) {
+            return (Gf::ZERO, Gf::ZERO);
+        }
+        let cu = self.transfer;
+        let share = Gf::ONE - self.wet_mass * self.q_top_sat / s;
+        let d = self.entering + cu * sea * share;
+        let a = (self.rho * cu * self.entering * self.q_sea_sat
+            - cu * share * (Gf::ONE - sea) * land_kg_m2_s)
+            / d;
+        let b = self.rho * cu * self.entering * self.q_top_sat / (s * d);
+        (a, b)
+    }
+
+    /// ★ THE SEA'S EVAPORATION per square metre of sea under a free troposphere held at `rh_free` (the day's turn of the layer:
+    /// the free troposphere barely turns with the day, the layer does), the cell's land giving `land_kg_m2_s`: the bulk law and
+    /// the budget in series, `E = (ρ·C_E·U·w_e·(q*_s − RH_free·q*_+) − C_E·U·(1 − sea)·E_land)/(w_e + C_E·U·sea)`.
+    #[must_use]
+    pub fn sea_under(&self, rh_free: Gf, sea: Gf, land_kg_m2_s: Gf) -> Gf {
+        if (self.entering <= Gf::ZERO) | (self.transfer <= Gf::ZERO) {
+            return Gf::ZERO;
+        }
+        let cu = self.transfer;
+        (self.rho * cu * self.entering * (self.q_sea_sat - rh_free * self.q_top_sat)
+            - cu * (Gf::ONE - sea) * land_kg_m2_s)
+            / (self.entering + cu * sea)
+    }
+
+    /// ★ THE HUMIDITIES under a free troposphere held at `rh_free` with the cell's evaporation `e` (kg/m²/s): the budget's
+    /// layer; a layer nothing enters saturates.
+    #[must_use]
+    pub fn humidities_under(&self, air: &BodyAir, rh_free: Gf, e: Gf) -> Humidity {
+        let eps = air.r_d / Gf::from_f64(R_V);
+        if self.p_pa <= Gf::ZERO {
+            return Humidity::default();
+        }
+        let saturated_here = saturated(self.t_k, self.p_pa, eps);
+        let q = if self.entering > Gf::ZERO {
+            (rh_free * self.q_top_sat + e / (self.rho * self.entering))
+                .lesser(saturated_here)
+                .greater(Gf::ZERO)
+        } else {
+            saturated_here
+        };
+        Humidity {
+            rh_surface: (vapour_pa(q, self.p_pa, eps) / saturation_vapour_pa(self.t_k))
+                .lesser(Gf::ONE),
+            rh_free,
+            q,
+        }
+    }
+
+    /// ★ THE HUMIDITIES under the column `w` (kg/m²) with the cell's evaporation `e` (kg/m²/s): the budget's layer, the free
+    /// troposphere holding the rest of the column (none below nought); a layer nothing enters saturates.
+    #[must_use]
+    pub fn humidities(&self, air: &BodyAir, w: Gf, e: Gf) -> Humidity {
+        let eps = air.r_d / Gf::from_f64(R_V);
+        let s = self.mass * self.q_top_sat + self.free_sat;
+        if (self.p_pa <= Gf::ZERO) | (s <= Gf::ZERO) {
+            return Humidity::default();
+        }
+        let saturated_here = saturated(self.t_k, self.p_pa, eps);
+        let (rh_free, q) = if self.entering > Gf::ZERO {
+            let excess = e / (self.rho * self.entering);
+            let rh_free = ((w - self.wet_mass * excess) / s).greater(Gf::ZERO);
+            (
+                rh_free,
+                (rh_free * self.q_top_sat + excess).lesser(saturated_here),
+            )
+        } else {
+            (
+                ((w - self.wet_mass * saturated_here)
+                    / self.free_sat.greater(Gf::from_f64(1.0e-9)))
+                .greater(Gf::ZERO),
+                saturated_here,
+            )
+        };
+        let q = q.greater(Gf::ZERO);
+        Humidity {
+            rh_surface: (vapour_pa(q, self.p_pa, eps) / saturation_vapour_pa(self.t_k))
+                .lesser(Gf::ONE),
+            rh_free,
+            q,
+        }
+    }
+}
+
+/// ★ THE SURFACE WIND'S DIVERGENCE per cell of `grid`, 1/s: centred differences on the latitude–longitude grid (the columns
+/// wrap; a pole's row takes the one-sided difference toward the equator).
+#[must_use]
+pub fn divergence(grid: &super::grid::ClimateGrid, east: &[Gf], north: &[Gf]) -> Vec<Gf> {
+    let (rows, cols) = (grid.rows, grid.cols);
+    let pi = Gf::from_f64(std::f64::consts::PI);
+    let d_lat = pi / Gf::from_i64(rows as i64);
+    let d_lon = Gf::TWO * pi / Gf::from_i64(cols as i64);
+    let a = grid.radius_m;
+    (0..grid.len())
+        .map(|c| {
+            let (r, k) = (c / cols, c % cols);
+            let du = (east[r * cols + (k + 1) % cols] - east[r * cols + (k + cols - 1) % cols])
+                / (Gf::TWO * a * grid.cos_lat[r] * d_lon);
+            let (r0, r1) = (r.saturating_sub(1), (r + 1).min(rows - 1));
+            let dv = (north[r1 * cols + k] * grid.cos_lat[r1]
+                - north[r0 * cols + k] * grid.cos_lat[r0])
+                / (Gf::from_i64((r1 - r0) as i64) * a * d_lat * grid.cos_lat[r]);
+            du + dv
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn earthlike() -> BodyAir {
+        let g = Gf::from_f64(9.81);
+        let r_d = Gf::from_f64(287.04);
+        let c_p = Gf::from_f64(3.5) * r_d;
+        BodyAir {
+            g,
+            r_d,
+            c_p,
+            lapse_k_m: Gf::from_f64(0.0063),
+            p_sea_pa: Gf::from_f64(101_325.0),
+            cooling_k_s: Gf::from_f64(1.0 / 86_400.0),
+        }
+    }
+
+    fn trade_sea() -> LayerCell {
+        LayerCell {
+            t_sea_k: Gf::from_f64(299.0),
+            ground_m: Gf::ZERO,
+            wind_m_s: Gf::from_f64(7.0),
+            divergence: Gf::from_f64(3.0e-6),
+            sea: Gf::ONE,
+            available_w_m2: Gf::from_f64(150.0),
+            evaporation: Gf::from_f64(4.0e-5),
+            rh: Gf::from_f64(0.8),
+        }
+    }
+
+    /// ★ THE BULK LAW'S COEFFICIENT over a 7 m/s sea: COARE's measured neutral `C_E` about 1.1–1.3·10⁻³.
+    #[test]
+    fn the_sea_conducts_vapour_as_measured() {
+        let u = Gf::from_f64(7.0);
+        let c = (sea_conductance(
+            u,
+            Gf::from_f64(1.18),
+            Gf::from_f64(299.0),
+            Gf::from_f64(9.81),
+        ) / u)
+            .to_f64();
+        assert!((1.0e-3..1.3e-3).contains(&c), "{c}");
+        assert_eq!(
+            sea_conductance(Gf::ZERO, Gf::ONE, Gf::from_f64(290.0), Gf::from_f64(9.81)),
+            Gf::ZERO
+        );
+    }
+
+    /// ★ THE TRADE SEA'S LAYER: its evaporation a few millimetres a day, its air between 60 and 95 % humid, the evaporation
+    /// falling as the column fills, the budget closing on the column.
+    #[test]
+    fn a_trade_sea_evaporates_into_its_layer_and_the_column_closes() {
+        // The trade wind's free troposphere cools some 2 K a day (Earth's subtropics).
+        let air = BodyAir {
+            cooling_k_s: Gf::from_f64(2.0 / 86_400.0),
+            ..earthlike()
+        };
+        let layer = layer(&air, &trade_sea());
+        assert!(!layer.capped && layer.entering > Gf::ZERO);
+        let (a, b) = layer.sea_law(Gf::ONE, Gf::ZERO);
+        assert!(b > Gf::ZERO);
+        let w = Gf::from_f64(40.0);
+        let e = a - b * w;
+        let mm_day = e.to_f64() * 86_400.0;
+        assert!((1.0..8.0).contains(&mm_day), "{mm_day}");
+        let h = layer.humidities(&air, w, e);
+        assert!((0.6..0.95).contains(&h.rh_surface.to_f64()), "{h:?}");
+        // The column: the layer's water and the free troposphere's make the column back.
+        let back = layer.wet_mass * h.q
+            + h.rh_free * (layer.free_sat + (layer.mass - layer.wet_mass) * layer.q_top_sat);
+        assert!((back - w).abs().to_f64() < 1.0e-6 * w.to_f64(), "{back:?}");
+        // The surface's law: the evaporation the sea's saturation less the layer's air over its resistance.
+        let surface = layer.rho * layer.transfer * (layer.q_sea_sat - h.q);
+        assert!((surface - e).abs().to_f64() < 1.0e-9, "{surface:?} {e:?}");
+        // Under its own free troposphere held, the day's law gives the same sea and the same layer.
+        let under = layer.sea_under(h.rh_free, Gf::ONE, Gf::ZERO);
+        assert!((under - e).abs().to_f64() < 1.0e-12, "{under:?} {e:?}");
+        let held = layer.humidities_under(&air, h.rh_free, e);
+        assert!((held.q - h.q).abs().to_f64() < 1.0e-12, "{held:?} {h:?}");
+    }
+
+    /// ★ A CAPPED LAYER, A LAYER NOTHING ENTERS, A FROZEN SEA, NO AIR: the stratocumulus' layer under sinking air, a converging
+    /// cell whose ascent outruns its clouds' venting saturates, a frozen sea and an airless body evaporate nothing.
+    #[test]
+    fn the_layers_ends() {
+        let air = earthlike();
+        let capped = layer(
+            &air,
+            &LayerCell {
+                t_sea_k: Gf::from_f64(290.0),
+                available_w_m2: Gf::from_f64(120.0),
+                evaporation: Gf::from_f64(2.0e-5),
+                rh: Gf::from_f64(0.9),
+                ..trade_sea()
+            },
+        );
+        assert!(capped.capped && capped.jump_k > Gf::ZERO);
+        let closed = layer(
+            &BodyAir {
+                cooling_k_s: Gf::ZERO,
+                ..air
+            },
+            &LayerCell {
+                divergence: Gf::from_f64(-1.0e-3),
+                ..trade_sea()
+            },
+        );
+        assert!(closed.entering <= Gf::ZERO);
+        assert_eq!(closed.sea_law(Gf::ONE, Gf::ZERO), (Gf::ZERO, Gf::ZERO));
+        assert_eq!(
+            closed
+                .humidities(&air, Gf::from_f64(40.0), Gf::ZERO)
+                .rh_surface,
+            Gf::ONE
+        );
+        assert_eq!(closed.sea_under(Gf::HALF, Gf::ONE, Gf::ZERO), Gf::ZERO);
+        assert_eq!(
+            closed.humidities_under(&air, Gf::HALF, Gf::ZERO).rh_surface,
+            Gf::ONE
+        );
+        assert_eq!(
+            Layer::default().humidities_under(&air, Gf::HALF, Gf::ZERO),
+            Humidity::default()
+        );
+        let frozen = layer(
+            &air,
+            &LayerCell {
+                t_sea_k: Gf::from_f64(260.0),
+                ..trade_sea()
+            },
+        );
+        assert_eq!(frozen.transfer, Gf::ZERO);
+        let none = layer(
+            &BodyAir {
+                lapse_k_m: Gf::ZERO,
+                ..air
+            },
+            &trade_sea(),
+        );
+        assert_eq!(none.sea_law(Gf::ONE, Gf::ZERO), (Gf::ZERO, Gf::ZERO));
+        assert_eq!(
+            none.humidities(&air, Gf::ONE, Gf::ZERO),
+            Humidity::default()
+        );
+        // A cell half land: the land's evaporation takes the sea's share of what the layer can carry.
+        let (a_sea, _) = layer(&air, &trade_sea()).sea_law(Gf::HALF, Gf::ZERO);
+        let (a_land, _) = layer(&air, &trade_sea()).sea_law(Gf::HALF, Gf::from_f64(3.0e-5));
+        assert!(a_land < a_sea);
+    }
+}

@@ -9,6 +9,7 @@
 @group(0) @binding(0) var out3d: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(1) var out2d: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(2) var in2d: texture_2d<f32>;
+@group(0) @binding(3) var in3d: texture_3d<f32>;
 
 // GLSL's `mod`: the floor's remainder (WGSL's `%` truncates).
 fn gmod4(x: vec4<f32>, y: vec4<f32>) -> vec4<f32> {
@@ -314,4 +315,20 @@ fn downsample_2d(@builtin(global_invocation_id) id: vec3<u32>) {
     let sum = textureLoad(in2d, base, 0) + textureLoad(in2d, base + vec2<i32>(1, 0), 0)
         + textureLoad(in2d, base + vec2<i32>(0, 1), 0) + textureLoad(in2d, base + vec2<i32>(1, 1), 0);
     textureStore(out2d, id.xy, sum * 0.25);
+}
+
+// ★ A VOLUME'S LEVEL (2026-11-01): each texel the mean of the eight under it (the shadow map reads the shape and its detail
+// at its texel's scale, `clouds_shadow.wgsl`).
+@compute @workgroup_size(4, 4, 4)
+fn downsample_3d(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(out3d);
+    if any(id >= size) {
+        return;
+    }
+    let base = vec3<i32>(id) * 2;
+    var sum = vec4<f32>(0.0);
+    for (var k = 0; k < 8; k++) {
+        sum += textureLoad(in3d, base + vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1), 0);
+    }
+    textureStore(out3d, id, sum * 0.125);
 }

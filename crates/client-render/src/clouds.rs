@@ -16,7 +16,7 @@
 //! across, a thin high layer at 7.5 km — over the planet, lit by the sun through the air's own tables.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -24,9 +24,12 @@ use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::ecs::query::QueryItem;
 use bevy::image::BevyDefault as _;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::pbr::cloud_shadow::{CloudShadowUniform, ViewCloudShadow};
-use bevy::pbr::resources::{AtmosphereSampler, AtmosphereTextures, GpuAtmosphere};
+use bevy::pbr::resources::{
+    AtmosphereSampler, AtmosphereTextures, AtmosphereTransform, AtmosphereTransforms,
+    AtmosphereTransformsOffset, GpuAtmosphere,
+};
 use bevy::pbr::{
     ExtractedAtmosphere, ExtractedDirectionalLight, GpuAtmosphereSettings, GpuLights,
     GpuScatteringMedium, LightMeta, ScatteringMediumSampler, ViewLightsUniformOffset,
@@ -59,7 +62,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
-use vd_client::season::{season_cover, season_step, season_wind};
+use vd_client::season::{season_base, season_column, season_cover, season_step, season_wind};
 use vd_seed::bend::Face;
 use vd_terrain::artifact::CoastCounts;
 
@@ -75,19 +78,24 @@ static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
 });
+/// The bench's `VD_CLOUDS_NO_HISTORY=1`: the resolve takes each frame's march alone (its probe views as marched).
+static CLOUDS_NO_HISTORY: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_NO_HISTORY").is_ok_and(|v| v == "1"));
 
-/// The clouds' switch (`VD_CLOUDS=1`), off by default until the owner's look.
+/// ★ The clouds' switch: ON BY DEFAULT (2026-10-31, the owner: "Enable clouds by default please"); the bench's
+/// `VD_CLOUDS=0` draws none.
 const CLOUDS_ENV: &str = "VD_CLOUDS";
 
-/// ★ THE CLIMATE'S COVER SWITCH (ruling B134): takram's one coverage is the interim under `VD_CLOUDS=1` until the cloud
-/// layer's humidity lands; `VD_CLOUDS_CLIMATE_COVER=1` draws the climate's cover (C1) instead.
+/// ★ THE CLIMATE'S COVER SWITCH (rulings B133–B134): the climate's cover (C1, the parent field, the storms) BY DEFAULT with
+/// the clouds (2026-10-31: takram's one uniform coverage is the look the owner refused, B133); the bench's
+/// `VD_CLOUDS_CLIMATE_COVER=0` draws takram's coverage as the control.
 const CLIMATE_COVER_ENV: &str = "VD_CLOUDS_CLIMATE_COVER";
 
 /// The shader defs of the passes that read the cover (`TAKRAM_COVER` unless [`CLIMATE_COVER_ENV`]; `HIGH_TAKRAM`, the high
 /// layer at takram's one coverage, under the bench's `VD_CLOUDS_HIGH_TAKRAM=1`).
 fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     let mut defs: Vec<bevy::shader::ShaderDefVal> = Vec::new();
-    if !std::env::var(CLIMATE_COVER_ENV).is_ok_and(|v| v.trim() == "1") {
+    if std::env::var(CLIMATE_COVER_ENV).is_ok_and(|v| v.trim() == "0") {
         defs.push("TAKRAM_COVER".into());
     }
     if std::env::var("VD_CLOUDS_HIGH_TAKRAM").is_ok_and(|v| v.trim() == "1") {
@@ -96,20 +104,41 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     if std::env::var("VD_CLOUDS_NO_FOLD").is_ok_and(|v| v.trim() == "1") {
         defs.push("NO_FOLD".into());
     }
+    // ★ THE MARCH'S COST BY ITS PARTS (2026-10-31, the owner in the window: "movement is still very discrete" — 10–12 fps,
+    // the march 20 ms of 57 at a quarter of the window's pixels): `VD_CLOUDS_COST=ground,sun,onedraw,nodetail` drops a part
+    // to time it alone. Each changes the picture: a bench's reading, never a default.
+    if let Ok(parts) = std::env::var("VD_CLOUDS_COST") {
+        for part in parts.split(',').map(str::trim) {
+            match part {
+                "ground" => defs.push("COST_NO_GROUND".into()),
+                "sun" => defs.push("COST_NO_SUN".into()),
+                "onedraw" => defs.push("COST_ONE_DRAW".into()),
+                "nodetail" => defs.push("COST_NO_DETAIL".into()),
+                "marchground" => defs.push("GROUND_BY_MARCH".into()),
+                _ => {}
+            }
+        }
+    }
     defs
 }
 
-/// ★ THE CLOUDS IN THE SKY'S LIGHT's switch (ruling B157): on, unless the bench's `VD_CLOUDS_SKY_LIGHT=0`.
+/// ★ THE CLOUDS IN THE SKY'S LIGHT's switch (ruling B157): OFF BY DEFAULT (2026-10-31, the owner in the window: "still its
+/// super bright picture … bright clouds if they are under sunlight, but not the whole picture"). MEASURED with its control
+/// (`VD_CLOUDS_SKY_LIGHT=air`: the pass writing the air's own texel alone): the ground 13 levels brighter than under the
+/// engine's own sky light at the ground stand and 3.9 at 8 km, with no cloud over the eye — the clouds it adds moved it 0.26
+/// more. Its clear sky is not the engine's, so it stays a bench's (`=1`) until the control equals `=0`.
 fn sky_light_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("VD_CLOUDS_SKY_LIGHT").is_ok_and(|v| v.trim() == "0"))
+    *ON.get_or_init(|| {
+        std::env::var("VD_CLOUDS_SKY_LIGHT").is_ok_and(|v| matches!(v.trim(), "1" | "air"))
+    })
 }
 
 /// Whether the clouds are drawn ([`CLOUDS_ENV`]).
 #[must_use]
 pub(crate) fn clouds_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var(CLOUDS_ENV).is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| !std::env::var(CLOUDS_ENV).is_ok_and(|v| v.trim() == "0"))
 }
 
 /// ★ TAKRAM'S TEXTURES' SIZES (`LocalWeather.ts`, `CloudShape.ts`, `CloudShapeDetail.ts`, `Turbulence.ts`): the local weather
@@ -162,8 +191,11 @@ const CLOUD_TOP_M: f64 = 8000.0;
 /// elevation `e`); the elevation's sine is held at least this (a sun at the horizon casts no shadow worth a re-march).
 const SHADOW_SUN_TEXELS: f64 = 0.125;
 const SHADOW_LOW_SUN_SIN: f64 = 0.05;
-/// ★ THE DRIFT'S TOLERANCE FOR THE SHADOWS (ruling B153): a cascade is marched again when the fastest wind has carried the
-/// clouds an eighth of its texel since its own march (the sun's rule, [`SHADOW_SUN_TEXELS`], for the clouds' motion).
+/// ★ THE DRIFT'S TOLERANCE FOR THE SHADOWS (ruling B153): a cascade is marched again when its shadows have moved an eighth of
+/// its texel against where the readers draw them (the sun's rule, [`SHADOW_SUN_TEXELS`], for the clouds' motion). The readers
+/// carry each cascade with the wind over the eye since its march (2026-10-31), so what moves them against the drawing is the
+/// wind's departure from the eye's over the cascade and the clouds' own change of shape ([`shadow_residual_speed`]) — not
+/// the fastest wind on the body, which re-marched the nearest cascade about eleven times a second.
 const SHADOW_DRIFT_TEXELS: f64 = 0.125;
 
 /// ★ THE COVER MAP (ruling B153; `clouds_cover_map.wgsl`): a square of half floats a side over the eye's visible cap — from
@@ -177,11 +209,25 @@ const COVER_MAP_DRIFT_TEXELS: f64 = 1.0;
 
 /// ★ THE EDDIES' TURNOVER (ruling B153): an eddy of size `l` turns over in `l / δu(l)`, its speed `δu(l) = U·(l/L)^H` — the
 /// parent field's own exponent (H = 1/3, Kolmogorov's: the same law that sets the field's spectrum sets its eddies'
-/// speeds), the size law's break `L` turning over at the body's mean wind `U` (the largest eddies at the mean flow's own
-/// speed; named). The home planet's 6 m/s: the break turns over in three days, the parent's 12.5 km cells in three hours, a
-/// cumulus's 3.3 km shape in an hour, its 170 m detail in ten minutes.
+/// speeds), the size law's break `L` ([`parent_break_m`]) turning over at the body's mean wind `U` (the largest eddies at the
+/// mean flow's own speed; named). At Earth's 1 500 km break and 6 m/s: the break turns over in three days, 12.5 km cells
+/// in three hours, a cumulus's 3.3 km shape in an hour, its 170 m detail in ten minutes.
 const DRIFT_PARENT_H: f64 = 1.0 / 3.0;
-const DRIFT_BREAK_M: f64 = 1.5e6;
+
+/// ★ THE CLOUD SIZES' BREAK ON EARTH (Wood & Field 2011, J. Climate 24, §3d: the power law `n(L) ∝ L^−1.66` holds from
+/// 0.1 km and turns down past 1 500–2 000 km, `L*` about 2 000 km in the mid-latitudes; the parent field's variance stops
+/// growing at 1 500 km) — a NAMED Earth calibration of the break's share of the synoptic scale.
+const EARTH_PARENT_BREAK_M: f64 = 1.5e6;
+
+/// ★ THE PARENT'S BREAK ON A BODY (ruling B159): Wood & Field's hypothesis — the Rossby radius, setting the size of the
+/// mid-latitude weather systems, sets the break of the cloud sizes — read as the body's synoptic scale (its climate record's,
+/// the deformation radius at 45° of its mean air under its told spin) in Earth's share: `1 500 km · L_body / L_Earth`, both
+/// by the same law (`vd_terrain::seasons::wind::synoptic_radius_m`). `None` for a record that states none.
+fn parent_break_m(record: &vd_terrain::sea_wind::SeaWind) -> Option<f64> {
+    let earth = vd_terrain::seasons::wind::earth_synoptic_radius_m().to_f64();
+    (record.synoptic_m > 0 && earth > 0.0)
+        .then(|| EARTH_PARENT_BREAK_M * f64::from(record.synoptic_m) / earth)
+}
 /// The parent's octaves the drift states (the media's `PARENT_MAX_OCTAVES`).
 const DRIFT_PARENT_OCTAVES: usize = 16;
 /// The tile's sizes (the media's): the weather tile repeats every hundredth of a face's quarter turn and holds eight cells, the
@@ -191,9 +237,37 @@ const DRIFT_TILE_CELLS: f64 = 8.0;
 const DRIFT_SHAPE_M: f64 = 1.0 / 3.0e-4;
 const DRIFT_DETAIL_M: f64 = 1.0 / 6.0e-3;
 
-/// The turnover of an eddy `size_m` across under a mean wind `wind_ms`, seconds ([`DRIFT_PARENT_H`]).
-fn turnover_s(size_m: f64, wind_ms: f64) -> f64 {
-    DRIFT_BREAK_M / wind_ms * (size_m / DRIFT_BREAK_M).powf(1.0 - DRIFT_PARENT_H)
+/// The turnover of an eddy `size_m` across under a mean wind `wind_ms` with the size law's break `break_m`, seconds
+/// ([`DRIFT_PARENT_H`]).
+fn turnover_s(size_m: f64, wind_ms: f64, break_m: f64) -> f64 {
+    break_m / wind_ms * (size_m / break_m).powf(1.0 - DRIFT_PARENT_H)
+}
+
+/// The shape noise's and its detail's cells, metres (their repeats over the textures' sides, `SHAPE_SIZE` and
+/// `SHAPE_DETAIL_SIZE`).
+const DRIFT_SHAPE_CELL_M: f64 = DRIFT_SHAPE_M / SHAPE_SIZE as f64;
+const DRIFT_DETAIL_CELL_M: f64 = DRIFT_DETAIL_M / SHAPE_DETAIL_SIZE as f64;
+
+/// ★ HOW FAST A SHADOW MOVES AGAINST ITS DRAWING, m/s (2026-11-01; [`SHADOW_DRIFT_TEXELS`]): the readers carry a cascade with
+/// the eye's wind `eye_wind`, so its shadows move against that by the largest departure of the wind over the cascade
+/// (`winds`, at its edges) and by the clouds' own change of shape — each noise's two draws turned a quarter turn over its
+/// eddy's turnover ([`drift_pair`]), an outline of its cells moving about a cell over that time (under a mean wind
+/// `mean_wind` and the size law's break `break_m`; none with no time to turn over).
+fn shadow_residual_speed(eye_wind: DVec3, winds: &[DVec3], mean_wind: f64, break_m: f64) -> f64 {
+    let departure = winds
+        .iter()
+        .map(|w| (*w - eye_wind).length())
+        .fold(0.0, f64::max);
+    let reshaping = if mean_wind > 0.0 && break_m > 0.0 {
+        std::f64::consts::FRAC_PI_2
+            * f64::max(
+                DRIFT_SHAPE_CELL_M / turnover_s(DRIFT_SHAPE_M, mean_wind, break_m),
+                DRIFT_DETAIL_CELL_M / turnover_s(DRIFT_DETAIL_M, mean_wind, break_m),
+            )
+    } else {
+        0.0
+    };
+    departure + reshaping
 }
 
 /// The drift's statement on the card: `CloudsDrift` in `clouds_media.wgsl`.
@@ -212,6 +286,8 @@ struct CloudsDrift {
     weather: DriftPair,
     shape: DriftPair,
     detail: DriftPair,
+    /// x: the parent's break, metres (ruling B159; nought for none: the climate's mean cover without the parent).
+    body: Vec4,
 }
 
 /// A draw's offset: three fractions of `span` from the draw's own number (`field`, `octave`, `draw`), splitmix64's.
@@ -251,9 +327,10 @@ fn drift_pair(seconds: f64, period: f64, field: u64, octave: u64, span: f64) -> 
     }
 }
 
-/// ★ THE DRIFT AT `seconds` (ruling B153) on a body of `radius_m` under a mean wind `wind_ms`; the field standing still (one
-/// draw of each, the parent's octaves at their still offsets) with no time or no wind.
-fn drift_now(seconds: Option<f64>, wind_ms: f64, radius_m: f64) -> CloudsDrift {
+/// ★ THE DRIFT AT `seconds` (ruling B153) on a body of `radius_m` under a mean wind `wind_ms`, its parent broken at `break_m`
+/// (ruling B159; nought for none); the field standing still (one draw of each, the parent's octaves at their still offsets)
+/// with no time, no wind or no break.
+fn drift_now(seconds: Option<f64>, wind_ms: f64, radius_m: f64, break_m: f64) -> CloudsDrift {
     let still = DriftPair {
         turn: Vec4::new(1.0, 0.0, 0.0, 0.0),
         ..default()
@@ -266,31 +343,21 @@ fn drift_now(seconds: Option<f64>, wind_ms: f64, radius_m: f64) -> CloudsDrift {
         weather: still,
         shape: still,
         detail: still,
+        body: Vec4::new(break_m as f32, 0.0, 0.0, 0.0),
     };
-    let Some(seconds) = seconds.filter(|_| wind_ms > 0.0) else {
+    let Some(seconds) = seconds.filter(|_| wind_ms > 0.0 && break_m > 0.0) else {
         return drift;
     };
+    let turnover = |size_m| turnover_s(size_m, wind_ms, break_m);
     for (k, pair) in drift.parent.iter_mut().enumerate() {
-        let size = DRIFT_BREAK_M / 2f64.powi(k as i32);
-        *pair = drift_pair(seconds, turnover_s(size, wind_ms), 0, k as u64, 1000.0);
+        let size = break_m / 2f64.powi(k as i32);
+        *pair = drift_pair(seconds, turnover(size), 0, k as u64, 1000.0);
     }
     let cells = std::f64::consts::FRAC_PI_2 * radius_m / DRIFT_WEATHER_REPEAT / DRIFT_TILE_CELLS;
     let tile = std::f64::consts::FRAC_PI_2 * radius_m / DRIFT_WEATHER_REPEAT;
-    drift.weather = drift_pair(seconds, turnover_s(cells, wind_ms), 1, 0, tile);
-    drift.shape = drift_pair(
-        seconds,
-        turnover_s(DRIFT_SHAPE_M, wind_ms),
-        2,
-        0,
-        DRIFT_SHAPE_M,
-    );
-    drift.detail = drift_pair(
-        seconds,
-        turnover_s(DRIFT_DETAIL_M, wind_ms),
-        3,
-        0,
-        DRIFT_DETAIL_M,
-    );
+    drift.weather = drift_pair(seconds, turnover(cells), 1, 0, tile);
+    drift.shape = drift_pair(seconds, turnover(DRIFT_SHAPE_M), 2, 0, DRIFT_SHAPE_M);
+    drift.detail = drift_pair(seconds, turnover(DRIFT_DETAIL_M), 3, 0, DRIFT_DETAIL_M);
     drift
 }
 
@@ -472,6 +539,205 @@ fn land_shares(counts: &CoastCounts, edge: u32, rows: u32) -> Vec<f32> {
         .collect()
 }
 
+/// ★ THE CLOUDS' FLOOR (ruling B161): a latitude–longitude grid of half a degree (55 km at the equator), rows south first, the
+/// first column at longitude nought — the low layer's base over the sea's level (`clouds_media.wgsl`'s `cloud_floor_tex`).
+const CLOUD_FLOOR_COLUMNS: usize = 720;
+const CLOUD_FLOOR_ROWS: usize = 360;
+/// The ground's pyramid level the floor stands on: 32 km blocks on the home planet (a few to a floor texel) — the cumulus base
+/// follows the ground's large forms; a hill under it does not lift it.
+const CLOUD_GROUND_LEVEL: u32 = 2;
+/// The clouds' shell and the shadow map's slab over the eye's cap move in these steps (they bound the march, so they hold
+/// still while the eye travels within a step).
+const SHELL_STEP_M: f64 = 250.0;
+
+/// ★ THE GROUND UNDER THE CLOUDS (ruling B161), folded by the client from its own pyramid (no byte crosses for it): each floor
+/// texel the mean of the level's blocks whose centres fall in it, over the sea's level (the sea's level itself under the sea:
+/// the air rests on it, B25); a texel no block's centre reaches (near the poles) takes its neighbours' mean.
+fn cloud_ground(level: &vd_terrain::artifact::PyramidField, edge: u32, sea_m: i16) -> Vec<f32> {
+    let coarse = edge >> level.level;
+    let (columns, rows) = (CLOUD_FLOOR_COLUMNS, CLOUD_FLOOR_ROWS);
+    let mut sum = vec![0.0f64; rows * columns];
+    let mut count = vec![0u32; rows * columns];
+    for face in Face::ALL {
+        for cj in 0..coarse {
+            for ci in 0..coarse {
+                let node = ((u32::from(face.index()) * coarse + cj) * coarse + ci) as usize;
+                let Some(&z) = level.z_m.get(node) else {
+                    continue;
+                };
+                let n = vd_seed::bend::direction(
+                    face,
+                    vd_seed::ladder::face_param(ci as i32, coarse),
+                    vd_seed::ladder::face_param(cj as i32, coarse),
+                );
+                let lat = n[2].clamp(-1.0, 1.0).asin();
+                let lon = n[1].atan2(n[0]);
+                let row = (((lat / std::f64::consts::PI + 0.5) * rows as f64).floor() as usize)
+                    .min(rows - 1);
+                let column = (((lon / std::f64::consts::TAU).rem_euclid(1.0) * columns as f64)
+                    .floor() as usize)
+                    .min(columns - 1);
+                sum[row * columns + column] += f64::from((i32::from(z) - i32::from(sea_m)).max(0));
+                count[row * columns + column] += 1;
+            }
+        }
+    }
+    let mut ground: Vec<Option<f64>> = sum
+        .iter()
+        .zip(&count)
+        .map(|(s, &c)| (c > 0).then(|| s / f64::from(c)))
+        .collect();
+    // The holes from their filled neighbours (east and west round the circle, north and south), pass after pass.
+    while ground.iter().any(Option::is_none) {
+        let last = ground.clone();
+        for r in 0..rows {
+            for c in 0..columns {
+                if last[r * columns + c].is_some() {
+                    continue;
+                }
+                let around = [
+                    Some(r * columns + (c + 1) % columns),
+                    Some(r * columns + (c + columns - 1) % columns),
+                    (r + 1 < rows).then(|| (r + 1) * columns + c),
+                    r.checked_sub(1).map(|r| r * columns + c),
+                ];
+                let held: Vec<f64> = around.iter().flatten().filter_map(|&i| last[i]).collect();
+                if !held.is_empty() {
+                    ground[r * columns + c] = Some(held.iter().sum::<f64>() / held.len() as f64);
+                }
+            }
+        }
+        if ground == last {
+            break;
+        }
+    }
+    ground
+        .into_iter()
+        .map(|g| g.unwrap_or(0.0) as f32)
+        .collect()
+}
+
+/// A climate field `value` (per cell: `rows` bands south first, twice as many columns) at a latitude and longitude, between the
+/// cells' centres (the poles' rows held, the longitudes round the circle).
+fn cell_bilinear(rows: u32, value: &dyn Fn(usize) -> f64, lat: f64, lon: f64) -> f64 {
+    let (cell_rows, cell_columns) = (rows as usize, 2 * rows as usize);
+    let y = ((lat / std::f64::consts::PI + 0.5) * cell_rows as f64 - 0.5)
+        .clamp(0.0, (cell_rows - 1) as f64);
+    let x = (lon / std::f64::consts::TAU).rem_euclid(1.0) * cell_columns as f64 - 0.5;
+    let (y0, fy) = (y.floor() as usize, y.fract());
+    let y1 = (y0 + 1).min(cell_rows - 1);
+    let fx = x - x.floor();
+    let x0 = (x.floor() as i64).rem_euclid(cell_columns as i64) as usize;
+    let x1 = (x0 + 1) % cell_columns;
+    let cell = |r: usize, c: usize| value(r * cell_columns + c);
+    let row = |r: usize| cell(r, x0) + (cell(r, x1) - cell(r, x0)) * fx;
+    row(y0) + (row(y1) - row(y0)) * fy
+}
+
+/// The floor texel `i`'s centre's latitude and longitude.
+fn floor_texel_place(i: usize) -> (f64, f64) {
+    let (r, c) = (i / CLOUD_FLOOR_COLUMNS, i % CLOUD_FLOOR_COLUMNS);
+    (
+        ((r as f64 + 0.5) / CLOUD_FLOOR_ROWS as f64 - 0.5) * std::f64::consts::PI,
+        (c as f64 + 0.5) / CLOUD_FLOOR_COLUMNS as f64 * std::f64::consts::TAU,
+    )
+}
+
+/// ★ TAKRAM'S COLUMN (ruling B162): no spread, its 1 450 m from its low base to its middle layer's top, its 750 m base — the
+/// column with no record's columns (`clouds_media.wgsl`'s `cloud_column_tex`).
+const TAKRAM_COLUMN: [f32; 4] = [0.0, 1450.0, 0.0, 750.0];
+
+/// ★ THE CLOUDS' COLUMN over each floor texel (ruling B162): the season's bases' spread of the climate cells around it
+/// (`columns`) and their condensation level over the ground (`bases`: the mixed layer's depth), between the cells' centres;
+/// the depth TAKRAM'S and no tops' spread — INTERIM (2026-11-01, the owner in the window: "It's way worse now - clouds became
+/// super dark and thin"): the law's depths ran on a climate with no day's heating (the afternoon's buoyancy ~π times the
+/// season's mean), no ice's heat and its two humidities apart (B135), and stood a few hundred metres where fair-weather cumulus
+/// stand 1–3 km; the record still carries them, the client reads them when those inputs are in (DEFERRED).
+fn cloud_column(rows: u32, columns: &[[f64; 3]], bases: &[f64]) -> Vec<[f32; 4]> {
+    (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
+        .map(|i| {
+            let (lat, lon) = floor_texel_place(i);
+            [
+                cell_bilinear(rows, &|c| columns[c][0], lat, lon) as f32,
+                TAKRAM_COLUMN[1],
+                TAKRAM_COLUMN[2],
+                cell_bilinear(rows, &|c| bases[c], lat, lon) as f32,
+            ]
+        })
+        .collect()
+}
+
+/// ★ THE CLOUDS' FLOOR (ruling B161): over each floor texel the ground ([`cloud_ground`]) and the season's condensation level
+/// of the climate cells around it (`bases`, `rows` bands south first, between the cells' centres; the poles' rows held).
+fn cloud_floor(rows: u32, bases: &[f64], ground: &[f32]) -> Vec<f32> {
+    let (cell_rows, cell_columns) = (rows as usize, 2 * rows as usize);
+    let base_at = |lat: f64, lon: f64| -> f64 {
+        let y = ((lat / std::f64::consts::PI + 0.5) * cell_rows as f64 - 0.5)
+            .clamp(0.0, (cell_rows - 1) as f64);
+        let x = (lon / std::f64::consts::TAU).rem_euclid(1.0) * cell_columns as f64 - 0.5;
+        let (y0, fy) = (y.floor() as usize, y.fract());
+        let y1 = (y0 + 1).min(cell_rows - 1);
+        let fx = x - x.floor();
+        let x0 = (x.floor() as i64).rem_euclid(cell_columns as i64) as usize;
+        let x1 = (x0 + 1) % cell_columns;
+        let cell = |r: usize, c: usize| bases[r * cell_columns + c];
+        let row = |r: usize| cell(r, x0) + (cell(r, x1) - cell(r, x0)) * fx;
+        row(y0) + (row(y1) - row(y0)) * fy
+    };
+    (0..CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS)
+        .map(|i| {
+            let (r, c) = (i / CLOUD_FLOOR_COLUMNS, i % CLOUD_FLOOR_COLUMNS);
+            let lat = ((r as f64 + 0.5) / CLOUD_FLOOR_ROWS as f64 - 0.5) * std::f64::consts::PI;
+            let lon = (c as f64 + 0.5) / CLOUD_FLOOR_COLUMNS as f64 * std::f64::consts::TAU;
+            (f64::from(ground[i]) + base_at(lat, lon)) as f32
+        })
+        .collect()
+}
+
+/// ★ THE PARCELS' REACH (ruling B162; `clouds_media.wgsl`'s `PARCEL_DEVIATE_REACH`): the largest deviate a place's parcel takes,
+/// in its own spreads.
+const PARCEL_DEVIATE_REACH: f64 = 4.6;
+
+/// ★ THE COLUMNS' RANGE over the cap `reach` (radians) round the unit `foot`, metres over the sea's level (rulings B161, B162):
+/// the lowest base and the highest top any parcel there may take — each texel's floor less its bases' reach, and its floor
+/// plus its depth and its tops' reach ([`PARCEL_DEVIATE_REACH`]; takram's column where no column is held); takram's column
+/// over its own base with no floor.
+fn floor_range(floor: &[f32], column: &[[f32; 4]], foot: DVec3, reach: f64) -> (f64, f64) {
+    if floor.len() != CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS {
+        return (
+            f64::from(SHADOW_BOTTOM_HEIGHT),
+            f64::from(SHADOW_TOP_HEIGHT),
+        );
+    }
+    let lat0 = foot.z.clamp(-1.0, 1.0).asin();
+    let lon0 = foot.y.atan2(foot.x);
+    let row_of = |lat: f64| ((lat / std::f64::consts::PI + 0.5) * CLOUD_FLOOR_ROWS as f64).floor();
+    let first = row_of(lat0 - reach).max(0.0) as usize;
+    let last = (row_of(lat0 + reach).max(0.0) as usize).min(CLOUD_FLOOR_ROWS - 1);
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for r in first..=last {
+        let lat = ((r as f64 + 0.5) / CLOUD_FLOOR_ROWS as f64 - 0.5) * std::f64::consts::PI;
+        // The row's span of longitude within the cap (the whole circle near a pole).
+        let half = (reach / lat.cos().max(1.0e-6)).min(std::f64::consts::PI)
+            + std::f64::consts::TAU / CLOUD_FLOOR_COLUMNS as f64;
+        let width = CLOUD_FLOOR_COLUMNS as f64 / std::f64::consts::TAU;
+        let from = ((lon0 - half) * width).floor() as i64;
+        let to = ((lon0 + half) * width).ceil() as i64;
+        for c in from..=to.min(from + CLOUD_FLOOR_COLUMNS as i64 - 1) {
+            let i = r * CLOUD_FLOOR_COLUMNS + c.rem_euclid(CLOUD_FLOOR_COLUMNS as i64) as usize;
+            let v = f64::from(floor[i]);
+            let [spread, depth, top_spread, _] = column
+                .get(i)
+                .copied()
+                .unwrap_or(TAKRAM_COLUMN)
+                .map(f64::from);
+            lo = lo.min(v - PARCEL_DEVIATE_REACH * spread);
+            hi = hi.max(v + depth + PARCEL_DEVIATE_REACH * top_spread);
+        }
+    }
+    (lo, hi)
+}
+
 /// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wgsl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct CoverMapUniform {
@@ -496,9 +762,9 @@ struct CoverBake {
 /// The land shares' identity: their climate record's and their coast counts' addresses.
 type LandKey = (usize, usize);
 
-/// The climate texture's identity: its record's and its land shares' addresses and the season's step ([`season_step`]; `None`
-/// the year's mean).
-type CoverKey = (usize, usize, Option<i64>);
+/// The climate texture's identity: its record's, its land shares' and (ruling B161) the clouds' ground's addresses and the
+/// season's step ([`season_step`]; `None` the year's mean).
+type CoverKey = (usize, usize, usize, Option<i64>);
 
 /// ★ THE CAP'S REACH, radians: the horizon over the clouds' tops from an eye `height_m` over a body of `radius_m` (every cloud
 /// the eye sees, as the last shadow cascade's), at least [`SHADOW_FAR_M`], rounded up to a quarter octave.
@@ -543,6 +809,8 @@ pub(crate) struct CloudFrame {
     /// ★ THE LAND'S SHARE of each climate cell (ruling B157), for the record and the coast counts it was folded from (their
     /// addresses); `None` before both are here.
     land: Option<(LandKey, Arc<Vec<f32>>)>,
+    /// ★ THE GROUND UNDER THE CLOUDS (ruling B161), for the pyramid level it was folded from (its address).
+    ground: Option<(usize, Arc<Vec<f32>>)>,
 }
 
 /// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wgsl`): its centre's unit direction in the planet's frame, its
@@ -705,6 +973,23 @@ pub(crate) fn publish_cloud_frame(
         }
         _ => frame.land = None,
     }
+    // ★ THE GROUND UNDER THE CLOUDS (ruling B161): the sky body's pyramid folded onto the floor's grid, once a level.
+    let level = terrain
+        .sky_realm
+        .and_then(|r| terrain.lane.artifact(r))
+        .and_then(|a| {
+            a.level(CLOUD_GROUND_LEVEL)
+                .map(|l| (Arc::clone(l), a.head.edge, a.head.sea_m))
+        });
+    match level {
+        Some((level, edge, sea_m)) => {
+            let key = Arc::as_ptr(&level) as usize;
+            if frame.ground.as_ref().is_none_or(|(k, _)| *k != key) {
+                frame.ground = Some((key, Arc::new(cloud_ground(&level, edge, sea_m))));
+            }
+        }
+        None => frame.ground = None,
+    }
     frame.sun_disk = terrain.sun_disk;
     frame.seconds = terrain.cloud_seconds;
     // ★ THE SEASON (ruling B155): the terrain's reading this frame (`terrain::read_season`).
@@ -739,6 +1024,8 @@ struct CloudsUniform {
     frame: u32,
     /// The bench's debug view (`VD_CLOUDS_DEBUG`, nought for the picture): one term of the march as grey.
     debug: u32,
+    /// ★ THE CLOUDS' SHELL over the eye's cap (ruling B161): its bottom and top over the sea's level.
+    shell: Vec2,
 }
 
 /// The resolve's uniform: `Resolve` in `clouds_resolve.wgsl` (takram's `temporalAlpha` 0.1).
@@ -761,7 +1048,8 @@ struct CloudTexture {
 
 impl CloudTexture {
     fn new(device: &RenderDevice, label: &'static str, size: u32, volume: bool) -> CloudTexture {
-        let levels = if volume { 1 } else { size.ilog2() + 1 };
+        // Every texture with its whole mip chain (a volume's for the shadow map's band-limited reads, 2026-11-01).
+        let levels = size.ilog2() + 1;
         let (dimension, view_dimension, depth) = if volume {
             (TextureDimension::D3, TextureViewDimension::D3, size)
         } else {
@@ -832,13 +1120,14 @@ struct CloudTextures {
     far_profile: TextureView,
     _far_profile: Texture,
     /// ★ THE PARENT FIELD (C5, `clouds_cover.wgsl`'s `parent_sample`, `parent_table`): its samples, the body's radius, the
-    /// threshold table, and the radius (its bits) the table is wanted for and was built for — built again for each body.
+    /// threshold table, and the radius and the break (their bits) the table is wanted for and was built for — built again for
+    /// each body.
     parent_samples: Buffer,
     parent_body: Buffer,
     parent_table: TextureView,
     _parent_table: Texture,
-    parent_want: AtomicU32,
-    parent_built: AtomicU32,
+    parent_want: AtomicU64,
+    parent_built: AtomicU64,
     /// ★ THE CLOUDS' WATER (ruling B157): its statement, and the statement's key the visible cover's and the far profile's
     /// tables are wanted for and were built for — measured again for each body's air.
     water: Buffer,
@@ -857,6 +1146,7 @@ struct CloudsPipeline {
     out3d_layout: BindGroupLayoutDescriptor,
     out2d_layout: BindGroupLayoutDescriptor,
     downsample_layout: BindGroupLayoutDescriptor,
+    downsample3d_layout: BindGroupLayoutDescriptor,
     march_layout: BindGroupLayoutDescriptor,
     resolve_layout: BindGroupLayoutDescriptor,
     composite_layout: BindGroupLayoutDescriptor,
@@ -868,6 +1158,7 @@ struct CloudsPipeline {
     shape: CachedComputePipelineId,
     shape_detail: CachedComputePipelineId,
     downsample: CachedComputePipelineId,
+    downsample3d: CachedComputePipelineId,
     march: CachedComputePipelineId,
     resolve: CachedComputePipelineId,
     shadow: CachedComputePipelineId,
@@ -929,6 +1220,20 @@ fn init_clouds(
                     texture_storage_2d(TextureFormat::Rgba8Unorm, StorageTextureAccess::WriteOnly),
                 ),
                 (2, texture_2d(TextureSampleType::Float { filterable: true })),
+            ),
+        ),
+    );
+    // ★ A VOLUME'S LEVEL from the one under it (2026-11-01: the shadow map reads the noises at its texel's scale).
+    let downsample3d_layout = BindGroupLayoutDescriptor::new(
+        "vd_clouds_downsample3d_layout",
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::COMPUTE,
+            (
+                (
+                    0,
+                    texture_storage_3d(TextureFormat::Rgba8Unorm, StorageTextureAccess::WriteOnly),
+                ),
+                (3, texture_3d(TextureSampleType::Float { filterable: true })),
             ),
         ),
     );
@@ -1026,6 +1331,14 @@ fn init_clouds(
             (53, uniform_buffer::<CoverMapUniform>(false)),
             (54, uniform_buffer::<CloudsDrift>(false)),
             (56, uniform_buffer::<CloudWater>(false)),
+            (
+                58,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
+            (
+                59,
+                texture_2d(TextureSampleType::Float { filterable: true }),
+            ),
         ),
     ));
     let march_layout = BindGroupLayoutDescriptor::new("vd_clouds_march_layout", &march_entries);
@@ -1034,6 +1347,9 @@ fn init_clouds(
     sky_light_entries.extend_from_slice(&BindGroupLayoutEntries::with_indices(
         ShaderStages::COMPUTE,
         (
+            // ★ The air's frame (2026-10-31): the sky-view table's own, read back by the vendored
+            // `direction_world_to_atmosphere`.
+            (2, uniform_buffer::<AtmosphereTransform>(true)),
             (
                 10,
                 texture_2d(TextureSampleType::Float { filterable: true }),
@@ -1049,10 +1365,15 @@ fn init_clouds(
     ));
     let sky_light_layout =
         BindGroupLayoutDescriptor::new("vd_clouds_sky_light_layout", &sky_light_entries);
+    let mut sky_light_defs = cover_defs();
+    // The bench's control: the pass writes the air's own texel alone (`VD_CLOUDS_SKY_LIGHT=air`).
+    if std::env::var("VD_CLOUDS_SKY_LIGHT").is_ok_and(|v| v.trim() == "air") {
+        sky_light_defs.push("SKY_LIGHT_AIR_ONLY".into());
+    }
     let sky_light = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_clouds_sky_light".into()),
         layout: vec![sky_light_layout.clone()],
-        shader_defs: cover_defs(),
+        shader_defs: sky_light_defs,
         shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wgsl"),
         entry_point: Some("sky_light_clouds".into()),
         ..default()
@@ -1144,6 +1465,14 @@ fn init_clouds(
                 (53, uniform_buffer::<CoverMapUniform>(false)),
                 (54, uniform_buffer::<CloudsDrift>(false)),
                 (56, uniform_buffer::<CloudWater>(false)),
+                (
+                    58,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
+                (
+                    59,
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                ),
             ),
         ),
     );
@@ -1189,6 +1518,7 @@ fn init_clouds(
     let shape = generator("shape", &out3d_layout);
     let shape_detail = generator("shape_detail", &out3d_layout);
     let downsample = generator("downsample_2d", &downsample_layout);
+    let downsample3d = generator("downsample_3d", &downsample3d_layout);
     let march = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_clouds_march".into()),
         layout: vec![march_layout.clone()],
@@ -1543,12 +1873,13 @@ fn init_clouds(
         min_filter: FilterMode::Linear,
         ..default()
     });
-    commands.insert_resource(CloudCover::of(&device, &queue, None, None, None));
+    commands.insert_resource(CloudCover::of(&device, &queue, None, None, None, None));
     commands.insert_resource(CloudStorms::of(&device, &[]));
     commands.insert_resource(CloudsPipeline {
         out3d_layout,
         out2d_layout,
         downsample_layout,
+        downsample3d_layout,
         march_layout,
         resolve_layout,
         composite_layout,
@@ -1560,6 +1891,7 @@ fn init_clouds(
         shape,
         shape_detail,
         downsample,
+        downsample3d,
         march,
         resolve,
         shadow,
@@ -1613,8 +1945,8 @@ fn init_clouds(
             parent_body,
             parent_table: parent_texture.create_view(&TextureViewDescriptor::default()),
             _parent_table: parent_texture,
-            parent_want: AtomicU32::new(0),
-            parent_built: AtomicU32::new(0),
+            parent_want: AtomicU64::new(0),
+            parent_built: AtomicU64::new(0),
             water,
             water_want: AtomicU64::new(0),
             water_built: AtomicU64::new(0),
@@ -1717,6 +2049,9 @@ struct ShadowGeometry {
     splits: [f64; SHADOW_CASCADES as usize],
     keys: [(i64, i64); SHADOW_CASCADES as usize],
     radius_m: f64,
+    /// ★ THE SHADOWING LAYERS' SLAB over the sea's level (ruling B161: the lowest floor's low base and the highest floor's
+    /// middle top over the eye's cap; takram's 750–2 200 m by default).
+    slab: (f32, f32),
 }
 
 impl ShadowGeometry {
@@ -1748,7 +2083,13 @@ impl ShadowGeometry {
             splits,
             keys,
             radius_m,
+            slab: (SHADOW_BOTTOM_HEIGHT, SHADOW_TOP_HEIGHT),
         }
+    }
+
+    /// The geometry with the shadowing layers' slab `slab` (bottom, top) over the sea's level.
+    fn with_slab(self, slab: (f32, f32)) -> ShadowGeometry {
+        ShadowGeometry { slab, ..self }
     }
 
     /// The nearest cascade's texel, metres.
@@ -1771,8 +2112,8 @@ impl ShadowGeometry {
             sun: (facing * self.sun).as_vec3().extend(0.0),
             planet_from_render: Mat4::from_quat(facing.inverse().as_quat()),
             bottom_radius,
-            top_height: SHADOW_TOP_HEIGHT,
-            bottom_height: SHADOW_BOTTOM_HEIGHT,
+            top_height: self.slab.1,
+            bottom_height: self.slab.0,
             count: SHADOW_CASCADES,
             ..default()
         };
@@ -1790,7 +2131,7 @@ impl ShadowGeometry {
     /// none marched.
     fn changed_since(&self, marched: Option<&ShadowGeometry>) -> u32 {
         match marched {
-            Some(m) if m.sun == self.sun => (0..SHADOW_CASCADES as usize)
+            Some(m) if m.sun == self.sun && m.slab == self.slab => (0..SHADOW_CASCADES as usize)
                 .filter(|&i| m.keys[i] != self.keys[i] || m.splits[i] != self.splits[i])
                 .fold(0, |mask, i| mask | 1 << i),
             _ => (1 << SHADOW_CASCADES) - 1,
@@ -1977,6 +2318,21 @@ struct CloudCover {
     /// The wind's mean and fastest speed, m/s (nought with no record).
     mean_wind: f64,
     max_wind: f64,
+    /// ★ The wind each climate cell carries the clouds with (east, north, m/s; rows south first, twice as many columns), so
+    /// the shadows' drift reads the wind over the eye (2026-10-31); empty with no record.
+    winds: Vec<[f64; 2]>,
+    /// ★ THE PARENT'S BREAK, metres (ruling B159): the record's synoptic scale in Earth's share; nought with none.
+    break_m: f64,
+    /// ★ THE CLOUDS' FLOOR (ruling B161): its texture (one texel of takram's low base with no record's bases or no ground) and
+    /// its texels on the CPU for the shell and the shadow map's slab over the eye's cap (empty with none).
+    floor_view: TextureView,
+    _floor_texture: Texture,
+    floor: Vec<f32>,
+    /// ★ THE CLOUDS' COLUMN (ruling B162): its texture on the floor's grid (one texel of takram's column with none) and its
+    /// texels on the CPU for the shell's range (empty with none).
+    column_view: TextureView,
+    _column_texture: Texture,
+    column: Vec<[f32; 4]>,
 }
 
 /// An f32 as IEEE half-float bits, rounded to nearest (the climate's values lie well inside a half's range).
@@ -2047,6 +2403,43 @@ fn with_poles(cells: &[[f32; 4]], columns: usize) -> Vec<[f32; 4]> {
 }
 
 impl CloudCover {
+    /// ★ THE WIND OVER A PLACE (2026-10-31): the climate cells' under the planet-frame direction `at`, between their centres
+    /// as the clouds' own drift reads it (`clouds_media.wgsl`'s `climate_wind`; past the outermost rows' centres those rows',
+    /// where the card reads the poles' ghost rows), as a vector in the planet's frame — east along the axis's turn, north
+    /// across it, as the clouds' own `wind_east_north`; nought with no record or at a pole.
+    fn wind_at(&self, at: DVec3) -> DVec3 {
+        let rows = ((self.winds.len() / 2) as f64).sqrt().round() as usize;
+        if rows == 0 {
+            return DVec3::ZERO;
+        }
+        let columns = 2 * rows;
+        let n = at.normalize_or_zero();
+        let lat = n.z.clamp(-1.0, 1.0).asin();
+        let lon = n.y.atan2(n.x);
+        let y =
+            ((lat / std::f64::consts::PI + 0.5) * rows as f64 - 0.5).clamp(0.0, (rows - 1) as f64);
+        let x = (lon / std::f64::consts::TAU).rem_euclid(1.0) * columns as f64 - 0.5;
+        let (y0, fy) = (y.floor() as usize, y.fract());
+        let y1 = (y0 + 1).min(rows - 1);
+        let fx = x - x.floor();
+        let x0 = (x.floor() as i64).rem_euclid(columns as i64) as usize;
+        let x1 = (x0 + 1) % columns;
+        let cell = |r: usize, c: usize| self.winds[r * columns + c];
+        let mix =
+            |a: [f64; 2], b: [f64; 2], t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let [east, north] = mix(
+            mix(cell(y0, x0), cell(y0, x1), fx),
+            mix(cell(y1, x0), cell(y1, x1), fx),
+            fy,
+        );
+        let across = DVec3::new(-n.y, n.x, 0.0);
+        if across.length_squared() < 1.0e-12 {
+            return DVec3::ZERO;
+        }
+        let east_dir = across.normalize();
+        east_dir * east + n.cross(east_dir) * north
+    }
+
     /// The texture of `record`'s cover at the season `season` (the year's mean with none), its wind and (ruling B157) the land's
     /// share of each cell (nought where not yet folded), or the empty texel.
     fn of(
@@ -2055,6 +2448,7 @@ impl CloudCover {
         record: Option<&Arc<vd_terrain::sea_wind::SeaWind>>,
         season: Option<f64>,
         land: Option<&Arc<Vec<f32>>>,
+        ground: Option<&Arc<Vec<f32>>>,
     ) -> CloudCover {
         let step = record.zip(season).map(|(r, l)| season_step(l, r.seasons));
         let year = record.and_then(|r| {
@@ -2066,6 +2460,7 @@ impl CloudCover {
         // ★ B156: the season's wind where the record carries it, the year's otherwise.
         let winds = record.and_then(|r| step.and_then(|k| season_wind(r, k)));
         let (mut mean_wind, mut max_wind) = (0.0, 0.0);
+        let mut cell_winds = Vec::new();
         let (width, height, data) = match year {
             Some((r, cover)) => {
                 let (rows, columns) = (r.rows as usize, 2 * r.rows as usize);
@@ -2087,6 +2482,7 @@ impl CloudCover {
                     max_wind = f64::max(max_wind, speed);
                     let land = land.and_then(|l| l.get(i)).copied().unwrap_or(0.0);
                     cells.push([*c, east as f32, north as f32, land]);
+                    cell_winds.push([east, north]);
                 }
                 mean_wind = sum / area.max(f64::MIN_POSITIVE);
                 let texels = with_poles(&cells, columns)
@@ -2117,6 +2513,126 @@ impl CloudCover {
             TextureDataOrder::LayerMajor,
             &data,
         );
+        // ★ THE CLOUDS' FLOOR (ruling B161): the season's condensation levels over the ground, where both are held.
+        // (The bench's `VD_CLOUDS_FLOOR=0`: takram's layers over the sea, the floor's control.)
+        let floor_on = std::env::var("VD_CLOUDS_FLOOR").map_or(true, |v| v.trim() != "0");
+        let floor = match (
+            record,
+            step.zip(record).and_then(|(k, r)| season_base(r, k)),
+            ground,
+        ) {
+            _ if !floor_on => Vec::new(),
+            (Some(r), Some(bases), Some(g))
+                if g.len() == CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS =>
+            {
+                cloud_floor(r.rows, &bases, g)
+            }
+            _ => Vec::new(),
+        };
+        if !floor.is_empty() {
+            let mut sorted = floor.clone();
+            sorted.sort_by(f32::total_cmp);
+            tracing::info!(
+                lowest_m = sorted[0],
+                median_m = sorted[sorted.len() / 2],
+                highest_m = sorted[sorted.len() - 1],
+                "THE CLOUDS: the clouds' floor built (ruling B161): the low layer's base over the sea's level"
+            );
+        }
+        let (floor_width, floor_height, floor_data) = if floor.is_empty() {
+            (1, 1, half_bits(SHADOW_BOTTOM_HEIGHT).to_le_bytes().to_vec())
+        } else {
+            (
+                CLOUD_FLOOR_COLUMNS as u32,
+                CLOUD_FLOOR_ROWS as u32,
+                floor
+                    .iter()
+                    .flat_map(|v| half_bits(*v).to_le_bytes())
+                    .collect(),
+            )
+        };
+        // ★ THE CLOUDS' COLUMN (ruling B162): the season's bases' spread, depth and tops' spread and the condensation level over
+        // the ground, over the floor's texels, where the floor and the record's columns are held.
+        let column = match (
+            record,
+            step.zip(record).and_then(|(k, r)| season_column(r, k)),
+            step.zip(record).and_then(|(k, r)| season_base(r, k)),
+        ) {
+            (Some(r), Some(columns), Some(bases)) if !floor.is_empty() => {
+                cloud_column(r.rows, &columns, &bases)
+            }
+            _ => Vec::new(),
+        };
+        if !column.is_empty() {
+            let median = |k: usize| {
+                let mut v: Vec<f32> = column.iter().map(|c| c[k]).collect();
+                v.sort_by(f32::total_cmp);
+                v[v.len() / 2]
+            };
+            tracing::info!(
+                spread_median_m = median(0),
+                depth_median_m = median(1),
+                top_spread_median_m = median(2),
+                "THE CLOUDS: the clouds' column built (ruling B162): each parcel on its own base and top"
+            );
+        }
+        let (column_width, column_height, column_data) = if column.is_empty() {
+            (
+                1,
+                1,
+                TAKRAM_COLUMN
+                    .iter()
+                    .flat_map(|v| half_bits(*v).to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            )
+        } else {
+            (
+                CLOUD_FLOOR_COLUMNS as u32,
+                CLOUD_FLOOR_ROWS as u32,
+                column
+                    .iter()
+                    .flat_map(|c| c.iter().flat_map(|v| half_bits(*v).to_le_bytes()))
+                    .collect(),
+            )
+        };
+        let column_texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("vd_clouds_column"),
+                size: Extent3d {
+                    width: column_width,
+                    height: column_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            &column_data,
+        );
+        let floor_texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("vd_clouds_floor"),
+                size: Extent3d {
+                    width: floor_width,
+                    height: floor_height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::R16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::LayerMajor,
+            &floor_data,
+        );
         CloudCover {
             view: texture.create_view(&TextureViewDescriptor::default()),
             _texture: texture,
@@ -2124,11 +2640,20 @@ impl CloudCover {
                 (
                     record.map_or(0, |r| Arc::as_ptr(r) as usize),
                     land.map_or(0, |l| Arc::as_ptr(l) as usize),
+                    ground.map_or(0, |g| Arc::as_ptr(g) as usize),
                     step,
                 )
             }),
             mean_wind,
             max_wind,
+            winds: cell_winds,
+            break_m: record.and_then(|r| parent_break_m(r)).unwrap_or(0.0),
+            floor_view: floor_texture.create_view(&TextureViewDescriptor::default()),
+            _floor_texture: floor_texture,
+            floor,
+            column_view: column_texture.create_view(&TextureViewDescriptor::default()),
+            _column_texture: column_texture,
+            column,
         }
     }
 }
@@ -2242,15 +2767,17 @@ fn prepare_clouds(
     // marched again on it.
     let record = frame.climate.as_ref();
     let land = frame.land.as_ref().map(|(_, l)| l);
+    let ground = frame.ground.as_ref().map(|(_, g)| g);
     let address = record.filter(|r| r.year_cover().is_some()).map(|r| {
         (
             Arc::as_ptr(r) as usize,
             land.map_or(0, |l| Arc::as_ptr(l) as usize),
+            ground.map_or(0, |g| Arc::as_ptr(g) as usize),
             frame.season.map(|l| season_step(l, r.seasons)),
         )
     });
     if address != cover.from {
-        *cover = CloudCover::of(&device, &queue, record, frame.season, land);
+        *cover = CloudCover::of(&device, &queue, record, frame.season, land, ground);
         for map in state.shadow_maps.values_mut() {
             map.marched = None;
         }
@@ -2259,6 +2786,7 @@ fn prepare_clouds(
             season_deg = frame.season.map(f64::to_degrees),
             mean_wind_ms = cover.mean_wind,
             max_wind_ms = cover.max_wind,
+            parent_break_km = cover.break_m / 1_000.0,
             "THE CLOUDS: the climate's cover changed (its record or its season's step)"
         );
     }
@@ -2298,18 +2826,26 @@ fn prepare_clouds(
         let Some(target_size) = camera.physical_target_size else {
             continue;
         };
-        // ★ THE PARENT'S TABLE wanted for this body's radius (C5): the radius written once a change.
-        let radius_bits = air.bottom_radius.to_bits();
+        // ★ THE PARENT'S TABLE wanted for this body's radius (C5) and its break (ruling B159): both written once a change.
+        let break_m = cover.break_m as f32;
+        let parent_key =
+            (u64::from(air.bottom_radius.to_bits()) << 32) | u64::from(break_m.to_bits());
         if pipeline
             .textures
             .parent_want
-            .swap(radius_bits, Ordering::Relaxed)
-            != radius_bits
+            .swap(parent_key, Ordering::Relaxed)
+            != parent_key
         {
             queue.write_buffer(
                 &pipeline.textures.parent_body,
                 0,
-                &[air.bottom_radius.to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
+                &[
+                    air.bottom_radius.to_le_bytes(),
+                    break_m.to_le_bytes(),
+                    [0; 4],
+                    [0; 4],
+                ]
+                .concat(),
             );
         }
         let size = UVec2::new(
@@ -2327,7 +2863,9 @@ fn prepare_clouds(
         let now_s = frame.seconds.unwrap_or(0.0);
         // (The bench's view 12 holds the field still: the cover map against the field it bakes.)
         let clock = frame.seconds.filter(|_| *CLOUDS_DEBUG != 12);
-        state.drift.set(drift_now(clock, cover.mean_wind, radius));
+        state
+            .drift
+            .set(drift_now(clock, cover.mean_wind, radius, cover.break_m));
         state.drift.write_buffer(&device, &queue);
         let shadow_map = state
             .shadow_maps
@@ -2340,6 +2878,27 @@ fn prepare_clouds(
         // moved it on, once its pass can run; between bakes its readers follow the wind.
         let foot = eye.normalize();
         let reach = cover_map_reach(eye.length() - radius, radius);
+        // ★ THE CLOUDS' SHELL AND THE SHADOW MAP'S SLAB over the eye's cap (ruling B161): from the lowest floor's low base to the
+        // highest floor's middle top, in steps (takram's 750–2 200 m with no floor).
+        let slab = {
+            let (lo, top) = floor_range(&cover.floor, &cover.column, foot, reach);
+            (
+                (lo / SHELL_STEP_M).floor() * SHELL_STEP_M,
+                (top / SHELL_STEP_M).ceil() * SHELL_STEP_M,
+            )
+        };
+        if shadow_map
+            .marched
+            .as_ref()
+            .is_none_or(|m| m.slab != (slab.0 as f32, slab.1 as f32))
+        {
+            tracing::info!(
+                bottom_m = slab.0,
+                top_m = slab.1,
+                eye_over_sea_m = eye.length() - radius,
+                "THE CLOUDS: the shell over the eye's cap (ruling B161)"
+            );
+        }
         let texel_rad = 2.0 * reach / f64::from(COVER_MAP_SIZE);
         let cover_ready = shadow_ready
             && cache.get_compute_pipeline(pipeline.cover_map).is_some()
@@ -2354,10 +2913,37 @@ fn prepare_clouds(
                     > COVER_MAP_DRIFT_TEXELS * texel_rad * radius
                 || storms_moved(&b.storms, &frame.storms, radius, texel_rad * radius)
         });
-        let bake_cover = stale && cover_ready;
+        // (The bench's views 14 and 15 bake the map every frame under a still eye — 14 with its centre moved by up to half a
+        // texel, 15 with its reach a quarter octave out every other frame: the cover map's own share of a moving eye's change.)
+        let (bake_cover, centre, reach) = match *CLOUDS_DEBUG {
+            14 => {
+                let k = f64::from(count);
+                let mut east = DVec3::Z.cross(foot);
+                if east.length_squared() < 1.0e-12 {
+                    east = DVec3::X.cross(foot);
+                }
+                let east = east.normalize();
+                let shift = texel_rad
+                    * DVec2::new((k * 0.754_877).fract() - 0.5, (k * 0.569_840).fract() - 0.5);
+                let moved = (foot + east * shift.x + foot.cross(east) * shift.y).normalize();
+                (cover_ready, moved, reach)
+            }
+            15 => {
+                let out = reach
+                    * if count.is_multiple_of(2) {
+                        1.0
+                    } else {
+                        2f64.powf(0.25)
+                    };
+                (cover_ready, foot, out)
+            }
+            // (16: baked every frame where it stands — the bake's own repeatability.)
+            16 => (cover_ready, foot, reach),
+            _ => (stale && cover_ready, foot, reach),
+        };
         if bake_cover {
             shadow_map.cover_baked = Some(CoverBake {
-                centre: foot,
+                centre,
                 reach,
                 seconds: now_s,
                 storms: frame.storms.clone(),
@@ -2396,11 +2982,22 @@ fn prepare_clouds(
         let (statement, shadow_mask) = match sun.zip(frame.sun_disk) {
             Some((sun, disc)) => {
                 let sun = shadow_sun(shadow_map.marched.as_ref(), to_planet * sun, eye);
-                let geometry = ShadowGeometry::new(eye, sun, radius, f64::from(disc));
+                let geometry = ShadowGeometry::new(eye, sun, radius, f64::from(disc))
+                    .with_slab((slab.0 as f32, slab.1 as f32));
+                // Each cascade's shadows against their drawing: the wind at its square's four edges against the eye's.
+                let eye_wind = cover.wind_at(eye);
+                let foot = eye.normalize();
+                let east = DVec3::Z.cross(foot).try_normalize().unwrap_or(DVec3::X);
+                let north = foot.cross(east);
                 let drifted = (0..SHADOW_CASCADES as usize)
                     .filter(|&i| {
+                        let angle = geometry.splits[i] / radius;
+                        let edges = [east, -east, north, -north]
+                            .map(|d| cover.wind_at(foot * angle.cos() + d * angle.sin()));
+                        let speed =
+                            shadow_residual_speed(eye_wind, &edges, cover.mean_wind, cover.break_m);
                         now_s < shadow_map.marched_at[i]
-                            || cover.max_wind * (now_s - shadow_map.marched_at[i])
+                            || speed * (now_s - shadow_map.marched_at[i])
                                 > SHADOW_DRIFT_TEXELS * geometry.texel(i)
                     })
                     .fold(0, |mask, i| mask | 1 << i);
@@ -2421,6 +3018,20 @@ fn prepare_clouds(
                 }
                 let mut statement = geometry.statement(facing, air.bottom_radius);
                 statement.droplet_g = water.map_or(0.0, |w| w.light.x);
+                // ★ THE SHADOWS GLIDE WITH THE CLOUDS (2026-10-31, the owner: the shadows "moving not by moving, but by
+                // switching off squared part of the shadow"): between two marches a cascade stood still while its clouds
+                // drifted, then jumped, each cascade at its own moment. Each now states its drift since its march — the wind
+                // over the eye times that time — and the ground reads it where the cloud now over a point then stood; a
+                // march restates nought, so only the clouds' own change of shape over the interval remains.
+                let wind = eye_wind;
+                for (i, at) in shadow_map.marched_at.iter().enumerate() {
+                    let age = if at.is_finite() {
+                        (now_s - at).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    statement.shift[i] = (facing * (wind * age)).as_vec3().extend(0.0);
+                }
                 (statement, mask)
             }
             None => (CloudShadowUniform::default(), 0),
@@ -2447,6 +3058,7 @@ fn prepare_clouds(
             pixel_rad: 2.0 / (projection.y_axis.y * size.y as f32),
             frame: count,
             debug: *CLOUDS_DEBUG,
+            shell: Vec2::new(slab.0 as f32, slab.1.max(CLOUD_TOP_M) as f32),
         });
         uniform.write_buffer(&device, &queue);
         // ★ A HISTORY only after a resolve at this size, with last frame's camera and the planet's step both known.
@@ -2460,7 +3072,11 @@ fn prepare_clouds(
             && frame.last_from_now.is_some();
         resolve.set(ResolveUniform {
             has_history: u32::from(continues),
-            temporal_alpha: TEMPORAL_ALPHA,
+            temporal_alpha: if *CLOUDS_NO_HISTORY {
+                1.0
+            } else {
+                TEMPORAL_ALPHA
+            },
         });
         resolve.write_buffer(&device, &queue);
         *last_size = size;
@@ -2536,7 +3152,8 @@ fn build_parent(
     pass.dispatch_workgroups(PARENT_TABLE_STEPS.div_ceil(64), 1, 1);
     textures.parent_built.store(want, Ordering::Relaxed);
     tracing::info!(
-        radius_m = f32::from_bits(want),
+        radius_m = f32::from_bits((want >> 32) as u32),
+        break_km = f32::from_bits(want as u32) / 1_000.0,
         "THE CLOUDS: the parent field's table built for the body"
     );
     true
@@ -2559,6 +3176,7 @@ fn build_textures(
         Some(shape),
         Some(shape_detail),
         Some(downsample),
+        Some(downsample3d),
         Some(histogram),
         Some(lut),
         Some(shape_mean),
@@ -2568,6 +3186,7 @@ fn build_textures(
         cache.get_compute_pipeline(pipeline.shape),
         cache.get_compute_pipeline(pipeline.shape_detail),
         cache.get_compute_pipeline(pipeline.downsample),
+        cache.get_compute_pipeline(pipeline.downsample3d),
         cache.get_compute_pipeline(pipeline.cover_histogram),
         cache.get_compute_pipeline(pipeline.cover_lut),
         cache.get_compute_pipeline(pipeline.shape_mean),
@@ -2626,6 +3245,20 @@ fn build_textures(
             pass.set_bind_group(0, &group, &[]);
             let groups = texture.size.div_ceil(GROUP_3D);
             pass.dispatch_workgroups(groups, groups, groups);
+            for level in 1..texture.levels.len() {
+                let group = device.create_bind_group(
+                    "vd_clouds_downsample3d_group",
+                    &cache.get_bind_group_layout(&pipeline.downsample3d_layout),
+                    &BindGroupEntries::with_indices((
+                        (0, &texture.levels[level]),
+                        (3, &texture.levels[level - 1]),
+                    )),
+                );
+                pass.set_pipeline(downsample3d);
+                pass.set_bind_group(0, &group, &[]);
+                let groups = (texture.size >> level).div_ceil(GROUP_3D).max(1);
+                pass.dispatch_workgroups(groups, groups, groups);
+            }
         }
     }
     // ★ THE COVERAGE TABLE, once (C1): the weather's values counted at every level, then each cover's coverage.
@@ -2821,10 +3454,17 @@ fn march_group<'w>(
         (53, cover_map),
         (54, drift),
         (56, textures.water.as_entire_binding()),
+        (58, &cover.floor_view),
+        (59, &cover.column_view),
     )));
     let layout = match cube {
         Some(cube) => {
+            let frame = world
+                .get_resource::<AtmosphereTransforms>()?
+                .uniforms()
+                .binding()?;
             entries.extend_from_slice(&BindGroupEntries::with_indices((
+                (2, frame),
                 (10, &air.sky_view_lut.default_view),
                 (57, cube),
             )));
@@ -2865,6 +3505,7 @@ impl ViewNode for CloudsSkyLightNode {
         &'static AtmosphereTextures,
         &'static DynamicUniformIndex<GpuAtmosphere>,
         &'static DynamicUniformIndex<GpuAtmosphereSettings>,
+        &'static AtmosphereTransformsOffset,
         &'static ExtractedAtmosphere,
         Option<&'static bevy::pbr::AtmosphereProbeTextures>,
         Option<&'static bevy::pbr::AtmosphereEnvironmentMap>,
@@ -2882,6 +3523,7 @@ impl ViewNode for CloudsSkyLightNode {
             air,
             air_index,
             settings_index,
+            frame_offset,
             extracted_air,
             probe,
             map,
@@ -2943,11 +3585,13 @@ impl ViewNode for CloudsSkyLightNode {
         pass.set_bind_group(
             0,
             &group.group,
+            // In the layout's own order: the air's frame (binding 2) is the sky-light pass's last entry.
             &[
                 air_index.index(),
                 settings_index.index(),
                 view_offset.offset,
                 lights_offset.offset,
+                frame_offset.index(),
             ],
         );
         pass.dispatch_workgroups(
@@ -3073,6 +3717,8 @@ impl ViewNode for CloudShadowNode {
                 (53, cover_map),
                 (54, drift),
                 (56, textures.water.as_entire_binding()),
+                (58, &cover.floor_view),
+                (59, &cover.column_view),
             )),
         );
         let diagnostics = render_context.diagnostic_recorder();
@@ -3454,21 +4100,67 @@ mod tests {
         assert_eq!(half_bits(1.0 + 2f32.powi(-12)), 0x3c00);
     }
 
+    /// ★ A SHADOW MOVES AGAINST ITS DRAWING by the wind's departure from the eye's and the clouds' own change of shape: none
+    /// under one wind over a still field; the largest departure counts; Earth's break and 6 m/s reshape the detail's cells at
+    /// a few centimetres a second.
+    #[test]
+    fn a_shadow_moves_by_the_winds_departure_and_its_own_reshaping() {
+        let eye = DVec3::new(5.0, 1.0, 0.0);
+        assert_eq!(shadow_residual_speed(eye, &[eye, eye], 6.0, 0.0), 0.0);
+        let edges = [
+            eye + DVec3::new(0.2, 0.0, 0.0),
+            eye - DVec3::new(0.0, 0.5, 0.0),
+        ];
+        assert!(
+            (shadow_residual_speed(eye, &edges, 0.0, EARTH_PARENT_BREAK_M) - 0.5).abs() < 1.0e-12
+        );
+        let reshaping = shadow_residual_speed(eye, &[eye], 6.0, EARTH_PARENT_BREAK_M);
+        assert!(reshaping > 0.005 && reshaping < 0.1, "{reshaping}");
+    }
+
     /// ★ THE TURNOVER LAW: the break turns over in its size over the mean wind, a twentieth of its size in a twentieth to the
     /// two-thirds as long.
     #[test]
     fn eddies_turn_over_by_their_size() {
-        assert!((turnover_s(DRIFT_BREAK_M, 6.0) - DRIFT_BREAK_M / 6.0).abs() < 1.0e-6);
-        let ratio = turnover_s(DRIFT_BREAK_M / 20.0, 6.0) / turnover_s(DRIFT_BREAK_M, 6.0);
+        let l = EARTH_PARENT_BREAK_M;
+        assert!((turnover_s(l, 6.0, l) - l / 6.0).abs() < 1.0e-6);
+        let ratio = turnover_s(l / 20.0, 6.0, l) / turnover_s(l, 6.0, l);
         assert!((ratio - (1.0f64 / 20.0).powf(2.0 / 3.0)).abs() < 1.0e-12);
+    }
+
+    /// ★ THE BREAK BY THE SYNOPTIC SCALE (ruling B159): Earth's own synoptic scale breaks at Earth's 1 500 km, twice it at
+    /// twice that, and a record that states none has no break.
+    #[test]
+    fn the_break_follows_the_synoptic_scale() {
+        let earth = vd_terrain::seasons::wind::earth_synoptic_radius_m().to_f64();
+        let record = |synoptic_m: u32| vd_terrain::sea_wind::SeaWind {
+            rows: 1,
+            east_cms: vec![0, 0],
+            north_cms: vec![0, 0],
+            speed_cms: vec![0, 0],
+            seasons: 0,
+            cover: Vec::new(),
+            season_east_cms: Vec::new(),
+            season_north_cms: Vec::new(),
+            synoptic_m,
+            season_base_m: Vec::new(),
+            season_spread_m: Vec::new(),
+            season_depth_m: Vec::new(),
+            season_top_spread_m: Vec::new(),
+        };
+        let at = |l: f64| parent_break_m(&record(l.round() as u32)).expect("a break");
+        assert!((at(earth) / EARTH_PARENT_BREAK_M - 1.0).abs() < 1.0e-6);
+        assert!((at(2.0 * earth) / at(earth) - 2.0).abs() < 1.0e-6);
+        assert_eq!(parent_break_m(&record(0)), None);
     }
 
     /// ★ THE FIELD STANDS STILL with no clock or no wind: one draw of each, the parent's octaves at their still offsets.
     #[test]
     fn the_drift_stands_still_without_a_clock() {
         for d in [
-            drift_now(None, 6.0, RADIUS),
-            drift_now(Some(1.0e9), 0.0, RADIUS),
+            drift_now(None, 6.0, RADIUS, EARTH_PARENT_BREAK_M),
+            drift_now(Some(1.0e9), 0.0, RADIUS, EARTH_PARENT_BREAK_M),
+            drift_now(Some(1.0e9), 6.0, RADIUS, 0.0),
         ] {
             assert_eq!(d.weather.turn, Vec4::new(1.0, 0.0, 0.0, 0.0));
             assert_eq!(
@@ -3603,6 +4295,69 @@ mod tests {
             assert!((north_ghost[1] - north_polar[1]).abs() < 1.0e-5, "{c}");
             assert!((north_ghost[2] - north_polar[2]).abs() < 1.0e-5, "{c}");
         }
+    }
+
+    /// ★ THE CLOUDS' FLOOR (ruling B161): the ground under each texel and the season's condensation level of the cells round
+    /// it — a uniform base over a uniform ground reads their sum everywhere, and a cell's own base at its centre.
+    #[test]
+    fn the_floor_is_the_ground_and_the_seasons_base() {
+        let ground = vec![1_000.0f32; CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS];
+        let floor = cloud_floor(2, &[500.0; 8], &ground);
+        assert!(floor.iter().all(|&f| (f - 1_500.0).abs() < 1.0e-3));
+        // One cell (the first row's second column) 900 m: the texel at its centre (45° S, 135° E) reads it.
+        let mut bases = [500.0; 8];
+        bases[1] = 900.0;
+        let floor = cloud_floor(2, &bases, &ground);
+        let (r, c) = (CLOUD_FLOOR_ROWS / 4, CLOUD_FLOOR_COLUMNS * 3 / 8);
+        assert!(
+            (floor[(r - 1) * CLOUD_FLOOR_COLUMNS + c] - 1_898.0).abs() < 10.0,
+            "{}",
+            floor[(r - 1) * CLOUD_FLOOR_COLUMNS + c]
+        );
+        assert!((floor[(CLOUD_FLOOR_ROWS - r) * CLOUD_FLOOR_COLUMNS + c] - 1_500.0).abs() < 1.0e-3);
+    }
+
+    /// ★ THE COLUMNS' RANGE over the eye's cap (rulings B161, B162): a high texel under the cap counts, one beyond it does not;
+    /// with no column takram's 1 450 m over the floor, with one the bases' and the tops' reach; with no floor, takram's column.
+    #[test]
+    fn the_floor_range_reads_the_cap() {
+        let foot = DVec3::X;
+        assert_eq!(
+            floor_range(&[], &[], foot, 0.05),
+            (
+                f64::from(SHADOW_BOTTOM_HEIGHT),
+                f64::from(SHADOW_TOP_HEIGHT)
+            )
+        );
+        let mut floor = vec![750.0f32; CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS];
+        // Under the foot (latitude 0, longitude 0): the equator's row, the first column; far off: the antipode's.
+        let under = CLOUD_FLOOR_ROWS / 2 * CLOUD_FLOOR_COLUMNS;
+        floor[under] = 3_000.0;
+        floor[under + CLOUD_FLOOR_COLUMNS / 2] = 9_000.0;
+        floor[under + CLOUD_FLOOR_COLUMNS - 1] = 400.0;
+        assert_eq!(floor_range(&floor, &[], foot, 0.05), (400.0, 4_450.0));
+        let mut column = vec![[0.0f32, 200.0, 0.0, 500.0]; CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS];
+        column[under] = [50.0, 1_000.0, 100.0, 600.0];
+        let (lo, hi) = floor_range(&floor, &column, foot, 0.05);
+        assert_eq!(
+            (lo, hi),
+            (400.0, 3_000.0 + 1_000.0 + PARCEL_DEVIATE_REACH * 100.0)
+        );
+        column[under + CLOUD_FLOOR_COLUMNS - 1] = [100.0, 200.0, 0.0, 500.0];
+        assert_eq!(
+            floor_range(&floor, &column, foot, 0.05).0,
+            400.0 - PARCEL_DEVIATE_REACH * 100.0
+        );
+    }
+
+    /// ★ THE COLUMN OVER THE FLOOR'S TEXELS (ruling B162): one cell's bases' spread everywhere reads that spread, the
+    /// condensation level beside it; the depth takram's (the interim).
+    #[test]
+    fn the_column_reads_its_cells() {
+        let column = cloud_column(2, &[[40.0, 300.0, 90.0]; 8], &[600.0; 8]);
+        assert_eq!(column.len(), CLOUD_FLOOR_ROWS * CLOUD_FLOOR_COLUMNS);
+        // (The depth takram's and no tops' spread: the interim.)
+        assert!(column.iter().all(|c| *c == [40.0, 1450.0, 0.0, 600.0]));
     }
 
     /// ★ THE LAND'S SHARE (ruling B157): a world whose north is land and south is sea reads land in its northern cells and sea

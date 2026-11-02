@@ -85,12 +85,8 @@ fn model(tau: f64, mu0: f64, [a, b, c]: [f64; 3]) -> (f64, f64) {
 }
 
 /// ★ THE TWO-STREAM SOURCE (option two): the diffuse fluxes inside a conservative δ-Eddington slab (Meador & Weaver 1980,
-/// solved for a black floor), `(F↑, F↓)` at δ-scaled depth `t` of `tau` (both δ-scaled), per unit of the beam's irradiance.
-fn diffuse_fluxes(t: f64, tau: f64, mu0: f64) -> (f64, f64) {
-    diffuse_fluxes_g(t, tau, mu0, G_DROPLETS)
-}
-
-/// [`diffuse_fluxes`] for droplets of asymmetry `g`.
+/// solved for a black floor), `(F↑, F↓)` at δ-scaled depth `t` of `tau` (both δ-scaled), per unit of the beam's irradiance,
+/// for droplets of asymmetry `g`.
 fn diffuse_fluxes_g(t: f64, tau: f64, mu0: f64, g: f64) -> (f64, f64) {
     let g_d = g / (1.0 + g);
     let gamma = 3.0 * (1.0 - g_d) / 4.0;

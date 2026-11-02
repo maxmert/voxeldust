@@ -22,6 +22,10 @@ use bevy_render::{
 pub struct CloudShadowUniform {
     /// Each cascade's square, finest first: its centre (xyz) and its half width (w); up to eight (ruling B153).
     pub cascades: [Vec4; 8],
+    /// ★ Each cascade's drift since its march (xyz, metres, render axes; 2026-10-31): the clouds' wind times the time since
+    /// that cascade was marched — a point reads its cascade where the cloud now over it stood then, so the shadows glide
+    /// with the clouds between marches instead of standing and jumping.
+    pub shift: [Vec4; 8],
     /// The squares' axes and the direction toward the sun the map was marched for.
     pub right: Vec4,
     pub up: Vec4,

@@ -1,9 +1,10 @@
 // ★ THE COVER MAP'S BAKE (ruling B153): over the eye's visible cap, an azimuthal equidistant square round the eye's foot,
 // each texel the place's own cover as it stands now (the climate's cover drawn through the drifting parent field, under the
-// storms) and the climate's wind there — the field the march and the shadow map then read in one fetch, carried by that
-// wind until the next bake (`clouds_media.wgsl`'s `local_cover`). Texels past the cap's disc a texel are left at nought.
+// storms) — the field the march and the shadow map then read in one fetch, carried by the climate's wind until the next
+// bake (`clouds_media.wgsl`'s `local_cover`; the wind read from the climate at each place, never from the map:
+// `climate_wind`). Texels past the cap's disc a texel are left at nought.
 
-#import vd_clouds::media::{cover_map, place_cover_over, climate_wind}
+#import vd_clouds::media::{cover_map, place_cover_over}
 
 @group(0) @binding(55) var cover_map_out: texture_storage_2d<rgba16float, write>;
 
@@ -31,5 +32,5 @@ fn bake_cover_map(@builtin(global_invocation_id) id: vec3<u32>) {
 #else
     let footprint_m = 2.0 * cover_map.reach.x / f32(size.x) * cover_map.reach.w;
 #endif
-    textureStore(cover_map_out, id.xy, vec4<f32>(place_cover_over(n * cover_map.reach.w, footprint_m), climate_wind(n)));
+    textureStore(cover_map_out, id.xy, vec4<f32>(place_cover_over(n * cover_map.reach.w, footprint_m), 0.0, 0.0, 0.0));
 }

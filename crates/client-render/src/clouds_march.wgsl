@@ -31,9 +31,12 @@
 
 #import vd_clouds::media::{
     MIN_HEIGHT, MAX_HEIGHT, MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS, MIN_INTERVAL_HEIGHTS, MAX_INTERVAL_HEIGHTS,
-    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, place_now,
-    inside_layer_intervals, sample_weather, sample_media, layer_coverage, local_cover, far_mean_extinction, far_in_cloud_depths,
-    shape_far_weight, remap_clamped4, WeatherSample, MediaSample, land_share, adiabatic_water, water,
+    LOCAL_WEATHER_REPEAT, WEATHER_SIZE, remap_clamped, here_of, here_land, place_at,
+    inside_layer_intervals, sample_weather, sample_media, layer_coverage_at, layer_coverage_of, local_cover, local_cover_at,
+    here_with, interval_heights, cloud_floor_at, cloud_column_at, layers_of, layers_reach, takram_height, far_scales,
+    layer_fractions,
+    far_mean_extinction, far_in_cloud_depths, far_column, shape_far_weight, remap_clamped4, WeatherSample, MediaSample,
+    land_share, adiabatic_water, water,
 }
 
 struct Clouds {
@@ -52,6 +55,9 @@ struct Clouds {
     frame: u32,
     // The bench's debug view (nought for the picture).
     debug: u32,
+    // ★ THE CLOUDS' SHELL over the eye's cap (ruling B161): its bottom and top over the sea's level — the lowest floor's low
+    // base and the highest floor's middle top (at least takram's 8 km).
+    shell: vec2<f32>,
 }
 
 @group(0) @binding(20) var<uniform> clouds: Clouds;
@@ -159,10 +165,18 @@ fn march_optical_depth(
     for (var i = 0; i < iterations; i++) {
         let position = next_distance * direction + origin;
         let planet = to_planet(position);
-        let place = place_now(planet);
+        let here = here_of(planet);
+        let place = place_at(planet, here);
         let height = length(position) - atmosphere.bottom_radius;
-        let weather = sample_weather(place, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
-        let media = sample_media(weather, place, mip_level, jitter, footprint_m, land_share(planet));
+        let weather = sample_weather(
+            place,
+            height,
+            here.layers,
+            mip_level,
+            vec4<f32>(1.0),
+            layer_coverage_at(planet, here, mip_level),
+        );
+        let media = sample_media(weather, place, mip_level, jitter, footprint_m, here_land(here));
         optical_depth += media.extinction * step_size;
         next_distance += step_size;
         step_size *= SECONDARY_STEP_SCALE;
@@ -249,28 +263,23 @@ fn sky_light(position: vec3<f32>) -> vec3<f32> {
     return textureSampleLevel(sky_table, atmosphere_lut_sampler, vec2<f32>(x, row) / size, 0.0).rgb;
 }
 
-// The light bounced from the ground under a sample (takram's `approximateRadianceFromGround`).
-fn radiance_from_ground(
-    position: vec3<f32>,
-    normal: vec3<f32>,
-    height: f32,
-    mip_level: f32,
-    jitter: f32,
-    footprint_m: f32,
-) -> vec3<f32> {
-    let optical_depth = march_optical_depth(
-        position,
-        -normal,
-        MAX_ITERATION_COUNT_TO_GROUND,
-        mip_level,
-        jitter,
-        footprint_m,
-    )
-        .optical_depth;
+// The light bounced from the ground under a sample (takram's `approximateRadianceFromGround`), through `below`: the cloud's
+// optical depth under the sample, straight down.
+//
+// ★ THE CLOUD UNDER A SAMPLE FROM ITS OWN COLUMN (2026-10-31; the owner: "movement is still very discrete", the window at
+// 10–12 fps): takram marched three steps down from every cloudy sample (a quarter of the clouds' time, MEASURED 4.0 of 15.3
+// ms at the 600 m stand), and its march stopped some 230 m down. The two-stream law's slab already holds the whole column
+// through the sample along the sun's line and the sample's depth into it from the top; the rest of that column is the
+// cloud under the sample, and the slab's vertical depth is its depth along the beam times the sun's cosine over the up
+// (`(column − depth)·μ₀`, the plane-parallel slab's own geometry).
+// The ground stands straight under the sample, on its own line from the planet's centre: its cover is the sample's own,
+// `cover` ([`local_cover_at`], read once).
+fn radiance_from_ground(position: vec3<f32>, normal: vec3<f32>, height: f32, below: f32, cover: f32) -> vec3<f32> {
+    let optical_depth = below;
     let ground = position - normal * height;
     let sun = sun_irradiance(ground) * max(dot(normal, sun_direction()), 0.0);
     // takram's coverage share of the sun on the ground, the climate's cover there (C1).
-    let irradiance = sky_light(ground) + (1.0 - local_cover(to_planet(ground))) * sun;
+    let irradiance = sky_light(ground) + (1.0 - cover) * sun;
     return GROUND_ALBEDO * RECIPROCAL_PI * irradiance * exp(-optical_depth);
 }
 
@@ -281,11 +290,12 @@ fn radiance_from_ground(
 const LAYER_SAMPLES: f32 = 8.0;
 const GRAZING_MU: f32 = 0.05;
 
-fn layer_step(height: f32, mu: f32) -> f32 {
+// `height` over the sea's level, `layers` the low and middle layers' bounds there (ruling B162: the column's own depth).
+fn layer_step(height: f32, layers: vec4<f32>, mu: f32) -> f32 {
     let thickness = select(
         MAX_LAYER_HEIGHTS.z - MIN_LAYER_HEIGHTS.z,
-        MAX_LAYER_HEIGHTS.y - MIN_LAYER_HEIGHTS.x,
-        height < MAX_LAYER_HEIGHTS.y,
+        max(layers.w - layers.x, 1.0),
+        height < layers.w,
     );
     return thickness / (LAYER_SAMPLES * max(abs(mu), GRAZING_MU));
 }
@@ -294,10 +304,13 @@ fn layer_step(height: f32, mu: f32) -> f32 {
 // gap between the layers it is in — the nearer crossing of the gap's floor while the ray reaches it, else of its roof. A
 // fixed stride over the gap (a kilometre from far off) left each ray inside the next layer at a depth that saw-toothed with
 // its angle: rings of light round the eye's foot, since the layer's top is its brightest share.
-fn gap_exit(position: vec3<f32>, direction: vec3<f32>, height: f32) -> f32 {
-    let inside = (vec3<f32>(height) > MIN_INTERVAL_HEIGHTS) & (vec3<f32>(height) < MAX_INTERVAL_HEIGHTS);
-    let lo = dot(select(vec3<f32>(0.0), MIN_INTERVAL_HEIGHTS, inside), vec3<f32>(1.0));
-    let hi = dot(select(vec3<f32>(0.0), MAX_INTERVAL_HEIGHTS, inside), vec3<f32>(1.0));
+// (Under the column's reach `reach` at the position: the gap's floor and roof as spheres there, the reach standing still over a
+// step.)
+fn gap_exit(position: vec3<f32>, direction: vec3<f32>, height: f32, reach: vec2<f32>) -> f32 {
+    let bounds = interval_heights(reach);
+    let inside = (vec3<f32>(height) > bounds[0]) & (vec3<f32>(height) < bounds[1]);
+    let lo = dot(select(vec3<f32>(0.0), bounds[0], inside), vec3<f32>(1.0));
+    let hi = dot(select(vec3<f32>(0.0), bounds[1], inside), vec3<f32>(1.0));
     let bottom = atmosphere.bottom_radius;
     let r = height + bottom;
     let b = dot(direction, position) / r * r;
@@ -340,9 +353,11 @@ fn march_clouds(
     // (80 km from 8 000 km against 7.25 km of layers at the nadir), so the jittered start left most pixels under the ground
     // and the rest as specks; the start is jittered over the step the layer allows, as every later step is.
     let start_r = length(ray_origin);
+    let start_n = normalize(to_planet(ray_origin));
+    let start_layers = layers_of(cloud_floor_at(start_n), cloud_column_at(start_n), 0.0);
     let start_step = min(
         step_size,
-        layer_step(start_r - atmosphere.bottom_radius, dot(ray_direction, ray_origin) / start_r),
+        layer_step(start_r - atmosphere.bottom_radius, start_layers, dot(ray_direction, ray_origin) / start_r),
     );
     var ray_distance = start_step * jitter * 2.0;
     // ★ THE FAR FIELD (C5): the pixel's share under cloud, read at its first cloudy sample.
@@ -355,29 +370,42 @@ fn march_clouds(
         let position = ray_distance * ray_direction + ray_origin;
         let height = length(position) - atmosphere.bottom_radius;
         let mip_level = log2(max(1.0, ray_start_texels_per_pixel + ray_distance * 1.0e-5));
-        if inside_layer_intervals(height) {
+        let planet = to_planet(position);
+        // ★ The low and middle layers on the clouds' floor here (ruling B161), each parcel on its own base and top in the
+        // column's reach (ruling B162); the gaps outside the reach skipped, the layer's step by the mean column.
+        let n = normalize(planet);
+        let floor = cloud_floor_at(n);
+        let column = cloud_column_at(n);
+        let reach = layers_reach(floor, column);
+        let mean_layers = layers_of(floor, column, 0.0);
+        if inside_layer_intervals(height, reach) {
             step_size *= PERSPECTIVE_STEP_SCALE;
             let gap_step = mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level));
             // ★ THE GAP CROSSED TO ITS EDGE (C5): never past the next layer's boundary; inside it by the jittered share of
             // the layer's own step, as the ray's start is.
-            let exit = gap_exit(position, ray_direction, height);
+            let exit = gap_exit(position, ray_direction, height, reach);
             if exit < gap_step {
                 let mu = dot(ray_direction, position) / (height + atmosphere.bottom_radius);
                 let next = height + exit * mu + sign(mu);
-                ray_distance += exit + min(step_size, layer_step(next, mu)) * jitter;
+                ray_distance += exit + min(step_size, layer_step(next, mean_layers, mu)) * jitter;
             } else {
                 ray_distance += gap_step;
             }
             continue;
         }
-        let crossing = layer_step(height, dot(ray_direction, position) / (height + atmosphere.bottom_radius));
-        let planet = to_planet(position);
+        let crossing = layer_step(height, mean_layers, dot(ray_direction, position) / (height + atmosphere.bottom_radius));
         var weather: WeatherSample;
         var media: MediaSample;
+        // The place's cover and land's share, read once for every reader of them at this sample.
+        var cover = 0.0;
+        var land = 0.0;
         if far {
             // ★ THE FAR FIELD (C5, the design's CR2): no weather and no noise — the near field's mean extinction here over
             // the place's cover, the medium of the clouds that stand on that share of the pixel.
-            let mean = far_mean_extinction(planet, height);
+            cover = local_cover(planet);
+            land = land_share(planet);
+            let scales = far_scales(mean_layers);
+            let mean = vec2<f32>(far_mean_extinction(cover, land, takram_height(height, mean_layers)) * scales.x, cover);
             if mean.x <= 0.0 || mean.y <= 1.0e-3 {
                 step_size *= PERSPECTIVE_STEP_SCALE;
                 ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
@@ -386,20 +414,28 @@ fn march_clouds(
             if far_cover < 0.0 {
                 far_cover = mean.y;
             }
-            weather.height_fraction = remap_clamped4(vec4<f32>(height), MIN_LAYER_HEIGHTS, MAX_LAYER_HEIGHTS);
+            weather.height_fraction = layer_fractions(height, mean_layers);
+            weather.thickness = vec2<f32>(mean_layers.y - mean_layers.x, mean_layers.w - mean_layers.z);
             media.extinction = mean.x / mean.y;
             media.scattering = media.extinction;
             media.weight = vec4<f32>(0.5, 0.5, 0.0, 0.0);
             // The droplets at this height (ruling B157): the low layer's below its top, else the middle's.
-            let droplets = adiabatic_water(
-                weather.height_fraction.xy * (MAX_LAYER_HEIGHTS.xy - MIN_LAYER_HEIGHTS.xy),
-                land_share(planet),
-            );
-            media.droplet_um = select(droplets.w, droplets.z, height <= MAX_LAYER_HEIGHTS.x);
+            let droplets = adiabatic_water(weather.height_fraction.xy * weather.thickness, land);
+            media.droplet_um = select(droplets.w, droplets.z, height <= mean_layers.y);
             media.water_share = 1.0;
         } else {
-            let place = place_now(planet);
-            weather = sample_weather(place, height, mip_level, vec4<f32>(1.0), layer_coverage(planet, mip_level));
+            let here = here_with(planet, floor, column);
+            let place = place_at(planet, here);
+            cover = local_cover_at(planet, here);
+            land = here_land(here);
+            weather = sample_weather(
+                place,
+                height,
+                here.layers,
+                mip_level,
+                vec4<f32>(1.0),
+                layer_coverage_of(cover, here, mip_level),
+            );
             if !any(weather.density > vec4<f32>(MIN_DENSITY)) {
                 step_size *= PERSPECTIVE_STEP_SCALE;
                 ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
@@ -412,7 +448,7 @@ fn march_clouds(
                 mip_level,
                 jitter,
                 (near_far.x + ray_distance) * march_pixel_rad,
-                land_share(planet),
+                land,
             );
         }
         let step = min(step_size, crossing);
@@ -420,6 +456,9 @@ fn march_clouds(
         if media.extinction > MIN_EXTINCTION {
             let sun = sun_irradiance(position);
             let surface_normal = normalize(position);
+#ifdef COST_NO_SUN
+            let to_sun = SecondaryMarch(0.0, 0.0);
+#else
             let to_sun = march_optical_depth(
                 position,
                 sun_direction(),
@@ -428,9 +467,10 @@ fn march_clouds(
                 jitter,
                 footprint_m,
             );
+#endif
             var optical_depth = to_sun.optical_depth;
             // The whole column toward the sun through this point (the two-stream law's slab, ruling B151).
-            var column = 0.0;
+            var slab_column = 0.0;
             // ★ THE CLOUDS FARTHER TOWARD THE SUN, from the Beer shadow map (takram's `sampleShadowOpticalDepth`; their
             // filter at a low sun not yet), where the map was marched for this sun.
             if height < cloud_shadow.top_height && dot(sun_direction(), cloud_shadow.sun.xyz) > SAME_LIGHT {
@@ -442,14 +482,14 @@ fn march_clouds(
                     to_sun.distance,
                 );
                 optical_depth += shadowed.x;
-                column = shadowed.y;
+                slab_column = shadowed.y;
             }
             if probe.w < -1.5 {
                 probe = vec4<f32>(
                     optical_depth - to_sun.optical_depth,
                     to_sun.optical_depth,
                     media.extinction,
-                    select(local_cover(planet), far_cover, far),
+                    select(cover, far_cover, far),
                 );
             }
             // ★ THE SUN'S LIGHT (ruling B151): the single scattering and, in place of takram's octaves past it, the two-stream
@@ -464,13 +504,14 @@ fn march_clouds(
             // cascades hold a mean transmittance, which as a cloud's own column would cap a half-covered texel near τ 0.7.
             // Near, the march's depth and the map's column, never under the profile's column at the place's cover.
             // (The profile holds the low and the middle layers; the high thin layer keeps its own march's depths.)
-            let low_or_middle = height <= MAX_LAYER_HEIGHTS.y;
-            let in_cloud = select(vec2<f32>(0.0), far_in_cloud_depths(planet, height) / mu0, low_or_middle);
+            let low_or_middle = height <= mean_layers.w;
+            let depth_scale = far_scales(mean_layers).y;
             if far && low_or_middle {
+                let in_cloud = far_in_cloud_depths(cover, land, takram_height(height, mean_layers)) * depth_scale / mu0;
                 optical_depth = in_cloud.x;
-                column = in_cloud.y;
-            } else {
-                column = max(column, in_cloud.y);
+                slab_column = in_cloud.y;
+            } else if low_or_middle {
+                slab_column = max(slab_column, far_column(cover, land) * depth_scale / mu0);
             }
             let droplets_g = water.light.x;
             let phase = mix(
@@ -481,15 +522,31 @@ fn march_clouds(
             let single = sun * exp(-(1.0 - droplets_g * droplets_g) * optical_depth) * phase;
             var diffuse = sun * two_stream_source(
                 optical_depth,
-                max(column, optical_depth),
+                max(slab_column, optical_depth),
                 mu0,
                 -dot(ray_direction, surface_normal),
             );
             // takram's fudge for the light from the ground.
-            if height < MAX_LAYER_HEIGHTS.y && mip_level < 0.5 {
-                diffuse += radiance_from_ground(position, surface_normal, height, mip_level, jitter, footprint_m)
-                    * RECIPROCAL_PI4 * GROUND_BOUNCE_SCALE;
+#ifndef COST_NO_GROUND
+            if height < mean_layers.w && mip_level < 0.5 {
+#ifdef GROUND_BY_MARCH
+                // (The bench's `VD_CLOUDS_COST=marchground`: takram's march down, the control of the column's reading.)
+                let below = march_optical_depth(
+                    position,
+                    -surface_normal,
+                    MAX_ITERATION_COUNT_TO_GROUND,
+                    mip_level,
+                    jitter,
+                    footprint_m,
+                )
+                    .optical_depth;
+#else
+                let below = max(max(slab_column, optical_depth) - optical_depth, 0.0) * mu0;
+#endif
+                diffuse += radiance_from_ground(position, surface_normal, height, below, cover) * RECIPROCAL_PI4
+                    * GROUND_BOUNCE_SCALE;
             }
+#endif
             // takram's crude approximation of the sky's gradient, over the sky's light at the sample.
             let sky_gradient = dot(weather.height_fraction * 0.5 + 0.5, media.weight);
             diffuse += sky_light(position) * TAKRAM_SKY_SCALAR * RECIPROCAL_PI4 * sky_gradient * SKY_LIGHT_SCALE;
@@ -553,16 +610,16 @@ fn ray_near_far(camera: vec3<f32>, ray_direction: vec3<f32>) -> vec2<f32> {
     let camera_r = length(camera);
     let camera_height = camera_r - atmosphere.bottom_radius;
     let bottom = atmosphere.bottom_radius;
-    let crossings = sphere_crossings(camera, ray_direction, bottom + vec4<f32>(0.0, MIN_HEIGHT, MAX_HEIGHT, 0.0));
+    let crossings = sphere_crossings(camera, ray_direction, bottom + vec4<f32>(0.0, clouds.shell.x, clouds.shell.y, 0.0));
     let mu = dot(camera, ray_direction) / camera_r;
     let hits_ground = mu < 0.0 && camera_r * camera_r * (mu * mu - 1.0) + bottom * bottom >= 0.0;
-    if camera_height < MIN_HEIGHT {
+    if camera_height < clouds.shell.x {
         if hits_ground {
             return vec2<f32>(-1.0);
         }
         return vec2<f32>(crossings.second.y, min(crossings.second.z, MAX_RAY_DISTANCE));
     }
-    if camera_height < MAX_HEIGHT {
+    if camera_height < clouds.shell.y {
         return vec2<f32>(0.0, select(crossings.second.z, crossings.first.y, hits_ground));
     }
     return vec2<f32>(crossings.first.z, select(crossings.second.z, crossings.first.y, hits_ground));
@@ -630,9 +687,32 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     let cos_theta = dot(sun_direction(), ray_direction);
     var near_far = ray_near_far(camera, ray_direction);
     // ★ THE SCENE STOPS THE RAY: the render picture's depth at this ray (reversed: nought is the sky).
-    let depth = textureLoad(scene_depth, vec2<i32>(uv * vec2<f32>(textureDimensions(scene_depth))), 0);
-    if depth > 0.0 {
-        let hit = view.view_from_clip * vec4<f32>(ndc, depth, 1.0);
+    // ★ THE SCENE'S DEPTH IN ITS MAIN PASS'S REGION (2026-10-31, the owner in the window: a square without clouds and clouds
+    // seen through the ground that should hide them): the clouds lie over the display picture (after the reconstruction),
+    // while under the render scale the scene's depth fills only the top-left `main_pass_viewport` of its full-size target
+    // (the engine's `MainPassResolutionOverride`), so the display's pixel reads the depth there, at its own place.
+    let main = view.main_pass_viewport;
+    let depth_min = vec2<i32>(main.xy);
+    let depth_max = vec2<i32>(main.xy + main.zw) - 1;
+    let depth_at = vec2<i32>(main.xy + uv * main.zw);
+    let depth = textureLoad(scene_depth, clamp(depth_at, depth_min, depth_max), 0);
+    // ★ THE SCENE STOPS THE RAY AT ITS FARTHEST DEPTH ROUND THE RAY (2026-11-01, the owner from orbit: "water and cloud
+    // patches are fighting each other … blinking water squares through clouds"): the scene's depth is drawn on the render
+    // grid under the reconstruction's jitter, the march's ray through this texel's centre — up to a render pixel apart, by
+    // a different offset each phase. A surface seen aslant changes its distance by kilometres across a pixel (from 4 750 km,
+    // the far side of the disc), more than the clouds stand over it, so one read stopped whole regions' rays short of their
+    // clouds in some phases (MEASURED: blocks jumping 80 levels with the jitter's period, 8 phases at full scale, 18 at 0.67;
+    // none without it). The ray's own surface lies within the reads of the 3 × 3 render pixels round it, so the scene stops
+    // the ray only at the farthest of them (reversed: the least; the sky's nought lets the ray run on).
+    var stop_depth = depth;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let at = clamp(depth_at + vec2<i32>(dx, dy), depth_min, depth_max);
+            stop_depth = min(stop_depth, textureLoad(scene_depth, at, 0));
+        }
+    }
+    if stop_depth > 0.0 {
+        let hit = view.view_from_clip * vec4<f32>(ndc, stop_depth, 1.0);
         near_far.y = min(near_far.y, length(hit.xyz / hit.w));
     }
     // The scene's own distance along the ray, or far past the clouds where the ray meets the sky: where the texel's motion is
@@ -691,7 +771,8 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     let marched = march_both(ray_origin, ray_direction, near_far, cos_theta, jitter, mip_level, far);
     var color = marched.color;
     var front_depth = scene_distance;
-    if clouds.debug > 0u && clouds.debug != 9u && clouds.debug != 11u && clouds.debug != 12u {
+    // (The probe views 1–8; from 9 the views draw the clouds.)
+    if clouds.debug >= 1u && clouds.debug <= 8u {
         let p = marched.probe;
         var v = 0.0;
         switch clouds.debug {
@@ -703,6 +784,13 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
             case 7u: { v = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) * view.exposure; }
             case 8u: { v = p.z * 5.0; }
             default: { v = color.a; }
+        }
+        // (View 6: red the first cloud's distance, green the ray's end, both over 400 km.)
+        if clouds.debug == 6u {
+            let front = select(0.0, (near_far.x + marched.front_depth) / 4.0e5, marched.front_depth >= 0.0);
+            textureStore(march_out, id.xy, vec4<f32>(front, near_far.y / 4.0e5, 0.0, 0.0));
+            textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+            return;
         }
         textureStore(march_out, id.xy, vec4<f32>(vec3<f32>(v), 0.0));
         textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
@@ -745,6 +833,10 @@ fn sky_light_clouds(@builtin(global_invocation_id) id: vec3<u32>) {
     let air_eye = get_view_position();
     let sky = sample_sky_view_lut(length(air_eye), direction_world_to_atmosphere(ray_direction, normalize(air_eye)));
     textureStore(sky_light_cube, id.xy, id.z, vec4<f32>(sky, 1.0));
+#ifdef SKY_LIGHT_AIR_ONLY
+    // (The bench's `VD_CLOUDS_SKY_LIGHT=air`: the air's own texel alone, the control the pass must equal under clear sky.)
+    return;
+#endif
     ray_direction = normalize(ray_direction);
     march_pixel_rad = 0.5 * PI / f32(size.x);
     let camera = get_eye_position();

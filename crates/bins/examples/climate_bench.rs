@@ -18,6 +18,8 @@
 //! - `stack OUT.png A.png B.png …`: pictures stacked top to bottom for a side-by-side look.
 //! - `chain-fixed FILE.art [THREADS]`: the seasons' chain from a cold state on a stored world's ground, its spin-up call by
 //!   call.
+//! - `climate-digest FILE.art [THREADS]`: the planet's shard's own climate call on a stored world, timed, with a digest of
+//!   the shipped record's and the season rows' bytes (ruling B159: a speed change prints the same digests).
 //! - `art-maps FILE.art OUT_DIR TAG [LAT0 LAT1 LON0 LON1]`: a stored world (optionally only the window between the two
 //!   latitudes and the two east longitudes, degrees, at the same picture width: a region at node detail) (the home planet's) as three maps on one even longitude–latitude
 //!   picture — `OUT_DIR/TAG_relief.png` (the ground by height, shaded by a light from the north-west, the sea dark),
@@ -274,6 +276,8 @@ fn step_winds(
             rh: &surface.rh,
             a_olr,
             departures,
+            exact_crossing: false,
+            both_branches: false,
         },
     )
 }
@@ -997,6 +1001,10 @@ fn season_s2(
                     eddy_everywhere: switches.eddy_everywhere,
                     rain_rate: &cell_rates[m],
                     lapse_k_m: lapse,
+                    sea_law: None,
+                    step: None,
+                    held: None,
+                    from: None,
                 },
             );
             worst_sweeps = worst_sweeps.max(water.sweeps);
@@ -1607,6 +1615,975 @@ fn chain_fixed(art: &str, threads: usize) {
     );
 }
 
+/// ★ THE CLIMATE'S BYTES AND TIME (ruling B159 item 4: the climate's speed, the same bytes): the planet's shard's own call
+/// (`vd_terrain::sea_wind::climate_of`, the chain from a cold state with its spin-up) on a stored home-planet world, timed,
+/// and a digest of the shipped record's bytes and of the storms' season rows — a speed change must print the same two.
+fn climate_digest(art: &str, threads: usize) {
+    let body = home_planet();
+    let fine = MacroLattice::of(&body).expect("the home planet's lattice");
+    let a = vd_bins::artifact_file::read(art).expect("the world reads");
+    let words = vd_terrain::home::home_solve_words();
+    let clock = std::time::Instant::now();
+    let (wind, rows) =
+        vd_terrain::sea_wind::climate_of(&body, &fine, &words, &a, threads).expect("a wind");
+    let secs = clock.elapsed().as_secs_f64();
+    // FNV-1a over the bytes: a reading's fingerprint, never a key.
+    let fnv = |b: &[u8]| {
+        b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+            (h ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    println!(
+        "the climate on {threads} threads in {secs:.1} s: the record {:016x} ({} bytes, the synoptic scale {} m), the season \
+         rows {:016x}",
+        fnv(&wind.to_bytes()),
+        wind.to_bytes().len(),
+        wind.synoptic_m,
+        fnv(&rows.to_bytes())
+    );
+}
+
+/// ★ THE LIFTING CONDENSATION LEVEL, Romps 2017 (J. Atmos. Sci. 74, 3891–3900, eq. 22a and its published code): the height
+/// over its start at which air of temperature `t_k` and relative humidity `rh` (over liquid) at pressure `p_pa`, lifted dry,
+/// first saturates — exact under the paper's constants (the triple point, the vapour's energy at it, the heat capacities),
+/// through the lower branch of Lambert's W.
+fn lcl_m(p_pa: f64, t_k: f64, rh: f64, g: f64) -> f64 {
+    const T_TRIP: f64 = 273.16;
+    const P_TRIP: f64 = 611.65;
+    const E0V: f64 = 2.3740e6;
+    const R_A: f64 = 287.04;
+    const R_V: f64 = 461.0;
+    const CV_A: f64 = 719.0;
+    const CV_V: f64 = 1418.0;
+    const CV_L: f64 = 4119.0;
+    let (cp_a, cp_v) = (CV_A + R_A, CV_V + R_V);
+    let pv_star = |t: f64| {
+        P_TRIP
+            * (t / T_TRIP).powf((cp_v - CV_L) / R_V)
+            * ((E0V - (CV_V - CV_L) * T_TRIP) / R_V * (1.0 / T_TRIP - 1.0 / t)).exp()
+    };
+    let rh = rh.clamp(1.0e-3, 1.0);
+    let pv = rh * pv_star(t_k);
+    let qv = R_A * pv / (R_V * p_pa + (R_A - R_V) * pv);
+    let r_m = (1.0 - qv) * R_A + qv * R_V;
+    let cp_m = (1.0 - qv) * cp_a + qv * cp_v;
+    let a = -(cp_v - CV_L) / R_V + cp_m / r_m;
+    let b = -(E0V - (CV_V - CV_L) * T_TRIP) / (R_V * t_k);
+    let c = b / a;
+    let w = lambert_w_lower(c * rh.powf(1.0 / a) * c.exp());
+    cp_m * t_k / g * (1.0 - c / w)
+}
+
+/// Lambert's W on its lower branch (`W ≤ −1`) for `x` in [−1/e, 0), by Halley's iteration from the branch's own series.
+fn lambert_w_lower(x: f64) -> f64 {
+    let x = x.clamp(-1.0 / std::f64::consts::E, -1.0e-300);
+    let mut w = if x < -0.25 {
+        -1.0 - (2.0 * (1.0 + std::f64::consts::E * x)).max(0.0).sqrt()
+    } else {
+        let l1 = (-x).ln();
+        l1 - (-l1).ln()
+    };
+    for _ in 0..64 {
+        let ew = w.exp();
+        let f = w * ew - x;
+        let step = f / (ew * (w + 1.0) - (w + 2.0) * f / (2.0 * w + 2.0));
+        if !step.is_finite() {
+            break;
+        }
+        w -= step;
+        if step.abs() < 1.0e-12 * w.abs() {
+            break;
+        }
+    }
+    w
+}
+
+/// ★ THE CLOUDS' HEIGHTS BY THE BOUNDARY LAYER (2026-11-01, the owner: "they all should not start from exactly same height by
+/// law"; `docs/investigation/2026-11-01/cloud_heights_by_law.md`): a bulk mixed layer per cell and season on the home planet's
+/// climate, every term a published law on the climate's own state —
+/// - the surface's fluxes: the sensible heat the available energy less the latent (`H = R_n − G − L·E`), the buoyancy flux
+///   `F_θv = H/(ρ c_p) + 0.61·T·E/ρ`;
+/// - the free troposphere: the climate's lapse `Γ` (its potential temperature rising `γ = Γ_d − Γ`);
+/// - WHERE the air sinks: the divergence `D` of the climate's own surface wind (the cells' and Gill's departures) — where it
+///   converges the air rises (deep convection, no capped layer);
+/// - HOW FAST it sinks: the radiative–subsidence balance — the free troposphere cooled at the rate the surface's turbulent
+///   fluxes heat it on the body's mean (energy conserved), `Q_r = R̄·g/(c_p·p_s)`, sinking at `w_s = Q_r/γ` (the climate's
+///   winds diverge about a tenth of Earth's subtropical highs, MEASURED: Lilly's divergence closure put the tops at 2–9 km);
+/// - the layer's top by Lilly 1968's mass budget in steady state, the entrainment the subsidence, `w_e = 0.2·F_θv/Δθ` (the
+///   entrainment ratio 0.2) with the jump `Δθ = γ·z_i`: `z_i = 0.2·F_θv/Q_r` (beside it the divergence closure
+///   `√(0.2·F_θv/(γ·D))`);
+/// - the humidity jump at the top: the mixed layer's (the surface air's) less the free troposphere's just above, the column's
+///   water (the climate's `r` of its saturated column) less the mixed layer's, decaying over the vapour's scale height;
+///   beside it the steady humidity budget's own `Δq = (E/ρ)/w_s`;
+/// - the bases' spread: the humidity's variance at the top (Sorbjan 2005, `σ_q² = 0.175·(g_i w*/N_i)²` with the interfacial
+///   layer's gradients the jumps over its thickness, Deardorff, Willis & Stockton 1980's 0.2–0.4 of the layer, both ends),
+///   turned into height by the dry adiabat's `−d ln q_s/dz = (g/T)(L/(c_p R_v T) − 1/R_d)`.
+///
+/// Readings by sea and land: each term's quantiles, the regimes' shares (rising, clear — the top under the condensation level —
+/// and cloud-topped), the clouds' layer depth, the bases' spread; the stands by season.
+fn chain_bl(world: &str, out: &Path, threads: usize) {
+    std::fs::create_dir_all(out).expect("the output folder");
+    let body = home_planet();
+    let fine = MacroLattice::of(&body).expect("the home planet's lattice");
+    let steps = vd_terrain::solve::Z_STEPS_PER_M;
+    let a = vd_bins::artifact_file::read(world).expect("the world reads");
+    let z: Vec<i32> = a.rows.iter().map(|r| i32::from(r.z_m) * steps).collect();
+    let ocean: Vec<bool> = a
+        .rows
+        .iter()
+        .map(|r| {
+            (r.receiver_facies >> vd_terrain::artifact::FACIES_SHIFT)
+                & vd_terrain::solve::FACIES_SEA
+                != 0
+        })
+        .collect();
+    let sea = vd_terrain::climate::SeaView {
+        level: i32::from(a.sea_m) * steps,
+        ocean: &ocean,
+    };
+    let words = vd_terrain::home::home_solve_words();
+    let mut state = vd_terrain::seasons::chain::SeasonState::new(&fine, threads);
+    let clock = std::time::Instant::now();
+    let _ = vd_terrain::seasons::chain::seasonal_climate(
+        &body,
+        &fine,
+        &words,
+        &z,
+        Some(sea),
+        threads,
+        &mut state,
+    );
+    println!("the chain in {:.0} s", clock.elapsed().as_secs_f64());
+    let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
+    let g = f64::from(body.facts().gravity_mm_s2) / 1000.0;
+    let lapse =
+        vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
+    // The body's air: `c_p = (7/2)·R/μ` (the climate's own), its gas constant, the dry adiabat.
+    // (The charter word's scale, `climate::MU_Q8_KG_MOL`: a 256th of a gram a mole.)
+    let mu = f64::from(words.mu_q8.expect("the home planet has air")) * 1.0e-3 / 256.0;
+    let r_d = vd_terrain::climate::GAS_CONSTANT_J_MOL_K / mu;
+    let c_p = 3.5 * r_d;
+    let gamma_d = g / c_p;
+    let gamma_theta = gamma_d - lapse;
+    const R_V: f64 = 461.5;
+    const L: f64 = 2.501e6;
+    let eps = r_d / R_V;
+    let p_sea = bw.p_surf_pa.to_f64();
+    let grid = ClimateGrid::new(
+        Gf::from_f64(body.ladder().radius_m()),
+        vd_terrain::seasons::chain::CLIMATE_ROWS,
+    );
+    let share: Vec<f64> = sea_share(&fine, &grid, &ocean)
+        .iter()
+        .map(|g| g.to_f64())
+        .collect();
+    let n = grid.len();
+    let height: Vec<f64> = state.last_height_m.iter().map(|h| h.to_f64()).collect();
+    let rh_balance: Vec<f64> = state.last_rh.iter().map(|h| h.to_f64()).collect();
+    let seasons = state.last_season_air.len();
+    let area = |c: usize| grid.area[grid.row(c)].to_f64();
+    // The atmosphere's radiative cooling on the body's mean: the surface's turbulent fluxes, the year's available energy.
+    let (mut sum, mut total) = (0.0, 0.0);
+    for air in &state.last_season_air {
+        for c in 0..n {
+            sum += air.available_w_m2[c].to_f64() * area(c);
+            total += area(c);
+        }
+    }
+    let r_bar = sum / total;
+    let q_r = r_bar * g / (c_p * p_sea);
+    let w_s = q_r / gamma_theta;
+    println!(
+        "seasons {seasons}, cells {n}; g {g:.3}, c_p {c_p:.0}, R_d {r_d:.1}; the lapse {:.2} K/km, the dry adiabat {:.2} K/km, \
+         γ {:.2} K/km; the body's mean available energy {r_bar:.1} W/m²: the free troposphere's cooling {:.2} K/day, its \
+         subsidence {:.2} mm/s",
+        lapse * 1000.0,
+        gamma_d * 1000.0,
+        gamma_theta * 1000.0,
+        q_r * 86_400.0,
+        w_s * 1000.0
+    );
+    // The saturation vapour pressure over liquid (Romps 2017's, as `lcl_m`).
+    let e_sat = |t: f64| -> f64 {
+        let (cp_v, cv_l) = (1418.0 + 461.0, 4119.0);
+        611.65
+            * (t / 273.16).powf((cp_v - cv_l) / 461.0)
+            * ((2.3740e6 - (1418.0 - cv_l) * 273.16) / 461.0 * (1.0 / 273.16 - 1.0 / t)).exp()
+    };
+    #[derive(Clone, Copy, Default)]
+    struct Bl {
+        h: f64,
+        le: f64,
+        f_tv: f64,
+        z_i: f64,
+        z_lcl: f64,
+        w_star: f64,
+        d_theta: f64,
+        q: f64,
+        d_q: f64,
+        d_q_budget: f64,
+        ri: f64,
+        sigma_zb: [f64; 2],
+        regime: u8,
+        div: f64,
+        z_rad: f64,
+    }
+    const RISING: u8 = 0;
+    const STABLE: u8 = 1;
+    const CLEAR: u8 = 2;
+    const CLOUDY: u8 = 3;
+    // Each season's divergence of the surface wind per cell, 1/s (centred differences on the latitude–longitude grid).
+    let (rows, cols) = (grid.rows, grid.cols);
+    let radius = body.ladder().radius_m();
+    let d_lat = std::f64::consts::PI / rows as f64;
+    let d_lon = std::f64::consts::TAU / cols as f64;
+    let divergence: Vec<Vec<f64>> = state
+        .last_season_winds
+        .iter()
+        .map(|w| {
+            let u = |c: usize| (w.cell_east[c] + w.dep_east[c]).to_f64();
+            let v = |c: usize| (w.cell_north[c] + w.dep_north[c]).to_f64();
+            (0..n)
+                .map(|c| {
+                    let (r, k) = (c / cols, c % cols);
+                    let cos = |r: usize| grid.cos_lat[r].to_f64();
+                    let du = (u(r * cols + (k + 1) % cols) - u(r * cols + (k + cols - 1) % cols))
+                        / (2.0 * radius * cos(r) * d_lon);
+                    let (r0, r1) = (r.saturating_sub(1), (r + 1).min(rows - 1));
+                    let dv = (v(r1 * cols + k) * cos(r1) - v(r0 * cols + k) * cos(r0))
+                        / ((r1 - r0) as f64 * radius * d_lat * cos(r));
+                    du + dv
+                })
+                .collect()
+        })
+        .collect();
+    let at = |s: usize, c: usize| -> Bl {
+        let air = &state.last_season_air[s];
+        let t0 = air.t_k[c].to_f64();
+        let h_g = height[c];
+        let t = t0 - lapse * h_g;
+        let p = p_sea * (-g * h_g / (r_d * 0.5 * (t0 + t))).exp();
+        let rh = rh_balance[c].clamp(1.0e-3, 1.0);
+        let e = rh * e_sat(t);
+        let q = eps * e / (p - (1.0 - eps) * e);
+        let rho = p / (r_d * t * (1.0 + 0.61 * q));
+        let avail = air.available_w_m2[c].to_f64();
+        let evap = air.evaporation[c].to_f64();
+        let le = L * evap;
+        let h = avail - le;
+        let f_tv = h / (rho * c_p) + 0.61 * t * evap / rho;
+        let z_lcl = lcl_m(p, t, rh, g);
+        let mut b = Bl {
+            h,
+            le,
+            f_tv,
+            z_lcl,
+            q,
+            ..Bl::default()
+        };
+        let div = divergence[s][c];
+        b.div = div;
+        if div <= 0.0 {
+            b.regime = RISING;
+            return b;
+        }
+        if f_tv <= 0.0 {
+            b.regime = STABLE;
+            return b;
+        }
+        let z_i = 0.2 * f_tv / q_r;
+        b.z_rad = (0.2 * f_tv / (gamma_theta * div)).sqrt();
+        let theta = t;
+        let d_theta = gamma_theta * z_i;
+        let w_star = (g / theta * f_tv * z_i).cbrt();
+        let ri = g * d_theta * z_i / (theta * w_star * w_star);
+        // The free troposphere's humidity just over the top: the column less the mixed layer's, over the vapour's scale
+        // height and the air's own.
+        let h0 = R_V * t * t / (L * lapse);
+        let w_sat = e_sat(t) * h0 / (R_V * t);
+        let column = state.last_season_saturation[s][c].to_f64() * w_sat;
+        let t_top = t - gamma_d * z_i;
+        let p_top = p * (-g * z_i / (r_d * 0.5 * (t + t_top))).exp();
+        let rho_top = p_top / (r_d * t_top);
+        let h_eff = 1.0 / (1.0 / h0 + g / (r_d * t_top));
+        let above = (column - rho * q * z_i).max(0.0);
+        let q_top = above / (rho_top * h_eff);
+        let d_q = q - q_top;
+        let d_q_budget = evap / rho / w_s;
+        // The bases' spread at the two ends of the entrainment zone's measured thickness.
+        let t_lcl = t - gamma_d * z_lcl;
+        let k = (g / t_lcl) * (L / (c_p * R_V * t_lcl) - 1.0 / r_d);
+        let sigma_zb = [0.2, 0.4].map(|share| {
+            let sigma_q = 0.175_f64.sqrt() * d_q.abs() / (ri * share).sqrt();
+            sigma_q / (q * k)
+        });
+        Bl {
+            z_i,
+            w_star,
+            d_theta,
+            d_q,
+            d_q_budget,
+            ri,
+            sigma_zb,
+            regime: if z_i > z_lcl { CLOUDY } else { CLEAR },
+            ..b
+        }
+    };
+    let all: Vec<Vec<Bl>> = (0..seasons)
+        .map(|s| (0..n).map(|c| at(s, c)).collect())
+        .collect();
+    let sea_cell = |c: usize| share[c] > 0.5;
+    let quantiles = |keep: &dyn Fn(usize, &Bl) -> bool, v: &dyn Fn(&Bl) -> f64| -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = Vec::new();
+        for season in &all {
+            for (c, b) in season.iter().enumerate() {
+                if keep(c, b) {
+                    xs.push((v(b), area(c)));
+                }
+            }
+        }
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * total {
+                        return (x * 100.0).round() / 100.0;
+                    }
+                }
+                xs.last().map_or(0.0, |x| x.0)
+            })
+            .collect()
+    };
+    for (name, surface) in [("sea", true), ("land", false)] {
+        let on = |c: usize| sea_cell(c) == surface;
+        let mut shares = [0.0; 4];
+        let mut whole = 0.0;
+        for season in &all {
+            for (c, b) in season.iter().enumerate() {
+                if on(c) {
+                    shares[b.regime as usize] += area(c);
+                    whole += area(c);
+                }
+            }
+        }
+        println!(
+            "{name}: rising {:.0} %, stable {:.0} %, clear (the top under the condensation level) {:.0} %, cloud-topped {:.0} %",
+            100.0 * shares[0] / whole,
+            100.0 * shares[1] / whole,
+            100.0 * shares[2] / whole,
+            100.0 * shares[3] / whole
+        );
+        let all_on = |c: usize, _: &Bl| on(c);
+        let capped = |c: usize, b: &Bl| on(c) && b.regime >= CLEAR;
+        let cloudy = |c: usize, b: &Bl| on(c) && b.regime == CLOUDY;
+        println!("  quantiles 5/25/50/75/95 %:");
+        println!(
+            "    sensible heat, W/m²      {:?}",
+            quantiles(&all_on, &|b| b.h)
+        );
+        println!(
+            "    latent heat, W/m²        {:?}",
+            quantiles(&all_on, &|b| b.le)
+        );
+        println!(
+            "    buoyancy flux, mK m/s    {:?}",
+            quantiles(&all_on, &|b| b.f_tv * 1000.0)
+        );
+        println!(
+            "    the condensation level, m {:?}",
+            quantiles(&all_on, &|b| b.z_lcl)
+        );
+        println!(
+            "    divergence, 1e-6/s       {:?}",
+            quantiles(&all_on, &|b| b.div * 1.0e6)
+        );
+        println!(
+            "    [capped] the top z_i, m  {:?}",
+            quantiles(&capped, &|b| b.z_i)
+        );
+        println!(
+            "    [capped] the divergence closure's top, m {:?}",
+            quantiles(&capped, &|b| b.z_rad)
+        );
+        println!(
+            "    [capped] w*, m/s         {:?}",
+            quantiles(&capped, &|b| b.w_star)
+        );
+        println!(
+            "    [capped] Δθ, K           {:?}",
+            quantiles(&capped, &|b| b.d_theta)
+        );
+        println!(
+            "    [capped] Ri*             {:?}",
+            quantiles(&capped, &|b| b.ri)
+        );
+        println!(
+            "    [capped] q, g/kg         {:?}",
+            quantiles(&capped, &|b| b.q * 1000.0)
+        );
+        println!(
+            "    [capped] Δq column, g/kg {:?}",
+            quantiles(&capped, &|b| b.d_q * 1000.0)
+        );
+        println!(
+            "    [capped] Δq budget, g/kg {:?}",
+            quantiles(&capped, &|b| b.d_q_budget * 1000.0)
+        );
+        println!(
+            "    [cloudy] the layer's depth z_i − z_lcl, m {:?}",
+            quantiles(&cloudy, &|b| b.z_i - b.z_lcl)
+        );
+        println!(
+            "    [cloudy] the bases' spread σ, m (δ 0.2 z_i) {:?}",
+            quantiles(&cloudy, &|b| b.sigma_zb[0])
+        );
+        println!(
+            "    [cloudy] the bases' spread σ, m (δ 0.4 z_i) {:?}",
+            quantiles(&cloudy, &|b| b.sigma_zb[1])
+        );
+    }
+    let cell_at = |lat: f64, lon: f64| -> usize {
+        let r = (((lat + 90.0) / 180.0 * grid.rows as f64) as usize).min(grid.rows - 1);
+        let col = ((lon.rem_euclid(360.0) / 360.0 * grid.cols as f64) as usize).min(grid.cols - 1);
+        r * grid.cols + col
+    };
+    for (name, p) in [
+        (
+            "the owner's s2 view",
+            [4009284.5_f64, -2667051.0, -4137118.4],
+        ),
+        ("the login spawn", [4016969.72, -2658754.69, -4137323.17]),
+        ("the 600 m stand", [-1134846.62, -3158715.17, -5385940.05]),
+    ] {
+        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let lat = (p[2] / r).asin().to_degrees();
+        let lon = p[1].atan2(p[0]).to_degrees();
+        let c = cell_at(lat, lon);
+        println!(
+            "{name} ({lat:.2}°, {lon:.2}°): ground {:.0} m, sea share {:.2}",
+            height[c], share[c]
+        );
+        for (s, season) in all.iter().enumerate() {
+            let b = &season[c];
+            println!(
+                "  season {s:2}: regime {} D {:.2}e-6/s H {:.0} LE {:.0} W/m²; lcl {:.0} m, z_i {:.0} m (by D {:.0}), Δθ \
+                 {:.1} K, Δq {:.1} (budget {:.1}) g/kg, Ri* {:.0}, σ {:.0}–{:.0} m",
+                ["rising", "stable", "clear", "cloudy"][b.regime as usize],
+                b.div * 1.0e6,
+                b.h,
+                b.le,
+                b.z_lcl,
+                b.z_i,
+                b.z_rad,
+                b.d_theta,
+                b.d_q * 1000.0,
+                b.d_q_budget * 1000.0,
+                b.ri,
+                b.sigma_zb[1],
+                b.sigma_zb[0]
+            );
+        }
+    }
+    // ★ THE RISING AIR'S CLOUD TOPS: an entraining parcel from the condensation level (Neggers, Siebesma & Jonker 2002, JAS 59,
+    // 1655: `dw/dz = B/w − εw`, `ε = η/(τ_c·w)` — τ_c 300 s an Earth LES number, η 0.9 BOMEX … 1.2 SCMS, both ends), its moist
+    // static energy and its water mixed toward the environment's at that rate (each step by the exact exponential), saturated
+    // over the level (the temperature from the energy by Newton's steps), its buoyancy with its vapour and its liquid's weight
+    // (no ice: the fusion's heat registered). The environment: the mixed layer up to the mean parcel's condensation level
+    // (dry adiabatic, the surface air's water — the convective regimes' own subcloud layer), the climate's lapse over it with
+    // the column's water less the mixed layer's over the vapour's scale height (held under saturation; a lapse from the ground
+    // itself left every parcel ~5 K colder than its air at its level, MEASURED). The parcel starts with the surface air's water at the
+    // subcloud layer's convective velocity (the layer as deep as the level, the convective regimes' own closure); the top where
+    // its rise ends; beside it the top of a parcel a gram a kilogram moister (the moist parcels rise higher).
+    let q_sat = |t: f64, p: f64| -> f64 {
+        let e = e_sat(t).min(0.5 * p);
+        eps * e / (p - (1.0 - eps) * e)
+    };
+    const TAU_C: f64 = 300.0;
+    const DZ: f64 = 25.0;
+    const CEILING: f64 = 20_000.0;
+    let parcel_top = |s: usize, c: usize, eta: f64, extra_q: f64| -> Option<(f64, f64)> {
+        let air = &state.last_season_air[s];
+        let t0 = air.t_k[c].to_f64();
+        let h_g = height[c];
+        let t_s = t0 - lapse * h_g;
+        let p_s = p_sea * (-g * h_g / (r_d * 0.5 * (t0 + t_s))).exp();
+        let rh = rh_balance[c].clamp(1.0e-3, 1.0);
+        let e = rh * e_sat(t_s);
+        let q_mean = eps * e / (p_s - (1.0 - eps) * e);
+        let q_s = q_mean + extra_q;
+        let rh_parcel = (q_s / q_sat(t_s, p_s)).min(1.0);
+        let z_lcl = lcl_m(p_s, t_s, rh_parcel, g);
+        // The mixed layer's top: the mean parcel's level.
+        let z_ml = lcl_m(p_s, t_s, rh, g);
+        let rho_s = p_s / (r_d * t_s);
+        let evap = air.evaporation[c].to_f64();
+        let avail = air.available_w_m2[c].to_f64();
+        let f_tv = (avail - L * evap) / (rho_s * c_p) + 0.61 * t_s * evap / rho_s;
+        let w0 = (g / t_s * f_tv.max(0.0) * z_lcl).cbrt();
+        // The environment over the ground at height z.
+        let h0 = R_V * t_s * t_s / (L * lapse);
+        let w_sat = e_sat(t_s) * h0 / (R_V * t_s);
+        let column = state.last_season_saturation[s][c].to_f64() * w_sat;
+        let t_ml = t_s - gamma_d * z_ml;
+        let p_ml = p_s * (t_ml / t_s).powf(g / (r_d * gamma_d));
+        let rho_ml = p_ml / (r_d * t_ml);
+        let h_eff = 1.0 / (1.0 / h0 + g / (r_d * t_ml));
+        let q_top = (column - rho_s * q_mean * z_ml).max(0.0) / (rho_ml * h_eff);
+        let env = |z: f64| -> (f64, f64, f64) {
+            if z <= z_ml {
+                let t = t_s - gamma_d * z;
+                return (t, p_s * (t / t_s).powf(g / (r_d * gamma_d)), q_mean);
+            }
+            let t = t_ml - lapse * (z - z_ml);
+            let p = p_ml * (t / t_ml).powf(g / (r_d * lapse));
+            let q = (q_top * (-(z - z_ml) / h0).exp()).min(q_sat(t, p));
+            (t, p, q)
+        };
+        let t_lcl = t_s - gamma_d * z_lcl;
+        let mut h_p = c_p * t_lcl + g * z_lcl + L * q_s;
+        let mut q_t = q_s;
+        let mut w2 = w0 * w0;
+        let mut z = z_lcl;
+        let mut t_p = t_lcl;
+        while z < CEILING {
+            z += DZ;
+            let (t_e, p_e, q_e) = env(z);
+            if t_e < 150.0 {
+                return Some((z, z_lcl));
+            }
+            let w = w2.max(0.0).sqrt().max(1.0e-3);
+            let mix = (-eta * DZ / (TAU_C * w)).exp();
+            let h_e = c_p * t_e + g * z + L * q_e;
+            h_p = h_e + (h_p - h_e) * mix;
+            q_t = q_e + (q_t - q_e) * mix;
+            // The parcel's temperature: saturated if its water passes saturation at the energy's temperature.
+            let dry = (h_p - g * z - L * q_t) / c_p;
+            let (t_new, q_v) = if q_t > q_sat(dry, p_e) {
+                let mut t = t_p;
+                for _ in 0..6 {
+                    let qs = q_sat(t, p_e);
+                    let f = c_p * t + L * qs - (h_p - g * z);
+                    let df = c_p + L * qs * L / (R_V * t * t);
+                    t -= f / df;
+                }
+                (t, q_sat(t, p_e))
+            } else {
+                (dry, q_t)
+            };
+            t_p = t_new;
+            let q_l = (q_t - q_v).max(0.0);
+            let tv_p = t_p * (1.0 + 0.61 * q_v - q_l);
+            let tv_e = t_e * (1.0 + 0.61 * q_e);
+            let b = g * (tv_p - tv_e) / tv_e;
+            w2 += 2.0 * (b - eta / TAU_C * w) * DZ;
+            if w2 <= 0.0 {
+                return Some((z, z_lcl));
+            }
+        }
+        Some((CEILING, z_lcl))
+    };
+    let mut rising: Vec<(usize, usize)> = Vec::new();
+    for (s, season) in all.iter().enumerate() {
+        for (c, b) in season.iter().enumerate() {
+            if b.regime == RISING {
+                rising.push((s, c));
+            }
+        }
+    }
+    // (s, c, the tops at η 0.9 and 1.2, the moister parcel's at η 0.9, the level, the freezing level)
+    type Top = (usize, usize, f64, f64, f64, f64, f64);
+    let tops: Vec<Top> = rising
+        .iter()
+        .map(|&(s, c)| {
+            let (lo, lcl) = parcel_top(s, c, 0.9, 0.0).unwrap_or((0.0, 0.0));
+            let (hi, _) = parcel_top(s, c, 1.2, 0.0).unwrap_or((0.0, 0.0));
+            let (moist, _) = parcel_top(s, c, 0.9, 1.0e-3).unwrap_or((0.0, 0.0));
+            let t_s = state.last_season_air[s].t_k[c].to_f64() - lapse * height[c];
+            let freezing = ((t_s - 273.15) / lapse).max(0.0);
+            (s, c, lo, hi, moist, lcl, freezing)
+        })
+        .collect();
+    let q5 = |keep: &dyn Fn(usize) -> bool, v: &dyn Fn(&Top) -> f64| -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = tops
+            .iter()
+            .filter(|t| keep(t.1))
+            .map(|t| (v(t), area(t.1)))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * total {
+                        return x.round();
+                    }
+                }
+                xs.last().map_or(0.0, |x| x.0)
+            })
+            .collect()
+    };
+    for (name, surface) in [("sea", true), ("land", false)] {
+        let on = |c: usize| sea_cell(c) == surface;
+        let n_on = tops.iter().filter(|t| on(t.1)).count().max(1);
+        let ceiling = tops.iter().filter(|t| on(t.1) && t.2 >= CEILING).count();
+        let tall = tops.iter().filter(|t| on(t.1) && t.2 >= 15_000.0).count();
+        println!(
+            "{name}, the rising air's parcels ({n_on}): quantiles 5/25/50/75/95 % — the top over the ground, m: η 0.9 {:?}, η 1.2 \
+             {:?}; the cloud's depth (η 0.9) {:?}; a gram a kilogram moister rises {:?} m higher; the freezing level {:?}; past \
+             15 km {:.0} %, at the 20 km ceiling {:.0} %",
+            q5(&on, &|t| t.2),
+            q5(&on, &|t| t.3),
+            q5(&on, &|t| t.2 - t.5),
+            q5(&on, &|t| t.4 - t.2),
+            q5(&on, &|t| t.6),
+            100.0 * tall as f64 / n_on as f64,
+            100.0 * ceiling as f64 / n_on as f64
+        );
+    }
+    for (name, p) in [
+        (
+            "the owner's s2 view",
+            [4009284.5_f64, -2667051.0, -4137118.4],
+        ),
+        ("the 600 m stand", [-1134846.62, -3158715.17, -5385940.05]),
+    ] {
+        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let lat = (p[2] / r).asin().to_degrees();
+        let lon = p[1].atan2(p[0]).to_degrees();
+        let c = cell_at(lat, lon);
+        let lines: Vec<String> = tops
+            .iter()
+            .filter(|t| t.1 == c)
+            .map(|t| {
+                format!(
+                    "s{} lcl {:.0} top {:.0}/{:.0} (+{:.0} moist)",
+                    t.0,
+                    t.5,
+                    t.2,
+                    t.3,
+                    t.4 - t.2
+                )
+            })
+            .collect();
+        println!("{name}, rising seasons: {}", lines.join("; "));
+    }
+    // ★ THE SHIPPED LAW (ruling B162, `vd_terrain::seasons::cloud_heights::columns`, the record's version 9) at the stands.
+    let [spread, depth, top_spread] =
+        vd_terrain::seasons::cloud_heights::columns(&body, &words, &fine, &state, threads);
+    // The shipped columns' quantiles over every season, where the climate holds cloud (its cover over a tenth), by surface.
+    for (name, surface) in [("sea", true), ("land", false)] {
+        let pick = |v: &[u16]| -> Vec<f64> {
+            let mut xs: Vec<(f64, f64)> = (0..seasons * n)
+                .filter(|&i| {
+                    let (s, c) = (i / n, i % n);
+                    sea_cell(c) == surface
+                        && vd_terrain::seasons::cover::convective_cover(
+                            state.last_season_air[s].rain[c],
+                        )
+                        .to_f64()
+                            > 0.1
+                })
+                .map(|i| (f64::from(v[i]), area(i % n)))
+                .collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let total: f64 = xs.iter().map(|x| x.1).sum();
+            [0.05, 0.25, 0.5, 0.75, 0.95]
+                .iter()
+                .map(|q| {
+                    let mut acc = 0.0;
+                    for &(x, w) in &xs {
+                        acc += w;
+                        if acc >= q * total {
+                            return x;
+                        }
+                    }
+                    xs.last().map_or(0.0, |x| x.0)
+                })
+                .collect()
+        };
+        println!(
+            "THE SHIPPED COLUMNS, {name}, cloudy seasons, quantiles 5/25/50/75/95 %: the bases' spread {:?} m, the depth {:?} m, \
+             the tops' spread {:?} m",
+            pick(&spread),
+            pick(&depth),
+            pick(&top_spread)
+        );
+    }
+    for (name, p) in [
+        (
+            "the owner's s2 view",
+            [4009284.5_f64, -2667051.0, -4137118.4],
+        ),
+        ("the 600 m stand", [-1134846.62, -3158715.17, -5385940.05]),
+    ] {
+        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let c = cell_at(
+            (p[2] / r).asin().to_degrees(),
+            p[1].atan2(p[0]).to_degrees(),
+        );
+        let row: Vec<String> = (0..seasons)
+            .map(|s| {
+                let b = &all[s][c];
+                format!(
+                    "s{s} {} σ{} d{} t{} (Δq col {:.1})",
+                    ["R", "S", "C", "K"][b.regime as usize],
+                    spread[s * n + c],
+                    depth[s * n + c],
+                    top_spread[s * n + c],
+                    b.d_q * 1000.0
+                )
+            })
+            .collect();
+        println!("{name}, the shipped columns: {}", row.join("; "));
+    }
+    let _ = out;
+}
+
+/// ★ THE CLOUDS' BASE BY THE LIFTING CONDENSATION LEVEL (2026-10-31, the owner: "are you sure that the height of the clouds
+/// is enough"): each season's surface air of the home planet's climate, at each cell's ground (the sea-level temperature
+/// less the lapse over the ground's height), lifted dry to its condensation level by Romps 2017 — under the column's
+/// saturation (the vapour's own `r`, C1) and under the energy balance's surface humidity (the sea's named 0.8 times the
+/// land's wetness): the two humidities ruling B135 found apart. Readings: the base over the ground by sea and land, the
+/// seasons' spread, the zonal means, the base over the sea's level, the stands; maps of both.
+fn chain_lcl(world: &str, out: &Path, threads: usize) {
+    std::fs::create_dir_all(out).expect("the output folder");
+    let body = home_planet();
+    let fine = MacroLattice::of(&body).expect("the home planet's lattice");
+    let steps = vd_terrain::solve::Z_STEPS_PER_M;
+    let a = vd_bins::artifact_file::read(world).expect("the world reads");
+    let z: Vec<i32> = a.rows.iter().map(|r| i32::from(r.z_m) * steps).collect();
+    let ocean: Vec<bool> = a
+        .rows
+        .iter()
+        .map(|r| {
+            (r.receiver_facies >> vd_terrain::artifact::FACIES_SHIFT)
+                & vd_terrain::solve::FACIES_SEA
+                != 0
+        })
+        .collect();
+    let sea = vd_terrain::climate::SeaView {
+        level: i32::from(a.sea_m) * steps,
+        ocean: &ocean,
+    };
+    let words = vd_terrain::home::home_solve_words();
+    let mut state = vd_terrain::seasons::chain::SeasonState::new(&fine, threads);
+    let clock = std::time::Instant::now();
+    let _ = vd_terrain::seasons::chain::seasonal_climate(
+        &body,
+        &fine,
+        &words,
+        &z,
+        Some(sea),
+        threads,
+        &mut state,
+    );
+    println!("the chain in {:.0} s", clock.elapsed().as_secs_f64());
+    let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
+    let g = f64::from(body.facts().gravity_mm_s2) / 1000.0;
+    let lapse =
+        vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
+    let p_sea = bw.p_surf_pa.to_f64();
+    let grid = ClimateGrid::new(
+        Gf::from_f64(body.ladder().radius_m()),
+        vd_terrain::seasons::chain::CLIMATE_ROWS,
+    );
+    let share: Vec<f64> = sea_share(&fine, &grid, &ocean)
+        .iter()
+        .map(|g| g.to_f64())
+        .collect();
+    let n = grid.len();
+    let height: Vec<f64> = state.last_height_m.iter().map(|h| h.to_f64()).collect();
+    let rh_balance: Vec<f64> = state.last_rh.iter().map(|h| h.to_f64()).collect();
+    let seasons = state.last_season_air.len();
+    println!(
+        "seasons {seasons}, cells {n}; g {g:.3} m/s², the lapse {:.2} K/km, the sea's pressure {:.0} Pa",
+        lapse * 1000.0,
+        p_sea
+    );
+    // Each season's base over the ground under each humidity.
+    let base = |s: usize, c: usize, rh: f64| -> f64 {
+        let t0 = state.last_season_air[s].t_k[c].to_f64();
+        let h = height[c];
+        let t = t0 - lapse * h;
+        let p = p_sea * (-g * h / (287.04 * 0.5 * (t0 + t))).exp();
+        lcl_m(p, t, rh, g)
+    };
+    let by_r: Vec<Vec<f64>> = (0..seasons)
+        .map(|s| {
+            (0..n)
+                .map(|c| base(s, c, state.last_season_saturation[s][c].to_f64()))
+                .collect()
+        })
+        .collect();
+    let by_rh: Vec<Vec<f64>> = (0..seasons)
+        .map(|s| (0..n).map(|c| base(s, c, rh_balance[c])).collect())
+        .collect();
+    let year = |v: &[Vec<f64>]| -> Vec<f64> {
+        (0..n)
+            .map(|c| v.iter().map(|s| s[c]).sum::<f64>() / seasons as f64)
+            .collect()
+    };
+    let (year_r, year_rh) = (year(&by_r), year(&by_rh));
+    let area = |c: usize| grid.area[grid.row(c)].to_f64();
+    let quantiles = |v: &[f64], keep: &dyn Fn(usize) -> bool| -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = (0..n)
+            .filter(|&c| keep(c))
+            .map(|c| (v[c], area(c)))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let total: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * total {
+                        return x.round();
+                    }
+                }
+                xs.last().map_or(0.0, |x| x.0)
+            })
+            .collect()
+    };
+    let sea_cell = |c: usize| share[c] > 0.5;
+    let land_cell = |c: usize| share[c] <= 0.5;
+    let r_year: Vec<f64> = (0..n)
+        .map(|c| {
+            state
+                .last_season_saturation
+                .iter()
+                .map(|s| s[c].to_f64())
+                .sum::<f64>()
+                / seasons as f64
+        })
+        .collect();
+    println!(
+        "the humidities, quantiles 5/25/50/75/95 %: the column's r — sea {:?}, land {:?}; the balance's rh — sea {:?}, land {:?}",
+        quantiles(
+            &r_year.iter().map(|x| x * 1000.0).collect::<Vec<_>>(),
+            &sea_cell
+        ),
+        quantiles(
+            &r_year.iter().map(|x| x * 1000.0).collect::<Vec<_>>(),
+            &land_cell
+        ),
+        quantiles(
+            &rh_balance.iter().map(|x| x * 1000.0).collect::<Vec<_>>(),
+            &sea_cell
+        ),
+        quantiles(
+            &rh_balance.iter().map(|x| x * 1000.0).collect::<Vec<_>>(),
+            &land_cell
+        ),
+    );
+    for (name, y, all) in [
+        ("the column's r", &year_r, &by_r),
+        ("the balance's rh", &year_rh, &by_rh),
+    ] {
+        let spread: Vec<f64> = (0..n)
+            .map(|c| {
+                let (lo, hi) = all.iter().fold((f64::MAX, f64::MIN), |(lo, hi), s| {
+                    (lo.min(s[c]), hi.max(s[c]))
+                });
+                hi - lo
+            })
+            .collect();
+        let asl: Vec<f64> = (0..n).map(|c| y[c] + height[c]).collect();
+        println!(
+            "THE BASE OVER THE GROUND under {name}, m, quantiles 5/25/50/75/95 %: sea {:?}, land {:?}; the seasons' spread: \
+             sea {:?}, land {:?}; over the sea's level on land {:?}",
+            quantiles(y, &sea_cell),
+            quantiles(y, &land_cell),
+            quantiles(&spread, &sea_cell),
+            quantiles(&spread, &land_cell),
+            quantiles(&asl, &land_cell),
+        );
+        for band in 0..18 {
+            let (lo, hi) = (
+                -90.0 + 10.0 * f64::from(band),
+                -80.0 + 10.0 * f64::from(band),
+            );
+            let (mut ss, mut ws, mut sl, mut wl) = (0.0, 0.0, 0.0, 0.0);
+            for c in 0..n {
+                let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+                if lat >= lo && lat < hi {
+                    if sea_cell(c) {
+                        ss += y[c] * area(c);
+                        ws += area(c);
+                    } else {
+                        sl += y[c] * area(c);
+                        wl += area(c);
+                    }
+                }
+            }
+            println!(
+                "  {lo:>4}..{hi:>4}°: sea {:>6.0} m, land {:>6.0} m",
+                if ws > 0.0 { ss / ws } else { f64::NAN },
+                if wl > 0.0 { sl / wl } else { f64::NAN }
+            );
+        }
+    }
+    let cell_at = |lat: f64, lon: f64| -> usize {
+        let r = (((lat + 90.0) / 180.0 * grid.rows as f64) as usize).min(grid.rows - 1);
+        let col = ((lon.rem_euclid(360.0) / 360.0 * grid.cols as f64) as usize).min(grid.cols - 1);
+        r * grid.cols + col
+    };
+    // The stands (planet-frame eyes): the owner's last view, the login spawn, the 600 m stand.
+    for (name, p) in [
+        (
+            "the owner's view",
+            [3928688.24_f64, -2745191.34, -4159988.40],
+        ),
+        ("the login spawn", [4016969.72, -2658754.69, -4137323.17]),
+        ("the 600 m stand", [-1134846.62, -3158715.17, -5385940.05]),
+    ] {
+        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        let lat = (p[2] / r).asin().to_degrees();
+        let lon = p[1].atan2(p[0]).to_degrees();
+        let c = cell_at(lat, lon);
+        println!(
+            "{name} ({lat:.2}°, {lon:.2}°): the cell's ground {:.0} m, sea share {:.2}; r {:.3}, rh {:.3}; the base over the \
+             ground {:.0} m (r) / {:.0} m (rh), by season (r) {:?}",
+            height[c],
+            share[c],
+            r_year[c],
+            rh_balance[c],
+            year_r[c],
+            year_rh[c],
+            by_r.iter().map(|s| s[c].round()).collect::<Vec<_>>()
+        );
+    }
+    let colour = |x: f64| -> [u8; 3] {
+        let land = x >= 1.0e6;
+        let v = ((x - if land { 1.0e6 } else { 0.0 }) / 3000.0).clamp(0.0, 1.0);
+        // The base from white (at the ground) to dark (3 km and over); the land warm, the sea cool.
+        let (lo, hi) = if land {
+            ([250.0, 240.0, 220.0], [90.0, 50.0, 20.0])
+        } else {
+            ([230.0, 240.0, 250.0], [20.0, 40.0, 110.0])
+        };
+        std::array::from_fn(|i| (lo[i] + (hi[i] - lo[i]) * v).round() as u8)
+    };
+    for (file, y) in [("home_lcl_r.png", &year_r), ("home_lcl_rh.png", &year_rh)] {
+        map_png(
+            &out.join(file),
+            &|lat, lon| {
+                let c = cell_at(lat, lon);
+                y[c] + if land_cell(c) { 1.0e6 } else { 0.0 }
+            },
+            &colour,
+        );
+    }
+}
+
 /// ★ THE SEA'S WIND by season and part (the mode `chain-winds`).
 /// The RH_c values the cover is read at (C1's reading): Wang et al. 2022's refit of Quaas 2012's form at 850 hPa in the
 /// inner tropics and the subtropics (the two zones whose coefficients read cleanly), and the classic ECHAM profile's value
@@ -1827,7 +2804,10 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
         quantiles(&conv_year, &|_| true)
     );
     for band in 0..18 {
-        let (lo, hi) = (-90.0 + 10.0 * f64::from(band), -80.0 + 10.0 * f64::from(band));
+        let (lo, hi) = (
+            -90.0 + 10.0 * f64::from(band),
+            -80.0 + 10.0 * f64::from(band),
+        );
         let (mut s, mut w, mut sr) = (0.0, 0.0, 0.0);
         for c in 0..n {
             let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
@@ -1871,7 +2851,10 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
     cover_map(&out.join("home_cover_convective_year.png"), &conv_year);
     for m in [0usize, 4, 8, 12] {
         if let Some(season) = conv_seasons.get(m) {
-            cover_map(&out.join(format!("home_cover_convective_s{m:02}.png")), season);
+            cover_map(
+                &out.join(format!("home_cover_convective_s{m:02}.png")),
+                season,
+            );
         }
     }
     // ★ THE STRATOCUMULUS (WP3, measured first): Wood & Bretherton 2006's `CF = 0.14 + 0.060·EIS` over the sea, EIS =
@@ -1891,7 +2874,8 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
     let kappa = rd / cp;
     let lv = vd_terrain::seasons::balance::LATENT_J_KG;
     let rv = vd_terrain::seasons::vapour::R_VAPOUR;
-    let lapse = vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
+    let lapse =
+        vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
     let es = |t: f64| vd_terrain::climate::saturation_vapour_pa(Gf::from_f64(t)).to_f64();
     let qsat = |t: f64, pp: f64| {
         let e = es(t);
@@ -1949,7 +2933,8 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
             let lts = t700 * (p / p700).powf(kappa) - ts;
             let tm = 0.5 * (ts + t700);
             let qs = qsat(tm, 0.85 * p);
-            let gamma_m = g / cp * (1.0 - (1.0 + lv * qs / (rd * tm)) / (1.0 + lv * lv * qs / (cp * rv * tm * tm)));
+            let gamma_m = g / cp
+                * (1.0 - (1.0 + lv * qs / (rd * tm)) / (1.0 + lv * lv * qs / (cp * rv * tm * tm)));
             let z700 = rd * tm / g * ln_ratio;
             let eis = lts - gamma_m * (z700 - lcl(ts));
             eis_v[c] = eis;
@@ -1988,7 +2973,10 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
         mean_of(&total_year, &land_cell)
     );
     for band in 0..18 {
-        let (lo, hi) = (-90.0 + 10.0 * f64::from(band), -80.0 + 10.0 * f64::from(band));
+        let (lo, hi) = (
+            -90.0 + 10.0 * f64::from(band),
+            -80.0 + 10.0 * f64::from(band),
+        );
         let (mut s1, mut s2, mut s3, mut w) = (0.0, 0.0, 0.0, 0.0);
         for c in 0..n {
             let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
@@ -2010,7 +2998,9 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
     cover_map(&out.join("home_cover_total_year.png"), &total_year);
     for m in [0usize, 4, 8, 12] {
         if let (Some(sc), Some(cv)) = (sc_seasons.get(m), conv_seasons.get(m)) {
-            let t: Vec<f64> = (0..n).map(|c| 1.0 - (1.0 - sc[c]) * (1.0 - cv[c])).collect();
+            let t: Vec<f64> = (0..n)
+                .map(|c| 1.0 - (1.0 - sc[c]) * (1.0 - cv[c]))
+                .collect();
             cover_map(&out.join(format!("home_cover_total_s{m:02}.png")), &t);
         }
     }
@@ -2103,6 +3093,1016 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
                 [20.0, 40.0, 80.0]
             };
             base.map(|b| (b + (255.0 - b) * v).round() as u8)
+        },
+    );
+    // ★ THE LOW CLOUD'S AIR (ruling B159, measured first; the research of 2026-10-29). (1) THE 700 LEVEL WITHOUT THE UPPER
+    // AIR'S BIAS: the stratocumulus' free troposphere above read the cells' UPPER air (Siler et al.'s 1.06 over the convecting
+    // layer's moist energy, the upper troposphere's); by quasi-equilibrium the free troposphere's saturated moist energy is the
+    // convecting boundary layer's own (Emanuel, Neelin & Bretherton 1994), so the 700 level reads that, the cells and the local
+    // lapse still blended by the row's share as before. (2) THE EQUILIBRIUM MIXED LAYER (Betts & Ridgway 1988, 1989; Betts
+    // 1994): the layer's water balances the surface's conductance `G_a = C_E·U` against the drying by the free troposphere
+    // sinking into it at the radiative subsidence `ω_T = (θ/T)·Q/|∂θ/∂p|` (the weak-gradient balance of clear air), its top's
+    // humidity the column's own above the layer (the vapour model's column partitioned: the layer to its cloud base, the free
+    // troposphere above at the vapour's scale height): `q_M = (G_a·q*_s + W_e·κ·W)/(G_a + W_e·(1 + κ·Δp_B/g))`, the base the
+    // lifting condensation level of `q_M`, three rounds. The atmosphere's radiative cooling by Trenberth's shares already
+    // named in the vapour model: OLR less the 79 + 63 of 240 W/m² of the kept sunlight, OLR the balance's `kept̄ + B·(T − T̄)`.
+    // (3) The stratocumulus on EIS with the cloud base of (2). A reading: nothing here enters the world.
+    let ratio = vd_terrain::seasons::wind::TOP_ENERGY_RATIO;
+    let lapse =
+        vd_terrain::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, words.mu_q8).to_f64();
+    let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+    let cp = bw.cp_j_kg_k.to_f64();
+    let kappa = r_air / cp;
+    let lv = vd_terrain::seasons::balance::LATENT_J_KG;
+    let rv = vd_terrain::seasons::vapour::R_VAPOUR;
+    let es = |t: f64| vd_terrain::climate::saturation_vapour_pa(Gf::from_f64(t)).to_f64();
+    let qsat = |t: f64, pp: f64| {
+        let e = es(t);
+        eps * e / (pp - (1.0 - eps) * e)
+    };
+    let p700 = 0.7 * p;
+    let ln_ratio = (p / p700).ln();
+    let t700_of_h = |h: f64, ts: f64| {
+        let (mut lo, mut hi) = (100.0, ts + 60.0);
+        for _ in 0..60 {
+            let t = 0.5 * (lo + hi);
+            let z = r_air * 0.5 * (ts + t) / g * ln_ratio;
+            if cp * t + g * z + lv * qsat(t, p700) > h {
+                hi = t;
+            } else {
+                lo = t;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    // The lifting condensation level of surface air at `ts` holding `qv`, metres (dry-adiabatic ascent; bisection).
+    let lcl_of = |ts: f64, qv: f64| {
+        let (mut lo, mut hi) = (0.0, 6_000.0);
+        for _ in 0..50 {
+            let z = 0.5 * (lo + hi);
+            let t = ts - g / cp * z;
+            let pp = p * (t / ts).powf(1.0 / kappa);
+            if qsat(t, pp) > qv {
+                lo = z;
+            } else {
+                hi = z;
+            }
+        }
+        0.5 * (lo + hi)
+    };
+    let t_eq = f64::from(words.t_eq_mk) / 1_000.0;
+    let kept_mean = 5.670_374e-8 * t_eq.powi(4);
+    let b_olr = bw.b_w_m2_k.to_f64();
+    let t_mean = bw.t_mean_k.to_f64();
+    let winds = &state.last_season_winds;
+    let saturation = &state.last_season_saturation;
+    let seasons_n = airs.len();
+    let mut rh_b = vec![vec![0.0f64; n]; seasons_n];
+    let mut e_br = vec![vec![0.0f64; n]; seasons_n];
+    let mut base_m = vec![vec![0.0f64; n]; seasons_n];
+    let mut w_e = vec![vec![0.0f64; n]; seasons_n];
+    let mut eis_ii = vec![vec![0.0f64; n]; seasons_n];
+    let mut eis_iii = vec![vec![0.0f64; n]; seasons_n];
+    let mut over_saturated = 0usize;
+    for (m, air) in airs.iter().enumerate() {
+        let w = &winds[m];
+        for c in 0..n {
+            let r = grid.row(c);
+            let ts = air.t_k[c].to_f64();
+            let u = air.speed_m_s[c].to_f64();
+            let qs = qsat(ts, p);
+            let rho = p / (r_air * ts);
+            // The free troposphere at 700: the convecting layer's moist energy, blended with the local lapse as before.
+            let h700 = (w.row_gms[r].to_f64() + w.row_h[r].to_f64()) / ratio;
+            let share_r = w.row_share[r].to_f64();
+            let t_local = ts - lapse * (r_air * ts / g * ln_ratio);
+            let t700 = share_r * t700_of_h(h700, ts) + (1.0 - share_r) * t_local;
+            let theta700 = t700 * (p / p700).powf(kappa);
+            let dtheta_dp = (theta700 - ts) / (p700 - p);
+            // The radiative subsidence into the layer, Pa/s (none where the air above is not stable).
+            let cool = (kept_mean * (98.0 / 240.0) + b_olr * (ts - t_mean)) * g / (cp * p);
+            let omega = if dtheta_dp < 0.0 {
+                cool / -dtheta_dp
+            } else {
+                0.0
+            };
+            let we = omega.max(0.0) / (rho * g);
+            let ga = DALTON * u;
+            // The column above, by the vapour model's own scale height and its season's saturation.
+            let h0 = rv * ts * ts / (lv * lapse);
+            let wsat = es(ts) * h0 / (rv * ts);
+            let column = saturation[m][c].to_f64() * wsat;
+            let mut z_b = lcl_of(ts, 0.8 * qs);
+            let mut q_m = 0.8 * qs;
+            for _ in 0..3 {
+                let t_f = ts - lapse * z_b;
+                let p_b = p * (-g * z_b / (r_air * 0.5 * (ts + t_f))).exp();
+                let wsat_f = wsat * (-z_b / h0).exp();
+                let k = qsat(t_f, p_b) / wsat_f;
+                let dp = p - p_b;
+                q_m = if ga + we > 0.0 {
+                    (ga * qs + we * k * column) / (ga + we * (1.0 + k * dp / g))
+                } else {
+                    qs
+                };
+                z_b = lcl_of(ts, q_m);
+            }
+            over_saturated += usize::from(q_m > qs);
+            rh_b[m][c] = q_m / qs;
+            e_br[m][c] = rho * ga * (qs - q_m);
+            base_m[m][c] = z_b;
+            w_e[m][c] = we;
+            // EIS on the convecting layer's 700 level, the base by a fixed 0.8 (ii) and by the mixed layer (iii).
+            let tm = 0.5 * (ts + t700);
+            let qm = qsat(tm, 0.85 * p);
+            let gamma_m = g / cp
+                * (1.0
+                    - (1.0 + lv * qm / (r_air * tm)) / (1.0 + lv * lv * qm / (cp * rv * tm * tm)));
+            let z700 = r_air * tm / g * ln_ratio;
+            let lts = theta700 - ts;
+            eis_ii[m][c] = lts - gamma_m * (z700 - lcl_of(ts, 0.8 * qs));
+            eis_iii[m][c] = lts - gamma_m * (z700 - z_b);
+        }
+    }
+    let year_of = |v: &[Vec<f64>]| -> Vec<f64> {
+        (0..n)
+            .map(|c| v.iter().map(|s| s[c]).sum::<f64>() / v.len() as f64)
+            .collect()
+    };
+    let rh_year = year_of(&rh_b);
+    let e_year: Vec<f64> = year_of(&e_br).iter().map(|e| e * lv).collect();
+    let e_chain: Vec<f64> = (0..n)
+        .map(|c| {
+            airs.iter()
+                .map(|a| a.evaporation[c].to_f64() * lv)
+                .sum::<f64>()
+                / seasons_n as f64
+        })
+        .collect();
+    let base_year = year_of(&base_m);
+    let we_year: Vec<f64> = year_of(&w_e).iter().map(|v| v * 1_000.0).collect();
+    let u_year: Vec<f64> = (0..n)
+        .map(|c| airs.iter().map(|a| a.speed_m_s[c].to_f64()).sum::<f64>() / seasons_n as f64)
+        .collect();
+    println!(
+        "THE MIXED LAYER (Betts & Ridgway): its humidity over the sea, quantiles 5/25/50/75/95 % {:.3?} (land {:.3?}); \
+         over-saturated cell-seasons {over_saturated} of {}; its evaporation over the sea {:.0?} W/m² against the chain's \
+         Priestley–Taylor {:.0?} W/m²; the cloud base {:.0?} m; the ventilation W_e {:.2?} mm/s; the wind {:.1?} m/s",
+        quantiles(&rh_year, &sea_cell),
+        quantiles(&rh_year, &land_cell),
+        n * seasons_n,
+        quantiles(&e_year, &sea_cell),
+        quantiles(&e_chain, &sea_cell),
+        quantiles(&base_year, &sea_cell),
+        quantiles(&we_year, &sea_cell),
+        quantiles(&u_year, &sea_cell)
+    );
+    let wb = |v: &[Vec<f64>]| -> (Vec<Vec<f64>>, Vec<f64>) {
+        let seasons: Vec<Vec<f64>> = v
+            .iter()
+            .map(|s| {
+                (0..n)
+                    .map(|c| {
+                        if sea_cell(c) {
+                            (0.14 + 0.060 * s[c]).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let year = year_of(&seasons);
+        (seasons, year)
+    };
+    let (sc_ii_seasons, sc_ii) = wb(&eis_ii);
+    let (sc_iii_seasons, sc_iii) = wb(&eis_iii);
+    let total_of = |sc: &[Vec<f64>]| -> Vec<f64> {
+        (0..n)
+            .map(|c| {
+                sc.iter()
+                    .zip(&conv_seasons)
+                    .map(|(a, b)| 1.0 - (1.0 - a[c]) * (1.0 - b[c]))
+                    .sum::<f64>()
+                    / sc.len() as f64
+            })
+            .collect()
+    };
+    let (total_ii, total_iii) = (total_of(&sc_ii_seasons), total_of(&sc_iii_seasons));
+    for (tag, sc, eis, total) in [
+        (
+            "(ii) 700 by the convecting layer, base at 0.8",
+            &sc_ii,
+            &eis_ii,
+            &total_ii,
+        ),
+        (
+            "(iii) 700 by the convecting layer, base by the mixed layer",
+            &sc_iii,
+            &eis_iii,
+            &total_iii,
+        ),
+    ] {
+        let eis_year = year_of(eis);
+        println!(
+            "THE STRATOCUMULUS {tag}: over the sea {:.3}, EIS quantiles over the sea {:.2?} K; THE TOTAL with the convective: \
+             {:.3} (sea {:.3}, land {:.3})",
+            mean_of(sc, &sea_cell),
+            quantiles(&eis_year, &sea_cell),
+            mean_of(total, &|_| true),
+            mean_of(total, &sea_cell),
+            mean_of(total, &land_cell)
+        );
+    }
+    for band in 0..18 {
+        let (lo, hi) = (
+            -90.0 + 10.0 * f64::from(band),
+            -80.0 + 10.0 * f64::from(band),
+        );
+        let keep = |c: usize| {
+            let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+            lat >= lo && lat < hi && sea_cell(c)
+        };
+        println!(
+            "  {lo:>4}..{hi:>4}° over the sea: mixed layer rh {:.3}, base {:.0} m, W_e {:.2} mm/s, E {:.0} (chain {:.0}) W/m², \
+             stratocumulus (ii) {:.3} (iii) {:.3}",
+            mean_of(&rh_year, &keep),
+            mean_of(&base_year, &keep),
+            mean_of(&we_year, &keep),
+            mean_of(&e_year, &keep),
+            mean_of(&e_chain, &keep),
+            mean_of(&sc_ii, &keep),
+            mean_of(&sc_iii, &keep)
+        );
+    }
+    map_png(
+        &out.join("home_mixed_rh.png"),
+        &|lat, lon| rh_year[cell_at(lat, lon)],
+        &grey,
+    );
+    cover_map(&out.join("home_cover_stratocumulus_ii.png"), &sc_ii);
+    cover_map(&out.join("home_cover_stratocumulus_iii.png"), &sc_iii);
+    cover_map(&out.join("home_cover_total_ii.png"), &total_ii);
+    cover_map(&out.join("home_cover_total_iii.png"), &total_iii);
+}
+
+static TRACE_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// The spin-up's progress, one line a call on the error stream (B168: the stepped water's cost and its settling, seen as it
+/// runs): the call, the seconds since the first, the rain's worst change over its stop and the cells past it, the years the
+/// balance stepped and the water's sweeps (the most in a step, the year's sum, all met).
+fn call_trace(state: &vd_terrain::seasons::chain::SeasonState, calls: usize) {
+    let start = TRACE_START.get_or_init(std::time::Instant::now);
+    let (worst, over, land) = state.spin_trace.last().copied().unwrap_or_default();
+    let (most, sum, met) = state.last_water;
+    eprintln!(
+        "call {calls}: {:.0} s; rain worst {:.2} of its stop, {over} cells over, land mean {:.0} mm; years {} (the last's change {:.4} K); water sweeps \
+         most {most} a step, {sum} a year, all met {met}; the winds' change {:.3} m/s",
+        start.elapsed().as_secs_f64(),
+        worst.to_f64(),
+        land.to_f64(),
+        state.last_years,
+        state.last_year_change.to_f64(),
+        state.last_wind_change.to_f64()
+    );
+    eprintln!(
+        "  the air's solve: most {} iterations a step, all met {}",
+        state.last_air_solve.0, state.last_air_solve.1
+    );
+    if state.wtg && !state.last_band.1.is_empty() {
+        let (s, ts) = &state.last_band;
+        let (lo, hi) = ts.iter().fold((f64::MAX, f64::MIN), |(a, b), v| {
+            (a.min(v.to_f64()), b.max(v.to_f64()))
+        });
+        let each: Vec<String> = ts
+            .iter()
+            .step_by(4)
+            .map(|v| format!("{:.2}", v.to_f64()))
+            .collect();
+        eprintln!(
+            "  the flat tropical air: band ±{:.1}°, its air {lo:.2}–{hi:.2} K over the year; each season's first step: {}",
+            s.to_f64().asin().to_degrees(),
+            each.join(" ")
+        );
+    }
+    if state.qe_air {
+        let (worst, met, dry, share) = state.last_qe;
+        eprintln!(
+            "  stage B: passes most {worst} a step, all met {met}, dry cell-steps {dry}, convecting {:.1} % of the cells",
+            share.to_f64() * 100.0
+        );
+        let gaps: Vec<String> = state
+            .last_qe_gap
+            .iter()
+            .take(12)
+            .map(|(s, a, k)| format!("{:+.2}/{:+.2}({k})", s.to_f64(), a.to_f64()))
+            .collect();
+        eprintln!(
+            "  stage B: the adiabat's air less the slab / less the air within 20°, K, the year's first steps (passes): {}",
+            gaps.join(" ")
+        );
+    }
+    // ★ THE STEP PROBE (B168, `VD_BENCH_STEP_PROBE=1`): the rising branch by season and where the winds changed most; each
+    // year's change, then the final year's steps at four rows.
+    if state.step_probe && !state.last_season_winds.is_empty() {
+        let rising: Vec<String> = state
+            .last_season_winds
+            .iter()
+            .map(|w| {
+                format!(
+                    "{:.2}({:.0}%)",
+                    w.rising_sin_lat.to_f64().asin().to_degrees(),
+                    w.double_share.to_f64() * 100.0
+                )
+            })
+            .collect();
+        let (m, s) = state.last_wind_change_at;
+        let lat = s.to_f64().asin().to_degrees();
+        eprintln!(
+            "  the rising branch by season, ° (the steps with two or more): {}; the winds' largest change at season {m}, {lat:.1}°",
+            rising.join(" ")
+        );
+    }
+    if state.step_probe && !state.last_year_changes.is_empty() {
+        let ch: Vec<String> = state
+            .last_year_changes
+            .iter()
+            .map(|c| format!("{:.3}", c.to_f64()))
+            .collect();
+        eprintln!("  the years' changes, K: {}", ch.join(" "));
+        for (sin, steps) in &state.last_row_steps {
+            eprintln!(
+                "  row {:.1}°: step speed m/s / slab K / air K / evaporation mm/day:",
+                sin.to_f64().asin().to_degrees()
+            );
+            for (st, v) in steps.iter().enumerate() {
+                eprintln!(
+                    "    {st:2} {:6.2} {:7.2} {:7.2} {:6.2}",
+                    v[0].to_f64(),
+                    v[1].to_f64(),
+                    v[2].to_f64(),
+                    v[3].to_f64() * 86_400.0
+                );
+            }
+        }
+    }
+}
+
+/// ★ THE COOLING PER CELL (ruling B165; the boundary layer's design §3.2, bench round 1): the chain on `world` (a stored
+/// `FILE.art` or `aquaplanet`, Earth's words over a sea everywhere), then each cell's season the troposphere's radiative cooling
+/// by its own column budget (`vd_terrain::seasons::layer::column_cooling`) against today's one number for the body. Readings:
+/// the body's mean, the sea's and the land's quantiles, the sinking and the rising seas, the zonal means of each term, the
+/// subsidence over the sinking seas; a map of the year's mean.
+fn chain_cool(world: &str, out: &Path, threads: usize) {
+    use vd_terrain::seasons::layer::{
+        BodyAir, ColumnCell, SeaCell, column_cooling, divergence, sea_layer, sunlit_cosine,
+    };
+    std::fs::create_dir_all(out).expect("the output folder");
+    let body = home_planet();
+    let fine = MacroLattice::of(&body).expect("the home planet's lattice");
+    let steps = vd_terrain::solve::Z_STEPS_PER_M;
+    let (tag, words, z, ocean, level) = if world == "aquaplanet" {
+        let n = fine.node_count();
+        (
+            "aquaplanet",
+            earth_words(),
+            vec![-4_000 * steps; n],
+            vec![true; n],
+            0,
+        )
+    } else {
+        let a = vd_bins::artifact_file::read(world).expect("the world reads");
+        let z: Vec<i32> = a.rows.iter().map(|r| i32::from(r.z_m) * steps).collect();
+        let ocean: Vec<bool> = a
+            .rows
+            .iter()
+            .map(|r| {
+                (r.receiver_facies >> vd_terrain::artifact::FACIES_SHIFT)
+                    & vd_terrain::solve::FACIES_SEA
+                    != 0
+            })
+            .collect();
+        (
+            "home",
+            vd_terrain::home::home_solve_words(),
+            z,
+            ocean,
+            i32::from(a.sea_m) * steps,
+        )
+    };
+    let sea = vd_terrain::climate::SeaView {
+        level,
+        ocean: &ocean,
+    };
+    let mut state = vd_terrain::seasons::chain::SeasonState::new(&fine, threads);
+    // ★ THE BENCH'S SWITCH (B38; round 1c): the sea's evaporation by the boundary layer coupled into the chain.
+    state.layer_law = std::env::var("VD_BENCH_COUPLE").is_ok_and(|v| v == "1");
+    state.on_call = Some(call_trace);
+    // ★ THE BENCH'S SWITCH (B168): the radiation in the step (`VD_BENCH_RAD_STEP=1`).
+    state.rad_in_step = std::env::var("VD_BENCH_RAD_STEP").is_ok_and(|v| v == "1");
+    // ★ A BENCH DIAGNOSTIC (B168): the winds held from this spin-up call on (`VD_BENCH_HOLD_WINDS=<call>`).
+    state.hold_winds_after = std::env::var("VD_BENCH_HOLD_WINDS")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    // ★ THE BENCH'S SWITCH (B168): the winds converged across the calls by Anderson's acceleration (`VD_BENCH_WIND_ACCEL=1`).
+    state.wind_accel = std::env::var("VD_BENCH_WIND_ACCEL").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B168): the cells' winds solved in the year's steps (`VD_BENCH_WIND_STEP=1`).
+    state.wind_in_step = std::env::var("VD_BENCH_WIND_STEP").is_ok_and(|v| v == "1");
+    // ★ A BENCH PROBE (B168): each year's change and the final year's steps at four rows (`VD_BENCH_STEP_PROBE=1`).
+    state.step_probe = std::env::var("VD_BENCH_STEP_PROBE").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B169): the air takes the latent heat when the vapour leaves the column (`VD_BENCH_RAIN_HEAT=1`).
+    state.heat_at_rain = std::env::var("VD_BENCH_RAIN_HEAT").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B169): the rising branch at the transport's zero itself (`VD_BENCH_EXACT_CROSSING=1`).
+    state.exact_crossing = std::env::var("VD_BENCH_EXACT_CROSSING").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B170): every upward crossing of the transport a rising branch (`VD_BENCH_BOTH_BRANCHES=1`).
+    state.both_branches = std::env::var("VD_BENCH_BOTH_BRANCHES").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B171): stage B, the air on the layer's moist adiabat where it convects (`VD_BENCH_QE_AIR=1`).
+    state.qe_air = std::env::var("VD_BENCH_QE_AIR").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B172): the flat tropical air (`VD_BENCH_WTG=1`).
+    state.wtg = std::env::var("VD_BENCH_WTG").is_ok_and(|v| v == "1");
+    // ★ A BENCH PROBE: the two-layer year's bound over a call (`VD_BENCH_YEAR_BOUND=<years>`).
+    if let Some(b) = std::env::var("VD_BENCH_YEAR_BOUND")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        state.year_bound = b;
+    }
+    let _ = TRACE_START.get_or_init(std::time::Instant::now);
+    let clock = std::time::Instant::now();
+    let _ = vd_terrain::seasons::chain::seasonal_climate(
+        &body,
+        &fine,
+        &words,
+        &z,
+        Some(sea),
+        threads,
+        &mut state,
+    );
+    println!(
+        "{tag}: the chain in {:.0} s, the sea's evaporation {} (spin-up {:?})",
+        clock.elapsed().as_secs_f64(),
+        if state.layer_law {
+            "BY THE LAYER, COUPLED"
+        } else {
+            "Priestley–Taylor's (today)"
+        },
+        state.last_spin
+    );
+    let bw = vd_terrain::seasons::balance::balance_words(&body, &words);
+    let grid = vd_terrain::seasons::grid::ClimateGrid::new(
+        Gf::from_f64(body.ladder().radius_m()),
+        vd_terrain::seasons::chain::CLIMATE_ROWS,
+    );
+    // ★ THE SETTLE GATE (B101/B167; `VD_BENCH_SETTLE=1`): the converged state perturbed (the slab's start 5 K warmer, the sea
+    // layers' humidity 30 % drier) and the chain run again — both starts must reach one climate.
+    if state.layer_law && std::env::var("VD_BENCH_SETTLE").is_ok_and(|v| v == "1") {
+        let before: Vec<(Vec<Gf>, Vec<Gf>, Vec<Gf>)> = state
+            .last_season_air
+            .iter()
+            .map(|a| (a.t_k.clone(), a.rain.clone(), a.t_s.clone()))
+            .collect();
+        if let Some(two) = state.two.as_mut() {
+            for t in &mut two.ts_start {
+                *t += Gf::from_i64(5);
+            }
+            for layer in &mut two.carry {
+                layer.q_m *= Gf::from_f64(0.7);
+            }
+        }
+        let clock = std::time::Instant::now();
+        let _ = vd_terrain::seasons::chain::seasonal_climate_spun(
+            &body,
+            &fine,
+            &words,
+            &z,
+            Some(sea),
+            threads,
+            &mut state,
+        );
+        // Where the two starts differ: each 10° band's share of the area whose slab differs past half a kelvin.
+        let mut bands = [(0.0f64, 0.0f64); 18];
+        for (a, b) in state.last_season_air.iter().zip(&before) {
+            for c in 0..a.t_s.len().min(b.2.len()) {
+                let lat = grid.sin_lat[grid.row(c)].to_f64().asin().to_degrees();
+                let k = (((lat + 90.0) / 10.0) as usize).min(17);
+                let w = grid.area[grid.row(c)].to_f64();
+                bands[k].1 += w;
+                if (a.t_s[c] - b.2[c]).abs().to_f64() > 0.5 {
+                    bands[k].0 += w;
+                }
+            }
+        }
+        let shares: Vec<String> = bands
+            .iter()
+            .enumerate()
+            .map(|(k, b)| {
+                format!(
+                    "{}°:{:.0}%",
+                    -85 + 10 * k as i32,
+                    100.0 * b.0 / b.1.max(1.0)
+                )
+            })
+            .collect();
+        println!(
+            "{tag}: THE SETTLE GATE's map — the share of each band's seasons whose slab differs past 0.5 K: {}",
+            shares.join(" ")
+        );
+        let (mut dt, mut dts, mut dr, mut rmax) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for (a, b) in state.last_season_air.iter().zip(&before) {
+            for c in 0..a.t_k.len() {
+                dt = dt.max((a.t_k[c] - b.0[c]).abs().to_f64());
+                dr = dr.max((a.rain[c] - b.1[c]).abs().to_f64() * 86_400.0);
+                rmax = rmax.max(b.1[c].to_f64() * 86_400.0);
+                if c < a.t_s.len() && c < b.2.len() {
+                    dts = dts.max((a.t_s[c] - b.2[c]).abs().to_f64());
+                }
+            }
+        }
+        println!(
+            "{tag}: THE SETTLE GATE — the perturbed start re-settled in {:.0} s (spin-up {:?}); the largest change of a cell's \
+             season: the air {dt:.3} K, the slab {dts:.3} K, the rain {dr:.3} mm/day (the largest rain {rmax:.1} mm/day)",
+            clock.elapsed().as_secs_f64(),
+            state.last_spin
+        );
+    }
+    let trace: Vec<String> = state
+        .spin_trace
+        .iter()
+        .map(|(c, k, _)| format!("{:.2}/{k}", c.to_f64()))
+        .collect();
+    println!(
+        "{tag}: the spin-up's trace (the largest rain change over its allowance / the cells past it): {}",
+        trace.join(" ")
+    );
+    // ★ THE TWO-LAYER READINGS (B167; when the switch is on): the climate's own season records.
+    if state.layer_law && state.last_season_air.iter().all(|a| !a.t_s.is_empty()) {
+        let g_area = |c: usize| grid.area[grid.row(c)].to_f64();
+        let share = |c: usize| state.last_sea_share[c].to_f64();
+        let sun0 = vd_terrain::seasons::sun::SunTable::new(
+            Gf::from_f64(vd_terrain::climate::SOLAR_CONSTANT_W_M2)
+                * Gf::from_i64(i64::from(words.insolation_q12))
+                / Gf::from_i64(4_096),
+            Gf::from_i64(i64::from(words.ecc_q16)) / Gf::from_i64(65_536),
+            Gf::from_i64(i64::from(words.obliquity_cos_q1024.unwrap_or(1_024)))
+                / Gf::from_i64(1_024),
+            vd_terrain::seasons::chain::SUN_ROWS,
+            vd_terrain::seasons::sun::YEAR_SAMPLES_SHIFT,
+        );
+        let a0 = (vd_terrain::seasons::balance::mean_sun(&grid, &sun0) * bw.kept
+            - bw.b_w_m2_k * bw.t_mean_k)
+            .to_f64();
+        let b0 = bw.b_w_m2_k.to_f64();
+        let (mut le, mut h, mut loss, mut tot) = (0.0, 0.0, 0.0, 0.0);
+        let (mut le_sea, mut h_sea, mut sea_tot) = (0.0, 0.0, 0.0);
+        let (mut ta, mut tsm) = (0.0, 0.0);
+        let mut diffs: Vec<(f64, f64, bool)> = Vec::new();
+        for air in &state.last_season_air {
+            for c in 0..air.t_s.len() {
+                let w = g_area(c);
+                let olr = a0 + b0 * air.t_k[c].to_f64();
+                le += air.latent[c].to_f64() * w;
+                h += air.sensible[c].to_f64() * w;
+                loss += (olr - air.sw_air[c].to_f64() - air.lw_net[c].to_f64()) * w;
+                tot += w;
+                ta += air.t_k[c].to_f64() * w;
+                tsm += air.t_s[c].to_f64() * w;
+                let sh = share(c);
+                if sh > 0.5 {
+                    le_sea += air.latent[c].to_f64() * w;
+                    h_sea += air.sensible[c].to_f64() * w;
+                    sea_tot += w;
+                }
+                diffs.push(((air.t_s[c] - air.t_k[c]).to_f64(), w, sh > 0.5));
+            }
+        }
+        println!(
+            "{tag}: TWO-LAYER GATE — the year's latent + sensible {:.1} W/m² against the air's radiative loss {:.1} W/m² \
+             (latent {:.1}, sensible {:.1}); over the sea latent {:.1}, sensible {:.1} W/m²; the air's mean {:.2} K, the \
+             slab's {:.2} K",
+            (le + h) / tot,
+            loss / tot,
+            le / tot,
+            h / tot,
+            le_sea / sea_tot,
+            h_sea / sea_tot,
+            ta / tot,
+            tsm / tot
+        );
+        for (name, sea) in [("sea", true), ("land", false)] {
+            let mut xs: Vec<(f64, f64)> = diffs
+                .iter()
+                .filter(|d| d.2 == sea)
+                .map(|d| (d.0, d.1))
+                .collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let t: f64 = xs.iter().map(|x| x.1).sum();
+            let q: Vec<f64> = [0.05, 0.25, 0.5, 0.75, 0.95]
+                .iter()
+                .map(|q| {
+                    let mut acc = 0.0;
+                    for &(x, w) in &xs {
+                        acc += w;
+                        if acc >= q * t {
+                            return (x * 100.0).round() / 100.0;
+                        }
+                    }
+                    0.0
+                })
+                .collect();
+            println!("{tag}: the slab over the air, {name}, quantiles 5/25/50/75/95 %: {q:?} K");
+        }
+        let mut lay: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+        for air in &state.last_season_air {
+            for (c, l) in air.sea_layers.iter().enumerate() {
+                if share(c) > 0.5 && l.q_m > Gf::ZERO {
+                    lay.push((
+                        l.rh.to_f64(),
+                        l.z_lcl.to_f64(),
+                        l.h_t.to_f64(),
+                        l.rh_free.to_f64(),
+                        g_area(c),
+                    ));
+                }
+            }
+        }
+        #[allow(clippy::type_complexity)]
+        let lq = |f: &dyn Fn(&(f64, f64, f64, f64, f64)) -> f64| -> Vec<f64> {
+            let mut xs: Vec<(f64, f64)> = lay.iter().map(|x| (f(x), x.4)).collect();
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let t: f64 = xs.iter().map(|x| x.1).sum();
+            [0.05, 0.25, 0.5, 0.75, 0.95]
+                .iter()
+                .map(|q| {
+                    let mut acc = 0.0;
+                    for &(x, w) in &xs {
+                        acc += w;
+                        if acc >= q * t {
+                            return (x * 1000.0).round() / 1000.0;
+                        }
+                    }
+                    0.0
+                })
+                .collect()
+        };
+        println!(
+            "{tag}: the sea's layers, quantiles 5/25/50/75/95 %: RH {:?}; base {:?} m; inversion {:?} m; free troposphere's RH {:?}",
+            lq(&|x| x.0),
+            lq(&|x| x.1.round()),
+            lq(&|x| x.2.round()),
+            lq(&|x| x.3)
+        );
+    }
+    let n = grid.len();
+    let s_flux = Gf::from_f64(vd_terrain::climate::SOLAR_CONSTANT_W_M2)
+        * Gf::from_i64(i64::from(words.insolation_q12))
+        / Gf::from_i64(4_096);
+    let ecc = Gf::from_i64(i64::from(words.ecc_q16)) / Gf::from_i64(65_536);
+    let cos_tilt =
+        Gf::from_i64(i64::from(words.obliquity_cos_q1024.unwrap_or(1_024))) / Gf::from_i64(1_024);
+    let sun = vd_terrain::seasons::sun::SunTable::new(
+        s_flux,
+        ecc,
+        cos_tilt,
+        vd_terrain::seasons::chain::SUN_ROWS,
+        vd_terrain::seasons::sun::YEAR_SAMPLES_SHIFT,
+    );
+    let kept_mean = vd_terrain::seasons::balance::mean_sun(&grid, &sun) * bw.kept;
+    let air = BodyAir::of(&body, &words, kept_mean);
+    let a_olr = kept_mean - bw.b_w_m2_k * bw.t_mean_k;
+    let sin_tilt = (Gf::ONE - cos_tilt * cos_tilt).greater(Gf::ZERO).sqrt();
+    let circle =
+        vd_terrain::seasons::sun::year_circle(vd_terrain::seasons::chain::SEASONS_SHIFT + 1);
+    let s_mean = s_flux / (Gf::ONE - ecc * ecc).sqrt();
+    let seasons = state.last_season_air.len();
+    let lapse = air.lapse_k_m;
+    let gamma = air.g / air.c_p - lapse;
+    let l = Gf::from_f64(vd_terrain::seasons::balance::LATENT_J_KG);
+    let area = |c: usize| grid.area[grid.row(c)].to_f64();
+    let sea_cell = |c: usize| state.last_sea_share[c].to_f64() > 0.5;
+    // Each season's cells: the cooling, its terms, the divergence.
+    let mut rows: Vec<(usize, usize, vd_terrain::seasons::layer::Cooling, f64)> =
+        Vec::with_capacity(seasons * n);
+    // The sea's layer (bench round 1b) and today's evaporation there, per sea cell's season.
+    let mut seas: Vec<(usize, vd_terrain::seasons::layer::SeaLayer, f64, f64)> = Vec::new();
+    // The atmosphere's energy over the sea: the column's radiative loss against the sea's latent and sensible heat, W/m².
+    let mut energy = (0.0, 0.0, 0.0, 0.0);
+    let lw_body = Gf::from_f64(vd_terrain::seasons::vapour::SURFACE_LW_SHARE) * kept_mean;
+    let sea_clock = std::time::Instant::now();
+    // ★ A SENSITIVITY READING ONLY (the design's Q10; never a law): the climate's surface wind times `VD_BENCH_WIND_SCALE`
+    // (the wind registered weak, B111–B113: about a third of ExoPlaSim's).
+    let wind_scale = std::env::var("VD_BENCH_WIND_SCALE")
+        .ok()
+        .map_or(1.0, |v| v.parse::<f64>().expect("a number"));
+    println!(
+        "{tag}: the sea's layer reads the wind times {wind_scale} (a sensitivity reading when not one)"
+    );
+    // ★ THE BENCH'S SWITCH (B38): the climate's temperature as the sea's surface (the air by the subcloud layer's heat budget,
+    // the default) or as the air (the skin by its energy budget, `VD_BENCH_SKIN=energy`).
+    let skin_by_sea = std::env::var("VD_BENCH_SKIN").map_or(true, |v| v != "energy");
+    println!(
+        "{tag}: the climate's temperature read as {}",
+        if skin_by_sea {
+            "the sea's surface"
+        } else {
+            "the air"
+        }
+    );
+    for s in 0..seasons {
+        let season = &state.last_season_air[s];
+        let winds = &state.last_season_winds[s];
+        let east: Vec<Gf> = winds
+            .cell_east
+            .iter()
+            .zip(&winds.dep_east)
+            .map(|(a, b)| *a + *b)
+            .collect();
+        let north: Vec<Gf> = winds
+            .cell_north
+            .iter()
+            .zip(&winds.dep_north)
+            .map(|(a, b)| *a + *b)
+            .collect();
+        let div = divergence(&grid, &east, &north);
+        let sin_dec = sin_tilt * circle[(2 * s + 1) % circle.len()].1;
+        let cos_dec = (Gf::ONE - sin_dec * sin_dec).greater(Gf::ZERO).sqrt();
+        for c in 0..n {
+            let r = grid.row(c);
+            let (sl, cl) = (grid.sin_lat[r], grid.cos_lat[r]);
+            let t0 = season.t_k[c];
+            let h = state.last_height_m[c];
+            let t = t0 - lapse * h;
+            let p = air.p_sea_pa * (-(air.g * h) / (air.r_d * Gf::HALF * (t0 + t))).exp();
+            let w_sat = vd_terrain::climate::saturation_vapour_pa(t) * t / (l * lapse);
+            let cool = column_cooling(
+                &air,
+                &ColumnCell {
+                    t_k: t,
+                    p_pa: p,
+                    w_kg_m2: state.last_season_saturation[s][c] * w_sat,
+                    cover: vd_terrain::seasons::cover::convective_cover(season.rain[c]),
+                    toa_w_m2: vd_terrain::seasons::sun::daily_mean_w_m2(
+                        s_mean, sl, cl, sin_dec, cos_dec,
+                    ),
+                    mu: sunlit_cosine(sl, cl, sin_dec, cos_dec),
+                    olr_w_m2: a_olr + bw.b_w_m2_k * t0,
+                    tau_ir: Gf::from_i64(i64::from(words.tau_ir_q12.unwrap_or(0)))
+                        / Gf::from_i64(4_096),
+                },
+            );
+            if sea_cell(c) {
+                let layer = sea_layer(
+                    &air,
+                    &SeaCell {
+                        t_a: t,
+                        p_pa: p,
+                        wind_m_s: season.speed_m_s[c] * Gf::from_f64(wind_scale),
+                        available_w_m2: season.available_w_m2[c] + lw_body - cool.lw_net,
+                        w_kg_m2: state.last_season_saturation[s][c] * w_sat,
+                        cooling_k_s: cool.k_s,
+                        t_is_sea: skin_by_sea,
+                        t_air: Gf::ZERO,
+                        rain: season.rain[c],
+                        qe_air: false,
+                    },
+                );
+                let w_cell = area(c);
+                energy.0 += (cool.olr - cool.lw_net - cool.sw_air).to_f64() * w_cell;
+                energy.1 += (layer.e.to_f64() * vd_terrain::seasons::balance::LATENT_J_KG
+                    + layer.h_flux.to_f64())
+                    * w_cell;
+                energy.2 += season.evaporation[c].to_f64()
+                    * vd_terrain::seasons::balance::LATENT_J_KG
+                    * w_cell;
+                energy.3 += w_cell;
+                seas.push((c, layer, season.evaporation[c].to_f64(), t.to_f64()));
+            }
+            rows.push((s, c, cool, div[c].to_f64()));
+        }
+    }
+    let per_day = 86_400.0;
+    let k_day = |k: &vd_terrain::seasons::layer::Cooling| k.k_s.to_f64() * per_day;
+    let (mut sum, mut total) = (0.0, 0.0);
+    for (_, c, k, _) in &rows {
+        sum += k_day(k) * area(*c);
+        total += area(*c);
+    }
+    println!(
+        "{tag}: THE COOLING, the body's mean {:.2} K/day by the cells' columns against today's one number {:.2} K/day",
+        sum / total,
+        air.cooling_k_s.to_f64() * per_day
+    );
+    let quant = |pick: &dyn Fn(usize, f64) -> bool,
+                 f: &dyn Fn(&vd_terrain::seasons::layer::Cooling) -> f64|
+     -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = rows
+            .iter()
+            .filter(|(_, c, _, d)| pick(*c, *d))
+            .map(|(_, c, k, _)| (f(k), area(*c)))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let t: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * t {
+                        return (x * 100.0).round() / 100.0;
+                    }
+                }
+                0.0
+            })
+            .collect()
+    };
+    for (name, pick) in [
+        (
+            "the sea",
+            &(|c: usize, _d: f64| sea_cell(c)) as &dyn Fn(usize, f64) -> bool,
+        ),
+        ("the land", &|c: usize, _d: f64| !sea_cell(c)),
+        ("the sinking seas", &|c: usize, d: f64| {
+            sea_cell(c) && d > 0.0
+        }),
+        ("the rising seas", &|c: usize, d: f64| {
+            sea_cell(c) && d <= 0.0
+        }),
+    ] {
+        println!(
+            "{tag}: {name}, quantiles 5/25/50/75/95 %: the cooling {:?} K/day; the outgoing {:?}, the surface's net longwave {:?}, \
+             the air's sunlight {:?} W/m²",
+            quant(pick, &k_day),
+            quant(pick, &|k| k.olr.to_f64()),
+            quant(pick, &|k| k.lw_net.to_f64()),
+            quant(pick, &|k| k.sw_air.to_f64()),
+        );
+    }
+    println!(
+        "{tag}: the sinking seas' subsidence Q_r/γ, quantiles 5/25/50/75/95 %: {:?} mm/s",
+        quant(&|c: usize, d: f64| sea_cell(c) && d > 0.0, &|k| k
+            .k_s
+            .to_f64()
+            / gamma.to_f64()
+            * 1_000.0)
+    );
+    println!(
+        "{tag}: the sea's layer in {:.0} s",
+        sea_clock.elapsed().as_secs_f64()
+    );
+    let squant = |f: &dyn Fn(&vd_terrain::seasons::layer::SeaLayer, f64, f64) -> f64| -> Vec<f64> {
+        let mut xs: Vec<(f64, f64)> = seas
+            .iter()
+            .map(|(c, l, e, t)| (f(l, *e, *t), area(*c)))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let t: f64 = xs.iter().map(|x| x.1).sum();
+        [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * t {
+                        return (x * 1000.0).round() / 1000.0;
+                    }
+                }
+                0.0
+            })
+            .collect()
+    };
+    let mm_day = 86_400.0;
+    println!(
+        "{tag}: THE SEA'S LAYER (round 1b), quantiles 5/25/50/75/95 % over the sea's seasons:"
+    );
+    println!(
+        "  the surface air's RH {:?}",
+        squant(&|l, _, _| l.rh.to_f64())
+    );
+    {
+        let mut xs: Vec<(f64, f64)> = Vec::new();
+        for s in 0..seasons {
+            for c in 0..n {
+                if sea_cell(c) {
+                    xs.push((
+                        state.last_season_air[s].speed_m_s[c].to_f64() * wind_scale,
+                        area(c),
+                    ));
+                }
+            }
+        }
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let t: f64 = xs.iter().map(|x| x.1).sum();
+        let q: Vec<f64> = [0.05, 0.25, 0.5, 0.75, 0.95]
+            .iter()
+            .map(|q| {
+                let mut acc = 0.0;
+                for &(x, w) in &xs {
+                    acc += w;
+                    if acc >= q * t {
+                        return (x * 100.0).round() / 100.0;
+                    }
+                }
+                0.0
+            })
+            .collect();
+        println!("  the surface wind the layer reads {q:?} m/s");
+    }
+    println!(
+        "  the condensation level {:?} m; the subcloud top {:?} m; the inversion {:?} m",
+        squant(&|l, _, _| l.z_lcl.to_f64().round()),
+        squant(&|l, _, _| l.h.to_f64().round()),
+        squant(&|l, _, _| l.h_t.to_f64().round())
+    );
+    println!(
+        "  the free troposphere's RH {:?}",
+        squant(&|l, _, _| l.rh_free.to_f64())
+    );
+    println!(
+        "  the evaporation {:?} mm/day against today's {:?} (per the cell)",
+        squant(&|l, _, _| l.e.to_f64() * mm_day),
+        squant(&|_, e, _| e * mm_day)
+    );
+    println!(
+        "  the skin over the air {:?} K; the sensible heat {:?} W/m²",
+        squant(&|l, _, _| (l.t_s - l.t_air).to_f64()),
+        squant(&|l, _, _| l.h_flux.to_f64())
+    );
+    println!(
+        "  the cloud share {:?}; the mass flux {:?} mm/s; the entering air {:?} mm/s; the thermals {:?} m/s",
+        squant(&|l, _, _| l.a_c.to_f64()),
+        squant(&|l, _, _| l.m.to_f64() * 1000.0),
+        squant(&|l, _, _| l.v.to_f64() * 1000.0),
+        squant(&|l, _, _| l.w_star.to_f64())
+    );
+    println!(
+        "  the last pass's change of the layer's humidity {:?} g/kg",
+        squant(&|l, _, _| l.settle.to_f64() * 1000.0)
+    );
+    println!(
+        "{tag}: THE ATMOSPHERE'S ENERGY over the sea: the column's radiative loss {:.0} W/m² against the layer's latent and \
+         sensible heat {:.0} W/m² (the climate's own latent heat {:.0} W/m²)",
+        energy.0 / energy.3,
+        energy.1 / energy.3,
+        energy.2 / energy.3
+    );
+    let (mut ea, mut eb, mut at) = (0.0, 0.0, 0.0);
+    for (c, l, e, _) in &seas {
+        ea += l.e.to_f64() * area(*c);
+        eb += e * area(*c);
+        at += area(*c);
+    }
+    println!(
+        "{tag}: the sea's mean evaporation {:.2} mm/day by the layer against today's {:.2}",
+        ea / at * mm_day,
+        eb / at * mm_day
+    );
+    // The zonal means over the sea, every ten degrees.
+    let mut bands = vec![(0.0, 0.0, 0.0, 0.0, 0.0); 18];
+    for (_, c, k, _) in &rows {
+        if !sea_cell(*c) {
+            continue;
+        }
+        let lat = grid.sin_lat[grid.row(*c)].to_f64().asin().to_degrees();
+        let b = (((lat + 90.0) / 10.0) as usize).min(17);
+        let w = area(*c);
+        bands[b].0 += k_day(k) * w;
+        bands[b].1 += k.olr.to_f64() * w;
+        bands[b].2 += k.lw_net.to_f64() * w;
+        bands[b].3 += k.sw_air.to_f64() * w;
+        bands[b].4 += w;
+    }
+    let zonal: Vec<String> = bands
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.4 > 0.0)
+        .map(|(i, b)| {
+            format!(
+                "{}°: {:.2} K/d (OLR {:.0}, LW {:.0}, SW {:.0})",
+                -85 + 10 * i as i32,
+                b.0 / b.4,
+                b.1 / b.4,
+                b.2 / b.4,
+                b.3 / b.4
+            )
+        })
+        .collect();
+    println!("{tag}: the sea's zonal means: {}", zonal.join("; "));
+    // The year's mean map, 0 to 3 K/day from black to white.
+    let mut year = vec![0.0; n];
+    for (_, c, k, _) in &rows {
+        year[*c] += k_day(k) / seasons as f64;
+    }
+    let cell_at = |lat: f64, lon: f64| -> usize {
+        let r = (((lat + 90.0) / 180.0 * grid.rows as f64) as usize).min(grid.rows - 1);
+        let col = ((lon.rem_euclid(360.0) / 360.0 * grid.cols as f64) as usize).min(grid.cols - 1);
+        r * grid.cols + col
+    };
+    map_png(
+        &out.join(format!("{tag}_cooling.png")),
+        &|lat, lon| year[cell_at(lat, lon)],
+        &|v| {
+            let g = ((v / 3.0).clamp(0.0, 1.0) * 255.0) as u8;
+            [g, g, g]
         },
     );
 }
@@ -2489,6 +4489,10 @@ fn main() {
             Switches::parse(args.get(5)),
         ),
         Some("stack") => stack(args.get(1).expect("OUT.png"), &args[2..]),
+        Some("climate-digest") => climate_digest(
+            args.get(1).expect("FILE.art"),
+            args.get(2).map_or(14, |t| t.parse().expect("threads")),
+        ),
         Some("chain-fixed") => chain_fixed(
             args.get(1).expect("FILE.art"),
             args.get(2).map_or(14, |t| t.parse().expect("threads")),
@@ -2511,6 +4515,21 @@ fn main() {
             args.get(3).map_or(14, |t| t.parse().expect("threads")),
         ),
         Some("chain-cover") => chain_cover(
+            args.get(1).expect("FILE.art"),
+            Path::new(args.get(2).expect("an output folder")),
+            args.get(3).map_or(14, |t| t.parse().expect("threads")),
+        ),
+        Some("chain-bl") => chain_bl(
+            args.get(1).expect("FILE.art"),
+            Path::new(args.get(2).expect("an output folder")),
+            args.get(3).map_or(14, |t| t.parse().expect("threads")),
+        ),
+        Some("chain-cool") => chain_cool(
+            args.get(1).expect("FILE.art or aquaplanet"),
+            Path::new(args.get(2).expect("an output folder")),
+            args.get(3).map_or(14, |t| t.parse().expect("threads")),
+        ),
+        Some("chain-lcl") => chain_lcl(
             args.get(1).expect("FILE.art"),
             Path::new(args.get(2).expect("an output folder")),
             args.get(3).map_or(14, |t| t.parse().expect("threads")),

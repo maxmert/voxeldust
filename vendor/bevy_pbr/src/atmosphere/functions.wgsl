@@ -420,15 +420,18 @@ fn ndc_to_uv(ndc: vec2<f32>) -> vec2<f32> {
 }
 
 /// Converts a direction in world space to atmosphere space
+// VOXELDUST PATCH (the eye straight over its ground, 2026-10-31): the frame the sky-view table was drawn in
+// (`direction_atmosphere_to_world`'s, built once on the CPU by `prepare_atmosphere_transforms`), read back by its
+// transpose — never derived again here. Upstream rebuilt it from the camera's forward with no fallback, so a camera
+// looking straight down normalised a zero vector: MEASURED at the 1 500 km stand (1e-6° off the nadir), the sky-light
+// cube took not-a-number texels, its rough mips spread them and every ground pixel drew black; tilted 1°, none. `up` is
+// the frame's own second axis (the eye from the planet's centre), kept for the callers.
 fn direction_world_to_atmosphere(dir_ws: vec3<f32>, up: vec3<f32>) -> vec3<f32> {
-    // Camera forward in world space (-Z in view to world transform)
-    let forward_ws = (view.world_from_view * vec4(0.0, 0.0, -1.0, 0.0)).xyz;
-    let tangent_z = normalize(up * dot(forward_ws, up) - forward_ws);
-    let tangent_x = cross(up, tangent_z);
+    let frame = atmosphere_transforms.world_from_atmosphere;
     return vec3(
-        dot(dir_ws, tangent_x),
-        dot(dir_ws, up),
-        dot(dir_ws, tangent_z),
+        dot(dir_ws, frame[0].xyz),
+        dot(dir_ws, frame[1].xyz),
+        dot(dir_ws, frame[2].xyz),
     );
 }
 

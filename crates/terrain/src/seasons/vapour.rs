@@ -86,6 +86,21 @@ pub struct Forcing<'a> {
     pub rain_rate: &'a [Gf],
     /// The lapse rate, K/m.
     pub lapse_k_m: Gf,
+    /// ★ THE SEA'S EVAPORATION BY THE BOUNDARY LAYER (rulings B163–B165; bench only): each cell's `(A, B)` per square metre of
+    /// sea ([`super::layer::SeaLayer::sea_law`]: the bulk law and the whole layer's budget, `A − B·W`, the column's own water
+    /// on the solve's diagonal); `None` is Priestley–Taylor's (the game's).
+    pub sea_law: Option<&'a [(Gf, Gf)]>,
+    /// ★ THE WATER STEPPED (ruling B168; bench only): `Some((dt, w))` solves one implicit time step of `dt` seconds from the
+    /// column `w` (`(W' − W)/dt` beside the transport, the rain and the sources; the relaxation starting from `w`); `None`
+    /// the season's steady state (the game's).
+    pub step: Option<(Gf, &'a [Gf])>,
+    /// ★ STAGE B (ruling B171; bench only): the columns the energy holds — a convecting cell's water (kg/m²) set by its air's
+    /// moist energy on the boundary layer's adiabat, its rain then the water budget's residual ([`Water::rain`], negative where
+    /// the energy asks more water than the budget brings); `None` (or a `None` cell) by the rain law.
+    pub held: Option<&'a [Option<Gf>]>,
+    /// Where the stepped relaxation starts (stage B's next pass from its last: the same solution to the sweeps' stop, fewer
+    /// sweeps); `None` from the step's own start column.
+    pub from: Option<&'a [Gf]>,
 }
 
 /// The rain-out laws under measurement (the bench chooses; the design §3.5).
@@ -152,6 +167,7 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
     let mut pet = vec![Gf::ZERO; n];
     let mut source = vec![Gf::ZERO; n];
     let mut dew_rate = vec![Gf::ZERO; n];
+    let mut sea_sink = vec![Gf::ZERO; n];
     let mut w_sat = vec![Gf::ZERO; n];
     for i in 0..n {
         let t = f.t[i];
@@ -159,16 +175,24 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
         let t_h = t - f.lapse_k_m * f.height_m[i];
         let h0 = rv * t_h * t_h / (l * f.lapse_k_m);
         w_sat[i] = saturation_vapour_pa(t_h) * h0 / (rv * t_h);
-        let e_sea = if t > freezing {
-            priestley_taylor(words, t, r_n - f.g_store[i])
+        if let Some(law) = f.sea_law {
+            // The sea's evaporation `A − B·W` per its square metre: `A` the source, `B` the column's own sink (a dew
+            // where the air over the sea holds more than its saturation).
+            let (a, b) = law[i];
+            sea_evap[i] = a * f.sea[i];
+            sea_sink[i] = b * f.sea[i];
         } else {
-            Gf::ZERO
-        };
-        if e_sea >= Gf::ZERO {
-            sea_evap[i] = e_sea * f.sea[i];
-        } else {
-            // Dew: the sea takes back vapour at the rate the law states, scaled by the vapour there is.
-            dew_rate[i] = -e_sea * f.sea[i] / w_sat[i];
+            let e_sea = if t > freezing {
+                priestley_taylor(words, t, r_n - f.g_store[i])
+            } else {
+                Gf::ZERO
+            };
+            if e_sea >= Gf::ZERO {
+                sea_evap[i] = e_sea * f.sea[i];
+            } else {
+                // Dew: the sea takes back vapour at the rate the law states, scaled by the vapour there is.
+                dew_rate[i] = -e_sea * f.sea[i] / w_sat[i];
+            }
         }
         pet[i] = priestley_taylor(words, t, r_n).greater(Gf::ZERO);
         source[i] = sea_evap[i] + f.land_evap[i] * (Gf::ONE - f.sea[i]);
@@ -253,8 +277,22 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
         }
     }
     // ROW RELAXATION with Newton's linearisation of the rain at the current column.
-    // From a saturated column (above the solution): Newton's steps then descend onto it.
-    let mut w: Vec<Gf> = w_sat.clone();
+    // From a saturated column (above the solution): Newton's steps then descend onto it; a stepped column from the last.
+    let held_at = |i: usize| f.held.and_then(|h| h[i]);
+    let mut w: Vec<Gf> = match (f.from, f.step) {
+        (Some(from), _) => from.to_vec(),
+        (None, Some((_, last))) => last.to_vec(),
+        (None, None) => w_sat.clone(),
+    };
+    for (i, wi) in w.iter_mut().enumerate() {
+        if let Some(h) = held_at(i) {
+            *wi = h;
+        }
+    }
+    let (store, last): (Gf, &[Gf]) = match f.step {
+        Some((dt, last)) => (Gf::ONE / dt, last),
+        None => (Gf::ZERO, &[]),
+    };
     let tol = Gf::from_f64(SWEEP_TOL);
     let mut sweeps = 0;
     let mut met = false;
@@ -272,7 +310,14 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
             let area = grid.area[r];
             for c in 0..cols {
                 let i = r * cols + c;
+                if let Some(h) = held_at(i) {
+                    (lo[c], di[c], up[c], rhs[c]) = (Gf::ZERO, Gf::ONE, Gf::ZERO, h);
+                    continue;
+                }
                 let mut b = area * source[i];
+                if !last.is_empty() {
+                    b += area * store * last[i];
+                }
                 for &(m, a) in &coef[i][2..4] {
                     if m != usize::MAX {
                         b += a * w[m];
@@ -280,7 +325,7 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
                 }
                 let p0 = rain_of(i, w[i], w_sat[i]);
                 let slope = rain_slope(i, w[i], w_sat[i]);
-                di[c] = out_sum[i] + area * (slope + dew_rate[i]);
+                di[c] = out_sum[i] + area * (slope + dew_rate[i] + sea_sink[i] + store);
                 lo[c] = coef[i][0].1;
                 up[c] = coef[i][1].1;
                 rhs[c] = b + area * (slope * w[i] - p0);
@@ -298,7 +343,31 @@ pub fn season_water(grid: &ClimateGrid, words: &BalanceWords, f: Forcing<'_>) ->
             break;
         }
     }
-    let rain: Vec<Gf> = (0..n).map(|i| rain_of(i, w[i], w_sat[i])).collect();
+    // A held column's rain is its budget's residual: what comes in (the sources, the inflow, the store) less what leaves
+    // (the outflow, the sea's own sink, the dew, the store at the step's end).
+    let rain: Vec<Gf> = (0..n)
+        .map(|i| match held_at(i) {
+            Some(_) => {
+                let area = grid.area[grid.row(i)];
+                let mut inflow = area * source[i];
+                if !last.is_empty() {
+                    inflow += area * store * last[i];
+                }
+                for &(m, a) in &coef[i] {
+                    if m != usize::MAX {
+                        inflow += a * w[m];
+                    }
+                }
+                (inflow - (out_sum[i] + area * (dew_rate[i] + sea_sink[i] + store)) * w[i]) / area
+            }
+            None => rain_of(i, w[i], w_sat[i]),
+        })
+        .collect();
+    // The sea's evaporation at the solved column (the layer's law), and the cell's.
+    for i in 0..n {
+        sea_evap[i] -= sea_sink[i] * w[i];
+        source[i] -= sea_sink[i] * w[i];
+    }
     let eddy_convergence: Vec<Gf> = (0..n)
         .map(|i| {
             let mut s = Gf::ZERO;
@@ -375,6 +444,10 @@ mod tests {
                     eddy_everywhere: eddy,
                     rain_rate: &rate,
                     lapse_k_m: Gf::from_f64(0.0065),
+                    sea_law: None,
+                    step: None,
+                    held: None,
+                    from: None,
                 },
             );
             assert!(w.met, "{law:?}");

@@ -742,9 +742,19 @@ pub(super) fn prepare_atmosphere_transforms(
             .try_normalize()
             .unwrap_or(Vec3A::Y);
         let reject = |v: Vec3A| v - atmo_y * v.dot(atmo_y);
-        let atmo_z = reject(camera_z)
-            .try_normalize()
-            .unwrap_or_else(|| reject(camera_y).normalize());
+        // VOXELDUST PATCH (the eye straight over its ground, 2026-10-31): the longer of the two rejections, upstream's
+        // camera back axis while it is the longer (every view within 45° of the horizontal: the frame as upstream's) and
+        // the camera's up axis past it. Upstream's fallback took the back axis's rejection whenever it normalised, and for
+        // a camera looking straight down (the 1 500 km stand: 1e-6° off the nadir) that rejection is the 32-bit rounding,
+        // a skewed frame; the longer one is at least 1/√2, so the frame is orthonormal at every view — and every reader
+        // takes it from here (`direction_world_to_atmosphere`).
+        let (from_back, from_up) = (reject(camera_z), reject(camera_y));
+        let atmo_z = if from_back.length_squared() >= from_up.length_squared() {
+            from_back
+        } else {
+            from_up
+        }
+        .normalize();
         let atmo_x = atmo_y.cross(atmo_z).normalize();
         let world_from_atmosphere =
             Affine3A::from_cols(atmo_x, atmo_y, atmo_z, world_from_view.translation);

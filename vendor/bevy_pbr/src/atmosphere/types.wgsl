@@ -51,6 +51,8 @@ struct AtmosphereData {
 // (`CloudShadowUniform`).
 struct CloudShadow {
     cascades: array<vec4<f32>, 8>,
+    // VOXELDUST PATCH (2026-10-31): each cascade's drift since its march (xyz, metres, render axes).
+    shift: array<vec4<f32>, 8>,
     right: vec4<f32>,
     up: vec4<f32>,
     sun: vec4<f32>,
