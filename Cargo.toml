@@ -27,7 +27,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.97"
 
 [workspace.dependencies]
 # Workspace crates (dependency rule: bins -> node -> sim -> wire -> core; harness -> node + sim; nothing depends on a bin)
@@ -53,7 +53,7 @@ vd-client-render = { path = "crates/client-render" }
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc", "use-std"] }
 thiserror = "2"
-glam = { version = "0.30", features = ["serde"] }
+glam = { version = "=0.33.12", features = ["serde"] }
 # The child index (SL9): an R*-tree over each realm's direct children — owner-approved 2026-09-04
 # ("agree that we need to implement rstar"), replacing the derived uniform grid.
 rstar = "0.13"

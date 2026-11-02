@@ -2381,7 +2381,7 @@ impl LadderView {
                 emitted.push((order, key, territory));
             }
         }
-        emitted.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        emitted.sort_by_key(|a| (a.0, a.1));
         // THE CASTING SET (item 18): a chunk asks for its caster while its column's nearest point
         // lies within the caster bound read from the CASTER column's own peak over the lowest
         // ground within the reach (no ground within the reach: nothing to shade, the reach and the

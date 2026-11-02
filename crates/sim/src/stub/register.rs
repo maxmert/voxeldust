@@ -191,9 +191,10 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     // a mechanical arity workaround, NOT a semantics change.
     schedule.add_systems(
         (
-            // THE ONE PLACEMENT WRITER, at the head of the tick (the placement arc S2): after
-            // `observe_clock_syncs` (registered earlier on this SingleThreaded schedule), before any
-            // consumer — so every system this tick reads the SAME authored rows. `has_synced`-gated:
+            // THE ONE PLACEMENT WRITER, at the head of the tick (the placement arc S2), before any consumer — so
+            // every system this tick reads the SAME authored rows. ★ THE CLOCK FOLLOWER RUNS LAST (the order record,
+            // the move to Bevy 0.20 UP3, 2026-11-02): `observe_clock_syncs` has no stated edge to this chain and
+            // Bevy 0.18 runs it after every tick system, so the writer reads the sample the PREVIOUS tick's sync left. `has_synced`-gated:
             // a pre-sync clock must not author placements (D-Finding-1, same gate as every author).
             // ★ THE PARKED CHILDREN STAND ON THE GROUND FIRST (ruling B81 Q6): the lifts this tick's rows carry.
             // ★ THE FRAME'S TURN IS READ FIRST (B137 Q1), off the row held as the tick begins; and the rows the writer
@@ -247,8 +248,9 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     // (`authority.0`), the D-Finding-1 hole where a fresh shard authors at tick 0 BEFORE its first
     // `ClockSync` (a pre-sync celestial pose is wrong). `.run_if(has_synced)` closes it. Both early-return
     // on empty snaps/regions, so at walk/static scale this is inert (byte-identical); at visual scale the
-    // first-sync boundary is exactly what must be gated. `ClockSample` is persistent and both systems sit
-    // AFTER `observe_clock_syncs` on the shared schedule, so reading `synced` is order-correct.
+    // first-sync boundary is exactly what must be gated. `ClockSample` is persistent and `synced` latches, so reading
+    // it is order-correct on either side of `observe_clock_syncs` — which runs LAST (the order record, UP3), so the
+    // gate opens the tick after the first sync.
     // The per-tick FrameAbs producer used to be ordered in here, ahead of the feed group, so every reader
     // saw ONE folded absolute per tick. There is no fold and no table any more — a shard authors its
     // children in its own frame and ships that — so the ordering it needed is gone with it. Group B's own
@@ -719,7 +721,8 @@ fn process_inbound(
 /// RLM Step 2 — the run-condition: a fresh shard AUTHORS NOTHING (its celestial poses, boundary crossings,
 /// AoI demands) until its clock is LIVE (D-Finding-1). `ClockSample.synced` latches `true` on the first
 /// `ClockSync` and never resets, so once synced every subsequent tick runs the gated authors. Reading the
-/// persistent `ClockSample` after `observe_clock_syncs` (same schedule) is order-correct.
+/// persistent latch is order-correct on either side of `observe_clock_syncs`, which runs LAST (the order record of
+/// the move to Bevy 0.20, UP3): the gate opens the tick after the first sync.
 fn has_synced(clock: Res<ClockSample>) -> bool {
     clock.synced
 }

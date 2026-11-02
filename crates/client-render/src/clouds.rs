@@ -994,7 +994,9 @@ pub(crate) fn publish_cloud_frame(
     frame.seconds = terrain.cloud_seconds;
     // ★ THE SEASON (ruling B155): the terrain's reading this frame (`terrain::read_season`).
     frame.season = terrain.season;
-    let now = terrain.sky_placement();
+    let now = terrain
+        .sky_placement()
+        .map(|(centre, facing)| (crate::glue::dvec3(centre), crate::glue::dquat(facing)));
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
     // the camera's own motion in a frame), cast once.

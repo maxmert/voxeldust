@@ -65,6 +65,9 @@ default = []
 # bevy_render / wgpu, so the ~8.8 GB Bevy RENDERER weight rides only on `render` below.
 # (bevy_ecs is baseline in sim/node regardless — this feature adds zero crates to that.)
 dev-control = ["dep:vd-client-harness"]
+# ★ THE ORDER RECORD's names (the move to Bevy 0.20, UP3): the server binaries built for the record carry their systems'
+# names; production builds carry none.
+order-record = ["vd-node/order-record", "vd-client-render?/order-record"]
 # The windowed Bevy client (Slice-3 T4). OPT-IN so the headless/process-tier build stays
 # Bevy-free + fast: `--features render` pulls vd-client-render (the ~8.8 GB Bevy dep) and
 # enables the `client --window` mode. The default + dev-control builds contain no Bevy.

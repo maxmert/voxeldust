@@ -3459,3 +3459,21 @@ ANSWERED — THE ART IS PHOTOREAL ("Yes Crimson Desert, hyper-realistic"); the o
 (no use here). THE MOVE TO BEVY 0.20.1 NOW, IN ONE STEP ("Commit, straight to 0.20.1": 0.20.1 and a stable `bevy_egui` 0.43.1
 published since the migration design; amends B75 and the design's road (b)), its S0 first; THE SURFACE DESIGN BESIDE THE MOVE
 (documents only, reviewed). One local commit of everything since `17c7c3d`.
+- 2026-11-02 — B174's COMMIT `ebe1e95` (local, no push; the lint's float-fence breach in the parked bench and two examples that
+no longer built fixed in it). THE MOVE'S S0 MEASURED (the migration design §12): the shipped GPU recipe on naga 30.0.1 and the
+real self-check on the M4 Pro GREEN (0 of 30 752 columns and 6 815 744 cells differing); the GPU clock's own form GREEN on wgpu
+30.0.1 (the stamps follow 4× the work, ratio 3.85); a cut module held by its error scope GREEN. FOUND: Bevy 0.20 drops naga_oil —
+our 18 shaders' 265 directive lines go to WESL, and the sky patch (+1 425 lines with the cloud shadows) is re-based onto the
+WESL atmosphere; the re-estimate about 23–35 working days. The surface design's research running beside (documents only).
+- 2026-11-02 — THE SURFACE DESIGN (B174) at revision 2 (`docs/investigation/2026-11-02/surface_design.md`): four readers, two
+adversarial reviews (8 blocking findings between them), answered: THE SHARD COMPUTES THE STATIC SUBSTANCE at the finest level it
+solves and folds it by rule M (a post-pass over the stored heights under its own SURFACE_VERSION; the far shares per 8 km node);
+SNOW AND WETNESS BY SEASON A LOOK-ONLY LAYER; the bare rock by the measured exposure (E/P₀) and the threshold slope, benched
+against today's first; the laws with no published form OUT (sand seas, the ice's history, the joins); the near view's mean the
+far colour within a measured bound (the coverage-preserving blend, the remainder term, position-only hex weights, the shard's
+fold); 14 owner questions (Q2 amends B41/B23 item 3 for plants, Q4 amends B105 Q4, Q11 amends B99 item 3, Q7 amends B107
+item 4; Q13 the texture chart). THE MOVE: UP1 (Rust 1.97.1) and UP2 (glam 0.33.12) done, nothing committed (DEFERRED
+D-BEVY-020).
+- 2026-11-02 — RULING B176: the surface design's Q2 (Earth's plant laws the stated model; amends B41/B23 item 3 for plants), Q11
+(the substance laws and the textured drawing before the base freezes; amends B99 item 3) and Q13 (chart-free materials) ruled as
+recommended; the other questions wait for the owner's reading; the move continues (UP3 next).

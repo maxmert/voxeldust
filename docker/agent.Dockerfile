@@ -5,7 +5,7 @@
 # compile fact" contract). `dev-control` does NOT pull `render` (a separate feature), so no wgpu/Bevy here —
 # this stays a small debian-slim image. The agent logs an avatar into the LIVE cluster gateway over the pod
 # network (QUIC) and is driven by vdctl over loopback TCP; it asserts on DevState (no GPU capture).
-FROM rust:1.94.1-slim-bookworm AS builder
+FROM rust:1.97.1-slim-bookworm AS builder
 WORKDIR /src
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config perl make && \

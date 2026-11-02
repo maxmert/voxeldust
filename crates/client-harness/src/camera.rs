@@ -537,8 +537,8 @@ fn box_extent(shape: BoxShape) -> DVec3 {
 mod tests {
     use super::*;
     // The third-party reference the camera basis is measured against (the projection itself no
-    // longer builds a matrix — see `project_point`).
-    use glam::DMat4;
+    // longer builds a matrix — see `project_point`): glam's own right-handed view matrix.
+    use glam::dcamera::rh::view::look_at_mat4;
 
     fn close(a: DVec3, b: DVec3) -> bool {
         (a - b).length() < 1e-9
@@ -968,7 +968,7 @@ mod tests {
         let target = DVec3::new(-7.0, 2.0, -1.0);
         let up = DVec3::new(0.1, 1.0, 0.2).normalize();
         let (right, up_o, back) = look_basis(target - eye, up);
-        let view = DMat4::look_at_rh(eye, target, up);
+        let view = look_at_mat4(eye, target, up);
         // look_at_rh's rows ARE the basis vectors (it maps world → view).
         let row0 = DVec3::new(view.x_axis.x, view.y_axis.x, view.z_axis.x);
         let row1 = DVec3::new(view.x_axis.y, view.y_axis.y, view.z_axis.y);

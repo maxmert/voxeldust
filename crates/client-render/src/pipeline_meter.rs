@@ -17,32 +17,35 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache};
 use bevy::render::{Render, RenderApp, RenderSystems};
 
-/// The two counts, shared by the two worlds: the ready pipelines, and the waiting ones.
+/// The three counts, shared by the two worlds: the ready pipelines, the waiting ones, and (G-PIPELINES-OK, the move to
+/// Bevy 0.20, UP3 item 15) the failed ones.
 #[derive(Resource, Clone, Default)]
-pub(crate) struct PipelineMeter(Arc<[AtomicU64; 2]>);
+pub(crate) struct PipelineMeter(Arc<[AtomicU64; 3]>);
 
 impl PipelineMeter {
-    /// The newest counts: `(ready, waiting)`.
-    pub(crate) fn read(&self) -> (u64, u64) {
+    /// The newest counts: `(ready, waiting, failed)`.
+    pub(crate) fn read(&self) -> (u64, u64, u64) {
         (
             self.0[0].load(Ordering::Relaxed),
             self.0[1].load(Ordering::Relaxed),
+            self.0[2].load(Ordering::Relaxed),
         )
     }
 }
 
 /// Count the cache's pipelines by state, after the frame's work (so a pipeline this frame queued is counted).
 fn count_pipelines(cache: Res<PipelineCache>, meter: Res<PipelineMeter>) {
-    let (mut ready, mut waiting) = (0u64, 0u64);
+    let (mut ready, mut waiting, mut failed) = (0u64, 0u64, 0u64);
     for pipeline in cache.pipelines() {
         match pipeline.state {
             CachedPipelineState::Ok(_) => ready += 1,
             CachedPipelineState::Queued | CachedPipelineState::Creating(_) => waiting += 1,
-            CachedPipelineState::Err(_) => {}
+            CachedPipelineState::Err(_) => failed += 1,
         }
     }
     meter.0[0].store(ready, Ordering::Relaxed);
     meter.0[1].store(waiting, Ordering::Relaxed);
+    meter.0[2].store(failed, Ordering::Relaxed);
 }
 
 /// The meter's plugin: the shared counts in both worlds and the render world's count.

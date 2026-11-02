@@ -593,7 +593,7 @@ fn run_render(
     });
     // Blocks on the main thread until the window closes — by the human, OR by the
     // AppExit the render crate emits when `core_alive` goes false.
-    vd_client_render::run(vd_client_render::RenderHandles {
+    let exit = vd_client_render::run(vd_client_render::RenderHandles {
         world_declared,
         snapshot: render_published,
         input: command_tx.clone(),
@@ -617,6 +617,12 @@ fn run_render(
     // Window/app exited → reliably ask the core to close (AtomicBool — never shed), join.
     stop.store(true, Ordering::Relaxed);
     let _ = core_thread.join();
+    // ★ THE EXIT CODE CARRIED (the move to Bevy 0.20, UP3 item 12): a render the engine ended with an error ends the
+    // process with that code, never 0.
+    if let Some(code) = exit {
+        tracing::error!(code, "the render app ended with an error");
+        std::process::exit(i32::from(code));
+    }
 }
 
 /// Wall-clock seconds since the unix epoch (the bin reads the OS clock; the lib never

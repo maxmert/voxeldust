@@ -85,7 +85,7 @@ fn drawing_children(rs: &[RealmRegion], parent: RealmId) -> Vec<(RealmId, f64)> 
         .filter(|r| r.parent == Some(parent))
         .filter_map(|r| r.look.map(|l| (r.realm, l.finite_extent())))
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by_key(|r| r.0);
     out
 }
 

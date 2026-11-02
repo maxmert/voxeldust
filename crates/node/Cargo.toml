@@ -16,6 +16,11 @@ glam = { workspace = true }
 bevy_ecs = { workspace = true }
 tracing = { workspace = true }
 
+[features]
+# ★ THE ORDER RECORD's names (the move to Bevy 0.20, UP3): Bevy's `debug` names for the systems, ONLY in the builds that
+# take the record; production builds carry none.
+order-record = ["bevy_ecs/debug"]
+
 [dev-dependencies]
 # DEV-ONLY: the rlm runtime test builds THE world; shipped node code reads books, never motion (SL4).
 vd-physics = { workspace = true }

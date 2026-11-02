@@ -799,6 +799,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     the ground is built once; no colour-only stage); ONE LOCAL COMMIT; THE MOVE TO BEVY 0.20.1 NOW IN ONE STEP (amends B75 and
     the migration design's road (b)), its S0 first; THE SURFACE DESIGN BESIDE IT (documents only, reviewed; no code until the move
     closes and its rulings).
+    ★ B175 (2026-11-02, "Continue the move" / "Lean record now"): S0 GREEN (the GPU recipe, the clock, the error scope on wgpu
+    30); the move larger than counted (naga_oil gone: 18 shaders and the sky patch to WESL; ~23–35 working days) and CONTINUED;
+    THE BEFORE RECORD LEAN (pictures, digests, a headless frame; suite and coverage at the end, `ebe1e95` the "before").
+    ★ B176 (2026-11-02, the surface design rev 2's three answers): Q2 EARTH'S PLANT LAWS THE STATED MODEL on every living body,
+    the leaf's hue by the star (amends B41/B23 item 3 for plants); Q11 THE SUBSTANCE LAWS AND THE TEXTURED DRAWING BEFORE THE
+    BASE FREEZES (amends B99 item 3; grass, rocks, trees after the water fill); Q13 CHART-FREE materials (the body's 3-D frame,
+    no edge or corner); Q1, Q3–Q10, Q12, Q14 wait for the owner's reading.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
@@ -1191,7 +1198,7 @@ just gate                   # fmt + clippy(-D warnings) + tests + coverage — t
 just coverage-fast          # Tier-A 100% region+branch (HR5 inner loop)
 just coverage-html          # see the uncovered region
 ```
-Coverage runs on a pinned nightly (`VD_COVERAGE_TOOLCHAIN`); product builds on stable 1.94.1.
+Coverage runs on a pinned nightly (`VD_COVERAGE_TOOLCHAIN`); product builds on stable 1.97.1 (ruling B174: Bevy 0.20 states 1.97.1).
 
 A NEW WORKTREE STARTS WITH THIS CHECKOUT'S SOLVED WORLD (2026-10-14): `scripts/worktree-new.sh <name>` makes it under
 `.claude/worktrees/` and clones (copy-on-write, no disk at first) this checkout's realm stores into its slot and the build

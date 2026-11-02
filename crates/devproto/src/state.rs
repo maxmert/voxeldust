@@ -600,6 +600,7 @@ pub(crate) mod tests {
                     placements_moved: 0,
                     pipelines_ready: 214,
                     pipelines_waiting: 0,
+                    pipelines_failed: 0,
                 }),
                 reconstruction: Some(DevReconstruction {
                     jitter_px: [0.25, -0.125],
@@ -746,6 +747,7 @@ pub(crate) mod tests {
         let row: DevFrameCost = serde_json::from_str(older).expect("an older row decodes");
         assert_eq!(row.pipelines_ready, 0);
         assert_eq!(row.pipelines_waiting, 0);
+        assert_eq!(row.pipelines_failed, 0);
         assert_eq!(row.placements, 6460);
     }
 }
@@ -1093,6 +1095,10 @@ pub struct DevFrameCost {
     pub pipelines_ready: u64,
     #[serde(default)]
     pub pipelines_waiting: u64,
+    /// ★ G-PIPELINES-OK (the move to Bevy 0.20, UP3 item 15): the cached pipelines that FAILED to build (a shader the
+    /// device or the translator refused). Every stand on every path must read nought; nought on an older stamp.
+    #[serde(default)]
+    pub pipelines_failed: u64,
 }
 
 /// THE SKY'S ROW on [`DevTerrainStamp`] (slice 8s).

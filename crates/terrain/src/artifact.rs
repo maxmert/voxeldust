@@ -2808,7 +2808,7 @@ mod tests {
         }
         assert!(level_1_total > 0, "the moon has a sea to count");
         // Every level above: the parent is the sum of its four children.
-        let edge_2 = (lattice.edge >> 2) as u32;
+        let edge_2 = lattice.edge >> 2;
         for face in 0..6u8 {
             let face = Face::from_index(face).expect("a face");
             for cj in 0..edge_2 {

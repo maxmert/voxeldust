@@ -1,0 +1,15 @@
+system 0 vd_connection_plane::gateway::register::process_gateway_inbound
+system 1 vd_connection_plane::gateway::liveness::self_fence_lapsed_sessions
+system 2 vd_connection_plane::gateway::liveness::expire_home_bootstrap
+system 3 vd_connection_plane::gateway::liveness::drive_pending_sessions
+system 4 vd_connection_plane::gateway::liveness::renew_and_recheck_sessions
+system 5 vd_connection_plane::gateway::window_lane::drive_windows
+system 6 vd_connection_plane::gateway::window_lane::compose_scenes
+system 7 vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::liveness::drive_pending_sessions | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::liveness::expire_home_bootstrap | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::liveness::renew_and_recheck_sessions | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::liveness::self_fence_lapsed_sessions | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::register::process_gateway_inbound | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::window_lane::compose_scenes | vd_node::follower::observe_clock_syncs
+conflict vd_connection_plane::gateway::window_lane::drive_windows | vd_node::follower::observe_clock_syncs

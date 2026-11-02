@@ -15,6 +15,9 @@ description = "P1.5 Slice 3 Tier-B render glue: the Bevy app (window + offscreen
 # dylib build additionally leaves a .dylib the binary must find at run time.
 [features]
 dynamic_linking = ["bevy/dynamic_linking"]
+# ★ THE WINDOW'S ORDER RECORD's names (the move to Bevy 0.20, UP3): Bevy's `debug` names for the systems, only in
+# the builds that take the record.
+order-record = ["bevy/debug"]
 
 [dependencies]
 vd-core = { workspace = true }

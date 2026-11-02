@@ -289,6 +289,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    {
+        let (world, schedule) = node.parts_mut();
+        vd_bins::order_record::write_if_asked("gateway", world, schedule);
+    }
     while !shutdown.load(std::sync::atomic::Ordering::Relaxed) {
         let _ = node.step_tick();
         // Readiness = clock-synced AND session capacity available (the SAME quantity the admission gate

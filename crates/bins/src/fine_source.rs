@@ -215,28 +215,14 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
         Job::Round(lake, level, key, others) => {
             let mut levels = (*others).clone();
             levels.insert(lake, level);
-            let spill = solve_l1_levels(
-                &ctx.body,
-                &ctx.lattice,
-                &ctx.bed,
-                key,
-                GAME_RULE,
-                &levels,
-            )
-            .and_then(|t| t.spills.iter().find(|&&(l, _)| l == lake).map(|&(_, p)| p));
+            let spill = solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels)
+                .and_then(|t| t.spills.iter().find(|&&(l, _)| l == lake).map(|&(_, p)| p));
             Answer::Round(lake, level, key, spill)
         }
         Job::Plain(key) => {
             let geom = ctx.geom(FineLevel::L1);
             let none = BTreeMap::new();
-            match solve_l1_levels(
-                &ctx.body,
-                &ctx.lattice,
-                &ctx.bed,
-                key,
-                GAME_RULE,
-                &none,
-            ) {
+            match solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &none) {
                 Some(t) => {
                     let spills = t.spills.clone();
                     let (raw, record) =
@@ -250,18 +236,14 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             let geom = ctx.geom(level);
             let mut checked = None;
             let raster = match (level, book) {
-                (FineLevel::L1, _) => solve_l1_levels(
-                    &ctx.body,
-                    &ctx.lattice,
-                    &ctx.bed,
-                    key,
-                    GAME_RULE,
-                    &levels,
-                )
-                .map(|t| {
-                    checked = Some((Arc::clone(&levels), t.spills));
-                    (t.side, t.quarters, t.water, t.river_share)
-                }),
+                (FineLevel::L1, _) => {
+                    solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels).map(
+                        |t| {
+                            checked = Some((Arc::clone(&levels), t.spills));
+                            (t.side, t.quarters, t.water, t.river_share)
+                        },
+                    )
+                }
                 (FineLevel::L2, Some(book)) => solve_l2_with(
                     &ctx.body,
                     &ctx.lattice,

@@ -64,7 +64,7 @@ pub fn compose(samples: &mut SampleBox, rows: &[EditRow]) -> u32 {
         .enumerate()
         .map(|(n, r)| (r.rank(), n, *r))
         .collect();
-    ordered.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    ordered.sort_by_key(|x| (x.0, x.1));
     let mut refused = 0;
     for (_, _, row) in ordered {
         if let EditRow::TerrainCell { cell, code, gap } = row {

@@ -35,6 +35,8 @@ use wgpu::util::DeviceExt;
 
 /// The SPIR-V the build script compiled from the one source.
 const RECIPE_SPV: &[u8] = include_bytes!(env!("VD_RECIPE_GPU_SPV"));
+/// The same bytes, for the REFUSED control (`crates/bins/tests/gpu_self_check_refused.rs`), which cuts them.
+pub const RECIPE_SPV_BYTES: &[u8] = RECIPE_SPV;
 /// The entry point of the column kernel in the shell.
 const ENTRY: &str = "relief_columns";
 /// The entry point of the cell-field kernel in the shell.
@@ -57,6 +59,9 @@ const NODE_WORKGROUP: u32 = 32;
 pub struct GpuRecipeCheck {
     /// Whether this GPU offers 64-bit integers at all.
     pub int64: bool,
+    /// ★ REFUSED (the move to Bevy 0.20, UP3 item 11): the device's validation refused the recipe's module or one of its
+    /// pipelines — an error held by the check's own error scope, never a crash; the CPU path of the same source runs.
+    pub refused: bool,
     /// The columns compared.
     pub columns: u32,
     /// The words that differed between the GPU and the CPU.
@@ -79,6 +84,7 @@ impl GpuRecipeCheck {
     #[must_use]
     pub const fn trusted(self) -> bool {
         self.int64
+            & !self.refused
             & (self.differing == 0)
             & (self.columns > 0)
             & (self.differing_cells == 0)
@@ -153,11 +159,25 @@ fn golden_columns(body: &BodyDefinition) -> Vec<(u8, [Gi; 3])> {
 /// CPU's `vd_recipe::height::relief`, one dispatch per rung (the octaves differ by rung).
 #[must_use]
 pub fn run(device: &wgpu::Device, queue: &wgpu::Queue, body: &BodyDefinition) -> GpuRecipeCheck {
+    run_with(device, queue, body, RECIPE_SPV)
+}
+
+/// [`run`] on the SPIR-V `spv` in place of the built-in module — the REFUSED control hands it a cut module (a cut on a
+/// word boundary with the magic word kept, or one instruction word corrupted: `make_spirv` panics before any scope on a
+/// length that is not a multiple of four or on a missing magic word).
+#[must_use]
+pub fn run_with(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    body: &BodyDefinition,
+    spv: &[u8],
+) -> GpuRecipeCheck {
     let started = Instant::now();
     let int64 = device.features().contains(wgpu::Features::SHADER_INT64);
     if !int64 {
         return GpuRecipeCheck {
             int64: false,
+            refused: false,
             columns: 0,
             differing: 0,
             cells: 0,
@@ -166,12 +186,28 @@ pub fn run(device: &wgpu::Device, queue: &wgpu::Queue, body: &BodyDefinition) ->
             micros: started.elapsed().as_micros() as u32,
         };
     }
+    // ★ THE MODULE AND ITS PIPELINES INSIDE AN ERROR SCOPE (UP3 item 11): a module this device's validation refuses is
+    // a verdict, never a crash (wgpu's default handler would end the client; Bevy 0.19 and later quit it).
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("recipe self-check"),
-        source: wgpu::util::make_spirv(RECIPE_SPV),
+        source: wgpu::util::make_spirv(spv),
     });
     let pipeline = compute_pipeline(device, &module, ENTRY);
     let chain = BoxChain::new(device);
+    if let Some(error) = bevy::tasks::block_on(device.pop_error_scope()) {
+        tracing::warn!(%error, "the device's validation refused the recipe's module");
+        return GpuRecipeCheck {
+            int64: true,
+            refused: true,
+            columns: 0,
+            differing: 0,
+            cells: 0,
+            differing_cells: 0,
+            pool_shrinks: 0,
+            micros: started.elapsed().as_micros() as u32,
+        };
+    }
     let all = golden_columns(body);
     let mut columns = 0u32;
     let mut differing = 0u32;
@@ -291,6 +327,7 @@ pub fn run(device: &wgpu::Device, queue: &wgpu::Queue, body: &BodyDefinition) ->
     }
     GpuRecipeCheck {
         int64: true,
+        refused: false,
         columns,
         differing,
         cells,
@@ -1313,6 +1350,11 @@ pub fn gpu_recipe_self_check(
             micros = check.micros,
             "GPU RECIPE SELF-CHECK PASSED: the GPU's columns and cells equal the CPU's, word for \
              word"
+        );
+    } else if check.refused {
+        tracing::warn!(
+            "GPU RECIPE SELF-CHECK REFUSED: this device's validation refused the recipe's module — the CPU path of \
+             the same source runs on this machine"
         );
     } else if check.int64 {
         tracing::warn!(

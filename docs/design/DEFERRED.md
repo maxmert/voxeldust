@@ -13092,3 +13092,40 @@ placement; the owner's look and the re-freeze. REGISTERED: the charter's `day_s`
 (whether it counts as the planet "generating" its rate, asked at step 4); the gateway's relayed hop and `StampedPose`
 carry no spin (`window.rs`'s relay builds ω = 0 — an SL6 ask at step 4); a moon's equatorial plane; the tides under Q2 (a);
 a binary's second sun.
+
+### D-BEVY-020 🟨 THE MOVE TO BEVY 0.20.1 — what is done, what is owed (rulings B70, B174, B175; `docs/investigation/2026-10-09/bevy_020_migration_design.md` §12)
+
+🟩 S0 (2026-11-02): the GPU recipe on naga 30.0.1 and the real self-check on the M4 Pro, the GPU clock's own form on wgpu
+30.0.1, a cut module held by its error scope — all GREEN. 🟩 THE BEFORE RECORD (lean, B175): ten stands from `ebe1e95`, the
+binaries kept (`target/bench-bin/*-b0`) as the frame's "before". 🟩 UP1: Rust 1.97.1 (the toolchain file, the workspace's
+`rust-version`, both Dockerfiles, the legs' script; ten lint findings of the new clippy cured, none moving a result; the
+pictures within the run-to-run spread of a control re-run of the "before" binaries). 🟩 UP2: glam pinned `=0.33.12`; the
+ephemeris pin bit for bit; vd-core, vd-physics, vd-client-harness and vd-client unit tests green.
+🟥 THE GLAM GLUE (interim): `crates/client-render/src/glue.rs` hands our glam 0.33 values to Bevy 0.18's glam 0.30 through
+their float arrays at 13 places; it is DELETED when the window moves to Bevy 0.20 (one glam again).
+REGISTERED: four files (`terrain/src/fine/l1.rs`, `fine/l2.rs`, `sim/src/stub.rs`, `core/src/lib.rs`) differ from `cargo fmt`
+under both 1.94.1 and 1.97.1 — older drift, not the toolchain's; `just fmt-check` reads them red (`bins/src/fine_source.rs` and
+`bins/src/lib.rs` were formatted in UP3, rustfmt reaching them through their crate root). The frame readings of a single capture are not a baseline (one stand read 53 and 226 ms on two runs; the
+spread inside single passes, its cause UNMEASURED, for T4).
+🟨 UP3 (2026-11-02): THE ORDER RECORD — `vd_node::app::order_record` (with its two tests) written by the shard, the
+gateway and the orchestrator under `VD_ORDER_RECORD`, and by the client for its main and render worlds
+(`client-render/src/order_record.rs`); the names only in an `order-record` build; THE RECORD ON BEVY 0.18 kept in
+`docs/investigation/2026-11-02/order_record_018/` (the shard 29 systems, 25 unordered conflicts — the clock follower
+`observe_clock_syncs` runs LAST against every tick system, three around `retry_pending_flushes`; the gateway 8 and 7; the
+orchestrator 8 and none; the capture client 263 main and 296 render systems, 18 and 54 of the unordered conflicts ours) and
+the three comments that said the follower runs first corrected; MSAA, the tone curve, the dither, the adapter's feature
+priority and the capture's format STATED; THE SELF-CHECK'S MODULE UNDER AN ERROR SCOPE — a new verdict REFUSED, the CPU
+path runs (its GPU control `crates/bins/tests/gpu_self_check_refused.rs` green on the M4 Pro: the real module trusted, a
+module cut at half and one with a corrupted word refused, no crash); THE EXIT CODE CARRIED (`vd_client_render::run` returns
+the failure code; the client exits with it); THE CANARIES (`client-render/src/canaries.rs`: the Earth medium's terms, our
+f64 `look_rotation` against the engine's `looking_to`, the reverse-Z depth). ★ FOUND BY A CANARY: on Bevy 0.18 the
+projection's depth follows its `near_clip_plane` (the 0.1 m default) unless it matches `near`, and
+`derive_camera_planes` writes `near` alone — so the picture's depth has always been `0.1/z`, not the derived near's
+(`vd_client_harness::camera::depth_planes`' premise); no visible defect (the precision is relative; the reconstruction reads
+the matrix's own near), REGISTERED, its cure its own change with pairs. G-LAYOUT a canary (the vendored atmosphere declares the six names at the numbers the points pass binds); G-PIPELINES-OK's
+reading (the pipeline meter counts the FAILED pipelines, `pipelines_failed` on the stamp's frame-cost row — nought on every
+stand after the move). OWED from UP3, MOVED TO THE WINDOW'S PHASE (they read a flight or an in-process render):
+G-CAPTURE-SAME-FRAME on the turning leg, the dither's GPU canary.
+OWED: the shards on `bevy_ecs` 0.20, the window on Bevy 0.20 (WESL, the render graph as
+systems, wgpu 30, egui 0.36, the sky patch re-based), UP9 (the pairs, the frame by the frame rule with the kept binaries, the
+owner's window look), the suite and coverage at the end on the owner's word.

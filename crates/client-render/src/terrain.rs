@@ -5477,7 +5477,7 @@ pub(crate) fn sync_terrain(
                     .filter(|((r, _, _, _), _)| reader & (r == realm))
                     .map(|((_, f, tx, ty), n)| (f, tx, ty, n))
                     .collect();
-                missing_tiles.sort_by(|a, b| b.3.cmp(&a.3));
+                missing_tiles.sort_by_key(|t| std::cmp::Reverse(t.3));
                 missing_tiles.truncate(16);
                 let empty_keys: Vec<String> = empty
                     .into_iter()
@@ -6194,7 +6194,7 @@ pub(crate) fn place_chunks(
         }
         *last_placements = drawn;
     }
-    sky_turn.0 = turn.as_quat();
+    sky_turn.0 = crate::glue::quat(turn.as_quat());
     let mut nearest = f64::INFINITY;
     let mut farthest = 0.0_f64;
     let mut placed = 0u32;
@@ -6301,6 +6301,7 @@ pub(crate) fn place_chunks(
             placements_moved,
             pipelines_ready: pipelines.as_ref().map_or(0, |m| m.read().0),
             pipelines_waiting: pipelines.as_ref().map_or(0, |m| m.read().1),
+            pipelines_failed: pipelines.as_ref().map_or(0, |m| m.read().2),
         });
     }
     if fresh {

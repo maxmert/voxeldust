@@ -290,16 +290,15 @@ pub fn drive_sagas_core(
             // stage its persist-DELETE (both ride this tick's group-commit barrier, so a kill after the ack
             // never re-emits). `is_some()`-gated so a REDELIVERED ack (the `ReDriven` class re-sends it on
             // every re-delivered `CrossingAborted`) is an idempotent no-op — never a double-DELETE stage.
-            Ok(InterShardFlow::CrossingAbortedAck(ack)) => {
+            Ok(InterShardFlow::CrossingAbortedAck(ack))
                 if runtime
                     .pending_abort_replies
                     .remove(&ack.transfer)
-                    .is_some()
-                {
-                    runtime
-                        .pending_writes
-                        .push((StoreKey::AbortReply(ack.transfer).bytes(), None));
-                }
+                    .is_some() =>
+            {
+                runtime
+                    .pending_writes
+                    .push((StoreKey::AbortReply(ack.transfer).bytes(), None));
             }
             // Everything else (Ghost / Directory / Saga commands / DirectoryReply / FlushSource /
             // CrossingAborted — the orchestrator EMITS the abort reply, never consumes it) and any decode

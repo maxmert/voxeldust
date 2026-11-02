@@ -350,11 +350,8 @@ fn pass_share_discharge(state: &mut MacroSolve, lakes: &vd_terrain::lakes::Lakes
     for k in 0..state.order.len() {
         let i = state.order[k] as usize;
         if let Some(&(passed, inflow)) = share.get(&(i as u32)) {
-            q[i] = if inflow == 0 {
-                q[i]
-            } else {
-                q[i] * passed / inflow
-            };
+            // No inflow passes nothing on: the node keeps its own discharge.
+            q[i] = (q[i] * passed).checked_div(inflow).unwrap_or(q[i]);
         }
         let r = state.receiver[i];
         if r != vd_terrain::macro_lattice::NO_NODE {

@@ -32,10 +32,21 @@ fn render_diag() -> bool {
     std::env::var(RENDER_DIAG_ENV).is_ok_and(|v| v == "1")
 }
 
+/// ★ THE CAPTURE'S PICTURE FORMAT, STATED (the move to Bevy 0.20, UP3 item 8): what `TextureFormat::bevy_default()`
+/// returns on Bevy 0.18 — 8-bit sRGB RGBA, the bytes the readback and every picture gate read — written down so a newer
+/// Bevy cannot change the captured bytes' meaning in silence.
+const CAPTURE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+
 /// The render plugin, with the GPU timestamp features only under the diagnostics switch (D8-8's
 /// frame anatomy when it is on) or the GPU clock's (`gpu_clock`).
 fn timestamped_render_plugin() -> bevy::render::RenderPlugin {
-    let mut settings = bevy::render::settings::WgpuSettings::default();
+    let mut settings = bevy::render::settings::WgpuSettings {
+        // ★ STATED, NOT INHERITED (the move to Bevy 0.20, UP3 item 7): every feature the adapter offers — so the GPU
+        // recipe's 64-bit integers (`SHADER_INT64`, F7) never hang on a default; Bevy 0.18's own default written down
+        // (it also reads `WGPU_SETTINGS_PRIO`, which this statement retires).
+        priority: bevy::render::settings::WgpuSettingsPriority::Functionality,
+        ..Default::default()
+    };
     if render_diag() || gpu_clock::gpu_clock() {
         settings.features |=
             wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
@@ -1147,13 +1158,17 @@ struct RenderEye {
     track: vd_client::ladder_view::EyeTrack,
 }
 
+#[cfg(test)]
+mod canaries;
 mod clouds;
 mod detail;
 mod forward_prepass;
+mod glue;
 pub mod gpu_check;
 mod gpu_clock;
 mod measure;
 mod motion_capture;
+mod order_record;
 mod pipeline_meter;
 mod points;
 mod reconstruction;
@@ -1502,19 +1517,27 @@ fn follow_probe_camera(main: PictureCameraQuery, mut probe: ProbeCameraQuery) {
     }
 }
 
-pub fn run(handles: RenderHandles) {
+///
+/// ★ THE EXIT CODE CARRIED (the move to Bevy 0.20, UP3 item 12): the app's own end — `None` for a clean close, the
+/// failure code when Bevy ended it with an error (a GPU error on Bevy 0.19 and later asks for `AppExit::error()`), so the
+/// process never reports success for a render that died.
+pub fn run(handles: RenderHandles) -> Option<u8> {
     // The instrument's first reading: a player starts in the chair (see `CameraMode`).
     handles
         .camera_mode
         .store(CameraMode::FirstPerson.code(), Ordering::Relaxed);
-    match handles.mode {
+    let exit = match handles.mode {
         RenderMode::Windowed => run_windowed(handles),
         RenderMode::Capture => run_capture(handles),
+    };
+    match exit {
+        AppExit::Success => None,
+        AppExit::Error(code) => Some(code.get()),
     }
 }
 
 /// The windowed app (winit window + egui primary-context HUD + winit input).
-fn run_windowed(handles: RenderHandles) {
+fn run_windowed(handles: RenderHandles) -> AppExit {
     tracing::info!("windowed client starting (Bevy {}x{})", WINDOW_W, WINDOW_H);
     let measure = WindowMeasure::from_env();
     if measure != WindowMeasure::default() {
@@ -1617,6 +1640,8 @@ fn run_windowed(handles: RenderHandles) {
             // diagnostics (CPU and GPU time per render pass), read onto the terrain stamp.
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             RenderDiagSwitch,
+            // ★ THE WINDOW'S ORDER RECORD (the move to Bevy 0.20, UP3 items 9–10): only under `VD_ORDER_RECORD`.
+            order_record::OrderRecordPlugin,
             measure::RenderMeasurePlugin(render_measure),
             StarSkyShaderPlugin,
             MaterialPlugin::<StarSkyMaterial>::default(),
@@ -1676,7 +1701,7 @@ fn run_windowed(handles: RenderHandles) {
         .add_systems(Last, cap_frame_rate)
         // The HUD draws in the egui pass (NOT Update — the 0.39 multipass idiom).
         .add_systems(EguiPrimaryContextPass, hud_primary)
-        .run();
+        .run()
 }
 
 /// Windowed setup: the window follow-camera + the shared world.
@@ -1697,15 +1722,21 @@ fn setup_scene(
         Projection::Perspective(PerspectiveProjection::default()),
         Transform::from_translation(Vec3::ZERO).looking_at(Vec3::NEG_Z, Vec3::Y),
         FollowCam,
+        // ★ STATED, NOT INHERITED (the move to Bevy 0.20, UP3 item 6): the tone curve and the dither Bevy 0.18's
+        // `Camera3d` requires — the eye's rule (B27) copies this dither.
+        Tonemapping::TonyMcMapface,
+        DebandDither::Enabled,
     ));
-    // THE FULL-SCREEN BENCH (ruling B22 step 2): a measurement may state the samples a pixel.
+    // THE FULL-SCREEN BENCH (ruling B22 step 2): a measurement may state the samples a pixel. ★ STATED, NOT INHERITED
+    // (the move to Bevy 0.20, UP3 item 5): otherwise four, Bevy 0.18's own default written down, so a newer Bevy cannot
+    // change it in silence; the prepass bundle below states its own (off) after it.
     if let Some(msaa) = measure.msaa {
-        cam.insert(msaa);
         tracing::info!(
             ?msaa,
             "VD_WINDOW_MSAA — the camera's samples a pixel for this run"
         );
     }
+    cam.insert(measure.msaa.unwrap_or(Msaa::Sample4));
     // The engine reads this switch only at the camera's spawn; the sun's shadow views follow it.
     if measure.direct_draws {
         cam.insert(bevy::render::view::NoIndirectDrawing);
@@ -1793,7 +1824,7 @@ fn place_reference_scaffold(
 ) {
     for (anchor, mut transform) in &mut scaffold {
         transform.translation =
-            vd_client_harness::camera::eye_relative(anchor.0, render_eye.eye).as_vec3();
+            glue::vec3(vd_client_harness::camera::eye_relative(anchor.0, render_eye.eye).as_vec3());
     }
 }
 
@@ -2327,7 +2358,7 @@ fn place_camera(
             .probe
             .iter()
             .filter_map(|(realm, local, amplitude)| {
-                let world = (rotation * *local + translation).as_vec3();
+                let world = glue::vec3((rotation * *local + translation).as_vec3());
                 let on_screen = cam_props.world_to_viewport(&camera_global, world).ok()?;
                 Some(vd_devproto::DevStarProbe {
                     realm: realm.clone(),
@@ -2346,8 +2377,9 @@ fn place_camera(
 /// The camera's Bevy transform in the RENDER FRAME: at the origin, carrying the `f64`-built
 /// rotation. The one place the S5 flatten's camera half is expressed.
 fn camera_transform(direction: DVec3, up: DVec3) -> Transform {
-    Transform::from_translation(Vec3::ZERO)
-        .with_rotation(vd_client_harness::camera::look_rotation(direction, up).as_quat())
+    Transform::from_translation(Vec3::ZERO).with_rotation(glue::quat(
+        vd_client_harness::camera::look_rotation(direction, up).as_quat(),
+    ))
 }
 
 /// The camera facts every apparent-size and near-plane derivation needs: `(vertical fov, viewport
@@ -2427,7 +2459,7 @@ fn sync_world(
             // Existing dot: move it (available from the frame after it was spawned).
             Some(&entity) => {
                 if let Ok(mut transform) = dot_tf.get_mut(entity) {
-                    transform.translation = rel.as_vec3();
+                    transform.translation = glue::vec3(rel.as_vec3());
                     transform.scale = marker_scale(rel);
                 }
             }
@@ -2442,7 +2474,8 @@ fn sync_world(
                     .spawn((
                         Mesh3d(assets.mesh.clone()),
                         MeshMaterial3d(material),
-                        Transform::from_translation(rel.as_vec3()).with_scale(marker_scale(rel)),
+                        Transform::from_translation(glue::vec3(rel.as_vec3()))
+                            .with_scale(marker_scale(rel)),
                         bevy::light::NotShadowCaster,
                         Dot,
                     ))
@@ -2635,8 +2668,8 @@ fn sync_star_sky(
                         // THE PLACEMENT: the anchor and the eye, folded in f64 and narrowed once.
                         // The shader applies this model transform; nothing else moves the sky.
                         Transform {
-                            translation: translation.as_vec3(),
-                            rotation: rotation.as_quat(),
+                            translation: glue::vec3(translation.as_vec3()),
+                            rotation: glue::quat(rotation.as_quat()),
                             scale: Vec3::ONE,
                         },
                         // ★ NO FRUSTUM CULLING (S11). The cloud's bounding box spans the whole
@@ -2694,8 +2727,8 @@ fn sync_star_sky(
     let (translation, rotation) =
         vd_client::render_snapshot::sky_cloud_transform(reference, &anchor, eye.eye);
     for (mut transform, _) in &mut clouds {
-        transform.translation = translation.as_vec3();
-        transform.rotation = rotation.as_quat();
+        transform.translation = glue::vec3(translation.as_vec3());
+        transform.rotation = glue::quat(rotation.as_quat());
     }
 }
 
@@ -3397,7 +3430,7 @@ struct RenderWorldSender(crossbeam_channel::Sender<Readback>);
 
 /// The headless capture app (no window): renders the scene + egui HUD into an Image, reads
 /// it back each frame, writes a PNG on a dev-control request.
-fn run_capture(handles: RenderHandles) {
+fn run_capture(handles: RenderHandles) -> AppExit {
     tracing::info!(
         "headless capture client starting ({}x{})",
         capture_grid().x,
@@ -3485,6 +3518,8 @@ fn run_capture(handles: RenderHandles) {
             // diagnostics (CPU and GPU time per render pass), read onto the terrain stamp.
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             RenderDiagSwitch,
+            // ★ THE WINDOW'S ORDER RECORD (the move to Bevy 0.20, UP3 items 9–10): only under `VD_ORDER_RECORD`.
+            order_record::OrderRecordPlugin,
             measure::RenderMeasurePlugin(render_measure),
             StarSkyShaderPlugin,
             MaterialPlugin::<StarSkyMaterial>::default(),
@@ -3564,7 +3599,7 @@ fn run_capture(handles: RenderHandles) {
                 .chain(),
         )
         .add_systems(Update, (serve_captures, exit_when_core_stops))
-        .run();
+        .run()
 }
 
 /// Headless: stop bevy_egui auto-creating a primary (window) context — the offscreen
@@ -3596,8 +3631,7 @@ fn setup_capture(
         height: display.y,
         ..default()
     };
-    let mut image =
-        Image::new_target_texture(display.x, display.y, TextureFormat::bevy_default(), None);
+    let mut image = Image::new_target_texture(display.x, display.y, CAPTURE_FORMAT, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let handle = images.add(image);
     commands.insert_resource(RenderTargetImage(handle.clone()));
@@ -3610,8 +3644,7 @@ fn setup_capture(
     // THE PROBE (slice 8p): the same format and size as the picture, its own copier slot, and a
     // camera that sees only the probe layer. sRGB like the picture: the probe material emits the
     // linear value whose stored byte is exact (see `probe.wgsl`).
-    let mut probe_image =
-        Image::new_target_texture(display.x, display.y, TextureFormat::bevy_default(), None);
+    let mut probe_image = Image::new_target_texture(display.x, display.y, CAPTURE_FORMAT, None);
     probe_image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let probe_handle = images.add(probe_image);
     commands.insert_resource(ProbeTargetImage(probe_handle.clone()));
@@ -3645,8 +3678,7 @@ fn setup_capture(
     // frame's jittered picture before the history, through the gate's tone map, on the render grid beside
     // the probe, with a copier of its own.
     if render_measure.temporal {
-        let mut render_image =
-            Image::new_target_texture(grid.x, grid.y, TextureFormat::bevy_default(), None);
+        let mut render_image = Image::new_target_texture(grid.x, grid.y, CAPTURE_FORMAT, None);
         render_image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let render_handle = images.add(render_image);
         commands.insert_resource(render_picture::RenderPictureImage(render_handle.clone()));
@@ -3685,6 +3717,11 @@ fn setup_capture(
             // its passes INTO this camera's image, so the readback composites scene + HUD.
             EguiMultipassSchedule::new(OffscreenEguiPass),
             FollowCam,
+            // ★ STATED, NOT INHERITED (UP3 items 5–6): Bevy 0.18's default samples a pixel (the prepass bundle below
+            // states its own, off, after it), and the tone curve and dither its `Camera3d` requires.
+            Msaa::Sample4,
+            Tonemapping::TonyMcMapface,
+            DebandDither::Enabled,
         ))
         .id();
     // THE TEMPORAL PATH'S T0 (`measure`): the picture census runs here, on the picture's own camera.
@@ -4451,6 +4488,6 @@ mod frame_moment_tests {
             .get::<Transform>(entity)
             .expect("the hull's box is drawn")
             .translation;
-        assert_eq!(placed, at_moment.as_vec3());
+        assert_eq!(placed, glue::vec3(at_moment.as_vec3()));
     }
 }

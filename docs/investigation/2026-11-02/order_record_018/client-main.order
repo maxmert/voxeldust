@@ -1,0 +1,362 @@
+== First
+system 0 bevy_time::time_system
+system 1 bevy_ecs::message::update::message_update_system
+system 2 bevy_render::view::window::screenshot::clear_screenshots
+system 3 bevy_picking::input::mouse_pick_events
+system 4 bevy_picking::input::touch_pick_events
+system 5 bevy_ecs::apply_deferred
+system 6 bevy_ui::widget::viewport::viewport_picking
+== FixedFirst
+system 0 bevy_gizmos::clear_gizmo_context<bevy_gizmos::aabb::AabbGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 1 bevy_gizmos::clear_gizmo_context<bevy_gizmos::light::LightGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 2 bevy_gizmos::clear_gizmo_context<bevy_gizmos::config::DefaultGizmoConfigGroup, bevy_time::fixed::Fixed>
+== FixedLast
+system 0 bevy_gizmos::collect_requested_gizmos<bevy_gizmos::aabb::AabbGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 1 bevy_gizmos::collect_requested_gizmos<bevy_gizmos::light::LightGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 2 bevy_gizmos::collect_requested_gizmos<bevy_gizmos::config::DefaultGizmoConfigGroup, bevy_time::fixed::Fixed>
+== FixedMain
+system 0 bevy_app::main_schedule::FixedMain::run_fixed_main
+== FixedPostUpdate
+system 0 bevy_ecs::message::update::signal_message_update_system
+== OffscreenEguiPass
+system 0 vd_client_render::hud_offscreen
+== PostStartup
+system 0 bevy_render::camera::camera_system
+system 1 bevy_transform::systems::mark_dirty_trees
+system 2 bevy_transform::systems::parallel::propagate_parent_transforms
+system 3 bevy_transform::systems::sync_simple_transforms
+== PostUpdate
+system 0 bevy_ui::accessibility::label_changed
+system 1 bevy_text::font_atlas_set::free_unused_font_atlases_system
+system 2 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
+system 3 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
+system 4 bevy_animation::graph::thread_animation_graphs
+system 5 bevy_egui::capture_pointer_input_system
+system 6 bevy_core_pipeline::core_3d::check_msaa
+system 7 bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
+system 8 bevy_pbr::render::morph::no_automatic_morph_batching
+system 9 bevy_light::directional_light::validate_shadow_map_size
+system 10 bevy_ui::accessibility::image_changed
+system 11 bevy_egui::run_egui_context_pass_loop_system
+system 12 bevy_egui::end_pass_system
+system 13 bevy_egui::output::process_output_system
+system 14 bevy_egui::input::write_egui_wants_input_system
+system 15 bevy_ui::stack::ui_stack_system
+system 16 bevy_pbr::render::skin::no_automatic_skin_batching
+system 17 bevy_render::camera::camera_system
+system 18 bevy_light::cluster::add_clusters
+system 19 bevy_animation::transition::advance_transitions
+system 20 bevy_animation::advance_animations
+system 21 bevy_animation::animate_targets
+system 22 bevy_ecs::apply_deferred
+system 23 bevy_render::mesh::inherit_weights
+system 24 bevy_animation::trigger_untargeted_animation_events
+system 25 bevy_egui::input::process_ime_system
+system 26 bevy_egui::update_egui_textures_system
+system 27 bevy_ecs::apply_deferred
+system 28 bevy_animation::transition::expire_completed_transitions
+system 29 bevy_text::text::detect_text_needs_rerender<bevy_sprite::text2d::Text2d>
+system 30 bevy_ui::update::propagate_ui_target_cameras
+system 31 bevy_ecs::apply_deferred
+system 32 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+system 33 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+system 34 bevy_ecs::apply_deferred
+system 35 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+system 36 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+system 37 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+system 38 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+system 39 bevy_ecs::apply_deferred
+system 40 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiTargetCamera, ()>
+system 41 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiRenderTargetInfo, ()>
+system 42 bevy_sprite::text2d::update_text2d_layout
+system 43 bevy_ecs::apply_deferred
+system 44 bevy_ui::widget::image::update_image_content_size_system
+system 45 bevy_text::text::detect_text_needs_rerender<bevy_ui::widget::text::Text>
+system 46 bevy_ui::widget::text::measure_text_system
+system 47 bevy_ui::accessibility::button_changed
+system 48 bevy_ui::layout::ui_layout_system
+system 49 bevy_ui::widget::text::text_system
+system 50 bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::asset_events
+system 51 bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::asset_events
+system 52 bevy_asset::assets::Assets<()>::asset_events
+system 53 bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::asset_events
+system 54 bevy_asset::assets::Assets<bevy_scene::scene::Scene>::asset_events
+system 55 bevy_asset::assets::Assets<bevy_shader::shader::Shader>::asset_events
+system 56 bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::asset_events
+system 57 bevy_asset::assets::Assets<bevy_image::image::Image>::asset_events
+system 58 bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::asset_events
+system 59 bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::asset_events
+system 60 bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::asset_events
+system 61 bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::asset_events
+system 62 bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::asset_events
+system 63 bevy_asset::assets::Assets<bevy_text::font::Font>::asset_events
+system 64 bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::asset_events
+system 65 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::asset_events
+system 66 bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::asset_events
+system 67 bevy_asset::assets::Assets<bevy_gltf::assets::Gltf>::asset_events
+system 68 bevy_asset::assets::Assets<bevy_gltf::assets::GltfPrimitive>::asset_events
+system 69 bevy_asset::assets::Assets<bevy_gltf::assets::GltfMesh>::asset_events
+system 70 bevy_asset::assets::Assets<bevy_gltf::assets::GltfSkin>::asset_events
+system 71 bevy_asset::assets::Assets<bevy_animation::AnimationClip>::asset_events
+system 72 bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::asset_events
+system 73 bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::asset_events
+system 74 bevy_asset::assets::Assets<vd_client_render::StarSkyMaterial>::asset_events
+system 75 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>::asset_events
+system 76 bevy_asset::assets::Assets<vd_client_render::ProbeMaterial>::asset_events
+system 77 bevy_ui::widget::viewport::update_viewport_render_target_size
+system 78 bevy_asset::assets::Assets<bevy_gltf::assets::GltfNode>::asset_events
+system 79 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>
+system 80 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::mesh2d::color_material::ColorMaterial>
+system 81 bevy_mesh::components::mark_3d_meshes_as_changed_if_their_assets_changed
+system 82 bevy_pbr::material::check_entities_needing_specialization<vd_client_render::ProbeMaterial>
+system 83 bevy_pbr::render::light::check_light_entities_needing_specialization<vd_client_render::ProbeMaterial>
+system 84 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<vd_client_render::ProbeMaterial>
+system 85 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>
+system 86 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>
+system 87 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>
+system 88 bevy_pbr::material::check_entities_needing_specialization<vd_client_render::StarSkyMaterial>
+system 89 bevy_pbr::render::light::check_light_entities_needing_specialization<vd_client_render::StarSkyMaterial>
+system 90 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<vd_client_render::StarSkyMaterial>
+system 91 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
+system 92 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
+system 93 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
+system 94 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
+system 95 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::pbr_material::StandardMaterial>
+system 96 bevy_transform::systems::mark_dirty_trees
+system 97 bevy_transform::systems::parallel::propagate_parent_transforms
+system 98 bevy_transform::systems::sync_simple_transforms
+system 99 bevy_ui::accessibility::calc_bounds
+system 100 bevy_light::cascade::clear_directional_light_cascades
+system 101 bevy_light::cascade::build_directional_light_cascades
+system 102 bevy_camera::visibility::reset_view_visibility
+system 103 bevy_gizmos::light::draw_all_lights
+system 104 bevy_camera::visibility::visibility_propagate_system
+system 105 bevy_camera::visibility::update_frusta
+system 106 bevy_ui::update::update_clipping_system
+system 107 bevy_gizmos::light::draw_lights
+system 108 bevy_sprite::text2d::calculate_bounds_text2d
+system 109 bevy_sprite::calculate_bounds_2d
+system 110 bevy_camera::visibility::calculate_bounds
+system 111 bevy_ecs::apply_deferred
+system 112 bevy_camera::visibility::range::check_visibility_ranges
+system 113 bevy_camera::visibility::check_visibility
+system 114 bevy_light::directional_light::update_directional_light_frusta
+system 115 bevy_light::cluster::assign::assign_objects_to_clusters
+system 116 bevy_ecs::apply_deferred
+system 117 bevy_light::spot_light::update_spot_light_frusta
+system 118 bevy_light::point_light::update_point_light_frusta
+system 119 bevy_light::check_dir_light_mesh_visibility
+system 120 bevy_light::check_point_light_mesh_visibility
+system 121 bevy_ecs::apply_deferred
+system 122 bevy_camera::visibility::mark_newly_hidden_entities_invisible
+system 123 bevy_gizmos::aabb::draw_all_aabbs
+system 124 bevy_gizmos::aabb::draw_aabbs
+conflict bevy_animation::advance_animations | bevy_egui::run_egui_context_pass_loop_system
+conflict bevy_animation::graph::thread_animation_graphs | bevy_egui::run_egui_context_pass_loop_system
+conflict bevy_animation::transition::advance_transitions | bevy_egui::run_egui_context_pass_loop_system
+conflict bevy_core_pipeline::core_3d::check_msaa | bevy_egui::run_egui_context_pass_loop_system
+conflict bevy_egui::capture_pointer_input_system | bevy_egui::end_pass_system
+conflict bevy_egui::capture_pointer_input_system | bevy_egui::input::process_ime_system
+conflict bevy_egui::capture_pointer_input_system | bevy_egui::input::write_egui_wants_input_system
+conflict bevy_egui::capture_pointer_input_system | bevy_egui::output::process_output_system
+conflict bevy_egui::capture_pointer_input_system | bevy_egui::run_egui_context_pass_loop_system
+conflict bevy_egui::capture_pointer_input_system | bevy_render::camera::camera_system
+conflict bevy_egui::input::write_egui_wants_input_system | bevy_egui::output::process_output_system
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_light::cluster::add_clusters
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_light::directional_light::validate_shadow_map_size
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_pbr::render::morph::no_automatic_morph_batching
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_pbr::render::skin::no_automatic_skin_batching
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_render::camera::camera_system
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_text::font_atlas_set::free_unused_font_atlases_system
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_ui::accessibility::button_changed
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_ui::accessibility::image_changed
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_ui::accessibility::label_changed
+conflict bevy_egui::run_egui_context_pass_loop_system | bevy_ui::stack::ui_stack_system
+== PreStartup
+system 0 vd_client_render::disable_primary_egui_context
+system 1 bevy_egui::setup_primary_egui_context_system
+system 2 bevy_ecs::apply_deferred
+system 3 bevy_ecs::apply_deferred
+system 4 bevy_egui::update_ui_size_and_scale_system
+conflict bevy_ecs::apply_deferred | bevy_egui::setup_primary_egui_context_system
+conflict bevy_ecs::apply_deferred | vd_client_render::disable_primary_egui_context
+== PreUpdate
+system 0 bevy_pbr::prepass::update_previous_view_data
+system 1 bevy_pbr::prepass::update_mesh_previous_global_transforms
+system 2 bevy_egui::setup_primary_egui_context_system
+system 3 bevy_asset::server::handle_internal_asset_events
+system 4 bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::track_assets
+system 5 bevy_asset::assets::Assets<bevy_scene::scene::Scene>::track_assets
+system 6 bevy_asset::assets::Assets<bevy_shader::shader::Shader>::track_assets
+system 7 bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::track_assets
+system 8 bevy_asset::assets::Assets<bevy_image::image::Image>::track_assets
+system 9 bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::track_assets
+system 10 bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::track_assets
+system 11 bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::track_assets
+system 12 bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::track_assets
+system 13 bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::track_assets
+system 14 bevy_asset::assets::Assets<bevy_text::font::Font>::track_assets
+system 15 bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::track_assets
+system 16 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::track_assets
+system 17 bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::track_assets
+system 18 bevy_asset::assets::Assets<bevy_gltf::assets::Gltf>::track_assets
+system 19 bevy_asset::assets::Assets<bevy_gltf::assets::GltfNode>::track_assets
+system 20 bevy_asset::assets::Assets<bevy_gltf::assets::GltfPrimitive>::track_assets
+system 21 bevy_asset::assets::Assets<bevy_gltf::assets::GltfMesh>::track_assets
+system 22 bevy_asset::assets::Assets<bevy_animation::AnimationClip>::track_assets
+system 23 bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::track_assets
+system 24 bevy_asset::assets::Assets<vd_client_render::StarSkyMaterial>::track_assets
+system 25 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>::track_assets
+system 26 bevy_asset::assets::Assets<vd_client_render::ProbeMaterial>::track_assets
+system 27 bevy_asset::server::publish_asset_server_diagnostics
+system 28 bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::track_assets
+system 29 bevy_asset::assets::Assets<()>::track_assets
+system 30 bevy_picking::pointer::PointerInput::receive
+system 31 bevy_picking::backend::ray::RayMap::repopulate
+system 32 bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::track_assets
+system 33 bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::track_assets
+system 34 bevy_input::touch::touch_screen_input_system
+system 35 bevy_input::gamepad::gamepad_connection_system
+system 36 bevy_input::mouse::accumulate_mouse_scroll_system
+system 37 bevy_input::mouse::accumulate_mouse_motion_system
+system 38 bevy_picking::pointer::update_pointer_map
+system 39 bevy_sprite::picking_backend::sprite_picking
+system 40 bevy_ui::picking_backend::ui_picking
+system 41 bevy_picking::window::update_window_hits
+system 42 bevy_picking::hover::generate_hovermap
+system 43 bevy_picking::hover::update_interactions
+system 44 bevy_input::mouse::mouse_button_input_system
+system 45 bevy_asset::assets::Assets<bevy_gltf::assets::GltfSkin>::track_assets
+system 46 bevy_input::keyboard::keyboard_input_system
+system 47 bevy_ecs::apply_deferred
+system 48 bevy_picking::hover::update_is_hovered
+system 49 bevy_picking::hover::update_is_directly_hovered
+system 50 bevy_input::gamepad::gamepad_event_processing_system
+system 51 bevy_ui::focus::ui_focus_system
+system 52 bevy_egui::input::WindowToEguiContextMap::on_egui_context_added_system
+system 53 bevy_egui::input::WindowToEguiContextMap::on_egui_context_removed_system
+system 54 bevy_ecs::apply_deferred
+system 55 bevy_picking::events::pointer_events
+system 56 bevy_egui::update_ui_size_and_scale_system
+system 57 bevy_egui::input::write_window_pointer_moved_messages_system
+system 58 bevy_egui::input::write_modifiers_keys_state_system
+system 59 bevy_egui::input::write_window_touch_messages_system
+system 60 bevy_egui::input::write_pointer_button_messages_system
+system 61 bevy_ecs::apply_deferred
+system 62 bevy_egui::input::write_non_window_pointer_moved_messages_system
+system 63 bevy_egui::input::write_non_window_touch_messages_system
+system 64 bevy_egui::input::write_mouse_wheel_messages_system
+system 65 bevy_egui::input::write_keyboard_input_messages_system
+system 66 bevy_egui::input::write_ime_messages_system
+system 67 bevy_egui::input::write_file_dnd_messages_system
+system 68 bevy_egui::input::write_egui_input_system
+system 69 bevy_egui::input::absorb_bevy_input_system
+system 70 bevy_egui::begin_pass_system
+conflict bevy_asset::assets::Assets<()>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_animation::AnimationClip>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gltf::assets::Gltf>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gltf::assets::GltfMesh>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gltf::assets::GltfNode>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gltf::assets::GltfPrimitive>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_gltf::assets::GltfSkin>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_image::image::Image>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, vd_client_render::LadderFade>>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_scene::scene::Scene>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_shader::shader::Shader>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<bevy_text::font::Font>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<vd_client_render::ProbeMaterial>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::assets::Assets<vd_client_render::StarSkyMaterial>::track_assets | bevy_ecs::apply_deferred
+conflict bevy_asset::server::publish_asset_server_diagnostics | bevy_ecs::apply_deferred
+conflict bevy_ecs::apply_deferred | bevy_pbr::prepass::update_mesh_previous_global_transforms
+conflict bevy_ecs::apply_deferred | bevy_pbr::prepass::update_previous_view_data
+conflict bevy_ecs::apply_deferred | bevy_ui::focus::ui_focus_system
+conflict bevy_egui::input::absorb_bevy_input_system | bevy_ui::focus::ui_focus_system
+conflict bevy_egui::input::write_ime_messages_system | bevy_egui::input::write_keyboard_input_messages_system
+conflict bevy_egui::input::write_ime_messages_system | bevy_egui::input::write_mouse_wheel_messages_system
+conflict bevy_egui::input::write_ime_messages_system | bevy_egui::input::write_non_window_pointer_moved_messages_system
+conflict bevy_egui::input::write_ime_messages_system | bevy_egui::input::write_non_window_touch_messages_system
+conflict bevy_egui::input::write_keyboard_input_messages_system | bevy_egui::input::write_mouse_wheel_messages_system
+conflict bevy_egui::input::write_keyboard_input_messages_system | bevy_egui::input::write_non_window_pointer_moved_messages_system
+conflict bevy_egui::input::write_keyboard_input_messages_system | bevy_egui::input::write_non_window_touch_messages_system
+conflict bevy_egui::input::write_mouse_wheel_messages_system | bevy_egui::input::write_non_window_pointer_moved_messages_system
+conflict bevy_egui::input::write_mouse_wheel_messages_system | bevy_egui::input::write_non_window_touch_messages_system
+conflict bevy_egui::input::write_non_window_pointer_moved_messages_system | bevy_egui::input::write_non_window_touch_messages_system
+conflict bevy_egui::input::write_pointer_button_messages_system | bevy_egui::input::write_window_touch_messages_system
+== RunFixedMainLoop
+system 0 bevy_gizmos::start_gizmo_context<bevy_gizmos::config::DefaultGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 1 bevy_gizmos::start_gizmo_context<bevy_gizmos::aabb::AabbGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 2 bevy_gizmos::start_gizmo_context<bevy_gizmos::light::LightGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 3 bevy_time::fixed::run_fixed_main_schedule
+system 4 bevy_gizmos::end_gizmo_context<bevy_gizmos::aabb::AabbGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 5 bevy_gizmos::end_gizmo_context<bevy_gizmos::light::LightGizmoConfigGroup, bevy_time::fixed::Fixed>
+system 6 bevy_gizmos::end_gizmo_context<bevy_gizmos::config::DefaultGizmoConfigGroup, bevy_time::fixed::Fixed>
+== SpawnScene
+system 0 bevy_scene::scene_spawner::scene_spawner
+system 1 bevy_ecs::apply_deferred
+system 2 bevy_scene::scene_spawner::scene_spawner_system
+== Startup
+system 0 vd_client_render::gpu_check::gpu_recipe_self_check
+system 1 vd_client_render::detail::create_detail_atlas
+system 2 vd_client_render::setup_capture
+system 3 bevy_picking::input::spawn_mouse_pointer
+conflict vd_client_render::detail::create_detail_atlas | vd_client_render::gpu_check::gpu_recipe_self_check
+== StateTransition
+== Update
+system 0 bevy_pbr::light_probe::generate::generate_environment_map_light
+system 1 vd_client_render::serve_captures
+system 2 vd_client_render::place_camera
+system 3 vd_client_render::frame_scene_camera
+system 4 vd_client_render::sync_star_sky
+system 5 vd_client_render::sync_realm_boxes
+system 6 vd_client_render::sync_world
+system 7 vd_client_render::gpu_clock::publish
+system 8 bevy_diagnostic::frame_time_diagnostics_plugin::FrameTimeDiagnosticsPlugin::diagnostic_system
+system 9 vd_client_render::place_reference_scaffold
+system 10 bevy_pbr::atmosphere::environment::prepare_atmosphere_probe_components
+system 11 vd_client_render::exit_when_core_stops
+system 12 bevy_sprite_render::tilemap_chunk::update_tilemap_chunk_indices
+system 13 bevy_core_pipeline::oit::check_msaa
+system 14 bevy_render::view::window::screenshot::trigger_screenshots
+system 15 bevy_app::terminal_ctrl_c_handler::TerminalCtrlCHandlerPlugin::exit_on_flag
+system 16 vd_client_render::terrain::sync_terrain
+system 17 bevy_ecs::apply_deferred
+system 18 vd_client_render::sky::sync_sky
+system 19 vd_client_render::despawn_reference_scaffold
+system 20 bevy_ecs::apply_deferred
+system 21 vd_client_render::sky::judge_sky_light
+system 22 vd_client_render::terrain::place_chunks
+system 23 vd_client_render::terrain::read_season
+system 24 vd_client_render::clouds::publish_cloud_frame
+system 25 vd_client_render::derive_camera_planes
+system 26 vd_client_render::follow_probe_camera
+system 27 bevy_window::system::close_when_requested
+conflict bevy_app::terminal_ctrl_c_handler::TerminalCtrlCHandlerPlugin::exit_on_flag | vd_client_render::exit_when_core_stops
+conflict bevy_diagnostic::frame_time_diagnostics_plugin::FrameTimeDiagnosticsPlugin::diagnostic_system | vd_client_render::gpu_clock::publish
+conflict vd_client_render::gpu_clock::publish | vd_client_render::terrain::sync_terrain
+conflict vd_client_render::place_reference_scaffold | vd_client_render::sync_realm_boxes
+conflict vd_client_render::place_reference_scaffold | vd_client_render::sync_star_sky
+conflict vd_client_render::place_reference_scaffold | vd_client_render::sync_world
+conflict vd_client_render::place_reference_scaffold | vd_client_render::terrain::sync_terrain
+conflict vd_client_render::sync_realm_boxes | vd_client_render::sync_star_sky
+conflict vd_client_render::sync_realm_boxes | vd_client_render::sync_world
+conflict vd_client_render::sync_realm_boxes | vd_client_render::terrain::sync_terrain
+conflict vd_client_render::sync_star_sky | vd_client_render::sync_world
+conflict vd_client_render::sync_star_sky | vd_client_render::terrain::sync_terrain
+conflict vd_client_render::sync_world | vd_client_render::terrain::sync_terrain

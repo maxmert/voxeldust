@@ -125,15 +125,11 @@ pub(crate) fn close_hold_at_fence(
     proof: Fence,
 ) -> bool {
     match holds.0.get(&key) {
-        None => false,
-        Some(h) => {
-            if h.takeover_fence == proof {
-                holds.0.remove(&key);
-                true
-            } else {
-                false
-            }
+        Some(h) if h.takeover_fence == proof => {
+            holds.0.remove(&key);
+            true
         }
+        _ => false,
     }
 }
 

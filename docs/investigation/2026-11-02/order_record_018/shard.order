@@ -1,0 +1,54 @@
+system 0 vd_sim::stub::stand::stand_on_ground
+system 1 vd_sim::stub::told::turn_of_told
+system 2 vd_sim::stub::almanac::read_almanac
+system 3 vd_sim::stub::weather::step_weather
+system 4 vd_sim::stub::placement::author_placements
+system 5 vd_sim::stub::told::tell_rows
+system 6 vd_sim::stub::realm_head::request_pending_grants
+system 7 vd_sim::stub::register::process_inbound
+system 8 vd_sim::stub::dot::walk_held_sticks
+system 9 vd_sim::stub::weather::answer_weather_wants
+system 10 vd_sim::stub::drive::emit_own_drive
+system 11 vd_sim::stub::reach::emit_own_reach
+system 12 vd_sim::stub::greeting::announce_presence
+system 13 vd_sim::stub::realm_head::self_fence_lapsed_realm
+system 14 vd_sim::stub::transient::readvance_dots
+system 15 vd_sim::stub::containment::evaluate_realm_boundaries
+system 16 vd_sim::stub::containment::redrive_stranded_crossings
+system 17 vd_sim::stub::saga_arms::retry_pending_flushes
+system 18 vd_sim::stub::transient::readvance_transients
+system 19 vd_sim::stub::transient::emit_transient_batch
+system 20 vd_sim::stub::transient::redrive_pending_adoptions
+system 21 vd_sim::stub::ghost::feed_source_ghosts
+system 22 vd_sim::stub::frames::emit_frames
+system 23 vd_sim::stub::window::emit_realm_frames
+system 24 vd_sim::stub::aoi::evaluate_realm_aoi
+system 25 vd_sim::stub::window::emit_window_rosters
+system 26 vd_sim::stub::artifact_ship::emit_artifact
+system 27 vd_sim::stub::fine_ship::emit_fine
+system 28 vd_node::follower::observe_clock_syncs
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::aoi::evaluate_realm_aoi
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::containment::evaluate_realm_boundaries
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::containment::redrive_stranded_crossings
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::dot::walk_held_sticks
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::drive::emit_own_drive
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::fine_ship::emit_fine
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::frames::emit_frames
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::greeting::announce_presence
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::placement::author_placements
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::reach::emit_own_reach
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::realm_head::request_pending_grants
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::realm_head::self_fence_lapsed_realm
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::register::process_inbound
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::saga_arms::retry_pending_flushes
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::stand::stand_on_ground
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::told::turn_of_told
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::transient::emit_transient_batch
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::transient::readvance_dots
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::transient::readvance_transients
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::weather::step_weather
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::window::emit_realm_frames
+conflict vd_node::follower::observe_clock_syncs | vd_sim::stub::window::emit_window_rosters
+conflict vd_sim::stub::ghost::feed_source_ghosts | vd_sim::stub::saga_arms::retry_pending_flushes
+conflict vd_sim::stub::saga_arms::retry_pending_flushes | vd_sim::stub::transient::emit_transient_batch
+conflict vd_sim::stub::saga_arms::retry_pending_flushes | vd_sim::stub::transient::redrive_pending_adoptions

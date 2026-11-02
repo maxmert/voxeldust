@@ -4073,3 +4073,32 @@ straight to 0.20.1"** and **"Design beside the move"**:
    and frame budget measured; no code until the move closes and the design's rulings.
 4. THE OWNER'S UNITY ASSETS: the only package on this machine is More Mountains' "Feel" (a C# effects kit, no use here);
    any other pack's textures and meshes are usable where its licence allows use outside Unity, checked per pack.
+
+## B175 — THE MOVE CONTINUES; THE LEAN BEFORE RECORD (2026-11-02)
+
+S0 measured green on wgpu 30.0.1 / naga 30.0.1 (the GPU recipe and the real self-check, the clock's own form, a cut module in
+its scope; the migration design §12), and the move found larger than counted on 2026-10-09: Bevy 0.20 drops naga_oil, so our
+18 shaders (265 directive lines) and the sky patch (+1 425 lines with the cloud shadows) go to WESL; the re-estimate about
+23–35 working days. The owner chose **"Continue the move"** and **"Lean record now"**:
+1. THE MOVE CONTINUES in one step (B174); the surface's design and, after its rulings, its generator laws (no Bevy in them)
+   run beside it.
+2. THE BEFORE RECORD IS LEAN: the pinned stands' pictures from the stored worlds, the digests and pins, a headless frame
+   reading (about 2–3 machine hours); the full suite and coverage run at the move's end on the owner's word, with `ebe1e95`
+   the "before" to compare against when something is red (amends the migration design's UP0 under B74).
+
+## B176 — THE SURFACE DESIGN: THREE ANSWERS (2026-11-02)
+
+On the surface design's revision 2 (`docs/investigation/2026-11-02/surface_design.md`; two adversarial reviews answered — the
+shard computes the static substance at the finest level it solves and folds it by rule M; snow and wetness by season a
+look-only layer; the laws with no published form out), the owner answered three of its fourteen questions:
+1. **Q2 — "Earth plants as model"**: on every body with land plants, the published plant laws fitted to Earth's flora
+   (BIOME1's bioclimatic limits, the tree line by Paulsen & Körner, the height by Klein et al., the woody ceiling by Sankaran,
+   the Miami productivity) are the STATED MODEL, the leaf's hue by the star's photon spectrum (Kiang et al. 2007). AMENDS B41
+   and B23 item 3 for plants only (their envelopes are Earth's, not one calibration constant each).
+2. **Q11 — "Textures before freeze"**: the ground's substance laws and the textured material drawing go ahead BEFORE the base
+   freezes, beside the move to Bevy 0.20; the shape does not move; grass, rocks and trees after the water fill; the rocks'
+   and trees' collision on the game track (B105 item 4). AMENDS B99 item 3 ("the look comes after the base").
+3. **Q13 — "Chart-free"**: the materials are projected in the body's own 3-D frame with the integer split per piece and a
+   variance-preserving blend where projections meet — no chart, no edge, no corner (as the sea's waves, B107 item 2); about
+   twice the fetches where two projections blend.
+The other questions (Q1, Q3–Q10, Q12, Q14) wait for the owner's reading of the design; the move continues meanwhile.

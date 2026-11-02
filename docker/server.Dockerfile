@@ -18,7 +18,7 @@
 # additive optimization).
 
 # ---- builder --------------------------------------------------------------------------------
-FROM rust:1.94.1-slim-bookworm AS builder
+FROM rust:1.97.1-slim-bookworm AS builder
 WORKDIR /src
 # ring (rustls' crypto backend, via quinn) needs a C toolchain + perl at build time; redb is
 # pure Rust. pkg-config is harmless-but-conventional. No openssl (rustls uses ring, not openssl).
@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config perl make && \
     rm -rf /var/lib/apt/lists/*
 # The whole workspace (the .dockerignore keeps target/ (~70 GB), .git, runs/, scripts/ out of
-# the build context). rust-toolchain.toml pins 1.94.1 — the base image tag matches it exactly.
+# the build context). rust-toolchain.toml pins 1.97.1 — the base image tag matches it exactly.
 COPY . .
 # Release build of ONLY the three server bins (default features → no Bevy, no dev-control).
 RUN cargo build --release -p vd-bins \

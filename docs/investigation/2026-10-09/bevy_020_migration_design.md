@@ -1326,3 +1326,66 @@ items N1–N4; and its notes).** Revision 3 answers each item.
 | V-15 `wgpu-30.0.1/src/lib.rs:325` is the other branch | FIXED | `:319`, wgpu-core's re-export on native targets (§4.2) |
 
 **The verifier's count.** 15 items: 15 FIXED (V-8 with the new prepared question UQ17).
+
+---
+
+## 12. S0 MEASURED (2026-11-02, ruling B174: the move in one step to Bevy 0.20.1)
+
+Run in the session's scratchpad (`s0/`, its own target directory, wgpu 30.0.1 and naga 30.0.1 — the versions Bevy 0.20.1
+takes; only the 0.20 leg, since B174 drops the stop at 0.19.1), on this machine (Apple M4 Pro, macOS on Darwin 27.0.0,
+the Metal back end), with the tree's `vd-terrain`, `vd-recipe` and `vd-seed` by path and the SHIPPED rust-gpu module
+(`vd_recipe_gpu.spv`, 189 360 bytes, the same digest in all four build folders). The self-check is the client's own
+`gpu_check::run`, copied with its Bevy lines removed and two wgpu 30 API changes (`get_mapped_range` returns a `Result`;
+`RequestAdapterOptions` gains `apply_limit_buckets`). MEASURED:
+
+- **S0.1 GREEN.** naga 30.0.1's SPIR-V front end reads the module (6 entry points); the validator passes it with
+  `SHADER_INT64`; the Metal back end writes every entry point at MSL 3.2 and 4.0 (wgpu-hal 30.0.1 picks 4.0 on macOS 26 and
+  later, `src/metal/adapter.rs:707`). THE REAL SELF-CHECK on the M4 Pro: trusted — 30 752 columns and 6 815 744 cells
+  (the golden boxes and the pool pass, 6 shrinks), 0 words differing, no error in its scope, 0.2–0.7 s.
+- **S0.2 GREEN on the clock's own form.** Two empty passes stamped at their edges around a render pass of known work, the
+  end stamp on the CAMERA'S OWN PICTURE (as `gpu_clock.rs` does), resolved three frames later: 4.893 ms and 18.826 ms
+  (medians, 160 frames each after 80 warm-up frames) for 500 and 2 000 rounds — ratio 3.85, the CPU's wall clock 5.40 /
+  19.48 ms (3.61). A CONTROL: the same stamps around a COMPUTE workload on an unrelated picture read ~0.11 ms whatever the
+  work (the CPU's wall 19.6 / 75.0 ms) — the end stamp must depend on the work it closes, as the game's does; a future
+  stamp around compute work (a GPU culling pass) needs that dependency too.
+- **S0.3 GREEN.** A module cut at half (on a word boundary, the magic word kept) and a module with one corrupted
+  instruction word: no panic, and the error scope (a guard in wgpu 30) holds a validation error in both.
+- **S0.4 NOT RUN; ITS QUESTION ANSWERED FROM THE SOURCE.** Bevy 0.20's `bevy_shader` drops naga_oil: a `Source::Wgsl`
+  passes to the device untouched (`bevy_shader-0.20.1/src/shader_cache.rs:338`), imports and shader definitions exist
+  only in WESL (`wesl` 0.6, `import package::…`). So EVERY one of our shaders that imports Bevy's modules or tests a
+  definition is translated: 265 directive lines today in 18 files (`ladder_fade.wgsl` 103, `ladder_fade_prepass.wgsl` 61,
+  `clouds_media.wgsl` 16, `probe.wgsl` 14, `clouds_march.wgsl` 13, `points.wgsl` 11, the rest 1–7; the design counted
+  102 on 2026-10-09 — the clouds came since). THE SKY PATCH grew too: 19 files, +1 425 / −161 lines against the vendored
+  0.18.1 (the cloud shadows), re-based onto the 0.20.1 atmosphere, now WESL (`bevy_pbr-0.20.1/src/atmosphere/*.wesl`).
+- **The other facts since revision 3.** Bevy 0.20.1 (2026-10-28) and `bevy_egui` 0.43.1 (2026-10-10) are published;
+  `bevy` 0.20.1 states `rust-version = "1.97.1"` (UP1 stands); wgpu-hal 30.0.1 reports mesh shaders on Metal 3 / Apple 7
+  / Mac 2 families (`src/metal/adapter.rs:700-705`; UB22's research road exists on this machine).
+
+**THE RE-ESTIMATE (ESTIMATE, road (a) under B74).** The heavy campaigns shrink (checks by look and targeted tests; the
+suite and coverage on the owner's word), but the window's port grew with the clouds and the patch: UP0 lean 1–1.5 days;
+UP1–UP3 3.5–6; the shards 1.5–3; THE WINDOW 15–23 (the render graph to systems, wgpu 27 → 30, egui 0.33 → 0.36, the
+18 shaders to WESL, the sky patch re-based, the clouds' passes, the clock, the capture); UP9 2–3 — about 23–35 working
+days, 4–6 calendar weeks at the every-day pace. The surface's design and its generator laws (no Bevy in them) run beside.
+
+**THE BEFORE RECORD (B175, lean; 2026-11-02).** Built from `ebe1e95` (release, `dev-control,render`) and KEPT as
+`target/bench-bin/client-b0`, `vd-gateway-b0`, `vd-shard-b0`. Ten stands on the stored worlds (the dev cluster's slot,
+no first solve), the window's defaults (`VD_TEMPORAL=1 VD_DEFERRED=1 VD_RENDER_SCALE=0.67`, the clouds' clock held at
+`VD_CLOUDS_SECONDS=8520`), each pass the median of five readings two seconds apart: the default stand, 57 m and 100 m over
+the land (one looking up), 597 m and 3 170 m (inside and over the low layer), the sea at 9.9 km, 18 km and 70 km over the
+clouds, 1 497 km and 8 006 km. The pictures and the table are in the session's scratchpad (`before_b0/`); the world word
+`0x7de37fa57932202b` and both artifact digests the same at every stand. MEASURED: THE FRAME READINGS ARE NOT A ONE-SHOT
+BASELINE — the same stand read a GPU frame of 53 ms this morning and 226 ms in the record (597 m), another 222 ms and 45 ms
+(18 km), the spread inside single passes (the deferred lighting pass 0.2–220 ms, the deferred prepass 0.2–138 ms) whose cause
+is UNMEASURED (registered for T4's frame work). So the frame's "before" is the KEPT BINARIES, run in turn with the moved
+build in one session by the frame rule (§4.15 item 7), never this table alone.
+
+**UP1 AND UP2 DONE (2026-11-02).** UP1: Rust 1.97.1 everywhere the toolchain is named; the new clippy's ten findings
+(`unnecessary_sort_by` ×6 — stable sorts by the same key, `collapsible_match` ×2 as match guards, `manual_checked_ops`,
+`unnecessary_cast`, a map's keys) cured; the workspace and the four `vd-bins` feature combinations lint clean; THE PICTURES:
+three stands of the 1.97.1 build against the record differ by 1.54 / 0.02 / 0.27 % of pixels past two levels, and a CONTROL
+re-run of the record's own binaries differs from the record by 1.57 / — / 0.28 % (the ground stand and orbit) — the move is
+inside the capture's run-to-run spread. UP2: glam `=0.33.12` (Bevy 0.20.1 resolves to it); the deprecated
+`DMat4::look_at_rh` in a test moved to `glam::dcamera::rh::view::look_at_mat4`; THE GLUE at 13 places in the window
+(`client-render/src/glue.rs`, through float arrays, every bit kept; deleted at the window's move); MEASURED: the ephemeris pin
+bit for bit; the unit tests of vd-core (396), vd-physics (233), vd-client-harness (275) and vd-client (460) green. Nothing
+committed (the commit units are the owner's word).

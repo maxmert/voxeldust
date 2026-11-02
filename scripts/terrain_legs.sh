@@ -15,7 +15,7 @@ set -eu
 PLATFORM="${1:?usage: terrain_legs.sh linux/amd64|linux/arm64}"
 TAG=$(echo "$PLATFORM" | tr '/' '-')
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=rust:1.94.1-slim-bookworm
+IMAGE=rust:1.97.1-slim-bookworm
 mkdir -p "$REPO/target/legs-$TAG/tgt" "$REPO/target/legs-$TAG/registry"
 docker run --rm --platform "$PLATFORM" \
   -v "$REPO":/src:ro \
@@ -23,7 +23,7 @@ docker run --rm --platform "$PLATFORM" \
   -v "$REPO/target/legs-$TAG/registry":/usr/local/cargo/registry \
   -w /src \
   -e CARGO_TARGET_DIR=/tgt \
-  -e RUSTUP_TOOLCHAIN=1.94.1 \
+  -e RUSTUP_TOOLCHAIN=1.97.1 \
   "$IMAGE" \
   sh -c 'echo "terrain-legs: $(uname -m) $(rustc -vV | grep host)"; \
          cargo test --release -p vd-seed -p vd-terrain --lib --tests -- --quiet 2>&1 \

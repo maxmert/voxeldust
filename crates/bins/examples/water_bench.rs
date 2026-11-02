@@ -281,7 +281,7 @@ fn main() {
         }
         pits.push((size, deepest));
     }
-    pits.sort_by(|a, b| b.0.cmp(&a.0));
+    pits.sort_by_key(|p| std::cmp::Reverse(p.0));
     let in_pits: usize = pits.iter().map(|p| p.0).sum();
     let land = (0..side * side).filter(|&k| h[k] >= 0.0).count();
     println!(

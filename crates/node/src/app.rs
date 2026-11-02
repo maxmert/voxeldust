@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::{Resource, Schedule, World};
-use bevy_ecs::schedule::ExecutorKind;
+use bevy_ecs::schedule::{ExecutorKind, SystemKey};
 use vd_core::{NodeId, TickId};
 use vd_sim::capability::NodeKind;
 use vd_sim::io::{Bytes, Durability, Inbound, MsgClass, Reliability, SendError, Transport};
@@ -202,6 +202,50 @@ impl<T: Transport> ShardNode<T> {
     pub fn parts_mut(&mut self) -> (&mut World, &mut Schedule) {
         (&mut self.world, &mut self.schedule)
     }
+}
+
+/// ★ THE ORDER RECORD (the move to Bevy 0.20, phase UP3; ruling B175; the migration design §4.6 items 2–3): the built
+/// schedule's systems in the order its single-threaded executor runs them, then every pair whose access conflicts with no
+/// stated order between them (Bevy's own report on the built schedule), each pair's two names sorted and the pairs sorted.
+/// Each server binary writes it at boot under `VD_ORDER_RECORD` (`vd_bins::order_record`); a build with the `order-record`
+/// feature carries the systems' names (Bevy's `debug` names). The record before the shards' move and after it must read
+/// the same, so a newer Bevy cannot reorder a tick in silence (R1). A schedule that cannot build records its error.
+///
+/// **Example.** A shard registers `observe_clock_syncs` with no edge to `emit_realm_frames`; Bevy 0.18 runs it after; the
+/// record lists the two in that order and names the pair as a conflict, so a swap on Bevy 0.20 is a changed line.
+pub fn order_record(world: &mut World, schedule: &mut Schedule) -> String {
+    match schedule.initialize(world) {
+        Ok(()) => order_lines(schedule),
+        Err(e) => format!("error {e}\n"),
+    }
+}
+
+/// [`order_record`]'s lines of an initialized schedule.
+fn order_lines(schedule: &Schedule) -> String {
+    let mut names: BTreeMap<SystemKey, String> = BTreeMap::new();
+    let mut out = String::new();
+    for (rank, (key, system)) in schedule.systems().into_iter().flatten().enumerate() {
+        let name = system.name().to_string();
+        out.push_str(&format!("system {rank} {name}\n"));
+        names.insert(key, name);
+    }
+    let mut pairs: Vec<String> = schedule
+        .graph()
+        .conflicting_systems()
+        .0
+        .iter()
+        .map(|(a, b, _)| {
+            let mut two = [
+                names.get(a).cloned().unwrap_or_default(),
+                names.get(b).cloned().unwrap_or_default(),
+            ];
+            two.sort();
+            format!("conflict {} | {}\n", two[0], two[1])
+        })
+        .collect();
+    pairs.sort();
+    out.extend(pairs);
+    out
 }
 
 /// Monomorphic per-tick clock refresh: systems read time only via `ClockSample`.
@@ -492,6 +536,54 @@ fn shed_over_cap(
         );
     }
     (unreliable_shed + reliable_shed, reliable_shed)
+}
+
+#[cfg(test)]
+mod order_record_tests {
+    use super::order_record;
+    use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Resource, Schedule, World};
+
+    #[derive(Resource, Default)]
+    struct Count(u32);
+
+    fn first(mut c: ResMut<Count>) {
+        c.0 += 1;
+    }
+    fn second(mut c: ResMut<Count>) {
+        c.0 *= 2;
+    }
+    fn third(c: Res<Count>) {
+        let _ = c.0;
+    }
+
+    /// Three systems, two ordered: the record holds the three in run order and the two unordered conflicts of `third`.
+    #[test]
+    fn the_record_lists_the_run_order_and_the_unordered_conflicts() {
+        let mut world = World::new();
+        world.init_resource::<Count>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((first, second.after(first), third));
+        let record = order_record(&mut world, &mut schedule);
+        let lines: Vec<&str> = record.lines().collect();
+        assert_eq!(lines.len(), 5, "{record}");
+        assert_eq!(lines.iter().filter(|l| l.starts_with("system ")).count(), 3);
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("conflict ")).count(),
+            2
+        );
+        assert_eq!(&lines[0][..9], "system 0 ");
+    }
+
+    /// A schedule that cannot build (a cycle) records its error instead.
+    #[test]
+    fn a_schedule_that_cannot_build_records_its_error() {
+        let mut world = World::new();
+        world.init_resource::<Count>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((first.after(second), second.after(first)));
+        let record = order_record(&mut world, &mut schedule);
+        assert_eq!(&record[..6], "error ");
+    }
 }
 
 #[cfg(test)]

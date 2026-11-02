@@ -29,6 +29,8 @@ pub mod ground;
 pub mod weather_source;
 // ★ THE SOLVE'S CLASS (ruling B91): a solve thread lowers its own scheduling class below the tick and the window.
 pub mod thread_class;
+// ★ THE ORDER RECORD'S WRITER (the move to Bevy 0.20, UP3): each server binary's built schedule, under VD_ORDER_RECORD.
+pub mod order_record;
 // ★ THE DRAINAGE GATES, ONE COPY (plan step 1, ruling B6): G-HACK, G-BREACH, the spill census and
 // the three stands, read by the R1 bench, the drain census and the shipped-ground instrument alike.
 pub mod drainage_gates;
@@ -1174,18 +1176,20 @@ pub fn field_of_parent(
         return None;
     }
     let central = masses.central_gm.unwrap_or(0.0);
-    Some(vd_core::law::FieldFn(std::sync::Arc::new(move |at, secs| {
-        bodies.iter().fold(
-            vd_core::law::point_mass_pull(central, at),
-            |pull, (gm, motion)| {
-                let centre = motion
-                    .state_at(secs)
-                    .anchor()
-                    .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
-                pull + vd_core::law::point_mass_pull(*gm, at - centre)
-            },
-        )
-    })))
+    Some(vd_core::law::FieldFn(std::sync::Arc::new(
+        move |at, secs| {
+            bodies.iter().fold(
+                vd_core::law::point_mass_pull(central, at),
+                |pull, (gm, motion)| {
+                    let centre = motion
+                        .state_at(secs)
+                        .anchor()
+                        .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
+                    pull + vd_core::law::point_mass_pull(*gm, at - centre)
+                },
+            )
+        },
+    )))
 }
 
 /// ★ A BODY'S OWN PULL ADDED TO ITS REALM'S FIELD (rulings B140, B143): `G·M = g·R²` from the gravity word of the charter
@@ -1199,7 +1203,10 @@ pub fn with_own_body(
 ) -> vd_core::law::FieldFn {
     let gm = f64::from(gravity_mm_s2) / 1000.0 * radius_m * radius_m;
     vd_core::law::FieldFn(std::sync::Arc::new(move |at, secs| {
-        vd_core::law::point_mass_pull(gm, at) + field.as_ref().map_or(vd_core::glam::DVec3::ZERO, |f| f.at(at, secs))
+        vd_core::law::point_mass_pull(gm, at)
+            + field
+                .as_ref()
+                .map_or(vd_core::glam::DVec3::ZERO, |f| f.at(at, secs))
     }))
 }
 

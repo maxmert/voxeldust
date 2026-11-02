@@ -676,6 +676,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pace_window_wall = tick_budget * u32::try_from(pace_window_ticks).unwrap_or(u32::MAX);
     let mut pace_started = std::time::Instant::now();
     let mut fine_tiles_sent_before = 0u64;
+    {
+        let (world, schedule) = node.parts_mut();
+        vd_bins::order_record::write_if_asked("shard", world, schedule);
+    }
     while !shutdown.load(std::sync::atomic::Ordering::Relaxed) {
         let started = std::time::Instant::now();
         // ★ THE BODY STARTS THE TICK ITS CHARTER IS TOLD (ruling B140): its definition, its surface, its first solve.

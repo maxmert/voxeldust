@@ -564,6 +564,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&control),
         Arc::clone(&shutdown),
     )?;
+    {
+        let (world, schedule) = node.parts_mut();
+        vd_bins::order_record::write_if_asked("orchestrator", world, schedule);
+    }
     while !shutdown.load(std::sync::atomic::Ordering::Relaxed) {
         // Flush the PREVIOUS tick's outbox now that its batch is durable. The world outbox still holds only
         // that tick's sends (this runs before the next run_schedule refills it), so the defer is exact.

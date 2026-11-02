@@ -1250,7 +1250,7 @@ pub(crate) fn redrive_stranded_crossings(
     // latches are collected (in the same `BTreeMap` order) and aborted AFTER the pass — the abort
     // removes from `in_flight`, which must not happen under its own iteration borrow.
     let mut exhausted: Vec<EntityId> = Vec::new();
-    for (entity, _latched) in in_flight.0.iter() {
+    for entity in in_flight.0.keys() {
         let state = progress
             .0
             .get_mut(entity)
