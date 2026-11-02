@@ -16,11 +16,9 @@
 
 use std::collections::BTreeMap;
 
-use bevy::light::{AtmosphereEnvironmentMapLight, SunDisk};
-use bevy::pbr::{
-    Atmosphere, AtmosphereBelow, AtmosphereMode, AtmosphereSettings, Falloff, PhaseFunction,
-    ScatteringMedium, ScatteringTerm,
-};
+use bevy::light::atmosphere::{Falloff, PhaseFunction, ScatteringMedium, ScatteringTerm};
+use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, SunDisk};
+use bevy::pbr::{AtmosphereBelow, AtmosphereMode, AtmosphereSettings};
 use bevy::prelude::*;
 use vd_client::sky as laws;
 use vd_core::glam::DVec3;
@@ -45,7 +43,7 @@ const SKY_ENV_PX_ENV: &str = "VD_SKY_ENV_PX";
 /// wide at both; 128 is not taken while the water's reflection is unjudged in a picture.
 const ENV_MAP_PX: u32 = 256;
 /// ★ THE AIR'S MARCH, STEPS A PIXEL (ruling B126, 2026-10-23; the engine's own default is 16): the sky pass and the air's
-/// once-a-pixel march (`sky_air.wgsl`) integrate each pixel's air in this many steps. MEASURED on the window's path at a
+/// once-a-pixel march (`sky_air.wesl`) integrate each pixel's air in this many steps. MEASURED on the window's path at a
 /// full Retina screen (3194 × 1791 display, the 0.67 scale, this M4): the sky pass 5.95 ms at 16 steps, 4.33 at 12, 2.96 at
 /// 8; at 8 the upper sky stands 5–7 levels darker (the march's own error over the air's whole height), the hazed ground
 /// about one level. The owner, on the pictures side by side: *"I don't see the difference, so keep most performant"*.
@@ -372,27 +370,31 @@ fn pick(bodies: &[SkyBody], hold: Option<u64>) -> Option<(&SkyBody, laws::SkyTer
     })
 }
 
-/// The picture's cameras with whatever air they hold: the atmosphere and its settings, if any.
-type SkyCameras<'w, 's> = Query<
-    'w,
-    's,
-    (
-        Entity,
-        Option<&'static mut Atmosphere>,
-        Option<&'static mut AtmosphereSettings>,
-    ),
-    With<super::FollowCam>,
->;
+/// The picture's cameras with whatever air settings they hold.
+type SkyCameras<'w, 's> =
+    Query<'w, 's, (Entity, Option<&'static mut AtmosphereSettings>), With<super::FollowCam>>;
+
+/// ★ THE ONE AIR ENTITY (the move to Bevy 0.20, UQ7 (a); retires the vendored first change): Bevy 0.20 places a planet's
+/// air by an `Atmosphere` ENTITY's transform at the planet's centre, and picks for each camera the atmosphere whose origin
+/// is NEAREST. The client keeps AT MOST ONE such entity — the body its own rule chose (the largest shell angle at the eye,
+/// [`pick`]) — so the engine's choice and ours cannot disagree (R21).
+#[derive(Component)]
+pub(crate) struct SkyAir;
+
+/// The one air entity, if it stands.
+type SkyAirs<'w, 's> = Query<'w, 's, (Entity, &'static mut Transform), With<SkyAir>>;
 
 /// THE SKY SYSTEM: after the terrain listed the bodies and placed the sun, put the chosen body's
 /// air on the picture's camera (or take it off), move its centre with the eye, size the sun disc,
 /// and state it all on the stamp.
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources and queries
 pub(crate) fn sync_sky(
     config: Res<SkyConfig>,
     mut terrain: ResMut<Terrain>,
     mut media: ResMut<SkyMedia>,
     mut assets: ResMut<Assets<ScatteringMedium>>,
     mut cams: SkyCameras,
+    mut airs: SkyAirs,
     mut commands: Commands,
     render_measure: Res<crate::measure::RenderMeasure>,
 ) {
@@ -401,14 +403,15 @@ pub(crate) fn sync_sky(
     }
     let chosen = pick(&terrain.sky_bodies, config.pick_hold).map(|(b, t)| (b.clone(), t));
     let Some((body, terms)) = chosen else {
-        for (cam, present, _) in &mut cams {
-            if present.is_some() {
-                commands.entity(cam).remove::<(
-                    Atmosphere,
-                    AtmosphereSettings,
-                    AtmosphereEnvironmentMapLight,
-                )>();
+        for (cam, settings) in &mut cams {
+            if settings.is_some() {
+                commands
+                    .entity(cam)
+                    .remove::<(AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
             }
+        }
+        for (air, _) in &airs {
+            commands.entity(air).despawn();
         }
         if let (Some(sun), Some(_)) = (terrain.sun, terrain.sun_disk.take()) {
             commands.entity(sun).remove::<SunDisk>();
@@ -442,23 +445,39 @@ pub(crate) fn sync_sky(
         AtmosphereSettings::default().aerial_view_lut_max_distance,
         |s| s.drawn_radius_m as f32,
     );
-    for (cam, present, settings) in &mut cams {
-        match (present, settings) {
-            // The same body's air: only its centre and the table's reach move with the eye.
-            (Some(mut atmosphere), Some(mut settings)) if same_body => {
-                atmosphere.planet_center = planet_center;
+    // The air entity: the same body's moves its centre with the eye; another body's (or none yet) is made anew, scale one.
+    let air_entity = airs.iter().next().map(|(e, _)| e);
+    match (air_entity, same_body) {
+        (Some(air), true) => {
+            if let Ok((_, mut transform)) = airs.get_mut(air) {
+                transform.translation = planet_center;
+            }
+        }
+        _ => {
+            for (air, _) in &airs {
+                commands.entity(air).despawn();
+            }
+            commands.spawn((
+                SkyAir,
+                Atmosphere {
+                    inner_radius: bottom,
+                    outer_radius: terms.top_radius_m as f32,
+                    ground_albedo: Vec3::splat(terms.ground_albedo as f32),
+                    medium: medium.clone(),
+                },
+                below_of(&terms.below),
+                Transform::from_translation(planet_center),
+            ));
+        }
+    }
+    for (cam, settings) in &mut cams {
+        match settings {
+            // The same body's air: only the table's reach moves with the eye (its centre moved above).
+            Some(mut settings) if same_body => {
                 settings.aerial_view_lut_max_distance = lut_far_m;
             }
             _ => {
                 commands.entity(cam).insert((
-                    Atmosphere {
-                        bottom_radius: bottom,
-                        top_radius: terms.top_radius_m as f32,
-                        ground_albedo: Vec3::splat(terms.ground_albedo as f32),
-                        medium: medium.clone(),
-                        planet_center,
-                        below: below_of(&terms.below),
-                    },
                     AtmosphereSettings {
                         rendering_method: if config.raymarched {
                             AtmosphereMode::Raymarched

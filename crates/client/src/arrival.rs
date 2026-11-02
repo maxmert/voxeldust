@@ -13,7 +13,7 @@
 //! ramp ends at its edge), so `1 − risen_{L+1}(d) = whole_L(d)`, and the start is
 //! `T − r · s_{L+1} · whole_L(d)` — every word of which the finer chunk already holds.
 //!
-//! This module is the rule the shaders run (`ladder_fade.wgsl`, the prepass, `probe.wgsl`), in
+//! This module is the rule the shaders run (`ladder_fade.wesl`, the prepass, `probe.wesl`), in
 //! `f64`, so its arms are unit tests: the clock the band table carries, the ramp's weight, and the
 //! placing of a vertex.
 //!
@@ -182,7 +182,7 @@ pub fn tag_ramps(tag: u32) -> bool {
 }
 
 /// ★ Whether a tag's chunk is NEW in the frame of clock `now`: it appeared in that very frame (the
-/// probe's new mark, `probe.wgsl`).
+/// probe's new mark, `probe.wesl`).
 #[must_use]
 pub fn appeared_at(tag: u32, now: u32) -> bool {
     tag_clock(tag) == now

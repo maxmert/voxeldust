@@ -1,6 +1,5 @@
 use crate::{
-    ExtractedAtmosphere, GpuLights, GpuScatteringMedium, LightMeta, ScatteringMedium,
-    ScatteringMediumSampler,
+    ExtractedAtmosphere, GpuLights, GpuScatteringMedium, LightMeta, ScatteringMediumSampler,
 };
 use bevy_asset::{load_embedded_asset, AssetId, Handle};
 use bevy_camera::{Camera, Camera3d};
@@ -16,6 +15,7 @@ use bevy_ecs::{
     world::{FromWorld, World},
 };
 use bevy_image::ToExtents;
+use bevy_light::atmosphere::ScatteringMedium;
 use bevy_math::{Affine3A, Mat4, UVec2, Vec3, Vec3A};
 use std::sync::{atomic::AtomicBool, Arc};
 use bevy_render::{
@@ -25,7 +25,7 @@ use bevy_render::{
     render_resource::{binding_types::*, *},
     renderer::{RenderDevice, RenderQueue},
     texture::{CachedTexture, TextureCache},
-    view::{ExtractedView, Msaa, ViewDepthTexture, ViewUniform, ViewUniforms},
+    view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewUniform, ViewUniforms},
 };
 use bevy_shader::Shader;
 use bevy_utils::default;
@@ -44,9 +44,8 @@ pub(crate) struct AtmosphereBindGroupLayouts {
 pub(crate) struct RenderSkyBindGroupLayouts {
     pub render_sky: BindGroupLayoutDescriptor,
     pub render_sky_msaa: BindGroupLayoutDescriptor,
-    /// VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's
-    /// compute layout (`sky_air.wgsl`): the sky's own bindings, the multisampled depth, and the two
-    /// textures it writes.
+    /// VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's compute layout
+    /// (`sky_air.wesl`): the sky's own bindings, the multisampled depth, and the two textures it writes.
     pub sky_air: BindGroupLayoutDescriptor,
     pub fullscreen_shader: FullscreenShader,
     pub fragment_shader: Handle<Shader>,
@@ -228,6 +227,8 @@ impl FromWorld for RenderSkyBindGroupLayouts {
             ),
         );
 
+        // VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's compute layout
+        // (`sky_air.wesl`): the sky's own bindings, the multisampled depth, and the two textures it writes.
         let sky_air = BindGroupLayoutDescriptor::new(
             "sky_air_bind_group_layout",
             &BindGroupLayoutEntries::with_indices(
@@ -249,17 +250,11 @@ impl FromWorld for RenderSkyBindGroupLayouts {
                     (13, texture_2d_multisampled(TextureSampleType::Depth)),
                     (
                         14,
-                        texture_storage_2d(
-                            TextureFormat::Rgba32Float,
-                            StorageTextureAccess::WriteOnly,
-                        ),
+                        texture_storage_2d(TextureFormat::Rgba32Float, StorageTextureAccess::WriteOnly),
                     ),
                     (
                         15,
-                        texture_storage_2d(
-                            TextureFormat::Rgba32Float,
-                            StorageTextureAccess::WriteOnly,
-                        ),
+                        texture_storage_2d(TextureFormat::Rgba32Float, StorageTextureAccess::WriteOnly),
                     ),
                 ),
             ),
@@ -270,7 +265,7 @@ impl FromWorld for RenderSkyBindGroupLayouts {
             render_sky_msaa,
             sky_air,
             fullscreen_shader: world.resource::<FullscreenShader>().clone(),
-            fragment_shader: load_embedded_asset!(world, "render_sky.wgsl"),
+            fragment_shader: load_embedded_asset!(world, "render_sky.wesl"),
         }
     }
 }
@@ -285,7 +280,7 @@ impl FromWorld for AtmosphereSampler {
         let sampler = render_device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
-            mipmap_filter: FilterMode::Nearest,
+            mipmap_filter: MipmapFilterMode::Nearest,
             ..Default::default()
         });
 
@@ -294,7 +289,8 @@ impl FromWorld for AtmosphereSampler {
 }
 
 #[derive(Resource)]
-pub(crate) struct AtmosphereLutPipelines {
+// VOXELDUST PATCH (the move to Bevy 0.20): public, as the pass systems that name it are.
+pub struct AtmosphereLutPipelines {
     pub transmittance_lut: CachedComputePipelineId,
     pub multiscattering_lut: CachedComputePipelineId,
     pub sky_view_lut: CachedComputePipelineId,
@@ -309,7 +305,7 @@ impl FromWorld for AtmosphereLutPipelines {
         let transmittance_lut = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some("transmittance_lut_pipeline".into()),
             layout: vec![layouts.transmittance_lut.clone()],
-            shader: load_embedded_asset!(world, "transmittance_lut.wgsl"),
+            shader: load_embedded_asset!(world, "transmittance_lut.wesl"),
             ..default()
         });
 
@@ -317,21 +313,21 @@ impl FromWorld for AtmosphereLutPipelines {
             pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 label: Some("multi_scattering_lut_pipeline".into()),
                 layout: vec![layouts.multiscattering_lut.clone()],
-                shader: load_embedded_asset!(world, "multiscattering_lut.wgsl"),
+                shader: load_embedded_asset!(world, "multiscattering_lut.wesl"),
                 ..default()
             });
 
         let sky_view_lut = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some("sky_view_lut_pipeline".into()),
             layout: vec![layouts.sky_view_lut.clone()],
-            shader: load_embedded_asset!(world, "sky_view_lut.wgsl"),
+            shader: load_embedded_asset!(world, "sky_view_lut.wesl"),
             ..default()
         });
 
         let aerial_view_lut = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some("aerial_view_lut_pipeline".into()),
             layout: vec![layouts.aerial_view_lut.clone()],
-            shader: load_embedded_asset!(world, "aerial_view_lut.wgsl"),
+            shader: load_embedded_asset!(world, "aerial_view_lut.wesl"),
             ..default()
         });
 
@@ -344,12 +340,10 @@ impl FromWorld for AtmosphereLutPipelines {
     }
 }
 
-#[derive(Component)]
-pub(crate) struct RenderSkyPipelineId(pub CachedRenderPipelineId);
-
 /// VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's pipeline.
 #[derive(Resource)]
-pub(crate) struct SkyAirPipeline(pub CachedComputePipelineId);
+// VOXELDUST PATCH (the move to Bevy 0.20): public, as the pass systems that name it are.
+pub struct SkyAirPipeline(pub CachedComputePipelineId);
 
 impl FromWorld for SkyAirPipeline {
     fn from_world(world: &mut World) -> Self {
@@ -359,12 +353,16 @@ impl FromWorld for SkyAirPipeline {
             pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 label: Some("sky_air_pipeline".into()),
                 layout: vec![layouts.sky_air.clone()],
-                shader: load_embedded_asset!(world, "sky_air.wgsl"),
+                shader: load_embedded_asset!(world, "sky_air.wesl"),
                 ..default()
             }),
         )
     }
 }
+
+#[derive(Component)]
+// VOXELDUST PATCH (the move to Bevy 0.20): public, as the pass systems that name it are.
+pub struct RenderSkyPipelineId(pub CachedRenderPipelineId);
 
 #[derive(Copy, Clone, Hash, PartialEq, Eq)]
 pub(crate) struct RenderSkyPipelineKey {
@@ -458,16 +456,15 @@ pub struct AtmosphereTextures {
     pub multiscattering_lut: CachedTexture,
     pub sky_view_lut: CachedTexture,
     pub aerial_view_lut: CachedTexture,
-    /// VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's
-    /// result for a multisampled view, the view's own size — (in-scattered light, mean distance)
-    /// and (transmittance, the pixel's class).
+    /// VOXELDUST PATCH (the air over a pixel marched once, 2026-09-24): the per-pixel march's result for a multisampled
+    /// view, the view's own size — (in-scattered light, mean distance) and (transmittance, the pixel's class).
     pub sky_air: Option<(CachedTexture, CachedTexture)>,
 }
 
-/// VOXELDUST PATCH (the air's still tables, 2026-10-24): the transmittance and the multiple-scattering
-/// tables read only the air's two radii, the ground's albedo, the medium's own two tables and their own
-/// sizes and samples — never the view, the sun or the planet's place — so each view keeps its own pair,
-/// built once for those words and again only when one of them changes. Upstream builds both every frame.
+/// VOXELDUST PATCH (the air's still tables, 2026-10-24): the transmittance and the multiple-scattering tables read only
+/// the air's two radii, the ground's albedo, the medium's own two tables and their own sizes and samples — never the
+/// view, the sun or the planet's place — so each view keeps its own pair, built once for those words and again only when
+/// one of them changes. Upstream builds both every frame.
 #[derive(Resource, Default)]
 pub struct AtmosphereStillLuts(pub EntityHashMap<StillLuts>);
 
@@ -479,7 +476,7 @@ pub struct StillLuts {
     pub built: Arc<AtomicBool>,
 }
 
-/// Every word the still tables read (`transmittance_lut.wgsl`, `multiscattering_lut.wgsl`).
+/// Every word the still tables read (`transmittance_lut.wesl`, `multiscattering_lut.wesl`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct StillKey {
     radii_bits: [u32; 2],
@@ -489,7 +486,7 @@ pub struct StillKey {
     multiscattering: (UVec2, u32, u32),
 }
 
-/// The view's flag the tables' node reads: once its still tables are recorded, it builds them no more.
+/// The view's flag the tables' pass reads: once its still tables are recorded, it builds them no more.
 #[derive(Component, Clone)]
 pub struct AtmosphereStillBuilt(pub Arc<AtomicBool>);
 
@@ -505,9 +502,9 @@ pub(super) fn prepare_atmosphere_textures(
         With<ExtractedAtmosphere>,
     >,
     render_device: Res<RenderDevice>,
+    mut texture_cache: ResMut<TextureCache>,
     gpu_media: Res<RenderAssets<GpuScatteringMedium>>,
     mut still: ResMut<AtmosphereStillLuts>,
-    mut texture_cache: ResMut<TextureCache>,
     mut commands: Commands,
 ) {
     // VOXELDUST PATCH (the air's still tables): a view gone takes its pair with it.
@@ -515,8 +512,8 @@ pub(super) fn prepare_atmosphere_textures(
     for (entity, lut_settings, atmosphere, msaa, camera) in &views {
         let key = StillKey {
             radii_bits: [
-                atmosphere.bottom_radius.to_bits(),
-                atmosphere.top_radius.to_bits(),
+                atmosphere.inner_radius.to_bits(),
+                atmosphere.outer_radius.to_bits(),
             ],
             albedo_bits: atmosphere.ground_albedo.to_array().map(f32::to_bits),
             medium: gpu_media
@@ -647,10 +644,9 @@ struct ScatteringMediumMissingError(AssetId<ScatteringMedium>);
 pub struct GpuAtmosphere {
     //TODO: rename to Planet later?
     pub ground_albedo: Vec3,
-    pub bottom_radius: f32,
-    pub top_radius: f32,
-    /// VOXELDUST PATCH (planet centre): the planet's centre in the camera's world, in metres.
-    pub planet_center: Vec3,
+    pub inner_radius: f32,
+    pub outer_radius: f32,
+    pub world_to_atmosphere: Mat4,
     /// VOXELDUST PATCH (the air under its ground): [`super::AtmosphereBelow`], flat.
     pub below_scattering: Vec3,
     pub below_scale_height: f32,
@@ -665,9 +661,9 @@ pub fn prepare_atmosphere_uniforms(
     for (entity, atmosphere) in atmospheres {
         commands.entity(entity).insert(GpuAtmosphere {
             ground_albedo: atmosphere.ground_albedo,
-            bottom_radius: atmosphere.bottom_radius,
-            top_radius: atmosphere.top_radius,
-            planet_center: atmosphere.planet_center,
+            inner_radius: atmosphere.inner_radius,
+            outer_radius: atmosphere.outer_radius,
+            world_to_atmosphere: atmosphere.world_to_atmosphere,
             below_scattering: atmosphere.below.scattering,
             below_scale_height: atmosphere.below.scale_height,
             below_extinction: atmosphere.below.extinction,
@@ -689,9 +685,16 @@ impl AtmosphereTransforms {
     }
 }
 
+/// Transforms between world space and atmosphere space.
+///
+/// Up is the local planet surface normal, so the horizon stays along the x-z
+/// plane for horizon-detail parameterization. Back is chosen from a constant
+/// world-horizontal direction such as `Vec3A::NEG_Z`, then projected orthogonal
+/// to up. It may drift slightly from world-horizontal but stays camera-independent.
 #[derive(ShaderType)]
 pub struct AtmosphereTransform {
     world_from_atmosphere: Mat4,
+    atmosphere_from_world: Mat4,
 }
 
 #[derive(Component)]
@@ -708,13 +711,8 @@ impl AtmosphereTransformsOffset {
 
 pub(super) fn prepare_atmosphere_transforms(
     views: Query<
-        (
-            Entity,
-            &ExtractedView,
-            &ExtractedAtmosphere,
-            &GpuAtmosphereSettings,
-        ),
-        With<Camera3d>,
+        (Entity, &ExtractedView, &GpuAtmosphere),
+        (With<ExtractedAtmosphere>, With<Camera3d>),
     >,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
@@ -730,54 +728,56 @@ pub(super) fn prepare_atmosphere_transforms(
         return;
     };
 
-    for (entity, view, atmosphere, settings) in &views {
-        let world_from_view = view.world_from_view.affine();
-        let camera_z = world_from_view.matrix3.z_axis;
-        let camera_y = world_from_view.matrix3.y_axis;
-        // VOXELDUST PATCH (planet centre): the local up is the direction from the stated planet
-        // centre to the eye, never the world's Y. Upstream's `Vec3A::Y` is this expression with the
-        // centre fixed at (0, -bottom_radius, 0) under the origin.
-        let eye_m = world_from_view.translation * settings.scene_units_to_m;
-        let atmo_y = (eye_m - Vec3A::from(atmosphere.planet_center))
-            .try_normalize()
-            .unwrap_or(Vec3A::Y);
-        let reject = |v: Vec3A| v - atmo_y * v.dot(atmo_y);
-        // VOXELDUST PATCH (the eye straight over its ground, 2026-10-31): the longer of the two rejections, upstream's
-        // camera back axis while it is the longer (every view within 45° of the horizontal: the frame as upstream's) and
-        // the camera's up axis past it. Upstream's fallback took the back axis's rejection whenever it normalised, and for
-        // a camera looking straight down (the 1 500 km stand: 1e-6° off the nadir) that rejection is the 32-bit rounding,
-        // a skewed frame; the longer one is at least 1/√2, so the frame is orthonormal at every view — and every reader
-        // takes it from here (`direction_world_to_atmosphere`).
-        let (from_back, from_up) = (reject(camera_z), reject(camera_y));
-        let atmo_z = if from_back.length_squared() >= from_up.length_squared() {
-            from_back
-        } else {
-            from_up
-        }
-        .normalize();
-        let atmo_x = atmo_y.cross(atmo_z).normalize();
-        let world_from_atmosphere =
-            Affine3A::from_cols(atmo_x, atmo_y, atmo_z, world_from_view.translation);
+    for (entity, view, gpu_atmosphere) in &views {
+        // Camera position in atmosphere space
+        let cam_world = view.world_from_view.translation();
+        let cam_pos = Vec3A::from(
+            gpu_atmosphere
+                .world_to_atmosphere
+                .transform_point3(cam_world),
+        );
 
-        let world_from_atmosphere = Mat4::from(world_from_atmosphere);
+        // Up is the local planet surface normal.
+        let atmo_y = cam_pos.try_normalize().unwrap_or(Vec3A::Y);
+
+        // World-horizontal reference for back, projected orthogonal to atmo_y.
+        let world_ref = Vec3A::NEG_Z;
+        let ref_horizontal = world_ref - atmo_y * atmo_y.dot(world_ref);
+        let atmo_z = ref_horizontal.try_normalize().unwrap_or_else(|| {
+            // `NEG_Z` is degenerate at the poles of a Z-up world.
+            let fallback_ref = Vec3A::NEG_Y;
+            (fallback_ref - atmo_y * atmo_y.dot(fallback_ref)).normalize()
+        });
+        let atmo_x = atmo_y.cross(atmo_z).normalize();
+
+        let world_from_atmosphere = Mat4::from(Affine3A::from_cols(
+            atmo_x,
+            atmo_y,
+            atmo_z,
+            view.world_from_view.translation_vec3a(),
+        ));
+        // The shader only uses the upper-left 3x3 block, where transpose equals inverse for
+        // orthonormal matrices and is cheaper than computing the full inverse.
+        let atmosphere_from_world = world_from_atmosphere.transpose();
 
         commands.entity(entity).insert(AtmosphereTransformsOffset {
             index: writer.write(&AtmosphereTransform {
                 world_from_atmosphere,
+                atmosphere_from_world,
             }),
         });
     }
 }
 
 #[derive(Component)]
-pub(crate) struct AtmosphereBindGroups {
+// VOXELDUST PATCH (the move to Bevy 0.20): public, as the pass systems that name it are.
+pub struct AtmosphereBindGroups {
     pub transmittance_lut: BindGroup,
     pub multiscattering_lut: BindGroup,
     pub sky_view_lut: BindGroup,
     pub aerial_view_lut: BindGroup,
     pub render_sky: BindGroup,
-    /// VOXELDUST PATCH (the air over a pixel marched once): the per-pixel march's bind group, for a
-    /// multisampled view.
+    /// VOXELDUST PATCH (the air over a pixel marched once): the per-pixel march's bind group, for a multisampled view.
     pub sky_air: Option<BindGroup>,
 }
 
@@ -803,7 +803,7 @@ pub(super) fn prepare_atmosphere_bind_groups(
             Entity,
             &ExtractedAtmosphere,
             &AtmosphereTextures,
-            &ViewDepthTexture,
+            &ViewDepthStencilTexture,
             &Msaa,
         ),
         (With<Camera3d>, With<ExtractedAtmosphere>),
@@ -850,6 +850,13 @@ pub(super) fn prepare_atmosphere_bind_groups(
         .ok_or(AtmosphereBindGroupError::LightUniforms)?;
 
     for (entity, atmosphere, textures, view_depth_texture, msaa) in &views {
+        let Some(depth_view) = view_depth_texture
+            .attachment
+            .depth_stencil_views()
+            .depth_only_view()
+        else {
+            continue;
+        };
         let gpu_medium = gpu_media
             .get(atmosphere.medium)
             .ok_or(ScatteringMediumMissingError(atmosphere.medium))?;
@@ -934,9 +941,9 @@ pub(super) fn prepare_atmosphere_bind_groups(
             )),
         );
 
-        // VOXELDUST PATCH (the air over a pixel marched once): a multisampled view's sky pass reads
-        // the per-pixel march's result, and the march writes it; a multisampled view whose result
-        // textures are not made yet (its first frame) draws no sky rather than a wrong one.
+        // VOXELDUST PATCH (the air over a pixel marched once): a multisampled view's sky pass reads the per-pixel
+        // march's result, and the march writes it; a multisampled view whose result textures are not made yet (its first
+        // frame) draws no sky rather than a wrong one.
         let (render_sky, sky_air) = if *msaa == Msaa::Off {
             let render_sky = render_device.create_bind_group(
                 "render_sky_bind_group",
@@ -959,7 +966,7 @@ pub(super) fn prepare_atmosphere_bind_groups(
                     (11, &textures.aerial_view_lut.default_view),
                     (12, &**atmosphere_sampler),
                     // view depth texture
-                    (13, view_depth_texture.view()),
+                    (13, depth_view),
                 )),
             );
             (render_sky, None)
@@ -967,10 +974,8 @@ pub(super) fn prepare_atmosphere_bind_groups(
             let Some((air_light, air_transmittance)) = textures.sky_air.as_ref() else {
                 continue;
             };
-            let render_sky = render_device.create_bind_group(
-                "render_sky_bind_group",
-                &pipeline_cache.get_bind_group_layout(&render_sky_layouts.render_sky_msaa),
-                &BindGroupEntries::with_indices((
+            let entries = || {
+                BindGroupEntries::with_indices((
                     (0, atmosphere_binding.clone()),
                     (1, settings_binding.clone()),
                     (2, transforms_binding.clone()),
@@ -984,32 +989,20 @@ pub(super) fn prepare_atmosphere_bind_groups(
                     (10, &textures.sky_view_lut.default_view),
                     (11, &textures.aerial_view_lut.default_view),
                     (12, &**atmosphere_sampler),
-                    (13, view_depth_texture.view()),
+                    (13, depth_view),
                     (14, &air_light.default_view),
                     (15, &air_transmittance.default_view),
-                )),
+                ))
+            };
+            let render_sky = render_device.create_bind_group(
+                "render_sky_bind_group",
+                &pipeline_cache.get_bind_group_layout(&render_sky_layouts.render_sky_msaa),
+                &entries(),
             );
             let sky_air = render_device.create_bind_group(
                 "sky_air_bind_group",
                 &pipeline_cache.get_bind_group_layout(&render_sky_layouts.sky_air),
-                &BindGroupEntries::with_indices((
-                    (0, atmosphere_binding.clone()),
-                    (1, settings_binding.clone()),
-                    (2, transforms_binding.clone()),
-                    (3, view_binding.clone()),
-                    (4, lights_binding.clone()),
-                    (5, &gpu_medium.density_lut_view),
-                    (6, &gpu_medium.scattering_lut_view),
-                    (7, medium_sampler.sampler()),
-                    (8, &textures.transmittance_lut.default_view),
-                    (9, &textures.multiscattering_lut.default_view),
-                    (10, &textures.sky_view_lut.default_view),
-                    (11, &textures.aerial_view_lut.default_view),
-                    (12, &**atmosphere_sampler),
-                    (13, view_depth_texture.view()),
-                    (14, &air_light.default_view),
-                    (15, &air_transmittance.default_view),
-                )),
+                &entries(),
             );
             (render_sky, Some(sky_air))
         };
@@ -1034,42 +1027,37 @@ pub(crate) struct AtmosphereData {
     pub settings: GpuAtmosphereSettings,
 }
 
-pub fn init_atmosphere_buffer(mut commands: Commands) {
-    commands.insert_resource(AtmosphereBuffer {
-        buffer: StorageBuffer::from(AtmosphereData {
-            atmosphere: GpuAtmosphere {
-                ground_albedo: Vec3::ZERO,
-                bottom_radius: 0.0,
-                top_radius: 0.0,
-                planet_center: Vec3::ZERO,
-                below_scattering: Vec3::ZERO,
-                below_scale_height: 1.0,
-                below_extinction: Vec3::ZERO,
-                below_floor_radius: 0.0,
-            },
-            settings: GpuAtmosphereSettings::default(),
-        }),
-    });
-}
-
-#[derive(Resource)]
+#[derive(Component)]
 pub struct AtmosphereBuffer {
     pub(crate) buffer: StorageBuffer<AtmosphereData>,
 }
 
-pub(crate) fn write_atmosphere_buffer(
+pub(crate) fn prepare_atmosphere_buffers(
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
-    atmosphere_entity: Query<(&GpuAtmosphere, &GpuAtmosphereSettings), With<Camera3d>>,
-    mut atmosphere_buffer: ResMut<AtmosphereBuffer>,
+    mut views: Query<
+        (
+            Entity,
+            &GpuAtmosphere,
+            &GpuAtmosphereSettings,
+            Option<&mut AtmosphereBuffer>,
+        ),
+        With<ExtractedAtmosphere>,
+    >,
+    mut commands: Commands,
 ) {
-    let Ok((atmosphere, settings)) = atmosphere_entity.single() else {
-        return;
-    };
-
-    atmosphere_buffer.buffer.set(AtmosphereData {
-        atmosphere: atmosphere.clone(),
-        settings: settings.clone(),
-    });
-    atmosphere_buffer.buffer.write_buffer(&device, &queue);
+    for (entity, atmosphere, settings, existing_buffer) in &mut views {
+        let data = AtmosphereData {
+            atmosphere: atmosphere.clone(),
+            settings: settings.clone(),
+        };
+        if let Some(mut atmosphere_buffer) = existing_buffer {
+            atmosphere_buffer.buffer.set(data);
+            atmosphere_buffer.buffer.write_buffer(&device, &queue);
+        } else {
+            let mut buffer = StorageBuffer::from(data);
+            buffer.write_buffer(&device, &queue);
+            commands.entity(entity).insert(AtmosphereBuffer { buffer });
+        }
+    }
 }

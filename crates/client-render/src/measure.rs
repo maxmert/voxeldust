@@ -45,9 +45,6 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::render_graph::{
-    Node, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel,
-};
 use bevy::render::render_resource::{Texture, TextureView};
 use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice};
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -241,6 +238,7 @@ impl RenderMeasure {
 /// ★ A CAMERA'S FIXED RENDER GRID (the capture, the design §12.1): its main passes draw exactly this
 /// top-left rectangle of its display-size targets, whatever the scale's rounding.
 #[derive(Component, Clone, Copy, bevy::render::extract_component::ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct RenderGrid(pub UVec2);
 
 /// ★ WHICH PREPASS the picture's camera draws (`VD_PREPASS`).
@@ -294,10 +292,19 @@ impl Plugin for RenderMeasurePlugin {
         };
         report_adapter(render_app.world().resource::<RenderAdapter>());
         if self.0.price_g2_targets {
-            render_app.insert_resource(G2Targets::default());
-            let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-            graph.add_node(PriceG2Label, PriceG2Node::default());
-            graph.add_node_edge(bevy::render::graph::CameraDriverLabel, PriceG2Label);
+            // Since Bevy 0.20: the targets sized with the resources, the clear a root system after the cameras.
+            render_app
+                .insert_resource(G2Targets::default())
+                .add_systems(
+                    bevy::render::Render,
+                    size_g2_targets.in_set(bevy::render::RenderSystems::PrepareResources),
+                )
+                .add_systems(
+                    bevy::render::renderer::RenderGraph,
+                    price_g2_targets
+                        .in_set(bevy::render::renderer::RenderGraphSystems::Render)
+                        .after(bevy::core_pipeline::schedule::camera_driver),
+                );
         }
     }
 }
@@ -307,7 +314,7 @@ impl Plugin for RenderMeasurePlugin {
 /// (`reconstruction::view_systems`).
 pub(crate) fn render_scale_system() -> ScheduleConfigs<ScheduleSystem> {
     apply_render_scale
-        .in_set(RenderSystems::ManageViews)
+        .in_set(RenderSystems::PrepareViews)
         .before(bevy::render::view::prepare_view_targets)
 }
 
@@ -381,9 +388,6 @@ fn report_adapter(adapter: &RenderAdapter) {
     );
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct PriceG2Label;
-
 /// The four textures of the pricing pass, made at the display size and made again when it changes.
 #[derive(Resource, Default)]
 struct G2Targets {
@@ -396,108 +400,95 @@ struct G2Targets {
 /// light pass's id (R8Uint), the prepass depth copy (Depth16Unorm) and the motion (Rg16Float): 23
 /// bytes a pixel — with its viewport at the drawn rectangle, as the engine's passes set theirs. The
 /// GPU clock reads the difference with and without it.
-#[derive(Default)]
-struct PriceG2Node {
-    views: Option<
-        QueryState<(
-            &'static ExtractedCamera,
-            Option<&'static MainPassResolutionOverride>,
-        )>,
-    >,
+/// The first picture camera's drawn rectangle and display size.
+type G2Views<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ExtractedCamera,
+        Option<&'static MainPassResolutionOverride>,
+    ),
+>;
+
+/// The targets follow the display size of the first picture camera.
+fn size_g2_targets(views: G2Views, device: Res<RenderDevice>, mut targets: ResMut<G2Targets>) {
+    let size = views
+        .iter()
+        .filter(|(c, _)| c.order >= 0)
+        .find_map(|(c, _)| c.physical_target_size);
+    let Some(size) = size else {
+        return;
+    };
+    if targets.size == size {
+        return;
+    }
+    let make = |format: wgpu::TextureFormat| {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vd_price_g2"),
+            size: wgpu::Extent3d {
+                width: size.x,
+                height: size.y,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    };
+    let textures = vec![
+        make(wgpu::TextureFormat::Rgba32Uint),
+        make(wgpu::TextureFormat::R8Uint),
+        make(wgpu::TextureFormat::Rg16Float),
+        make(wgpu::TextureFormat::Depth16Unorm),
+    ];
+    *targets = G2Targets { size, textures };
 }
 
-impl Node for PriceG2Node {
-    fn update(&mut self, world: &mut World) {
-        let views = self.views.get_or_insert_with(|| QueryState::new(world));
-        views.update_archetypes(world);
-        // The display size of the first picture camera: the textures follow it.
-        let size = views
-            .iter_manual(world)
-            .filter(|(c, _)| c.order >= 0)
-            .find_map(|(c, _)| c.physical_target_size);
-        let Some(size) = size else {
-            return;
-        };
-        if world.resource::<G2Targets>().size == size {
-            return;
-        }
-        let device = world.resource::<RenderDevice>().clone();
-        let make = |format: wgpu::TextureFormat| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("vd_price_g2"),
-                size: wgpu::Extent3d {
-                    width: size.x,
-                    height: size.y,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            (texture, view)
-        };
-        let textures = vec![
-            make(wgpu::TextureFormat::Rgba32Uint),
-            make(wgpu::TextureFormat::R8Uint),
-            make(wgpu::TextureFormat::Rg16Float),
-            make(wgpu::TextureFormat::Depth16Unorm),
-        ];
-        *world.resource_mut::<G2Targets>() = G2Targets { size, textures };
+/// The clear of the four targets, after the cameras, at the drawn rectangle.
+fn price_g2_targets(views: G2Views, targets: Res<G2Targets>, mut ctx: RenderContext) {
+    let [words, id, motion, depth] = targets.textures.as_slice() else {
+        return;
+    };
+    // The drawn rectangle: the override's size where one is set, else the whole target.
+    let rect = views
+        .iter()
+        .filter(|(c, _)| c.order >= 0)
+        .find_map(|(c, o)| o.map(|o| **o).or(c.physical_target_size));
+    fn colour(view: &TextureView) -> Option<wgpu::RenderPassColorAttachment<'_>> {
+        Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })
     }
-
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        world: &'w World,
-    ) -> Result<(), NodeRunError> {
-        let targets = world.resource::<G2Targets>();
-        let [words, id, motion, depth] = targets.textures.as_slice() else {
-            return Ok(());
-        };
-        // The drawn rectangle: the override's size where one is set, else the whole target.
-        let rect = self.views.as_ref().and_then(|views| {
-            views
-                .iter_manual(world)
-                .filter(|(c, _)| c.order >= 0)
-                .find_map(|(c, o)| o.map(|o| **o).or(c.physical_target_size))
-        });
-        let colour = |view: &'w TextureView| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+    let mut pass = ctx
+        .command_encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("vd_price_g2_targets"),
+            color_attachments: &[colour(&words.1), colour(&id.1), colour(&motion.1)],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth.1,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
                     store: wgpu::StoreOp::Store,
-                },
-            })
-        };
-        let mut pass =
-            render_context
-                .command_encoder()
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("vd_price_g2_targets"),
-                    color_attachments: &[colour(&words.1), colour(&id.1), colour(&motion.1)],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth.1,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-        if let Some(rect) = rect {
-            pass.set_viewport(0.0, 0.0, rect.x as f32, rect.y as f32, 0.0, 1.0);
-        }
-        drop(pass);
-        Ok(())
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    if let Some(rect) = rect {
+        pass.set_viewport(0.0, 0.0, rect.x as f32, rect.y as f32, 0.0, 1.0);
     }
+    drop(pass);
 }

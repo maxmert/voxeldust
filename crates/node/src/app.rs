@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::{Resource, Schedule, World};
-use bevy_ecs::schedule::{ExecutorKind, SystemKey};
+use bevy_ecs::schedule::SystemKey;
 use vd_core::{NodeId, TickId};
 use vd_sim::capability::NodeKind;
 use vd_sim::io::{Bytes, Durability, Inbound, MsgClass, Reliability, SendError, Transport};
@@ -105,8 +105,7 @@ pub fn build_app<T: Transport>(cfg: NodeConfig, transport: T) -> ShardNode<T> {
         kind: cfg.kind,
     });
 
-    let mut schedule = Schedule::default();
-    schedule.set_executor_kind(ExecutorKind::SingleThreaded);
+    let schedule = vd_sim::schedule::tick_schedule();
 
     ShardNode {
         world,
@@ -215,7 +214,7 @@ impl<T: Transport> ShardNode<T> {
 /// record lists the two in that order and names the pair as a conflict, so a swap on Bevy 0.20 is a changed line.
 pub fn order_record(world: &mut World, schedule: &mut Schedule) -> String {
     match schedule.initialize(world) {
-        Ok(()) => order_lines(schedule),
+        Ok(_) => order_lines(schedule),
         Err(e) => format!("error {e}\n"),
     }
 }
@@ -541,7 +540,7 @@ fn shed_over_cap(
 #[cfg(test)]
 mod order_record_tests {
     use super::order_record;
-    use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Resource, Schedule, World};
+    use bevy_ecs::prelude::{IntoScheduleConfigs, Res, ResMut, Resource, World};
 
     #[derive(Resource, Default)]
     struct Count(u32);
@@ -561,7 +560,7 @@ mod order_record_tests {
     fn the_record_lists_the_run_order_and_the_unordered_conflicts() {
         let mut world = World::new();
         world.init_resource::<Count>();
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         schedule.add_systems((first, second.after(first), third));
         let record = order_record(&mut world, &mut schedule);
         let lines: Vec<&str> = record.lines().collect();
@@ -579,7 +578,7 @@ mod order_record_tests {
     fn a_schedule_that_cannot_build_records_its_error() {
         let mut world = World::new();
         world.init_resource::<Count>();
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         schedule.add_systems((first.after(second), second.after(first)));
         let record = order_record(&mut world, &mut schedule);
         assert_eq!(&record[..6], "error ");

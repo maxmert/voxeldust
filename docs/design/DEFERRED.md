@@ -13101,8 +13101,7 @@ binaries kept (`target/bench-bin/*-b0`) as the frame's "before". 🟩 UP1: Rust 
 `rust-version`, both Dockerfiles, the legs' script; ten lint findings of the new clippy cured, none moving a result; the
 pictures within the run-to-run spread of a control re-run of the "before" binaries). 🟩 UP2: glam pinned `=0.33.12`; the
 ephemeris pin bit for bit; vd-core, vd-physics, vd-client-harness and vd-client unit tests green.
-🟥 THE GLAM GLUE (interim): `crates/client-render/src/glue.rs` hands our glam 0.33 values to Bevy 0.18's glam 0.30 through
-their float arrays at 13 places; it is DELETED when the window moves to Bevy 0.20 (one glam again).
+🟩 THE GLAM GLUE DELETED (2026-11-02): the window on Bevy 0.20 — one glam again.
 REGISTERED: four files (`terrain/src/fine/l1.rs`, `fine/l2.rs`, `sim/src/stub.rs`, `core/src/lib.rs`) differ from `cargo fmt`
 under both 1.94.1 and 1.97.1 — older drift, not the toolchain's; `just fmt-check` reads them red (`bins/src/fine_source.rs` and
 `bins/src/lib.rs` were formatted in UP3, rustfmt reaching them through their crate root). The frame readings of a single capture are not a baseline (one stand read 53 and 226 ms on two runs; the
@@ -13126,6 +13125,26 @@ the matrix's own near), REGISTERED, its cure its own change with pairs. G-LAYOUT
 reading (the pipeline meter counts the FAILED pipelines, `pipelines_failed` on the stamp's frame-cost row — nought on every
 stand after the move). OWED from UP3, MOVED TO THE WINDOW'S PHASE (they read a flight or an in-process render):
 G-CAPTURE-SAME-FRAME on the turning leg, the dither's GPU canary.
-OWED: the shards on `bevy_ecs` 0.20, the window on Bevy 0.20 (WESL, the render graph as
-systems, wgpu 30, egui 0.36, the sky patch re-based), UP9 (the pairs, the frame by the frame rule with the kept binaries, the
-owner's window look), the suite and coverage at the end on the owner's word.
+🟩 THE SHARDS ON `bevy_ecs` 0.20.1 (2026-11-02): one schedule constructor (`vd_sim::schedule::tick_schedule`); the order
+record IDENTICAL to 0.18's on the three servers; the four server crates' unit tests green; three stands inside the
+capture's spread.
+🟨 THE WINDOW ON BEVY 0.20.1 (2026-11-02, committed on the owner's word, not yet closed): `bevy` 0.20, `bevy_egui` 0.43,
+wgpu 30; the vendored `bevy_pbr` RE-BASED onto 0.20.1 (`vendor/bevy_pbr/PATCH.md`: changes 2–7, the cloud shadow at bindings
+39–40, the still tables, the map refresh, the deferred light's rectangle kept; 1, 8, 9 and the material hunk retired to
+upstream; NEW: a view's own environment map filtered right after its drawing — upstream 0.20 filtered it a frame late and,
+under the refresh, never); every render-graph node a system (the reconstruction, the points, the render picture, the motion
+copy, the measurement, the capture's copy, the GPU clock, the clouds' three passes); T3's forward prepass RETIRED (0.20's
+prepass draws the forward phases on a deferred camera); the 18 shaders WESL — the conversion CHECKED EXACT (every def
+combination, 20 535, the same as naga_oil's text; a flipped condition caught); the compositing space stated linear (0.18's
+only kind). FOUND BY THE MOVE: on wgpu 30 the M4 offers no timestamps inside encoders (the extra ask ended the client at its
+start; the adapter's own features suffice); naga 30 asks integer outputs flat; 0.20's `init_gpu_resource` runs unordered
+(the sky-air pipeline now after its layouts); ★ 0.20's previous-view `clip_from_world` CARRIES LAST FRAME'S JITTER — our
+motion reads `unjittered_clip_from_world`, as the engine's prepass; ★ the depth canary went red: 0.20 ignores an
+axis-aligned near plane at any distance, so the picture's depth is now the derived near's `near/z` (the premise
+`depth_planes` stated; the 0.18 mismatch above cured by the engine; the pairs judge it). `cargo check` and clippy clean;
+the renderer's unit tests 42/42. ★ A FLAT FILL in the deferred stand's valleys (the clouds' resolve) seen in two runs,
+absent in every later one — UNMEASURED cause, watched. OWED: the ten pairs against `before_b0` with the control spread
+(B71), the frame by the frame rule against the kept binaries, the client's order record (G-ORDER-RECORD), G-CAPTURE-SAME-FRAME,
+the dither canary, the picture under `VD_TEMPORAL=0` at a render scale (it fills the top-left only — 0.18 to compare), the GPU
+clock's per-pass names (one stamp per stage of the camera's schedule today), the client binary's size (106 MB against 86 MB),
+the owner's window look and the checklist flight, the suite and coverage at the end on the owner's word.

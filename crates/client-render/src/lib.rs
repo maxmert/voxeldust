@@ -35,22 +35,22 @@ fn render_diag() -> bool {
 /// ★ THE CAPTURE'S PICTURE FORMAT, STATED (the move to Bevy 0.20, UP3 item 8): what `TextureFormat::bevy_default()`
 /// returns on Bevy 0.18 — 8-bit sRGB RGBA, the bytes the readback and every picture gate read — written down so a newer
 /// Bevy cannot change the captured bytes' meaning in silence.
-const CAPTURE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+pub(crate) const CAPTURE_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
-/// The render plugin, with the GPU timestamp features only under the diagnostics switch (D8-8's
-/// frame anatomy when it is on) or the GPU clock's (`gpu_clock`).
+/// The render plugin. The GPU timestamps the diagnostics switch (D8-8's frame anatomy) and the GPU clock (`gpu_clock`)
+/// read come with every feature the adapter offers.
 fn timestamped_render_plugin() -> bevy::render::RenderPlugin {
-    let mut settings = bevy::render::settings::WgpuSettings {
+    let settings = bevy::render::settings::WgpuSettings {
         // ★ STATED, NOT INHERITED (the move to Bevy 0.20, UP3 item 7): every feature the adapter offers — so the GPU
         // recipe's 64-bit integers (`SHADER_INT64`, F7) never hang on a default; Bevy 0.18's own default written down
         // (it also reads `WGPU_SETTINGS_PRIO`, which this statement retires).
         priority: bevy::render::settings::WgpuSettingsPriority::Functionality,
+        // ★ NO FEATURE ASKED BEYOND THE ADAPTER'S (the move to Bevy 0.20): the timestamps were asked here on top, and
+        // MEASURED on wgpu 30 the M4 no longer offers `TIMESTAMP_QUERY_INSIDE_ENCODERS` — a feature asked and not offered
+        // ends the client at the device's creation. The clock stamps passes (`TIMESTAMP_QUERY`), which the adapter
+        // offers; without it the clock says so and stays off (`gpu_clock`'s `finish`).
         ..Default::default()
     };
-    if render_diag() || gpu_clock::gpu_clock() {
-        settings.features |=
-            wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    }
     bevy::render::RenderPlugin {
         render_creation: settings.into(),
         ..Default::default()
@@ -87,17 +87,14 @@ use std::time::Instant;
 
 use arc_swap::ArcSwap;
 use bevy::app::{AppExit, ScheduleRunnerPlugin};
-use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{CompositingSpace, RenderTarget};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::image::TextureFormatPixelInfo;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_graph::{
-    self, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel,
-};
 use bevy::render::render_resource::{
     Buffer, BufferDescriptor, BufferUsages, Extent3d, MapMode, PollType, TexelCopyBufferInfo,
     TexelCopyBufferLayout, TextureFormat, TextureUsages,
@@ -107,8 +104,8 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::{CursorGrabMode, CursorOptions, ExitCondition, PrimaryWindow};
 use bevy::winit::WinitPlugin;
 use bevy_egui::{
-    EguiContext, EguiContexts, EguiGlobalSettings, EguiMultipassSchedule, EguiPlugin,
-    EguiPrimaryContextPass, PrimaryEguiContext, egui,
+    EguiContext, EguiContexts, EguiGlobalSettings, EguiPlugin, EguiPrimaryContextPass,
+    EguiSchedule, PrimaryEguiContext, egui,
 };
 use crossbeam_channel::{Receiver, Sender};
 use vd_client::net::ClientPhase;
@@ -890,7 +887,7 @@ fn ground_vertex_layout(
             fragment.shader_defs.push(SURFACE_SHADER_DEF.into());
         }
         // ★ THE COLOUR GOES OUT ONLY WHERE IT IS READ (the speed step, part ten): a piece that paints from its detail map
-        // sends no colour (its snow word rides the tangent's fourth slot, `ladder_fade.wgsl`); the others paint from it.
+        // sends no colour (its snow word rides the tangent's fourth slot, `ladder_fade.wesl`); the others paint from it.
         if !layout.0.contains(ATTRIBUTE_DETAIL) {
             descriptor.vertex.shader_defs.push("VERTEX_COLORS".into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -971,7 +968,7 @@ pub(crate) struct StarSkyParams {
     tan_half_fov: f32,
     viewport_h_px: f32,
     /// Where the sky sits in depth (m) — just inside the camera's own far plane. The star's true
-    /// direction is kept; only this depth slot is fixed. See `star_sky.wgsl`.
+    /// direction is kept; only this depth slot is fixed. See `star_sky.wesl`.
     sky_radius_m: f32,
     /// ★ THE POINT-SOURCE LAW'S NUMBERS, from Tier-A's `StarTuning` — never typed here. The law lives
     /// in `vd_client::realm_scene::star_draw`, where it is unit-tested; the shader transliterates it.
@@ -986,10 +983,10 @@ pub(crate) struct StarSkyParams {
 
 impl Material for StarSkyMaterial {
     fn vertex_shader() -> ShaderRef {
-        "embedded://vd_client_render/star_sky.wgsl".into()
+        "embedded://vd_client_render/star_sky.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://vd_client_render/star_sky.wgsl".into()
+        "embedded://vd_client_render/star_sky.wesl".into()
     }
     /// ★ ADDITIVE, BECAUSE LIGHT ADDS (2026-08-29). This was `Blend`, where a nearer sprite REPLACES
     /// what is behind it — so two stars along one line of sight showed only the nearer, and a dense
@@ -1039,7 +1036,7 @@ impl Material for StarSkyMaterial {
             }
         }
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = false;
+            depth.depth_write_enabled = Some(false);
         }
         Ok(())
     }
@@ -1162,8 +1159,6 @@ struct RenderEye {
 mod canaries;
 mod clouds;
 mod detail;
-mod forward_prepass;
-mod glue;
 pub mod gpu_check;
 mod gpu_clock;
 mod measure;
@@ -1191,8 +1186,8 @@ struct StarSkyShaderPlugin;
 impl Plugin for StarSkyShaderPlugin {
     fn build(&self, app: &mut App) {
         // The law's one module, importable by the star material and by the points pass (T2).
-        bevy::shader::load_shader_library!(app, "star_law.wgsl");
-        bevy::asset::embedded_asset!(app, "star_sky.wgsl");
+        bevy::shader::load_shader_library!(app, "star_law.wesl");
+        bevy::asset::embedded_asset!(app, "star_sky.wesl");
     }
 }
 
@@ -1248,14 +1243,14 @@ impl ProbeMaterial {
 /// ★ THE CROSSFADE (slice 8 step 3; ruling V14 D8-2, §5): the ground's own lit material, extended
 /// with the GEOMORPH that slides a rung's vertices onto the next coarser surface across its
 /// fade-out band, THE SINK that drops them under the next finer rung across its fade-in band
-/// (`ladder_fade.wgsl`, the vertex stage; each vertex carries its metre to the coarser surface,
+/// (`ladder_fade.wesl`, the vertex stage; each vertex carries its metre to the coarser surface,
 /// `ATTRIBUTE_MORPH`, and the rung's sink rides the uniform), and THE FAR EDGE where a rung ends (the
 /// fragment stage). One material per rung. ★ THE BANDS ARE NOT THE MATERIAL'S (the far-water
 /// design §10, slice R1a): every material of a realm binds that realm's ONE band table, which the
 /// renderer writes every frame (the Tier-A `band_table`), and holds only its row — so a moving
 /// horizon rewrites a buffer and never a material. A `StandardMaterial` extension: the light, the
 /// shadow and the paint are the engine's own; the shadow pass runs the same morph and sink
-/// (`ladder_fade_prepass.wgsl`), so the shadows fall from the surface the picture shows.
+/// (`ladder_fade_prepass.wesl`), so the shadows fall from the surface the picture shows.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 #[bind_group_data(LadderFadeKey)]
 pub(crate) struct LadderFade {
@@ -1374,24 +1369,24 @@ impl LadderFade {
 
 impl bevy::pbr::MaterialExtension for LadderFade {
     fn vertex_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade.wgsl".into()
+        "embedded://vd_client_render/ladder_fade.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade.wgsl".into()
+        "embedded://vd_client_render/ladder_fade.wesl".into()
     }
     fn prepass_vertex_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade_prepass.wgsl".into()
+        "embedded://vd_client_render/ladder_fade_prepass.wesl".into()
     }
     fn prepass_fragment_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade_prepass.wgsl".into()
+        "embedded://vd_client_render/ladder_fade_prepass.wesl".into()
     }
-    // ★ THE ONE GEOMETRY PASS (T3): the deferred prepass runs the picture's own stages (`ladder_fade.wgsl` under
+    // ★ THE ONE GEOMETRY PASS (T3): the deferred prepass runs the picture's own stages (`ladder_fade.wesl` under
     // `PREPASS_PIPELINE`), which also place the vertex in last frame and write the surface words.
     fn deferred_vertex_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade.wgsl".into()
+        "embedded://vd_client_render/ladder_fade.wesl".into()
     }
     fn deferred_fragment_shader() -> ShaderRef {
-        "embedded://vd_client_render/ladder_fade.wgsl".into()
+        "embedded://vd_client_render/ladder_fade.wesl".into()
     }
     fn specialize(
         _pipeline: &bevy::pbr::MaterialExtensionPipeline,
@@ -1421,8 +1416,8 @@ struct LadderFadeShaderPlugin;
 
 impl Plugin for LadderFadeShaderPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "ladder_fade.wgsl");
-        bevy::asset::embedded_asset!(app, "ladder_fade_prepass.wgsl");
+        bevy::asset::embedded_asset!(app, "ladder_fade.wesl");
+        bevy::asset::embedded_asset!(app, "ladder_fade_prepass.wesl");
         // ★ THE BAND TABLES (the far-water design §10, slice R1a): extracted after the frame's
         // main-world systems and written in the render world's prepare stage, so the bands and
         // the placements the picture draws are the same frame's.
@@ -1447,10 +1442,10 @@ impl Plugin for LadderFadeShaderPlugin {
 
 impl Material for ProbeMaterial {
     fn vertex_shader() -> ShaderRef {
-        "embedded://vd_client_render/probe.wgsl".into()
+        "embedded://vd_client_render/probe.wesl".into()
     }
     fn fragment_shader() -> ShaderRef {
-        "embedded://vd_client_render/probe.wgsl".into()
+        "embedded://vd_client_render/probe.wesl".into()
     }
     fn specialize(
         _pipeline: &MaterialPipeline,
@@ -1466,7 +1461,7 @@ struct ProbeShaderPlugin;
 
 impl Plugin for ProbeShaderPlugin {
     fn build(&self, app: &mut App) {
-        bevy::asset::embedded_asset!(app, "probe.wgsl");
+        bevy::asset::embedded_asset!(app, "probe.wesl");
     }
 }
 
@@ -1654,8 +1649,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             // T2: the reconstruction (it acts only on a camera the switch marks), then the points pass.
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
-            // T3: the forward materials' prepass on a camera with the deferred prepass.
-            forward_prepass::ForwardPrepassPlugin,
+            // (T3's forward prepass retired at Bevy 0.20: the engine's prepass draws the forward phases on a deferred camera.)
             // ★ The clouds' bench (ruling B131, slice C0), under `VD_CLOUDS=1`.
             clouds::CloudsPlugin,
         ))
@@ -1726,6 +1720,9 @@ fn setup_scene(
         // `Camera3d` requires — the eye's rule (B27) copies this dither.
         Tonemapping::TonyMcMapface,
         DebandDither::Enabled,
+        // ★ STATED (the move to Bevy 0.20): linear blending into the main texture, 0.18's only kind; 0.20's absent
+        // component means the same, its `Srgb` would give an LDR target gamma blending in a `Rgba8Unorm` texture.
+        CompositingSpace::Linear,
     ));
     // THE FULL-SCREEN BENCH (ruling B22 step 2): a measurement may state the samples a pixel. ★ STATED, NOT INHERITED
     // (the move to Bevy 0.20, UP3 item 5): otherwise four, Bevy 0.18's own default written down, so a newer Bevy cannot
@@ -1768,10 +1765,7 @@ fn setup_scene(
     // on for a run, alongside the HDR pass it needs — no rebuild, no code change, and off again by
     // unsetting it.
     if std::env::var("VD_STAR_BLOOM").is_ok_and(|v| v == "1") {
-        cam.insert((
-            bevy::post_process::bloom::Bloom::NATURAL,
-            bevy::render::view::Hdr,
-        ));
+        cam.insert((bevy::post_process::bloom::Bloom::NATURAL, bevy::camera::Hdr));
         tracing::info!("VD_STAR_BLOOM=1 — bloom and HDR enabled for this run");
     }
     // ★ THE SKY NEEDS HDR (slice 8s, design §4.8): the atmosphere component requires it, and the
@@ -1784,7 +1778,7 @@ fn setup_scene(
         // limb. SMAA in its place blended a third of the columns; the cure is in the vendored
         // pass itself, which now composites PER SAMPLE (`vendor/bevy_pbr/PATCH.md`), so the
         // engine's multisampling is the anti-alias again, as before the sky.
-        cam.insert(bevy::render::view::Hdr);
+        cam.insert(bevy::camera::Hdr);
         // The bloom stays on unless the full-screen bench prices it by its absence.
         if measure.bloom {
             cam.insert(bevy::post_process::bloom::Bloom::NATURAL);
@@ -1824,7 +1818,7 @@ fn place_reference_scaffold(
 ) {
     for (anchor, mut transform) in &mut scaffold {
         transform.translation =
-            glue::vec3(vd_client_harness::camera::eye_relative(anchor.0, render_eye.eye).as_vec3());
+            vd_client_harness::camera::eye_relative(anchor.0, render_eye.eye).as_vec3();
     }
 }
 
@@ -1903,7 +1897,7 @@ fn setup_world(
     // sun the moment a star lights a drawn ground (`terrain::sync_terrain`).
     commands.spawn((
         DirectionalLight {
-            shadows_enabled: false,
+            shadow_maps_enabled: false,
             ..default()
         },
         Transform::from_xyz(30.0, 60.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -2358,7 +2352,7 @@ fn place_camera(
             .probe
             .iter()
             .filter_map(|(realm, local, amplitude)| {
-                let world = glue::vec3((rotation * *local + translation).as_vec3());
+                let world = (rotation * *local + translation).as_vec3();
                 let on_screen = cam_props.world_to_viewport(&camera_global, world).ok()?;
                 Some(vd_devproto::DevStarProbe {
                     realm: realm.clone(),
@@ -2377,9 +2371,8 @@ fn place_camera(
 /// The camera's Bevy transform in the RENDER FRAME: at the origin, carrying the `f64`-built
 /// rotation. The one place the S5 flatten's camera half is expressed.
 fn camera_transform(direction: DVec3, up: DVec3) -> Transform {
-    Transform::from_translation(Vec3::ZERO).with_rotation(glue::quat(
-        vd_client_harness::camera::look_rotation(direction, up).as_quat(),
-    ))
+    Transform::from_translation(Vec3::ZERO)
+        .with_rotation(vd_client_harness::camera::look_rotation(direction, up).as_quat())
 }
 
 /// The camera facts every apparent-size and near-plane derivation needs: `(vertical fov, viewport
@@ -2459,7 +2452,7 @@ fn sync_world(
             // Existing dot: move it (available from the frame after it was spawned).
             Some(&entity) => {
                 if let Ok(mut transform) = dot_tf.get_mut(entity) {
-                    transform.translation = glue::vec3(rel.as_vec3());
+                    transform.translation = rel.as_vec3();
                     transform.scale = marker_scale(rel);
                 }
             }
@@ -2474,8 +2467,7 @@ fn sync_world(
                     .spawn((
                         Mesh3d(assets.mesh.clone()),
                         MeshMaterial3d(material),
-                        Transform::from_translation(glue::vec3(rel.as_vec3()))
-                            .with_scale(marker_scale(rel)),
+                        Transform::from_translation(rel.as_vec3()).with_scale(marker_scale(rel)),
                         bevy::light::NotShadowCaster,
                         Dot,
                     ))
@@ -2566,7 +2558,7 @@ fn sync_star_sky(
     // same four numbers. A resize, a new field of view or a new far plane still rewrites it.
     if let Some(handle) = drawn.material.as_ref()
         && materials.get(handle).is_some_and(|m| m.params != params)
-        && let Some(material) = materials.get_mut(handle)
+        && let Some(mut material) = materials.get_mut(handle)
     {
         material.params = params.clone();
     }
@@ -2668,8 +2660,8 @@ fn sync_star_sky(
                         // THE PLACEMENT: the anchor and the eye, folded in f64 and narrowed once.
                         // The shader applies this model transform; nothing else moves the sky.
                         Transform {
-                            translation: glue::vec3(translation.as_vec3()),
-                            rotation: glue::quat(rotation.as_quat()),
+                            translation: translation.as_vec3(),
+                            rotation: rotation.as_quat(),
                             scale: Vec3::ONE,
                         },
                         // ★ NO FRUSTUM CULLING (S11). The cloud's bounding box spans the whole
@@ -2727,8 +2719,8 @@ fn sync_star_sky(
     let (translation, rotation) =
         vd_client::render_snapshot::sky_cloud_transform(reference, &anchor, eye.eye);
     for (mut transform, _) in &mut clouds {
-        transform.translation = glue::vec3(translation.as_vec3());
-        transform.rotation = glue::quat(rotation.as_quat());
+        transform.translation = translation.as_vec3();
+        transform.rotation = rotation.as_quat();
     }
 }
 
@@ -3540,7 +3532,6 @@ fn run_capture(handles: RenderHandles) -> AppExit {
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
             render_picture::RenderPicturePlugin,
-            forward_prepass::ForwardPrepassPlugin,
             clouds::CloudsPlugin,
         ))
         // ★ THE PACE (2026-09-23, the performance measurements): 60 Hz, so a headless flight
@@ -3603,7 +3594,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
 }
 
 /// Headless: stop bevy_egui auto-creating a primary (window) context — the offscreen
-/// camera's `EguiMultipassSchedule` context is the only one.
+/// camera's `EguiSchedule` context is the only one.
 fn disable_primary_egui_context(mut settings: ResMut<EguiGlobalSettings>) {
     settings.auto_create_primary_context = false;
 }
@@ -3643,7 +3634,7 @@ fn setup_capture(
     ));
     // THE PROBE (slice 8p): the same format and size as the picture, its own copier slot, and a
     // camera that sees only the probe layer. sRGB like the picture: the probe material emits the
-    // linear value whose stored byte is exact (see `probe.wgsl`).
+    // linear value whose stored byte is exact (see `probe.wesl`).
     let mut probe_image = Image::new_target_texture(display.x, display.y, CAPTURE_FORMAT, None);
     probe_image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let probe_handle = images.add(probe_image);
@@ -3715,13 +3706,15 @@ fn setup_capture(
             RenderTarget::Image(handle.into()),
             // bevy_egui creates+manages a (non-primary) EguiContext on this entity and renders
             // its passes INTO this camera's image, so the readback composites scene + HUD.
-            EguiMultipassSchedule::new(OffscreenEguiPass),
+            EguiSchedule::new(OffscreenEguiPass),
             FollowCam,
             // ★ STATED, NOT INHERITED (UP3 items 5–6): Bevy 0.18's default samples a pixel (the prepass bundle below
             // states its own, off, after it), and the tone curve and dither its `Camera3d` requires.
             Msaa::Sample4,
             Tonemapping::TonyMcMapface,
             DebandDither::Enabled,
+            // ★ STATED (the move to Bevy 0.20): linear blending, 0.18's only kind (the window camera's note).
+            CompositingSpace::Linear,
         ))
         .id();
     // THE TEMPORAL PATH'S T0 (`measure`): the picture census runs here, on the picture's own camera.
@@ -3745,10 +3738,9 @@ fn setup_capture(
     // ★ THE SKY NEEDS HDR (slice 8s): the same pair the window's camera gets, and the dome as the
     // ambient light instead of the engine's grey. The probe camera never gets the sky.
     if sky_config.enabled {
-        commands.entity(picture_cam).insert((
-            bevy::post_process::bloom::Bloom::NATURAL,
-            bevy::render::view::Hdr,
-        ));
+        commands
+            .entity(picture_cam)
+            .insert((bevy::post_process::bloom::Bloom::NATURAL, bevy::camera::Hdr));
         commands.insert_resource(bevy::light::GlobalAmbientLight::NONE);
     }
     setup_world(&mut commands, &mut meshes, &mut materials);
@@ -4199,9 +4191,13 @@ impl Plugin for ImageCopyPlugin {
         let render_app = app
             .insert_resource(MainWorldReceiver(receiver))
             .sub_app_mut(RenderApp);
-        let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-        graph.add_node(ImageCopyLabel, ImageCopyDriver);
-        graph.add_node_edge(bevy::render::graph::CameraDriverLabel, ImageCopyLabel);
+        // Since Bevy 0.20 the copy is a root system after the cameras (in the frame's own commands).
+        render_app.add_systems(
+            bevy::render::renderer::RenderGraph,
+            image_copy
+                .in_set(bevy::render::renderer::RenderGraphSystems::Render)
+                .after(bevy::core_pipeline::schedule::camera_driver),
+        );
         render_app
             .insert_resource(RenderWorldSender(sender))
             .add_systems(ExtractSchedule, image_copy_extract)
@@ -4282,67 +4278,54 @@ fn image_copy_extract(
     });
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Hash, RenderLabel)]
-struct ImageCopyLabel;
-
-#[derive(Default)]
-struct ImageCopyDriver;
-
-impl render_graph::Node for ImageCopyDriver {
-    fn run(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let Some(image_copiers) = world.get_resource::<ImageCopiers>() else {
-            return Ok(());
-        };
-        let Some(gpu_images) =
-            world.get_resource::<RenderAssets<bevy::render::texture::GpuImage>>()
-        else {
-            return Ok(());
-        };
-        for image_copier in image_copiers.copiers.iter() {
-            if !image_copier.enabled() {
-                continue;
-            }
-            let Some(src_image) = gpu_images.get(&image_copier.src_image) else {
-                continue;
-            };
-            let block_dimensions = src_image.texture_format.block_dimensions();
-            let Some(block_size) = src_image.texture_format.block_copy_size(None) else {
-                continue;
-            };
-            let padded_bytes_per_row = RenderDevice::align_copy_bytes_per_row(
-                (src_image.size.width as usize / block_dimensions.0 as usize) * block_size as usize,
-            );
-            let Some(bytes_per_row) = std::num::NonZero::<u32>::new(padded_bytes_per_row as u32)
-            else {
-                continue;
-            };
-            // ★ THE COPY RIDES THE FRAME'S OWN COMMANDS (2026-09-29, the temporal path's T1): it is
-            // recorded into the graph's own encoder, after the camera driver, so the queue runs it
-            // after this frame's passes and it copies THIS frame's pixels. The headless example's own
-            // encoder, submitted at once, ran BEFORE the frame's passes, so every capture held the
-            // frame before its stamp. MEASURED on the turning leg (2026-09-29): in all 30
-            // pairs of consecutive frames, the SECOND frame's probe matched the FIRST frame's depth
-            // exactly (0 ground pixels off; the depth copied in the frame's own stream, T1), and
-            // missed its own frame's depth by 25–121 ground pixels along every ridge.
-            render_context.command_encoder().copy_texture_to_buffer(
-                src_image.texture.as_image_copy(),
-                TexelCopyBufferInfo {
-                    buffer: &image_copier.buffer,
-                    layout: TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(bytes_per_row.into()),
-                        rows_per_image: None,
-                    },
-                },
-                src_image.size,
-            );
+/// ★ THE CAPTURE'S COPY: every enabled copier's image into its buffer, in the frame's own commands.
+fn image_copy(
+    image_copiers: Option<Res<ImageCopiers>>,
+    gpu_images: Option<Res<RenderAssets<bevy::render::texture::GpuImage>>>,
+    mut ctx: RenderContext,
+) {
+    let (Some(image_copiers), Some(gpu_images)) = (image_copiers, gpu_images) else {
+        return;
+    };
+    for image_copier in image_copiers.copiers.iter() {
+        if !image_copier.enabled() {
+            continue;
         }
-        Ok(())
+        let Some(src_image) = gpu_images.get(&image_copier.src_image) else {
+            continue;
+        };
+        let format = src_image.texture_descriptor.format;
+        let size = src_image.texture_descriptor.size;
+        let block_dimensions = format.block_dimensions();
+        let Some(block_size) = format.block_copy_size(None) else {
+            continue;
+        };
+        let padded_bytes_per_row = RenderDevice::align_copy_bytes_per_row(
+            (size.width as usize / block_dimensions.0 as usize) * block_size as usize,
+        );
+        let Some(bytes_per_row) = std::num::NonZero::<u32>::new(padded_bytes_per_row as u32) else {
+            continue;
+        };
+        // ★ THE COPY RIDES THE FRAME'S OWN COMMANDS (2026-09-29, the temporal path's T1): it is
+        // recorded into the graph's own encoder, after the camera driver, so the queue runs it
+        // after this frame's passes and it copies THIS frame's pixels. The headless example's own
+        // encoder, submitted at once, ran BEFORE the frame's passes, so every capture held the
+        // frame before its stamp. MEASURED on the turning leg (2026-09-29): in all 30
+        // pairs of consecutive frames, the SECOND frame's probe matched the FIRST frame's depth
+        // exactly (0 ground pixels off; the depth copied in the frame's own stream, T1), and
+        // missed its own frame's depth by 25–121 ground pixels along every ridge.
+        ctx.command_encoder().copy_texture_to_buffer(
+            src_image.texture.as_image_copy(),
+            TexelCopyBufferInfo {
+                buffer: &image_copier.buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row.into()),
+                    rows_per_image: None,
+                },
+            },
+            size,
+        );
     }
 }
 
@@ -4377,12 +4360,12 @@ fn receive_image_from_buffer(
         if !matches!(rx.recv(), Ok(Ok(()))) {
             continue;
         }
-        let _ = sender.send((
-            image_copier.slot,
-            image_copiers.frame,
-            stamp.clone(),
-            buffer_slice.get_mapped_range().to_vec(),
-        ));
+        // wgpu 30: the mapped range is a result; a refused range sends no picture for the frame.
+        let Ok(bytes) = buffer_slice.get_mapped_range().map(|bytes| bytes.to_vec()) else {
+            image_copier.buffer.unmap();
+            continue;
+        };
+        let _ = sender.send((image_copier.slot, image_copiers.frame, stamp.clone(), bytes));
         image_copier.buffer.unmap();
     }
 }
@@ -4488,6 +4471,6 @@ mod frame_moment_tests {
             .get::<Transform>(entity)
             .expect("the hull's box is drawn")
             .translation;
-        assert_eq!(placed, glue::vec3(at_moment.as_vec3()));
+        assert_eq!(placed, at_moment.as_vec3());
     }
 }

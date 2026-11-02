@@ -31,6 +31,7 @@ pub mod io;
 pub mod rlm;
 pub mod runtime;
 pub mod saga;
+pub mod schedule;
 pub mod stub;
 
 // The remaining ShardIo traits (Clock, Store, DetRng, Provisioner) land with their

@@ -40,7 +40,7 @@
 //! where its own radial meets the rung-`L + 1` MESH (`chunks::ParentMesh`), and slides from its own
 //! position to that one across the band on its own distance from the eye — and rung `L + 1` SUNK
 //! beneath it, dropping under the finer surface by the recipe's bound across the same band
-//! (`chunks::ChunkGeometry::{morph, sink}`, the `ladder_fade.wgsl` vertex stage). At the band's far
+//! (`chunks::ChunkGeometry::{morph, sink}`, the `ladder_fade.wesl` vertex stage). At the band's far
 //! edge the finer vertices lie on the coarser triangles, so the finer ends there without a pop;
 //! nearer, the coarser lies under the finer and never shows through; no two rungs ever meet at a
 //! mesh edge, so the hairline crack of step 2 has nothing to open on; and no pixel is ever left to
@@ -128,7 +128,7 @@ pub fn sink_end_m(body: &BodyDefinition, rung: u8, rungs: u8) -> f64 {
 }
 
 /// ★ ONE ROW OF THE BAND TABLE: a rung's crossfade as the terrain shaders read it —
-/// `(in_lo, sink_end, out_lo, out_hi)`, metres from the eye (`ladder_fade.wgsl`'s `whole` and
+/// `(in_lo, sink_end, out_lo, out_hi)`, metres from the eye (`ladder_fade.wesl`'s `whole` and
 /// `risen`, and the far edge's discard).
 #[must_use]
 pub fn band_row((fade_in, fade_out): ([f64; 2], [f64; 2]), sink_end_m: f64) -> [f32; 4] {

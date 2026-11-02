@@ -7,12 +7,12 @@
 use bevy::math::{Vec3, Vec4};
 use bevy::prelude::{PerspectiveProjection, Transform};
 
-/// The engine's Earth medium (the vendored `ScatteringMedium::earthlike`) holds the terms our sky's copy was measured
+/// The engine's Earth medium (Bevy 0.20's `ScatteringMedium::earth`, 0.18's `earthlike`) holds the terms our sky's copy was measured
 /// from (`vd_client::sky`): Rayleigh 13.558e-6 m⁻¹ at 550 nm, and the haze's two words SWAPPED (ruling B25 law 4: the
 /// engine absorbs 3.996e-6 and scatters 0.444e-6; our medium scatters 3.996e-6).
 #[test]
 fn the_engines_earth_medium_holds_the_terms_the_sky_copied() {
-    let medium = bevy::pbr::ScatteringMedium::earthlike(16, 16);
+    let medium = bevy::light::atmosphere::ScatteringMedium::earth(16, 16);
     let rayleigh = &medium.terms[0];
     assert_eq!(rayleigh.scattering.y, 13.558e-6);
     assert_eq!(
@@ -41,9 +41,8 @@ fn our_look_rotation_turns_as_the_engines_looking_to() {
     ];
     for (direction, up) in cases {
         let engine = Transform::IDENTITY.looking_to(direction, up).rotation;
-        let ours = crate::glue::quat(
-            vd_client_harness::camera::look_rotation(ours_d(direction), ours_d(up)).as_quat(),
-        );
+        let ours =
+            vd_client_harness::camera::look_rotation(direction.as_dvec3(), up.as_dvec3()).as_quat();
         for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
             let (a, b) = (engine * axis, ours * axis);
             assert!(
@@ -54,16 +53,13 @@ fn our_look_rotation_turns_as_the_engines_looking_to() {
     }
 }
 
-/// Bevy's `Vec3` as our glam's `DVec3` (two glams until the window moves; `crate::glue`).
-fn ours_d(v: Vec3) -> vd_core::glam::DVec3 {
-    vd_core::glam::DVec3::from_array(v.as_dvec3().to_array())
-}
-
 /// The depth our camera's planes rest on (`vd_client_harness::camera::depth_planes`: "the depth code is `near/z`") — the
 /// engine's reverse-Z infinite projection. ★ FOUND BY THIS CANARY (2026-11-02, registered in DEFERRED D-BEVY-020): on
 /// Bevy 0.18 a `PerspectiveProjection` also carries a `near_clip_plane` (default the 0.1 m plane), and the clip matrix
-/// follows THAT plane unless it matches `near` — our `derive_camera_planes` writes `near` alone, so the picture's depth
-/// has followed the 0.1 m plane (`0.1/z`), not the derived near. The canary pins both facts, so the move shows a change.
+/// followed THAT plane unless it matched `near` — our `derive_camera_planes` writes `near` alone, so the picture's depth
+/// followed the 0.1 m plane (`0.1/z`), not the derived near. ★ THE MOVE SHOWED THE CHANGE (Bevy 0.20, MEASURED by this
+/// canary going red): an axis-aligned near plane is now ignored at ANY distance, so the clip matrix follows `near` —
+/// the depth is the derived near's `near/z`, the premise `depth_planes` always stated. The canary pins the 0.20 fact.
 #[test]
 fn the_engines_projection_writes_near_over_z() {
     let near = 0.25_f32;
@@ -77,7 +73,7 @@ fn the_engines_projection_writes_near_over_z() {
         ..Default::default()
     };
     for z in [1.0_f32, 10.0, 1.0e4, 1.0e7] {
-        for (projection, plane) in [(&stated, near), (&near_alone, 0.1)] {
+        for (projection, plane) in [(&stated, near), (&near_alone, near)] {
             let clip = bevy::camera::CameraProjection::get_clip_from_view(projection);
             let p = clip * Vec4::new(0.0, 0.0, -z, 1.0);
             let depth = p.z / p.w;
@@ -95,7 +91,7 @@ fn the_engines_projection_writes_near_over_z() {
 /// the re-based atmosphere (WESL from 0.20) reads this canary's file path anew.
 #[test]
 fn the_points_pass_binds_the_air_at_the_airs_own_numbers() {
-    const AIR: &str = include_str!("../../../vendor/bevy_pbr/src/atmosphere/bindings.wgsl");
+    const AIR: &str = include_str!("../../../vendor/bevy_pbr/src/atmosphere/bindings.wesl");
     let declared: Vec<(u32, String)> = AIR
         .lines()
         .filter_map(|line| {

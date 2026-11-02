@@ -64,20 +64,17 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::diagnostic::{
     Diagnostic, DiagnosticMeasurement, DiagnosticPath, DiagnosticsStore, RegisterDiagnostic,
 };
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::graph::CameraDriverLabel;
-use bevy::render::render_graph::{
-    Edge, InternedRenderLabel, Node, NodeRunError, RenderGraph, RenderGraphContext,
-    RenderGraphError, RenderLabel,
-};
 use bevy::render::render_resource::{Buffer, TextureView};
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
+use bevy::render::renderer::{
+    RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue, ViewQuery,
+};
 use bevy::render::view::ViewTarget;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
@@ -145,16 +142,6 @@ const STUCK_FRAMES: u64 = 240;
 /// the pairs out of order, the mappings that failed or stuck, and the frames with no free slot.
 const HEALTH_LOG_S: f64 = 5.0;
 
-/// The engine's marker nodes of a camera's graph: they order the other nodes and do no work, so
-/// they get no stamp.
-const MARKER_NODES: [Node3d; 5] = [
-    Node3d::EndPrepasses,
-    Node3d::StartMainPass,
-    Node3d::EndMainPass,
-    Node3d::StartMainPassPostProcessing,
-    Node3d::EndMainPassPostProcessing,
-];
-
 /// The span from the first stamp to the second, in milliseconds.
 pub(crate) const GPU_FRAME_PATH: DiagnosticPath =
     DiagnosticPath::const_new("render/gpu_frame/elapsed_gpu");
@@ -166,17 +153,6 @@ pub(crate) const GPU_STEP_PATH: DiagnosticPath =
 /// The sum of a frame's per-pass readings, in milliseconds (`VD_GPU_CLOCK=passes`).
 const GPU_PASS_SUM_PATH: DiagnosticPath =
     DiagnosticPath::const_new("render/gpu_pass_sum/elapsed_gpu");
-
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct GpuClockBegin;
-
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct GpuClockEnd;
-
-/// The per-pass stamp nodes of a camera's graph: 0 starts the graph, and each other one follows
-/// one working node.
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct GpuPassStamp(usize);
 
 /// A frame's per-pass readings (each node's name and milliseconds) and their sum.
 type PassReadings = (Vec<(String, f64)>, f64);
@@ -215,12 +191,12 @@ impl GpuClockReading {
 }
 
 /// One per-pass stamp of a frame: its index among the frame's pass stamps, the order of the camera
-/// whose graph took it, and the node it follows (`None`: the stamp that starts the camera's graph).
+/// whose schedule took it, and the stage it closes (`None`: the stamp that starts the camera's schedule).
 #[derive(Clone, Copy)]
 struct PassMark {
     index: u32,
     order: isize,
-    after: Option<InternedRenderLabel>,
+    after: Option<&'static str>,
 }
 
 /// One slot's state.
@@ -316,8 +292,42 @@ impl Plugin for GpuClockPlugin {
                 read_back.in_set(RenderSystems::Cleanup),
             ),
         );
+        // ★ THE FRAME'S SPAN (since Bevy 0.20, systems of the root schedule): the first stamp before every root system,
+        // the second after all of the frame's render work and before its submission.
+        render_app.add_systems(
+            RenderGraph,
+            (
+                begin_stamp.in_set(RenderGraphSystems::Begin),
+                end_stamp
+                    .after(RenderGraphSystems::Render)
+                    .before(RenderGraphSystems::Submit),
+            ),
+        );
+        // ★ THE PER-PASS STAMPS (`VD_GPU_CLOCK=passes`, since Bevy 0.20): the graph is systems, so no stamp can be
+        // chained after each node any more; a stamp closes each STAGE of the camera's schedule (the prepasses, the air's
+        // tables, the main passes, the early post-processing, the post-processing). Stamps between the named passes
+        // themselves (with a census of the schedule's passes) are owed (the migration design §4.8.2).
         if gpu_clock_passes() {
-            render_app.add_systems(Render, chain_once.in_set(RenderSystems::PrepareResources));
+            render_app.add_systems(
+                Core3d,
+                (
+                    pass_stamp(None).before(Core3dSystems::Prepass),
+                    pass_stamp(Some("Prepass"))
+                        .after(Core3dSystems::Prepass)
+                        .before(bevy::pbr::atmosphere_luts)
+                        .before(Core3dSystems::MainPass),
+                    pass_stamp(Some("AirTables"))
+                        .after(bevy::pbr::atmosphere_environment)
+                        .before(Core3dSystems::MainPass),
+                    pass_stamp(Some("MainPass"))
+                        .after(Core3dSystems::MainPass)
+                        .before(Core3dSystems::EarlyPostProcess),
+                    pass_stamp(Some("EarlyPostProcess"))
+                        .after(Core3dSystems::EarlyPostProcess)
+                        .before(Core3dSystems::PostProcess),
+                    pass_stamp(Some("PostProcess")).after(Core3dSystems::PostProcess),
+                ),
+            );
         }
     }
 
@@ -392,131 +402,11 @@ impl Plugin for GpuClockPlugin {
             marks: Mutex::new(Vec::new()),
             health: ClockHealth::new(),
         });
-        let end = EndNode::from_world(render_app.world_mut());
-        let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-        // ★ AROUND EVERY NODE OF THE FRAME'S GRAPH, not the cameras alone: MEASURED headless with the
-        // cameras alone, the span read 19.3–20.2 ms of a 23.4–25.0 ms frame the GPU filled — the
-        // other nodes ran outside it. A node a later plugin adds is not wrapped (none does here: the
-        // switch's plugin is added after the engine's and the overlay's).
-        let others: Vec<_> = graph.iter_nodes().map(|n| n.label).collect();
-        graph.add_node(GpuClockBegin, BeginNode);
-        graph.add_node(GpuClockEnd, end);
-        for label in others {
-            graph.add_node_edge(GpuClockBegin, label);
-            graph.add_node_edge(label, GpuClockEnd);
-        }
-        if graph.get_node_state(CameraDriverLabel).is_err() {
-            tracing::warn!(
-                "VD_GPU_CLOCK=1 — the graph has no camera driver; the clock reads the bare graph"
-            );
-        }
         tracing::info!(
             period_ns,
             "VD_GPU_CLOCK=1 — the GPU's own time for each frame, as render/gpu_frame and render/gpu_step"
         );
     }
-}
-
-/// ★ THE PER-PASS CHAIN IS BUILT ONCE, IN THE RENDER WORLD, AT ITS FIRST FRAME: after every plugin
-/// has finished, and before the graph first runs.
-/// - MEASURED (2026-09-29, the first headless run): a chain built in the plugin's `finish` hung the
-///   capture client at its first frame. Its render thread spun at 100 % and no frame ended, because
-///   plugins that finish after this one still add edges to the cameras' graph. The chain orders two
-///   nodes that were independent when it was built; a later edge between them the other way round
-///   closes a cycle, and the engine's graph runner re-queues a node whose inputs have not run, forever.
-/// - MEASURED (the second run): a chain built in the plugin's `cleanup` was never built, because the
-///   engine's pipelined renderer moves the render world onto its own thread in ITS cleanup, which
-///   runs first; after that no plugin can reach the graph.
-fn chain_once(mut graph: ResMut<RenderGraph>, mut done: Local<bool>) {
-    if *done {
-        return;
-    }
-    *done = true;
-    let chain = chain_camera_graph(&mut graph);
-    tracing::info!(
-        stamps = chain.len(),
-        chain = ?chain,
-        "VD_GPU_CLOCK=passes — a stamp after each working node of the cameras' graph, as \
-         render/gpu_pass_c<order>_<node> and render/gpu_pass_sum"
-    );
-}
-
-/// Puts the nodes of the cameras' graph and a stamp after each working node into ONE chain, in an
-/// order that the graph's own edges allow, and returns the stamped nodes in the chain's order.
-///
-/// ★ THE CHAIN IS CHECKED: after the chain is built, every node of the graph must still have its
-/// place in an order that the edges allow. A chain that closed a cycle would hang the render
-/// thread at its first frame, so it stops the client at its start with the nodes that have no
-/// place.
-fn chain_camera_graph(graph: &mut RenderGraph) -> Vec<InternedRenderLabel> {
-    let Some(camera) = graph.get_sub_graph_mut(Core3d) else {
-        tracing::warn!("VD_GPU_CLOCK=passes — the graph has no camera graph; no per-pass stamps");
-        return Vec::new();
-    };
-    let markers = MARKER_NODES.map(|node| node.intern());
-    let order = node_order(camera);
-    camera.add_node(GpuPassStamp(0), PassStampNode { after: None });
-    let mut previous = GpuPassStamp(0).intern();
-    let mut stamped = Vec::new();
-    for label in order {
-        chain_edge(camera, previous, label);
-        previous = label;
-        if markers.contains(&label) {
-            continue;
-        }
-        let stamp = GpuPassStamp(stamped.len() + 1);
-        camera.add_node(stamp.clone(), PassStampNode { after: Some(label) });
-        chain_edge(camera, label, stamp.intern());
-        previous = stamp.intern();
-        stamped.push(label);
-    }
-    let placed = node_order(camera);
-    let unplaced: Vec<InternedRenderLabel> = camera
-        .iter_nodes()
-        .map(|node| node.label)
-        .filter(|label| !placed.contains(label))
-        .collect();
-    assert!(
-        unplaced.is_empty(),
-        "VD_GPU_CLOCK=passes — the per-pass chain closed a cycle in the cameras' graph; these nodes \
-         have no place in any order: {unplaced:?}"
-    );
-    stamped
-}
-
-/// One edge of the chain. An edge that the graph already holds stays as it is.
-fn chain_edge(graph: &mut RenderGraph, from: InternedRenderLabel, to: InternedRenderLabel) {
-    match graph.try_add_node_edge(from, to) {
-        Ok(()) | Err(RenderGraphError::EdgeAlreadyExists(_)) => {}
-        Err(e) => tracing::warn!(?from, ?to, %e, "VD_GPU_CLOCK=passes — a chain edge is refused"),
-    }
-}
-
-/// An order of the graph's nodes in which every node comes after all its inputs (Kahn's), the ties
-/// broken by the node's name so that two runs chain the same order.
-fn node_order(graph: &RenderGraph) -> Vec<InternedRenderLabel> {
-    let mut left: Vec<(String, InternedRenderLabel, Vec<InternedRenderLabel>)> = graph
-        .iter_nodes()
-        .map(|node| {
-            let inputs = node
-                .edges
-                .input_edges()
-                .iter()
-                .map(Edge::get_output_node)
-                .collect();
-            (format!("{:?}", node.label), node.label, inputs)
-        })
-        .collect();
-    left.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut done: Vec<InternedRenderLabel> = Vec::with_capacity(left.len());
-    // A cycle ends the walk: the engine refuses a graph with a cycle before it ever runs.
-    while let Some(i) = left
-        .iter()
-        .position(|(_, _, inputs)| inputs.iter().all(|input| done.contains(input)))
-    {
-        done.push(left.remove(i).1);
-    }
-    done
 }
 
 /// Before the graph runs: this frame records into the next slot when it is free.
@@ -586,150 +476,104 @@ fn stamp_pass(
             end_of_pass_write_index: end,
         }),
         occlusion_query_set: None,
+        multiview_mask: None,
     });
     drop(pass);
 }
 
 /// The first stamp: the start of an empty pass on the clock's own picture, before the cameras.
-struct BeginNode;
-
-impl Node for BeginNode {
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        world: &'w World,
-    ) -> Result<(), NodeRunError> {
-        if let Some(clock) = world.get_resource::<GpuClock>()
-            && let Some(slot) = clock.current
-        {
-            let first = slot as u32 * SLOT_QUERIES;
-            stamp_pass(
-                render_context.command_encoder(),
-                &clock.own,
-                &clock.queries,
-                Some(first),
-                None,
-            );
-        }
-        Ok(())
+fn begin_stamp(clock: Option<Res<GpuClock>>, mut ctx: RenderContext) {
+    if let Some(clock) = clock
+        && let Some(slot) = clock.current
+    {
+        let first = slot as u32 * SLOT_QUERIES;
+        stamp_pass(
+            ctx.command_encoder(),
+            &clock.own,
+            &clock.queries,
+            Some(first),
+            None,
+        );
     }
 }
 
-/// A per-pass stamp in a camera's graph: the end of an empty pass that loads and stores the
-/// camera's picture, after the node it follows (or at the start of the graph).
-struct PassStampNode {
-    after: Option<InternedRenderLabel>,
-}
-
-impl Node for PassStampNode {
-    fn run<'w>(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        world: &'w World,
-    ) -> Result<(), NodeRunError> {
-        let Some(clock) = world.get_resource::<GpuClock>() else {
-            return Ok(());
+/// A per-pass stamp in a camera's schedule: the end of an empty pass that loads and stores the camera's picture, after
+/// the stage it closes (or at the start of the schedule).
+#[allow(clippy::type_complexity)] // a Bevy system's parameters, returned as one closure
+fn pass_stamp(
+    after: Option<&'static str>,
+) -> impl FnMut(Option<Res<GpuClock>>, ViewQuery<(&ViewTarget, &ExtractedCamera)>, RenderContext) {
+    move |clock, view, mut ctx| {
+        let Some(clock) = clock else {
+            return;
         };
-        let (Some(slot), Some(view)) = (clock.current, graph.get_view_entity()) else {
-            return Ok(());
+        let Some(slot) = clock.current else {
+            return;
         };
-        let Some(target) = world.get::<ViewTarget>(view) else {
-            return Ok(());
-        };
+        let (target, camera) = view.into_inner();
         let index = clock.pass_count.fetch_add(1, Ordering::Relaxed);
         if index >= MAX_PASS_STAMPS {
-            return Ok(());
+            return;
         }
-        let order = world.get::<ExtractedCamera>(view).map_or(0, |c| c.order);
         if let Ok(mut marks) = clock.marks.lock() {
             marks.push(PassMark {
                 index,
-                order,
-                after: self.after,
+                order: camera.order,
+                after,
             });
         }
         stamp_pass(
-            render_context.command_encoder(),
+            ctx.command_encoder(),
             target.main_texture_view(),
             &clock.queries,
             None,
             Some(slot as u32 * SLOT_QUERIES + 2 + index),
         );
-        Ok(())
     }
 }
 
 /// The second stamp: the end of an empty pass on each camera's output picture, after the cameras,
 /// and the pair's way to its readback buffer.
-struct EndNode {
-    views: QueryState<&'static ViewTarget>,
-}
-
-impl FromWorld for EndNode {
-    fn from_world(world: &mut World) -> EndNode {
-        EndNode {
-            views: QueryState::new(world),
-        }
+fn end_stamp(clock: Option<Res<GpuClock>>, views: Query<&ViewTarget>, mut ctx: RenderContext) {
+    let Some(clock) = clock else {
+        return;
+    };
+    let encoder = ctx.command_encoder();
+    // ★ THE SLOT OF A FRAME THREE FRAMES OLD is resolved here (RESOLVE_DELAY), never this frame's.
+    if let Some((due, used)) = clock.due {
+        let first = due as u32 * SLOT_QUERIES;
+        let at = SLOT_BYTES * due as u64;
+        encoder.resolve_query_set(
+            &clock.queries,
+            first..first + used,
+            &clock.resolve_buffer,
+            at,
+        );
+        encoder.copy_buffer_to_buffer(
+            &clock.resolve_buffer,
+            at,
+            &clock.readback[due],
+            0,
+            u64::from(used) * 8,
+        );
     }
-}
-
-impl Node for EndNode {
-    fn update(&mut self, world: &mut World) {
-        self.views.update_archetypes(world);
-    }
-
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        world: &'w World,
-    ) -> Result<(), NodeRunError> {
-        let Some(clock) = world.get_resource::<GpuClock>() else {
-            return Ok(());
-        };
-        let encoder = render_context.command_encoder();
-        // ★ THE SLOT OF A FRAME THREE FRAMES OLD is resolved here (RESOLVE_DELAY), never this frame's.
-        if let Some((due, used)) = clock.due {
-            let first = due as u32 * SLOT_QUERIES;
-            let at = SLOT_BYTES * due as u64;
-            encoder.resolve_query_set(
-                &clock.queries,
-                first..first + used,
-                &clock.resolve_buffer,
-                at,
-            );
-            encoder.copy_buffer_to_buffer(
-                &clock.resolve_buffer,
-                at,
-                &clock.readback[due],
-                0,
-                u64::from(used) * 8,
-            );
-        }
-        clock.ended.store(true, Ordering::Relaxed);
-        let Some(slot) = clock.current else {
-            return Ok(());
-        };
-        let first = slot as u32 * SLOT_QUERIES;
-        let outputs: Vec<&TextureView> = self
-            .views
-            .iter_manual(world)
-            .map(ViewTarget::out_texture)
-            .collect();
-        // Every camera's output is waited for; the last pass carries the stamp. No camera: the
-        // clock's own picture carries it, and the pair reads the graph's bare cost.
-        match outputs.split_last() {
-            Some((last, rest)) => {
-                for view in rest {
-                    stamp_pass(encoder, view, &clock.queries, None, None);
-                }
-                stamp_pass(encoder, last, &clock.queries, None, Some(first + 1));
+    clock.ended.store(true, Ordering::Relaxed);
+    let Some(slot) = clock.current else {
+        return;
+    };
+    let first = slot as u32 * SLOT_QUERIES;
+    // Since Bevy 0.19 a view's output picture is optional (`out_texture`): a view without one gets no stamp.
+    let outputs: Vec<&TextureView> = views.iter().filter_map(ViewTarget::out_texture).collect();
+    // Every camera's output is waited for; the last pass carries the stamp. No camera: the
+    // clock's own picture carries it, and the pair reads the graph's bare cost.
+    match outputs.split_last() {
+        Some((last, rest)) => {
+            for view in rest {
+                stamp_pass(encoder, view, &clock.queries, None, None);
             }
-            None => stamp_pass(encoder, &clock.own, &clock.queries, None, Some(first + 1)),
+            stamp_pass(encoder, last, &clock.queries, None, Some(first + 1));
         }
-        Ok(())
+        None => stamp_pass(encoder, &clock.own, &clock.queries, None, Some(first + 1)),
     }
 }
 
@@ -812,17 +656,25 @@ fn read_back(
         else {
             continue;
         };
-        let (begin, end, stamps) = {
-            let bytes = clock.readback[slot].slice(..).get_mapped_range();
-            let word = |i: usize| {
-                let mut b = [0u8; 8];
-                b.copy_from_slice(&bytes[8 * i..8 * i + 8]);
-                u64::from_le_bytes(b)
-            };
-            let stamps: Vec<u64> = marks.iter().map(|m| word(2 + m.index as usize)).collect();
-            (word(0), word(1), stamps)
-        };
+        // wgpu 30: the mapped range is a result; a refused range is a failed mapping.
+        let read = clock.readback[slot]
+            .slice(..)
+            .get_mapped_range()
+            .ok()
+            .map(|bytes| {
+                let word = |i: usize| {
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(&bytes[8 * i..8 * i + 8]);
+                    u64::from_le_bytes(b)
+                };
+                let stamps: Vec<u64> = marks.iter().map(|m| word(2 + m.index as usize)).collect();
+                (word(0), word(1), stamps)
+            });
         clock.readback[slot].unmap();
+        let Some((begin, end, stamps)) = read else {
+            clock.health.failed += 1;
+            continue;
+        };
         // A pair out of order (a stamp not written) is no reading.
         if end <= begin {
             clock.health.unordered += 1;
@@ -878,7 +730,7 @@ fn pass_readings(marks: &[PassMark], stamps: &[u64], period_ns: f64) -> PassRead
         {
             let ms = (t - p) as f64 * period_ns / 1.0e6;
             *by_node
-                .entry(format!("gpu_pass_c{}_{label:?}", mark.order))
+                .entry(format!("gpu_pass_c{}_{label}", mark.order))
                 .or_insert(0.0) += ms;
             sum += ms;
         }

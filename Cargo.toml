@@ -57,15 +57,15 @@ glam = { version = "=0.33.12", features = ["serde"] }
 # The child index (SL9): an R*-tree over each realm's direct children — owner-approved 2026-09-04
 # ("agree that we need to implement rstar"), replacing the derived uniform grid.
 rstar = "0.13"
-bevy_ecs = "0.18"
+bevy_ecs = "0.20"
 # Full Bevy (the windowed client renderer, Tier-B vd-client-render only — lands at
 # Slice-3 T4; the readback recipe was validated in docs/design/spikes/bevy-readback/).
 # Full default features deliberately (the spike proved a hand-trimmed set causes
 # plugin-ordering panics, e.g. bevy_text's Assets<Font>); pinned to 0.18 to match bevy_ecs.
-bevy = "0.18"
+bevy = "0.20"
 # egui HUD + the egui-in-readback capture overlay (Slice-3 T5; spike-validated). Paired
 # with bevy 0.18; re-exports its own `egui` (do NOT add a separate egui dep — version skew).
-bevy_egui = "0.39"
+bevy_egui = "0.43"
 # PNG encode for the wgpu readback capture (Slice-3 T5). Matches Bevy 0.18's image pin.
 image = { version = "0.25", default-features = false, features = ["png"] }
 arc-swap = "1"

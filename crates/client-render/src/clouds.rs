@@ -1,15 +1,15 @@
 //! ★ THE CLOUDS (rulings B131, B132; `docs/investigation/2026-10-26/clouds_first_slices.md`) — TAKRAM'S THREE-CLOUDS PORTED
 //! (`takram-design-engineering/three-geospatial` `packages/clouds`, MIT, © 2024 Shota Matsuda; THIRD_PARTY_NOTICES.md), step
-//! K2 behind `VD_CLOUDS=1`: their four procedural textures built once on the card (`clouds_noise.wgsl`), their march along
-//! each texel's unjittered ray at half the display (`clouds_march.wgsl`), complete every frame, laid over the display
-//! picture after the reconstruction and the points pass, before bloom, as their effect lays it (`clouds_composite.wgsl`).
+//! K2 behind `VD_CLOUDS=1`: their four procedural textures built once on the card (`clouds_noise.wesl`), their march along
+//! each texel's unjittered ray at half the display (`clouds_march.wesl`), complete every frame, laid over the display
+//! picture after the reconstruction and the points pass, before bloom, as their effect lays it (`clouds_composite.wesl`).
 //! Their three.js passes become this one node; their atmosphere's calls read the vendored air's tables.
 //!
 //! The weather and the volumes stand on the planet: the march reads the planet's turn from the terrain's drawn placement of
-//! the sky's realm ([`CloudFrame`]). Their temporal resolve (K4, `clouds_resolve.wgsl`); their Beer shadow map (K3,
-//! `clouds_shadow.wgsl`), marched before the main pass so the sun's light on the ground and the sea reads it (the vendored
+//! the sky's realm ([`CloudFrame`]). Their temporal resolve (K4, `clouds_resolve.wesl`); their Beer shadow map (K3,
+//! `clouds_shadow.wesl`), marched before the main pass so the sun's light on the ground and the sea reads it (the vendored
 //! `bevy_pbr::atmosphere::cloud_shadow`, its twelfth change) and the march reads it past its short march toward the sun. The
-//! view from orbit and the planet's planes for the weather (K5, `clouds_sky.wgsl`, `clouds_media.wgsl`). Not yet: the
+//! view from orbit and the planet's planes for the weather (K5, `clouds_sky.wesl`, `clouds_media.wesl`). Not yet: the
 //! planet's climate as the weather (C1).
 //!
 //! **Example.** `VD_CLOUDS=1` at the walker's stand: takram's default sky — cumulus at 750–2 200 m in fields some kilometres
@@ -20,10 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
-use bevy::ecs::query::QueryItem;
-use bevy::image::BevyDefault as _;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::math::{DQuat, DVec2, DVec3};
 use bevy::pbr::cloud_shadow::{CloudShadowUniform, ViewCloudShadow};
 use bevy::pbr::resources::{
@@ -39,9 +37,6 @@ use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_component::{ComponentUniforms, DynamicUniformIndex};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_2d_array,
     texture_3d, texture_depth_2d, texture_storage_2d, texture_storage_2d_array, texture_storage_3d,
@@ -58,7 +53,7 @@ use bevy::render::render_resource::{
     TextureDimension, TextureFormat, TextureSampleType, TextureUsages, TextureView,
     TextureViewDescriptor, TextureViewDimension, UniformBuffer, VertexState,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -155,11 +150,11 @@ const MARCH_DIVISOR: u32 = 2;
 const GROUP_2D: u32 = 8;
 const GROUP_3D: u32 = 4;
 const MARCH_GROUP: u32 = 8;
-/// ★ THE SKY TABLE (`clouds_sky.wgsl`): the sun's elevation's sine from −1 to 1 across, nine heights from the sea's sphere to
+/// ★ THE SKY TABLE (`clouds_sky.wesl`): the sun's elevation's sine from −1 to 1 across, nine heights from the sea's sphere to
 /// 8 km down (a level surface's irradiance).
 const SKY_TABLE_WIDTH: u32 = 128;
 const SKY_TABLE_HEIGHTS: u32 = 9;
-/// ★ THE COVERAGE TABLE (`clouds_cover.wgsl`): the covers from nought to one across, the weather's levels down, the
+/// ★ THE COVERAGE TABLE (`clouds_cover.wesl`): the covers from nought to one across, the weather's levels down, the
 /// weather's values counted in this many bins a level and channel (the low layer's, the middle layer's and, ruling B157,
 /// the high layer's).
 const COVER_STEPS: u32 = 256;
@@ -184,7 +179,7 @@ const SHADOW_FAR_M: f64 = 2.0e5;
 /// logarithmic by λ 0.6 from the camera's near plane: from the ground, 116 m texels round the eye's feet.)
 const SHADOW_NEAR_HEIGHTS: f64 = 0.5;
 const SHADOW_SPLIT_STEPS_AN_OCTAVE: f64 = 4.0;
-/// The cloud shell's top (`clouds_media.wgsl`'s `MAX_HEIGHT`): the last cascade reaches the horizon over it.
+/// The cloud shell's top (`clouds_media.wesl`'s `MAX_HEIGHT`): the last cascade reaches the horizon over it.
 const CLOUD_TOP_M: f64 = 8000.0;
 /// ★ THE SUN'S TOLERANCE: the map is marched again when the sun has moved enough to shift a cloud's shadow on the ground by
 /// an eighth of the nearest cascade's texel (a shadow at the layers' top moves `top · Δ / sin² e` for a turn `Δ` of the sun at
@@ -198,7 +193,7 @@ const SHADOW_LOW_SUN_SIN: f64 = 0.05;
 /// the fastest wind on the body, which re-marched the nearest cascade about eleven times a second.
 const SHADOW_DRIFT_TEXELS: f64 = 0.125;
 
-/// ★ THE COVER MAP (ruling B153; `clouds_cover_map.wgsl`): a square of half floats a side over the eye's visible cap — from
+/// ★ THE COVER MAP (ruling B153; `clouds_cover_map.wesl`): a square of half floats a side over the eye's visible cap — from
 /// the ground a texel of 0.6 km, a twentieth of the parent field's finest cells.
 const COVER_MAP_SIZE: u32 = 1024;
 /// It is baked again when the eye's foot has moved an eighth of its texel, its reach has changed step, the fastest wind has
@@ -270,7 +265,7 @@ fn shadow_residual_speed(eye_wind: DVec3, winds: &[DVec3], mean_wind: f64, break
     departure + reshaping
 }
 
-/// The drift's statement on the card: `CloudsDrift` in `clouds_media.wgsl`.
+/// The drift's statement on the card: `CloudsDrift` in `clouds_media.wesl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct DriftPair {
     /// The turn's cosine and sine, and the two draws' ages, seconds.
@@ -386,7 +381,7 @@ const DROPLETS_SEA_M3: f64 = 55.0e6;
 const DROPLETS_LAND_M3: f64 = 244.0e6;
 const DROPLETS_K_SEA: f64 = 0.80;
 const DROPLETS_K_LAND: f64 = 0.67;
-/// The water layers' bases and tops over the sea's sphere, metres (`clouds_media.wgsl`'s takram heights, the low and the
+/// The water layers' bases and tops over the sea's sphere, metres (`clouds_media.wesl`'s takram heights, the low and the
 /// middle; the base by the body's lifting condensation level owed).
 const WATER_LAYER_BASES_M: [f64; 2] = [750.0, 1000.0];
 const WATER_LAYER_TOPS_M: [f64; 2] = [1400.0, 2200.0];
@@ -435,7 +430,7 @@ fn droplet_asymmetry(d_um: f64) -> f64 {
     (1.0 - w_d) * g_hg + w_d * draine
 }
 
-/// ★ THE CLOUDS' WATER, the statement: `CloudWater` in `clouds_media.wgsl`.
+/// ★ THE CLOUDS' WATER, the statement: `CloudWater` in `clouds_media.wesl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct CloudWater {
     /// Each water layer's condensation rate, kg/m³ of liquid water per metre over its base (x the low layer, y the middle).
@@ -540,7 +535,7 @@ fn land_shares(counts: &CoastCounts, edge: u32, rows: u32) -> Vec<f32> {
 }
 
 /// ★ THE CLOUDS' FLOOR (ruling B161): a latitude–longitude grid of half a degree (55 km at the equator), rows south first, the
-/// first column at longitude nought — the low layer's base over the sea's level (`clouds_media.wgsl`'s `cloud_floor_tex`).
+/// first column at longitude nought — the low layer's base over the sea's level (`clouds_media.wesl`'s `cloud_floor_tex`).
 const CLOUD_FLOOR_COLUMNS: usize = 720;
 const CLOUD_FLOOR_ROWS: usize = 360;
 /// The ground's pyramid level the floor stands on: 32 km blocks on the home planet (a few to a floor texel) — the cumulus base
@@ -644,7 +639,7 @@ fn floor_texel_place(i: usize) -> (f64, f64) {
 }
 
 /// ★ TAKRAM'S COLUMN (ruling B162): no spread, its 1 450 m from its low base to its middle layer's top, its 750 m base — the
-/// column with no record's columns (`clouds_media.wgsl`'s `cloud_column_tex`).
+/// column with no record's columns (`clouds_media.wesl`'s `cloud_column_tex`).
 const TAKRAM_COLUMN: [f32; 4] = [0.0, 1450.0, 0.0, 750.0];
 
 /// ★ THE CLOUDS' COLUMN over each floor texel (ruling B162): the season's bases' spread of the climate cells around it
@@ -694,7 +689,7 @@ fn cloud_floor(rows: u32, bases: &[f64], ground: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// ★ THE PARCELS' REACH (ruling B162; `clouds_media.wgsl`'s `PARCEL_DEVIATE_REACH`): the largest deviate a place's parcel takes,
+/// ★ THE PARCELS' REACH (ruling B162; `clouds_media.wesl`'s `PARCEL_DEVIATE_REACH`): the largest deviate a place's parcel takes,
 /// in its own spreads.
 const PARCEL_DEVIATE_REACH: f64 = 4.6;
 
@@ -738,7 +733,7 @@ fn floor_range(floor: &[f32], column: &[[f32; 4]], foot: DVec3, reach: f64) -> (
     (lo, hi)
 }
 
-/// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wgsl`.
+/// ★ THE COVER MAP'S STATEMENT: `CoverMap` in `clouds_media.wesl`.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
 struct CoverMapUniform {
     centre: Vec4,
@@ -782,6 +777,7 @@ fn cover_map_reach(height_m: f64, radius_m: f64) -> f64 {
 /// ★ THE PLANET'S TURN FOR THE CLOUDS: the turn from render space into the frame of the planet whose air the sky draws (its
 /// drawn placement's facing, inverted), so the weather and the volumes stand on the planet; `None` with no such realm drawn.
 #[derive(Resource, Clone, Default, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct CloudFrame {
     planet_from_render: Option<Quat>,
     /// ★ THE PLANET'S STEP (step K4): last frame's render space from this frame's for a point on the planet — its last drawn
@@ -813,7 +809,7 @@ pub(crate) struct CloudFrame {
     ground: Option<(usize, Arc<Vec<f32>>)>,
 }
 
-/// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wgsl`): its centre's unit direction in the planet's frame, its
+/// ★ ONE STORM SYSTEM ON THE CARD (`Storm` in `clouds_media.wesl`): its centre's unit direction in the planet's frame, its
 /// angular radius (its radius over the body's), its drift east and north (m/s), its central pressure's share of the
 /// body's surface pressure (negative a low), and its strength on its life's curve.
 #[derive(ShaderType, Clone, Copy, Default, Debug, PartialEq)]
@@ -873,15 +869,15 @@ impl Plugin for CloudsPlugin {
         if !clouds_on() {
             return;
         }
-        embedded_asset!(app, "clouds_noise.wgsl");
-        embedded_asset!(app, "clouds_march.wgsl");
-        embedded_asset!(app, "clouds_composite.wgsl");
-        embedded_asset!(app, "clouds_resolve.wgsl");
-        embedded_asset!(app, "clouds_shadow.wgsl");
-        embedded_asset!(app, "clouds_sky.wgsl");
-        embedded_asset!(app, "clouds_cover.wgsl");
-        embedded_asset!(app, "clouds_cover_map.wgsl");
-        bevy::shader::load_shader_library!(app, "clouds_media.wgsl");
+        embedded_asset!(app, "clouds_noise.wesl");
+        embedded_asset!(app, "clouds_march.wesl");
+        embedded_asset!(app, "clouds_composite.wesl");
+        embedded_asset!(app, "clouds_resolve.wesl");
+        embedded_asset!(app, "clouds_shadow.wesl");
+        embedded_asset!(app, "clouds_sky.wesl");
+        embedded_asset!(app, "clouds_cover.wesl");
+        embedded_asset!(app, "clouds_cover_map.wesl");
+        bevy::shader::load_shader_library!(app, "clouds_media.wesl");
         app.init_resource::<CloudFrame>()
             .add_plugins(ExtractResourcePlugin::<CloudFrame>::default());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -896,50 +892,27 @@ impl Plugin for CloudsPlugin {
                 Render,
                 prepare_clouds.in_set(RenderSystems::PrepareResources),
             )
-            .add_render_graph_node::<ViewNodeRunner<CloudShadowNode>>(Core3d, CloudShadowLabel)
-            .add_render_graph_edges(
+            // Since Bevy 0.20 the passes are systems of the view's schedule.
+            .add_systems(
                 Core3d,
                 (
-                    Node3d::EndPrepasses,
-                    CloudShadowLabel,
-                    Node3d::StartMainPass,
+                    // The shadow map (and the cover map's bake) after the prepasses, before the main pass.
+                    cloud_shadow_pass
+                        .after(Core3dSystems::Prepass)
+                        .before(Core3dSystems::MainPass),
+                    // ★ THE CLOUDS IN THE SKY'S LIGHT (ruling B157): after the air draws its sky-light cube and the cover
+                    // map is baked, before the view's own map is filtered (the vendored generator's per-view system).
+                    clouds_sky_light
+                        .after(bevy::pbr::atmosphere_environment)
+                        .after(cloud_shadow_pass)
+                        .before(bevy::pbr::generate::view_environment_map_generator)
+                        .before(Core3dSystems::MainPass),
+                    // The march after the points pass, before the bloom.
+                    clouds_pass
+                        .in_set(Core3dSystems::EarlyPostProcess)
+                        .after(crate::points::points_pass),
                 ),
-            )
-            .add_render_graph_node::<ViewNodeRunner<CloudsNode>>(Core3d, CloudsLabel)
-            .add_render_graph_edges(
-                Core3d,
-                (crate::points::PointsLabel, CloudsLabel, Node3d::Bloom),
             );
-    }
-
-    // ★ THE CLOUDS IN THE SKY'S LIGHT (ruling B157): after the air draws its sky-light cube and its tables and the clouds'
-    // cover map is baked, before the engine filters the cube — placed once the air's and the generator's nodes stand (their
-    // plugins add them as they finish).
-    fn finish(&self, app: &mut App) {
-        if !clouds_on() {
-            return;
-        }
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        render_app
-            .add_render_graph_node::<ViewNodeRunner<CloudsSkyLightNode>>(
-                Core3d,
-                CloudsSkyLightLabel,
-            )
-            .add_render_graph_edges(
-                Core3d,
-                (
-                    bevy::pbr::AtmosphereNode::Environment,
-                    CloudsSkyLightLabel,
-                    bevy::pbr::generate::GeneratorNode::Downsampling,
-                ),
-            )
-            .add_render_graph_edges(
-                Core3d,
-                (bevy::pbr::AtmosphereNode::RenderLuts, CloudsSkyLightLabel),
-            )
-            .add_render_graph_edges(Core3d, (CloudShadowLabel, CloudsSkyLightLabel));
     }
 }
 
@@ -994,9 +967,7 @@ pub(crate) fn publish_cloud_frame(
     frame.seconds = terrain.cloud_seconds;
     // ★ THE SEASON (ruling B155): the terrain's reading this frame (`terrain::read_season`).
     frame.season = terrain.season;
-    let now = terrain
-        .sky_placement()
-        .map(|(centre, facing)| (crate::glue::dvec3(centre), crate::glue::dquat(facing)));
+    let now = terrain.sky_placement();
     frame.planet_from_render = now.map(|(_, facing)| facing.inverse().as_quat());
     // The step in f64: the turn between the two facings, and the shift that keeps a planet's point on the planet (small:
     // the camera's own motion in a frame), cast once.
@@ -1014,7 +985,7 @@ pub(crate) fn publish_cloud_frame(
     frame.placement = now;
 }
 
-/// The march's uniform: `Clouds` in `clouds_march.wgsl`.
+/// The march's uniform: `Clouds` in `clouds_march.wesl`.
 #[derive(ShaderType, Clone, Copy, Default)]
 struct CloudsUniform {
     view_from_clip: Mat4,
@@ -1030,7 +1001,7 @@ struct CloudsUniform {
     shell: Vec2,
 }
 
-/// The resolve's uniform: `Resolve` in `clouds_resolve.wgsl` (takram's `temporalAlpha` 0.1).
+/// The resolve's uniform: `Resolve` in `clouds_resolve.wesl` (takram's `temporalAlpha` 0.1).
 #[derive(ShaderType, Clone, Copy, Default)]
 struct ResolveUniform {
     has_history: u32,
@@ -1102,7 +1073,7 @@ struct CloudTextures {
     /// The sky's light by height and sun (written each frame before the march).
     sky_table: TextureView,
     _sky_table: Texture,
-    /// The weather's values counted (`clouds_cover.wgsl`) and the coverage that draws each cover at each level.
+    /// The weather's values counted (`clouds_cover.wesl`) and the coverage that draws each cover at each level.
     cover_histogram: Buffer,
     coverage_lut: TextureView,
     _coverage_lut: Texture,
@@ -1110,10 +1081,10 @@ struct CloudTextures {
     /// byte (the ratio lies under two), on the composite's own 41 × 41 grid.
     storm_table: TextureView,
     _storm_table: Texture,
-    /// ★ THE SHAPE'S EXPECTED VALUE (C5, `clouds_cover.wgsl`'s `shape_mean`): across the weather's density, a layer a channel.
+    /// ★ THE SHAPE'S EXPECTED VALUE (C5, `clouds_cover.wesl`'s `shape_mean`): across the weather's density, a layer a channel.
     shape_mean: TextureView,
     _shape_mean: Texture,
-    /// ★ THE VISIBLE COVER's counts and THE SHARE that draws a cover (C5, `clouds_cover.wgsl`'s `cover_visible`, `cover_share`).
+    /// ★ THE VISIBLE COVER's counts and THE SHARE that draws a cover (C5, `clouds_cover.wesl`'s `cover_visible`, `cover_share`).
     visible_counts: Buffer,
     cover_share: TextureView,
     _cover_share: Texture,
@@ -1121,7 +1092,7 @@ struct CloudTextures {
     profile_sums: Buffer,
     far_profile: TextureView,
     _far_profile: Texture,
-    /// ★ THE PARENT FIELD (C5, `clouds_cover.wgsl`'s `parent_sample`, `parent_table`): its samples, the body's radius, the
+    /// ★ THE PARENT FIELD (C5, `clouds_cover.wesl`'s `parent_sample`, `parent_table`): its samples, the body's radius, the
     /// threshold table, and the radius and the break (their bits) the table is wanted for and was built for — built again for
     /// each body.
     parent_samples: Buffer,
@@ -1376,7 +1347,7 @@ fn init_clouds(
         label: Some("vd_clouds_sky_light".into()),
         layout: vec![sky_light_layout.clone()],
         shader_defs: sky_light_defs,
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wesl"),
         entry_point: Some("sky_light_clouds".into()),
         ..default()
     });
@@ -1505,7 +1476,7 @@ fn init_clouds(
             ),
         ),
     );
-    let noise_shader = load_embedded_asset!(assets.as_ref(), "clouds_noise.wgsl");
+    let noise_shader = load_embedded_asset!(assets.as_ref(), "clouds_noise.wesl");
     let generator = |entry: &'static str, layout: &BindGroupLayoutDescriptor| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("vd_clouds_{entry}").into()),
@@ -1525,14 +1496,14 @@ fn init_clouds(
         label: Some("vd_clouds_march".into()),
         layout: vec![march_layout.clone()],
         shader_defs: cover_defs(),
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_march.wesl"),
         entry_point: Some("march".into()),
         ..default()
     });
     let resolve = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_clouds_resolve".into()),
         layout: vec![resolve_layout.clone()],
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_resolve.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_resolve.wesl"),
         entry_point: Some("resolve_clouds".into()),
         ..default()
     });
@@ -1540,7 +1511,7 @@ fn init_clouds(
         label: Some("vd_clouds_shadow".into()),
         layout: vec![shadow_layout.clone()],
         shader_defs: cover_defs(),
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_shadow.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_shadow.wesl"),
         entry_point: Some("march_shadow_map".into()),
         ..default()
     });
@@ -1574,7 +1545,7 @@ fn init_clouds(
             ),
         ),
     );
-    let cover_shader = load_embedded_asset!(assets.as_ref(), "clouds_cover.wgsl");
+    let cover_shader = load_embedded_asset!(assets.as_ref(), "clouds_cover.wesl");
     let cover_pass = |entry: &'static str| {
         cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("vd_clouds_{entry}").into()),
@@ -1685,7 +1656,7 @@ fn init_clouds(
         label: Some("vd_clouds_cover_map".into()),
         layout: vec![cover_map_layout.clone()],
         shader_defs: cover_defs(),
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_cover_map.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_cover_map.wesl"),
         entry_point: Some("bake_cover_map".into()),
         ..default()
     });
@@ -1841,7 +1812,7 @@ fn init_clouds(
     let sky = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_clouds_sky".into()),
         layout: vec![sky_layout.clone()],
-        shader: load_embedded_asset!(assets.as_ref(), "clouds_sky.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "clouds_sky.wesl"),
         entry_point: Some("sky_light_table".into()),
         ..default()
     });
@@ -1866,7 +1837,7 @@ fn init_clouds(
         address_mode_w: AddressMode::Repeat,
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
-        mipmap_filter: FilterMode::Linear,
+        mipmap_filter: bevy::render::render_resource::MipmapFilterMode::Linear,
         ..default()
     });
     let march_sampler = device.create_sampler(&SamplerDescriptor {
@@ -1911,7 +1882,7 @@ fn init_clouds(
         cover_map,
         sky_light_layout,
         sky_light,
-        composite_shader: load_embedded_asset!(assets.as_ref(), "clouds_composite.wgsl"),
+        composite_shader: load_embedded_asset!(assets.as_ref(), "clouds_composite.wesl"),
         fullscreen: fullscreen.to_vertex_state(),
         textures: CloudTextures {
             local_weather: CloudTexture::new(
@@ -1964,14 +1935,10 @@ fn init_clouds(
 /// light — the source's colour added, the destination's scaled by the source's alpha (the march stores one less the clouds'
 /// alpha there); the picture's own alpha kept.
 impl SpecializedRenderPipeline for CloudsPipeline {
-    type Key = bool;
+    /// The view's own main-texture format (since Bevy 0.20 an LDR view's format follows its compositing space).
+    type Key = TextureFormat;
 
-    fn specialize(&self, hdr: Self::Key) -> RenderPipelineDescriptor {
-        let format = if hdr {
-            ViewTarget::TEXTURE_FORMAT_HDR
-        } else {
-            TextureFormat::bevy_default()
-        };
+    fn specialize(&self, format: Self::Key) -> RenderPipelineDescriptor {
         RenderPipelineDescriptor {
             label: Some("vd_clouds_composite".into()),
             layout: vec![self.composite_layout.clone()],
@@ -1980,6 +1947,7 @@ impl SpecializedRenderPipeline for CloudsPipeline {
                 shader: self.composite_shader.clone(),
                 shader_defs: Vec::new(),
                 entry_point: Some("composite".into()),
+                constants: Default::default(),
                 targets: vec![Some(ColorTargetState {
                     format,
                     blend: Some(BlendState {
@@ -2273,18 +2241,18 @@ impl CloudStorms {
 
 /// ★ THE SHAPE'S EXPECTED-VALUE TABLE's steps across the weather's density (C5).
 const SHAPE_MEAN_STEPS: u32 = 64;
-/// ★ THE VISIBLE COVER's coverages and columns (`clouds_cover.wgsl`'s `VISIBLE_STEPS`, `VISIBLE_COLUMNS`), and the share
+/// ★ THE VISIBLE COVER's coverages and columns (`clouds_cover.wesl`'s `VISIBLE_STEPS`, `VISIBLE_COLUMNS`), and the share
 /// table's steps across the cover.
 const VISIBLE_STEPS: u32 = 64;
 const VISIBLE_COLUMNS: u32 = 4096;
 const COVER_SHARE_STEPS: u32 = 64;
-/// ★ THE PARENT FIELD's samples and its threshold table's steps across the mean cover (`clouds_cover.wgsl`'s
+/// ★ THE PARENT FIELD's samples and its threshold table's steps across the mean cover (`clouds_cover.wesl`'s
 /// `PARENT_SAMPLES`, the table's width).
 const PARENT_SAMPLES: u32 = 4096;
 const PARENT_TABLE_STEPS: u32 = 64;
-/// The far profile's heights (`clouds_cover.wgsl`'s `COLUMN_SAMPLES`).
+/// The far profile's heights (`clouds_cover.wesl`'s `COLUMN_SAMPLES`).
 const COLUMN_SAMPLES: u32 = 48;
-/// ★ The surfaces each table is measured over (ruling B157): the sea's droplets, then land's (`clouds_cover.wgsl`'s
+/// ★ The surfaces each table is measured over (ruling B157): the sea's droplets, then land's (`clouds_cover.wesl`'s
 /// `SURFACES`).
 const SURFACES: u32 = 2;
 
@@ -2406,7 +2374,7 @@ fn with_poles(cells: &[[f32; 4]], columns: usize) -> Vec<[f32; 4]> {
 
 impl CloudCover {
     /// ★ THE WIND OVER A PLACE (2026-10-31): the climate cells' under the planet-frame direction `at`, between their centres
-    /// as the clouds' own drift reads it (`clouds_media.wgsl`'s `climate_wind`; past the outermost rows' centres those rows',
+    /// as the clouds' own drift reads it (`clouds_media.wesl`'s `climate_wind`; past the outermost rows' centres those rows',
     /// where the card reads the poles' ghost rows), as a vector in the planet's frame — east along the axis's turn, north
     /// across it, as the clouds' own `wind_east_north`; nought with no record or at a pole.
     fn wind_at(&self, at: DVec3) -> DVec3 {
@@ -2831,7 +2799,7 @@ fn prepare_clouds(
         // ★ THE PARENT'S TABLE wanted for this body's radius (C5) and its break (ruling B159): both written once a change.
         let break_m = cover.break_m as f32;
         let parent_key =
-            (u64::from(air.bottom_radius.to_bits()) << 32) | u64::from(break_m.to_bits());
+            (u64::from(air.inner_radius.to_bits()) << 32) | u64::from(break_m.to_bits());
         if pipeline
             .textures
             .parent_want
@@ -2842,7 +2810,7 @@ fn prepare_clouds(
                 &pipeline.textures.parent_body,
                 0,
                 &[
-                    air.bottom_radius.to_le_bytes(),
+                    air.inner_radius.to_le_bytes(),
                     break_m.to_le_bytes(),
                     [0; 4],
                     [0; 4],
@@ -2861,7 +2829,7 @@ fn prepare_clouds(
         let (resolved, history) = if write_a { (a, b) } else { (b, a) };
         let projection = view.clip_from_view;
         // ★ THE DRIFT this frame (ruling B153): every view's.
-        let radius = f64::from(air.bottom_radius);
+        let radius = f64::from(air.inner_radius);
         let now_s = frame.seconds.unwrap_or(0.0);
         // (The bench's view 12 holds the field still: the cover map against the field it bakes.)
         let clock = frame.seconds.filter(|_| *CLOUDS_DEBUG != 12);
@@ -2875,7 +2843,7 @@ fn prepare_clouds(
             .or_insert_with(|| ShadowMap::new(&device));
         let to_planet = facing.inverse();
         let eye = to_planet
-            * (view.world_from_view.translation().as_dvec3() - air.planet_center.as_dvec3());
+            * (view.world_from_view.translation().as_dvec3() - air_centre(air).as_dvec3());
         // ★ THE COVER MAP (ruling B153): baked again over the eye's cap when the eye, the drift, a storm or the climate has
         // moved it on, once its pass can run; between bakes its readers follow the wind.
         let foot = eye.normalize();
@@ -3018,7 +2986,7 @@ fn prepare_clouds(
                         }
                     }
                 }
-                let mut statement = geometry.statement(facing, air.bottom_radius);
+                let mut statement = geometry.statement(facing, air.inner_radius);
                 statement.droplet_g = water.map_or(0.0, |w| w.light.x);
                 // ★ THE SHADOWS GLIDE WITH THE CLOUDS (2026-10-31, the owner: the shadows "moving not by moving, but by
                 // switching off squared part of the shadow"): between two marches a cascade stood still while its clouds
@@ -3056,7 +3024,7 @@ fn prepare_clouds(
             world_from_view: view.world_from_view.to_matrix(),
             planet_from_render: Mat4::from_quat(turn),
             last_from_now: frame.last_from_now.unwrap_or(Mat4::IDENTITY),
-            last_clip_from_world: previous.map_or(Mat4::IDENTITY, |p| p.clip_from_world),
+            last_clip_from_world: previous.map_or(Mat4::IDENTITY, |p| p.unjittered_clip_from_world),
             pixel_rad: 2.0 / (projection.y_axis.y * size.y as f32),
             frame: count,
             debug: *CLOUDS_DEBUG,
@@ -3083,12 +3051,12 @@ fn prepare_clouds(
         resolve.write_buffer(&device, &queue);
         *last_size = size;
         *resolved_frames = if continues { *resolved_frames + 1 } else { 1 };
-        let composite = composites.specialize(&cache, &pipeline, view.hdr);
+        let composite = composites.specialize(&cache, &pipeline, view.target_format);
         once(&PREPARED, || {
             tracing::info!(
                 ?size,
                 ?target_size,
-                hdr = view.hdr,
+                format = ?view.target_format,
                 "THE CLOUDS: a view's march prepared"
             );
         });
@@ -3359,12 +3327,18 @@ fn build_visible(
     true
 }
 
+/// The air's centre in the render world (since Bevy 0.20 the air states its frame, not its centre: the atmosphere entity
+/// stands at the planet's centre at scale one, `crate::sky`, so its frame's origin is the centre).
+fn air_centre(air: &GpuAtmosphere) -> Vec3 {
+    air.world_to_atmosphere.inverse().w_axis.truncate()
+}
+
 /// A view's own inputs to the march's bind group: its clouds' textures, its depth, its air's tables and its medium.
 struct MarchViewInputs<'a> {
     clouds_view: &'a CloudsView,
     depth: &'a TextureView,
     air: &'a AtmosphereTextures,
-    medium: bevy::asset::AssetId<bevy::pbr::ScatteringMedium>,
+    medium: bevy::asset::AssetId<bevy::light::atmosphere::ScatteringMedium>,
 }
 
 /// The march's bind group and the air's bindings the sky table's pass reads too.
@@ -3489,485 +3463,450 @@ fn march_group<'w>(
     })
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct CloudsSkyLightLabel;
-
 /// ★ THE CLOUDS IN THE SKY'S LIGHT (ruling B157): on a frame the engine draws and filters the view's sky-light cube, the
-/// clouds are marched into it over the air (`clouds_march.wgsl`'s `sky_light_clouds`), between the air's drawing and the
+/// clouds are marched into it over the air (`clouds_march.wesl`'s `sky_light_clouds`), between the air's drawing and the
 /// filtering — so the ground's and the water's sky light hold the clouds.
-#[derive(Default)]
-struct CloudsSkyLightNode;
-
-impl ViewNode for CloudsSkyLightNode {
-    type ViewQuery = (
-        &'static CloudsView,
-        &'static ViewPrepassTextures,
-        &'static ViewUniformOffset,
-        &'static ViewLightsUniformOffset,
-        &'static AtmosphereTextures,
-        &'static DynamicUniformIndex<GpuAtmosphere>,
-        &'static DynamicUniformIndex<GpuAtmosphereSettings>,
-        &'static AtmosphereTransformsOffset,
-        &'static ExtractedAtmosphere,
-        Option<&'static bevy::pbr::AtmosphereProbeTextures>,
-        Option<&'static bevy::pbr::AtmosphereEnvironmentMap>,
-    );
-
-    fn run(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (
+#[allow(clippy::type_complexity)]
+fn clouds_sky_light(
+    world: &World,
+    view: ViewQuery<(
+        &CloudsView,
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        &ViewLightsUniformOffset,
+        &AtmosphereTextures,
+        &DynamicUniformIndex<GpuAtmosphere>,
+        &DynamicUniformIndex<GpuAtmosphereSettings>,
+        &AtmosphereTransformsOffset,
+        &ExtractedAtmosphere,
+        Option<&bevy::pbr::AtmosphereProbeTextures>,
+        Option<&bevy::pbr::AtmosphereEnvironmentMap>,
+    )>,
+    mut ctx: RenderContext,
+) {
+    let view_entity = view.entity();
+    let (
+        clouds_view,
+        prepass,
+        view_offset,
+        lights_offset,
+        air,
+        air_index,
+        settings_index,
+        frame_offset,
+        extracted_air,
+        probe,
+        map,
+    ) = view.into_inner();
+    let (Some(probe), Some(map), true) = (probe, map, sky_light_on()) else {
+        return;
+    };
+    if !bevy::pbr::generate::generator_runs(
+        world.get_resource::<bevy::pbr::generate::EnvironmentMapRefresh>(),
+    ) {
+        return;
+    }
+    let (Some(pipeline), Some(cache)) = (
+        world.get_resource::<CloudsPipeline>(),
+        world.get_resource::<PipelineCache>(),
+    ) else {
+        return;
+    };
+    let Some(pass_pipeline) = cache.get_compute_pipeline(pipeline.sky_light) else {
+        return;
+    };
+    let Some(depth) = prepass.depth_only_view() else {
+        return;
+    };
+    if !build_textures(&mut ctx, pipeline, cache)
+        || !build_parent(&mut ctx, pipeline, cache)
+        || !build_visible(&mut ctx, pipeline, cache)
+    {
+        return;
+    }
+    let device = ctx.render_device().clone();
+    let Some(group) = march_group(
+        world,
+        &device,
+        pipeline,
+        cache,
+        view_entity,
+        &MarchViewInputs {
             clouds_view,
-            prepass,
-            view_offset,
-            lights_offset,
+            depth,
             air,
-            air_index,
-            settings_index,
-            frame_offset,
-            extracted_air,
-            probe,
-            map,
-        ): QueryItem<Self::ViewQuery>,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let view_entity = graph.view_entity();
-        let (Some(probe), Some(map), true) = (probe, map, sky_light_on()) else {
-            return Ok(());
-        };
-        if !bevy::pbr::generate::generator_runs(world, view_entity, view_entity) {
-            return Ok(());
-        }
-        let (Some(pipeline), Some(cache)) = (
-            world.get_resource::<CloudsPipeline>(),
-            world.get_resource::<PipelineCache>(),
-        ) else {
-            return Ok(());
-        };
-        let Some(pass_pipeline) = cache.get_compute_pipeline(pipeline.sky_light) else {
-            return Ok(());
-        };
-        let Some(depth) = prepass.depth_view() else {
-            return Ok(());
-        };
-        if !build_textures(render_context, pipeline, cache)
-            || !build_parent(render_context, pipeline, cache)
-            || !build_visible(render_context, pipeline, cache)
-        {
-            return Ok(());
-        }
-        let device = render_context.render_device().clone();
-        let Some(group) = march_group(
-            world,
-            &device,
-            pipeline,
-            cache,
-            view_entity,
-            &MarchViewInputs {
-                clouds_view,
-                depth,
-                air,
-                medium: extracted_air.medium,
-            },
-            Some(&probe.environment),
-        ) else {
-            return Ok(());
-        };
-        let diagnostics = render_context.diagnostic_recorder();
-        let mut pass =
-            render_context
-                .command_encoder()
-                .begin_compute_pass(&ComputePassDescriptor {
-                    label: Some("vd_clouds_sky_light"),
-                    timestamp_writes: None,
-                });
-        let span = diagnostics.pass_span(&mut pass, "vd_clouds_sky_light");
-        pass.set_pipeline(pass_pipeline);
+            medium: extracted_air.medium,
+        },
+        Some(&probe.environment),
+    ) else {
+        return;
+    };
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some("vd_clouds_sky_light"),
+            timestamp_writes: None,
+        });
+    let span = diagnostics.pass_span(&mut pass, "vd_clouds_sky_light");
+    pass.set_pipeline(pass_pipeline);
+    pass.set_bind_group(
+        0,
+        &group.group,
+        // In the layout's own order: the air's frame (binding 2) is the sky-light pass's last entry.
+        &[
+            air_index.index(),
+            settings_index.index(),
+            view_offset.offset,
+            lights_offset.offset,
+            frame_offset.index(),
+        ],
+    );
+    pass.dispatch_workgroups(
+        map.size.x.div_ceil(MARCH_GROUP),
+        map.size.y.div_ceil(MARCH_GROUP),
+        6,
+    );
+    span.end(&mut pass);
+}
+
+/// ★ THE SHADOW MAP'S PASS (step K3): before the main pass, so the sun's light on the ground and the sea and the clouds'
+/// march read this frame's map.
+fn cloud_shadow_pass(world: &World, view: ViewQuery<&CloudsView>, mut ctx: RenderContext) {
+    let view_entity = view.entity();
+    let clouds_view = view.into_inner();
+    let (Some(pipeline), Some(cache), Some(state)) = (
+        world.get_resource::<CloudsPipeline>(),
+        world.get_resource::<PipelineCache>(),
+        world.get_resource::<CloudsViews>(),
+    ) else {
+        return;
+    };
+    let Some(shadow) = cache.get_compute_pipeline(pipeline.shadow) else {
+        return;
+    };
+    if !build_textures(&mut ctx, pipeline, cache)
+        || !build_parent(&mut ctx, pipeline, cache)
+        || !build_visible(&mut ctx, pipeline, cache)
+    {
+        return;
+    }
+    let Some((Some(statement), Some(mask), Some(cover_map), Some(drift))) =
+        state.shadow_maps.get(&view_entity).map(|m| {
+            (
+                m.statement.binding(),
+                m.mask.binding(),
+                m.cover_statement.binding(),
+                state.drift.binding(),
+            )
+        })
+    else {
+        return;
+    };
+    let textures = &pipeline.textures;
+    let (Some(cover), Some(storms)) = (
+        world.get_resource::<CloudCover>(),
+        world.get_resource::<CloudStorms>(),
+    ) else {
+        return;
+    };
+    // ★ THE COVER MAP'S BAKE (ruling B153), before the shadow's march and the clouds' march read it.
+    if clouds_view.bake_cover
+        && let Some(bake) = cache.get_compute_pipeline(pipeline.cover_map)
+    {
+        let group = ctx.render_device().create_bind_group(
+            "vd_clouds_cover_map_group",
+            &cache.get_bind_group_layout(&pipeline.cover_map_layout),
+            &BindGroupEntries::with_indices((
+                (33, &cover.view),
+                (34, &textures.cover_sampler),
+                (36, storms.buffer.as_entire_binding()),
+                (37, &textures.storm_table),
+                (50, &textures.parent_table),
+                (53, cover_map.clone()),
+                (54, drift.clone()),
+                (55, &clouds_view.cover_map),
+            )),
+        );
+        let diagnostics = ctx.diagnostic_recorder();
+        let diagnostics = diagnostics.as_deref();
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_clouds_cover_map"),
+                timestamp_writes: None,
+            });
+        let span = diagnostics.pass_span(&mut pass, "vd_clouds_cover_map");
+        pass.set_pipeline(bake);
+        pass.set_bind_group(0, &group, &[]);
+        let groups = COVER_MAP_SIZE.div_ceil(MARCH_GROUP);
+        pass.dispatch_workgroups(groups, groups, 1);
+        span.end(&mut pass);
+    }
+    if clouds_view.shadow_mask == 0 {
+        return;
+    }
+    let group = ctx.render_device().create_bind_group(
+        "vd_clouds_shadow_group",
+        &cache.get_bind_group_layout(&pipeline.shadow_layout),
+        &BindGroupEntries::with_indices((
+            (0, statement),
+            (1, &clouds_view.shadow_map),
+            (2, mask),
+            (21, &textures.shape.sampled),
+            (22, &textures.linear_repeat),
+            (25, &textures.shape_detail.sampled),
+            (26, &textures.local_weather.sampled),
+            (27, &textures.turbulence.sampled),
+            (33, &cover.view),
+            (34, &textures.cover_sampler),
+            (35, &textures.coverage_lut),
+            (36, storms.buffer.as_entire_binding()),
+            (37, &textures.storm_table),
+            (38, &textures.shape_mean),
+            (39, &textures.cover_share),
+            (50, &textures.parent_table),
+            (52, &clouds_view.cover_map),
+            (53, cover_map),
+            (54, drift),
+            (56, textures.water.as_entire_binding()),
+            (58, &cover.floor_view),
+            (59, &cover.column_view),
+        )),
+    );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let mut pass = ctx
+        .command_encoder()
+        .begin_compute_pass(&ComputePassDescriptor {
+            label: Some("vd_clouds_shadow"),
+            timestamp_writes: None,
+        });
+    let span = diagnostics.pass_span(&mut pass, "vd_clouds_shadow");
+    pass.set_pipeline(shadow);
+    pass.set_bind_group(0, &group, &[]);
+    let groups = SHADOW_MAP_SIZE.div_ceil(MARCH_GROUP);
+    pass.dispatch_workgroups(groups, groups, SHADOW_CASCADES);
+    span.end(&mut pass);
+}
+
+/// ★ THE PASS: the textures once, then the march into the view's texture, then the composite onto the display picture.
+#[allow(clippy::type_complexity)]
+fn clouds_pass(
+    world: &World,
+    view: ViewQuery<(
+        &ViewTarget,
+        &CloudsView,
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        &ViewLightsUniformOffset,
+        &AtmosphereTextures,
+        &DynamicUniformIndex<GpuAtmosphere>,
+        &DynamicUniformIndex<GpuAtmosphereSettings>,
+        &ExtractedAtmosphere,
+    )>,
+    mut ctx: RenderContext,
+) {
+    let view_entity = view.entity();
+    let (
+        target,
+        clouds_view,
+        prepass,
+        view_offset,
+        lights_offset,
+        air,
+        air_index,
+        settings_index,
+        extracted_air,
+    ) = view.into_inner();
+    let (Some(pipeline), Some(cache), Some(state)) = (
+        world.get_resource::<CloudsPipeline>(),
+        world.get_resource::<PipelineCache>(),
+        world.get_resource::<CloudsViews>(),
+    ) else {
+        return;
+    };
+    let pipelines = (
+        cache.get_compute_pipeline(pipeline.sky),
+        cache.get_compute_pipeline(pipeline.march),
+        cache.get_compute_pipeline(pipeline.resolve),
+        cache.get_render_pipeline(clouds_view.composite),
+    );
+    let (Some(sky), Some(march), Some(resolve), Some(composite)) = pipelines else {
+        once(&WAITING, || {
+            tracing::info!("THE CLOUDS: the pipelines are not ready yet");
+        });
+        return;
+    };
+    let Some(depth) = prepass.depth_only_view() else {
+        tracing::warn!("THE CLOUDS: the view holds no depth prepass");
+        return;
+    };
+    if !build_textures(&mut ctx, pipeline, cache)
+        || !build_parent(&mut ctx, pipeline, cache)
+        || !build_visible(&mut ctx, pipeline, cache)
+    {
+        return;
+    }
+    let device = ctx.render_device().clone();
+    let textures = &pipeline.textures;
+    let Some(MarchGroup {
+        group: march_group,
+        atmosphere,
+        settings,
+        lights,
+        medium,
+        air_sampler,
+        medium_sampler,
+    }) = march_group(
+        world,
+        &device,
+        pipeline,
+        cache,
+        view_entity,
+        &MarchViewInputs {
+            clouds_view,
+            depth,
+            air,
+            medium: extracted_air.medium,
+        },
+        None,
+    )
+    else {
+        return;
+    };
+    // ★ THE PASSES' OWN SPANS (the frame's anatomy): the march's compute pass reads `vd_clouds_march`, the composite
+    // `vd_clouds_composite`.
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    // ★ THE SKY TABLE (step K5): the sky's light by height and sun, marched by the air's own march, before the march.
+    let sky_group = device.create_bind_group(
+        "vd_clouds_sky_group",
+        &cache.get_bind_group_layout(&pipeline.sky_layout),
+        &BindGroupEntries::with_indices((
+            (0, atmosphere.clone()),
+            (1, settings.clone()),
+            (4, lights.clone()),
+            (5, &medium.density_lut_view),
+            (6, &medium.scattering_lut_view),
+            (7, medium_sampler.sampler()),
+            (8, &air.transmittance_lut.default_view),
+            (9, &air.multiscattering_lut.default_view),
+            (12, &**air_sampler),
+            (14, &textures.sky_table),
+        )),
+    );
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_clouds_sky"),
+                timestamp_writes: None,
+            });
+        pass.set_pipeline(sky);
         pass.set_bind_group(
             0,
-            &group.group,
-            // In the layout's own order: the air's frame (binding 2) is the sky-light pass's last entry.
+            &sky_group,
+            &[
+                air_index.index(),
+                settings_index.index(),
+                lights_offset.offset,
+            ],
+        );
+        pass.dispatch_workgroups(
+            SKY_TABLE_WIDTH.div_ceil(MARCH_GROUP),
+            SKY_TABLE_HEIGHTS.div_ceil(MARCH_GROUP),
+            1,
+        );
+    }
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_clouds_march"),
+                timestamp_writes: None,
+            });
+        let span = diagnostics.pass_span(&mut pass, "vd_clouds_march");
+        pass.set_pipeline(march);
+        pass.set_bind_group(
+            0,
+            &march_group,
             &[
                 air_index.index(),
                 settings_index.index(),
                 view_offset.offset,
                 lights_offset.offset,
-                frame_offset.index(),
             ],
         );
         pass.dispatch_workgroups(
-            map.size.x.div_ceil(MARCH_GROUP),
-            map.size.y.div_ceil(MARCH_GROUP),
-            6,
+            clouds_view.size.x.div_ceil(MARCH_GROUP),
+            clouds_view.size.y.div_ceil(MARCH_GROUP),
+            1,
         );
         span.end(&mut pass);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct CloudShadowLabel;
-
-/// ★ THE SHADOW MAP'S PASS (step K3): before the main pass, so the sun's light on the ground and the sea and the clouds'
-/// march read this frame's map.
-#[derive(Default)]
-struct CloudShadowNode;
-
-impl ViewNode for CloudShadowNode {
-    type ViewQuery = &'static CloudsView;
-
-    fn run(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        clouds_view: QueryItem<Self::ViewQuery>,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let (Some(pipeline), Some(cache), Some(state)) = (
-            world.get_resource::<CloudsPipeline>(),
-            world.get_resource::<PipelineCache>(),
-            world.get_resource::<CloudsViews>(),
-        ) else {
-            return Ok(());
-        };
-        let Some(shadow) = cache.get_compute_pipeline(pipeline.shadow) else {
-            return Ok(());
-        };
-        if !build_textures(render_context, pipeline, cache)
-            || !build_parent(render_context, pipeline, cache)
-            || !build_visible(render_context, pipeline, cache)
-        {
-            return Ok(());
-        }
-        let Some((Some(statement), Some(mask), Some(cover_map), Some(drift))) =
-            state.shadow_maps.get(&graph.view_entity()).map(|m| {
-                (
-                    m.statement.binding(),
-                    m.mask.binding(),
-                    m.cover_statement.binding(),
-                    state.drift.binding(),
-                )
-            })
-        else {
-            return Ok(());
-        };
-        let textures = &pipeline.textures;
-        let (Some(cover), Some(storms)) = (
-            world.get_resource::<CloudCover>(),
-            world.get_resource::<CloudStorms>(),
-        ) else {
-            return Ok(());
-        };
-        // ★ THE COVER MAP'S BAKE (ruling B153), before the shadow's march and the clouds' march read it.
-        if clouds_view.bake_cover
-            && let Some(bake) = cache.get_compute_pipeline(pipeline.cover_map)
-        {
-            let group = render_context.render_device().create_bind_group(
-                "vd_clouds_cover_map_group",
-                &cache.get_bind_group_layout(&pipeline.cover_map_layout),
-                &BindGroupEntries::with_indices((
-                    (33, &cover.view),
-                    (34, &textures.cover_sampler),
-                    (36, storms.buffer.as_entire_binding()),
-                    (37, &textures.storm_table),
-                    (50, &textures.parent_table),
-                    (53, cover_map.clone()),
-                    (54, drift.clone()),
-                    (55, &clouds_view.cover_map),
-                )),
-            );
-            let diagnostics = render_context.diagnostic_recorder();
-            let mut pass =
-                render_context
-                    .command_encoder()
-                    .begin_compute_pass(&ComputePassDescriptor {
-                        label: Some("vd_clouds_cover_map"),
-                        timestamp_writes: None,
-                    });
-            let span = diagnostics.pass_span(&mut pass, "vd_clouds_cover_map");
-            pass.set_pipeline(bake);
-            pass.set_bind_group(0, &group, &[]);
-            let groups = COVER_MAP_SIZE.div_ceil(MARCH_GROUP);
-            pass.dispatch_workgroups(groups, groups, 1);
-            span.end(&mut pass);
-        }
-        if clouds_view.shadow_mask == 0 {
-            return Ok(());
-        }
-        let group = render_context.render_device().create_bind_group(
-            "vd_clouds_shadow_group",
-            &cache.get_bind_group_layout(&pipeline.shadow_layout),
-            &BindGroupEntries::with_indices((
-                (0, statement),
-                (1, &clouds_view.shadow_map),
-                (2, mask),
-                (21, &textures.shape.sampled),
-                (22, &textures.linear_repeat),
-                (25, &textures.shape_detail.sampled),
-                (26, &textures.local_weather.sampled),
-                (27, &textures.turbulence.sampled),
-                (33, &cover.view),
-                (34, &textures.cover_sampler),
-                (35, &textures.coverage_lut),
-                (36, storms.buffer.as_entire_binding()),
-                (37, &textures.storm_table),
-                (38, &textures.shape_mean),
-                (39, &textures.cover_share),
-                (50, &textures.parent_table),
-                (52, &clouds_view.cover_map),
-                (53, cover_map),
-                (54, drift),
-                (56, textures.water.as_entire_binding()),
-                (58, &cover.floor_view),
-                (59, &cover.column_view),
-            )),
-        );
-        let diagnostics = render_context.diagnostic_recorder();
-        let mut pass =
-            render_context
-                .command_encoder()
-                .begin_compute_pass(&ComputePassDescriptor {
-                    label: Some("vd_clouds_shadow"),
-                    timestamp_writes: None,
-                });
-        let span = diagnostics.pass_span(&mut pass, "vd_clouds_shadow");
-        pass.set_pipeline(shadow);
-        pass.set_bind_group(0, &group, &[]);
-        let groups = SHADOW_MAP_SIZE.div_ceil(MARCH_GROUP);
-        pass.dispatch_workgroups(groups, groups, SHADOW_CASCADES);
-        span.end(&mut pass);
-        Ok(())
-    }
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct CloudsLabel;
-
-/// ★ THE PASS: the textures once, then the march into the view's texture, then the composite onto the display picture.
-#[derive(Default)]
-struct CloudsNode;
-
-impl ViewNode for CloudsNode {
-    type ViewQuery = (
-        &'static ViewTarget,
-        &'static CloudsView,
-        &'static ViewPrepassTextures,
-        &'static ViewUniformOffset,
-        &'static ViewLightsUniformOffset,
-        &'static AtmosphereTextures,
-        &'static DynamicUniformIndex<GpuAtmosphere>,
-        &'static DynamicUniformIndex<GpuAtmosphereSettings>,
-        &'static ExtractedAtmosphere,
-    );
-
-    fn run(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (
-            target,
-            clouds_view,
-            prepass,
-            view_offset,
-            lights_offset,
-            air,
-            air_index,
-            settings_index,
-            extracted_air,
-        ): QueryItem<Self::ViewQuery>,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let (Some(pipeline), Some(cache), Some(state)) = (
-            world.get_resource::<CloudsPipeline>(),
-            world.get_resource::<PipelineCache>(),
-            world.get_resource::<CloudsViews>(),
-        ) else {
-            return Ok(());
-        };
-        let pipelines = (
-            cache.get_compute_pipeline(pipeline.sky),
-            cache.get_compute_pipeline(pipeline.march),
-            cache.get_compute_pipeline(pipeline.resolve),
-            cache.get_render_pipeline(clouds_view.composite),
-        );
-        let (Some(sky), Some(march), Some(resolve), Some(composite)) = pipelines else {
-            once(&WAITING, || {
-                tracing::info!("THE CLOUDS: the pipelines are not ready yet");
-            });
-            return Ok(());
-        };
-        let Some(depth) = prepass.depth_view() else {
-            tracing::warn!("THE CLOUDS: the view holds no depth prepass");
-            return Ok(());
-        };
-        if !build_textures(render_context, pipeline, cache)
-            || !build_parent(render_context, pipeline, cache)
-            || !build_visible(render_context, pipeline, cache)
-        {
-            return Ok(());
-        }
-        let device = render_context.render_device().clone();
-        let textures = &pipeline.textures;
-        let Some(MarchGroup {
-            group: march_group,
-            atmosphere,
-            settings,
-            lights,
-            medium,
-            air_sampler,
-            medium_sampler,
-        }) = march_group(
-            world,
-            &device,
-            pipeline,
-            cache,
-            graph.view_entity(),
-            &MarchViewInputs {
-                clouds_view,
-                depth,
-                air,
-                medium: extracted_air.medium,
-            },
-            None,
-        )
-        else {
-            return Ok(());
-        };
-        // ★ THE PASSES' OWN SPANS (the frame's anatomy): the march's compute pass reads `vd_clouds_march`, the composite
-        // `vd_clouds_composite`.
-        let diagnostics = render_context.diagnostic_recorder();
-        // ★ THE SKY TABLE (step K5): the sky's light by height and sun, marched by the air's own march, before the march.
-        let sky_group = device.create_bind_group(
-            "vd_clouds_sky_group",
-            &cache.get_bind_group_layout(&pipeline.sky_layout),
-            &BindGroupEntries::with_indices((
-                (0, atmosphere.clone()),
-                (1, settings.clone()),
-                (4, lights.clone()),
-                (5, &medium.density_lut_view),
-                (6, &medium.scattering_lut_view),
-                (7, medium_sampler.sampler()),
-                (8, &air.transmittance_lut.default_view),
-                (9, &air.multiscattering_lut.default_view),
-                (12, &**air_sampler),
-                (14, &textures.sky_table),
-            )),
-        );
-        {
-            let mut pass =
-                render_context
-                    .command_encoder()
-                    .begin_compute_pass(&ComputePassDescriptor {
-                        label: Some("vd_clouds_sky"),
-                        timestamp_writes: None,
-                    });
-            pass.set_pipeline(sky);
-            pass.set_bind_group(
-                0,
-                &sky_group,
-                &[
-                    air_index.index(),
-                    settings_index.index(),
-                    lights_offset.offset,
-                ],
-            );
-            pass.dispatch_workgroups(
-                SKY_TABLE_WIDTH.div_ceil(MARCH_GROUP),
-                SKY_TABLE_HEIGHTS.div_ceil(MARCH_GROUP),
-                1,
-            );
-        }
-        {
-            let mut pass =
-                render_context
-                    .command_encoder()
-                    .begin_compute_pass(&ComputePassDescriptor {
-                        label: Some("vd_clouds_march"),
-                        timestamp_writes: None,
-                    });
-            let span = diagnostics.pass_span(&mut pass, "vd_clouds_march");
-            pass.set_pipeline(march);
-            pass.set_bind_group(
-                0,
-                &march_group,
-                &[
-                    air_index.index(),
-                    settings_index.index(),
-                    view_offset.offset,
-                    lights_offset.offset,
-                ],
-            );
-            pass.dispatch_workgroups(
-                clouds_view.size.x.div_ceil(MARCH_GROUP),
-                clouds_view.size.y.div_ceil(MARCH_GROUP),
-                1,
-            );
-            span.end(&mut pass);
-            once(&MARCHED, || {
-                tracing::info!(size = ?clouds_view.size, "THE CLOUDS: the first march dispatched");
-            });
-        }
-        // ★ THE RESOLVE (step K4): this frame's march over the planet-carried history.
-        let Some(resolve_uniform) = state
-            .resolves
-            .get(&graph.view_entity())
-            .and_then(|(u, _, _)| u.binding())
-        else {
-            return Ok(());
-        };
-        let resolve_group = device.create_bind_group(
-            "vd_clouds_resolve_group",
-            &cache.get_bind_group_layout(&pipeline.resolve_layout),
-            &BindGroupEntries::with_indices((
-                (0, &clouds_view.march.default_view),
-                (1, &clouds_view.motion.default_view),
-                (2, &clouds_view.history.default_view),
-                (3, &textures.march_sampler),
-                (4, &clouds_view.resolved.default_view),
-                (5, resolve_uniform),
-            )),
-        );
-        {
-            let mut pass =
-                render_context
-                    .command_encoder()
-                    .begin_compute_pass(&ComputePassDescriptor {
-                        label: Some("vd_clouds_resolve"),
-                        timestamp_writes: None,
-                    });
-            let span = diagnostics.pass_span(&mut pass, "vd_clouds_resolve");
-            pass.set_pipeline(resolve);
-            pass.set_bind_group(0, &resolve_group, &[]);
-            pass.dispatch_workgroups(
-                clouds_view.size.x.div_ceil(MARCH_GROUP),
-                clouds_view.size.y.div_ceil(MARCH_GROUP),
-                1,
-            );
-            span.end(&mut pass);
-        }
-        let composite_group = device.create_bind_group(
-            "vd_clouds_composite_group",
-            &cache.get_bind_group_layout(&pipeline.composite_layout),
-            &BindGroupEntries::with_indices((
-                (0, &clouds_view.resolved.default_view),
-                (1, &textures.march_sampler),
-            )),
-        );
-        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("vd_clouds_composite"),
-            color_attachments: &[Some(target.get_color_attachment())],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
+        once(&MARCHED, || {
+            tracing::info!(size = ?clouds_view.size, "THE CLOUDS: the first march dispatched");
         });
-        let span = diagnostics.pass_span(&mut pass, "vd_clouds_composite");
-        pass.set_render_pipeline(composite);
-        pass.set_bind_group(0, &composite_group, &[]);
-        pass.draw(0..3, 0..1);
-        span.end(&mut pass);
-        Ok(())
     }
+    // ★ THE RESOLVE (step K4): this frame's march over the planet-carried history.
+    let Some(resolve_uniform) = state
+        .resolves
+        .get(&view_entity)
+        .and_then(|(u, _, _)| u.binding())
+    else {
+        return;
+    };
+    let resolve_group = device.create_bind_group(
+        "vd_clouds_resolve_group",
+        &cache.get_bind_group_layout(&pipeline.resolve_layout),
+        &BindGroupEntries::with_indices((
+            (0, &clouds_view.march.default_view),
+            (1, &clouds_view.motion.default_view),
+            (2, &clouds_view.history.default_view),
+            (3, &textures.march_sampler),
+            (4, &clouds_view.resolved.default_view),
+            (5, resolve_uniform),
+        )),
+    );
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("vd_clouds_resolve"),
+                timestamp_writes: None,
+            });
+        let span = diagnostics.pass_span(&mut pass, "vd_clouds_resolve");
+        pass.set_pipeline(resolve);
+        pass.set_bind_group(0, &resolve_group, &[]);
+        pass.dispatch_workgroups(
+            clouds_view.size.x.div_ceil(MARCH_GROUP),
+            clouds_view.size.y.div_ceil(MARCH_GROUP),
+            1,
+        );
+        span.end(&mut pass);
+    }
+    let composite_group = device.create_bind_group(
+        "vd_clouds_composite_group",
+        &cache.get_bind_group_layout(&pipeline.composite_layout),
+        &BindGroupEntries::with_indices((
+            (0, &clouds_view.resolved.default_view),
+            (1, &textures.march_sampler),
+        )),
+    );
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("vd_clouds_composite"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    let span = diagnostics.pass_span(&mut pass, "vd_clouds_composite");
+    pass.set_render_pipeline(composite);
+    pass.set_bind_group(0, &composite_group, &[]);
+    pass.draw(0..3, 0..1);
+    span.end(&mut pass);
 }
 
 #[cfg(test)]

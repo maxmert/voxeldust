@@ -153,7 +153,7 @@ impl Rig {
             // for the gateway systems — set for a coherent non-default clock).
             synced: true,
         });
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         register_gateway(&mut world, &mut schedule, config());
         Rig { world, schedule }
     }

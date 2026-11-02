@@ -105,7 +105,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(InboundBox::default());
         world.insert_resource(ClockSample::default());
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         register_clock_follower(&mut world, &mut schedule);
         (world, schedule)
     }

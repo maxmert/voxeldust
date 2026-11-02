@@ -229,7 +229,7 @@ pub struct TerrainConfig {
     /// ★ THE PICTURE CENSUS'S CONTROL (the temporal path's T0, `docs/investigation/2026-09-28/
     /// temporal_path_design.md` §11: "one chunk drawn in the prepass one depth step nearer than in the
     /// main pass must count holes"): `VD_CENSUS_CONTROL_RUNG=<r>` draws rung `r` one depth step nearer
-    /// in the prepass (`ladder_fade_prepass.wgsl`, `CENSUS_DEPTH_STEP`), so under `VD_PREPASS=1` the main
+    /// in the prepass (`ladder_fade_prepass.wesl`, `CENSUS_DEPTH_STEP`), so under `VD_PREPASS=1` the main
     /// pass's depth test leaves that rung's pixels unwritten and the census must count them. The same
     /// rung writes the motion census's sentinel as its motion (T1), so the motion census must count
     /// its pixels as holding a depth with no motion. A measurement's switch; a whole rung stands for
@@ -520,11 +520,11 @@ impl TerrainConfig {
 
     /// ★ The drawn ground's render method (T3): deferred under the one geometry pass, else forward. The engine
     /// draws a deferred material only in a deferred prepass, so a camera without one would draw no ground.
-    fn opaque_render_method(&self) -> bevy::pbr::OpaqueRendererMethod {
+    fn opaque_render_method(&self) -> bevy::material::OpaqueRendererMethod {
         if self.deferred {
-            bevy::pbr::OpaqueRendererMethod::Deferred
+            bevy::material::OpaqueRendererMethod::Deferred
         } else {
-            bevy::pbr::OpaqueRendererMethod::Forward
+            bevy::material::OpaqueRendererMethod::Forward
         }
     }
 }
@@ -2650,7 +2650,7 @@ impl Terrain {
                         // in the deferred prepass it ran for every covered fragment, the far edge's discard keeping
                         // the GPU from removing the hidden ones. MEASURED (the sea stand, the window's path): the
                         // fragment work 11.01 ms forward against 16.94 with the sea deferred.
-                        opaque_render_method: bevy::pbr::OpaqueRendererMethod::Forward,
+                        opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
                         ..default()
                     },
                     extension: LadderFade::new(
@@ -3049,10 +3049,12 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
         if tag != drawn.tag {
             drawn.tag = tag;
             if let Some(entity) = drawn.entity {
-                commands.entity(entity).insert(bevy::mesh::MeshTag(tag));
+                commands
+                    .entity(entity)
+                    .insert(bevy::mesh::MeshTag::new(tag));
             }
             if let Some(twin) = drawn.twin {
-                commands.entity(twin).insert(bevy::mesh::MeshTag(tag));
+                commands.entity(twin).insert(bevy::mesh::MeshTag::new(tag));
             }
         }
     };
@@ -4170,10 +4172,12 @@ pub(crate) fn sync_terrain(
                 if let Some(entity) = drawn.entity {
                     commands
                         .entity(entity)
-                        .insert(bevy::mesh::MeshTag(drawn.tag));
+                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
                 }
                 if let Some(twin) = drawn.twin {
-                    commands.entity(twin).insert(bevy::mesh::MeshTag(drawn.tag));
+                    commands
+                        .entity(twin)
+                        .insert(bevy::mesh::MeshTag::new(drawn.tag));
                 }
             }
         }
@@ -4820,7 +4824,7 @@ pub(crate) fn sync_terrain(
                     },
                     ChunkOrigin(ready.geometry.origin_m),
                     bounds,
-                    bevy::mesh::MeshTag(stamp),
+                    bevy::mesh::MeshTag::new(stamp),
                 ));
                 if let Some(lease) = detail_lease {
                     commands.entity(entity).insert(lease);
@@ -4889,7 +4893,7 @@ pub(crate) fn sync_terrain(
                                 Vec3::from_array(lo) - Vec3::splat(reach),
                                 Vec3::from_array(hi) + Vec3::splat(reach),
                             ),
-                            bevy::mesh::MeshTag(stamp),
+                            bevy::mesh::MeshTag::new(stamp),
                         ))
                         .id();
                     if no_cull {
@@ -4907,7 +4911,7 @@ pub(crate) fn sync_terrain(
                             MeshMaterial3d(part_material.clone()),
                             Transform::default(),
                             bounds,
-                            bevy::mesh::MeshTag(stamp),
+                            bevy::mesh::MeshTag::new(stamp),
                             ChildOf(entity),
                         ));
                     }
@@ -4936,7 +4940,7 @@ pub(crate) fn sync_terrain(
                             RenderLayers::layer(PROBE_LAYER),
                             bevy::light::NotShadowCaster,
                             // The twin rises with the picture's chunk, so the probe reads what it shows.
-                            bevy::mesh::MeshTag(stamp),
+                            bevy::mesh::MeshTag::new(stamp),
                         ))
                         .id();
                     if no_cull {
@@ -5177,9 +5181,9 @@ pub(crate) fn sync_terrain(
                     if let Ok((mut t, light)) = light_tf.get_mut(sun) {
                         *t = transform;
                         if let Some(mut light) = light
-                            && light.shadows_enabled != shadows_now
+                            && light.shadow_maps_enabled != shadows_now
                         {
-                            light.shadows_enabled = shadows_now;
+                            light.shadow_maps_enabled = shadows_now;
                         }
                     }
                 }
@@ -5205,7 +5209,7 @@ pub(crate) fn sync_terrain(
                         .spawn((
                             DirectionalLight {
                                 illuminance: lux,
-                                shadows_enabled: shadows_now,
+                                shadow_maps_enabled: shadows_now,
                                 shadow_normal_bias: DirectionalLight::DEFAULT_SHADOW_NORMAL_BIAS
                                     + tan_i,
                                 ..default()
@@ -5948,7 +5952,7 @@ pub(crate) struct BandGpu<'w> {
 }
 
 /// ★ THE BYTES OF A BAND TABLE as the three ground shaders read them (`BandTable` in
-/// `ladder_fade.wgsl`, `ladder_fade_prepass.wgsl` and `probe.wgsl`, one layout), little-endian:
+/// `ladder_fade.wesl`, `ladder_fade_prepass.wesl` and `probe.wesl`, one layout), little-endian:
 /// - the clock, one `vec4<u32>`: this frame's clock and the ramp's ticks (slice R1c), LAST frame's
 ///   clock, and the count of rows (T1);
 /// - the realm's step, three `vec4<f32>` rows of a 3 × 4 matrix (T1, `vd_client::motion`);
@@ -6194,7 +6198,7 @@ pub(crate) fn place_chunks(
         }
         *last_placements = drawn;
     }
-    sky_turn.0 = crate::glue::quat(turn.as_quat());
+    sky_turn.0 = turn.as_quat();
     let mut nearest = f64::INFINITY;
     let mut farthest = 0.0_f64;
     let mut placed = 0u32;
@@ -6493,10 +6497,10 @@ mod worker_tests {
     use vd_seed::bend::Face;
 
     /// ★ THE SEA SHEET'S THINNING READS THE SHADER'S OWN PAINT AND OPTICS (the speed step, part ten): the constants
-    /// `vd_client::chunks` copies for the sheet's deep test stand equal to `ladder_fade.wgsl`'s.
+    /// `vd_client::chunks` copies for the sheet's deep test stand equal to `ladder_fade.wesl`'s.
     #[test]
     fn the_sheets_thinning_reads_the_shaders_own_paint_and_optics() {
-        let src = include_str!("ladder_fade.wgsl");
+        let src = include_str!("ladder_fade.wesl");
         let numbers = |name: &str| -> Vec<f64> {
             let line = src
                 .lines()

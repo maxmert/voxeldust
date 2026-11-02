@@ -751,7 +751,7 @@ pub fn reconcile_realm_lifecycle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_ecs::prelude::{Schedule, World};
+    use bevy_ecs::prelude::World;
     use vd_sim::io::mem::{MemHub, MemSpawner};
     use vd_wire::intershard::{DemandVerb, RealmDemand};
 
@@ -1042,7 +1042,7 @@ mod tests {
         world.insert_resource(InboundBox(inbound));
         world.insert_resource(crate::orchestrator::DirectoryRes(dir));
         world.insert_resource(RlmReconcilerRes::new(RlmTuning::cloud(20), spawner()));
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         schedule.add_systems(record_realm_demands);
         schedule.run(&mut world);
         world.remove_resource::<RlmReconcilerRes>().expect("res")
@@ -1058,7 +1058,7 @@ mod tests {
             DirectoryTuning::default(),
         )));
         world.insert_resource(rlm);
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         schedule.add_systems(record_realm_demands);
         schedule.run(&mut world);
         world.remove_resource::<RlmReconcilerRes>().expect("res")
@@ -1975,7 +1975,7 @@ mod tests {
     }
 
     fn run_lifecycle(world: &mut World) -> u64 {
-        let mut sched = Schedule::default();
+        let mut sched = vd_sim::schedule::tick_schedule();
         sched.add_systems(reconcile_realm_lifecycle);
         sched.run(world);
         world.resource::<RlmReconcilerRes>().spins_requested

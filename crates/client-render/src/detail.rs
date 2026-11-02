@@ -256,11 +256,11 @@ mod tests {
         assert_eq!(OWN_PAGE, 512);
     }
 
-    /// ★ THE SHADER READS THE SAME WORDS (`ladder_fade.wgsl`): the slots a row, each level's texels, the vertex quantum and
+    /// ★ THE SHADER READS THE SAME WORDS (`ladder_fade.wesl`): the slots a row, each level's texels, the vertex quantum and
     /// the soil's critical slope are the crates' own.
     #[test]
     fn the_ground_shader_states_the_atlas_and_the_laws_words() {
-        let wgsl = include_str!("ladder_fade.wgsl");
+        let wgsl = include_str!("ladder_fade.wesl");
         for line in [
             format!("const DETAIL_SLOTS_ROW: u32 = {SLOTS_ROW}u;"),
             format!("const DETAIL_FINE_TEXELS: f32 = {FINE_TEXELS}.0;"),

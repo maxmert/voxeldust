@@ -130,7 +130,7 @@ impl Rig {
         world.insert_resource(InboundBox::default());
         world.insert_resource(OutboundBox::default());
         world.insert_resource(ClockSample::default());
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         register_orchestrator_with_store(
             &mut world,
             &mut schedule,
@@ -401,7 +401,7 @@ fn the_arrival_shield_is_armed_exactly_when_the_reconciler_is() {
     world.insert_resource(InboundBox::default());
     world.insert_resource(OutboundBox::default());
     world.insert_resource(ClockSample::default());
-    let mut schedule = Schedule::default();
+    let mut schedule = vd_sim::schedule::tick_schedule();
     register_orchestrator_with_store(
         &mut world,
         &mut schedule,

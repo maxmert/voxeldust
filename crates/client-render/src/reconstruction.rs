@@ -3,7 +3,7 @@
 //! (MIT, credited), behind the switch `VD_TEMPORAL=1` (`measure::RenderMeasure::temporal`). The
 //! picture camera draws a JITTERED render picture — at the render scale's size, `VD_RENDER_SCALE`,
 //! held by the floor law — and this pass rebuilds each DISPLAY pixel from this frame's samples and
-//! the history of the frames before (`reconstruction.wgsl`). The rules are Tier-A
+//! the history of the frames before (`reconstruction.wesl`). The rules are Tier-A
 //! (`vd_client::reconstruction`); this file is the render world's half: the jitter on the pass's
 //! own clock, the reset decision and its count (G-RESET), the history's textures, and the node.
 //!
@@ -37,20 +37,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::MainPassResolutionOverride;
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
 use bevy::core_pipeline::prepass::{PreviousViewData, ViewPrepassTextures};
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::ecs::error::BevyError;
-use bevy::ecs::query::QueryItem;
 use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
-use bevy::image::{BevyDefault as _, ToExtents};
+use bevy::image::ToExtents;
 use bevy::prelude::*;
 use bevy::render::camera::{ExtractedCamera, TemporalJitter};
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraph, RenderGraphContext, RenderGraphError, RenderGraphExt, RenderLabel,
-    ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_depth_2d,
     texture_storage_2d, uniform_buffer,
@@ -64,7 +59,7 @@ use bevy::render::render_resource::{
     ShaderType, Specializer, SpecializerKey, StorageTextureAccess, TextureDescriptor,
     TextureDimension, TextureFormat, TextureSampleType, TextureUsages, UniformBuffer, Variants,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::texture::{CachedTexture, TextureCache};
 use bevy::render::view::{ExtractedView, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -76,6 +71,7 @@ use vd_client::reconstruction::{
 /// ★ THE PICTURE CAMERA'S MARK: this camera draws through the reconstruction (the main world, moved
 /// into the render world every frame).
 #[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct ReconstructionCamera;
 
 /// ★ THE AIR'S ROTATION STEP (the design §6.3): the rotation part of the air body's realm step — this
@@ -88,6 +84,7 @@ pub(crate) struct ReconstructionCamera;
 /// **Example.** A hull berthed 90° off the planet's axes departs: in the swap frame this step turns the
 /// history of every sky pixel by those 90°, and the air stays still on the screen.
 #[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct SkyTurn(pub(crate) Quat);
 
 /// ★ THE TOOL'S RESET (the design §6.1 row 4 and §12.2, the converged still): a count the capture
@@ -97,6 +94,7 @@ pub(crate) struct SkyTurn(pub(crate) Quat);
 /// **Example.** A gate asks for a converged still at the belt stand: the capture raises the count to 1,
 /// the picture camera's history restarts, and 64 frames later the capture takes the cycle's first frame.
 #[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct ToolReset(pub(crate) u64);
 
 /// ★ THE PICTURE'S RECONSTRUCTION ROW for the capture's stamp (the gates, the design §12.3): the frame's
@@ -110,6 +108,7 @@ pub(crate) struct ReconstructionReadout(pub(crate) Option<vd_devproto::DevRecons
 /// offset is the reconstructed picture's, every frame. The capture holds one picture camera; with more,
 /// the first one leads.
 #[derive(Component, Clone, Copy, ExtractComponent)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct JitterFollower;
 
 /// The plug-in: the marks' extraction, the pipeline, the jitter and the textures, and the node.
@@ -117,7 +116,7 @@ pub(crate) struct ReconstructionPlugin;
 
 impl Plugin for ReconstructionPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "reconstruction.wgsl");
+        embedded_asset!(app, "reconstruction.wesl");
         app.init_resource::<SkyTurn>()
             .init_resource::<ToolReset>()
             .add_plugins((
@@ -134,46 +133,19 @@ impl Plugin for ReconstructionPlugin {
             .init_resource::<ReconstructionReadout>()
             .add_systems(RenderStartup, init_pipeline)
             .add_systems(Render, view_systems())
-            .add_render_graph_node::<ViewNodeRunner<ReconstructionNode>>(
-                Core3d,
-                ReconstructionLabel,
-            )
-            .add_render_graph_edges(
-                Core3d,
-                (
-                    Node3d::StartMainPassPostProcessing,
-                    ReconstructionLabel,
-                    Node3d::Bloom,
-                ),
-            )
-            // ★ THE REACTIVE MASK'S COPY: after the transmissive pass and the sky (the sky's edge in
-            // `finish`: the air adds its nodes there), before the transparent pass.
-            .add_render_graph_node::<ViewNodeRunner<OpaqueCopyNode>>(Core3d, OpaqueCopyLabel)
-            .add_render_graph_edges(
+            // Since Bevy 0.20 a pass is a system of the camera's schedule. ★ THE PASS where the engine's own temporal
+            // pass stands (early post-processing, before bloom); ★ THE REACTIVE MASK'S COPY after the transmissive
+            // pass and the sky, before the transparent pass (an adapter the air refuses has no sky to wait for).
+            .add_systems(
                 Core3d,
                 (
-                    Node3d::MainTransmissivePass,
-                    OpaqueCopyLabel,
-                    Node3d::MainTransparentPass,
+                    reconstruct.in_set(Core3dSystems::EarlyPostProcess),
+                    opaque_copy
+                        .after(bevy::pbr::main_transmissive_pass_3d)
+                        .after(bevy::pbr::render_sky)
+                        .before(bevy::core_pipeline::core_3d::main_transparent_pass_3d),
                 ),
             );
-    }
-
-    /// The copy stands after the sky pass, which the air's plug-in adds in its own `finish` (the sky and
-    /// the transmissive pass have no order between them in the engine's graph). An adapter the air
-    /// refuses has no sky node, and then no sky to wait for.
-    fn finish(&self, app: &mut App) {
-        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-            return;
-        };
-        let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-        let Some(core) = graph.get_sub_graph_mut(Core3d) else {
-            return;
-        };
-        match core.try_add_node_edge(bevy::pbr::AtmosphereNode::RenderSky, OpaqueCopyLabel) {
-            Ok(()) | Err(RenderGraphError::EdgeAlreadyExists(_)) => {}
-            Err(e) => tracing::info!(%e, "the reactive mask's copy: no sky pass to follow"),
-        }
     }
 }
 
@@ -193,7 +165,7 @@ impl Plugin for ReconstructionPlugin {
 fn view_systems() -> ScheduleConfigs<ScheduleSystem> {
     (
         jitter_views
-            .in_set(RenderSystems::ManageViews)
+            .in_set(RenderSystems::PrepareViews)
             .after(crate::measure::apply_render_scale)
             .before(bevy::render::view::prepare_view_targets),
         prepare_pipelines.in_set(RenderSystems::Prepare),
@@ -202,39 +174,22 @@ fn view_systems() -> ScheduleConfigs<ScheduleSystem> {
         .into_configs()
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct OpaqueCopyLabel;
-
 /// ★ THE OPAQUE COPY (the reactive mask, the design §4.2 step 3): the render rectangle of the picture as it
 /// stands after the sky, before the transparent pass — FSR 2's "opaque only" colour — copied at the render
 /// size; the pass compares it with the finished render picture.
-#[derive(Default)]
-struct OpaqueCopyNode;
-
-impl ViewNode for OpaqueCopyNode {
-    type ViewQuery = (
-        &'static ViewTarget,
-        &'static ReconstructionFrame,
-        &'static ReconstructionTextures,
+fn opaque_copy(
+    view: ViewQuery<(&ViewTarget, &ReconstructionFrame, &ReconstructionTextures)>,
+    mut ctx: RenderContext,
+) {
+    let (target, frame, textures) = view.into_inner();
+    ctx.command_encoder().copy_texture_to_texture(
+        target.main_texture().as_image_copy(),
+        textures.opaque.texture.as_image_copy(),
+        frame.render_size.to_extents(),
     );
-
-    fn run(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (target, frame, textures): QueryItem<Self::ViewQuery>,
-        _world: &World,
-    ) -> Result<(), NodeRunError> {
-        render_context.command_encoder().copy_texture_to_texture(
-            target.main_texture().as_image_copy(),
-            textures.opaque.texture.as_image_copy(),
-            frame.render_size.to_extents(),
-        );
-        Ok(())
-    }
 }
 
-/// The pass's uniform: `Params` in `reconstruction.wgsl`, one layout.
+/// The pass's uniform: `Params` in `reconstruction.wesl`, one layout.
 #[derive(ShaderType, Clone, Copy, Default)]
 struct ReconstructionUniform {
     sky_reproject: Mat4,
@@ -293,7 +248,7 @@ impl ViewState {
 
 /// Every reconstructed view's state, by its render-world entity.
 #[derive(Resource, Default)]
-struct ReconstructionViews(BTreeMap<Entity, ViewState>);
+pub(crate) struct ReconstructionViews(BTreeMap<Entity, ViewState>);
 
 /// This frame's decision for a view: the textures and the node read it.
 #[derive(Component, Clone, Copy)]
@@ -302,6 +257,9 @@ pub(crate) struct ReconstructionFrame {
     /// The render picture's size (the top-left rectangle the main passes draw) and its format's range.
     render_size: UVec2,
     hdr: bool,
+    /// The view's own main-texture format (Bevy 0.20 states it on the view: `Rgba16Float` when HDR, else by the camera's
+    /// compositing space) — the opaque copy's and the pass's target format.
+    format: TextureFormat,
     /// Which of the two history textures this frame writes (they alternate).
     write_first: bool,
 }
@@ -402,8 +360,9 @@ fn jitter_views(
         // jitter enters only the view uniform).
         let world_from_clip = view.world_from_view.to_matrix() * view.clip_from_view.inverse();
         let turn = Mat4::from_quat(sky_turn.as_ref().map_or(Quat::IDENTITY, |t| t.0));
+        // (The component's own unjittered field, named since Bevy 0.20 added it beside a jittered uniform's.)
         let sky_reproject = previous.map_or(Mat4::IDENTITY, |p| {
-            p.clip_from_world * turn * world_from_clip
+            p.unjittered_clip_from_world * turn * world_from_clip
         });
         st.uniform.set(ReconstructionUniform {
             sky_reproject,
@@ -436,7 +395,8 @@ fn jitter_views(
         commands.entity(entity).insert(ReconstructionFrame {
             display_size: display,
             render_size: render,
-            hdr: view.hdr,
+            hdr: view.target_format == TextureFormat::Rgba16Float,
+            format: view.target_format,
             write_first: st.frames.is_multiple_of(2),
         });
         seen.insert(entity);
@@ -517,11 +477,7 @@ fn prepare_textures(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: if frame.hdr {
-                    ViewTarget::TEXTURE_FORMAT_HDR
-                } else {
-                    TextureFormat::bevy_default()
-                },
+                format: frame.format,
                 usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                 view_formats: &[],
             },
@@ -554,7 +510,7 @@ fn prepare_textures(
 /// The pass's pipelines: the bind group's layout, the sampler, the variants by the view's format, and
 /// the rebuild's compute pipeline with its own layout.
 #[derive(Resource)]
-struct ReconstructionPipeline {
+pub(crate) struct ReconstructionPipeline {
     layout: BindGroupLayoutDescriptor,
     linear_sampler: Sampler,
     variants: Variants<RenderPipeline, ReconstructionSpecializer>,
@@ -563,10 +519,10 @@ struct ReconstructionPipeline {
     rebuild: [CachedComputePipelineId; 2],
 }
 
-/// The rebuild's workgroup side (`@workgroup_size(8, 8, 1)` in `reconstruction.wgsl`).
+/// The rebuild's workgroup side (`@workgroup_size(8, 8, 1)` in `reconstruction.wesl`).
 const REBUILD_GROUP: u32 = 8;
 
-/// The format of each render pixel's prepared work (`samples`, `nearest` in `reconstruction.wgsl`): the fragment's own
+/// The format of each render pixel's prepared work (`samples`, `nearest` in `reconstruction.wesl`): the fragment's own
 /// 32-bit numbers, so reading them is working them out.
 const PREPARED_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 
@@ -635,7 +591,7 @@ fn init_pipeline(
             ),
         ),
     );
-    let shader = load_embedded_asset!(assets.as_ref(), "reconstruction.wgsl");
+    let shader = load_embedded_asset!(assets.as_ref(), "reconstruction.wesl");
     // The rebuild works out each render pixel's tone, so it takes the view's tone map as the fragment does: one
     // pipeline for a view with HDR and one without.
     let rebuild = [false, true].map(|hdr| {
@@ -679,7 +635,8 @@ struct ReconstructionSpecializer;
 
 #[derive(PartialEq, Eq, Hash, Clone, SpecializerKey)]
 struct ReconstructionKey {
-    hdr: bool,
+    /// The view's main-texture format (HDR when `Rgba16Float`).
+    format: TextureFormat,
 }
 
 impl Specializer<RenderPipeline> for ReconstructionSpecializer {
@@ -691,12 +648,10 @@ impl Specializer<RenderPipeline> for ReconstructionSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Self::Key>, BevyError> {
         let fragment = descriptor.fragment_mut()?;
-        let format = if key.hdr {
+        let format = key.format;
+        if format == TextureFormat::Rgba16Float {
             fragment.shader_defs.push("TONEMAP".into());
-            ViewTarget::TEXTURE_FORMAT_HDR
-        } else {
-            TextureFormat::bevy_default()
-        };
+        }
         let target = |format| ColorTargetState {
             format,
             blend: None,
@@ -710,7 +665,7 @@ impl Specializer<RenderPipeline> for ReconstructionSpecializer {
 }
 
 #[derive(Component)]
-struct ReconstructionPipelineId(CachedRenderPipelineId);
+pub(crate) struct ReconstructionPipelineId(CachedRenderPipelineId);
 
 fn prepare_pipelines(
     mut commands: Commands,
@@ -719,136 +674,124 @@ fn prepare_pipelines(
     views: Query<(Entity, &ExtractedView), With<ReconstructionFrame>>,
 ) -> Result<(), BevyError> {
     for (entity, view) in &views {
-        let id = pipeline
-            .variants
-            .specialize(&cache, ReconstructionKey { hdr: view.hdr })?;
+        let id = pipeline.variants.specialize(
+            &cache,
+            ReconstructionKey {
+                format: view.target_format,
+            },
+        )?;
         commands.entity(entity).insert(ReconstructionPipelineId(id));
     }
     Ok(())
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-pub(crate) struct ReconstructionLabel;
-
 /// ★ THE PASS: the display picture, the new history and the new count, from the render picture,
 /// the prepass's motion and depth, and the history.
-#[derive(Default)]
-struct ReconstructionNode;
-
-impl ViewNode for ReconstructionNode {
-    type ViewQuery = (
-        &'static ViewTarget,
-        &'static ViewPrepassTextures,
-        &'static ReconstructionTextures,
-        &'static ReconstructionPipelineId,
-        &'static ReconstructionFrame,
+pub(crate) fn reconstruct(
+    view: ViewQuery<(
+        &ViewTarget,
+        &ViewPrepassTextures,
+        &ReconstructionTextures,
+        &ReconstructionPipelineId,
+        &ReconstructionFrame,
+    )>,
+    pipelines: Option<Res<ReconstructionPipeline>>,
+    cache: Res<PipelineCache>,
+    views: Res<ReconstructionViews>,
+    mut ctx: RenderContext,
+) {
+    let view_entity = view.entity();
+    let (target, prepass, textures, pipeline_id, frame) = view.into_inner();
+    let Some(pipelines) = pipelines else {
+        return;
+    };
+    let (Some(pipeline), Some(rebuild), Some(motion), Some(depth)) = (
+        cache.get_render_pipeline(pipeline_id.0),
+        cache.get_compute_pipeline(pipelines.rebuild[usize::from(frame.hdr)]),
+        &prepass.motion_vectors,
+        &prepass.depth,
+    ) else {
+        return;
+    };
+    let Some(view) = views.0.get(&view_entity) else {
+        return;
+    };
+    let (Some(uniform), Some((rebuilt, render))) = (view.uniform.binding(), &view.rebuilt) else {
+        return;
+    };
+    // ★ THE REBUILT PREVIOUS DEPTH: cleared (nought: no surface), then written by every render pixel, with each
+    // render pixel's own work for the pass.
+    let device = ctx.render_device().clone();
+    let post = target.post_process_write();
+    let rebuild_group = device.create_bind_group(
+        "vd_reconstruction_rebuild_bind_group",
+        &cache.get_bind_group_layout(&pipelines.rebuild_layout),
+        &BindGroupEntries::with_indices((
+            (0, post.source),
+            (3, &motion.texture.default_view),
+            (4, &depth.texture.default_view),
+            (6, uniform.clone()),
+            (7, rebuilt.as_entire_binding()),
+            (9, &textures.opaque.default_view),
+            (10, &textures.samples.default_view),
+            (11, &textures.nearest.default_view),
+        )),
     );
-
-    fn run(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (target, prepass, textures, pipeline_id, frame): QueryItem<Self::ViewQuery>,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let (Some(pipelines), Some(cache)) = (
-            world.get_resource::<ReconstructionPipeline>(),
-            world.get_resource::<PipelineCache>(),
-        ) else {
-            return Ok(());
-        };
-        let (Some(pipeline), Some(rebuild), Some(motion), Some(depth)) = (
-            cache.get_render_pipeline(pipeline_id.0),
-            cache.get_compute_pipeline(pipelines.rebuild[usize::from(frame.hdr)]),
-            &prepass.motion_vectors,
-            &prepass.depth,
-        ) else {
-            return Ok(());
-        };
-        let Some(view) = world
-            .get_resource::<ReconstructionViews>()
-            .and_then(|views| views.0.get(&graph.view_entity()))
-        else {
-            return Ok(());
-        };
-        let (Some(uniform), Some((rebuilt, render))) = (view.uniform.binding(), &view.rebuilt)
-        else {
-            return Ok(());
-        };
-        // ★ THE REBUILT PREVIOUS DEPTH: cleared (nought: no surface), then written by every render pixel, with each
-        // render pixel's own work for the pass.
-        let device = render_context.render_device().clone();
-        let post = target.post_process_write();
-        let rebuild_group = device.create_bind_group(
-            "vd_reconstruction_rebuild_bind_group",
-            &cache.get_bind_group_layout(&pipelines.rebuild_layout),
-            &BindGroupEntries::with_indices((
-                (0, post.source),
-                (3, &motion.texture.default_view),
-                (4, &depth.texture.default_view),
-                (6, uniform.clone()),
-                (7, rebuilt.as_entire_binding()),
-                (9, &textures.opaque.default_view),
-                (10, &textures.samples.default_view),
-                (11, &textures.nearest.default_view),
-            )),
-        );
-        let encoder = render_context.command_encoder();
-        encoder.clear_buffer(rebuilt, 0, None);
-        {
-            let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-                label: Some("vd_reconstruction_rebuild"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(rebuild);
-            pass.set_bind_group(0, &rebuild_group, &[]);
-            pass.dispatch_workgroups(
-                render.x.div_ceil(REBUILD_GROUP),
-                render.y.div_ceil(REBUILD_GROUP),
-                1,
-            );
-        }
-        let bind_group = device.create_bind_group(
-            "vd_reconstruction_bind_group",
-            &cache.get_bind_group_layout(&pipelines.layout),
-            &BindGroupEntries::with_indices((
-                (0, post.source),
-                (1, &textures.read.default_view),
-                (2, &textures.read_count.default_view),
-                (3, &motion.texture.default_view),
-                (4, &depth.texture.default_view),
-                (5, &pipelines.linear_sampler),
-                (6, uniform),
-                (8, rebuilt.as_entire_binding()),
-                (9, &textures.opaque.default_view),
-                (12, &textures.samples.default_view),
-                (13, &textures.nearest.default_view),
-            )),
-        );
-        let attachment = |view| {
-            Some(RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations::default(),
-            })
-        };
-        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("vd_reconstruction"),
-            color_attachments: &[
-                attachment(post.destination),
-                attachment(&textures.write.default_view),
-                attachment(&textures.write_count.default_view),
-            ],
-            depth_stencil_attachment: None,
+    let encoder = ctx.command_encoder();
+    encoder.clear_buffer(rebuilt, 0, None);
+    {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("vd_reconstruction_rebuild"),
             timestamp_writes: None,
-            occlusion_query_set: None,
         });
-        pass.set_render_pipeline(pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.draw(0..3, 0..1);
-        Ok(())
+        pass.set_pipeline(rebuild);
+        pass.set_bind_group(0, &rebuild_group, &[]);
+        pass.dispatch_workgroups(
+            render.x.div_ceil(REBUILD_GROUP),
+            render.y.div_ceil(REBUILD_GROUP),
+            1,
+        );
     }
+    let bind_group = device.create_bind_group(
+        "vd_reconstruction_bind_group",
+        &cache.get_bind_group_layout(&pipelines.layout),
+        &BindGroupEntries::with_indices((
+            (0, post.source),
+            (1, &textures.read.default_view),
+            (2, &textures.read_count.default_view),
+            (3, &motion.texture.default_view),
+            (4, &depth.texture.default_view),
+            (5, &pipelines.linear_sampler),
+            (6, uniform),
+            (8, rebuilt.as_entire_binding()),
+            (9, &textures.opaque.default_view),
+            (12, &textures.samples.default_view),
+            (13, &textures.nearest.default_view),
+        )),
+    );
+    let attachment = |view| {
+        Some(RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations::default(),
+        })
+    };
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("vd_reconstruction"),
+        color_attachments: &[
+            attachment(post.destination),
+            attachment(&textures.write.default_view),
+            attachment(&textures.write_count.default_view),
+        ],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &bind_group, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 #[cfg(test)]
@@ -868,7 +811,7 @@ mod tests {
         schedule.add_systems((
             crate::measure::render_scale_system(),
             view_systems(),
-            bevy::render::view::prepare_view_targets.in_set(RenderSystems::ManageViews),
+            bevy::render::view::prepare_view_targets.in_set(RenderSystems::PrepareViews),
         ));
         let mut world = World::new();
         schedule
@@ -877,7 +820,7 @@ mod tests {
         let order: Vec<TypeId> = schedule
             .systems()
             .expect("the schedule is initialized")
-            .map(|(_, system)| System::type_id(&**system))
+            .map(|(_, system)| system.system_type())
             .collect();
         let at = |id: TypeId| {
             order
@@ -885,10 +828,10 @@ mod tests {
                 .position(|t| *t == id)
                 .expect("the system stands in the schedule")
         };
-        let scale = at(System::type_id(&IntoSystem::into_system(
+        let scale = at(System::system_type(&IntoSystem::into_system(
             crate::measure::apply_render_scale,
         )));
-        let decision = at(System::type_id(&IntoSystem::into_system(jitter_views)));
+        let decision = at(System::system_type(&IntoSystem::into_system(jitter_views)));
         assert!(
             scale < decision,
             "the render scale ({scale}) runs before the frame decision ({decision})"
@@ -903,11 +846,18 @@ mod tests {
     /// ★ THE JITTER'S SIGN, ON THE ENGINE'S OWN PROJECTION: under a projection offset `o` the engine's
     /// reverse-Z perspective draws a scene point at `p − o` (x to the right, y down), so render pixel
     /// `i` samples `i + 0.5 + o` — the convention `vd_client::reconstruction::jitter` states and
-    /// `reconstruction.wgsl` reads. An engine upgrade that flips it turns this test red.
+    /// `reconstruction.wesl` reads. An engine upgrade that flips it turns this test red.
     #[test]
     fn the_engine_draws_a_point_at_its_place_less_the_projection_offset() {
         let size = Vec2::new(1_284.0, 720.0);
-        let unjittered = Mat4::perspective_infinite_reverse_rh(0.8, size.x / size.y, 0.1);
+        // The engine's own projection (glam 0.33 deprecates the free constructor the engine once called).
+        let unjittered =
+            bevy::camera::CameraProjection::get_clip_from_view(&PerspectiveProjection {
+                fov: 0.8,
+                aspect_ratio: size.x / size.y,
+                near: 0.1,
+                ..default()
+            });
         let pixel = |clip_from_view: Mat4, view: Vec3| {
             let clip = clip_from_view * view.extend(1.0);
             let ndc = clip.truncate() / clip.w;

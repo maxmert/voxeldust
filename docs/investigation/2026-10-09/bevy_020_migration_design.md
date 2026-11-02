@@ -1389,3 +1389,19 @@ inside the capture's run-to-run spread. UP2: glam `=0.33.12` (Bevy 0.20.1 resolv
 (`client-render/src/glue.rs`, through float arrays, every bit kept; deleted at the window's move); MEASURED: the ephemeris pin
 bit for bit; the unit tests of vd-core (396), vd-physics (233), vd-client-harness (275) and vd-client (460) green. Nothing
 committed (the commit units are the owner's word).
+
+**UP3 AND THE SHARDS ON `bevy_ecs` 0.20 DONE (2026-11-02; UP1–UP3 committed `85419bb`).** UP3 lean: the order record
+(`vd_node::app::order_record`, the servers' and the client's writers under `VD_ORDER_RECORD`, names in an `order-record`
+build) and the Bevy 0.18 record kept (`docs/investigation/2026-11-02/order_record_018/`); the defaults stated; the
+self-check's REFUSED verdict and its GPU control green; the exit code carried; four canaries (the near clip plane FOUND,
+registered); the failed pipelines on the stamp; G-CAPTURE-SAME-FRAME and the dither's GPU canary moved to the window's
+phase. THE SHARDS (UP4 + UP7 in one, B174): `bevy_ecs = "0.20"` (0.20.1) for vd-sim, vd-node, the connection plane, the
+harness and the bins; `ExecutorKind` gave way to `set_executor(SingleThreadedExecutor::new())` behind ONE constructor
+(`vd_sim::schedule::tick_schedule`, item 4: `build_app` and every rig); `Schedule::initialize` returns its build metadata;
+nothing else moved in our code. The lock holds the expected duplicates only (bevy_ecs 0.18.1/0.20.1, glam 0.30/0.33);
+the workspace and the five `vd-bins` feature combinations lint clean. MEASURED: G-ORDER-RECORD — the shard's, the
+gateway's and the orchestrator's records on 0.20 IDENTICAL to 0.18's (every system's place and every unordered
+conflict); the unit tests of vd-sim (694), vd-node (211), vd-connection-plane (292) and vd-harness (98) green; three
+stands with the moved servers against the record: 1.50 / 0.07 / 0.27 % of pixels past two levels (the control's
+1.57 / — / 0.28 %). NEXT: the window on Bevy 0.20.1 (the sky patch's 19 files re-based onto the WESL atmosphere, the
+render graph as systems, wgpu 30, `bevy_egui` 0.43.1, the 18 shaders to WESL).

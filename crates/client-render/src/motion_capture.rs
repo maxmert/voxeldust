@@ -22,9 +22,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::render_graph::{
-    Node, NodeRunError, RenderGraph, RenderGraphContext, RenderLabel,
-};
 use bevy::render::render_resource::{
     Buffer, BufferDescriptor, BufferUsages, MapMode, Origin3d, PollType, TexelCopyBufferInfo,
     TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureDescriptor,
@@ -32,7 +29,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::renderer::{RenderContext, RenderDevice};
 use bevy::render::texture::{ColorAttachment, TextureCache};
-use bevy::render::view::ViewDepthTexture;
+use bevy::render::view::ViewDepthStencilTexture;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use vd_client_harness::motion_census::{MOTION_SENTINEL, MOTION_TEXEL_BYTES};
 
@@ -58,10 +55,20 @@ impl Plugin for MotionCapturePlugin {
         }
         render_app
             .insert_resource(MotionReadback::default())
-            .add_systems(Render, receive_motion.after(RenderSystems::Render));
-        let mut graph = render_app.world_mut().resource_mut::<RenderGraph>();
-        graph.add_node(MotionCopyLabel, MotionCopyNode::default());
-        graph.add_node_edge(bevy::render::graph::CameraDriverLabel, MotionCopyLabel);
+            .add_systems(
+                Render,
+                (
+                    receive_motion.after(RenderSystems::Render),
+                    size_motion_readback.in_set(RenderSystems::PrepareResources),
+                ),
+            )
+            // Since Bevy 0.20 the copy is a root system after the cameras.
+            .add_systems(
+                bevy::render::renderer::RenderGraph,
+                copy_motion
+                    .in_set(bevy::render::renderer::RenderGraphSystems::Render)
+                    .after(bevy::core_pipeline::schedule::camera_driver),
+            );
     }
 }
 
@@ -120,113 +127,103 @@ fn motion_target_sentinel(
         } else {
             motion.texture.clone()
         };
-        textures.motion_vectors = Some(ColorAttachment::new(texture, None, None, Some(clear)));
+        textures.motion_vectors = Some(ColorAttachment::new(
+            texture,
+            None,
+            None,
+            Some(clear.into()),
+        ));
     }
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct MotionCopyLabel;
+/// The picture camera's motion target and its depth, wherever a view holds them.
+type MotionViews<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static ExtractedCamera,
+        &'static ViewPrepassTextures,
+        &'static ViewDepthStencilTexture,
+    ),
+>;
+
+/// The readback's buffer, made for the picture camera's target and made again when its size changes; this frame's copy
+/// not yet recorded.
+fn size_motion_readback(
+    views: MotionViews,
+    device: Res<RenderDevice>,
+    mut readback: ResMut<MotionReadback>,
+) {
+    let size = views.iter().find_map(|(camera, textures, _)| {
+        picture_motion(camera, textures).map(|m| {
+            let s = m.texture.texture.size();
+            UVec2::new(s.width, s.height)
+        })
+    });
+    readback.copied.store(false, Ordering::Relaxed);
+    let Some(size) = size else {
+        return;
+    };
+    if readback.buffer.as_ref().is_some_and(|(_, s, _)| *s == size) {
+        return;
+    }
+    let padded_row =
+        RenderDevice::align_copy_bytes_per_row(size.x as usize * MOTION_TEXEL_BYTES) as u32;
+    let buffer = device.create_buffer(&BufferDescriptor {
+        label: Some("vd motion readback"),
+        size: 2 * u64::from(padded_row) * u64::from(size.y),
+        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    readback.buffer = Some((buffer, size, padded_row));
+}
 
 /// ★ THE COPY (item 6): the picture camera's motion target and its depth into the readback's
 /// buffer, the motion rows first and the depth rows after them, each row padded as a copy wants it.
-#[derive(Default)]
-struct MotionCopyNode {
-    views: Option<
-        QueryState<(
-            &'static ExtractedCamera,
-            &'static ViewPrepassTextures,
-            &'static ViewDepthTexture,
-        )>,
-    >,
-}
-
-impl Node for MotionCopyNode {
-    fn update(&mut self, world: &mut World) {
-        let views = self.views.get_or_insert_with(|| QueryState::new(world));
-        views.update_archetypes(world);
-        let size = views.iter_manual(world).find_map(|(camera, textures, _)| {
-            picture_motion(camera, textures).map(|m| {
-                let s = m.texture.texture.size();
-                UVec2::new(s.width, s.height)
-            })
-        });
-        let device = world.resource::<RenderDevice>().clone();
-        let mut readback = world.resource_mut::<MotionReadback>();
-        readback.copied.store(false, Ordering::Relaxed);
-        let Some(size) = size else {
-            return;
-        };
-        if readback.buffer.as_ref().is_some_and(|(_, s, _)| *s == size) {
-            return;
-        }
-        let padded_row =
-            RenderDevice::align_copy_bytes_per_row(size.x as usize * MOTION_TEXEL_BYTES) as u32;
-        let buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("vd motion readback"),
-            size: 2 * u64::from(padded_row) * u64::from(size.y),
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        readback.buffer = Some((buffer, size, padded_row));
+fn copy_motion(views: MotionViews, readback: Res<MotionReadback>, mut ctx: RenderContext) {
+    let Some((buffer, size, padded_row)) = &readback.buffer else {
+        return;
+    };
+    let Some((motion, depth)) = views
+        .iter()
+        .find_map(|(camera, textures, depth)| picture_motion(camera, textures).map(|m| (m, depth)))
+    else {
+        return;
+    };
+    let depth_texture = depth.texture();
+    let own = &motion.texture.texture;
+    let extent = own.size();
+    // Only a single-sampled, copyable target of the buffer's size, with a depth of the same
+    // size; anything else is not copied, and the capture writes no motion file for the frame.
+    let fits = (UVec2::new(extent.width, extent.height) == *size)
+        & (own.sample_count() == 1)
+        & own.usage().contains(TextureUsages::COPY_SRC)
+        & (depth_texture.size() == extent)
+        & depth_texture.usage().contains(TextureUsages::COPY_SRC);
+    if !fits {
+        return;
     }
-
-    fn run<'w>(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext<'w>,
-        world: &'w World,
-    ) -> Result<(), NodeRunError> {
-        let Some(views) = &self.views else {
-            return Ok(());
-        };
-        let readback = world.resource::<MotionReadback>();
-        let Some((buffer, size, padded_row)) = &readback.buffer else {
-            return Ok(());
-        };
-        let Some((motion, depth)) =
-            views
-                .iter_manual(world)
-                .find_map(|(camera, textures, depth)| {
-                    picture_motion(camera, textures).map(|m| (m, depth))
-                })
-        else {
-            return Ok(());
-        };
-        let own = &motion.texture.texture;
-        let extent = own.size();
-        // Only a single-sampled, copyable target of the buffer's size, with a depth of the same
-        // size; anything else is not copied, and the capture writes no motion file for the frame.
-        let fits = (UVec2::new(extent.width, extent.height) == *size)
-            & (own.sample_count() == 1)
-            & own.usage().contains(TextureUsages::COPY_SRC)
-            & (depth.texture.size() == extent)
-            & depth.texture.usage().contains(TextureUsages::COPY_SRC);
-        if !fits {
-            return Ok(());
-        }
-        let at = |offset: u64| TexelCopyBufferInfo {
-            buffer,
-            layout: TexelCopyBufferLayout {
-                offset,
-                bytes_per_row: Some(*padded_row),
-                rows_per_image: None,
-            },
-        };
-        let encoder = render_context.command_encoder();
-        encoder.copy_texture_to_buffer(own.as_image_copy(), at(0), extent);
-        encoder.copy_texture_to_buffer(
-            TexelCopyTextureInfo {
-                texture: &depth.texture,
-                mip_level: 0,
-                origin: Origin3d::ZERO,
-                aspect: TextureAspect::DepthOnly,
-            },
-            at(u64::from(*padded_row) * u64::from(size.y)),
-            extent,
-        );
-        readback.copied.store(true, Ordering::Relaxed);
-        Ok(())
-    }
+    let at = |offset: u64| TexelCopyBufferInfo {
+        buffer,
+        layout: TexelCopyBufferLayout {
+            offset,
+            bytes_per_row: Some(*padded_row),
+            rows_per_image: None,
+        },
+    };
+    let encoder = ctx.command_encoder();
+    encoder.copy_texture_to_buffer(own.as_image_copy(), at(0), extent);
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture: depth_texture,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::DepthOnly,
+        },
+        at(u64::from(*padded_row) * u64::from(size.y)),
+        extent,
+    );
+    readback.copied.store(true, Ordering::Relaxed);
 }
 
 /// ★ THE RECEIVE: after the frame's submission, the buffer mapped and sent to the capture with the
@@ -252,7 +249,11 @@ fn receive_motion(
             if !matches!(rx.recv(), Ok(Ok(()))) {
                 return;
             }
-            let data = slice.get_mapped_range().to_vec();
+            // wgpu 30: a refused range sends an empty readback (no motion file for the frame).
+            let data = slice
+                .get_mapped_range()
+                .map(|bytes| bytes.to_vec())
+                .unwrap_or_default();
             buffer.unmap();
             data
         }

@@ -1,12 +1,12 @@
 //! ★ THE POINTS PASS (the temporal path's slice T2; `docs/investigation/2026-09-28/temporal_path_design.md`
 //! §7.7; ruling B24): the sun's disc and the star cloud drawn AFTER the reconstruction, at the display size,
-//! added to the display picture before bloom (`points.wgsl`).
+//! added to the display picture before bloom (`points.wesl`).
 //!
 //! Under the temporal path the star cloud stands on its own render layer ([`POINTS_LAYER`]), so no camera
 //! draws it in the main passes, and the sky pass adds no disc (the vendored fifth change,
 //! `AtmosphereSettings::sun_disk_on_sky`); this pass draws both, each dimmed by the air's transmittance table
 //! along its own direction and by the sky share that the reconstruction accumulated. A star's sprite is the
-//! one law's (`star_law.wgsl`), in display pixels, never jittered.
+//! one law's (`star_law.wesl`), in display pixels, never jittered.
 //!
 //! **Example.** The owner stands at the dusk stand with `VD_TEMPORAL=1 VD_RENDER_SCALE=0.5`: the render
 //! picture is 1 728 × 1 084 and jittered; the stars and the sun are drawn at 3 456 × 2 168, each exactly
@@ -17,9 +17,8 @@ use std::sync::Arc;
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::ecs::query::QueryItem;
-use bevy::image::BevyDefault as _;
 use bevy::mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout};
 use bevy::pbr::resources::{AtmosphereSampler, AtmosphereTextures, GpuAtmosphere};
 use bevy::pbr::{GpuAtmosphereSettings, GpuLights, LightMeta, ViewLightsUniformOffset};
@@ -31,9 +30,6 @@ use bevy::render::extract_component::{
 use bevy::render::mesh::allocator::MeshAllocator;
 use bevy::render::mesh::{RenderMesh, RenderMeshBufferInfo};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, uniform_buffer,
 };
@@ -47,12 +43,12 @@ use bevy::render::render_resource::{
     SpecializedMeshPipelines, SpecializedRenderPipeline, SpecializedRenderPipelines, TextureFormat,
     TextureSampleType, UniformBuffer, VertexState,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
 use crate::StarSkyParams;
-use crate::reconstruction::{ReconstructionFrame, ReconstructionLabel, ReconstructionTextures};
+use crate::reconstruction::{ReconstructionFrame, ReconstructionTextures};
 
 /// ★ THE STAR CLOUD'S LAYER under the temporal path: no camera sees it (the picture camera draws layer
 /// nought, the probe [`crate::PROBE_LAYER`], the sun's shadow cascades [`crate::SHADOW_LAYER`]), so the
@@ -60,7 +56,7 @@ use crate::reconstruction::{ReconstructionFrame, ReconstructionLabel, Reconstruc
 pub(crate) const POINTS_LAYER: usize = crate::SHADOW_LAYER + 1;
 
 /// ★ THE MARK ON THE STAR CLOUD under the temporal path: its law's numbers (the material's own), which the
-/// points pass binds for its sprites, and ★ each star's row for the stars' cull (`star_cull.wgsl`): its centre and its
+/// points pass binds for its sprites, and ★ each star's row for the stars' cull (`star_cull.wesl`): its centre and its
 /// base radius, one row a star in the cloud's own order.
 #[derive(Component, Clone)]
 pub(crate) struct PointsCloud {
@@ -105,7 +101,11 @@ pub(crate) struct ExtractedPointsCloud {
     stars: Arc<[[f32; 4]]>,
 }
 
-impl ExtractComponent for PointsCloud {
+impl bevy::render::sync_component::SyncComponent<RenderApp> for PointsCloud {
+    type Target = ExtractedPointsCloud;
+}
+
+impl ExtractComponent<RenderApp> for PointsCloud {
     type QueryData = (
         &'static PointsCloud,
         &'static Mesh3d,
@@ -132,8 +132,8 @@ pub(crate) struct PointsPlugin;
 
 impl Plugin for PointsPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "points.wgsl");
-        embedded_asset!(app, "star_cull.wgsl");
+        embedded_asset!(app, "points.wesl");
+        embedded_asset!(app, "star_cull.wesl");
         app.add_plugins(ExtractComponentPlugin::<PointsCloud>::default());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
@@ -147,12 +147,17 @@ impl Plugin for PointsPlugin {
             .init_resource::<SpecializedMeshPipelines<PointsPipeline>>()
             .add_systems(RenderStartup, init_pipeline)
             .add_systems(Render, prepare_points.in_set(RenderSystems::Prepare))
-            .add_render_graph_node::<ViewNodeRunner<PointsNode>>(Core3d, PointsLabel)
-            .add_render_graph_edges(Core3d, (ReconstructionLabel, PointsLabel, Node3d::Bloom));
+            // Since Bevy 0.20 a pass is a system of the camera's schedule: after the reconstruction, before bloom.
+            .add_systems(
+                Core3d,
+                points_pass
+                    .in_set(Core3dSystems::EarlyPostProcess)
+                    .after(crate::reconstruction::reconstruct),
+            );
     }
 }
 
-/// The pass's uniform: `Points` in `points.wgsl`.
+/// The pass's uniform: `Points` in `points.wesl`.
 #[derive(ShaderType, Clone, Copy, Default)]
 struct PointsUniform {
     clip_from_view: Mat4,
@@ -166,7 +171,7 @@ struct PointsUniform {
 /// render-world entity); ★ the stars' cull's inputs: the cloud's star rows on the GPU (with the rows' own allocation, so
 /// a new cloud uploads anew, and their count), and each view's index list and indirect draw.
 #[derive(Resource, Default)]
-struct PointsFrame {
+pub(crate) struct PointsFrame {
     mesh: Option<AssetId<Mesh>>,
     star: Option<UniformBuffer<StarSkyParams>>,
     views: BTreeMap<Entity, UniformBuffer<PointsUniform>>,
@@ -179,7 +184,7 @@ struct PointsFrame {
 /// The stars' cull's switch (`VD_STAR_CULL=0` draws the whole cloud, for a comparison in one build).
 const STAR_CULL_ENV: &str = "VD_STAR_CULL";
 
-/// The stars' cull's workgroup (`@workgroup_size(64)` in `star_cull.wgsl`).
+/// The stars' cull's workgroup (`@workgroup_size(64)` in `star_cull.wesl`).
 const STAR_CULL_GROUP: u32 = 64;
 
 /// The indexed indirect draw's five words before the cull counts the indices: none yet, one instance, the list's
@@ -194,7 +199,7 @@ fn draw_args(base_vertex: u32) -> Vec<u8> {
 /// The pass's pipelines: the two bind group layouts (with the air's table and without), the shader and the
 /// full-screen vertex stage.
 #[derive(Resource, Clone)]
-struct PointsPipeline {
+pub(crate) struct PointsPipeline {
     air_layout: BindGroupLayoutDescriptor,
     bare_layout: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
@@ -263,14 +268,14 @@ fn init_pipeline(
     let cull = cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("vd_points_cull_pipeline".into()),
         layout: vec![cull_layout.clone()],
-        shader: load_embedded_asset!(assets.as_ref(), "star_cull.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "star_cull.wesl"),
         entry_point: Some("cull".into()),
         ..default()
     });
     commands.insert_resource(PointsPipeline {
         air_layout,
         bare_layout,
-        shader: load_embedded_asset!(assets.as_ref(), "points.wgsl"),
+        shader: load_embedded_asset!(assets.as_ref(), "points.wesl"),
         fullscreen: fullscreen.to_vertex_state(),
         cull_layout,
         cull,
@@ -279,8 +284,9 @@ fn init_pipeline(
 
 /// A pipeline's key: the view's format, and whether the view holds air.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct PointsKey {
-    hdr: bool,
+pub(crate) struct PointsKey {
+    /// The view's main-texture format.
+    format: TextureFormat,
     air: bool,
 }
 
@@ -292,11 +298,7 @@ impl PointsPipeline {
         if key.air {
             shader_defs.push("AIR".into());
         }
-        let format = if key.hdr {
-            ViewTarget::TEXTURE_FORMAT_HDR
-        } else {
-            TextureFormat::bevy_default()
-        };
+        let format = key.format;
         RenderPipelineDescriptor {
             label: Some(format!("vd_points_{entry}").into()),
             layout: vec![if key.air {
@@ -309,6 +311,7 @@ impl PointsPipeline {
                 shader: self.shader.clone(),
                 shader_defs,
                 entry_point: Some(entry.into()),
+                constants: Default::default(),
                 targets: vec![Some(ColorTargetState {
                     format,
                     blend: Some(BlendState {
@@ -368,6 +371,7 @@ impl SpecializedMeshPipeline for PointsPipeline {
                 .map(|f| f.shader_defs.clone())
                 .unwrap_or_default(),
             entry_point: Some("star_vertex".into()),
+            constants: Default::default(),
             buffers: vec![buffers],
         };
         Ok(descriptor)
@@ -376,7 +380,7 @@ impl SpecializedMeshPipeline for PointsPipeline {
 
 /// A view's two pipelines this frame: the sun's (with air only) and the stars' (with a cloud only).
 #[derive(Component, Clone, Copy)]
-struct PointsViewPipelines {
+pub(crate) struct PointsViewPipelines {
     sun: Option<CachedRenderPipelineId>,
     stars: Option<CachedRenderPipelineId>,
 }
@@ -439,7 +443,10 @@ fn prepare_points(
         .map(|m| m.layout.clone());
     let mut seen = BTreeSet::new();
     for (entity, view, air) in &views {
-        let key = PointsKey { hdr: view.hdr, air };
+        let key = PointsKey {
+            format: view.target_format,
+            air,
+        };
         let sun = air.then(|| suns.specialize(&cache, &pipeline, key));
         let stars_id = match &layout {
             Some(layout) => match stars.specialize(&cache, &pipeline, key, layout) {
@@ -492,215 +499,213 @@ fn prepare_points(
     frame.culls.retain(|entity, _| seen.contains(entity));
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-pub(crate) struct PointsLabel;
-
 /// ★ THE PASS: onto the display picture (loaded, never cleared), the sun's triangle, then the cloud.
-#[derive(Default)]
-struct PointsNode;
-
-impl ViewNode for PointsNode {
-    type ViewQuery = (
-        &'static ExtractedCamera,
-        &'static ViewTarget,
-        &'static ReconstructionTextures,
-        &'static PointsViewPipelines,
-        &'static ViewUniformOffset,
-        Option<&'static ViewLightsUniformOffset>,
+#[allow(
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    reason = "the view, the frame, the cache and the pipeline, the air's four uniforms and its sampler, the meshes"
+)]
+pub(crate) fn points_pass(
+    view: ViewQuery<(
+        &ExtractedCamera,
+        &ViewTarget,
+        &ReconstructionTextures,
+        &PointsViewPipelines,
+        &ViewUniformOffset,
+        Option<&ViewLightsUniformOffset>,
         Option<(
-            &'static AtmosphereTextures,
-            &'static DynamicUniformIndex<GpuAtmosphere>,
-            &'static DynamicUniformIndex<GpuAtmosphereSettings>,
+            &AtmosphereTextures,
+            &DynamicUniformIndex<GpuAtmosphere>,
+            &DynamicUniformIndex<GpuAtmosphereSettings>,
         )>,
-    );
-
-    fn run(
-        &self,
-        graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (camera, target, textures, pipelines, view_offset, lights_offset, air): QueryItem<
-            Self::ViewQuery,
-        >,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let (Some(frame), Some(cache), Some(pipeline)) = (
-            world.get_resource::<PointsFrame>(),
-            world.get_resource::<PipelineCache>(),
-            world.get_resource::<PointsPipeline>(),
-        ) else {
-            return Ok(());
-        };
-        let (Some(points), Some(star)) = (
-            frame
-                .views
-                .get(&graph.view_entity())
-                .and_then(UniformBuffer::binding),
-            frame.star.as_ref().and_then(UniformBuffer::binding),
-        ) else {
-            return Ok(());
-        };
-        let history = &textures.write.default_view;
-        let device = render_context.render_device().clone();
-        // The air's bindings when the view holds air, with their dynamic offsets in binding order.
-        let bound: Option<(BindGroup, [u32; 4])> = match (air, lights_offset) {
-            (Some((air_textures, air_index, settings_index)), Some(lights_offset)) => {
-                let resources = (
-                    world.get_resource::<ComponentUniforms<GpuAtmosphere>>(),
-                    world.get_resource::<ComponentUniforms<GpuAtmosphereSettings>>(),
-                    world.get_resource::<ViewUniforms>(),
-                    world.get_resource::<LightMeta>(),
-                    world.get_resource::<AtmosphereSampler>(),
-                );
-                let (Some(atmospheres), Some(settings), Some(views), Some(lights), Some(sampler)) =
-                    resources
-                else {
-                    return Ok(());
-                };
-                let (Some(atmosphere), Some(settings), Some(view), Some(lights)) = (
-                    atmospheres.binding(),
-                    settings.binding(),
-                    views.uniforms.binding(),
-                    lights.view_gpu_lights.binding(),
-                ) else {
-                    return Ok(());
-                };
-                let group = device.create_bind_group(
-                    "vd_points_air_bind_group",
-                    &cache.get_bind_group_layout(&pipeline.air_layout),
-                    &BindGroupEntries::with_indices((
-                        (0, atmosphere),
-                        (1, settings),
-                        (3, view),
-                        (4, lights),
-                        (8, &air_textures.transmittance_lut.default_view),
-                        (12, &**sampler),
-                        (20, points.clone()),
-                        (21, star.clone()),
-                        (22, history),
-                    )),
-                );
-                Some((
-                    group,
-                    [
-                        air_index.index(),
-                        settings_index.index(),
-                        view_offset.offset,
-                        lights_offset.offset,
-                    ],
-                ))
-            }
-            _ => None,
-        };
-        let bare;
-        let (group, offsets): (&BindGroup, &[u32]) = match &bound {
-            Some((group, offsets)) => (group, offsets),
-            None => {
-                bare = device.create_bind_group(
-                    "vd_points_bare_bind_group",
-                    &cache.get_bind_group_layout(&pipeline.bare_layout),
-                    &BindGroupEntries::with_indices((
-                        (20, points.clone()),
-                        (21, star.clone()),
-                        (22, history),
-                    )),
-                );
-                (&bare, &[])
-            }
-        };
-        let sun = pipelines.sun.and_then(|id| cache.get_render_pipeline(id));
-        let stars = pipelines.stars.and_then(|id| cache.get_render_pipeline(id));
-        if sun.is_none() && stars.is_none() {
-            return Ok(());
+    )>,
+    frame: Res<PointsFrame>,
+    cache: Res<PipelineCache>,
+    pipeline: Option<Res<PointsPipeline>>,
+    (atmospheres, air_settings, view_uniforms, light_meta, air_sampler): (
+        Option<Res<ComponentUniforms<GpuAtmosphere>>>,
+        Option<Res<ComponentUniforms<GpuAtmosphereSettings>>>,
+        Option<Res<ViewUniforms>>,
+        Option<Res<LightMeta>>,
+        Option<Res<AtmosphereSampler>>,
+    ),
+    (allocator, render_meshes): (
+        Option<Res<MeshAllocator>>,
+        Option<Res<RenderAssets<RenderMesh>>>,
+    ),
+    mut ctx: RenderContext,
+) {
+    let view_entity = view.entity();
+    let (camera, target, textures, pipelines, view_offset, lights_offset, air) = view.into_inner();
+    let Some(pipeline) = pipeline else {
+        return;
+    };
+    let (Some(points), Some(star)) = (
+        frame
+            .views
+            .get(&view_entity)
+            .and_then(UniformBuffer::binding),
+        frame.star.as_ref().and_then(UniformBuffer::binding),
+    ) else {
+        return;
+    };
+    let history = &textures.write.default_view;
+    let device = ctx.render_device().clone();
+    // The air's bindings when the view holds air, with their dynamic offsets in binding order.
+    let bound: Option<(BindGroup, [u32; 4])> = match (air, lights_offset) {
+        (Some((air_textures, air_index, settings_index)), Some(lights_offset)) => {
+            let resources = (
+                atmospheres.as_deref(),
+                air_settings.as_deref(),
+                view_uniforms.as_deref(),
+                light_meta.as_deref(),
+                air_sampler.as_deref(),
+            );
+            let (Some(atmospheres), Some(settings), Some(views), Some(lights), Some(sampler)) =
+                resources
+            else {
+                return;
+            };
+            let (Some(atmosphere), Some(settings), Some(view), Some(lights)) = (
+                atmospheres.binding(),
+                settings.binding(),
+                views.uniforms.binding(),
+                lights.view_gpu_lights.binding(),
+            ) else {
+                return;
+            };
+            let group = device.create_bind_group(
+                "vd_points_air_bind_group",
+                &cache.get_bind_group_layout(&pipeline.air_layout),
+                &BindGroupEntries::with_indices((
+                    (0, atmosphere),
+                    (1, settings),
+                    (3, view),
+                    (4, lights),
+                    (8, &air_textures.transmittance_lut.default_view),
+                    (12, &**sampler),
+                    (20, points.clone()),
+                    (21, star.clone()),
+                    (22, history),
+                )),
+            );
+            Some((
+                group,
+                [
+                    air_index.index(),
+                    settings_index.index(),
+                    view_offset.offset,
+                    lights_offset.offset,
+                ],
+            ))
         }
-        // ★ THE STARS' CULL (`star_cull.wgsl`): the stars the pass would rasterise this frame, written into the view's
-        // index list with their count in its indirect draw; the draw below takes that list, or the whole cloud while the
-        // cull is not ready.
-        let culled = match (
-            stars,
-            frame.stars.as_ref(),
-            frame.culls.get(&graph.view_entity()),
-            cache.get_compute_pipeline(pipeline.cull),
-        ) {
-            (Some(_), Some((_, rows, n)), Some((indices, args)), Some(cull)) => {
-                let cull_group = device.create_bind_group(
-                    "vd_points_cull_bind_group",
-                    &cache.get_bind_group_layout(&pipeline.cull_layout),
-                    &BindGroupEntries::with_indices((
-                        (0, points.clone()),
-                        (1, star.clone()),
-                        (2, rows.as_entire_binding()),
-                        (3, indices.as_entire_binding()),
-                        (4, args.as_entire_binding()),
-                    )),
-                );
-                let mut cull_pass =
-                    render_context
-                        .command_encoder()
-                        .begin_compute_pass(&ComputePassDescriptor {
-                            label: Some("vd_points_cull"),
-                            timestamp_writes: None,
-                        });
-                cull_pass.set_pipeline(cull);
-                cull_pass.set_bind_group(0, &cull_group, &[]);
-                cull_pass.dispatch_workgroups(n.div_ceil(STAR_CULL_GROUP), 1, 1);
-                Some((indices, args))
-            }
-            _ => None,
-        };
-        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("vd_points"),
-            color_attachments: &[Some(target.get_color_attachment())],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        if let Some(viewport) = camera.viewport.as_ref() {
-            pass.set_camera_viewport(viewport);
+        _ => None,
+    };
+    let bare;
+    let (group, offsets): (&BindGroup, &[u32]) = match &bound {
+        Some((group, offsets)) => (group, offsets),
+        None => {
+            bare = device.create_bind_group(
+                "vd_points_bare_bind_group",
+                &cache.get_bind_group_layout(&pipeline.bare_layout),
+                &BindGroupEntries::with_indices((
+                    (20, points.clone()),
+                    (21, star.clone()),
+                    (22, history),
+                )),
+            );
+            (&bare, &[])
         }
-        if let Some(sun) = sun {
-            pass.set_render_pipeline(sun);
-            pass.set_bind_group(0, group, offsets);
-            pass.draw(0..3, 0..1);
+    };
+    let sun = pipelines.sun.and_then(|id| cache.get_render_pipeline(id));
+    let stars = pipelines.stars.and_then(|id| cache.get_render_pipeline(id));
+    if sun.is_none() && stars.is_none() {
+        return;
+    }
+    // ★ THE STARS' CULL (`star_cull.wesl`): the stars the pass would rasterise this frame, written into the view's
+    // index list with their count in its indirect draw; the draw below takes that list, or the whole cloud while the
+    // cull is not ready.
+    let culled = match (
+        stars,
+        frame.stars.as_ref(),
+        frame.culls.get(&view_entity),
+        cache.get_compute_pipeline(pipeline.cull),
+    ) {
+        (Some(_), Some((_, rows, n)), Some((indices, args)), Some(cull)) => {
+            let cull_group = device.create_bind_group(
+                "vd_points_cull_bind_group",
+                &cache.get_bind_group_layout(&pipeline.cull_layout),
+                &BindGroupEntries::with_indices((
+                    (0, points.clone()),
+                    (1, star.clone()),
+                    (2, rows.as_entire_binding()),
+                    (3, indices.as_entire_binding()),
+                    (4, args.as_entire_binding()),
+                )),
+            );
+            let mut cull_pass = ctx
+                .command_encoder()
+                .begin_compute_pass(&ComputePassDescriptor {
+                    label: Some("vd_points_cull"),
+                    timestamp_writes: None,
+                });
+            cull_pass.set_pipeline(cull);
+            cull_pass.set_bind_group(0, &cull_group, &[]);
+            cull_pass.dispatch_workgroups(n.div_ceil(STAR_CULL_GROUP), 1, 1);
+            Some((indices, args))
         }
-        let (Some(stars), Some(mesh)) = (stars, frame.mesh) else {
-            return Ok(());
-        };
-        let (Some(allocator), Some(meshes)) = (
-            world.get_resource::<MeshAllocator>(),
-            world.get_resource::<RenderAssets<RenderMesh>>(),
-        ) else {
-            return Ok(());
-        };
-        let (Some(vertices), Some(render_mesh)) =
-            (allocator.mesh_vertex_slice(&mesh), meshes.get(mesh))
-        else {
-            return Ok(());
-        };
-        pass.set_render_pipeline(stars);
+        _ => None,
+    };
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("vd_points"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    if let Some(viewport) = camera.viewport.as_ref() {
+        pass.set_camera_viewport(viewport);
+    }
+    if let Some(sun) = sun {
+        pass.set_render_pipeline(sun);
         pass.set_bind_group(0, group, offsets);
-        pass.set_vertex_buffer(0, vertices.buffer.slice(..));
-        if let Some((indices, args)) = culled {
-            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed_indirect(args, 0);
-            return Ok(());
+        pass.draw(0..3, 0..1);
+    }
+    let (Some(stars), Some(mesh)) = (stars, frame.mesh) else {
+        return;
+    };
+    let (Some(allocator), Some(meshes)) = (allocator.as_deref(), render_meshes.as_deref()) else {
+        return;
+    };
+    let (Some(vertices), Some(render_mesh)) =
+        (allocator.mesh_vertex_slice(&mesh), meshes.get(mesh))
+    else {
+        return;
+    };
+    pass.set_render_pipeline(stars);
+    pass.set_bind_group(0, group, offsets);
+    pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+    if let Some((indices, args)) = culled {
+        pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+        pass.draw_indexed_indirect(args, 0);
+        return;
+    }
+    match &render_mesh.buffer_info {
+        RenderMeshBufferInfo::Indexed {
+            count,
+            index_format,
+        } => {
+            let Some(indices) = allocator.mesh_index_slice(&mesh) else {
+                return;
+            };
+            pass.set_index_buffer(indices.buffer.slice(..), *index_format);
+            pass.draw_indexed(
+                indices.range.start..indices.range.start + count,
+                vertices.range.start as i32,
+                0..1,
+            );
         }
-        match &render_mesh.buffer_info {
-            RenderMeshBufferInfo::Indexed {
-                count,
-                index_format,
-            } => {
-                let Some(indices) = allocator.mesh_index_slice(&mesh) else {
-                    return Ok(());
-                };
-                pass.set_index_buffer(indices.buffer.slice(..), *index_format);
-                pass.draw_indexed(
-                    indices.range.start..indices.range.start + count,
-                    vertices.range.start as i32,
-                    0..1,
-                );
-            }
-            RenderMeshBufferInfo::NonIndexed => pass.draw(vertices.range.clone(), 0..1),
-        }
-        Ok(())
+        RenderMeshBufferInfo::NonIndexed => pass.draw(vertices.range.clone(), 0..1),
     }
 }

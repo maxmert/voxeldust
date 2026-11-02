@@ -2385,7 +2385,7 @@ pub fn geometry_from_thin(
     Some(geometry)
 }
 
-/// ★ THE SEA'S PAINT AND OPTICS AS THE SHADER STATES THEM (`ladder_fade.wgsl`; ruling B75 item 4's paint table, ruling
+/// ★ THE SEA'S PAINT AND OPTICS AS THE SHADER STATES THEM (`ladder_fade.wesl`; ruling B75 item 4's paint table, ruling
 /// B109's medium), linear, at the sRGB primaries' wavelengths: the rock's, the soil's and the snow's albedo; pure water's
 /// absorption (Pope & Fry 1997) and half Morel's (1974) backscattering, per metre; Austin's share passed up through the
 /// surface; Morel & Prieur's deep-water reflectance factor. The render crate's test holds them equal to the shader's.

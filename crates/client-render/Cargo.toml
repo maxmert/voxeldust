@@ -35,7 +35,7 @@ arc-swap = { workspace = true }
 # THE GPU SPIKE (ruling V17 item 3): the bare compute harness needs the device, the adapter and the
 # feature flags, which Bevy's re-export does not carry. The same wgpu Bevy 0.18 already links
 # (27, one version in the lock file) — a dep line, not a new library. Re-exported from lib.rs.
-wgpu = { version = "27", default-features = false, features = ["spirv"] }
+wgpu = { version = "30", default-features = false, features = ["spirv"] }
 # THE RECIPE (ruling F8): the GPU self-check calls the same kernels the shell compiled to SPIR-V.
 vd-recipe = { workspace = true }
 # The render-world -> main-world readback channel (+ the capture-job channel) must be

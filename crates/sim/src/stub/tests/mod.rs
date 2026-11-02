@@ -230,7 +230,7 @@ impl Rig {
             // else they silently no-op and every author assertion goes false-green.
             synced: true,
         });
-        let mut schedule = Schedule::default();
+        let mut schedule = crate::schedule::tick_schedule();
         register_stub_shard(&mut world, &mut schedule, cfg);
         Rig { world, schedule }
     }

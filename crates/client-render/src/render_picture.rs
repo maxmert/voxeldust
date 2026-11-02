@@ -1,7 +1,7 @@
 //! ★ THE RENDER PICTURE FOR THE GATES (the temporal path's slice T2; `docs/investigation/2026-09-28/
 //! temporal_path_design.md` §12.3): under the reconstruction the headless capture writes, beside each display
 //! picture, the frame's RENDER picture — the jittered picture the main passes drew, BEFORE the history —
-//! through the gate's tone map, on the render grid beside the probe (`render_picture.wgsl`). The seam gate reads
+//! through the gate's tone map, on the render grid beside the probe (`render_picture.wesl`). The seam gate reads
 //! it, so the history can never hide a pop from the gate; the display picture gets a reading of its own.
 //!
 //! The copy stands after the main passes and before the reconstruction, and acts only when the capture set its
@@ -13,32 +13,28 @@
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::core_3d::graph::{Core3d, Node3d};
-use bevy::ecs::query::QueryItem;
-use bevy::image::BevyDefault as _;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_graph::{
-    NodeRunError, RenderGraphContext, RenderGraphExt, RenderLabel, ViewNode, ViewNodeRunner,
-};
 use bevy::render::render_resource::binding_types::texture_2d;
 use bevy::render::render_resource::{
     BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, CachedRenderPipelineId,
     ColorTargetState, ColorWrites, FragmentState, Operations, PipelineCache,
     RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, ShaderStages,
-    TextureFormat, TextureSampleType,
+    TextureSampleType,
 };
-use bevy::render::renderer::RenderContext;
+use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{RenderApp, RenderStartup};
 
-use crate::reconstruction::{ReconstructionFrame, ReconstructionLabel};
+use crate::reconstruction::ReconstructionFrame;
 
 /// ★ THE CAPTURE'S RENDER-PICTURE IMAGE: the render grid, eight-bit sRGB, set by the capture's setup under the
 /// reconstruction; the render world draws the frame's render picture into it, and a copier reads it back.
 #[derive(Resource, Clone, ExtractResource)]
+#[extract_app(bevy::render::RenderApp)]
 pub(crate) struct RenderPictureImage(pub(crate) Handle<Image>);
 
 /// The plug-in: the image's extraction, the pipeline, and the node between the main passes and the
@@ -47,21 +43,19 @@ pub(crate) struct RenderPicturePlugin;
 
 impl Plugin for RenderPicturePlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "render_picture.wgsl");
+        embedded_asset!(app, "render_picture.wesl");
         app.add_plugins(ExtractResourcePlugin::<RenderPictureImage>::default());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
+        // Since Bevy 0.20 a pass is a system of the camera's schedule: after the main passes, before the reconstruction.
         render_app
             .add_systems(RenderStartup, init_pipeline)
-            .add_render_graph_node::<ViewNodeRunner<RenderPictureNode>>(Core3d, RenderPictureLabel)
-            .add_render_graph_edges(
+            .add_systems(
                 Core3d,
-                (
-                    Node3d::StartMainPassPostProcessing,
-                    RenderPictureLabel,
-                    ReconstructionLabel,
-                ),
+                render_picture
+                    .in_set(Core3dSystems::EarlyPostProcess)
+                    .before(crate::reconstruction::reconstruct),
             );
     }
 }
@@ -91,9 +85,10 @@ fn init_pipeline(
         layout: vec![layout.clone()],
         vertex: fullscreen.to_vertex_state(),
         fragment: Some(FragmentState {
-            shader: load_embedded_asset!(assets.as_ref(), "render_picture.wgsl"),
+            shader: load_embedded_asset!(assets.as_ref(), "render_picture.wesl"),
             targets: vec![Some(ColorTargetState {
-                format: TextureFormat::bevy_default(),
+                // The capture's own stated format (8-bit sRGB, `crate::CAPTURE_FORMAT`).
+                format: crate::CAPTURE_FORMAT,
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
@@ -104,56 +99,43 @@ fn init_pipeline(
     commands.insert_resource(RenderPicturePipeline { layout, id });
 }
 
-#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct RenderPictureLabel;
-
 /// ★ THE COPY: the view's render picture (its main texture before the reconstruction) into the capture's image.
-#[derive(Default)]
-struct RenderPictureNode;
-
-impl ViewNode for RenderPictureNode {
-    type ViewQuery = (&'static ViewTarget, &'static ReconstructionFrame);
-
-    fn run(
-        &self,
-        _graph: &mut RenderGraphContext,
-        render_context: &mut RenderContext,
-        (target, _frame): QueryItem<Self::ViewQuery>,
-        world: &World,
-    ) -> Result<(), NodeRunError> {
-        let (Some(image), Some(pipeline), Some(cache), Some(images)) = (
-            world.get_resource::<RenderPictureImage>(),
-            world.get_resource::<RenderPicturePipeline>(),
-            world.get_resource::<PipelineCache>(),
-            world.get_resource::<RenderAssets<GpuImage>>(),
-        ) else {
-            return Ok(());
-        };
-        let (Some(render_pipeline), Some(gpu_image)) =
-            (cache.get_render_pipeline(pipeline.id), images.get(&image.0))
-        else {
-            return Ok(());
-        };
-        let group = render_context.render_device().create_bind_group(
-            "vd_render_picture_bind_group",
-            &cache.get_bind_group_layout(&pipeline.layout),
-            &BindGroupEntries::single(target.main_texture_view()),
-        );
-        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("vd_render_picture"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &gpu_image.texture_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations::default(),
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        pass.set_render_pipeline(render_pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
-        Ok(())
-    }
+fn render_picture(
+    view: ViewQuery<(&ViewTarget, &ReconstructionFrame)>,
+    image: Option<Res<RenderPictureImage>>,
+    pipeline: Option<Res<RenderPicturePipeline>>,
+    cache: Res<PipelineCache>,
+    images: Res<RenderAssets<GpuImage>>,
+    mut ctx: RenderContext,
+) {
+    let (target, _frame) = view.into_inner();
+    let (Some(image), Some(pipeline)) = (image, pipeline) else {
+        return;
+    };
+    let (Some(render_pipeline), Some(gpu_image)) =
+        (cache.get_render_pipeline(pipeline.id), images.get(&image.0))
+    else {
+        return;
+    };
+    let group = ctx.render_device().create_bind_group(
+        "vd_render_picture_bind_group",
+        &cache.get_bind_group_layout(&pipeline.layout),
+        &BindGroupEntries::single(target.main_texture_view()),
+    );
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("vd_render_picture"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: &gpu_image.texture_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations::default(),
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_render_pipeline(render_pipeline);
+    pass.set_bind_group(0, &group, &[]);
+    pass.draw(0..3, 0..1);
 }

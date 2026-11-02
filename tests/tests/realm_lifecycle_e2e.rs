@@ -71,7 +71,7 @@ fn assemble_with_peers(
     world.insert_resource(InboundBox::default());
     world.insert_resource(OutboundBox::default());
     world.insert_resource(ClockSample::default());
-    let mut schedule = Schedule::default();
+    let mut schedule = vd_sim::schedule::tick_schedule();
     // RLM Step 4a — the spawner is INJECTED through the REAL boot path (no post-boot overwrite), so the
     // orchestrator's own `arm_quiesce`-on-recover fires: on a crash-rebuild from a non-empty store the
     // reconciler comes up with the crash-recovery freeze ALREADY armed, exactly as production would.
@@ -554,7 +554,7 @@ impl Gw {
             node_id: GATEWAY,
             kind: NodeKind::Gateway,
         });
-        let mut schedule = Schedule::default();
+        let mut schedule = vd_sim::schedule::tick_schedule();
         register_clock_follower(&mut world, &mut schedule);
         // The ARMED injector — the ONLY difference from the default cluster gateway config: the
         // `GatewayConfig` FIELD SET is untouched, just its `seed_injector`. Both windows come from the SAME

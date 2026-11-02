@@ -13,7 +13,7 @@ use std::f64::consts::PI;
 
 /// The droplets' asymmetry (Hansen & Travis 1974).
 const G_DROPLETS: f64 = 0.85;
-/// takram's dual lobe (`clouds_march.wgsl`'s `SCATTER_ANISOTROPY`, `SCATTER_ANISOTROPY_MIX`) and its octaves.
+/// takram's dual lobe (`clouds_march.wesl`'s `SCATTER_ANISOTROPY`, `SCATTER_ANISOTROPY_MIX`) and its octaves.
 const LOBES: [f64; 2] = [0.7, -0.2];
 const LOBE_MIX: f64 = 0.5;
 const OCTAVES: i32 = 8;

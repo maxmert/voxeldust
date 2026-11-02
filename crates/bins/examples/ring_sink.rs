@@ -4,7 +4,7 @@
 //! ruling W16 fault D).
 //!
 //! **THE MECHANISM, read in the code and not searched for.** A rung's chunk is drawn SUNK along
-//! each vertex's radial while the FINER rung still covers it: `ladder_fade.wgsl` subtracts
+//! each vertex's radial while the FINER rung still covers it: `ladder_fade.wesl` subtracts
 //! `sink · (1 − risen(d))`, where `risen` ramps from the fade-in band's inner edge `in_lo` to
 //! `sink_end`. The ramp is LINEAR, and `sink_end` used to stand far PAST the fade-in edge `in_hi`
 //! so that AT the edge the rung still stood one FINER CELL under its own surface — the chord a

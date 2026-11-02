@@ -61,7 +61,7 @@ pub const PROBE_BIT_OLD: u8 = 0x40;
 /// The fourth byte of a still pixel of a chunk drawn before this frame (and of the clear).
 pub const PROBE_ALPHA_STILL: u8 = 255;
 
-/// ★ THE FOURTH BYTE for the two marks: the shader's arithmetic (`probe.wgsl`), in Rust.
+/// ★ THE FOURTH BYTE for the two marks: the shader's arithmetic (`probe.wesl`), in Rust.
 #[must_use]
 pub const fn probe_alpha(moving: bool, new: bool) -> u8 {
     PROBE_ALPHA_STILL - PROBE_BIT_STILL * (moving as u8) - PROBE_BIT_OLD * (new as u8)

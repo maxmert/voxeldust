@@ -188,14 +188,15 @@ pub fn run_with(
     }
     // ★ THE MODULE AND ITS PIPELINES INSIDE AN ERROR SCOPE (UP3 item 11): a module this device's validation refuses is
     // a verdict, never a crash (wgpu's default handler would end the client; Bevy 0.19 and later quit it).
-    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    // wgpu 30: the scope is a guard, popped once.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("recipe self-check"),
         source: wgpu::util::make_spirv(spv),
     });
     let pipeline = compute_pipeline(device, &module, ENTRY);
     let chain = BoxChain::new(device);
-    if let Some(error) = bevy::tasks::block_on(device.pop_error_scope()) {
+    if let Some(error) = bevy::tasks::block_on(scope.pop()) {
         tracing::warn!(%error, "the device's validation refused the recipe's module");
         return GpuRecipeCheck {
             int64: true,
@@ -1055,7 +1056,11 @@ fn finish_map(
     rx.recv()
         .map_err(|e| format!("the map never answered: {e}"))?
         .map_err(|e| format!("the map failed: {e}"))?;
-    let bytes = staging.slice(..size).get_mapped_range().to_vec();
+    let bytes = staging
+        .slice(..size)
+        .get_mapped_range()
+        .map_err(|e| format!("the mapped range failed: {e}"))?
+        .to_vec();
     staging.unmap();
     Ok(bytes)
 }
@@ -1101,7 +1106,7 @@ fn read_back(device: &wgpu::Device, staging: &wgpu::Buffer, size: u64) -> Vec<u8
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("the device polls");
     rx.recv().expect("a map result").expect("the map succeeds");
-    let bytes = slice.get_mapped_range().to_vec();
+    let bytes = slice.get_mapped_range().expect("the mapped range").to_vec();
     staging.unmap();
     bytes
 }
@@ -1341,7 +1346,7 @@ pub fn gpu_recipe_self_check(
 ) {
     let body = vd_terrain::home::home_planet();
     let device: &wgpu::Device = render_device.wgpu_device();
-    let queue: &wgpu::Queue = &render_queue.0;
+    let queue: &wgpu::Queue = &render_queue;
     let check = run(device, queue, &body);
     if check.trusted() {
         tracing::info!(
