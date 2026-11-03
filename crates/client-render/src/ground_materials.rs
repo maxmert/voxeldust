@@ -40,8 +40,11 @@ const LIBRARY_ENV: &str = "VD_GROUND_LIBRARY";
 /// The cost bench's reads a ground pixel (nought: none).
 const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// ★ THE PARTS' PRICE (a bench switch, never the product's): bits that leave a part of the textured read out, so the GPU
-/// clock prices each — 1 the normal and surface arrays, 2 the second plane, 4 every hex tap but the heaviest; and 8 the
-/// diagnosis (red the layers' near share, green the textured share, blue ten times the texture's deviation).
+/// clock prices each — 1 the normal and surface arrays, 2 the second plane, 4 every hex tap but the heaviest; 8 the
+/// diagnosis (red the layers' near share, green the textured share, blue ten times the texture's deviation); and 128 THE
+/// BLINK — the textured ground on for four seconds and off for four, so its price is read inside one login: MEASURED
+/// (2026-11-03) the pass times fall for about a minute after a login while the ground is thinned (B127), so readings are
+/// taken after it settles and folded on the period, never split by their thirds.
 const PARTS_ENV: &str = "VD_SURFACE_PARTS_OFF";
 
 /// The cost bench's reads a ground pixel, read once.
@@ -66,6 +69,16 @@ pub(crate) fn surface_parts_off() -> u32 {
     *PARTS
 }
 
+/// ★ THE ANISOTROPY'S PRICE (a bench switch, never the product's): `VD_SURFACE_ANISO=n` reads the arrays with at most `n`
+/// samples along a grazing footprint (16 otherwise, the GPU's most; MEASURED 2026-11-03 at 600 m: 16, 4 and 1 within the
+/// readings' spread).
+fn anisotropy() -> u16 {
+    std::env::var("VD_SURFACE_ANISO")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(16)
+}
+
 /// The arrays' one sampler: repeating, trilinear, anisotropic (the design's one shared sampler, §6.1).
 fn sampler() -> ImageSampler {
     ImageSampler::Descriptor(ImageSamplerDescriptor {
@@ -75,7 +88,7 @@ fn sampler() -> ImageSampler {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 16,
+        anisotropy_clamp: anisotropy(),
         ..default()
     })
 }

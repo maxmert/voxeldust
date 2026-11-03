@@ -302,9 +302,9 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     let mean = bitcast<vec3<f32>>(head.xyz);
     let period = bitcast<f32>(head.w);
     let last = textureSampleLevel(ground_surface, ground_sampler, vec2<f32>(0.5), i32(layer), GROUND_LAST_MIP).xy;
+    let shown = ground_shown(layer);
     var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y);
     let lod = ground_lod(period, dp, dq);
-    let shown = ground_shown(layer);
     let near = clamp(shown.x - lod, 0.0, 1.0);
     let lit = clamp(shown.y - lod, 0.0, 1.0);
     if near <= 0.0 {
@@ -1064,8 +1064,12 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
     @if(DETAIL_MAP)
     var shade = DetailShade(n, ground, 0.0, 0.0, 1.0);
+    // The bench's switch 128: the textured ground on for four seconds and off for four, by the band table's clock (1 024
+    // ticks a second, `vd_client::arrival::CLOCK_TICKS_PER_S`) — the price read inside one login (the same pieces, view).
     @if(DETAIL_MAP)
-    if fade.layers.x > 0.0 {
+    let blink = (u32(fade.surface.z) & 128u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u;
+    @if(DETAIL_MAP)
+    if fade.layers.x > 0.0 && !blink {
         let frame = mesh_functions::get_world_from_local(in.instance_index);
         let turn = transpose(mat3x3<f32>(frame[0].xyz, frame[1].xyz, frame[2].xyz));
         let at = turn * (in.world_position.xyz - frame[3].xyz);
@@ -1079,10 +1083,13 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         var slope = vec3<f32>(0.0);
         var occlusion = 0.0;
         var diagnosis = vec3<f32>(0.0);
+        let diagnose = (u32(fade.surface.z) & 8u) != 0u;
         // The rock, the soil and the snow in turn (each a constant index).
         if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
             let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up);
-            diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            if diagnose {
+                diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            }
             shade.paint += shares.x * read.deviation;
             slope += shares.x * read.slope;
             shade.textured += shares.x;
@@ -1091,7 +1098,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         }
         if kinds.y >= 0 && shares.y >= SHARE_FLOOR {
             let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up);
-            diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            if diagnose {
+                diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            }
             shade.paint += shares.y * read.deviation;
             slope += shares.y * read.slope;
             shade.textured += shares.y;
@@ -1100,7 +1109,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         }
         if kinds.z >= 0 && shares.z >= SHARE_FLOOR {
             let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up);
-            diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            if diagnose {
+                diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            }
             shade.paint += shares.z * read.deviation;
             slope += shares.z * read.slope;
             shade.textured += shares.z;
@@ -1117,7 +1128,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         shade.paint = max(shade.paint, vec3<f32>(0.0));
         // The bench's switch 8: the diagnosis — red the layers' near share, green the textured share, blue ten times the
         // texture's deviation.
-        if (u32(fade.surface.z) & 8u) != 0u {
+        if diagnose {
             shade.paint = diagnosis;
         }
     }
@@ -1388,14 +1399,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The cost bench's derivatives (taken here, where every pixel of the quad still runs).
     let bench_dp = dpdx(in.world_position.xyz);
     let bench_dq = dpdy(in.world_position.xyz);
+    // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias. Shaded
+    // BEFORE the engine's surface words are made, so the textured ground's work does not hold them all in registers (a
+    // tile-based GPU runs fewer pixels at once the more each holds).
+    @if(DETAIL_MAP)
+    let detail = detail_shade(in, bench_dp, bench_dq);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // ★ THE PAINT IS THE COLOUR (ruling B75 item 4): the engine multiplied it by the material's own colour, which stays
     // the look of a mesh with no surface.
     @if(GROUND_SURFACE && !DETAIL_MAP)
     pbr_input.material.base_color = vec4<f32>(in.color.rgb, 1.0);
-    // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias.
-    @if(DETAIL_MAP)
-    let detail = detail_shade(in, bench_dp, bench_dq);
     @if(DETAIL_MAP)
     pbr_input.N = detail.normal;
     @if(DETAIL_MAP)

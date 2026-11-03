@@ -3530,3 +3530,12 @@ display level, normals the slope spread that moves a white surface's light by on
 carries each mip's contrast). PRICED (the ground pass): walker 5.8 → 7.5 ms, 600 m 9.4 → 14.5 ms, 3.2 km 5.6 → 6.1 ms; the run-
 to-run spread of the paint between batches ~2 ms at 600 m. OPEN unchanged: the far reads at 600 m (~+9 ms in the full-screen
 window), the second scale, the height blend, cliffs' strata, the season layer, the owner's look.
+- 2026-11-03 (later) — M1's PRICE CORRECTED BY A BETTER INSTRUMENT. THE BLINK (bench bit 128 of `VD_SURFACE_PARTS_OFF`): the
+textured ground on for four seconds and off for four by the band table's clock, its ground pass read every half second inside
+ONE login and folded on the period, a run with nothing to blink giving the fold's own bias (+0.1–0.4 ms). FOUND: for about a
+minute after a login the pass falls (12 → 5–6 ms at 600 m) while the ground is thinned (B127), so every earlier reading taken 20 s
+after loading carried that drift — the "+4–9 ms" textured prices reported to the owner were inflated. MEASURED after a 90 s
+settle: 600 m over hills +1.5–1.8 ms (two runs), the walker +1.2 ms, on the capture's 1 284 × 720 render (≈ +2.5 / +2 ms in the
+full-screen window). Within the measured spread: the anisotropy (16, 4, 1), the shader's size (one kind against three inlined),
+the header's loads. KEPT: the clip-distance far edge, the unrolled taps, the tangent-plane reads and the normals' contrast cut
+(each lawful or a pure speed change, the picture unchanged where it should be); the one-off switches removed.
