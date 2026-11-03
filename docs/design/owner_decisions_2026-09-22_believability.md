@@ -4201,3 +4201,30 @@ On the design `docs/investigation/2026-11-03/fine_level_every_body_design.md` re
 7. **Q7 — "Retire it everywhere"**: on a body whose fine levels apply, the noise octaves under the 8 km shape RETIRE AT ONCE
    from every rung and from the safety net, after the owner's look at the pictures (B79 Q4).
 
+## B180 — THE GROUND'S NEXT STEPS: SUBSTANCES, LAW COLOURS, RELIEF (2026-11-03)
+
+After the owner's window look at the first textured ground (*"I saw textures, it looks ok, but far from believable. Do we
+have only 1 type of texture for now?"*) and the ask *"We also need to apply (don't know concrete name) maps, so textures looks
+volumetric"*:
+
+1. **"Substance laws + all picks"**: the substance laws (the surface design's L1) come next, all sixteen picks imported. The
+   first slice's bench (`docs/investigation/2026-11-03/substance_bench_L1a.md`, `crates/bins/examples/substance_bench.rs`)
+   and its eight recommendations ACCEPTED ("Accept all"): the bare-rock split benched against DiBiase/Heimsath 2012 before
+   L2; the rise read in the macro solve's form (with the rock's erodibility) and the fine level's omission registered; four
+   soil bins by the weathering degree's quarters with the degree a continuous tint; the airless regolith's depth waits for
+   B179 Q2's crater law; THE MARINE ROCK PROVINCES ON A WATERLESS BODY a DEFECT, cured at the next generator change (the
+   province law reads whether the body ever held water); the body's age stays the landscape time's interim (B179 Q1); the
+   dry season with the season record (L3); one salt-crust material until a groundwater law.
+2. **The law colours ("Adopt, show pairs")**: the sixteen materials' albedos from measured spectra folded under an
+   equal-energy light (`docs/investigation/2026-11-03/ground_law_colours.md`) are the paints' colours NOW — the far picture
+   changes (the rock face ~40 % darker and warmer, the snow brighter and neutral), shown in before/after pairs; the frozen
+   references re-frozen only on the owner's judgement (B71). **Limestone ("The 25-sample mean")**: the mean of 25 measured
+   limestones, dolostones and marbles, [0.401, 0.373, 0.330], over the single weathered sample.
+3. **The near-eye relief (`docs/investigation/2026-11-03/near_eye_displacement_design.md` rev 1, every recommendation)**:
+   Q1 THE RELIEF ON EACH PIECE (b2: a CDLOD grid on each near rung-0 piece's own lattice, its base the drawn mesh itself);
+   Q2 THE TRUE METRES FITTED FROM EACH SCAN'S OWN NORMAL MAP (a scan whose swing passes F2's 0.5 m refused and flagged, never
+   scaled down); Q3 THE REACH BY ONE RENDER PIXEL (an octave drawn while its swing covers a render pixel: ~49 m on rock, ~30 m
+   on soil, ~10 m on snow, ESTIMATE); Q4 THE CONTACT SHADOWS switched on with the relief and priced on its bench. Stated to the
+   owner: the scans' own relief is centimetres (the rock face ~18 mm RMS, ~0.1 m peak to peak, ESTIMATE) — the larger volume
+   is the rocks' step (C2) and rougher scans, never a scaled height.
+

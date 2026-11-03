@@ -2386,12 +2386,14 @@ pub fn geometry_from_thin(
 }
 
 /// ★ THE SEA'S PAINT AND OPTICS AS THE SHADER STATES THEM (`ladder_fade.wesl`; ruling B75 item 4's paint table, ruling
-/// B109's medium), linear, at the sRGB primaries' wavelengths: the rock's, the soil's and the snow's albedo; pure water's
+/// B109's medium), linear, at the sRGB primaries' wavelengths: the rock's, the soil's and the snow's albedo — THE LAW
+/// COLOURS (ruling B180 item 2; `docs/investigation/2026-11-03/ground_law_colours.md`: measured spectra folded under an
+/// equal-energy light — the weathered rock face, the moderate soil, field snow); pure water's
 /// absorption (Pope & Fry 1997) and half Morel's (1974) backscattering, per metre; Austin's share passed up through the
 /// surface; Morel & Prieur's deep-water reflectance factor. The render crate's test holds them equal to the shader's.
-pub const PAINT_ROCK: [f64; 3] = [0.30, 0.29, 0.27];
-pub const PAINT_SOIL: [f64; 3] = [0.17, 0.12, 0.08];
-pub const PAINT_SNOW: [f64; 3] = [0.85, 0.87, 0.90];
+pub const PAINT_ROCK: [f64; 3] = [0.198, 0.171, 0.142];
+pub const PAINT_SOIL: [f64; 3] = [0.225, 0.138, 0.075];
+pub const PAINT_SNOW: [f64; 3] = [0.949, 0.979, 0.981];
 pub const WATER_ABSORB: [f64; 3] = [0.2644, 0.0565, 0.0101];
 pub const WATER_BACKSCATTER: [f64; 3] = [0.000601, 0.000962, 0.001989];
 pub const WATER_UP: f64 = 0.5386;

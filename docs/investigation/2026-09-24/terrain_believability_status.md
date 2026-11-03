@@ -3539,3 +3539,23 @@ settle: 600 m over hills +1.5–1.8 ms (two runs), the walker +1.2 ms, on the ca
 full-screen window). Within the measured spread: the anisotropy (16, 4, 1), the shader's size (one kind against three inlined),
 the header's loads. KEPT: the clip-distance far edge, the unrolled taps, the tangent-plane reads and the normals' contrast cut
 (each lawful or a pure speed change, the picture unchanged where it should be); the one-off switches removed.
+- 2026-11-03 (later) — THE RELIEF NEAR THE EYE (B178 Q12) DESIGNED, documents only: `docs/investigation/2026-11-03/
+near_eye_displacement_design.md` revision 1. RECOMMENDED: relief nodes (CDLOD) on each near rung-0 piece's own cell lattice,
+their base the DRAWN mesh by the morph target's own radial hit (a per-piece base map built by the CPU), displaced along the
+detail normal by the scans' heights read through the colour's own hex taps, in true metres fitted from each scan's normal map
+(the files hold no metres: the publishers normalised them), each octave drawn while its swing stands over one render pixel —
+the reach by law ~49 m rock / ~30 m soil / ~10 m snow (ESTIMATE); rung 0 sinks along its normal under it by the ladder's ramp.
+ESTIMATE ~74 k relief vertices in view, +0.3–0.8 ms in the window, 14–19 MB, 11–15 working days; POM ruled out at every
+distance. FOUND: the snow scan's mean normal leans ~12° (the import report). Four owner questions (grid, metres, reach, contact
+shadows); the bench R0 (the import's measurements) first.
+- 2026-11-03 (later) — RULING B180 and its first steps. The owner in the window: "it looks ok, but far from believable … only 1
+type of texture?" and "maps, so textures looks volumetric". DONE: the substance bench L1a (`crates/bins/examples/
+substance_bench.rs`, `docs/investigation/2026-11-03/substance_bench_L1a.md`: the node laws on three stored worlds — home soil
+median 1.9 m, bare rock 3.2–6.0 % of the land, the desert world all bare rock, the moon all regolith; defects found: marine
+provinces on the waterless desert world, home ice 0.09 % of the land, the regolith's depth undefined under the −2 crater slope);
+THE LAW COLOURS (`ground_law_colours.md`, measured spectra under an equal-energy light) ADOPTED for the three paints — the owner
+on the pairs: "Better, keep and commit" (B71: the frozen references re-freeze at the next picture gate); ALL SIXTEEN PICKS
+IMPORTED at their law colours (`crates/surface-import/ground_materials.json`, the library's `built16/`, 1 GB at 4K; snow keeps
+13–34 % of its scan's contrast, salt 41–75 %, by the non-clipping remap); the near-eye relief's design (`near_eye_displacement_
+design.md` rev 1) ruled. NEXT (the owner: "Node laws on both hosts first"): the bench's node laws into the generator crate, the
+client drawing every kind from the 8 km rows it holds, blended between nodes; then the shard's surface plane; the relief beside.

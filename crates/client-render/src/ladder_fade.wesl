@@ -585,10 +585,11 @@ const WATER_UP: f32 = 0.5386;
 // Morel & Prieur (1977): deep water's irradiance reflectance under its surface, R∞ = 0.33 · b_b / a.
 const WATER_DEEP_SHARE: f32 = 0.33;
 
-// ★ THE PAINT TABLE (ruling B75 item 4): each cover's albedo, linear — a first table; the art has its own step.
-const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.30, 0.29, 0.27);
-const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.17, 0.12, 0.08);
-const SNOW_ALBEDO: vec3<f32> = vec3<f32>(0.85, 0.87, 0.90);
+// ★ THE PAINT TABLE (ruling B75 item 4): each cover's albedo, linear — THE LAW COLOURS (ruling B180 item 2: measured spectra
+// folded under an equal-energy light, `docs/investigation/2026-11-03/ground_law_colours.md`), each also its texture's mean.
+const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
+const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
+const SNOW_ALBEDO: vec3<f32> = vec3<f32>(0.949, 0.979, 0.981);
 
 // ★ OVER THE SNOW LINE (ruling B75 item 4): the realm's line rides the band table's last row (`table.rows[2·count]`,
 // `vd_terrain::surface::SnowLine`): its height over the ladder radius at a latitude's sine `s` is

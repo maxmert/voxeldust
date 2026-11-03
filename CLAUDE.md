@@ -827,6 +827,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     LAW'S CHANGE FINER THAN 128 m (amends B96 item 1), one formula for every realm with terrain; Q5 impact wear on every rock
     surface, air or none (the screening floor an interim); Q6 the geometric gate counted now, cured before the base freezes;
     Q7 the noise octaves retire everywhere once a body's fine levels apply, after the owner's look.
+    ★ B180 (2026-11-03, after the first textured look: "far from believable … only 1 type of texture?" and "maps, so textures
+    looks volumetric"): THE SUBSTANCE LAWS NEXT, ALL SIXTEEN PICKS IMPORTED; the L1a bench's eight recommendations accepted
+    (marine provinces on a waterless body a defect for the next generator change); THE LAW COLOURS from measured spectra ADOPTED
+    NOW with pairs (limestone the 25-sample mean); THE NEAR-EYE RELIEF by the design's recommendations (relief on each piece,
+    metres fitted from each scan's normal map — over 0.5 m refused, never scaled —, reach by one render pixel, contact shadows
+    priced); the scans' relief is centimetres, the larger volume is the rocks' step (C2).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
