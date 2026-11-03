@@ -806,6 +806,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     the leaf's hue by the star (amends B41/B23 item 3 for plants); Q11 THE SUBSTANCE LAWS AND THE TEXTURED DRAWING BEFORE THE
     BASE FREEZES (amends B99 item 3; grass, rocks, trees after the water fill); Q13 CHART-FREE materials (the body's 3-D frame,
     no edge or corner); Q1, Q3–Q10, Q12, Q14 wait for the owner's reading.
+    ★ B177 (2026-11-03, the window on Bevy 0.20: "all good, but no clouds or water" → "see both now"): THE WINDOW LOOK ON 0.20
+    GIVEN (the missing clouds and water were the store's climate record, recomputed at each start of the "before" servers —
+    not the move); the readings still owed in D-BEVY-020; THE SUITE AND COVERAGE AT THE BASE FREEZE ("Both at the base
+    freeze"); THE SURFACE QUESTIONS RULED ONE BY ONE (no law code before its question); no Fab library — CC0 first, the gaps
+    (natural basalt, granite, limestone, shale, salt, ice) bought when the full set is due; the owner's Unity fir pack for C3.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

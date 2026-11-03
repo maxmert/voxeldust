@@ -3477,3 +3477,7 @@ D-BEVY-020).
 - 2026-11-02 — RULING B176: the surface design's Q2 (Earth's plant laws the stated model; amends B41/B23 item 3 for plants), Q11
 (the substance laws and the textured drawing before the base freezes; amends B99 item 3) and Q13 (chart-free materials) ruled as
 recommended; the other questions wait for the owner's reading; the move continues (UP3 next).
+- 2026-11-03 — THE MOVE TO BEVY 0.20 COMMITTED (`ebfc1d0`: the shards on bevy_ecs 0.20, the window on Bevy 0.20.1, the 18
+shaders WESL, the vendored air re-based); RULING B177: the owner's window look on 0.20 given (clouds and water once the home
+planet's climate record was in the store); the suite and coverage at the base freeze; the surface design's questions ruled one
+by one before any substance-law code; no Fab library, CC0 first (gaps: natural basalt, granite, limestone, shale, salt, ice).

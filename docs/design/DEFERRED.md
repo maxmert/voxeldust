@@ -13147,4 +13147,7 @@ absent in every later one — UNMEASURED cause, watched. OWED: the ten pairs aga
 (B71), the frame by the frame rule against the kept binaries, the client's order record (G-ORDER-RECORD), G-CAPTURE-SAME-FRAME,
 the dither canary, the picture under `VD_TEMPORAL=0` at a render scale (it fills the top-left only — 0.18 to compare), the GPU
 clock's per-pass names (one stamp per stage of the camera's schedule today), the client binary's size (106 MB against 86 MB),
-the owner's window look and the checklist flight, the suite and coverage at the end on the owner's word.
+the login's loading screen closing before the planet drew (once, over the sea — 0.18 to compare), the checklist flight.
+🟩 THE OWNER'S WINDOW LOOK GIVEN (B177, 2026-11-03: "all good" … "see both now"). THE SUITE AND COVERAGE AT THE BASE FREEZE
+(B177 item 2). ★ FOUND: the "before" servers' store held no climate record, so every short capture drew no clouds' cover and no
+sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or run on a cluster that holds it.

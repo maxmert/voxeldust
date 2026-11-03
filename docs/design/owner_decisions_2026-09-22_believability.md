@@ -4102,3 +4102,27 @@ look-only layer; the laws with no published form out), the owner answered three 
    variance-preserving blend where projections meet — no chart, no edge, no corner (as the sea's waves, B107 item 2); about
    twice the fetches where two projections blend.
 The other questions (Q1, Q3–Q10, Q12, Q14) wait for the owner's reading of the design; the move continues meanwhile.
+
+## B177 — THE WINDOW ON BEVY 0.20 LOOKED AT; THE TESTS AT THE FREEZE; THE SURFACE QUESTIONS ONE BY ONE (2026-11-03)
+
+The window ran on the committed Bevy 0.20 client (`ebfc1d0`) at the login stand, then over the sea at 9.9 km. The owner:
+**"all good, but no clouds or water"**, then, on a cluster that held the home planet's climate record, **"see both now"**.
+MEASURED: the record (the sea's wind and the clouds' cover) was absent from the store for the "before" servers' build
+(`vd-shard-b0`), so each start recomputed it (372 s on the home planet) and every short capture or window ended before it
+landed — the 0.18 "before" pictures carry no clouds either; once stored, a start reads it at once and the window received the
+cover five seconds after the planet drew. Not the move. The owner then answered three questions:
+1. **THE WINDOW LOOK ON BEVY 0.20 GIVEN** for the move (UP9's look). The readings still owed (the frame by the frame rule
+   against the kept binaries, the client's order record, the capture's same-frame gate, the dither canary, the picture without
+   the reconstruction at a render scale, the login's loading screen that closed before the planet drew) are registered in
+   DEFERRED D-BEVY-020 and taken beside the next work.
+2. **"Both at the base freeze"**: the full suite and the coverage run once, at the terrain base's freeze (B99 step 7, with the
+   HR5 debt); until then the move stands on its targeted tests (the renderer's 42, the canaries, the WESL equivalence check
+   over every define combination) and its pictures.
+3. **"I'll rule them one by one"**: the surface design's open questions (Q1, Q3–Q10, Q12, Q14) are put to the owner one at a
+   time; no substance-law code starts before its question is ruled.
+THE ASSETS: the owner holds no Fab (Megascans) library; on Unity's store, NatureManufacture's "Mountain Trees – Dynamic
+Nature" (8 scanned mountain firs in 63 prefabs; Unity-only wind and snow shaders). The measured CC0 catalogues (Poly Haven,
+ambientCG, 2026-11-03) cover soils, mud, gravel, sand, snow, cliff faces and regolith; they hold no natural basalt/gabbro,
+granite outcrop, andesite/quartzite, limestone, shale, salt crust or glacier ice surfaces — the gaps a bought pack fills when
+the full material set is due (design §9). The fir pack's meshes and textures belong to the trees' step (C3), drawn by our own
+laws (wind, snow), packed in the shipped build (the Asset Store EULA).
