@@ -1161,6 +1161,7 @@ mod clouds;
 mod detail;
 pub mod gpu_check;
 mod gpu_clock;
+mod ground_materials;
 mod measure;
 mod motion_capture;
 mod order_record;
@@ -1279,6 +1280,14 @@ pub(crate) struct LadderFade {
     /// ruling B22 removed the sheet.
     #[uniform(100)]
     splat: Vec4,
+    /// ★ THE GROUND MATERIALS' WORDS (the surface design §6, `ground_materials`): (x) the cost bench's reads a ground pixel
+    /// (`VD_SURFACE_BENCH`, nought unless asked); (y) the bench's weight in the colour, held at nought so the picture
+    /// does not change while the GPU pays the reads; (z) the bench's parts left out (`VD_SURFACE_PARTS_OFF`); (w) unused.
+    #[uniform(100)]
+    surface: Vec4,
+    /// ★ THE LAYERS (`detail::DetailAtlas::layer_words`): the layers held, the paint's rock, soil and snow layers (−1: none).
+    #[uniform(100)]
+    layers: Vec4,
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1297,6 +1306,19 @@ pub(crate) struct LadderFade {
     detail_fine: Handle<Image>,
     #[texture(104, dimension = "2d_array")]
     detail_own: Handle<Image>,
+    /// ★ THE GROUND MATERIALS (the surface design §6, `ground_materials`): the import tool's arrays — colour + height,
+    /// normal, roughness + occlusion — one layer a material and one sampler, bound by every ground material.
+    #[texture(105, dimension = "2d_array")]
+    #[sampler(106)]
+    ground_colour: Handle<Image>,
+    #[texture(107, dimension = "2d_array")]
+    ground_normal: Handle<Image>,
+    #[texture(108, dimension = "2d_array")]
+    ground_surface: Handle<Image>,
+    /// ★ THE LATTICE (`detail::DetailAtlas::lattice_buffer`): each layer's mean and period, then each detail slot's
+    /// lattice words — the hex lattice's split of the piece's origin (`vd_client::ground_lattice`).
+    #[storage(109, read_only, buffer)]
+    lattice: Buffer,
 }
 
 /// The fade material's pipeline key: whether its meshes are light casters, and whether a sea sheet draws the whitecaps.
@@ -1326,6 +1348,7 @@ impl LadderFade {
         cell_m: f64,
         table: Buffer,
         (detail_fine, detail_own): (Handle<Image>, Handle<Image>),
+        (lattice, layers): (Buffer, Vec4),
     ) -> LadderFade {
         LadderFade {
             light_caster: false,
@@ -1333,9 +1356,20 @@ impl LadderFade {
             height: false,
             sink: Vec4::new(sink_m as f32, stand_in_sink_m as f32, f32::from(row), 0.0),
             splat: Vec4::new(cell_m as f32, 0.0, 0.0, 0.0),
+            surface: Vec4::new(
+                ground_materials::surface_bench_reads() as f32,
+                0.0,
+                ground_materials::surface_parts_off() as f32,
+                0.0,
+            ),
+            layers,
             table,
             detail_fine,
             detail_own,
+            ground_colour: ground_materials::GROUND_COLOUR,
+            ground_normal: ground_materials::GROUND_NORMAL,
+            ground_surface: ground_materials::GROUND_SURFACE,
+            lattice,
         }
     }
 
@@ -1437,6 +1471,8 @@ impl Plugin for LadderFadeShaderPlugin {
                 );
         }
         app.add_systems(Startup, detail::create_detail_atlas);
+        // ★ THE GROUND MATERIALS (the surface design §6): the import tool's arrays, or their stand-ins.
+        app.add_systems(Startup, ground_materials::create_ground_materials);
     }
 }
 

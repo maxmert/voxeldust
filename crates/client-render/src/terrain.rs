@@ -2585,6 +2585,7 @@ impl Terrain {
         gpu: &BandGpu,
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
+        let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
         self.materials
             .entry((realm, rung))
             .or_insert_with(|| {
@@ -2610,6 +2611,7 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
+                        (lattice.clone(), self.detail.layer_words()),
                     )
                     .with_census_step(self.config.census_control_rung == Some(rung)),
                 })
@@ -2631,6 +2633,7 @@ impl Terrain {
         gpu: &BandGpu,
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
+        let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
         self.water_materials
             .entry((realm, rung, foam))
             .or_insert_with(|| {
@@ -2662,6 +2665,7 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
+                        (lattice.clone(), self.detail.layer_words()),
                     )
                     .with_foam(foam)
                     .with_height(vd_client::top::height_on()),
@@ -2708,6 +2712,7 @@ impl Terrain {
         // of about 50 levels along the shadow's edge.
         let drawn_rung = rung.saturating_sub(self.config.shadow_coarse_step);
         let table = self.band_buffer(realm, body, gpu);
+        let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
         self.shadow_materials
             .entry((realm, rung))
             .or_insert_with(|| {
@@ -2727,6 +2732,7 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
+                        (lattice.clone(), self.detail.layer_words()),
                     )
                     .into_light_caster(bound_m),
                 })
@@ -3416,6 +3422,7 @@ pub(crate) fn sync_terrain(
     terrain.frames += 1;
     // ★ THE DETAIL MAPS LEASED LAST FRAME were extracted with it (ruling B124): this frame's list starts empty.
     terrain.detail.pending.clear();
+    terrain.detail.pending_words.clear();
     terrain
         .frame_meter
         .frames
@@ -4675,7 +4682,7 @@ pub(crate) fn sync_terrain(
             .detail
             .as_ref()
             .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
-            .and_then(|map| terrain.detail.lease(map));
+            .and_then(|map| terrain.detail.lease(map, ready.geometry.origin_m));
         let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
         let part_of = |part: usize| {
             let piece = geometry_part(&ready.geometry, part, split_draws, thin);

@@ -18,12 +18,19 @@ use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
-    TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    Buffer, BufferDescriptor, BufferUsages, Extent3d, Origin3d, TexelCopyBufferLayout,
+    TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat, TextureViewDescriptor,
+    TextureViewDimension,
 };
-use bevy::render::renderer::RenderQueue;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use vd_client::detail::{DetailMap, FINE_TEXELS, OWN_TEXELS};
+use vd_client::ground_lattice::{
+    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, last_visible_mip, paint_layers, slot_words,
+};
+
+/// The ground materials' mips at 4K: 4 096 down to one texel.
+const GROUND_MIPS: usize = 13;
 
 use crate::terrain::Terrain;
 
@@ -59,6 +66,12 @@ const OWN_ARRAY: Handle<Image> = bevy::asset::uuid_handle!("3f29b755-1240-4023-b
 
 /// ★ THE ATLAS AS THE MAIN WORLD HOLDS IT: its pages, the free slots (shared with every lease), the maps leased this
 /// frame and waiting for their upload, and how many pieces found no slot (drawn with their vertices' shade).
+///
+/// ★ THE GROUND MATERIALS' LATTICE (`vd_client::ground_lattice`; the surface design §6.3 item 1) rides the same slots: the
+/// materials' periods, each leased piece's lattice words waiting for their upload, and the one buffer every ground
+/// material binds — a header of two `vec4` a layer (its colour's linear mean and its period; the last mips its colour and
+/// its normals show, `vd_client::ground_lattice::last_visible_mip`), then each slot's block of
+/// `vd_client::ground_lattice::LAYER_WORDS` words a layer.
 #[derive(Debug)]
 pub(crate) struct DetailAtlas {
     pages: u32,
@@ -66,6 +79,11 @@ pub(crate) struct DetailAtlas {
     pub(crate) pending: Vec<(u32, Arc<DetailMap>)>,
     pub(crate) refused: u64,
     pub(crate) capacity: u32,
+    periods: Vec<f64>,
+    header: Vec<u32>,
+    paint: [Option<u32>; 3],
+    pub(crate) pending_words: Vec<(u32, Vec<u32>)>,
+    lattice: Option<Buffer>,
 }
 
 /// One texture array of `pages` square pages of `side` texels, uninitialised (the card clears it), filtered linearly
@@ -108,7 +126,77 @@ impl DetailAtlas {
             pending: Vec::new(),
             refused: 0,
             capacity,
+            periods: Vec::new(),
+            header: Vec::new(),
+            paint: [None; 3],
+            pending_words: Vec::new(),
+            lattice: None,
         }
+    }
+
+    /// ★ THE MATERIALS' LAYERS (`ground_materials`, at startup, before any piece lands): their periods for each lease's
+    /// words and the buffer's header.
+    pub(crate) fn set_layers(&mut self, layers: &[Layer]) {
+        self.paint = paint_layers(layers);
+        self.periods = layers.iter().map(|l| l.real_size_m).collect();
+        let last = |contrast: &[f64], floor: f64| {
+            (last_visible_mip(contrast, floor, GROUND_MIPS) as f32).to_bits()
+        };
+        let means = layers.iter().flat_map(|l| {
+            let [r, g, b] = l.target_albedo.map(|c| (c as f32).to_bits());
+            [r, g, b, (l.real_size_m as f32).to_bits()]
+        });
+        let shown = layers.iter().flat_map(|l| {
+            [
+                last(&l.colour_mip_levels, COLOUR_ONE_LEVEL),
+                last(&l.normal_mip_slope, SLOPE_ONE_LEVEL),
+                0,
+                0,
+            ]
+        });
+        self.header = means.chain(shown).collect();
+    }
+
+    /// The layers held (nought: the ground draws its paint untextured).
+    pub(crate) fn layers(&self) -> u32 {
+        self.periods.len() as u32
+    }
+
+    /// ★ THE MATERIALS' WORDS every ground material carries: the layers held, then the paint's rock, soil and snow
+    /// layers (−1 where the arrays hold none: that kind draws its paint's colour).
+    pub(crate) fn layer_words(&self) -> Vec4 {
+        let at = |k: Option<u32>| k.map_or(-1.0, |i| i as f32);
+        Vec4::new(
+            self.layers() as f32,
+            at(self.paint[0]),
+            at(self.paint[1]),
+            at(self.paint[2]),
+        )
+    }
+
+    /// The byte offset of a slot's block in the lattice buffer (past the header's two `vec4` a layer).
+    fn block_offset(&self, slot: u32) -> u64 {
+        let layers = u64::from(self.layers());
+        16 * (2 * layers + u64::from(slot) * layers * 3)
+    }
+
+    /// ★ THE LATTICE BUFFER every ground material binds, made once with the first material (its header written then).
+    pub(crate) fn lattice_buffer(&mut self, device: &RenderDevice, queue: &RenderQueue) -> Buffer {
+        if let Some(buffer) = &self.lattice {
+            return buffer.clone();
+        }
+        let size = self.block_offset(self.capacity).max(16);
+        let buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("vd ground lattice"),
+            size,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if !self.header.is_empty() {
+            queue.write_buffer(&buffer, 0, &words_bytes(&self.header));
+        }
+        self.lattice = Some(buffer.clone());
+        buffer
     }
 
     /// The two arrays every ground material binds: the fine level's, then the own level's.
@@ -118,11 +206,20 @@ impl DetailAtlas {
 
     /// ★ LEASE A SLOT for `map`, its upload queued for this frame's extraction; `None` when every slot is held (the
     /// piece is drawn with its vertices' shade, counted).
-    pub(crate) fn lease(&mut self, map: &Arc<DetailMap>) -> Option<DetailLease> {
+    /// The piece's origin (metres, its body's frame) gives its lattice words, queued beside the map.
+    pub(crate) fn lease(
+        &mut self,
+        map: &Arc<DetailMap>,
+        origin_m: [f64; 3],
+    ) -> Option<DetailLease> {
         let slot = lock(&self.free).pop();
         match slot {
             Some(slot) => {
                 self.pending.push((slot, Arc::clone(map)));
+                if !self.periods.is_empty() {
+                    self.pending_words
+                        .push((slot, slot_words(origin_m, &self.periods)));
+                }
                 Some(DetailLease {
                     slot,
                     free: Arc::clone(&self.free),
@@ -180,12 +277,19 @@ pub(crate) fn create_detail_atlas(
     }
 }
 
+/// The little-endian bytes of 32-bit words.
+fn words_bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
 /// ★ THE UPLOADS AS THE RENDER WORLD HOLDS THEM: the maps extracted and not yet written (the arrays not prepared yet),
-/// and the arrays' ids.
+/// and the arrays' ids; the lattice words extracted, each with its block's byte offset, and the buffer.
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
     arrays: Option<(AssetId<Image>, AssetId<Image>)>,
+    words: Vec<(u64, Vec<u8>)>,
+    lattice: Option<Buffer>,
 }
 
 /// Extract this frame's leased maps (cheap: the maps are shared, not copied).
@@ -196,6 +300,14 @@ pub(crate) fn extract_detail_uploads(
     if let Some(t) = terrain.as_ref() {
         uploads.arrays = Some((FINE_ARRAY.id(), OWN_ARRAY.id()));
         uploads.pending.extend(t.detail.pending.iter().cloned());
+        uploads.lattice.clone_from(&t.detail.lattice);
+        let detail = &t.detail;
+        uploads.words.extend(
+            detail
+                .pending_words
+                .iter()
+                .map(|(slot, words)| (detail.block_offset(*slot), words_bytes(words))),
+        );
     }
 }
 
@@ -230,6 +342,12 @@ pub(crate) fn write_detail_uploads(
     images: Res<RenderAssets<GpuImage>>,
     queue: Res<RenderQueue>,
 ) {
+    // The lattice words need no prepared image: the buffer exists from the first material on.
+    if let Some(lattice) = uploads.lattice.clone() {
+        for (offset, bytes) in uploads.words.drain(..) {
+            queue.write_buffer(&lattice, offset, &bytes);
+        }
+    }
     let Some((fine, own)) = uploads.arrays else {
         return;
     };
@@ -288,20 +406,71 @@ mod tests {
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
             fine_ground: vd_client::detail::FineGround::Whole,
         });
-        let first = atlas.lease(&map).expect("a free slot");
+        let first = atlas.lease(&map, [0.0; 3]).expect("a free slot");
         assert_eq!(first.slot(), 0);
         assert_eq!(atlas.pending.len(), 1);
+        assert!(atlas.pending_words.is_empty(), "no layers, no words");
         assert_eq!(atlas.held(), 1);
         let held: Vec<DetailLease> = (1..SLOTS_PER_PAGE)
-            .map(|_| atlas.lease(&map).expect("a free slot"))
+            .map(|_| atlas.lease(&map, [0.0; 3]).expect("a free slot"))
             .collect();
         assert_eq!(atlas.held(), SLOTS_PER_PAGE);
-        assert!(atlas.lease(&map).is_none());
+        assert!(atlas.lease(&map, [0.0; 3]).is_none());
         assert_eq!(atlas.refused, 1);
         drop(first);
         assert_eq!(atlas.held(), SLOTS_PER_PAGE - 1);
-        assert_eq!(atlas.lease(&map).map(|l| l.slot()), Some(0));
+        assert_eq!(atlas.lease(&map, [0.0; 3]).map(|l| l.slot()), Some(0));
         drop(held);
         assert_eq!(atlas.held(), 0);
+    }
+
+    /// ★ THE LATTICE RIDES THE SLOT: with layers, a lease queues its piece's words at its block, after the header.
+    #[test]
+    fn a_lease_queues_its_pieces_lattice_words_at_its_block() {
+        let mut atlas = DetailAtlas::new(1);
+        atlas.set_layers(&[
+            Layer {
+                kind: "weathered_rock_face".into(),
+                real_size_m: 2.7,
+                target_albedo: [0.3, 0.29, 0.27],
+                colour_mip_levels: vec![3.0, 2.0, 0.5],
+                normal_mip_slope: Vec::new(),
+            },
+            Layer {
+                kind: "soil".into(),
+                real_size_m: 20.0,
+                target_albedo: [0.17, 0.12, 0.08],
+                colour_mip_levels: Vec::new(),
+                normal_mip_slope: Vec::new(),
+            },
+        ]);
+        assert_eq!(atlas.layers(), 2);
+        assert_eq!(atlas.header[3], 2.7f32.to_bits());
+        // The second vec4s: the rock's colour shows to 1⅔ mips (2.0 → 0.5 crosses one level two thirds of the way), its
+        // unmeasured normals and the soil's to the last mip.
+        assert!((f32::from_bits(atlas.header[8]) - 5.0 / 3.0).abs() < 1e-6);
+        assert_eq!(f32::from_bits(atlas.header[9]), 12.0);
+        assert_eq!(f32::from_bits(atlas.header[12]), 12.0);
+        assert_eq!(atlas.layer_words(), Vec4::new(2.0, 0.0, 1.0, -1.0));
+        let map = Arc::new(DetailMap {
+            fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
+            own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
+            fine_ground: vd_client::detail::FineGround::Whole,
+        });
+        let origin = [1_000.0, -2_000.0, 3_000.0];
+        let _a = atlas.lease(&map, origin);
+        let b = atlas.lease(&map, origin).expect("a free slot");
+        assert_eq!(atlas.pending_words.len(), 2);
+        assert_eq!(atlas.pending_words[1].1, slot_words(origin, &[2.7, 20.0]));
+        assert_eq!(
+            atlas.pending_words[1].1.len(),
+            2 * vd_client::ground_lattice::LAYER_WORDS
+        );
+        // The header is two vec4s a layer; slot b's block follows slot a's six.
+        assert_eq!(
+            atlas.block_offset(b.slot()),
+            16 * (4 + u64::from(b.slot()) * 6)
+        );
+        assert_eq!(words_bytes(&[1, 2]), vec![1, 0, 0, 0, 2, 0, 0, 0]);
     }
 }

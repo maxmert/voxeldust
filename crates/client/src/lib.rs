@@ -21,6 +21,7 @@ pub mod card_budget;
 pub mod card_gate;
 pub mod chunks;
 pub mod detail;
+pub mod ground_lattice;
 pub mod input;
 pub mod interp;
 pub mod ladder_view;

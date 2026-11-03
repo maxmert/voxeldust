@@ -50,6 +50,40 @@ pub struct LayerReport {
     pub surface_deviation: f64,
     /// Each mip's decoded colour mean (linear), mip 0 first.
     pub colour_mip_means: Vec<[f64; 3]>,
+    /// ★ EACH MIP'S CONTRAST, mip 0 first: the standard deviation of its texels' luminance in display levels (sRGB, 255 a
+    /// side) — what a pixel reading that mip can show; and of its normals' slope (the box-mean normal's x and y over its
+    /// z) — what the light can show. The textured pass reads a layer only where its mip still shows a level.
+    pub colour_mip_levels: Vec<f64>,
+    pub normal_mip_slope: Vec<f64>,
+}
+
+/// The standard deviation of a mip's texels' luminance (linear colour in) in sRGB display levels.
+fn luminance_levels(img: &Img) -> f64 {
+    let lum: Vec<f64> = img
+        .data
+        .chunks_exact(img.channels)
+        .map(|t| {
+            let y = 0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2];
+            f64::from(colour::linear_to_srgb(y)) * 255.0
+        })
+        .collect();
+    spread(&lum)
+}
+
+/// The standard deviation of the slope the box-mean normals of a mip draw (`√(x² + y²) / z`).
+fn slope_spread(normals: &Img) -> f64 {
+    let slopes: Vec<f64> = normals
+        .data
+        .chunks_exact(3)
+        .map(|n| f64::from((n[0] * n[0] + n[1] * n[1]).sqrt() / n[2].max(1e-3)))
+        .collect();
+    spread(&slopes)
+}
+
+fn spread(v: &[f64]) -> f64 {
+    let n = v.len().max(1) as f64;
+    let mean = v.iter().sum::<f64>() / n;
+    (v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n).sqrt()
 }
 
 /// A layer's compressed mips for the three arrays, mip 0 first, and its report.
@@ -188,6 +222,8 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
             normal_deviation: 0.0,
             surface_deviation: 0.0,
             colour_mip_means: Vec::new(),
+            colour_mip_levels: colour_mips.iter().map(luminance_levels).collect(),
+            normal_mip_slope: normal_mips.iter().map(slope_spread).collect(),
         },
     };
     let worst = |a: &[f64], b: &[f64]| {

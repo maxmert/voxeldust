@@ -1,0 +1,297 @@
+//! ★ THE GROUND MATERIALS' LATTICE SPLIT (the surface design `docs/investigation/2026-11-02/surface_design.md` §6.3
+//! item 1, its review B-5; ruling B178 Q13: chart-free). The textured ground draws each material on the hex lattice of
+//! Mikkelsen's practical hex-tiling (JCGT 2022, MIT) laid on the BODY'S OWN planes — across x the (y, z) plane, across y
+//! the (x, z) plane, across z the (x, y) plane — at the material's real period. A point of a planet stands millions of
+//! periods from the body's centre, so no float may hold its lattice coordinate. Per drawn piece the CPU splits the
+//! piece's origin, in f64, into the lattice's INTEGER skewed base and the small skewed fraction left over ([`split`]);
+//! the shader adds the piece's own local offset (small, f32) to the fraction, forms the hex ids as its floor plus the
+//! base, and hashes the GLOBAL ids — the same integers whichever piece, rung or face draws the point, so the lattice
+//! has no seam and no float ever holds a planet-scale number.
+//!
+//! The skew is Mikkelsen's, with his scale `2√3` folded in: a plane point `(u, v)` metres at the period `P` stands at
+//! `((2√3·u − 2·v) / P, 4·v / P)` on the skewed triangle grid ([`skew`]), whose unit cells pair into the hexagons.
+//!
+//! **Example.** A walker on the home planet stands near `(4 016 970, −2 658 755, −4 137 323)` m. Its piece's origin on
+//! the across-z plane at the rock face's 2.7 m period skews to about `(2 553 600.4, −3 939 007.0)`: the base
+//! `(2 553 600, −3 939 008)`, the fraction about `(0.4, 0.97)`. A pixel 1.5 m east of the origin adds `(1.92, 0)` to the
+//! fraction in f32 — its hex ids are the base plus `floor(2.32, 0.97)`, exact.
+
+/// `√3`.
+const SQRT_3: f64 = 1.732_050_807_568_877_2;
+
+/// The planes' axes: across x the (y, z) plane, across y (x, z), across z (x, y).
+pub const PLANE_AXES: [[usize; 2]; 3] = [[1, 2], [0, 2], [0, 1]];
+
+/// One plane's split of a piece's origin: the integer skewed base and the skewed fraction in `[0, 1)`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaneSplit {
+    pub base: [i32; 2],
+    pub frac: [f32; 2],
+}
+
+impl PlaneSplit {
+    /// The four 32-bit words the shader reads: the base's two integers, then the fraction's two floats (their bits).
+    #[must_use]
+    pub fn words(&self) -> [u32; 4] {
+        [
+            self.base[0] as u32,
+            self.base[1] as u32,
+            self.frac[0].to_bits(),
+            self.frac[1].to_bits(),
+        ]
+    }
+}
+
+/// A plane point `(u, v)` metres on the skewed triangle grid of the period `period_m`.
+#[must_use]
+pub fn skew(u: f64, v: f64, period_m: f64) -> [f64; 2] {
+    [(2.0 * SQRT_3 * u - 2.0 * v) / period_m, 4.0 * v / period_m]
+}
+
+/// The point `p` on the plane across the axis `across` (0 x, 1 y, 2 z).
+#[must_use]
+pub fn plane(p: [f64; 3], across: usize) -> (f64, f64) {
+    let [a, b] = PLANE_AXES[across];
+    (p[a], p[b])
+}
+
+/// ★ THE SPLIT of a piece's origin (metres, the body's own frame) on the three planes at the period `period_m`. The
+/// base is the floor of the skewed coordinate; a body's radius over the smallest period stays far inside `i32` (a body of
+/// 70 000 km at a 0.5 m period skews to 5.6 × 10⁸).
+#[must_use]
+pub fn split(origin_m: [f64; 3], period_m: f64) -> [PlaneSplit; 3] {
+    [0, 1, 2].map(|across| {
+        let (u, v) = plane(origin_m, across);
+        let s = skew(u, v, period_m);
+        let base = [s[0].floor(), s[1].floor()];
+        PlaneSplit {
+            base: [base[0] as i32, base[1] as i32],
+            frac: [(s[0] - base[0]) as f32, (s[1] - base[1]) as f32],
+        }
+    })
+}
+
+/// ★ ONE MATERIAL LAYER as the import tool's sidecar states it (`vd-surface-import`'s `ground_materials.json`, one entry a
+/// layer in the arrays' order): its substance's kind word, its real period and its colour (linear albedo, the mean every
+/// mip of its colour keeps).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct Layer {
+    pub kind: String,
+    pub real_size_m: f64,
+    pub target_albedo: [f64; 3],
+    /// Each mip's colour contrast in display levels and its normals' slope spread, mip 0 first (the import report's
+    /// measurements; none in an older sidecar).
+    #[serde(default)]
+    pub colour_mip_levels: Vec<f64>,
+    #[serde(default)]
+    pub normal_mip_slope: Vec<f64>,
+}
+
+/// ★ ONE DISPLAY LEVEL OF LIGHT (the eye's rule, B27: a change under the 8-bit rounding is not seen): the normals' slope
+/// spread that changes even a white surface's light by one level — sRGB's encoding moves `1.055 / 2.4` of a level's span
+/// per unit of the light's relative change at white, so the spread is `2.4 / (255 · 1.055)`.
+pub const SLOPE_ONE_LEVEL: f64 = 2.4 / (255.0 * 1.055);
+/// One display level of colour contrast.
+pub const COLOUR_ONE_LEVEL: f64 = 1.0;
+
+/// ★ THE LAST MIP A LAYER SHOWS by a measured contrast: the fractional mip where the contrast first falls under `floor`
+/// (linear between the two mips around the crossing); nought where even the finest falls under it, the last mip where none
+/// does. With no measurement, the last mip of `mips`.
+#[must_use]
+pub fn last_visible_mip(contrast: &[f64], floor: f64, mips: usize) -> f64 {
+    let last = mips.saturating_sub(1) as f64;
+    match contrast.iter().position(|&c| c < floor) {
+        None if contrast.is_empty() => last,
+        None => (contrast.len() - 1) as f64,
+        Some(0) => 0.0,
+        Some(k) => {
+            let (above, below) = (contrast[k - 1], contrast[k]);
+            (k - 1) as f64 + (above - floor) / (above - below)
+        }
+    }
+}
+
+/// The sidecar's entry: the layer's material among its other readings (unread here).
+#[derive(serde::Deserialize)]
+struct SidecarEntry {
+    material: Layer,
+}
+
+/// The layers of a sidecar, in its order.
+///
+/// # Errors
+/// The sidecar's text when it does not read as the import tool's list.
+pub fn sidecar_layers(json: &str) -> Result<Vec<Layer>, String> {
+    serde_json::from_str::<Vec<SidecarEntry>>(json)
+        .map(|entries| entries.into_iter().map(|e| e.material).collect())
+        .map_err(|e| e.to_string())
+}
+
+/// ★ TODAY'S PAINT'S THREE KINDS (B75's first surface look: rock on steep ground, snow by the climate, soil the rest)
+/// named by the layers' kind words — the interim until the material map (the surface design §6.2) names a kind per texel.
+pub const PAINT_KINDS: [&str; 3] = ["weathered_rock_face", "soil", "snow"];
+
+/// Each paint kind's layer (rock, soil, snow), or none when the arrays hold no layer of that kind.
+#[must_use]
+pub fn paint_layers(layers: &[Layer]) -> [Option<u32>; 3] {
+    PAINT_KINDS.map(|kind| layers.iter().position(|l| l.kind == kind).map(|i| i as u32))
+}
+
+/// The 32-bit words one plane's split takes.
+pub const PLANE_WORDS: usize = 4;
+/// The 32-bit words a piece's lattice takes for one material: its three planes.
+pub const LAYER_WORDS: usize = 3 * PLANE_WORDS;
+
+/// ★ A PIECE'S WORDS: for each material's period in turn, its three planes' splits ([`PlaneSplit::words`]) — the block
+/// the shader reads at the piece's detail slot.
+#[must_use]
+pub fn slot_words(origin_m: [f64; 3], periods_m: &[f64]) -> Vec<u32> {
+    periods_m
+        .iter()
+        .flat_map(|&period| split(origin_m, period).map(|sp| sp.words()))
+        .flatten()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shader's step in f32: the fraction plus the local offset's skew, its floor added to the base.
+    fn shader_cell(sp: &PlaneSplit, local: (f32, f32), period_m: f32) -> [i64; 2] {
+        let k = 2.0 * (3.0f32).sqrt();
+        let s = [
+            sp.frac[0] + (k * local.0 - 2.0 * local.1) / period_m,
+            sp.frac[1] + 4.0 * local.1 / period_m,
+        ];
+        [
+            i64::from(sp.base[0]) + s[0].floor() as i64,
+            i64::from(sp.base[1]) + s[1].floor() as i64,
+        ]
+    }
+
+    #[test]
+    fn the_planes_take_the_two_other_axes() {
+        let p = [1.0, 2.0, 3.0];
+        assert_eq!(plane(p, 0), (2.0, 3.0));
+        assert_eq!(plane(p, 1), (1.0, 3.0));
+        assert_eq!(plane(p, 2), (1.0, 2.0));
+    }
+
+    #[test]
+    fn the_skew_is_mikkelsens_grid_at_his_scale() {
+        // His grid: st × 2√3, then (x − y/√3, 2y/√3).
+        let (u, v, period) = (0.7, 0.3, 1.0);
+        let (x, y) = (u * 2.0 * SQRT_3, v * 2.0 * SQRT_3);
+        let theirs = [x - y / SQRT_3, 2.0 * y / SQRT_3];
+        let ours = skew(u, v, period);
+        assert!((ours[0] - theirs[0]).abs() < 1e-12 && (ours[1] - theirs[1]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_split_keeps_the_origin_exactly_and_the_fraction_in_one_cell() {
+        let origin = [
+            4_016_969.720_116_595,
+            -2_658_754.686_390_734,
+            -4_137_323.174_758_534,
+        ];
+        for period in [2.0, 2.7, 20.0] {
+            for (across, sp) in split(origin, period).iter().enumerate() {
+                let (u, v) = plane(origin, across);
+                let s = skew(u, v, period);
+                for ((base, frac), exact) in sp.base.iter().zip(sp.frac).zip(s) {
+                    assert!((0.0..1.0).contains(&frac), "{sp:?}");
+                    let back = f64::from(*base) + f64::from(frac);
+                    assert!((back - exact).abs() < 1e-6, "{back} against {exact}");
+                }
+            }
+        }
+    }
+
+    /// ★ NO SEAM: two pieces that hold one point — their origins kilometres apart, the point's offset from each in f32 as
+    /// the shader holds it — name the same global cell as the point's own f64 skew, at a planet's radius.
+    #[test]
+    fn two_pieces_name_the_same_cell_for_one_point() {
+        let p = [
+            4_016_969.720_116_595,
+            -2_658_754.686_390_734,
+            -4_137_323.174_758_534,
+        ];
+        let origins = [
+            [p[0] - 31.25, p[1] + 12.5, p[2] - 3.0],
+            [p[0] + 950.0, p[1] - 1_430.0, p[2] + 610.0],
+        ];
+        for period in [2.0f64, 2.7, 20.0] {
+            for across in 0..3 {
+                let (u, v) = plane(p, across);
+                let exact = skew(u, v, period).map(|s| s.floor() as i64);
+                for o in origins {
+                    let sp = split(o, period)[across];
+                    let (ou, ov) = plane(o, across);
+                    let local = ((u - ou) as f32, (v - ov) as f32);
+                    assert_eq!(
+                        shader_cell(&sp, local, period as f32),
+                        exact,
+                        "period {period} across {across}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sidecar_names_each_layers_kind_period_and_colour() {
+        let json = r#"[{"layer":0,"material":{"kind":"weathered_rock_face","source":"polyhaven","id":"rock_face_03",
+            "real_size_m":2.7,"target_albedo":[0.3,0.29,0.27]},"side":4096},
+            {"layer":1,"material":{"kind":"snow","source":"polyhaven","id":"snow_02","real_size_m":2.0,
+            "target_albedo":[0.85,0.87,0.9]}}]"#;
+        let layers = sidecar_layers(json).expect("the import tool's list");
+        assert!(
+            layers[0].colour_mip_levels.is_empty(),
+            "an older sidecar measures nothing"
+        );
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].real_size_m, 2.7);
+        assert_eq!(layers[1].target_albedo, [0.85, 0.87, 0.9]);
+        assert_eq!(paint_layers(&layers), [Some(0), None, Some(1)]);
+        assert!(sidecar_layers("{").is_err());
+    }
+
+    #[test]
+    fn the_last_visible_mip_is_where_the_contrast_crosses_one_level() {
+        // The soil's measured slope spread (the import report, 2026-11-03): under one level between mips 8 and 9.
+        let soil = [
+            0.156, 0.133, 0.117, 0.099, 0.075, 0.052, 0.034, 0.021, 0.011, 0.007, 0.004, 0.001, 0.0,
+        ];
+        let m = last_visible_mip(&soil, SLOPE_ONE_LEVEL, 13);
+        assert!(m > 8.0 && m < 9.0, "{m}");
+        assert_eq!(last_visible_mip(&[0.5, 0.2], 1.0, 13), 0.0);
+        assert_eq!(last_visible_mip(&[3.0, 2.0], 1.0, 13), 1.0);
+        assert_eq!(last_visible_mip(&[], 1.0, 13), 12.0);
+        assert!((SLOPE_ONE_LEVEL - 0.008_921).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_pieces_words_are_each_periods_three_planes_in_turn() {
+        let origin = [1_000.5, -2_000.25, 3_000.0];
+        let words = slot_words(origin, &[2.7, 20.0]);
+        assert_eq!(words.len(), 2 * LAYER_WORDS);
+        let second = split(origin, 20.0);
+        assert_eq!(
+            words[LAYER_WORDS + PLANE_WORDS..LAYER_WORDS + 2 * PLANE_WORDS],
+            second[1].words()
+        );
+    }
+
+    #[test]
+    fn the_words_carry_the_base_and_the_fraction_bits() {
+        let sp = PlaneSplit {
+            base: [-3, 7],
+            frac: [0.25, 0.5],
+        };
+        assert_eq!(
+            sp.words(),
+            [(-3i32) as u32, 7, 0.25f32.to_bits(), 0.5f32.to_bits()]
+        );
+    }
+}

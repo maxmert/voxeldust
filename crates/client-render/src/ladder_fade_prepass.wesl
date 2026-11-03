@@ -1,6 +1,6 @@
 // THE CROSSFADE'S PREPASS (slice 8 step 3): the ground's vertex stage for the shadow map and every
 // other prepass — THE SAME GEOMORPH AND SINK as `ladder_fade.wesl`, so the shadows fall from the
-// surface the picture shows — and its fragment stage with THE SAME FAR EDGE, so past its edge a
+// surface the picture shows — and THE SAME FAR EDGE (the vertex stage's clip distance), so past its edge a
 // rung casts no shadow either (two coincident casters would fight in the shadow map). The base
 // material is alpha-masked so the engine runs this fragment stage in the shadow pass.
 //
@@ -20,11 +20,18 @@ import bevy_pbr::prepass::bindings as prepass_bindings;
 import bevy_pbr::prepass::io::FragmentOutput;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 
+// ★ THE FAR EDGE BY THE CLIP DISTANCE (as `ladder_fade.wesl`; the surface design §6.3 item 12): the vertex stage cuts the
+// rung past its edge, so no fragment stage of the ground discards.
+enable clip_distances;
+
 struct LadderFade {
     // The rung's sink in metres (x), step 5; (z) this material's row of the band table.
     sink: vec4<f32>,
     // The rung's cell in metres (x): a splat's width (D8-8's measurement); (y) a caster's sink.
     splat: vec4<f32>,
+    // The ground materials' words and layers (`ladder_fade.wesl`); not read here.
+    surface: vec4<f32>,
+    layers: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
@@ -349,6 +356,22 @@ struct FadeVertex {
 // vertices do not shrink with the render scale, so each number counts.
 struct FadeOutput {
     @builtin(position) position: vec4<f32>,
+    // The far edge: the band's far edge less the vertex's distance from the eye (cut where negative).
+    @builtin(clip_distances) far_edge: array<f32, 1>,
+    @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
+    @location(2) world_normal: vec3<f32>,
+    @location(4) world_position: vec4<f32>,
+    @if(MOTION_VECTOR_PREPASS)
+    @location(5) previous_clip: vec3<f32>,
+    @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    @location(6) unclipped_depth: f32,
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    @location(7) @interpolate(flat) instance_index: u32,
+}
+
+// The fragment stage's input: the vertex output without the clip distance (a vertex-only word).
+struct FadeInput {
+    @builtin(position) position: vec4<f32>,
     @if(NORMAL_PREPASS_OR_DEFERRED_PREPASS)
     @location(2) world_normal: vec3<f32>,
     @location(4) world_position: vec4<f32>,
@@ -545,18 +568,16 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     out.previous_clip = last_clip.xyw;
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
+    out.far_edge[0] = bands().w - length(out.world_position.xyz);
     return out;
 }
 
-// THE FAR EDGE in every prepass: with a target (a normal, a motion vector, an emulated depth) the
-// stage returns it; with none — the shadow map, depth only — it returns nothing, as the engine's
-// own alpha-mask prepass does, and only the discard matters.
+// EVERY PREPASS'S FRAGMENT STAGE: with a target (a normal, a motion vector, an emulated depth) the stage returns it; with
+// none — the shadow map, depth only — it returns nothing, as the engine's own alpha-mask prepass does. The far edge is
+// the vertex stage's clip distance.
 @if(PREPASS_FRAGMENT)
 @fragment
-fn fragment(in: FadeOutput) -> FragmentOutput {
-    if length(in.world_position.xyz) >= bands().w {
-        discard;
-    }
+fn fragment(in: FadeInput) -> FragmentOutput {
     var out: FragmentOutput;
     @if(NORMAL_PREPASS)
     out.normal = vec4<f32>(in.world_normal * 0.5 + vec3<f32>(0.5), 1.0);
@@ -582,8 +603,5 @@ fn fragment(in: FadeOutput) -> FragmentOutput {
 }
 @if(!PREPASS_FRAGMENT)
 @fragment
-fn fragment(in: FadeOutput) {
-    if length(in.world_position.xyz) >= bands().w {
-        discard;
-    }
+fn fragment(in: FadeInput) {
 }

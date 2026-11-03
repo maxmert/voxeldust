@@ -1,0 +1,198 @@
+//! ★ THE GROUND MATERIALS (the surface design `docs/investigation/2026-11-02/surface_design.md` §6; rulings B174, B178):
+//! the import tool's three KTX2 arrays (`vd-surface-import`: colour + height BC7 sRGB, normal BC5, roughness + occlusion
+//! BC7 linear; one layer a material, in its manifest's order) as three images every ground material binds, beside the
+//! detail atlas. The arrays live in the asset library outside git; `VD_GROUND_LIBRARY` names the folder that holds them
+//! (the tool's output). Without it — or with a file that does not read — each binds a 1 × 1 stand-in and the ground
+//! draws as before.
+//!
+//! ★ THE LAYERS: the tool's sidecar (`ground_materials.json`, `vd_client::ground_lattice::sidecar_layers`) names each layer's
+//! kind, period and colour; with all three arrays loaded and as many layers in each as the sidecar names, the detail atlas
+//! takes them (`DetailAtlas::set_layers`) and every piece that lands carries its lattice words — else no layer is held and
+//! the ground draws its paint untextured.
+//!
+//! ★ THE COST BENCH (M1's first item, §6.3 item 14): `VD_SURFACE_BENCH=k` makes every ground pixel take `k` reads of the
+//! arrays at the scale and with the derivatives the textured pass will use, folded into its colour at a weight held at
+//! nought in the material's uniform (a value the compiler cannot know) — the picture does not change, the GPU pays the
+//! reads. The GPU clock's stages price them against `k = 0` at the stands before the textured pass is built.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{
+    CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler,
+    ImageSamplerDescriptor, ImageType,
+};
+use bevy::prelude::*;
+use bevy::render::render_resource::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
+
+/// The colour and height array (BC7, sRGB).
+pub(crate) const GROUND_COLOUR: Handle<Image> =
+    bevy::asset::uuid_handle!("7b0c2f4e-3a1d-4c8e-9f2b-5d6e7a8b9c01");
+/// The normal array (BC5, the OpenGL convention's x and y).
+pub(crate) const GROUND_NORMAL: Handle<Image> =
+    bevy::asset::uuid_handle!("7b0c2f4e-3a1d-4c8e-9f2b-5d6e7a8b9c02");
+/// The surface words' array (BC7 linear: roughness with the normals' variance, occlusion).
+pub(crate) const GROUND_SURFACE: Handle<Image> =
+    bevy::asset::uuid_handle!("7b0c2f4e-3a1d-4c8e-9f2b-5d6e7a8b9c03");
+
+/// The folder holding the import tool's arrays.
+const LIBRARY_ENV: &str = "VD_GROUND_LIBRARY";
+/// The cost bench's reads a ground pixel (nought: none).
+const BENCH_ENV: &str = "VD_SURFACE_BENCH";
+/// ★ THE PARTS' PRICE (a bench switch, never the product's): bits that leave a part of the textured read out, so the GPU
+/// clock prices each — 1 the normal and surface arrays, 2 the second plane, 4 every hex tap but the heaviest; and 8 the
+/// diagnosis (red the layers' near share, green the textured share, blue ten times the texture's deviation).
+const PARTS_ENV: &str = "VD_SURFACE_PARTS_OFF";
+
+/// The cost bench's reads a ground pixel, read once.
+pub(crate) fn surface_bench_reads() -> u32 {
+    static READS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        std::env::var(BENCH_ENV)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    *READS
+}
+
+/// The bench's parts left out (nought: none).
+pub(crate) fn surface_parts_off() -> u32 {
+    static PARTS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        std::env::var(PARTS_ENV)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    *PARTS
+}
+
+/// The arrays' one sampler: repeating, trilinear, anisotropic (the design's one shared sampler, §6.1).
+fn sampler() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    })
+}
+
+/// One array from the library's folder, viewed as a 2-D array.
+fn load(dir: &str, file: &str, srgb: bool) -> Result<Image, String> {
+    let path = std::path::Path::new(dir).join(file);
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut image = Image::from_buffer(
+        &bytes,
+        ImageType::Extension("ktx2"),
+        CompressedImageFormats::BC,
+        srgb,
+        sampler(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .map_err(|e| format!("{}: {e:?}", path.display()))?;
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    Ok(image)
+}
+
+/// A 1 × 1, one-layer stand-in (the ground draws as before).
+fn stand_in(format: TextureFormat) -> Image {
+    let mut image = Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        &[128, 128, 255, 255],
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image.sampler = sampler();
+    image
+}
+
+/// At startup: the three arrays from the library, or their stand-ins; the layers into the detail atlas when all hold them.
+pub(crate) fn create_ground_materials(
+    mut images: ResMut<Assets<Image>>,
+    terrain: Option<ResMut<crate::terrain::Terrain>>,
+) {
+    let dir = std::env::var(LIBRARY_ENV).ok();
+    let mut layers_loaded = Vec::new();
+    let arrays = [
+        (
+            GROUND_COLOUR,
+            "ground_color.ktx2",
+            true,
+            TextureFormat::Rgba8UnormSrgb,
+        ),
+        (
+            GROUND_NORMAL,
+            "ground_normal.ktx2",
+            false,
+            TextureFormat::Rgba8Unorm,
+        ),
+        (
+            GROUND_SURFACE,
+            "ground_surface.ktx2",
+            false,
+            TextureFormat::Rgba8Unorm,
+        ),
+    ];
+    for (handle, file, srgb, stand_in_format) in arrays {
+        let image = match dir.as_deref().map(|d| load(d, file, srgb)) {
+            Some(Ok(image)) => {
+                layers_loaded.push(image.texture_descriptor.size.depth_or_array_layers);
+                info!(
+                    file,
+                    layers = image.texture_descriptor.size.depth_or_array_layers,
+                    mips = image.texture_descriptor.mip_level_count,
+                    side = image.texture_descriptor.size.width,
+                    "THE GROUND MATERIALS: an array loaded"
+                );
+                image
+            }
+            Some(Err(e)) => {
+                warn!(%e, "THE GROUND MATERIALS: an array did not load; its stand-in binds");
+                stand_in(stand_in_format)
+            }
+            None => stand_in(stand_in_format),
+        };
+        // An id stated by the crate is never refused (only a stale index is).
+        let _ = images.insert(&handle, image);
+    }
+    let (Some(dir), Some(mut terrain)) = (dir, terrain) else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("ground_materials.json");
+    let layers = std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+        .and_then(|text| vd_client::ground_lattice::sidecar_layers(&text));
+    match layers {
+        Ok(layers)
+            if layers_loaded.len() == 3
+                && layers_loaded.iter().all(|&n| n as usize == layers.len()) =>
+        {
+            info!(
+                layers = layers.len(),
+                "THE GROUND MATERIALS: the layers held; the ground draws them"
+            );
+            terrain.detail.set_layers(&layers);
+        }
+        Ok(layers) => warn!(
+            sidecar = layers.len(),
+            arrays = ?layers_loaded,
+            "THE GROUND MATERIALS: the arrays and the sidecar disagree; the ground draws its paint"
+        ),
+        Err(e) => warn!(%e, "THE GROUND MATERIALS: no sidecar; the ground draws its paint"),
+    }
+}

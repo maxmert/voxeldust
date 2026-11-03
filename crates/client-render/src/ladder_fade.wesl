@@ -45,7 +45,6 @@ import bevy_pbr::render::mesh_functions;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::position_world_to_clip;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
-import bevy_pbr::render::pbr_functions::alpha_discard;
 
 // ★ THE ONE GEOMETRY PASS (the temporal path's T3, route G2; `crate::measure::RenderMeasure::deferred`): the engine runs
 // this shader's stages in its DEFERRED PREPASS too (the material's deferred stages), where the vertex stage also places
@@ -62,14 +61,325 @@ import bevy_pbr::render::pbr_functions::alpha_discard;
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv;
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::render::shadows::fetch_directional_shadow;
 
+// ★ THE FAR EDGE BY THE CLIP DISTANCE (the surface design §6.3 item 12): a rung ends where it has become the coarser one —
+// cut by the vertex stage's clip distance, so the fragment stage holds no discard and the GPU's hidden-surface removal
+// shades each pixel's front ground once (MEASURED 2026-11-03, the textured ground at 600 m: +9.4 ms with the discard,
+// +4.4 ms without). WebGPU's `clip_distances` (wgpu's `CLIP_DISTANCES`, on Metal `[[clip_distance]]`).
+enable clip_distances;
+
 struct LadderFade {
     // The rung's sink in metres (x), step 5; (z) this material's row of the band table.
     sink: vec4<f32>,
     // The rung's cell in metres (x): a splat's width (D8-8's measurement); (y) a caster's sink.
     splat: vec4<f32>,
+    // ★ The ground materials' words (`ground_materials`): (x) the cost bench's reads a pixel, (y) their weight (nought).
+    surface: vec4<f32>,
+    // ★ The layers (`detail::DetailAtlas::layer_words`): the layers held, the paint's rock, soil and snow layers (−1 none).
+    layers: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
+
+// ★ THE GROUND MATERIALS (the surface design §6; `ground_materials`): the import tool's arrays, one layer a material.
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var ground_colour: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var ground_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var ground_normal: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(108) var ground_surface: texture_2d_array<f32>;
+
+// ★ THE COST BENCH (M1's first item, the surface design §6.3 item 14): `n` reads of the arrays at a material's period
+// (2.7 m, the rock face's), alternating between the two planes the ground faces most (the biplanar projection's two),
+// with the pixel's own derivatives under the reconstruction's mip bias at the window's 0.67 (log₂ 0.67 − 1 ≈ −1.6, §6.3
+// item 13), each at its own offset and spread over the three arrays and their layers as the textured pass's taps will be;
+// their sum, which the caller weighs by a uniform held at nought.
+const BENCH_PERIOD_M: f32 = 2.7;
+const BENCH_BIAS: f32 = -1.6;
+
+// A point's two coordinates on the plane across the axis `a` (0 x, 1 y, 2 z): `vd_client::ground_lattice::PLANE_AXES`.
+fn bench_plane(p: vec3<f32>, a: u32) -> vec2<f32> {
+    return select(select(p.xy, p.xz, a == 1u), p.yz, a == 0u);
+}
+
+// ★ THE GROUND'S LATTICE (`detail::DetailAtlas::lattice_buffer`): a header of one vec4 a layer — its colour's linear mean
+// (three floats' bits) and its period in metres — then each detail slot's block, three planes a layer, each
+// `(base.x, base.y, frac.x bits, frac.y bits)` (`vd_client::ground_lattice::PlaneSplit::words`).
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var<storage, read> ground_lattice: array<vec4<u32>>;
+
+// ★ THE TEXTURED GROUND (the surface design §6.3 items 1, 2, 7, 8, 13; ruling B178 Q13 chart-free). Mikkelsen's
+// practical hex-tiling (JCGT 2022, MIT): the triangle grid at his scale 2√3 in texture units, its three barycentric
+// weights sharpened by his exponent and weighted by position only (item 7), each tap rotated and shifted by its hex's
+// GLOBAL id — the piece's integer base (`vd_client::ground_lattice::split`) plus the small relative id — hashed by an
+// integer PCG2D (Jarzynski & Olano 2020), never a sine; Quilez's biplanar choice of the two body planes the ground faces
+// most; the taps and the planes blended so the variance is kept, `μ + Σ w (c − μ) / √Σ w²`, the mean exact (item 2);
+// the normals composed as surface gradients (Mikkelsen 2020; item 8); every read takes the pixel's own derivatives
+// under the view's mip bias (item 13).
+const HEX_SCALE: f32 = 3.4641016;
+const HEX_SHARPNESS: f32 = 7.0;
+// A tap or a plane under this share of its blend is not read (its weight goes to the others).
+const TAP_FLOOR: f32 = 0.01;
+// The band where the projection's plane switches: the ground's up within this of two axes alike (~3°, a few hundred km on a
+// planet), the two planes blended.
+const PLANE_BAND: f32 = 0.05;
+// The arrays' finest level's texels a side (4K); past its last mip a layer reads as its mean, so its reads stop.
+const GROUND_TEXELS: f32 = 4096.0;
+const GROUND_LAST_MIP: f32 = 12.0;
+// The share under which a kind is not textured (one 8-bit level).
+const SHARE_FLOOR: f32 = 0.0039;
+
+// The integer hash PCG2D (Jarzynski & Olano 2020, "Hash Functions for GPU Rendering").
+fn pcg2d(seed: vec2<u32>) -> vec2<u32> {
+    var v = seed * 1664525u + vec2<u32>(1013904223u);
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    return v;
+}
+
+// One layer's reading on one plane or on both: the deviation from its mean blended with the variance kept (its weight
+// sum's root already divided out), the slope in the body frame, the roughness and the occlusion.
+struct LayerRead {
+    deviation: vec3<f32>,
+    slope: vec3<f32>,
+    rough: f32,
+    occlusion: f32,
+}
+
+// A vector's component by a run-time index, by selects (an index at run time keeps a value in memory on a tile-based GPU).
+fn pick3(v: vec3<f32>, i: u32) -> f32 {
+    return select(select(v.z, v.y, i == 1u), v.x, i == 0u);
+}
+
+// ★ THE GROUND'S OWN SCALE (the textured ground's projection): the hex lattice lies on a body plane (global, seamless), but
+// the texture is read on the ground's own tangent plane. Two points of the ground whose offset on the plane across `a` is
+// `(du, dv)` stand `−(r_u du + r_v dv) / r_a` apart along `a` (`r` the ground's own normal — a hillside's on a hillside,
+// never the radial, which would stretch a slope by the angle between them), and their true offset's two words on the
+// tangent axes `t` (the plane's first axis laid on the ground) and `b = r × t` are what the texture reads — so the grain
+// keeps its size and shape wherever the ground leans on the plane (on the plane alone it stretches by `1 / r_a`, up to
+// √3 near a cube corner). `m` maps a plane offset to the tangent one; `t` and `b` are in the body's order.
+struct TangentMap {
+    m: mat2x2<f32>,
+    t: vec3<f32>,
+    b: vec3<f32>,
+}
+
+// A body vector in the plane across `a`'s own order (its two axes, then `a`; `vd_client::ground_lattice::PLANE_AXES`).
+fn to_plane(p: vec3<f32>, a: u32) -> vec3<f32> {
+    return select(select(p, vec3<f32>(p.x, p.z, p.y), a == 1u), vec3<f32>(p.y, p.z, p.x), a == 0u);
+}
+
+// The plane's order back to the body's.
+fn from_plane(p: vec3<f32>, a: u32) -> vec3<f32> {
+    return select(select(p, vec3<f32>(p.x, p.z, p.y), a == 1u), vec3<f32>(p.z, p.x, p.y), a == 0u);
+}
+
+fn tangent_map(r: vec3<f32>, a: u32) -> TangentMap {
+    let rp = to_plane(r, a);
+    let ou = vec3<f32>(1.0, 0.0, -rp.x / rp.z);
+    let ov = vec3<f32>(0.0, 1.0, -rp.y / rp.z);
+    let t = normalize(vec3<f32>(1.0, 0.0, 0.0) - rp * rp.x);
+    let b = cross(rp, t);
+    return TangentMap(mat2x2<f32>(vec2<f32>(dot(ou, t), dot(ou, b)), vec2<f32>(dot(ov, t), dot(ov, b))),
+                      from_plane(t, a), from_plane(b, a));
+}
+
+// One hex tap: the reading at the hex `id` (relative to the piece's base) of the skewed place `s`, turned and shifted by
+// the hash of its GLOBAL id; the colour's deviation from the mean, the slope in the body's frame, the roughness and
+// occlusion.
+struct TapRead {
+    deviation: vec3<f32>,
+    slope: vec3<f32>,
+    rough: f32,
+    occlusion: f32,
+}
+
+fn hex_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f32>, mean: vec3<f32>, dx: vec2<f32>,
+           dy: vec2<f32>, last: vec2<f32>, lit: f32, tm: TangentMap) -> TapRead {
+    let h = pcg2d(bitcast<vec2<u32>>(base + vec2<i32>(id)) ^ vec2<u32>(layer * 0x9e3779b9u, plane * 0x85ebca6bu));
+    let shift = vec2<f32>(h >> vec2<u32>(8u)) / 16777216.0;
+    let angle = f32(h.x & 0xffffu) * (6.2831853 / 65536.0);
+    let c = cos(angle);
+    let r = sin(angle);
+    let turn = mat2x2<f32>(c, r, -r, c);
+    // The pixel from its hex's centre: the skewed offset back to the plane, laid on the ground (`tm`), turned.
+    let d = s - id;
+    let uv = turn * (tm.m * (vec2<f32>(d.x + 0.5 * d.y, 0.8660254 * d.y) / HEX_SCALE)) + shift;
+    let gx = turn * (tm.m * dx);
+    let gy = turn * (tm.m * dy);
+    let colour = textureSampleGrad(ground_colour, ground_sampler, uv, i32(layer), gx, gy);
+    // The normals and the surface words while the light can show them (`lit`, the layer's normals' last mip less the
+    // pixel's); past it a flat normal and the last mip's roughness and occlusion. The bench's switch 1: the colour alone.
+    var n = vec2<f32>(0.0);
+    var words = last;
+    if lit > 0.0 && (u32(fade.surface.z) & 1u) == 0u {
+        n = lit * (textureSampleGrad(ground_normal, ground_sampler, uv, i32(layer), gx, gy).xy * 2.0 - 1.0);
+        words = mix(last, textureSampleGrad(ground_surface, ground_sampler, uv, i32(layer), gx, gy).xy, lit);
+    }
+    // The OpenGL map's y points up the image, against the texture's v: the height's slope on (u, v), turned back onto the
+    // ground's tangent axes.
+    let nz = sqrt(max(1.0 - dot(n, n), 1.0e-4));
+    let slope = transpose(turn) * (vec2<f32>(-n.x, n.y) / nz);
+    return TapRead(colour.rgb - mean, slope.x * tm.t + slope.y * tm.b, words.x, words.y);
+}
+
+// ★ ONE LAYER ON ONE BODY PLANE: the three hex taps. `at`, `dx`, `dy` are the pixel's place from its piece's origin and
+// its derivatives on the plane, metres; `last` the layer's last mip's roughness and occlusion. Every index is a constant.
+fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at: vec2<f32>, dx: vec2<f32>,
+             dy: vec2<f32>, last: vec2<f32>, lit: f32, tm: TangentMap) -> LayerRead {
+    let layers = u32(fade.layers.x);
+    let words = ground_lattice[2u * layers + (slot * layers + layer) * 3u + plane];
+    let base = bitcast<vec2<i32>>(words.xy);
+    let st = at / period * HEX_SCALE;
+    let s = bitcast<vec2<f32>>(words.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054);
+    let cell = floor(s);
+    let f = s - cell;
+    let z = 1.0 - f.x - f.y;
+    let up = select(0.0, 1.0, z < 0.0);
+    let flip = 2.0 * up - 1.0;
+    var w = pow(vec3<f32>(-z * flip, up - f.y * flip, up - f.x * flip), vec3<f32>(HEX_SHARPNESS));
+    w = w / dot(w, vec3<f32>(1.0));
+    w = select(w, vec3<f32>(0.0), w < vec3<f32>(TAP_FLOOR));
+    // The bench's switch 4: the heaviest tap alone.
+    if (u32(fade.surface.z) & 4u) != 0u {
+        let top = max(w.x, max(w.y, w.z));
+        w = select(vec3<f32>(0.0), vec3<f32>(1.0), w >= vec3<f32>(top));
+    }
+    w = w / dot(w, vec3<f32>(1.0));
+    let bias = exp2(view.mip_bias) / period;
+    let gx = dx * bias;
+    let gy = dy * bias;
+    var deviation = vec3<f32>(0.0);
+    var slope = vec3<f32>(0.0);
+    var rough = 0.0;
+    var occlusion = 0.0;
+    if w.x > 0.0 {
+        let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(up, up), mean, gx, gy, last, lit, tm);
+        deviation += w.x * t.deviation;
+        slope += w.x * t.slope;
+        rough += w.x * t.rough;
+        occlusion += w.x * t.occlusion;
+    }
+    if w.y > 0.0 {
+        let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(up, 1.0 - up), mean, gx, gy, last, lit, tm);
+        deviation += w.y * t.deviation;
+        slope += w.y * t.slope;
+        rough += w.y * t.rough;
+        occlusion += w.y * t.occlusion;
+    }
+    if w.z > 0.0 {
+        let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(1.0 - up, up), mean, gx, gy, last, lit, tm);
+        deviation += w.z * t.deviation;
+        slope += w.z * t.slope;
+        rough += w.z * t.rough;
+        occlusion += w.z * t.occlusion;
+    }
+    return LayerRead(deviation / sqrt(dot(w, w)), slope, rough, occlusion);
+}
+
+// The mip a layer's reads take at a pixel (its footprint in the finest level's texels, under the view's bias).
+fn ground_lod(period: f32, dp: vec3<f32>, dq: vec3<f32>) -> f32 {
+    let foot = max(length(dp), length(dq)) / period * exp2(view.mip_bias) * GROUND_TEXELS;
+    return log2(max(foot, 1.0e-6));
+}
+
+// ★ THE MIPS A LAYER SHOWS (`vd_client::ground_lattice::last_visible_mip`, the header's second vec4): its colour while the
+// colour's contrast is a display level or more, its normals while they can move a white surface's light by a level.
+fn ground_shown(layer: u32) -> vec2<f32> {
+    return bitcast<vec2<f32>>(ground_lattice[u32(fade.layers.x) + layer].xy);
+}
+
+// How near a layer reads at a pixel: one while its colour shows, nought past its last shown mip.
+fn ground_near(layer: u32, dp: vec3<f32>, dq: vec3<f32>) -> f32 {
+    return clamp(ground_shown(layer).x - ground_lod(bitcast<f32>(ground_lattice[layer].w), dp, dq), 0.0, 1.0);
+}
+
+// ★ ONE LAYER AT A PIXEL: the biplanar pair of the two body planes the normal `n` (body frame) leans on most, read while
+// the layer's colour shows (`ground_shown`); past that the layer reads as its mean, its slope nought, its roughness and
+// occlusion the last mip's; its normal and surface words only while its normals show.
+fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>) -> LayerRead {
+    let head = ground_lattice[layer];
+    let mean = bitcast<vec3<f32>>(head.xyz);
+    let period = bitcast<f32>(head.w);
+    let last = textureSampleLevel(ground_surface, ground_sampler, vec2<f32>(0.5), i32(layer), GROUND_LAST_MIP).xy;
+    var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y);
+    let lod = ground_lod(period, dp, dq);
+    let shown = ground_shown(layer);
+    let near = clamp(shown.x - lod, 0.0, 1.0);
+    let lit = clamp(shown.y - lod, 0.0, 1.0);
+    if near <= 0.0 {
+        return out;
+    }
+    // The plane the ground's up leans on most; the next one only in the band where the two swap (the projection's switch
+    // blended, each read at the ground's own scale).
+    let m = abs(up);
+    let major = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+    let rest = select(vec2<u32>(0u, 1u), select(vec2<u32>(0u, 2u), vec2<u32>(1u, 2u), major == 0u), major != 2u);
+    let second = select(rest.y, rest.x, pick3(m, rest.x) >= pick3(m, rest.y));
+    let share = 0.5 * clamp(1.0 - (pick3(m, major) - pick3(m, second)) / PLANE_BAND, 0.0, 1.0);
+    var w = vec2<f32>(1.0 - share, share);
+    w = select(w, vec2<f32>(0.0), w < vec2<f32>(TAP_FLOOR));
+    // The bench's switch 2: the major plane alone.
+    if (u32(fade.surface.z) & 2u) != 0u {
+        w = vec2<f32>(1.0, 0.0);
+    }
+    w = w / (w.x + w.y);
+    var deviation = vec3<f32>(0.0);
+    var slope = vec3<f32>(0.0);
+    var rough = 0.0;
+    var occlusion = 0.0;
+    if w.x > 0.0 {
+        let read = hex_plane(layer, slot, major, mean, period, bench_plane(local, major), bench_plane(dp, major),
+                             bench_plane(dq, major), last, lit, tangent_map(up, major));
+        deviation += w.x * read.deviation;
+        slope += w.x * read.slope;
+        rough += w.x * read.rough;
+        occlusion += w.x * read.occlusion;
+    }
+    if w.y > 0.0 {
+        let read = hex_plane(layer, slot, second, mean, period, bench_plane(local, second), bench_plane(dp, second),
+                             bench_plane(dq, second), last, lit, tangent_map(up, second));
+        deviation += w.y * read.deviation;
+        slope += w.y * read.slope;
+        rough += w.y * read.rough;
+        occlusion += w.y * read.occlusion;
+    }
+    out.deviation = near * deviation / sqrt(dot(w, w));
+    out.slope = near * slope;
+    out.rough = mix(last.x, rough, near);
+    out.occlusion = mix(last.y, occlusion, near);
+    return out;
+}
+
+fn surface_bench(p: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, normal: vec3<f32>, n: u32) -> vec4<f32> {
+    let m = abs(normal);
+    let major = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+    let rest = select(vec2<u32>(0u, 1u), select(vec2<u32>(0u, 2u), vec2<u32>(1u, 2u), major == 0u), major != 2u);
+    let second = select(rest.y, rest.x, pick3(m, rest.x) >= pick3(m, rest.y));
+    let layers = max(textureNumLayers(ground_colour), 1u);
+    let grad = exp2(BENCH_BIAS) / BENCH_PERIOD_M;
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < n; i++) {
+        let a = select(second, major, i % 2u == 0u);
+        let k = f32(i);
+        let at = bench_plane(p, a) / BENCH_PERIOD_M + vec2<f32>(k * 0.371, k * 0.613);
+        let dx = bench_plane(dp, a) * grad;
+        let dy = bench_plane(dq, a) * grad;
+        let layer = i32(i % layers);
+        switch i % 3u {
+            case 0u: {
+                sum += textureSampleGrad(ground_colour, ground_sampler, at, layer, dx, dy);
+            }
+            case 1u: {
+                sum += textureSampleGrad(ground_normal, ground_sampler, at, layer, dx, dy);
+            }
+            default: {
+                sum += textureSampleGrad(ground_surface, ground_sampler, at, layer, dx, dy);
+            }
+        }
+    }
+    return sum;
+}
 
 // ★ THE REALM'S BAND TABLE (the far-water design §10, slice R1a): every rung's crossfade for this
 // realm — one row per rung, (in_lo, sink_end, out_lo, out_hi) metres from the eye, and one row that
@@ -699,9 +1009,14 @@ fn water_body() -> vec3<f32> {
 struct DetailShade {
     normal: vec3<f32>,
     paint: vec3<f32>,
+    // ★ The textured share of the pixel (nought: the material's own roughness stands), its roughness and occlusion.
+    textured: f32,
+    rough: f32,
+    occlusion: f32,
 }
 
-fn detail_shade(in: VertexOutput) -> DetailShade {
+// `dp`, `dq`: the pixel's world derivatives, taken where every pixel of its quad still runs.
+fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     let place = in.world_tangent;
     @if(DETAIL_MAP)
@@ -743,11 +1058,75 @@ fn detail_shade(in: VertexOutput) -> DetailShade {
     @if(DETAIL_MAP)
     let snow = (1.0 - rock) * place.w;
     @if(DETAIL_MAP)
-    let ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
+    var ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
+    // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in
+    // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
+    // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
     @if(DETAIL_MAP)
-    return DetailShade(n, mix(ground, water_body(), texel.w));
+    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0);
+    @if(DETAIL_MAP)
+    if fade.layers.x > 0.0 {
+        let frame = mesh_functions::get_world_from_local(in.instance_index);
+        let turn = transpose(mat3x3<f32>(frame[0].xyz, frame[1].xyz, frame[2].xyz));
+        let at = turn * (in.world_position.xyz - frame[3].xyz);
+        let at_dx = turn * dp;
+        let at_dy = turn * dq;
+        // The ground's own normal in the body's frame (the detail map's, filtered smooth): the projection's plane and the
+        // tangent plane the texture is read on — on a hillside the hillside's, on a cliff a side plane.
+        let up = local;
+        let shares = vec3<f32>(rock, 1.0 - rock - snow, snow);
+        let kinds = vec3<i32>(fade.layers.yzw);
+        var slope = vec3<f32>(0.0);
+        var occlusion = 0.0;
+        var diagnosis = vec3<f32>(0.0);
+        // The rock, the soil and the snow in turn (each a constant index).
+        if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
+            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up);
+            diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            shade.paint += shares.x * read.deviation;
+            slope += shares.x * read.slope;
+            shade.textured += shares.x;
+            shade.rough += shares.x * read.rough;
+            occlusion += shares.x * read.occlusion;
+        }
+        if kinds.y >= 0 && shares.y >= SHARE_FLOOR {
+            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up);
+            diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            shade.paint += shares.y * read.deviation;
+            slope += shares.y * read.slope;
+            shade.textured += shares.y;
+            shade.rough += shares.y * read.rough;
+            occlusion += shares.y * read.occlusion;
+        }
+        if kinds.z >= 0 && shares.z >= SHARE_FLOOR {
+            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up);
+            diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
+            shade.paint += shares.z * read.deviation;
+            slope += shares.z * read.slope;
+            shade.textured += shares.z;
+            shade.rough += shares.z * read.rough;
+            occlusion += shares.z * read.occlusion;
+        }
+        if shade.textured > 0.0 {
+            shade.rough = shade.rough / shade.textured;
+            shade.occlusion = mix(1.0, occlusion / shade.textured, shade.textured);
+            // The surface gradient (Mikkelsen 2020): the slope's part along the surface, taken off the normal.
+            let along = slope - local * dot(local, slope);
+            shade.normal = mesh_functions::mesh_normal_local_to_world(normalize(local - along), in.instance_index);
+        }
+        shade.paint = max(shade.paint, vec3<f32>(0.0));
+        // The bench's switch 8: the diagnosis — red the layers' near share, green the textured share, blue ten times the
+        // texture's deviation.
+        if (u32(fade.surface.z) & 8u) != 0u {
+            shade.paint = diagnosis;
+        }
+    }
+    @if(DETAIL_MAP)
+    shade.paint = mix(shade.paint, water_body(), texel.w);
+    @if(DETAIL_MAP)
+    return shade;
     @if(!DETAIL_MAP)
-    return DetailShade(in.world_normal, vec3<f32>(0.0));
+    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0);
 }
 
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
@@ -758,8 +1137,80 @@ fn vertex_quarter(vertex: FadeVertex) -> u32 {
     return 4u;
 }
 
+// ★ THE GROUND'S VERTEX OUTPUT: the engine's own (`forward_io` or the prepass's `io`, field for field, location for
+// location, so the fragment stage takes the engine's struct) and the far edge's clip distance, which only a vertex stage
+// may write.
+struct GroundOutput {
+    @builtin(position) position: vec4<f32>,
+    @builtin(clip_distances) far_edge: array<f32, 1>,
+    @if(!PREPASS_PIPELINE)
+    @location(0) world_position: vec4<f32>,
+    @if(!PREPASS_PIPELINE)
+    @location(1) world_normal: vec3<f32>,
+    @if(!PREPASS_PIPELINE && VERTEX_UVS_A)
+    @location(2) uv: vec2<f32>,
+    @if(!PREPASS_PIPELINE && VERTEX_UVS_B)
+    @location(3) uv_b: vec2<f32>,
+    @if(!PREPASS_PIPELINE && VERTEX_TANGENTS)
+    @location(4) world_tangent: vec4<f32>,
+    @if(!PREPASS_PIPELINE && VERTEX_COLORS)
+    @location(5) color: vec4<f32>,
+    @if(!PREPASS_PIPELINE && VERTEX_OUTPUT_INSTANCE_INDEX)
+    @location(6) @interpolate(flat) instance_index: u32,
+    @if(!PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER)
+    @location(7) @interpolate(flat) visibility_range_dither: i32,
+    @if(PREPASS_PIPELINE && VERTEX_UVS_A)
+    @location(0) uv: vec2<f32>,
+    @if(PREPASS_PIPELINE && VERTEX_UVS_B)
+    @location(1) uv_b: vec2<f32>,
+    @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS)
+    @location(2) world_normal: vec3<f32>,
+    @if(PREPASS_PIPELINE && NORMAL_PREPASS_OR_DEFERRED_PREPASS && VERTEX_TANGENTS)
+    @location(3) world_tangent: vec4<f32>,
+    @if(PREPASS_PIPELINE)
+    @location(4) world_position: vec4<f32>,
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    @location(5) previous_world_position: vec4<f32>,
+    @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    @location(6) unclipped_depth: f32,
+    @if(PREPASS_PIPELINE && VERTEX_OUTPUT_INSTANCE_INDEX)
+    @location(7) @interpolate(flat) instance_index: u32,
+    @if(PREPASS_PIPELINE && VERTEX_COLORS)
+    @location(8) color: vec4<f32>,
+    @if(PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER)
+    @location(9) @interpolate(flat) visibility_range_dither: i32,
+}
+
+// The engine's output with the far edge: the clip distance is the band's far edge less the vertex's distance from the
+// eye (the render frame's origin), cut where it is negative — the discard's own test, on the vertices.
+fn ground_output(out: VertexOutput) -> GroundOutput {
+    var g: GroundOutput;
+    g.position = out.position;
+    g.far_edge[0] = bands().w - length(out.world_position.xyz);
+    g.world_position = out.world_position;
+    @if(!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS)
+    g.world_normal = out.world_normal;
+    @if(VERTEX_UVS_A)
+    g.uv = out.uv;
+    @if(VERTEX_UVS_B)
+    g.uv_b = out.uv_b;
+    @if(VERTEX_TANGENTS && (!PREPASS_PIPELINE || NORMAL_PREPASS_OR_DEFERRED_PREPASS))
+    g.world_tangent = out.world_tangent;
+    @if(VERTEX_COLORS)
+    g.color = out.color;
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    g.instance_index = out.instance_index;
+    @if(VISIBILITY_RANGE_DITHER)
+    g.visibility_range_dither = out.visibility_range_dither;
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    g.previous_world_position = out.previous_world_position;
+    @if(PREPASS_PIPELINE && UNCLIPPED_DEPTH_ORTHO_EMULATION)
+    g.unclipped_depth = out.unclipped_depth;
+    return g;
+}
+
 @vertex
-fn vertex(vertex: FadeVertex) -> VertexOutput {
+fn vertex(vertex: FadeVertex) -> GroundOutput {
     var out: VertexOutput;
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     let own = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
@@ -922,21 +1373,21 @@ fn vertex(vertex: FadeVertex) -> VertexOutput {
     out.previous_world_position = vec4<f32>(last_placed, 1.0);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
-    return out;
+    return ground_output(out);
 }
 
-// THE FAR EDGE: the rung ends where it has become the coarser one. The distance is the morphed
-// fragment's own; the vertex stage read the unmorphed vertex's. The two differ by the morph's
-// displacement, so the fringe ends a little before the surfaces coincide — harmless, because the
-// coarser rung is never discarded on its near side and stands there.
+// THE FAR EDGE: the rung ends where it has become the coarser one — cut by the vertex stage's clip distance
+// (`ground_output`), on the morphed vertices' distances interpolated across each triangle: a chord's sagitta nearer
+// than the sphere, a fraction of a pixel at a rung's far edge, where its cells are a pixel or two — harmless, because
+// the coarser rung is never cut on its near side and stands there.
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // The pixel's footprint on the sea, metres (before any discard: a derivative wants every pixel of its quad).
     @if(WATER_SURFACE)
     let water_foot = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
-    if length(in.world_position.xyz) >= bands().w {
-        discard;
-    }
+    // The cost bench's derivatives (taken here, where every pixel of the quad still runs).
+    let bench_dp = dpdx(in.world_position.xyz);
+    let bench_dq = dpdy(in.world_position.xyz);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // ★ THE PAINT IS THE COLOUR (ruling B75 item 4): the engine multiplied it by the material's own colour, which stays
     // the look of a mesh with no surface.
@@ -944,11 +1395,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4<f32>(in.color.rgb, 1.0);
     // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias.
     @if(DETAIL_MAP)
-    let detail = detail_shade(in);
+    let detail = detail_shade(in, bench_dp, bench_dq);
     @if(DETAIL_MAP)
     pbr_input.N = detail.normal;
     @if(DETAIL_MAP)
     pbr_input.material.base_color = vec4<f32>(detail.paint, 1.0);
+    @if(DETAIL_MAP)
+    pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, detail.rough, detail.textured);
+    @if(DETAIL_MAP)
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * detail.occlusion;
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
     // slope of the rest (√σ²), the engine's perceptual roughness √α.
     @if(WATER_SURFACE)
@@ -974,12 +1429,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // 4) — a delta's flat front 0.2 m under the old lake drew neither its floor nor its water, and the sky showed through.
     @if(WATER_SURFACE)
     pbr_input.material.base_color.a = 1.0;
-    // Since Bevy 0.20 the discard reads the material's flags and cutoff (the engine's own `pbr.wesl`, step for step).
-    pbr_input.material.base_color = alpha_discard(
-        pbr_input.material.flags,
-        pbr_input.material.alpha_cutoff,
-        pbr_input.material.base_color,
+    // ★ THE COST BENCH: the reads paid, their sum weighed by a uniform held at nought (the picture unchanged).
+    let bench = surface_bench(in.world_position.xyz, bench_dp, bench_dq, in.world_normal, u32(fade.surface.x));
+    pbr_input.material.base_color = vec4<f32>(
+        pbr_input.material.base_color.rgb + bench.rgb * fade.surface.y,
+        pbr_input.material.base_color.a,
     );
+    // No discard (the far edge is the vertex stage's clip distance): the ground and the sea are opaque.
     // ★ THE SHADING'S DIAGNOSTIC (`VD_TERRAIN_DEBUG=1`, the forward path): what a black piece is, in dim hues the tone map
     // keeps (a bright flag turns white) — a normal that is not a number blue, a paint that is not a number yellow, a black
     // paint white-grey; then the lit colour below. The tests read the bits: Metal compiles with fast math, which folds

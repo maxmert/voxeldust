@@ -3495,3 +3495,38 @@ by the non-clipping remap. THE FINE LEVEL ON EVERY BODY (B178 Q14) drafted (`fin
 the charter's water word; at zero water today's steady pass draws 35° cones; the proposal keeps the start ground under the
 threshold where no water runs, and continues the craters below 16 km), two reviews running. NEXT: M1's bench pass (the textured
 path's cost), then the first textured pairs in the window.
+- 2026-11-03 (later) — M1 THE TEXTURED GROUND, FIRST CUT (the surface design §6.3; B178 Q13 chart-free), uncommitted. THE COST BENCH
+FIRST (`VD_SURFACE_BENCH=k`, reads at the textured pass's scale and derivatives, weight nought): ~0.09–0.19 ms a read on the
+capture's 1 284 × 720 render; the textured pass must stay lean. BUILT (client only, no data crosses): the arrays bound beside the
+detail atlas (`ground_materials`, `VD_GROUND_LIBRARY` the library's built folder; without it the paint as before); THE LATTICE
+SPLIT per piece (`vd_client::ground_lattice`: the origin in f64 split into the hex lattice's integer base and fraction per period
+and body plane, written per detail slot — no float holds a planet-scale number, two pieces name one hex); Mikkelsen's hex tiling
+(PCG2D on the global ids), Quilez's biplanar planes, the variance-kept blend, normals as surface gradients; THE MIP BIAS of the
+reconstruction on the view (`MipBias`, FSR 2.2's log₂ s − 1); each paint kind (rock, soil, snow) draws its texture in place of its
+colour, whose mean IS that colour, so the far picture is today's paint (MEASURED: 0.8 levels mean at the 3.2 km stand). FOUND AND
+CURED: (1) rung 0 had no detail map, so the ground at a walker's feet never reached the textured path — rung 0's fine level is now
+its own level spread (`vd_client::detail::detail_map`); (2) run-time indexed arrays kept in memory (unrolled: taps, planes,
+kinds); (3) THE FAR EDGE BY THE CLIP DISTANCE (design item 12): the discard switched off the GPU's hidden-surface removal and every
+hidden fragment paid the texture — now both ground shaders cut a rung by `clip_distances` in the vertex stage, no fragment
+discard; the paint's picture unchanged (0.11 levels mean against 0.10 run to run). PRICED (the ground pass, median of nine):
+walker 5.3–5.9 → 7.1 ms, 600 m 11.1–12.2 → 15.8 ms (before the clip: +5.5 and +9.4). MEASURED each layer's contrast by mip (the
+import report: colour one level until mip ~11; the soil's normals under a level of light past mip ~7). OPEN: the far reads at
+600 m (+4.2 ms, ~+7.5 in the full-screen window) — the normals' cut by their measured contrast, the second scale (item 10); the
+coverage-kept height blend (item 4), cliffs' strata (item 3), the season layer (item 9); the owner's look in the window.
+- 2026-11-03 (later) — RULING B179: the fine level on every body's design REVISION 2 (two reviews answered: A, 1 blocking and 7
+major, the 5 % saturation a cap; B, 1 blocking and 10 major, the crater ages, κ's size law, Pike's lunar transition, the 16 m
+operator) RULED one question at a time, every recommendation taken; Q4 asked again in plainer words after the owner's
+"16m is not the finest for the walker … The laws should be the same despite of the planet/station". NEXT on this thread: the
+geometric gate's census (headless, no solve), then the bench of the transient and the crater family on the home moon and the
+desert world, the home planet as the wet control; the textured ground's cost cut beside it.
+- 2026-11-03 (later) — M1, SECOND CUT: THE TEXTURE ON THE GROUND'S OWN TANGENT PLANE. The parts priced again at 600 m (the
+second plane ~2 ms, the normal and surface arrays ~2 ms, the extra hex taps nothing) showed a flaw beside the cost: on body
+planes the grain stretched by 1/r_a (up to √3 near a cube corner; ~1.5× at the hill stand, which lies near a cube edge, so two
+planes blended everywhere). NOW the hex lattice stays on the body plane (global ids, no seam) and each tap reads the texture on
+the ground's own tangent plane (its true offset rebuilt from the ground's normal — the detail map's; the radial was TRIED and
+REFUTED: on a hillside it stretched the grain into streaks), one plane except a 0.05 band where the plane switches; the normal
+and surface arrays read only to each layer's measured last shown mip (`vd_client::ground_lattice::last_visible_mip`: colour one
+display level, normals the slope spread that moves a white surface's light by one level, 2.4/(255·1.055); the import report
+carries each mip's contrast). PRICED (the ground pass): walker 5.8 → 7.5 ms, 600 m 9.4 → 14.5 ms, 3.2 km 5.6 → 6.1 ms; the run-
+to-run spread of the paint between batches ~2 ms at 600 m. OPEN unchanged: the far reads at 600 m (~+9 ms in the full-screen
+window), the second scale, the height blend, cliffs' strata, the season layer, the owner's look.

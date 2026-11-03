@@ -45,6 +45,7 @@ use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::render::camera::MipBias;
 use bevy::render::render_resource::{Texture, TextureView};
 use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice};
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -357,6 +358,12 @@ pub(crate) fn apply_render_scale(
                 side(size.x),
                 side(size.y),
             )));
+        // ★ THE MIP BIAS OF THE RECONSTRUCTION (the surface design §6.3 item 13): each render pixel's texture reads take
+        // the detail the display pixel will receive, FSR 2.2's `log₂(render / display) − 1` (−1.58 at 0.67), stated on
+        // the view as the engine's own `MipBias` (the view uniform's `mip_bias`); without the reconstruction none.
+        if measure.temporal {
+            commands.entity(entity).insert(MipBias(scale.log2() - 1.0));
+        }
     }
 }
 

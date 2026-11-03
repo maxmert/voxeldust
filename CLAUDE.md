@@ -819,6 +819,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     owner: "the granularity of the solve should be the same … while physics and laws will give different results") — the fine
     level on every planet and moon, the gate on a sea a DEFECT, designed for bodies without water before the surface laws are
     judged on the dry bodies.
+    ★ B179 (2026-11-03, the fine level on every body, rev 2's seven questions one by one): Q1 WHERE LITTLE OR NO WATER REACHES THE
+    JOINT LAW'S TRANSIENT BY THE LANDSCAPE'S TIME (no switch at zero; the body's age a named interim); Q2 ONE CRATER LAW AT BOTH
+    LEVELS, NO CAP (production, flux degradation, erasure, Pike in each body's units; benched first, the 8 km solve at the next
+    generator change); Q3 craters last only on relict ground, none under standing water (interim); Q4 (the owner: "16m is not
+    the finest for the walker … The laws should be the same despite of the planet/station") THE 16 m SOLVED SHAPE = START + THE
+    LAW'S CHANGE FINER THAN 128 m (amends B96 item 1), one formula for every realm with terrain; Q5 impact wear on every rock
+    surface, air or none (the screening floor an interim); Q6 the geometric gate counted now, cured before the base freezes;
+    Q7 the noise octaves retire everywhere once a body's fine levels apply, after the owner's look.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

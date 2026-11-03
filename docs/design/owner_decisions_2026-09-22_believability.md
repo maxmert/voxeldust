@@ -4167,3 +4167,37 @@ The owner ruled the surface design's open questions (`docs/investigation/2026-11
     regolith, craters). Today's gate on a sea (`fine/read.rs:105-112`) is a DEFECT to cure, not a scoped exception; how the
     fine laws read a body without water (the base level at closed basins, the processes that remain) is designed first,
     then built before the surface laws are judged on the desert world and a moon.
+
+## B179 — THE FINE LEVEL ON EVERY BODY: SEVEN ANSWERS (2026-11-03)
+
+On the design `docs/investigation/2026-11-03/fine_level_every_body_design.md` revision 2 (two adversarial reviews answered,
+`fine_level_every_body_review_A_rules.md`, `…_review_B_technical.md`), its questions put one by one:
+
+1. **Q1 — "River law over time"**: WHERE LITTLE OR NO WATER REACHES, THE JOINT LAW'S TRANSIENT BY THE LANDSCAPE'S TIME — one
+   continuous law (the joint law's wave speed against the time since the ground was last raised, B37/B45/B46): with no water
+   the start ground stands exactly, with little the ground stands between its start and its steady state; no switch at
+   zero. The body's age stands in for each node's landscape time as a NAMED INTERIM until the next generator change stores
+   it. Price measured on the bench (wet tiles ~15–30 % slower, ESTIMATE; home tiles move only on relict ground, counted).
+2. **Q2 — "One law, bench first"**: ONE CRATER LAW AT BOTH LEVELS — production by the published size law, degradation by the
+   impact flux, crater-on-crater erasure, Pike's shapes in each body's own transition units, NO CAP (the 5 % saturation, the
+   Hartmann line and Apollo 15's equilibrium are READINGS, B23); benched first; the 8 km solve takes the same laws and stores
+   its crater record at the next generator change (every first solve again; until then a registered step at 16 km).
+3. **Q3 — "Only where ground is relict"**: craters enter the start ground on every body and the transient (item 1) decides
+   where they last; none under standing water (a NAMED INTERIM until the water column's screening, burial and a new hollow's
+   fill are laws).
+4. **Q4 — the owner: "We have the rungs based on the distance and visibility. So 16m is not the finest for the walker for
+   example. The laws should be the same despite of the planet/station/whatever we are talking about"; then "Start + law's
+   change"**: THE 16 m SOLVED SHAPE = THE START GROUND PLUS THE LAW'S CHANGE FINER THAN 128 m, one formula for every body,
+   station or realm that holds terrain (amends B96 item 1's wording: where the law changes nothing, nothing is added); the
+   drawn rungs finer than 16 m read the solved shape smoothly (B81 Q1) and the surface gives the finer look (B178 Q12); the
+   stored 16 m tiles move once (a tile version step), the on-foot references compared under B71.
+5. **Q5 — "Same law everywhere"**: IMPACT DEGRADATION ON EVERY ROCK SURFACE, air or none — the flux is the body's own impact
+   history; the air's screening of small impactors a sharp floor as a NAMED INTERIM until the gradual law; the screened share
+   read on the bench. Wind erosion stays OUT (B178 Q9).
+6. **Q6 — "Count first, cure before freeze"**: THE GEOMETRIC GATE (the fine tiles need a power-of-two cells a node, from about
+   162 km radius) COUNTED NOW by a headless census of every round body in THE world (no solve) and registered in DEFERRED; its
+   cure (tiles cut in the ladder's own cells) designed and built BEFORE THE TERRAIN BASE FREEZES; this step stays on the
+   bodies that fit.
+7. **Q7 — "Retire it everywhere"**: on a body whose fine levels apply, the noise octaves under the 8 km shape RETIRE AT ONCE
+   from every rung and from the safety net, after the owner's look at the pictures (B79 Q4).
+

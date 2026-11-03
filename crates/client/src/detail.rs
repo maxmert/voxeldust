@@ -292,8 +292,10 @@ pub fn fine_ground_of(
 /// ★ THE DETAIL MAP OF A PIECE'S FOOTPRINT `(face, rung, x, y)` on the view `artifact` (the piece's own build view):
 /// the own level on the piece's own field, the fine level on the finer rung's from the ground `start`
 /// ([`fine_ground_of`]) — on that view where it holds every column the level reads, else on the next coarser view (a
-/// column past the finer pieces' own, on a tile not here), else the own level spread over it. `None` for rung nought
-/// (no finer rung) or where the own level's columns are not held.
+/// column past the finer pieces' own, on a tile not here), else the own level spread over it. ★ RUNG NOUGHT has no finer
+/// rung: its fine level is its own level spread (the textured ground, the surface design §6.3 — every ground piece carries
+/// a map, so its slot and the materials' lattice reach the ground at a walker's feet on the one path). `None` where the own
+/// level's columns are not held.
 #[must_use]
 pub fn detail_map(
     body: &BodyDefinition,
@@ -301,9 +303,6 @@ pub fn detail_map(
     (face, rung, x, y): (Face, u8, i32, i32),
     start: FineGround,
 ) -> Option<DetailMap> {
-    if rung == 0 {
-        return None;
-    }
     let own_field = rung_field(body, artifact, rung)?;
     let own_points = patch(
         body,
@@ -320,7 +319,13 @@ pub fn detail_map(
         &own_points,
     );
     let own = level_texels(&own_points, OWN_TEXELS, &own_rivers);
-    let finer = rung - 1;
+    let Some(finer) = rung.checked_sub(1) else {
+        return Some(DetailMap {
+            fine: spread_own(&own),
+            own,
+            fine_ground: FineGround::Own,
+        });
+    };
     let coarse = artifact.map(ArtifactCache::coarse_view);
     let rough = artifact.map(ArtifactCache::rough_view);
     let views = [
@@ -541,10 +546,11 @@ mod tests {
         }
         // The ground has relief: not every normal is the same.
         assert!(left.fine.iter().any(|t| *t != left.fine[0]));
-        assert_eq!(
-            detail_map(&body, None, (Face::PosY, 0, x, y), FineGround::Whole),
-            None
-        );
+        // ★ Rung nought: its own level, spread over its fine level (no finer rung).
+        let nought = detail_map(&body, None, (Face::PosY, 0, x, y), FineGround::Whole)
+            .expect("a map at rung nought");
+        assert_eq!(nought.fine_ground, FineGround::Own);
+        assert_eq!(nought.fine, spread_own(&nought.own));
     }
 
     /// ★ THE FLOAT ROOT SHADES AS THE INTEGER DIRECTION (the speed work, 2026-10-23): a patch's points put on the sphere
