@@ -20,6 +20,7 @@ members = [
     "crates/client-harness",
     "crates/client-render",
     "crates/io-prod",
+    "crates/surface-import",
     "crates/bins",
     "tests",
 ]

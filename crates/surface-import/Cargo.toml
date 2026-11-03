@@ -1,0 +1,26 @@
+[package]
+name = "vd-surface-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The ground materials' import tool (the surface design §6.1, ruling B178): the library's scans in, the client's packed texture arrays out — mips by a 2×2 box in linear light, each scan's mean colour normalised to its substance's colour, the normal map's lost variance baked into the roughness mips, BC7/BC5 compressed and every mip's decoded mean verified, written as KTX2 arrays with zstd. Offline, Tier-B."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# The library's half-float scans (Poly Haven's EXR maps), read as f32.
+exr = "1"
+# BC7 and BC5 encoders (ISPC kernels; MIT/Apache-2.0).
+intel_tex_2 = "0.5"
+# BC7 and BC5 decoders: every compressed mip is decoded back and its mean checked (MIT/Apache-2.0).
+bcdec_rs = "0.2"
+# zstd supercompression, pure Rust (the decoder Bevy's `zstd_rust` already links).
+ruzstd = "0.9"
+
+[dev-dependencies]
+# The written files are read back by the KTX2 reader Bevy's loader uses.
+ktx2 = "0.5"
+
+[lints]
+workspace = true

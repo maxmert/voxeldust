@@ -1,0 +1,252 @@
+//! The manifest (what to import, in which layer, to which colour) and the per-material pipeline with its report.
+
+use crate::bc::{self, Transfer};
+use crate::{Img, colour, image_io, mips, normal};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The largest difference allowed between a source mip's mean and its decoded mean (linear light or encoded value).
+pub const MEAN_TOLERANCE: f64 = 0.01;
+
+/// The import's input: the materials, one array layer each, in this order.
+#[derive(Debug, Deserialize)]
+pub struct Manifest {
+    pub materials: Vec<Material>,
+}
+
+/// One material: the substance it draws, its scan in the library and the substance's colour (linear albedo).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct Material {
+    pub kind: String,
+    /// `polyhaven` or `ambientcg`.
+    pub source: String,
+    pub id: String,
+    /// The scan's real size along a side, metres.
+    pub real_size_m: f64,
+    pub target_albedo: [f64; 3],
+}
+
+/// What the import measured for a layer.
+#[derive(Debug, Serialize)]
+pub struct LayerReport {
+    pub layer: usize,
+    pub material: Material,
+    pub side: usize,
+    pub mips: usize,
+    /// The scan's own colour mean (linear) before the normalisation, and the contrast each channel kept.
+    pub source_mean: Vec<f64>,
+    pub contrast_kept: Vec<f64>,
+    /// The displacement's raw range (the height is stored normalised to it).
+    pub height_range: (f32, f32),
+    /// The normal map's mean direction and its length (one: flat).
+    pub normal_mean: [f64; 3],
+    pub normal_mean_length: f64,
+    /// The roughness's and the occlusion's means (the roughness before the variance is added).
+    pub roughness_mean: f64,
+    pub occlusion_mean: f64,
+    /// The largest |decoded − source| mean over every mip and channel, per array.
+    pub colour_deviation: f64,
+    pub normal_deviation: f64,
+    pub surface_deviation: f64,
+    /// Each mip's decoded colour mean (linear), mip 0 first.
+    pub colour_mip_means: Vec<[f64; 3]>,
+}
+
+/// A layer's compressed mips for the three arrays, mip 0 first, and its report.
+pub struct Layer {
+    pub colour: Vec<Vec<u8>>,
+    pub normal: Vec<Vec<u8>>,
+    pub surface: Vec<Vec<u8>>,
+    pub report: LayerReport,
+}
+
+/// The five maps of a scan in the library.
+struct Maps {
+    colour: PathBuf,
+    normal: PathBuf,
+    rough: PathBuf,
+    occlusion: PathBuf,
+    height: PathBuf,
+    exr: bool,
+}
+
+fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
+    match m.source.as_str() {
+        "polyhaven" => {
+            let d = library.join("cc0/polyhaven").join(&m.id);
+            let f = |map: &str| d.join(format!("{}_{map}_4k.exr", m.id));
+            Ok(Maps {
+                colour: f("Diffuse"),
+                normal: f("nor_gl"),
+                rough: f("Rough"),
+                occlusion: f("AO"),
+                height: f("Displacement"),
+                exr: true,
+            })
+        }
+        "ambientcg" => {
+            let d = library.join("cc0/ambientcg").join(&m.id);
+            let f = |map: &str| d.join(format!("{}_4K-PNG_{map}.png", m.id));
+            Ok(Maps {
+                colour: f("Color"),
+                normal: f("NormalGL"),
+                rough: f("Roughness"),
+                occlusion: f("AmbientOcclusion"),
+                height: f("Displacement"),
+                exr: false,
+            })
+        }
+        other => Err(format!("unknown source {other}")),
+    }
+}
+
+fn load(path: &Path, exr: bool, channels: usize, srgb: bool) -> Result<Img, String> {
+    let img = if exr {
+        image_io::load_exr(path)?
+    } else {
+        image_io::load_png(path, channels, srgb)?
+    };
+    if img.channels < channels {
+        return Err(format!(
+            "{}: {} channels, {channels} wanted",
+            path.display(),
+            img.channels
+        ));
+    }
+    if img.channels == channels {
+        return Ok(img);
+    }
+    // More channels than wanted: keep the first ones.
+    let mut out = Img::new(img.side, channels);
+    for (t, o) in img
+        .data
+        .chunks_exact(img.channels)
+        .zip(out.data.chunks_exact_mut(channels))
+    {
+        o.copy_from_slice(&t[..channels]);
+    }
+    Ok(out)
+}
+
+/// Imports one material as array layer `layer`.
+pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, String> {
+    let p = maps(library, m)?;
+    let mut colour = load(&p.colour, p.exr, 3, true)?;
+    let source_mean = colour.mean();
+    let contrast_kept = colour::normalise(&mut colour, m.target_albedo)?;
+    let height_raw = load(&p.height, p.exr, 1, false)?;
+    let height_range = height_raw.range()[0];
+    let rough = load(&p.rough, p.exr, 1, false)?;
+    let occlusion = load(&p.occlusion, p.exr, 1, false)?;
+    let normal_raw = load(&p.normal, p.exr, 3, false)?;
+    let side = colour.side;
+    for (name, img) in [
+        ("height", &height_raw),
+        ("roughness", &rough),
+        ("occlusion", &occlusion),
+        ("normal", &normal_raw),
+    ] {
+        if img.side != side {
+            return Err(format!(
+                "{}: the {name} map is {} against the colour's {side}",
+                m.id, img.side
+            ));
+        }
+    }
+    // The colour and the height (normalised to its own range) as one 4-channel image.
+    let span = (height_range.1 - height_range.0).max(1e-6);
+    let mut colour_height = Img::new(side, 4);
+    for (i, t) in colour_height.data.chunks_exact_mut(4).enumerate() {
+        t[..3].copy_from_slice(&colour.data[i * 3..i * 3 + 3]);
+        t[3] = (height_raw.data[i] - height_range.0) / span;
+    }
+    let colour_mips = mips::chain(&colour_height);
+    // The normals: unit vectors, their box means kept unnormalised for the variance.
+    let unit = normal::decode(&normal_raw);
+    let (normal_mean, normal_mean_length) = normal::mean_normal(&unit);
+    let normal_mips = mips::chain(&unit);
+    let rough_mips = normal::lean_roughness(&mips::chain(&rough), &normal_mips);
+    let occlusion_mips = mips::chain(&occlusion);
+
+    let mut layer_out = Layer {
+        colour: Vec::new(),
+        normal: Vec::new(),
+        surface: Vec::new(),
+        report: LayerReport {
+            layer,
+            material: m.clone(),
+            side,
+            mips: colour_mips.len(),
+            source_mean,
+            contrast_kept,
+            height_range,
+            normal_mean,
+            normal_mean_length,
+            roughness_mean: rough.mean()[0],
+            occlusion_mean: occlusion.mean()[0],
+            colour_deviation: 0.0,
+            normal_deviation: 0.0,
+            surface_deviation: 0.0,
+            colour_mip_means: Vec::new(),
+        },
+    };
+    let worst = |a: &[f64], b: &[f64]| {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0f64, f64::max)
+    };
+    for k in 0..colour_mips.len() {
+        let s = colour_mips[k].side;
+        // Colour + height: BC7, sRGB.
+        let blocks = bc::bc7(&colour_mips[k], Transfer::Srgb, true);
+        let decoded = bc::bc7_mean(&blocks, s, Transfer::Srgb, 4);
+        let r = &mut layer_out.report;
+        r.colour_deviation = r
+            .colour_deviation
+            .max(worst(&decoded, &colour_mips[k].mean()));
+        r.colour_mip_means
+            .push([decoded[0], decoded[1], decoded[2]]);
+        layer_out.colour.push(blocks);
+        // The normal: the box mean renormalised, its x and y encoded.
+        let mut xy = Img::new(s, 2);
+        for (n, o) in normal_mips[k]
+            .data
+            .chunks_exact(3)
+            .zip(xy.data.chunks_exact_mut(2))
+        {
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+            o.copy_from_slice(&[n[0] / len * 0.5 + 0.5, n[1] / len * 0.5 + 0.5]);
+        }
+        let blocks = bc::bc5(&xy);
+        let decoded = bc::bc5_mean(&blocks, s);
+        let r = &mut layer_out.report;
+        r.normal_deviation = r.normal_deviation.max(worst(&decoded, &xy.mean()));
+        layer_out.normal.push(blocks);
+        // The surface words: roughness (with the normals' variance), occlusion; porosity reserved (nought) until the
+        // substance law states it.
+        let mut surface = Img::new(s, 4);
+        for (i, t) in surface.data.chunks_exact_mut(4).enumerate() {
+            t.copy_from_slice(&[rough_mips[k].data[i], occlusion_mips[k].data[i], 0.0, 1.0]);
+        }
+        let blocks = bc::bc7(&surface, Transfer::Linear, false);
+        let decoded = bc::bc7_mean(&blocks, s, Transfer::Linear, 2);
+        let r = &mut layer_out.report;
+        r.surface_deviation = r
+            .surface_deviation
+            .max(worst(&decoded, &surface.mean()[..2]));
+        layer_out.surface.push(blocks);
+    }
+    let r = &layer_out.report;
+    let worst_deviation = r
+        .colour_deviation
+        .max(r.normal_deviation)
+        .max(r.surface_deviation);
+    if worst_deviation > MEAN_TOLERANCE {
+        return Err(format!(
+            "{}: a compressed mip's decoded mean is {worst_deviation:.4} off its source (tolerance {MEAN_TOLERANCE})",
+            m.id
+        ));
+    }
+    Ok(layer_out)
+}

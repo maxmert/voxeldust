@@ -1185,6 +1185,10 @@ nothing else; its recipe path names no float (the body's once-per-body draw and 
 `connection-plane` and `vd-tests` depend on terrain; `sim` and `physics` carry no terrain edge yet (the
 block store, slice 9, and the collider slice add theirs); the client's edge is slice 7's. Both new
 crates are Tier-A and carry the float fence (`clippy.toml`, `Gf`, the link scan).
+`crates/surface-import` (vd-surface-import, Tier-B, offline) is the ground materials' import tool (the surface design §6.1,
+B178): the picked scans from the asset library outside git (`/Users/maxim/Projects/my/voxeldust-assets/`) in, the client's
+KTX2 arrays out (colour normalised to its substance's colour, box mips in linear light, LEAN roughness, BC7/BC5 with every mip's
+decoded mean verified); the picks in `docs/investigation/2026-11-03/ground_material_picks.md`.
 
 ## Non-negotiable conventions
 

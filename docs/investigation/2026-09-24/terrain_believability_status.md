@@ -3486,4 +3486,12 @@ season record, Q4 the surface plane (on its measured size), Q5 the far shares (n
 high quality else bought (buy list: natural basalt, granite, limestone, shale, salt, ice, layered sandstone), Q8 4K as a client
 setting, Q9 out until a law, Q10 the rock law benched first, Q12 displacement ≤ 0.5 m; Q14 ONE MACHINERY FOR EVERY BODY — the
 fine level on every planet and moon (the sea gate a defect), designed for bodies without water first.
-
+- 2026-11-03 — THE SURFACE WORK STARTED (B178): the owner delegated the texture picks ("pick yourself … I will judge the final
+view in window"); 16 CC0 photo-scans picked by structure and scale (`docs/investigation/2026-11-03/ground_material_picks.md`;
+the buy list now glacier ice, and salt crust if its stand-in fails the look), fetched at 4K into the library outside git with
+their MD5s; THE IMPORT TOOL `crates/surface-import` built (10 unit tests) and run on the first three materials (rock face, soil,
+snow at the paint's albedos): every mip's decoded mean within 0.006 of its target, snow's contrast kept 0.94/0.75 in green/blue
+by the non-clipping remap. THE FINE LEVEL ON EVERY BODY (B178 Q14) drafted (`fine_level_every_body_design.md` rev 1: the gate is
+the charter's water word; at zero water today's steady pass draws 35° cones; the proposal keeps the start ground under the
+threshold where no water runs, and continues the craters below 16 km), two reviews running. NEXT: M1's bench pass (the textured
+path's cost), then the first textured pairs in the window.
