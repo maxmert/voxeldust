@@ -4126,3 +4126,44 @@ ambientCG, 2026-11-03) cover soils, mud, gravel, sand, snow, cliff faces and reg
 granite outcrop, andesite/quartzite, limestone, shale, salt crust or glacier ice surfaces — the gaps a bought pack fills when
 the full material set is due (design §9). The fir pack's meshes and textures belong to the trees' step (C3), drawn by our own
 laws (wind, snow), packed in the shipped build (the Asset Store EULA).
+
+## B178 — THE SURFACE DESIGN'S QUESTIONS RULED ONE BY ONE (2026-11-03)
+
+The owner ruled the surface design's open questions (`docs/investigation/2026-11-02/surface_design.md` §12) one at a time:
+1. **Q1 — "Charter word, law + seed"**: a body's life is ONE CHARTER WORD (none / microbial crusts / land plants) the star
+   system computes with the rest of the charter (B140): the published necessary conditions first, and where they hold a seed
+   identity choice per body (T9). SL6 YES: one word from the star system to the planet, inside B141's solve-words digest (a
+   change re-solves that body's surface post-pass, never its shape).
+2. **Q3 — "Yes, send it"**: SL6 YES — THE SEASON RECORD (per climate cell and season the snow line, its edge width and the
+   season's water, ~0.78 MB raw) as the climate record's version 10 on the existing `ArtifactWind` arm; the whole record gets
+   the tiles' adaptive Rice coder; its gate widens to bodies with air and a day.
+3. **Q4 — "Yes, after the bench's size"**: SL6 YES ON ITS MEASURED SIZE — THE SURFACE PLANE (per solved fine cell the soil
+   depth and the substance and cover shares, a post-pass under its own `SURFACE_VERSION`, coded beside the heights; AMENDS
+   B105 Q4); the bench's per-tile cost comes back to the owner before it is final.
+4. **Q5 — "Yes, send it now"**: SL6 YES — THE FAR SHARES PER 8 KM NODE (a new bulk class and its arm; the fold of the solved
+   tiles, the calibrated closure elsewhere, replaced under the arrival ramp); the bench measures its size and the closure's
+   accuracy without gating it.
+5. **Q6 — "Art clumps, placed procedurally"**: grass under V4 as written — art clumps and blades instanced at their own detail
+   levels, placed by hash per piece; `bevy_grass`'s machinery ported (MIT).
+6. **Q7 — the owner: "If we don't have CC0 of a very high quality or suitable for our needs … we will buy"**: CC0 where it is
+   of very high quality and suits the need, BOUGHT otherwise, each licence checked (Fab Standard, the Unity Asset Store's
+   EULA, CC0), shipped packed, listed in THIRD_PARTY_NOTICES (AMENDS B107 item 4 for the ground). THE BUY LIST (2026-11-03,
+   measured against Poly Haven's and ambientCG's catalogues): natural basalt, granite outcrop, limestone, layered shale,
+   salt crust, glacier ice, and a layered sandstone upgrade — scans of natural surfaces, seamless, 4K or more, the full PBR
+   set. Unity assets usable (the raw meshes and textures through the import tool; Unity's shaders not).
+7. **Q8 — "4K, but we should be able to configure that"**: THE MATERIALS AT 4K (1 GiB for sixteen), THE SIZE A CLIENT SETTING
+   (2K for a smaller device; one source, the mips cut at load).
+8. **Q9 — "Out until a law"**: sand seas, the ever-glaciated till, desert varnish and pavement, the soil's colour beyond the
+   weathering degree, the groundwater depth, volcanic ash, the airless maturity clock, icy-moon gardening and the named
+   hydrology ratios stay OUT, each named; none replaced by a stand-in.
+9. **Q10 — "Bench first, replace if better"**: the bare-rock law (the measured exposure E/P₀ and the threshold slope)
+   replaces today's `(S/1.25)²` only where its share maps beat it on three bodies, judged by the owner's look.
+10. **Q12 — "Displacement, ≤ 0.5 m"**: within ~50 m of the eye a finer drawn grid displaced by the material heights (correct
+    depth, motion, contact shadows and silhouettes), bounded to F2's half metre; no parallax.
+11. **Q14 — the owner: "I thought that we built very generic mechanisms that can be applied to all planets … the granularity
+    of the solve should be the same (believable) while physics and laws will give different results — like no atmosphere,
+    rocks only"**: ONE MACHINERY, ONE GRANULARITY FOR EVERY BODY — the fine level (128 m and 16 m) solves on every planet and
+    moon as the eye approaches, its laws giving each body its own result (no air: no rivers, no soil from rain; rock,
+    regolith, craters). Today's gate on a sea (`fine/read.rs:105-112`) is a DEFECT to cure, not a scoped exception; how the
+    fine laws read a body without water (the base level at closed basins, the processes that remain) is designed first,
+    then built before the surface laws are judged on the desert world and a moon.

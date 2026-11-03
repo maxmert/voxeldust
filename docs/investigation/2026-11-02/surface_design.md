@@ -456,7 +456,9 @@ generator change (the ice's history, sand's law set) are their own steps.
 ## 12. THE OWNER'S QUESTIONS
 
 **RULED (B176, 2026-11-02): Q2 as recommended ("Earth plants as model"), Q11 as recommended ("Textures before freeze"),
-Q13 as recommended ("Chart-free"). The others wait for the owner's reading.**
+Q13 as recommended ("Chart-free"). RULED (B178, 2026-11-03), one by one: Q1, Q6, Q9, Q10, Q12 as recommended; Q3 yes; Q4 yes on
+the bench's size; Q5 yes now; Q7 CC0 where very high quality, bought otherwise (the buy list in B178); Q8 4K as a client
+setting; Q14 AMENDED — the fine level on every body, one machinery (the sea gate a defect), not a separate scoped step.**
 
 - **Q1 — Life.** No published law decides it. RECOMMENDED: a charter word (none / microbial crusts / land plants) stated by
   the star system (SL6 row, star system → planet, one word; into B141's digest), set by the published necessary conditions

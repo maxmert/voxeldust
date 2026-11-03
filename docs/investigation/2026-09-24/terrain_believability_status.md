@@ -3481,3 +3481,9 @@ recommended; the other questions wait for the owner's reading; the move continue
 shaders WESL, the vendored air re-based); RULING B177: the owner's window look on 0.20 given (clouds and water once the home
 planet's climate record was in the store); the suite and coverage at the base freeze; the surface design's questions ruled one
 by one before any substance-law code; no Fab library, CC0 first (gaps: natural basalt, granite, limestone, shale, salt, ice).
+- 2026-11-03 — RULING B178: the surface design's open questions ruled one by one — Q1 life a charter word (law + seed), Q3 the
+season record, Q4 the surface plane (on its measured size), Q5 the far shares (now), Q6 grass as art clumps, Q7 CC0 where very
+high quality else bought (buy list: natural basalt, granite, limestone, shale, salt, ice, layered sandstone), Q8 4K as a client
+setting, Q9 out until a law, Q10 the rock law benched first, Q12 displacement ≤ 0.5 m; Q14 ONE MACHINERY FOR EVERY BODY — the
+fine level on every planet and moon (the sea gate a defect), designed for bodies without water first.
+

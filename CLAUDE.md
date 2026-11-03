@@ -811,6 +811,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     not the move); the readings still owed in D-BEVY-020; THE SUITE AND COVERAGE AT THE BASE FREEZE ("Both at the base
     freeze"); THE SURFACE QUESTIONS RULED ONE BY ONE (no law code before its question); no Fab library — CC0 first, the gaps
     (natural basalt, granite, limestone, shale, salt, ice) bought when the full set is due; the owner's Unity fir pack for C3.
+    ★★ B178 (2026-11-03, the surface design's questions one by one): Q1 LIFE A CHARTER WORD by law + seed (SL6 yes, star system
+    → planet); Q3 THE SEASON RECORD (SL6 yes, climate record v10, coded); Q4 THE SURFACE PLANE (SL6 yes on the bench's size);
+    Q5 THE FAR SHARES (SL6 yes now); Q6 grass as art clumps; Q7 CC0 WHERE VERY HIGH QUALITY, BOUGHT OTHERWISE (the buy list:
+    natural basalt, granite, limestone, shale, salt, ice, layered sandstone); Q8 4K, THE SIZE A CLIENT SETTING; Q9 out until a
+    law; Q10 the rock law benched first; Q12 DISPLACEMENT ≤ 0.5 m; ★ Q14 ONE MACHINERY, ONE GRANULARITY FOR EVERY BODY (the
+    owner: "the granularity of the solve should be the same … while physics and laws will give different results") — the fine
+    level on every planet and moon, the gate on a sea a DEFECT, designed for bodies without water before the surface laws are
+    judged on the dry bodies.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
