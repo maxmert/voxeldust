@@ -187,6 +187,12 @@ fn main() {
     let body = vd_bins::home_body(universe_seed).expect("the home planet");
     let realm = RealmId::Planet(body.seed());
 
+    // `--material-replay K`: the walker's rung-0 piece's material map after every K parts of the recording, against the
+    // map the whole recording gives — how the map a piece is built with depends on what the login holds by then.
+    if let Some(k) = arg_after(&args, "--material-replay") {
+        material_replay(&args[0], eye, k.parse().expect("a count"), &body, realm);
+        return;
+    }
     // The recording, through the client's own receiver.
     let started = Instant::now();
     let mut rx = ArtifactReceiver::default();
@@ -2187,6 +2193,81 @@ type BuiltColumn = (
     f64,
     f64,
 );
+
+/// ★ THE MATERIAL MAP'S REPLAY (2026-11-04, the walker's login-to-login difference): the recording's parts handed to the
+/// client's receiver in their order, and after every `every` parts the material map of the rung-0 footprint under the eye
+/// (`vd_client::substance::material_map`, a fresh node book each time, the realm's words stated as the lane states them) —
+/// how many of its texels' rock and cover kinds differ from the map of the whole recording.
+fn material_replay(path: &str, eye: [f64; 3], every: usize, body: &BodyDefinition, realm: RealmId) {
+    use vd_client::substance::{NodeBook, material_map};
+    let parts = read_parts(path);
+    let universe_seed = vd_bins::DEV.universe_seed;
+    let charter = vd_bins::body_charter(
+        universe_seed,
+        &std::collections::BTreeSet::from([vd_core::worldgen::HOME_SYSTEM]),
+        &std::collections::BTreeSet::from([vd_core::worldgen::GALAXY]),
+        realm,
+    )
+    .expect("a charter");
+    let words = vd_terrain::substance::SubstanceWords {
+        has_air: vd_client::surface::charter_words(&charter).has_air(),
+        age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+    };
+    let dir = vd_core::glam::DVec3::from_array(eye).normalize().to_array();
+    let face = vd_seed::bend::face_of(dir);
+    let (t, s) = vd_seed::bend::face_coords(face, dir);
+    let n = body.ladder().cells_per_edge(0);
+    let edge = vd_terrain::chunk::CHUNK_EDGE as i32;
+    let cell = |p: f64| {
+        ((((vd_seed::bend::unbend(p) + 1.0) * f64::from(n) - 1.0) / 2.0).floor() as i32)
+            .div_euclid(edge)
+    };
+    let footprint = (face, 0u8, cell(t), cell(s));
+    let map_at = |count: usize| {
+        let mut rx = ArtifactReceiver::default();
+        for part in &parts[..count] {
+            let msg: BulkMsg = postcard::from_bytes(part).expect("a bulk message");
+            let _ = rx.accept(msg);
+        }
+        let cache = rx.book().get(realm).cloned()?;
+        let wet = body.with_sea_m(cache.head.sea());
+        let banded = wet
+            .with_fine_band_m(cache.head.low_m, cache.head.high_m, cache.head.sea_m)
+            .unwrap_or(wet);
+        let book = NodeBook::default();
+        book.set_words(realm, words);
+        Some(material_map(&banded, Some(&cache), realm, &book, footprint))
+    };
+    let whole = map_at(parts.len()).expect("the whole recording holds the realm");
+    println!(
+        "material replay: footprint {footprint:?}, {} parts; the whole recording's kinds {:?}",
+        parts.len(),
+        whole
+            .c
+            .iter()
+            .map(|c| (c[1], c[2]))
+            .collect::<std::collections::BTreeSet<_>>()
+    );
+    let mut count = every;
+    while count < parts.len() {
+        match map_at(count) {
+            None => println!("  after {count:6} parts: no artifact yet"),
+            Some(m) => {
+                let differ =
+                    m.c.iter()
+                        .zip(&whole.c)
+                        .filter(|(a, b)| (a[1], a[2]) != (b[1], b[2]))
+                        .count();
+                let shares = m.c.iter().zip(&whole.c).filter(|(a, b)| a != b).count();
+                println!(
+                    "  after {count:6} parts: {differ} of {} texels' kinds differ from the whole's, {shares} texels' words",
+                    m.c.len()
+                );
+            }
+        }
+        count += every;
+    }
+}
 
 /// The window's render pixel, radians (the design §1: 2 560 × 1 440 at 0.67, Bevy's 45°).
 const RELIEF_THETA: f64 = 0.859e-3;

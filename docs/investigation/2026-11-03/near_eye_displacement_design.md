@@ -471,3 +471,48 @@ The relief +0.22 ms at the walker on the capture's render (58 nodes that login; 
 ms (Bevy 0.20's, the engine's march at its defaults; 3.7 % of the pixels darker by over 8 levels along ledges) — ON BY DEFAULT
 (B186). The eye's height for the selection is read over the ground the eye stands on (a column's own reference radius stood tens
 of metres off it: no node at two stands). No stand holds a low sun near the feet; the low-sun pair is owed.
+
+## 15. THE TEXTURES' OWN SHADOW (ruling B187, 2026-11-04)
+
+MEASURED first (§14.1 corrected; B187): with the three cures (each slot's lattice words where Rust writes them, the base maps
+asked again when their pieces change, rung 0's sink in the shadow pass) the relief CASTS, but its centimetres show nothing — 0.18
+against 0.17 levels at the walker (the star 74° up), 0.08 against 0.05 on a sunlit plain with the star 12° up and to the side;
+its shadows are finer than the shadow map's texel and the engine's contact march. §14.1's "3.7 % along ledges" was one band
+beside the capture's ruler ball. The owner: "Height-map self-shadows".
+
+**The law.** A ground pixel sees the star over its own textures' height field — Tatarchuk's parallax self-shadow ("Practical
+Parallax Occlusion Mapping with Approximate Soft Shadows", ShaderX5, 2006) — the field the relief reads (R0's confirmed height,
+the BC7 alpha, `A·(H − μ)` metres a layer), each material by its share, so the shadow belongs to the same surface the normals
+light and the relief lifts. For the star at elevation `e` over the ground's own normal and its direction `d` laid on the ground:
+- the march runs along `d` out to `L = (R − h₀) / tan e`, past which no point of the field can rise over the ray (`R` the field's
+  highest rise, `Σ s A (1 − μ)·√3` — the hex blend keeps the variance, `√Σw²` ≥ 1/√3);
+- in `SELF_SHADOW_STEPS` steps a constant ratio apart, from the pixel's footprint to `L`, each height read at the mip whose texel
+  is its step's spacing (the pixel's own height at the pixel's mip), so a grain shadows its neighbour and a ridge the ground
+  beyond it — MEASURED with equal steps first: eight of 1.7 cm at the 12° stand read the soil at a mip too smooth to rise 12°,
+  no shadow anywhere;
+- the visible share of the star's disc over a step at distance `x` with the field `Δ` over the ray is `½ − (Δ/x)/α` (`α` the
+  disc's angular diameter, `vd_client::laws::sun_disk_angle_rad`, the light's own) — the pixel's light the least of them;
+- nought marched where the longest shadow the field can throw is under one render pixel at the pixel's distance (`(R − h₀)/tan e
+  < θ·d`): the law's own reach, metres at a high star, tens of metres at a low one.
+
+**Where it enters the light.** The direct light alone (never the sky's): the engine's `directional_shadow_factor`, which the
+lighting multiplies into the star's shadow. Under the one geometry pass (T3) the factor rides the G-buffer: the vendored
+`deferred/functions.wesl` carries it in the byte upstream gives the clearcoat (the game draws no clearcoat; a `VOXELDUST PATCH`,
+PATCH.md). The star's direction is the band table's sun row (B109) turned into the piece's frame; its disc rides the relief
+buffer's header word `w` (written every frame, relief or none). No new data crosses anything.
+
+**MEASURED (B188)**: grain shadows only where the star grazes the ground under ~8°; +2.39 ms at the 12° stand and +2.89 ms at
+the walker, where nothing shows. **THE FOURTH BOUND, by the field's own slope**: the import records each mip's steepest slope of
+the confirmed height (the one a 255th of the texels pass, `vd_surface_import::relief::STEEP_SHARE`), and the march runs only where
+the pixel's materials, at every mip from its own up, can rise over the star (`Σ s · steep · √3 ≥ tan e`). With it the new library
+takes each scan's mean tilt off its normals (the honeycomb, B188).
+
+**The price, bounded three ways**: the law's reach above; the major plane alone in the march (the second is read only in the
+projection's 3° band, where the shadow takes the major's); `SELF_SHADOW_STEPS` set by pictures — the smallest count whose
+picture matches twice its count within the same-phase noise (as B126 chose the air's eight steps). §7's estimate (16 layers,
+~2–20 ms) is the ceiling this stays far under; the price is read on the walker's and the 12° stands inside one login.
+
+**Benches**: switch 32768 blinks the self-shadow (four seconds out, four in), switch 65536 paints the factor as a grey.
+**Gates**: the pair at the 12° stand (agent 20) and the walker; no shadow from a texture onto a pixel the star does not reach by
+its normal (the march ends at the engine's own `N·L`); the eye's rule on a walk (the step's mip follows the march, never a
+pixel-size switch).

@@ -3616,3 +3616,59 @@ each frame, rung 0's sink, the relief's block in both ground shaders, one render
 - 2026-11-04 (later) — CONTACT SHADOWS ON BY DEFAULT (B186): priced at the walker +0.37 ms (the relief +0.22, the textured
 ground +1.37 on the capture's render); the relief's eye height now over the ground the eye stands on. Still owed: a low-sun
 pair (no stand has one near the feet; the hour cannot be set), R3's gates, the walker's login-to-login difference.
+- 2026-11-04 (later) — THE WALKER'S LOGIN-TO-LOGIN DIFFERENCE FOUND: A SHADER DEFECT, NOT THE WORLD. Since B183 (`d7a435f`) the
+lattice buffer's header holds the curves and then the relief (`detail::DetailAtlas::block_offset`: `(2 + CURVE_VEC4S +
+RELIEF_VEC4S) · layers` `vec4`s before the slots), while both ground shaders still read a slot's block after two `vec4`s a layer
+— every texture tap read another slot's or the header's words, which depend on which slots a login leased: the walker's
+materials changing between logins, straight seams at the pieces' borders. The material map itself was proved identical between
+logins (`chunk_bench --material-replay`). CURED in the working tree (`lattice_block` in both shaders, its expression stated to
+the shader test), not committed: two walker logins now differ by 0.13 levels (15 before), two 600 m logins by 0.16. EVERY
+TEXTURED PICTURE SINCE `d7a435f` WAS DRAWN WITH THE WRONG WORDS — B184's pairs and R2's relief pairs included; redone after it.
+SECOND DEFECT, THE RELIEF'S STALE MAPS: a column's base map was made once from whatever pieces the login held then and never
+again — a piece built again on the finer ground, thinned (B127) or a neighbour landing late left the relief on an older ground;
+MEASURED: at one walker login in three the eye's height read under it (0 m against 4.27 m) and 683 nodes were drawn against 58.
+CURED in the working tree (`vd_client_render::relief`): a held, released or re-slotted piece marks its column and the eight around
+it stale; a stale column is asked again (one ask in flight a column, an older ask's map dropped), its old map drawn until the new
+one lands in its slot; the nodes read the detail slot a drawn piece at the map's own origin holds NOW (the slot and the origin set
+the texture's phase together). THE BAND BESIDE THE RULER BALL (the "rectangular step"): CONTACT SHADOWS' (B186) — gone with them
+off, there with the textures or the relief off; the only place the march changes the walker's picture (4.5 % of the pixels), the
+relief's centimetres shade nowhere; the ruler ball is the capture's instrument (no ruler in the window); at stand 11 (600 m)
+and stand 14 the march changes nothing over the same-phase noise. THIRD DEFECT, THE SHADOW MAP'S UNSUNK GROUND: the shadow
+pass's vertex (`ladder_fade_prepass.wesl`) never had rung 0's sink, so in the shadow map rung 0 stood at the base over the
+relief's dips — CURED (the same sink along the same drawn normal, its carried place in the forward path's motion). THE OWNER
+ASKED whether the relief's shadows are fixed: a cast-only blink (switch 16384, the relief out of the shadow map alone) measures
+it inside one login, at the walker (the star 74° up) and at a low-sun stand (8°, `sun_stand_search`, agent 18 on slot 9).
+MEASURED (client with all three cures, pairs inside one login, same-phase noise beside): THE RELIEF'S WHOLE EFFECT AT THE WALKER
+1.01 levels, 1.1 % of the pixels over 8 (noise 0.19) — the 4.24 levels / 15 % read before the shadow pass's sink were mostly that
+defect (the unsunk ground shading the dips: a dark speckle); ITS CAST SHADOW nothing over the noise at the walker (0.18 against
+0.17, the star 74° up) and at a sunlit plain with the star 12° up and to the side (agent 20, eye 2 m over the soil, relief ~2 cm:
+0.08 against 0.05; the whole relief there 0.10 against 0.08, the contact march 0.09 against 0.07) — the relief's centimetres cast
+below the shadow map's texel and the contact march's defaults. The grain's shade at the low sun is the textures' normal maps.
+SEEN WITH IT at the 12° stand, in every state: dark honeycomb patches over the soil (the textures; which scale is open).
+- 2026-11-04 (later) — THE HONEYCOMB AT A LOW SUN (B187's stand, agent 20, the star 12° up): dark and light patches in the hex
+cells over the soil, in every relief and shadow state and on a uniform grey paint — so the LIGHT, not the colour. CAUSE (read
+from `built20/ground_materials.json`, R0's `lean`, each scan's mean slope): the normal maps carry their scan's mean tilt —
+`soil_weathered` 0.10/−0.10 (5.7°), `snow` −0.16/0.16 (12.6°), `soil_developed` 0.045/−0.012, `basalt` −0.029 — and each hex
+tap turns its texture by its own angle, so every hex leans another way; under a 12° star a 5.7° lean swings the direct light
+nearly threefold (high sun: a few per cent). A scan's mean tilt is its camera's, never the ground's (the drawn ground's
+normal is the mean): the cure is at the import (each scan's mean slope taken off its normals and its height's plane), a new
+library; owed the owner's word. THE TEXTURES' OWN SHADOW (B187) built (`self_shadow`, the design §15); its first march (equal
+steps) found no shadow — the geometric march measured next.
+- 2026-11-04 (later) — THE TEXTURES' OWN SHADOW MEASURED (B187, `client-self2`, geometric steps): at the 12° stand it shades a
+band beyond the crease where the star grazes the ground under ~8° — small grain shadows inside the lit patches (0.21 levels
+against 0.11, 0.3 % of the pixels over 8); on the near soil at 12° and at the walker (74°) nothing over the noise. PRICED inside
+one login (blink 32768, the ground pass folded on its period): +2.39 ms at the 12° stand, +2.89 ms at the walker — the march
+runs wherever its longest possible shadow passes a pixel, though the field there never rises as steeply as the star. A slope
+bound (each mip's steepest slope recorded at the import, the march only where it can pass the star's elevation) and the
+honeycomb's cure (the scans' mean tilt off) both change the import: owed the owner's word.
+- 2026-11-04 (later) — B188's LIBRARY BUILT (`built21/`, the same manifest): each scan's mean slope taken off its normals before
+any chain (`vd_surface_import::normal::untilt`; R0's refit reads what is left — at most 0.016 on sandstone against 0.089 taken
+off, `snow` 12.6° → 0.2°, `soil_weathered` 5.7° → 0.2°; the metres within 2 %) and each mip's steepest slope recorded
+(`Relief::steep_mips`, the one a 255th of the texels pass: 0.6–4.7 at mip 0, falling mip by mip). THE HONEYCOMB IS GONE at the
+12° stand (built20 → built21 3.60 levels, 10 % of the pixels over 8; the patches now continuous soil); at the walker 0.45 levels.
+The march's slope bound read at the reconstruction's sharper mip skipped almost nothing (+2.58 ms at 12°, +3.78 at the walker);
+read at the pixel's own footprint — priced next.
+- 2026-11-04 (later) — B189: the bound read at the pixel's own footprint priced +2.55 ms at the 12° stand and +3.46 ms at the walker
+(it skips little: the walker's rock slopes stand 30–50° under the star); the owner: THE TEXTURES' OWN SHADOW ON BY DEFAULT;
+`built21/` the library from now on (the window's `VD_GROUND_LIBRARY`); one local commit. OPEN: a cheaper march (the owner's
+word when due); the R3 gates; the contact march's band at the capture's ruler ball (a capture-only object; registered).

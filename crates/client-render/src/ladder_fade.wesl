@@ -91,7 +91,7 @@ const HAZE_STEPS: u32 = 6u;
 // A layer's contrast curves in the lattice's header (`detail::CURVE_VEC4S`).
 const CURVE_VEC4S: u32 = 7u;
 // A layer's relief words after every layer's curves (`detail::RELIEF_VEC4S`).
-const RELIEF_VEC4S: u32 = 4u;
+const RELIEF_VEC4S: u32 = 8u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
@@ -248,7 +248,7 @@ fn hex_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f32>,
 fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at: vec2<f32>, dx: vec2<f32>,
              dy: vec2<f32>, last: vec2<f32>, lit: f32, tm: TangentMap) -> LayerRead {
     let layers = u32(fade.layers.x);
-    let words = ground_lattice[2u * layers + (slot * layers + layer) * 3u + plane];
+    let words = ground_lattice[lattice_block(slot, layer, plane)];
     let base = bitcast<vec2<i32>>(words.xy);
     let st = at / period * HEX_SCALE;
     let s = bitcast<vec2<f32>>(words.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054);
@@ -371,6 +371,15 @@ fn haze_transmittance(point: vec3<f32>, centre: vec3<f32>) -> f32 {
 fn curve_word(base: u32, k: u32) -> f32 {
     let v = ground_lattice[base + k / 4u];
     return bitcast<f32>(v[k % 4u]);
+}
+
+// ★ A SLOT'S LATTICE WORDS for a layer and a plane (`detail::DetailAtlas::block_offset`): after the header's thirteen `vec4`s a
+// layer (two of means and shown mips, the curves, the relief), three planes a layer a slot. ★ MEASURED 2026-11-04: the
+// header grew (B183's curves, R2's relief) while this read stayed at two `vec4`s a layer, so every tap read other words —
+// the walker's texture differed from one login to the next and seams stood at the pieces' borders.
+fn lattice_block(slot: u32, layer: u32, plane: u32) -> u32 {
+    let layers = u32(fade.layers.x);
+    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
 }
 
 // ★ A LAYER'S RELIEF WORD `k` (`detail::RELIEF_VEC4S`): 0 its metres, 1 its mean, 2 one where refused, 4 + m octave m's
@@ -564,7 +573,7 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWor
 
 // ★★ THE RELIEF'S SHARED BLOCK — BEGIN (`ladder_fade_prepass.wesl` holds it word for word: `detail.rs`' test)
 // ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief.rs`): a header (the CPU's render pixel, the deepest hollow, the
-// drawn reach, the node count), the frame's node records, each slot's column grid and base map.
+// drawn reach, the star's angular diameter — B187), the frame's node records, each slot's column grid and base map.
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<storage, read> relief: array<vec4<f32>>;
 const RELIEF_SLOTS: u32 = 16u;
 const RELIEF_MAX_NODES: u32 = 4096u;
@@ -651,7 +660,7 @@ fn relief_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f3
 fn relief_plane(layer: u32, slot: u32, plane: u32, period: f32, at: vec2<f32>, lod: f32, mean: f32,
                 tm: TangentMap) -> f32 {
     let layers = u32(fade.layers.x);
-    let words = ground_lattice[2u * layers + (slot * layers + layer) * 3u + plane];
+    let words = ground_lattice[lattice_block(slot, layer, plane)];
     let base = bitcast<vec2<i32>>(words.xy);
     let st = at / period * HEX_SCALE;
     let s = bitcast<vec2<f32>>(words.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054);
@@ -797,6 +806,140 @@ fn relief_node_point(instance_index: u32, position: vec3<f32>) -> ReliefPoint {
     return p;
 }
 // ★★ THE RELIEF'S SHARED BLOCK — END
+
+// ★ THE TEXTURES' OWN SHADOW (ruling B187; the relief design §15): the star seen from a ground pixel over its textures'
+// confirmed height — Tatarchuk's parallax self-shadow (ShaderX5, 2006), the star's disc its penumbra. The field is the
+// pixel's materials' heights by their shares, `A · (H − μ)` metres a layer (R0's), on the projection's major plane; the march
+// runs along the star laid on the ground from the pixel's footprint out to where no point of the field can rise over the ray,
+// in SELF_SHADOW_STEPS steps a constant ratio apart, each height read at the mip whose texel is its step's spacing (the
+// pixel's own at the pixel's), so a grain shadows its neighbour and a ridge the ground beyond it; the disc's visible share over
+// a step is `½ − (Δ/x)/α` and the pixel's light the least of them. Nothing marched where the field's longest shadow is under
+// one render pixel at the pixel's distance. MEASURED with equal steps (2026-11-04): eight of 1.7 cm at the 12° stand read the
+// soil at a mip too smooth to rise 12° — no shadow anywhere.
+const SELF_SHADOW_STEPS: u32 = 8u;
+// The hex blend keeps the variance (`dev / √Σw²`, `√Σw²` ≥ 1/√3 over three taps): a field's rise over its own range's top.
+const SELF_SHADOW_RISE: f32 = 1.7320508;
+// The first of a layer's thirteen steepest slopes in its relief words (`detail::RELIEF_STEEP_AT`, B188).
+const RELIEF_STEEP_AT: u32 = 16u;
+
+// ★ A LAYER'S STEEPEST SLOPE from mip `lod` to its last (B188): the import's, a slope fewer than a 255th of a mip's texels pass;
+// a library that measured none reads steeper than any star.
+fn steep_from(layer: u32, lod: f32) -> f32 {
+    var steep = 0.0;
+    for (var m = u32(clamp(floor(lod), 0.0, GROUND_LAST_MIP)); m <= u32(GROUND_LAST_MIP); m++) {
+        steep = max(steep, relief_word(layer, RELIEF_STEEP_AT + m));
+    }
+    return steep;
+}
+
+// A layer of the pixel's three (rock, cover, snow) by a run-time index.
+fn kind_at(kinds: vec3<i32>, i: u32) -> i32 {
+    return select(select(kinds.z, kinds.y, i == 1u), kinds.x, i == 0u);
+}
+
+// A vector with its component `i` set to `v`.
+fn with3(a: vec3<f32>, i: u32, v: f32) -> vec3<f32> {
+    return select(a, vec3<f32>(v), vec3<u32>(i) == vec3<u32>(0u, 1u, 2u));
+}
+
+// The field at `p` (the piece's frame): each material's confirmed height less its mean, metres, by its share, on the
+// plane `plane` at its mip.
+fn self_field(kinds: vec3<i32>, shares: vec3<f32>, slot: u32, plane: u32, p: vec3<f32>, tm: TangentMap,
+              lods: vec3<f32>) -> f32 {
+    var h = 0.0;
+    for (var i = 0u; i < 3u; i++) {
+        let s = pick3(shares, i);
+        if s > 0.0 {
+            let layer = u32(kind_at(kinds, i));
+            let period = bitcast<f32>(ground_lattice[layer].w);
+            h += s * relief_word(layer, 0u) * relief_plane(layer, slot, plane, period, bench_plane(p, plane),
+                                                           pick3(lods, i), relief_word(layer, 1u), tm);
+        }
+    }
+    return h;
+}
+
+// The share of the star's direct light the pixel's own textures let through (one: all of it). `sun` the direction to the
+// star and `up` the ground's own normal, in the piece's frame (as `at`); `dp`, `dq` the pixel's footprint there; `d` its
+// distance from the eye.
+fn self_shadow(kinds: vec3<i32>, shares_in: vec3<f32>, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>,
+               up: vec3<f32>, sun: vec3<f32>, d: f32) -> f32 {
+    let sin_e = dot(sun, up);
+    let along = sun - up * sin_e;
+    let cos_e = length(along);
+    // A star under the ground's own plane leaves the light to the engine's `N·L`; one overhead throws no shadow.
+    if sin_e <= 0.0 || cos_e <= 1.0e-4 {
+        return 1.0;
+    }
+    let tan_e = sin_e / cos_e;
+    let dir = along / cos_e;
+    // The materials with a relief (each at its pixel's mip), and the field's highest rise.
+    var shares = vec3<f32>(0.0);
+    var lods = vec3<f32>(0.0);
+    var rise = 0.0;
+    for (var i = 0u; i < 3u; i++) {
+        let k = kind_at(kinds, i);
+        let s = pick3(shares_in, i);
+        if k >= 0 && s >= SHARE_FLOOR {
+            let a = relief_word(u32(k), 0u);
+            if a > 0.0 && relief_word(u32(k), 2u) < 0.5 {
+                shares = with3(shares, i, s);
+                lods = with3(lods, i, ground_lod(bitcast<f32>(ground_lattice[u32(k)].w), dp, dq));
+                rise += s * a * (1.0 - relief_word(u32(k), 1u)) * SELF_SHADOW_RISE;
+            }
+        }
+    }
+    // The law's reach: the longest shadow the field can throw, against one render pixel at this distance.
+    if rise / tan_e < relief[0].x * d {
+        return 1.0;
+    }
+    // ★ THE FIELD'S STEEPEST SLOPE (B188): no texel can rise over a star steeper than every slope the march would read — at
+    // the pixel's own footprint (the view's mip bias off: the share a 255th of the texels holds is a display level of the
+    // pixel's area only where a texel is the pixel). MEASURED before it: +2.89 ms at the walker (the star 74° up), where
+    // nothing showed; read at the bias's sharper mip it skipped almost nothing (+3.78 ms).
+    var steep = 0.0;
+    for (var i = 0u; i < 3u; i++) {
+        if pick3(shares, i) > 0.0 {
+            steep += pick3(shares, i) * steep_from(u32(kind_at(kinds, i)), pick3(lods, i) - view.mip_bias);
+        }
+    }
+    if steep * SELF_SHADOW_RISE < tan_e {
+        return 1.0;
+    }
+    let m = abs(up);
+    let plane = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+    let tm = tangent_map(up, plane);
+    // The pixel's own height at its own mips; the march from its footprint to the longest shadow, a ratio a step.
+    let h0 = self_field(kinds, shares, slot, plane, at, tm, lods);
+    let length_m = max(rise - h0, 0.0) / tan_e;
+    let first = max(length(dp), length(dq));
+    if first <= 0.0 || length_m <= first {
+        return 1.0;
+    }
+    let ratio = pow(length_m / first, 1.0 / f32(SELF_SHADOW_STEPS - 1u));
+    let disc = max(relief[0].w, 1.0e-5);
+    var lit = 1.0;
+    var x = first;
+    var spacing = first;
+    for (var j = 0u; j < SELF_SHADOW_STEPS; j++) {
+        // Each layer at the mip whose texel is this step's spacing, never finer than the pixel's own.
+        var step_lods = lods;
+        for (var i = 0u; i < 3u; i++) {
+            if pick3(shares, i) > 0.0 {
+                let period = bitcast<f32>(ground_lattice[u32(kind_at(kinds, i))].w);
+                step_lods = with3(step_lods, i, max(pick3(lods, i), log2(max(spacing / period * GROUND_TEXELS, 1.0e-6))));
+            }
+        }
+        let over = self_field(kinds, shares, slot, plane, at + dir * x, tm, step_lods) - (h0 + x * tan_e);
+        lit = min(lit, clamp(0.5 - over / (x * disc), 0.0, 1.0));
+        if lit <= 0.0 {
+            break;
+        }
+        spacing = x * (ratio - 1.0);
+        x = x * ratio;
+    }
+    return lit;
+}
 
 // A material's layer in the arrays, or −1 where they hold none.
 fn kind_layer(kind: u32) -> i32 {
@@ -1438,6 +1581,8 @@ struct DetailShade {
     textured: f32,
     rough: f32,
     occlusion: f32,
+    // ★ The share of the star's direct light the pixel's own textures let through (B187; one: all of it).
+    lit: f32,
 }
 
 // `dp`, `dq`: the pixel's world derivatives, taken where every pixel of its quad still runs.
@@ -1499,7 +1644,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
     @if(DETAIL_MAP)
-    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0);
+    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0, 1.0);
     // The bench's switch 128: the textured ground on for four seconds and off for four, by the band table's clock (1 024
     // ticks a second, `vd_client::arrival::CLOCK_TICKS_PER_S`) — the price read inside one login (the same pieces, view).
     @if(DETAIL_MAP)
@@ -1576,6 +1721,15 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         let m_snow = macro_read(macro_layer(MATERIAL_SNOW), snow, slot, at, at_dx, at_dy, up, haze);
         shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
         slope += rock * m_rock.slope + cover * m_cover.slope + snow * m_snow.slope;
+        // ★ THE TEXTURES' OWN SHADOW (ruling B187): the star's direct light the pixel's own textures let through — the
+        // star from the band table's sun row (one in its fourth word where a star shines), turned into the piece's frame.
+        // The bench's switch 32768 blinks it (four seconds out, four in).
+        let star = table.rows[2u * table.clock.w + 1u];
+        let shadow_out = (u32(fade.surface.z) & 32768u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u;
+        if star.w > 0.5 && !shadow_out {
+            shade.lit = self_shadow(kinds, shares, slot, at, at_dx, at_dy, up, normalize(turn * star.xyz),
+                                    length(in.world_position.xyz));
+        }
         if shade.textured > 0.0 {
             shade.rough = shade.rough / shade.textured;
             shade.occlusion = mix(1.0, occlusion / shade.textured, shade.textured);
@@ -1588,6 +1742,13 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // texture's deviation.
         if diagnose {
             shade.paint = diagnosis;
+        }
+        // The bench's switch 65536: the textures' own shadow painted — red its light (one: all the star's passes), green
+        // one where a star shines, blue four times the star's sine over the ground's own plane.
+        if (u32(fade.surface.z) & 65536u) != 0u {
+            let sin_up = select(0.0, dot(normalize(turn * star.xyz), up), star.w > 0.5);
+            shade.paint = vec3<f32>(shade.lit, select(0.0, 1.0, star.w > 0.5), clamp(4.0 * sin_up, 0.0, 1.0));
+            shade.textured = 0.0;
         }
         // The bench's switch 512: the haze's transmittance itself, as a grey (one: none of the ground's light lost).
         if (u32(fade.surface.z) & 512u) != 0u {
@@ -1612,7 +1773,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     return shade;
     @if(!DETAIL_MAP)
-    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0);
+    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0);
 }
 
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
@@ -1933,6 +2094,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.perceptual_roughness = mix(pbr_input.material.perceptual_roughness, detail.rough, detail.textured);
     @if(DETAIL_MAP)
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * detail.occlusion;
+    // ★ The star's direct light alone (never the sky's) by the textures' own shadow (B187): the forward path's lighting reads
+    // it here, the one geometry pass through the G-buffer's patched byte (`vendor/bevy_pbr`, PATCH.md).
+    @if(DETAIL_MAP)
+    pbr_input.directional_shadow_factor = pbr_input.directional_shadow_factor * detail.lit;
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
     // slope of the rest (√σ²), the engine's perceptual roughness √α.
     @if(WATER_SURFACE)

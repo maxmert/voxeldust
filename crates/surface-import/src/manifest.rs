@@ -174,6 +174,8 @@ struct Prepared {
     source_mean: Vec<f64>,
     contrast_kept: Vec<f64>,
     height_range: (f32, f32),
+    /// The scan's mean slope taken off its normals (B188).
+    lean_removed: [f64; 2],
 }
 
 /// The measurements R0 reads alone (`--relief-only`): the relief's from the normalised height and the normals, with the
@@ -185,14 +187,9 @@ pub fn relief_only(library: &Path, m: &Material) -> Result<relief::Relief, Strin
     let blocks = bc::bc7(&p.colour_height, Transfer::Srgb, true);
     let decoded = bc::bc7_channel(&blocks, p.colour_height.side, 3);
     let heights: Vec<Img> = mips::chain(&p.colour_height.channel(3));
-    Ok(relief::measure(
-        &heights,
-        span,
-        fits,
-        &normals,
-        m.real_size_m,
-        &decoded,
-    ))
+    let mut r = relief::measure(&heights, span, fits, &normals, m.real_size_m, &decoded);
+    r.lean_removed = p.lean_removed;
+    Ok(r)
 }
 
 /// ★ THE CONFIRMED HEIGHT INTO THE ALPHA (R0, [`relief`]): the source height's fits against the normals, then each octave
@@ -238,9 +235,20 @@ fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
         t[..3].copy_from_slice(&colour.data[i * 3..i * 3 + 3]);
         t[3] = (height_raw.data[i] - height_range.0) / span;
     }
+    // ★ THE SCAN'S TILT OFF (B188): R0's lean at mip 0 (its joint fit with the height's metres) taken off every normal,
+    // before any chain is built from them — R0's own fit then reads the lean that is left (nought: the check).
+    let mut unit = normal::decode(&normal_raw);
+    let lean_removed = relief::fits(
+        &[colour_height.channel(3)],
+        std::slice::from_ref(&unit),
+        m.real_size_m,
+    )
+    .lean;
+    normal::untilt(&mut unit, lean_removed);
     Ok(Prepared {
         colour_height,
-        unit: normal::decode(&normal_raw),
+        lean_removed,
+        unit,
         rough,
         occlusion,
         source_mean,
@@ -259,6 +267,7 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         source_mean,
         contrast_kept,
         height_range,
+        lean_removed,
     } = prepare(library, m)?;
     let mut colour_height = colour_height;
     let side = colour_height.side;
@@ -356,6 +365,7 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         m.real_size_m,
         &decoded_height,
     );
+    layer_out.report.relief.lean_removed = lean_removed;
     let r = &layer_out.report;
     let worst_deviation = r
         .colour_deviation

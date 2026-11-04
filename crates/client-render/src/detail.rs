@@ -36,9 +36,16 @@ use vd_terrain::substance::MATERIALS;
 const GROUND_MIPS: usize = 13;
 /// The `vec4`s of a layer's contrast curves in the header (`ladder_fade.wesl`'s `ground_contrast`).
 pub(crate) const CURVE_VEC4S: usize = 7;
+/// The `vec4`s of a layer's relief octaves' spreads (twelve).
+pub(crate) const RELIEF_OCTAVE_VEC4S: usize = 3;
+/// The `vec4`s of a layer's steepest slopes, one a mip (thirteen, 4K to one texel; B188).
+pub(crate) const RELIEF_STEEP_VEC4S: usize = 4;
 /// The `vec4`s of a layer's relief words in the header (`ladder_fade.wesl`'s `relief_word`): its metres, its mean, one
-/// where it is refused, then its first twelve octaves' spreads (`vd_client::relief::LayerRelief`).
-pub(crate) const RELIEF_VEC4S: usize = 4;
+/// where it is refused, then its first twelve octaves' spreads, then each mip's steepest slope
+/// (`vd_client::relief::LayerRelief`).
+pub(crate) const RELIEF_VEC4S: usize = 1 + RELIEF_OCTAVE_VEC4S + RELIEF_STEEP_VEC4S;
+/// The first word of a layer's steepest slopes in its relief words.
+const RELIEF_STEEP_AT: usize = 4 * (1 + RELIEF_OCTAVE_VEC4S);
 /// An unmeasured mip's contrast: more than any haze can hide.
 const UNMEASURED: f64 = 1.0e6;
 
@@ -224,8 +231,12 @@ impl DetailAtlas {
                 words[0] = (r.amplitude_m as f32).to_bits();
                 words[1] = (r.height_mean as f32).to_bits();
                 words[2] = f32::from(u8::from(r.refused)).to_bits();
-                for (w, s) in words[4..].iter_mut().zip(&r.octave_spread) {
+                for (w, s) in words[4..RELIEF_STEEP_AT].iter_mut().zip(&r.octave_spread) {
                     *w = (*s as f32).to_bits();
+                }
+                // A mip a library did not measure reads steeper than any star (the march is never skipped there).
+                for (m, w) in words[RELIEF_STEEP_AT..].iter_mut().enumerate() {
+                    *w = (r.steep_mips.get(m).map_or(UNMEASURED, |s| *s) as f32).to_bits();
                 }
             }
             words
@@ -535,6 +546,8 @@ mod tests {
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
             format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
             format!("const RELIEF_VEC4S: u32 = {RELIEF_VEC4S}u;"),
+            // ★ A slot's block where `block_offset` writes it (the header's every vec4 a layer, then three planes a layer).
+            "    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;".to_owned(),
             format!("const RELIEF_SLOTS: u32 = {}u;", crate::relief::SLOTS),
             format!(
                 "const RELIEF_MAX_NODES: u32 = {}u;",
@@ -554,7 +567,8 @@ mod tests {
                 "const RELIEF_EDGE: f32 = {}.0;",
                 vd_terrain::chunk::CHUNK_EDGE
             ),
-            format!("const RELIEF_OCTAVES: u32 = {}u;", 4 * RELIEF_VEC4S - 4),
+            format!("const RELIEF_OCTAVES: u32 = {}u;", 4 * RELIEF_OCTAVE_VEC4S),
+            format!("const RELIEF_STEEP_AT: u32 = {RELIEF_STEEP_AT}u;"),
             format!("const HAZE_VEC4S: u32 = {}u;", vd_client::sky::HAZE_VEC4S),
             format!("const HAZE_STEPS: u32 = {}u;", vd_client::sky::HAZE_STEPS),
             format!(
@@ -660,10 +674,10 @@ mod tests {
             atlas.pending_words[1].1.len(),
             2 * vd_client::ground_lattice::LAYER_WORDS
         );
-        // The header is thirteen vec4s a layer; slot b's block follows slot a's six.
+        // The header is seventeen vec4s a layer (two, seven of curves, eight of relief); slot b's block follows slot a's six.
         assert_eq!(
             atlas.block_offset(b.slot()),
-            16 * (26 + u64::from(b.slot()) * 6)
+            16 * (34 + u64::from(b.slot()) * 6)
         );
         // The curves follow the two vec4s a layer: the rock's colour at mip 1, its unmeasured normals.
         let curve0 = 4 * 4;

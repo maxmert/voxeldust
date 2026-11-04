@@ -4294,3 +4294,42 @@ pixels darker by over 8 levels along ledges and steps). **The owner: "On by defa
 (`VD_CONTACT_SHADOWS=0` a run's control, `blink` the in-login pair), the engine's own march at its defaults an interim until a
 law sizes it; with it the relief's eye height read over the ground the eye stands on (no node drawn before at two stands).
 
+
+## B187 — THE GROUND'S SMALL SHADOWS FROM THE TEXTURES' OWN HEIGHT (2026-11-04)
+
+The owner asked whether the relief's shadows were fixed. MEASURED (pairs inside one login, the same-phase noise beside): three
+defects cured in the working tree — (1) since B183 (`d7a435f`) both ground shaders read each slot's lattice words two header
+`vec4`s a layer too early (the curves and the relief had grown the header): every texture tap read other words — the walker's
+materials changing between logins (15 levels → 0.13 now) and seams at the pieces' borders; every textured picture since then,
+B184's pairs included, was drawn with the wrong words; (2) the relief's base maps were made once and never again, so the relief
+stood on an older ground at one walker login in three; (3) the shadow pass never had rung 0's sink, so in the shadow map rung 0
+stood over the relief's dips and darkened them in a speckle — most of what the relief seemed to do (4.24 → 1.01 levels at the
+walker). With the cures the relief CASTS correctly but NOTHING SHOWS: 0.18 against 0.17 at the walker (the star 74° up), 0.08
+against 0.05 on a sunlit plain with the star 12° up and to the side (relief ~2 cm) — its centimetres cast below the shadow map's
+texel and the engine's contact march. CORRECTED: B186's "3.7 % of the pixels darker along ledges and steps" was one band beside
+the capture's ruler ball (the march hits the ball; the ruler exists in captures only); elsewhere the march changes nothing.
+**The owner: "Height-map self-shadows"** — each ground pixel marches its textures' own confirmed height (the BC7 alpha, R0's
+metres) toward the star — the parallax self-shadow (Tatarchuk 2006) — inside the textured ground, no new data; built on the
+relief design's next section, judged at the 12° stand and the walker with its price.
+
+## B188 — ONE NEW LIBRARY: THE SCANS' TILT OFF, EACH MIP'S STEEPEST SLOPE RECORDED (2026-11-04)
+
+B187's textures' own shadow MEASURED (geometric steps; pairs inside one login): small grain shadows where the star grazes the
+ground under ~8° (a band at the 12° stand), nothing at the walker (74°); +2.39 ms on the ground pass at the 12° stand and +2.89
+ms at the walker — the march runs wherever its longest possible shadow passes a pixel though the field never rises as steeply
+as the star there. FOUND beside it: the HONEYCOMB at a low sun is the LIGHT — each scan's normal map keeps its camera's mean
+tilt (R0's `lean`: `soil_weathered` 5.7°, `snow` 12.6°) and every hex tap turns it another way; under a 12° star a 5.7° lean
+swings the direct light nearly threefold. **The owner: "New library: tilt off + slopes"** — the import takes each scan's mean
+slope off its normals (a periodic height has none; the tilt is the camera's, the ground's mean is the drawn ground's normal) and
+records each mip's steepest slope of the confirmed height (the share steeper than it under one display level), so the march runs
+only where the field can rise over the star; then the price again and the pairs at the 12° stand and the walker.
+
+## B189 — THE NEW LIBRARY AND THE TEXTURES' OWN SHADOW ON BY DEFAULT (2026-11-04)
+
+B188's library BUILT (`built21/`): each scan's mean slope off its normals (R0's refit reads at most 0.016 left; `snow` 12.6° →
+0.2°) and each mip's steepest slope recorded — THE HONEYCOMB GONE at the 12° stand (3.60 levels, the patches continuous soil),
+0.45 levels at the walker. The textures' own shadow MEASURED on it: clusters of small grain shadows where the star grazes the
+ground; +2.55 ms on the ground pass at the 12° stand and +3.46 ms at the walker, where nothing shows (the steepest-slope bound,
+read at the pixel's own footprint, skips little: the walker stands among rock slopes the star climbs only 30–50° over).
+**The owner: "On by default"** — the textures' own shadow stays ON as built (switch 32768 the in-login pair); **"Commit now"**
+— one local commit of the three cures, the shadow, the import's tilt cure and the slope record; the window on `built21`.

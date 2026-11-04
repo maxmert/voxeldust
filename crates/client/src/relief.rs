@@ -56,6 +56,10 @@ pub struct LayerRelief {
     /// Refused for the relief (its swing passes F2's half metre): drawn flat.
     #[serde(default)]
     pub refused: bool,
+    /// ★ Each mip's steepest slope of the height (metres a metre; the one a 255th of its texels pass), mip 0 first — the
+    /// textures' own shadow marches only where the field can pass the star (ruling B188). Empty in a library made before it.
+    #[serde(default)]
+    pub steep_mips: Vec<f64>,
 }
 
 impl LayerRelief {
@@ -638,6 +642,7 @@ mod tests {
                 0.002, 0.003, 0.004, 0.006, 0.008, 0.011, 0.015, 0.02, 0.03, 0.04, 0.05, 0.06,
             ],
             refused: false,
+            steep_mips: Vec::new(),
         }
     }
 

@@ -77,6 +77,8 @@ pub(crate) type Column = (RealmId, Face, i32, i32);
 /// A base map's job: the column, its reference piece's origin, and the base meshes around it with their offsets.
 struct BaseJob {
     column: Column,
+    /// The ask's number (`ReliefState::asked`): a map from an older ask is never landed.
+    ask: u64,
     origin: DVec3,
     n_l: u32,
     around: Vec<(i32, i32, Arc<BaseMesh>)>,
@@ -85,6 +87,9 @@ struct BaseJob {
 /// A base map, built.
 struct BaseDone {
     column: Column,
+    ask: u64,
+    /// The reference piece's origin the map was made from.
+    origin: DVec3,
     map: BaseMap,
     took_ms: f64,
 }
@@ -95,7 +100,6 @@ enum ColumnState {
     Ready {
         slot: u32,
         origin: [f64; 3],
-        detail_slot: u32,
         materials: u32,
         heights: Arc<Vec<f32>>,
         reference_m: f64,
@@ -104,10 +108,18 @@ enum ColumnState {
 
 /// ★ THE RELIEF'S STATE in the main world (the terrain's).
 pub(crate) struct ReliefState {
-    /// Every rung-0 piece's base mesh, as the workers built it.
-    pub(crate) bases: BTreeMap<(RealmId, ChunkKey), Arc<BaseMesh>>,
-    /// Every drawn rung-0 piece's detail slot.
-    pub(crate) detail_slots: BTreeMap<(RealmId, ChunkKey), u32>,
+    /// Every rung-0 piece's base mesh, as the workers built it ([`ReliefState::hold_base`]).
+    bases: BTreeMap<(RealmId, ChunkKey), Arc<BaseMesh>>,
+    /// Every drawn rung-0 piece's detail slot ([`ReliefState::set_detail_slot`]).
+    detail_slots: BTreeMap<(RealmId, ChunkKey), u32>,
+    /// ★ THE STALE COLUMNS (2026-11-04): a column whose map was made before one of its pieces or its neighbours' was built
+    /// again, landed or released — asked again, its old map drawn until the new one lands in its slot. MEASURED before: a
+    /// map was made once from whatever pieces a login held then, so the relief stood on an older ground and the eye read
+    /// its height under it at one walker login in three (683 nodes against 58).
+    stale: BTreeSet<Column>,
+    /// Each column's ask in flight, by its number; the next number.
+    asked: BTreeMap<Column, u64>,
+    asks: u64,
     /// Each ground layer's relief and real size (the sidecar's), by layer.
     layers: Vec<(Option<LayerRelief>, f64)>,
     /// Each material's layer (`vd_client::ground_lattice::kind_layers`).
@@ -161,6 +173,8 @@ impl Default for ReliefState {
                     if out
                         .send(BaseDone {
                             column: job.column,
+                            ask: job.ask,
+                            origin: job.origin,
                             map,
                             took_ms,
                         })
@@ -174,6 +188,9 @@ impl Default for ReliefState {
         ReliefState {
             bases: BTreeMap::new(),
             detail_slots: BTreeMap::new(),
+            stale: BTreeSet::new(),
+            asked: BTreeMap::new(),
+            asks: 0,
             layers: Vec::new(),
             material_layers: [None; vd_terrain::substance::MATERIALS],
             columns: BTreeMap::new(),
@@ -210,6 +227,42 @@ impl ReliefState {
             .map(|l| (l.relief.clone(), l.real_size_m))
             .collect();
         self.material_layers = vd_client::ground_lattice::kind_layers(layers);
+    }
+
+    /// A rung-0 piece's base mesh, held while the piece is: its column and the columns around it go stale (their maps read
+    /// the pieces around them).
+    pub(crate) fn hold_base(&mut self, realm: RealmId, key: ChunkKey, base: Arc<BaseMesh>) {
+        self.bases.insert((realm, key), base);
+        self.stale_around(realm, key);
+    }
+
+    /// A rung-0 piece released: its base mesh and detail slot gone, its column and the columns around it stale.
+    pub(crate) fn release(&mut self, realm: RealmId, key: ChunkKey) {
+        let held = self.bases.remove(&(realm, key)).is_some();
+        if (self.detail_slots.remove(&(realm, key)).is_some()) | held {
+            self.stale_around(realm, key);
+        }
+    }
+
+    /// A drawn rung-0 piece's detail slot (none for a piece drawn without its map): a change makes its column stale.
+    pub(crate) fn set_detail_slot(&mut self, realm: RealmId, key: ChunkKey, slot: Option<u32>) {
+        let before = match slot {
+            Some(slot) => self.detail_slots.insert((realm, key), slot),
+            None => self.detail_slots.remove(&(realm, key)),
+        };
+        if before != slot {
+            self.stale_around(realm, key);
+        }
+    }
+
+    /// The held columns a piece's map is read by — its own and the eight around it — marked stale.
+    fn stale_around(&mut self, realm: RealmId, key: ChunkKey) {
+        for (dx, dy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))) {
+            let column = (realm, key.face, key.x + dx, key.y + dy);
+            if self.columns.contains_key(&column) {
+                self.stale.insert(column);
+            }
+        }
     }
 
     /// The buffer every ground material binds (created once, zeroed).
@@ -249,10 +302,12 @@ impl ReliefState {
     }
 
     /// ★ ONE FRAME: the base maps landed into their slots, the columns near the eye wanted, the drawn reach, the nodes
-    /// selected and written, the pool's entities placed. Nothing for a frame with no realm under the eye.
+    /// selected and written, the pool's entities placed. Nothing for a frame with no realm under the eye but the header
+    /// (the render pixel and `star_disc_rad`, the star's angular diameter the textures' own shadow reads, B187).
     pub(crate) fn update(
         &mut self,
         frame: Option<ReliefFrame>,
+        star_disc_rad: f64,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
         (device, queue): (&RenderDevice, &RenderQueue),
@@ -265,6 +320,7 @@ impl ReliefState {
             self.land(done, queue, &buffer);
         }
         let Some(frame) = frame else {
+            write_header(queue, &buffer, [self.pixel_rad, 0.0, 0.0, star_disc_rad]);
             self.hide_from(commands, 0);
             return;
         };
@@ -303,12 +359,17 @@ impl ReliefState {
             }
             let column = (frame.realm, *face, *x, *y);
             wanted.insert(column);
-            match self.columns.get(&column) {
-                Some(ColumnState::Ready { .. }) => {}
-                Some(ColumnState::Building) => drawn_reach = drawn_reach.min(d.max(0.0)),
-                None => {
-                    drawn_reach = drawn_reach.min(d.max(0.0));
-                    self.ask(column, n_l);
+            let ready = matches!(self.columns.get(&column), Some(ColumnState::Ready { .. }));
+            if !ready {
+                drawn_reach = drawn_reach.min(d.max(0.0));
+            }
+            // A column with no ask in flight is asked when it has no map or its map is stale; a stale column that holds no
+            // drawn piece any more gives its slot back (asked afresh once one lands).
+            let due = !self.columns.contains_key(&column) || self.stale.contains(&column);
+            if due && !self.asked.contains_key(&column) {
+                self.stale.remove(&column);
+                if !self.ask(column, n_l) && ready {
+                    self.forget(column);
                 }
             }
         }
@@ -320,10 +381,7 @@ impl ReliefState {
             .copied()
             .collect();
         for c in gone {
-            self.grids.remove(&c);
-            if let Some(ColumnState::Ready { slot, .. }) = self.columns.remove(&c) {
-                self.slots[slot as usize] = None;
-            }
+            self.forget(c);
         }
         // 4. THE EYE'S HEIGHT over the drawn ground, from the ready column it stands over (its base map at the eye's point);
         // nought where no ready column holds it (more nodes, never fewer). One height for every column — a column's own
@@ -357,13 +415,17 @@ impl ReliefState {
             let Some(ColumnState::Ready {
                 slot,
                 origin,
-                detail_slot,
                 materials,
                 heights,
                 reference_m,
                 ..
             }) = self.columns.get(column)
             else {
+                continue;
+            };
+            // The slot and the map's origin set the texture's phase together: no node while no drawn piece at that origin
+            // holds one (the column is stale then, and asked again).
+            let Some(detail_slot) = self.slot_at(column, *origin) else {
                 continue;
             };
             let layers = self.column_layers(*materials);
@@ -399,7 +461,7 @@ impl ReliefState {
                     node.cells() as f32,
                     node.level as f32,
                     *slot as f32,
-                    *detail_slot as f32,
+                    detail_slot as f32,
                     0.0,
                     0.0,
                 ]);
@@ -433,11 +495,7 @@ impl ReliefState {
             );
         }
         // 6. The header and the records.
-        let header: Vec<u8> = [theta as f32, hollow as f32, drawn_reach as f32, 0.0]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        queue.write_buffer(&buffer, 0, &header);
+        write_header(queue, &buffer, [theta, hollow, drawn_reach, star_disc_rad]);
         let bytes: Vec<u8> = records
             .iter()
             .flatten()
@@ -492,8 +550,28 @@ impl ReliefState {
         }
     }
 
+    /// The detail slot a drawn piece of the column holds now at the map's own origin; none while no such piece holds one.
+    fn slot_at(&self, column: &Column, origin: [f64; 3]) -> Option<u32> {
+        let (realm, face, x, y) = *column;
+        self.bases
+            .range((realm, low_key(face, x, y))..=(realm, high_key(face, x, y)))
+            .find(|(_, b)| b.origin().to_array() == origin)
+            .and_then(|((_, k), _)| self.detail_slots.get(&(realm, *k)).copied())
+    }
+
+    /// A column dropped: its slot given back, its ask and its stale mark forgotten.
+    fn forget(&mut self, column: Column) {
+        self.grids.remove(&column);
+        self.asked.remove(&column);
+        self.stale.remove(&column);
+        if let Some(ColumnState::Ready { slot, .. }) = self.columns.remove(&column) {
+            self.slots[slot as usize] = None;
+        }
+    }
+
     /// Ask for a column's base map: its reference piece (a drawn piece with a detail slot) and the base meshes around it.
-    fn ask(&mut self, column: Column, n_l: u32) {
+    /// False when no drawn piece of the column holds a detail slot (nothing asked).
+    fn ask(&mut self, column: Column, n_l: u32) -> bool {
         let (realm, face, x, y) = column;
         let reference = self
             .bases
@@ -504,7 +582,7 @@ impl ReliefState {
                     .map(|s| (*k, *s, b.origin()))
             });
         let Some((_, _, origin)) = reference else {
-            return;
+            return false;
         };
         let around: Vec<(i32, i32, Arc<BaseMesh>)> = (-1..=1)
             .flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)))
@@ -517,42 +595,43 @@ impl ReliefState {
                     .map(move |(_, b)| (dx * EDGE, dy * EDGE, Arc::clone(b)))
             })
             .collect();
+        self.asks += 1;
+        let ask = self.asks;
         if self
             .jobs
             .send(BaseJob {
                 column,
+                ask,
                 origin,
                 n_l,
                 around,
             })
-            .is_ok()
+            .is_err()
         {
-            self.columns.insert(column, ColumnState::Building);
+            return false;
         }
+        self.asked.insert(column, ask);
+        self.columns.entry(column).or_insert(ColumnState::Building);
+        true
     }
 
-    /// A base map landed: into a free slot (or none, and asked again later), its grid and heights written.
+    /// A base map landed: into its column's slot, or a free one (or none, and asked again later), its grid and heights
+    /// written. A map from an ask no longer in flight is dropped.
     fn land(&mut self, done: BaseDone, queue: &RenderQueue, buffer: &Buffer) {
-        if !matches!(self.columns.get(&done.column), Some(ColumnState::Building)) {
+        if self.asked.get(&done.column) != Some(&done.ask) {
             return;
         }
-        let Some(slot) = self.slots.iter().position(Option::is_none) else {
-            self.columns.remove(&done.column);
+        self.asked.remove(&done.column);
+        let held = match self.columns.get(&done.column) {
+            Some(ColumnState::Ready { slot, .. }) => Some(*slot as usize),
+            _ => self.slots.iter().position(Option::is_none),
+        };
+        let Some(slot) = held else {
+            self.forget(done.column);
             return;
         };
         let (realm, face, x, y) = done.column;
-        let Some((detail_slot, origin)) = self
-            .bases
-            .range((realm, low_key(face, x, y))..=(realm, high_key(face, x, y)))
-            .find_map(|((_, k), b)| {
-                self.detail_slots
-                    .get(&(realm, *k))
-                    .map(|s| (*s, b.origin()))
-            })
-        else {
-            self.columns.remove(&done.column);
-            return;
-        };
+        let origin = done.origin;
         let slot = slot as u32;
         self.slots[slot as usize] = Some(done.column);
         let mut grid: Vec<u8> = Vec::with_capacity(GRID_VEC4S as usize * 16);
@@ -575,7 +654,6 @@ impl ReliefState {
             ColumnState::Ready {
                 slot,
                 origin: origin.to_array(),
-                detail_slot,
                 materials,
                 heights: Arc::new(done.map.heights),
                 reference_m: done.map.reference_m,
@@ -588,6 +666,15 @@ impl ReliefState {
     fn grid_of(&self, column: &Column) -> Arc<Vec<[f32; 6]>> {
         self.grids.get(column).cloned().unwrap_or_default()
     }
+}
+
+/// ★ THE HEADER: the render pixel (radians), the deepest hollow and the drawn reach (metres), the star's angular diameter.
+fn write_header(queue: &RenderQueue, buffer: &Buffer, words: [f64; 4]) {
+    let header: Vec<u8> = words
+        .iter()
+        .flat_map(|v| (*v as f32).to_le_bytes())
+        .collect();
+    queue.write_buffer(buffer, 0, &header);
 }
 
 /// Half a piece's diagonal at rung 0, metres: a piece within this of the eye's sphere may hold its nearest point.

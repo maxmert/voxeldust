@@ -27,6 +27,19 @@ pub fn decode(map: &Img) -> Img {
     out
 }
 
+/// ★ THE SCAN'S TILT OFF (ruling B188): an OpenGL normal of slope `s` (`−n_x/n_z` along the columns, `n_y/n_z` along the
+/// rows) becomes the normal of `s − lean`, unit again. A tiling height has no mean slope, so a scan's `lean` (R0's fit,
+/// `crate::relief::Fits::lean`) is its camera's, never the ground's: left in, every hex tap turns it another way and a low
+/// star lights the hexes apart (MEASURED: `soil_weathered` 5.7°, `snow` 12.6°; the light nearly threefold under a 12° star).
+pub fn untilt(unit: &mut Img, lean: [f64; 2]) {
+    let (bx, by) = (lean[0] as f32, lean[1] as f32);
+    for n in unit.data.chunks_exact_mut(3) {
+        let v = [n[0] + bx * n[2], n[1] - by * n[2], n[2]];
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+        n.copy_from_slice(&[v[0] / len, v[1] / len, v[2] / len]);
+    }
+}
+
 /// The mean normal of a map of unit normals and its length (one for a flat map, smaller where they spread).
 pub fn mean_normal(normals: &Img) -> ([f64; 3], f64) {
     let m = normals.mean();
@@ -74,6 +87,23 @@ mod tests {
         let out = lean_roughness(&[rough.clone()], &[n]);
         for (a, b) in out[0].data.iter().zip(&rough.data) {
             assert!((a - b).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_tilted_map_untilted_points_up() {
+        // A uniform lean of (0.1, −0.2): slope −n_x/n_z = 0.1, n_y/n_z = −0.2.
+        let mut unit = Img::new(2, 3);
+        let len = (0.1f32 * 0.1 + 0.2 * 0.2 + 1.0).sqrt();
+        for t in unit.data.chunks_exact_mut(3) {
+            t.copy_from_slice(&[-0.1 / len, -0.2 / len, 1.0 / len]);
+        }
+        untilt(&mut unit, [0.1, -0.2]);
+        for t in unit.data.chunks_exact(3) {
+            assert!(
+                t[0].abs() < 1e-6 && t[1].abs() < 1e-6 && (t[2] - 1.0).abs() < 1e-6,
+                "{t:?}"
+            );
         }
     }
 

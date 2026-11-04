@@ -82,7 +82,7 @@ const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
 const MATERIAL_KIND_VEC4S: u32 = 5u;
 const CURVE_VEC4S: u32 = 7u;
-const RELIEF_VEC4S: u32 = 4u;
+const RELIEF_VEC4S: u32 = 8u;
 fn pcg2d(seed: vec2<u32>) -> vec2<u32> {
     var v = seed * 1664525u + vec2<u32>(1013904223u);
     v.x += v.y * 1664525u;
@@ -153,11 +153,20 @@ struct MaterialWords {
     rock_kind: u32,
     cover_kind: u32,
 }
+// ★ A SLOT'S LATTICE WORDS for a layer and a plane (`detail::DetailAtlas::block_offset`): after the header's thirteen `vec4`s a
+// layer (two of means and shown mips, the curves, the relief), three planes a layer a slot. ★ MEASURED 2026-11-04: the
+// header grew (B183's curves, R2's relief) while this read stayed at two `vec4`s a layer, so every tap read other words —
+// the walker's texture differed from one login to the next and seams stood at the pieces' borders.
+fn lattice_block(slot: u32, layer: u32, plane: u32) -> u32 {
+    let layers = u32(fade.layers.x);
+    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
+}
+
 // ★★ THE RELIEF'S DEPENDENCIES — END
 
 // ★★ THE RELIEF'S SHARED BLOCK — BEGIN (`ladder_fade_prepass.wesl` holds it word for word: `detail.rs`' test)
 // ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief.rs`): a header (the CPU's render pixel, the deepest hollow, the
-// drawn reach, the node count), the frame's node records, each slot's column grid and base map.
+// drawn reach, the star's angular diameter — B187), the frame's node records, each slot's column grid and base map.
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var<storage, read> relief: array<vec4<f32>>;
 const RELIEF_SLOTS: u32 = 16u;
 const RELIEF_MAX_NODES: u32 = 4096u;
@@ -244,7 +253,7 @@ fn relief_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f3
 fn relief_plane(layer: u32, slot: u32, plane: u32, period: f32, at: vec2<f32>, lod: f32, mean: f32,
                 tm: TangentMap) -> f32 {
     let layers = u32(fade.layers.x);
-    let words = ground_lattice[2u * layers + (slot * layers + layer) * 3u + plane];
+    let words = ground_lattice[lattice_block(slot, layer, plane)];
     let base = bitcast<vec2<i32>>(words.xy);
     let st = at / period * HEX_SCALE;
     let s = bitcast<vec2<f32>>(words.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054);
@@ -390,6 +399,14 @@ fn relief_node_point(instance_index: u32, position: vec3<f32>) -> ReliefPoint {
     return p;
 }
 // ★★ THE RELIEF'S SHARED BLOCK — END
+
+// The bench's switch 16384 (`VD_SURFACE_PARTS_OFF`): the relief's nodes leave this stage alone, four seconds out and four in
+// by the band table's clock, rung 0's sink kept (so nothing stands over the relief's dips) — under the deferred path this
+// stage draws the shadow map only, so a pair inside one login shows the relief's cast shadow apart from its shade. With
+// switch 1024 it leaves the picture too. MEASURED with the sink dropped too: the plain ground shaded the dips (a dark speckle).
+fn relief_cast_blinked() -> bool {
+    return relief_blinked() || ((u32(fade.surface.z) & 16384u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u);
+}
 
 
 // THE CENSUS'S DEPTH STEP: a thousandth of the depth (2⁻¹⁰), far above the depth buffer's own
@@ -779,7 +796,7 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     out.previous_clip = last_clip.xyw;
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
-    out.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_blinked());
+    out.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_cast_blinked());
     return out;
 }
 
@@ -839,6 +856,28 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     @if(!SPLAT)
     out.world_position = vec4<f32>(morphed, 1.0);
     @if(!SPLAT)
+    out.position = position_world_to_clip(out.world_position.xyz);
+    // ★ RUNG 0 GIVES WAY UNDER THE RELIEF (`ladder_fade.wesl`'s, step for step: along the drawn normal, by the deepest hollow,
+    // whole inside half the drawn reach): the shadow map and the forward path's prepass stand on the ground the picture
+    // draws. MEASURED before (2026-11-04): this stage drew rung 0 unsunk, so in the shadow map it stood over the relief's
+    // dips and shaded them.
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER && OCT_NORMAL)
+    let give_own = oct_decode(vertex.oct_normal);
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER && !OCT_NORMAL)
+    let give_own = vertex.normal;
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
+    let give_normal = mesh_functions::mesh_normal_local_to_world(
+        normalize(mix(oct_decode(vertex.morph_normal), give_own, whole(d) * ramp)),
+        vertex.instance_index,
+    );
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
+    let relief_head = relief[0];
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
+    let give = select(0.0, relief_head.y * clamp(2.0 * (1.0 - d / max(relief_head.z, 1.0e-3)), 0.0, 1.0),
+                      fade.splat.x == 1.0 && relief_head.z > 0.0 && !relief_blinked());
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
+    out.world_position = vec4<f32>(out.world_position.xyz - give_normal * give, 1.0);
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
     out.position = position_world_to_clip(out.world_position.xyz);
     // ★ THE WAVES' MOTION (slice S5; `ladder_fade.wesl`'s, step for step): the depth by the same blend as the shape, the
     // wind turned into render space, and the moved place — drawn and read for the motion.
@@ -923,8 +962,11 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     // The waves' motion at the frame before's second, at the same particle, turned into last frame's render space.
     @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !SPLAT && SEA_HEIGHT)
     let last_world = last_placed + step_turn(wave_motion.last);
-    @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !SPLAT && !SEA_HEIGHT)
+    @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !SPLAT && !SEA_HEIGHT && (!GROUND_SURFACE || !DETAIL_MAP || LIGHT_CASTER))
     let last_world = last_placed;
+    // Rung 0's sink in last frame too (`ladder_fade.wesl`'s: without it the history is read a sink away).
+    @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !SEA_HEIGHT && GROUND_SURFACE && DETAIL_MAP && !SPLAT && !LIGHT_CASTER)
+    let last_world = last_placed - step_turn(give_normal * give);
     // Since Bevy 0.20 `clip_from_world` carries last frame's jitter; the motion reads the unjittered one, as the engine's own
     // prepass does (0.18's `clip_from_world` was unjittered).
     @if(MOTION_VECTOR_PREPASS)

@@ -36,6 +36,11 @@ pub const SWING_BOUND_M: f64 = 0.5;
 /// The smallest mip side a fit is read at (fewer texels than this make no statistic).
 pub const FIT_MIN_SIDE: usize = 16;
 
+/// ★ THE STEEPEST SLOPE'S SHARE (ruling B188): a mip's steepest slope is the one fewer than this share of its texels pass —
+/// one 8-bit display level of the layer's area, so a shadow only steeper texels could throw moves the mean light by under a
+/// level (`ladder_fade.wesl`'s `self_shadow` marches only where the field can pass the star's elevation).
+pub const STEEP_SHARE: f64 = 1.0 / 255.0;
+
 /// The source height's fits against the normals, mip by mip.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Fits {
@@ -69,6 +74,11 @@ pub struct Relief {
     pub octave_spread: Vec<f64>,
     /// The swing about the mean, `A · max(μ − min, max − μ)` on the decoded height, metres.
     pub swing_m: f64,
+    /// ★ Each mip's steepest slope of the confirmed height (metres a metre; the one [`STEEP_SHARE`] of its texels pass),
+    /// mip 0 first, every mip of the chain (B188).
+    pub steep_mips: Vec<f64>,
+    /// ★ The scan's mean slope taken off its normals before any fit (B188; `crate::normal::untilt`).
+    pub lean_removed: [f64; 2],
     /// Refused for the relief (the swing passes [`SWING_BOUND_M`], or no octave is confirmed): drawn flat, its normals only.
     pub refused: bool,
 }
@@ -271,6 +281,10 @@ pub fn measure(
         .collect();
     let swing_m = amplitude_m * (height_mean - f64::from(lo)).max(f64::from(hi) - height_mean);
     let refused = !(amplitude_m.is_finite() && amplitude_m > 0.0) || swing_m > SWING_BOUND_M;
+    let steep_mips = heights
+        .iter()
+        .map(|h| steepest(h, amplitude_m, real_size_m / h.side as f64))
+        .collect();
     Relief {
         amplitude_m,
         fits: source_fits,
@@ -281,7 +295,29 @@ pub fn measure(
         octave_spread,
         swing_m,
         refused,
+        steep_mips,
+        lean_removed: [0.0; 2],
     }
+}
+
+/// A mip's steepest slope (metres a metre): the slope of `amplitude_m · h` (second-order central differences, wrapping) that
+/// fewer than [`STEEP_SHARE`] of its texels pass; nought for a mip under two texels a side.
+fn steepest(h: &Img, amplitude_m: f64, texel_m: f64) -> f64 {
+    let side = h.side;
+    if side < 2 {
+        return 0.0;
+    }
+    let at = |x: usize, y: usize| f64::from(h.data[y * side + x]);
+    let mut slopes: Vec<f64> = Vec::with_capacity(side * side);
+    for y in 0..side {
+        for x in 0..side {
+            let col = (at((x + 1) % side, y) - at((x + side - 1) % side, y)) / (2.0 * texel_m);
+            let row = (at(x, (y + 1) % side) - at(x, (y + side - 1) % side)) / (2.0 * texel_m);
+            slopes.push(amplitude_m * col.hypot(row));
+        }
+    }
+    let k = (((1.0 - STEEP_SHARE) * slopes.len() as f64) as usize).min(slopes.len() - 1);
+    *slopes.select_nth_unstable_by(k, f64::total_cmp).1
 }
 
 /// The spread of a mip's detail over its parent: each texel less the parent texel that holds it.
@@ -340,6 +376,26 @@ mod tests {
         assert!((bx - 0.2).abs() < 0.01 && by.abs() < 0.01, "{bx} {by}");
         assert!(r > 0.99, "{r}");
         assert!((axes[0] / a - 1.0).abs() < 0.05, "{axes:?}");
+    }
+
+    #[test]
+    fn a_tilt_taken_off_leaves_the_metres_and_no_lean() {
+        let (h, mut n) = wave(64, 2.0, 0.05, 0.2);
+        let lean = fits(std::slice::from_ref(&h), std::slice::from_ref(&n), 2.0).lean;
+        crate::normal::untilt(&mut n, lean);
+        let (a, bx, by, _, _) = fit(&h, &n, 2.0 / 64.0);
+        assert!((a / 0.05 - 1.0).abs() < 0.01, "{a}");
+        assert!(bx.abs() < 1e-3 && by.abs() < 1e-3, "{bx} {by}");
+    }
+
+    #[test]
+    fn the_steepest_slope_is_the_waves() {
+        // `0.05 · h` over 2 m: the steepest slope is `0.05 · k / texel = 0.05 π` where sin(kx) and sin(2ky) are one.
+        let (h, _) = wave(64, 2.0, 0.05, 0.0);
+        let s = steepest(&h, 0.05, 2.0 / 64.0);
+        let law = 0.05 * std::f64::consts::PI;
+        assert!(s > 0.9 * law && s <= 1.0 * law, "{s} against {law}");
+        assert_eq!(steepest(&Img::new(1, 1), 0.05, 2.0), 0.0);
     }
 
     #[test]

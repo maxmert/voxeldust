@@ -849,6 +849,18 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     curves read at last; the walker's picture differs between logins (cause open) — pairs inside one login.
     ★ B186 (2026-11-04, "On by default"): CONTACT SHADOWS ON with the relief (+0.37 ms; the engine's march at its defaults
     an interim); `VD_CONTACT_SHADOWS=0` a run's control.
+    ★ B187 (2026-11-04, "Height-map self-shadows"): THREE DEFECTS CURED (the shaders read each slot's lattice words too early
+    since B183 — the walker's materials changed between logins, every textured picture since drawn with wrong words; the
+    relief's base maps never rebuilt; the shadow pass without rung 0's sink — the dips' speckle); the relief casts but its
+    centimetres show nothing (walker 74°, a plain at 12°); THE GROUND'S SMALL SHADOWS BY THE TEXTURES' OWN HEIGHT (the parallax
+    self-shadow, Tatarchuk 2006, on R0's confirmed height; no new data); B186's 3.7 % was the ruler ball's band.
+    ★ B188 (2026-11-04, "New library: tilt off + slopes"): the textures' own shadow shows only where the star grazes under ~8°
+    and costs 2.4–2.9 ms even where it shows nothing; THE HONEYCOMB at a low sun is each scan's normal map keeping its camera's
+    mean tilt (up to 12.6°), turned another way in every hex — ONE NEW LIBRARY: each scan's mean slope off its normals, each
+    mip's steepest slope of the confirmed height recorded (the march only where the field can rise over the star); price and
+    pairs again.
+    ★ B189 (2026-11-04, "On by default" / "Commit now"): `built21/` built — THE HONEYCOMB GONE (the scans' tilt off; 0.45 levels
+    at the walker); THE TEXTURES' OWN SHADOW ON BY DEFAULT (+2.55 ms at a 12° star, +3.46 ms at the walker); one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

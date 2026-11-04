@@ -4165,8 +4165,7 @@ pub(crate) fn sync_terrain(
             {
                 lane.release(realm, key);
                 drawn_stand_ins.remove(&(realm, key));
-                relief.bases.remove(&(realm, key));
-                relief.detail_slots.remove(&(realm, key));
+                relief.release(realm, key);
                 if let Some(drawn) = entities.remove(&(realm, key)) {
                     *released_count.entry(realm).or_default() += 1;
                     if let Some(entity) = drawn.entity {
@@ -4715,7 +4714,7 @@ pub(crate) fn sync_terrain(
         }
         // ★ THE RELIEF'S BASE MESH (R2): a rung-0 piece's drawn ground, held while the piece is.
         if let Some(base) = ready.base.clone() {
-            terrain.relief.bases.insert((realm, key), base);
+            terrain.relief.hold_base(realm, key, base);
         }
         // THE SHADOW LADDER: a drawn chunk from the coarse rung up asks for the coarse chunk that
         // holds it, which casts for it and for its neighbours; it casts nothing itself unless a
@@ -4749,10 +4748,9 @@ pub(crate) fn sync_terrain(
             .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
             .and_then(|map| terrain.detail.lease(map, ready.geometry.origin_m));
         let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
-        match detail_slot.filter(|_| key.rung == 0) {
-            Some(slot) => terrain.relief.detail_slots.insert((realm, key), slot),
-            None => terrain.relief.detail_slots.remove(&(realm, key)),
-        };
+        terrain
+            .relief
+            .set_detail_slot(realm, key, detail_slot.filter(|_| key.rung == 0));
         let part_of = |part: usize| {
             let piece = geometry_part(&ready.geometry, part, split_draws, thin);
             mesh_of(
@@ -5361,9 +5359,14 @@ pub(crate) fn sync_terrain(
                         material,
                     },
                 );
-        terrain
-            .relief
-            .update(frame, &mut commands, &mut meshes, (&gpu.device, &gpu.queue));
+        let star_disc = terrain.sun_disk.map_or(0.0, f64::from);
+        terrain.relief.update(
+            frame,
+            star_disc,
+            &mut commands,
+            &mut meshes,
+            (&gpu.device, &gpu.queue),
+        );
     }
     let mut ruler_now: Option<(DVec3, f64, u8, DevRuler)> = None;
     if let Some((realm, body, eye_body)) = under_eye.as_ref() {
