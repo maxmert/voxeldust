@@ -30,8 +30,10 @@ as raw files). The window's look decides; a pick that does not read well is repl
 **The first textured step (M1)** draws today's three paints — rock, soil, snow — with Rock Face 03, Dirt Aerial 02 and
 Snow 02; the others enter as the substance laws give their shares (L1–L2).
 
-**Noted for the second, far scale (M2):** Poly Haven's `rocky_terrain`, `rocky_terrain_02`, `rocky_terrain_03` (90 m aerial
-scans) and `snow_field_aerial` (80 m).
+**The second scale (built 2026-11-04, ruling B182):** each class's large-period aerial scan, imported as a variation at a
+neutral mean (`macro_rock` = Poly Haven `rocky_terrain`, 90 m; `macro_soil` = `dirt_aerial_03`, 25 m; `macro_snow` =
+`snow_field_aerial`, 80 m; all CC0, MD5-checked into the library), read as a LUMINANCE ratio so the law colours' hues stay the
+laws'. Still noted: `rocky_terrain_02` and `_03` (variants).
 
 **The buy list now:** glacier ice; salt crust if its stand-in fails the window's look. Each bought scan: a natural surface,
 seamless, 4K or more, the full PBR set, a licence for use outside its home engine (Fab Standard, the Unity Asset Store's EULA).

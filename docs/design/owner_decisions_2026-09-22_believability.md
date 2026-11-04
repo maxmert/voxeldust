@@ -4242,3 +4242,12 @@ law colours; 600 m +1.6 ms, the walker +0.8 ms):
    the exact sum, the same dominant material on 95 % of the land) until the exact water byte (B79 Q3) rides the next artifact
    change.
 
+## B182 — THE SECOND SCALE KEPT, TO BE MADE CHEAPER (2026-11-04)
+
+The surface design's second scale built (§6.3 item 10): each class's large-period aerial scan (rock 90 m, soil 25 m, snow
+80 m) multiplies its class's colour by its LUMINANCE's ratio to its own mean (the mean exact, the law colour's hue kept —
+MEASURED: a ratio by channel carried the rock scan's grass onto bare rock), hex-tiled like the near textures, its mips ending
+it far away on their own. Priced by the blink: +3.0 ms at 600 m and +2.0 ms at the walker on the capture (colour alone +2.3 /
++1.6 ms). **The owner: "Keep, then make it cheaper"** — committed as built; next its reads cut to the pixel's dominant
+class's scan, measured.
+

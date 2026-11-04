@@ -26,8 +26,8 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use vd_client::detail::{DetailMap, FINE_TEXELS, OWN_TEXELS};
 use vd_client::ground_lattice::{
-    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, kind_layers, last_visible_mip, paint_layers,
-    slot_words,
+    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, kind_layers, last_visible_mip, macro_layers,
+    paint_layers, slot_words,
 };
 use vd_client::substance::MATERIAL_TEXELS;
 use vd_terrain::substance::MATERIALS;
@@ -85,11 +85,13 @@ pub(crate) struct DetailArrays {
 }
 
 /// ★ THE LAYERS' WORDS every ground material carries ([`DetailAtlas::layer_words`]): the layers held and the paint's
-/// rock, soil and snow layers; and each material's layer by its kind (`kinds[k / 4][k % 4]`, −1: none).
+/// rock, soil and snow layers; each material's layer by its kind (`kinds[k / 4][k % 4]`, −1: none); and each material's
+/// second-scale layer (`vd_client::ground_lattice::macro_layers`, the same order, −1: none).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LayerWords {
     pub(crate) layers: Vec4,
     pub(crate) kinds: [Vec4; KIND_VEC4S],
+    pub(crate) macros: [Vec4; KIND_VEC4S],
 }
 
 /// ★ THE ATLAS AS THE MAIN WORLD HOLDS IT: its pages, the free slots (shared with every lease), the maps leased this
@@ -111,6 +113,7 @@ pub(crate) struct DetailAtlas {
     header: Vec<u32>,
     paint: [Option<u32>; 3],
     kinds: [Option<u32>; MATERIALS],
+    macros: [Option<u32>; MATERIALS],
     pub(crate) pending_words: Vec<(u32, Vec<u32>)>,
     lattice: Option<Buffer>,
 }
@@ -164,6 +167,7 @@ impl DetailAtlas {
             header: Vec::new(),
             paint: [None; 3],
             kinds: [None; MATERIALS],
+            macros: [None; MATERIALS],
             pending_words: Vec::new(),
             lattice: None,
         }
@@ -174,6 +178,7 @@ impl DetailAtlas {
     pub(crate) fn set_layers(&mut self, layers: &[Layer]) {
         self.paint = paint_layers(layers);
         self.kinds = kind_layers(layers);
+        self.macros = macro_layers(layers);
         self.periods = layers.iter().map(|l| l.real_size_m).collect();
         let last = |contrast: &[f64], floor: f64| {
             (last_visible_mip(contrast, floor, GROUND_MIPS) as f32).to_bits()
@@ -202,10 +207,15 @@ impl DetailAtlas {
     /// layers (−1 where the arrays hold none: that kind draws its paint's colour); and each material's layer by its kind.
     pub(crate) fn layer_words(&self) -> LayerWords {
         let at = |k: Option<u32>| k.map_or(-1.0, |i| i as f32);
-        let mut kinds = [Vec4::splat(-1.0); KIND_VEC4S];
-        for (k, layer) in self.kinds.iter().enumerate() {
-            kinds[k >> 2][k & 3] = at(*layer);
-        }
+        let table = |of: &[Option<u32>; MATERIALS]| {
+            let mut words = [Vec4::splat(-1.0); KIND_VEC4S];
+            for (k, layer) in of.iter().enumerate() {
+                words[k >> 2][k & 3] = at(*layer);
+            }
+            words
+        };
+        let kinds = table(&self.kinds);
+        let macros = table(&self.macros);
         LayerWords {
             layers: Vec4::new(
                 self.layers() as f32,
@@ -214,6 +224,7 @@ impl DetailAtlas {
                 at(self.paint[2]),
             ),
             kinds,
+            macros,
         }
     }
 
@@ -453,6 +464,10 @@ mod tests {
                 vd_client::substance::MATERIAL_STEP
             ),
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
+            format!(
+                "const MATERIAL_SNOW: u32 = {}u;",
+                vd_terrain::substance::Material::Snow as u32
+            ),
             format!(
                 "const DETAIL_QUANTUM: f32 = {}.0;",
                 vd_terrain::VERTEX_QUANTUM

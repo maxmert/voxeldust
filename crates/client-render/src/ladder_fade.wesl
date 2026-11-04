@@ -79,6 +79,8 @@ struct LadderFade {
     // ★ Each material's layer by its kind (`vd_client::ground_lattice::kind_layers`): kind `k` at `kinds[k / 4][k % 4]`, −1
     // none (it draws at its law colour).
     kinds: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
+    // ★ Each material's second-scale layer (`vd_client::ground_lattice::macro_layers`, the kinds' order, −1 none).
+    macros: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
 }
 
 // The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, four a `vec4`).
@@ -303,7 +305,8 @@ fn ground_near(layer: u32, dp: vec3<f32>, dq: vec3<f32>) -> f32 {
 // ★ ONE LAYER AT A PIXEL: the biplanar pair of the two body planes the normal `n` (body frame) leans on most, read while
 // the layer's colour shows (`ground_shown`); past that the layer reads as its mean, its slope nought, its roughness and
 // occlusion the last mip's; its normal and surface words only while its normals show.
-fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>) -> LayerRead {
+fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>,
+                colour_only: bool) -> LayerRead {
     let head = ground_lattice[layer];
     let mean = bitcast<vec3<f32>>(head.xyz);
     let period = bitcast<f32>(head.w);
@@ -312,7 +315,8 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y);
     let lod = ground_lod(period, dp, dq);
     let near = clamp(shown.x - lod, 0.0, 1.0);
-    let lit = clamp(shown.y - lod, 0.0, 1.0);
+    // The normals and the surface words while the light can show them; none for a colour-only read.
+    let lit = select(clamp(shown.y - lod, 0.0, 1.0), 0.0, colour_only);
     if near <= 0.0 {
         return out;
     }
@@ -466,6 +470,37 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWor
 fn kind_layer(kind: u32) -> i32 {
     let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
     return i32(fade.kinds[k >> 2u][k & 3u]);
+}
+
+// A material's second-scale layer (its class's large scan), or −1 where the arrays hold none.
+fn macro_layer(kind: u32) -> i32 {
+    let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
+    return i32(fade.macros[k >> 2u][k & 3u]);
+}
+
+// The snow's kind (`vd_terrain::substance::Material::Snow`).
+const MATERIAL_SNOW: u32 = 14u;
+
+// ★ THE SECOND SCALE'S READ (the surface design §6.3 item 10): a class's large scan at the pixel — its LUMINANCE's ratio
+// to its own mean, the same on every channel (one past its last shown mip; the import normalised its mean, so the class's
+// mean colour is kept) — the law colour's hue stays the law's: MEASURED 2026-11-04, a ratio by channel carried the aerial
+// scan's own grass green onto bare rock — and its slope.
+struct MacroRead {
+    ratio: vec3<f32>,
+    slope: vec3<f32>,
+}
+
+fn macro_read(layer: i32, share: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>) -> MacroRead {
+    // The bench's switch 32: the second scale not read.
+    if layer < 0 || share < SHARE_FLOOR || (u32(fade.surface.z) & 32u) != 0u {
+        return MacroRead(vec3<f32>(1.0), vec3<f32>(0.0));
+    }
+    // The bench's switch 64: the second scale's colour alone (no normal or surface reads).
+    let read = ground_layer(u32(layer), slot, at, dp, dq, up, (u32(fade.surface.z) & 64u) != 0u);
+    let mean = bitcast<vec3<f32>>(ground_lattice[u32(layer)].xyz);
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let ratio = 1.0 + dot(read.deviation, luma) / max(dot(mean, luma), 1.0e-3);
+    return MacroRead(vec3<f32>(ratio), read.slope);
 }
 
 // The extractor's quanta a cell (`vd_terrain::VERTEX_QUANTUM`): a vertex's place is its quanta past the halo's first
@@ -1157,40 +1192,51 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         var occlusion = 0.0;
         var diagnosis = vec3<f32>(0.0);
         let diagnose = (u32(fade.surface.z) & 8u) != 0u;
+        // Each class's colour apart — its law colour and its near texture — for the second scale to multiply.
+        let cover = 1.0 - rock - snow;
+        var rock_c = words.rock * rock;
+        var cover_c = words.cover * cover;
+        var snow_c = SNOW_ALBEDO * snow;
         // The rock, the cover and the snow in turn (their layers by the words, each read with its own index).
         if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up);
+            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up, false);
             if diagnose {
                 diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
-            shade.paint += shares.x * read.deviation;
+            rock_c += shares.x * read.deviation;
             slope += shares.x * read.slope;
             shade.textured += shares.x;
             shade.rough += shares.x * read.rough;
             occlusion += shares.x * read.occlusion;
         }
         if kinds.y >= 0 && shares.y >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up);
+            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up, false);
             if diagnose {
                 diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
-            shade.paint += shares.y * read.deviation;
+            cover_c += shares.y * read.deviation;
             slope += shares.y * read.slope;
             shade.textured += shares.y;
             shade.rough += shares.y * read.rough;
             occlusion += shares.y * read.occlusion;
         }
         if kinds.z >= 0 && shares.z >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up);
+            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up, false);
             if diagnose {
                 diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
-            shade.paint += shares.z * read.deviation;
+            snow_c += shares.z * read.deviation;
             slope += shares.z * read.slope;
             shade.textured += shares.z;
             shade.rough += shares.z * read.rough;
             occlusion += shares.z * read.occlusion;
         }
+        // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
+        let m_rock = macro_read(macro_layer(words.rock_kind), rock, slot, at, at_dx, at_dy, up);
+        let m_cover = macro_read(macro_layer(words.cover_kind), cover, slot, at, at_dx, at_dy, up);
+        let m_snow = macro_read(macro_layer(MATERIAL_SNOW), snow, slot, at, at_dx, at_dy, up);
+        shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
+        slope += rock * m_rock.slope + cover * m_cover.slope + snow * m_snow.slope;
         if shade.textured > 0.0 {
             shade.rough = shade.rough / shade.textured;
             shade.occlusion = mix(1.0, occlusion / shade.textured, shade.textured);

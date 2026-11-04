@@ -836,6 +836,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B181 (2026-11-04, the substances drawn from the node laws on both hosts): COMMITTED; ON BARE ROCK THE STRONGEST ROCK
     TEXTURED OVER THE WHOLE ROCK PART AT FULL CONTRAST (the mean the law colours') until the outcrop rule; the client's law water
     rebuilt from the discharge byte until the exact byte rides the next artifact change.
+    ★ B182 (2026-11-04): THE SECOND SCALE KEPT (each class's large aerial scan as a luminance ratio, the mean exact), then MADE
+    CHEAPER (the pixel's dominant class's scan alone, measured).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

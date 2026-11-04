@@ -15,6 +15,9 @@
     { "kind": "sand", "source": "polyhaven", "id": "aerial_beach_01", "real_size_m": 30.0, "target_albedo": [0.235, 0.198, 0.137] },
     { "kind": "salt", "source": "polyhaven", "id": "mud_cracked_dry_03", "real_size_m": 1.5, "target_albedo": [0.827, 0.785, 0.709] },
     { "kind": "snow", "source": "polyhaven", "id": "snow_02", "real_size_m": 2.0, "target_albedo": [0.949, 0.979, 0.981] },
-    { "kind": "regolith", "source": "polyhaven", "id": "moon_01", "real_size_m": 3.1, "target_albedo": [0.154, 0.135, 0.109] }
+    { "kind": "regolith", "source": "polyhaven", "id": "moon_01", "real_size_m": 3.1, "target_albedo": [0.154, 0.135, 0.109] },
+    { "kind": "macro_rock", "source": "polyhaven", "id": "rocky_terrain", "real_size_m": 90.0, "target_albedo": [0.5, 0.5, 0.5] },
+    { "kind": "macro_soil", "source": "polyhaven", "id": "dirt_aerial_03", "real_size_m": 25.0, "target_albedo": [0.5, 0.5, 0.5] },
+    { "kind": "macro_snow", "source": "polyhaven", "id": "snow_field_aerial", "real_size_m": 80.0, "target_albedo": [0.5, 0.5, 0.5] }
   ]
 }

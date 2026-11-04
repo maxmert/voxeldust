@@ -3569,3 +3569,10 @@ FIXED on the way: `chunks::the_floor_tints_the_sea_by_the_shaders_law` had gone 
 paints without re-running the client crate's tests); its depths restated. A PRE-EXISTING red: `vd-terrain`'s
 `fine::tile::tests::a_water_record_carries_its_planes_back…` (fine/ untouched by this work), registered for its own look. NEXT:
 the strongest rock at full contrast (B181 item 2), then the far shares per node, the four-tap blend, the second scale, C14.
+- 2026-11-04 — THE SECOND SCALE (B182): the strongest rock at full contrast committed (B181 item 2; rock-like at the walker,
+still smooth from 600 m: the near scans' 1.8–2.7 m periods fall under a pixel there); three aerial scans imported as variation
+layers (`macro_rock` 90 m, `macro_soil` 25 m, `macro_snow` 80 m; the library's `built19/`); the shader multiplies each class's
+colour by its scan's LUMINANCE ratio (a ratio by channel carried grass green onto bare rock — refuted) — stony structure from the
+air, boulder-scale variation on foot; switches 32 (off) and 64 (colour only). PRICED (blink): +3.0 ms at 600 m, +2.0 ms at the
+walker (colour only +2.3 / +1.6). The blink script's fold now skips a phase with no readings (a short warm-up crashed it and left
+its client running, losing the next run). NEXT: the dominant class's scan alone.

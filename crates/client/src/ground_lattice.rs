@@ -150,6 +150,37 @@ pub fn kind_layers(layers: &[Layer]) -> [Option<u32>; vd_terrain::substance::MAT
     vd_terrain::substance::Material::ALL.map(|m| layer_of(layers, m.kind_word()))
 }
 
+/// ★ THE SECOND SCALE (the surface design §6.3 item 10): each class's large-period aerial scan, imported as a variation
+/// whose mean is its own (`ground_materials.json`'s `macro_*` kinds) — the rock's (the rocks, the weathered face, the
+/// gravel), the soil's (the soils, the alluvium, the sand, the salt, the regolith) and the snow's (the snow, the glacier
+/// ice). The shader multiplies each class's colour by its scan's ratio to its own mean, so the mean stays the law colour;
+/// where the scan's mips end, the ratio is one.
+pub const MACRO_KINDS: [&str; 3] = ["macro_rock", "macro_soil", "macro_snow"];
+
+/// A material's second-scale class: 0 the rock's, 1 the soil's, 2 the snow's ([`MACRO_KINDS`]).
+#[must_use]
+pub fn macro_class(m: vd_terrain::substance::Material) -> usize {
+    use vd_terrain::substance::Material as M;
+    match m {
+        M::Basalt
+        | M::Granite
+        | M::Sandstone
+        | M::Limestone
+        | M::Shale
+        | M::WeatheredRockFace
+        | M::Gravel => 0,
+        M::Snow | M::GlacierIce => 2,
+        _ => 1,
+    }
+}
+
+/// Each material's second-scale layer (its class's scan), or none when the arrays hold none of that class.
+#[must_use]
+pub fn macro_layers(layers: &[Layer]) -> [Option<u32>; vd_terrain::substance::MATERIALS] {
+    let classes = MACRO_KINDS.map(|kind| layer_of(layers, kind));
+    vd_terrain::substance::Material::ALL.map(|m| classes[macro_class(m)])
+}
+
 /// The 32-bit words one plane's split takes.
 pub const PLANE_WORDS: usize = 4;
 /// The 32-bit words a piece's lattice takes for one material: its three planes.
@@ -181,6 +212,28 @@ mod tests {
             i64::from(sp.base[0]) + s[0].floor() as i64,
             i64::from(sp.base[1]) + s[1].floor() as i64,
         ]
+    }
+
+    #[test]
+    fn each_material_reads_its_classs_second_scale() {
+        use vd_terrain::substance::Material as M;
+        let layer = |kind: &str| Layer {
+            kind: kind.into(),
+            real_size_m: 90.0,
+            target_albedo: [0.5; 3],
+            colour_mip_levels: Vec::new(),
+            normal_mip_slope: Vec::new(),
+        };
+        let layers = [layer("granite"), layer("macro_soil"), layer("macro_rock")];
+        let macros = macro_layers(&layers);
+        assert_eq!(macros[M::Granite as usize], Some(2));
+        assert_eq!(macros[M::Gravel as usize], Some(2));
+        assert_eq!(macros[M::Soil as usize], Some(1));
+        assert_eq!(macros[M::Regolith as usize], Some(1));
+        assert_eq!(macros[M::Snow as usize], None, "no snow scan held");
+        assert_eq!(macro_class(M::GlacierIce), 2);
+        assert_eq!(macro_class(M::WeatheredRockFace), 0);
+        assert_eq!(macro_class(M::Salt), 1);
     }
 
     #[test]

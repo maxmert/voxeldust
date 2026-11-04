@@ -1292,6 +1292,10 @@ pub(crate) struct LadderFade {
     /// −1: none — that kind draws at its law colour): what the material words' kinds name.
     #[uniform(100)]
     kinds: [Vec4; detail::KIND_VEC4S],
+    /// ★ EACH MATERIAL'S SECOND-SCALE LAYER (`vd_client::ground_lattice::macro_layers`, the kinds' order, −1: none): its
+    /// class's large-period scan, whose ratio to its own mean multiplies the class's colour (the surface design §6.3 item 10).
+    #[uniform(100)]
+    macros: [Vec4; detail::KIND_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1378,6 +1382,7 @@ impl LadderFade {
             ),
             layers: words.layers,
             kinds: words.kinds,
+            macros: words.macros,
             table,
             detail_fine: arrays.fine,
             detail_own: arrays.own,
