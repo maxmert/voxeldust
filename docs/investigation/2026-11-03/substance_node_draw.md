@@ -179,7 +179,7 @@ walker 20.5 → 19.9 ms, 3.2 km 23.6 → 22.4 ms.
 - **Q2 — The playa is the closed basin's floor** (the pit and the flats that drain to it across flats; 0.58 % of the home
   land against L1a's 2.35 %). (a) RECOMMENDED: as built (local, and the floor the law names); (b) L1a's every flat whose
   water ends in a closed basin (needs chains of any length, which a client cannot hold).
-- **Q3 — The rock's texture contrast.** (a) RECOMMENDED as built: the strongest province rock textured over its share (half
+- **Q3 — RULED B181 item 2 ("Full contrast"): the strongest province rock is textured over the whole rock part at full contrast, the colour the province's law-colour mean.** The question as asked:  (a) RECOMMENDED as built: the strongest province rock textured over its share (half
   on the basement), the others at their law colours — the mean exact and the kind borders soft; (b) the strongest textured
   over the whole rock (full contrast, the others' colours under its pattern).
 - **Q4 — The stands.** The three requested stands lie in one rock-dominated belt; RECOMMENDED: add the soil plain of §5.2

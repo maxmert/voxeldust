@@ -12,7 +12,9 @@
 //!   before (`snow = (1 − slope_rock)·word`), on the node's gentle bare rock too, so the rock seen is
 //!   `slope_rock + (1 − slope_rock)·e·(1 − word)` — with `e` nought, today's paint exactly;
 //! - THE ROCK is the node's PROVINCE's rocks (the bed draw's expectation, until the outcrop rule C14): their mean law
-//!   colour, and the strongest of them textured over its share of the rock;
+//!   colour, and the strongest of them textured over THE WHOLE ROCK PART at its scan's full contrast (ruling B181 item 2;
+//!   its deviations average out, so the mean stays the province's) — `rock_share` is kept in the words, unread by the
+//!   shader since;
 //! - THE COVER is everything else the laws put there (the weathered face, a soil by its weathering, the playa's salt, the
 //!   regolith, the ice): its mean law colour, and the strongest textured over its share of the cover;
 //! - every kind not textured draws at its law colour, so the pixel's mean is the share-weighted law colours exactly and the

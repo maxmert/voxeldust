@@ -1143,10 +1143,12 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // The ground's own normal in the body's frame (the detail map's, filtered smooth): the projection's plane and the
         // tangent plane the texture is read on — on a hillside the hillside's, on a cliff a side plane.
         let up = local;
-        // The rock's and the cover's strongest kinds textured over their shares of the pixel, the snow over its own; every
+        // ★ THE STRONGEST ROCK OVER THE WHOLE ROCK PART (ruling B181 item 2): its pattern at its scan's full contrast, the
+        // colour still the province's law-colour mean (the texture's deviations average out) — until the outcrop rule
+        // (C14) gives each place one rock. The cover's strongest kind over its own share, the snow over its own; every
         // other kind is the base colour's untextured remainder, so the mean stays the share-weighted law colours. One
         // layer for both (today's paint never; a cover of the rock's own kind) is read once.
-        var shares = vec3<f32>(rock * words.rock_share, (1.0 - rock - snow) * words.cover_share, snow);
+        var shares = vec3<f32>(rock, (1.0 - rock - snow) * words.cover_share, snow);
         let kinds = vec3<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind), i32(fade.layers.w));
         if kinds.x == kinds.y {
             shares = vec3<f32>(shares.x + shares.y, 0.0, shares.z);
