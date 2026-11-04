@@ -3582,3 +3582,8 @@ mips 0–12) in the lattice's header (nine vec4s a layer now); the shader's `haz
 256 (no cut) and 512 (the transmittance as a grey — white near the eye, the law's 0.98 at 1 km). No saving at 600 m (the
 second scale's reads in clear air). FOUND: two identical logins differ by ~4 levels on textured ground (the reconstruction's
 jitter on fine texture) — the picture gates' tolerance owes it a look; some smoother patches at 600 m owe a look too.
+- 2026-11-04 (later) — THE SECOND SCALE KEEPS ITS THREE SCANS (B184): rock-only built and measured (+5.64 → +3.23 ms at
+600 m, +2.68 → +2.05 ms at the walker) but it changed the soil's look (53 % of the walker's pixels over 8 levels; plain soil
+slopes from 600 m); the soil's colour alone saved almost nothing (+5.34 / +2.54 ms). The owner kept the three scans; the cost
+reopens when the other materials are added. Not built: the dominant class's scan alone (one read a pixel, a possible seam
+where the class flips) — a candidate for that reopening.

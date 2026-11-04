@@ -4264,3 +4264,14 @@ fine texture (the picture gates' run-to-run tolerance must account for it). **Th
 only"** — the haze's cut committed; the soil's and the snow's second scales dropped (the soil's barely changed the soil plain,
 snow is rare), the rock's kept.
 
+## B184 — THE SECOND SCALE KEEPS ITS THREE SCANS; REOPENED WITH THE OTHER MATERIALS (2026-11-04)
+
+Amends B183's last item. The rock's scan alone was built and measured (folded blink, the capture's size: the textured
+ground +5.64 → +3.23 ms at 600 m, +2.68 → +2.05 ms at the walker; none +1.92 / +1.29 ms) — but B183's premise ("the soil's
+scan barely changed the soil plain") was WRONG at these stands: at the walker 53 % of the pixels moved by over 8 levels
+(two identical logins differ by ~4), and from 600 m the soil slopes went plain tan. The soil's scan read for its colour alone
+saved almost nothing (+5.34 / +2.54 ms: its price is its colour reads). **The owner on the pairs: "Let's keep 3 scans -
+better visually. But we should reopen the topic when we will add all other materials"** — the second scale stays as B182
+committed it (the rock's, the soil's and the snow's scans); the haze's cut stays; THE SECOND SCALE'S COST IS REOPENED WHEN
+THE OTHER MATERIALS ARE ADDED (the buy list, B178 Q7).
+
