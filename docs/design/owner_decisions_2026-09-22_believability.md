@@ -4251,3 +4251,16 @@ it far away on their own. Priced by the blink: +3.0 ms at 600 m and +2.0 ms at t
 +1.6 ms). **The owner: "Keep, then make it cheaper"** — committed as built; next its reads cut to the pixel's dominant
 class's scan, measured.
 
+## B183 — THE HAZE'S CUT KEPT; THE SECOND SCALE FOR ROCK ONLY (2026-11-04)
+
+The haze's cut built (B182's "make it cheaper", the owner's choice "Cut by the haze"): every ground texture is read only
+while its measured contrast at the pixel's mip, times the air's luminance transmittance from the eye, still reaches a
+display level — the sky's own terms and falloffs (`vd_client::sky::haze_words`), integrated in six steps over the part of
+the view inside the air's shell (held within 0.02 of a fine integration, from orbit too); the shader's transmittance
+verified against the law in a picture (≈ 1 near the eye). MEASURED at 600 m over the hills: no saving (+5.45 → +5.69 ms; its
+own ~0.2 ms) — the second scale's reads there stand in clear air (75–98 % of the light passes); it cuts in long hazy views.
+FOUND beside it: two identical logins of the textured ground differ by ~4 levels, a speckle of the reconstruction's jitter on
+fine texture (the picture gates' run-to-run tolerance must account for it). **The owner: "Keep it; second scale for rock
+only"** — the haze's cut committed; the soil's and the snow's second scales dropped (the soil's barely changed the soil plain,
+snow is rare), the rock's kept.
+

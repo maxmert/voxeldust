@@ -838,6 +838,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     rebuilt from the discharge byte until the exact byte rides the next artifact change.
     ★ B182 (2026-11-04): THE SECOND SCALE KEPT (each class's large aerial scan as a luminance ratio, the mean exact), then MADE
     CHEAPER (the pixel's dominant class's scan alone, measured).
+    ★ B183 (2026-11-04): THE HAZE'S CUT KEPT (a texture read only while its contrast × the air's transmittance from the eye
+    reaches a display level; no saving at 600 m in clear air, it cuts in long hazy views); THE SECOND SCALE FOR ROCK ONLY.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

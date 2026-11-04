@@ -81,7 +81,17 @@ struct LadderFade {
     kinds: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
     // ★ Each material's second-scale layer (`vd_client::ground_lattice::macro_layers`, the kinds' order, −1 none).
     macros: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
+    // ★ The realm's air for the haze's cut (`vd_client::sky::haze_words`; nought: no air).
+    air: array<vec4<f32>, HAZE_VEC4S>,
 }
+
+// The air's words (`vd_client::sky::HAZE_VEC4S`) and the steps the haze is integrated in (`vd_client::sky::HAZE_STEPS`).
+const HAZE_VEC4S: u32 = 7u;
+const HAZE_STEPS: u32 = 6u;
+// A layer's contrast curves in the lattice's header (`detail::CURVE_VEC4S`).
+const CURVE_VEC4S: u32 = 7u;
+// One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
+const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
 // The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, four a `vec4`).
 const MATERIAL_KIND_VEC4S: u32 = 5u;
@@ -302,11 +312,81 @@ fn ground_near(layer: u32, dp: vec3<f32>, dq: vec3<f32>) -> f32 {
     return clamp(ground_shown(layer).x - ground_lod(bitcast<f32>(ground_lattice[layer].w), dp, dq), 0.0, 1.0);
 }
 
+// ★ THE HAZE (the eye's rule with the air, ruling B182): the luminance transmittance from the eye (the render frame's
+// origin) to `point` through the realm's air around `centre` — the sky's own terms and falloffs, every term at its floor
+// value under the floor (B26), integrated in `HAZE_STEPS` midpoint steps over the part of the view inside the shell (an
+// eye in space enters it at the top); the twin is `vd_client::sky::haze_transmittance`, held within 0.02 of a fine
+// integration by its test. The geometry in units of the shell's radius, so the ray's test against it is exact in f32.
+fn haze_density(term: u32, r: f32) -> f32 {
+    let bottom = fade.air[0].x;
+    let top = fade.air[0].y;
+    if r > top {
+        return 0.0;
+    }
+    let h = max(r - bottom, 0.0);
+    let w = fade.air[1u + 2u * term];
+    let f = fade.air[2u + 2u * term];
+    if w.w < 0.5 {
+        return exp(-h / max(f.x, 1.0));
+    }
+    let p = 1.0 - h / (top - bottom);
+    return max(1.0 - abs(p - f.x) / (0.5 * f.y), 0.0);
+}
+
+fn haze_transmittance(point: vec3<f32>, centre: vec3<f32>) -> f32 {
+    let top = fade.air[0].y;
+    if top <= 0.0 {
+        return 1.0;
+    }
+    var enter = 0.0;
+    if length(centre) > top {
+        let c = centre / top;
+        let q = point / top;
+        let pp = dot(q, q);
+        let pc = dot(q, c);
+        let disc = pc * pc - pp * (dot(c, c) - 1.0);
+        if disc < 0.0 || pc <= 0.0 {
+            return 1.0;
+        }
+        enter = clamp((pc - sqrt(disc)) / pp, 0.0, 1.0);
+    }
+    if enter >= 1.0 {
+        return 1.0;
+    }
+    var tau = vec3<f32>(0.0);
+    for (var i = 0u; i < HAZE_STEPS; i++) {
+        let t = enter + (1.0 - enter) * (f32(i) + 0.5) / f32(HAZE_STEPS);
+        let r = length(point * t - centre);
+        tau += fade.air[1].xyz * haze_density(0u, r) + fade.air[3].xyz * haze_density(1u, r)
+            + fade.air[5].xyz * haze_density(2u, r);
+    }
+    let ds = length(point) * (1.0 - enter) / f32(HAZE_STEPS);
+    return dot(vec3<f32>(0.2126, 0.7152, 0.0722), exp(-tau * ds));
+}
+
+// A layer's measured contrast at the fractional mip `lod` (the import report's tables in the header, `detail.rs`'s
+// curves): x its colour's display levels, y its normals' slope spread — linear between the two mips around it.
+fn curve_word(base: u32, k: u32) -> f32 {
+    let v = ground_lattice[base + k / 4u];
+    return bitcast<f32>(v[k % 4u]);
+}
+
+fn ground_contrast(layer: u32, lod: f32) -> vec2<f32> {
+    let base = 2u * u32(fade.layers.x) + layer * CURVE_VEC4S;
+    let m = clamp(lod, 0.0, 12.0);
+    let i0 = u32(floor(m));
+    let i1 = min(i0 + 1u, 12u);
+    let f = m - floor(m);
+    let colour = mix(curve_word(base, i0), curve_word(base, i1), f);
+    let normal = mix(curve_word(base, 13u + i0), curve_word(base, 13u + i1), f);
+    return vec2<f32>(colour, normal);
+}
+
 // ★ ONE LAYER AT A PIXEL: the biplanar pair of the two body planes the normal `n` (body frame) leans on most, read while
 // the layer's colour shows (`ground_shown`); past that the layer reads as its mean, its slope nought, its roughness and
 // occlusion the last mip's; its normal and surface words only while its normals show.
 fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>,
-                colour_only: bool) -> LayerRead {
+                colour_only: bool, haze: f32) -> LayerRead {
     let head = ground_lattice[layer];
     let mean = bitcast<vec3<f32>>(head.xyz);
     let period = bitcast<f32>(head.w);
@@ -314,9 +394,16 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     let shown = ground_shown(layer);
     var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y);
     let lod = ground_lod(period, dp, dq);
-    let near = clamp(shown.x - lod, 0.0, 1.0);
+    var near = clamp(shown.x - lod, 0.0, 1.0);
     // The normals and the surface words while the light can show them; none for a colour-only read.
-    let lit = select(clamp(shown.y - lod, 0.0, 1.0), 0.0, colour_only);
+    var lit = select(clamp(shown.y - lod, 0.0, 1.0), 0.0, colour_only);
+    // ★ THE HAZE'S CUT (B182): the air passes `haze` of the ground's light to the eye, so the layer's contrast at this mip
+    // reaches the picture as that share of itself; read while it still makes a display level, fading over the last one.
+    if near > 0.0 && haze < 1.0 {
+        let contrast = ground_contrast(layer, lod) * haze;
+        near = min(near, clamp(contrast.x - 1.0, 0.0, 1.0));
+        lit = min(lit, clamp(contrast.y / SLOPE_ONE_LEVEL - 1.0, 0.0, 1.0));
+    }
     if near <= 0.0 {
         return out;
     }
@@ -490,13 +577,14 @@ struct MacroRead {
     slope: vec3<f32>,
 }
 
-fn macro_read(layer: i32, share: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>) -> MacroRead {
+fn macro_read(layer: i32, share: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>,
+              haze: f32) -> MacroRead {
     // The bench's switch 32: the second scale not read.
     if layer < 0 || share < SHARE_FLOOR || (u32(fade.surface.z) & 32u) != 0u {
         return MacroRead(vec3<f32>(1.0), vec3<f32>(0.0));
     }
     // The bench's switch 64: the second scale's colour alone (no normal or surface reads).
-    let read = ground_layer(u32(layer), slot, at, dp, dq, up, (u32(fade.surface.z) & 64u) != 0u);
+    let read = ground_layer(u32(layer), slot, at, dp, dq, up, (u32(fade.surface.z) & 64u) != 0u, haze);
     let mean = bitcast<vec3<f32>>(ground_lattice[u32(layer)].xyz);
     let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
     let ratio = 1.0 + dot(read.deviation, luma) / max(dot(mean, luma), 1.0e-3);
@@ -1175,6 +1263,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         let at = turn * (in.world_position.xyz - frame[3].xyz);
         let at_dx = turn * dp;
         let at_dy = turn * dq;
+        // The air's transmittance from the eye to this ground (the haze's cut). The bench's switch 256: no haze cut.
+        let haze = select(haze_transmittance(in.world_position.xyz, table.centre.xyz), 1.0,
+                          (u32(fade.surface.z) & 256u) != 0u);
         // The ground's own normal in the body's frame (the detail map's, filtered smooth): the projection's plane and the
         // tangent plane the texture is read on — on a hillside the hillside's, on a cliff a side plane.
         let up = local;
@@ -1199,7 +1290,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         var snow_c = SNOW_ALBEDO * snow;
         // The rock, the cover and the snow in turn (their layers by the words, each read with its own index).
         if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up, false);
+            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up, false, haze);
             if diagnose {
                 diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
@@ -1210,7 +1301,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             occlusion += shares.x * read.occlusion;
         }
         if kinds.y >= 0 && shares.y >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up, false);
+            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up, false, haze);
             if diagnose {
                 diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
@@ -1221,7 +1312,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             occlusion += shares.y * read.occlusion;
         }
         if kinds.z >= 0 && shares.z >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up, false);
+            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up, false, haze);
             if diagnose {
                 diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
             }
@@ -1232,9 +1323,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             occlusion += shares.z * read.occlusion;
         }
         // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
-        let m_rock = macro_read(macro_layer(words.rock_kind), rock, slot, at, at_dx, at_dy, up);
-        let m_cover = macro_read(macro_layer(words.cover_kind), cover, slot, at, at_dx, at_dy, up);
-        let m_snow = macro_read(macro_layer(MATERIAL_SNOW), snow, slot, at, at_dx, at_dy, up);
+        let m_rock = macro_read(macro_layer(words.rock_kind), rock, slot, at, at_dx, at_dy, up, haze);
+        let m_cover = macro_read(macro_layer(words.cover_kind), cover, slot, at, at_dx, at_dy, up, haze);
+        let m_snow = macro_read(macro_layer(MATERIAL_SNOW), snow, slot, at, at_dx, at_dy, up, haze);
         shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
         slope += rock * m_rock.slope + cover * m_cover.slope + snow * m_snow.slope;
         if shade.textured > 0.0 {
@@ -1249,6 +1340,11 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // texture's deviation.
         if diagnose {
             shade.paint = diagnosis;
+        }
+        // The bench's switch 512: the haze's transmittance itself, as a grey (one: none of the ground's light lost).
+        if (u32(fade.surface.z) & 512u) != 0u {
+            shade.paint = vec3<f32>(haze);
+            shade.textured = 0.0;
         }
     }
     @if(DETAIL_MAP)

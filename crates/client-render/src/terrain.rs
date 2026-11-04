@@ -2586,6 +2586,15 @@ impl Terrain {
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
         let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
+        // ★ THE REALM'S AIR for the haze's cut (B182): the sky's own terms from the realm's charter and radius (the relief
+        // only places the air under the floor, where every term holds its floor value; nought relief is that law here).
+        let air = self
+            .lane
+            .charter(realm)
+            .and_then(|charter| vd_client::sky::sky_terms(charter, body.radius_m(), 0.0))
+            .map_or([Vec4::ZERO; vd_client::sky::HAZE_VEC4S], |terms| {
+                vd_client::sky::haze_words(&terms).map(Vec4::from_array)
+            });
         self.materials
             .entry((realm, rung))
             .or_insert_with(|| {
@@ -2611,7 +2620,7 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
-                        (lattice.clone(), self.detail.layer_words()),
+                        (lattice.clone(), self.detail.layer_words(), air),
                     )
                     .with_census_step(self.config.census_control_rung == Some(rung)),
                 })
@@ -2665,7 +2674,11 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
-                        (lattice.clone(), self.detail.layer_words()),
+                        (
+                            lattice.clone(),
+                            self.detail.layer_words(),
+                            [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
+                        ),
                     )
                     .with_foam(foam)
                     .with_height(vd_client::top::height_on()),
@@ -2732,7 +2745,11 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
-                        (lattice.clone(), self.detail.layer_words()),
+                        (
+                            lattice.clone(),
+                            self.detail.layer_words(),
+                            [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
+                        ),
                     )
                     .into_light_caster(bound_m),
                 })

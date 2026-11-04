@@ -34,6 +34,10 @@ use vd_terrain::substance::MATERIALS;
 
 /// The ground materials' mips at 4K: 4 096 down to one texel.
 const GROUND_MIPS: usize = 13;
+/// The `vec4`s of a layer's contrast curves in the header (`ladder_fade.wesl`'s `ground_contrast`).
+pub(crate) const CURVE_VEC4S: usize = 7;
+/// An unmeasured mip's contrast: more than any haze can hide.
+const UNMEASURED: f64 = 1.0e6;
 
 use crate::terrain::Terrain;
 
@@ -195,7 +199,21 @@ impl DetailAtlas {
                 0,
             ]
         });
-        self.header = means.chain(shown).collect();
+        // ★ THE CONTRAST CURVES (the haze's cut, B182): each layer's measured colour levels at mips 0–12, then its normals'
+        // slope spread at mips 0–12, two words of padding — seven `vec4`s a layer; an unmeasured layer reads a contrast no
+        // haze can hide (its last shown mip still ends it).
+        let curve = |v: &[f64]| -> Vec<u32> {
+            (0..GROUND_MIPS)
+                .map(|m| (v.get(m).copied().unwrap_or(UNMEASURED) as f32).to_bits())
+                .collect()
+        };
+        let curves = layers.iter().flat_map(|l| {
+            let mut words = curve(&l.colour_mip_levels);
+            words.extend(curve(&l.normal_mip_slope));
+            words.extend([0, 0]);
+            words
+        });
+        self.header = means.chain(shown).chain(curves).collect();
     }
 
     /// The layers held (nought: the ground draws its paint untextured).
@@ -228,10 +246,11 @@ impl DetailAtlas {
         }
     }
 
-    /// The byte offset of a slot's block in the lattice buffer (past the header's two `vec4` a layer).
+    /// The byte offset of a slot's block in the lattice buffer (past the header's two `vec4` a layer and the curves'
+    /// seven).
     fn block_offset(&self, slot: u32) -> u64 {
         let layers = u64::from(self.layers());
-        16 * (2 * layers + u64::from(slot) * layers * 3)
+        16 * ((2 + CURVE_VEC4S as u64) * layers + u64::from(slot) * layers * 3)
     }
 
     /// ★ THE LATTICE BUFFER every ground material binds, made once with the first material (its header written then).
@@ -464,6 +483,13 @@ mod tests {
                 vd_client::substance::MATERIAL_STEP
             ),
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
+            format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
+            format!("const HAZE_VEC4S: u32 = {}u;", vd_client::sky::HAZE_VEC4S),
+            format!("const HAZE_STEPS: u32 = {}u;", vd_client::sky::HAZE_STEPS),
+            format!(
+                "const SLOPE_ONE_LEVEL: f32 = {};",
+                vd_client::ground_lattice::SLOPE_ONE_LEVEL as f32
+            ),
             format!(
                 "const MATERIAL_SNOW: u32 = {}u;",
                 vd_terrain::substance::Material::Snow as u32
@@ -561,11 +587,15 @@ mod tests {
             atlas.pending_words[1].1.len(),
             2 * vd_client::ground_lattice::LAYER_WORDS
         );
-        // The header is two vec4s a layer; slot b's block follows slot a's six.
+        // The header is nine vec4s a layer; slot b's block follows slot a's six.
         assert_eq!(
             atlas.block_offset(b.slot()),
-            16 * (4 + u64::from(b.slot()) * 6)
+            16 * (18 + u64::from(b.slot()) * 6)
         );
+        // The curves follow the two vec4s a layer: the rock's colour at mip 1, its unmeasured normals.
+        let curve0 = 4 * 4;
+        assert_eq!(f32::from_bits(atlas.header[curve0 + 1]), 2.0);
+        assert_eq!(f32::from_bits(atlas.header[curve0 + 13]), 1.0e6);
         assert_eq!(words_bytes(&[1, 2]), vec![1, 0, 0, 0, 2, 0, 0, 0]);
     }
 }

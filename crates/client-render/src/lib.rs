@@ -1296,6 +1296,10 @@ pub(crate) struct LadderFade {
     /// class's large-period scan, whose ratio to its own mean multiplies the class's colour (the surface design §6.3 item 10).
     #[uniform(100)]
     macros: [Vec4; detail::KIND_VEC4S],
+    /// ★ THE REALM'S AIR for the haze's cut (`vd_client::sky::haze_words`; nought: no air): a texture is read only while its
+    /// contrast at the pixel's mip times the air's transmittance from the eye reaches a display level (ruling B182).
+    #[uniform(100)]
+    air: [Vec4; vd_client::sky::HAZE_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1365,7 +1369,11 @@ impl LadderFade {
         cell_m: f64,
         table: Buffer,
         arrays: detail::DetailArrays,
-        (lattice, words): (Buffer, detail::LayerWords),
+        (lattice, words, air): (
+            Buffer,
+            detail::LayerWords,
+            [Vec4; vd_client::sky::HAZE_VEC4S],
+        ),
     ) -> LadderFade {
         let [material_a, material_b, material_c] = arrays.material;
         LadderFade {
@@ -1383,6 +1391,7 @@ impl LadderFade {
             layers: words.layers,
             kinds: words.kinds,
             macros: words.macros,
+            air,
             table,
             detail_fine: arrays.fine,
             detail_own: arrays.own,

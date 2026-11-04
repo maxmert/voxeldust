@@ -3576,3 +3576,9 @@ colour by its scan's LUMINANCE ratio (a ratio by channel carried grass green ont
 air, boulder-scale variation on foot; switches 32 (off) and 64 (colour only). PRICED (blink): +3.0 ms at 600 m, +2.0 ms at the
 walker (colour only +2.3 / +1.6). The blink script's fold now skips a phase with no readings (a short warm-up crashed it and left
 its client running, losing the next run). NEXT: the dominant class's scan alone.
+- 2026-11-04 (later) — THE HAZE'S CUT (B183): `vd_client::sky::haze_words` / `haze_transmittance` (the sky's terms, six steps
+inside the air's shell, a test against a fine integration); each layer's contrast curves (colour levels and normal slopes at
+mips 0–12) in the lattice's header (nine vec4s a layer now); the shader's `haze_transmittance` and `ground_contrast`; switches
+256 (no cut) and 512 (the transmittance as a grey — white near the eye, the law's 0.98 at 1 km). No saving at 600 m (the
+second scale's reads in clear air). FOUND: two identical logins differ by ~4 levels on textured ground (the reconstruction's
+jitter on fine texture) — the picture gates' tolerance owes it a look; some smoother patches at 600 m owe a look too.

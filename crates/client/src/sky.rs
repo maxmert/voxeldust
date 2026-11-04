@@ -293,8 +293,163 @@ pub fn shell_angle(top_radius_m: f64, distance_m: f64) -> f64 {
     top_radius_m / distance_m
 }
 
+/// ★ THE HAZE'S WORDS (the eye's rule with the air, ruling B27; the second scale made cheaper, B182): the air the sky's
+/// tables are built from, for the ground's shader to integrate along a view — the floor's and the top's radius, then
+/// each term's extinction (its scattering and absorption, per metre at its density's peak, linear RGB) with its falloff:
+/// `[r, g, b, 0]` and `[scale height m, 0, 0, 0]` for an exponential, `[r, g, b, 1]` and `[centre, width, 0, 0]` (in the
+/// shell's `p`, one at the floor) for a layer. Under the floor every term holds its floor value (ruling B26). The shader
+/// reads a texture only while its contrast at the pixel's mip, times the air's transmittance from the eye, still reaches
+/// one display level ([`haze_transmittance`] is its twin).
+pub const HAZE_VEC4S: usize = 7;
+
+/// The haze's words of a body's air (nought: no air, the transmittance one).
+#[must_use]
+pub fn haze_words(terms: &SkyTerms) -> [[f32; 4]; HAZE_VEC4S] {
+    let shell = terms.top_radius_m - terms.bottom_radius_m;
+    let mut words = [[0.0f32; 4]; HAZE_VEC4S];
+    words[0] = [
+        terms.bottom_radius_m as f32,
+        terms.top_radius_m as f32,
+        0.0,
+        0.0,
+    ];
+    let none = Term {
+        scattering_per_m: [0.0; 3],
+        absorption_per_m: [0.0; 3],
+        falloff: Falloff::Exponential { scale_share: 1.0 },
+        phase: Phase::Isotropic,
+    };
+    for (k, term) in [terms.rayleigh, terms.mie, terms.ozone.unwrap_or(none)]
+        .iter()
+        .enumerate()
+    {
+        let e = [0, 1, 2].map(|c| (term.scattering_per_m[c] + term.absorption_per_m[c]) as f32);
+        let (kind, a, b) = match term.falloff {
+            Falloff::Exponential { scale_share } => (0.0, (scale_share * shell) as f32, 0.0),
+            Falloff::Tent { center, width } => (1.0, center as f32, width as f32),
+        };
+        words[1 + 2 * k] = [e[0], e[1], e[2], kind];
+        words[2 + 2 * k] = [a, b, 0.0, 0.0];
+    }
+    words
+}
+
+/// A term's density at the radius `r` (m from the centre) by the engine's own falloffs, its floor value under the floor
+/// and nought over the top.
+fn haze_density(words: &[[f32; 4]; HAZE_VEC4S], term: usize, r: f64) -> f64 {
+    let (bottom, top) = (f64::from(words[0][0]), f64::from(words[0][1]));
+    if r > top {
+        return 0.0;
+    }
+    let h = (r - bottom).max(0.0);
+    let (w, f) = (words[1 + 2 * term], words[2 + 2 * term]);
+    if w[3] < 0.5 {
+        return (-h / f64::from(f[0]).max(1.0)).exp();
+    }
+    let p = 1.0 - h / (top - bottom);
+    (1.0 - (p - f64::from(f[0])).abs() / (0.5 * f64::from(f[1]))).max(0.0)
+}
+
+/// The luminance transmittance from the eye (at the origin) to `point` through the air around `centre` (both metres,
+/// one frame), by `steps` midpoint samples over the part of the view inside the air's shell (an eye in space enters it at
+/// the shell's top: the samples never fall in the empty space before it) — the shader's own integration ([`HAZE_STEPS`]
+/// there); one with no air or a view that misses the shell.
+#[must_use]
+pub fn haze_transmittance(
+    words: &[[f32; 4]; HAZE_VEC4S],
+    centre: [f64; 3],
+    point: [f64; 3],
+    steps: u32,
+) -> f64 {
+    if words[0][1] <= 0.0 {
+        return 1.0;
+    }
+    let d = (point[0] * point[0] + point[1] * point[1] + point[2] * point[2]).sqrt();
+    let enter = haze_entry(words, centre, point);
+    if enter >= 1.0 {
+        return 1.0;
+    }
+    let mut tau = [0.0f64; 3];
+    for i in 0..steps {
+        let t = enter + (1.0 - enter) * (f64::from(i) + 0.5) / f64::from(steps);
+        let r = (0..3)
+            .map(|c| (point[c] * t - centre[c]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        for term in 0..3 {
+            let rho = haze_density(words, term, r);
+            for (c, t) in tau.iter_mut().enumerate() {
+                *t += f64::from(words[1 + 2 * term][c]) * rho;
+            }
+        }
+    }
+    let luma = [0.2126, 0.7152, 0.0722];
+    let ds = d * (1.0 - enter) / f64::from(steps);
+    (0..3).map(|c| luma[c] * (-tau[c] * ds).exp()).sum()
+}
+
+/// Where the view from the eye (the origin) to `point` enters the air's shell, as a share of the view: nought for an
+/// eye inside it, one for a view that misses it (the ray `t·point` against the shell's top sphere).
+fn haze_entry(words: &[[f32; 4]; HAZE_VEC4S], centre: [f64; 3], point: [f64; 3]) -> f64 {
+    let top = f64::from(words[0][1]);
+    let cc = centre.iter().map(|c| c * c).sum::<f64>();
+    if cc <= top * top {
+        return 0.0;
+    }
+    let pp = point.iter().map(|c| c * c).sum::<f64>();
+    let pc = (0..3).map(|c| point[c] * centre[c]).sum::<f64>();
+    let disc = pc * pc - pp * (cc - top * top);
+    if disc < 0.0 || pc <= 0.0 {
+        return 1.0;
+    }
+    ((pc - disc.sqrt()) / pp).clamp(0.0, 1.0)
+}
+
+/// The steps the ground's shader integrates the haze in.
+pub const HAZE_STEPS: u32 = 6;
+
 #[cfg(test)]
 mod tests {
+
+    /// ★ THE HAZE IN SIX STEPS: the shader's integration against a fine one on the home planet's air — a walker's view
+    /// along the ground, a hillside seen from 600 m, the ground from orbit — within 0.02 of the luminance transmittance;
+    /// no air, one.
+    #[test]
+    fn the_haze_in_six_steps_holds_the_fine_integration() {
+        let terms = sky_terms(&earth_like(), R_M, RELIEF_M).expect("an airy charter");
+        let words = haze_words(&terms);
+        let r = terms.bottom_radius_m;
+        for (eye_h, point, label) in [
+            (2.0, [0.0, -2.0, 50_000.0], "walker, 50 km along the ground"),
+            (600.0, [0.0, -600.0, 5_000.0], "600 m, a slope 5 km off"),
+            (400_000.0, [0.0, -400_000.0, 0.0], "orbit, straight down"),
+        ] {
+            let centre = [0.0, -(r + eye_h), 0.0];
+            let six = haze_transmittance(&words, centre, point, HAZE_STEPS);
+            let fine = haze_transmittance(&words, centre, point, 2_000);
+            assert!((six - fine).abs() < 0.02, "{label}: {six} against {fine}");
+            assert!(fine > 0.0 && fine < 1.0, "{label}: {fine}");
+        }
+        let none = [[0.0f32; 4]; HAZE_VEC4S];
+        assert_eq!(
+            haze_transmittance(&none, [0.0; 3], [0.0, 0.0, 1.0], HAZE_STEPS),
+            1.0
+        );
+        // Under the floor a term holds its floor value; over the top, none.
+        assert_eq!(
+            haze_density(&words, 0, r - 500.0),
+            haze_density(&words, 0, r)
+        );
+        assert_eq!(haze_density(&words, 0, terms.top_radius_m + 1.0), 0.0);
+        // A view from space that misses the shell crosses no air.
+        let far = [0.0, -(r + 400_000.0), 0.0];
+        assert_eq!(haze_entry(&words, far, [0.0, 0.0, 1.0e6]), 1.0);
+        assert_eq!(
+            haze_transmittance(&words, far, [0.0, 0.0, 1.0e6], HAZE_STEPS),
+            1.0
+        );
+        assert_eq!(haze_entry(&words, far, [0.0, 400_000.0, 0.0]), 1.0);
+    }
     use super::*;
     use vd_core::stellar::{AU_M, R_SUN_M, scale_height_m};
 

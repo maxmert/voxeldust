@@ -42,7 +42,8 @@ const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// ★ THE PARTS' PRICE (a bench switch, never the product's): bits that leave a part of the textured read out, so the GPU
 /// clock prices each — 1 the normal and surface arrays, 2 the second plane, 4 every hex tap but the heaviest; 8 the
 /// diagnosis (red the layers' near share, green the textured share, blue ten times the texture's deviation); 32 the second
-/// scale not read; and 128 THE
+/// scale not read; 64 the second scale's colour alone; 256 no haze cut (every layer read to its last shown mip); 512 the
+/// haze's transmittance painted as a grey (one: none of the ground's light lost); and 128 THE
 /// BLINK — the textured ground on for four seconds and off for four, so its price is read inside one login: MEASURED
 /// (2026-11-03) the pass times fall for about a minute after a login while the ground is thinned (B127), so readings are
 /// taken after it settles and folded on the period, never split by their thirds.
