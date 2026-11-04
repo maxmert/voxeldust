@@ -32,6 +32,7 @@ struct LadderFade {
     // The ground materials' words and layers (`ladder_fade.wesl`); not read here.
     surface: vec4<f32>,
     layers: vec4<f32>,
+    kinds: array<vec4<f32>, 5>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;

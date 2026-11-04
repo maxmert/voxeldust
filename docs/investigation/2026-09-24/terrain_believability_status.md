@@ -3559,3 +3559,13 @@ IMPORTED at their law colours (`crates/surface-import/ground_materials.json`, th
 13–34 % of its scan's contrast, salt 41–75 %, by the non-clipping remap); the near-eye relief's design (`near_eye_displacement_
 design.md` rev 1) ruled. NEXT (the owner: "Node laws on both hosts first"): the bench's node laws into the generator crate, the
 client drawing every kind from the 8 km rows it holds, blended between nodes; then the shard's surface plane; the relief beside.
+- 2026-11-04 — THE SUBSTANCES DRAWN FROM THE NODE LAWS ON BOTH HOSTS (B180's "node laws on both hosts first"; ruling B181).
+`vd_terrain::substance` (the bench's node laws in the fenced float, 13 tests, the bench switched to it — the census unchanged but
+the erodibility's rise, B180 item 1, and the playa as the closed basin's floor only, 2.35 → 0.58 % of the home land); the client's
+per-piece material grid (18 × 18 a piece, bilinear between nodes, the remainder at its law colours, at most three textured kinds a
+pixel); switch 16 of `VD_SURFACE_PARTS_OFF` draws today's paint. MEASURED: the three belt stands read BARE ROCK by the laws (grey
+basement); a soil plain (account 1003) reddish-brown; 600 m +1.6 ms, walker +0.8 ms (blink, both clients in one session).
+FIXED on the way: `chunks::the_floor_tints_the_sea_by_the_shaders_law` had gone red with the law colours (a6858a7 changed the
+paints without re-running the client crate's tests); its depths restated. A PRE-EXISTING red: `vd-terrain`'s
+`fine::tile::tests::a_water_record_carries_its_planes_back…` (fine/ untouched by this work), registered for its own look. NEXT:
+the strongest rock at full contrast (B181 item 2), then the far shares per node, the four-tap blend, the second scale, C14.

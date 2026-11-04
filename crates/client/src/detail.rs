@@ -94,19 +94,25 @@ pub enum FineGround {
 }
 
 /// ★ A PIECE'S DETAIL MAP: the fine level's `FINE_TEXELS²` texels and the own level's `OWN_TEXELS²`, each in rows (the
-/// face's second axis outer, its first fastest), and the ground its fine level stood on.
+/// face's second axis outer, its first fastest), the ground its fine level stood on, and ★ THE MATERIAL WORDS
+/// (`crate::substance::material_map`, the node laws' shares on the piece's coarser grid).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetailMap {
     pub fine: Vec<[u8; 4]>,
     pub own: Vec<[u8; 4]>,
     pub fine_ground: FineGround,
+    pub material: crate::substance::MaterialMap,
 }
 
 impl DetailMap {
     /// The bytes the map uploads.
     #[must_use]
     pub fn bytes(&self) -> usize {
-        4 * (self.fine.len() + self.own.len())
+        4 * (self.fine.len()
+            + self.own.len()
+            + self.material.a.len()
+            + self.material.b.len()
+            + self.material.c.len())
     }
 }
 
@@ -294,12 +300,14 @@ pub fn fine_ground_of(
 /// ([`fine_ground_of`]) — on that view where it holds every column the level reads, else on the next coarser view (a
 /// column past the finer pieces' own, on a tile not here), else the own level spread over it. ★ RUNG NOUGHT has no finer
 /// rung: its fine level is its own level spread (the textured ground, the surface design §6.3 — every ground piece carries
-/// a map, so its slot and the materials' lattice reach the ground at a walker's feet on the one path). `None` where the own
-/// level's columns are not held.
+/// a map, so its slot and the materials' lattice reach the ground at a walker's feet on the one path). The material words
+/// are the node laws' on the rows the view holds (`crate::substance::material_map`, the realm's nodes kept in `book`).
+/// `None` where the own level's columns are not held.
 #[must_use]
 pub fn detail_map(
     body: &BodyDefinition,
     artifact: Option<&ArtifactCache>,
+    (realm, book): (RealmId, &crate::substance::NodeBook),
     (face, rung, x, y): (Face, u8, i32, i32),
     start: FineGround,
 ) -> Option<DetailMap> {
@@ -319,11 +327,13 @@ pub fn detail_map(
         &own_points,
     );
     let own = level_texels(&own_points, OWN_TEXELS, &own_rivers);
+    let material = crate::substance::material_map(body, artifact, realm, book, (face, rung, x, y));
     let Some(finer) = rung.checked_sub(1) else {
         return Some(DetailMap {
             fine: spread_own(&own),
             own,
             fine_ground: FineGround::Own,
+            material,
         });
     };
     let coarse = artifact.map(ArtifactCache::coarse_view);
@@ -357,6 +367,7 @@ pub fn detail_map(
         fine,
         own,
         fine_ground,
+        material,
     })
 }
 
@@ -375,6 +386,9 @@ type DetailStore = (BTreeMap<DetailId, Arc<DetailMap>>, VecDeque<DetailId>);
 #[derive(Debug, Default)]
 pub struct DetailCache {
     store: Mutex<DetailStore>,
+    /// ★ AND THE NODES the material words read (`crate::substance::NodeBook`), per realm and artifact digest, with each
+    /// realm's words.
+    nodes: crate::substance::NodeBook,
 }
 
 impl DetailCache {
@@ -403,6 +417,7 @@ impl DetailCache {
         let map = Arc::new(detail_map(
             body,
             artifact,
+            (realm, &self.nodes),
             (key.face, key.rung, key.x, key.y),
             start,
         )?);
@@ -418,11 +433,18 @@ impl DetailCache {
         Some(map)
     }
 
-    /// Forget a realm's maps.
+    /// Forget a realm's maps, its nodes and its words.
     pub fn forget(&self, realm: RealmId) {
         let mut store = self.lock();
         store.0.retain(|id, _| id.0 != realm);
         store.1.retain(|id| id.0 != realm);
+        self.nodes.forget(realm);
+    }
+
+    /// ★ THE NODES the material words read, and each realm's words (`crate::substance::NodeBook`).
+    #[must_use]
+    pub fn nodes(&self) -> &crate::substance::NodeBook {
+        &self.nodes
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, DetailStore> {
@@ -435,6 +457,14 @@ impl DetailCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn realm() -> RealmId {
+        RealmId::Planet(3)
+    }
+
+    fn book() -> crate::substance::NodeBook {
+        crate::substance::NodeBook::default()
+    }
 
     #[test]
     fn a_texel_holds_its_normal_within_its_step_and_its_river_share() {
@@ -517,7 +547,14 @@ mod tests {
         let body = vd_terrain::home::home_planet();
         let (rung, x, y) = (6u8, 40, 21);
         let map = |x: i32| {
-            detail_map(&body, None, (Face::PosY, rung, x, y), FineGround::Whole).expect("a map")
+            detail_map(
+                &body,
+                None,
+                (realm(), &book()),
+                (Face::PosY, rung, x, y),
+                FineGround::Whole,
+            )
+            .expect("a map")
         };
         let (left, right) = (map(x), map(x + 1));
         assert_eq!(left.fine.len(), FINE_TEXELS * FINE_TEXELS);
@@ -547,8 +584,14 @@ mod tests {
         // The ground has relief: not every normal is the same.
         assert!(left.fine.iter().any(|t| *t != left.fine[0]));
         // ★ Rung nought: its own level, spread over its fine level (no finer rung).
-        let nought = detail_map(&body, None, (Face::PosY, 0, x, y), FineGround::Whole)
-            .expect("a map at rung nought");
+        let nought = detail_map(
+            &body,
+            None,
+            (realm(), &book()),
+            (Face::PosY, 0, x, y),
+            FineGround::Whole,
+        )
+        .expect("a map at rung nought");
         assert_eq!(nought.fine_ground, FineGround::Own);
         assert_eq!(nought.fine, spread_own(&nought.own));
     }
@@ -621,10 +664,13 @@ mod tests {
             )
             .expect("a map");
         assert!(Arc::ptr_eq(&first, &stacked));
+        let material = crate::substance::MATERIAL_TEXELS * crate::substance::MATERIAL_TEXELS;
         assert_eq!(
             first.bytes(),
-            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS)
+            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS + 3 * material)
         );
+        // No artifact: today's paint on every material texel.
+        assert_eq!(first.material, crate::substance::MaterialMap::today());
         cache.forget(realm);
         let again = cache
             .map(realm, &body, None, key, FineGround::Whole)

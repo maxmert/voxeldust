@@ -3872,6 +3872,18 @@ impl ChunkLane {
             Some(line) => self.snow_lines.insert(realm, line),
             None => self.snow_lines.remove(&realm),
         };
+        // ★ THE SUBSTANCE LAWS' WORDS (the node laws on both hosts, `crate::substance`): the charter's air and the landscape's
+        // time — the body's age, ruling B179 Q1's named interim (the census's one system age, `HOME_SYSTEM_AGE_YR`) — stated
+        // again with every change of the cache, since a dropped piece set forgets them with its nodes.
+        if let Some(charter) = self.charters.get(&realm) {
+            self.parents.details().nodes().set_words(
+                realm,
+                vd_terrain::substance::SubstanceWords {
+                    has_air: crate::surface::charter_words(charter).has_air(),
+                    age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                },
+            );
+        }
         let held = Arc::new(cache.clone());
         self.parents.set_newest(realm, Arc::clone(&held));
         self.artifacts.insert(realm, held);
@@ -4829,8 +4841,20 @@ mod tests {
         assert_eq!(lane.snow_line(realm), None, "a new head, not whole");
         lane.state_artifact(realm, &tiny_cache(realm, 1, Some(six_blocks())));
         assert_eq!(lane.snow_line(realm).map(|l| l[3]), Some(1.0));
+        // ★ The substance laws' words ride the same statement: the charter's air and the census's age.
+        assert_eq!(
+            lane.parents().details().nodes().words(realm),
+            Some(vd_terrain::substance::SubstanceWords {
+                has_air: true,
+                age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+            })
+        );
         lane.forget(realm);
         assert_eq!(lane.snow_line(realm), None, "forgotten with the realm");
+        assert_eq!(lane.parents().details().nodes().words(realm), None);
+        // An artifact for a realm with no charter states no words.
+        lane.state_artifact(realm, &tiny_cache(realm, 0, None));
+        assert_eq!(lane.parents().details().nodes().words(realm), None);
         // The home planet's own charter states no water: no snow.
         let mut dry = self::lane();
         dry.state_surface(realm, &surface(77), Some(&charter()), &look());
@@ -5254,9 +5278,9 @@ mod tests {
         );
     }
 
-    /// ★ THE FLOOR TINTS THE SEA BY THE SHADER'S LAW: over soil the sheet draws as the deep sea from about 115 m, over rock
-    /// from about 223 m, over snow (the realm's line under the floor) from about 281 m — and never where the waves still
-    /// feel the floor.
+    /// ★ THE FLOOR TINTS THE SEA BY THE SHADER'S LAW: under the law colours (ruling B180 item 2) over soil the sheet draws as
+    /// the deep sea from about 98 m, over rock from about 183 m, over snow (the realm's line under the floor) from about
+    /// 285 m — and never where the waves still feel the floor.
     #[test]
     fn the_floor_tints_the_sea_by_the_shaders_law() {
         let one = |depth: f32, rock: u8, snow: Option<[f32; 4]>, wind: f32| {
@@ -5276,16 +5300,16 @@ mod tests {
         };
         let snowy = Some([-1.0e6, 0.0, 0.0, 1.0]);
         assert!(
-            !one(105.0, 0, None, 5.0) & one(125.0, 0, None, 5.0),
-            "soil: about 115 m"
+            !one(90.0, 0, None, 5.0) & one(105.0, 0, None, 5.0),
+            "soil: about 98 m"
         );
         assert!(
-            !one(215.0, 255, None, 5.0) & one(230.0, 255, None, 5.0),
-            "rock: about 223 m"
+            !one(175.0, 255, None, 5.0) & one(190.0, 255, None, 5.0),
+            "rock: about 183 m"
         );
         assert!(
-            !one(275.0, 0, snowy, 5.0) & one(290.0, 0, snowy, 5.0),
-            "snow: about 281 m"
+            !one(280.0, 0, snowy, 5.0) & one(292.0, 0, snowy, 5.0),
+            "snow: about 285 m"
         );
         assert!(
             !one(1_000.0, 0, None, 40.0),

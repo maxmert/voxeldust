@@ -128,13 +128,26 @@ pub fn sidecar_layers(json: &str) -> Result<Vec<Layer>, String> {
 }
 
 /// ★ TODAY'S PAINT'S THREE KINDS (B75's first surface look: rock on steep ground, snow by the climate, soil the rest)
-/// named by the layers' kind words — the interim until the material map (the surface design §6.2) names a kind per texel.
+/// named by the layers' kind words — where no node's words are held (`crate::substance::TODAY`), and the snow's always.
 pub const PAINT_KINDS: [&str; 3] = ["weathered_rock_face", "soil", "snow"];
+
+/// The layer of a kind word, or none when the arrays hold no layer of that kind.
+fn layer_of(layers: &[Layer], kind: &str) -> Option<u32> {
+    layers.iter().position(|l| l.kind == kind).map(|i| i as u32)
+}
 
 /// Each paint kind's layer (rock, soil, snow), or none when the arrays hold no layer of that kind.
 #[must_use]
 pub fn paint_layers(layers: &[Layer]) -> [Option<u32>; 3] {
-    PAINT_KINDS.map(|kind| layers.iter().position(|l| l.kind == kind).map(|i| i as u32))
+    PAINT_KINDS.map(|kind| layer_of(layers, kind))
+}
+
+/// ★ EACH MATERIAL'S LAYER by its kind word (`vd_terrain::substance::Material::kind_word`, the sidecar's `kind`): the
+/// texel's kind ids name a material, the shader finds its layer here; none where the arrays hold no layer of it (it draws
+/// at its law colour).
+#[must_use]
+pub fn kind_layers(layers: &[Layer]) -> [Option<u32>; vd_terrain::substance::MATERIALS] {
+    vd_terrain::substance::Material::ALL.map(|m| layer_of(layers, m.kind_word()))
 }
 
 /// The 32-bit words one plane's split takes.
@@ -254,6 +267,16 @@ mod tests {
         assert_eq!(layers[0].real_size_m, 2.7);
         assert_eq!(layers[1].target_albedo, [0.85, 0.87, 0.9]);
         assert_eq!(paint_layers(&layers), [Some(0), None, Some(1)]);
+        let kinds = kind_layers(&layers);
+        assert_eq!(
+            kinds[vd_terrain::substance::Material::WeatheredRockFace.index()],
+            Some(0)
+        );
+        assert_eq!(
+            kinds[vd_terrain::substance::Material::Snow.index()],
+            Some(1)
+        );
+        assert_eq!(kinds.iter().flatten().count(), 2);
         assert!(sidecar_layers("{").is_err());
     }
 

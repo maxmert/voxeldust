@@ -26,8 +26,11 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use vd_client::detail::{DetailMap, FINE_TEXELS, OWN_TEXELS};
 use vd_client::ground_lattice::{
-    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, last_visible_mip, paint_layers, slot_words,
+    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, kind_layers, last_visible_mip, paint_layers,
+    slot_words,
 };
+use vd_client::substance::MATERIAL_TEXELS;
+use vd_terrain::substance::MATERIALS;
 
 /// The ground materials' mips at 4K: 4 096 down to one texel.
 const GROUND_MIPS: usize = 13;
@@ -42,6 +45,10 @@ pub(crate) const SLOTS_PER_PAGE: u32 = SLOTS_ROW * SLOTS_ROW;
 pub(crate) const FINE_PAGE: u32 = SLOTS_ROW * FINE_TEXELS as u32;
 /// The own array's page side, in texels.
 pub(crate) const OWN_PAGE: u32 = SLOTS_ROW * OWN_TEXELS as u32;
+/// ★ The material words' page side, in texels (`vd_client::substance::MATERIAL_TEXELS` a slot).
+pub(crate) const MATERIAL_PAGE: u32 = SLOTS_ROW * MATERIAL_TEXELS as u32;
+/// The `vec4`s the kinds' layers take in the material's uniform: four kinds a `vec4`.
+pub(crate) const KIND_VEC4S: usize = MATERIALS.div_ceil(4);
 /// ★ THE PAGES HELD by default (`TerrainConfig::detail_pages`): 96 pages, 6 144 slots — MEASURED 2 550 maps at the
 /// walker's stand — and 480 MB of the card's memory (64 KB and 16 KB a slot), against the 1.9 GB of vertices the
 /// coarser geometry no longer holds.
@@ -63,6 +70,27 @@ pub(crate) fn slot_origin(slot: u32, texels: u32) -> (u32, u32, u32) {
 const FINE_ARRAY: Handle<Image> = bevy::asset::uuid_handle!("429fd500-1459-42cd-8839-3e473cae98a2");
 /// The own array's asset.
 const OWN_ARRAY: Handle<Image> = bevy::asset::uuid_handle!("3f29b755-1240-4023-b72a-ebe59c6b54ec");
+/// ★ THE MATERIAL WORDS' ARRAYS (`vd_client::substance::pack`): the cover's colour and the exposure (sRGB), the rock's colour
+/// and its kind's share (sRGB), the cover kind's share and the two kinds (read texel by texel).
+const MATERIAL_A: Handle<Image> = bevy::asset::uuid_handle!("6b0e2a5c-4f7d-4c1e-9a3b-2d8f61c0a7e4");
+const MATERIAL_B: Handle<Image> = bevy::asset::uuid_handle!("8d3f4b71-2e6a-4b90-bc15-7a4e9f0d3c82");
+const MATERIAL_C: Handle<Image> = bevy::asset::uuid_handle!("1f7c9e24-6b3d-4a58-8e01-c5d2b7a94f36");
+
+/// ★ THE ARRAYS every ground material binds: the detail map's two levels and the material words' three.
+#[derive(Clone, Debug)]
+pub(crate) struct DetailArrays {
+    pub(crate) fine: Handle<Image>,
+    pub(crate) own: Handle<Image>,
+    pub(crate) material: [Handle<Image>; 3],
+}
+
+/// ★ THE LAYERS' WORDS every ground material carries ([`DetailAtlas::layer_words`]): the layers held and the paint's
+/// rock, soil and snow layers; and each material's layer by its kind (`kinds[k / 4][k % 4]`, −1: none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LayerWords {
+    pub(crate) layers: Vec4,
+    pub(crate) kinds: [Vec4; KIND_VEC4S],
+}
 
 /// ★ THE ATLAS AS THE MAIN WORLD HOLDS IT: its pages, the free slots (shared with every lease), the maps leased this
 /// frame and waiting for their upload, and how many pieces found no slot (drawn with their vertices' shade).
@@ -82,6 +110,7 @@ pub(crate) struct DetailAtlas {
     periods: Vec<f64>,
     header: Vec<u32>,
     paint: [Option<u32>; 3],
+    kinds: [Option<u32>; MATERIALS],
     pub(crate) pending_words: Vec<(u32, Vec<u32>)>,
     lattice: Option<Buffer>,
 }
@@ -89,6 +118,11 @@ pub(crate) struct DetailAtlas {
 /// One texture array of `pages` square pages of `side` texels, uninitialised (the card clears it), filtered linearly
 /// with no mip and clamped at its edges.
 fn array_image(side: u32, pages: u32) -> Image {
+    array_image_of(side, pages, TextureFormat::Rgba8Unorm)
+}
+
+/// [`array_image`] in `format`.
+fn array_image_of(side: u32, pages: u32, format: TextureFormat) -> Image {
     let mut image = Image::new_uninit(
         Extent3d {
             width: side,
@@ -96,7 +130,7 @@ fn array_image(side: u32, pages: u32) -> Image {
             depth_or_array_layers: pages,
         },
         TextureDimension::D2,
-        TextureFormat::Rgba8Unorm,
+        format,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_view_descriptor = Some(TextureViewDescriptor {
@@ -129,6 +163,7 @@ impl DetailAtlas {
             periods: Vec::new(),
             header: Vec::new(),
             paint: [None; 3],
+            kinds: [None; MATERIALS],
             pending_words: Vec::new(),
             lattice: None,
         }
@@ -138,6 +173,7 @@ impl DetailAtlas {
     /// words and the buffer's header.
     pub(crate) fn set_layers(&mut self, layers: &[Layer]) {
         self.paint = paint_layers(layers);
+        self.kinds = kind_layers(layers);
         self.periods = layers.iter().map(|l| l.real_size_m).collect();
         let last = |contrast: &[f64], floor: f64| {
             (last_visible_mip(contrast, floor, GROUND_MIPS) as f32).to_bits()
@@ -163,15 +199,22 @@ impl DetailAtlas {
     }
 
     /// ★ THE MATERIALS' WORDS every ground material carries: the layers held, then the paint's rock, soil and snow
-    /// layers (−1 where the arrays hold none: that kind draws its paint's colour).
-    pub(crate) fn layer_words(&self) -> Vec4 {
+    /// layers (−1 where the arrays hold none: that kind draws its paint's colour); and each material's layer by its kind.
+    pub(crate) fn layer_words(&self) -> LayerWords {
         let at = |k: Option<u32>| k.map_or(-1.0, |i| i as f32);
-        Vec4::new(
-            self.layers() as f32,
-            at(self.paint[0]),
-            at(self.paint[1]),
-            at(self.paint[2]),
-        )
+        let mut kinds = [Vec4::splat(-1.0); KIND_VEC4S];
+        for (k, layer) in self.kinds.iter().enumerate() {
+            kinds[k >> 2][k & 3] = at(*layer);
+        }
+        LayerWords {
+            layers: Vec4::new(
+                self.layers() as f32,
+                at(self.paint[0]),
+                at(self.paint[1]),
+                at(self.paint[2]),
+            ),
+            kinds,
+        }
     }
 
     /// The byte offset of a slot's block in the lattice buffer (past the header's two `vec4` a layer).
@@ -199,9 +242,13 @@ impl DetailAtlas {
         buffer
     }
 
-    /// The two arrays every ground material binds: the fine level's, then the own level's.
-    pub(crate) fn arrays(&self) -> (Handle<Image>, Handle<Image>) {
-        (FINE_ARRAY, OWN_ARRAY)
+    /// The arrays every ground material binds: the fine level's, the own level's and the material words'.
+    pub(crate) fn arrays(&self) -> DetailArrays {
+        DetailArrays {
+            fine: FINE_ARRAY,
+            own: OWN_ARRAY,
+            material: [MATERIAL_A, MATERIAL_B, MATERIAL_C],
+        }
     }
 
     /// ★ LEASE A SLOT for `map`, its upload queued for this frame's extraction; `None` when every slot is held (the
@@ -274,6 +321,11 @@ pub(crate) fn create_detail_atlas(
         // An id stated by the crate is never refused (only a stale index is).
         let _ = images.insert(&FINE_ARRAY, array_image(FINE_PAGE, pages));
         let _ = images.insert(&OWN_ARRAY, array_image(OWN_PAGE, pages));
+        // The colours in sRGB (the card decodes them to linear before it filters); the kinds' texel as it is.
+        let srgb = TextureFormat::Rgba8UnormSrgb;
+        let _ = images.insert(&MATERIAL_A, array_image_of(MATERIAL_PAGE, pages, srgb));
+        let _ = images.insert(&MATERIAL_B, array_image_of(MATERIAL_PAGE, pages, srgb));
+        let _ = images.insert(&MATERIAL_C, array_image(MATERIAL_PAGE, pages));
     }
 }
 
@@ -287,7 +339,7 @@ fn words_bytes(words: &[u32]) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
-    arrays: Option<(AssetId<Image>, AssetId<Image>)>,
+    arrays: Option<[AssetId<Image>; 5]>,
     words: Vec<(u64, Vec<u8>)>,
     lattice: Option<Buffer>,
 }
@@ -298,7 +350,13 @@ pub(crate) fn extract_detail_uploads(
     terrain: Extract<Option<Res<Terrain>>>,
 ) {
     if let Some(t) = terrain.as_ref() {
-        uploads.arrays = Some((FINE_ARRAY.id(), OWN_ARRAY.id()));
+        uploads.arrays = Some([
+            FINE_ARRAY.id(),
+            OWN_ARRAY.id(),
+            MATERIAL_A.id(),
+            MATERIAL_B.id(),
+            MATERIAL_C.id(),
+        ]);
         uploads.pending.extend(t.detail.pending.iter().cloned());
         uploads.lattice.clone_from(&t.detail.lattice);
         let detail = &t.detail;
@@ -348,15 +406,19 @@ pub(crate) fn write_detail_uploads(
             queue.write_buffer(&lattice, offset, &bytes);
         }
     }
-    let Some((fine, own)) = uploads.arrays else {
+    let Some(ids) = uploads.arrays else {
         return;
     };
-    let (Some(fine), Some(own)) = (images.get(fine), images.get(own)) else {
+    let [Some(fine), Some(own), Some(ma), Some(mb), Some(mc)] = ids.map(|id| images.get(id)) else {
         return;
     };
+    let side = MATERIAL_TEXELS as u32;
     for (slot, map) in uploads.pending.drain(..) {
         write_level(&queue, fine, slot, FINE_TEXELS as u32, &map.fine);
         write_level(&queue, own, slot, OWN_TEXELS as u32, &map.own);
+        write_level(&queue, ma, slot, side, &map.material.a);
+        write_level(&queue, mb, slot, side, &map.material.b);
+        write_level(&queue, mc, slot, side, &map.material.c);
     }
 }
 
@@ -372,6 +434,8 @@ mod tests {
         assert_eq!(slot_origin(63, 64), (0, 448, 448));
         assert_eq!(FINE_PAGE, 1024);
         assert_eq!(OWN_PAGE, 512);
+        assert_eq!(MATERIAL_PAGE, 144);
+        assert_eq!(KIND_VEC4S, 5);
     }
 
     /// ★ THE SHADER READS THE SAME WORDS (`ladder_fade.wesl`): the slots a row, each level's texels, the vertex quantum and
@@ -383,6 +447,12 @@ mod tests {
             format!("const DETAIL_SLOTS_ROW: u32 = {SLOTS_ROW}u;"),
             format!("const DETAIL_FINE_TEXELS: f32 = {FINE_TEXELS}.0;"),
             format!("const DETAIL_OWN_TEXELS: f32 = {OWN_TEXELS}.0;"),
+            format!("const MATERIAL_TEXELS: f32 = {MATERIAL_TEXELS}.0;"),
+            format!(
+                "const MATERIAL_STEP: f32 = {};",
+                vd_client::substance::MATERIAL_STEP
+            ),
+            format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
             format!(
                 "const DETAIL_QUANTUM: f32 = {}.0;",
                 vd_terrain::VERTEX_QUANTUM
@@ -405,6 +475,7 @@ mod tests {
             fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
             fine_ground: vd_client::detail::FineGround::Whole,
+            material: vd_client::substance::MaterialMap::today(),
         });
         let first = atlas.lease(&map, [0.0; 3]).expect("a free slot");
         assert_eq!(first.slot(), 0);
@@ -451,11 +522,20 @@ mod tests {
         assert!((f32::from_bits(atlas.header[8]) - 5.0 / 3.0).abs() < 1e-6);
         assert_eq!(f32::from_bits(atlas.header[9]), 12.0);
         assert_eq!(f32::from_bits(atlas.header[12]), 12.0);
-        assert_eq!(atlas.layer_words(), Vec4::new(2.0, 0.0, 1.0, -1.0));
+        let words = atlas.layer_words();
+        assert_eq!(words.layers, Vec4::new(2.0, 0.0, 1.0, -1.0));
+        // The kinds: the rock face (5) at layer 0, the moderate soil (7) at layer 1, every other none.
+        assert_eq!(words.kinds[1], Vec4::new(-1.0, 0.0, -1.0, 1.0));
+        assert!(words.kinds[0].cmpeq(Vec4::splat(-1.0)).all());
+        assert!(words.kinds[4].cmpeq(Vec4::splat(-1.0)).all());
+        let arrays = atlas.arrays();
+        assert_eq!((arrays.fine, arrays.own), (FINE_ARRAY, OWN_ARRAY));
+        assert_eq!(arrays.material, [MATERIAL_A, MATERIAL_B, MATERIAL_C]);
         let map = Arc::new(DetailMap {
             fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
             fine_ground: vd_client::detail::FineGround::Whole,
+            material: vd_client::substance::MaterialMap::today(),
         });
         let origin = [1_000.0, -2_000.0, 3_000.0];
         let _a = atlas.lease(&map, origin);

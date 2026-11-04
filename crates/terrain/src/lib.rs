@@ -70,6 +70,7 @@ pub mod seasons;
 pub mod seat;
 pub mod solve;
 pub mod strata;
+pub mod substance;
 pub mod surface;
 pub mod tag;
 #[cfg(test)]

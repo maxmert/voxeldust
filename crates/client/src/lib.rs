@@ -37,6 +37,7 @@ pub mod sky;
 pub mod skyline;
 pub mod stand_in;
 pub mod star_sky;
+pub mod substance;
 pub mod surface;
 #[cfg(test)]
 mod test_solves;

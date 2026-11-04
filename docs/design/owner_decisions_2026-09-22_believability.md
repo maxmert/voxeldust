@@ -4228,3 +4228,17 @@ volumetric"*:
    owner: the scans' own relief is centimetres (the rock face ~18 mm RMS, ~0.1 m peak to peak, ESTIMATE) — the larger volume
    is the rocks' step (C2) and rougher scans, never a scaled height.
 
+## B181 — THE SUBSTANCES DRAWN FROM THE NODE LAWS ON BOTH HOSTS (2026-11-04)
+
+On the first build of "node laws on both hosts" (`docs/investigation/2026-11-03/substance_node_draw.md`: `vd_terrain::substance`
+in the fenced float, the client's per-piece material grid blended between 8 km nodes, the remainder of each pixel drawn at its
+law colours; 600 m +1.6 ms, the walker +0.8 ms):
+
+1. **"Commit only"**: the step committed; the window look later.
+2. **"Full contrast"**: on bare rock the strongest of the province's rocks is textured over the WHOLE rock part at its scan's
+   full contrast, the colour still the share-weighted law colours' mean (the texture's deviations average out) — until the
+   outcrop rule (C14) gives each place one rock.
+3. **"Ship it at the next world change"**: the client rebuilds each node's law water from its discharge byte (median 0.94 of
+   the exact sum, the same dominant material on 95 % of the land) until the exact water byte (B79 Q3) rides the next artifact
+   change.
+

@@ -1288,6 +1288,10 @@ pub(crate) struct LadderFade {
     /// ★ THE LAYERS (`detail::DetailAtlas::layer_words`): the layers held, the paint's rock, soil and snow layers (−1: none).
     #[uniform(100)]
     layers: Vec4,
+    /// ★ EACH MATERIAL'S LAYER by its kind (`vd_client::ground_lattice::kind_layers`; kind `k` at `kinds[k / 4][k % 4]`,
+    /// −1: none — that kind draws at its law colour): what the material words' kinds name.
+    #[uniform(100)]
+    kinds: [Vec4; detail::KIND_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1319,6 +1323,15 @@ pub(crate) struct LadderFade {
     /// lattice words — the hex lattice's split of the piece's origin (`vd_client::ground_lattice`).
     #[storage(109, read_only, buffer)]
     lattice: Buffer,
+    /// ★ THE MATERIAL WORDS (`vd_client::substance::material_map`, `detail::DetailAtlas`): per drawn piece's slot, the
+    /// node laws' cover and rock colours and exposure, their textured kinds' shares and the kinds — read with the detail
+    /// atlas's sampler, the kinds texel by texel.
+    #[texture(110, dimension = "2d_array")]
+    material_a: Handle<Image>,
+    #[texture(111, dimension = "2d_array")]
+    material_b: Handle<Image>,
+    #[texture(112, dimension = "2d_array")]
+    material_c: Handle<Image>,
 }
 
 /// The fade material's pipeline key: whether its meshes are light casters, and whether a sea sheet draws the whitecaps.
@@ -1347,9 +1360,10 @@ impl LadderFade {
         (sink_m, stand_in_sink_m): (f64, f64),
         cell_m: f64,
         table: Buffer,
-        (detail_fine, detail_own): (Handle<Image>, Handle<Image>),
-        (lattice, layers): (Buffer, Vec4),
+        arrays: detail::DetailArrays,
+        (lattice, words): (Buffer, detail::LayerWords),
     ) -> LadderFade {
+        let [material_a, material_b, material_c] = arrays.material;
         LadderFade {
             light_caster: false,
             foam: false,
@@ -1362,14 +1376,18 @@ impl LadderFade {
                 ground_materials::surface_parts_off() as f32,
                 0.0,
             ),
-            layers,
+            layers: words.layers,
+            kinds: words.kinds,
             table,
-            detail_fine,
-            detail_own,
+            detail_fine: arrays.fine,
+            detail_own: arrays.own,
             ground_colour: ground_materials::GROUND_COLOUR,
             ground_normal: ground_materials::GROUND_NORMAL,
             ground_surface: ground_materials::GROUND_SURFACE,
             lattice,
+            material_a,
+            material_b,
+            material_c,
         }
     }
 

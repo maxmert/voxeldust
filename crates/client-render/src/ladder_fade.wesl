@@ -76,7 +76,13 @@ struct LadderFade {
     surface: vec4<f32>,
     // ★ The layers (`detail::DetailAtlas::layer_words`): the layers held, the paint's rock, soil and snow layers (−1 none).
     layers: vec4<f32>,
+    // ★ Each material's layer by its kind (`vd_client::ground_lattice::kind_layers`): kind `k` at `kinds[k / 4][k % 4]`, −1
+    // none (it draws at its law colour).
+    kinds: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
 }
+
+// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, four a `vec4`).
+const MATERIAL_KIND_VEC4S: u32 = 5u;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
 
@@ -412,6 +418,56 @@ struct BandTable {
 const DETAIL_SLOTS_ROW: u32 = 8u;
 const DETAIL_FINE_TEXELS: f32 = 128.0;
 const DETAIL_OWN_TEXELS: f32 = 64.0;
+
+// ★ THE MATERIAL WORDS (`vd_client::substance`, the node laws on both hosts; `detail.rs`): per slot a grid of
+// MATERIAL_TEXELS a side — sixteen over the piece's columns, one MATERIAL_STEP of them a texel, and a margin texel each
+// side — in three arrays: (a) the cover's mean law colour (sRGB, decoded before the filter) and the node's bare-rock
+// exposure; (b) the rock's mean law colour and its textured kind's share of the rock; (c) the cover's textured kind's share,
+// the rock's and the cover's kinds (`vd_terrain::substance::Material`), read texel by texel, and one where written.
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
+const MATERIAL_TEXELS: f32 = 18.0;
+const MATERIAL_STEP: f32 = 3.875;
+// Today's paint's two kinds (`vd_client::substance::TODAY`): the weathered rock face and the moderate soil.
+const KIND_ROCK_FACE: u32 = 5u;
+const KIND_SOIL: u32 = 7u;
+
+// A texel's material words.
+struct MaterialWords {
+    cover: vec3<f32>,
+    exposure: f32,
+    rock: vec3<f32>,
+    rock_share: f32,
+    cover_share: f32,
+    rock_kind: u32,
+    cover_kind: u32,
+}
+
+// ★ THE MATERIAL WORDS at a fragment of the slot whose square's corner is `corner` on page `page`, at the piece's own column
+// `place`: the colours, the exposure and the shares filtered between the texels (the nodes' shares interpolated twice
+// over, so no border follows the 8 km lattice), the kinds at the nearest texel. Today's paint where the slot holds no words
+// (and under the bench's switch 16).
+fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
+    let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL);
+    let s = (place + 0.5) / MATERIAL_STEP + 1.0;
+    let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
+    let a = textureSampleLevel(material_a, detail_sampler, uv, page, 0.0);
+    let b = textureSampleLevel(material_b, detail_sampler, uv, page, 0.0);
+    let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+    let c = textureLoad(material_c, t, i32(page), 0);
+    if c.a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
+        return today;
+    }
+    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(round(c.g * 255.0)), u32(round(c.b * 255.0)));
+}
+
+// A material's layer in the arrays, or −1 where they hold none.
+fn kind_layer(kind: u32) -> i32 {
+    let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
+    return i32(fade.kinds[k >> 2u][k & 3u]);
+}
+
 // The extractor's quanta a cell (`vd_terrain::VERTEX_QUANTUM`): a vertex's place is its quanta past the halo's first
 // column.
 const DETAIL_QUANTUM: f32 = 256.0;
@@ -1055,11 +1111,19 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     @if(DETAIL_MAP)
-    let rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
+    let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
+    // ★ THE NODE LAWS' MATERIALS (`vd_client::substance`): the node's bare rock joins the slope's,
+    // `1 − (1 − slope_rock)·(1 − exposure)`; the snow lies where the slope holds it, as before, on the node's gentle bare
+    // rock too — `snow = (1 − slope_rock)·word`, the rock seen the rest of that; the rock at its province's mean law colour,
+    // the cover (a soil by its weathering, the playa's salt, the regolith, the ice) at its own. Nought exposure: today's.
     @if(DETAIL_MAP)
-    let snow = (1.0 - rock) * place.w;
+    let words = material_words(corner, place.xy, page);
     @if(DETAIL_MAP)
-    var ground = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
+    let snow = (1.0 - slope_rock) * place.w;
+    @if(DETAIL_MAP)
+    let rock = slope_rock + (1.0 - slope_rock) * words.exposure * (1.0 - place.w);
+    @if(DETAIL_MAP)
+    var ground = words.rock * rock + SNOW_ALBEDO * snow + words.cover * (1.0 - rock - snow);
     // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
@@ -1079,13 +1143,19 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // The ground's own normal in the body's frame (the detail map's, filtered smooth): the projection's plane and the
         // tangent plane the texture is read on — on a hillside the hillside's, on a cliff a side plane.
         let up = local;
-        let shares = vec3<f32>(rock, 1.0 - rock - snow, snow);
-        let kinds = vec3<i32>(fade.layers.yzw);
+        // The rock's and the cover's strongest kinds textured over their shares of the pixel, the snow over its own; every
+        // other kind is the base colour's untextured remainder, so the mean stays the share-weighted law colours. One
+        // layer for both (today's paint never; a cover of the rock's own kind) is read once.
+        var shares = vec3<f32>(rock * words.rock_share, (1.0 - rock - snow) * words.cover_share, snow);
+        let kinds = vec3<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind), i32(fade.layers.w));
+        if kinds.x == kinds.y {
+            shares = vec3<f32>(shares.x + shares.y, 0.0, shares.z);
+        }
         var slope = vec3<f32>(0.0);
         var occlusion = 0.0;
         var diagnosis = vec3<f32>(0.0);
         let diagnose = (u32(fade.surface.z) & 8u) != 0u;
-        // The rock, the soil and the snow in turn (each a constant index).
+        // The rock, the cover and the snow in turn (their layers by the words, each read with its own index).
         if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
             let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up);
             if diagnose {
