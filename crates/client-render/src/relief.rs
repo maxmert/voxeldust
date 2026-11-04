@@ -325,7 +325,31 @@ impl ReliefState {
                 self.slots[slot as usize] = None;
             }
         }
-        // 4. The nodes of every ready column, inside the drawn reach.
+        // 4. THE EYE'S HEIGHT over the drawn ground, from the ready column it stands over (its base map at the eye's point);
+        // nought where no ready column holds it (more nodes, never fewer). One height for every column — a column's own
+        // reference radius is its key's middle cell, tens of metres off the ground (MEASURED: no node drawn at two stands).
+        let eye_height = wanted
+            .iter()
+            .find_map(|column| {
+                let Some(ColumnState::Ready {
+                    heights,
+                    reference_m,
+                    ..
+                }) = self.columns.get(column)
+                else {
+                    return None;
+                };
+                let (_, face, x, y) = *column;
+                let at = eye_in_piece(eye, face, n_l, (x, y));
+                let inside = |l: f64| (0.0..f64::from(EDGE)).contains(&l);
+                (inside(at.0) && inside(at.1))
+                    .then(|| sample(heights, at))
+                    .flatten()
+                    .map(|h| eye.length() - (reference_m + h))
+            })
+            .unwrap_or(0.0)
+            .max(0.0);
+        // 5. The nodes of every ready column, inside the drawn reach.
         let mut records: Vec<[f32; 8]> = Vec::new();
         let mut placed: Vec<([f64; 3], Aabb)> = Vec::new();
         let mut hollow = 0.0f64;
@@ -337,6 +361,7 @@ impl ReliefState {
                 materials,
                 heights,
                 reference_m,
+                ..
             }) = self.columns.get(column)
             else {
                 continue;
@@ -348,8 +373,6 @@ impl ReliefState {
                 .fold(hollow, f64::max);
             let (_, face, x, y) = *column;
             let eye_cells = eye_in_piece(eye, face, n_l, (x, y));
-            let eye_height =
-                eye.length() - (reference_m + sample(heights, eye_cells).unwrap_or(0.0));
             let level_at = |d: f64| {
                 (d < drawn_reach).then(|| {
                     let spacing = layers
@@ -361,7 +384,7 @@ impl ReliefState {
             };
             let sel = select(
                 [eye_cells.0, eye_cells.1],
-                eye_height.max(0.0),
+                eye_height,
                 f64::from(vd_seed::ladder::cell_m(0)),
                 f64::from(EDGE),
                 &level_at,
@@ -403,12 +426,13 @@ impl ReliefState {
                 hollow_m = hollow,
                 pixel_mrad = theta * 1e3,
                 bases = self.bases.len(),
+                eye_height_m = eye_height,
                 base_maps = self.built.0,
                 base_map_ms = self.built.1 / self.built.0.max(1) as f64,
                 "THE RELIEF (R2): its nodes, its columns, its reach"
             );
         }
-        // 5. The header and the records.
+        // 6. The header and the records.
         let header: Vec<u8> = [theta as f32, hollow as f32, drawn_reach as f32, 0.0]
             .iter()
             .flat_map(|v| v.to_le_bytes())
@@ -422,7 +446,7 @@ impl ReliefState {
         if !bytes.is_empty() {
             queue.write_buffer(&buffer, 16 * nodes_at(), &bytes);
         }
-        // 6. The pool: one entity a node.
+        // 7. The pool: one entity a node.
         let mesh = self
             .mesh
             .get_or_insert_with(|| meshes.add(node_mesh()))
@@ -733,6 +757,35 @@ pub(crate) fn relief_pixel(
     let rows = f64::from(size.y) * f64::from(scale);
     if rows > 0.0 {
         terrain.relief.pixel_rad = 2.0 * f64::from((p.fov * 0.5).tan()) / rows;
+    }
+}
+
+/// ★ CONTACT SHADOWS ON BY DEFAULT (the relief design's Q4, ruled "switch on, price them", B180 item 3; B186): the follow
+/// camera has Bevy 0.20's screen-space contact shadows (the engine's own march, its defaults — an interim until a law sizes
+/// it) and the sun its part in them — the relief's centimetres and every contact cast a shadow the shadow map's texel
+/// cannot. MEASURED at the walker: +0.37 ms on the capture's render, 3.7 % of the pixels darker by over 8 levels along
+/// ledges. `VD_CONTACT_SHADOWS=0` turns them off for a run; `blink` toggles the sun's part every four seconds by the band
+/// clock (a pair or a price inside one login).
+pub(crate) fn contact_shadows(
+    mut commands: Commands,
+    cams: Query<Entity, (With<crate::FollowCam>, Without<bevy::pbr::ContactShadows>)>,
+    mut suns: Query<&mut DirectionalLight, With<crate::terrain::TerrainSun>>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
+) {
+    let mode = std::env::var("VD_CONTACT_SHADOWS").unwrap_or_default();
+    if mode == "0" {
+        return;
+    }
+    for cam in &cams {
+        commands
+            .entity(cam)
+            .insert(bevy::pbr::ContactShadows::default());
+    }
+    let on = mode != "blink" || terrain.is_none_or(|t| (t.frame_ticks >> 12) & 1 == 0);
+    for mut sun in &mut suns {
+        if sun.contact_shadows_enabled != on {
+            sun.contact_shadows_enabled = on;
+        }
     }
 }
 

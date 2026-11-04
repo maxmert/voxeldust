@@ -464,3 +464,10 @@ REGISTERED (R2b and after): the snow word on the relief nought (the vertex's wor
 drawn reach (a column landing moves it at once); the motion of a point carries no change of its own lift between frames; the
 pixel the CPU reads is the camera's at its viewport and the render scale, one value for the window; the price (the blink's
 bit 1024 now works) and the gates R3 not yet run; a low-sun picture owed; the hidden cave floors (R1) unchanged.
+
+### 14.1 Priced and lit (2026-11-04)
+
+The relief +0.22 ms at the walker on the capture's render (58 nodes that login; the blink, bit 1024); Q4's contact shadows +0.37
+ms (Bevy 0.20's, the engine's march at its defaults; 3.7 % of the pixels darker by over 8 levels along ledges) — ON BY DEFAULT
+(B186). The eye's height for the selection is read over the ground the eye stands on (a column's own reference radius stood tens
+of metres off it: no node at two stands). No stand holds a low sun near the feet; the low-sun pair is owed.

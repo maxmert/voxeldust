@@ -3613,3 +3613,6 @@ and the 600 m pair was 35 minutes apart (the world turns). Pairs from now on are
 - 2026-11-04 (later) — THE RELIEF DRAWN AND CASTING (B185; the design §14): R2a built — base maps on their own thread, the nodes
 each frame, rung 0's sink, the relief's block in both ground shaders, one render pixel; at the walker 172 nodes, reach 26 m,
 ±1–2 cm. NEXT: a low-sun pair inside one login, its price (blink bit 1024), R3's gates; the walker's login-to-login difference.
+- 2026-11-04 (later) — CONTACT SHADOWS ON BY DEFAULT (B186): priced at the walker +0.37 ms (the relief +0.22, the textured
+ground +1.37 on the capture's render); the relief's eye height now over the ground the eye stands on. Still owed: a low-sun
+pair (no stand has one near the feet; the hour cannot be set), R3's gates, the walker's login-to-login difference.

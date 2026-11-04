@@ -4286,3 +4286,11 @@ read at last (B182's last-shown mip and B183's haze cut had run on no curve). FO
 differs from one login to the next (its materials; cause open), so pairs are taken inside one login; B184's evidence was
 confounded by it (the owner's choice stands, the pairs may be redone inside one login).
 
+## B186 — CONTACT SHADOWS ON BY DEFAULT (2026-11-04)
+
+The relief's pairs inside one login at the walker (the relief ±1–2 cm within 17–26 m, +0.22 ms on the capture's render; the
+sun high there, no stand with a low sun near the feet) and Bevy 0.20's screen-space contact shadows (+0.37 ms; 3.7 % of the
+pixels darker by over 8 levels along ledges and steps). **The owner: "On by default"** — contact shadows ON with the relief
+(`VD_CONTACT_SHADOWS=0` a run's control, `blink` the in-login pair), the engine's own march at its defaults an interim until a
+law sizes it; with it the relief's eye height read over the ground the eye stands on (no node drawn before at two stands).
+

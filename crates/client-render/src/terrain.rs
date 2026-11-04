@@ -1988,7 +1988,7 @@ pub struct Terrain {
     last_placements: BTreeMap<RealmId, (DVec3, DQuat)>,
     /// ★ THIS FRAME'S CLOCK in the arrival ramp's ticks (slice R1c, `vd_client::arrival`): the
     /// band tables' header carries it, and a chunk that lands this frame is stamped with it.
-    frame_ticks: u32,
+    pub(crate) frame_ticks: u32,
     /// The ground's materials, one per realm and rung, each holding its row of the realm's band
     /// table, built on first use.
     materials: BTreeMap<(RealmId, u8), Handle<GroundMaterial>>,

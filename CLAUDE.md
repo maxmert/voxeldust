@@ -847,6 +847,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B185 (2026-11-04, "Please commit … shadows should be casted"): THE NEAR-EYE RELIEF'S FIRST SLICE (R0–R2a, the design
     §12–§14) COMMITTED, CASTING (one shader block and one render pixel for the picture and the shadow pass); the sidecar's
     curves read at last; the walker's picture differs between logins (cause open) — pairs inside one login.
+    ★ B186 (2026-11-04, "On by default"): CONTACT SHADOWS ON with the relief (+0.37 ms; the engine's march at its defaults
+    an interim); `VD_CONTACT_SHADOWS=0` a run's control.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

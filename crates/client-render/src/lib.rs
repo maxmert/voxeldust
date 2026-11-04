@@ -1769,6 +1769,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
                     (
                         relief::relief_pixel,
+                        relief::contact_shadows,
                         terrain::sync_terrain,
                         sky::sync_sky,
                         sky::judge_sky_light,
@@ -3668,6 +3669,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
                     (
                         relief::relief_pixel,
+                        relief::contact_shadows,
                         terrain::sync_terrain,
                         sky::sync_sky,
                         sky::judge_sky_light,
