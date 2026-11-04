@@ -331,3 +331,136 @@ rebuilds: 73 m on rock, ~3× the vertices; (c) a quarter pixel (the sea's motion
 **Q4 — Contact shadows.** **(a) Bevy 0.20's screen-space contact shadows switched on with the relief and priced on R2's bench — the
 ruling names contact shadows, and the shadow map's ~4 cm texel shows centimetre relief only at a low sun — RECOMMENDED**; (b) left
 to THE LIGHT's own design (the surface design §11, LI), the relief shadowed by the shadow map alone until then.
+
+## 12. R0 — MEASURED (2026-11-04)
+
+`vd-surface-import --relief-only` (`vd_surface_import::relief`; its tests: a sine's metres, a flipped axis seen, the bound) over
+the nineteen layers of `ground_materials.json` (≈ 21 s a layer, no arrays written). The fit is §2.1's law solved weighted by
+`n_z²` (the residual multiplied through by `n_z`, so a near-flat normal does not blow it up), with the scan's lean removed and
+each axis fitted alone: no map is in another convention (both axes agree in sign everywhere).
+
+**§2.1's rule REFUTED and replaced.** On most rock scans the fit RISES with the mip (basalt 0.045 → 0.098 m from mip 0 to 7,
+sandstone 0.027 → 0.096, shale 0.017 → 0.074, gravel 0.004 → 0.098) while the correlation at mip 0 is low (0.19–0.57): the
+finest height carries detail the normal map does not share, which pulls a least squares low, so the mean of mips 0–4 is
+biased. **THE AMPLITUDE IS THE FIT WHERE THE TWO MAPS AGREE BEST** (the mip of the highest correlation, 0.57–0.99), its error
+the half-range of the fits at that mip and its two neighbours (1–13 %, gravel 30 %).
+
+| Layer (scan, real size) | A (m) | at mip, r | swing (m) | reach (m) by §2.2's rule, θ = 0.859 mrad | coarsest seen octave |
+|---|---|---|---|---|---|
+| basalt (dark_rock, 2.4 m) | 0.089 | 4, 0.72 | 0.062 | 16.1 | mip 8 (0.15 m) |
+| granite (rock_boulder_dry, 1.8 m) | 0.036 | 2, 0.90 | 0.018 | 10.4 | mip 9 (0.23 m) |
+| sandstone (cliff_side, 1.8 m) | 0.078 | 5, 0.57 | 0.042 | 19.5 | mip 10 (0.46 m) |
+| limestone (marble_cliff_05, 20 m) | 0.442 | 2, 0.85 | 0.293 | 77.9 | mip 8 (1.25 m) |
+| shale (dark_rock_02, 2 m) | 0.067 | 5, 0.68 | 0.036 | 13.1 | mip 8 (0.13 m) |
+| weathered rock face (rock_face_03, 2.7 m) | 0.101 | 4, 0.68 | 0.058 | 22.9 | mip 11 (1.35 m) |
+| soil young (Ground109, 2.8 m) | 0.049 | 5, 0.86 | 0.035 | 6.7 | mip 7 (0.09 m) |
+| soil (dirt_aerial_02, 20 m) | 0.227 | 2, 0.91 | 0.121 | 43.8 | mip 8 (1.25 m) |
+| soil developed (brown_mud_dry, 1.3 m) | 0.047 | 2, 0.79 | 0.024 | 12.6 | mip 9 (0.16 m) |
+| soil weathered (red_dirt_mud_01, 1.5 m) | 0.028 | 2, 0.94 | 0.021 | 3.4 | mip 10 (0.38 m) |
+| gravel (gray_rocks, 1.8 m) | 0.076 | 6, 0.62 | 0.039 | 20.6 | mip 7 (0.06 m) |
+| alluvium (brown_mud_02, 1.3 m) | 0.046 | 2, 0.73 | 0.029 | 8.9 | mip 8 (0.08 m) |
+| sand (aerial_beach_01, 30 m) | 0.234 | 2, 0.99 | 0.123 | 49.0 | mip 5 (0.23 m) |
+| salt (mud_cracked_dry_03, 1.5 m) | 0.028 | 4, 0.73 | 0.018 | 7.0 | mip 6 (0.02 m) |
+| snow (snow_02, 2 m) | 0.061 | 1, 0.87 | 0.034 | 11.1 | mip 8 (0.13 m) |
+| regolith (moon_01, 3.1 m) | 0.078 | 0, 0.96 | 0.040 | 21.8 | mip 10 (0.78 m) |
+| macro_rock (rocky_terrain, 90 m) | 2.53 | 4, 0.82 | 1.62 REFUSED | — | — |
+| macro_soil (dirt_aerial_03, 25 m) | 0.385 | 1, 0.89 | 0.228 | — | — |
+| macro_snow (snow_field_aerial, 80 m) | 1.16 | 1, 0.97 | 0.86 REFUSED | — | — |
+
+(The swing on the decoded height; the reach the farthest distance any octave's swing `2√2·A·σ_m` stands over one render pixel —
+a reading for R1, the client computes its own.) **Every ground material passes F2** (2–12 cm; limestone 29 cm); the two large
+second-scale scans would not, and carry no relief (they are luminance ratios, B182). **The reach is SHORTER than §2.2's
+estimate**: 10–23 m on the rocks (the rock face 23 m, not 49 m), 3–44 m on the soils, 49 m on sand, 78 m on limestone — so
+fewer relief vertices than §2.3 counts. NEXT R1, the census, on these tables.
+
+### 12.1 R0 revised — THE CONFIRMED HEIGHT (2026-11-04)
+
+R1's first census showed one amplitude per layer is still wrong: gravel's finest octaves at the coarse fit asked a 3.9 mm grid
+(8.4 M vertices), because its normals confirm only 0.004 m of its height at mip 0 against 0.076 m at mip 6. **Each octave is
+now scaled by its own mip's fit** — `H = A_0·h_0 + Σ_{m≥1} (A_m − A_{m−1})·up(h_m)`, bilinear (wrapping) upsampling, exactly
+`A·h` were every fit equal — and that height, normalised to its range, is what the colour array's alpha will hold (unread today);
+its range is the layer's metres. Its own fit over its range reads 0.9–1.1 at mips 3–8 on most scans and 0.55–0.98 at the finest
+(the fine octaves drawn conservatively, never taller than the normals confirm). The fit's gradient is now the FOURTH-ORDER central
+difference (a four-texel wave reads 0.85 of its slope, the second-order one read 0.64 — near-Nyquist detail had inflated every
+fit). The table above stands for the method's history; the confirmed numbers (range, swing, reach at θ 0.859 mrad):
+
+| layer | range (m) | swing (m) | reach (m) |
+|---|---|---|---|
+| basalt | 0.080 | 0.056 | 14.4 |
+| granite | 0.038 | 0.019 | 11.1 |
+| sandstone | 0.079 | 0.044 | 22.0 |
+| limestone | 0.444 | 0.293 | 81.3 |
+| shale | 0.062 | 0.034 | 12.5 |
+| weathered rock face | 0.100 | 0.058 | 23.3 |
+| soil young | 0.038 | 0.025 | 6.7 |
+| soil (20 m) | 0.160 | 0.082 | 21.8 |
+| soil developed | 0.039 | 0.020 | 10.2 |
+| soil weathered | 0.023 | 0.017 | 2.5 |
+| gravel | 0.053 | 0.030 | 18.5 |
+| alluvium | 0.048 | 0.031 | 9.7 |
+| sand (30 m) | 0.226 | 0.119 | 55.0 |
+| salt | 0.021 | 0.014 | 5.8 |
+| snow | 0.055 | 0.031 | 10.0 |
+| regolith | 0.080 | 0.041 | 22.9 |
+
+## 13. R1 — THE CENSUS, MEASURED AT THE WALKER'S STAND (2026-11-04)
+
+`chunk_bench --relief-census relief.json` on a recording of the walker's login (`VD_RECORD_ARTIFACT`, 220 MB): the client's own
+descent, the DRAWN rung-0 pieces (`geometry_with`) of the sixteen columns within the farthest reach and their neighbours, the
+relief's base mesh (`vd_client::relief::BaseMesh`: the drawn triangles without skirts, bucketed by the vertices' cells) and the
+base map (the radial hit at every point of an eighth-cell lattice, 497²); the eye 4.23 m over its ground.
+
+- **THE BASE IS THE DRAWN GROUND'S OUTERMOST CROSSING, READ ACROSS THE PIECE'S NEIGHBOURS.** The morph's `ParentMesh` is NOT the
+  drawn ground (its own doc: "never a drawn mesh": it holds the neighbours' halo edges). On the drawn ground 0–48 % of a piece's
+  samples meet it MORE THAN ONCE: a HIDDEN CAVE FLOOR — the recipe's caves are sealed per box (`sealed_hollows`), so a cave whose
+  roof lies in the next radial key keeps its floor drawn under the ground ("errs only toward drawing … hidden"); both crossings
+  face the sky, 30–100 m apart. Today's ground has no overhang, so the ground the eye sees is the outermost crossing. A piece's
+  last cells past its last vertex are covered by the NEIGHBOUR's triangles, so the base reads the eight neighbours too (without
+  them ~1 % of a piece missed and fell onto a hidden floor). REGISTERED beside the relief: the hidden floors are drawn work no
+  eye sees (up to 48 % of a piece's footprint here) — the `sealed_hollows` interim's own cost, its cure the hollow's reach to
+  the open air (DEFERRED, the speed step).
+- **THE BASE HOLDS THE DRAWN GROUND**: between samples the median deviation 0.00–0.04 mm, the 99.9th percentile 0.5–2.5 mm (the
+  design's bound 12 mm, §5.2); 18 isolated squares of ~4 M off by metres, each one sample whose ray slips through a hairline at a
+  piece seam (the skirts hide it on screen) onto a hidden floor — R2's builder reads such a sample again from a ray a hair aside.
+- **TIMES**: a piece's base mesh 0.2–0.5 ms, its base map 22–63 ms on one core (with the neighbours' meshes), against §9's 10–30 ms.
+- **THE NODES** (`vd_client::relief::select`, CDLOD on the piece's lattice; per material as if the whole ground were it), in the
+  whole circle around the eye: granite 50 k, soil young 29 k, snow 63 k, soil developed 101 k, alluvium 133 k, regolith 133 k,
+  soil 158 k, rock face 172 k, shale 176 k, basalt 254 k, salt 150 k, sandstone 456 k, limestone 1.41 M, gravel 1.63 M, sand
+  2.03 M; a view holds about a quarter. The finest level at the feet 7 (7.8 mm) for gravel and sand, 4–6 elsewhere; no node asked
+  past the deepest level. The heavy three are the long-reach scans (limestone and sand, 20–30 m scans whose large swing stands
+  over a pixel far out) and gravel (its fine octaves still sharp after the confirmation).
+NEXT R2: the drawing, priced by its own blink bit (bit 1024; 256 is the haze's).
+
+## 14. R2a — THE RELIEF DRAWN (2026-11-04, first slice; the owner: "shadows should be casted")
+
+BUILT (`vd_client::relief` the law, the base mesh and map; `vd_client_render::relief` the drawing; `ladder_fade.wesl` and
+`ladder_fade_prepass.wesl` the `RELIEF` path):
+- **The data**: the import writes the CONFIRMED height into the colour array's alpha (§12.1) and each layer's relief into the
+  sidecar (`built20/`); the client reads it (and, CURED on the way, the sidecar's contrast curves, which it had read from inside
+  the material and so never — B182's last-shown mip and B183's haze cut ran on no curve); four words a layer in the lattice
+  header (metres, mean, refused, twelve octave spreads).
+- **The base**: every rung-0 piece's drawn triangles bucketed on its worker (`ChunkReady::base`); a column's base map built on
+  the relief's own thread from its and its eight neighbours' meshes — the outermost crossing (R1's hidden cave floors), a second
+  ray a hair aside where the first fell through a seam's crack (MEASURED at the walker: no sample missed, none off by over a
+  centimetre, 99.9 % within 2.5 mm; 80–170 ms a column).
+- **The drawing**: one storage buffer (header, node records, sixteen slots of column grid and base map); each frame the nodes of
+  every ready column inside the drawn reach (the law's, pulled in to the nearest column not ready); a pool of node entities, the
+  shared 33² grid, their own bounds (`NoAutoAabb`), placed like their reference piece. The vertex: the base at the lattice
+  point, lifted along the detail normal by the rock's and the cover's confirmed heights (their shares as the fragment reads
+  them), each octave weighed by the law; a node's odd border points the mean of their even neighbours. Rung 0 sinks along its
+  normal by the deepest hollow inside half the reach, nought at it — its motion carries the sink (without it a still eye
+  smeared).
+- **ONE PIXEL, BOTH PASSES**: the render pixel is the CPU's (the main camera's field over the render grid's rows) in the header;
+  the picture and the shadow pass lift a point alike, the relief's block word for word in both shaders (`detail.rs`' test, the
+  dependencies line by line the picture shader's own). THE RELIEF CASTS.
+- **MEASURED at the walker**: 172 nodes, five columns, the reach 26 m, the deepest hollow 5.8 cm; the displacement ±1–2 cm (the
+  height painted, switch 8192); within one login the blink's two phases differ and the same phase reads 0.18 levels.
+
+FOUND AND CURED on the way: a still eye placed no new node (the placement's still test counted the lane's changes alone — the
+relief's count joins it); the engine's own bounds from the node mesh's indices culled the nodes (`NoAutoAabb`); the hair-aside
+ray read 2 mm aside on every slope (now only a centimetre farther out counts).
+
+REGISTERED (R2b and after): the snow word on the relief nought (the vertex's word is per vertex, design §10); no slew of the
+drawn reach (a column landing moves it at once); the motion of a point carries no change of its own lift between frames; the
+pixel the CPU reads is the camera's at its viewport and the render scale, one value for the window; the price (the blink's
+bit 1024 now works) and the gates R3 not yet run; a low-sun picture owed; the hidden cave floors (R1) unchanged.

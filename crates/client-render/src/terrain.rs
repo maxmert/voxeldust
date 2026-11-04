@@ -877,10 +877,7 @@ impl ThreadedWorkers {
                         }
                         built_by_me.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(geometry) = geometry {
-                            let _ = tx.send(ChunkReady {
-                                realm: job.realm,
-                                geometry,
-                            });
+                            let _ = tx.send(ChunkReady::of(job.realm, geometry));
                         }
                     }
                 })
@@ -1390,10 +1387,7 @@ impl CardSeam {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .note_geometry(at.elapsed().as_secs_f64());
                     if let Some(geometry) = geometry {
-                        let _ = done.send(ChunkReady {
-                            realm: sampled.job.realm,
-                            geometry,
-                        });
+                        let _ = done.send(ChunkReady::of(sampled.job.realm, geometry));
                     }
                     // ★ THE CARD LETS THE CHUNK GO (the owner's step after Step 15): what the card
                     // HOLDS is what it has taken and not yet delivered, and the frame's cap is
@@ -1977,6 +1971,10 @@ pub struct Terrain {
     /// ★ THE DETAIL ATLAS (ruling B124, [`crate::detail`]): the slots every drawn piece's detail map is leased into; made
     /// its arrays by a startup system once the engine's images exist.
     pub(crate) detail: crate::detail::DetailAtlas,
+    /// ★ THE GROUND'S RELIEF NEAR THE EYE (the near-eye relief, R2; `crate::relief`).
+    pub(crate) relief: crate::relief::ReliefState,
+    /// Each realm's relief node material.
+    relief_materials: BTreeMap<RealmId, Handle<GroundMaterial>>,
     /// ★ How many drawn chunks each realm leaves out of the picture (ruling B89), as its last set judged them.
     hidden_drawn: BTreeMap<RealmId, u64>,
     /// ★ THE STALLED FRAME'S INSTRUMENT (ruling B89, the owner: "I see freezes from time to time"): when this system
@@ -2269,6 +2267,8 @@ impl Terrain {
             ladders: BTreeMap::new(),
             band_tables: BTreeMap::new(),
             detail: crate::detail::DetailAtlas::new(config.detail_pages),
+            relief: crate::relief::ReliefState::default(),
+            relief_materials: BTreeMap::new(),
             hidden_drawn: BTreeMap::new(),
             last_started: None,
             last_frame: FrameNote::default(),
@@ -2586,6 +2586,7 @@ impl Terrain {
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
         let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
+        let relief = self.relief.buffer(&gpu.device);
         // ★ THE REALM'S AIR for the haze's cut (B182): the sky's own terms from the realm's charter and radius (the relief
         // only places the air under the floor, where every term holds its floor value; nought relief is that law here).
         let air = self
@@ -2620,12 +2621,48 @@ impl Terrain {
                         f64::from(vd_seed::ladder::cell_m(rung)),
                         table,
                         self.detail.arrays(),
-                        (lattice.clone(), self.detail.layer_words(), air),
+                        (
+                            lattice.clone(),
+                            self.detail.layer_words(),
+                            air,
+                            relief.clone(),
+                        ),
                     )
                     .with_census_step(self.config.census_control_rung == Some(rung)),
                 })
             })
             .clone()
+    }
+
+    /// ★ WHAT MOVES A REALM'S PLACEMENTS: the lane's changes (a chunk landed, rebuilt or let go) and the relief's (a node
+    /// given a new origin) — a still realm whose row and count are last frame's places nothing.
+    fn place_changes(&self, realm: RealmId) -> u64 {
+        self.lane
+            .changes_of(realm)
+            .wrapping_add(self.relief.changes)
+    }
+
+    /// ★ THE RELIEF'S NODE MATERIAL for a realm (R2): its rung-0 ground material under the `RELIEF` word, drawn from both
+    /// sides (the nodes' grid has one winding for every face's frame).
+    fn relief_material(
+        &mut self,
+        assets: &mut Assets<GroundMaterial>,
+        realm: RealmId,
+        body: &vd_terrain::BodyDefinition,
+        gpu: &BandGpu,
+    ) -> Handle<GroundMaterial> {
+        if let Some(h) = self.relief_materials.get(&realm) {
+            return h.clone();
+        }
+        let ground = self.ground_material(assets, realm, 0, body, gpu);
+        let Some(mut m) = assets.get(&ground).cloned() else {
+            return ground;
+        };
+        m.extension = m.extension.into_relief_node();
+        m.base.cull_mode = None;
+        let h = assets.add(m);
+        self.relief_materials.insert(realm, h.clone());
+        h
     }
 
     /// ★ THE SEA'S MATERIAL for a realm's rung (slice S1; the old sheet's, ruling W18): the same crossfade the ground
@@ -2643,6 +2680,7 @@ impl Terrain {
     ) -> Handle<GroundMaterial> {
         let table = self.band_buffer(realm, body, gpu);
         let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
+        let relief = self.relief.buffer(&gpu.device);
         self.water_materials
             .entry((realm, rung, foam))
             .or_insert_with(|| {
@@ -2678,6 +2716,7 @@ impl Terrain {
                             lattice.clone(),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
+                            relief.clone(),
                         ),
                     )
                     .with_foam(foam)
@@ -2726,6 +2765,7 @@ impl Terrain {
         let drawn_rung = rung.saturating_sub(self.config.shadow_coarse_step);
         let table = self.band_buffer(realm, body, gpu);
         let lattice = self.detail.lattice_buffer(&gpu.device, &gpu.queue);
+        let relief = self.relief.buffer(&gpu.device);
         self.shadow_materials
             .entry((realm, rung))
             .or_insert_with(|| {
@@ -2749,6 +2789,7 @@ impl Terrain {
                             lattice.clone(),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
+                            relief.clone(),
                         ),
                     )
                     .into_light_caster(bound_m),
@@ -4089,6 +4130,7 @@ pub(crate) fn sync_terrain(
             drawn_stand_ins,
             frame_ticks,
             release_walked,
+            relief,
             ..
         } = &mut *terrain;
         let now_ticks = *frame_ticks;
@@ -4123,6 +4165,8 @@ pub(crate) fn sync_terrain(
             {
                 lane.release(realm, key);
                 drawn_stand_ins.remove(&(realm, key));
+                relief.bases.remove(&(realm, key));
+                relief.detail_slots.remove(&(realm, key));
                 if let Some(drawn) = entities.remove(&(realm, key)) {
                     *released_count.entry(realm).or_default() += 1;
                     if let Some(entity) = drawn.entity {
@@ -4669,6 +4713,10 @@ pub(crate) fn sync_terrain(
             }
             continue;
         }
+        // ★ THE RELIEF'S BASE MESH (R2): a rung-0 piece's drawn ground, held while the piece is.
+        if let Some(base) = ready.base.clone() {
+            terrain.relief.bases.insert((realm, key), base);
+        }
         // THE SHADOW LADDER: a drawn chunk from the coarse rung up asks for the coarse chunk that
         // holds it, which casts for it and for its neighbours; it casts nothing itself unless a
         // finer chunk wants IT as a caster (the invariant, `want_caster`).
@@ -4701,6 +4749,10 @@ pub(crate) fn sync_terrain(
             .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
             .and_then(|map| terrain.detail.lease(map, ready.geometry.origin_m));
         let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
+        match detail_slot.filter(|_| key.rung == 0) {
+            Some(slot) => terrain.relief.detail_slots.insert((realm, key), slot),
+            None => terrain.relief.detail_slots.remove(&(realm, key)),
+        };
         let part_of = |part: usize| {
             let piece = geometry_part(&ready.geometry, part, split_draws, thin);
             mesh_of(
@@ -5289,6 +5341,30 @@ pub(crate) fn sync_terrain(
             f64::from(q.w),
         )
     });
+    // ★ THE GROUND'S RELIEF NEAR THE EYE (the near-eye relief, R2; `crate::relief`): the body under the eye, its eye in the
+    // body's frame, its node material — the columns near the eye, their base maps, the frame's nodes.
+    let relief_on = !crate::ground_materials::relief_off();
+    let relief_material = under_eye
+        .as_ref()
+        .filter(|_| relief_on)
+        .map(|(realm, body, _)| terrain.relief_material(&mut ground_materials, *realm, body, &gpu));
+    {
+        let frame =
+            under_eye
+                .as_ref()
+                .zip(relief_material)
+                .map(
+                    |((realm, body, eye), material)| crate::relief::ReliefFrame {
+                        realm: *realm,
+                        body,
+                        eye: *eye,
+                        material,
+                    },
+                );
+        terrain
+            .relief
+            .update(frame, &mut commands, &mut meshes, (&gpu.device, &gpu.queue));
+    }
     let mut ruler_now: Option<(DVec3, f64, u8, DevRuler)> = None;
     if let Some((realm, body, eye_body)) = under_eye.as_ref() {
         let (centre, facing) = centres[realm];
@@ -6239,7 +6315,7 @@ pub(crate) fn place_chunks(
         .iter()
         .filter(|(realm, row)| {
             last_place.get(*realm).is_some_and(|last| {
-                (last.row == **row) & (last.changes == terrain.lane.changes_of(**realm))
+                (last.row == **row) & (last.changes == terrain.place_changes(**realm))
             })
         })
         .map(|(realm, _)| *realm)
@@ -6303,7 +6379,7 @@ pub(crate) fn place_chunks(
             *realm,
             PlaceRealm {
                 row: *row,
-                changes: terrain.lane.changes_of(*realm),
+                changes: terrain.place_changes(*realm),
                 walk,
             },
         );

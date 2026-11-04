@@ -90,6 +90,8 @@ const HAZE_VEC4S: u32 = 7u;
 const HAZE_STEPS: u32 = 6u;
 // A layer's contrast curves in the lattice's header (`detail::CURVE_VEC4S`).
 const CURVE_VEC4S: u32 = 7u;
+// A layer's relief words after every layer's curves (`detail::RELIEF_VEC4S`).
+const RELIEF_VEC4S: u32 = 4u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
@@ -371,6 +373,13 @@ fn curve_word(base: u32, k: u32) -> f32 {
     return bitcast<f32>(v[k % 4u]);
 }
 
+// ★ A LAYER'S RELIEF WORD `k` (`detail::RELIEF_VEC4S`): 0 its metres, 1 its mean, 2 one where refused, 4 + m octave m's
+// spread (normalised).
+fn relief_word(layer: u32, k: u32) -> f32 {
+    let layers = u32(fade.layers.x);
+    return curve_word((2u + CURVE_VEC4S) * layers + layer * RELIEF_VEC4S, k);
+}
+
 fn ground_contrast(layer: u32, lod: f32) -> vec2<f32> {
     let base = 2u * u32(fade.layers.x) + layer * CURVE_VEC4S;
     let m = clamp(lod, 0.0, 12.0);
@@ -552,6 +561,242 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWor
     }
     return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(round(c.g * 255.0)), u32(round(c.b * 255.0)));
 }
+
+// ★★ THE RELIEF'S SHARED BLOCK — BEGIN (`ladder_fade_prepass.wesl` holds it word for word: `detail.rs`' test)
+// ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief.rs`): a header (the CPU's render pixel, the deepest hollow, the
+// drawn reach, the node count), the frame's node records, each slot's column grid and base map.
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var<storage, read> relief: array<vec4<f32>>;
+const RELIEF_SLOTS: u32 = 16u;
+const RELIEF_MAX_NODES: u32 = 4096u;
+const RELIEF_SIDE: u32 = 497u;
+const RELIEF_GRID: u32 = 63u;
+const RELIEF_PER_CELL: f32 = 8.0;
+const RELIEF_QUADS: u32 = 32u;
+const RELIEF_EDGE: f32 = 62.0;
+// The octaves a layer's relief sums (`detail::RELIEF_VEC4S`' twelve spreads).
+const RELIEF_OCTAVES: u32 = 12u;
+
+// The bench's switch 1024 (`VD_SURFACE_PARTS_OFF`): the relief blinks — gone with rung 0's sink under it for four seconds,
+// back for four, by the band table's clock (as switch 128 blinks the textured ground), so a pair of pictures or a price
+// is read inside one login.
+fn relief_blinked() -> bool {
+    return (u32(fade.surface.z) & 1024u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u;
+}
+
+// The first word of a slot's column grid, and of its base map.
+fn relief_grid_at(slot: u32) -> u32 {
+    return 1u + 2u * RELIEF_MAX_NODES + slot * 2u * RELIEF_GRID * RELIEF_GRID;
+}
+
+fn relief_heights_at(slot: u32) -> u32 {
+    return relief_grid_at(RELIEF_SLOTS) + slot * ((RELIEF_SIDE * RELIEF_SIDE + 3u) / 4u);
+}
+
+// A vector's component by a run-time index, by selects.
+fn pick4(v: vec4<f32>, i: u32) -> f32 {
+    return select(select(select(v.w, v.z, i == 2u), v.y, i == 1u), v.x, i == 0u);
+}
+
+// A base map's sample `(i, j)`: the drawn ground's height over the reference radius, metres.
+fn relief_sample(slot: u32, i: u32, j: u32) -> f32 {
+    let k = j * RELIEF_SIDE + i;
+    return pick4(relief[relief_heights_at(slot) + k / 4u], k % 4u);
+}
+
+// ★ THE BASE at a lattice point `at` of a slot's piece (cells, cell-centre coordinates): the column grid's point and radial
+// bilinear between the whole points, the base map's height bilinear between its samples — the drawn ground there, in the
+// reference piece's local frame (R1: within 0.5–2.5 mm of it at the 99.9th percentile).
+struct ReliefBase {
+    point: vec3<f32>,
+    radial: vec3<f32>,
+}
+
+fn relief_base(slot: u32, at: vec2<f32>) -> ReliefBase {
+    let g = clamp(floor(at), vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE - 1.0));
+    let f = at - g;
+    let gi = vec2<u32>(g);
+    let k00 = relief_grid_at(slot) + 2u * (gi.y * RELIEF_GRID + gi.x);
+    let k10 = k00 + 2u;
+    let k01 = k00 + 2u * RELIEF_GRID;
+    let k11 = k01 + 2u;
+    let p = mix(mix(relief[k00].xyz, relief[k10].xyz, f.x), mix(relief[k01].xyz, relief[k11].xyz, f.x), f.y);
+    let r = normalize(mix(mix(relief[k00 + 1u].xyz, relief[k10 + 1u].xyz, f.x),
+                          mix(relief[k01 + 1u].xyz, relief[k11 + 1u].xyz, f.x), f.y));
+    let last = f32(RELIEF_SIDE - 1u);
+    let s = clamp(at * RELIEF_PER_CELL, vec2<f32>(0.0), vec2<f32>(last));
+    let s0 = min(floor(s), vec2<f32>(last - 1.0));
+    let sf = s - s0;
+    let si = vec2<u32>(s0);
+    let h = mix(mix(relief_sample(slot, si.x, si.y), relief_sample(slot, si.x + 1u, si.y), sf.x),
+                mix(relief_sample(slot, si.x, si.y + 1u), relief_sample(slot, si.x + 1u, si.y + 1u), sf.x), sf.y);
+    return ReliefBase(p + r * h, r);
+}
+
+// One hex tap of a layer's CONFIRMED HEIGHT (the colour array's alpha) at mip `lod`: the colour's own tap (`hex_tap`'s
+// hash, turn and shift), read with no derivative.
+fn relief_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f32>, lod: f32, tm: TangentMap) -> f32 {
+    let h = pcg2d(bitcast<vec2<u32>>(base + vec2<i32>(id)) ^ vec2<u32>(layer * 0x9e3779b9u, plane * 0x85ebca6bu));
+    let shift = vec2<f32>(h >> vec2<u32>(8u)) / 16777216.0;
+    let angle = f32(h.x & 0xffffu) * (6.2831853 / 65536.0);
+    let c = cos(angle);
+    let r = sin(angle);
+    let turn = mat2x2<f32>(c, r, -r, c);
+    let d = s - id;
+    let uv = turn * (tm.m * (vec2<f32>(d.x + 0.5 * d.y, 0.8660254 * d.y) / HEX_SCALE)) + shift;
+    return textureSampleLevel(ground_colour, ground_sampler, uv, i32(layer), lod).a;
+}
+
+// A layer's confirmed height less its mean on one body plane at mip `lod`: the three hex taps, the variance kept (as the
+// colour's blend, `hex_plane`).
+fn relief_plane(layer: u32, slot: u32, plane: u32, period: f32, at: vec2<f32>, lod: f32, mean: f32,
+                tm: TangentMap) -> f32 {
+    let layers = u32(fade.layers.x);
+    let words = ground_lattice[2u * layers + (slot * layers + layer) * 3u + plane];
+    let base = bitcast<vec2<i32>>(words.xy);
+    let st = at / period * HEX_SCALE;
+    let s = bitcast<vec2<f32>>(words.zw) + vec2<f32>(st.x - st.y * 0.57735027, st.y * 1.15470054);
+    let cell = floor(s);
+    let f = s - cell;
+    let z = 1.0 - f.x - f.y;
+    let up = select(0.0, 1.0, z < 0.0);
+    let flip = 2.0 * up - 1.0;
+    var w = pow(vec3<f32>(-z * flip, up - f.y * flip, up - f.x * flip), vec3<f32>(HEX_SHARPNESS));
+    w = w / dot(w, vec3<f32>(1.0));
+    w = select(w, vec3<f32>(0.0), w < vec3<f32>(TAP_FLOOR));
+    w = w / dot(w, vec3<f32>(1.0));
+    var dev = 0.0;
+    if w.x > 0.0 {
+        dev += w.x * (relief_tap(layer, plane, base, s, cell + vec2<f32>(up, up), lod, tm) - mean);
+    }
+    if w.y > 0.0 {
+        dev += w.y * (relief_tap(layer, plane, base, s, cell + vec2<f32>(up, 1.0 - up), lod, tm) - mean);
+    }
+    if w.z > 0.0 {
+        dev += w.z * (relief_tap(layer, plane, base, s, cell + vec2<f32>(1.0 - up, up), lod, tm) - mean);
+    }
+    return dev / sqrt(dot(w, w));
+}
+
+// A layer's confirmed height less its mean at mip `lod`, over the planes the ground's own normal `up` leans on (as the
+// colour's, `ground_layer`).
+fn relief_layer(layer: u32, slot: u32, local: vec3<f32>, up: vec3<f32>, lod: f32, mean: f32) -> f32 {
+    let period = bitcast<f32>(ground_lattice[layer].w);
+    let m = abs(up);
+    let major = select(select(2u, 1u, m.y >= m.z), 0u, m.x >= m.y && m.x >= m.z);
+    let rest = select(vec2<u32>(0u, 1u), select(vec2<u32>(0u, 2u), vec2<u32>(1u, 2u), major == 0u), major != 2u);
+    let second = select(rest.y, rest.x, pick3(m, rest.x) >= pick3(m, rest.y));
+    let share = 0.5 * clamp(1.0 - (pick3(m, major) - pick3(m, second)) / PLANE_BAND, 0.0, 1.0);
+    var w = vec2<f32>(1.0 - share, share);
+    w = select(w, vec2<f32>(0.0), w < vec2<f32>(TAP_FLOOR));
+    w = w / (w.x + w.y);
+    var dev = 0.0;
+    if w.x > 0.0 {
+        dev += w.x * relief_plane(layer, slot, major, period, bench_plane(local, major), lod, mean,
+                                  tangent_map(up, major));
+    }
+    if w.y > 0.0 {
+        dev += w.y * relief_plane(layer, slot, second, period, bench_plane(local, second), lod, mean,
+                                  tangent_map(up, second));
+    }
+    return dev / sqrt(dot(w, w));
+}
+
+// ★ A LAYER'S RELIEF at a point `theta_d` (the render pixel times the distance) from the eye (`vd_client::relief`'s law):
+// each octave `m` weighs `clamp(2√2·A·σ_m / (θ·d) − 1, 0, 1)` — whole from two pixels, gone at one — and the height is
+// `A · Σ_m (seen_m − seen_{m−1}) · (level_m − μ)`, read only at the mips where the weights change. Nought for a layer with
+// no relief or one refused (F2).
+fn relief_height(layer: u32, slot: u32, local: vec3<f32>, up: vec3<f32>, theta_d: f32) -> f32 {
+    let a = relief_word(layer, 0u);
+    if a <= 0.0 || relief_word(layer, 2u) > 0.5 {
+        return 0.0;
+    }
+    let mu = relief_word(layer, 1u);
+    var h = 0.0;
+    var last = 0.0;
+    for (var m = 0u; m < RELIEF_OCTAVES; m++) {
+        let seen = clamp(2.8284271 * a * relief_word(layer, 4u + m) / theta_d - 1.0, 0.0, 1.0);
+        let step = seen - last;
+        if step != 0.0 {
+            h += step * relief_layer(layer, slot, local, up, f32(m), mu);
+        }
+        last = seen;
+    }
+    return a * h;
+}
+
+// ★ A RELIEF POINT (R2): the drawn ground's base at a lattice point, lifted along the ground's detail normal by the blended
+// confirmed height of the materials there (`detail_shade`'s shares: the rock by the slope's law and the node's exposure,
+// the cover by its share, the snow nought until its word is per pixel — the design §10's interim); in the reference
+// piece's local frame, with its normal and its place on the detail map.
+struct ReliefPoint {
+    local: vec3<f32>,
+    normal: vec3<f32>,
+    height: f32,
+    at: vec2<f32>,
+    detail_slot: u32,
+}
+
+@if(RELIEF)
+fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32) -> ReliefPoint {
+    let base = relief_base(slot, at);
+    let world_from_local = mesh_functions::get_world_from_local(instance_index);
+    let world = (world_from_local * vec4<f32>(base.point, 1.0)).xyz;
+    let per_page = DETAIL_SLOTS_ROW * DETAIL_SLOTS_ROW;
+    let page = detail_slot / per_page;
+    let cell = detail_slot % per_page;
+    let corner = vec2<f32>(f32(cell % DETAIL_SLOTS_ROW), f32(cell / DETAIL_SLOTS_ROW));
+    let rows = f32(DETAIL_SLOTS_ROW);
+    let fine_uv = (corner * DETAIL_FINE_TEXELS + 2.0 * at + 3.0) / (rows * DETAIL_FINE_TEXELS);
+    let texel = textureSampleLevel(detail_fine, detail_sampler, fine_uv, page, 0.0);
+    let local_n = normalize(texel.xyz * 2.0 - 1.0);
+    let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
+    let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
+    let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
+    let words = material_words(corner, at, page);
+    let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
+    let cover = (1.0 - rock) * words.cover_share;
+    let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));
+    // The render pixel at this point's distance: the CPU's (the header's x, the main camera's over the render grid's rows)
+    // — never the view's own, which in the shadow pass is the sun's: both passes lift the point alike.
+    let theta_d = relief[0].x * max(length(world), 1.0e-3);
+    var h = 0.0;
+    if kinds.x >= 0 && rock >= SHARE_FLOOR {
+        h += rock * relief_height(u32(kinds.x), detail_slot, base.point, local_n, theta_d);
+    }
+    if kinds.y >= 0 && kinds.y != kinds.x && cover >= SHARE_FLOOR {
+        h += cover * relief_height(u32(kinds.y), detail_slot, base.point, local_n, theta_d);
+    }
+    return ReliefPoint(base.point + local_n * h, local_n, h, at, detail_slot);
+}
+
+// ★ A NODE'S GRID POINT (R2): the point `(i, j)` (its mesh position) of the node whose record its tag names — the node's
+// corner, cells and level by the CPU's selection (`vd_client::relief::select`) — clamped to the piece's square; an odd
+// point on the node's border is the mean of its two even neighbours (the coarser neighbour's edge, so two levels meet
+// without a crack).
+@if(RELIEF)
+fn relief_node_point(instance_index: u32, position: vec3<f32>) -> ReliefPoint {
+    let tag = mesh_functions::get_tag(instance_index);
+    let r0 = relief[1u + 2u * tag];
+    let r1 = relief[2u + 2u * tag];
+    let slot = u32(r1.x);
+    let detail_slot = u32(r1.y);
+    let lattice = r0.z / f32(RELIEF_QUADS);
+    let ij = vec2<u32>(round(position.xy));
+    let at = clamp(r0.xy + vec2<f32>(ij) * lattice, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE));
+    let side_x = ij.x == 0u || ij.x == RELIEF_QUADS;
+    let side_y = ij.y == 0u || ij.y == RELIEF_QUADS;
+    let odd = (side_x && (ij.y & 1u) == 1u) || (side_y && (ij.x & 1u) == 1u);
+    var p = relief_point(slot, detail_slot, at, instance_index);
+    if odd {
+        let e = select(vec2<f32>(lattice, 0.0), vec2<f32>(0.0, lattice), side_x && (ij.y & 1u) == 1u);
+        let a = relief_point(slot, detail_slot, clamp(at - e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
+        let b = relief_point(slot, detail_slot, clamp(at + e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
+        p = ReliefPoint(0.5 * (a.local + b.local), normalize(a.normal + b.normal), 0.5 * (a.height + b.height), at,
+                        detail_slot);
+    }
+    return p;
+}
+// ★★ THE RELIEF'S SHARED BLOCK — END
 
 // A material's layer in the arrays, or −1 where they hold none.
 fn kind_layer(kind: u32) -> i32 {
@@ -1219,8 +1464,11 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     let fine = textureSampleLevel(detail_fine, detail_sampler, fine_uv, page, 0.0);
     @if(DETAIL_MAP)
     let own = textureSampleLevel(detail_own, detail_sampler, own_uv, page, 0.0);
-    @if(DETAIL_MAP)
+    @if(DETAIL_MAP && !RELIEF)
     let w = whole(length(in.world_position.xyz)) * arrival(in.instance_index);
+    // A relief node's tag is its record (`relief.rs`), never an arrival stamp: its ground is whole.
+    @if(DETAIL_MAP && RELIEF)
+    let w = 1.0;
     @if(DETAIL_MAP)
     let texel = mix(own, fine, w);
     @if(DETAIL_MAP)
@@ -1346,6 +1594,18 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             shade.paint = vec3<f32>(haze);
             shade.textured = 0.0;
         }
+        // The bench's switch 2048: the relief's pixels tinted (which ground a picture shows).
+        @if(RELIEF)
+        if (u32(fade.surface.z) & 2048u) != 0u {
+            shade.paint = mix(shade.paint, vec3<f32>(0.6, 0.1, 0.6), 0.35);
+        }
+        // The bench's switch 8192: the relief's height painted, grey a half and ten times the metres (red over, blue under).
+        @if(RELIEF)
+        if (u32(fade.surface.z) & 8192u) != 0u {
+            let hh = clamp(10.0 * place.w, -0.5, 0.5);
+            shade.paint = vec3<f32>(0.5 + hh, 0.5 - abs(hh), 0.5 - hh);
+            shade.textured = 0.0;
+        }
     }
     @if(DETAIL_MAP)
     shade.paint = mix(shade.paint, water_body(), texel.w);
@@ -1435,6 +1695,31 @@ fn ground_output(out: VertexOutput) -> GroundOutput {
     return g;
 }
 
+// ★ THE RELIEF'S VERTEX (R2): a node's grid point on the drawn ground's base, lifted by the materials (`relief_node_point`);
+// cut past the drawn reach, where rung 0 stands unsunk on the same ground.
+@if(RELIEF)
+@vertex
+fn vertex(vertex: FadeVertex) -> GroundOutput {
+    var out: VertexOutput;
+    let p = relief_node_point(vertex.instance_index, vertex.position);
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+    let world = (world_from_local * vec4<f32>(p.local, 1.0)).xyz;
+    out.world_position = vec4<f32>(world, 1.0);
+    out.position = position_world_to_clip(world);
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(p.normal, vertex.instance_index);
+    // The bench's switch 8192: the relief's height rides the snow word's place, for the fragment to paint (a diagnosis).
+    @if(VERTEX_TANGENTS)
+    out.world_tangent = vec4<f32>(p.at, f32(p.detail_slot), select(0.0, p.height, (u32(fade.surface.z) & 8192u) != 0u));
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    out.previous_world_position = vec4<f32>(step_point(world), 1.0);
+    @if(VERTEX_OUTPUT_INSTANCE_INDEX)
+    out.instance_index = vertex.instance_index;
+    var g = ground_output(out);
+    g.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_blinked());
+    return g;
+}
+
+@if(!RELIEF)
 @vertex
 fn vertex(vertex: FadeVertex) -> GroundOutput {
     var out: VertexOutput;
@@ -1486,6 +1771,18 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     // chunk starts on its stand-in's shade, which is its morph normal (slice R1c).
     let local_normal = normalize(mix(oct_decode(vertex.morph_normal), own_normal, whole(d) * ramp));
     out.world_normal = mesh_functions::mesh_normal_local_to_world(local_normal, vertex.instance_index);
+    // ★ RUNG 0 GIVES WAY UNDER THE RELIEF (the near-eye relief, R2; the design §5.1): inside the relief's drawn reach rung 0
+    // drops along its own normal by the deepest hollow, whole inside half the reach, nought at it (the ladder's own ramp);
+    // only rung 0 (its cell one metre) and only a piece with a detail map, as the relief stands over those alone.
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT)
+    let relief_head = relief[0];
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT)
+    let give = select(0.0, relief_head.y * clamp(2.0 * (1.0 - d / max(relief_head.z, 1.0e-3)), 0.0, 1.0),
+                      fade.splat.x == 1.0 && relief_head.z > 0.0 && !relief_blinked());
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT)
+    out.world_position = vec4<f32>(out.world_position.xyz - out.world_normal * give, 1.0);
+    @if(GROUND_SURFACE && DETAIL_MAP && !SPLAT)
+    out.position = position_world_to_clip(out.world_position.xyz);
     // ★ THE SURFACE HANDS OVER WITH THE SHAPE (ruling B75 item 4): the rock by the same blend as the shade, the height
     // by the same blend as the position, and the snow over the realm's line at that height — on the latitude's sine,
     // the radial's part along the body's spin axis (`vd_terrain::surface::POLE_AXIS`, carried by the band table). The
@@ -1597,6 +1894,10 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     out.previous_world_position = vec4<f32>(last_placed + step_turn(wave_motion.last), 1.0);
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS && !SPLAT && !SEA_HEIGHT)
     out.previous_world_position = vec4<f32>(last_placed, 1.0);
+    // ★ RUNG 0'S SINK UNDER THE RELIEF in last frame too (R2: without it the history was read a sink away — a smear on a
+    // still eye).
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS && GROUND_SURFACE && DETAIL_MAP && !SPLAT)
+    out.previous_world_position = vec4<f32>(out.previous_world_position.xyz - step_turn(out.world_normal * give), 1.0);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
     return ground_output(out);

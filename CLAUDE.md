@@ -844,6 +844,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B184 (2026-11-04, the owner on the pairs: "keep 3 scans - better visually"): THE SECOND SCALE KEEPS ITS THREE SCANS
     (rock-only measured −2.4 ms at 600 m but the soil's look changed: B183's premise wrong); REOPENED WHEN THE OTHER
     MATERIALS ARE ADDED.
+    ★ B185 (2026-11-04, "Please commit … shadows should be casted"): THE NEAR-EYE RELIEF'S FIRST SLICE (R0–R2a, the design
+    §12–§14) COMMITTED, CASTING (one shader block and one render pixel for the picture and the shadow pass); the sidecar's
+    curves read at last; the walker's picture differs between logins (cause open) — pairs inside one login.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

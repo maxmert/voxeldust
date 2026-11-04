@@ -88,6 +88,28 @@ pub fn bc7_mean(blocks: &[u8], side: usize, transfer: Transfer, channels: usize)
     )
 }
 
+/// One channel of BC7 blocks decoded texel by texel over a `side` × `side` mip, its encoded value in [0, 1] (no transfer:
+/// the alpha, which BC7's sRGB form leaves linear).
+pub fn bc7_channel(blocks: &[u8], side: usize, channel: usize) -> Vec<f32> {
+    let padded = side.max(4);
+    let per_row = padded / 4;
+    let mut texels = vec![0.0f32; side * side];
+    let mut out = [0u8; 64];
+    for (b, block) in blocks.chunks_exact(16).enumerate() {
+        bcdec_rs::bc7(block, &mut out, 16);
+        let (bx, by) = ((b % per_row) * 4, (b / per_row) * 4);
+        for ty in 0..4 {
+            for tx in 0..4 {
+                if bx + tx < side && by + ty < side {
+                    texels[(by + ty) * side + bx + tx] =
+                        f32::from(out[(ty * 4 + tx) * 4 + channel]) / 255.0;
+                }
+            }
+        }
+    }
+    texels
+}
+
 /// The mean of BC5 blocks' two channels over a `side` × `side` mip, decoded (encoded values in [0, 1]).
 pub fn bc5_mean(blocks: &[u8], side: usize) -> Vec<f64> {
     decoded_mean(
@@ -153,6 +175,18 @@ mod tests {
         let mean = bc7_mean(&blocks, 16, Transfer::Srgb, 4);
         for (a, b) in mean.iter().zip(img.mean()) {
             assert!((a - b).abs() < 0.01, "{a} against {b}");
+        }
+    }
+
+    #[test]
+    fn a_channel_decodes_texel_by_texel() {
+        let mut img = Img::new(8, 4);
+        for (i, t) in img.data.chunks_exact_mut(4).enumerate() {
+            t.copy_from_slice(&[0.3, 0.3, 0.3, (i % 8) as f32 / 7.0]);
+        }
+        let alpha = bc7_channel(&bc7(&img, Transfer::Srgb, true), 8, 3);
+        for (d, s) in alpha.iter().zip(img.data.chunks_exact(4)) {
+            assert!((d - s[3]).abs() < 0.02, "{d} against {}", s[3]);
         }
     }
 

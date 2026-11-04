@@ -43,7 +43,9 @@ const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// clock prices each — 1 the normal and surface arrays, 2 the second plane, 4 every hex tap but the heaviest; 8 the
 /// diagnosis (red the layers' near share, green the textured share, blue ten times the texture's deviation); 32 the second
 /// scale not read; 64 the second scale's colour alone; 256 no haze cut (every layer read to its last shown mip); 512 the
-/// haze's transmittance painted as a grey (one: none of the ground's light lost); and 128 THE
+/// haze's transmittance painted as a grey (one: none of the ground's light lost); 1024 THE RELIEF BLINKS (gone with rung
+/// 0's sink under it for four seconds, back for four — its pictures and price inside one login); 2048 the relief's pixels
+/// tinted; 8192 the relief's height painted (grey a half, ten times the metres, red over and blue under); and 128 THE
 /// BLINK — the textured ground on for four seconds and off for four, so its price is read inside one login: MEASURED
 /// (2026-11-03) the pass times fall for about a minute after a login while the ground is thinned (B127), so readings are
 /// taken after it settles and folded on the period, never split by their thirds.
@@ -58,6 +60,11 @@ pub(crate) fn surface_bench_reads() -> u32 {
             .unwrap_or(0)
     });
     *READS
+}
+
+/// ★ THE RELIEF OFF (`VD_RELIEF=0`, a bench's control): no relief node and no rung-0 sink under it.
+pub(crate) fn relief_off() -> bool {
+    std::env::var("VD_RELIEF").as_deref() == Ok("0")
 }
 
 /// The bench's parts left out (nought: none).
@@ -202,6 +209,7 @@ pub(crate) fn create_ground_materials(
                 "THE GROUND MATERIALS: the layers held; the ground draws them"
             );
             terrain.detail.set_layers(&layers);
+            terrain.relief.set_layers(&layers);
         }
         Ok(layers) => warn!(
             sidecar = layers.len(),

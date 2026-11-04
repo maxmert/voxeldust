@@ -4275,3 +4275,14 @@ better visually. But we should reopen the topic when we will add all other mater
 committed it (the rock's, the soil's and the snow's scans); the haze's cut stays; THE SECOND SCALE'S COST IS REOPENED WHEN
 THE OTHER MATERIALS ARE ADDED (the buy list, B178 Q7).
 
+## B185 — THE NEAR-EYE RELIEF'S FIRST SLICE COMMITTED, CASTING (2026-11-04)
+
+The owner, on R2a's report: **"Please commit, ideally we have it fixed - shadows should be casted please"** — the relief CASTS:
+the shadow pass places a node's point exactly as the picture does (the relief's shader block word for word in both ground
+shaders, one render pixel for both — the CPU's, never the sun's view). Committed with it: R0 (each octave's metres from its own
+normal map, the confirmed height in the alpha; `built20/`), R1 (the census; the base is the drawn ground's outermost crossing
+across the piece's neighbours), R2a (the base maps, the nodes, rung 0's sink) — the design's §12–§14 — and the sidecar's curves
+read at last (B182's last-shown mip and B183's haze cut had run on no curve). FOUND beside it and registered: the walker's picture
+differs from one login to the next (its materials; cause open), so pairs are taken inside one login; B184's evidence was
+confounded by it (the owner's choice stands, the pairs may be redone inside one login).
+

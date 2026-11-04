@@ -73,18 +73,19 @@ pub fn split(origin_m: [f64; 3], period_m: f64) -> [PlaneSplit; 3] {
 
 /// ★ ONE MATERIAL LAYER as the import tool's sidecar states it (`vd-surface-import`'s `ground_materials.json`, one entry a
 /// layer in the arrays' order): its substance's kind word, its real period and its colour (linear albedo, the mean every
-/// mip of its colour keeps).
-#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+/// mip of its colour keeps), and the import's measurements of it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub kind: String,
     pub real_size_m: f64,
     pub target_albedo: [f64; 3],
     /// Each mip's colour contrast in display levels and its normals' slope spread, mip 0 first (the import report's
     /// measurements; none in an older sidecar).
-    #[serde(default)]
     pub colour_mip_levels: Vec<f64>,
-    #[serde(default)]
     pub normal_mip_slope: Vec<f64>,
+    /// ★ ITS RELIEF (the near-eye relief's R0, `vd_surface_import::relief`): the confirmed height's metres and octaves; none
+    /// in an older sidecar (the layer draws no relief).
+    pub relief: Option<crate::relief::LayerRelief>,
 }
 
 /// ★ ONE DISPLAY LEVEL OF LIGHT (the eye's rule, B27: a change under the 8-bit rounding is not seen): the normals' slope
@@ -111,10 +112,26 @@ pub fn last_visible_mip(contrast: &[f64], floor: f64, mips: usize) -> f64 {
     }
 }
 
-/// The sidecar's entry: the layer's material among its other readings (unread here).
+/// The sidecar's material: what the manifest named.
+#[derive(serde::Deserialize)]
+struct SidecarMaterial {
+    kind: String,
+    real_size_m: f64,
+    target_albedo: [f64; 3],
+}
+
+/// The sidecar's entry: the layer's material and, BESIDE it at the entry's own level, the import's measurements (its
+/// other readings are unread here). ★ MEASURED 2026-11-04: the measurements were read from inside the material, where the
+/// tool never writes them — every layer read as unmeasured, so B182's last-shown mip and B183's haze cut had no curve.
 #[derive(serde::Deserialize)]
 struct SidecarEntry {
-    material: Layer,
+    material: SidecarMaterial,
+    #[serde(default)]
+    colour_mip_levels: Vec<f64>,
+    #[serde(default)]
+    normal_mip_slope: Vec<f64>,
+    #[serde(default)]
+    relief: Option<crate::relief::LayerRelief>,
 }
 
 /// The layers of a sidecar, in its order.
@@ -123,7 +140,19 @@ struct SidecarEntry {
 /// The sidecar's text when it does not read as the import tool's list.
 pub fn sidecar_layers(json: &str) -> Result<Vec<Layer>, String> {
     serde_json::from_str::<Vec<SidecarEntry>>(json)
-        .map(|entries| entries.into_iter().map(|e| e.material).collect())
+        .map(|entries| {
+            entries
+                .into_iter()
+                .map(|e| Layer {
+                    kind: e.material.kind,
+                    real_size_m: e.material.real_size_m,
+                    target_albedo: e.material.target_albedo,
+                    colour_mip_levels: e.colour_mip_levels,
+                    normal_mip_slope: e.normal_mip_slope,
+                    relief: e.relief,
+                })
+                .collect()
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -223,6 +252,7 @@ mod tests {
             target_albedo: [0.5; 3],
             colour_mip_levels: Vec::new(),
             normal_mip_slope: Vec::new(),
+            relief: None,
         };
         let layers = [layer("granite"), layer("macro_soil"), layer("macro_rock")];
         let macros = macro_layers(&layers);
@@ -331,6 +361,18 @@ mod tests {
         );
         assert_eq!(kinds.iter().flatten().count(), 2);
         assert!(sidecar_layers("{").is_err());
+        assert_eq!(layers[0].relief, None);
+        // ★ A MEASURED ENTRY: its curves and its relief stand at the entry's own level, beside the material.
+        let json = r#"[{"layer":0,"material":{"kind":"granite","source":"polyhaven","id":"rock_boulder_dry",
+            "real_size_m":1.8,"target_albedo":[0.4,0.38,0.36]},"colour_mip_levels":[4.0,3.0],"normal_mip_slope":[0.12,0.1],
+            "relief":{"amplitude_m":0.038,"height_mean":0.5,"octave_spread":[0.01,0.02],"swing_m":0.019,"refused":false,
+            "fits":{"amplitude_mips_m":[0.03]}}}]"#;
+        let measured = sidecar_layers(json).expect("a measured list");
+        assert_eq!(measured[0].colour_mip_levels, vec![4.0, 3.0]);
+        assert_eq!(measured[0].normal_mip_slope, vec![0.12, 0.1]);
+        let relief = measured[0].relief.as_ref().expect("its relief");
+        assert_eq!(relief.amplitude_m, 0.038);
+        assert_eq!(relief.octave_spread, vec![0.01, 0.02]);
     }
 
     #[test]

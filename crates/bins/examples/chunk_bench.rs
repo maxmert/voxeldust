@@ -413,6 +413,10 @@ fn main() {
         curve_census(&body, &cache, eye, &wanted);
         return;
     }
+    if let Some(path) = arg_after(&args, "--relief-census") {
+        relief_census(&body, &cache, realm, eye, &wanted, &path);
+        return;
+    }
     let mut jobs: Vec<(u32, ChunkKey)> = wanted
         .keys
         .iter()
@@ -2176,6 +2180,312 @@ fn curve_census(
 /// falls under the ladder's tolerance (one coarser cell = two pixels: `step / (2 · pixel)`, ruling T7's floor).
 /// `--fine-census`: for each fine level, the tiles the one need rule (`fine_needs_of_head`, the gateway's call) names at
 /// the eye by their named level, against the level the recording's book holds them from and the bytes they took.
+/// A column's drawn pieces, their base meshes, and the milliseconds each took.
+type BuiltColumn = (
+    Vec<ChunkGeometry>,
+    Vec<vd_client::relief::BaseMesh>,
+    f64,
+    f64,
+);
+
+/// The window's render pixel, radians (the design §1: 2 560 × 1 440 at 0.67, Bevy's 45°).
+const RELIEF_THETA: f64 = 0.859e-3;
+
+/// The base map's samples a cell (the design §2.3: a vertex-centred lattice of an eighth of a cell).
+const BASE_PER_CELL: i32 = 8;
+
+/// ★ R1, THE RELIEF'S CENSUS (the near-eye relief design §8, `docs/investigation/2026-11-03/near_eye_displacement_design.md`):
+/// for every rung-0 piece the descent wants within the farthest material's reach of the eye — the piece's drawn mesh
+/// (`ParentMesh` at its own key, the radial hit the morph reads) and its BASE MAP (the radial hit at every point of an
+/// eighth-cell lattice), each timed; the base map's worst deviation from the mesh BETWEEN its samples (the centre of every
+/// eighth-cell square, read bilinearly against the mesh's own hit), over the piece and on the reach's ring; and for each
+/// ground material of R0's `relief.json`, as if the whole ground were that material, the relief's nodes and vertices
+/// (`vd_client::relief::select`, the eye's height over the drawn ground).
+fn relief_census(
+    body: &BodyDefinition,
+    cache: &Arc<ArtifactCache>,
+    realm: RealmId,
+    eye: [f64; 3],
+    wanted: &vd_client::ladder_view::WantedSet,
+    path: &str,
+) {
+    use vd_client::relief::{LayerRelief, NODE_QUADS, level_for, select};
+    use vd_core::glam::DVec3;
+    let text = std::fs::read_to_string(path).expect("relief.json");
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&text).expect("R0's list");
+    let layers: Vec<(String, f64, LayerRelief)> = rows
+        .iter()
+        .filter(|r| !r["kind"].as_str().unwrap_or("").starts_with("macro_"))
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap_or("?").to_string(),
+                r["real_size_m"].as_f64().unwrap_or(0.0),
+                serde_json::from_value(r["relief"].clone()).expect("a relief"),
+            )
+        })
+        .collect();
+    let reach_max = layers
+        .iter()
+        .map(|(_, _, l)| l.reach_m(RELIEF_THETA))
+        .fold(0.0, f64::max);
+    let ladder = body.ladder();
+    let n = ladder.cells_per_edge(0);
+    let edge = vd_terrain::chunk::CHUNK_EDGE as i32;
+    let eye_v = DVec3::from_array(eye);
+    let eye_dir = eye_v.normalize();
+    let face = vd_seed::bend::face_of(eye_dir.to_array());
+    let (t, s) = vd_seed::bend::face_coords(face, eye_dir.to_array());
+    // The eye's continuous cell-centre coordinates on its face (a cell's centre at its integer index).
+    let to_cells = |p: f64| ((vd_seed::bend::unbend(p) + 1.0) * f64::from(n) - 1.0) / 2.0;
+    let (eye_a, eye_b) = (to_cells(t), to_cells(s));
+    let dir_at = |key: ChunkKey, a: f64, b: f64| {
+        let ga = f64::from(key.x * edge) + a;
+        let gb = f64::from(key.y * edge) + b;
+        let pa = (2.0 * ga + 1.0) / f64::from(n) - 1.0;
+        let pb = (2.0 * gb + 1.0) / f64::from(n) - 1.0;
+        DVec3::from_array(vd_seed::bend::direction(key.face, pa, pb))
+    };
+    // Every rung-0 column the descent wants within the reach, with all of its radial keys.
+    let reach_cells = reach_max / f64::from(vd_seed::ladder::cell_m(0));
+    let mut columns: BTreeMap<(i32, i32), Vec<ChunkKey>> = BTreeMap::new();
+    // Every rung-0 column on the eye's face, for the neighbours a piece's edge reads.
+    let mut by_column: BTreeMap<(i32, i32), Vec<ChunkKey>> = BTreeMap::new();
+    let mut other_face = 0;
+    for k in wanted.keys.iter().filter(|k| k.rung == 0) {
+        if k.face != face {
+            other_face += 1;
+            continue;
+        }
+        by_column.entry((k.x, k.y)).or_default().push(*k);
+        let (la, lb) = (eye_a - f64::from(k.x * edge), eye_b - f64::from(k.y * edge));
+        let out = |l: f64| (l + reach_cells < 0.0) || (l - reach_cells > f64::from(edge));
+        if out(la) || out(lb) {
+            continue;
+        }
+        columns.entry((k.x, k.y)).or_default().push(*k);
+    }
+    println!(
+        "relief census: eye on face {face:?} at cells ({eye_a:.2}, {eye_b:.2}); the farthest reach {reach_max:.1} m; \
+         {} rung-0 columns in it ({other_face} rung-0 keys on other faces not counted)",
+        columns.len()
+    );
+    let parents = vd_client::chunks::ParentCache::default();
+    let side = edge * BASE_PER_CELL + 1;
+    // The drawn pieces and their base meshes of every column the census reads (its own and its eight neighbours'),
+    // built once, with each column's build time.
+    let mut built: BTreeMap<(i32, i32), BuiltColumn> = BTreeMap::new();
+    for (cx, cy) in columns.keys() {
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                let c = (cx + dx, cy + dy);
+                let Some(keys) = by_column.get(&c) else {
+                    continue;
+                };
+                if built.contains_key(&c) {
+                    continue;
+                }
+                let t0 = Instant::now();
+                let drawn: Vec<ChunkGeometry> = keys
+                    .iter()
+                    .filter_map(|k| geometry_with(body, Some(cache.as_ref()), realm, *k, &parents))
+                    .collect();
+                let build_ms = t0.elapsed().as_secs_f64() * 1e3;
+                let t0 = Instant::now();
+                let meshes = drawn
+                    .iter()
+                    .filter_map(vd_client::relief::BaseMesh::of)
+                    .collect();
+                built.insert(
+                    c,
+                    (drawn, meshes, build_ms, t0.elapsed().as_secs_f64() * 1e3),
+                );
+            }
+        }
+    }
+    // Per material: (nodes, vertices, starved) over the pieces.
+    let mut totals = vec![(0usize, 0usize, 0u32); layers.len()];
+    let mut eye_height: Option<f64> = None;
+    for ((cx, cy), keys) in &columns {
+        // The DRAWN pieces of the column (the client's own builder), their ground bucketed as the relief's base reads it.
+        let (drawn, _, build_ms, mesh_ms) = &built[&(*cx, *cy)];
+        let key = keys[0];
+        // Every base mesh a sample of this piece may meet: its own column's and its neighbours', each with the offset
+        // of its lattice (a piece's last cells are covered by the neighbour's triangles past its last vertex).
+        let around: Vec<(i32, i32, &vd_client::relief::BaseMesh)> = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dy| (dx, dy)))
+            .filter_map(|(dx, dy)| built.get(&(cx + dx, cy + dy)).map(|b| (dx, dy, &b.1)))
+            .flat_map(|(dx, dy, ms)| ms.iter().map(move |m| (dx * edge, dy * edge, m)))
+            .collect();
+        let crossings_at = |a: f64, b: f64| -> Vec<f64> {
+            let d = dir_at(key, a, b);
+            around
+                .iter()
+                .flat_map(|(ox, oy, m)| {
+                    m.crossings_m(
+                        (a - f64::from(*ox)).floor() as i32,
+                        (b - f64::from(*oy)).floor() as i32,
+                        d,
+                    )
+                })
+                .collect()
+        };
+        // The lattice-to-direction mapping checked against the drawn vertices' own directions (metres sideways).
+        let mut map_err = 0.0f64;
+        for g in drawn {
+            for (v, uv) in g
+                .vertices
+                .iter()
+                .zip(&g.detail_uv)
+                .take(g.skirt_start as usize)
+            {
+                let p = DVec3::from_array(g.origin_m)
+                    + DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]));
+                let (a, b) = (
+                    (f64::from(uv[0]) - 256.0) / 256.0,
+                    (f64::from(uv[1]) - 256.0) / 256.0,
+                );
+                let d = dir_at(key, a, b);
+                map_err = map_err.max((p - d * p.dot(d)).length());
+            }
+        }
+        println!(
+            "    the lattice's directions against the drawn vertices: {map_err:.3} m sideways at most"
+        );
+        // ★ THE BASE IS THE OUTERMOST CROSSING (R1): today's ground is a height field with sealed caves under it, and a
+        // cave whose roof lies in the next radial key keeps its floor drawn under the ground (`sealed_hollows`, "errs only
+        // toward drawing … hidden") — so the ground the eye sees is the sky-facing crossing farthest out.
+        let hit = |a: f64, b: f64, _near: f64| -> Option<f64> {
+            crossings_at(a, b).into_iter().max_by(f64::total_cmp)
+        };
+        // The eye's height over this column's ground, once, where the eye stands inside it.
+        let (la, lb) = (eye_a - f64::from(cx * edge), eye_b - f64::from(cy * edge));
+        if (0.0..f64::from(edge)).contains(&la) && (0.0..f64::from(edge)).contains(&lb) {
+            eye_height = hit(la, lb, eye_v.length()).map(|g| eye_v.length() - g);
+        }
+        let t1 = Instant::now();
+        // ★ THE LIBRARY'S OWN BUILDER (`vd_client::relief::base_map`), the radii back from its heights.
+        let origin = DVec3::from_array(drawn[0].origin_m);
+        let around_meshes: Vec<(i32, i32, &vd_client::relief::BaseMesh)> =
+            around.iter().map(|(x, y, m)| (*x, *y, *m)).collect();
+        let map = vd_client::relief::base_map(
+            &around_meshes,
+            &|a, b| vd_client::relief::lattice_dir(face, n, (*cx, *cy), edge, (a, b)),
+            origin,
+            edge,
+        );
+        let base: Vec<f64> = map
+            .heights
+            .iter()
+            .map(|h| map.reference_m + f64::from(*h))
+            .collect();
+        let base_ms = t1.elapsed().as_secs_f64() * 1e3;
+        let missing = map.missing as usize;
+        let reread = map.reread;
+        // The samples over a hidden cave floor (the radial meets the drawn ground more than once), counted.
+        let t2 = Instant::now();
+        // A column's keys overlap by their halo, so the same ground answers from two of them: the crossings are merged.
+        let crossings = |a: f64, b: f64| -> Vec<f64> {
+            let mut all = crossings_at(a, b);
+            all.sort_by(f64::total_cmp);
+            all.dedup_by(|x, y| (*x - *y).abs() < 1e-3);
+            all
+        };
+        let mut multis = 0usize;
+        for j in 0..side {
+            for i in 0..side {
+                let (a, b) = (
+                    (f64::from(i) / f64::from(BASE_PER_CELL)).min(f64::from(edge) - 1e-9),
+                    (f64::from(j) / f64::from(BASE_PER_CELL)).min(f64::from(edge) - 1e-9),
+                );
+                multis += usize::from(crossings(a, b).len() > 1);
+            }
+        }
+        let multi_ms = t2.elapsed().as_secs_f64() * 1e3;
+        // Where the misses stand: on the piece's border lines, or inside.
+        let border = |i: i32| i == 0 || i == side - 1;
+        let missing_border = (0..side * side)
+            .filter(|k| base[*k as usize].is_nan() && (border(k % side) || border(k / side)))
+            .count();
+        // The deviation between samples: each eighth-cell square's centre, bilinear against the mesh.
+        let mut worst = 0.0f64;
+        let mut ring_worst = 0.0f64;
+        let mut devs: Vec<f64> = Vec::new();
+        for j in 0..side - 1 {
+            for i in 0..side - 1 {
+                let c = [
+                    base[(j * side + i) as usize],
+                    base[(j * side + i + 1) as usize],
+                    base[((j + 1) * side + i) as usize],
+                    base[((j + 1) * side + i + 1) as usize],
+                ];
+                if c.iter().any(|h| h.is_nan()) {
+                    continue;
+                }
+                let (a, b) = (
+                    (f64::from(i) + 0.5) / f64::from(BASE_PER_CELL),
+                    (f64::from(j) + 0.5) / f64::from(BASE_PER_CELL),
+                );
+                let Some(h) = hit(a, b, 0.0) else { continue };
+                let dev = (0.25 * (c[0] + c[1] + c[2] + c[3]) - h).abs();
+                worst = worst.max(dev);
+                devs.push(dev);
+                let dist = (dir_at(key, a, b) * h - eye_v).length();
+                if (dist - 22.9).abs() < 1.0 {
+                    ring_worst = ring_worst.max(dev);
+                }
+            }
+        }
+        devs.sort_by(f64::total_cmp);
+        let outliers = devs.iter().filter(|d| **d > 0.01).count();
+        let pct = |q: f64| {
+            devs.get(((devs.len() as f64 - 1.0) * q) as usize)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        println!(
+            "  piece ({cx}, {cy}) {} keys: drawn {build_ms:.0} ms, base mesh {mesh_ms:.1} ms, base map {side}² in {base_ms:.0} ms ({missing} missed, \
+             {missing_border} of them on its border lines, {reread} read again a hair aside), crossings in {multi_ms:.0} ms ({multis} samples over a hidden cave floor); \
+             {outliers} squares off by over a centimetre; deviation between samples (the outermost ground) median {:.2} mm, 99.9 % {:.2} mm, worst {:.2} mm, on the rock face's 23 m \
+             ring {:.2} mm",
+            keys.len(),
+            pct(0.5) * 1e3,
+            pct(0.999) * 1e3,
+            worst * 1e3,
+            ring_worst * 1e3
+        );
+        let height = eye_height.unwrap_or(1.7);
+        for (li, (_, size, l)) in layers.iter().enumerate() {
+            let reach = l.reach_m(RELIEF_THETA);
+            let level_at =
+                |d: f64| (d < reach).then(|| level_for(l.spacing_m(*size, RELIEF_THETA, d), 1.0));
+            let sel = select([la, lb], height, 1.0, f64::from(edge), &level_at);
+            totals[li].0 += sel.nodes.len();
+            totals[li].1 += sel.nodes.len() * ((NODE_QUADS + 1) * (NODE_QUADS + 1)) as usize;
+            totals[li].2 += sel.starved;
+        }
+    }
+    println!(
+        "relief census: the eye {:.2} m over its ground; per material (as if the whole ground were it), θ {RELIEF_THETA} rad:",
+        eye_height.unwrap_or(f64::NAN)
+    );
+    for ((kind, size, l), (nodes, vertices, starved)) in layers.iter().zip(&totals) {
+        let finest = (0..=vd_client::relief::MAX_LEVEL)
+            .find(|k| {
+                let d = eye_height.unwrap_or(1.7);
+                level_for(l.spacing_m(*size, RELIEF_THETA, d), 1.0) <= *k
+            })
+            .unwrap_or(vd_client::relief::MAX_LEVEL);
+        println!(
+            "  {kind:22} reach {:5.1} m, spacing at the feet {:.1} mm (level {finest}), at 5 m {:.1} mm, at 10 m {:.1} mm: \
+             {nodes} nodes, {vertices} vertices in the circle, {starved} starved",
+            l.reach_m(RELIEF_THETA),
+            l.spacing_m(*size, RELIEF_THETA, eye_height.unwrap_or(1.7)) * 1e3,
+            l.spacing_m(*size, RELIEF_THETA, 5.0) * 1e3,
+            l.spacing_m(*size, RELIEF_THETA, 10.0) * 1e3,
+        );
+    }
+}
+
 fn fine_census(
     cache: &ArtifactCache,
     eye: [f64; 3],

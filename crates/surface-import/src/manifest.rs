@@ -1,7 +1,7 @@
 //! The manifest (what to import, in which layer, to which colour) and the per-material pipeline with its report.
 
 use crate::bc::{self, Transfer};
-use crate::{Img, colour, image_io, mips, normal};
+use crate::{Img, colour, image_io, mips, normal, relief};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -55,6 +55,8 @@ pub struct LayerReport {
     /// z) — what the light can show. The textured pass reads a layer only where its mip still shows a level.
     pub colour_mip_levels: Vec<f64>,
     pub normal_mip_slope: Vec<f64>,
+    /// ★ THE RELIEF'S MEASUREMENTS (R0, [`relief`]): the true metres, the octaves, the half-metre check.
+    pub relief: relief::Relief,
 }
 
 /// The standard deviation of a mip's texels' luminance (linear colour in) in sRGB display levels.
@@ -162,8 +164,50 @@ fn load(path: &Path, exr: bool, channels: usize, srgb: bool) -> Result<Img, Stri
     Ok(out)
 }
 
-/// Imports one material as array layer `layer`.
-pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, String> {
+/// A material's maps loaded, checked and joined: the colour (normalised to its target) with the height in its alpha, the
+/// unit normals, the roughness and the occlusion.
+struct Prepared {
+    colour_height: Img,
+    unit: Img,
+    rough: Img,
+    occlusion: Img,
+    source_mean: Vec<f64>,
+    contrast_kept: Vec<f64>,
+    height_range: (f32, f32),
+}
+
+/// The measurements R0 reads alone (`--relief-only`): the relief's from the normalised height and the normals, with the
+/// height's BC7 decoding at mip 0 (the colour encoded beside it, as the arrays hold them).
+pub fn relief_only(library: &Path, m: &Material) -> Result<relief::Relief, String> {
+    let mut p = prepare(library, m)?;
+    let normals = mips::chain(&p.unit);
+    let (fits, span) = confirm(&mut p.colour_height, &normals, m.real_size_m);
+    let blocks = bc::bc7(&p.colour_height, Transfer::Srgb, true);
+    let decoded = bc::bc7_channel(&blocks, p.colour_height.side, 3);
+    let heights: Vec<Img> = mips::chain(&p.colour_height.channel(3));
+    Ok(relief::measure(
+        &heights,
+        span,
+        fits,
+        &normals,
+        m.real_size_m,
+        &decoded,
+    ))
+}
+
+/// ★ THE CONFIRMED HEIGHT INTO THE ALPHA (R0, [`relief`]): the source height's fits against the normals, then each octave
+/// scaled by its own fit, normalised, in place of the source height; its range in metres.
+fn confirm(colour_height: &mut Img, normals: &[Img], real_size_m: f64) -> (relief::Fits, f64) {
+    let heights = mips::chain(&colour_height.channel(3));
+    let fits = relief::fits(&heights, normals, real_size_m);
+    let (height, span) = relief::confirmed(&heights, &fits);
+    for (t, h) in colour_height.data.chunks_exact_mut(4).zip(&height.data) {
+        t[3] = *h;
+    }
+    (fits, span)
+}
+
+fn prepare(library: &Path, m: &Material) -> Result<Prepared, String> {
     let p = maps(library, m)?;
     let mut colour = load(&p.colour, p.exr, 3, true)?;
     let source_mean = colour.mean();
@@ -194,11 +238,35 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         t[..3].copy_from_slice(&colour.data[i * 3..i * 3 + 3]);
         t[3] = (height_raw.data[i] - height_range.0) / span;
     }
-    let colour_mips = mips::chain(&colour_height);
+    Ok(Prepared {
+        colour_height,
+        unit: normal::decode(&normal_raw),
+        rough,
+        occlusion,
+        source_mean,
+        contrast_kept,
+        height_range,
+    })
+}
+
+/// Imports one material as array layer `layer`.
+pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, String> {
+    let Prepared {
+        colour_height,
+        unit,
+        rough,
+        occlusion,
+        source_mean,
+        contrast_kept,
+        height_range,
+    } = prepare(library, m)?;
+    let mut colour_height = colour_height;
+    let side = colour_height.side;
     // The normals: unit vectors, their box means kept unnormalised for the variance.
-    let unit = normal::decode(&normal_raw);
     let (normal_mean, normal_mean_length) = normal::mean_normal(&unit);
     let normal_mips = mips::chain(&unit);
+    let (source_fits, span) = confirm(&mut colour_height, &normal_mips, m.real_size_m);
+    let colour_mips = mips::chain(&colour_height);
     let rough_mips = normal::lean_roughness(&mips::chain(&rough), &normal_mips);
     let occlusion_mips = mips::chain(&occlusion);
 
@@ -224,8 +292,11 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
             colour_mip_means: Vec::new(),
             colour_mip_levels: colour_mips.iter().map(luminance_levels).collect(),
             normal_mip_slope: normal_mips.iter().map(slope_spread).collect(),
+            // Measured below, once mip 0's height is decoded.
+            relief: relief::Relief::default(),
         },
     };
+    let mut decoded_height = Vec::new();
     let worst = |a: &[f64], b: &[f64]| {
         a.iter()
             .zip(b)
@@ -236,6 +307,10 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
         let s = colour_mips[k].side;
         // Colour + height: BC7, sRGB.
         let blocks = bc::bc7(&colour_mips[k], Transfer::Srgb, true);
+        if k == 0 {
+            // The relief's height as the GPU will read it (R0).
+            decoded_height = bc::bc7_channel(&blocks, s, 3);
+        }
         let decoded = bc::bc7_mean(&blocks, s, Transfer::Srgb, 4);
         let r = &mut layer_out.report;
         r.colour_deviation = r
@@ -273,6 +348,14 @@ pub fn import(library: &Path, m: &Material, layer: usize) -> Result<Layer, Strin
             .max(worst(&decoded, &surface.mean()[..2]));
         layer_out.surface.push(blocks);
     }
+    layer_out.report.relief = relief::measure(
+        &colour_mips.iter().map(|c| c.channel(3)).collect::<Vec<_>>(),
+        span,
+        source_fits,
+        &normal_mips,
+        m.real_size_m,
+        &decoded_height,
+    );
     let r = &layer_out.report;
     let worst_deviation = r
         .colour_deviation

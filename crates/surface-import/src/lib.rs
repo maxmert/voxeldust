@@ -26,6 +26,7 @@ pub mod ktx2;
 pub mod manifest;
 pub mod mips;
 pub mod normal;
+pub mod relief;
 
 /// A square, power-of-two image of `channels` f32 channels a texel, row-major.
 #[derive(Clone, Debug, PartialEq)]

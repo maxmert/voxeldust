@@ -10865,7 +10865,10 @@ updated in the same change as the work, deleted when done). The interims named h
   0 of 2 744 (the worst 4.14 m) — the owner's owed call "whether a morph target should follow its parent into a
   cave at all" is answered by construction: no drawn cave remains to follow into; the loading flash of cave walls
   under a finer chunk still building goes with them. STILL COVERED: 7 % (5.8 M), the roofless hollows (a hollow whose
-  roof is in the chunk above, beyond the box: kept, sealed all the same) and the skirts' own drop. OWED: the
+  roof is in the chunk above, beyond the box: kept, sealed all the same) and the skirts' own drop. ★ MEASURED AGAIN
+  2026-11-04 (the near-eye relief's R1, `chunk_bench --relief-census`, the walker's stand): the roofless floors lie under
+  0–48 % of a rung-0 piece's footprint there (both crossings sky-facing, 30–100 m apart) — drawn work no eye sees, and the
+  reason the relief's base reads the OUTERMOST crossing. OWED: the
   column's own surface read (a hollow under the column's surface, whatever box holds its roof) — the rest of the
   roofless share; A SYNTHETIC TEST OF A CAVE VERTEX'S MORPH SHADE (the parent's shade nearest its target, else the
   coarser field's): the sealed test boxes hold no cave vertex, so `the_morph_targets_stand_on_the_parent_mesh…` no

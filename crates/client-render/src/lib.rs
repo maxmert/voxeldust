@@ -604,6 +604,9 @@ const WATER_SHADER_DEF: &str = "WATER_SURFACE";
 const SEA_FOAM_SHADER_DEF: &str = "SEA_FOAM";
 /// ★ THE WAVES' MOTION'S DEFINE (slice S5): a sea material on the water's own surface (`vd_client::top`), whose vertices
 /// move with the waves (`sea_motion` in both shader files' vertex stages).
+/// ★ THE RELIEF'S NODES (the near-eye relief, R2): the vertex stage places a node's grid point on the drawn ground's base
+/// map and lifts it by the materials' confirmed heights.
+const RELIEF_SHADER_DEF: &str = "RELIEF";
 const SEA_HEIGHT_SHADER_DEF: &str = "SEA_HEIGHT";
 /// ★ THE WIND OVER EACH SEA POINT (slice S3): a vector in the planet's frame, m/s — shader location 15. The vertex stage
 /// turns it into render space and hands it to the fragment stage in the tangent's slot (`VERTEX_TANGENTS`), which the
@@ -1168,6 +1171,7 @@ mod order_record;
 mod pipeline_meter;
 mod points;
 mod reconstruction;
+mod relief;
 mod render_picture;
 /// Run the client renderer. BLOCKS until exit; the bin MUST call this on the MAIN thread
 /// (winit/the runner need it) with the core loop on a separate thread. Dispatches on the
@@ -1340,14 +1344,22 @@ pub(crate) struct LadderFade {
     material_b: Handle<Image>,
     #[texture(112, dimension = "2d_array")]
     material_c: Handle<Image>,
+    /// ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief::ReliefState`): its header, the frame's node records, each
+    /// slot's column grid and base map — read by the relief's nodes and by rung 0's sink under them.
+    #[storage(113, read_only, buffer)]
+    relief: Buffer,
+    /// ★ A RELIEF NODE'S MATERIAL (the `RELIEF` word): its meshes are the nodes' shared grid, placed from the buffer.
+    relief_node: bool,
 }
 
-/// The fade material's pipeline key: whether its meshes are light casters, and whether a sea sheet draws the whitecaps.
+/// The fade material's pipeline key: whether its meshes are light casters, whether a sea sheet draws the whitecaps, and
+/// whether they are the relief's nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LadderFadeKey {
     light_caster: bool,
     foam: bool,
     height: bool,
+    relief_node: bool,
 }
 
 impl From<&LadderFade> for LadderFadeKey {
@@ -1356,6 +1368,7 @@ impl From<&LadderFade> for LadderFadeKey {
             light_caster: m.light_caster,
             foam: m.foam,
             height: m.height,
+            relief_node: m.relief_node,
         }
     }
 }
@@ -1369,14 +1382,17 @@ impl LadderFade {
         cell_m: f64,
         table: Buffer,
         arrays: detail::DetailArrays,
-        (lattice, words, air): (
+        (lattice, words, air, relief): (
             Buffer,
             detail::LayerWords,
             [Vec4; vd_client::sky::HAZE_VEC4S],
+            Buffer,
         ),
     ) -> LadderFade {
         let [material_a, material_b, material_c] = arrays.material;
         LadderFade {
+            relief,
+            relief_node: false,
             light_caster: false,
             foam: false,
             height: false,
@@ -1425,6 +1441,12 @@ impl LadderFade {
         self
     }
 
+    /// The same material drawing the relief's nodes (the `RELIEF` word).
+    pub(crate) fn into_relief_node(mut self) -> LadderFade {
+        self.relief_node = true;
+        self
+    }
+
     /// The same material as a light caster, sunk by `caster_sink_m`.
     pub(crate) fn into_light_caster(mut self, caster_sink_m: f64) -> LadderFade {
         self.light_caster = true;
@@ -1470,6 +1492,12 @@ impl bevy::pbr::MaterialExtension for LadderFade {
                 .vertex
                 .shader_defs
                 .push(SEA_HEIGHT_SHADER_DEF.into());
+        }
+        if key.bind_group_data.relief_node {
+            descriptor.vertex.shader_defs.push(RELIEF_SHADER_DEF.into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push(RELIEF_SHADER_DEF.into());
+            }
         }
         ground_vertex_layout(descriptor, layout, key.bind_group_data.light_caster, true)
     }
@@ -1740,6 +1768,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                     // ★ THE SKY (slice 8s): after the terrain listed the bodies and placed the sun,
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
                     (
+                        relief::relief_pixel,
                         terrain::sync_terrain,
                         sky::sync_sky,
                         sky::judge_sky_light,
@@ -3638,6 +3667,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                     // ★ THE SKY (slice 8s): after the terrain listed the bodies and placed the sun,
                     // BEFORE the placement publishes the frame's stamp (the sky's row rides it).
                     (
+                        relief::relief_pixel,
                         terrain::sync_terrain,
                         sky::sync_sky,
                         sky::judge_sky_light,

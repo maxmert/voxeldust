@@ -36,6 +36,9 @@ use vd_terrain::substance::MATERIALS;
 const GROUND_MIPS: usize = 13;
 /// The `vec4`s of a layer's contrast curves in the header (`ladder_fade.wesl`'s `ground_contrast`).
 pub(crate) const CURVE_VEC4S: usize = 7;
+/// The `vec4`s of a layer's relief words in the header (`ladder_fade.wesl`'s `relief_word`): its metres, its mean, one
+/// where it is refused, then its first twelve octaves' spreads (`vd_client::relief::LayerRelief`).
+pub(crate) const RELIEF_VEC4S: usize = 4;
 /// An unmeasured mip's contrast: more than any haze can hide.
 const UNMEASURED: f64 = 1.0e6;
 
@@ -213,7 +216,21 @@ impl DetailAtlas {
             words.extend([0, 0]);
             words
         });
-        self.header = means.chain(shown).chain(curves).collect();
+        // ★ THE RELIEF'S WORDS (the near-eye relief, R2): a layer with no relief reads nought metres (it draws flat).
+        let relief = layers.iter().flat_map(|l| {
+            let r = l.relief.as_ref();
+            let mut words = [0u32; 4 * RELIEF_VEC4S];
+            if let Some(r) = r {
+                words[0] = (r.amplitude_m as f32).to_bits();
+                words[1] = (r.height_mean as f32).to_bits();
+                words[2] = f32::from(u8::from(r.refused)).to_bits();
+                for (w, s) in words[4..].iter_mut().zip(&r.octave_spread) {
+                    *w = (*s as f32).to_bits();
+                }
+            }
+            words
+        });
+        self.header = means.chain(shown).chain(curves).chain(relief).collect();
     }
 
     /// The layers held (nought: the ground draws its paint untextured).
@@ -250,7 +267,8 @@ impl DetailAtlas {
     /// seven).
     fn block_offset(&self, slot: u32) -> u64 {
         let layers = u64::from(self.layers());
-        16 * ((2 + CURVE_VEC4S as u64) * layers + u64::from(slot) * layers * 3)
+        16 * ((2 + CURVE_VEC4S as u64 + RELIEF_VEC4S as u64) * layers
+            + u64::from(slot) * layers * 3)
     }
 
     /// ★ THE LATTICE BUFFER every ground material binds, made once with the first material (its header written then).
@@ -468,6 +486,38 @@ mod tests {
         assert_eq!(KIND_VEC4S, 5);
     }
 
+    /// ★ THE RELIEF'S BLOCK IS ONE (R2): `ladder_fade_prepass.wesl` (the shadow pass) holds the relief's shared block word
+    /// for word as `ladder_fade.wesl` does, and every line of its copied dependencies is the picture shader's own — so the
+    /// shadow falls from the surface the picture draws.
+    #[test]
+    fn the_relief_is_one_block_in_both_ground_shaders() {
+        let main = include_str!("ladder_fade.wesl");
+        let prepass = include_str!("ladder_fade_prepass.wesl");
+        let block = |s: &'static str| -> &'static str {
+            let begin = s
+                .find("// ★★ THE RELIEF'S SHARED BLOCK — BEGIN")
+                .expect("its begin");
+            let end = s
+                .find("// ★★ THE RELIEF'S SHARED BLOCK — END")
+                .expect("its end");
+            &s[begin..end]
+        };
+        assert_eq!(block(main), block(prepass));
+        let begin = prepass
+            .find("// ★★ THE RELIEF'S DEPENDENCIES — BEGIN")
+            .expect("its begin");
+        let end = prepass
+            .find("// ★★ THE RELIEF'S DEPENDENCIES — END")
+            .expect("its end");
+        let lines: Vec<&str> = main.lines().collect();
+        for line in prepass[begin..end].lines().skip(1) {
+            assert!(
+                lines.contains(&line),
+                "not the picture shader's own: {line}"
+            );
+        }
+    }
+
     /// ★ THE SHADER READS THE SAME WORDS (`ladder_fade.wesl`): the slots a row, each level's texels, the vertex quantum and
     /// the soil's critical slope are the crates' own.
     #[test]
@@ -484,6 +534,27 @@ mod tests {
             ),
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
             format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
+            format!("const RELIEF_VEC4S: u32 = {RELIEF_VEC4S}u;"),
+            format!("const RELIEF_SLOTS: u32 = {}u;", crate::relief::SLOTS),
+            format!(
+                "const RELIEF_MAX_NODES: u32 = {}u;",
+                crate::relief::MAX_NODES
+            ),
+            format!("const RELIEF_SIDE: u32 = {}u;", crate::relief::SIDE),
+            format!("const RELIEF_GRID: u32 = {}u;", crate::relief::GRID),
+            format!(
+                "const RELIEF_PER_CELL: f32 = {}.0;",
+                vd_client::relief::BASE_PER_CELL
+            ),
+            format!(
+                "const RELIEF_QUADS: u32 = {}u;",
+                vd_client::relief::NODE_QUADS
+            ),
+            format!(
+                "const RELIEF_EDGE: f32 = {}.0;",
+                vd_terrain::chunk::CHUNK_EDGE
+            ),
+            format!("const RELIEF_OCTAVES: u32 = {}u;", 4 * RELIEF_VEC4S - 4),
             format!("const HAZE_VEC4S: u32 = {}u;", vd_client::sky::HAZE_VEC4S),
             format!("const HAZE_STEPS: u32 = {}u;", vd_client::sky::HAZE_STEPS),
             format!(
@@ -547,6 +618,7 @@ mod tests {
                 target_albedo: [0.3, 0.29, 0.27],
                 colour_mip_levels: vec![3.0, 2.0, 0.5],
                 normal_mip_slope: Vec::new(),
+                relief: None,
             },
             Layer {
                 kind: "soil".into(),
@@ -554,6 +626,7 @@ mod tests {
                 target_albedo: [0.17, 0.12, 0.08],
                 colour_mip_levels: Vec::new(),
                 normal_mip_slope: Vec::new(),
+                relief: None,
             },
         ]);
         assert_eq!(atlas.layers(), 2);
@@ -587,10 +660,10 @@ mod tests {
             atlas.pending_words[1].1.len(),
             2 * vd_client::ground_lattice::LAYER_WORDS
         );
-        // The header is nine vec4s a layer; slot b's block follows slot a's six.
+        // The header is thirteen vec4s a layer; slot b's block follows slot a's six.
         assert_eq!(
             atlas.block_offset(b.slot()),
-            16 * (18 + u64::from(b.slot()) * 6)
+            16 * (26 + u64::from(b.slot()) * 6)
         );
         // The curves follow the two vec4s a layer: the rock's colour at mip 1, its unmeasured normals.
         let curve0 = 4 * 4;

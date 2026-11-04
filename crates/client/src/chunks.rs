@@ -439,6 +439,25 @@ pub struct SheetWords {
 pub struct ChunkReady {
     pub realm: RealmId,
     pub geometry: ChunkGeometry,
+    /// ★ THE RELIEF'S BASE MESH of a rung-0 piece with a detail map (the near-eye relief, R2; `crate::relief::BaseMesh`),
+    /// built on the worker beside its geometry: the drawn ground the relief's base map reads.
+    pub base: Option<Arc<crate::relief::BaseMesh>>,
+}
+
+impl ChunkReady {
+    /// A finished geometry with its base mesh where it has one (rung 0, a detail map).
+    #[must_use]
+    pub fn of(realm: RealmId, geometry: ChunkGeometry) -> ChunkReady {
+        let base = (geometry.key.rung == 0)
+            .then(|| crate::relief::BaseMesh::of(&geometry))
+            .flatten()
+            .map(Arc::new);
+        ChunkReady {
+            realm,
+            geometry,
+            base,
+        }
+    }
 }
 
 /// THE WORKER SEAM: where a job runs. The lane never cares. `Send + Sync` so an engine may keep the
@@ -500,10 +519,7 @@ impl ChunkWorkers for InlineWorkers {
                 job.thin,
                 job.words(),
             )
-            .map(|geometry| ChunkReady {
-                realm: job.realm,
-                geometry,
-            }),
+            .map(|geometry| ChunkReady::of(job.realm, geometry)),
         );
         self.built += 1;
     }
@@ -840,6 +856,32 @@ impl ParentMesh {
     #[must_use]
     pub fn radial_hit_m(&self, a: i32, b: i32, dir: DVec3, near_m: f64) -> Option<f64> {
         self.radial_hit(a, b, dir, near_m).map(|(h, _)| h)
+    }
+
+    /// ★ EVERY RADIUS at which the radial along `dir` meets this mesh within lattice cell `(a, b)`, ascending (the near-eye
+    /// relief's base map, the design §5.3: a column the radial meets more than once — a cave's mouth, an overhang, a
+    /// cliff's far side — carries no relief). Crossings within a micrometre are one (a crossing on a shared edge answers
+    /// for both triangles).
+    #[must_use]
+    pub fn radial_crossings_m(&self, a: i32, b: i32, dir: DVec3) -> Vec<f64> {
+        let range = parent_bucket(a, b).map_or(0..0, |c| {
+            self.bucket_start[c] as usize..self.bucket_start[c + 1] as usize
+        });
+        let mut hits: Vec<f64> = self.bucket_tris[range]
+            .iter()
+            .filter_map(|i| {
+                let t = self.triangles.get(*i as usize);
+                ray_triangle_m(
+                    dir,
+                    self.position(t[0]),
+                    self.position(t[1]),
+                    self.position(t[2]),
+                )
+            })
+            .collect();
+        hits.sort_by(f64::total_cmp);
+        hits.dedup_by(|x, y| (*x - *y).abs() < 1e-6);
+        hits
     }
 
     /// [`radial_hit_m`](Self::radial_hit_m) with THE PARENT'S SHADE at the hit (item 20): the
@@ -6651,6 +6693,9 @@ mod tests {
         };
         // Asked near 128: the far one; near 102: the near one; at 115 (a tie): the lower.
         assert_eq!(pm.radial_hit_m(0, 0, DVec3::X, 128.0), Some(130.0));
+        // The radial meets the mesh twice there (the relief's multi-sheet column), never in another cell.
+        assert_eq!(pm.radial_crossings_m(0, 0, DVec3::X), vec![100.0, 130.0]);
+        assert!(pm.radial_crossings_m(5, 5, DVec3::X).is_empty());
         assert_eq!(pm.radial_hit_m(0, 0, DVec3::X, 102.0), Some(100.0));
         assert_eq!(pm.radial_hit_m(0, 0, DVec3::X, 115.0), Some(100.0));
         // The same triangles the other way round meet the same tie the same way.

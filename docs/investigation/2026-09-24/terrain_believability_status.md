@@ -3587,3 +3587,29 @@ jitter on fine texture) — the picture gates' tolerance owes it a look; some sm
 slopes from 600 m); the soil's colour alone saved almost nothing (+5.34 / +2.54 ms). The owner kept the three scans; the cost
 reopens when the other materials are added. Not built: the dominant class's scan alone (one read a pixel, a possible seam
 where the class flips) — a candidate for that reopening.
+- 2026-11-04 (later) — THE NEAR-EYE RELIEF STARTED (the owner: "Near-eye relief"; B180 item 3): R0 MEASURED —
+`vd_surface_import::relief` and `--relief-only`; every ground material's true metres from its normal map (the fit where the two
+maps agree best — the design's mean of mips 0–4 refuted: the finest height is noisier than the normals); swings 2–12 cm
+(limestone 29 cm), reach 10–23 m on the rocks, 3–49 m on the soils and sand, 78 m on limestone; the design's §12 holds the
+table. NEXT R1 (the census).
+- 2026-11-04 (later) — THE RELIEF'S R0 REVISED AND R1 MEASURED (the design §12.1 and §13): each OCTAVE of the height scaled by
+its own mip's fit (the CONFIRMED height, to be the colour array's alpha; the fourth-order difference); the census at the walker
+(`chunk_bench --relief-census`): the base is the DRAWN ground's outermost crossing across the piece's neighbours (`vd_client::
+relief::BaseMesh`), within 0.5–2.5 mm at the 99.9th percentile; 50 k–2 M relief vertices in the circle by material. FOUND: up to
+48 % of a piece's footprint near the walker holds a HIDDEN CAVE FLOOR drawn under the ground (`sealed_hollows` per box) —
+registered. NEXT R2.
+- 2026-11-04 (later) — THREE MEASUREMENT FINDINGS (uncommitted cure for the first): (1) THE SIDECAR'S CURVES WERE NEVER READ —
+`vd_client::ground_lattice::sidecar_layers` read `colour_mip_levels`/`normal_mip_slope` from inside the entry's `material`, where
+the import never writes them, so every layer read as unmeasured: B182's last-shown mip cut nothing and B183's haze cut had no
+curve (its "no saving at 600 m" is void); CURED in the working tree (read at the entry's level, with the relief; a measured
+entry in the test), not committed; its price at the walker +2.57 → +2.45 ms, its 600 m reading owed. (2) THE WALKER'S PICTURE IS
+NOT THE SAME FROM ONE LOGIN TO THE NEXT: the same binary at the same pose two minutes apart differs by 15 levels on average (64 %
+of the pixels over 8 levels; at 600 m 4.8 levels), its MATERIALS differing (a rock face's pattern in one login, slabs in the
+next) — so a walker A/B across two logins measures nothing; the cause is OPEN (the substance draw's timing against what the
+login holds is the suspect: the node book keeps only answered draws, and a piece is not rebuilt when its nodes' rows land).
+(3) B184's evidence was confounded by it: the walker pair (53 % of pixels over 8 levels) was two logins — inside this noise —
+and the 600 m pair was 35 minutes apart (the world turns). Pairs from now on are taken INSIDE ONE LOGIN (the blink bits, and
+`measure.py --extra-shots`).
+- 2026-11-04 (later) — THE RELIEF DRAWN AND CASTING (B185; the design §14): R2a built — base maps on their own thread, the nodes
+each frame, rung 0's sink, the relief's block in both ground shaders, one render pixel; at the walker 172 nodes, reach 26 m,
+±1–2 cm. NEXT: a low-sun pair inside one login, its price (blink bit 1024), R3's gates; the walker's login-to-login difference.
