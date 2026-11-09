@@ -223,8 +223,8 @@ const BASE_CELLS: i32 = 64;
 /// a drawn mesh"), which R1 measured as a second sheet at a box's edge.
 #[derive(Debug, PartialEq)]
 pub struct BaseMesh {
-    /// ★ THE MATERIALS THE PIECE DRAWS (bit `Material::index()`): every texel's rock and cover kinds of its material map
-    /// — the layers whose relief it may carry, so its reach is theirs alone.
+    /// ★ THE KINDS THE PIECE DRAWS (bit a kind's id, `crate::ground_lattice::KINDS`): every texel's rock and cover kinds of
+    /// its material map, both of each class — the layers whose relief it may carry, so its reach is theirs alone.
     pub materials: u32,
     origin: DVec3,
     positions: Vec<[f32; 3]>,
@@ -241,21 +241,46 @@ impl BaseMesh {
             return None;
         }
         let q = i32::from(vd_terrain::VERTEX_QUANTUM as i16);
-        // `detail_uv` is the quanta past the halo's first column: one cell more than the lattice's own.
-        let cell = |v: u32| {
-            let uv = g.detail_uv[v as usize];
-            (
-                (i32::from(uv[0]) - q).div_euclid(q),
-                (i32::from(uv[1]) - q).div_euclid(q),
-            )
-        };
         let skirt = g.skirt_start;
-        let triangles: Vec<[u32; 3]> = g
+        let mut triangles: Vec<[u32; 3]> = g
             .triangles
             .iter()
             .filter(|t| t.iter().all(|v| *v < skirt))
             .copied()
             .collect();
+        // ★ THE FLOOR UNDER THE WATER (the beach at a walker's eye, 2026-11-09): each sheet point less its depth along its
+        // radial, at its ground vertex's place — so the relief stands on the sea floor where the water is drawn, under it.
+        // MEASURED before: the base met no ground past the waterline, and rung 0 sunk under the relief showed there in
+        // pale slivers along the water's edge (first walls, read as the piece origin's radius).
+        let mut positions = g.vertices.clone();
+        let mut places: Vec<u32> = (0..g.vertices.len() as u32).collect();
+        let sea = &g.sea;
+        let floor_of: Vec<Option<u32>> = (0..sea.vertices.len())
+            .map(|i| {
+                let ground = *sea.ground_of.get(i)?;
+                g.detail_uv.get(ground as usize)?;
+                let (v, r, d) = (sea.vertices[i], sea.radials[i], sea.depth_m[i][0]);
+                positions.push([v[0] - r[0] * d, v[1] - r[1] * d, v[2] - r[2] * d]);
+                places.push(ground);
+                Some(positions.len() as u32 - 1)
+            })
+            .collect();
+        triangles.extend(sea.triangles.iter().filter_map(|t| {
+            Some([
+                floor_of[t[0] as usize]?,
+                floor_of[t[1] as usize]?,
+                floor_of[t[2] as usize]?,
+            ])
+        }));
+        // `detail_uv` (a floor point reads its ground vertex's) is the quanta past the halo's first column: one cell
+        // more than the lattice's own.
+        let cell = |v: u32| {
+            let uv = g.detail_uv[places[v as usize] as usize];
+            (
+                (i32::from(uv[0]) - q).div_euclid(q),
+                (i32::from(uv[1]) - q).div_euclid(q),
+            )
+        };
         let bucket = |a: i32, b: i32| {
             ((a + 1).clamp(0, BASE_CELLS - 1) * BASE_CELLS + (b + 1).clamp(0, BASE_CELLS - 1))
                 as usize
@@ -296,15 +321,21 @@ impl BaseMesh {
             }
         }
         let materials = g.detail.as_ref().map_or(0, |d| {
-            d.material
+            let first = d
+                .material
                 .c
                 .iter()
-                .fold(0u32, |m, w| m | (1 << (w[1] & 31)) | (1 << (w[2] & 31)))
+                .fold(0u32, |m, w| m | (1 << (w[1] & 31)) | (1 << (w[2] & 31)));
+            // ★ Each class's second kind too (ruling B217's pairs; the plants' kinds, B220).
+            d.material
+                .d
+                .iter()
+                .fold(first, |m, w| m | (1 << (w[0] & 31)) | (1 << (w[2] & 31)))
         });
         Some(BaseMesh {
             materials,
             origin: DVec3::from_array(g.origin_m),
-            positions: g.vertices.clone(),
+            positions,
             triangles,
             bucket_start: start,
             bucket_tris: tris,
@@ -385,6 +416,38 @@ const RE_READ_M: f64 = 0.01;
 /// How far aside the second ray of a sample is read, in cells (a hair: a seam's crack between two pieces' f32 vertices
 /// is micrometres; this is 2 mm at rung 0's metre).
 const HAIR_CELLS: f64 = 1.0 / 512.0;
+
+/// ★ A SAMPLE NO RAY MET, UNDER THE WATER (the water's place at a shore: the top's own triangles are no ground): it stands
+/// this many metres under the nearest sample that met the ground — twice the relief's swing bound (F2's half metre), so the
+/// relief there runs under the water's surface and meets it at the waterline; a stated rule, not a law. MEASURED before
+/// (2026-11-09, the beach at a walker's eye): read as the reference radius, the piece origin's, tens of metres off the
+/// ground at a shore, every such sample stood a wall; cut instead, the waterline showed slivers of the sunk water.
+pub const MISSING_DIP_M: f32 = 1.0;
+
+/// ★ EACH SAMPLE NO RAY MET (NaN) of a base map `side` samples a side takes the height of the nearest sample that met the
+/// ground (by steps along its rows and columns) less [`MISSING_DIP_M`]; a map with no such sample keeps its NaNs.
+pub fn fill_missing(heights: &mut [f32], side: usize) {
+    let mut from = heights.to_vec();
+    let mut queue: std::collections::VecDeque<usize> = (0..heights.len())
+        .filter(|&k| heights[k].is_finite())
+        .collect();
+    while let Some(k) = queue.pop_front() {
+        let (i, j) = (k % side, k / side);
+        let near = [
+            (i > 0).then(|| k - 1),
+            (i + 1 < side).then_some(k + 1),
+            (j > 0).then(|| k - side),
+            (j + 1 < side).then_some(k + side),
+        ];
+        for n in near.into_iter().flatten() {
+            if from[n].is_nan() {
+                from[n] = from[k];
+                heights[n] = from[k] - MISSING_DIP_M;
+                queue.push_back(n);
+            }
+        }
+    }
+}
 
 /// ★ A PIECE'S BASE MAP (the design §2 and §5.2; R1): the drawn ground's height at every point of an eighth-cell lattice
 /// over the piece, and its column grid — so the relief's vertex finds the drawn ground at any lattice point by two
@@ -468,6 +531,7 @@ pub fn base_map(
             heights.push(r.map_or(f32::NAN, |r| (r - reference_m) as f32));
         }
     }
+    fill_missing(&mut heights, side as usize);
     let columns = (0..=edge)
         .flat_map(|j| (0..=edge).map(move |i| (i, j)))
         .map(|(i, j)| {
@@ -583,6 +647,64 @@ mod tests {
         let none = base_map(&[], &|_, _| DVec3::X, origin, 1);
         assert_eq!(none.missing, none.side * none.side);
         assert!(none.heights[0].is_nan());
+    }
+
+    /// ★ THE FLOOR UNDER THE WATER: where a piece draws water, its base reads the floor under it (each sheet point less its
+    /// depth along its radial), at its ground vertex's place.
+    #[test]
+    fn the_base_reads_the_floor_under_the_water() {
+        let mut g = level_piece(100.0);
+        // The water over cell (0, 0): no ground triangle there, a sheet 3 m deep on the ground vertices' places.
+        g.triangles.retain(|t| *t == [0, 1, 3]);
+        g.sea = crate::chunks::SeaSheet {
+            vertices: g.vertices[..3].to_vec(),
+            radials: vec![[1.0, 0.0, 0.0]; 3],
+            depth_m: vec![[3.0, 3.0]; 3],
+            triangles: vec![[0, 1, 2]],
+            ground_of: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let base = BaseMesh::of(&g).expect("its places");
+        let origin = DVec3::new(100.0, 0.0, 0.0);
+        let map = base_map(&[(0, 0, &base)], &|_, _| DVec3::X, origin, 1);
+        assert_eq!(map.missing, 0);
+        assert!(
+            map.heights.iter().all(|h| (*h + 3.0).abs() < 1e-4),
+            "{map:?}"
+        );
+        // A point with no ground vertex reads no floor: the water alone, nothing under it.
+        g.sea.ground_of = vec![0, u32::MAX, 2];
+        let none = BaseMesh::of(&g).expect("its places");
+        let map = base_map(&[(0, 0, &none)], &|_, _| DVec3::X, origin, 1);
+        assert_eq!(map.missing, map.side * map.side);
+    }
+
+    /// ★ A SAMPLE NO RAY MET STANDS UNDER THE WATER: the nearest sample that met the ground less the dip, by steps along the
+    /// rows and columns; a map with none keeps its NaNs.
+    #[test]
+    fn a_sample_no_ray_met_stands_a_dip_under_its_nearest_ground() {
+        let n = f32::NAN;
+        // Three a side: the ground on the first column only (heights 1, 2, 3 down it).
+        let mut h = vec![1.0, n, n, 2.0, n, n, 3.0, n, n];
+        fill_missing(&mut h, 3);
+        let d = MISSING_DIP_M;
+        assert_eq!(
+            h,
+            vec![
+                1.0,
+                1.0 - d,
+                1.0 - d,
+                2.0,
+                2.0 - d,
+                2.0 - d,
+                3.0,
+                3.0 - d,
+                3.0 - d
+            ]
+        );
+        let mut none = vec![n; 4];
+        fill_missing(&mut none, 2);
+        assert!(none.iter().all(|h| h.is_nan()));
     }
 
     #[test]

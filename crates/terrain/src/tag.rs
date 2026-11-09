@@ -373,7 +373,13 @@ use vd_seed::digest::{FNV_OFFSET, fnv1a_u64};
 ///    top (ARTIFACT_VERSION 10), for the 128 m level's deltas and shores.
 /// 2. **THE WIND'S STEP 1** (ruling B113): the cells' closure by the convecting tropics' gross moist stability and the
 ///    equatorial deformation radius (`seasons::wind`), built 2026-10-18 and solved first here.
-pub const GENERATOR_VERSION: u32 = 28;
+///
+/// ★ GENERATOR 29 (2026-11-06, rulings B198–B203; THE CLIFFS CARVED BY LAW, built in slices before the world moves once):
+/// 1. **THE MACRO SOLVE'S ERODIBILITY THE LAYERED STACK'S** (B203; `strata::Province::erodibility_q8`): the harmonic mean of the
+///    province's rocks' erodibilities, `256 · T_shale² / mean(T²)` — 6–9 % slower than the inverse square of the mean strength.
+/// 2. (to follow in this generator, B202, B198–B201) the fine solves' per-bed erodibility, the face decision and its word, the
+///    column's carve in place of the cap-rock bench, the talus — `cliff_carve_design.md` §R.
+pub const GENERATOR_VERSION: u32 = 29;
 
 /// The declared world tag: the recipe's version folded with the universe seed.
 #[must_use]
@@ -399,14 +405,15 @@ pub fn declared_world_tag(universe_seed: u64) -> u64 {
 /// crust share and the capture, rulings B58–B62) and at 27 (generator 26 as pinned: a window preview
 /// of 2026-10-07 stored artifacts of an earlier generator-26 solve under 26, and the solve moved after
 /// it — the forearc's rock, four routings a pass, the climate and the sea every pass, rulings
-/// B63–B69), at 28 (generator 27's seasons' climate, rulings B99–B102) and at 29 (generator 28: the lakes' record and the
-/// wind's Step 1, rulings B113 and B121) the solve moved and every stored artifact solves again.
+/// B63–B69), at 28 (generator 27's seasons' climate, rulings B99–B102), at 29 (generator 28: the lakes' record and the
+/// wind's Step 1, rulings B113 and B121) and at 30 (generator 29: the layered stack's erodibility, ruling B203) the solve
+/// moved and every stored artifact solves again.
 ///
 /// **Example.** Generator 22 removes the shore law. The home planet's shard boots, finds its
 /// artifact stored under key generation 21, opens it and ships it at once; the client builds the
 /// chunks again under the new column rule, and nobody waits 205 s for a solve that would change
 /// nothing.
-pub const ARTIFACT_KEY_GENERATION: u32 = 29;
+pub const ARTIFACT_KEY_GENERATION: u32 = 30;
 
 /// The key a realm's stored artifact is written and read under: the artifact's own generation
 /// ([`ARTIFACT_KEY_GENERATION`]) folded with the universe seed.

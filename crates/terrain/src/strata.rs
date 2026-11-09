@@ -202,12 +202,17 @@ pub const fn tensile_strength_mpa(s: Stratum) -> u32 {
 }
 
 impl Province {
-    /// ★ THE ERODIBILITY OF A PROVINCE as a share of `K₀` in 1/256 (W7 step 3): the inverse
-    /// square of its four rocks' mean tensile strength over shale's ([`tensile_strength_mpa`]),
-    /// so a shield of granite and quartzite cuts about a tenth as fast as a shale shelf. An
-    /// integer, one answer on every host. A province of shale reads 256; no province holds a
-    /// softer rock, so none reads more — and one that did would, by the law itself (the ceiling at
-    /// 256 went on 2026-10-08: it never bound, and ruling B23 takes every clamp out of an operator).
+    /// ★ THE ERODIBILITY OF A PROVINCE as a share of `K₀` in 1/256 (W7 step 3; ruling B203): the
+    /// LAYERED STACK'S OWN — a node cuts down through many beds of its four rocks, and a river cutting
+    /// alternating layers spends longer in the hard ones, so the stack erodes at the HARMONIC MEAN of
+    /// its rocks' erodibilities `1 / mean(1/K)` (Forte et al. 2016; Perne et al. 2017), each `K` the
+    /// inverse square of its tensile strength over shale's (Sklar & Dietrich 2001;
+    /// [`tensile_strength_mpa`]): `256 · T_shale² / mean(T²)`. A shield of granite and quartzite cuts
+    /// about a quarter as fast as a shale shelf. An integer, one answer on every host. A province of
+    /// shale reads 256; no province holds a softer rock, so none reads more — and one that did would,
+    /// by the law itself (the ceiling at 256 went on 2026-10-08: it never bound, and ruling B23 takes
+    /// every clamp out of an operator). MEASURED before (the inverse square of the MEAN strength): the
+    /// flat shelf 92 against 86, the crystalline basement 23 against 21 — 6–9 % softer than the stack.
     #[must_use]
     #[allow(
         clippy::integer_division,
@@ -215,16 +220,17 @@ impl Province {
     )]
     pub fn erodibility_q8(self) -> u32 {
         let rocks = self.rocks();
-        let mut sum = 0u32;
+        let mut squares = 0u32;
         let mut k = 0;
         while k < rocks.len() {
-            sum += tensile_strength_mpa(rocks[k]);
+            let t = tensile_strength_mpa(rocks[k]);
+            squares += t * t;
             k += 1;
         }
-        // Shale's strength, squared, times 256, over the mean's square — the mean is `sum / 4`,
-        // so the square of the sum carries 16.
+        // Shale's strength squared, times 256, over the mean of the squares — the mean is
+        // `squares / 4`, so the quotient carries 4.
         let shale = tensile_strength_mpa(Stratum::Shale);
-        256 * 16 * shale * shale / (sum * sum)
+        256 * 4 * shale * shale / squares
     }
 
     pub const ALL: [Province; 5] = [
@@ -448,13 +454,16 @@ mod tests {
         let shelf = Province::FlatShelf.erodibility_q8();
         let shield = Province::CrystallineBasement.erodibility_q8();
         assert!(shield * 3 < shelf, "shield {shield} against shelf {shelf}");
+        // The layered stack's harmonic mean (B203): the shelf (shale 3, limestone 6, sandstone 5, limestone 6 MPa) reads
+        // 256·4·9 / (9 + 36 + 25 + 36) = 86, the shield (slate 8, marble 7, granite 10, quartzite 15) 9216 / 438 = 21.
+        assert_eq!((shelf, shield), (86, 21));
         for p in Province::ALL {
             let q = p.erodibility_q8();
             assert!((1..=256).contains(&q), "{p:?}: {q}");
         }
         // The shale-only reading: four shales would give exactly 256.
         let shale = tensile_strength_mpa(Stratum::Shale);
-        assert_eq!(256 * 16 * shale * shale / ((4 * shale) * (4 * shale)), 256);
+        assert_eq!(256 * 4 * shale * shale / (4 * shale * shale), 256);
         // Salt, which no province holds, is softer than shale: a province of it would read over
         // 256 by the law itself, and no ceiling cuts it (ruling B23).
         assert!(tensile_strength_mpa(Stratum::Salt) < shale);

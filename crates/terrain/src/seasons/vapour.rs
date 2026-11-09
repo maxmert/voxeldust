@@ -47,6 +47,9 @@ pub const PT_ALPHA: f64 = 1.26;
 /// the surface's sunlight (161 of 240 W/m²) and its net longwave loss (63 of 240), the latter of the body's own mean.
 pub const SURFACE_SW_SHARE: f64 = 161.0 / 240.0;
 pub const SURFACE_LW_SHARE: f64 = 63.0 / 240.0;
+/// ★ The same split's sunlight REACHING the surface (184 of 240 W/m²: the 161 it absorbs and the 23 it reflects; ruling B220,
+/// the plants' light).
+pub const SURFACE_SW_DOWN_SHARE: f64 = 184.0 / 240.0;
 /// ★ BRETHERTON, PETERS & BACK 2004's rain by the column's saturation, `P = exp(a·(r − b))` mm/day (the tropical
 /// oceans; named).
 pub const RAIN_SLOPE: f64 = 15.6;

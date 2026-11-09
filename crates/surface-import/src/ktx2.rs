@@ -68,6 +68,28 @@ fn kvd() -> Vec<u8> {
     out
 }
 
+/// ★ AN ARRAY THIS TOOL WROTE, READ BACK: its side, its layers and each mip's blocks for every layer in order (the zstd
+/// undone) — the reused layers of `--reuse`.
+///
+/// # Errors
+/// The file does not read as a KTX 2.0 file with zstd mips.
+pub fn read(path: &std::path::Path) -> Result<(u32, u32, Vec<Vec<u8>>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let reader =
+        ::ktx2::Reader::new(&bytes[..]).map_err(|e| format!("{}: {e:?}", path.display()))?;
+    let header = reader.header();
+    let mut levels = Vec::new();
+    for (k, level) in reader.levels().enumerate() {
+        let mut data = Vec::with_capacity(level.uncompressed_byte_length as usize);
+        let mut decoder = ruzstd::decoding::StreamingDecoder::new(level.data)
+            .map_err(|e| format!("{} mip {k}: {e:?}", path.display()))?;
+        std::io::Read::read_to_end(&mut decoder, &mut data)
+            .map_err(|e| format!("{} mip {k}: {e}", path.display()))?;
+        levels.push(data);
+    }
+    Ok((header.pixel_width, header.layer_count.max(1), levels))
+}
+
 /// Writes a `side` × `side` array of `layers` layers; `levels[k]` is mip `k`'s blocks for every layer in order.
 pub fn write(
     path: &std::path::Path,

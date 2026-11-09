@@ -193,7 +193,8 @@ pub struct ChunkGeometry {
     /// ★ THE SEA'S SHEET on this chunk's own ground triangles (rulings B105 Q10, B106; slice S1): empty on a dry chunk.
     pub sea: SeaSheet,
     /// ★ BUILT BEFORE THE COAST MASK LANDED (slice S1): a chunk of a body with a sea built while its realm's coast mask
-    /// was still on its way holds no sea; the lane builds it again once the mask is here ([`ChunkLane::upgradable`]).
+    /// was still on its way holds no sea; the lane builds it again once the mask is here ([`ChunkLane::upgradable`]). ★ AND
+    /// ITS PLANTS (ruling B220): a piece whose material words were built before the climate record waits for it the same way.
     pub dry: bool,
     /// ★ BUILT ON A FAR LEVEL BEFORE THE FAR LAKES LANDED (ruling B116 part 2): its lakes stand by the 8 km world; the lane
     /// builds it again once the realm's far lake list is folded in ([`ChunkLane::upgradable`]).
@@ -244,6 +245,9 @@ pub struct SeaSheet {
     /// one cell, where the water's look gives way to the floor's; the sheet on the ground's triangles is water at every
     /// point (255).
     pub share: Vec<u8>,
+    /// ★ EACH POINT'S VERTEX in the piece's own list (`u32::MAX` for none): the relief's base reads the floor under the
+    /// water at its ground vertex's place (`crate::relief::BaseMesh`).
+    pub ground_of: Vec<u32>,
 }
 
 /// The widest angle between a vertex's narrowed radial and the exact one: `f32`'s own rounding,
@@ -272,6 +276,10 @@ impl ChunkGeometry {
         keep_mapped(&mut self.detail_uv, &map);
         keep_mapped(&mut self.morph_m, &map);
         renumber(&mut self.triangles, &map);
+        // The sheet's points name the kept vertices again (none where theirs went).
+        for g in &mut self.sea.ground_of {
+            *g = map.get(*g as usize).copied().unwrap_or(u32::MAX);
+        }
     }
 
     /// THE BYTES THIS CHUNK UPLOADS (ruling V15 item 2, the harvest's byte budget): its vertices
@@ -2044,8 +2052,15 @@ pub fn geometry_with_thin(
     // login's loading screen to wait).
     if !geometry.vertices.is_empty() {
         let start = crate::detail::fine_ground_of(body, artifact, key);
-        geometry.detail = parents.details().map(realm, body, artifact, key, start);
+        geometry.detail = parents
+            .details()
+            .map(realm, body, artifact, key, (start, words.season));
         geometry.coarse |= start != crate::detail::FineGround::Whole;
+        // ★ THE PLANTS WAIT FOR THE CLIMATE RECORD (ruling B220) as the sea waits for its wind: built again when it lands.
+        geometry.dry |= geometry
+            .detail
+            .as_ref()
+            .is_some_and(|d| d.material.awaits_climate);
     }
     geometry.field_level = field.as_deref().map_or(NO_FIELD, |f| f.level());
     // ★ A FAR PIECE WAITS FOR THE FAR LAKES (ruling B116 part 2): built on a pyramid level before the list is folded in.
@@ -2352,6 +2367,12 @@ pub fn geometry_from_thin(
     // map, so its vertices still carry its shade, and it keeps them all.
     // A piece of rung 0 (no detail map) or with no ground has no ground to thin; a piece with a sea sheet has its sheet.
     let sea_used: Vec<bool> = sheet_of.iter().map(|&i| i != u32::MAX).collect();
+    sea.ground_of = vec![u32::MAX; sea.vertices.len()];
+    for (g, &i) in sheet_of.iter().enumerate() {
+        if let Some(slot) = sea.ground_of.get_mut(i as usize) {
+            *slot = g as u32;
+        }
+    }
     let ground_thinnable = (key.rung > 0) & !ground_triangles.is_empty();
     let thinnable = ground_thinnable | !sea.triangles.is_empty();
     let thinned = thin & thinnable;
@@ -3118,6 +3139,7 @@ impl SeaSheet {
         keep_mapped(&mut self.wind, &map);
         keep_mapped(&mut self.quarters, &map);
         keep_mapped(&mut self.share, &map);
+        keep_mapped(&mut self.ground_of, &map);
         renumber(&mut self.triangles, &map);
     }
 }
@@ -3921,8 +3943,10 @@ impl ChunkLane {
             self.parents.details().nodes().set_words(
                 realm,
                 vd_terrain::substance::SubstanceWords {
-                    has_air: crate::surface::charter_words(charter).has_air(),
                     age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                    ..vd_terrain::substance::SubstanceWords::of(&crate::surface::charter_words(
+                        charter,
+                    ))
                 },
             );
         }
@@ -4887,8 +4911,10 @@ mod tests {
         assert_eq!(
             lane.parents().details().nodes().words(realm),
             Some(vd_terrain::substance::SubstanceWords {
-                has_air: true,
                 age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                ..vd_terrain::substance::SubstanceWords::of(&crate::surface::charter_words(
+                    &wet_charter()
+                ))
             })
         );
         lane.forget(realm);
@@ -4980,6 +5006,12 @@ mod tests {
             season_spread_m: Vec::new(),
             season_depth_m: Vec::new(),
             season_top_spread_m: Vec::new(),
+            season_t_k: Vec::new(),
+            season_sun_w_m2: Vec::new(),
+            // Each cell's humidity (a record's every cell carries one, version 11).
+            rh: vec![0; 8],
+            season_rain_share: Vec::new(),
+            season_pet_share: Vec::new(),
         }
     }
 
@@ -5380,6 +5412,7 @@ mod tests {
             floor_cut: 0,
             quarters: vec![],
             share: vec![],
+            ground_of: vec![],
         };
         assert_eq!(
             sea_bounds(&sheet, 2.0, 5.0),

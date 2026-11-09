@@ -53,8 +53,10 @@ pub const RAW_FORM: u8 = 1;
 /// the lake's shoreface, a band along its whole shore (no scallop a gully made). 14 (the same day): each lake's grain read
 /// from the water-weighted mean slope of its streams' last links (a river entering at the domain's rim had read a slope of
 /// nought, so mud). 15 (the owner: squared shores — sheets of water on the plain): a delta's top and the shoreface band
-/// stand at their river's bankfull stage over the lake's level, never a flat at the level itself.
-pub const FINE_VERSION: u32 = 15;
+/// stand at their river's bankfull stage over the lake's level, never a flat at the level itself. 16 (rulings B194, B202):
+/// EACH POINT ERODES AS ITS OWN BED — the rock of the generator's bed at its height, of its node's province, its
+/// erodibility `(T_shale / T)²` in the rounds and the exact pass (`refine::BedLaw::erodibility_at`).
+pub const FINE_VERSION: u32 = 16;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.
@@ -64,8 +66,15 @@ pub const FINE_VERSION: u32 = 15;
 /// reach (`water::raster_water_within`). 5 (2026-10-20, the owner at the deltas: walls of water and specks on the delta
 /// plains): a dry 128 m place's finer ground is held at the level of the water beside it (rulings W6 and W16). 6 (the same
 /// day, the held blocks' right-angle steps): the hold reads the 128 m drawn ground at each cell, not its sample's wet share.
-/// 7 (the owner: sheets of water on the plain): a held cell takes that coarser ground, never the level itself.
-pub const L2_VERSION: u32 = 7;
+/// 7 (the owner: sheets of water on the plain): a held cell takes that coarser ground, never the level itself. 8 (rulings
+/// B194, B202): each 16 m point erodes as its own bed, as the 128 m level's (`refine::steady`'s beds, its faces buried at
+/// the threshold). 9 (ruling B206): A HARD BED STANDS AT ITS OWN HOLD — over a softer bed, in a flat-lying stack, at Perne's
+/// slope under the rock mass's critical slope at its thickness (`refine::BedLaw::hold`); the drainage carves its escarpments.
+/// 10 (rulings B207–B211): THE ROCK LAW — each link held at its rock family's failure-cycle slope `(3β_c + φ)/4` for its
+/// hillslope (Culmann on the family's Earth envelope) and every point under the family's envelope between any two points
+/// (HyLands' certain-failure boundary, `refine::rock_envelope`, once on the settled ground): crags in strong rock, weak rock
+/// gentle.
+pub const L2_VERSION: u32 = 10;
 
 /// ★ THE INPUT WORD of a stored tile of `level`: the 128 m level's is [`input_word`]; the 16 m level folds its own
 /// version and number in after it (a 16 m tile reads the finished 128 m ground, so it changes with it).
@@ -652,6 +661,36 @@ pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// ★ THE LEVELS `lo .. hi` OF A WATER RANGE RECORD as one record of [`WATER_RANGE_FORM`] (B215 step 2: the advance
+/// calculation keeps a tile's far copies as one range record and answers each level a view lacks cut from it): the
+/// same bytes [`water_range_record`] cuts from the finished record. `None` where the range record does not hold every
+/// level of `lo .. hi`, or is not one.
+#[must_use]
+pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
+    let [form, first, count, ts, rest @ ..] = range else {
+        return None;
+    };
+    let (first, end) = (u32::from(*first), u32::from(*first) + u32::from(*count));
+    if (*form != WATER_RANGE_FORM) | (lo >= hi) | (lo < first) | (hi > end) {
+        return None;
+    }
+    let mut rest = rest;
+    let mut out = vec![WATER_RANGE_FORM, lo as u8, (hi - lo) as u8, *ts];
+    for k in first..hi {
+        for _ in 0..3 {
+            let (len, tail) = rest.split_first_chunk::<4>()?;
+            let n = u32::from_le_bytes(*len) as usize;
+            let code = tail.get(..n)?;
+            if k >= lo {
+                out.extend_from_slice(len);
+                out.extend_from_slice(code);
+            }
+            rest = &tail[n..];
+        }
+    }
+    Some(out)
+}
+
 /// A levels' water record of `level` back: the side's shift, the first level, and the levels from it. `None` as
 /// [`decode_range`].
 #[must_use]
@@ -792,6 +831,43 @@ mod tests {
         assert_eq!(part.wet[..], levels.wet[3..]);
         assert_eq!(water_range_record(&bytes, 4, 4), None);
         assert_eq!(decode_water_range(&bytes, L1), None);
+    }
+
+    /// ★ THE FAR COPIES CUT AGAIN (B215 step 2): a range record's own levels cut again are the finished record's cut, byte
+    /// for byte; a level outside the range, an empty range, another form or a short record answer none.
+    #[test]
+    fn a_far_range_cut_again_is_the_finished_records_cut() {
+        let n = L1.mean_levels();
+        let side = 32usize;
+        let plane = |k: u32, f: &dyn Fn(usize) -> i32| -> Vec<i32> {
+            (0..(side >> k) * (side >> k)).map(f).collect()
+        };
+        let levels = WaterLevels {
+            heights: (0..=n)
+                .map(|k| plane(k, &|c| 100 + (c % 7) as i32 * 3))
+                .collect(),
+            level: (0..=n)
+                .map(|k| plane(k, &|c| if c % 3 == 0 { 90 } else { MISSING }))
+                .collect(),
+            wet: (0..=n)
+                .map(|k| plane(k, &|c| if c % 3 == 0 { WET_FULL } else { 0 }))
+                .collect(),
+        };
+        let bytes = encode_water_levels(&levels, 5).expect("codes");
+        let far = water_range_record(&bytes, 2, n + 1).expect("the far copies");
+        for (lo, hi) in [(2, 3), (3, n + 1), (4, 5), (2, n + 1)] {
+            assert_eq!(
+                water_range_cut(&far, lo, hi),
+                water_range_record(&bytes, lo, hi)
+            );
+        }
+        assert_eq!(water_range_cut(&far, 1, 3), None);
+        assert_eq!(water_range_cut(&far, 3, n + 2), None);
+        assert_eq!(water_range_cut(&far, 3, 3), None);
+        assert_eq!(water_range_cut(&bytes, 3, 4), None);
+        assert_eq!(water_range_cut(&far[..far.len() - 1], 2, n + 1), None);
+        assert_eq!(water_range_cut(&far[..6], 2, 3), None);
+        assert_eq!(water_range_cut(&far[..3], 2, 3), None);
     }
 
     /// A small body's 128 m level: a node of `1 << shift` cells, an eight-node tile, the raw raster a node past it.

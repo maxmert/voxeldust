@@ -26,11 +26,10 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use vd_client::detail::{DetailMap, FINE_TEXELS, OWN_TEXELS};
 use vd_client::ground_lattice::{
-    COLOUR_ONE_LEVEL, Layer, SLOPE_ONE_LEVEL, kind_layers, last_visible_mip, macro_layers,
-    paint_layers, slot_words,
+    COLOUR_ONE_LEVEL, KINDS, Layer, SLOPE_ONE_LEVEL, kind_layers, last_visible_mip, macro_layers,
+    paint_layers, slot_words, variant_layers,
 };
 use vd_client::substance::MATERIAL_TEXELS;
-use vd_terrain::substance::MATERIALS;
 
 /// The ground materials' mips at 4K: 4 096 down to one texel.
 const GROUND_MIPS: usize = 13;
@@ -44,6 +43,10 @@ pub(crate) const RELIEF_STEEP_VEC4S: usize = 4;
 /// where it is refused, then its first twelve octaves' spreads, then each mip's steepest slope
 /// (`vd_client::relief::LayerRelief`).
 pub(crate) const RELIEF_VEC4S: usize = 1 + RELIEF_OCTAVE_VEC4S + RELIEF_STEEP_VEC4S;
+/// ★ THE `vec4`s OF A LAYER'S HEIGHTS' DISTRIBUTION in the header (ruling B217; `ladder_fade.wesl`'s `height_quantile`):
+/// [`vd_client::ground_lattice::HEIGHT_CDF_POINTS`] shares a mip for the thirteen mips (845 words, padded to 212 `vec4`s).
+pub(crate) const CDF_VEC4S: usize =
+    (GROUND_MIPS * vd_client::ground_lattice::HEIGHT_CDF_POINTS).div_ceil(4);
 /// The first word of a layer's steepest slopes in its relief words.
 const RELIEF_STEEP_AT: usize = 4 * (1 + RELIEF_OCTAVE_VEC4S);
 /// An unmeasured mip's contrast: more than any haze can hide.
@@ -62,7 +65,7 @@ pub(crate) const OWN_PAGE: u32 = SLOTS_ROW * OWN_TEXELS as u32;
 /// ★ The material words' page side, in texels (`vd_client::substance::MATERIAL_TEXELS` a slot).
 pub(crate) const MATERIAL_PAGE: u32 = SLOTS_ROW * MATERIAL_TEXELS as u32;
 /// The `vec4`s the kinds' layers take in the material's uniform: four kinds a `vec4`.
-pub(crate) const KIND_VEC4S: usize = MATERIALS.div_ceil(4);
+pub(crate) const KIND_VEC4S: usize = KINDS.div_ceil(4);
 /// ★ THE PAGES HELD by default (`TerrainConfig::detail_pages`): 96 pages, 6 144 slots — MEASURED 2 550 maps at the
 /// walker's stand — and 480 MB of the card's memory (64 KB and 16 KB a slot), against the 1.9 GB of vertices the
 /// coarser geometry no longer holds.
@@ -89,13 +92,15 @@ const OWN_ARRAY: Handle<Image> = bevy::asset::uuid_handle!("3f29b755-1240-4023-b
 const MATERIAL_A: Handle<Image> = bevy::asset::uuid_handle!("6b0e2a5c-4f7d-4c1e-9a3b-2d8f61c0a7e4");
 const MATERIAL_B: Handle<Image> = bevy::asset::uuid_handle!("8d3f4b71-2e6a-4b90-bc15-7a4e9f0d3c82");
 const MATERIAL_C: Handle<Image> = bevy::asset::uuid_handle!("1f7c9e24-6b3d-4a58-8e01-c5d2b7a94f36");
+/// ★ THE FOURTH (ruling B217): each class's second kind and its split.
+const MATERIAL_D: Handle<Image> = bevy::asset::uuid_handle!("5a2e8c47-9d1b-4f36-b0e5-3c7a19d4e862");
 
 /// ★ THE ARRAYS every ground material binds: the detail map's two levels and the material words' three.
 #[derive(Clone, Debug)]
 pub(crate) struct DetailArrays {
     pub(crate) fine: Handle<Image>,
     pub(crate) own: Handle<Image>,
-    pub(crate) material: [Handle<Image>; 3],
+    pub(crate) material: [Handle<Image>; 4],
 }
 
 /// ★ THE LAYERS' WORDS every ground material carries ([`DetailAtlas::layer_words`]): the layers held and the paint's
@@ -106,6 +111,7 @@ pub(crate) struct LayerWords {
     pub(crate) layers: Vec4,
     pub(crate) kinds: [Vec4; KIND_VEC4S],
     pub(crate) macros: [Vec4; KIND_VEC4S],
+    pub(crate) variants: [Vec4; KIND_VEC4S],
 }
 
 /// ★ THE ATLAS AS THE MAIN WORLD HOLDS IT: its pages, the free slots (shared with every lease), the maps leased this
@@ -126,8 +132,9 @@ pub(crate) struct DetailAtlas {
     periods: Vec<f64>,
     header: Vec<u32>,
     paint: [Option<u32>; 3],
-    kinds: [Option<u32>; MATERIALS],
-    macros: [Option<u32>; MATERIALS],
+    kinds: [Option<u32>; KINDS],
+    macros: [Option<u32>; KINDS],
+    variants: [Option<u32>; KINDS],
     pub(crate) pending_words: Vec<(u32, Vec<u32>)>,
     lattice: Option<Buffer>,
 }
@@ -180,8 +187,9 @@ impl DetailAtlas {
             periods: Vec::new(),
             header: Vec::new(),
             paint: [None; 3],
-            kinds: [None; MATERIALS],
-            macros: [None; MATERIALS],
+            kinds: [None; KINDS],
+            macros: [None; KINDS],
+            variants: [None; KINDS],
             pending_words: Vec::new(),
             lattice: None,
         }
@@ -193,6 +201,7 @@ impl DetailAtlas {
         self.paint = paint_layers(layers);
         self.kinds = kind_layers(layers);
         self.macros = macro_layers(layers);
+        self.variants = variant_layers(layers);
         self.periods = layers.iter().map(|l| l.real_size_m).collect();
         let last = |contrast: &[f64], floor: f64| {
             (last_visible_mip(contrast, floor, GROUND_MIPS) as f32).to_bits()
@@ -241,7 +250,31 @@ impl DetailAtlas {
             }
             words
         });
-        self.header = means.chain(shown).chain(curves).chain(relief).collect();
+        // ★ THE HEIGHTS' DISTRIBUTIONS (ruling B217): each mip's shares at the even heights; a mip or a layer the sidecar
+        // does not state reads a straight line (its height its own quantile).
+        let points = vd_client::ground_lattice::HEIGHT_CDF_POINTS;
+        let cdfs = layers.iter().flat_map(|l| {
+            let mut words = vec![0u32; 4 * CDF_VEC4S];
+            for m in 0..GROUND_MIPS {
+                for k in 0..points {
+                    let line = k as f32 / (points - 1) as f32;
+                    let v = l
+                        .height_cdf
+                        .get(m)
+                        .and_then(|c| c.get(k))
+                        .copied()
+                        .unwrap_or(line);
+                    words[m * points + k] = v.to_bits();
+                }
+            }
+            words
+        });
+        self.header = means
+            .chain(shown)
+            .chain(curves)
+            .chain(relief)
+            .chain(cdfs)
+            .collect();
     }
 
     /// The layers held (nought: the ground draws its paint untextured).
@@ -253,7 +286,7 @@ impl DetailAtlas {
     /// layers (−1 where the arrays hold none: that kind draws its paint's colour); and each material's layer by its kind.
     pub(crate) fn layer_words(&self) -> LayerWords {
         let at = |k: Option<u32>| k.map_or(-1.0, |i| i as f32);
-        let table = |of: &[Option<u32>; MATERIALS]| {
+        let table = |of: &[Option<u32>; KINDS]| {
             let mut words = [Vec4::splat(-1.0); KIND_VEC4S];
             for (k, layer) in of.iter().enumerate() {
                 words[k >> 2][k & 3] = at(*layer);
@@ -262,6 +295,7 @@ impl DetailAtlas {
         };
         let kinds = table(&self.kinds);
         let macros = table(&self.macros);
+        let variants = table(&self.variants);
         LayerWords {
             layers: Vec4::new(
                 self.layers() as f32,
@@ -271,6 +305,7 @@ impl DetailAtlas {
             ),
             kinds,
             macros,
+            variants,
         }
     }
 
@@ -278,7 +313,7 @@ impl DetailAtlas {
     /// seven).
     fn block_offset(&self, slot: u32) -> u64 {
         let layers = u64::from(self.layers());
-        16 * ((2 + CURVE_VEC4S as u64 + RELIEF_VEC4S as u64) * layers
+        16 * ((2 + CURVE_VEC4S as u64 + RELIEF_VEC4S as u64 + CDF_VEC4S as u64) * layers
             + u64::from(slot) * layers * 3)
     }
 
@@ -306,7 +341,7 @@ impl DetailAtlas {
         DetailArrays {
             fine: FINE_ARRAY,
             own: OWN_ARRAY,
-            material: [MATERIAL_A, MATERIAL_B, MATERIAL_C],
+            material: [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D],
         }
     }
 
@@ -385,6 +420,7 @@ pub(crate) fn create_detail_atlas(
         let _ = images.insert(&MATERIAL_A, array_image_of(MATERIAL_PAGE, pages, srgb));
         let _ = images.insert(&MATERIAL_B, array_image_of(MATERIAL_PAGE, pages, srgb));
         let _ = images.insert(&MATERIAL_C, array_image(MATERIAL_PAGE, pages));
+        let _ = images.insert(&MATERIAL_D, array_image(MATERIAL_PAGE, pages));
     }
 }
 
@@ -398,7 +434,7 @@ fn words_bytes(words: &[u32]) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
-    arrays: Option<[AssetId<Image>; 5]>,
+    arrays: Option<[AssetId<Image>; 6]>,
     words: Vec<(u64, Vec<u8>)>,
     lattice: Option<Buffer>,
 }
@@ -415,6 +451,7 @@ pub(crate) fn extract_detail_uploads(
             MATERIAL_A.id(),
             MATERIAL_B.id(),
             MATERIAL_C.id(),
+            MATERIAL_D.id(),
         ]);
         uploads.pending.extend(t.detail.pending.iter().cloned());
         uploads.lattice.clone_from(&t.detail.lattice);
@@ -468,7 +505,15 @@ pub(crate) fn write_detail_uploads(
     let Some(ids) = uploads.arrays else {
         return;
     };
-    let [Some(fine), Some(own), Some(ma), Some(mb), Some(mc)] = ids.map(|id| images.get(id)) else {
+    let [
+        Some(fine),
+        Some(own),
+        Some(ma),
+        Some(mb),
+        Some(mc),
+        Some(md),
+    ] = ids.map(|id| images.get(id))
+    else {
         return;
     };
     let side = MATERIAL_TEXELS as u32;
@@ -478,6 +523,7 @@ pub(crate) fn write_detail_uploads(
         write_level(&queue, ma, slot, side, &map.material.a);
         write_level(&queue, mb, slot, side, &map.material.b);
         write_level(&queue, mc, slot, side, &map.material.c);
+        write_level(&queue, md, slot, side, &map.material.d);
     }
 }
 
@@ -494,7 +540,7 @@ mod tests {
         assert_eq!(FINE_PAGE, 1024);
         assert_eq!(OWN_PAGE, 512);
         assert_eq!(MATERIAL_PAGE, 144);
-        assert_eq!(KIND_VEC4S, 5);
+        assert_eq!(KIND_VEC4S, 7);
     }
 
     /// ★ THE RELIEF'S BLOCK IS ONE (R2): `ladder_fade_prepass.wesl` (the shadow pass) holds the relief's shared block word
@@ -546,8 +592,14 @@ mod tests {
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
             format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
             format!("const RELIEF_VEC4S: u32 = {RELIEF_VEC4S}u;"),
+            format!("const CDF_VEC4S: u32 = {CDF_VEC4S}u;"),
+            format!(
+                "const CDF_POINTS: u32 = {}u;",
+                vd_client::ground_lattice::HEIGHT_CDF_POINTS
+            ),
             // ★ A slot's block where `block_offset` writes it (the header's every vec4 a layer, then three planes a layer).
-            "    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;".to_owned(),
+            "    return (2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;"
+                .to_owned(),
             format!("const RELIEF_SLOTS: u32 = {}u;", crate::relief::SLOTS),
             format!(
                 "const RELIEF_MAX_NODES: u32 = {}u;",
@@ -568,6 +620,7 @@ mod tests {
                 vd_terrain::chunk::CHUNK_EDGE
             ),
             format!("const RELIEF_OCTAVES: u32 = {}u;", 4 * RELIEF_OCTAVE_VEC4S),
+            format!("const RELIEF_MISSING: f32 = {:.1e};", crate::relief::MISSING),
             format!("const RELIEF_STEEP_AT: u32 = {RELIEF_STEEP_AT}u;"),
             format!("const HAZE_VEC4S: u32 = {}u;", vd_client::sky::HAZE_VEC4S),
             format!("const HAZE_STEPS: u32 = {}u;", vd_client::sky::HAZE_STEPS),
@@ -633,6 +686,7 @@ mod tests {
                 colour_mip_levels: vec![3.0, 2.0, 0.5],
                 normal_mip_slope: Vec::new(),
                 relief: None,
+                height_cdf: Vec::new(),
             },
             Layer {
                 kind: "soil".into(),
@@ -641,6 +695,7 @@ mod tests {
                 colour_mip_levels: Vec::new(),
                 normal_mip_slope: Vec::new(),
                 relief: None,
+                height_cdf: Vec::new(),
             },
         ]);
         assert_eq!(atlas.layers(), 2);
@@ -658,7 +713,10 @@ mod tests {
         assert!(words.kinds[4].cmpeq(Vec4::splat(-1.0)).all());
         let arrays = atlas.arrays();
         assert_eq!((arrays.fine, arrays.own), (FINE_ARRAY, OWN_ARRAY));
-        assert_eq!(arrays.material, [MATERIAL_A, MATERIAL_B, MATERIAL_C]);
+        assert_eq!(
+            arrays.material,
+            [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D]
+        );
         let map = Arc::new(DetailMap {
             fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
@@ -674,10 +732,11 @@ mod tests {
             atlas.pending_words[1].1.len(),
             2 * vd_client::ground_lattice::LAYER_WORDS
         );
-        // The header is seventeen vec4s a layer (two, seven of curves, eight of relief); slot b's block follows slot a's six.
+        // The header is 229 vec4s a layer (two, seven of curves, eight of relief, 212 of the heights' distributions); slot
+        // b's block follows slot a's six.
         assert_eq!(
             atlas.block_offset(b.slot()),
-            16 * (34 + u64::from(b.slot()) * 6)
+            16 * (2 * 229 + u64::from(b.slot()) * 6)
         );
         // The curves follow the two vec4s a layer: the rock's colour at mip 1, its unmeasured normals.
         let curve0 = 4 * 4;

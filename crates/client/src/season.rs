@@ -234,6 +234,11 @@ mod tests {
             season_spread_m: vec![40, 120, 50, 130, 60, 140, 70, 150],
             season_depth_m: vec![200, 2_000, 300, 2_200, 400, 2_400, 500, 2_600],
             season_top_spread_m: vec![0, 900, 0, 1_000, 0, 1_100, 0, 1_200],
+            season_t_k: Vec::new(),
+            season_sun_w_m2: Vec::new(),
+            rh: Vec::new(),
+            season_rain_share: Vec::new(),
+            season_pet_share: Vec::new(),
         };
         let centre_of_second = std::f64::consts::TAU * 1.5 / 4.0;
         let step = season_step(centre_of_second, 4);
@@ -326,6 +331,11 @@ mod tests {
             season_spread_m: Vec::new(),
             season_depth_m: Vec::new(),
             season_top_spread_m: Vec::new(),
+            season_t_k: Vec::new(),
+            season_sun_w_m2: Vec::new(),
+            rh: Vec::new(),
+            season_rain_share: Vec::new(),
+            season_pet_share: Vec::new(),
         };
         let step = season_step(0.0, 4);
         let all = season_wind(&record, step).expect("winds held");

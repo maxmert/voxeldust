@@ -598,6 +598,31 @@ impl FineBook {
         Some(out)
     }
 
+    /// ★ THE FINEST LEVEL'S SAMPLE (ruling B221: the client's wet ground reads the 16 m heights): the level-0 sample `(x, y)`
+    /// of `face`'s chart in quarter metres over the sea, by the read's own crossing rule; `None` where the tile that holds it
+    /// does not hold level 0.
+    #[must_use]
+    pub fn sample0(&self, face: Face, x: i64, y: i64) -> Option<i32> {
+        self.sample(face, 0, x, y).ok()
+    }
+
+    /// ★ THE FINEST LEVEL'S WATER (the beach lines: a beach begins at the sea's own cells): the level-0 sample `(x, y)` of
+    /// `face`'s chart's water level in quarter metres over the sea ([`super::stitch::MISSING`] where no water holds it
+    /// whole); `None` where the tile that holds it does not hold level 0 or its water.
+    #[must_use]
+    pub fn water0(&self, face: Face, x: i64, y: i64) -> Option<i32> {
+        let (key, index) = self.locate(face, 0, x, y);
+        let held = self.tiles.get(&key)?;
+        let at = 0u32.checked_sub(held.lo)? as usize;
+        Some(held.water.as_ref()?.level[at][index])
+    }
+
+    /// The level's cells along a face's edge (at its own rung).
+    #[must_use]
+    pub fn edge_cells(&self) -> i32 {
+        self.geom.n
+    }
+
     /// The level-`k` sample `(x, y)` of `face`'s chart in quarter metres over the sea, or the key of the tile that holds it
     /// when that tile is not held.
     fn sample(&self, face: Face, k: u32, x: i64, y: i64) -> Result<i32, TileKey> {
@@ -947,6 +972,14 @@ mod tests {
         );
         // Rung 13 reads the node's row: no fine level serves it.
         assert_eq!(book.z(face, 13, 13, 0, 0), FineZ::Outside);
+        // ★ B221: the level-0 sample itself, and none where its tile is not held; the level's cells along the face's edge.
+        let (i, j) = (3 * 512 + 10, 4 * 512 + 20);
+        assert_eq!(
+            book.sample0(face, i64::from(i), i64::from(j)),
+            Some(4 * (i + 2 * j))
+        );
+        assert_eq!(book.sample0(face, 5 * 512, 4 * 512), None);
+        assert_eq!(book.edge_cells().rem_euclid(512), 0);
     }
 
     /// ★ A BLOCK READS WHAT ITS COLUMNS READ, TO THE BIT (the speed work, 2026-10-23): over a raster with no plane in
@@ -1086,6 +1119,16 @@ mod tests {
             None
         );
         assert_eq!(book.shore_water_block(face, 7, (-1, 0), (4, 4)), None);
+        // The level-0 sample's own water: its level where whole water holds it, none where dry; nothing from a tile that
+        // holds no water or is not held.
+        let (x, y) = (2 * 512 + 33, 3 * 512 + 71);
+        let want = match mix(x, y).rem_euclid(3) {
+            0 => 400 + mix(y, x),
+            _ => super::super::stitch::MISSING,
+        };
+        assert_eq!(book.water0(face, i64::from(x), i64::from(y)), Some(want));
+        assert_eq!(book.water0(face, 4 * 512 + 3, 3 * 512 + 9), None);
+        assert_eq!(book.water0(face, 2 * 512 + 9, 5 * 512 + 4), None);
         assert_eq!(book.shore_water_block(face, 13, (0, 0), (4, 4)), None);
         assert_eq!(
             book.shore_water_block(face, 7, (2 * 512, 3 * 512), (4, 0)),

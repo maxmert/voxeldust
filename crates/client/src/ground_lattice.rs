@@ -86,7 +86,13 @@ pub struct Layer {
     /// ★ ITS RELIEF (the near-eye relief's R0, `vd_surface_import::relief`): the confirmed height's metres and octaves; none
     /// in an older sidecar (the layer draws no relief).
     pub relief: Option<crate::relief::LayerRelief>,
+    /// ★ ITS HEIGHTS' DISTRIBUTION at every mip (ruling B217, `vd_surface_import::height`): the share of its texels at or under
+    /// each of [`HEIGHT_CDF_POINTS`] even heights, mip 0 first; none in an older sidecar (its height reads as its quantile).
+    pub height_cdf: Vec<Vec<f32>>,
 }
+
+/// The even heights a layer's distribution is stated at (`vd_surface_import::height::CDF_POINTS`).
+pub const HEIGHT_CDF_POINTS: usize = 65;
 
 /// ★ ONE DISPLAY LEVEL OF LIGHT (the eye's rule, B27: a change under the 8-bit rounding is not seen): the normals' slope
 /// spread that changes even a white surface's light by one level — sRGB's encoding moves `1.055 / 2.4` of a level's span
@@ -132,6 +138,8 @@ struct SidecarEntry {
     normal_mip_slope: Vec<f64>,
     #[serde(default)]
     relief: Option<crate::relief::LayerRelief>,
+    #[serde(default)]
+    height_cdf: Vec<Vec<f32>>,
 }
 
 /// The layers of a sidecar, in its order.
@@ -150,6 +158,7 @@ pub fn sidecar_layers(json: &str) -> Result<Vec<Layer>, String> {
                     colour_mip_levels: e.colour_mip_levels,
                     normal_mip_slope: e.normal_mip_slope,
                     relief: e.relief,
+                    height_cdf: e.height_cdf,
                 })
                 .collect()
         })
@@ -171,12 +180,64 @@ pub fn paint_layers(layers: &[Layer]) -> [Option<u32>; 3] {
     PAINT_KINDS.map(|kind| layer_of(layers, kind))
 }
 
-/// ★ EACH MATERIAL'S LAYER by its kind word (`vd_terrain::substance::Material::kind_word`, the sidecar's `kind`): the
-/// texel's kind ids name a material, the shader finds its layer here; none where the arrays hold no layer of it (it draws
-/// at its law colour).
+/// ★ THE GROUND'S KINDS (ruling B220): the seventeen materials in `Material::ALL`'s order, then the plants' seven life
+/// forms in `LifeForm::ALL`'s (the ground under each form's plants), then the mud (ruling B221: the saturated soil) and the
+/// wet swash sand (the beach lines) — a texel's kind byte names one, the shader finds its layer by it.
+pub const KINDS: usize = SAND_WET_KIND + 1;
+
+/// ★ THE MUD'S KIND (ruling B221): the soil a season's water table stands in, after the plants.
+pub const MUD_KIND: usize = vd_terrain::substance::MATERIALS + vd_terrain::substance::LIFE_FORMS;
+
+/// The mud's kind word (the sidecar's `kind`).
+pub const MUD_WORD: &str = "mud";
+
+/// ★ THE WET SWASH SAND'S KIND (the beach lines): the beach the waves' runup wets, after the mud.
+pub const SAND_WET_KIND: usize = MUD_KIND + 1;
+
+/// The wet swash sand's kind word.
+pub const SAND_WET_WORD: &str = "sand_wet";
+
+/// The kind id of a life form's plants (after the materials).
 #[must_use]
-pub fn kind_layers(layers: &[Layer]) -> [Option<u32>; vd_terrain::substance::MATERIALS] {
-    vd_terrain::substance::Material::ALL.map(|m| layer_of(layers, m.kind_word()))
+pub const fn plant_kind(form: vd_terrain::substance::LifeForm) -> usize {
+    vd_terrain::substance::MATERIALS + form as usize
+}
+
+/// A kind's word (the sidecar's `kind`): a material's, a life form's, the mud's, else the wet sand's.
+#[must_use]
+pub fn kind_word(kind: usize) -> &'static str {
+    use vd_terrain::substance::{LifeForm, MATERIALS, Material};
+    if kind >= SAND_WET_KIND {
+        return SAND_WET_WORD;
+    }
+    if kind == MUD_KIND {
+        return MUD_WORD;
+    }
+    Material::ALL.get(kind).map_or_else(
+        || LifeForm::ALL[kind - MATERIALS].kind_word(),
+        |m| m.kind_word(),
+    )
+}
+
+/// ★ EACH KIND'S LAYER by its kind word (the sidecar's `kind`): the texel's kind ids name a material or a life form's
+/// plants, the shader finds its layer here; none where the arrays hold no layer of it (it draws at its law colour).
+#[must_use]
+pub fn kind_layers(layers: &[Layer]) -> [Option<u32>; KINDS] {
+    std::array::from_fn(|k| layer_of(layers, kind_word(k)))
+}
+
+/// ★ EACH KIND'S SECOND SCAN (ruling B217, more textures): the second layer of its kind word, or none where the arrays
+/// hold one (the shader shows the two in zones by the class's second-scale scan).
+#[must_use]
+pub fn variant_layers(layers: &[Layer]) -> [Option<u32>; KINDS] {
+    std::array::from_fn(|k| {
+        layers
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind == kind_word(k))
+            .nth(1)
+            .map(|(i, _)| i as u32)
+    })
 }
 
 /// ★ THE SECOND SCALE (the surface design §6.3 item 10): each class's large-period aerial scan, imported as a variation
@@ -203,11 +264,16 @@ pub fn macro_class(m: vd_terrain::substance::Material) -> usize {
     }
 }
 
-/// Each material's second-scale layer (its class's scan), or none when the arrays hold none of that class.
+/// Each kind's second-scale layer (its class's scan; the plants' and the mud's the soil's), or none when the arrays hold
+/// none of that class.
 #[must_use]
-pub fn macro_layers(layers: &[Layer]) -> [Option<u32>; vd_terrain::substance::MATERIALS] {
+pub fn macro_layers(layers: &[Layer]) -> [Option<u32>; KINDS] {
     let classes = MACRO_KINDS.map(|kind| layer_of(layers, kind));
-    vd_terrain::substance::Material::ALL.map(|m| classes[macro_class(m)])
+    std::array::from_fn(|k| {
+        classes[vd_terrain::substance::Material::ALL
+            .get(k)
+            .map_or(1, |m| macro_class(*m))]
+    })
 }
 
 /// The 32-bit words one plane's split takes.
@@ -253,6 +319,7 @@ mod tests {
             colour_mip_levels: Vec::new(),
             normal_mip_slope: Vec::new(),
             relief: None,
+            height_cdf: Vec::new(),
         };
         let layers = [layer("granite"), layer("macro_soil"), layer("macro_rock")];
         let macros = macro_layers(&layers);
@@ -264,6 +331,48 @@ mod tests {
         assert_eq!(macro_class(M::GlacierIce), 2);
         assert_eq!(macro_class(M::WeatheredRockFace), 0);
         assert_eq!(macro_class(M::Salt), 1);
+        // ★ The plants' kinds read the soil's (ruling B220).
+        let grass = plant_kind(vd_terrain::substance::LifeForm::Grass);
+        assert_eq!(macros[grass], Some(1));
+    }
+
+    /// ★ THE PLANTS' KINDS after the materials (ruling B220): each names its life form's word, finds its first layer and its
+    /// second; the mud and the wet sand after them (ruling B221, the beach lines), and a kind past them reads the wet sand's
+    /// word.
+    #[test]
+    fn the_plants_kinds_follow_the_materials() {
+        use vd_terrain::substance::{LifeForm, MATERIALS, Material};
+        let layer = |kind: &str| Layer {
+            kind: kind.into(),
+            real_size_m: 2.0,
+            target_albedo: [0.1; 3],
+            colour_mip_levels: Vec::new(),
+            normal_mip_slope: Vec::new(),
+            relief: None,
+            height_cdf: Vec::new(),
+        };
+        assert_eq!(KINDS, 26);
+        assert_eq!(plant_kind(LifeForm::Bare), MATERIALS);
+        assert_eq!(kind_word(Material::Sand as usize), "sand");
+        assert_eq!(kind_word(plant_kind(LifeForm::Conifer)), "plant_conifer");
+        assert_eq!(kind_word(MUD_KIND), "mud");
+        assert_eq!(kind_word(SAND_WET_KIND), "sand_wet");
+        assert_eq!(kind_word(KINDS + 3), "sand_wet");
+        assert_eq!(macro_layers(&[layer("macro_soil")])[MUD_KIND], Some(0));
+        let layers = [
+            layer("plant_grass"),
+            layer("soil"),
+            layer("plant_grass"),
+            layer("plant_conifer"),
+        ];
+        let kinds = kind_layers(&layers);
+        let variants = variant_layers(&layers);
+        let grass = plant_kind(LifeForm::Grass);
+        assert_eq!((kinds[grass], variants[grass]), (Some(0), Some(2)));
+        let conifer = plant_kind(LifeForm::Conifer);
+        assert_eq!((kinds[conifer], variants[conifer]), (Some(3), None));
+        assert_eq!(kinds[Material::Soil as usize], Some(1));
+        assert_eq!(kinds[plant_kind(LifeForm::Tundra)], None);
     }
 
     #[test]

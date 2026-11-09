@@ -21,6 +21,7 @@ pub mod artifact_file;
 pub mod artifact_source;
 pub mod artifact_store;
 pub mod artifact_worker;
+pub mod asset_forms;
 pub mod body_start;
 pub mod disk_cache;
 pub mod fine_source;

@@ -75,7 +75,7 @@ fn main() -> Result<(), Error> {
         input_word_of(FineLevel::L2, head.digest),
     ];
     let mut dropped = Vec::new();
-    for form in [FineForm::Raw, FineForm::Finished] {
+    for form in [FineForm::Raw, FineForm::Finished, FineForm::Far] {
         for word in fine_words(&old, form)? {
             let is_live = live.contains(&word);
             println!(
@@ -141,7 +141,7 @@ fn main() -> Result<(), Error> {
     if checked != copied {
         return Err(format!("{checked} rows read back against {copied} copied").into());
     }
-    for form in [FineForm::Raw, FineForm::Finished] {
+    for form in [FineForm::Raw, FineForm::Finished, FineForm::Far] {
         if let Some(word) = fine_words(&new, form)?
             .into_iter()
             .find(|w| !live.contains(w))

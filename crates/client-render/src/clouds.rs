@@ -4088,6 +4088,11 @@ mod tests {
             season_spread_m: Vec::new(),
             season_depth_m: Vec::new(),
             season_top_spread_m: Vec::new(),
+            season_t_k: Vec::new(),
+            season_sun_w_m2: Vec::new(),
+            rh: Vec::new(),
+            season_rain_share: Vec::new(),
+            season_pet_share: Vec::new(),
         };
         let at = |l: f64| parent_break_m(&record(l.round() as u32)).expect("a break");
         assert!((at(earth) / EARTH_PARENT_BREAK_M - 1.0).abs() < 1.0e-6);

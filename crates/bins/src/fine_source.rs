@@ -31,8 +31,8 @@ use vd_core::pose::RealmId;
 use vd_seed::bend::Face;
 use vd_sim::io::{Bytes, Store};
 use vd_sim::stub::built_store::{
-    COAST_PART_BYTES, FINE_PART_BYTES, FineAt, FineForm, far_lakes_key, read_fine_record,
-    write_fine_record,
+    COAST_PART_BYTES, FINE_PART_BYTES, FineAt, FineForm, delete_fine_record, far_lakes_key,
+    read_fine_record, write_fine_record,
 };
 use vd_sim::stub::fine_ship::{FineName, FineTiles, NONE_HELD};
 use vd_terrain::BodyDefinition;
@@ -46,7 +46,7 @@ use vd_terrain::fine::read::FineBook;
 use vd_terrain::fine::stitch::Field;
 use vd_terrain::fine::tile::{
     WaterLevels, decode_raw_water, decode_water_levels, encode_raw_water, encode_water_levels,
-    finish_water, input_word_of, raw_field, water_planes, water_range_record,
+    finish_water, input_word_of, raw_field, water_planes, water_range_cut, water_range_record,
 };
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
@@ -87,6 +87,16 @@ const LAKE_ROUND_BOUND: u32 = 8;
 /// a whole tile the flight then needs waits about that long for a thread; MEASURED at the 60 km stand over the basin: its
 /// view named about 1 700 far copies, which the half share left on four threads while three stood idle).
 const IDLE_THREADS_DIVISOR: usize = 2;
+
+/// ★ THE ADVANCE CALCULATION'S FAR COPIES (B215 step 2; B86 item 6, B125 item 2): the first mean level a tile the advance
+/// solves keeps when no view reads it finer — levels 2 and up (rungs 9–12, cells of 512 m and more: what a view reads
+/// past ~320 km from the ground, ~40 KB a tile against the whole record's ~420 KB); a view that reads a tile finer has it
+/// solved whole, as ever.
+pub const FAR_FIRST_LEVEL: u32 = 2;
+
+/// ★ THE ADVANCE'S DOMAIN: a 128 m tile joins it when a node of it stands over the sea, or under it by less than this
+/// depth, metres (the shallow water whose floor the view shows; the deep floor is not drawn, B109).
+pub const AHEAD_SHALLOW_M: i32 = 200;
 
 /// One lake's rounds (ruling B115, form (a′)): the level its tiles are solved at now, the round's number (round 0 at the
 /// 8 km word reads the tiles' shared plain solves), and each tile's answer — its raster's spill for the lake, or none.
@@ -156,6 +166,8 @@ struct Ctx {
     bed: Arc<Artifact>,
     /// The 128 m level's numbers and the 16 m level's.
     geoms: [LevelGeom; 2],
+    /// ★ B214's try: every node's mountain share, read once per world version (`asset_forms::shares`), when the try is on.
+    form_shares: Option<Vec<f32>>,
 }
 
 impl Ctx {
@@ -209,12 +221,48 @@ fn far_rows_of(ctx: &Ctx, (level, key): LKey, levels: Option<&WaterLevels>) -> V
     )
 }
 
+/// ★ THE GAME'S 128 m SOLVE of `key` under `levels` — or, behind B214's try (`VD_TRY_FORMS`), the same solve with the owner's
+/// mountains as the start of its transient erosion ([`crate::asset_forms`]).
+fn solve_game(
+    ctx: &Ctx,
+    key: TileKey,
+    levels: &BTreeMap<u32, i32>,
+) -> Option<vd_terrain::fine::l1::L1Tile> {
+    match (crate::asset_forms::try_forms(), ctx.form_shares.as_deref()) {
+        (Some(t), Some(shares)) => {
+            let salt = ctx.artifact.digest()[1];
+            let at = |d: &vd_terrain::fine::delaunay::Dir| {
+                let (share, shape, _) =
+                    crate::asset_forms::at(t, &ctx.lattice, shares, salt, None, d);
+                (share, shape, t.years)
+            };
+            let form = vd_terrain::fine::l1::TransientForm {
+                at: &at,
+                step_years: t.step_years,
+                step_growth: vd_terrain::fine::l1::TRANSIENT_STEP_GROWTH,
+                rebuild_every: 1,
+            };
+            vd_terrain::fine::l1::solve_l1_levels_transient(
+                &ctx.body,
+                &ctx.lattice,
+                &ctx.bed,
+                key,
+                GAME_RULE,
+                levels,
+                &form,
+            )
+        }
+        _ => solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, levels),
+    }
+}
+
 /// ★ ONE JOB'S WORK, the same on any thread and any host.
 fn work(ctx: &Ctx, job: Job) -> Answer {
     match job {
         Job::Round(lake, level, key, others) => {
             let mut levels = (*others).clone();
             levels.insert(lake, level);
+            // The lakes' spill search stays on the steady solve (B214's try changes only the tiles drawn).
             let spill = solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels)
                 .and_then(|t| t.spills.iter().find(|&&(l, _)| l == lake).map(|&(_, p)| p));
             Answer::Round(lake, level, key, spill)
@@ -222,7 +270,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
         Job::Plain(key) => {
             let geom = ctx.geom(FineLevel::L1);
             let none = BTreeMap::new();
-            match solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &none) {
+            match solve_game(ctx, key, &none) {
                 Some(t) => {
                     let spills = t.spills.clone();
                     let (raw, record) =
@@ -236,14 +284,10 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             let geom = ctx.geom(level);
             let mut checked = None;
             let raster = match (level, book) {
-                (FineLevel::L1, _) => {
-                    solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels).map(
-                        |t| {
-                            checked = Some((Arc::clone(&levels), t.spills));
-                            (t.side, t.quarters, t.water, t.river_share)
-                        },
-                    )
-                }
+                (FineLevel::L1, _) => solve_game(ctx, key, &levels).map(|t| {
+                    checked = Some((Arc::clone(&levels), t.spills));
+                    (t.side, t.quarters, t.water, t.river_share)
+                }),
                 (FineLevel::L2, Some(book)) => solve_l2_with(
                     &ctx.body,
                     &ctx.lattice,
@@ -369,7 +413,7 @@ struct State {
     refused: BTreeSet<(LKey, bool)>,
     /// This tick's lists, by occupant, each tile with whether its view reads it WHOLE (level 0), and the merged order of
     /// the last with the tiles some view reads whole — served first; a far copy only when none of them waits (ruling B92).
-    named: Vec<Vec<(LKey, bool)>>,
+    named: Vec<Vec<(LKey, u8)>>,
     reasons: Vec<LKey>,
     whole: BTreeSet<LKey>,
     /// Every tile some view names (whole or for its coarse copies): the rest of the reasons are the far lakes' idle work.
@@ -396,6 +440,20 @@ struct State {
     lakes_unstored: BTreeSet<u32>,
     tile_lakes: BTreeMap<TileKey, Arc<BTreeSet<u32>>>,
     lake_tiles: BTreeMap<u32, Arc<BTreeSet<TileKey>>>,
+    /// ★ THE ADVANCE CALCULATION (B215 step 2): whether it began, its tiles still to serve (the nearest to the first view
+    /// LAST, so the next is popped), every tile of its domain, those done, and those it serves now (idle work, after every
+    /// tile a view reads and the far lakes).
+    ahead_started: bool,
+    ahead: Vec<TileKey>,
+    ahead_all: BTreeSet<TileKey>,
+    ahead_done: BTreeSet<TileKey>,
+    ahead_window: Vec<TileKey>,
+    /// Each named tile's finest level this tick (the least over the views), and the far copies held for the views (range
+    /// records of the levels from [`FAR_FIRST_LEVEL`]).
+    finest: BTreeMap<LKey, u8>,
+    far_copies: BTreeMap<LKey, Arc<Vec<u8>>>,
+    /// Tiles whose far copies the store does not hold (read once; a far record the advance writes leaves the set).
+    far_unstored: BTreeSet<LKey>,
 }
 
 /// A book's slot in [`State::books`].
@@ -478,12 +536,15 @@ impl FineWork {
         } else {
             Arc::clone(&artifact)
         };
+        let form_shares = crate::asset_forms::try_forms()
+            .map(|_| crate::asset_forms::shares(&lattice, &artifact));
         let ctx = Arc::new(Ctx {
             body,
             lattice,
             artifact: Arc::clone(&artifact),
             bed,
             geoms,
+            form_shares,
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
@@ -520,9 +581,10 @@ impl FineWork {
         Some(FineWork {
             realm,
             ctx,
+            // ★ B214's try keys its own tiles (`crate::asset_forms::salt`; the plain word without the switch).
             inputs: [
-                input_word_of(FineLevel::L1, artifact.digest()),
-                input_word_of(FineLevel::L2, artifact.digest()),
+                crate::asset_forms::salt(input_word_of(FineLevel::L1, artifact.digest())),
+                crate::asset_forms::salt(input_word_of(FineLevel::L2, artifact.digest())),
             ],
             head_band,
             state: Arc::new(Mutex::new(State {
@@ -553,6 +615,14 @@ impl FineWork {
                 lakes_unstored: BTreeSet::new(),
                 tile_lakes: BTreeMap::new(),
                 lake_tiles: BTreeMap::new(),
+                ahead_started: false,
+                ahead: Vec::new(),
+                ahead_all: BTreeSet::new(),
+                ahead_done: BTreeSet::new(),
+                ahead_window: Vec::new(),
+                finest: BTreeMap::new(),
+                far_copies: BTreeMap::new(),
+                far_unstored: BTreeSet::new(),
             })),
             meter,
         })
@@ -602,6 +672,143 @@ impl FineWork {
             face: key.face.index(),
             tx: key.tx as u32,
             ty: key.ty as u32,
+        }
+    }
+
+    /// ★ A tile's far copies' place in the store (B215 step 2): the 128 m level's input word, [`FineForm::Far`].
+    fn far_at(&self, (level, key): LKey) -> FineAt {
+        FineAt {
+            form: FineForm::Far,
+            ..self.at((level, key), true)
+        }
+    }
+
+    /// Whether every view naming `key` this tick reads only its far copies (none names it finer than [`FAR_FIRST_LEVEL`]).
+    fn far_enough(state: &State, key: LKey) -> bool {
+        key.0 == FineLevel::L1
+            && state
+                .finest
+                .get(&key)
+                .is_some_and(|&k| u32::from(k) >= FAR_FIRST_LEVEL)
+    }
+
+    /// ★ THE ADVANCE BEGINS (B215 step 2), once a view names a tile: every 128 m tile of the body holding a node over the
+    /// sea or under it by less than [`AHEAD_SHALLOW_M`], ordered by the angle from the first view's nearest tile (the
+    /// nearest served first).
+    fn ahead_begin(&self, state: &mut State, named: &[Vec<(LKey, u8)>]) {
+        if state.ahead_started {
+            return;
+        }
+        let Some(&((_, anchor), _)) = named
+            .iter()
+            .flatten()
+            .find(|((level, _), _)| *level == FineLevel::L1)
+        else {
+            return;
+        };
+        state.ahead_started = true;
+        let (lattice, artifact) = (&self.ctx.lattice, &self.ctx.artifact);
+        let shift = FineLevel::L1.tile_nodes_shift();
+        let floor = i32::from(artifact.sea_m) - AHEAD_SHALLOW_M;
+        let mut all = BTreeSet::new();
+        for (node, row) in artifact.rows.iter().enumerate() {
+            if i32::from(row.z_m) > floor {
+                let (face, i, j) = lattice.split(node as u32);
+                all.insert(TileKey {
+                    face,
+                    tx: i >> shift,
+                    ty: j >> shift,
+                });
+            }
+        }
+        let centre = |t: &TileKey| -> [f64; 3] {
+            let half = 1 << (shift - 1);
+            let d = lattice.direction(lattice.index(
+                t.face,
+                (t.tx << shift) + half,
+                (t.ty << shift) + half,
+            ));
+            let v = [d[0].raw() as f64, d[1].raw() as f64, d[2].raw() as f64];
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            [v[0] / len, v[1] / len, v[2] / len]
+        };
+        let a = centre(&anchor);
+        let mut order: Vec<(f64, TileKey)> = all
+            .iter()
+            .map(|t| {
+                let c = centre(t);
+                (a[0] * c[0] + a[1] * c[1] + a[2] * c[2], *t)
+            })
+            .collect();
+        // The farthest first in the list, so the nearest is popped first.
+        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        state.ahead = order.into_iter().map(|(_, t)| t).collect();
+        state.ahead_all = all;
+        tracing::info!(
+            tiles = state.ahead.len(),
+            ?anchor,
+            "the advance calculation begins: every land and shallow 128 m tile, the nearest first, kept as far copies (B215 step 2)"
+        );
+    }
+
+    /// ★ THE ADVANCE'S WINDOW (B215 step 2): the tiles it serves now — the done and refused ones leave, and it refills to
+    /// twice the threads from the list; a tile the store already holds finished or as far copies is done without work.
+    fn ahead_serve(&self, state: &mut State, store: Option<&dyn Store>, threads: usize) {
+        let done = |state: &State, t: TileKey| {
+            state.ahead_done.contains(&t) || state.refused.contains(&((FineLevel::L1, t), true))
+        };
+        let window: Vec<TileKey> = state
+            .ahead_window
+            .iter()
+            .copied()
+            .filter(|&t| !done(state, t))
+            .collect();
+        state.ahead_window = window;
+        let Some(store) = store else {
+            return;
+        };
+        while state.ahead_window.len() < 2 * threads {
+            let Some(t) = state.ahead.pop() else {
+                break;
+            };
+            let key = (FineLevel::L1, t);
+            let held = [self.far_at(key), self.at(key, true)]
+                .iter()
+                .any(|at| matches!(read_fine_record(store, at), Ok(Some(_))));
+            if held {
+                state.ahead_done.insert(t);
+                continue;
+            }
+            state.ahead_window.push(t);
+        }
+    }
+
+    /// ★ AN ADVANCE TILE DONE (B215 step 2): marked, and every raw solve of its block whose nine finished tiles are all done
+    /// (or outside the advance) dropped from the store — the advance's disk is its far copies and a front of raws.
+    fn ahead_finish(&self, state: &mut State, store: Option<&mut (dyn Store + '_)>, tile: TileKey) {
+        if !state.ahead_done.insert(tile) {
+            return;
+        }
+        let done = state.ahead_done.len();
+        if done.is_multiple_of(500) {
+            tracing::info!(
+                done,
+                left = state.ahead.len() + state.ahead_window.len(),
+                "the advance calculation (B215 step 2)"
+            );
+        }
+        let Some(store) = store else {
+            return;
+        };
+        for raw in self.block_of((FineLevel::L1, tile)).into_iter().flatten() {
+            let finished = self.block_of(raw).into_iter().flatten().all(|t| {
+                !state.ahead_all.contains(&t.1)
+                    || state.ahead_done.contains(&t.1)
+                    || state.finished.contains_key(&t)
+            });
+            if finished && delete_fine_record(store, &self.at(raw, false)) > 0 {
+                state.unstored.insert((raw, false));
+            }
         }
     }
 
@@ -1017,6 +1224,7 @@ impl FineWork {
     /// and every finished tile its solve reads held.
     fn workable(&self, state: &State, key: LKey) -> bool {
         !state.finished.contains_key(&key)
+            && !(Self::far_enough(state, key) && state.far_copies.contains_key(&key))
             && !state.refused.contains(&(key, true))
             && !self
                 .block_of(key)
@@ -1127,6 +1335,32 @@ impl FineTiles for FineWork {
                 }
                 Answer::Finished(key, out, store_it, far) => {
                     state.in_flight.remove(&(key, true));
+                    // ★ AN ADVANCE TILE NO VIEW READS FINER THAN ITS FAR COPIES (B215 step 2): only its far copies are
+                    // kept, held for the views that read them.
+                    let ahead = key.0 == FineLevel::L1 && state.ahead_all.contains(&key.1);
+                    let far_only = ahead
+                        && store_it
+                        && state
+                            .finest
+                            .get(&key)
+                            .is_none_or(|&k| u32::from(k) >= FAR_FIRST_LEVEL);
+                    if let (true, Some((record, _))) = (far_only, &out) {
+                        let top = key.0.mean_levels() + 1;
+                        if let Some(copies) = water_range_record(record, FAR_FIRST_LEVEL, top) {
+                            if let Some(store) = store.as_deref_mut() {
+                                write_fine_record(store, &self.far_at(key), &copies);
+                                wrote = true;
+                            }
+                            state.far_unstored.remove(&key);
+                            state.far_copies.insert(key, Arc::new(copies));
+                        }
+                        Self::far_fold(state, key, far);
+                        self.ahead_finish(state, store.as_deref_mut(), key.1);
+                        continue;
+                    }
+                    if ahead && out.is_some() {
+                        self.ahead_finish(state, store.as_deref_mut(), key.1);
+                    }
                     match out {
                         Some((record, levels)) => {
                             if let Some(store) = store.as_deref_mut().filter(|_| store_it) {
@@ -1192,13 +1426,28 @@ impl FineTiles for FineWork {
         state.whole = named
             .iter()
             .flatten()
-            .filter_map(|&(key, whole)| whole.then_some(key))
+            .filter_map(|&(key, k)| (k == 0).then_some(key))
             .collect();
         state.viewed = named.iter().flatten().map(|&(key, _)| key).collect();
+        state.finest.clear();
+        for &(key, k) in named.iter().flatten() {
+            let e = state.finest.entry(key).or_insert(k);
+            *e = (*e).min(k);
+        }
         let threads = match &state.pool {
             Pool::Threads { threads, .. } => *threads,
             Pool::Inline { .. } => 1,
         };
+        // ★ THE ADVANCE CALCULATION LAST (B215 step 2): after every tile a view names and the far lakes, as idle work.
+        self.ahead_begin(state, &named);
+        self.ahead_serve(state, store.as_deref(), threads);
+        let ahead: Vec<LKey> = state
+            .ahead_window
+            .iter()
+            .map(|&t| (FineLevel::L1, t))
+            .filter(|k| seen.insert(*k))
+            .collect();
+        state.reasons.extend(ahead);
         // ★ WHOLE TILES FIRST, FAR COPIES WHEN NONE WAITS (2026-10-13, ruling B92 with B81 Q4's idle work): the work serves
         // every tile a view reads whole that is not finished; only when none waits does it serve the nearest far copies,
         // as many as it has threads — so a fast flight's near ground always goes first, and a realm at rest fills its
@@ -1227,6 +1476,7 @@ impl FineTiles for FineWork {
             .flat_map(|&key| self.block_of(key).into_iter().flatten())
             .collect();
         state.finished.retain(|key, _| wanted.contains(key));
+        state.far_copies.retain(|key, _| wanted.contains(key));
         state.wire.retain(|(key, _, _), _| wanted.contains(key));
         // A 128 m tile a wanted 16 m tile's solve reads stays in memory too.
         let wanted: BTreeSet<LKey> = wanted
@@ -1261,6 +1511,22 @@ impl FineTiles for FineWork {
                 | state.refused.contains(&(key, true))
             {
                 continue;
+            }
+            // ★ A TILE READ ONLY FOR ITS FAR COPIES is served from them when the store holds them (B215 step 2).
+            if Self::far_enough(state, key) {
+                if state.far_copies.contains_key(&key) {
+                    continue;
+                }
+                if !state.far_unstored.contains(&key) {
+                    if let Some(Ok(Some(bytes))) = store
+                        .as_deref()
+                        .map(|s| read_fine_record(s, &self.far_at(key)))
+                    {
+                        state.far_copies.insert(key, Arc::new(bytes));
+                        continue;
+                    }
+                    state.far_unstored.insert(key);
+                }
             }
             // A stored finished record is read back, never made again.
             if !state.unstored.contains(&(key, true)) {
@@ -1473,7 +1739,7 @@ impl FineTiles for FineWork {
     }
 
     fn hold(&self, tiles: &[(FineName, u8)]) {
-        let keys: Vec<(LKey, bool)> = tiles
+        let keys: Vec<(LKey, u8)> = tiles
             .iter()
             .filter_map(|&((l, f, tx, ty), k)| {
                 Some((
@@ -1485,7 +1751,7 @@ impl FineTiles for FineWork {
                             ty: ty as i32,
                         },
                     ),
-                    k == 0,
+                    k,
                 ))
             })
             .collect();
@@ -1514,15 +1780,19 @@ impl FineTiles for FineWork {
         if let Some(parts) = state.wire.get(&(key, lo, hi)) {
             return Some(Arc::clone(parts));
         }
-        // ★ THE LEVELS A SESSION LACKS (ruling B86 item 3): `lo` up to the finest it holds, cut from the finished record.
-        let record = Arc::clone(state.finished.get(&key)?);
+        // ★ THE LEVELS A SESSION LACKS (ruling B86 item 3): `lo` up to the finest it holds, cut from the finished record —
+        // or, for a tile the advance kept as far copies alone, from them (B215 step 2: the same bytes).
         let top = level.mean_levels() + 1;
         let end = if hi == NONE_HELD {
             top
         } else {
             u32::from(hi).min(top)
         };
-        let parts = self.wire_parts(key, &water_range_record(&record, u32::from(lo), end)?);
+        let range = match state.finished.get(&key) {
+            Some(record) => water_range_record(record, u32::from(lo), end)?,
+            None => water_range_cut(state.far_copies.get(&key)?, u32::from(lo), end)?,
+        };
+        let parts = self.wire_parts(key, &range);
         state.wire.insert((key, lo, hi), Arc::clone(&parts));
         Some(parts)
     }

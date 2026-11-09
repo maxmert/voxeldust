@@ -2210,8 +2210,8 @@ fn material_replay(path: &str, eye: [f64; 3], every: usize, body: &BodyDefinitio
     )
     .expect("a charter");
     let words = vd_terrain::substance::SubstanceWords {
-        has_air: vd_client::surface::charter_words(&charter).has_air(),
         age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+        ..vd_terrain::substance::SubstanceWords::of(&vd_client::surface::charter_words(&charter))
     };
     let dir = vd_core::glam::DVec3::from_array(eye).normalize().to_array();
     let face = vd_seed::bend::face_of(dir);

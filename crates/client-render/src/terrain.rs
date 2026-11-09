@@ -3452,6 +3452,13 @@ struct EyeBody {
 }
 
 /// Whether the eye has moved more than [`EYE_STEP_M`] from the last one.
+impl Terrain {
+    /// ★ B213's TRY: each realm drawn this frame with its drawn centre (eye-relative) and facing, after [`place_chunks`].
+    pub(crate) fn drawn_placements(&self) -> impl Iterator<Item = (RealmId, DVec3, DQuat)> + '_ {
+        self.last_placements.iter().map(|(r, (c, f))| (*r, *c, *f))
+    }
+}
+
 fn moved(last: Option<[f64; 3]>, eye: [f64; 3]) -> bool {
     last.is_none_or(|l| (DVec3::from_array(l) - DVec3::from_array(eye)).length() > EYE_STEP_M)
 }

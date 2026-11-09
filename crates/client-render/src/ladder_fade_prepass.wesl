@@ -32,7 +32,7 @@ struct LadderFade {
     // The ground materials' words and layers (`ladder_fade.wesl`); not read here.
     surface: vec4<f32>,
     layers: vec4<f32>,
-    kinds: array<vec4<f32>, 5>,
+    kinds: array<vec4<f32>, 7>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
@@ -80,9 +80,12 @@ const KIND_SOIL: u32 = 7u;
 const SOIL_CRITICAL_SLOPE: f32 = 1.25;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
-const MATERIAL_KIND_VEC4S: u32 = 5u;
+const MATERIAL_KIND_VEC4S: u32 = 7u;
 const CURVE_VEC4S: u32 = 7u;
 const RELIEF_VEC4S: u32 = 8u;
+// A layer's heights' distribution after every layer's relief (`detail::CDF_VEC4S`; ruling B217): 65 shares a mip, 13 mips.
+const CDF_VEC4S: u32 = 212u;
+const CDF_POINTS: u32 = 65u;
 fn pcg2d(seed: vec2<u32>) -> vec2<u32> {
     var v = seed * 1664525u + vec2<u32>(1013904223u);
     v.x += v.y * 1664525u;
@@ -122,8 +125,10 @@ fn relief_word(layer: u32, k: u32) -> f32 {
     let layers = u32(fade.layers.x);
     return curve_word((2u + CURVE_VEC4S) * layers + layer * RELIEF_VEC4S, k);
 }
-fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
-    let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL);
+fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
+    let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
+                              KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
+                              KindPair(i32(KIND_SOIL), i32(KIND_SOIL), 1.0));
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
     let a = textureSampleLevel(material_a, detail_sampler, uv, page, 0.0);
@@ -133,7 +138,9 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWor
     if c.a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
         return today;
     }
-    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(round(c.g * 255.0)), u32(round(c.b * 255.0)));
+    let rk = i32(round(c.g * 255.0));
+    let ck = i32(round(c.b * 255.0));
+    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
 }
 fn kind_layer(kind: u32) -> i32 {
     let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
@@ -144,6 +151,11 @@ struct TangentMap {
     t: vec3<f32>,
     b: vec3<f32>,
 }
+struct KindPair {
+    k1: i32,
+    k2: i32,
+    split: f32,
+}
 struct MaterialWords {
     cover: vec3<f32>,
     exposure: f32,
@@ -152,6 +164,8 @@ struct MaterialWords {
     cover_share: f32,
     rock_kind: u32,
     cover_kind: u32,
+    rock_pair: KindPair,
+    cover_pair: KindPair,
 }
 // ★ A SLOT'S LATTICE WORDS for a layer and a plane (`detail::DetailAtlas::block_offset`): after the header's thirteen `vec4`s a
 // layer (two of means and shown mips, the curves, the relief), three planes a layer a slot. ★ MEASURED 2026-11-04: the
@@ -159,7 +173,7 @@ struct MaterialWords {
 // the walker's texture differed from one login to the next and seams stood at the pieces' borders.
 fn lattice_block(slot: u32, layer: u32, plane: u32) -> u32 {
     let layers = u32(fade.layers.x);
-    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
+    return (2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
 }
 
 // ★★ THE RELIEF'S DEPENDENCIES — END
@@ -175,6 +189,9 @@ const RELIEF_GRID: u32 = 63u;
 const RELIEF_PER_CELL: f32 = 8.0;
 const RELIEF_QUADS: u32 = 32u;
 const RELIEF_EDGE: f32 = 62.0;
+// ★ A BASE SAMPLE NO RAY MET ON A MAP THAT MET NO GROUND AT ALL (`relief::MISSING`; elsewhere such a sample stands under
+// the water, `vd_client::relief::fill_missing`).
+const RELIEF_MISSING: f32 = 1.0e30;
 // The octaves a layer's relief sums (`detail::RELIEF_VEC4S`' twelve spreads).
 const RELIEF_OCTAVES: u32 = 12u;
 
@@ -211,6 +228,8 @@ fn relief_sample(slot: u32, i: u32, j: u32) -> f32 {
 struct ReliefBase {
     point: vec3<f32>,
     radial: vec3<f32>,
+    // Whether a base sample under the point met no ground: the point is cut.
+    cut: bool,
 }
 
 fn relief_base(slot: u32, at: vec2<f32>) -> ReliefBase {
@@ -229,9 +248,17 @@ fn relief_base(slot: u32, at: vec2<f32>) -> ReliefBase {
     let s0 = min(floor(s), vec2<f32>(last - 1.0));
     let sf = s - s0;
     let si = vec2<u32>(s0);
-    let h = mix(mix(relief_sample(slot, si.x, si.y), relief_sample(slot, si.x + 1u, si.y), sf.x),
-                mix(relief_sample(slot, si.x, si.y + 1u), relief_sample(slot, si.x + 1u, si.y + 1u), sf.x), sf.y);
-    return ReliefBase(p + r * h, r);
+    // ★ A MAP THAT MET NO GROUND (`RELIEF_MISSING`): the point is cut — no relief stands where no ground is drawn, and it
+    // stands on the samples round it that met the ground, if any. MEASURED before (2026-11-09, the beach at a walker's eye):
+    // read as the reference radius, the piece origin's, every sample no ray met stood a wall tens of metres tall.
+    var q = vec4<f32>(relief_sample(slot, si.x, si.y), relief_sample(slot, si.x + 1u, si.y),
+                      relief_sample(slot, si.x, si.y + 1u), relief_sample(slot, si.x + 1u, si.y + 1u));
+    let held = q < vec4<f32>(0.5 * RELIEF_MISSING);
+    let count = dot(select(vec4<f32>(0.0), vec4<f32>(1.0), held), vec4<f32>(1.0));
+    let mean = dot(select(vec4<f32>(0.0), q, held), vec4<f32>(1.0)) / max(count, 1.0);
+    q = select(vec4<f32>(mean), q, held);
+    let h = mix(mix(q.x, q.y, sf.x), mix(q.z, q.w, sf.x), sf.y);
+    return ReliefBase(p + r * h, r, count < 4.0);
 }
 
 // One hex tap of a layer's CONFIRMED HEIGHT (the colour array's alpha) at mip `lod`: the colour's own tap (`hex_tap`'s
@@ -336,6 +363,8 @@ struct ReliefPoint {
     height: f32,
     at: vec2<f32>,
     detail_slot: u32,
+    // Whether the point stands where no ground is drawn (`ReliefBase::cut`).
+    cut: bool,
 }
 
 @if(RELIEF)
@@ -354,7 +383,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let words = material_words(corner, at, page);
+    let words = material_words_near(corner, at, page);
     let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
     let cover = (1.0 - rock) * words.cover_share;
     let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));
@@ -368,7 +397,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     if kinds.y >= 0 && kinds.y != kinds.x && cover >= SHARE_FLOOR {
         h += cover * relief_height(u32(kinds.y), detail_slot, base.point, local_n, theta_d);
     }
-    return ReliefPoint(base.point + local_n * h, local_n, h, at, detail_slot);
+    return ReliefPoint(base.point + local_n * h, local_n, h, at, detail_slot, base.cut);
 }
 
 // ★ A NODE'S GRID POINT (R2): the point `(i, j)` (its mesh position) of the node whose record its tag names — the node's
@@ -394,7 +423,7 @@ fn relief_node_point(instance_index: u32, position: vec3<f32>) -> ReliefPoint {
         let a = relief_point(slot, detail_slot, clamp(at - e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
         let b = relief_point(slot, detail_slot, clamp(at + e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
         p = ReliefPoint(0.5 * (a.local + b.local), normalize(a.normal + b.normal), 0.5 * (a.height + b.height), at,
-                        detail_slot);
+                        detail_slot, a.cut || b.cut);
     }
     return p;
 }
@@ -796,7 +825,7 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     out.previous_clip = last_clip.xyw;
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
-    out.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_cast_blinked());
+    out.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_cast_blinked() || p.cut);
     return out;
 }
 

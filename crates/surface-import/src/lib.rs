@@ -21,6 +21,7 @@
 
 pub mod bc;
 pub mod colour;
+pub mod height;
 pub mod image_io;
 pub mod ktx2;
 pub mod manifest;

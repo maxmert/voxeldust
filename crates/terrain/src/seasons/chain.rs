@@ -180,6 +180,9 @@ pub struct SeasonAir {
     pub evaporation: Vec<Gf>,
     /// ★ The season's rain per climate cell, kg/m²/s (a bench reading for the clouds' convective cover, WP3).
     pub rain: Vec<Gf>,
+    /// ★ The season's potential evaporation per climate cell, kg/m²/s (ruling B220 step two: the ground's bucket by season
+    /// reads it beside the rain).
+    pub pet: Vec<Gf>,
     /// ★ The season's available energy at the surface per climate cell, W/m² (2026-11-01, a bench reading for the clouds'
     /// heights): the net radiation by the evaporation law's shares less the surface's heat store — what the sensible and the
     /// latent heat fluxes share.
@@ -1158,6 +1161,7 @@ fn climate_once(
                 .collect(),
             evaporation: o.water.evaporation.clone(),
             rain: o.water.rain.clone(),
+            pet: o.water.pet.clone(),
             t_k: o.t.clone(),
             available_w_m2: o.available,
             sunlit_w_m2: o.sunlit,

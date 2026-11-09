@@ -163,8 +163,11 @@ const ARTIFACT_WORDS: u8 = 14;
 const SEASON_ROWS: u8 = 15;
 /// ★ THE WEATHER'S FAMILY (ruling B147; the weather design §3.6 and WQ8): its own sub-tags, append-only — 1 the epoch (one
 /// row, eight bytes, drawn once from the entropy seam and never shipped), 2 the edited storms (one row an id). Append-only
-/// numbering: 17 is the next free tag.
+/// numbering: 17 is the next free tag (taken by [`FINE_FAR`]; 18 is the next).
 const WEATHER: u8 = 16;
+/// ★ THE FINE TILES' FAR COPIES (B215 step 2, the advance calculation): a tile's coarse levels alone, each a tile's parts — the
+/// planet's shard solves every tile once per world version and keeps only what a far view reads. Append-only numbering.
+const FINE_FAR: u8 = 17;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
 const WEATHER_EDITED: u8 = 2;
@@ -200,12 +203,13 @@ mod art {
     pub const COAST_BITS: u16 = 3;
 }
 
-/// ★ WHICH FORM OF A FINE TILE a row holds (B2): the raw solve, kept for a neighbour solved later, or the finished tile,
-/// shipped.
+/// ★ WHICH FORM OF A FINE TILE a row holds (B2): the raw solve, kept for a neighbour solved later, the finished tile,
+/// shipped, or (B215 step 2) the finished tile's far copies alone — its coarse levels, kept by the advance calculation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FineForm {
     Raw,
     Finished,
+    Far,
 }
 
 /// ★ A FINE TILE's place in the store (B2): its form, the INPUT WORD it was solved from (the artifact's digest and the
@@ -234,6 +238,7 @@ fn fine_family(form: FineForm) -> u8 {
     match form {
         FineForm::Raw => FINE_RAW,
         FineForm::Finished => FINE_FINISHED,
+        FineForm::Far => FINE_FAR,
     }
 }
 
@@ -379,6 +384,16 @@ pub fn write_fine_record(store: &mut dyn crate::io::Store, at: &FineAt, record: 
         }
     }
     parts
+}
+
+/// ★ ONE FINE TILE's record deleted (staged; the caller commits): every part row under its prefix. Returns the rows
+/// deleted (B215 step 2: the advance calculation drops a raw solve once every tile that reads it is finished).
+pub fn delete_fine_record(store: &mut dyn crate::io::Store, at: &FineAt) -> usize {
+    let rows = store.scan(&fine_tile_prefix(at));
+    for (key, _) in &rows {
+        store.delete(key);
+    }
+    rows.len()
 }
 
 /// The fine part rows' tags — their own numbering, one schema, append-only.
@@ -1251,7 +1266,10 @@ mod tests {
             FINE_PART_BYTES, FINE_PART_SCHEMA, FineAt, FineForm, FinePart, decode_fine_part,
             encode_fine_part,
         };
-        use super::{fine_part_key, fine_tile_prefix, read_fine_record, write_fine_record};
+        use super::{
+            delete_fine_record, fine_part_key, fine_tile_prefix, read_fine_record,
+            write_fine_record,
+        };
         use crate::io::Store;
         let mut store = crate::io::mem::MemStore::default();
         let at = FineAt {
@@ -1286,6 +1304,12 @@ mod tests {
         assert_eq!(write_fine_record(&mut store, &raw, &[]), 1);
         store.commit();
         assert_eq!(read_fine_record(&store, &raw), Ok(Some(Vec::new())));
+        // A deleted record leaves no row; the finished tile beside it stays; a second delete deletes nothing.
+        assert_eq!(delete_fine_record(&mut store, &raw), 1);
+        store.commit();
+        assert_eq!(read_fine_record(&store, &raw), Ok(None));
+        assert_eq!(read_fine_record(&store, &at), Ok(Some(vec![7, 8, 9])));
+        assert_eq!(delete_fine_record(&mut store, &raw), 0);
         // A part that states another place, or one that does not decode, refuses the record.
         let stray = FinePart {
             part: 1,
@@ -1327,6 +1351,7 @@ mod tests {
             fine_part_key(&at(FineForm::Raw, 0x9a57, 1, 2), 0),
             fine_part_key(&at(FineForm::Finished, 7, 1, 0), 0),
             fine_part_key(&at(FineForm::Finished, u64::MAX, 1, 0), 0),
+            fine_part_key(&at(FineForm::Far, 7, 1, 0), 0),
             vec![FINE_FINISHED + 1, 0],
         ] {
             store.put(&key, &one);
@@ -1337,6 +1362,8 @@ mod tests {
             fine_words(&store, FineForm::Finished),
             Ok(vec![7, u64::MAX])
         );
+        assert_eq!(fine_words(&store, FineForm::Far), Ok(vec![7]));
+        assert_eq!(fine_word_range(FineForm::Far, 7).0[0], super::FINE_FAR);
         let (from, to) = fine_word_range(FineForm::Raw, 7);
         assert_eq!(store.range(&from, &to, 10).len(), 2);
         assert_eq!(

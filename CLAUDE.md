@@ -861,6 +861,113 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     pairs again.
     ★ B189 (2026-11-04, "On by default" / "Commit now"): `built21/` built — THE HONEYCOMB GONE (the scans' tilt off; 0.45 levels
     at the walker); THE TEXTURES' OWN SHADOW ON BY DEFAULT (+2.55 ms at a 12° star, +3.46 ms at the walker); one local commit.
+    ★ B190 (2026-11-05, "Point laws + outcrop rule"): NEXT THE SURFACE DESIGN'S L2 WITH C14 — the point laws S1–S7 on the
+    finest level solved (soil depth, bare rock, alluvium, wetness, the cover), the surface plane and the far shares crossing
+    (B178 Q4/Q5), each place's rock kind by the outcrop rule; the bench and maps on three bodies first, then pictures.
+    ★ B191 (2026-11-06, "Cliff law first"): no published law gives bare rock by the erosion rate; the one form is DiBiase et al.
+    2023 (a ramp in the hillslope's mean angle, 35° to the rock's own 49–57° by fracture density, Neely 2019) — nought on
+    today's ground held at tan 35°; L1a's "2·P₀" node rule contradicted by the data. THE CLIFF LAW FIRST: the 16 m solve lets
+    rock stand to its own critical angle, soil at the threshold, the bare share by the ramp; bench and side views first.
+    ★ B192 (2026-11-06, "Bench with what exists"): the rock mass's c and φ only as Earth's landscapes back-calculated per class
+    (none for basalt, limestone, marble, gneiss, quartzite, salt); the cliff law BENCHED with the calibrations that exist, the
+    others at the sedimentary class's values and marked; both sides of the law in side views; the missing rocks researched beside.
+    ★ B193 (2026-11-06, "Layered-rock cliffs + talus"): Culmann's law benched gives steeper mountainsides, no believable
+    cliffs; THE CLIFF LAW OF LAYERED ROCK next — the soft bed undercut, the hard bed in blocks standing as a wall its own
+    thickness tall, the talus apron below at repose (Howard & Selby 1994; Glade, Anderson & Tucker 2017; Kirkby & Statham 1975),
+    on the beds the game holds; sources first, then a bench at a layered place with side views.
+    ★ B194 (2026-11-06, "Show both extremes"): a hard bed is a cliff where `(K_soft/K_hard)^(1/(n−1))·S_soft` passes the slope
+    it holds (Perne 2017; K ∝ T⁻² per bed); today's solve reads K per province, so none forms — THE BENCH reads each point's
+    erodibility from the bed at its height and shows the cliffs twice: the debris cleared (bare walls) and kept (Fisher–Lehmann
+    aprons at repose); the block breakdown rate has no law.
+    ★ B195 (2026-11-06, "Contour bands"): faces drawn point by point along drainage paths broke into pinnacles; THE LAYERED
+    CLIFFS DRAWN AS CONTOUR BANDS — each hard bed Perne's test finds undercut a vertical step along its own middle contour, a
+    bench below and above, the volume kept; bench and side views at the plateau edge.
+    ★ B196 (2026-11-06, "Not believable, rethink"): the contour bands are one smooth step — a cliff's look is its 1–10 m form,
+    which the 16 m height field cannot hold. ★ B197 ("1 m volume carves by law"): THE CLIFFS WAIT FOR THE VOLUME (B99 step 4) —
+    the solves decide where, how tall, which rock; the 1 m volume carves the face by law (block release on joint sets, joint
+    spacing from bed thickness as named Earth ratios, fallen blocks, talus); today's ground until then.
+    ★ B198 (2026-11-06, "Let's try it out"): after the side comparison (1 m carve prototype the nearest to a layered cliff) THE
+    1 m CARVE BUILT PROPERLY (the cell pass on both hosts, the 16 m solve's per-bed erodibility, the window's look); if it
+    fails the look, another law or rock assets placed by law and EDITABLE (the ways discussed first).
+    ★ B199 (2026-11-06, "Window preview first"): the reviewed carve is ~5–8 weeks (the face shipped per tile — SL6 —, every tile
+    re-solved, the ladder's bounds reworked, the cell collider); A CLIENT-ONLY PREVIEW behind a switch at one stand first (the
+    bench's carved ground near the eye, artifacts accepted, never shipped), ~1 week.
+    ★ B200 (2026-11-06, "Do the side comparisons with proper build"; amends B199): NO PREVIEW — the carve BUILT properly (the
+    design's revision 2 answering both reviews, the owner's rulings, the slices), the side comparisons on it in the window.
+    ★ B201 (2026-11-06): the carve's Q1 SL6 YES (each 16 m cell's face word with its tile), Q2 the talus by Glade's calibration
+    from the start, Q3 the face at the bed's middle contour; Q4–Q6 (the world change) "Discuss first".
+    ★ B202 (2026-11-06): THE CAP-ROCK BENCH RETIRES EVERYWHERE (GENERATOR_VERSION 28 → 29); BOTH FINE LEVELS RE-SOLVED NOW with
+    each point's own bed's erodibility (FINE_VERSION, L2_VERSION); the macro solve's per-province K "Discuss further".
+    ★ B203 (2026-11-06, "Harmonic mean now"): THE MACRO SOLVE'S ERODIBILITY THE LAYERED STACK'S HARMONIC MEAN (∝ 1/mean(T²),
+    6–9 % slower), every 8 km world solved again once with the carve's world change; the order: the bench code's tests → R-0
+    macro K → R-1 the fine solves' per-bed K, the face decision, δ → R-2 the tile's word → R-3 the kernel → R-4 the bounds →
+    R-5 the crossing and the side comparisons; the world moves once.
+    ★ B204 (2026-11-06, "Continue the build"): told the lawful carve draws smooth walls along the contour (layers ~0.8 m and
+    joints ~1 m under the 1 m cell; the prototype's ledges were placeholder sizes), the owner continues the build.
+    ★ B205 (2026-11-07, "Cure on the bench first"): the bench drew the design's 1 m column — stepped tablelands, every wall 138 m
+    (one bed thickness), ledges, 16 m sawtooth ends, towers, faces in basement rock; the defects cured BY LAW ON THE BENCH first
+    (each hard bed at Perne's steady slope under Culmann's limit; faces only in flat-lying beds; the beds' thickness; the ledge),
+    pairs again before R-1's port.
+    ★ B206 (2026-11-07, "16 m, Perne under Culmann"): THE HARD BEDS STAND AT THEIR OWN SLOPE IN THE 16 m SOLVE — a bed stronger
+    than the one under it, in a flat-lying stack, holds at Perne's slope at most the rock mass's critical slope at its thickness
+    (Chuckanut's envelope on the body's gravity, MARKED); the drainage carves the escarpments (45–60°); the 1 m wall design
+    (face word, kernel, bounds, its SL6 crossing) RETIRED; L2_VERSION 9; the interims in D-TERRAIN-14.
+    ★ B207 (2026-11-07, "Do 1 and 2 if it will not remove believability and will bring cliffs in"): no cliffs anywhere on the
+    B206 ground — (1) THE ROCK MASS'S STRENGTH BY ROCK KIND (intact strength + fracture state → rock mass, published, Earth's slopes
+    the calibration) and (2) GLACIAL EROSION AT THE FINE LEVELS (cirques, troughs by the climate's ice): research, bench, pairs on
+    the eight mountain stands; built only if they bring cliffs and keep believability.
+    ★ B208 (2026-11-07, "Cure the teeth, then adopt" / "Research those laws, bench"): THE ROCK FAMILIES (Culmann by rock family,
+    every slope bounded from its foot) make the mountains rockier, no big walls — adopted into the 16 m solve after a bench cure of
+    the crest teeth (20–50 m) and pairs; THE GLACIERS made no trough on the macro's laws — the temperate-ice bed law and the glacial
+    epoch's history researched, troughs benched at 128 m first.
+    ★ B209 (2026-11-07, "Port HyLands' method"): Culmann as a point-wise cap never converges (the teeth its frozen oscillation) —
+    THE ROCK'S STRENGTH AS HYLANDS' LANDSLIDE PROCESS (Campforts et al. 2020), adapted deterministically to the 16 m solve, benched
+    on the eight stands with a convergence check before any build.
+    ★ B210 (2026-11-07, "Rock families" / "Yes, named Earth history"): the rock law reads the rock families' envelopes (not
+    HyLands' 15 kPa/38°); the glacial epoch is a NAMED EARTH HISTORY (five states, 0–4.7 K colder, Lisiecki & Raymo's shares), on
+    the bench now and in the 8 km solve at the next world change.
+    ★ B211 (2026-11-07, "Adopt in 16m, and then show screens for the judge … then we discuss if we pivot towards lawful placement
+    of the assets or continue" / "8 km epoch on the bench"): THE ROCK LAW (HyLands' envelope, the rock families) INTO THE 16 m
+    SOLVE, screens for the owner's judgement; the glacial epoch's five states in a BENCH COPY of the 8 km solve first.
+    ★ B212 (2026-11-07, "lets finalize the law, then you render all with the textures and I judge the final look"): THE ROCK
+    LAW FINALIZED — the envelope read ONCE on the settled ground, the families weakest first (read every eight passes it never
+    settled); a 16 m tile 18 s against today's 9 s; THE WORLD MOVES; the eight stands in the window's textured drawing for the
+    owner's look, which decides the pivot or the glacial road.
+    ★ B213 (2026-11-08, "can we do just one try and let's compare what we have at the moment with the lawful placement of the
+    mountain assets" → "Stamps into the ground" + "Mountain meshes"): ONE TRY with the owner's NatureManufacture packs (outside
+    git) — the twenty terrain stamps blended into the drawn ground and the six sculpted mountain meshes placed on the 8 km world's
+    mountains, by law (the 8 km world says where, how big, how high; a seed hash picks and turns), client-only behind
+    `VD_STAMPS` / `VD_MOUNTAIN_MESHES`, on the stored world, today's frames beside each.
+    ★ B214 (2026-11-08, "it should not float … not repeat too much … no gaps … editable like our own terrains … follow all laws" →
+    "Yes, please proceed"): THE ASSET BECOMES PART OF THE ONE GROUND — its height form (zero at its edges) placed by law and fed
+    into the 128 m and 16 m solves as their starting or uplift form, so our laws erode it and every later system reads it as
+    ground; a BENCH TRY at one or two mountain stands first (side views beside today's), then the window look.
+    ★ B215 (2026-11-08, the owner in the window: "Mountains looks amazing!" → "Agree with the order, do 1-4 … we need visual
+    comparisons for each of the steps"): (1) THE EROSION'S TIME BY THE LANDSCAPE'S OWN TIME, (2) THE FAR VIEW NEVER SHOWS
+    UNSOLVED GROUND (B125), (3) MORE FORMS PER FAMILY (repetition measured), (4) THE TRANSIENT'S SPEED — each with visuals; THEN
+    MORE TEXTURES AND AAA BLENDING (with visuals), THEN DETAILED ASSETS (trees, grass, vegetation); THEN the world move with the
+    assets, the bench's ground made the game's, the water's own volume, the surface point laws, the clouds' cover and weather,
+    the waves' height, the 4 m level and the far view's polish. The game's parallel track not opened now.
+    ★ B216 (2026-11-08, "Last uplift pulse"): THE MOUNTAINS' EROSION TIME IS THE TIME SINCE THEIR LAST UPLIFT PULSE — a new
+    law: a belt's pulses a Poisson process over its window, the mean recurrence a NAMED calibration (15 Myr, Garzione et al.
+    2017), falling with the margin's influx; one draw per region 200–400 km across; off every belt the landscape's own time;
+    benched with visuals before the game.
+    ★ B217 (2026-11-08, "We would deal with the solving performance later. Proceed with the agreed order"): steps 1–4 shown; THE
+    ADVANCE CALCULATION built (every land and shallow 128 m tile kept as far copies; ~26–53 h a world version on this Mac — THE
+    SOLVE'S SPEED IS ITS OWN LATER STEP); NEXT MORE TEXTURES AND AAA BLENDING with visuals, then the detailed assets.
+    ★ B218 (2026-11-08, "The one in the middle looks more believable"): THE COVERAGE-KEPT HEIGHT BLEND (each class where its
+    texture's height stands, every share kept) and TWO KINDS A CLASS CHOSEN BY THE TEXTURES' OWN HEIGHTS are the default
+    (built22's heights' distributions); the zones by the second scale behind the bench's switch 262144.
+    ★ B219 (2026-11-08, "Looks good, what next textures?"): TWELVE SECOND CC0 SCANS, each kind's second shown in zones by its
+    class's second-scale scan — `voxeldust-assets/built23` (31 layers) the default library.
+    ★ B220 (2026-11-08, "Go"): THE COVER LAW (S7) AND THE WETNESS (S4) FORWARD INTO THE TEXTURES (amends B215's order) — (1) the
+    cover with meadow, dry-grass, forest-floor and moss scans, (2) the wetness with wet sand, mud, wet rock, (3) the rock beds by
+    height, (4) the snow's holding law; bench and maps on three bodies first.
+    ★ B221 (2026-11-09, "Go"): THE WET GROUND BY THE STEADY-STATE LAW — the design's rank rule refuted (no drainage law: the
+    walker's semi-arid stand read wholly saturated); each node's season by Manabe's bucket, each 16 m cell saturated where its
+    upslope recharge passes what its soil carries down (O'Loughlin 1986; Montgomery & Dietrich 1994; loam's K_s a named Earth
+    calibration); BUILD: the record's seasons' rain/PET shares (0.52 MB, B178 Q3), the client's per-cell wetness, the wet look
+    and mud; pictures in a wet season; then the shores' and banks' bands.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

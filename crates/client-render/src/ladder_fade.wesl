@@ -83,6 +83,8 @@ struct LadderFade {
     macros: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
     // ★ The realm's air for the haze's cut (`vd_client::sky::haze_words`; nought: no air).
     air: array<vec4<f32>, HAZE_VEC4S>,
+    // ★ Each material's second scan (`vd_client::ground_lattice::variant_layers`, the kinds' order, −1 none; ruling B217).
+    variants: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
 }
 
 // The air's words (`vd_client::sky::HAZE_VEC4S`) and the steps the haze is integrated in (`vd_client::sky::HAZE_STEPS`).
@@ -92,11 +94,14 @@ const HAZE_STEPS: u32 = 6u;
 const CURVE_VEC4S: u32 = 7u;
 // A layer's relief words after every layer's curves (`detail::RELIEF_VEC4S`).
 const RELIEF_VEC4S: u32 = 8u;
+// A layer's heights' distribution after every layer's relief (`detail::CDF_VEC4S`; ruling B217): 65 shares a mip, 13 mips.
+const CDF_VEC4S: u32 = 212u;
+const CDF_POINTS: u32 = 65u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
-// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, four a `vec4`).
-const MATERIAL_KIND_VEC4S: u32 = 5u;
+// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the mud, four a `vec4`).
+const MATERIAL_KIND_VEC4S: u32 = 7u;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
 
@@ -164,6 +169,10 @@ struct LayerRead {
     slope: vec3<f32>,
     rough: f32,
     occlusion: f32,
+    // ★ THE HEIGHT'S QUANTILE (ruling B217): the read height through the layer's distribution at its mip — uniform over the
+    // layer — and how near the layer reads (nought past its last shown mip, where the quantile is a half).
+    quantile: f32,
+    near: f32,
 }
 
 // A vector's component by a run-time index, by selects (an index at run time keeps a value in memory on a tile-based GPU).
@@ -212,6 +221,7 @@ struct TapRead {
     slope: vec3<f32>,
     rough: f32,
     occlusion: f32,
+    height: f32,
 }
 
 fn hex_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f32>, mean: vec3<f32>, dx: vec2<f32>,
@@ -240,7 +250,7 @@ fn hex_tap(layer: u32, plane: u32, base: vec2<i32>, s: vec2<f32>, id: vec2<f32>,
     // ground's tangent axes.
     let nz = sqrt(max(1.0 - dot(n, n), 1.0e-4));
     let slope = transpose(turn) * (vec2<f32>(-n.x, n.y) / nz);
-    return TapRead(colour.rgb - mean, slope.x * tm.t + slope.y * tm.b, words.x, words.y);
+    return TapRead(colour.rgb - mean, slope.x * tm.t + slope.y * tm.b, words.x, words.y, colour.a);
 }
 
 // ★ ONE LAYER ON ONE BODY PLANE: the three hex taps. `at`, `dx`, `dy` are the pixel's place from its piece's origin and
@@ -273,12 +283,14 @@ fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at
     var slope = vec3<f32>(0.0);
     var rough = 0.0;
     var occlusion = 0.0;
+    var height = 0.0;
     if w.x > 0.0 {
         let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(up, up), mean, gx, gy, last, lit, tm);
         deviation += w.x * t.deviation;
         slope += w.x * t.slope;
         rough += w.x * t.rough;
         occlusion += w.x * t.occlusion;
+        height += w.x * t.height;
     }
     if w.y > 0.0 {
         let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(up, 1.0 - up), mean, gx, gy, last, lit, tm);
@@ -286,6 +298,7 @@ fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at
         slope += w.y * t.slope;
         rough += w.y * t.rough;
         occlusion += w.y * t.occlusion;
+        height += w.y * t.height;
     }
     if w.z > 0.0 {
         let t = hex_tap(layer, plane, base, s, cell + vec2<f32>(1.0 - up, up), mean, gx, gy, last, lit, tm);
@@ -293,8 +306,31 @@ fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at
         slope += w.z * t.slope;
         rough += w.z * t.rough;
         occlusion += w.z * t.occlusion;
+        height += w.z * t.height;
     }
-    return LayerRead(deviation / sqrt(dot(w, w)), slope, rough, occlusion);
+    // The height rides in the quantile's slot here, the taps' weighted mean; `ground_layer` maps it through the layer's
+    // distribution.
+    return LayerRead(deviation / sqrt(dot(w, w)), slope, rough, occlusion, height, 1.0);
+}
+
+// ★ A LAYER'S HEIGHTS' DISTRIBUTION AT ONE MIP (ruling B217; `detail::CDF_VEC4S`): the share of its texels at or under `h`,
+// linear between the even heights the import stated it at.
+fn cdf_at(base: u32, mip: u32, h: f32) -> f32 {
+    let x = clamp(h, 0.0, 1.0) * f32(CDF_POINTS - 1u);
+    let k = min(u32(floor(x)), CDF_POINTS - 2u);
+    let i = mip * CDF_POINTS + k;
+    return mix(curve_word(base, i), curve_word(base, i + 1u), x - f32(k));
+}
+
+// ★ THE HEIGHT'S QUANTILE (ruling B217): a layer's height `h` read at the fractional mip `lod` through that mip's
+// distribution (linear between the two mips around it) — uniform over the layer at every mip, so a class shown where its
+// quantile passes `1 − share` covers exactly its share.
+fn height_quantile(layer: u32, lod: f32, h: f32) -> f32 {
+    let base = (2u + CURVE_VEC4S + RELIEF_VEC4S) * u32(fade.layers.x) + layer * CDF_VEC4S;
+    let m = clamp(lod, 0.0, 12.0);
+    let i0 = u32(floor(m));
+    let i1 = min(i0 + 1u, 12u);
+    return mix(cdf_at(base, i0, h), cdf_at(base, i1, h), m - floor(m));
 }
 
 // The mip a layer's reads take at a pixel (its footprint in the finest level's texels, under the view's bias).
@@ -379,7 +415,7 @@ fn curve_word(base: u32, k: u32) -> f32 {
 // the walker's texture differed from one login to the next and seams stood at the pieces' borders.
 fn lattice_block(slot: u32, layer: u32, plane: u32) -> u32 {
     let layers = u32(fade.layers.x);
-    return (2u + CURVE_VEC4S + RELIEF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
+    return (2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;
 }
 
 // ★ A LAYER'S RELIEF WORD `k` (`detail::RELIEF_VEC4S`): 0 its metres, 1 its mean, 2 one where refused, 4 + m octave m's
@@ -410,7 +446,7 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     let period = bitcast<f32>(head.w);
     let last = textureSampleLevel(ground_surface, ground_sampler, vec2<f32>(0.5), i32(layer), GROUND_LAST_MIP).xy;
     let shown = ground_shown(layer);
-    var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y);
+    var out = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), last.x, last.y, 0.5, 0.0);
     let lod = ground_lod(period, dp, dq);
     var near = clamp(shown.x - lod, 0.0, 1.0);
     // The normals and the surface words while the light can show them; none for a colour-only read.
@@ -443,6 +479,7 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     var slope = vec3<f32>(0.0);
     var rough = 0.0;
     var occlusion = 0.0;
+    var height = 0.0;
     if w.x > 0.0 {
         let read = hex_plane(layer, slot, major, mean, period, bench_plane(local, major), bench_plane(dp, major),
                              bench_plane(dq, major), last, lit, tangent_map(up, major));
@@ -450,6 +487,7 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
         slope += w.x * read.slope;
         rough += w.x * read.rough;
         occlusion += w.x * read.occlusion;
+        height += w.x * read.quantile;
     }
     if w.y > 0.0 {
         let read = hex_plane(layer, slot, second, mean, period, bench_plane(local, second), bench_plane(dp, second),
@@ -458,11 +496,14 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
         slope += w.y * read.slope;
         rough += w.y * read.rough;
         occlusion += w.y * read.occlusion;
+        height += w.y * read.quantile;
     }
     out.deviation = near * deviation / sqrt(dot(w, w));
     out.slope = near * slope;
     out.rough = mix(last.x, rough, near);
     out.occlusion = mix(last.y, occlusion, near);
+    out.quantile = height_quantile(layer, lod, height);
+    out.near = near;
     return out;
 }
 
@@ -536,11 +577,21 @@ const DETAIL_OWN_TEXELS: f32 = 64.0;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
+// ★ (d) each class's second kind and the heavier's split (ruling B217, `vd_client::substance::pack`'s fourth), texel by texel.
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var material_d: texture_2d_array<f32>;
 const MATERIAL_TEXELS: f32 = 18.0;
 const MATERIAL_STEP: f32 = 3.875;
 // Today's paint's two kinds (`vd_client::substance::TODAY`): the weathered rock face and the moderate soil.
 const KIND_ROCK_FACE: u32 = 5u;
 const KIND_SOIL: u32 = 7u;
+
+// ★ A CLASS'S TWO KINDS AT A FRAGMENT (ruling B217, textures' step two): the heavier, the other (the heavier itself where one
+// kind holds the class) and the heavier's share of the two.
+struct KindPair {
+    k1: i32,
+    k2: i32,
+    split: f32,
+}
 
 // A texel's material words.
 struct MaterialWords {
@@ -551,6 +602,62 @@ struct MaterialWords {
     cover_share: f32,
     rock_kind: u32,
     cover_kind: u32,
+    rock_pair: KindPair,
+    cover_pair: KindPair,
+}
+
+// A kind and its weight into four slots by kind: added where the kind holds a slot, else into the first empty one (a fifth
+// kind is dropped — the four texels around a fragment name at most eight, and rarely more than three).
+fn add_kind(k: ptr<function, vec4<i32>>, w: ptr<function, vec4<f32>>, kind: i32, weight: f32) {
+    if weight <= 0.0 {
+        return;
+    }
+    let same = (*k) == vec4<i32>(kind);
+    if any(same) {
+        *w = *w + select(vec4<f32>(0.0), vec4<f32>(weight), same);
+        return;
+    }
+    let e = (*k) == vec4<i32>(-1);
+    let first = vec4<bool>(e.x, e.y && !e.x, e.z && !e.x && !e.y, e.w && !e.x && !e.y && !e.z);
+    *k = select(*k, vec4<i32>(kind), first);
+    *w = select(*w, vec4<f32>(weight), first);
+}
+
+fn pick4f(v: vec4<f32>, i: u32) -> f32 {
+    return select(select(select(v.w, v.z, i == 2u), v.y, i == 1u), v.x, i == 0u);
+}
+
+fn pick4i(v: vec4<i32>, i: u32) -> i32 {
+    return select(select(select(v.w, v.z, i == 2u), v.y, i == 1u), v.x, i == 0u);
+}
+
+// The heaviest slot (the first of equals).
+fn heaviest(w: vec4<f32>) -> u32 {
+    var i = 0u;
+    var m = w.x;
+    if w.y > m {
+        i = 1u;
+        m = w.y;
+    }
+    if w.z > m {
+        i = 2u;
+        m = w.z;
+    }
+    if w.w > m {
+        i = 3u;
+    }
+    return i;
+}
+
+// The two heaviest of four slots as a pair.
+fn top_two(k: vec4<i32>, w: vec4<f32>) -> KindPair {
+    let i1 = heaviest(w);
+    let w1 = pick4f(w, i1);
+    let rest = select(w, vec4<f32>(-1.0), vec4<u32>(0u, 1u, 2u, 3u) == vec4<u32>(i1));
+    let i2 = heaviest(rest);
+    let w2 = max(pick4f(rest, i2), 0.0);
+    let two = w2 > 0.0 && pick4i(k, i2) >= 0;
+    return KindPair(pick4i(k, i1), select(pick4i(k, i1), pick4i(k, i2), two), select(1.0, w1 / (w1 + w2), two));
 }
 
 // ★ THE MATERIAL WORDS at a fragment of the slot whose square's corner is `corner` on page `page`, at the piece's own column
@@ -558,7 +665,58 @@ struct MaterialWords {
 // over, so no border follows the 8 km lattice), the kinds at the nearest texel. Today's paint where the slot holds no words
 // (and under the bench's switch 16).
 fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
-    let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL);
+    var words = material_words_near(corner, place, page);
+    let s = (place + 0.5) / MATERIAL_STEP + 1.0;
+    let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+    if textureLoad(material_c, t, i32(page), 0).a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
+        return words;
+    }
+    // ★ THE KINDS BY FOUR TEXELS (ruling B217): each class's two kinds at the four texels around the fragment, each texel's
+    // pair weighted by its bilinear weight and its split, summed by kind; the fragment's two heaviest and their split — so a
+    // kind slides in across a texel's border instead of switching at it.
+    let x = s - 0.5;
+    let i0 = floor(x);
+    let f = x - i0;
+    var rk = vec4<i32>(-1);
+    var rw = vec4<f32>(0.0);
+    var ck = vec4<i32>(-1);
+    var cw = vec4<f32>(0.0);
+    for (var j = 0u; j < 4u; j++) {
+        let o = vec2<f32>(f32(j & 1u), f32(j >> 1u));
+        let w = select(1.0 - f.x, f.x, (j & 1u) == 1u) * select(1.0 - f.y, f.y, (j >> 1u) == 1u);
+        let tt = vec2<i32>(corner * MATERIAL_TEXELS + clamp(i0 + o, vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+        let cc = textureLoad(material_c, tt, i32(page), 0);
+        let dd = textureLoad(material_d, tt, i32(page), 0);
+        var r1 = i32(KIND_ROCK_FACE);
+        var r2 = r1;
+        var rs = 1.0;
+        var c1 = i32(KIND_SOIL);
+        var c2 = c1;
+        var cs = 1.0;
+        if cc.a >= 0.5 {
+            r1 = i32(round(cc.g * 255.0));
+            c1 = i32(round(cc.b * 255.0));
+            r2 = i32(round(dd.r * 255.0));
+            rs = dd.g;
+            c2 = i32(round(dd.b * 255.0));
+            cs = dd.a;
+        }
+        add_kind(&rk, &rw, r1, w * rs);
+        add_kind(&rk, &rw, r2, w * (1.0 - rs));
+        add_kind(&ck, &cw, c1, w * cs);
+        add_kind(&ck, &cw, c2, w * (1.0 - cs));
+    }
+    words.rock_pair = top_two(rk, rw);
+    words.cover_pair = top_two(ck, cw);
+    return words;
+}
+
+// ★ THE MATERIAL WORDS AT THE NEAREST TEXEL ALONE (the relief's, which reads one kind a class): the colours, the exposure
+// and the shares filtered, each class's pair its nearest kind whole. Today's paint where the slot holds no words.
+fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
+    let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
+                              KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
+                              KindPair(i32(KIND_SOIL), i32(KIND_SOIL), 1.0));
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
     let a = textureSampleLevel(material_a, detail_sampler, uv, page, 0.0);
@@ -568,7 +726,9 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWor
     if c.a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
         return today;
     }
-    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(round(c.g * 255.0)), u32(round(c.b * 255.0)));
+    let rk = i32(round(c.g * 255.0));
+    let ck = i32(round(c.b * 255.0));
+    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
 }
 
 // ★★ THE RELIEF'S SHARED BLOCK — BEGIN (`ladder_fade_prepass.wesl` holds it word for word: `detail.rs`' test)
@@ -582,6 +742,9 @@ const RELIEF_GRID: u32 = 63u;
 const RELIEF_PER_CELL: f32 = 8.0;
 const RELIEF_QUADS: u32 = 32u;
 const RELIEF_EDGE: f32 = 62.0;
+// ★ A BASE SAMPLE NO RAY MET ON A MAP THAT MET NO GROUND AT ALL (`relief::MISSING`; elsewhere such a sample stands under
+// the water, `vd_client::relief::fill_missing`).
+const RELIEF_MISSING: f32 = 1.0e30;
 // The octaves a layer's relief sums (`detail::RELIEF_VEC4S`' twelve spreads).
 const RELIEF_OCTAVES: u32 = 12u;
 
@@ -618,6 +781,8 @@ fn relief_sample(slot: u32, i: u32, j: u32) -> f32 {
 struct ReliefBase {
     point: vec3<f32>,
     radial: vec3<f32>,
+    // Whether a base sample under the point met no ground: the point is cut.
+    cut: bool,
 }
 
 fn relief_base(slot: u32, at: vec2<f32>) -> ReliefBase {
@@ -636,9 +801,17 @@ fn relief_base(slot: u32, at: vec2<f32>) -> ReliefBase {
     let s0 = min(floor(s), vec2<f32>(last - 1.0));
     let sf = s - s0;
     let si = vec2<u32>(s0);
-    let h = mix(mix(relief_sample(slot, si.x, si.y), relief_sample(slot, si.x + 1u, si.y), sf.x),
-                mix(relief_sample(slot, si.x, si.y + 1u), relief_sample(slot, si.x + 1u, si.y + 1u), sf.x), sf.y);
-    return ReliefBase(p + r * h, r);
+    // ★ A MAP THAT MET NO GROUND (`RELIEF_MISSING`): the point is cut — no relief stands where no ground is drawn, and it
+    // stands on the samples round it that met the ground, if any. MEASURED before (2026-11-09, the beach at a walker's eye):
+    // read as the reference radius, the piece origin's, every sample no ray met stood a wall tens of metres tall.
+    var q = vec4<f32>(relief_sample(slot, si.x, si.y), relief_sample(slot, si.x + 1u, si.y),
+                      relief_sample(slot, si.x, si.y + 1u), relief_sample(slot, si.x + 1u, si.y + 1u));
+    let held = q < vec4<f32>(0.5 * RELIEF_MISSING);
+    let count = dot(select(vec4<f32>(0.0), vec4<f32>(1.0), held), vec4<f32>(1.0));
+    let mean = dot(select(vec4<f32>(0.0), q, held), vec4<f32>(1.0)) / max(count, 1.0);
+    q = select(vec4<f32>(mean), q, held);
+    let h = mix(mix(q.x, q.y, sf.x), mix(q.z, q.w, sf.x), sf.y);
+    return ReliefBase(p + r * h, r, count < 4.0);
 }
 
 // One hex tap of a layer's CONFIRMED HEIGHT (the colour array's alpha) at mip `lod`: the colour's own tap (`hex_tap`'s
@@ -743,6 +916,8 @@ struct ReliefPoint {
     height: f32,
     at: vec2<f32>,
     detail_slot: u32,
+    // Whether the point stands where no ground is drawn (`ReliefBase::cut`).
+    cut: bool,
 }
 
 @if(RELIEF)
@@ -761,7 +936,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let words = material_words(corner, at, page);
+    let words = material_words_near(corner, at, page);
     let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
     let cover = (1.0 - rock) * words.cover_share;
     let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));
@@ -775,7 +950,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     if kinds.y >= 0 && kinds.y != kinds.x && cover >= SHARE_FLOOR {
         h += cover * relief_height(u32(kinds.y), detail_slot, base.point, local_n, theta_d);
     }
-    return ReliefPoint(base.point + local_n * h, local_n, h, at, detail_slot);
+    return ReliefPoint(base.point + local_n * h, local_n, h, at, detail_slot, base.cut);
 }
 
 // ★ A NODE'S GRID POINT (R2): the point `(i, j)` (its mesh position) of the node whose record its tag names — the node's
@@ -801,7 +976,7 @@ fn relief_node_point(instance_index: u32, position: vec3<f32>) -> ReliefPoint {
         let a = relief_point(slot, detail_slot, clamp(at - e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
         let b = relief_point(slot, detail_slot, clamp(at + e, vec2<f32>(0.0), vec2<f32>(RELIEF_EDGE)), instance_index);
         p = ReliefPoint(0.5 * (a.local + b.local), normalize(a.normal + b.normal), 0.5 * (a.height + b.height), at,
-                        detail_slot);
+                        detail_slot, a.cut || b.cut);
     }
     return p;
 }
@@ -953,6 +1128,12 @@ fn macro_layer(kind: u32) -> i32 {
     return i32(fade.macros[k >> 2u][k & 3u]);
 }
 
+// ★ A material's second scan (ruling B217), or −1 where the arrays hold one.
+fn kind_variant(kind: u32) -> i32 {
+    let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
+    return i32(fade.variants[k >> 2u][k & 3u]);
+}
+
 // The snow's kind (`vd_terrain::substance::Material::Snow`).
 const MATERIAL_SNOW: u32 = 14u;
 
@@ -963,20 +1144,23 @@ const MATERIAL_SNOW: u32 = 14u;
 struct MacroRead {
     ratio: vec3<f32>,
     slope: vec3<f32>,
+    // Its height's quantile and how near it reads (ruling B217: the kinds' zones).
+    quantile: f32,
+    near: f32,
 }
 
 fn macro_read(layer: i32, share: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>, up: vec3<f32>,
               haze: f32) -> MacroRead {
     // The bench's switch 32: the second scale not read.
     if layer < 0 || share < SHARE_FLOOR || (u32(fade.surface.z) & 32u) != 0u {
-        return MacroRead(vec3<f32>(1.0), vec3<f32>(0.0));
+        return MacroRead(vec3<f32>(1.0), vec3<f32>(0.0), 0.5, 0.0);
     }
     // The bench's switch 64: the second scale's colour alone (no normal or surface reads).
     let read = ground_layer(u32(layer), slot, at, dp, dq, up, (u32(fade.surface.z) & 64u) != 0u, haze);
     let mean = bitcast<vec3<f32>>(ground_lattice[u32(layer)].xyz);
     let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
     let ratio = 1.0 + dot(read.deviation, luma) / max(dot(mean, luma), 1.0e-3);
-    return MacroRead(vec3<f32>(ratio), read.slope);
+    return MacroRead(vec3<f32>(ratio), read.slope, read.quantile, read.near);
 }
 
 // The extractor's quanta a cell (`vd_terrain::VERTEX_QUANTUM`): a vertex's place is its quanta past the halo's first
@@ -1586,6 +1770,181 @@ struct DetailShade {
 }
 
 // `dp`, `dq`: the pixel's world derivatives, taken where every pixel of its quad still runs.
+// ★ THE COVERAGE-KEPT HEIGHT BLEND (ruling B217; the surface design §6.3 item 4): each class and each kind shows where its
+// texture's height stands, in place of every texture's deviation mixed at its share's contrast. A layer's height read
+// through its distribution is its QUANTILE, uniform over the layer at every mip (`height_quantile`), and the layers are
+// independent, so every choice below covers exactly its share: the pixel's mean stays the law colours' and the far view's
+// mean holds. The edges are soft over HEIGHT_BLEND_BAND of quantile (the try's number), and each choice fades back to its
+// share as its layers' textures fade (past their last shown mip there is nothing to choose by).
+const HEIGHT_BLEND_BAND: f32 = 0.06;
+
+// One quantile `q` (uniform) against the share `t`: one where `q` passes `1 − t`, softly.
+fn share_pick(t: f32, q: f32, near: f32) -> f32 {
+    let band = min(HEIGHT_BLEND_BAND, min(t, 1.0 - t));
+    let pick = select(t, smoothstep(1.0 - t - band, 1.0 - t + band, q), band > 1.0e-4);
+    return mix(t, pick, near);
+}
+
+// Two independent quantiles' difference `d` (triangular over [−1, 1]) against the first's share `t`: one where `d` passes
+// the threshold `t` sets (`P(d > θ) = t`), softly.
+fn pair_pick(t: f32, d: f32, near: f32) -> f32 {
+    let theta = select(sqrt(2.0 * (1.0 - t)) - 1.0, 1.0 - sqrt(2.0 * t), t <= 0.5);
+    let band = min(HEIGHT_BLEND_BAND, 0.5 * (1.0 - abs(theta)));
+    let pick = select(t, smoothstep(theta - band, theta + band, d), band > 1.0e-4 && t > 0.0 && t < 1.0);
+    return mix(t, pick, near);
+}
+
+// The larger of two independent quantiles (its distribution `x²`) against the share `t`: one where it passes `√(1 − t)`.
+fn max_pick(t: f32, q: f32, near: f32) -> f32 {
+    let x = sqrt(1.0 - t);
+    let band = min(HEIGHT_BLEND_BAND, min(x, 1.0 - x));
+    let pick = select(t, smoothstep(x - band, x + band, q), band > 1.0e-4);
+    return mix(t, pick, near);
+}
+
+// A layer's law colour (its sidecar's target, the header's first `vec4`), or `fallback` for no layer.
+fn layer_law(layer: i32, fallback: vec3<f32>) -> vec3<f32> {
+    return select(fallback, bitcast<vec3<f32>>(ground_lattice[u32(max(layer, 0))].xyz), layer >= 0);
+}
+
+// ★ A KIND'S SCANS IN ZONES (ruling B217, more textures): a kind with a second scan shows it where its class's second-scale
+// scan's quantile `zone` passes a half (softly over VARIANT_BAND), its first scan elsewhere — only one read outside the band.
+// Both scans are normalised to the kind's law colour, so the mean is the kind's either way. `zone` below nought: the first
+// scan (the second scale far). Returns the read and the layer shown most.
+const VARIANT_BAND: f32 = 0.06;
+struct KindRead {
+    read: LayerRead,
+    layer: i32,
+}
+fn kind_read(primary: i32, variant: i32, zone: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>, dq: vec3<f32>,
+             up: vec3<f32>, haze: f32) -> KindRead {
+    let v = select(0.0, smoothstep(0.5 - VARIANT_BAND, 0.5 + VARIANT_BAND, zone), variant >= 0 && variant != primary
+                   && zone >= 0.0);
+    if v <= 0.0 {
+        return KindRead(ground_layer(u32(primary), slot, at, dp, dq, up, false, haze), primary);
+    }
+    if v >= 1.0 {
+        return KindRead(ground_layer(u32(variant), slot, at, dp, dq, up, false, haze), variant);
+    }
+    let a = ground_layer(u32(primary), slot, at, dp, dq, up, false, haze);
+    let b = ground_layer(u32(variant), slot, at, dp, dq, up, false, haze);
+    return KindRead(LayerRead(mix(a.deviation, b.deviation, v), mix(a.slope, b.slope, v), mix(a.rough, b.rough, v),
+                              mix(a.occlusion, b.occlusion, v), mix(a.quantile, b.quantile, v), max(a.near, b.near)),
+                    select(primary, variant, v >= 0.5));
+}
+
+// ★ THE CLASSES BLENDED BY THEIR KINDS (ruling B217, textures' step two): the weights, the textured shares, each class's
+// colour (its law colour and its near texture), the slope, the roughness and occlusion, and the layer each class shows most.
+struct KindsBlend {
+    w: vec3<f32>,
+    tex: vec3<f32>,
+    rock_c: vec3<f32>,
+    cover_c: vec3<f32>,
+    snow_c: vec3<f32>,
+    slope: vec3<f32>,
+    rough: f32,
+    occlusion: f32,
+    kinds: vec3<i32>,
+}
+
+// ★ EACH CLASS BY ITS TWO KINDS (ruling B218, the owner on the pairs: "The one in the middle looks more believable"): the
+// rock's two kinds and the cover's two (`material_words`' pairs) each shown where its texture's height stands over the
+// other's by its split (their quantiles' difference), at its own law colour — both shifted by one offset so the class's
+// mean is still its law-colour mean; the rock over the rest where the higher of its two kinds' quantiles passes the
+// threshold its share sets, the snow over the cover where its own quantile passes its share of the rest. The bench's switch
+// 262144 shows the kinds in ZONES by the class's second-scale scan instead (`zones`: the rock's and the cover's
+// second-scale quantile and nearness; the owner's other choice of B218's pairs). Five layers at most a pixel.
+fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32, at: vec3<f32>, dp: vec3<f32>,
+               dq: vec3<f32>, up: vec3<f32>, haze: f32, zones: vec4<f32>) -> KindsBlend {
+    let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
+    let lr1 = kind_layer(u32(max(words.rock_pair.k1, 0)));
+    let lr2 = kind_layer(u32(max(words.rock_pair.k2, 0)));
+    let lc1 = kind_layer(u32(max(words.cover_pair.k1, 0)));
+    let lc2 = kind_layer(u32(max(words.cover_pair.k2, 0)));
+    let ls = i32(fade.layers.w);
+    let has_r = lr1 >= 0 && rock >= SHARE_FLOOR;
+    let two_r = has_r && lr2 >= 0 && lr2 != lr1 && words.rock_pair.split < 1.0;
+    let has_c = lc1 >= 0 && cover >= SHARE_FLOOR;
+    let two_c = has_c && lc2 >= 0 && lc2 != lc1 && words.cover_pair.split < 1.0;
+    let has_s = ls >= 0 && snow >= SHARE_FLOOR;
+    var r1 = none;
+    var r2 = none;
+    var c1 = none;
+    var c2 = none;
+    var sn = none;
+    // The second scans' zones: each class's second-scale quantile where that scale reads, else the first scans.
+    let zr = select(-1.0, zones.x, zones.y > 0.0);
+    let zc = select(-1.0, zones.z, zones.w > 0.0);
+    var er1 = lr1;
+    var er2 = lr2;
+    var ec1 = lc1;
+    var ec2 = lc2;
+    if has_r {
+        let k = kind_read(lr1, kind_variant(u32(max(words.rock_pair.k1, 0))), zr, slot, at, dp, dq, up, haze);
+        r1 = k.read;
+        er1 = k.layer;
+    }
+    if two_r {
+        let k = kind_read(lr2, kind_variant(u32(max(words.rock_pair.k2, 0))), zr, slot, at, dp, dq, up, haze);
+        r2 = k.read;
+        er2 = k.layer;
+    }
+    if has_c {
+        let k = kind_read(lc1, kind_variant(u32(max(words.cover_pair.k1, 0))), zc, slot, at, dp, dq, up, haze);
+        c1 = k.read;
+        ec1 = k.layer;
+    }
+    if two_c {
+        let k = kind_read(lc2, kind_variant(u32(max(words.cover_pair.k2, 0))), zc, slot, at, dp, dq, up, haze);
+        c2 = k.read;
+        ec2 = k.layer;
+    }
+    if has_s {
+        sn = ground_layer(u32(ls), slot, at, dp, dq, up, false, haze);
+    }
+    // The kinds within each class (their split), then the rock over the rest, then the snow over the cover.
+    let rs = select(1.0, words.rock_pair.split, two_r);
+    let cs = select(1.0, words.cover_pair.split, two_c);
+    let by_zones = (u32(fade.surface.z) & 262144u) != 0u;
+    let sel_r = select(1.0, select(pair_pick(rs, r1.quantile - r2.quantile, max(r1.near, r2.near)),
+                                   share_pick(rs, zones.x, zones.y), by_zones), two_r);
+    let sel_c = select(1.0, select(pair_pick(cs, c1.quantile - c2.quantile, max(c1.near, c2.near)),
+                                   share_pick(cs, zones.z, zones.w), by_zones), two_c);
+    var w_r = rock;
+    if has_r && by_zones {
+        w_r = share_pick(rock, mix(r2.quantile, r1.quantile, sel_r), mix(r2.near, r1.near, sel_r));
+    } else if has_r {
+        w_r = select(share_pick(rock, r1.quantile, r1.near),
+                     max_pick(rock, max(r1.quantile, r2.quantile), max(r1.near, r2.near)), two_r);
+    }
+    let rest = cover + snow;
+    let t = select(0.0, snow / rest, rest > 1.0e-6);
+    let sel_s = select(t, share_pick(t, sn.quantile, sn.near), has_s);
+    let w = vec3<f32>(w_r, (1.0 - w_r) * (1.0 - sel_s), (1.0 - w_r) * sel_s);
+    // Each kind at its own law colour, the pair shifted so the class's mean is its law-colour mean.
+    let law_r1 = layer_law(lr1, words.rock);
+    let law_r2 = select(law_r1, layer_law(lr2, words.rock), two_r);
+    let law_c1 = layer_law(lc1, words.cover);
+    let law_c2 = select(law_c1, layer_law(lc2, words.cover), two_c);
+    let rock_colour = mix(law_r2, law_r1, sel_r) + words.rock - mix(law_r2, law_r1, rs);
+    let cover_colour = mix(law_c2, law_c1, sel_c) + words.cover - mix(law_c2, law_c1, cs);
+    var out = KindsBlend(w, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0,
+                         vec3<i32>(select(er2, er1, sel_r >= 0.5), select(ec2, ec1, sel_c >= 0.5), ls));
+    out.tex = vec3<f32>(select(0.0, w.x, has_r), select(0.0, w.y, has_c), select(0.0, w.z, has_s));
+    let rd = mix(r2.deviation, r1.deviation, sel_r);
+    let cd = mix(c2.deviation, c1.deviation, sel_c);
+    out.rock_c = w.x * rock_colour + out.tex.x * rd;
+    out.cover_c = w.y * cover_colour + out.tex.y * cd;
+    out.snow_c = w.z * SNOW_ALBEDO + out.tex.z * sn.deviation;
+    out.slope = out.tex.x * mix(r2.slope, r1.slope, sel_r) + out.tex.y * mix(c2.slope, c1.slope, sel_c)
+        + out.tex.z * sn.slope;
+    out.rough = out.tex.x * mix(r2.rough, r1.rough, sel_r) + out.tex.y * mix(c2.rough, c1.rough, sel_c)
+        + out.tex.z * sn.rough;
+    out.occlusion = out.tex.x * mix(r2.occlusion, r1.occlusion, sel_r)
+        + out.tex.y * mix(c2.occlusion, c1.occlusion, sel_c) + out.tex.z * sn.occlusion;
+    return out;
+}
+
 fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     let place = in.world_tangent;
@@ -1669,65 +2028,79 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // layer for both (today's paint never; a cover of the rock's own kind) is read once.
         var shares = vec3<f32>(rock, (1.0 - rock - snow) * words.cover_share, snow);
         let kinds = vec3<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind), i32(fade.layers.w));
-        if kinds.x == kinds.y {
+        let one_layer = kinds.x == kinds.y;
+        if one_layer {
             shares = vec3<f32>(shares.x + shares.y, 0.0, shares.z);
         }
         var slope = vec3<f32>(0.0);
         var occlusion = 0.0;
         var diagnosis = vec3<f32>(0.0);
         let diagnose = (u32(fade.surface.z) & 8u) != 0u;
-        // Each class's colour apart — its law colour and its near texture — for the second scale to multiply.
         let cover = 1.0 - rock - snow;
-        var rock_c = words.rock * rock;
-        var cover_c = words.cover * cover;
-        var snow_c = SNOW_ALBEDO * snow;
-        // The rock, the cover and the snow in turn (their layers by the words, each read with its own index).
-        if kinds.x >= 0 && shares.x >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up, false, haze);
-            if diagnose {
-                diagnosis += shares.x * vec3<f32>(ground_near(u32(kinds.x), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
-            }
-            rock_c += shares.x * read.deviation;
-            slope += shares.x * read.slope;
-            shade.textured += shares.x;
-            shade.rough += shares.x * read.rough;
-            occlusion += shares.x * read.occlusion;
-        }
-        if kinds.y >= 0 && shares.y >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up, false, haze);
-            if diagnose {
-                diagnosis += shares.y * vec3<f32>(ground_near(u32(kinds.y), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
-            }
-            cover_c += shares.y * read.deviation;
-            slope += shares.y * read.slope;
-            shade.textured += shares.y;
-            shade.rough += shares.y * read.rough;
-            occlusion += shares.y * read.occlusion;
-        }
-        if kinds.z >= 0 && shares.z >= SHARE_FLOOR {
-            let read = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up, false, haze);
-            if diagnose {
-                diagnosis += shares.z * vec3<f32>(ground_near(u32(kinds.z), at_dx, at_dy), 1.0, 10.0 * length(read.deviation));
-            }
-            snow_c += shares.z * read.deviation;
-            slope += shares.z * read.slope;
-            shade.textured += shares.z;
-            shade.rough += shares.z * read.rough;
-            occlusion += shares.z * read.occlusion;
-        }
-        // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
+        // The classes' weights at the pixel, their textured shares, their colours and the layers the self-shadow reads.
+        var w = vec3<f32>(rock, cover, snow);
+        var tex = vec3<f32>(0.0);
+        var rock_c = vec3<f32>(0.0);
+        var cover_c = vec3<f32>(0.0);
+        var snow_c = vec3<f32>(0.0);
+        var shadow_kinds = kinds;
+        // ★ THE SECOND SCALE read first (its ratio multiplies each class's colour below; its height's quantile sets the
+        // kinds' zones, ruling B217).
         let m_rock = macro_read(macro_layer(words.rock_kind), rock, slot, at, at_dx, at_dy, up, haze);
         let m_cover = macro_read(macro_layer(words.cover_kind), cover, slot, at, at_dx, at_dy, up, haze);
         let m_snow = macro_read(macro_layer(MATERIAL_SNOW), snow, slot, at, at_dx, at_dy, up, haze);
+        if one_layer || (u32(fade.surface.z) & 131072u) != 0u {
+            // BEFORE B217 (one layer for rock and cover, or the bench's switch 131072): the rock, the cover and the snow
+            // read where their class shows, every texture's deviation at its share's contrast.
+            let has = vec3<bool>(kinds.x >= 0 && shares.x >= SHARE_FLOOR, kinds.y >= 0 && shares.y >= SHARE_FLOOR,
+                                 kinds.z >= 0 && shares.z >= SHARE_FLOOR);
+            let none = LayerRead(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.5, 0.0);
+            var read_r = none;
+            var read_c = none;
+            var read_s = none;
+            if has.x {
+                read_r = ground_layer(u32(kinds.x), slot, at, at_dx, at_dy, up, false, haze);
+            }
+            if has.y {
+                read_c = ground_layer(u32(kinds.y), slot, at, at_dx, at_dy, up, false, haze);
+            }
+            if has.z {
+                read_s = ground_layer(u32(kinds.z), slot, at, at_dx, at_dy, up, false, haze);
+            }
+            tex = select(vec3<f32>(0.0), shares, has);
+            rock_c = words.rock * w.x + tex.x * read_r.deviation;
+            cover_c = words.cover * w.y + tex.y * read_c.deviation;
+            snow_c = SNOW_ALBEDO * w.z + tex.z * read_s.deviation;
+            slope = tex.x * read_r.slope + tex.y * read_c.slope + tex.z * read_s.slope;
+            shade.rough = tex.x * read_r.rough + tex.y * read_c.rough + tex.z * read_s.rough;
+            occlusion = tex.x * read_r.occlusion + tex.y * read_c.occlusion + tex.z * read_s.occlusion;
+        } else {
+            let b = kinds_blend(words, rock, cover, snow, slot, at, at_dx, at_dy, up, haze,
+                                vec4<f32>(m_rock.quantile, m_rock.near, m_cover.quantile, m_cover.near));
+            w = b.w;
+            tex = b.tex;
+            rock_c = b.rock_c;
+            cover_c = b.cover_c;
+            snow_c = b.snow_c;
+            slope = b.slope;
+            shade.rough = b.rough;
+            occlusion = b.occlusion;
+            shadow_kinds = b.kinds;
+        }
+        shade.textured = tex.x + tex.y + tex.z;
+        if diagnose {
+            diagnosis = vec3<f32>(tex.x, tex.y, tex.z);
+        }
+        // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
         shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
-        slope += rock * m_rock.slope + cover * m_cover.slope + snow * m_snow.slope;
+        slope += w.x * m_rock.slope + w.y * m_cover.slope + w.z * m_snow.slope;
         // ★ THE TEXTURES' OWN SHADOW (ruling B187): the star's direct light the pixel's own textures let through — the
         // star from the band table's sun row (one in its fourth word where a star shines), turned into the piece's frame.
         // The bench's switch 32768 blinks it (four seconds out, four in).
         let star = table.rows[2u * table.clock.w + 1u];
         let shadow_out = (u32(fade.surface.z) & 32768u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u;
         if star.w > 0.5 && !shadow_out {
-            shade.lit = self_shadow(kinds, shares, slot, at, at_dx, at_dy, up, normalize(turn * star.xyz),
+            shade.lit = self_shadow(shadow_kinds, tex, slot, at, at_dx, at_dy, up, normalize(turn * star.xyz),
                                     length(in.world_position.xyz));
         }
         if shade.textured > 0.0 {
@@ -1755,11 +2128,6 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             shade.paint = vec3<f32>(haze);
             shade.textured = 0.0;
         }
-        // The bench's switch 2048: the relief's pixels tinted (which ground a picture shows).
-        @if(RELIEF)
-        if (u32(fade.surface.z) & 2048u) != 0u {
-            shade.paint = mix(shade.paint, vec3<f32>(0.6, 0.1, 0.6), 0.35);
-        }
         // The bench's switch 8192: the relief's height painted, grey a half and ten times the metres (red over, blue under).
         @if(RELIEF)
         if (u32(fade.surface.z) & 8192u) != 0u {
@@ -1770,6 +2138,12 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     }
     @if(DETAIL_MAP)
     shade.paint = mix(shade.paint, water_body(), texel.w);
+    // The bench's switch 2048: the relief's pixels tinted (which ground a picture shows) — after the water's paint, so a
+    // relief pixel the detail map paints as water is tinted too.
+    @if(DETAIL_MAP && RELIEF)
+    if (u32(fade.surface.z) & 2048u) != 0u {
+        shade.paint = mix(shade.paint, vec3<f32>(0.6, 0.1, 0.6), 0.35);
+    }
     @if(DETAIL_MAP)
     return shade;
     @if(!DETAIL_MAP)
@@ -1876,7 +2250,7 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
     var g = ground_output(out);
-    g.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_blinked());
+    g.far_edge[0] = select(relief[0].z - length(world), -1.0, relief_blinked() || p.cut);
     return g;
 }
 

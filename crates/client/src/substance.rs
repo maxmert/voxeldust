@@ -38,7 +38,8 @@ use vd_terrain::artifact::node_at;
 use vd_terrain::chunk::CHUNK_EDGE;
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_terrain::substance::{
-    Context, Ground, MATERIALS, Material, ROCK_MATERIALS, SHARE_ONE, SubstanceWords, province_rocks,
+    Context, Ground, LIFE_FORMS, LifeForm, MATERIALS, Material, ROCK_MATERIALS, SHARE_ONE,
+    SubstanceWords, province_rocks,
 };
 
 use crate::artifact_book::ArtifactCache;
@@ -66,6 +67,99 @@ pub const LAW_COLOUR: [[f64; 3]; MATERIALS] = [
     [0.430, 0.452, 0.441],
 ];
 
+/// ★ THE PLANTS' LAW COLOURS (ruling B220): the LIVING cover of each life form (Cai et al.'s green share is the share of the
+/// light living leaves take), folded as the materials' (an equal-energy light, CIE 1931 2°, linear Rec.709;
+/// `docs/investigation/2026-11-03/ground_law_colours.md` §1) from USGS splib07a spectra — the grass a green lawn (Lawn_Grass
+/// GDS91), the scrub the mean of evergreen shrub leaves (blackbrush, juniper, piñon needles), the broad-leaved forest the mean of
+/// fresh leaves (an oak's, two aspens'), the conifers the mean of needles (blue and Engelmann spruce, lodgepole and piñon pine),
+/// the tundra the mean of six lichens (splib07a holds no moss), the desert's shrubs the mean of sagebrush, blackbrush and
+/// rabbitbrush — in `LifeForm::ALL`'s order, the manifest's targets (a test holds them equal); the bare form carries none.
+pub const PLANT_LAW_COLOUR: [[f64; 3]; LIFE_FORMS] = [
+    [0.0, 0.0, 0.0],
+    [0.156, 0.159, 0.090],
+    [0.218, 0.179, 0.072],
+    [0.060, 0.081, 0.028],
+    [0.090, 0.100, 0.047],
+    [0.073, 0.094, 0.051],
+    [0.107, 0.123, 0.070],
+];
+
+/// ★ THE PLANTS' RUN CONTROL (ruling B220): `VD_PLANTS=0` draws the ground with no plants — a bench's control for the
+/// pictures' "before" (never the product's).
+const PLANTS_ENV: &str = "VD_PLANTS";
+
+/// Whether the plants are drawn (the default), else none ([`PLANTS_ENV`]).
+#[must_use]
+pub fn plants_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var(PLANTS_ENV).is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ A GROUND KIND (ruling B220): a material, or the ground under a life form's plants, or (ruling B221) the mud — its byte
+/// the kind id the shader's tables read (`crate::ground_lattice::KINDS`: the materials, then the forms, then the mud).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroundKind {
+    Material(Material),
+    Plants(LifeForm),
+    Mud,
+    SandWet,
+}
+
+impl GroundKind {
+    /// The kind's id (`crate::ground_lattice::plant_kind` for the plants).
+    #[must_use]
+    pub const fn id(self) -> u8 {
+        match self {
+            GroundKind::Material(m) => m as u8,
+            GroundKind::Plants(f) => crate::ground_lattice::plant_kind(f) as u8,
+            GroundKind::Mud => crate::ground_lattice::MUD_KIND as u8,
+            GroundKind::SandWet => crate::ground_lattice::SAND_WET_KIND as u8,
+        }
+    }
+
+    /// The kind's law colour.
+    #[must_use]
+    pub const fn law_colour(self) -> [f64; 3] {
+        match self {
+            GroundKind::Material(m) => LAW_COLOUR[m as usize],
+            GroundKind::Plants(f) => PLANT_LAW_COLOUR[f as usize],
+            GroundKind::Mud => MUD_LAW_COLOUR,
+            GroundKind::SandWet => SAND_WET_LAW_COLOUR,
+        }
+    }
+}
+
+/// ★ LOAM'S POROSITY (Clapp & Hornberger 1978, Water Resour. Res. 14(4), Table 2: the loam class's 0.451), the soil the
+/// wet ground's law reads every soil as (ruling B221, `vd_terrain::substance::SOIL_K_SAT_M_DAY`'s class) — a NAMED Earth
+/// calibration.
+pub const LOAM_POROSITY: f64 = 0.451;
+
+/// ★ A WET SOIL'S DARKENING (ruling B221; Lagarde 2013, "Water drop 3b", the surface design §6.3 item 9): its diffuse
+/// albedo times `lerp(1, 0.2, porosity)` when wet through.
+pub const WET_DARKENING: f64 = 1.0 - 0.8 * LOAM_POROSITY;
+
+/// ★ THE MUD'S LAW COLOUR (ruling B221): the moderate soil's wet through ([`WET_DARKENING`]), in the law colours'
+/// thousandths — the import manifest's target (a test holds them equal, and to the darkening).
+pub const MUD_LAW_COLOUR: [f64; 3] = [0.144, 0.088, 0.048];
+
+/// ★ SAND'S POROSITY (Clapp & Hornberger 1978, Table 2: the sand class's 0.395) — a NAMED Earth calibration.
+pub const SAND_POROSITY: f64 = 0.395;
+
+/// ★ THE WET SWASH SAND'S LAW COLOUR (the beach lines): the sand's wet through (Lagarde 2013's `lerp(1, 0.2, porosity)` at
+/// [`SAND_POROSITY`]), in the law colours' thousandths — the import manifest's target (a test holds them equal, and to the
+/// darkening).
+pub const SAND_WET_LAW_COLOUR: [f64; 3] = [0.161, 0.135, 0.094];
+
+/// ★ THE GROUND A WATER TABLE TURNS TO MUD (ruling B221): the fine-grained cover — the four soils and the alluvium; the
+/// sand, the gravel, the salt, the snow, the ice and the regolith keep their kind.
+pub const MUD_FROM: [Material; 5] = [
+    Material::SoilYoung,
+    Material::Soil,
+    Material::SoilDeveloped,
+    Material::SoilWeathered,
+    Material::Alluvium,
+];
+
 /// The material grid's texels a side over a piece: sixteen over its own columns' extent `[−½, CHUNK_EDGE − ½]`, and a
 /// margin texel each side for the filter's reach.
 pub const MATERIAL_TEXELS: usize = 18;
@@ -76,18 +170,46 @@ pub const MATERIAL_STEP: f64 = CHUNK_EDGE as f64 / (MATERIAL_TEXELS - 2) as f64;
 /// ★ ONE NODE AS THE DRAWING READS IT: land with its exposure, its province's rock composition (summing to one) and its
 /// cover's shares (the non-rock kinds, summing to `1 − exposure`), or water.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a node's draw is kept by value in the book's map and copied round a texel; a box would allocate per node"
+)]
 pub enum NodeDraw {
     Land {
         exposure: f64,
         rock: [f64; ROCK_MATERIALS],
         cover: [f64; MATERIALS],
+        /// ★ THE PLANTS (S7, ruling B220): their share of the ground and their life form (`vd_terrain::substance::LifeForm`'s
+        /// byte); nought and bare where the body carries no life or the record has not come.
+        plant: f64,
+        form: u8,
+        /// ★ THE WET GROUND (ruling B221): the node's soil depth, m (nought with none), and its season's recharge, m a day
+        /// (nought where none passes or no season is read).
+        soil_m: f64,
+        recharge: f64,
     },
     Water,
 }
 
-/// The drawing's summary of the generator's answer for a node.
+/// The drawing's summary of the generator's answer for a node (no plants).
 #[must_use]
 pub fn node_draw(ground: Ground) -> NodeDraw {
+    node_draw_with(ground, None)
+}
+
+/// The drawing's summary of a node with its plants' cover (S7, ruling B220).
+#[must_use]
+pub fn node_draw_with(ground: Ground, plants: Option<vd_terrain::substance::Cover>) -> NodeDraw {
+    node_draw_wet(ground, plants, 0.0)
+}
+
+/// The drawing's summary of a node with its plants' cover and its season's recharge, m a day (ruling B221).
+#[must_use]
+pub fn node_draw_wet(
+    ground: Ground,
+    plants: Option<vd_terrain::substance::Cover>,
+    recharge: f64,
+) -> NodeDraw {
     let Ground::Land(node) = ground else {
         return NodeDraw::Water;
     };
@@ -104,6 +226,10 @@ pub fn node_draw(ground: Ground) -> NodeDraw {
         exposure: share[..ROCK_MATERIALS].iter().sum(),
         rock,
         cover,
+        plant: plants.map_or(0.0, |c| c.share.to_f64()),
+        form: plants.map_or(0, |c| c.form as u8),
+        soil_m: node.soil_m.map_or(0.0, vd_terrain::Gf::to_f64),
+        recharge,
     }
 }
 
@@ -112,6 +238,8 @@ pub fn node_draw(ground: Ground) -> NodeDraw {
 #[derive(Debug, Default)]
 pub struct NodeBook {
     store: Mutex<NodeStore>,
+    /// ★ AND THE WET GROUND'S INDEX PLANES (ruling B221, [`crate::wet::WetPlanes`]), per realm, ground and 16 m tile.
+    wet: crate::wet::WetPlanes,
 }
 
 #[derive(Debug, Default)]
@@ -206,7 +334,18 @@ pub struct TexelWords {
     pub rock_share: f64,
     pub cover_share: f64,
     pub rock_kind: Material,
-    pub cover_kind: Material,
+    pub cover_kind: GroundKind,
+    /// ★ EACH CLASS'S SECOND KIND (ruling B217, textures' step two) and the strongest's share of the two (one, the second the
+    /// first, where the class holds one kind): the shader shows the two, each by its texture's height, in that split.
+    pub rock_kind2: Material,
+    pub rock_split: f64,
+    pub cover_kind2: GroundKind,
+    pub cover_split: f64,
+    /// ★ THE PLANTS (ruling B220): their share of the ground (the nodes' mean) and their dominant life form.
+    pub plant: f64,
+    pub form: u8,
+    /// ★ THE WET SHARE (ruling B221): the share of the texel's ground whose soil a season's water table stands in.
+    pub wet: f64,
 }
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
@@ -217,46 +356,115 @@ pub const TODAY: TexelWords = TexelWords {
     rock_share: 1.0,
     cover_share: 1.0,
     rock_kind: Material::WeatheredRockFace,
-    cover_kind: Material::Soil,
+    cover_kind: GroundKind::Material(Material::Soil),
+    rock_kind2: Material::WeatheredRockFace,
+    rock_split: 1.0,
+    cover_kind2: GroundKind::Material(Material::Soil),
+    cover_split: 1.0,
+    plant: 0.0,
+    form: 0,
+    wet: 0.0,
 };
 
-/// The mean law colour of a composition and its strongest kind (ties to the lower) with its share of the composition's
-/// whole; `None` for an empty composition.
-fn mean_and_strongest(comp: &[f64], first: usize) -> Option<([f64; 3], usize, f64)> {
+/// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
+/// with its share of the composition's whole; `None` for an empty composition.
+fn mean_and_strongest(
+    comp: &[f64],
+    colour: impl Fn(usize) -> [f64; 3],
+) -> Option<([f64; 3], usize, f64)> {
     let total: f64 = comp.iter().sum();
     if total <= 1e-9 {
         return None;
     }
-    let mut colour = [0.0; 3];
+    let mut mean = [0.0; 3];
     let mut best = 0;
     for (k, &w) in comp.iter().enumerate() {
-        for (c, l) in colour.iter_mut().zip(LAW_COLOUR[first + k]) {
+        for (c, l) in mean.iter_mut().zip(colour(k)) {
             *c += w * l / total;
         }
         if w > comp[best] {
             best = k;
         }
     }
-    Some((colour, first + best, comp[best] / total))
+    Some((mean, best, comp[best] / total))
+}
+
+/// A composition's second-strongest kind (ties to the lower) and the strongest's share of the two; the strongest itself and
+/// one where it holds one kind.
+fn second(comp: &[f64], best: usize) -> (usize, f64) {
+    let mut next: Option<usize> = None;
+    for (k, &w) in comp.iter().enumerate() {
+        if k != best && w > 1e-9 && next.is_none_or(|n| w > comp[n]) {
+            next = Some(k);
+        }
+    }
+    match next {
+        Some(n) => {
+            let (a, b) = (comp[best], comp[n]);
+            (n, a / (a + b))
+        }
+        None => (best, 1.0),
+    }
+}
+
+/// The cover's kinds in their order: the soils (the materials past the rocks), then each life form's plants, then the mud
+/// and the wet swash sand.
+const COVER_KINDS: usize = MATERIALS - ROCK_MATERIALS + LIFE_FORMS + 2;
+
+/// The cover's kind `k` ([`COVER_KINDS`]' order).
+fn cover_kind(k: usize) -> GroundKind {
+    if k + 1 == COVER_KINDS {
+        return GroundKind::SandWet;
+    }
+    if k + 2 == COVER_KINDS {
+        return GroundKind::Mud;
+    }
+    Material::ALL.get(ROCK_MATERIALS + k).map_or_else(
+        || GroundKind::Plants(LifeForm::ALL[k + ROCK_MATERIALS - MATERIALS]),
+        |m| GroundKind::Material(*m),
+    )
 }
 
 /// ★ A TEXEL'S WORDS from the nodes around it, each with its bilinear weight: water and unheld nodes take no part (their
-/// weight goes to the others); with no land node, [`TODAY`].
+/// weight goes to the others); with no land node, [`TODAY`]. No wet ground ([`texel_words_wet`]).
 #[must_use]
 pub fn texel_words(around: &[(f64, Option<NodeDraw>)]) -> TexelWords {
+    texel_words_wet(around, 0.0)
+}
+
+/// ★ [`texel_words`] WITH THE TEXEL'S WET SHARE (ruling B221): the share `wet` of the soils the plants leave turns to mud.
+#[must_use]
+pub fn texel_words_wet(around: &[(f64, Option<NodeDraw>)], wet: f64) -> TexelWords {
+    texel_words_shore(around, wet, (0.0, 0.0))
+}
+
+/// ★ [`texel_words_wet`] WITH THE TEXEL'S BEACH (the beach lines, `crate::wet::Shore`): the shares `(dry, swash)` of its
+/// ground the dry beach sand and the wet swash sand take, out of its whole cover in its own proportions.
+#[must_use]
+pub fn texel_words_shore(
+    around: &[(f64, Option<NodeDraw>)],
+    wet: f64,
+    (dry, swash): (f64, f64),
+) -> TexelWords {
     let mut weight = 0.0;
     let mut exposure = 0.0;
     let mut rock = [0.0; ROCK_MATERIALS];
     let mut cover = [0.0; MATERIALS];
+    let (mut plant, mut forms) = (0.0, [0.0f64; 7]);
     for (w, d) in around {
         if let Some(NodeDraw::Land {
             exposure: e,
             rock: r,
             cover: c,
+            plant: p,
+            form: f,
+            ..
         }) = d
         {
             weight += w;
             exposure += w * e;
+            plant += w * p;
+            forms[usize::from(*f).min(6)] += w * p;
             for (acc, v) in rock.iter_mut().zip(r) {
                 *acc += w * v;
             }
@@ -266,14 +474,54 @@ pub fn texel_words(around: &[(f64, Option<NodeDraw>)]) -> TexelWords {
         }
     }
     // No land node: no rock composition either (a land node's province rocks sum to its weight).
-    let Some((rock_colour, rock_kind, rock_share)) = mean_and_strongest(&rock, 0) else {
+    let Some((rock_colour, rock_kind, rock_share)) = mean_and_strongest(&rock, |k| LAW_COLOUR[k])
+    else {
         return TODAY;
     };
-    let (cover_colour, cover_kind, cover_share) = mean_and_strongest(
-        &cover[ROCK_MATERIALS..],
-        ROCK_MATERIALS,
-    )
-    .unwrap_or((TODAY.cover, Material::Soil as usize, 1.0));
+    // ★ THE PLANTS ARE COVER KINDS (ruling B220): they take their share of the ground out of the soil-mantled cover (its
+    // whole at most), each form by its own plants; the soils keep the rest in their own proportions.
+    let soil: f64 = cover[ROCK_MATERIALS..].iter().sum();
+    let t = if soil > 1e-9 {
+        (plant / soil).min(1.0)
+    } else {
+        0.0
+    };
+    let to_plants = if plant > 1e-9 { t * soil / plant } else { 0.0 };
+    // ★ THE MUD (ruling B221): the wet share of the fine-grained soils the plants leave.
+    let wet = wet.clamp(0.0, 1.0);
+    let mut comp = [0.0; COVER_KINDS];
+    for (k, c) in comp.iter_mut().enumerate() {
+        *c = match cover_kind(k) {
+            GroundKind::Material(m) if MUD_FROM.contains(&m) => {
+                cover[m.index()] * (1.0 - t) * (1.0 - wet)
+            }
+            GroundKind::Material(m) => cover[m.index()] * (1.0 - t),
+            GroundKind::Plants(f) => forms[f as usize] * to_plants,
+            GroundKind::Mud => {
+                MUD_FROM.iter().map(|m| cover[m.index()]).sum::<f64>() * (1.0 - t) * wet
+            }
+            GroundKind::SandWet => 0.0,
+        };
+    }
+    // ★ THE BEACH (the beach lines): its dry sand and its wet swash out of the whole cover.
+    let beach = (dry + swash).clamp(0.0, 1.0);
+    if beach > 0.0 {
+        let total: f64 = comp.iter().sum();
+        let (dry, swash) = (dry * beach / (dry + swash), swash * beach / (dry + swash));
+        for c in comp.iter_mut() {
+            *c *= 1.0 - beach;
+        }
+        comp[Material::Sand.index() - ROCK_MATERIALS] += dry * total;
+        comp[COVER_KINDS - 1] += swash * total;
+    }
+    let (cover_colour, cover_best, cover_share) =
+        mean_and_strongest(&comp, |k| cover_kind(k).law_colour()).unwrap_or((
+            TODAY.cover,
+            Material::Soil as usize - ROCK_MATERIALS,
+            1.0,
+        ));
+    let (rock_kind2, rock_split) = second(&rock, rock_kind);
+    let (cover_next, cover_split) = second(&comp, cover_best);
     TexelWords {
         cover: cover_colour,
         exposure: exposure / weight,
@@ -281,7 +529,15 @@ pub fn texel_words(around: &[(f64, Option<NodeDraw>)]) -> TexelWords {
         rock_share,
         cover_share,
         rock_kind: Material::ALL[rock_kind],
-        cover_kind: Material::ALL[cover_kind],
+        cover_kind: cover_kind(cover_best),
+        rock_kind2: Material::ALL[rock_kind2],
+        rock_split,
+        cover_kind2: cover_kind(cover_next),
+        cover_split,
+        plant: plant / weight,
+        // The form most of the texel's plants take (ties to the lower; bare where none grows).
+        form: (0..7).fold(0usize, |b, k| if forms[k] > forms[b] { k } else { b }) as u8,
+        wet,
     }
 }
 
@@ -303,42 +559,58 @@ fn unorm(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// ★ A TEXEL'S THREE PACKED WORDS: `a` the cover's colour (sRGB) and the exposure, `b` the rock's colour (sRGB) and the
-/// rock kind's share, `c` the cover kind's share, the rock kind, the cover kind (their [`Material`] indices) and one.
+/// ★ A TEXEL'S FOUR PACKED WORDS: `a` the cover's colour (sRGB) and the exposure, `b` the rock's colour (sRGB) and the
+/// rock kind's share, `c` the cover kind's share, the rock kind, the cover kind (their [`Material`] indices) and one, `d` the
+/// rock's second kind and the split, the cover's second kind and the split (ruling B217).
 #[must_use]
-pub fn pack(w: &TexelWords) -> [[u8; 4]; 3] {
+pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
     let [cr, cg, cb] = w.cover.map(srgb_byte);
     let [rr, rg, rb] = w.rock.map(srgb_byte);
     [
         [cr, cg, cb, unorm(w.exposure)],
-        [rr, rg, rb, unorm(w.rock_share)],
+        // ★ The rock kind's share is unread since B181: its byte carries the wet share (ruling B221; the plants' share
+        // before it, unread since they became cover kinds), filtered between the texels as the colours are.
+        [rr, rg, rb, unorm(w.wet)],
         [
             unorm(w.cover_share),
             w.rock_kind as u8,
-            w.cover_kind as u8,
-            255,
+            w.cover_kind.id(),
+            // One where written (over a half), and the plants' life form in its low bits (ruling B220).
+            128 + w.form.min(127),
+        ],
+        [
+            w.rock_kind2 as u8,
+            unorm(w.rock_split),
+            w.cover_kind2.id(),
+            unorm(w.cover_split),
         ],
     ]
 }
 
-/// ★ A PIECE'S MATERIAL WORDS: three levels of `MATERIAL_TEXELS²` texels in rows, as [`pack`] packs them.
+/// ★ A PIECE'S MATERIAL WORDS: four levels of `MATERIAL_TEXELS²` texels in rows, as [`pack`] packs them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialMap {
     pub a: Vec<[u8; 4]>,
     pub b: Vec<[u8; 4]>,
     pub c: Vec<[u8; 4]>,
+    pub d: Vec<[u8; 4]>,
+    /// ★ BUILT BEFORE THE CLIMATE RECORD LANDED on a body that carries life (ruling B220): no plants yet; the piece is built
+    /// again once the record is here (`crate::chunks::ChunkGeometry::dry`'s wait).
+    pub awaits_climate: bool,
 }
 
 impl MaterialMap {
     /// Every texel today's paint (a piece with no nodes to read).
     #[must_use]
     pub fn today() -> MaterialMap {
-        let [a, b, c] = pack(&TODAY);
+        let [a, b, c, d] = pack(&TODAY);
         let n = MATERIAL_TEXELS * MATERIAL_TEXELS;
         MaterialMap {
             a: vec![a; n],
             b: vec![b; n],
             c: vec![c; n],
+            d: vec![d; n],
+            awaits_climate: false,
         }
     }
 }
@@ -369,7 +641,7 @@ fn texel_nodes(
 
 /// ★ THE MATERIAL WORDS OF A PIECE'S FOOTPRINT `(face, rung, x, y)`: each texel's nodes' draws (the book's, else the
 /// generator's function on the rows the artifact's tiles hold) interpolated by [`texel_words`]; today's paint where the
-/// realm has no artifact, no lattice or no words yet.
+/// realm has no artifact, no lattice or no words yet. No season read: no wet ground ([`material_map_at`]).
 #[must_use]
 pub fn material_map(
     body: &BodyDefinition,
@@ -377,6 +649,45 @@ pub fn material_map(
     realm: RealmId,
     book: &NodeBook,
     footprint: (Face, u8, i32, i32),
+) -> MaterialMap {
+    material_map_at(body, artifact, realm, book, footprint, None)
+}
+
+/// ★ THE WET GROUND'S SEASON HOLD (ruling B221): `VD_WET_SEASON=k` draws the wet ground of the record's season `k` whatever
+/// the sky's season — a bench's hold for the pictures (never the product's).
+const WET_SEASON_ENV: &str = "VD_WET_SEASON";
+
+/// The season the wet ground is drawn at: the hold's ([`WET_SEASON_ENV`]), else the record's season whose centre stands
+/// nearest the sky's step (`crate::season::season_pair`); `None` with neither.
+#[must_use]
+pub fn wet_season(step: Option<i64>, seasons: usize) -> Option<usize> {
+    static HOLD: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let hold = *HOLD.get_or_init(|| {
+        std::env::var(WET_SEASON_ENV)
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+    });
+    if seasons == 0 {
+        return None;
+    }
+    hold.map(|k| k % seasons).or_else(|| {
+        step.map(|s| {
+            let (a, b, f) = crate::season::season_pair(s, seasons);
+            if f < 0.5 { a } else { b }
+        })
+    })
+}
+
+/// [`material_map`] at the sky's season's step `season` (ruling B221): each land node's season's recharge on its draw, and
+/// each texel's wet share over the 16 m index the realm's ground holds ([`crate::wet`]).
+#[must_use]
+pub fn material_map_at(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    realm: RealmId,
+    book: &NodeBook,
+    footprint: (Face, u8, i32, i32),
+    season: Option<i64>,
 ) -> MaterialMap {
     let (Some(a), Some(lattice), Some(words)) = (artifact, body.macro_lattice(), book.words(realm))
     else {
@@ -396,23 +707,154 @@ pub fn material_map(
         sea_m: a.head.sea_m,
         words,
     };
-    let draws = book.draws(realm, a.head.digest, &nodes, &|n| {
-        vd_terrain::substance::node(&ctx, n, None).map(node_draw)
+    // ★ THE PLANTS (S7, ruling B220): each land node's cover from the climate record the client holds, on a body with air and
+    // a sea (the life word, B178 Q1, owed — a NAMED INTERIM); the draws are kept apart until the record has come.
+    let life = words.has_air && a.head.sea_m != vd_terrain::artifact::DRY_M && plants_on();
+    let climate = a
+        .wind()
+        .filter(|_| life)
+        .and_then(|w| vd_terrain::substance::CoverClimate::new(w, &words, a.head.sea_m));
+    // ★ THE WET GROUND (ruling B221): each land node's recharge at the season drawn, where the record carries the seasons'
+    // shares (its version 12) and a season is read.
+    let wet_climate = a
+        .wind()
+        .and_then(|w| vd_terrain::substance::WetClimate::new(w, &words));
+    let wet_at = wet_climate
+        .as_ref()
+        .and_then(|w| wet_season(season, w.seasons()).map(|s| (w, s)));
+    let key = [
+        a.head.digest[0],
+        a.head.digest[1]
+            ^ u64::from(climate.is_some())
+            ^ wet_at.map_or(0, |(_, s)| (s as u64 + 1) << 8),
+    ];
+    let draws = book.draws(realm, key, &nodes, &|n| {
+        vd_terrain::substance::node(&ctx, n, None).map(|g| {
+            let d = lattice.direction(n);
+            let v = [d[0].raw() as f64, d[1].raw() as f64, d[2].raw() as f64];
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            let dir = v.map(|x| vd_terrain::gf::Gf::from_f64(x / len));
+            let plants = match (&g, &climate, ctx.rows.row(n)) {
+                (Ground::Land(node), Some(c), Some(row)) => c.cover(dir, row, node),
+                _ => None,
+            };
+            let recharge = match (&g, wet_at, ctx.rows.row(n)) {
+                (Ground::Land(node), Some((w, s)), Some(row)) => node
+                    .soil_m
+                    .map_or(0.0, |z| w.recharge(dir, row, z)[s].to_f64()),
+                _ => 0.0,
+            };
+            node_draw_wet(g, plants, recharge)
+        })
     });
+    // ★ THE 16 m INDEX the texels' wet shares read, where the 16 m level serves the piece's rung and the season is read.
+    let (face, rung, x, y) = footprint;
+    let l2 = vd_terrain::fine::level::FineLevel::L2;
+    let finer = a
+        .finer()
+        .filter(|_| wet_at.is_some() && rung <= l2.top_rung());
+    let mut wet_field = finer.map(|f| {
+        crate::wet::WetField::new(
+            f,
+            &book.wet,
+            (a.head.digest, realm),
+            face,
+            f64::from(vd_seed::ladder::cell_m(l2.rung())),
+        )
+    });
+    let to_cells = f64::from(1u32 << rung) / f64::from(1u32 << l2.rung());
+    let edge = CHUNK_EDGE as f64;
+    // ★ THE SHORE (the beach lines, `crate::wet::Shore`): the drawn sea's waves under the climate record's wind at the piece's
+    // centre, the season drawn's and the windiest season's, on the body's gravity — where the piece reads the wet ground.
+    let shore = match (&wet_field, wet_at) {
+        (Some(_), Some((w, s))) => {
+            let n0 = f64::from(body.ladder().cells_per_edge(0));
+            let at = |c: i32| {
+                (edge * f64::from(c) + edge / 2.0) * f64::from(1u32 << rung) / n0 * 2.0 - 1.0
+            };
+            let d = vd_seed::bend::direction(face, at(x), at(y));
+            let dir = vd_core::glam::DVec3::new(d[0], d[1], d[2]).normalize();
+            let speed = |season: usize| {
+                crate::chunks::sea_wind_reader(a.wind().map(|w| &**w), Some(season as i64 * 256))(
+                    dir,
+                )
+                .0
+            };
+            let storm = (0..w.seasons()).map(speed).fold(0.0, f64::max);
+            let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+            crate::wet::Shore::new(g, speed(s), storm)
+        }
+        _ => None,
+    };
     let mut map = MaterialMap {
         a: Vec::with_capacity(around.len()),
         b: Vec::with_capacity(around.len()),
         c: Vec::with_capacity(around.len()),
+        d: Vec::with_capacity(around.len()),
+        // The sea's own test (`ArtifactCache::wind_held`): a head that announces no record has none to wait for, so a piece
+        // is never built again for a record that will not come.
+        awaits_climate: life && !a.wind_held(),
     };
-    for four in &around {
+    for (k, four) in around.iter().enumerate() {
         let near: Vec<(f64, Option<NodeDraw>)> = four
             .iter()
             .map(|&(w, n)| (w, draws.get(&n).copied()))
             .collect();
-        let [pa, pb, pc] = pack(&texel_words(&near));
+        // The texel's threshold from its land nodes' soil and recharge, blended; its wet share over the 16 m index.
+        let (mut weight, mut z, mut q) = (0.0, 0.0, 0.0);
+        for (w, d) in &near {
+            if let Some(NodeDraw::Land {
+                soil_m, recharge, ..
+            }) = d
+            {
+                weight += w;
+                z += w * soil_m;
+                q += w * recharge;
+            }
+        }
+        let threshold = (weight > 0.0)
+            .then(|| {
+                vd_terrain::substance::wet_threshold(
+                    vd_terrain::Gf::from_f64(q / weight),
+                    vd_terrain::Gf::from_f64(z / weight),
+                )
+            })
+            .flatten();
+        let wet = match (&mut wet_field, threshold) {
+            (Some(f), Some(t)) => {
+                let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+                let centre = |c: i32, t: usize| {
+                    (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * to_cells
+                };
+                f.share(
+                    (centre(x, tx), centre(y, ty)),
+                    MATERIAL_STEP * to_cells,
+                    t.to_f64(),
+                )
+            }
+            _ => 0.0,
+        };
+        // The texel's beach where any of its nodes is the sea or stands low over it.
+        let low = four.iter().any(|&(_, n)| {
+            ctx.rows.row(n).is_none_or(|r| {
+                vd_terrain::substance::is_sea(r) || i32::from(r.z_m) - i32::from(a.head.sea_m) < 60
+            })
+        });
+        let beach = match (&mut wet_field, &shore) {
+            (Some(f), Some(sh)) if low => {
+                let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+                let centre = |c: i32, t: usize| {
+                    (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * to_cells
+                };
+                f.beach((centre(x, tx), centre(y, ty)), MATERIAL_STEP * to_cells, sh)
+            }
+            _ => (0.0, 0.0),
+        };
+        let [pa, pb, pc, pd] = pack(&texel_words_shore(&near, wet, beach));
         map.a.push(pa);
         map.b.push(pb);
         map.c.push(pc);
+        map.d.push(pd);
     }
     map
 }
@@ -456,26 +898,92 @@ mod tests {
         );
     }
 
+    /// ★ THE SECOND KIND (ruling B217): the next strongest and the strongest's share of the two; one kind answers itself and
+    /// one; a tie goes to the lower.
+    #[test]
+    fn a_class_names_its_second_kind_and_the_split() {
+        assert_eq!(second(&[0.6, 0.0, 0.3, 0.1], 0), (2, 0.6 / (0.6 + 0.3)));
+        assert_eq!(second(&[0.0, 1.0, 0.0], 1), (1, 1.0));
+        assert_eq!(second(&[0.4, 0.4, 0.2], 0), (1, 0.5));
+    }
+
     #[test]
     fn the_law_colours_are_the_manifests_targets() {
         let json = include_str!("../../surface-import/ground_materials.json");
         let manifest: serde_json::Value = serde_json::from_str(json).expect("the manifest");
         let materials = manifest["materials"].as_array().expect("its materials");
-        assert_eq!(
-            materials.len(),
-            MATERIALS - 1,
-            "every material but the ice has a layer"
-        );
+        // Every material but the ice has a layer (some a second scan, ruling B219); the second scale's layers are no
+        // material's.
+        for m in Material::ALL {
+            let layers = materials
+                .iter()
+                .filter(|e| e["kind"].as_str() == Some(m.kind_word()))
+                .count();
+            assert_eq!(layers >= 1, m != Material::GlacierIce, "{m:?}");
+        }
+        // ★ Every life form but the bare one has a layer (ruling B220).
+        for f in LifeForm::ALL {
+            let layers = materials
+                .iter()
+                .filter(|e| e["kind"].as_str() == Some(f.kind_word()))
+                .count();
+            assert_eq!(layers >= 1, f != LifeForm::Bare, "{f:?}");
+        }
         for entry in materials {
             let kind = entry["kind"].as_str().expect("a kind");
-            let m = Material::of_kind_word(kind).expect("a material of the module's");
+            if kind.starts_with("macro_") {
+                continue;
+            }
+            let law = Material::of_kind_word(kind).map_or_else(
+                || {
+                    if kind == crate::ground_lattice::MUD_WORD {
+                        return GroundKind::Mud.law_colour();
+                    }
+                    if kind == crate::ground_lattice::SAND_WET_WORD {
+                        return GroundKind::SandWet.law_colour();
+                    }
+                    let f = LifeForm::ALL
+                        .into_iter()
+                        .find(|f| f.kind_word() == kind)
+                        .expect("a material's, a life form's or the mud's kind");
+                    GroundKind::Plants(f).law_colour()
+                },
+                |m| GroundKind::Material(m).law_colour(),
+            );
             let target: Vec<f64> = entry["target_albedo"]
                 .as_array()
                 .expect("a target")
                 .iter()
                 .map(|v| v.as_f64().expect("a number"))
                 .collect();
-            assert_eq!(target, LAW_COLOUR[m.index()].to_vec(), "{kind}");
+            assert_eq!(target, law.to_vec(), "{kind}");
+        }
+        // ★ The mud has a layer, its colour the moderate soil's wet through (B221).
+        assert!(
+            materials
+                .iter()
+                .any(|e| e["kind"].as_str() == Some(crate::ground_lattice::MUD_WORD))
+        );
+        for (m, s) in MUD_LAW_COLOUR
+            .iter()
+            .zip(LAW_COLOUR[Material::Soil as usize])
+        {
+            assert!((m - s * WET_DARKENING).abs() < 5e-4, "{m} against {s}");
+        }
+        // ★ The wet sand too, its colour the sand's wet through (the beach lines).
+        assert!(
+            materials
+                .iter()
+                .any(|e| e["kind"].as_str() == Some(crate::ground_lattice::SAND_WET_WORD))
+        );
+        for (w, s) in SAND_WET_LAW_COLOUR
+            .iter()
+            .zip(LAW_COLOUR[Material::Sand as usize])
+        {
+            assert!(
+                (w - s * (1.0 - 0.8 * SAND_POROSITY)).abs() < 5e-4,
+                "{w} against {s}"
+            );
         }
         // Today's paint is the law colours of the weathered rock face and the moderate soil.
         assert_eq!(TODAY.rock, [0.198, 0.171, 0.142]);
@@ -489,11 +997,14 @@ mod tests {
             exposure,
             rock,
             cover,
+            plant,
+            form,
+            ..
         } = node_draw(land(Province::CrystallineBasement, whole(Material::Soil)))
         else {
             panic!("land");
         };
-        assert_eq!(exposure, 0.0);
+        assert_eq!((exposure, plant, form), (0.0, 0.0, 0));
         // The basement's rocks: granite half, slate (shale) and marble (limestone) a quarter each.
         assert_eq!(rock, [0.0, 0.5, 0.0, 0.25, 0.25]);
         assert_eq!(cover[Material::Soil.index()], 1.0);
@@ -531,7 +1042,10 @@ mod tests {
         for k in 0..3 {
             assert!((w.cover[k] - 0.5 * (young[k] + weathered[k])).abs() < 1e-12);
         }
-        assert_eq!((w.cover_kind, w.cover_share), (Material::SoilYoung, 0.5));
+        assert_eq!(
+            (w.cover_kind, w.cover_share),
+            (GroundKind::Material(Material::SoilYoung), 0.5)
+        );
         assert_eq!(w.exposure, 0.0);
         // The rock: the basement's mean, granite textured over half.
         assert_eq!((w.rock_kind, w.rock_share), (Material::Granite, 0.5));
@@ -544,13 +1058,90 @@ mod tests {
         assert_eq!(w.exposure, 1.0);
         assert_eq!(
             (w.cover_kind, w.cover_share),
-            (Material::Soil, 1.0),
+            (GroundKind::Material(Material::Soil), 1.0),
             "no cover: today's soil"
         );
         // Three quarters of the weight on the rock node, a quarter on the soil: the exposure three quarters.
         let w = texel_words(&[(0.75, Some(rock)), (0.25, Some(red))]);
         assert!((w.exposure - 0.75).abs() < 1e-12);
-        assert_eq!(w.cover_kind, Material::SoilWeathered);
+        assert_eq!(w.cover_kind, GroundKind::Material(Material::SoilWeathered));
+        // ★ THE PLANTS (ruling B220): a grassland node whose plants cover 0.6 of its soil-mantled ground beside a bare
+        // soil node — the grass a cover kind beside the young soil, the cover's colour the mix of their law colours.
+        let grown = NodeDraw::Land {
+            exposure: 0.0,
+            rock: [0.0, 0.5, 0.0, 0.25, 0.25],
+            cover: {
+                let mut c = [0.0; MATERIALS];
+                c[Material::SoilYoung.index()] = 1.0;
+                c
+            },
+            plant: 0.6,
+            form: LifeForm::Grass as u8,
+            soil_m: 0.0,
+            recharge: 0.0,
+        };
+        let w = texel_words(&[(0.5, Some(grown)), (0.5, Some(soil))]);
+        let grass = PLANT_LAW_COLOUR[LifeForm::Grass as usize];
+        assert_eq!(w.cover_kind, GroundKind::Material(Material::SoilYoung));
+        assert_eq!(w.cover_kind2, GroundKind::Plants(LifeForm::Grass));
+        assert!(
+            (w.cover_split - 0.7 / 1.0).abs() < 1e-12,
+            "{}",
+            w.cover_split
+        );
+        for k in 0..3 {
+            assert!((w.cover[k] - (0.7 * young[k] + 0.3 * grass[k])).abs() < 1e-12);
+        }
+        assert_eq!(
+            GroundKind::Plants(LifeForm::Grass).id(),
+            crate::ground_lattice::plant_kind(LifeForm::Grass) as u8
+        );
+        // Plants over more than the soil (a node of rock and plants): they take the soil whole, no more.
+        let rocky = NodeDraw::Land {
+            exposure: 0.8,
+            rock: [0.0, 0.5, 0.0, 0.25, 0.25],
+            cover: {
+                let mut c = [0.0; MATERIALS];
+                c[Material::Soil.index()] = 0.2;
+                c
+            },
+            plant: 0.5,
+            form: LifeForm::Conifer as u8,
+            soil_m: 0.0,
+            recharge: 0.0,
+        };
+        let w = texel_words(&[(1.0, Some(rocky))]);
+        assert_eq!(
+            (w.cover_kind, w.cover_split),
+            (GroundKind::Plants(LifeForm::Conifer), 1.0)
+        );
+        for (c, l) in w
+            .cover
+            .iter()
+            .zip(PLANT_LAW_COLOUR[LifeForm::Conifer as usize])
+        {
+            assert!((c - l).abs() < 1e-12);
+        }
+        // ★ THE MUD (ruling B221): a texel a quarter wet over a young soil beside the grassland node — the quarter of the soil
+        // the plants leave is mud, the plants keep theirs, the mean colour the three law colours' by their shares.
+        let w = texel_words_wet(&[(0.5, Some(grown)), (0.5, Some(soil))], 0.25);
+        assert_eq!(w.wet, 0.25);
+        let mud = MUD_LAW_COLOUR;
+        for k in 0..3 {
+            let want = 0.7 * 0.75 * young[k] + 0.7 * 0.25 * mud[k] + 0.3 * grass[k];
+            assert!((w.cover[k] - want).abs() < 1e-12, "{k}");
+        }
+        assert_eq!(w.cover_kind, GroundKind::Material(Material::SoilYoung));
+        assert_eq!(w.cover_kind2, GroundKind::Plants(LifeForm::Grass));
+        assert_eq!(pack(&w)[1][3], 64);
+        assert_eq!(GroundKind::Mud.id(), crate::ground_lattice::MUD_KIND as u8);
+        // A wet sand keeps its kind: no mud.
+        let sand = node_draw(land(Province::CrystallineBasement, whole(Material::Sand)));
+        let w = texel_words_wet(&[(1.0, Some(sand))], 1.0);
+        assert_eq!(
+            (w.cover_kind, w.cover_split),
+            (GroundKind::Material(Material::Sand), 1.0)
+        );
         // No land at all: today's paint.
         assert_eq!(texel_words(&[(1.0, Some(NodeDraw::Water))]), TODAY);
         assert_eq!(texel_words(&[]), TODAY);
@@ -566,18 +1157,36 @@ mod tests {
             123,
             "the law doc's sRGB byte for the rock face"
         );
-        let [a, b, c] = pack(&TODAY);
+        let [a, b, c, d] = pack(&TODAY);
+        assert_eq!(
+            d,
+            [
+                Material::WeatheredRockFace as u8,
+                255,
+                Material::Soil as u8,
+                255
+            ]
+        );
         assert_eq!(a, [130, 104, 77, 0]);
-        assert_eq!(b, [123, 115, 105, 255]);
+        // No plants on today's paint; the written flag over a half with the bare form.
+        assert_eq!(b, [123, 115, 105, 0]);
         assert_eq!(
             c,
             [
                 255,
                 Material::WeatheredRockFace as u8,
                 Material::Soil as u8,
-                255
+                128
             ]
         );
+        let grown = TexelWords {
+            plant: 0.5,
+            form: 5,
+            wet: 0.5,
+            ..TODAY
+        };
+        let [_, gb, gc, _] = pack(&grown);
+        assert_eq!((gb[3], gc[3]), (128, 133));
         let today = MaterialMap::today();
         assert_eq!(today.a.len(), MATERIAL_TEXELS * MATERIAL_TEXELS);
         assert!(today.c.iter().all(|t| *t == c));
@@ -613,12 +1222,22 @@ mod tests {
 
     /// The home moon's cache holding the tiles of its first face, every row of an artifact whose rows are `row`.
     fn moon_cache(realm: RealmId, row: vd_terrain::artifact::Row) -> ArtifactCache {
-        use vd_terrain::artifact::{ARTIFACT_VERSION, Artifact, DRY_M};
+        moon_cache_at(realm, row, vd_terrain::artifact::DRY_M, 0)
+    }
+
+    /// [`moon_cache`] with its sea at `sea_m` and a climate record of `wind_parts` parts announced (none landed).
+    fn moon_cache_at(
+        realm: RealmId,
+        row: vd_terrain::artifact::Row,
+        sea_m: i16,
+        wind_parts: u32,
+    ) -> ArtifactCache {
+        use vd_terrain::artifact::{ARTIFACT_VERSION, Artifact};
         use vd_wire::channels::BulkMsg;
         let artifact = Artifact {
             edge: 68,
             version: ARTIFACT_VERSION,
-            sea_m: DRY_M,
+            sea_m,
             rows: vec![row; 6 * 68 * 68],
             pyramid: Vec::new(),
             pyramid_water: Vec::new(),
@@ -634,11 +1253,11 @@ mod tests {
             digest: [5, 6],
             tiles_per_edge: 2,
             levels: 0,
-            sea_m: DRY_M,
+            sea_m,
             coast_parts: 0,
             low_m: -100,
             high_m: 100,
-            wind_parts: 0,
+            wind_parts,
         });
         for (tx, ty) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             rx.accept(BulkMsg::ArtifactTile {
@@ -682,9 +1301,46 @@ mod tests {
             SubstanceWords {
                 has_air: true,
                 age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                year_s: 31_557_600,
+                p_sea_pa: Some(101_325),
+                scale_height_m: Some(8_500),
             },
         );
         let map = material_map(&body, Some(&cache), realm, &book, footprint);
+        assert!(
+            !map.awaits_climate,
+            "a dry body carries no life to wait for"
+        );
+        // ★ A body with air and a sea whose climate record is still on its way (ruling B220): its pieces wait for it.
+        let wet = RealmId::Planet(7);
+        let wet_book = NodeBook::default();
+        wet_book.set_words(
+            wet,
+            SubstanceWords {
+                has_air: true,
+                age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                year_s: 31_557_600,
+                p_sea_pa: Some(101_325),
+                scale_height_m: Some(8_500),
+            },
+        );
+        let waiting = material_map(
+            &body,
+            Some(&moon_cache_at(wet, dry, 0, 1)),
+            wet,
+            &wet_book,
+            footprint,
+        );
+        assert!(waiting.awaits_climate);
+        // A head that announces no record: nothing to wait for (never built again for a record that will not come).
+        let none = material_map(
+            &body,
+            Some(&moon_cache_at(wet, dry, 0, 0)),
+            wet,
+            &wet_book,
+            footprint,
+        );
+        assert!(!none.awaits_climate);
         let rift = texel_words(&[(
             1.0,
             Some(node_draw(land(
@@ -710,6 +1366,9 @@ mod tests {
             SubstanceWords {
                 has_air: false,
                 age_yr: 1,
+                year_s: 31_557_600,
+                p_sea_pa: None,
+                scale_height_m: None,
             },
         );
         let moon = material_map(&body, Some(&cache), realm, &airless, footprint);
@@ -730,6 +1389,9 @@ mod tests {
         let words = SubstanceWords {
             has_air: false,
             age_yr: 1,
+            year_s: 31_557_600,
+            p_sea_pa: None,
+            scale_height_m: None,
         };
         book.set_words(realm, words);
         assert_eq!(book.words(realm), Some(words));

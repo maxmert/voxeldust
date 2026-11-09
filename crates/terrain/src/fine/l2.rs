@@ -280,7 +280,41 @@ pub fn solve_l2_with(
     key: super::l1::TileKey,
     rule: super::l1::OutletRule,
 ) -> Option<L2Tile> {
+    // ★ EACH POINT ERODES AS ITS OWN BED, THE HARD BEDS STAND AT THEIR OWN HOLD, AND THE ROCK LAW (rulings B202, B206, B211):
+    // the game's solve reads the bed at every point's height; a hard bed over a soft one in a flat-lying stack stands at
+    // Perne's slope under the rock mass's critical slope (`cliff_carve_design.md` §R.10); every link at its rock family's
+    // failure-cycle slope and every point under its family's envelope (`hylands_port_sources.md`).
+    let mut beds = super::refine::BedLaw::new(body, artifact.sea_m);
+    beds.rock_by_kind = true;
+    solve_l2_beds(body, lattice, artifact, book, key, rule, Some(&beds))
+}
+
+/// [`solve_l2_with`] with the beds stated: `None` erodes every point as its node's province (generator 28's 16 m form, the
+/// bench's "today").
+#[must_use]
+pub fn solve_l2_beds(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    book: &FineBook,
+    key: super::l1::TileKey,
+    rule: super::l1::OutletRule,
+    beds: Option<&super::refine::BedLaw>,
+) -> Option<L2Tile> {
     let d = l2_domain(body, lattice, artifact, book, key)?;
+    // Each point's province: its own 8 km node's row (the outcrop rule's lawful borders owed, C14).
+    let provinces: Vec<crate::strata::Province> =
+        d.s.cells
+            .iter()
+            .map(|c| {
+                let (ni, nj) = lattice.node_of_cell(L2_RUNG, c.i, c.j);
+                Face::from_index(c.face)
+                    .map(|face| lattice.index(face, ni, nj))
+                    .and_then(|node| artifact.rows.get(node as usize))
+                    .and_then(|row| crate::strata::Province::from_code(row.province))
+                    .unwrap_or(crate::strata::DEFAULT_PROVINCE)
+            })
+            .collect();
     let (h, passes, _) = steady(
         &d.s,
         d.f1.h.len(),
@@ -288,6 +322,7 @@ pub fn solve_l2_with(
         Gf::from_f64(STEADY_SETTLE_M),
         STEADY_BOUND,
         None,
+        beds.map(|b| (b, provinces.as_slice())),
     );
     // THE RASTER: the tile and half its buffer, cell centres at rung 4.
     let node4 = 1i32 << d.shift4;
@@ -360,16 +395,20 @@ pub fn solve_l2_with(
         for b in 0..rs {
             for a in 0..rs {
                 let k = b * rs + a;
-                if quarters[k] == i32::MIN || reach[k] == super::water::DRY || quarters[k] >= reach[k] {
+                if quarters[k] == i32::MIN
+                    || reach[k] == super::water::DRY
+                    || quarters[k] >= reach[k]
+                {
                     continue;
                 }
                 // The 128 m drawn ground at the cell: where it stands at or over that water, the finer detail may not
                 // carry the cell under it (its own crossing of the level, never the 128 m samples' blocks).
                 // Held at the coarser ground itself (never at the level, where a centimetre decides wet or dry).
-                let coarse = super::points::chart_cell(key.face, ri0 + a as i32, rj0 + b as i32, d.n4)
-                    .and_then(|c| drawn_at(&c))
-                    .map(quart)
-                    .filter(|&z| z >= reach[k]);
+                let coarse =
+                    super::points::chart_cell(key.face, ri0 + a as i32, rj0 + b as i32, d.n4)
+                        .and_then(|c| drawn_at(&c))
+                        .map(quart)
+                        .filter(|&z| z >= reach[k]);
                 if let Some(z) = coarse {
                     quarters[k] = z;
                 }

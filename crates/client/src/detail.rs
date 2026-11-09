@@ -112,7 +112,8 @@ impl DetailMap {
             + self.own.len()
             + self.material.a.len()
             + self.material.b.len()
-            + self.material.c.len())
+            + self.material.c.len()
+            + self.material.d.len())
     }
 }
 
@@ -311,6 +312,27 @@ pub fn detail_map(
     (face, rung, x, y): (Face, u8, i32, i32),
     start: FineGround,
 ) -> Option<DetailMap> {
+    detail_map_at(
+        body,
+        artifact,
+        (realm, book),
+        (face, rung, x, y),
+        start,
+        None,
+    )
+}
+
+/// [`detail_map`] at the sky's season's step `season` (ruling B221: the material words' wet ground,
+/// `crate::substance::material_map_at`).
+#[must_use]
+pub fn detail_map_at(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    (realm, book): (RealmId, &crate::substance::NodeBook),
+    (face, rung, x, y): (Face, u8, i32, i32),
+    start: FineGround,
+    season: Option<i64>,
+) -> Option<DetailMap> {
     let own_field = rung_field(body, artifact, rung)?;
     let own_points = patch(
         body,
@@ -327,7 +349,8 @@ pub fn detail_map(
         &own_points,
     );
     let own = level_texels(&own_points, OWN_TEXELS, &own_rivers);
-    let material = crate::substance::material_map(body, artifact, realm, book, (face, rung, x, y));
+    let material =
+        crate::substance::material_map_at(body, artifact, realm, book, (face, rung, x, y), season);
     let Some(finer) = rung.checked_sub(1) else {
         return Some(DetailMap {
             fine: spread_own(&own),
@@ -376,7 +399,16 @@ pub const DETAIL_CACHE_ENTRIES: usize = 64;
 
 /// The key of a footprint's map: the realm, the view it stood on (`chunks::GroundId`), the ground its fine level started
 /// on, the face, rung and column.
-type DetailId = (RealmId, crate::chunks::GroundId, u8, u8, u8, i32, i32);
+type DetailId = (
+    RealmId,
+    crate::chunks::GroundId,
+    u8,
+    u8,
+    u8,
+    i32,
+    i32,
+    Option<i64>,
+);
 
 /// The maps held, and their ids oldest first.
 type DetailStore = (BTreeMap<DetailId, Arc<DetailMap>>, VecDeque<DetailId>);
@@ -392,15 +424,15 @@ pub struct DetailCache {
 }
 
 impl DetailCache {
-    /// The map of `key`'s footprint on `artifact` from the ground `start`, from the cache or built now; `None` where
-    /// [`detail_map`] gives none.
+    /// The map of `key`'s footprint on `artifact` from the ground `start` at the sky's season's step `season` (ruling
+    /// B221), from the cache or built now; `None` where [`detail_map_at`] gives none.
     pub fn map(
         &self,
         realm: RealmId,
         body: &BodyDefinition,
         artifact: Option<&ArtifactCache>,
         key: ChunkKey,
-        start: FineGround,
+        (start, season): (FineGround, Option<i64>),
     ) -> Option<Arc<DetailMap>> {
         let id = (
             realm,
@@ -410,16 +442,18 @@ impl DetailCache {
             key.rung,
             key.x,
             key.y,
+            season,
         );
         if let Some(m) = self.lock().0.get(&id) {
             return Some(Arc::clone(m));
         }
-        let map = Arc::new(detail_map(
+        let map = Arc::new(detail_map_at(
             body,
             artifact,
             (realm, &self.nodes),
             (key.face, key.rung, key.x, key.y),
             start,
+            season,
         )?);
         let mut store = self.lock();
         if store.0.insert(id, Arc::clone(&map)).is_none() {
@@ -652,7 +686,7 @@ mod tests {
             z: 0,
         };
         let first = cache
-            .map(realm, &body, None, key, FineGround::Whole)
+            .map(realm, &body, None, key, (FineGround::Whole, None))
             .expect("a map");
         let stacked = cache
             .map(
@@ -660,20 +694,20 @@ mod tests {
                 &body,
                 None,
                 ChunkKey { z: 1, ..key },
-                FineGround::Whole,
+                (FineGround::Whole, None),
             )
             .expect("a map");
         assert!(Arc::ptr_eq(&first, &stacked));
         let material = crate::substance::MATERIAL_TEXELS * crate::substance::MATERIAL_TEXELS;
         assert_eq!(
             first.bytes(),
-            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS + 3 * material)
+            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS + 4 * material)
         );
         // No artifact: today's paint on every material texel.
         assert_eq!(first.material, crate::substance::MaterialMap::today());
         cache.forget(realm);
         let again = cache
-            .map(realm, &body, None, key, FineGround::Whole)
+            .map(realm, &body, None, key, (FineGround::Whole, None))
             .expect("a map");
         assert!(!Arc::ptr_eq(&first, &again));
         assert_eq!(*first, *again);

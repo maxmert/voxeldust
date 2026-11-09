@@ -858,7 +858,15 @@ pub fn level_fill(heights: &[(i32, u64)], volume: u128, spill: i32) -> i32 {
 /// logarithm and exponential ([`Gf::powf`]).
 #[must_use]
 pub fn joint_root(x0: Gf, c: Gf, length: Gf, n: Gf, tolerance: Gf) -> Gf {
-    let mut x = x0;
+    joint_root_from(x0, x0, c, length, n, tolerance)
+}
+
+/// [`joint_root`] by Newton from `start`, which must stand at or over the root (so the steps still fall to it from above):
+/// the fine transient starts from the lesser of `x₀` and `L·(x₀/c)^(1/n)`, where the erosion term alone reaches `x₀` (B215
+/// step 4: from `x₀` a large `c` takes many steps down the power's flank).
+#[must_use]
+pub fn joint_root_from(x0: Gf, start: Gf, c: Gf, length: Gf, n: Gf, tolerance: Gf) -> Gf {
+    let mut x = start;
     for _ in 0..JOINT_NEWTON {
         let s = x / length;
         let sn = s.powf(n);

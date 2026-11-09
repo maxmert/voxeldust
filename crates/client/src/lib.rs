@@ -36,6 +36,7 @@ pub mod render_snapshot;
 pub mod season;
 pub mod sky;
 pub mod skyline;
+pub mod stamps;
 pub mod stand_in;
 pub mod star_sky;
 pub mod substance;
@@ -48,6 +49,7 @@ pub mod tuning;
 pub mod view;
 pub mod waves;
 pub mod weather_book;
+pub mod wet;
 
 /// Universe ticks as f64 for the continuous render cursor. Exact for any realistic
 /// runtime (a 20 Hz universe reaches 2^53 ticks only after ~14 million years), and

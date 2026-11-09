@@ -39,6 +39,9 @@ use vd_terrain::chunk::{CHUNK_EDGE, ChunkKey};
 
 /// The base-map slots held.
 pub(crate) const SLOTS: u32 = 16;
+/// ★ A BASE SAMPLE NO RAY MET ON A MAP THAT MET NO GROUND AT ALL (`vd_client::relief::fill_missing` stands every other
+/// one under the water): the shader cuts the relief's points over it (`ladder_fade.wesl`'s `RELIEF_MISSING`).
+pub(crate) const MISSING: f32 = 1.0e30;
 /// The nodes a frame may draw.
 pub(crate) const MAX_NODES: u32 = 4096;
 /// A piece's cells along a side.
@@ -122,8 +125,8 @@ pub(crate) struct ReliefState {
     asks: u64,
     /// Each ground layer's relief and real size (the sidecar's), by layer.
     layers: Vec<(Option<LayerRelief>, f64)>,
-    /// Each material's layer (`vd_client::ground_lattice::kind_layers`).
-    material_layers: [Option<u32>; vd_terrain::substance::MATERIALS],
+    /// Each kind's layer (`vd_client::ground_lattice::kind_layers`).
+    material_layers: [Option<u32>; vd_client::ground_lattice::KINDS],
     columns: BTreeMap<Column, ColumnState>,
     /// Each ready column's grid, held on the CPU for its nodes' bounds.
     grids: BTreeMap<Column, Arc<Vec<[f32; 6]>>>,
@@ -192,7 +195,7 @@ impl Default for ReliefState {
             asked: BTreeMap::new(),
             asks: 0,
             layers: Vec::new(),
-            material_layers: [None; vd_terrain::substance::MATERIALS],
+            material_layers: [None; vd_client::ground_lattice::KINDS],
             columns: BTreeMap::new(),
             grids: BTreeMap::new(),
             slots: vec![None; SLOTS as usize],
@@ -282,7 +285,7 @@ impl ReliefState {
 
     /// The layers a column's materials draw, each with its real size.
     fn column_layers(&self, materials: u32) -> Vec<(&LayerRelief, f64)> {
-        (0..vd_terrain::substance::MATERIALS)
+        (0..vd_client::ground_lattice::KINDS)
             .filter(|m| materials & (1 << m) != 0)
             .filter_map(|m| self.material_layers[m])
             .collect::<BTreeSet<u32>>()
@@ -643,8 +646,9 @@ impl ReliefState {
         queue.write_buffer(buffer, 16 * grid_at(slot), &grid);
         let mut heights: Vec<u8> = Vec::with_capacity(HEIGHT_VEC4S as usize * 16);
         for h in &done.map.heights {
-            // A sample no ray met reads its reference: the relief there is the base's own plane, never a hole.
-            let h = if h.is_finite() { *h } else { 0.0 };
+            // ★ A sample no ray met on a map that met no ground at all (elsewhere it stands under the water,
+            // `vd_client::relief::fill_missing`) reads [`MISSING`]: the shader cuts the relief there (`relief_base`).
+            let h = if h.is_finite() { *h } else { MISSING };
             heights.extend_from_slice(&h.to_le_bytes());
         }
         queue.write_buffer(buffer, 16 * heights_at(slot), &heights);

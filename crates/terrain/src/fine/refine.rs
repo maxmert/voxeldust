@@ -399,13 +399,415 @@ pub(crate) fn setup(
     })
 }
 
+/// ★ THE CLIFF LAW (rulings B191, B192; Culmann 1866 as Schmidt & Montgomery 1995 read it, Science 270:617,
+/// doi:10.1126/science.270.5236.617): a slope of height `H` stands at most at the angle `β` whose critical height
+/// `H_c(β) = 4c·sin β·cos φ / (ρg[1 − cos(β − φ)])` is `H` — `c` and `φ` the ROCK MASS's (back-calculated from Earth's
+/// landscapes, a named calibration: no law turns intact strength into a rock mass's, `cliff_law_sources.md`), `ρ` its
+/// density, `g` the body's own. Written in the slope's tangent `t` (`sin β = t/√(1 + t²)`, `cos β = 1/√(1 + t²)`), so the
+/// fence needs roots alone; each height's tangent solved once by bisection into a table read by its logarithm. Under
+/// `H_c(90°)` a wall stands vertical: the law bounds nothing there. The 16 m solve's hard beds read it (B206, [`BedLaw::hold`]).
+pub struct CliffLaw {
+    /// Rising heights' logarithms (metres) and each one's steepest tangent.
+    table: Vec<(Gf, Gf)>,
+    /// The tallest wall the rock mass holds vertical, `H_c(90°)`, metres.
+    pub vertical_m: Gf,
+    /// ★ THE RISE OVER A RUN (B207, B209): rising `(run, height)` pairs — the tallest planar slope a horizontal run
+    /// holds, `H` where `H / tan β_c(H)` is the run (a run of nought holds the vertical wall).
+    rise: Vec<(Gf, Gf)>,
+    /// The rock mass's friction's sine and cosine.
+    friction: (Gf, Gf),
+}
+
+/// The tangent of the mean of two angles in `[0°, 90°]` given by their tangents (a word past 10⁶ reads as vertical): the
+/// bisector of their unit vectors (roots only, no sine under the fence).
+fn mean_angle_tan(ta: Gf, tb: Gf) -> Gf {
+    let unit = |t: Gf| -> (Gf, Gf) {
+        if t > Gf::from_f64(1.0e6) {
+            return (Gf::ZERO, Gf::ONE);
+        }
+        let r = (Gf::ONE + t * t).sqrt();
+        (Gf::ONE / r, t / r)
+    };
+    let ((ax, ay), (bx, by)) = (unit(ta), unit(tb));
+    let (x, y) = (ax + bx, ay + by);
+    if x <= Gf::from_f64(1.0e-9) {
+        Gf::from_f64(1.0e6)
+    } else {
+        y / x
+    }
+}
+
+/// The cliff law's table: its entries, and the tallest slope it holds (past it the rock mass stands at its friction).
+const CLIFF_ENTRIES: usize = 256;
+const CLIFF_TOP_M: f64 = 100_000.0;
+/// The bisection's halvings (the tangent to the fence's precision).
+const CLIFF_HALVINGS: usize = 60;
+
+/// ★ THE ROCK MASS (B206): Chuckanut's sedimentary envelope (Schmidt & Montgomery 1995: c 150 kPa, φ 21°, γ 25 kN/m³ on
+/// Earth's 9.81 m/s²), a NAMED EARTH CALIBRATION read for every flat-lying hard bed until a law turns a rock's strength into
+/// its rock mass's (none found, `cliff_law_sources.md`) — MARKED, registered in DEFERRED.
+const ROCK_MASS_COHESION_PA: f64 = 150.0e3;
+/// Its friction angle's sine and cosine (21°; the fence has no sine).
+const ROCK_MASS_SIN_PHI: f64 = 0.358_367_950;
+const ROCK_MASS_COS_PHI: f64 = 0.933_580_426;
+/// Its density, kg/m³: the envelope's unit weight over the gravity it was weighed in (25 kN/m³ / 9.81 m/s²).
+const ROCK_MASS_DENSITY_KG_M3: f64 = 25.0e3 / 9.81;
+
+impl CliffLaw {
+    /// The law for a rock mass of cohesion `c_pa` and friction `sin φ`, `cos φ` (stated, the fence has no sine), density
+    /// `rho_kg_m3`, on a body of gravity `g_m_s2`.
+    #[must_use]
+    pub fn new(c_pa: f64, sin_phi: f64, cos_phi: f64, rho_kg_m3: f64, g_m_s2: f64) -> CliffLaw {
+        let weight = Gf::from_f64(rho_kg_m3) * Gf::from_f64(g_m_s2);
+        CliffLaw::with_weight(
+            Gf::from_f64(c_pa),
+            Gf::from_f64(sin_phi),
+            Gf::from_f64(cos_phi),
+            weight,
+        )
+    }
+
+    /// ★ THE ROCK MASS's law (B206) on a body of gravity `gravity_mm_s2` (the charter's whole word).
+    #[must_use]
+    pub fn of_rock_mass(gravity_mm_s2: u32) -> CliffLaw {
+        let g = Gf::from_i64(i64::from(gravity_mm_s2)) / Gf::from_i64(1_000);
+        CliffLaw::with_weight(
+            Gf::from_f64(ROCK_MASS_COHESION_PA),
+            Gf::from_f64(ROCK_MASS_SIN_PHI),
+            Gf::from_f64(ROCK_MASS_COS_PHI),
+            Gf::from_f64(ROCK_MASS_DENSITY_KG_M3) * g,
+        )
+    }
+
+    /// The law for cohesion `c`, friction `sp`, `cp` and unit weight `weight` (N/m³).
+    fn with_weight(c: Gf, sp: Gf, cp: Gf, weight: Gf) -> CliffLaw {
+        let four = Gf::from_f64(4.0);
+        let critical = |t: Gf| -> Gf {
+            let r = (Gf::ONE + t * t).sqrt();
+            let (s, co) = (t / r, Gf::ONE / r);
+            let gap = Gf::ONE - (co * cp + s * sp);
+            if gap <= Gf::ZERO {
+                Gf::from_f64(f64::MAX)
+            } else {
+                four * c * s * cp / (weight * gap)
+            }
+        };
+        let vertical_m = four * c * cp / (weight * (Gf::ONE - sp));
+        let (lo0, hi0) = (sp / cp, Gf::from_f64(1.0e6));
+        let (ln_lo, ln_hi) = (vertical_m.ln(), Gf::from_f64(CLIFF_TOP_M).ln());
+        let table = (0..CLIFF_ENTRIES)
+            .map(|k| {
+                let ln_h = ln_lo
+                    + (ln_hi - ln_lo) * Gf::from_i64(k as i64)
+                        / Gf::from_i64((CLIFF_ENTRIES - 1) as i64);
+                let h = ln_h.exp();
+                let (mut lo, mut hi) = (lo0, hi0);
+                for _ in 0..CLIFF_HALVINGS {
+                    let mid = (lo + hi) * Gf::HALF;
+                    // A slope at `mid` stands taller than `h`: it may be steeper.
+                    if critical(mid) > h {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                (ln_h, lo)
+            })
+            .collect::<Vec<(Gf, Gf)>>();
+        let rise = table
+            .iter()
+            .map(|&(ln_h, t)| {
+                let h = ln_h.exp();
+                (h / t, h)
+            })
+            .collect();
+        CliffLaw {
+            table,
+            vertical_m,
+            rise,
+            friction: (sp, cp),
+        }
+    }
+
+    /// ★ THE MEAN SLOPE OF HYLANDS' FAILURE CYCLE (B209, B211; the port note's construction, unpublished — a NAMED construction): a slope `h`
+    /// tall steepens to Culmann's `β_c`, fails to its failure plane `(β_c + φ)/2`, and steepens again — its mean over the
+    /// cycle `(3β_c + φ)/4`, as a tangent.
+    #[must_use]
+    pub fn cycle_tan(&self, h_m: Gf) -> Gf {
+        let tan_phi = self.friction.0 / self.friction.1;
+        let beta = self.tan_at(h_m);
+        mean_angle_tan(mean_angle_tan(beta, tan_phi), beta)
+    }
+
+    /// ★ THE RISE's TANGENT LINES (B209, B211): `k` lines `a + b·run` touching [`CliffLaw::rise_over`] at runs spread by
+    /// their logarithm from the vertical wall's to the table's end — the concave rise is their lower envelope.
+    #[must_use]
+    pub fn envelope_lines(&self, k: usize) -> Vec<(Gf, Gf)> {
+        let n = self.rise.len();
+        (0..k)
+            .map(|i| {
+                let j = (1 + (i * (n - 3)).div_euclid((k - 1).max(1))).min(n - 2);
+                let ((r0, h0), (r1, h1), (r2, h2)) =
+                    (self.rise[j - 1], self.rise[j], self.rise[j + 1]);
+                let b = (h2 - h0) / (r2 - r0).greater(Gf::from_f64(1.0e-6));
+                (h1 - b * r1, b)
+            })
+            .collect()
+    }
+
+    /// ★ THE TALLEST SLOPE OVER A RUN (B207, B209): the height a planar slope of horizontal run `run_m` stands to —
+    /// Culmann's bound on the whole slope from its foot, never a link's; the vertical wall's height at a run of nought, the
+    /// table's top tangent past its end.
+    #[must_use]
+    pub fn rise_over(&self, run_m: Gf) -> Gf {
+        let n = self.rise.len();
+        if run_m <= self.rise[0].0 {
+            return self.rise[0].1;
+        }
+        if run_m >= self.rise[n - 1].0 {
+            return self.rise[n - 1].1 * run_m / self.rise[n - 1].0;
+        }
+        let k = self.rise.partition_point(|&(r, _)| r <= run_m);
+        let ((r0, h0), (r1, h1)) = (self.rise[k - 1], self.rise[k]);
+        h0 + (h1 - h0) * (run_m - r0) / (r1 - r0)
+    }
+
+    /// The steepest tangent a slope `h_m` tall stands at; unbounded under the vertical wall's height.
+    #[must_use]
+    pub fn tan_at(&self, h_m: Gf) -> Gf {
+        if h_m <= self.vertical_m {
+            return Gf::from_f64(f64::MAX);
+        }
+        let x = h_m.ln();
+        let k = self.table.partition_point(|&(l, _)| l <= x);
+        if k >= self.table.len() {
+            return self.table[self.table.len() - 1].1;
+        }
+        let ((l0, t0), (l1, t1)) = (self.table[k - 1], self.table[k]);
+        t0 + (t1 - t0) * (x - l0) / (l1 - l0)
+    }
+}
+
+/// ★ THE BEDS' OWN ERODIBILITY AND THE HARD BEDS' OWN HOLD (rulings B194, B202, B206; Sklar & Dietrich 2001's `K ∝ T⁻²`,
+/// Perne et al. 2017's continuity across horizontal beds, Culmann's critical height): each point erodes as the rock of the bed
+/// at its own height — the generator's beds (`vd_recipe::terrace::bed_of` on the body's datum and spacing, each bed's rock by
+/// `bed_hardness` and `bed_pick` from the province's four), its erodibility `(T_shale / T)²` of the solve's reference — and a
+/// bed stronger than the bed under it, in a flat-lying stack, stands at its own slope: Perne's `(K_under / K)^(1/(n − 1))`
+/// times the soft bed's threshold slope, at most the rock mass's critical slope at the bed's thickness ([`CliffLaw`] on the
+/// body's own gravity) — a rock escarpment the drainage carves, 45–65° by the law (B206).
+pub struct BedLaw {
+    datum: vd_recipe::gi::Gi,
+    spacing_recip: vd_recipe::gi::Gi,
+    datum_steps: i64,
+    spacing_steps: i64,
+    seed: u64,
+    sea_steps: i64,
+    /// The rock mass's critical slopes on the body's gravity ([`CliffLaw::of_rock_mass`]).
+    rock: CliffLaw,
+    /// ★ THE ROCK FAMILIES' laws (B207, B210): weak, sedimentary and crystalline ([`ROCK_FAMILIES`]).
+    families: [CliffLaw; 3],
+    /// ★ THE ENVELOPE's tangent lines by family (B209; [`CliffLaw::envelope_lines`]).
+    envelopes: [Vec<(Gf, Gf)>; 3],
+    /// ★ THE ROCK LAW (B211, the game's 16 m solve): each link held at its rock family's failure-cycle slope for its hillslope
+    /// ([`BedLaw::cycle_hold`]) and every point under its family's envelope ([`rock_envelope`]); off, the B206 form.
+    pub rock_by_kind: bool,
+}
+
+/// ★ THE ROCK FAMILIES (B207, B210; `docs/investigation/2026-11-07/rock_mass_strength_sources.md` §7): each
+/// family's Earth landscape envelope `(c Pa, sin φ, cos φ, γ N/m³)` read by Culmann on the body's gravity — W, the weak and
+/// fissile (Santa Cruz, Schmidt & Montgomery 1995), F, the sedimentary and foliated (Chuckanut, the same), B, the crystalline
+/// (Wolong granite and diorite, Wang, Liu & Sun 2021). Named Earth calibrations; the fracture state has no law.
+const ROCK_FAMILIES: [(f64, f64, f64, f64); 3] = [
+    (60.0e3, 0.342_020_143, 0.939_692_621, 20.0e3),
+    (150.0e3, 0.358_367_950, 0.933_580_426, 25.0e3),
+    (270.0e3, 0.390_731_128, 0.920_504_853, 26.25e3),
+];
+
+/// The tangent lines the rock's envelope is drawn with (B209): within about 1 % of the rise curve.
+const ENVELOPE_LINES: usize = 12;
+
+/// A rock's family (an index into [`ROCK_FAMILIES`]): shale and salt weak, sandstone, limestone and slate sedimentary,
+/// the rest crystalline.
+fn rock_family(rock: crate::strata::Stratum) -> usize {
+    use crate::strata::Stratum;
+    match rock {
+        Stratum::Shale | Stratum::Salt => 0,
+        Stratum::Sandstone | Stratum::Limestone | Stratum::Slate => 1,
+        _ => 2,
+    }
+}
+
+impl BedLaw {
+    /// The beds of `body` with its sea at `sea_m` (the artifact's, metres over the ladder radius); each read names its
+    /// point's province (its node's row), whose four rocks the beds are drawn from.
+    #[must_use]
+    pub fn new(body: &crate::BodyDefinition, sea_m: i16) -> BedLaw {
+        let t = body.terrace_at(0);
+        // Each family's unit weight over the gravity it was weighed in (Earth's 9.81 m/s²) is its density; on the body's own.
+        let g = Gf::from_i64(i64::from(body.facts.gravity_mm_s2)) / Gf::from_i64(1_000);
+        let families: [CliffLaw; 3] = ROCK_FAMILIES.map(|(c, sp, cp, gamma)| {
+            CliffLaw::with_weight(
+                Gf::from_f64(c),
+                Gf::from_f64(sp),
+                Gf::from_f64(cp),
+                Gf::from_f64(gamma / 9.81) * g,
+            )
+        });
+        BedLaw {
+            datum: t.datum,
+            spacing_recip: t.spacing_recip,
+            datum_steps: t.datum.raw() >> LENGTH_BITS,
+            spacing_steps: t.spacing.raw(),
+            seed: t.hardness_seed.raw() as u64,
+            sea_steps: body.radius_steps.raw() + i64::from(sea_m) * STEPS_PER_M,
+            rock: CliffLaw::of_rock_mass(body.facts.gravity_mm_s2),
+            envelopes: families
+                .each_ref()
+                .map(|f| f.envelope_lines(ENVELOPE_LINES)),
+            families,
+            rock_by_kind: false,
+        }
+    }
+
+    /// A bed's erodibility over the reference's, `(T_shale / T)²`, by its index, in `province`.
+    fn erodibility(&self, bed: vd_recipe::gi::Gi, province: crate::strata::Province) -> Gf {
+        let rock = self.rock(bed, province);
+        let reference = Gf::from_i64(i64::from(crate::strata::tensile_strength_mpa(
+            crate::strata::Stratum::Shale,
+        )));
+        let ratio = reference / Gf::from_i64(i64::from(crate::strata::tensile_strength_mpa(rock)));
+        ratio * ratio
+    }
+
+    /// A bed's rock by its index, in `province`.
+    fn rock(
+        &self,
+        bed: vd_recipe::gi::Gi,
+        province: crate::strata::Province,
+    ) -> crate::strata::Stratum {
+        let hard = vd_recipe::terrace::bed_hardness(self.seed, bed) > vd_recipe::gi::Gi::ZERO;
+        let pick = vd_recipe::terrace::bed_pick(self.seed, bed).raw() as usize;
+        province.rocks()[2 * usize::from(hard) + pick]
+    }
+
+    /// The rock family of the bed at `h` in `province` (an index into the families).
+    #[must_use]
+    pub fn family_at(&self, h: Gf, province: crate::strata::Province) -> usize {
+        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
+        let bed = vd_recipe::terrace::bed_of(
+            self.datum,
+            self.spacing_recip,
+            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
+        );
+        rock_family(self.rock(bed, province))
+    }
+
+    /// ★ THE ROCK'S HOLD OVER A LINK (B209, B211): its family's [`CliffLaw::cycle_tan`] for a hillslope `relief` tall.
+    #[must_use]
+    pub fn cycle_hold(&self, h: Gf, province: crate::strata::Province, relief: Gf) -> Gf {
+        self.families[self.family_at(h, province)].cycle_tan(relief)
+    }
+
+    /// ★ THE LAYER at a height `h` over the sea (the contour bands, B195): its erodibility and the bed under it's, over the
+    /// reference's, and its base and top over the sea in metres — `(k, k_under, base, top)`.
+    #[must_use]
+    pub fn layer(&self, h: Gf, province: crate::strata::Province) -> (Gf, Gf, Gf, Gf) {
+        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
+        let bed = vd_recipe::terrace::bed_of(
+            self.datum,
+            self.spacing_recip,
+            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
+        );
+        let under = vd_recipe::gi::Gi::new(bed.raw() - 1);
+        let at = |b: i64| {
+            Gf::from_i64(self.datum_steps + b * self.spacing_steps - self.sea_steps)
+                / Gf::from_i64(STEPS_PER_M)
+        };
+        (
+            self.erodibility(bed, province),
+            self.erodibility(under, province),
+            at(bed.raw()),
+            at(bed.raw() + 1),
+        )
+    }
+
+    /// ★ THE ERODIBILITY a point at `h` over the sea erodes with in `province` (rulings B194, B202): its bed's rock's
+    /// `(T_shale / T)²` over the solve's reference.
+    #[must_use]
+    pub fn erodibility_at(&self, h: Gf, province: crate::strata::Province) -> Gf {
+        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
+        let bed = vd_recipe::terrace::bed_of(
+            self.datum,
+            self.spacing_recip,
+            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
+        );
+        self.erodibility(bed, province)
+    }
+
+    /// ★ THE HOLD of a point at `h` over the sea in `province` (B206): the threshold `tan`, or — in a bed stronger than the bed
+    /// under it, in a flat-lying stack (the shelf, the deep sediment: Perne's law is a horizontal stack's; the basement is
+    /// massive, the folded belt dips) — Perne's `(K_under / K)^(1/(n − 1))·tan`, at most the rock mass's critical slope at the
+    /// bed's thickness.
+    #[must_use]
+    pub fn hold(&self, h: Gf, province: crate::strata::Province, tan: Gf) -> Gf {
+        let flat = matches!(
+            province,
+            crate::strata::Province::FlatShelf | crate::strata::Province::DeepSediment
+        );
+        let (k, k_under, base, top) = self.layer(h, province);
+        if !flat || k >= k_under {
+            return tan;
+        }
+        (tan * (k_under / k).powf_fine(Gf::from_f64(1.0 / (JOINT_N - 1.0))))
+            .lesser(self.rock.tan_at(top - base))
+    }
+}
+
+/// ★ EACH POINT'S HILLSLOPE RELIEF (B209, B211; Schmidt & Montgomery 1995's ridge-to-valley relief): a point's
+/// hillslope runs down its receivers to its FOOT, the first point its river law grades at the threshold `tan` or gentler (an
+/// outlet, a point with no receiver); the relief is the highest point draining to that foot less the foot, on the heights `h`.
+fn hillslope_relief(
+    s: &Setup,
+    t: &super::tree::Tree,
+    q: &[Gf],
+    h: &[Gf],
+    tan: Gf,
+    law: &BedLaw,
+    provinces: &[crate::strata::Province],
+) -> Vec<Gf> {
+    let n = h.len();
+    let mut foot = vec![u32::MAX; n];
+    for &c in &t.order {
+        let c = c as usize;
+        let r = t.recv[c];
+        let k = law.erodibility_at(h[c], provinces[c]);
+        let fluvial = s.outlet[c] || r == NONE || river_slope(s.rate[c] / k, q[c]) <= tan;
+        foot[c] = if fluvial { c as u32 } else { foot[r as usize] };
+    }
+    let mut top = h.to_vec();
+    for c in 0..n {
+        let f = foot[c];
+        if f != u32::MAX {
+            top[f as usize] = top[f as usize].greater(h[c]);
+        }
+    }
+    (0..n)
+        .map(|c| match foot[c] {
+            u32::MAX => Gf::ZERO,
+            f => top[f as usize] - h[f as usize],
+        })
+        .collect()
+}
+
 /// ★ THE STEADY FORM, the 128 m level's own law (ruling B97): each pass builds the drainage from the last pass's heights
 /// (the first from the drawn coarser ground), brings each point the water its tree carries, and stands each point over
 /// its receiver by the joint law's slope for its rate and that water, never steeper than `tan`; from the second pass each
 /// point moves HALF way to that form (the 128 m level's half step, B92). The passes stop when no coarser cell's mean
 /// (over its `ncell` coarser points) moves more than `settle` metres, within `bound`. With a `soil` law each point takes
 /// the gentler of the river law's slope and the soil law's (its area drained per unit of contour: the area through it
-/// over the square root of its own). Returns the heights, the passes and how many points the soil law set in the last.
+/// over the square root of its own). With `beds` each point erodes as its bed's rock and stands at most at its bed's own
+/// hold ([`BedLaw::hold`], B206) — the soil law is not read there. Returns the heights, the passes and how many points the
+/// soil law set in the last.
 pub(crate) fn steady(
     s: &Setup,
     ncell: usize,
@@ -413,6 +815,7 @@ pub(crate) fn steady(
     settle: Gf,
     bound: usize,
     soil: Option<&SoilLaw>,
+    beds: Option<(&BedLaw, &[crate::strata::Province])>,
 ) -> (Vec<Gf>, usize, usize) {
     let cell_means = |h: &[Gf]| -> Vec<Gf> {
         let (mut sum, mut area) = (vec![Gf::ZERO; ncell], vec![Gf::ZERO; ncell]);
@@ -434,6 +837,18 @@ pub(crate) fn steady(
     };
     let mut h = s.base.clone();
     let mut last = cell_means(&h);
+    // ★ THE ROCK LAW (B209, B211): each point's hold over a link, the mean slope of HyLands' failure cycle `(3β_c + φ)/4` for
+    // the hillslope's relief read ONCE on the drawn coarser ground (never on the solve's own moving heights: no feedback).
+    let cycle_cap: Option<Vec<Gf>> =
+        beds.filter(|(law, _)| law.rock_by_kind)
+            .map(|(law, provinces)| {
+                let t0 = tree(&h, &s.outlet, &s.graph, &s.geom.len);
+                let q0 = accumulate(&t0, &s.water);
+                let relief = hillslope_relief(s, &t0, &q0, &h, tan, law, provinces);
+                (0..h.len())
+                    .map(|c| law.cycle_hold(h[c], provinces[c], relief[c]))
+                    .collect()
+            });
     let mut passes = 0usize;
     let mut on_soil = 0usize;
     for pass in 1..=bound {
@@ -441,6 +856,7 @@ pub(crate) fn steady(
         on_soil = 0;
         let t = tree(&h, &s.outlet, &s.graph, &s.geom.len);
         let q = accumulate(&t, &s.water);
+        // ★ THE CLIFF LAW (bench, B192): each point's bound by its hillslope's height on the last pass's heights.
         let per_width: Option<Vec<Gf>> = soil.map(|_| {
             accumulate(&t, &s.geom.area)
                 .iter()
@@ -453,6 +869,23 @@ pub(crate) fn steady(
             let r = t.recv[c];
             if s.outlet[c] || r == NONE {
                 h[c] = s.base[c];
+                continue;
+            }
+            // ★ THE BEDS (B202, B206): the point erodes as its bed at its last height, held at its bed's own hold.
+            if let Some((law, provinces)) = beds {
+                let province = provinces[c];
+                let k = law.erodibility_at(h[c], province);
+                let mut cap = law.hold(h[c], province, tan);
+                if let Some(cycle) = &cycle_cap {
+                    cap = cap.greater(cycle[c]);
+                }
+                let slope = river_slope(s.rate[c] / k, q[c]).lesser(cap);
+                let full = h[r as usize] + slope * t.link[c];
+                h[c] = if pass == 1 {
+                    full
+                } else {
+                    (h[c] + full) * Gf::HALF
+                };
                 continue;
             }
             let mut slope = river_slope(s.rate[c], q[c]).lesser(tan);
@@ -481,7 +914,123 @@ pub(crate) fn steady(
             break;
         }
     }
+    // ★ THE ROCK LAW (B209, B211): HyLands' certain-failure boundary between any two points, ONCE on the settled ground.
+    // MEASURED (2026-11-07, stand 8791739): read every eight passes it never settled — each sweep cut the slopes the passes
+    // between had rebuilt over it, 60–600 m at the coarser cells' means, whatever the passes; read once at the end the
+    // passes settle as today's ground does, and a tile costs 18 s against 9 s today's.
+    if cycle_cap.is_some()
+        && let Some((law, provinces)) = beds
+    {
+        rock_envelope(s, &mut h, law, provinces);
+    }
     (h, passes, on_soil)
+}
+
+/// ★ THE ROCK'S ENVELOPE (B209, B211; `docs/investigation/2026-11-07/hylands_port_sources.md`, HyLands' certain-failure
+/// boundary read between any two points): on the settled ground every point stands at most `min_q [z(q) + R(d(p, q))]`,
+/// `R` the tallest slope its rock family holds over a run (Culmann, [`CliffLaw::rise_over`]), each point's family read once
+/// on the settled ground. Read in rounds ([`envelope_on`]) until a round lowers nothing: a point a weaker family lowered
+/// is a lower foot for a stronger family's points beside it.
+fn rock_envelope(s: &Setup, h: &mut [Gf], law: &BedLaw, provinces: &[crate::strata::Province]) {
+    let family: Vec<usize> = (0..h.len())
+        .map(|c| law.family_at(h[c], provinces[c]))
+        .collect();
+    envelope_on(&s.graph, &s.geom.len, &s.outlet, h, &family, &law.envelopes);
+}
+
+/// [`rock_envelope`] on a graph: each point of family `f` under `envelopes[f]`'s lines, the families weakest first and
+/// each lowering its points before the next reads them, in rounds until one lowers nothing; an outlet never moves. `R` is
+/// concave, so it is the lower envelope of its tangent lines `a_k + b_k·d`, and each line is ONE multi-source walk over
+/// the graph (every point a source at its own height, each link costing `b_k` times its length). A family's first walk
+/// starts from the points that lower a neighbour (a walk from any other point is never the shortest), each later one from
+/// the points lowered since that family last read the ground (no other point's reach has changed). A point reads the
+/// others through its neighbours, never its own height. Returns the rounds.
+fn envelope_on(
+    graph: &Graph,
+    len: &[Gf],
+    outlet: &[bool],
+    h: &mut [Gf],
+    family: &[usize],
+    envelopes: &[Vec<(Gf, Gf)>; 3],
+) -> usize {
+    let n = h.len();
+    let mm = |x: Gf| (x * Gf::from_i64(1_000)).to_i64_floor();
+    // When each point was last lowered and when each family last read the ground (0: never), in family readings.
+    let mut lowered_at = vec![0u32; n];
+    let mut read_at = [0u32; 3];
+    let mut reading = 0u32;
+    let mut rounds = 0usize;
+    loop {
+        rounds += 1;
+        let mut lowered = 0usize;
+        for (f, lines) in envelopes.iter().enumerate() {
+            if !family.contains(&f) {
+                continue;
+            }
+            reading += 1;
+            let z: Vec<i64> = h.iter().map(|&v| mm(v)).collect();
+            let since = read_at[f];
+            let mut bound = vec![i64::MAX; n];
+            for &(a, b) in lines {
+                let mut best = z.clone();
+                let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(i64, u32)>> =
+                    std::collections::BinaryHeap::new();
+                for c in 0..n {
+                    let seed = if since == 0 {
+                        let (from, to) = (graph.start[c] as usize, graph.start[c + 1] as usize);
+                        graph.adj[from..to]
+                            .iter()
+                            .zip(&len[from..to])
+                            .any(|(&m, &l)| z[c] + mm(b * l) < z[m as usize])
+                    } else {
+                        lowered_at[c] > since
+                    };
+                    if seed {
+                        heap.push(std::cmp::Reverse((z[c], c as u32)));
+                    }
+                }
+                if heap.is_empty() {
+                    continue;
+                }
+                while let Some(std::cmp::Reverse((d, c))) = heap.pop() {
+                    let c = c as usize;
+                    if d > best[c] {
+                        continue;
+                    }
+                    let (from, to) = (graph.start[c] as usize, graph.start[c + 1] as usize);
+                    for (&m, &l) in graph.adj[from..to].iter().zip(&len[from..to]) {
+                        let m = m as usize;
+                        let nd = d + mm(b * l);
+                        if nd < best[m] {
+                            best[m] = nd;
+                            heap.push(std::cmp::Reverse((nd, m as u32)));
+                        }
+                    }
+                }
+                let am = mm(a);
+                for c in 0..n {
+                    if family[c] != f {
+                        continue;
+                    }
+                    let (from, to) = (graph.start[c] as usize, graph.start[c + 1] as usize);
+                    for (&m, &l) in graph.adj[from..to].iter().zip(&len[from..to]) {
+                        bound[c] = bound[c].min(am + best[m as usize] + mm(b * l));
+                    }
+                }
+            }
+            read_at[f] = reading;
+            for c in 0..n {
+                if family[c] == f && !outlet[c] && bound[c] < z[c] {
+                    h[c] = Gf::from_i64(bound[c]) / Gf::from_i64(1_000);
+                    lowered_at[c] = reading;
+                    lowered += 1;
+                }
+            }
+        }
+        if lowered == 0 {
+            return rounds;
+        }
+    }
 }
 
 /// ★ THE RASTER IN B96's FORM over `(ri0, rj0, rside)` (cells of the level's rung, `n` a face edge, `down` rungs under the
@@ -633,4 +1182,347 @@ pub(crate) fn raster_carved(
     }
     detail.sort_by(|a, b| a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal));
     Some((out, detail, bank, share))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Earth's standard gravity, the back-calculations' own.
+    const G_EARTH: f64 = 9.81;
+
+    /// Schmidt & Montgomery 1995's two sedimentary envelopes, each with its own unit weight: their worked heights
+    /// (`cliff_law_sources.md`, item 1) read back by the law's table — Santa Cruz (60 kPa, 20°, 20 kN/m³) stands 190 m
+    /// at 35° and 17 m vertical, Chuckanut (150 kPa, 21°, 25 kN/m³) 433 m at 35°.
+    #[test]
+    fn the_cliff_law_reads_the_published_heights_back() {
+        let tan35 = 0.700_207_538;
+        let santa_cruz = CliffLaw::new(
+            60.0e3,
+            0.342_020_143,
+            0.939_692_621,
+            20.0e3 / G_EARTH,
+            G_EARTH,
+        );
+        assert!(
+            (santa_cruz.vertical_m.to_f64() - 17.0).abs() < 0.5,
+            "{}",
+            santa_cruz.vertical_m.to_f64()
+        );
+        let t = santa_cruz.tan_at(Gf::from_f64(190.0)).to_f64();
+        assert!((t / tan35 - 1.0).abs() < 0.02, "{t}");
+        let chuckanut = CliffLaw::new(
+            150.0e3,
+            0.358_367_950,
+            0.933_580_426,
+            25.0e3 / G_EARTH,
+            G_EARTH,
+        );
+        let t = chuckanut.tan_at(Gf::from_f64(433.0)).to_f64();
+        assert!((t / tan35 - 1.0).abs() < 0.02, "{t}");
+        // A taller slope lies gentler, down toward the rock mass's friction; a shorter one stands steeper.
+        let tall = santa_cruz.tan_at(Gf::from_f64(1_252.0)).to_f64();
+        assert!((tall - 0.466_307_658).abs() < 0.01, "{tall}");
+        assert!(santa_cruz.tan_at(Gf::from_f64(85.0)).to_f64() > 0.99);
+        // Under the vertical wall's height the law bounds nothing; past its table's top (100 km) it holds the top's tangent,
+        // a few per cent over the friction's `tan 20° = 0.364` (reached only at no end).
+        assert_eq!(santa_cruz.tan_at(Gf::from_f64(10.0)).to_f64(), f64::MAX);
+        let top = santa_cruz.tan_at(Gf::from_f64(1.0e6)).to_f64();
+        assert!(top > 0.364 && top < 0.38, "{top}");
+    }
+
+    /// ★ THE BEDS (B194): the home planet's beds stand one spacing apart (138 m), each one's erodibility its rock's
+    /// `(T_shale / T)²` — shale's one, the province's others under it — and the bed over a bed's top is the next one.
+    #[test]
+    fn a_bed_law_reads_each_beds_rock_and_its_bounds() {
+        use crate::strata::{Province, Stratum, tensile_strength_mpa};
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let rocks = Province::FlatShelf.rocks();
+        let allowed: Vec<f64> = rocks
+            .iter()
+            .map(|&r| {
+                let t = f64::from(tensile_strength_mpa(Stratum::Shale))
+                    / f64::from(tensile_strength_mpa(r));
+                t * t
+            })
+            .collect();
+        for h in [-500.0, -1.0, 0.0, 137.0, 600.0, 2_900.0] {
+            let (k, k_under, base, top) = law.layer(Gf::from_f64(h), Province::FlatShelf);
+            let (base, top) = (base.to_f64(), top.to_f64());
+            assert!((top - base - 138.0).abs() < 1e-6, "{base} {top}");
+            assert!(base <= h && h < top, "{h} in [{base}, {top})");
+            for kk in [k, k_under] {
+                assert!(
+                    allowed.iter().any(|a| (a - kk.to_f64()).abs() < 1e-9),
+                    "{}",
+                    kk.to_f64()
+                );
+            }
+            assert_eq!(
+                law.erodibility_at(Gf::from_f64(h), Province::FlatShelf)
+                    .to_f64(),
+                k.to_f64()
+            );
+            // The bed over this one starts at its top, and reads this one as the bed under it.
+            let (_, k_next_under, next_base, _) =
+                law.layer(Gf::from_f64(top + 1.0), Province::FlatShelf);
+            assert_eq!(next_base.to_f64(), top);
+            assert_eq!(k_next_under.to_f64(), k.to_f64());
+        }
+    }
+
+    /// ★ THE HARD BEDS' HOLD (B206): on the home planet's beds, a bed stronger than the one under it in a flat-lying stack
+    /// holds at Perne's slope over the threshold, at most the rock mass's critical slope at its 138 m — every other bed, and
+    /// every bed of the massive basement, at the threshold.
+    #[test]
+    fn a_hard_bed_holds_at_pernes_slope_under_the_rock_mass() {
+        use crate::strata::Province;
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let rock = CliffLaw::of_rock_mass(body.facts.gravity_mm_s2);
+        let tan = Gf::from_f64(0.700_207_538);
+        let (mut hard, mut level, mut bound) = (0usize, 0usize, [0usize; 2]);
+        for b in -60..60 {
+            let h = Gf::from_f64(f64::from(b) * 69.0);
+            let (k, k_under, base, top) = law.layer(h, Province::FlatShelf);
+            let hold = law.hold(h, Province::FlatShelf, tan);
+            assert_eq!(
+                law.hold(h, Province::CrystallineBasement, tan).to_f64(),
+                tan.to_f64()
+            );
+            assert!(law.hold(h, Province::DeepSediment, tan) >= tan);
+            if k < k_under {
+                let perne = tan * (k_under / k).powf_fine(Gf::from_f64(1.0 / (JOINT_N - 1.0)));
+                let culmann = rock.tan_at(top - base);
+                assert_eq!(hold.to_f64(), perne.lesser(culmann).to_f64());
+                // A 138 m bed of the rock mass stands at about 49° (tan 47.5°–50.5°): it binds a strong bed over shale
+                // (Perne's 59–66°), a bed little stronger than the one under it stands at Perne's own (limestone over
+                // sandstone, 43°).
+                assert!(
+                    culmann.to_f64() > 1.091 && culmann.to_f64() < 1.214,
+                    "{}",
+                    culmann.to_f64()
+                );
+                bound[usize::from(perne > culmann)] += 1;
+                hard += 1;
+            } else {
+                assert_eq!(hold.to_f64(), tan.to_f64());
+                level += 1;
+            }
+        }
+        assert!(hard > 0 && level > 0, "{hard} {level}");
+        assert!(bound[0] > 0 && bound[1] > 0, "{bound:?}");
+    }
+
+    /// ★ THE MEAN OF TWO ANGLES (B209): the bisector by unit vectors — 0° and 90° give 45°, 0° and 45° give 22.5°, two equal
+    /// angles their own.
+    #[test]
+    fn the_mean_angle_is_the_bisector() {
+        assert!((mean_angle_tan(Gf::ZERO, Gf::from_f64(1.0e7)).to_f64() - 1.0).abs() < 1e-6);
+        assert!((mean_angle_tan(Gf::ZERO, Gf::ONE).to_f64() - 0.414_213_562).abs() < 1e-6);
+        assert!((mean_angle_tan(Gf::ONE, Gf::ONE).to_f64() - 1.0).abs() < 1e-6);
+        // Two vertical angles stay vertical.
+        assert!(mean_angle_tan(Gf::from_f64(1.0e7), Gf::from_f64(1.0e7)) >= Gf::from_f64(1.0e6));
+    }
+
+    /// ★ THE FAILURE CYCLE'S MEAN SLOPE (B209) of the crystalline family: under its vertical wall's height `(3·90° + 23°)/4`
+    /// (73.25°, tan 3.32); a 150 m slope between its failure plane and Culmann's angle; a tall one toward the friction.
+    #[test]
+    fn the_failure_cycle_lies_between_its_plane_and_culmann() {
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let b = &law.families[2];
+        let short = b.cycle_tan(Gf::from_f64(10.0)).to_f64();
+        assert!(short > 3.2 && short < 3.46, "{short}");
+        let tan_phi = b.friction.0 / b.friction.1;
+        for h in [150.0, 500.0, 2_000.0] {
+            let beta = b.tan_at(Gf::from_f64(h));
+            let plane = mean_angle_tan(beta, tan_phi);
+            let cycle = b.cycle_tan(Gf::from_f64(h));
+            assert!(
+                cycle > plane && cycle < beta,
+                "{h}: {} {} {}",
+                plane.to_f64(),
+                cycle.to_f64(),
+                beta.to_f64()
+            );
+        }
+    }
+
+    /// ★ THE ENVELOPE's LINES (B209): their lower envelope stays over the rise curve and within 5 % of it on every family.
+    #[test]
+    fn the_envelope_lines_follow_the_rise() {
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        for (f, lines) in law.envelopes.iter().enumerate() {
+            for run in [1.0, 16.0, 64.0, 300.0, 1_500.0, 8_000.0] {
+                let r = Gf::from_f64(run);
+                let rise = law.families[f].rise_over(r).to_f64();
+                let line = lines
+                    .iter()
+                    .map(|&(a, b)| (a + b * r).to_f64())
+                    .fold(f64::MAX, |m, x| if x < m { x } else { m });
+                assert!(
+                    line >= rise * 0.999 && line <= rise * 1.05,
+                    "family {f} run {run}: {line} against {rise}"
+                );
+            }
+        }
+    }
+
+    /// ★ THE ENVELOPE (B209) on a line of five points 16 m apart: a 300 m spike of crystalline rock comes down to the tallest
+    /// slope its rock holds over 16 m (over the vertical wall's 62 m, under 90 m); the ground beside it and an outlet stay.
+    #[test]
+    fn the_envelope_lowers_a_spike_to_its_rocks_rise() {
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let graph = Graph {
+            tris: Vec::new(),
+            tri_n: Vec::new(),
+            start: vec![0, 1, 3, 5, 7, 8],
+            adj: vec![1, 0, 2, 1, 3, 2, 4, 3],
+        };
+        let len = vec![Gf::from_f64(16.0); 8];
+        let outlet = [true, false, false, false, false];
+        let mut h: Vec<Gf> = [500.0, 0.0, 300.0, 0.0, 0.0]
+            .iter()
+            .map(|&v| Gf::from_f64(v))
+            .collect();
+        envelope_on(&graph, &len, &outlet, &mut h, &[2; 5], &law.envelopes);
+        let spike = h[2].to_f64();
+        assert!(spike > 62.0 && spike < 90.0, "{spike}");
+        assert_eq!(h[0].to_f64(), 500.0);
+        assert_eq!(h[3].to_f64(), 0.0);
+        // A weak family's spike comes lower than a strong one's.
+        let mut weak: Vec<Gf> = [0.0, 0.0, 300.0, 0.0, 0.0]
+            .iter()
+            .map(|&v| Gf::from_f64(v))
+            .collect();
+        envelope_on(
+            &graph,
+            &len,
+            &[false; 5],
+            &mut weak,
+            &[0; 5],
+            &law.envelopes,
+        );
+        assert!(weak[2].to_f64() < spike);
+    }
+
+    /// ★ THE ENVELOPE's ROUNDS (B211) on a line of twelve points 16 m apart: an outlet, ten points of a weak bed and one of a
+    /// strong bed, all 1 km over it. The weak bed lowered is the strong point's lower foot in the same round (the families
+    /// weakest first): the strong point stands under the strong rock's rise from its weak neighbour, far below its rise from
+    /// the outlet alone; the second round lowers nothing.
+    #[test]
+    fn a_weak_bed_lowered_is_a_strong_beds_foot_in_one_round() {
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let n = 12usize;
+        let mut start = vec![0u32];
+        let mut adj = Vec::new();
+        for c in 0..n {
+            if c > 0 {
+                adj.push(c as u32 - 1);
+            }
+            if c + 1 < n {
+                adj.push(c as u32 + 1);
+            }
+            start.push(adj.len() as u32);
+        }
+        let graph = Graph {
+            tris: Vec::new(),
+            tri_n: Vec::new(),
+            start,
+            adj,
+        };
+        let len = vec![Gf::from_f64(16.0); 2 * (n - 1)];
+        let mut h = vec![Gf::from_f64(1_000.0); n];
+        h[0] = Gf::ZERO;
+        let mut outlet = vec![false; n];
+        outlet[0] = true;
+        let mut family = vec![0usize; n];
+        family[0] = 2;
+        family[n - 1] = 2;
+        let rounds = envelope_on(&graph, &len, &outlet, &mut h, &family, &law.envelopes);
+        assert_eq!(rounds, 2);
+        let rise = |f: usize, run: f64| law.families[f].rise_over(Gf::from_f64(run)).to_f64();
+        let (weak, strong) = (h[n - 2].to_f64(), h[n - 1].to_f64());
+        assert!(weak <= rise(0, 160.0) * 1.05, "{weak}");
+        assert!(
+            strong <= weak + rise(2, 16.0) * 1.05,
+            "{strong} over {weak}"
+        );
+        assert!(
+            strong < rise(2, 176.0),
+            "{strong} against {}",
+            rise(2, 176.0)
+        );
+    }
+
+    /// ★ THE ROCK'S HOLD (B211) on the home planet's beds: each bed's family by its rock, and a short hillslope of any family
+    /// held steeper than the soil's 35°.
+    #[test]
+    fn a_bed_reads_its_rock_family_and_its_cycle_hold() {
+        use crate::strata::Province;
+        let body = crate::home::home_planet();
+        let law = BedLaw::new(&body, 0);
+        let mut seen = [false; 3];
+        for b in -40..40 {
+            let h = Gf::from_f64(f64::from(b) * 69.0);
+            for province in [Province::FlatShelf, Province::CrystallineBasement] {
+                let f = law.family_at(h, province);
+                seen[f] = true;
+                assert!(
+                    law.cycle_hold(h, province, Gf::from_f64(20.0)) > Gf::from_f64(0.700_207_538)
+                );
+            }
+        }
+        assert_eq!(seen, [true, true, true]);
+    }
+
+    /// ★ THE ROCK MASS (B206) on a body's own gravity: Chuckanut's envelope (35 m vertical, 433 m at 35° on Earth's
+    /// 9.81 m/s²) read on the home planet's 9.818 m/s².
+    #[test]
+    fn the_rock_mass_is_chuckanuts_on_the_bodys_gravity() {
+        let home = CliffLaw::of_rock_mass(9_818);
+        let scale = G_EARTH / 9.818;
+        assert!(
+            (home.vertical_m.to_f64() - 35.0 * scale).abs() < 0.6,
+            "{}",
+            home.vertical_m.to_f64()
+        );
+        let t = home.tan_at(Gf::from_f64(433.0 * scale)).to_f64();
+        assert!((t / 0.700_207_538 - 1.0).abs() < 0.02, "{t}");
+    }
+
+    /// The same rock on a body of a third of Earth's gravity holds three times the height at every angle.
+    #[test]
+    fn the_cliff_law_moves_with_the_bodys_gravity() {
+        let earth = CliffLaw::new(
+            60.0e3,
+            0.342_020_143,
+            0.939_692_621,
+            20.0e3 / G_EARTH,
+            G_EARTH,
+        );
+        let light = CliffLaw::new(
+            60.0e3,
+            0.342_020_143,
+            0.939_692_621,
+            20.0e3 / G_EARTH,
+            G_EARTH / 3.0,
+        );
+        assert!((light.vertical_m.to_f64() / earth.vertical_m.to_f64() - 3.0).abs() < 1e-6);
+        let (a, b) = (
+            earth.tan_at(Gf::from_f64(190.0)),
+            light.tan_at(Gf::from_f64(570.0)),
+        );
+        assert!(
+            (a.to_f64() / b.to_f64() - 1.0).abs() < 1e-3,
+            "{} {}",
+            a.to_f64(),
+            b.to_f64()
+        );
+    }
 }

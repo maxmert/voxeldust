@@ -3672,3 +3672,420 @@ read at the pixel's own footprint — priced next.
 (it skips little: the walker's rock slopes stand 30–50° under the star); the owner: THE TEXTURES' OWN SHADOW ON BY DEFAULT;
 `built21/` the library from now on (the window's `VD_GROUND_LIBRARY`); one local commit. OPEN: a cheaper march (the owner's
 word when due); the R3 gates; the contact march's band at the capture's ruler ball (a capture-only object; registered).
+- 2026-11-06 — B190 STARTED: THE POINT LAWS' BENCH (`crates/bins/examples/surface_bench.rs`; the 128 m tiles solved and
+finished as the shard does, a 2 × 2 block of 16 m tiles under the standing-water rule, at a tile, a node or a direction). FIRST
+READINGS on the home planet: the 12° soil plain (node 7698409) — no threshold links, the node laws' soil 3.9–6.0 m; the walker's
+folded belt — 42 % of the 16 m cells with a link at the solve's repose bound (tan 35°), the node laws' soil 0–0.27 m. FOUND:
+(1) the design's WETNESS RANK WITHIN THE NODE draws node squares (a step at the node border on the plain): S5's rank must come
+from a window that moves smoothly, never the node — a design defect; (2) the 16 m carve runs STRAIGHT PARALLEL CHANNELS along a
+grid column on the near-flat plain (a grid lean at the 16 m level, B58's kind) — registered; (3) the narrower rivers' share
+marks a rill in 15 % of the plain's cells, nearly all under an eighth of a cell (under 2 m wide), 0.2 % at 2–8 m, none a cell
+wide — alluvium waits for the bankfull and belt-width laws (the sources being read). The outcrop rule (C14) needs the cover's
+thickness a node (the ground design's ask A6): a generator change, the owner's word owed.
+- 2026-11-06 — THE POINT LAWS' SOURCES READ (`docs/investigation/2026-11-05/point_laws_sources.md`; items 1–4 and 8 at source):
+NO PUBLISHED LAW gives the bare-rock share by the erosion rate (DiBiase 2012 and Heimsath 2012 give data; a fit is not a law);
+THE ONE PUBLISHED FORM is DiBiase et al. 2023 Eq. 4 — the share a linear ramp in the HILLSLOPE'S MEAN ANGLE from 35° to the
+rock's own critical angle (49–57° by its fracture density, Neely 2019), so on today's 16 m ground (held at tan 35°, B97) it is
+nought everywhere: a lawful bare-rock share needs rock that stands steeper than soil (the cliff law). L1a's node law ("the
+patchy band ends at 2·P₀") is CONTRADICTED by every dataset read (soil on 30–50 % of San Gabriel slopes at ~13× the soil
+production's maximum) — it is what draws the belts bare today. Parker 2007's bankfull geometry and Williams 1986's belt width
+(B_m = 4.3·W^1.12) confirmed; BIOME1's table (secondary); Klein 2015's height law per centimetre, not millimetre. The owner's
+word owed on the bare rock's road.
+- 2026-11-06 — B191's SOURCES READ (`docs/investigation/2026-11-06/cliff_law_sources.md`): Culmann's critical height confirmed
+(Schmidt & Montgomery 1995 via Schmidt's 1994 thesis; g explicit; interbedded beds read the WEAKEST bed's c and φ). NO LAW turns
+intact strength into the rock mass's (the fracture state is the missing law: GSI, joint spacing, weathering are field
+observations); the lawful form is the law with ROCK-MASS c AND φ BACK-CALCULATED FROM EARTH'S LANDSCAPES per class (sedimentary
+interbeds 60–150 kPa / 17–21°, young clastics 3–60 kPa / 24–44°, a weathered face 7 kPa / 39°, granitoid ~36–207 kPa at 35° by
+its fracturing); NONE FOUND for basalt, limestone, marble, gneiss, quartzite, salt. CONSEQUENCE: φ_mass under 35°, so rock stands
+steeper than soil only on slopes under ~190–430 m of relief and TALLER SLOPES LIE UNDER 35° (deep-seated landsliding, the limit
+to relief) — the law moves the world both ways. The owner's word owed on the calibrations.
+- 2026-11-06 — THE CLIFF LAW ON THE BENCH (B192; `vd_terrain::fine::refine::CliffLaw`, `solve_l2_cliff` — BENCH ONLY, the game's
+solve byte for byte through `None`; `surface_bench --cliff`). The law in the slope's tangent (roots only), each height's tangent
+by bisection into a table; its tests read Schmidt & Montgomery's worked heights back (Santa Cruz 190 m at 35°, 17 m vertical;
+Chuckanut 433 m at 35°; a third of the gravity, three times the height). Each point is bounded by ITS HILLSLOPE'S height: from
+its crest down to its foot, the first point the river law grades at 35° or gentler. AT THE WALKER'S FOLDED BELT (16 km square,
+relief 1 786 m): links over 35° 17.7 % today → 28.9 % (Santa Cruz 60 kPa, 20°, 20 kN/m³) → 45.3 % (Chuckanut 150 kPa, 21°,
+25 kN/m³); over 45° 1.2 → 9.0 → 24.6 %; sharper ridges, deeper gullies, rock bands on the slopes; a few small crest spires to
+check against B97's needles. THE LIMIT TO RELIEF DOES NOT SHOW AT 16 m: the 16 m level adds only the law's detail finer than
+128 m to the drawn 128 m ground (B96, B179 Q4), so its hillslopes are short; the tall slopes are the 128 m level's, still held
+at tan 35° — the cliff law there is its own step. The bare share by DiBiase 2023's ramp not yet read (the views' grey is the
+ground over 35°).
+- 2026-11-06 — B192's MISSING ROCKS read (`docs/investigation/2026-11-06/cliff_law_missing_rocks.md`; many full texts blocked,
+each marked): GRANITE/DIORITE one envelope (Wang, Liu & Sun 2021, Remote Sensing 13:938 — Culmann on 235 rockfall scars in
+southern Tibet: c 28–270 kPa, φ 23°, over short 40–130 m scars, not whole hillslopes); massive granite only a bound (El Capitan
+needs c ≥ 2.5–3.4 MPa at φ 30°); LIMESTONE one slope (Lefkada, c 50–75 kPa at φ 35–45°, an upper limit) and shallow slides
+(c 6 kPa, φ 53°: no relief limit); GNEISS/SCHIST only earthquake inversions (c 10–35 kPa, φ 20–45°, abstract); BASALT on Mars
+only (c 1.6 MPa, φ 22°); MARBLE, QUARTZITE none; ROCK SALT none (its slopes are creep's and dissolution's — the cliff law may be
+the wrong law for it). Fracturing and weathering spread one rock wider than the gaps between rocks. A lead for hard walls: a
+tension limit from the tensile strength and Poisson's ratio (two abstracts; the equation not read). The layered-rock law (B193)
+is the cliffs' road; Culmann's bench stays for jointed massive rock.
+- 2026-11-06 — THE LAYERED CLIFFS ON THE BENCH (B194; `vd_terrain::fine::refine::BedLaw`, `solve_l2_cliff`'s `beds` — BENCH
+ONLY; `surface_bench --beds`; the flat shelf's plateau edge, node 5103739). Each 16 m point erodes as the bed at its height
+(`(T_shale/T)²`); a face stands by Perne's test where the soft bed's slope reaches the contact within a link, up to the hard
+bed's top. MEASURED: (1) the seed's hard/soft draw as the test made a "hard" limestone over a "soft" limestone a face — 54.5 %
+of links over 35°; (2) a face raised to "its" bed's top let the next point read the bed above and climb again — faces stacked
+into tall conical spikes (B97's needles), relief 2 711 → 2 902 m; (3) with the face from the contact only: links over 35°
+19.7 → 22.3 %, over 63° 0.05 → 3.8 %, relief 2 736 m — but the walls break into ROWS OF PINNACLES, not cliff bands: the steady
+form decides each point along its own drainage path, while a cliff is a line along the contour where the hard bed's base
+outcrops. The debris kept (faces buried at the threshold) reads as today's ground (links over 35° 17.2 %). The owner's word owed.
+- 2026-11-06 — THE CONTOUR BANDS ON THE BENCH (B195; `surface_bench --beds`, `contour_bands`; `BedLaw::layer`): each hard bed
+Perne's test finds undercut (on the ground's own slope there) drawn as one vertical step along its middle contour on the
+solved raster of the beds' ground. MEASURED at the shelf plateau's edge: 190 019 cells (18 %) in undercut hard beds, the net
+volume moved −8.4 Mm³ (≈ 3 cm over the square: kept); links over 63° 1.3 % (the walls), over 35° 15.1 %. SEEN: CONTINUOUS
+CLIFF BANDS ~138 m tall (one bed) along the contours, benches above and below — the stair-step caprock look, no pinnacles.
+STILL ARTIFICIAL: the benches dead flat (every cell of the band to its bed's base or top), the walls' top edges zigzag on the
+16 m grid, no talus at the feet (the cleared extreme). The owner's look owed.
+- 2026-11-06 — B196: the contour bands judged NOT BELIEVABLE by the owner ("rethink"). The cliffs' look needs form at 1–10 m that
+the 16 m height field cannot hold; the roads (the 1 m volume carving by law, law-placed rock-face assets over a volume carve,
+or cliffs parked while the other point laws go on) put to the owner.
+- 2026-11-06 — THE SIDE COMPARISON (B197; the owner: "side comparisons before making a final decision"; `surface_bench --beds
+--carve`): a 2.5 km window at 1 m over the shelf plateau's first undercut band — today's ground, the 16 m contour bands, and a
+1 m CARVE PROTOTYPE (each hard bed cut at ONE face line, its thin layers set back block by block on joint sets spaced by
+their own thickness up to the toppling limit, a layer standing only on the one under it, talus at the walls' feet). FIRST the
+prototype gave each thin layer its own contour — rubble terraces over the whole slope, no wall; with the one face line: a
+banded wall of ledges and set-back blocks (14.4 % of the window's columns over half a metre from the bands, mean 3.6 m).
+PROTOTYPE KNOBS, no law yet: the layers' thicknesses (2–20 m, log-uniform), the talus' height (a quarter of the wall's); the
+joints along the window's axes (rectangular blocks); the bench renderer flat grey. The owner's decision owed.
+- 2026-11-06 — B198's DESIGN (`docs/investigation/2026-11-06/cliff_carve_design.md` rev 1) REVIEWED: the rules (7 blocking — Perne
+on the wrong slope and past its validity, the per-bed K at both levels, no form per rung, joints impossible as planned on a
+sphere, waterless bodies, an unnamed floor, a talus wider than a chunk) and the code (3 blocking — five doors plus the card,
+every ladder bound assumes the terrace's bounded pull, the face moving at every rung: decide it once in the 16 m solve and ship
+it with the tile, an SL6 ask and `L2_VERSION`; and: the extractor staircases a vertical face, the stand lifts a body 138 m at
+a face's foot, the card holds no field). DEFECT REGISTERED: the bench-only `BedLaw`, `hillslope_bounds` and the `beds` arm of
+`steady` in `vd-terrain` carry no tests of their own (HR5) — tests or removal before any commit. Revision 2 owed.
+- 2026-11-06 — B198's Q2 READ (`bed_thickness_sources.md`): platform beds exponential (mean ~0.5 m), mechanical layers ~0.8 m on
+the shelf (an Earth ratio), joints saturating ~1 m apart in thick layers (Ji 2023, a law on the tensile strength and g) — 73 % of
+the layers under the 1 m cell: the volume carries faces, ledges and larger scars; the fine banding is the textures' and the
+relief's. With both reviews, the carve's honest scope is several weeks (the owner's word owed on the road).
+- 2026-11-06 — B200 ("Do the side comparisons with proper build"): THE CARVE'S DESIGN REVISION 2 written (`cliff_carve_design.md`
+§R): the face decided once in the 16 m solve (per-bed K at both levels; Perne on the under bed's own graded slope, Culmann past
+the hold; none on a waterless body by construction) and written as each 16 m cell's SIGNED DISTANCE to the face line (the
+bed's middle contour) and its face bed — one field across tile edges by the corner rule — crossing with the tile (SL6 ask);
+every host draws the step from it at every rung (rung 0 the step, each coarser rung the cell's share behind the line: rule M,
+no pop, no slide); the cell reads the horizontal distance (no staircase); the talus column-local from the distance; the thin
+layers and joints the textures' and the relief's; the terrace retired. ESTIMATE 4–6 weeks to the side comparisons; six
+questions to the owner (§R.8).
+- 2026-11-06 — B203's R-0 BUILT (uncommitted): `strata::Province::erodibility_q8` the layered stack's harmonic mean (the flat
+shelf 92 → 86, the crystalline basement 23 → 21; its test states both), read by the macro solve, the craters and the node
+laws (their tests green); GENERATOR_VERSION 29 (its entry names the carve's slices to follow), ARTIFACT_KEY_GENERATION 30 — every
+8 km world solves again at its first boot (~1 h the home planet); THE HOME ARTIFACT PIN goes red until re-recorded at the world
+move (registered). The bench-only bed code's own test written (`a_bed_law_reads_each_beds_rock_and_its_bounds`).
+- 2026-11-06 — B202's FINE SOLVES BY BED (uncommitted): `refine::BedLaw` for every province (`erodibility_at`, `layer`, `bed_at`
+by province; its test); the 128 m solve (`l1::Domain::beds`, `node_province`; `round_slopes` and `steady_pass` read each point's
+bed at its last height) and the 16 m solve (`solve_l2_with` → `solve_l2_cliff` with the beds, each point's province by its
+node; faces buried) erode each point as its own bed; FINE_VERSION 16, L2_VERSION 8. MEASURED at the shelf plateau's edge (the
+bench's stored world still generator 28's macro): the window's relief 2 711 → 2 458 m, links over 35° 19.7 → 18.9 %. FOUND
+for the owner: with the thin layers' laws (~0.8 m layers, ~1 m joints, under the 1 m cell) the lawful carve draws SMOOTH
+vertical walls along the contour (the 16 m bands' form at 1 m, no zigzag, with talus); the prototype's ledges came from its
+placeholder 2–20 m layers — the volume's own scale holds no lawful ledge.
+- 2026-11-07 — R-1's BENCH OF THE PROPER BUILD'S GEOMETRY (`surface_bench --beds --faces`, the design §R.9): the column of §R drawn
+at 1 m beside today on four stands. MEASURED: 94.6 % of the layered land lowers under 0.1 mm/yr, so by Glade's calibration the
+faces stand mostly bare (walls 81–103 m over 35–57 m of talus); only fast plateau edges (0.5 % over 1.5 mm/yr) bury them whole.
+SEEN: stepped tablelands, every wall 138 m (the beds' one thickness), a ledge at each face bed's base, faces ending sideways in
+16 m sawtooth walls, thin towers on narrow ridges, faces in basement and folded-belt nodes. Four design defects found (§R.9: the
+one-δ talus where two reaches meet, no law for the face's sideways end, one bed thickness, Perne read outside flat-lying rock);
+a lawful cure for the ends (each hard bed at Perne's own slope, a wall only past Culmann's angle) written, not benched. THE
+OWNER'S LOOK at the pairs before R-1's port (B198's condition).
+- 2026-11-07 — B205's BENCH (the design §R.10): by Perne's law a hard bed stands at 46–60°, not vertical. Redrawn at 1 m about its
+contour it adds volume on ridges (teeth) — refused; held IN THE 16 m SOLVE (`refine::BedLaw::hard_hold`, bench only, the game path
+untouched) the drainage carves rock escarpments with buttresses and gullies — no sawtooth, towers or ledges, nothing to cross.
+Cells past 55°: today ≤ 0.1 %, held at Perne 0.4–8.8 %, under Culmann (Chuckanut, marked) 0.1–0.3 %. The pairs sent; the
+owner's choice owed.
+- 2026-11-07 — B206 ("16 m, Perne under Culmann") BUILT (uncommitted; the design §R.11): the 16 m solve holds each hard bed over a
+soft one in a flat-lying stack at Perne's slope under the rock mass's critical slope (Chuckanut's envelope on the body's gravity,
+MARKED); the 1 m wall design retired; L2_VERSION 9; the game's solve reproduces the benched pick on stand 168007 (27.7 / 4.9 /
+0.3 % past 35° / 45° / 55°), four tiles 20 s. Owed (D-TERRAIN-14): the window's look, the world move with the pins, the levels'
+suites (the owner's word).
+- 2026-11-07 — THE MOUNTAINS FOR THE OWNER'S LOOK (the owner: "Show me more screens with mountains"; `surface_bench WORLD node:N
+OUT --beds --mountains`: a 3 × 3 node square, 25 km, today over the game's 16 m ground, four eyes, cast shadows): eight stands —
+five folded-belt and basement peaks (6.2 / 4.8 / 4.5 / 3.9 / 3.4 km: nodes 5121968, 4862131, 4731088, 8791739, 22095) and three
+layered ones (1272, 168007, 3297085). SEEN: the new law changes the folded peaks little (B206 holds only flat-lying beds; B202's
+per-bed K moves most kilometres by over 5 m); every slope carries the same dense comb of parallel gullies; the square's edge
+shows as a cut at the right of some obliques (the bench's window, not the world). The owner's word owed.
+- 2026-11-07 — B207 ("Do 1 and 2 if it will not remove believability and will bring cliffs in"): two researches
+(`2026-11-07/rock_mass_strength_sources.md`, `2026-11-07/glacial_fine_sources.md`) and the bench (`refine::BedLaw::rock_by_kind`,
+`refine::IceField`, `l2::IceNodes`, all BENCH ONLY). (1) THE ROCK FAMILIES (Culmann on Earth's landscape envelopes: weak shale
+60 kPa/20°, sedimentary 150/21°, crystalline 270/23°): first as a hold per link at the hillslope's relief — SPIKES hundreds of
+metres tall (needles over 50 m 28–121 a stand: under the rock's vertical height the cap is unbounded); cured by reading Culmann as
+the bound on the WHOLE slope from its foot (a run `L` holds at most the `H` with `H/tan β_c(H) = L`): needles over 50 m 0, cells
+past 55° 0.2 → 5.4 %, past 65° 0 → 1.2 % at stand 8791739 — rugged crags in the gullies, no big walls. (2) THE GLACIERS (Egholm's
+balance on each point's line, the flux down the fine tree, Bahr's width, the plastic sheet, the warm-bed rule, the swath, the steady
+glacial slope, hanging tributaries): at today's line nearly nothing (the macro world holds ice on 0.09 % of its land); at the glacial
+maximum's (Porter 2001, 4.7 K) the bench FIRST read the balance on the bed (a deepened trough ablated its own glacier — cured: the
+ice surface); then the change is the drainage lines shifted a cell or two, no U-shaped trough — most high ice cold-based by the
+macro's conduction rule, and on hard rock the glacial slope barely gentler than the river's.
+- 2026-11-07 — B208's TEETH (the rock law's 20–50 m crest spires): single points over all eight neighbours, on crests, never at
+node or tile seams. A free-standing pillar bound (the rock mass's unconfined strength over its weight, `2c·cos φ/((1 − sin φ)γ)`:
+8.6 / 17.5 / 31 m by family) barely moved them (264 → 220) — MEASURED the cause: the rock solve NEVER CONVERGES (every tile at the
+180-pass bound; hundreds of points over all neighbours by 20 m mid-oscillation, up to ~1 km in a buffer). The per-link cap reads the
+hillslope's relief, a short slope may stand vertical, it rises, the next pass sees it tall and lowers it; the whole-slope bound read
+toward one foot leaves crest points over neighbours that drain to the other side. The relief read once on the drawn ground: 827
+teeth; the tallest relief kept over the passes: 133 teeth and the steepness back near today's (0.7 % past 55°), still unsettled.
+The point-wise cap is the wrong form for rock; the owner's word owed on the next form. The glaciers' laws researched beside
+(`2026-11-07/glacial_temperate_sources.md`, the bed's temperature, the rock under ice, the epoch's history, troughs at 128 m).
+- 2026-11-07 — B209's RESEARCH (`2026-11-07/hylands_port_sources.md`): HyLands fails a cell with chance `H/H_c` (Culmann) per
+`1 − exp(−dt/t_LS)`, cuts the slide to a cone through its toe, runs the debris out; its calibration (15 kPa, φ 38°) makes the
+hillslopes' MODE tan φ and no cliffs (Campforts et al. 2022); its mean state depends on `t_LS` and the cell. THE DETERMINISTIC FORM:
+its certain-failure boundary read between ANY two points, `z(p) ≤ min_q [z(q) + R(d(p,q))]` (the bench's `rise_over`), only
+lowers and reaches its fixed point in one sweep (no point reads its own relief: no feedback); a base slope `(3β_c + φ)/4` the
+agent's own construction, unpublished. THE CALIBRATION is the owner's: HyLands' 15 kPa/38° (vertical to 4.6 m) or the rock
+families' 60–270 kPa/20–23° (vertical to 17–62 m). — B208's GLACIERS AT 128 m (`l1::GlacialField`, `solve_l1_glacial`, bench
+only: five states, the firn tracer, the sliding heat, the swath, the epoch's slope, the hanging tributaries): the first run is
+BROKEN — walls and spikes a kilometre tall (cells past 80° 0 → 3.6 % at stand 8791739): tributaries hung by the whole plastic
+sheet (600 m+ over long glaciers), cold-ice points held at the hold all epoch, the nodes' fitted rises steepening around the
+deepened floors. To cure on the bench.
+- 2026-11-07 — B209/B210 BENCHED: THE ROCK ENVELOPE (`refine::rock_envelope`: HyLands' certain-failure boundary between any two
+points as the lower envelope of twelve tangent lines to the family's rise curve, one multi-source walk each, every 8 passes and at
+the end; the link's hold the failure cycle's mean `(3β_c + φ)/4` at the hillslope's relief on the drawn ground, read once) — at
+stand 8791739 cells past 45° / 55° / 65° 15.6 / 4.5 / 0.85 % (today 8.4 / 0.17 / 0), teeth over 20 m 264 → 110 (≤ 40 m: under
+the envelope a crystalline face of 40 m over 16 m is lawful). FOUND: TODAY'S 16 m SOLVE ALSO RUNS TO ITS 180-PASS BOUND on every
+tile of the mountain squares (its 5 m settle law never holds there) — a registered finding of the baseline, not the rock law's.
+THE GLACIERS AT 128 m: Nye's thickness (the macro's lesser-of) and only TRIBUTARY CHANNELS hung on the trunk's ice (every hillside
+point beside a swath had been lifted by the ice's thickness: a vertical step along every trough) — rerun owed.
+- 2026-11-07 — THE GLACIERS AT 128 m, RERUN: still walls a kilometre tall; the change against the plain run MEASURED −3.5 to +3.6 km
+(median −281 m) — whole glaciated regions lowered by kilometres and the ridges between them raised as much. THE CAUSE IS THE
+SETUP: the 128 m solve keeps each 8 km node's mean at the macro row, and the macro world was carved with today's climate (almost
+no glaciers); the glacial floors run nearly flat from their outlets and the fit lifts the rest to keep every node's mean. The note
+foresaw it (`glacial_temperate_sources.md` §4.3: the macro reads the same states for the convergence gate). THE GLACIAL PATH IS
+THEREFORE A WORLD CHANGE FIRST: the 8 km solve under the five states (a generator change, every first solve again, the pins),
+then the 128 m level on it. The 16 m glacial arm (`refine::glaciers`) is superseded (the 16 m composition keeps only the law's
+detail finer than 128 m, so a trough cut there is filtered out).
+- 2026-11-07 — B211 THE ROCK LAW ADOPTED INTO THE 16 m SOLVE (uncommitted): `l2::solve_l2_with` sets `BedLaw::rock_by_kind` — each
+link held at its rock family's failure-cycle slope `(3β_c + φ)/4` for its hillslope's relief on the drawn ground, every point under
+its family's envelope (`refine::rock_envelope`, every 8 passes and at the end); L2_VERSION 10; the superseded experiments removed
+(the per-link relief cap, the rise toward one foot, the pillar, the 16 m glacier arm `refine::glaciers` and `l2::IceNodes`); tests
+`the_mean_angle_is_the_bisector`, `the_failure_cycle_lies_between_its_plane_and_culmann`, `the_envelope_lines_follow_the_rise`,
+`the_envelope_lowers_a_spike_to_its_rocks_rise`, `a_bed_reads_its_rock_family_and_its_cycle_hold`; clippy clean. On the eight
+stands: cells past 55° 3.8–8.1 % (today ≤ 0.5), past 65° 0.5–1.1 %, single points over all neighbours by 20 m 110–290 a 25 km
+square, over 50 m 0–15. The window's look needs the world move (B203's 8 km re-solve, the pins: the owner's word).
+- 2026-11-07 — B212 ("lets finalize the law, then you render all with the textures and I judge the final look"): THE ROCK LAW
+FINALIZED. MEASURED at stand 8791739 (a per-pass trace of the 128 m cells' means, bench only): TODAY'S 16 m solve has no cycle, a
+slow tail — at pass 180 the means still move ~9 m a pass, ~1 700 receivers change a pass, ~46 000 points move over 1 m (the
+settle law's 1 m never holds in mountains; registered). THE ROCK LAW read every eight passes was a LIMIT CYCLE: each sweep cut
+60–600 m at the means (20 000 points over 10 m, the crests) and the passes between rebuilt it; a ceiling between sweeps and the
+sweep iterated to its own fixed point (a weak bed lowered is a stronger bed's lower foot: 17 rounds) did not end it — the cuts
+follow the valleys the passes keep moving. NOW the envelope is read ONCE on the settled ground, in rounds with the families
+weakest first (one round exact: a point a stronger family lowers never tightens a weaker one's bound; the second confirms), a
+family's later walks started only from the points lowered since it last read (no other reach changed); the passes settle as
+today's (~9 m a pass at 180), and a tile costs 18.3 s against today's 9.3 s (43 s with full rounds, ~120 s every eight passes).
+Test `a_weak_bed_lowered_is_a_strong_beds_foot_in_one_round`. THE EIGHT STANDS AGAIN: cells past 55° 4.7–8.3 % (every eight
+passes 3.8–8.1), past 65° 0.49–1.17 % (0.48–1.07), single points over all neighbours by 20 m 105–347 (110–290), by 50 m 0–12
+(0–15) — the same look. NEXT the world move (generator 29, artifact key 30) on slot 8 and the textured look at the eight stands.
+- 2026-11-08 — B212's WORLD MOVE AND WINDOW LOOK: the home planet solved again on slot 8 (generator 29, 1 h 50 min beside two far
+planets' first solves), `home29.art` taken out of the store; the eight mountain stands' eyes (2 m and 120 m downhill of the
+steepest kilometre, the crag eyes of `surface_bench --pose`) captured in the window's drawing (the reconstruction at 0.67, the
+one geometry pass, ground library built21, clouds off). SEVEN LIT (star 9–75° up); 3297085 at night (−28°), not captured.
+MEASURED: THE BENCH'S GROUND IS NOT THE GAME'S — the eyes stood −724 … +411 m off the ground the client draws (its `altitude_m`
+over the field it builds on, the 16 m book where landed: 5121968 −105, 4731088 +411, 4862131 +37, 1272 +28, 22095 −724, 168007
+−46, 8791739 −217 m at the 2 m eye; the 2 m and 120 m readings agree within 0.6 m once the tiles landed); no axis swap or flip of
+the raster explains it. The bench builds its 128 m tiles under `OutletRule::Today` without lake levels and its 16 m tiles under
+`StandingWater`; the game under `Deltas` with the stored lake levels at both — the cause OPEN (a lake surface explains a raised
+reading, not 4731088's 409 m lower ground), so B211/B212's bench census reads the bench's ground, not necessarily the game's.
+The eyes moved by the client's own reading (the look held to 12° up) and captured again: 14 frames shown (22095's 2 m eye 0.85 m
+under, its reading taken before its tiles landed). Found beside: THE CLOUDS QUIT ON THE MSAA PATH (the capture's reference
+default, `VD_TEMPORAL=0`: the march binds the depth prepass single-sampled; DEFERRED's clouds entry); a FRESH WORLD'S FINE TILES at
+a new stand take 10–20 min with the far planets' solves beside (5 threads, ~60 s a tile); far pieces past the ask edge stay on the
+rows (B125's open item; the capture waits on a steady count); a square seam with a straight cast shadow in front of the 2 m eye at
+4731088 (cause not read). The home store 19.3 → 23.6 GB in the session; the cluster brought down for the disk (12 GB free).
+OWED: the owner's judgement of the look (the pivot or the glacial road); the bench–game ground gap's cause.
+- 2026-11-08 — B213's TRY (the owner's NatureManufacture packs, outside git: `voxeldust-assets/nm/`): the 16 hill and mountain
+stamps (Gaia's 4 096² floats after a 193-byte .NET header) to 1 024² 16-bit, the six background mountains (4 000 triangles,
+~1 km × 100–250 m in the pack's units) to `.glb` by Blender; client-only behind `VD_STAMPS` (`vd_client::stamps`: a stamp per
+8 km node, cos² windows two nodes wide, the hash's pick and turn, the 3 × 3 rows' range its height, blended over the rows'
+own surface by the range over 300–900 m) and `VD_MOUNTAIN_MESHES` (`client-render::try_assets`: a mesh per node of range
+≥ 300 m within five nodes, its height the range, its base the lowest row). THE MESHES (13 frames): from afar a sculpted alpine
+look (4862131); near they do not fit the solved ground — the 16 m ground stands hundreds of metres off the rows they stand on,
+so they float as sheets with their edges in view (8791739, 1272, 5121968), shade the ground under them, or sink out of sight
+(4731088, 22095); Bevy 0.20 serves a glTF material as `GltfMaterial` (the try makes the standard one). THE STAMPS: the stamped
+surface stood 130–1 070 m over the eyes (the stamps know none of the law's valleys); the eyes moved by the client's reading;
+the one frame drawn (5121968) shows VERTICAL NEEDLES — columns whose stamp falls back to the law's ground where the client
+holds no macro row of the stamp's 3 × 3 or 4 × 4 stencil (the rows come in tiles); the cure designed, not built (the whole
+pyramid level where a row is missing). THE DISK FILLED during the stamps' pass (the far planets' first solves writing, the
+packs' download copies in the Trash, the build folder 52 GB): the cluster brought down; the try stopped for the owner's word. FINISHED
+after the owner freed the debug builds and three old ground libraries (48 GB free): the needles' cause was NOT the missing rows
+(counted: every cell stamped, none on the law's ground) but the CHUNKS' OWN FIELD — `ArtifactCache::with_fine` built its fine
+field apart from `field_at_rung`, so the pieces were the law's ground inside the stamped spans; now both take one wrap
+(`ArtifactCache::stamped`; the coarser level where a held row is missing). THE STAMPS (13 frames, the eyes on the stamped
+ground): the sculpted eroded mountain reads well at 5121968; elsewhere broad smooth hills and plains (the stamp's 16 m pixels
+over 16 km), the law's rock detail and gorges gone (168007, 8791739, 1272). The home store reopened after the disk-full stop
+(redb's recovery, ~1 min). Sheets today | meshes | stamps at both eyes sent; the owner's judgement owed.
+- 2026-11-08 — B214's BENCH TRY (the asset as part of the one ground): the six meshes rasterised by Blender to 512² height
+forms (`voxeldust-assets/nm/forms/`); a bench-only UPLIFT FORM in the 128 m solve (`fine::l1::UpliftForm`, `solve_l1_form`:
+each point's rise times `exp(γ·Σ w·share·(form − mean))`, the forms placed per node as the stamps were, the node means held);
+`surface_bench --form DIR --gamma G --compare-rocks DIR`. MEASURED at 5121968 and 168007 (γ 3) and 5121968 (γ 6): lawful and
+seamless, but the asset's massif does NOT survive — the steady state rebuilds its own drainage over any rise pattern, only the
+divides move (the peak 6 224 → 6 036 / 6 028 m, crags 1 190 → 1 072 / 705 cells past 55°); the look stays the law's. The
+asset's shape keeps only where the law does not reach the steady state: as the START of a TRANSIENT erosion over the
+landscape's time (a new solver mode), or added after the 128 m solve as the 16 m level's start (the 16 m law then drains it). OPTION 1
+BUILT ON THE BENCH (the owner: "Try 1 please, we need to check visuals"): `fine::l1::TransientForm`, `solve_l1_transient` — the
+start is today's steady 128 m ground blended toward the 8 km surface plus the asset's centred form times THE LAW'S OWN RELIEF
+there (each node's steady range, between nodes by the rises' weights), by the mountain share; then the joint law in implicit
+steps (`solve::joint_root`, Braun & Willett's order, 10 kyr), the same discharge, beds and rises, slopes under the repose
+(today's steady ground the steps' fixed point); `surface_bench --form DIR --years Y`. MEASURED (0 / 0.3 / 1 / 3 Myr): at
+5121968 (fast rise) THE MASSIF SURVIVES — its skeleton (a great valley, radiating spurs) kept while the law cuts its valleys,
+peak 6 533 → 6 634 → 6 422 → 6 020 m, crags 1 676 → 741 cells past 55° (today 1 190); at 168007 (slow rise) the law barely
+acts in 3 Myr and the asset stays raw, smoother than today's gorges — the erosion's time should be the LANDSCAPE'S OWN TIME
+(B45/B46: since the ground was last raised), so sculpted massifs stand in young active ranges and old ground keeps the law's
+own forms. A run ~2–5 min at a stand (the transient's steps on 25 tiles). IN THE GAME
+(the owner: "Please prepare the window with the assets (height map) in the game and all latest developments"): the shard's
+`VD_TRY_FORMS` (`vd_bins::asset_forms`, `fine_source::solve_game`; off by default) solves the 128 m tiles with option 1 (a
+million years, `VD_TRY_FORMS_YEARS`; 50 kyr steps, `VD_TRY_FORMS_STEP`), the lakes' spill search left on the steady solve, the
+16 m tiles from them as ever; the try's tiles under their own input word (`asset_forms::salt`), the window's client on a fresh
+disk cache. MEASURED: a 128 m tile 40–90 s under load (first ~6 min a tile: the placement read the world's digest — all 8.8 M
+rows — at every point; now once a tile). The window prepared at stand 5121968 (account 1000, 500 m over today's 120 m eye).
+- 2026-11-08 — THE WINDOW'S LOOK AT B214's TRY (the owner: "Mountains looks amazing!"), with two findings: the far rungs' strict
+line (B125: the far ring reads 128 m tiles no shard has solved, so it stands on the 8 km rows until they land) and almost no
+clouds (the climate's cover, C1/B173). B215: steps 1–4 with visual comparisons each (the erosion's time, the far view, more
+forms per family, the transient's speed), then the textures and AAA blending, then the detailed assets.
+- 2026-11-08 — B215 STEP 1, THE EROSION'S TIME. The landscape's time (`solve::erosion_starts`) read 1.4–2.6 Gyr at the mountain
+stands — CORRECTED: that is the plate's raise (the function takes the EARLIER of the plate's raise and the belt's window, right
+for the 8 km solve's erosion, wrong as the mountains' age); every mountain stand stands on a belt STILL CONVERGING today (windows
+10–89 Myr, the influx today 50–100 % of its opening; a slowing collision's τ is 45 Myr). The owner chose "Last uplift pulse"
+(B216). RESEARCHED (Garzione et al. 2017, Wang et al. 2012, Molnar & Garzione 2007, Beck et al. 2015; no published law ties the
+rate to the shortening): km-scale pulses recur ~15 Myr apart at one place, each lifts a region 200–400 km across. BUILT ON THE
+BENCH (`surface_bench --pulse`): a belt's pulses a Poisson process over its window at 1/15 Myr at the opening influx, falling
+with the influx; one exponential draw per region of 32 nodes (262 km); the time back to the last pulse, or the window's opening
+if none; off every belt the landscape's own time. The transient now reads EACH POINT'S OWN TIME (`fine::l1::TransientForm.at`
+gives `(share, form, years)`; the steps run to the tile's longest time, a point keeps the ground at its own; the steps grow by a
+quarter of the time run, `TRANSIENT_STEP_GROWTH`, so 1.4 Gyr costs ~45 steps). THE LAW'S TIMES at the eight stands: 5121968
+10.0 Myr (no pulse since its collision opened), 4731088 10.0, 4862131 0.98, 1272 32.0, 22095 25.3, 168007 1 439 (off every
+belt), 3297085 0.02, 8791739 7.1 Myr. PICTURES (today | 1 Myr | the law; ~200 s a stand): 5121968 keeps the massif (as at 1 Myr);
+4862131 a new sculpted radial massif; 168007 returns to the law's own forms; 3297085 (0.02 Myr) and 8791739 (7 Myr) a MUSH — a
+blurred plateau with fine noise, weaker than today's valleys: the placement AVERAGES four windows' forms at every point, which
+flattens each massif's slopes, and the joint law (n 2.2) barely cuts low slopes. The cure is step 3's (each point its dominant
+massif).
+- 2026-11-08 — B215 STEP 1's STEP RULE MEASURED (5121968, the law's 10 Myr): halving the transient's first step and its growth
+(50 kyr / 0.25 → 25 kyr / 0.125) keeps the same massif (the great valley, the spurs); pointwise RMS 402 m (the valleys move),
+the readings within B47's tolerance — mean 3 371 / 3 177 m (−5.8 %), over 35° 58.1 / 57.4 %, over 55° 7.1 / 6.0 %. The long
+time (168007, 1 439 Myr) lands on A steady state, not today's: its drainage is the asset's (RMS 387 m from today's; relief RMS
+617 / 466 m).
+- 2026-11-08 — B215 STEP 3, MORE FORMS PER FAMILY. THE FAMILY: the six meshes' forms plus the eight Gaia mountain stamps
+(`voxeldust-assets/nm/forms14`; the eight Gaia hills, with high edges, are a hill family, not used). REPETITION
+(`surface_bench --repetition`, 1 252 353 mountain nodes): 6 forms — 16.7 % of mountain neighbour pairs share a form, a 12 × 12
+node view (~100 km) holds at most 25.6 copies of one form on average (44 at most); 14 forms — 7.1 %, 13.8 (27); each copy turned
+and mirrored. THE COMBINATION MEASURED (the pulse law, 3297085 / 8791739 / 5121968): the four square windows' weighted MEAN
+blurs four massifs into a mush at young or slow stands; their HIGHEST ("dominant") shows the 8 km grid's squares and straight
+creases (8791739, 5121968) and hard lobes (3297085) — refused (B58). BUILT (`asset_forms::TryForms::irregular`, the bench's
+`--irregular`; the game's `VD_TRY_FORMS_IRREGULAR=1`): each mountain node's massif at a seeded offset within half a node, a
+radius of 1–1.5 nodes, a round `cos²` window, the massifs over a point combined by their 4-norm; the start HOLDS EVERY NODE'S
+MEAN (the change's node mean taken off, between the nodes by the rises' weights; the means 2 910 / 2 016 / 400 m against today's
+2 893 / 1 998 / 285 m, the square mean's 3 371 / 2 244 / 558). THE PICTURES: no grid line anywhere; 5121968 a sculpted massif;
+8791739 softer than today's ridges (over 55° 19.9 % against 8.8 %: fine steep facets); 3297085 (0.02 Myr) smooth blobs — the
+meshes are 1 km squares, 100–250 m tall (the glb bounds), stretched to 16–24 km, so a fresh form's own features are 0.5–1 km
+wide until the law's erosion carves them. The owner's look owed; one law and one placement for the bench and the game
+(`vd_bins::asset_forms::at`, `draw`, `mountain_share`, `load_forms`).
+- 2026-11-08 — B215 STEP 4, THE TRANSIENT'S SPEED (5121968, the pulse law, irregular massifs, 14 forms; 25 tiles on 14 cores).
+MEASURED (temporary counters, removed): the transient's core-seconds — the start's placement 71, the drainage built every step
+271, the implicit roots 488, over 990 steps (~40 a tile; tiles with old points run to 1.4 Gyr). CURED, the same law: (1) the
+placement read ONCE a point, every node's mountain share read once per world (`asset_forms::shares`; the shard's `Ctx`) —
+71 → 16; (2) Newton STARTS at the lesser of `x₀` and `L·(x₀/c)^(1/n)` (where the erosion term alone reaches `x₀`; still over
+the root, so the fall from above holds; `solve::joint_root_from`, the macro solve's `joint_root` unchanged), the transient's
+own tolerance a millimetre (`TRANSIENT_TOLERANCE_M`, under the tile's quarter metre); (3) THE TRANSIENT SETTLES BY THE FINE
+ROUNDS' LAW (no held node's mean moves `SETTLE_M` = 5 m in a step; a point's own change never settles — the drainage keeps
+capturing — so a quarter-metre point rule never fired) — 990 → 636 steps, roots 488 → 213, drainage 271 → 137 core-s. A tile
+88 → 63 s against the steady solve's 36 s on the same contended cores (the transient's own cost halved); THE SAME GROUND
+(RMS 0.4 m against before; every reading equal). MEASURED AND NOT TAKEN: the step growth 0.5 (388 steps; RMS 302 m, over 55°
++1.8 points, the valleys moved) and the drainage built every second step (−8 s a run). The bench's "128 m tiles in" time held
+the pulse law's one-off setup (the 8 km land and belts, ~70 s): in the game it is once per world, or a per-node word at the
+next world move.
+- 2026-11-08 — B215 STEP 2's BUILD AND B217 (the owner: "We would deal with the solving performance later. Proceed with the
+agreed order"). THE ADVANCE CALCULATION in the shard (`fine_source`: `ahead_begin` / `ahead_serve` / `ahead_finish`; the store's
+`FineForm::Far`, family 17; `tile::water_range_cut`): every land and shallow 128 m tile (47 682 on the home planet; a node over
+the sea or under it by less than 200 m), nearest the first view's tile first, served as idle work after the views and the far
+lakes; a tile no view reads finer than level 2 keeps ONLY its far copies (levels 2–5) and its raws leave the store once their
+nine tiles are done; a view reading a tile only at level 2+ is served from a stored far copy without a solve. MEASURED: the
+"before" from 150 km at 75 s after login — 1 084 of 2 036 pieces on the 8 km rows (the far ring smooth past a line); the
+advance's pace ~1 tile / 10 s while two far planets re-solved for the new build (a raw 45–160 s on the idle share) — the "after"
+picture owed once the stand's region is done. FOUND: `fine::tile::tests::a_water_record_carries_its_planes_back_and_its_means_
+count_the_water` fails at the last commit too (registered, D-TERRAIN-15).
+- 2026-11-08 — B217 TEXTURES, STEP ONE: THE COVERAGE-KEPT HEIGHT BLEND (the surface design §6.3 item 4). The import tool's
+`--height-cdf` pass (`vd_surface_import::height`) reads a built library's colour array back and adds each layer's heights'
+distribution at every mip (65 even heights a mip) to its sidecar — `voxeldust-assets/built22` (built21's arrays hard-linked,
+3.3 s); the client's header carries it (`detail::CDF_VEC4S`, 212 `vec4`s a layer); the shader maps each read height to its
+QUANTILE (`height_quantile`, uniform over the layer at every mip) and `height_blend` chooses each pixel's class: the rock where its
+own quantile passes `1 − rock` (the soil fills the rock's hollows), the snow over the cover where its quantile stands over the
+cover's by the triangular threshold of its share — every class covering exactly its share (the mean the law colours', the far
+view unchanged), soft over 0.06 of quantile, fading back to the shares as the textures fade. The bench's switch 131072 draws the
+blend before it. PICTURES (built22, the window's path): 168007 at 2 m — before one smear of soil and rock, after grey rock slabs
+breaking through the brown soil; at 120 m the rock-soil edges broken and rock flecks in the soil; 5121968 (dusk, snow in shadow)
+barely changes. The frame's price owed a quiet machine (the advance and two far planets' solves held the cores: 50–135 ms).
+- 2026-11-08 — B217 TEXTURES, STEP TWO: TWO KINDS A CLASS. Each texel's words carry each class's SECOND kind and the split
+(`vd_client::substance::pack`'s fourth word, the fourth material array at binding 114); the shader sums the four texels around
+a fragment by kind (`material_words`, `add_kind`, `top_two`) so a kind slides in across a texel's border; each kind at its own
+law colour, the pair shifted so the class's mean is its law-colour mean (`kinds_blend`). MEASURED two ways at 168007 (2 m,
+120 m; built22): (a) THE KIND BY THE TEXTURES' OWN HEIGHTS (their quantiles' difference) — the rock faces MOTTLED like camouflage
+every few metres, the rock slabs at 2 m fewer and noisier: REFUSED (two rocks do not interleave metre by metre); (b) THE KIND IN
+ZONES by the class's second-scale scan's quantile (25–90 m) — large zones of a lighter blocky rock and a darker one on the faces,
+the 2 m slabs near step one's; the zones follow the scan's pattern, not the geology (the outcrop rule, C14: each bed by its
+height, is the lawful road). (b) is the build's default; the owner's choice owed.
+- 2026-11-08 — B218 (the owner on step two's pairs: "The one in the middle looks more believable"): the two kinds a class
+CHOSEN BY THE TEXTURES' OWN HEIGHTS are the default (the zones behind the switch 262144); the light patches on the steep faces in
+the zones' picture were the light rock kind, not snow (the snow share is `(1 − slope_rock)·word`, nought past 51°; a published
+holding law, SnowSlide — Bernhardt & Schulz 2010, the hold falling as the slope's square — registered for the snow step). The GPU
+pass times read nought on the headless path (no timestamps): the textures' price owed a quiet machine.
+- 2026-11-08 — B217 TEXTURES, STEP THREE: MORE SCANS A KIND (the owner: "Proceed"). Twelve second CC0 scans (Poly Haven, MD5-
+checked into `cc0/polyhaven/`, `SOURCES.json`): basalt `rock_08`, granite `rock_boulder_cracked`, sandstone
+`worn_rock_natural_01`, limestone `rock_01`, the weathered face `dry_riverbed_rock`, the young soil `rocks_ground_05`, the soil
+`dirt_floor`, the developed soil `brown_mud_03`, the weathered soil `red_laterite_soil_stones`, the gravel `rocks_ground_06`, the
+alluvium `mud_cracked_dry_riverbed_002`, the sand `coast_sand_01` (moss, grass and leaves left for the vegetation; snow's other
+scans trampled; salt still a stand-in); the manifest's 31 layers → `voxeldust-assets/built23`. A kind's second layer is its SECOND
+SCAN (`ground_lattice::variant_layers`, the uniform's last field `variants`); the shader shows it in ZONES by its class's
+second-scale quantile (`kind_read`: a half, soft over 0.06; one read outside the band; the self-shadow reads the scan shown).
+  BUILT AND SHOWN: `built23` imported (31 layers of 4 096², 13 mips, 1.94 GB on disk against built22's 1.19; 40 min on one
+  core, every mip's decoded mean checked; the heights' distributions added). PICTURES at 168007 (2 m, 120 m and a new 600 m eye,
+  account 1051; today's default on built22 beside the second scans on built23): at 2 m a zone of a stony-sandy ground in the
+  foreground and stones through the soil; at 120 m and 600 m the rock faces less uniform, the soils near today's. The owner's look
+  owed; the price (two scans read only in the zones' bands) owed with the textures' frame reading on a quiet machine.
+- 2026-11-08 — B220 (the owner: "Go"), STEP ONE, THE PLANTS' COVER (S7): the life form by BIOME1 and the treeline (each node's
+seasons its row's mean plus its climate cell's anomaly, the climate record's version 10) and THE GREEN SHARE by Cai et al. 2025's
+law (the water's limit and the light's by the P model; record version 11 adds each season's sunlight at the surface and each
+cell's humidity, 0.53 MB). Home planet's land (the bench's `--cover-map`): broad-leaved forest 45.9 % (share 0.84), grass 29.4 %
+(0.46), scrub 22.5 % (0.61), conifers 1.1 %, tundra 0.9 %, bare 0.2 %; the dry interiors pale, the coasts green. The desert world
+(no sea) and the home moon (no air) carry no life by the interim gate. The plants drawn as cover kinds (seven CC0 scans, their
+law colours from splib07a spectra; the library `built24`, 40 layers, imported in 19 min by the tool's new `--reuse`: the 31
+unchanged layers taken byte for byte from `built23`). PICTURES (plants off beside on): at the walker's scrub stand (168007) the
+soils between the outcrops turn to dry-grass ground at 2 m, 120 m and 600 m (olive-khaki steppe; the rock bands unchanged); the
+conifer stand (4731088) and the grass stand (1272) are bare rock at their eyes (the plants capped by the soil-mantled share), the
+broad-leaved stand (3297085) in night (the day ~72 h); from 150 km the change is 0.7 levels (scrub and dry grass fold close to
+the soil's colour; a forest's far look is its canopy, the trees' step). FOUND AND CURED ON THE WAY: pieces built before the
+climate record carried no plants (they now wait for it as the sea does, only while the head announces it — the first form
+rebuilt every land piece endlessly under a head that announced none); the depth prepass's material words (B217's pairs).
+FOUND, REGISTERED (D-TERRAIN-16): a record recomputed at boot never reaches clients until the next boot (the gateway and the
+client take the re-armed head as a re-answer). `VD_PLANTS=0` is the pictures' control. ★ THE OWNER on the first pictures: "I
+don't see the grass or any plants, or even the green textures patches" → "green soil where the grass would be" → "Find proper
+texture": the living cover now draws ambientCG's GREEN photo scans (CC0 `Grass001`–`Grass004`, `Ground037`'s moss for the
+conifers' floor) at the LIVING canopy's law colours (green leaf spectra from splib07a; the first colours were the dry and litter
+spectra), the library `built25` (40 layers, the default). PICTURES: the walker's stand at 2 m shows green turf between the
+outcrops, at 120 m green alpine meadows on the benches between the rock walls; at 600 m green-olive meadow between the rock
+bands; from 150 km over the walker's coast 0.47 levels (the far colour the shares' mean, lawful; that coast's scrub and rock under a
+low sun shows no green — a daylight far view over the broad-leaved belt owed). The owner's look owed.
+- 2026-11-09 — B220 STEP TWO, THE WET GROUND (S5), BENCHED (D-TERRAIN-17; sources `docs/investigation/2026-11-09/
+wetness_sources.md`): Manabe's bucket by season from the chain's own seasons (each season's rain and PET per climate cell), each
+node's soil its capacity. THE RANK RULE (TOPMODEL's curve, the design's static rank) REFUTED: with no drainage law the walker's
+semi-arid stand read its whole ground saturated through its monsoon. THE STEADY-STATE LAW (O'Loughlin 1986; Montgomery & Dietrich
+1994: a 16 m cell saturated where its upslope recharge passes what its soil carries down, loam's conductivity a named Earth
+calibration) draws hollows and valley heads wet, spurs dry: the walker's nodes 24–44 % in the wet season's peak, none in the dry
+seasons. The moon and the desert world hold no water cycle. ★ B221 (the owner: "Go") BUILT: the climate record's version 12
+(each season's shares of its cell's rain and PET, 0.52 MB); each node's recharge by season (`substance::WetClimate`); the client's
+16 m index planes (`crate::wet`, a 1 km halo) and each texel's wet share against its nodes' blended threshold (no node edge, no cell
+square); the MUD a cover kind (CC0 `brown_mud_03`, `mud_forest`, the soil wet through by Lagarde at loam's porosity); `built26`.
+★ THE BEACH LINES (the owner, mid-build: "show me the grass / forests areas visuals, also the beach lines"; sources
+`docs/investigation/2026-11-09/beach_sources.md`): the drawn sea's waves under the record's wind (Pierson & Moskowitz), the
+breaker (Komar & Gaughan), the beach face by grain (Sunamura 1984), the runup (Stockdon 2006): a beach where the 16 m ground at the
+water is no steeper than its face, the wet swash sand (CC0 `damp_beach_sand_02`, `damp_beach_sand`) to the season's runup and the
+dry sand to the windiest season's; the grain the calibration sand everywhere (an interim); `built27`. The owner's look owed (D-TERRAIN-17).
+- 2026-11-09 — THE OWNER'S PICTURES (grassland, broad-leaved forest, the beach lines; the wet seasons): MEASURED with a count of
+each map's texels — the wet law works (in the wet season 10 % of the walker's rung-0 texels, mean share 0.73, to 97 % at rung 5;
+58 % of the forest stand's, 0.88) but the pictures do not change (0.2–0.4 levels, the frame's noise): the mud takes only the
+wet share of the soil the plants leave (their cover ~0.85) — how wet ground under plants looks is the owner's question. THE
+BEACH BEGINS AT THE SEA (cured: it had read only height and slope, so every low flat inland was sand): a sea cell of the 16 m
+water map within the beach's width (`Shore::width_m`, 17 m at the coast stand). Seen: the flat coast's waterline steps on the
+16 m cells, a ground spike near the 40 m eye (and posts on far horizons), an orange rim at every waterline (the shoreface under
+the water no sand). The grassland's hills repeat as like bumps to the horizon; the forest stand is a flat plain with no trees
+(the assets' step). All in D-TERRAIN-17.
+- 2026-11-09 — THE BEACH AT A WALKER'S EYE (the owner: "Let's do those couple of shots", "Go with both"): the sand reads as
+sand at 2 m. CURED: the near-eye relief's base samples that met no ground were uploaded as the piece origin's radius (the
+walls, the needles and the far horizon's posts); the relief's base now reads the sea floor under the water (no slivers at the
+waterline); the beach's slope is the profile's from the sea (the green strip: 52 → 68 % of the reach's points sand); a texel's
+beach share is of its ground over the water. Open: one orange relief quad near the eye; the sand's kinds by law (CC0 scans
+found, the owner's picks owed). D-TERRAIN-17.

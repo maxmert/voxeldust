@@ -1,7 +1,9 @@
 //! `vd-surface-import --manifest M.json --library DIR --out DIR`: the ground materials' arrays from the library's scans
 //! (`vd_surface_import`'s module doc). Writes `ground_color.ktx2`, `ground_normal.ktx2`, `ground_surface.ktx2` and the
 //! sidecar `ground_materials.json` into the output folder. With `--relief-only` it writes only `relief.json`: each material's
-//! relief measurements (R0, `vd_surface_import::relief`), no arrays.
+//! relief measurements (R0, `vd_surface_import::relief`), no arrays. With `--reuse BUILT` every material whose manifest entry
+//! a built library's sidecar holds word for word takes that library's layer as it stands (its blocks and its report), and only
+//! the others are imported — the heights' distributions are added afterwards by `--height-cdf` as for any library.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +23,9 @@ fn arg(args: &[String], name: &str) -> Result<PathBuf, String> {
 
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--height-cdf") {
+        return height_cdf(&arg(&args, "--library")?, &arg(&args, "--out")?);
+    }
     let manifest_path = arg(&args, "--manifest")?;
     let library = arg(&args, "--library")?;
     let out = arg(&args, "--out")?;
@@ -36,10 +41,42 @@ fn run() -> Result<(), String> {
     let mut colour: Vec<Vec<u8>> = Vec::new();
     let mut normal: Vec<Vec<u8>> = Vec::new();
     let mut surface: Vec<Vec<u8>> = Vec::new();
-    let mut reports = Vec::new();
+    let mut reports: Vec<serde_json::Value> = Vec::new();
     let mut side = None;
+    let old = arg(&args, "--reuse").ok().map(|b| reused(&b)).transpose()?;
     for (i, m) in manifest.materials.iter().enumerate() {
         let started = std::time::Instant::now();
+        let entry = serde_json::to_value(m).map_err(|e| e.to_string())?;
+        if let Some((old_side, entries, arrays)) = &old
+            && let Some(j) = entries.iter().position(|e| e["material"] == entry)
+        {
+            if *side.get_or_insert(*old_side as usize) != *old_side as usize {
+                return Err(format!("{}: {old_side} against the array's {side:?}", m.id));
+            }
+            for (array, old) in [&mut colour, &mut normal, &mut surface]
+                .into_iter()
+                .zip(arrays)
+            {
+                if array.is_empty() {
+                    array.resize(old.len(), Vec::new());
+                }
+                for (k, level) in old.iter().enumerate() {
+                    let per = level.len() / entries.len();
+                    array[k].extend_from_slice(&level[j * per..(j + 1) * per]);
+                }
+            }
+            let mut report = entries[j].clone();
+            report["layer"] = serde_json::json!(i);
+            if let Some(o) = report.as_object_mut() {
+                o.remove("height_cdf");
+            }
+            println!(
+                "layer {i} {} ({}:{}) reused from the old library's layer {j}",
+                m.kind, m.source, m.id
+            );
+            reports.push(report);
+            continue;
+        }
         let layer = manifest::import(&library, m, i)?;
         if *side.get_or_insert(layer.report.side) != layer.report.side {
             return Err(format!(
@@ -72,7 +109,7 @@ fn run() -> Result<(), String> {
             r.surface_deviation,
             started.elapsed().as_secs_f64()
         );
-        reports.push(layer.report);
+        reports.push(serde_json::to_value(&layer.report).map_err(|e| e.to_string())?);
     }
     let side = side.ok_or("the manifest names no material")? as u32;
     let layers = manifest.materials.len() as u32;
@@ -103,6 +140,87 @@ fn run() -> Result<(), String> {
         "wrote {layers} layers of {side}² with {} mips into {}",
         colour.len(),
         out.display()
+    );
+    Ok(())
+}
+
+/// A built library read back for `--reuse`: its side, its sidecar's entries and its three arrays' mips (colour, normal,
+/// surface), each with every layer in order.
+type Reused = (u32, Vec<serde_json::Value>, [Vec<Vec<u8>>; 3]);
+
+fn reused(built: &std::path::Path) -> Result<Reused, String> {
+    let path = built.join("ground_materials.json");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut side = 0;
+    let mut arrays = [Vec::new(), Vec::new(), Vec::new()];
+    for (a, name) in arrays.iter_mut().zip([
+        "ground_color.ktx2",
+        "ground_normal.ktx2",
+        "ground_surface.ktx2",
+    ]) {
+        let (s, layers, levels) = ktx2::read(&built.join(name))?;
+        if layers as usize != entries.len() {
+            return Err(format!(
+                "{name}: {layers} layers against {} entries",
+                entries.len()
+            ));
+        }
+        side = s;
+        *a = levels;
+    }
+    Ok((side, entries, arrays))
+}
+
+/// ★ THE HEIGHTS' DISTRIBUTIONS ALONE (`--height-cdf --library BUILT --out DIR`, ruling B217): a built library's arrays read
+/// back, each layer's height distribution at every mip added to its sidecar entry (`height_cdf`), the sidecar written into
+/// `DIR` and the three arrays hard-linked beside it (no array is encoded again).
+fn height_cdf(built: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let cdfs = vd_surface_import::height::library_cdfs(&built.join("ground_color.ktx2"))?;
+    let path = built.join("ground_materials.json");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut entries: Vec<serde_json::Value> =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if entries.len() != cdfs.len() {
+        return Err(format!(
+            "{} sidecar entries against {} array layers",
+            entries.len(),
+            cdfs.len()
+        ));
+    }
+    for (entry, cdf) in entries.iter_mut().zip(&cdfs) {
+        entry["height_cdf"] = serde_json::json!(cdf);
+    }
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for name in [
+        "ground_color.ktx2",
+        "ground_normal.ktx2",
+        "ground_surface.ktx2",
+    ] {
+        let to = out.join(name);
+        if !to.exists() {
+            std::fs::hard_link(built.join(name), &to)
+                .map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    let sidecar = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("ground_materials.json"), sidecar).map_err(|e| e.to_string())?;
+    for (l, cdf) in cdfs.iter().enumerate() {
+        let median = |m: &Vec<f32>| m.iter().position(|&c| c >= 0.5).unwrap_or(0);
+        println!(
+            "layer {l}: {} mips, the median height at mip 0 / 6 / 10: {} / {} / {} of 64",
+            cdf.len(),
+            median(&cdf[0]),
+            cdf.get(6).map_or(0, median),
+            cdf.get(10).map_or(0, median)
+        );
+    }
+    println!(
+        "the heights' distributions of {} layers in {:.1} s",
+        cdfs.len(),
+        started.elapsed().as_secs_f64()
     );
     Ok(())
 }

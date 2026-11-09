@@ -204,7 +204,7 @@ impl ArtifactCache {
     /// (ruling B86 item 7: built on the field under the fine ground, and again when the tiles land); at the rungs the 16 m
     /// level serves (0–6) it reads the 16 m tiles once every one its stencils read is here, and until then is COARSE
     /// (built on the 128 m ground, and again when they land). Any other pick, and every pick of a rough view, stands.
-    fn with_fine(&self, pick: FieldPick, key: ChunkKey) -> FieldPick {
+    fn with_fine(&self, pick: FieldPick, key: ChunkKey, lattice: &MacroLattice) -> FieldPick {
         if self.rough || !applies(self.head.sea_m) || key.rung > L1_TOP_RUNG {
             return pick;
         }
@@ -221,11 +221,14 @@ impl ArtifactCache {
             return FieldPick::Rough(inner);
         };
         let field = |finer: Option<Arc<FineBook>>| {
-            Arc::new(FineField {
-                inner: Arc::clone(&inner),
-                book: Arc::clone(book),
-                finer,
-            }) as SharedField
+            self.stamped(
+                lattice,
+                Arc::new(FineField {
+                    inner: Arc::clone(&inner),
+                    book: Arc::clone(book),
+                    finer,
+                }) as SharedField,
+            )
         };
         if self.coarse || key.rung > FineLevel::L2.top_rung() {
             return FieldPick::Ready(field(None));
@@ -416,7 +419,25 @@ impl ArtifactCache {
                 None => FieldPick::Waiting,
             }
         };
-        self.with_fine(pick, key)
+        self.with_fine(pick, key, lattice)
+    }
+
+    /// ★ B213's TRY: the fine field with the owner's stamps blended in, where the renderer loaded them (`VD_STAMPS`) — the
+    /// one wrap every reader takes (the chunks' own field and every rung's), so the drawn ground and its readers agree.
+    fn stamped(&self, lattice: &MacroLattice, fine: SharedField) -> SharedField {
+        match crate::stamps::installed() {
+            Some(stamps) => Arc::new(crate::stamps::StampedField {
+                inner: fine,
+                lattice: *lattice,
+                coarse: self
+                    .masked_level(1)
+                    .map(|f| f.clone() as SharedField)
+                    .zip(lattice.coarser(1)),
+                stamps,
+                salt: self.head.digest[0],
+            }) as SharedField,
+            None => fine,
+        }
     }
 
     /// Pyramid level `k` where it is whole AND the coast mask is held: the level a chunk and every
@@ -460,11 +481,14 @@ impl ArtifactCache {
             .map(Arc::clone);
         match (serves, self.fine.as_ref()) {
             (false, _) => Some(field),
-            (true, Some(book)) => Some(Arc::new(FineField {
-                inner: field,
-                book: Arc::clone(book),
-                finer,
-            }) as SharedField),
+            (true, Some(book)) => Some(self.stamped(
+                lattice,
+                Arc::new(FineField {
+                    inner: field,
+                    book: Arc::clone(book),
+                    finer,
+                }) as SharedField,
+            )),
             (true, None) => None,
         }
     }
@@ -1695,8 +1719,13 @@ mod tests {
         };
         // ★ THE 16 m LEVEL (ruling B95): with no 16 m tile here the chunk is COARSE — built on the 128 m ground, and the
         // cache's coarse view reads the same chunk on it as ready; a rung over 6 is ready on the 128 m ground alone.
-        let wrapped = coarse(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100)))
-            .expect("coarse");
+        let try_lattice = MacroLattice::of(&home_moon()).expect("a lattice");
+        let wrapped = coarse(cache.with_fine(
+            FieldPick::Ready(Arc::clone(&inner)),
+            at(0, 100),
+            &try_lattice,
+        ))
+        .expect("coarse");
         assert!(!Arc::ptr_eq(&wrapped, &inner));
         assert_eq!(
             wrapped.fine_z(face, 0, 0, 6_230, 6_230),
@@ -1714,7 +1743,14 @@ mod tests {
             (true, false)
         );
         assert!(view.is_coarse(&lattice, at(0, 100)));
-        assert!(ready(view.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100))).is_some());
+        assert!(
+            ready(view.with_fine(
+                FieldPick::Ready(Arc::clone(&inner)),
+                at(0, 100),
+                &try_lattice
+            ))
+            .is_some()
+        );
         // A rung over 6 is ready on the 128 m ground alone: the chunk (1, 1) at rung 7 reads the samples 59 … 127 both
         // ways, the 128 m tiles (1 … 3, 1 … 3), all sent now.
         for ty in 1..=3u32 {
@@ -1739,7 +1775,10 @@ mod tests {
             y: 1,
             z: 0,
         };
-        assert!(ready(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), r7)).is_some());
+        assert!(
+            ready(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), r7, &try_lattice))
+                .is_some()
+        );
         assert!(!cache.is_coarse(&lattice, r7));
         // The 16 m tile under the chunk (samples 384 … 394 at rung 4: the tile (12, 12) alone) lands; the chunk is ready
         // on it, and reads the 16 m ground.
@@ -1761,8 +1800,12 @@ mod tests {
         assert_eq!(rx.accept(finer(13, &record)), ArtifactIngest::Shape);
         let cache = rx.book().get(wet).cloned().expect("a cache");
         assert!(!cache.finer_waits(face, 0, 100, 100));
-        let wrapped = ready(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100)))
-            .expect("ready");
+        let wrapped = ready(cache.with_fine(
+            FieldPick::Ready(Arc::clone(&inner)),
+            at(0, 100),
+            &try_lattice,
+        ))
+        .expect("ready");
         assert_eq!(
             wrapped.fine_z(face, 0, 0, 6_230, 6_230),
             cache.finer().expect("a book").z(face, 0, 0, 6_230, 6_230)
@@ -1773,22 +1816,48 @@ mod tests {
         );
         // A chunk over a tile not held stands on the rough ground (B86 item 7): the field under the fine ground, and the
         // cache's rough view reads the same chunk on it too; a rung over 12 and a waiting pick stand as they were.
-        assert!(ready(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 400))).is_none());
-        let under = rough(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 400)))
-            .expect("rough");
+        assert!(
+            ready(cache.with_fine(
+                FieldPick::Ready(Arc::clone(&inner)),
+                at(0, 400),
+                &try_lattice
+            ))
+            .is_none()
+        );
+        let under = rough(cache.with_fine(
+            FieldPick::Ready(Arc::clone(&inner)),
+            at(0, 400),
+            &try_lattice,
+        ))
+        .expect("rough");
         assert!(Arc::ptr_eq(&under, &inner));
         let view = cache.rough_view();
         assert_eq!((view.is_rough_view(), cache.is_rough_view()), (true, false));
         assert!(Arc::ptr_eq(
-            &ready(view.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100)))
-                .expect("ready"),
+            &ready(view.with_fine(
+                FieldPick::Ready(Arc::clone(&inner)),
+                at(0, 100),
+                &try_lattice
+            ))
+            .expect("ready"),
             &inner
         ));
-        assert!(rough(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100))).is_none());
-        let kept =
-            ready(cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(13, 0))).expect("ready");
+        assert!(
+            rough(cache.with_fine(
+                FieldPick::Ready(Arc::clone(&inner)),
+                at(0, 100),
+                &try_lattice
+            ))
+            .is_none()
+        );
+        let kept = ready(cache.with_fine(
+            FieldPick::Ready(Arc::clone(&inner)),
+            at(13, 0),
+            &try_lattice,
+        ))
+        .expect("ready");
         assert!(Arc::ptr_eq(&kept, &inner));
-        assert!(ready(cache.with_fine(FieldPick::Waiting, at(0, 100))).is_none());
+        assert!(ready(cache.with_fine(FieldPick::Waiting, at(0, 100), &try_lattice)).is_none());
         // The rung's field reads the fine ground too, at rungs it serves: the 16 m ground where its tile is held (the cell
         // 778 at rung 3 lies on the 16 m tile (12, 12)), the 128 m ground where it is not (the cell 1 200: the 16 m tile
         // (18, 18) is not here, the 128 m tile (2, 2) is).
@@ -1808,8 +1877,12 @@ mod tests {
             ArtifactIngest::Head
         );
         let dry_cache = rx.book().get(dry).cloned().expect("a cache");
-        let kept = ready(dry_cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100)))
-            .expect("ready");
+        let kept = ready(dry_cache.with_fine(
+            FieldPick::Ready(Arc::clone(&inner)),
+            at(0, 100),
+            &try_lattice,
+        ))
+        .expect("ready");
         assert!(Arc::ptr_eq(&kept, &inner));
         assert!(!dry_cache.finer_waits(face, 0, 100, 100));
         // A wet realm with no tile yet waits, and its fine rungs' field is not here yet (a reader stands on a coarser level
@@ -1818,7 +1891,12 @@ mod tests {
         assert_eq!(rx.accept(stated_head(bare, 0)), ArtifactIngest::Head);
         let bare_cache = rx.book().get(bare).cloned().expect("a cache");
         assert!(
-            ready(bare_cache.with_fine(FieldPick::Ready(Arc::clone(&inner)), at(0, 100))).is_none()
+            ready(bare_cache.with_fine(
+                FieldPick::Ready(Arc::clone(&inner)),
+                at(0, 100),
+                &try_lattice
+            ))
+            .is_none()
         );
         assert!(bare_cache.field_at_rung(&lattice, 3).is_none());
         assert!(bare_cache.field_at_rung(&lattice, 13).is_some());

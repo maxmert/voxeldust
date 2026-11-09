@@ -124,6 +124,438 @@ pub struct Domain {
     /// The 8 km rivers that leave the domain: each exit's point, its node (an index into `nodes`) and the receiver
     /// outside (a global index) — [`exits_at_bed`] reads them.
     pub exits: Vec<(u32, u32, u32)>,
+    /// ★ THE BEDS (rulings B194, B202): each point erodes as the bed at its height, of its node's province (`node_province`,
+    /// by `pnode`) — the outcrop rule's lawful borders owed (C14).
+    pub beds: super::refine::BedLaw,
+    pub node_province: Vec<crate::strata::Province>,
+    /// ★ THE GLACIAL EPOCH (B208, BENCH ONLY): `None` is the game's solve.
+    pub ice: Option<GlacialField>,
+    /// ★ B214's TRY (BENCH ONLY): each point's natural log of the factor on its rise ([`UpliftForm`]); `None` is the game's
+    /// solve.
+    pub uplift_form: Option<Vec<Gf>>,
+}
+
+/// ★ B214's TRY (BENCH ONLY): AN UPLIFT FORM over the fine points — the natural log of each point's factor on the rise its
+/// nodes give it (the owner's mountain asset as the bench places it), so the steady state raises the asset's massif where it
+/// stands; the half step still holds every node's mean to its row, so the 8 km world does not move.
+pub struct UpliftForm<'a> {
+    pub ln_factor: &'a (dyn Fn(&Dir) -> f64 + Sync),
+}
+
+/// ★ B214's TRY, OPTION 1 (BENCH ONLY): THE ASSET AS THE START OF A TRANSIENT EROSION. Each point's `(share, form)`: the
+/// start is today's steady ground blended toward the smooth 8 km surface plus `form` (the asset's centred height, ~[−½, ½])
+/// times THE RELIEF THE LAW BUILT THERE (each node's steady range, between the nodes by the rises' own weights), by `share`
+/// — so the asset reshapes the law's ground at the law's own height, neither flattening nor exaggerating it; then the joint law
+/// (the same discharge, beds and rises as the steady rounds) erodes it in implicit steps (Braun & Willett 2013's order,
+/// [`crate::solve::joint_root`]), every slope under the repose. Today's steady ground is the steps' fixed point, so a point no
+/// asset reaches keeps its ground; an asset's massif erodes toward the law's own.
+///
+/// ★ EACH POINT ITS OWN TIME (B216, the last uplift pulse): `at` gives each point's `(share, form, years)`; the steps run the
+/// whole tile to the longest time a formed point reads and each point keeps the tile's ground at its own time (linear between
+/// the two steps around it); a point no form reaches keeps the last step's. The steps start at `step_years` and grow by
+/// [`TRANSIENT_STEP_GROWTH`] of the time already run (the implicit step is stable at any length and lands on the steady
+/// ground over long times), so a time of a billion years costs some forty steps.
+pub struct TransientForm<'a> {
+    pub at: &'a (dyn Fn(&Dir) -> (f64, f64, f64) + Sync),
+    pub step_years: f64,
+    /// The step's growth ([`TRANSIENT_STEP_GROWTH`]; a bench halves it to measure the rule).
+    pub step_growth: f64,
+    /// The drainage built again every this many steps (1: every step; a bench measures 2).
+    pub rebuild_every: usize,
+}
+
+/// The transient's Newton tolerance, metres (a millimetre, far under the tile's quarter-metre quantum).
+pub const TRANSIENT_TOLERANCE_M: f64 = 1.0e-3;
+
+/// ★ THE TRANSIENT'S STEP GROWTH: each step after the first is at least this share of the time already run (a log-time
+/// step: the same relative accuracy at every age). A numerical rule, measured by its own halving.
+pub const TRANSIENT_STEP_GROWTH: f64 = 0.25;
+
+/// [`TransientForm`] on the settled fine ground `h` of `d` (`smooth` the 8 km surface at each point, `u` the settled rises).
+fn transient_form(d: &Domain, smooth: &[Gf], u: &[Gf], h: &mut [Gf], form: &TransientForm<'_>) {
+    // Each read node's steady range over its points, then at each point by the rises' weights (smooth across the nodes).
+    let mut lo = vec![Gf::from_f64(1.0e9); u.len()];
+    let mut hi = vec![Gf::from_f64(-1.0e9); u.len()];
+    for (p, &z) in h.iter().enumerate() {
+        let r = d.node_ref[d.pnode[p] as usize] as usize;
+        if r < u.len() {
+            lo[r] = lo[r].lesser(z);
+            hi[r] = hi[r].greater(z);
+        }
+    }
+    let range: Vec<Gf> = lo
+        .iter()
+        .zip(&hi)
+        .map(|(&a, &b)| (b - a).greater(Gf::ZERO))
+        .collect();
+    // Each point's placement, read once.
+    let placed: Vec<(f64, f64, f64)> = (0..h.len())
+        .map(|p| {
+            if d.outlet[p] {
+                (0.0, 0.0, 0.0)
+            } else {
+                (form.at)(&d.dirs[p])
+            }
+        })
+        .collect();
+    let mut start: Vec<Gf> = (0..h.len())
+        .map(|p| {
+            if d.outlet[p] {
+                return h[p];
+            }
+            let (share, shape, _) = placed[p];
+            if share <= 0.0 {
+                return h[p];
+            }
+            let mut relief = Gf::ZERO;
+            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+                relief += d.wval[t] * range[d.wnode[t] as usize];
+            }
+            let share = Gf::from_f64(share);
+            (Gf::ONE - share) * h[p] + share * (smooth[p] + Gf::from_f64(shape) * relief)
+        })
+        .collect();
+    // ★ THE START HOLDS EVERY NODE'S MEAN (B215 step 3): each node's mean change taken off its points (between the nodes by
+    // the rises' weights), so the 8 km world does not move however the forms combine.
+    let mut moved = vec![(Gf::ZERO, 0_i64); u.len()];
+    for p in 0..h.len() {
+        let r = d.node_ref[d.pnode[p] as usize] as usize;
+        if r < u.len() {
+            moved[r].0 += start[p] - h[p];
+            moved[r].1 += 1;
+        }
+    }
+    let moved: Vec<Gf> = moved
+        .iter()
+        .map(|&(sum, n)| {
+            if n > 0 {
+                sum / Gf::from_i64(n)
+            } else {
+                Gf::ZERO
+            }
+        })
+        .collect();
+    for (p, s) in start.iter_mut().enumerate() {
+        if d.outlet[p] {
+            continue;
+        }
+        let mut off = Gf::ZERO;
+        for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+            off += d.wval[t] * moved[d.wnode[t] as usize];
+        }
+        *s -= off;
+    }
+    h.copy_from_slice(&start);
+    let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
+    let rise: Vec<Gf> = (0..h.len())
+        .map(|p| {
+            let mut l = Gf::ZERO;
+            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+                l += d.wval[t] * ln_u[d.wnode[t] as usize];
+            }
+            l.exp_fine()
+        })
+        .collect();
+    // Each formed point's own time (`None` where no form reaches: the last step's ground).
+    let own: Vec<Option<f64>> = (0..h.len())
+        .map(|p| {
+            let (share, _, years) = placed[p];
+            (share > 0.0 && !d.outlet[p]).then_some(if years > 0.0 { years } else { 0.0 })
+        })
+        .collect();
+    let end = own
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |a, &b| if b > a { b } else { a });
+    let mut kept: Vec<Option<Gf>> = own
+        .iter()
+        .zip(h.iter())
+        .map(|(o, &z)| o.filter(|&y| y <= 0.0).map(|_| z))
+        .collect();
+    let (n, tan) = (Gf::from_f64(JOINT_N), Gf::from_f64(TAN_REPOSE));
+    let tolerance = Gf::from_f64(TRANSIENT_TOLERANCE_M);
+    // ★ THE TRANSIENT SETTLES BY THE FINE ROUNDS' OWN LAW (B215 step 4): the steps stop once no held node's mean moves more
+    // than [`SETTLE_M`] in a step; every point whose time is not yet reached keeps the last step's ground. (A point's own
+    // change never settles: the drainage keeps capturing.)
+    let (settle, one_over_n) = (Gf::from_f64(SETTLE_M), Gf::ONE / n);
+    let mut last_means = node_means(d, h);
+    let mut run = 0.0_f64;
+    let mut built: Option<(Tree, Vec<Gf>)> = None;
+    let mut steps = 0_usize;
+    while run < end {
+        let grown = form.step_growth * run;
+        let step = if grown > form.step_years {
+            grown
+        } else {
+            form.step_years
+        };
+        let step = if step < end - run { step } else { end - run };
+        let dt = Gf::from_f64(step);
+        if steps.is_multiple_of(form.rebuild_every.max(1)) || built.is_none() {
+            built = Some(network(d, h));
+        }
+        steps += 1;
+        let (t, ln_kq) = built.as_ref().expect("the drainage is built");
+        let old = h.to_vec();
+        for &c in &t.order {
+            let c = c as usize;
+            let r = t.recv[c];
+            if d.outlet[c] || r == NONE {
+                h[c] = d.base[c];
+                continue;
+            }
+            let below = h[r as usize];
+            let target = old[c] + dt * rise[c];
+            let x0 = target - below;
+            if x0 <= Gf::ZERO {
+                h[c] = target;
+                continue;
+            }
+            let ln_k = d
+                .beds
+                .erodibility_at(old[c], d.node_province[d.pnode[c] as usize])
+                .ln_fine();
+            let c_dt = dt * (ln_kq[c] + ln_k).exp_fine();
+            // From the lesser of `x₀` and where the erosion term alone reaches `x₀` (both over the root).
+            let start = x0.lesser(t.link[c] * (x0 / c_dt).powf_fine(one_over_n));
+            let x = crate::solve::joint_root_from(x0, start, c_dt, t.link[c], n, tolerance);
+            h[c] = below + x.lesser(tan * t.link[c]);
+        }
+        let next = run + step;
+        for p in 0..h.len() {
+            if let (Some(y), None) = (own[p], kept[p])
+                && y <= next
+            {
+                let a = Gf::from_f64((y - run) / step);
+                kept[p] = Some(old[p] + a * (h[p] - old[p]));
+            }
+        }
+        run = next;
+        let means = node_means(d, h);
+        let moved = moved_max(d, &means, &last_means);
+        last_means = means;
+        if moved <= settle {
+            break;
+        }
+    }
+    for (z, k) in h.iter_mut().zip(kept) {
+        if let Some(k) = k {
+            *z = k;
+        }
+    }
+}
+
+/// ★ THE GLACIAL EPOCH AT 128 m (B208, BENCH ONLY; `docs/investigation/2026-11-07/glacial_temperate_sources.md` §5.4): per
+/// point today's equilibrium line (metres over the sea), the year's mean air at the sea (°C) and Ohmura's summer temperature
+/// at the line for its rain (°C); the body's lapse (K/m) and gravity (m/s²); the epoch's climate states, each `(its share of
+/// the epoch, its cooling K)` — a NAMED Earth history (Lisiecki & Raymo 2005's stack binned, Porter 2001's 4.7 K), the owner's
+/// word owed.
+pub struct GlacialField {
+    pub ela_m: Vec<Gf>,
+    pub t_sea_c: Vec<Gf>,
+    pub t_line_c: Vec<Gf>,
+    pub lapse_k_m: Gf,
+    pub gravity: Gf,
+    pub states: Vec<(Gf, Gf)>,
+}
+
+/// The firn's mean density over the annual wave's depth, kg/m³ (a MARKED calibration), and that depth, m (Cuffey & Paterson
+/// 2010, Table 9.2), and the latent heat over the ice's heat capacity, K (C&P Table 9.1).
+const FIRN_DENSITY_KGM3: f64 = 550.0;
+const FIRN_WAVE_DEPTH_M: f64 = 10.2;
+const LATENT_OVER_HEAT_K: f64 = 159.0;
+/// Seconds in a year (the sliding speed's m/yr into the dissipation's W/m²).
+const YEAR_S: f64 = 3.155_76e7;
+
+/// One pass's glacial terms at every point: the glacial erosion per unit slope over the epoch (`E_g = g·S`, m/yr), the
+/// epoch's ice-free share (the river's weight), and the time-weighted ice over the bed (m, nought outside every warm swath).
+struct GlacialTerms {
+    g: Vec<Gf>,
+    free: Vec<Gf>,
+    ice: Vec<Gf>,
+}
+
+/// ★ THE EPOCH'S GLACIERS on the heights `h` and the last terms' ice surface (B208, BENCH ONLY): for each climate state,
+/// Egholm's balance on the ice surface against the state's line, the flux down the tree, the firn warmed by Ohmura's melt
+/// (`T_firn = min(0, T̄ + (L/c)·M/(ρ_f·z₅))`) carried as the ice's temperature, Bahr's width, the plastic sheet's thickness,
+/// the bed warm where the ice's temperature plus the geothermal and sliding heat through the ice reaches the pressure-melting
+/// point, the swath of every warm glacier point; then each point's share of the epoch under warm ice (its glacial term,
+/// `kₑ·ρg·q/(τ·w)` with NO rock factor), under no ice (the river's) and under cold ice (none).
+fn glacial_terms(d: &Domain, t: &Tree, h: &[Gf], ice_top: &[Gf], f: &GlacialField) -> GlacialTerms {
+    use crate::solve::{
+        GEOTHERMAL_FLUX_W_M2, GLACIAL_EROSION_K, ICE_ABLATION_M_YR_K, ICE_ACCUMULATION_M_YR_K,
+        ICE_BASAL_MELT_M_YR_K, ICE_CONDUCTIVITY_W_M_K, ICE_DENSITY_KGM3, ICE_PRESSURE_MELT_K_PER_M,
+        ICE_YIELD_STRESS_PA,
+    };
+    let n = h.len();
+    let (acc, abl, basal) = (
+        Gf::from_f64(ICE_ACCUMULATION_M_YR_K),
+        Gf::from_f64(ICE_ABLATION_M_YR_K),
+        Gf::from_f64(ICE_BASAL_MELT_M_YR_K),
+    );
+    let tau = Gf::from_f64(ICE_YIELD_STRESS_PA);
+    let weight = Gf::from_f64(ICE_DENSITY_KGM3) * f.gravity;
+    let firn_k_per_m =
+        Gf::from_f64(LATENT_OVER_HEAT_K * 1_000.0 / (FIRN_DENSITY_KGM3 * FIRN_WAVE_DEPTH_M));
+    let (oa, ob, oc) = (
+        Gf::from_f64(crate::climate::OHMURA_A_MM),
+        Gf::from_f64(crate::climate::OHMURA_B_MM_K),
+        Gf::from_f64(crate::climate::OHMURA_C_MM_K2),
+    );
+    let melt_root = Gf::from_f64(-2.35);
+    let (geo, k_ice, melt) = (
+        Gf::from_f64(GEOTHERMAL_FLUX_W_M2),
+        Gf::from_f64(ICE_CONDUCTIVITY_W_M_K),
+        Gf::from_f64(ICE_PRESSURE_MELT_K_PER_M),
+    );
+    let (q0, wc, alpha) = (Gf::from_f64(1.0e4), Gf::from_f64(150.0), Gf::from_f64(0.3));
+    let ke = Gf::from_f64(GLACIAL_EROSION_K);
+    let mut out = GlacialTerms {
+        g: vec![Gf::ZERO; n],
+        free: vec![Gf::ZERO; n],
+        ice: vec![Gf::ZERO; n],
+    };
+    for &(share, cooling) in &f.states {
+        let surface = |c: usize| h[c] + ice_top[c];
+        let line = |c: usize| f.ela_m[c] - cooling / f.lapse_k_m;
+        let air = |c: usize| f.t_sea_c[c] - cooling - f.lapse_k_m * surface(c);
+        // The balance, the flux and the ice's heat down the tree.
+        let (mut inflow, mut heat_in) = (vec![Gf::ZERO; n], vec![Gf::ZERO; n]);
+        let (mut flux, mut t_ice) = (vec![Gf::ZERO; n], vec![Gf::ZERO; n]);
+        for &c in t.order.iter().rev() {
+            let c = c as usize;
+            let over = f.lapse_k_m * (surface(c) - line(c));
+            let b = acc * over.greater(Gf::ZERO)
+                - abl * (-over).greater(Gf::ZERO)
+                - basal * air(c).greater(Gf::ZERO);
+            let own = if d.outlet[c] {
+                Gf::ZERO
+            } else {
+                b * d.geom.area[c]
+            };
+            let mut heat = heat_in[c];
+            if own > Gf::ZERO {
+                // The firn: the summer at this height melts by Ohmura's curve, the melt refreezes into the firn.
+                let summer = f.t_line_c[c] - f.lapse_k_m * (surface(c) - line(c));
+                let m = if summer > melt_root {
+                    (oa + ob * summer + oc * summer * summer) / Gf::from_i64(1_000)
+                } else {
+                    Gf::ZERO
+                };
+                let firn = (air(c) + firn_k_per_m * m).lesser(Gf::ZERO);
+                heat += own * firn;
+            }
+            let v = (own + inflow[c]).greater(Gf::ZERO);
+            flux[c] = v;
+            t_ice[c] = if v > Gf::ZERO {
+                (heat / v).lesser(Gf::ZERO)
+            } else {
+                Gf::ZERO
+            };
+            let r = t.recv[c];
+            if r != NONE && v > Gf::ZERO {
+                inflow[r as usize] += v;
+                heat_in[r as usize] += t_ice[c] * v;
+            }
+        }
+        // The distance to the margin, receivers first; the width, the thickness, the warm bed.
+        let mut margin = vec![Gf::ZERO; n];
+        for &c in &t.order {
+            let c = c as usize;
+            let r = t.recv[c];
+            if flux[c] > Gf::ZERO {
+                margin[c] = t.link[c]
+                    + if r != NONE && flux[r as usize] > Gf::ZERO {
+                        margin[r as usize]
+                    } else {
+                        Gf::ZERO
+                    };
+            }
+        }
+        let mut width = vec![Gf::ZERO; n];
+        let mut thick = vec![Gf::ZERO; n];
+        let mut warm = vec![false; n];
+        for c in 0..n {
+            if flux[c] > Gf::ZERO {
+                width[c] = wc * (flux[c] / q0).powf_fine(alpha);
+                // The macro's thickness: the LESSER of the plastic sheet's over the distance to the margin and Nye's over
+                // the slope to the receiver (`τ/(ρgS)`), so a valley glacier on its own slope is never a sheet.
+                let r = t.recv[c];
+                let slope = if r != NONE {
+                    ((h[c] - h[r as usize]) / t.link[c].greater(Gf::ONE))
+                        .greater(Gf::from_f64(1.0e-3))
+                } else {
+                    Gf::from_f64(1.0e-3)
+                };
+                thick[c] = (Gf::TWO * tau * margin[c] / weight)
+                    .sqrt()
+                    .lesser(tau / (weight * slope));
+                let speed = flux[c] / (width[c] * thick[c]).greater(Gf::ONE) / Gf::from_f64(YEAR_S);
+                let heat_flux = geo + tau * speed;
+                warm[c] = t_ice[c] + heat_flux * thick[c] / k_ice >= -(melt * thick[c]);
+            }
+        }
+        // The swath: a multi-source walk from every warm glacier point, each reaching half its width; the nearest wins.
+        let cm = |x: Gf| (x * Gf::from_i64(100)).to_i64_floor();
+        let mut swath = vec![NONE; n];
+        let mut best = vec![i64::MAX; n];
+        let mut heap = std::collections::BinaryHeap::new();
+        for c in 0..n {
+            if warm[c] {
+                swath[c] = c as u32;
+                best[c] = 0;
+                heap.push(std::cmp::Reverse((0i64, c as u32)));
+            }
+        }
+        while let Some(std::cmp::Reverse((dist, c))) = heap.pop() {
+            let c = c as usize;
+            if dist > best[c] {
+                continue;
+            }
+            let src = swath[c] as usize;
+            let reach = cm(width[src] * Gf::HALF);
+            for e in d.graph.start[c] as usize..d.graph.start[c + 1] as usize {
+                let m = d.graph.adj[e] as usize;
+                let nd = dist + cm(d.geom.len[e]);
+                if nd <= reach && nd < best[m] {
+                    best[m] = nd;
+                    swath[m] = src as u32;
+                    heap.push(std::cmp::Reverse((nd, m as u32)));
+                }
+            }
+        }
+        for c in 0..n {
+            if swath[c] != NONE {
+                let s = swath[c] as usize;
+                out.g[c] += share * ke * weight * flux[s] / (tau * width[s]);
+                out.ice[c] += share * thick[s];
+            } else if flux[c] <= Gf::ZERO {
+                out.free[c] += share;
+            }
+        }
+    }
+    out
+}
+
+/// ★ THE EPOCH'S STEADY SLOPE (B208, BENCH ONLY; the note §4.3): the slope `S` where the river's erosion over the ice-free
+/// share and the glacier's over the warm-ice share together equal the rise, `free·(K·q·k)·Sⁿ + g·S = U`, by bisection under
+/// the hold `tan` (the sum rises with `S`, so one root); the hold where even it cannot keep up (cold ice all epoch).
+fn epoch_slope(free: Gf, kqk: Gf, g: Gf, u: Gf, tan: Gf) -> Gf {
+    let n = Gf::from_f64(JOINT_N);
+    let e = |s: Gf| free * kqk * s.powf_fine(n) + g * s;
+    if e(tan) <= u {
+        return tan;
+    }
+    let (mut lo, mut hi) = (Gf::ZERO, tan);
+    for _ in 0..40 {
+        let mid = (lo + hi) * Gf::HALF;
+        if e(mid) < u {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hi
 }
 
 fn metres_over_sea(z: vd_recipe::Gi, sea_m: i16) -> Gf {
@@ -370,6 +802,17 @@ pub fn domain_nodes(
         }
     }
     let node_base = vec![Gf::ZERO; nodes.len()];
+    let node_province = nodes
+        .iter()
+        .map(|&g| {
+            artifact
+                .rows
+                .get(g as usize)
+                .and_then(|row| crate::strata::Province::from_code(row.province))
+                .unwrap_or(crate::strata::DEFAULT_PROVINCE)
+        })
+        .collect();
+    let beds = super::refine::BedLaw::new(body, artifact.sea_m);
     Some(Domain {
         dirs,
         cells,
@@ -390,6 +833,10 @@ pub fn domain_nodes(
         water,
         outlet,
         exits,
+        beds,
+        node_province,
+        ice: None,
+        uplift_form: None,
     })
 }
 
@@ -429,6 +876,7 @@ fn point_rises(d: &Domain, u: &[Gf]) -> Vec<Gf> {
 /// ★ ONE EXACT PASS of the joint law's steady state on the tree `t` with its flow `q`: from the outlets up the order, each
 /// point its receiver's height plus the law's slope over its link (an outlet or a point no outlet reaches its base).
 fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
+    // ★ Each point erodes as its own bed (B202), read at its last height.
     let (k_lp, inv_n) = (Gf::from_f64(JOINT_K_LP), Gf::from_f64(1.0 / JOINT_N));
     let tan = Gf::from_f64(TAN_REPOSE);
     let tiny = Gf::from_f64(f64::MIN_POSITIVE);
@@ -439,7 +887,10 @@ fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
             h[c] = d.base[c];
             continue;
         }
-        let s = (up[c] / (k_lp * q[c].greater(tiny)))
+        let k = d
+            .beds
+            .erodibility_at(h[c], d.node_province[d.pnode[c] as usize]);
+        let s = (up[c] / (k_lp * k * q[c].greater(tiny)))
             .powf_fine(inv_n)
             .lesser(tan);
         h[c] = h[r as usize] + s * t.link[c];
@@ -449,7 +900,7 @@ fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
 /// ★ A ROUND'S SLOPES ON THE NETWORK, in logarithms (ruling B92): each point's slope is exp((L − ln(K·q)) / n) — L the
 /// Gaussian of the read nodes' logarithms of the rise, ln(K·q) the point's own, taken once with each network — held under
 /// the 35° repose; one exponential a point a round, where the rise and the power took three.
-fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf]) -> Vec<Gf> {
+fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
     let inv_n = Gf::from_f64(1.0 / JOINT_N);
     let tan = Gf::from_f64(TAN_REPOSE);
     let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
@@ -459,7 +910,15 @@ fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf]) -> Vec<Gf> {
             for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
                 l += d.wval[t] * ln_u[d.wnode[t] as usize];
             }
-            ((l - ln_kq[p]) * inv_n).exp_fine().lesser(tan)
+            if let Some(form) = &d.uplift_form {
+                l += form[p];
+            }
+            // ★ Each point erodes as its own bed (B202), read at its last height.
+            let ln_k = d
+                .beds
+                .erodibility_at(h[p], d.node_province[d.pnode[p] as usize])
+                .ln_fine();
+            ((l - ln_kq[p] - ln_k) * inv_n).exp_fine().lesser(tan)
         })
         .collect()
 }
@@ -562,9 +1021,18 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
     let settle = Gf::from_f64(SETTLE_M);
     let (mut t, mut ln_kq) = network(d, h);
     let mut last = node_means(d, h);
+    // ★ B208 (BENCH ONLY): the epoch's glaciers on each network.
+    let mut ice_top = vec![Gf::ZERO; h.len()];
+    let mut terms = d.ice.as_ref().map(|f| glacial_terms(d, &t, h, &ice_top, f));
     for round in 1..=bound {
-        let slopes = round_slopes(d, u, &ln_kq);
+        let mut slopes = round_slopes(d, u, &ln_kq, h);
+        if let Some(gt) = &terms {
+            epoch_slopes(d, u, &ln_kq, h, gt, &mut slopes);
+        }
         integrate(d, &t, &slopes, h);
+        if let Some(gt) = &terms {
+            hang(d, &t, &slopes, gt, h);
+        }
         let now = node_means(d, h);
         let moved = moved_max(d, &now, &last);
         half_step(d, u, &now);
@@ -574,9 +1042,68 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
         }
         if round % REBUILD_ROUNDS == 0 {
             (t, ln_kq) = network(d, h);
+            if let Some(f) = &d.ice {
+                if let Some(gt) = &terms {
+                    ice_top.clone_from(&gt.ice);
+                }
+                terms = Some(glacial_terms(d, &t, h, &ice_top, f));
+            }
         }
     }
     bound
+}
+
+/// ★ B208 (BENCH ONLY): each point under the epoch's ice takes [`epoch_slope`] in place of the river's alone.
+fn epoch_slopes(
+    d: &Domain,
+    u: &[Gf],
+    ln_kq: &[Gf],
+    h: &[Gf],
+    gt: &GlacialTerms,
+    slopes: &mut [Gf],
+) {
+    let tan = Gf::from_f64(TAN_REPOSE);
+    let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
+    for p in 0..slopes.len() {
+        if gt.g[p] <= Gf::ZERO && gt.free[p] >= Gf::ONE {
+            continue;
+        }
+        let mut l = Gf::ZERO;
+        for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+            l += d.wval[t] * ln_u[d.wnode[t] as usize];
+        }
+        let k = d
+            .beds
+            .erodibility_at(h[p], d.node_province[d.pnode[p] as usize]);
+        slopes[p] = epoch_slope(
+            gt.free[p],
+            ln_kq[p].exp_fine() * k,
+            gt.g[p],
+            l.exp_fine(),
+            tan,
+        );
+    }
+}
+
+/// ★ B208 (BENCH ONLY): a TRIBUTARY CHANNEL outside every warm swath whose receiver lies in one stands over the receiver's
+/// time-weighted ice surface (Hergarten 2021 §6), not its bed — the hanging valley; a hillside point beside the swath (one
+/// standing at the hold, no channel) rises from the trough's floor at its slope — the trough's wall. Again from the outlets up.
+fn hang(d: &Domain, t: &Tree, slopes: &[Gf], gt: &GlacialTerms, h: &mut [Gf]) {
+    let tan = Gf::from_f64(TAN_REPOSE);
+    for &c in &t.order {
+        let c = c as usize;
+        let r = t.recv[c];
+        if d.outlet[c] || r == NONE {
+            continue;
+        }
+        let channel = slopes[c] < tan;
+        let lift = if channel && gt.ice[c] <= Gf::ZERO {
+            gt.ice[r as usize]
+        } else {
+            Gf::ZERO
+        };
+        h[c] = h[r as usize] + lift + slopes[c] * t.link[c];
+    }
 }
 
 /// ★ WHERE A TILE'S WATER ENDS ITS RIVERS (the one-volume revision §3.2; ruling B105 item 1, Q1 (b)): the rule the
@@ -1133,8 +1660,9 @@ fn delta_fans(
             waters.level_m(k),
             artifact.lake_record(k),
         ) {
-            *rock.entry(key(lam)).or_insert(Gf::ZERO) +=
-                Gf::from_i64(i64::from(r.laid_q)) / Gf::from_i64(4) * Gf::from_i64(lattice.area_m2(k) as i64);
+            *rock.entry(key(lam)).or_insert(Gf::ZERO) += Gf::from_i64(i64::from(r.laid_q))
+                / Gf::from_i64(4)
+                * Gf::from_i64(lattice.area_m2(k) as i64);
         }
     }
     // The drainage on the bedrock and each mouth: a point over its lake's level whose receiver stands under it.
@@ -1143,13 +1671,16 @@ fn delta_fans(
     let mut best_donor = vec![NONE; n];
     for x in 0..n {
         let r = t.recv[x];
-        if r != NONE && (best_donor[r as usize] == NONE || q[x] > q[best_donor[r as usize] as usize]) {
+        if r != NONE
+            && (best_donor[r as usize] == NONE || q[x] > q[best_donor[r as usize] as usize])
+        {
             best_donor[r as usize] = x as u32;
         }
     }
     let g_m_s2 = Gf::from_i64(i64::from(gravity_mm_s2)) / thousand;
     let cell_m = Gf::from_i64(1i64 << L1_RUNG);
-    let class_of = |qx: Gf| crate::artifact::log2_class((qx * thousand).to_i64_floor().max(0) as u64, 2);
+    let class_of =
+        |qx: Gf| crate::artifact::log2_class((qx * thousand).to_i64_floor().max(0) as u64, 2);
     let slope_of_mouth = |x: usize| -> Gf {
         let donor = best_donor[x];
         if donor == NONE {
@@ -1160,7 +1691,10 @@ fn delta_fans(
     };
     let tan_of_mouth = |x: usize| -> Gf {
         let slope = slope_of_mouth(x);
-        let depth = Gf::from_i64(crate::river::channel_depth_mm(class_of(q[x]), gravity_mm_s2)) / thousand;
+        let depth = Gf::from_i64(crate::river::channel_depth_mm(
+            class_of(q[x]),
+            gravity_mm_s2,
+        )) / thousand;
         if competence_m(depth, slope, g_m_s2) >= Gf::from_f64(MUD_LIMIT_M) {
             Gf::from_f64(TAN_REPOSE)
         } else {
@@ -1217,12 +1751,20 @@ fn delta_fans(
     // BANKFULL depth over the lake's level (the channel law's depth for its water, `river::channel_depth_mm`); the
     // shoreface band at the lake's main river's. Never a flat at the level itself (MEASURED 2026-10-20 at the old lake: a
     // top at the level turned whole 128 m blocks of plain into sheets of water by a centimetre's rounding).
-    let stage_of = |x: usize| -> Gf { Gf::from_i64(crate::river::channel_depth_mm(class_of(q[x]), gravity_mm_s2)) / thousand };
+    let stage_of = |x: usize| -> Gf {
+        Gf::from_i64(crate::river::channel_depth_mm(
+            class_of(q[x]),
+            gravity_mm_s2,
+        )) / thousand
+    };
     let lake_tan = |lk: u64| -> Gf {
         let (Some(&x), Some(&grade)) = (main_river.get(&lk), grade_of.get(&lk)) else {
             return Gf::from_f64(TAN_REPOSE);
         };
-        let depth = Gf::from_i64(crate::river::channel_depth_mm(class_of(q[x]), gravity_mm_s2)) / thousand;
+        let depth = Gf::from_i64(crate::river::channel_depth_mm(
+            class_of(q[x]),
+            gravity_mm_s2,
+        )) / thousand;
         if competence_m(depth, grade, g_m_s2) >= Gf::from_f64(MUD_LIMIT_M) {
             Gf::from_f64(TAN_REPOSE)
         } else {
@@ -1234,12 +1776,18 @@ fn delta_fans(
     let mut shoreface: BTreeMap<u64, Gf> = BTreeMap::new();
     let mut river_mouths = 0u64;
     for &(x, lk) in &mouths {
-        let Some(&total) = rock.get(&lk) else { continue };
+        let Some(&total) = rock.get(&lk) else {
+            continue;
+        };
         let share = total * q[x] / inflow[&lk];
         if share <= Gf::ZERO {
             continue;
         }
-        let wide = Gf::from_i64(crate::river::channel_width_mm(class_of(q[x]), gravity_mm_s2)) / thousand >= cell_m;
+        let wide = Gf::from_i64(crate::river::channel_width_mm(
+            class_of(q[x]),
+            gravity_mm_s2,
+        )) / thousand
+            >= cell_m;
         if wide {
             river_mouths += 1;
             // A river entering at the domain's rim, or on a flat last link, reads its lake's grain.
@@ -1283,7 +1831,8 @@ fn delta_fans(
     }
     let (mut placed, mut over) = (Gf::ZERO, Gf::ZERO);
     let mut dist = vec![Gf::from_f64(f64::INFINITY); n];
-    let mut work: std::collections::VecDeque<(Gf, Vec<usize>, u64, Gf, Gf, bool)> = fans.into_iter().collect();
+    let mut work: std::collections::VecDeque<(Gf, Vec<usize>, u64, Gf, Gf, bool)> =
+        fans.into_iter().collect();
     while let Some((share, starts, lk, tan, stage, from_land)) = work.pop_front() {
         let lam = Gf::from_bits(lk);
         // The walk goes through the lake's water and over the tops earlier deltas laid in it; the rock fills only what
@@ -1743,6 +2292,124 @@ pub fn solve_l1_levels(
     rule: OutletRule,
     levels: &BTreeMap<u32, i32>,
 ) -> Option<L1Tile> {
+    solve_l1_inner(body, lattice, artifact, key, rule, levels, None, None, None)
+}
+
+/// ★ [`solve_l1_levels`] WITH THE ASSET AS THE START OF A TRANSIENT EROSION (B214's try, option 1): the game's own solve
+/// (its rule and its lakes' fine levels) for the window's try, behind the shard's `VD_TRY_FORMS`.
+#[must_use]
+pub fn solve_l1_levels_transient(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    levels: &BTreeMap<u32, i32>,
+    form: &TransientForm<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        artifact,
+        key,
+        rule,
+        levels,
+        None,
+        None,
+        Some(form),
+    )
+}
+
+/// ★ [`solve_l1_with`] WITH THE ASSET AS THE START OF A TRANSIENT EROSION (B214's try, option 1, BENCH ONLY).
+#[must_use]
+pub fn solve_l1_transient(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    form: &TransientForm<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        artifact,
+        key,
+        rule,
+        &BTreeMap::new(),
+        None,
+        None,
+        Some(form),
+    )
+}
+
+/// ★ [`solve_l1_with`] UNDER AN UPLIFT FORM (B214's try, BENCH ONLY): the fine rounds raise the form's massif.
+#[must_use]
+pub fn solve_l1_form(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    form: &UpliftForm<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        artifact,
+        key,
+        rule,
+        &BTreeMap::new(),
+        None,
+        Some(form),
+        None,
+    )
+}
+
+/// ★ B208's inputs (BENCH ONLY): each 8 km node's equilibrium line (m over the sea), year's mean air at the sea (°C) and
+/// Ohmura's summer temperature at its line (°C); the body's lapse and gravity; the epoch's climate states.
+pub struct GlacialNodes<'a> {
+    pub at: &'a (dyn Fn(u32) -> Option<(Gf, Gf, Gf)> + Sync),
+    pub lapse_k_m: Gf,
+    pub gravity: Gf,
+    pub states: Vec<(Gf, Gf)>,
+}
+
+/// ★ [`solve_l1_with`] UNDER THE GLACIAL EPOCH (B208, BENCH ONLY): the fine rounds read the epoch's glaciers.
+#[must_use]
+pub fn solve_l1_glacial(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    nodes: &GlacialNodes<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        artifact,
+        key,
+        rule,
+        &BTreeMap::new(),
+        Some(nodes),
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn solve_l1_inner(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    levels: &BTreeMap<u32, i32>,
+    ice: Option<&GlacialNodes<'_>>,
+    form: Option<&UpliftForm<'_>>,
+    transient: Option<&TransientForm<'_>>,
+) -> Option<L1Tile> {
     let waters = Waters::new(lattice, artifact, levels);
     // The solve's view: the same waters, or under [`OutletRule::Drowned`] every lake's basin as land.
     let solving = match rule {
@@ -1791,7 +2458,41 @@ pub fn solve_l1_levels(
             from = t;
         }
     }
+    if let Some(nodes) = ice {
+        let mut ela_m = Vec::with_capacity(h.len());
+        let mut t_sea_c = Vec::with_capacity(h.len());
+        let mut t_line_c = Vec::with_capacity(h.len());
+        for &pn in &fine.pnode {
+            let (e, t, l) = (nodes.at)(fine.nodes[pn as usize]).unwrap_or((
+                Gf::from_i64(1_000_000),
+                Gf::ZERO,
+                Gf::ZERO,
+            ));
+            ela_m.push(e);
+            t_sea_c.push(t);
+            t_line_c.push(l);
+        }
+        fine.ice = Some(GlacialField {
+            ela_m,
+            t_sea_c,
+            t_line_c,
+            lapse_k_m: nodes.lapse_k_m,
+            gravity: nodes.gravity,
+            states: nodes.states.clone(),
+        });
+    }
+    if let Some(f) = form {
+        fine.uplift_form = Some(
+            fine.dirs
+                .iter()
+                .map(|d| Gf::from_f64((f.ln_factor)(d)))
+                .collect(),
+        );
+    }
     passes.push(fine_rounds(&fine, &mut u, &mut h));
+    if let Some(t) = transient {
+        transient_form(&fine, &smooth, &u, &mut h, t);
+    }
     if rule == OutletRule::Graded {
         passes.push(graded_rounds(&mut fine, &waters, &smooth, &mut u, &mut h));
     }

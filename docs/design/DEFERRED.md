@@ -10236,7 +10236,11 @@ tracks them against the reference is §9 of `docs/investigation/2026-09-24/terra
   law the optical distance to the boundary); the high layer's ice (its crystals' phase, its extinction law) and the storms'
   own high cloud (the kinds by layer); 🟩 B159 the parent's break by the body's synoptic scale (the climate record's version 5: the deformation radius at 45° of its mean air under its told spin; the break Earth's 1 500 km in its share of Earth's — 4 598 km on the home planet; the drift's turnover on the same break); 🟩 B160 THE CLOUDS ON BY DEFAULT with the climate's cover (`VD_CLOUDS=0` / `VD_CLOUDS_CLIMATE_COVER=0` bench controls), and the black ground from 1 500 km cured (a surface waits for its parent's charter; the screen waits for the eye's body; the sky-view frame read from the CPU's transform, orthonormal at a camera looking straight down); 🟩 B161 the small clouds' flicker in a fast flight cured (the field's drift wind the climate's, one function of the place, never the cover map's bake) and the march's cost cut where the picture holds; 🟩 B161 THE CLOUDS' BASE BY THE LIFTING CONDENSATION LEVEL OVER THE GROUND (SL6 yes: the climate record's version 6 carries each cell's base each season, Romps 2017 on the energy balance's surface humidity — the sea 429 m, the land 1 600 m at the median; the client stands the low and middle layers on its own ground plus that base, the high layer at its height over the sea; `VD_CLOUDS_FLOOR=0` the control); 🟩 2026-11-01 THE CLOUDS' BLINKING FROM ORBIT cured (the scene stops a ray at the farthest of the 3 × 3 render pixels' depths round it: one read, a pixel off the ray under the jitter, stopped whole regions short of their clouds in some phases — blocks 46 → 2.8 levels at 0.67); 🟥 STILL OWED with it: the clouds' water by the adiabatic law at the lifted base (`CloudWater` reads takram's base heights) and the shadow's penumbra from the base over the ground (750 m read); 🟩 2026-11-01 THE SHADOWS' GRID cured (each shadow texel the mean light of four lines over its footprint, each reading the noises at the level its spacing resolves; the volumes' mip chains; MEASURED on held clouds the map's own grid no longer decides the shapes, the depth view's isolated holes gone) and the cascades re-marched by their residual drift (the wind's departure from the eye's over the cascade and the clouds' own reshaping by the turnover law — the fastest wind on the body re-marched the nearest cascade ~11 times a second); 🟥 THE FLAT BASE (the owner, 2026-11-01: "the bottom line is the flat surface, not believable"): each cloud's own base by its parcel (Neggers, Siebesma & Jonker 2002; the surface layer's spread by Wyngaard, Coté & Izumi 1971) MEASURED as 10–30 m — not the cure; the clouds' shadow on the air (built, ≤ 9 levels in the owner's view under a broken deck, ~1.5 ms + the sky light's share — reverted, a priced option for an overcast); what reads flat is owed its cause (the layers' fixed thickness seen edge-on the suspect: the clouds' depth by law, B159's low sheets); RESEARCHED (`docs/investigation/2026-11-01/cloud_heights_by_law.md`): bases spread 50–400 m by the humidity variance at the mixed layer's top (the same moisture that places a cloud lowers its base; Berg & Stull 2004–05), tops by the inversion and the entraining parcel — every law reads THE INVERSION, which the climate (one lapse rate, no boundary layer) does not hold: a bulk mixed-layer model per cell and season owed first (owner's word); BENCHED (`climate_bench chain-bl`, the owner: "Go"): capped layers' bases spread σ 40–130 m and their clouds a few hundred metres deep; the rising air's tops by an entraining parcel 0.5–6 km over the sea, a moister parcel rising higher — three numbers a cell a season (the bases' spread, the top, the tops' spread) owed an SL6 ask before the shard computes them and the client draws each cloud on its own base and top; 🟩 B162 BUILT (SL6 yes: "Agree to send"; the climate record's versions 7–8, the clouds' own spread the moist tail's; the client's parcel deviate as wide as the thermals; the disk cache keeps no climate record); 🟨 THE CLIENT'S INTERIM (the owner in the window: "It's way worse now - clouds became super dark and thin"): takram's 1 450 m depth with the law's bases' spread, until the law's depths stand on complete inputs — the day's height and the ice ADDED (the record's version 9; land's depth median 625 m, sea 375 m against Earth's 1–3 km); 🟥 B163–B164 THE CLIMATE'S BOUNDARY LAYER (the cause of the thin clouds: the climate's evaporation is Priestley–Taylor's, energy alone, and the surface humidity a named 0.8; no crate fits — searched; the humidity split inside the clouds' law and the trade-wind layer REFUTED on the bench, `docs/investigation/2026-11-01/cloud_heights_by_law.md` §5d–5e) — ONE DESIGN with reviews OWED (the radiative cooling per cell, the inversion by the cumulus' tops or the land's day, deep convection's ventilation, the surface wind), then the bench, then a world change on the owner's word; the bench code parked (`vd_terrain::seasons::layer`, bench-only); 🟥 OWED with it: THE VISIBLE COVER WITH THE THINNER COLUMNS (the cover tables measured on takram's 1 450 m column — thinner clouds draw less than the climate's cover: they need a depth axis), the land's day, the ice's heat for the deep tops, the sea's named surface humidity, τ_c's law; THE CLOUDS' SPEED IN THE WINDOW (the march 15 ms at about the window's size from 600 m, 20 ms inside a layer; the window 10–14 fps there) owed without a picture lost;
   the low flat sheets (EIS) and the cloud layer's humidity (the climate solved again); a moon's second air; a second sun's
-  shadow; the cover map's corners (the last cascade's, read directly: slow, correct). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
+  shadow; the cover map's corners (the last cascade's, read directly: slow, correct). 🟥 THE MSAA PATH (found 2026-11-07 by
+  B212's captures): the clouds' march binds the depth prepass as `texture_depth_2d` (`clouds_march.wesl` binding 23), so a
+  view with 4 samples (the capture's reference defaults, `VD_TEMPORAL=0`) quits on a validation error at the first march; the
+  reconstruction's path (the window's default) is unaffected; captures on the MSAA path run with `VD_CLOUDS=0` until cured (a
+  resolved depth, or a multisampled binding). Earlier ★ WP3 BEGUN (2026-10-27, the weather design §17.9): 🟩 THE STORMS' CLOUDS — each low of the live list
   multiplies the planet's clear sky by Field & Wood 2007's published cyclone composite (MODIS, 1 500 storms; a NAMED Earth
   calibration of the storm's cloud's shape, scaled by the storm's own radius, its storm-track background split off) to the
   power of its strength; one field for the march and the shadow map; the weather book on the render snapshot, the storms
@@ -12973,6 +12977,186 @@ generation alone), so a body solves once per generation on a machine, not once p
   uncommitted generator changes writes its own slot), and each record notes its writer's source fingerprint so a tool finds
   "the same key, other sources" (a forgotten key bump). The fingerprint is NOT part of the key: that would solve the home
   planet again after every generator edit, against B22's key generation.
+
+### D-TERRAIN-14 🟨 THE HARD BEDS' ESCARPMENTS — the 16 m solve's hold, built; what is still owed (ruling B206, 2026-11-07; `docs/investigation/2026-11-06/cliff_carve_design.md` §R.10–R.11)
+
+- 🟩 **BUILT (L2_VERSION 9, uncommitted):** a 16 m point in a bed stronger than the bed under it, in a flat-lying stack (the
+  shelf, the deep sediment), holds at Perne's slope over the threshold, at most the rock mass's critical slope at its bed's
+  thickness (`refine::BedLaw::hold`, `CliffLaw::of_rock_mass`); the drainage carves the escarpments. The 1 m wall design
+  (§R: the face word, the kernel at five doors, the bounds, the SL6 crossing) RETIRED by the ruling; the cap-rock bench
+  (`terrace`) retirement and the macro solve's harmonic K (B202, B203) stand.
+- 🟧 **THE ROCK MASS IS ONE EARTH CALIBRATION** — Chuckanut's sedimentary envelope (c 150 kPa, φ 21°, 25 kN/m³; Schmidt &
+  Montgomery 1995) for every flat-lying hard bed of every body, on the body's own gravity: a NAMED, MARKED interim until a law
+  turns a rock's strength into its rock mass's (none found, `cliff_law_sources.md`). WHEN: with the missing rocks' research.
+- 🟧 **THE VERTICAL FACE.** By the law a free face stands vertical only under `H_c(90°)` (35 m for the rock mass on Earth's
+  gravity); such a face lies under the 16 m cell and is not drawn. WHAT: the 1 m volume or rock assets placed by law (and
+  editable), the owner's discussion first. WHEN: after the volume (B99 step 4).
+- 🟧 **ONE BED THICKNESS PER BODY** (138 m on the home planet): every escarpment the same height. WHAT: a named scatter around
+  the body's spacing by a published bed-thickness distribution (a generator change: the world moves). WHEN: the next generator
+  change, the owner's word.
+- 🟧 **DIPPING AND MASSIVE ROCK.** The basement (massive) and the folded belt (dipping beds) hold at the threshold: Perne's
+  form is a horizontal stack's. WHAT: the dipping stack's law (Forte et al. 2016) for the folded belts. WHEN: unscheduled.
+- 🟧 **THE 128 m LEVEL** holds the soil's threshold for every bed (a 138 m band is narrower than its cell); the 16 m level
+  draws the escarpments as its detail over it. Registered, no defect seen.
+- 🟧 **THE TESTS OWED (HR5):** the 16 m and 128 m levels' suites have not run since B202 (the owner's word, B74); the home
+  artifact pin is red until re-recorded at the world move (B203).
+- 🟩 **THE ROCK LAW (B207–B212, L2_VERSION 10, uncommitted):** the 16 m solve holds each link at its rock family's failure-cycle
+  slope and, once on the settled ground, every point under its family's envelope (HyLands' certain-failure boundary,
+  deterministic; read every eight passes it never settled, B212); a tile 18 s against today's 9 s. 🟧 OWED: the cycle's mean
+  `(3β_c + φ)/4` is the port note's own construction (unpublished, named); the family table borrows most rocks' envelopes
+  (`rock_mass_strength_sources.md` §7.5); single points stand 20–50 m over all neighbours (lawful under the envelope, 105–347 a
+  25 km square); the 128 m level holds the soil's threshold (big walls need the 128 m and 8 km levels); TODAY'S 16 m SOLVE NEVER
+  SETTLES IN MOUNTAINS (every tile at its 180-pass bound; MEASURED a slow tail, no cycle: the 128 m means ~9 m a pass and ~1 700
+  receivers changing a pass at pass 180) — the settle law's own defect, registered.
+- 🟧 **THE GLACIAL EPOCH (B208, B210, B211):** a NAMED Earth history (five states, Lisiecki & Raymo 2005, Porter 2001); the 128 m
+  bench (`l1::GlacialField`, `solve_l1_glacial`) failed by its setup (the 8 km world carved without the epoch; the fit lifted ridges
+  by kilometres) — NEXT the five states in a bench copy of the 8 km solve, then the 128 m troughs on it.
+
+### D-TERRAIN-15 🟨 THE OWNER'S MOUNTAINS IN THE ONE GROUND — the try built on the bench and behind switches, what is owed (rulings B213–B216, 2026-11-08)
+
+- 🟨 **THE LAST-PULSE LAW (B216):** the bench's `surface_bench --pulse` (a belt's pulses at 1/15 Myr at its opening influx,
+  Garzione et al. 2017; one draw per 262 km region; off every belt the landscape's own time). OWED: the law into the game (the
+  shard reads each node's time — a per-node word at the next world move, or the 8 km land and belts once per world, ~70 s);
+  its scaling by the influx is the bench's stated form (no published law ties the pulse rate to the shortening).
+- 🟨 **THE PLACEMENT (B215 step 3):** fourteen forms, irregular massif centres, the 4-norm (`vd_bins::asset_forms`); the try's
+  named numbers (the share's 300–900 m range, the radius 1–1.5 nodes, the norm 4) are art, not law. OWED: the owner's look; a
+  fresh pulse shows the forms' own 1 km features stretched to ~20 km (blobs); the hill family (the eight Gaia hills) unused.
+- 🟧 **THE TRANSIENT (B215 step 4):** a tile 63 s against the steady 36 s (contended); the settle stop and Newton's start
+  built; OWED: the game's tiles read the pulse law's times (today a fixed `VD_TRY_FORMS_YEARS`).
+- 🟨 **THE ADVANCE CALCULATION (B215 step 2, B86 item 6):** the shard solves every land and shallow 128 m tile (47 682 on the
+  home planet) as idle work, nearest the first view first, keeping only levels 2–5 (`FineForm::Far`), dropping its raws once
+  their nine tiles are done. OWED: the whole-planet run's price (~11–23 h a world version at the idle share); the order reads
+  the first view only (B86's occupants', arrival places', then the rest); level 1 (160–320 km from the ground) stays on demand.
+- 🟥 **A FAILING TEST FOUND (2026-11-08):** `fine::tile::tests::a_water_record_carries_its_planes_back_and_its_means_count_the_water`
+  fails at the last commit too — the water record's round trip drops a lake level where a mean cell is only partly wet
+  (`decode_water_codes` keeps a level only where the share is full; the test's mean levels carry one there). The suite has not
+  run since B202 (B74); the cause, test or record, owed. ★ AND `vd_client::substance::tests::the_law_colours_are_the_manifests_
+  targets` (found the same day): the manifest holds 19 layers since the second scale's three (B182), the test still expects 16.
+  🟩 That one CURED the same day (every material but the ice holds at least one layer; the second scale's layers no
+  material's). ★ AND `vd_client_render::detail::tests::the_relief_is_one_block_in_both_ground_shaders` (found 2026-11-08): the
+  depth prepass still held the material words before B217's pairs — CURED (the relief reads `material_words_near`, the nearest
+  texel's kinds, in both shaders; the picture's `material_words` adds the pairs over it).
+
+### D-TERRAIN-16 🟨 THE PLANTS' COVER (S7) — the law built on both hosts, its interims (ruling B220, 2026-11-08)
+
+- 🟩 **THE LIFE FORM** by BIOME1 (Prentice et al. 1992) under the treeline's season (Paulsen & Körner 2014), each node's seasons
+  its row's annual mean plus its climate cell's seasonal anomaly (`vd_terrain::substance::CoverClimate`).
+- 🟩 **THE GREEN SHARE** by Cai et al. 2025 (`fapar_max`: the water's limit and the light's, the P model's light use with
+  rpmodel's constants), its inputs from the climate record's version 11 (each season's sunlight at the surface and each cell's
+  humidity, 0.53 MB more; `sea_wind::SEA_WIND_VERSION`); the share of the ground the leaves cover is fAPAR itself (Beer's gap at
+  `k = 0.5` seen from above). Home planet: land mean 0.67 (deciles 0.29 / 0.78 / 0.86).
+- 🟨 **NAMED INTERIMS:** the air's CO₂ (386 ppm, NOAA's mean over the fit years) and O₂ are Earth's until the charter states its
+  air's gases; β 146 (rpmodel's) in place of Lavergne et al. 2020's soil-moisture β (no root-zone water field); every plant C3
+  (no C4 split); the deficit from the season's mean air and the cell's one humidity (no day's cycle); the cover's life gate air
+  AND a sea (B178 Q1's life word owed).
+- 🟨 **THE DRAWING:** the plants are cover KINDS (ids after the materials, `vd_client::ground_lattice::KINDS`), their share of the
+  soil-mantled cover taken out of the soils' (`vd_client::substance::texel_words`); `VD_PLANTS=0` the pictures' control. THE
+  SCANS (the owner: "I don't see the grass" → "Find proper texture", 2026-11-08): the living grass, scrub and broad-leaved cover
+  ambientCG's green photo scans (CC0: `Grass004`, `Grass003`, `Grass002`, `Grass001` as each one's second; the conifers' floor
+  `Ground037`'s moss; Poly Haven's `forest_leaves_02` the conifers' second), the tundra and the dry steppe Poly Haven's
+  `sparse_grass` and `grass_ground`; the law colours the LIVING canopy's (`vd_client::substance::PLANT_LAW_COLOUR`, green leaf
+  spectra from splib07a folded through CIE 1931 under illuminant E — the first library's colours were the dry and litter
+  spectra); the library `voxeldust-assets/built25` (40 layers) the default. OWED: a moss/lichen scan for the tundra and a
+  desert-shrub ground (both read a grass scan at their own law colour today); the season's colour (green in the growing season,
+  the litter's out of it); the leaf's hue by the star (B176 Q2); grass blades and trees (the detailed assets' step).
+- 🟥 **FOUND 2026-11-08: A RECORD RECOMPUTED AT BOOT NEVER REACHES THE CLIENTS UNTIL THE NEXT BOOT.** The shard boots,
+  ships its head (the climate record not yet recomputed: `wind_parts` 0), recomputes the record off the tick (15 min on the home
+  planet) and re-arms its ship with the record; the gateway's realm cache takes the second head, same digest and node, as a
+  re-answer (`gateway::artifact::cache_artifact_part`) and keeps `wind_parts` 0, and the client's book does the same — so no
+  client holds the record (no plants, no clouds' cover, no sea's wind) until a later boot reads it from the store. Owed: a head
+  whose announced parts changed is a new transfer on both sides. ★ AND THE PLANTS' WAIT (cured the same day): a piece waits
+  for the record only while its head announces one (`ArtifactCache::wind_held`, the sea's own test) — the first build waited
+  on the record itself and rebuilt every land piece endlessly under such a head (145 711 rebuilds in ten minutes).
+- 🟥 **SEEN ON THE COVER MAP:** a straight north–south escarpment across the southern continent near 51° W (the row's air falls
+  10 K, about 1.5 km, over seven map pixels) — the 8 km world's own relief, not the cover law; registered with the macro world's
+  straight-line defects.
+- 🟦 **FAR LOOK MEASURED 2026-11-09:** from 150 km over the walker's coast the plants change the picture 0.47 levels (3.2 % of
+  the pixels past 8 levels): the far colour is the shares' mean (a 0.46 grass share over red soil folds brown, a 0.84 broad-leaved
+  share dark olive), lawful; the coast's scrub and rock under a low reddish sun shows no green. A daylight far view over the
+  broad-leaved belt is owed.
+
+### D-TERRAIN-17 🟨 THE WET GROUND (S5, ruling B220 step two) — benched, not built (2026-11-09)
+
+The sources `docs/investigation/2026-11-09/wetness_sources.md`. Built in the generator crate (both hosts compile it, nothing
+reads it yet): `vd_terrain::substance::bucket_year` / `bucket_flows` (Manabe 1969's bucket stepped through the seasons until
+its year repeats, backward Euler; the critical fill 0.75 after Alpatev and 0.15 of water a metre of soil after Palmer — NAMED
+Earth calibrations), `SaturationCurve` (the Arno curve and TOPMODEL's own curve from a node's λ distribution),
+`soil_wetness` (O'Loughlin 1986; Montgomery & Dietrich 1994: a cell's soil saturated where `a·q ≥ K_s·z·sin θ`, loam's `K_s`
+0.60 m/day from Clapp & Hornberger 1978 — a NAMED Earth calibration, every soil read as loam); the chain's seasons keep their
+PET (`SeasonAir::pet`) and the stored world's chain is one call (`sea_wind::stored_chain`). The bench `surface_bench
+--wet-map` / `--wet SEASONS.txt`.
+- 🟥 **THE RANK RULE REFUTED:** with no drainage law (none is published from body-general facts) a node's surplus can only
+  leave over saturated ground — the walker's semi-arid stand (527 mm against 875 mm PET, a 47 mm bucket) read 100 % of its
+  ground saturated, steep rock included, in four seasons of its monsoon; the planet's land 17–29 % by quarter on the Arno
+  control. Retired for the steady-state law.
+- 🟨 **THE STEADY-STATE LAW BENCHED:** each season's recharge (the plain bucket's overflow) against each 16 m cell's soil:
+  hollows and valley heads wet, spurs and ridges dry; the walker's thin-soil nodes 35–44 % saturated in the wet season's
+  peak, its deeper-soil nodes 24 %, nothing in the dry seasons; the broad-leaved stand 14–15 % in its two wet seasons. OPEN:
+  the share is high for a semi-arid place (the base read impermeable, the lab loam's `K_s` with no macropores); the flats'
+  slope read as half the heights' quarter-metre step (1/128, a stated resolution rule); the node's soil depth and recharge
+  interpolated between node centres in the build (constant per node they draw the node's edge — seen on the bench's map).
+- 🟨 **OTHER BODIES:** the home moon (no air) and the desert world (no sea: no climate record) hold no water cycle and draw
+  no wet ground, by the record's own gate.
+- 🟨 **BUILT (ruling B221, 2026-11-09), the owner's look owed:** the climate record's VERSION 12 (each season's shares of its
+  cell's rain and PET, 255ths, 0.52 MB; `sea_wind::SEA_WIND_VERSION`); `vd_terrain::substance::WetClimate` (each node's
+  recharge by season, its row's year spread by its cell's shares) and `wet_threshold`; the client's `crate::wet` (each held
+  16 m tile's index plane `ln(a/sin θ)` from its heights and a 1 km halo, kept by tile; a texel's wet share against its
+  nodes' blended threshold, on a grid that sees every cell); the MUD a cover kind (`GroundKind::Mud`, carved from the four
+  soils and the alluvium; CC0 `brown_mud_03`, `mud_forest`; its colour the moderate soil wet through by Lagarde 2013 at
+  loam's porosity 0.451); the wet share in the material words' `b` alpha; `VD_WET_SEASON` a bench's season hold; the library
+  `built26`. THE BEACH LINES (the owner: "also the beach lines"; sources `docs/investigation/2026-11-09/beach_sources.md`):
+  `crate::wet::Shore` — the drawn sea's waves (Pierson & Moskowitz) under the record's wind at the piece, Komar & Gaughan's
+  breaker, Sunamura 1984's face slope, Stockdon 2006's runup; a beach where the 16 m ground at the water is no steeper than
+  its face, the wet swash sand (`GroundKind::SandWet`, CC0 `damp_beach_sand_02`, `damp_beach_sand`; the sand wet through at
+  its porosity 0.395) to the season's runup and the dry sand to the windiest season's; the library `built27`. ★ THE BEACH
+  BEGINS AT THE SEA (2026-11-09): a point is beach only where a sea cell (whole water at the sea's level in the 16 m water
+  map, `FineBook::water0`) lies within the beach's width — the windiest season's runup on its face over that face
+  (`Shore::width_m`) — and the shore's one cell (`crate::wet::reaches`). MEASURED before: the band read only a point's
+  height over the sea's level and its slope, so every gentle flat 0–0.4 m over that level read as sand, inland too (the
+  forest stand, 57 km from its coast, held beach texels at rungs 3–6).
+- 🟥 **THE SAND'S KINDS (the owner: "Sand can and probably should be different types"):** CC0 scans found by type
+  (`docs/investigation/2026-11-09/sand_candidates.md` — pale quartz beach, white carbonate shell sand, shingle, dune ripples,
+  wet ripples and tidal flats; black volcanic sand has no CC0 scan: the buy list); which sand stands where by law (the
+  hinterland's rock, the waves' grain, warm seas' carbonate) and the ripples' direction by the wind are owed — the owner's
+  picks first.
+- 🟥 **THE WET GROUND HIDDEN UNDER THE PLANTS (MEASURED 2026-11-09, the window's captures with a count of each map's
+  texels):** in the wet season 10 % of the walker's rung-0 texels (mean share 0.73) to 97 % at rung 5, and 58 % of the
+  forest stand's (mean 0.88), carry a wet share — yet the dry and the wet season's pictures differ by 0.2–0.4 levels, as
+  much darker as brighter (the frame's own noise): the mud takes only the wet share of the soil the plants leave, and the
+  plants' cover there is about 0.85. How wet ground under plants is drawn (the wet meadow's own plants, a darker litter,
+  standing water between) is the owner's question.
+- 🟥 **OWED:** the river banks' capillary bands (Lane & Washburn 1946, by grain, scaled by gravity); the far rungs' wet and
+  beach shares (no 16 m tiles past rung 6: a swap step to measure); the season's change rebuilding the pieces (today a piece
+  keeps the season it was built at); a tile's index reads a 1 km halo (a hollow's area past it is missed); the face's edge
+  reads no wetness across it. THE BEACH'S INTERIMS: the grain is Okazaki & Sunamura's calibration sand (0.34 mm) on every
+  gentle coast (no held fact says where sediment lies; the river's competence grain at a mouth owed); no swell, no storms
+  past the seasons' means, no tide (the equilibrium tide's range a derivation, the coast's amplification unknown); a lake
+  holds no beach (the reach reads the sea's level only; the fetch-limited waves owed). THE SHOREFACE UNDER THE WATER is no
+  sand (the band starts at the still water): the shallow sea shows its floor's reddish paint to the waterline, an orange rim
+  along every shore in the pictures — the beach's sand down to the closure depth (Hallermeier, as B120's lakes) owed.
+- 🟥 **SEEN IN THE BEACH PICTURES (2026-11-09; the home planet's coast at node 8198863, the storm's waves 2.25 m, the face
+  0.049, the beach 17 m wide):** (1) THE FLAT COAST'S WATERLINE STEPS ALONG THE 16 m CELLS — on a near-level coast the
+  heights' quarter-metre step leaves the zero contour on the cells' edges, and the shoals stand as squares; the beach's sand
+  only shows it (the water's own edge steps too); a sub-step height at the 16 m level, or the contour read from a smoother
+  field, owed. (2) A GROUND SPIKE — a needle of the drawn ground tens of metres tall 120 m from the 40 m eye, casting its
+  shadow; post-like spikes on the far horizons of the grassland and forest stands; at a walker's eye on the sand, walls
+  tens of metres tall over the shore. ★ CURED (2026-11-09): THE NEAR-EYE RELIEF'S BASE SAMPLES NO RAY MET (the water's place
+  at a shore — the top's own triangles are no ground — and a seam's crack) were uploaded as the reference radius, the piece
+  origin's, tens of metres off the ground (MEASURED: the walls gone with `VD_RELIEF=0`, there with this morning's client and
+  with the plants off). Now each such sample stands `vd_client::relief::MISSING_DIP_M` (1 m, twice F2's swing bound, a stated
+  rule) under the nearest sample that met the ground (`fill_missing`, now only where no ground and no water floor is
+  held), and a map that met no ground at all is cut by the shader (`RELIEF_MISSING`). (3) ★ CURED: A THIN WHITE DASHED LINE
+  along the waterline with the relief on — the relief's base held only the ground's triangles, so past its edge it stood
+  on nothing, and rung 0 sunk under the relief showed in slivers painted as water (MEASURED: not the waves, `VD_WAVE_HEIGHT=0`;
+  not relief pixels, the bench's switch 2048 — now tinting after the water's paint). THE BASE READS THE FLOOR UNDER THE WATER:
+  each sheet point less its depth along its radial, at its ground vertex's place (`SeaSheet::ground_of`,
+  `relief::BaseMesh::of`); the relief stands on the sea floor under the water and meets it at the waterline. (4) ★ CURED: A
+  GREEN STRIP AT THE WATERLINE (the owner: "Why do we have a green line?") — MEASURED at the coast stand: of the points in the
+  beach's reach over the water, the 16 m surface's own slope (which in the shore cell runs down to the sea floor) gave sand to
+  52 %, refusing 20 % under the storm's runup on slope alone; THE SLOPE IS NOW THE BEACH PROFILE'S (a point's height over its
+  run from the sea's whole cell, `wet::sea_distance`): 68 %; and a texel's share is of its ground over the water (counted with
+  its points under the water, a texel across the waterline held half its share and drew its plants there). (5) OPEN: a
+  single relief quad near the eye painted the shallow floor's orange (the view along the shore); cause not found.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

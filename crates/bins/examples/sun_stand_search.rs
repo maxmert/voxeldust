@@ -6,7 +6,11 @@
 //! `cargo run --release -p vd-bins --example sun_stand_search -- WORLD.art SX,SY,SZ ELEVATION_DEG [COUNT] [FLAT_M]`
 //!
 //! `FLAT_M` keeps only the nodes whose eight neighbours stand within that many metres of them (a plain on the 8 km rows: a
-//! low sun lights it at a graze instead of leaving it in a slope's own shadow).
+//! low sun lights it at a graze instead of leaving it in a slope's own shadow). A lake's or the sea's node, or one under
+//! [`WARM_K`] (snow's ground, not soil's), is never named.
+
+/// The coldest node named: five kelvin over freezing, so the ground there is soil or rock, never lying snow.
+const WARM_K: f64 = 278.15;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,7 +36,11 @@ fn main() {
     for node in 0..lattice.node_count() as u32 {
         let row = a.rows[node as usize];
         let over = i32::from(row.z_m) - i32::from(a.sea_m);
-        if !(30..=1500).contains(&over) {
+        if !(30..=1500).contains(&over)
+            || vd_terrain::substance::is_lake(row)
+            || vd_terrain::substance::is_sea(row)
+            || vd_terrain::substance::temperature_k(row).to_f64() < WARM_K
+        {
             continue;
         }
         let flat = lattice.neighbours(node).iter().all(|&n| {

@@ -26,7 +26,20 @@
 //! spreads are THE CLOUDS' OWN — the moist tail of the parcels that condense, the season's cover's share of them (the
 //! truncated Gaussian's spread); a version-7 record (the spread of all the air at the layer's top) recomputes. ★ VERSION 9
 //! (2026-11-01, ruling B163): the columns at THE DAY'S HEIGHT (over land the noon's surplus of sunlight shared by the land's
-//! evaporative fraction) and with THE ICE'S HEAT in the rising parcel; a version-8 record recomputes.
+//! evaporative fraction) and with THE ICE'S HEAT in the rising parcel; a version-8 record recomputes. ★ VERSION 10 (ruling
+//! B220, the cover law forward; the season record of B178 Q3, B165's "accept the data transfer to the client when
+//! necessary"): the record also carries EACH SEASON'S SURFACE AIR per cell at the sea's level, whole kelvin over
+//! [`SEASON_T_BASE_K`] (one byte a cell a season, 0.26 MB on the home planet) — the client lapses it to each node's own
+//! height for the plants' climate (`crate::substance::cover`: the coldest and warmest season, the degree-days, the growing
+//! season); a version-9 record recomputes through the wind job. ★ VERSION 11 (the same ruling, the cover's share by Cai et
+//! al. 2025): the record also carries EACH SEASON'S SUNLIGHT REACHING THE SURFACE per cell, whole W/m² (Trenberth, Fasullo &
+//! Kiehl 2009's split of the kept sunlight, two bytes a cell a season, 0.52 MB on the home planet), and EACH CELL'S SURFACE
+//! HUMIDITY the energy balance read, in 255ths (one byte a cell, 16 KB) — the plants' light and the air's dryness
+//! (`crate::substance::fapar_max`); a version-10 record recomputes through the wind job. ★ VERSION 12 (ruling B221, the wet
+//! ground; B178 Q3's season record, "the wetness by season"): the record also carries EACH SEASON'S SHARE OF ITS CELL'S YEAR
+//! of rain and of potential evaporation, in 255ths (one byte each a cell a season, 0.52 MB on the home planet) — each node
+//! spreads its own year's rain and PET (its row's) over the seasons by its cell's shares for its bucket
+//! (`crate::substance::WetClimate`); a version-11 record recomputes through the wind job.
 //!
 //! **Example.** The home planet's shard loads its stored world, runs the chain once (about twelve calls of spin-up on 14
 //! cores), and ships 16 200 cells of six bytes, sixteen seasons' covers of a byte, sixteen seasons' winds of four, sixteen
@@ -41,7 +54,11 @@ use crate::seasons::chain::{CLIMATE_ROWS, SeasonState, seasonal_climate};
 use crate::solve::{FACIES_SEA, SolveWords, WORD_FLAG_TIDALLY_LOCKED, Z_STEPS_PER_M};
 
 /// The surface wind's version word: a reader refuses any other.
-pub const SEA_WIND_VERSION: u32 = 9;
+pub const SEA_WIND_VERSION: u32 = 12;
+
+/// The kelvin a season's surface-air byte counts from (ruling B220): 173 K to 428 K in whole kelvin, every climate a plant
+/// or an ice sheet reads inside it.
+pub const SEASON_T_BASE_K: i64 = 173;
 
 /// ★ THE YEAR'S SURFACE WIND of each cell of the climate grid (`crate::seasons::grid::ClimateGrid` of [`SeaWind::rows`]
 /// latitude bands over the body's radius), whole centimetres a second: the mean of the seasons' winds east and north,
@@ -75,6 +92,18 @@ pub struct SeaWind {
     pub season_spread_m: Vec<u16>,
     pub season_depth_m: Vec<u16>,
     pub season_top_spread_m: Vec<u16>,
+    /// ★ EACH SEASON'S SURFACE AIR per cell at the sea's level, whole kelvin over [`SEASON_T_BASE_K`], season after season
+    /// (`seasons · cells` bytes; ruling B220).
+    pub season_t_k: Vec<u8>,
+    /// ★ EACH SEASON'S SUNLIGHT REACHING THE SURFACE per cell, whole W/m², season after season (`seasons · cells` words;
+    /// ruling B220).
+    pub season_sun_w_m2: Vec<u16>,
+    /// ★ EACH CELL'S SURFACE HUMIDITY, the energy balance's, in 255ths (`cells` bytes; ruling B220).
+    pub rh: Vec<u8>,
+    /// ★ EACH SEASON'S SHARE OF ITS CELL'S YEAR OF RAIN AND OF POTENTIAL EVAPORATION, in 255ths, season after season
+    /// (`seasons · cells` bytes each; ruling B221) — a reader takes each season's share of the bytes' own sum.
+    pub season_rain_share: Vec<u8>,
+    pub season_pet_share: Vec<u8>,
 }
 
 impl SeaWind {
@@ -121,17 +150,16 @@ pub fn sea_wind(
     climate_of(body, lattice, words, artifact, threads).map(|(wind, _)| wind)
 }
 
-/// ★ THE STORED WORLD'S CLIMATE (rulings B109, B147): the sea's wind that ships and, from the same one run of the chain,
-/// each season's air by latitude ([`SeasonRows`]) that the planet's shard keeps for its storms; `None` where the world has
-/// no wind ([`blows`]).
+/// ★ ONE RUN OF THE CHAIN ON THE STORED WORLD (rulings B109, B220): its stored ground, its connected ocean, its sea's level;
+/// `None` where the world has no wind ([`blows`]). [`climate_of`] reads the record from it; a bench reads its seasons.
 #[must_use]
-pub fn climate_of(
+pub fn stored_chain(
     body: &BodyDefinition,
     lattice: &MacroLattice,
     words: &SolveWords,
     artifact: &Artifact,
     threads: usize,
-) -> Option<(SeaWind, SeasonRows)> {
+) -> Option<SeasonState> {
     if !blows(words, artifact) {
         return None;
     }
@@ -152,6 +180,21 @@ pub fn climate_of(
     };
     let mut state = SeasonState::new(lattice, threads);
     let _ = seasonal_climate(body, lattice, words, &z, Some(sea), threads, &mut state);
+    Some(state)
+}
+
+/// ★ THE STORED WORLD'S CLIMATE (rulings B109, B147): the sea's wind that ships and, from the same one run of the chain,
+/// each season's air by latitude ([`SeasonRows`]) that the planet's shard keeps for its storms; `None` where the world has
+/// no wind ([`blows`]).
+#[must_use]
+pub fn climate_of(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &SolveWords,
+    artifact: &Artifact,
+    threads: usize,
+) -> Option<(SeaWind, SeasonRows)> {
+    let state = stored_chain(body, lattice, words, artifact, threads)?;
     let mut wind = quantised(CLIMATE_ROWS as u32, &state.last_wind);
     wind.seasons = state.last_season_saturation.len() as u32;
     // ★ B156: each season's own wind, the cells' law plus the heated winds' departures, as the year's columns are written.
@@ -188,7 +231,68 @@ pub fn climate_of(
     wind.season_spread_m = spread;
     wind.season_depth_m = depth;
     wind.season_top_spread_m = top_spread;
+    // ★ B220: each season's surface air at the sea's level, the plants' climate's one input from the chain.
+    wind.season_t_k = state
+        .last_season_air
+        .iter()
+        .flat_map(|air| {
+            air.t_k.iter().map(|&t| {
+                ((t + Gf::HALF).to_i64_floor() - SEASON_T_BASE_K).clamp(0, i64::from(u8::MAX)) as u8
+            })
+        })
+        .collect();
+    // ★ B220: each season's sunlight at the surface (the kept sunlight's downward share at the surface) and each cell's
+    // humidity, the plants' light and the air's dryness.
+    let down = Gf::from_f64(
+        crate::seasons::vapour::SURFACE_SW_DOWN_SHARE / crate::seasons::vapour::SURFACE_SW_SHARE,
+    );
+    wind.season_sun_w_m2 = state
+        .last_season_air
+        .iter()
+        .flat_map(|air| {
+            air.sunlit_w_m2.iter().map(move |&s| {
+                ((s * down + Gf::HALF).to_i64_floor()).clamp(0, i64::from(u16::MAX)) as u16
+            })
+        })
+        .collect();
+    wind.rh = state
+        .last_rh
+        .iter()
+        .map(|&r| ((r * Gf::from_i64(255) + Gf::HALF).to_i64_floor()).clamp(0, 255) as u8)
+        .collect();
+    // ★ B221: each season's share of its cell's year of rain and of potential evaporation.
+    let air = &state.last_season_air;
+    wind.season_rain_share = season_shares(&air.iter().map(|a| &a.rain).collect::<Vec<_>>());
+    wind.season_pet_share = season_shares(&air.iter().map(|a| &a.pet).collect::<Vec<_>>());
     Some((wind, season_rows(&state, CLIMATE_ROWS)))
+}
+
+/// ★ EACH SEASON'S SHARE OF ITS CELL'S YEAR of one of the seasons' fields (ruling B221: the rain, the potential
+/// evaporation; `fields` season by season, each per cell), in 255ths, season after season; a cell with none of it holds
+/// nought every season.
+fn season_shares(fields: &[&Vec<Gf>]) -> Vec<u8> {
+    let cells = fields.first().map_or(0, |f| f.len());
+    let years: Vec<Gf> = (0..cells)
+        .map(|c| {
+            fields
+                .iter()
+                .fold(Gf::ZERO, |y, f| y + f[c].greater(Gf::ZERO))
+        })
+        .collect();
+    fields
+        .iter()
+        .flat_map(|f| {
+            (0..cells).map(|c| {
+                if years[c] > Gf::ZERO {
+                    ((f[c].greater(Gf::ZERO) / years[c] * Gf::from_i64(255) + Gf::HALF)
+                        .to_i64_floor())
+                    .clamp(0, 255) as u8
+                } else {
+                    0
+                }
+            })
+        })
+        .collect()
 }
 
 /// ★ EACH SEASON'S CLOUD BASE per cell (ruling B161), whole metres over the cell's ground: the season's surface air at the
@@ -372,13 +476,20 @@ fn quantised(rows: u32, wind: &[[Gf; 3]]) -> SeaWind {
         season_spread_m: Vec::new(),
         season_depth_m: Vec::new(),
         season_top_spread_m: Vec::new(),
+        season_t_k: Vec::new(),
+        season_sun_w_m2: Vec::new(),
+        rh: Vec::new(),
+        season_rain_share: Vec::new(),
+        season_pet_share: Vec::new(),
     }
 }
 
 impl SeaWind {
     /// The bytes the store keeps and the wire carries: the version, the rows, the cell count, the seasons, then the three
     /// wind columns, little-endian, the seasons' covers, the seasons' winds east then north, the synoptic scale, the
-    /// seasons' cloud bases and their cloud columns (the bases' spread, the depth, the tops' spread).
+    /// seasons' cloud bases and their cloud columns (the bases' spread, the depth, the tops' spread), the seasons' surface
+    /// air, the seasons' sunlight at the surface, the cells' humidity, the seasons' shares of the rain and of the potential
+    /// evaporation.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let n = self.east_cms.len();
@@ -410,6 +521,13 @@ impl SeaWind {
         {
             b.extend_from_slice(&v.to_le_bytes());
         }
+        b.extend_from_slice(&self.season_t_k);
+        for v in &self.season_sun_w_m2 {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&self.rh);
+        b.extend_from_slice(&self.season_rain_share);
+        b.extend_from_slice(&self.season_pet_share);
         b
     }
 
@@ -424,7 +542,7 @@ impl SeaWind {
         let n = word(2)? as usize;
         let seasons = word(3)?;
         let m = seasons as usize * n;
-        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 20 + 6 * n + 13 * m) {
+        if (word(0)? != SEA_WIND_VERSION) | (b.len() != 20 + 7 * n + 18 * m) {
             return None;
         }
         let words = |from: usize| -> Vec<i16> {
@@ -461,6 +579,11 @@ impl SeaWind {
             season_spread_m: unsigned(20 + 6 * n + 7 * m),
             season_depth_m: unsigned(20 + 6 * n + 9 * m),
             season_top_spread_m: unsigned(20 + 6 * n + 11 * m),
+            season_t_k: b[20 + 6 * n + 13 * m..20 + 6 * n + 14 * m].to_vec(),
+            season_sun_w_m2: unsigned(20 + 6 * n + 14 * m),
+            rh: b[20 + 6 * n + 16 * m..20 + 7 * n + 16 * m].to_vec(),
+            season_rain_share: b[20 + 7 * n + 16 * m..20 + 7 * n + 17 * m].to_vec(),
+            season_pet_share: b[20 + 7 * n + 17 * m..20 + 7 * n + 18 * m].to_vec(),
         })
     }
 }
@@ -488,9 +611,14 @@ mod tests {
             season_spread_m: vec![40, 130, 0, 55, 90, 12],
             season_depth_m: vec![214, 2_400, 25, 600, 5_450, 75],
             season_top_spread_m: vec![0, 900, 0, 0, 1_200, 98],
+            season_t_k: vec![127, 100, 80, 115, 96, 70],
+            season_sun_w_m2: vec![250, 180, 0, 310, 1_200, 5],
+            rh: vec![204, 60, 0],
+            season_rain_share: vec![200, 128, 0, 55, 127, 0],
+            season_pet_share: vec![100, 120, 255, 155, 135, 0],
         };
         let b = w.to_bytes();
-        assert_eq!(b.len(), 16 + 18 + 6 + 24 + 4 + 12 + 36);
+        assert_eq!(b.len(), 16 + 18 + 6 + 24 + 4 + 12 + 36 + 6 + 12 + 3 + 12);
         assert_eq!(SeaWind::from_bytes(&b), Some(w));
         assert_eq!(SeaWind::from_bytes(&b[..b.len() - 1]), None);
         let mut other = b.clone();
@@ -544,6 +672,11 @@ mod tests {
             season_spread_m: Vec::new(),
             season_depth_m: Vec::new(),
             season_top_spread_m: Vec::new(),
+            season_t_k: Vec::new(),
+            season_sun_w_m2: Vec::new(),
+            rh: Vec::new(),
+            season_rain_share: Vec::new(),
+            season_pet_share: Vec::new(),
         };
         assert_eq!(w.year_cover(), Some(vec![0.5, 1.0]));
         w.cover.pop();
@@ -551,6 +684,22 @@ mod tests {
         w.seasons = 0;
         w.cover.clear();
         assert_eq!(w.year_cover(), None);
+    }
+
+    /// ★ EACH SEASON'S SHARE OF ITS CELL'S YEAR (ruling B221): a cell's four seasons of rain 1, 1, 2 and 0 hold 64, 64, 128
+    /// and 0 of 255; a cell with no rain nought every season; a negative season's rate counts as none.
+    #[test]
+    fn each_seasons_share_of_its_cells_year() {
+        let g = Gf::from_f64;
+        let seasons = [
+            vec![g(1.0), g(0.0)],
+            vec![g(1.0), g(-1.0)],
+            vec![g(2.0), g(0.0)],
+            vec![g(0.0), g(0.0)],
+        ];
+        let shares = season_shares(&seasons.iter().collect::<Vec<_>>());
+        assert_eq!(shares, vec![64, 0, 64, 0, 128, 0, 0, 0]);
+        assert_eq!(season_shares(&[]), Vec::<u8>::new());
     }
 
     /// ★ EACH SEASON'S COVER BY THE LAW, in 255ths, season after season.

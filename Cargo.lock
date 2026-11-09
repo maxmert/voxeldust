@@ -7153,6 +7153,7 @@ dependencies = [
  "vd-core",
  "vd-devproto",
  "vd-physics",
+ "vd-recipe",
  "vd-seed",
  "vd-sim",
  "vd-terrain",

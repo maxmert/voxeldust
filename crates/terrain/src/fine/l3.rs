@@ -226,6 +226,7 @@ pub fn solve_l3(
         Gf::from_f64(STEADY_SETTLE_M),
         STEADY_BOUND,
         soil,
+        None,
     );
     let half = BUFFER_CELLS >> 1;
     let rside = ts + 2 * half;

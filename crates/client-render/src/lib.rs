@@ -1185,6 +1185,7 @@ mod sky;
 // ★ THE STORM'S CLOUD BY ITS PUBLISHED COMPOSITE (WP3): Field & Wood 2007's cyclone cover, the clouds' storm table.
 mod storm_composite;
 pub mod terrain;
+mod try_assets;
 
 struct StarSkyShaderPlugin;
 
@@ -1304,6 +1305,10 @@ pub(crate) struct LadderFade {
     /// contrast at the pixel's mip times the air's transmittance from the eye reaches a display level (ruling B182).
     #[uniform(100)]
     air: [Vec4; vd_client::sky::HAZE_VEC4S],
+    /// ★ EACH MATERIAL'S SECOND SCAN (`vd_client::ground_lattice::variant_layers`, the kinds' order, −1: none; ruling B217):
+    /// shown in zones by its class's second-scale scan. Last in the uniform (the prepass reads a prefix of it).
+    #[uniform(100)]
+    variants: [Vec4; detail::KIND_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1344,6 +1349,9 @@ pub(crate) struct LadderFade {
     material_b: Handle<Image>,
     #[texture(112, dimension = "2d_array")]
     material_c: Handle<Image>,
+    /// ★ EACH CLASS'S SECOND KIND AND ITS SPLIT (ruling B217, `vd_client::substance::pack`'s fourth), texel by texel.
+    #[texture(114, dimension = "2d_array")]
+    material_d: Handle<Image>,
     /// ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief::ReliefState`): its header, the frame's node records, each
     /// slot's column grid and base map — read by the relief's nodes and by rung 0's sink under them.
     #[storage(113, read_only, buffer)]
@@ -1389,7 +1397,7 @@ impl LadderFade {
             Buffer,
         ),
     ) -> LadderFade {
-        let [material_a, material_b, material_c] = arrays.material;
+        let [material_a, material_b, material_c, material_d] = arrays.material;
         LadderFade {
             relief,
             relief_node: false,
@@ -1407,6 +1415,7 @@ impl LadderFade {
             layers: words.layers,
             kinds: words.kinds,
             macros: words.macros,
+            variants: words.variants,
             air,
             table,
             detail_fine: arrays.fine,
@@ -1418,6 +1427,7 @@ impl LadderFade {
             material_a,
             material_b,
             material_c,
+            material_d,
         }
     }
 
@@ -1613,6 +1623,8 @@ fn follow_probe_camera(main: PictureCameraQuery, mut probe: ProbeCameraQuery) {
 /// failure code when Bevy ended it with an error (a GPU error on Bevy 0.19 and later asks for `AppExit::error()`), so the
 /// process never reports success for a render that died.
 pub fn run(handles: RenderHandles) -> Option<u8> {
+    // ★ B213's TRY: the owner's stamps, when `VD_STAMPS` names their folder.
+    try_assets::load_stamps();
     // The instrument's first reading: a player starts in the chair (see `CameraMode`).
     handles
         .camera_mode
@@ -1687,6 +1699,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
         .add_plugins(
             DefaultPlugins
                 .set(timestamped_render_plugin())
+                .set(try_assets::asset_plugin())
                 // ★ NO SOUND AND NO GAMEPAD YET (2026-09-24, the window's heat): the audio plugin
                 // kept an output stream mixing silence for the whole session and the gamepad
                 // backend a run-loop thread polled every frame, for a game with neither. They come
@@ -1774,6 +1787,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        try_assets::place_mountains,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
@@ -3587,6 +3601,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
         .add_plugins(
             DefaultPlugins
                 .set(timestamped_render_plugin())
+                .set(try_assets::asset_plugin())
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: ExitCondition::DontExit,
@@ -3674,6 +3689,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                         sky::sync_sky,
                         sky::judge_sky_light,
                         terrain::place_chunks,
+                        try_assets::place_mountains,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
