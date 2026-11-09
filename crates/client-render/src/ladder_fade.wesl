@@ -100,8 +100,9 @@ const CDF_POINTS: u32 = 65u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
-// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the mud, four a `vec4`).
-const MATERIAL_KIND_VEC4S: u32 = 7u;
+// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the six kinds the
+// wet ground and the shores add, four a `vec4`).
+const MATERIAL_KIND_VEC4S: u32 = 8u;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
 
@@ -598,7 +599,8 @@ struct MaterialWords {
     cover: vec3<f32>,
     exposure: f32,
     rock: vec3<f32>,
-    rock_share: f32,
+    // ★ The wet rock's share (`vd_client::substance::TexelWords::rock_wet`: the rock the swash wets).
+    wet: f32,
     cover_share: f32,
     rock_kind: u32,
     cover_kind: u32,
@@ -1341,6 +1343,17 @@ const WATER_DEEP_SHARE: f32 = 0.33;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
 const SNOW_ALBEDO: vec3<f32> = vec3<f32>(0.949, 0.979, 0.981);
+
+// ★ LEKNER & DORF 1988'S WET ALBEDO (`vd_client::wet::LEKNER_DORF`: water over a mineral of index 2 — water's normal
+// reflectance, the share of the film's light its top sends back down, the facets' absorption ratio): a surface wet through.
+const WET_LEKNER_DORF: vec3<f32> = vec3<f32>(0.02037, 0.47459, 1.08192);
+
+// A surface's albedo wet through, from its dry albedo (`vd_client::wet::wet_albedo`), each channel alone.
+fn wet_albedo(dry: vec3<f32>) -> vec3<f32> {
+    let a_d = 1.0 - dry;
+    let a_w = a_d * ((1.0 - a_d) * WET_LEKNER_DORF.z + a_d);
+    return 1.0 - (1.0 - WET_LEKNER_DORF.x) * a_w / (1.0 - WET_LEKNER_DORF.y * (1.0 - a_w));
+}
 
 // ★ OVER THE SNOW LINE (ruling B75 item 4): the realm's line rides the band table's last row (`table.rows[2·count]`,
 // `vd_terrain::surface::SnowLine`): its height over the ladder radius at a latitude's sine `s` is
@@ -2091,6 +2104,18 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         if diagnose {
             diagnosis = vec3<f32>(tex.x, tex.y, tex.z);
         }
+        // ★ THE WET ROCK (B220 step two): the rock the swash wets, its colour wet through by Lekner & Dorf's law (the class's
+        // own colour, its weight taken off and put back), its roughness by Lagarde 2013's film — the rough share kept by the
+        // darkening's luminance ratio at half the wet share (`docs/investigation/2026-11-09/shore_kinds_sources.md` §7).
+        var wet_gloss = 1.0;
+        if words.wet > 0.0 && w.x > 0.0 {
+            let dry_rock = rock_c / w.x;
+            let wet_rock = wet_albedo(dry_rock);
+            rock_c = mix(rock_c, wet_rock * w.x, words.wet);
+            let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+            let factor = dot(wet_rock, luma) / max(dot(dry_rock, luma), 1.0e-4);
+            wet_gloss = mix(1.0, factor, 0.5 * words.wet * w.x);
+        }
         // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
         shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
         slope += w.x * m_rock.slope + w.y * m_cover.slope + w.z * m_snow.slope;
@@ -2104,7 +2129,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                                     length(in.world_position.xyz));
         }
         if shade.textured > 0.0 {
-            shade.rough = shade.rough / shade.textured;
+            shade.rough = shade.rough / shade.textured * wet_gloss;
             shade.occlusion = mix(1.0, occlusion / shade.textured, shade.textured);
             // The surface gradient (Mikkelsen 2020): the slope's part along the surface, taken off the normal.
             let along = slope - local * dot(local, slope);

@@ -4089,3 +4089,15 @@ walls, the needles and the far horizon's posts); the relief's base now reads the
 waterline); the beach's slope is the profile's from the sea (the green strip: 52 → 68 % of the reach's points sand); a texel's
 beach share is of its ground over the water. Open: one orange relief quad near the eye; the sand's kinds by law (CC0 scans
 found, the owner's picks owed). D-TERRAIN-17.
+- 2026-11-09 — B220 STEP TWO CLOSED (the owner: "Commit and push. Agreed, proceed. Please find and download textures you
+required"): committed `42c574d` and pushed (`origin/perf`); twelve CC0 scans downloaded and verified; the wet ground's mosses,
+the sand by its source (basalt dark, limestone carbonate, a warm sea's all carbonate by Laugié's 18 °C), the shingle by the
+gravel's faces, the wet rock by Lekner & Dorf, the banks' capillary band; `built28`. The home planet's coasts in the lit window
+reach 16.6 °C at the warmest: no shell sand by law there. SEEN: the forest's wet season as bog moss, the basalt coast's dark
+sand strip, the steep coast's rock to the sea, the new pale sand near the eye; the banks' band and the wet rock and shingle up
+close not yet framed (the bench's waterline misses the drawn coast); relief quads on the grass (cause open). D-TERRAIN-17.
+- 2026-11-09 — THE BOUGHT SCANS (B178 Q7; the owner's CGAxis plan, "You can download listed textures"): thirteen CGAxis
+scans downloaded (12 credits), their maps in `voxeldust-assets/cgaxis/`; the owner chose the mix from a sheet of each kind's
+scans normalised and lit (basalt, granite, sandstone, limestone and shale each one bought scan beside a CC0 one or two bought,
+the dark sand bought, glacier ice textured for the first time) and the importer's HUE RULE (one contrast factor for the three
+channels; the cut layers imported again); `built29`. D-TERRAIN-17.

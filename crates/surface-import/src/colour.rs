@@ -2,19 +2,24 @@
 //!
 //! ★ THE MEAN IS THE SUBSTANCE'S (the surface design §6.1: "measure the colour map's mean; scale it to the kind's law
 //! colour with a non-clipping remap for bright kinds"). Each channel is first scaled so its mean is the target; where a
-//! texel would then leave [0, 1] (snow's bright scan scaled up, or a dark one pushed below nought), the channel is remapped
-//! AFFINELY ABOUT THE TARGET by the largest factor `k ≤ 1` that keeps every texel inside — so the mean stays exactly the
-//! target and nothing is clipped; only the contrast the range cannot hold is given up, and that factor is reported.
+//! texel would then leave [0, 1] (snow's bright scan scaled up, or a dark one pushed below nought), the colour is remapped
+//! AFFINELY ABOUT THE TARGET by the largest factor `k ≤ 1` that keeps every texel of every channel inside — so the mean
+//! stays exactly the target and nothing is clipped; only the contrast the range cannot hold is given up, and that factor is
+//! reported. ★ ONE FACTOR FOR THE THREE CHANNELS (the owner, 2026-11-09): a texel's departure from the mean keeps its hue —
+//! a factor per channel tinted a scan's dark and bright patches (an orange sandstone's red kept whole and its blue cut to
+//! 0.46 drew purple streaks).
 
 use crate::Img;
 
-/// The factor each channel's contrast kept (1: none lost).
+/// The factor the colour's contrast kept, once per channel and the same in each (1: none lost).
 pub type Kept = Vec<f64>;
 
-/// Moves each of the first three channels' mean onto `target` (linear albedo) without clipping; returns the factors kept.
+/// Moves each of the first three channels' mean onto `target` (linear albedo) without clipping, by one contrast factor for
+/// the three; returns that factor for each channel.
 pub fn normalise(img: &mut Img, target: [f64; 3]) -> Result<Kept, String> {
     let mean = img.mean();
-    let mut kept = Vec::with_capacity(3);
+    let mut scales = [0.0; 3];
+    let mut k: f64 = 1.0;
     for (ch, &t) in target.iter().enumerate() {
         if !(0.0..=1.0).contains(&t) {
             return Err(format!(
@@ -26,6 +31,7 @@ pub fn normalise(img: &mut Img, target: [f64; 3]) -> Result<Kept, String> {
             return Err(format!("the scan's channel {ch} has no light (mean {m})"));
         }
         let scale = t / m;
+        scales[ch] = scale;
         let (lo, hi) = img.data.iter().skip(ch).step_by(img.channels).fold(
             (f64::INFINITY, f64::NEG_INFINITY),
             |(lo, hi), v| {
@@ -33,21 +39,22 @@ pub fn normalise(img: &mut Img, target: [f64; 3]) -> Result<Kept, String> {
                 (lo.min(s), hi.max(s))
             },
         );
-        // The largest contrast factor that keeps [lo, hi] (about t) inside [0, 1].
-        let mut k: f64 = 1.0;
+        // The largest contrast factor that keeps this channel's [lo, hi] (about t) inside [0, 1]; the colour takes the
+        // smallest of the three.
         if hi > 1.0 {
             k = k.min((1.0 - t) / (hi - t));
         }
         if lo < 0.0 {
             k = k.min(t / (t - lo));
         }
+    }
+    for (ch, (&t, &scale)) in target.iter().zip(&scales).enumerate() {
         for v in img.data.iter_mut().skip(ch).step_by(img.channels) {
             let s = f64::from(*v) * scale;
             *v = (t + (s - t) * k) as f32;
         }
-        kept.push(k);
     }
-    Ok(kept)
+    Ok(vec![k; 3])
 }
 
 /// The sRGB encoding of a linear value in [0, 1].
@@ -107,6 +114,37 @@ mod tests {
             assert!(lo >= -1e-6 && hi <= 1.0 + 1e-6, "{lo}..{hi}");
         }
         assert!(kept.iter().any(|k| *k < 1.0), "{kept:?}");
+    }
+
+    #[test]
+    fn a_texels_departure_from_the_mean_keeps_its_hue() {
+        // An orange scan whose red has room and whose blue would leave [0, 1]: one factor for the three channels, so
+        // every texel's departure from the target stays in the scan's own proportion (no channel's contrast cut alone).
+        let mut img = Img::new(2, 3);
+        img.data.copy_from_slice(&[
+            0.20, 0.10, 0.02, 0.60, 0.30, 0.40, 0.40, 0.20, 0.06, 0.40, 0.20, 0.12,
+        ]);
+        let before = img.data.clone();
+        let target = [0.40, 0.20, 0.60];
+        let kept = normalise(&mut img, target).expect("a lawful target");
+        assert!(kept[0] < 1.0, "{kept:?}");
+        assert_eq!(kept[0], kept[1]);
+        assert_eq!(kept[1], kept[2]);
+        let mean = [0.40, 0.20, 0.15];
+        for (texel, src) in img.data.chunks_exact(3).zip(before.chunks_exact(3)) {
+            for ch in 0..3 {
+                let scaled = f64::from(src[ch]) * target[ch] / mean[ch];
+                let want = target[ch] + (scaled - target[ch]) * kept[0];
+                assert!((f64::from(texel[ch]) - want).abs() < 1e-6, "{texel:?}");
+                assert!(
+                    (0.0..=1.0 + 1e-6).contains(&f64::from(texel[ch])),
+                    "{texel:?}"
+                );
+            }
+        }
+        for (m, t) in img.mean().iter().zip(target) {
+            assert!((m - t).abs() < 1e-6, "{m} against {t}");
+        }
     }
 
     #[test]

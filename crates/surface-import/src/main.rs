@@ -2,8 +2,9 @@
 //! (`vd_surface_import`'s module doc). Writes `ground_color.ktx2`, `ground_normal.ktx2`, `ground_surface.ktx2` and the
 //! sidecar `ground_materials.json` into the output folder. With `--relief-only` it writes only `relief.json`: each material's
 //! relief measurements (R0, `vd_surface_import::relief`), no arrays. With `--reuse BUILT` every material whose manifest entry
-//! a built library's sidecar holds word for word takes that library's layer as it stands (its blocks and its report), and only
-//! the others are imported — the heights' distributions are added afterwards by `--height-cdf` as for any library.
+//! a built library's sidecar holds word for word, its colour's contrast kept whole, takes that library's layer as it stands
+//! (its blocks and its report), and only the others are imported — the heights' distributions are added afterwards by
+//! `--height-cdf` as for any library.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -48,7 +49,9 @@ fn run() -> Result<(), String> {
         let started = std::time::Instant::now();
         let entry = serde_json::to_value(m).map_err(|e| e.to_string())?;
         if let Some((old_side, entries, arrays)) = &old
-            && let Some(j) = entries.iter().position(|e| e["material"] == entry)
+            && let Some(j) = entries
+                .iter()
+                .position(|e| e["material"] == entry && contrast_whole(e))
         {
             if *side.get_or_insert(*old_side as usize) != *old_side as usize {
                 return Err(format!("{}: {old_side} against the array's {side:?}", m.id));
@@ -142,6 +145,14 @@ fn run() -> Result<(), String> {
         out.display()
     );
     Ok(())
+}
+
+/// Whether an old layer's colour kept its whole contrast in every channel: only then is it what today's normalisation
+/// makes again (one factor for the three channels since 2026-11-09; a layer whose contrast was cut is imported again).
+fn contrast_whole(entry: &serde_json::Value) -> bool {
+    entry["contrast_kept"]
+        .as_array()
+        .is_some_and(|k| k.iter().all(|v| v.as_f64() == Some(1.0)))
 }
 
 /// A built library read back for `--reuse`: its side, its sidecar's entries and its three arrays' mips (colour, normal,

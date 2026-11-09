@@ -133,11 +133,129 @@ pub fn tile_plane(book: &FineBook, key: TileKey, side: usize, cell_m: f64) -> Op
     )
 }
 
+/// ★ THE CAPILLARY RISE AT A RIVER'S OR A LAKE'S BANK on Earth's gravity, metres: the visibly wet height over a water table
+/// in silt (D10 0.006 mm, the grain a floodplain lays) — Lane & Washburn 1946's measured rises read through Jurin's law
+/// `h = 2σ·cos θ / (ρ·g·r)` (`docs/investigation/2026-11-09/shore_kinds_sources.md` §5) — a NAMED Earth calibration; on a
+/// body it scales as `1/g` ([`bank_rise_m`]).
+pub const BANK_RISE_EARTH_M: f64 = 1.80;
+/// Earth's standard gravity, m/s² (the calibration's own).
+pub const EARTH_G: f64 = 9.80665;
+
+/// ★ THE BANKS' WET BAND'S HEIGHT on a body of gravity `g`: [`BANK_RISE_EARTH_M`] by Jurin's `1/g`.
+#[must_use]
+pub fn bank_rise_m(g: f64) -> f64 {
+    BANK_RISE_EARTH_M * EARTH_G / g
+}
+
+/// ★ THE BANKS' REACH in cells of `cell_m`: the run over which the flattest ground the heights resolve ([`FLAT_TAN`]) rises
+/// the band's height — no bank stands farther from its water.
+#[must_use]
+pub fn bank_reach(rise_m: f64, cell_m: f64) -> usize {
+    (rise_m / (FLAT_TAN * cell_m)).ceil() as usize
+}
+
+/// ★ A RASTER'S BANKS: each cell's height over the level of the nearest standing water that is not the sea's (`water`, its
+/// level in metres; `None` dry or the sea) within `reach` steps along the rows and columns, metres — `NaN` where none is
+/// in reach, at the water itself, or under that level; heights `h` (metres, `NaN` where none is held) on `w` a side.
+#[must_use]
+pub fn bank_raster(h: &[f64], water: &[Option<f64>], w: usize, reach: usize) -> Vec<f64> {
+    let n = h.len();
+    let mut level = vec![f64::NAN; n];
+    let mut steps = vec![usize::MAX; n];
+    let mut queue = VecDeque::new();
+    for (i, l) in water.iter().enumerate() {
+        if let Some(l) = l {
+            level[i] = *l;
+            steps[i] = 0;
+            queue.push_back(i);
+        }
+    }
+    while let Some(i) = queue.pop_front() {
+        if steps[i] >= reach {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        let near = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < w).then_some(i + 1),
+            (y > 0).then(|| i - w),
+            (y + 1 < n / w).then_some(i + w),
+        ];
+        for j in near.into_iter().flatten() {
+            if steps[j] == usize::MAX {
+                steps[j] = steps[i] + 1;
+                level[j] = level[i];
+                queue.push_back(j);
+            }
+        }
+    }
+    (0..n)
+        .map(|i| {
+            let over = h[i] - level[i];
+            if steps[i] == 0 || over.is_nan() || over < 0.0 {
+                f64::NAN
+            } else {
+                over
+            }
+        })
+        .collect()
+}
+
+/// The banks' byte: a height over the water in decimetres to 25.4 m; 255 none (or higher).
+const BANK_NONE: u8 = 255;
+
+/// ★ A HELD 16 m TILE'S BANKS' PLANE ([`bank_raster`] over the tile and a halo of [`HALO`] cells, `reach` cells), a byte a
+/// cell in its rows; `None` where the tile's own first sample or its water is not held.
+#[must_use]
+pub fn tile_bank_plane(
+    book: &FineBook,
+    key: TileKey,
+    side: usize,
+    reach: usize,
+) -> Option<Vec<u8>> {
+    let s = side as i64;
+    let (x0, y0) = (i64::from(key.tx) * s - HALO, i64::from(key.ty) * s - HALO);
+    book.water0(key.face, x0 + HALO, y0 + HALO)?;
+    let w = side + 2 * HALO as usize;
+    let at = |k: usize| (x0 + (k % w) as i64, y0 + (k / w) as i64);
+    let h: Vec<f64> = (0..w * w)
+        .map(|k| {
+            let (x, y) = at(k);
+            book.sample0(key.face, x, y)
+                .map_or(f64::NAN, |q| f64::from(q) / 4.0)
+        })
+        .collect();
+    let water: Vec<Option<f64>> = (0..w * w)
+        .map(|k| {
+            let (x, y) = at(k);
+            book.water0(key.face, x, y)
+                .filter(|l| *l != 0 && *l != vd_terrain::fine::stitch::MISSING)
+                .map(|l| f64::from(l) / 4.0)
+        })
+        .collect();
+    let over = bank_raster(&h, &water, w, reach);
+    let halo = HALO as usize;
+    Some(
+        (0..side * side)
+            .map(|k| over[(k / side + halo) * w + k % side + halo])
+            .map(|v| {
+                if v.is_nan() {
+                    BANK_NONE
+                } else {
+                    (v * 10.0).round().min(f64::from(BANK_NONE - 1)) as u8
+                }
+            })
+            .collect(),
+    )
+}
+
 /// ★ THE INDEX PLANES A CLIENT HOLDS, per realm and ground: a plane is computed once, the oldest let go past
 /// [`KEPT_PLANES`].
 #[derive(Debug, Default)]
 pub struct WetPlanes {
     store: Mutex<PlaneStore>,
+    /// ★ The banks' planes ([`tile_bank_plane`]), kept as the index's are.
+    banks: Mutex<PlaneStore>,
 }
 
 /// A plane's id: its realm's ground (the artifact's digest), the realm and its tile.
@@ -155,28 +273,50 @@ impl WetPlanes {
         key: TileKey,
         cell_m: f64,
     ) -> Option<Arc<Vec<u8>>> {
-        let id = (ground, realm, key);
-        if let Some(p) = self.lock().0.get(&id) {
-            return Some(Arc::clone(p));
-        }
-        let plane = Arc::new(tile_plane(book, key, book.side(), cell_m)?);
-        let mut store = self.lock();
-        if store.0.insert(id, Arc::clone(&plane)).is_none() {
-            store.1.push_back(id);
-        }
-        while store.1.len() > KEPT_PLANES {
-            if let Some(old) = store.1.pop_front() {
-                store.0.remove(&old);
-            }
-        }
-        Some(plane)
+        kept(&self.store, (ground, realm, key), || {
+            tile_plane(book, key, book.side(), cell_m)
+        })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, PlaneStore> {
-        self.store
+    /// The banks' plane of `key` on the ground `ground` of `realm` ([`tile_bank_plane`], `reach` cells), kept or computed now.
+    pub fn bank_plane(
+        &self,
+        (ground, realm): ([u64; 2], RealmId),
+        book: &FineBook,
+        key: TileKey,
+        reach: usize,
+    ) -> Option<Arc<Vec<u8>>> {
+        kept(&self.banks, (ground, realm, key), || {
+            tile_bank_plane(book, key, book.side(), reach)
+        })
+    }
+}
+
+/// A plane kept in `store` by its id, or made now and kept (the oldest let go past [`KEPT_PLANES`]).
+fn kept(
+    store: &Mutex<PlaneStore>,
+    id: PlaneId,
+    make: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Arc<Vec<u8>>> {
+    let lock = || {
+        store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(p) = lock().0.get(&id) {
+        return Some(Arc::clone(p));
     }
+    let plane = Arc::new(make()?);
+    let mut store = lock();
+    if store.0.insert(id, Arc::clone(&plane)).is_none() {
+        store.1.push_back(id);
+    }
+    while store.1.len() > KEPT_PLANES {
+        if let Some(old) = store.1.pop_front() {
+            store.0.remove(&old);
+        }
+    }
+    Some(plane)
 }
 
 /// ★ A PIECE'S WET FIELD: the 16 m index over one face of one realm's ground, its planes fetched once a tile.
@@ -189,6 +329,7 @@ pub struct WetField<'a> {
     pub cell_m: f64,
     held: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
     sea: BTreeMap<(i64, i64), bool>,
+    banks: BTreeMap<(i32, i32), Option<Arc<Vec<u8>>>>,
 }
 
 impl<'a> WetField<'a> {
@@ -210,6 +351,7 @@ impl<'a> WetField<'a> {
             cell_m,
             held: BTreeMap::new(),
             sea: BTreeMap::new(),
+            banks: BTreeMap::new(),
         }
     }
 
@@ -308,6 +450,72 @@ impl<'a> WetField<'a> {
         Some((h, (gu * gu + gv * gv).sqrt()))
     }
 
+    /// The height of the 16 m cell `(x, y)` of the face over its banks' water ([`tile_bank_plane`], `reach` cells), metres;
+    /// `None` off the face, where its tile is not held, or with no lake or river in reach.
+    fn bank_over(&mut self, x: i64, y: i64, reach: usize) -> Option<f64> {
+        let n = i64::from(self.book.edge_cells());
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let s = self.book.side_shift();
+        let tile = ((x >> s) as i32, (y >> s) as i32);
+        let (book, planes, ground, realm, face) =
+            (self.book, self.planes, self.ground, self.realm, self.face);
+        let plane = self.banks.entry(tile).or_insert_with(|| {
+            planes.bank_plane(
+                (ground, realm),
+                book,
+                TileKey {
+                    face,
+                    tx: tile.0,
+                    ty: tile.1,
+                },
+                reach,
+            )
+        });
+        let mask = (1i64 << s) - 1;
+        plane
+            .as_ref()
+            .map(|p| p[(((y & mask) << s) | (x & mask)) as usize])
+            .filter(|b| *b != BANK_NONE)
+            .map(|b| f64::from(b) / 10.0)
+    }
+
+    /// ★ A TEXEL'S BANK SHARE (the banks' wet band): the share of the square centred on `(u, v)` (16 m cells) with side
+    /// `span` whose height over its nearest lake's or river's level (bilinear between the cells' centres; none where a cell
+    /// has none in reach) is within the capillary rise `rise_m` ([`bank_rise_m`]), on [`Self::share`]'s grid.
+    pub fn bank(&mut self, (u, v): (f64, f64), span: f64, rise_m: f64) -> f64 {
+        let reach = bank_reach(rise_m, self.cell_m);
+        let points = (span.ceil() as usize).clamp(4, 16);
+        let (mut wet, mut held) = (0usize, 0usize);
+        for b in 0..points {
+            for a in 0..points {
+                let pu = u + span * ((a as f64 + 0.5) / points as f64 - 0.5);
+                let pv = v + span * ((b as f64 + 0.5) / points as f64 - 0.5);
+                let (fx, fy) = (pu - 0.5, pv - 0.5);
+                let (x, y) = (fx.floor() as i64, fy.floor() as i64);
+                let (tx, ty) = (fx - fx.floor(), fy - fy.floor());
+                held += 1;
+                let four = [
+                    self.bank_over(x, y, reach),
+                    self.bank_over(x + 1, y, reach),
+                    self.bank_over(x, y + 1, reach),
+                    self.bank_over(x + 1, y + 1, reach),
+                ];
+                if let [Some(p), Some(q), Some(r), Some(t)] = four {
+                    let over =
+                        (p * (1.0 - tx) + q * tx) * (1.0 - ty) + (r * (1.0 - tx) + t * tx) * ty;
+                    wet += usize::from(over <= rise_m);
+                }
+            }
+        }
+        if held == 0 {
+            0.0
+        } else {
+            wet as f64 / held as f64
+        }
+    }
+
     /// Whether the 16 m cell `(x, y)` of the face is the sea's: whole water at the sea's own level (a lake or a river
     /// stands at its own level; a cell whose tile holds no water is none).
     fn sea(&mut self, x: i64, y: i64) -> bool {
@@ -325,10 +533,11 @@ impl<'a> WetField<'a> {
     /// its run from the sea's whole cell — the 16 m surface's own slope in the shore's cell runs down to the sea floor under
     /// the water (MEASURED 2026-11-09: a green strip of plants at every gentle waterline, the face passed at the water alone);
     /// noughts where none of it is held.
-    pub fn beach(&mut self, (u, v): (f64, f64), span: f64, shore: &Shore) -> (f64, f64) {
+    pub fn beach(&mut self, (u, v): (f64, f64), span: f64, shore: &Shore) -> Beach {
         let points = (span.ceil() as usize).clamp(4, 16);
         let reach = shore.width_m() / self.cell_m + 1.0;
-        let (mut dry, mut wet, mut held) = (0usize, 0usize, 0usize);
+        let (mut dry, mut wet, mut shingle, mut rock, mut held) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
         for b in 0..points {
             for a in 0..points {
                 let pu = u + span * ((a as f64 + 0.5) / points as f64 - 0.5);
@@ -353,14 +562,24 @@ impl<'a> WetField<'a> {
                 match shore.band(h, tan) {
                     Band::Wet => wet += 1,
                     Band::Dry => dry += 1,
+                    Band::ShingleDry | Band::ShingleWet => shingle += 1,
+                    Band::RockWet => rock += 1,
                     Band::None => {}
                 }
             }
         }
-        if held == 0 {
-            (0.0, 0.0)
-        } else {
-            (dry as f64 / held as f64, wet as f64 / held as f64)
+        let share = |n: usize| {
+            if held == 0 {
+                0.0
+            } else {
+                n as f64 / held as f64
+            }
+        };
+        Beach {
+            dry: share(dry),
+            swash: share(wet),
+            shingle: share(shingle),
+            rock_wet: share(rock),
         }
     }
 }
@@ -447,12 +666,76 @@ pub fn runup_m(w: Waves, g: f64, beta: f64) -> f64 {
     a * (b * beta * hl.sqrt() + (hl * (c * beta * beta + d)).sqrt() / 2.0)
 }
 
-/// Which band of a shore a point stands in.
+/// Which band of a shore a point stands in: the sand's dry beach and wet swash, the shingle's, or the rock the swash wets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Band {
     None,
     Dry,
     Wet,
+    ShingleDry,
+    ShingleWet,
+    RockWet,
+}
+
+/// ★ THE STEEPEST FACE A GRAVEL BEACH HOLDS: pure-gravel beach faces stand 0.08–0.24 (Jennings & Shulmeister 2002) — a NAMED
+/// Earth calibration. No published law decides gravel against sand (`docs/investigation/2026-11-09/shore_kinds_sources.md`
+/// §4: the supply decides, and Sunamura 1984 is not shown for gravel), so a shore steeper than the sand's face and no steeper
+/// than this is shingle; a steeper one keeps its rock, which the swash wets.
+pub const GRAVEL_FACE_MAX: f64 = 0.24;
+
+/// ★ A TEXEL'S SHORE: the shares of its ground over the water that stand as the dry sand beach, the wet swash sand, the
+/// shingle (dry and wet) and the rock the season's swash wets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Beach {
+    pub dry: f64,
+    pub swash: f64,
+    pub shingle: f64,
+    pub rock_wet: f64,
+}
+
+/// ★ THE CARBONATE FACTORY'S COLD LIMIT: the reef carbonate factory persists only where the year's coldest sea is at least
+/// 18 °C (Laugié et al. 2019, Sci. Rep. 9:16432, after Kleypas, McManus & Meñez 1999) — a NAMED Earth calibration; the
+/// climate record's surface air at the sea's level stands for the sea's surface (an interim). Where it holds, a beach's sand
+/// is the factory's carbonate (Laugié's terrigenous mask is on/off; no law gives the share).
+pub const CARBONATE_FACTORY_MIN_C: f64 = 18.0;
+
+/// The year's coldest season's surface air at the sea's level over the direction `dir` (unit, the body's frame), °C, from
+/// the climate record's seasons; `None` for a record with none.
+#[must_use]
+pub fn coldest_season_c(record: &vd_terrain::sea_wind::SeaWind, dir: [f64; 3]) -> Option<f64> {
+    use vd_terrain::Gf;
+    let (cells, seasons) = (record.east_cms.len(), record.seasons as usize);
+    if seasons == 0 || cells == 0 || record.season_t_k.len() != seasons * cells {
+        return None;
+    }
+    let grid = vd_terrain::seasons::grid::ClimateGrid::new(Gf::ONE, record.rows as usize);
+    let reading = grid.reading(dir.map(Gf::from_f64));
+    (0..seasons)
+        .map(|s| {
+            reading
+                .iter()
+                .map(|(c, w)| w.to_f64() * f64::from(record.season_t_k[s * cells + c]))
+                .sum::<f64>()
+        })
+        .reduce(f64::min)
+        .map(|k| k + vd_terrain::sea_wind::SEASON_T_BASE_K as f64 - 273.15)
+}
+
+/// ★ LEKNER & DORF 1988'S WET ALBEDO (Appl. Opt. 27(7), 1278–1280, "Why some things are darker when wet";
+/// `shore_kinds_sources.md` §7b): a rough surface under a thin water film absorbs `A = (1 − R_l)·a_w / (1 − p·(1 − a_w))`,
+/// `a_w = a_d·((1 − a_d)·K + a_d)`, `a_d` the share the dry surface absorbs — for water (n 1.333) over a mineral of index 2:
+/// `[R_l, p, K]`, `R_l` water's reflectance at normal light, `p = 1 − (1 − R̄(n_l))/n_l²` the share of the film's
+/// Lambertian light its top sends back down, `K = (1 − R̄(n_r/n_l))/(1 − R̄(n_r))`, `R̄` the reflectance over isotropic
+/// light. The darkening is strongest at middling albedos (×0.63), and a surface darker than 0.039 brightens.
+pub const LEKNER_DORF: [f64; 3] = [0.02037, 0.47459, 1.08192];
+
+/// A surface's albedo wet through ([`LEKNER_DORF`]), from its dry albedo.
+#[must_use]
+pub fn wet_albedo(dry: f64) -> f64 {
+    let [r_l, p, k] = LEKNER_DORF;
+    let a_d = 1.0 - dry;
+    let a_w = a_d * ((1.0 - a_d) * k + a_d);
+    1.0 - (1.0 - r_l) * a_w / (1.0 - p * (1.0 - a_w))
 }
 
 /// ★ A SHORE'S WAVES: the season's and the windiest season's, the face the windiest builds of [`BEACH_GRAIN_M`] (the year's
@@ -490,19 +773,25 @@ impl Shore {
         runup_m(self.storm, self.g, self.face) / self.face
     }
 
-    /// The band of a point `h` metres over the still water on ground of slope `tan`: none under the water, on ground steeper
-    /// than the face, or over the windiest season's runup; the wet swash to the season's runup; the dry beach above it.
+    /// The band of a point `h` metres over the still water on ground of slope `tan`: none under the water or over the
+    /// windiest season's runup; the wet swash to the season's runup and the dry beach above it — sand no steeper than the
+    /// face, shingle to [`GRAVEL_FACE_MAX`], and past it the rock, wet to the season's runup and itself above.
     #[must_use]
     pub fn band(&self, h: f64, tan: f64) -> Band {
-        if h < 0.0 || tan > self.face {
+        if h < 0.0 {
             return Band::None;
         }
-        if h <= runup_m(self.now, self.g, tan) {
-            Band::Wet
-        } else if h <= runup_m(self.storm, self.g, tan) {
-            Band::Dry
-        } else {
-            Band::None
+        let wet = h <= runup_m(self.now, self.g, tan);
+        let dry = h <= runup_m(self.storm, self.g, tan);
+        if tan > GRAVEL_FACE_MAX {
+            return if wet { Band::RockWet } else { Band::None };
+        }
+        match (wet, dry, tan > self.face) {
+            (true, _, false) => Band::Wet,
+            (true, _, true) => Band::ShingleWet,
+            (false, true, false) => Band::Dry,
+            (false, true, true) => Band::ShingleDry,
+            (false, false, _) => Band::None,
         }
     }
 }
@@ -510,6 +799,54 @@ impl Shore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ★ THE BANKS: each cell's height over the nearest lake's or river's level within the reach, none at the water, under it
+    /// or out of reach; the band's height Jurin's `1/g` of Earth's, its reach that height over the flattest slope.
+    #[test]
+    fn a_bank_reads_its_height_over_the_nearest_waters_level() {
+        // A row of six: a river at 2 m in the first cell, the ground rising 0.5 m a cell from 2.5 m; a reach of three.
+        let h = [2.0, 2.5, 3.0, 3.5, 4.0, 1.0];
+        let water = [Some(2.0), None, None, None, None, None];
+        let over = bank_raster(&h, &water, 6, 3);
+        assert!(over[0].is_nan());
+        assert_eq!(&over[1..4], &[0.5, 1.0, 1.5]);
+        assert!(over[4].is_nan() && over[5].is_nan());
+        assert!((bank_rise_m(EARTH_G) - BANK_RISE_EARTH_M).abs() < 1e-12);
+        assert!((bank_rise_m(EARTH_G / 2.0) - 2.0 * BANK_RISE_EARTH_M).abs() < 1e-12);
+        assert_eq!(bank_reach(1.0, 16.0), 8);
+    }
+
+    /// ★ LEKNER & DORF'S CONSTANTS FROM THEIR DEFINITIONS (water n 1.333 over a mineral of index 2; `R̄` the unpolarised
+    /// Fresnel reflectance averaged over `x = sin²θ`), and their table: 0.235 wet is 0.147 (×0.63), 0.039 holds, darker
+    /// brightens.
+    #[test]
+    fn a_wet_surface_darkens_by_lekner_and_dorf() {
+        let fresnel = |cos_i: f64, n: f64| -> f64 {
+            let sin_t2 = (1.0 - cos_i * cos_i) / (n * n);
+            if sin_t2 >= 1.0 {
+                return 1.0;
+            }
+            let cos_t = (1.0 - sin_t2).sqrt();
+            let rs = (cos_i - n * cos_t) / (cos_i + n * cos_t);
+            let rp = (n * cos_i - cos_t) / (n * cos_i + cos_t);
+            0.5 * (rs * rs + rp * rp)
+        };
+        let steps = 100_000;
+        let mean = |n: f64| -> f64 {
+            (0..steps)
+                .map(|k| fresnel((1.0 - (k as f64 + 0.5) / steps as f64).sqrt(), n))
+                .sum::<f64>()
+                / steps as f64
+        };
+        let (n_l, n_r): (f64, f64) = (1.333, 2.0);
+        let [r_l, p, k] = LEKNER_DORF;
+        assert!((r_l - ((n_l - 1.0) / (n_l + 1.0)).powi(2)).abs() < 1e-5);
+        assert!((p - (1.0 - (1.0 - mean(n_l)) / (n_l * n_l))).abs() < 1e-5);
+        assert!((k - (1.0 - mean(n_r / n_l)) / (1.0 - mean(n_r))).abs() < 1e-5);
+        assert!((wet_albedo(0.235) - 0.147).abs() < 5e-4);
+        assert!((wet_albedo(0.039) - 0.039).abs() < 5e-4);
+        assert!(wet_albedo(0.028) > 0.028);
+    }
 
     /// ★ THE BEACH BEGINS AT THE SEA (the beach lines): a point is reached where a sea cell's square lies within the beach's
     /// width of it, never by a low flat inland.
@@ -549,7 +886,10 @@ mod tests {
         let shore = Shore::new(g, 7.0, 10.0).expect("a wind");
         assert_eq!(shore.band(0.1, 0.03), Band::Wet);
         assert_eq!(shore.band(-0.1, 0.03), Band::None);
-        assert_eq!(shore.band(0.1, 0.2), Band::None);
+        // A steeper shore is shingle to the gravel's steepest face, then rock the swash wets and no higher.
+        assert_eq!(shore.band(0.1, 0.2), Band::ShingleWet);
+        assert_eq!(shore.band(0.1, 0.5), Band::RockWet);
+        assert_eq!(shore.band(50.0, 0.5), Band::None);
         let between = (runup_m(shore.now, g, 0.03) + runup_m(shore.storm, g, 0.03)) / 2.0;
         assert_eq!(shore.band(between, 0.03), Band::Dry);
         assert_eq!(shore.band(5.0, 0.03), Band::None);

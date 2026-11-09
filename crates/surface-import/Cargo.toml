@@ -8,7 +8,8 @@ description = "The ground materials' import tool (the surface design §6.1, ruli
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# PNG maps (ambientCG, CGAxis) and CGAxis's 16-bit grey TIFF heights (the `tiff` crate already in the lock).
+image = { version = "0.25", default-features = false, features = ["png", "tiff"] }
 # The library's half-float scans (Poly Haven's EXR maps), read as f32.
 exr = "1"
 # BC7 and BC5 encoders (ISPC kernels; MIT/Apache-2.0).

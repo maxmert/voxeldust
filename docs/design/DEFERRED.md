@@ -13114,11 +13114,52 @@ PET (`SeasonAir::pet`) and the stored world's chain is one call (`sea_wind::stor
   (`Shore::width_m`) — and the shore's one cell (`crate::wet::reaches`). MEASURED before: the band read only a point's
   height over the sea's level and its slope, so every gentle flat 0–0.4 m over that level read as sand, inland too (the
   forest stand, 57 km from its coast, held beach texels at rungs 3–6).
-- 🟥 **THE SAND'S KINDS (the owner: "Sand can and probably should be different types"):** CC0 scans found by type
-  (`docs/investigation/2026-11-09/sand_candidates.md` — pale quartz beach, white carbonate shell sand, shingle, dune ripples,
-  wet ripples and tidal flats; black volcanic sand has no CC0 scan: the buy list); which sand stands where by law (the
-  hinterland's rock, the waves' grain, warm seas' carbonate) and the ripples' direction by the wind are owed — the owner's
-  picks first.
+- 🟨 **B220 STEP TWO CLOSED (2026-11-09, the owner: "Agreed, proceed"; sources `docs/investigation/2026-11-09/
+  shore_kinds_sources.md`, the scans `sand_candidates.md`), BUILT, the owner's look owed:** FOUR KINDS after the plants
+  (`ground_lattice::EXTRA_WORDS`, thirty kinds, eight `vec4`s): THE WET GROUND'S MOSSES (`plant_wet`, ambientCG Moss004 /
+  Moss003; law colour Salko et al. 2023's saturated *Sphagnum*) take the plants' share of the saturated ground, the mud its
+  bare soil's; THE SAND BY ITS SOURCE (§2–§3): the coast's basalt share dark sand (`sand_dark`, the one measured Vík
+  sample's colour; Poly Haven coast_sand_05 a stand-in scan), its limestone share carbonate (`sand_carbonate`, limestone's
+  law colour; Ground060, coast_sand_03), the rest the pale sand (now ambientCG Ground055S near the eye) and its wet swash
+  (`sand_wet`, now Ground059); a sea whose coldest season reaches 18 °C (Laugié et al. 2019) all carbonate; THE SHINGLE
+  (`shingle`, ganges_river_pebbles, Gravel041; the mixed rocks' law colour) on a shore steeper than the sand's face to the
+  steepest pure-gravel face 0.24 (Jennings & Shulmeister 2002), past it the rock; THE WET ROCK the season's swash wets on
+  a steeper shore, darkened in the shader by LEKNER & DORF 1988's law (`wet::LEKNER_DORF`, water over a mineral of index
+  2; its table reproduced) with Lagarde 2013's film gloss on the darkening's ratio; THE BANKS' WET BAND: the soil within
+  the capillary rise over a lake's or a river's level (silt's 1.80 m on Earth by Lane & Washburn through Jurin, `1/g`; its
+  reach that rise over the flattest resolved slope) wet in every season (`wet::tile_bank_plane`, a plane a tile kept as the
+  index's). The library `built28` (51 layers). INTERIMS: a warm sea's shell sand at limestone's colour (no measured
+  spectrum; the inferred [0.600, 0.575, 0.530] the owner's word); the black sand one sample (its scan bought since: below);
+  the shingle the mixed rocks' colour (each place's own rock owed); the
+  swash on carbonate, dark and shingle beaches drawn dry (no wet scans; the shader's wet law reads the rock alone); the
+  coast node's rocks stand for its whole drainage (provenance); the surface air for the sea's surface; the moss and
+  carbonate scans' tile sizes estimated; Ground061 (wet ripples) not square, unused; Lagarde's gloss rule on Lekner &
+  Dorf's ratio (his own factor fitted to photographs).
+  SEEN (2026-11-09, the captures on `built28`): the forest stand's flats in the wet season turn to bog moss (none in the dry);
+  the walker's valleys a few moss patches; the basalt coast a dark sand strip along its waterline; the steep coast's rock to
+  the deep sea, a small pale beach in its cove; the pale sand's new scan near the eye. NOT YET SEEN: the banks' band (the lake
+  stand's overview held no drawn lake), the wet rock up close, the shingle up close. FOUND: the bench's `--waterline` (ground
+  under the sea's level beside a dry cell, the 16 m solve's own) misses the drawn coast — its block's middle node reads the
+  sea where the stand finder read land (one of the two off by a node), and a hollow under the sea's level counts as water —
+  a shore finder on the stored world's 16 m water map owed; a dark-outlined quadrilateral on the grass at the basalt coast
+  and a reddish slab at the steep coast's corner, with the orange quad seen before (relief quads, cause not found).
+  ★ THE BOUGHT SCANS (2026-11-09, B178 Q7's buy list; the owner's CGAxis plan, outside git: `voxeldust-assets/cgaxis/`, each
+  scan's five maps and its zip's SHA-256 in `cgaxis/SOURCES.json`; the importer's `cgaxis` source reads their 16-bit TIFF
+  heights): thirteen bought, the owner's mix in `built29` (53 layers) — basalt `dark_rock` + Porous Volcanic Rock 7944,
+  granite Grey Rock 7884 + `rock_boulder_dry`, sandstone `cliff_side` + Layered Beige Rock 7940, limestone `marble_cliff_05`
+  + Rock Cliff Wall 7367, shale Dark Grey Rock 6108 + Layered Sharp Rock 5808, the dark sand Black Beach Sand 6086, and
+  GLACIER ICE's first layer, Ice 6650 (it drew at its law colour). ★ THE IMPORTER'S HUE RULE (the owner: "Cure it, re-import
+  all"): one contrast factor for the three channels (`vd_surface_import::colour::normalise`) — a factor per channel tinted a
+  scan's dark and bright patches (Orange Sandstone Cliff 7924's blue cut to 0.46 drew purple streaks); every layer whose
+  contrast was cut imported again (salt, snow, the macro scans, the carbonate sand, eleven others by under 0.1 %). INTERIMS
+  AND OWED: the dark scans lose contrast to the no-clipping rule (Rough Black Rock 7934 keeps 5 % — out; Porous Volcanic 31 %,
+  Rock Cliff Wall 25 %, Ice 29 %; their relief carries them); Wet Black Sand 6089 unused (a wet dark sand kind owed: the
+  swash on a dark beach drawn dry); Desert Sand 5832 unused (a dune kind owed, with the ripples turned by the wind law);
+  Orange Sandstone and Grey Rough Rock 5900 bought, left out by the owner's mix; CGAxis's 2 m sizes are declared, not
+  measured. SEEN (pairs `built28` / `built29` in one cluster, the window's path): the shale stand (4731088) layered tears in
+  place of smooth blotched slabs; 168007's slabs more contrast; 1272 and 8791739 barely changed; the dark sand and the ice
+  not framed (no stand within tens of metres of either); stand 22095's eye under the drawn ground and 3297085's at night
+  (the stands' poses owed a refresh).
 - 🟥 **THE WET GROUND HIDDEN UNDER THE PLANTS (MEASURED 2026-11-09, the window's captures with a count of each map's
   texels):** in the wet season 10 % of the walker's rung-0 texels (mean share 0.73) to 97 % at rung 5, and 58 % of the
   forest stand's (mean 0.88), carry a wet share — yet the dry and the wet season's pictures differ by 0.2–0.4 levels, as

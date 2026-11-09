@@ -181,9 +181,22 @@ pub fn paint_layers(layers: &[Layer]) -> [Option<u32>; 3] {
 }
 
 /// ★ THE GROUND'S KINDS (ruling B220): the seventeen materials in `Material::ALL`'s order, then the plants' seven life
-/// forms in `LifeForm::ALL`'s (the ground under each form's plants), then the mud (ruling B221: the saturated soil) and the
-/// wet swash sand (the beach lines) — a texel's kind byte names one, the shader finds its layer by it.
-pub const KINDS: usize = SAND_WET_KIND + 1;
+/// forms in `LifeForm::ALL`'s (the ground under each form's plants), then the kinds the wet ground and the shores add
+/// ([`EXTRA_WORDS`]) — a texel's kind byte names one, the shader finds its layer by it.
+pub const KINDS: usize = MUD_KIND + EXTRA_WORDS.len();
+
+/// ★ THE KINDS AFTER THE PLANTS, in their order (rulings B220 step two, B221; the beach lines; the sand's kinds): the mud
+/// (the soil a season's water table stands in), the wet swash sand, the wet ground's plants (the mosses a saturated soil
+/// holds), the carbonate sand (shell and limestone grains), the dark sand (basalt's grains) and the shingle (a beach of
+/// pebbles) — each its layers' kind word.
+pub const EXTRA_WORDS: [&str; 6] = [
+    MUD_WORD,
+    SAND_WET_WORD,
+    "plant_wet",
+    "sand_carbonate",
+    "sand_dark",
+    "shingle",
+];
 
 /// ★ THE MUD'S KIND (ruling B221): the soil a season's water table stands in, after the plants.
 pub const MUD_KIND: usize = vd_terrain::substance::MATERIALS + vd_terrain::substance::LIFE_FORMS;
@@ -197,21 +210,27 @@ pub const SAND_WET_KIND: usize = MUD_KIND + 1;
 /// The wet swash sand's kind word.
 pub const SAND_WET_WORD: &str = "sand_wet";
 
+/// ★ THE WET GROUND'S PLANTS' KIND: the mosses on a saturated soil, where its plants stand.
+pub const PLANT_WET_KIND: usize = MUD_KIND + 2;
+/// ★ THE CARBONATE SAND'S KIND: a beach of shell and limestone grains.
+pub const SAND_CARBONATE_KIND: usize = MUD_KIND + 3;
+/// ★ THE DARK SAND'S KIND: a beach of basalt's grains.
+pub const SAND_DARK_KIND: usize = MUD_KIND + 4;
+/// ★ THE SHINGLE'S KIND: a beach of pebbles.
+pub const SHINGLE_KIND: usize = MUD_KIND + 5;
+
 /// The kind id of a life form's plants (after the materials).
 #[must_use]
 pub const fn plant_kind(form: vd_terrain::substance::LifeForm) -> usize {
     vd_terrain::substance::MATERIALS + form as usize
 }
 
-/// A kind's word (the sidecar's `kind`): a material's, a life form's, the mud's, else the wet sand's.
+/// A kind's word (the sidecar's `kind`): a material's, a life form's, else its [`EXTRA_WORDS`]' (the last past them).
 #[must_use]
 pub fn kind_word(kind: usize) -> &'static str {
     use vd_terrain::substance::{LifeForm, MATERIALS, Material};
-    if kind >= SAND_WET_KIND {
-        return SAND_WET_WORD;
-    }
-    if kind == MUD_KIND {
-        return MUD_WORD;
+    if kind >= MUD_KIND {
+        return EXTRA_WORDS[(kind - MUD_KIND).min(EXTRA_WORDS.len() - 1)];
     }
     Material::ALL.get(kind).map_or_else(
         || LifeForm::ALL[kind - MATERIALS].kind_word(),
@@ -351,13 +370,18 @@ mod tests {
             relief: None,
             height_cdf: Vec::new(),
         };
-        assert_eq!(KINDS, 26);
         assert_eq!(plant_kind(LifeForm::Bare), MATERIALS);
         assert_eq!(kind_word(Material::Sand as usize), "sand");
         assert_eq!(kind_word(plant_kind(LifeForm::Conifer)), "plant_conifer");
         assert_eq!(kind_word(MUD_KIND), "mud");
         assert_eq!(kind_word(SAND_WET_KIND), "sand_wet");
-        assert_eq!(kind_word(KINDS + 3), "sand_wet");
+        assert_eq!(kind_word(PLANT_WET_KIND), "plant_wet");
+        assert_eq!(kind_word(SAND_CARBONATE_KIND), "sand_carbonate");
+        assert_eq!(kind_word(SAND_DARK_KIND), "sand_dark");
+        assert_eq!(kind_word(SHINGLE_KIND), "shingle");
+        // Past the last kind, the last's word.
+        assert_eq!(kind_word(KINDS + 3), "shingle");
+        assert_eq!(KINDS, 30);
         assert_eq!(macro_layers(&[layer("macro_soil")])[MUD_KIND], Some(0));
         let layers = [
             layer("plant_grass"),

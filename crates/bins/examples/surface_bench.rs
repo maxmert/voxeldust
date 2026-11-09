@@ -464,6 +464,25 @@ fn main() {
         .expect("a record with the plants' seasons");
         let rows = &artifact.rows;
         let (mut grass, mut forest, mut coast) = (Vec::new(), Vec::new(), Vec::new());
+        // ★ THE SHORES' KINDS (2026-11-09, the sand by law): each coast's rocks and its coldest season's air at the sea's
+        // level; the lake shores and the river banks for the banks' wet band.
+        let (mut lake_shore, mut river, mut steep, mut basalt) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let grid = vd_terrain::seasons::grid::ClimateGrid::new(Gf::ONE, record.rows as usize);
+        let cells = record.east_cms.len();
+        let seasons = record.seasons as usize;
+        let coldest_c = |d: [Gf; 3]| -> f64 {
+            (0..seasons)
+                .map(|s| {
+                    grid.reading(d)
+                        .iter()
+                        .map(|(c, w)| w.to_f64() * f64::from(record.season_t_k[s * cells + c]))
+                        .sum::<f64>()
+                })
+                .fold(f64::INFINITY, f64::min)
+                + vd_terrain::sea_wind::SEASON_T_BASE_K as f64
+                - 273.15
+        };
         for node in 0..lattice.node_count() as u32 {
             let row = rows[node as usize];
             let over = i32::from(row.z_m) - i32::from(artifact.sea_m);
@@ -474,6 +493,29 @@ fn main() {
                 continue;
             }
             let around = lattice.neighbours(node);
+            // ★ A STEEP COAST (the wet rock): the sea beside it and a neighbour over 150 m higher.
+            let by_sea = around.iter().any(|&n| {
+                n != vd_terrain::macro_lattice::NO_NODE
+                    && vd_terrain::substance::is_sea(rows[n as usize])
+            });
+            let rise = around
+                .iter()
+                .filter(|&&n| n != vd_terrain::macro_lattice::NO_NODE)
+                .map(|&n| i32::from(rows[n as usize].z_m) - i32::from(row.z_m))
+                .max()
+                .unwrap_or(0);
+            if by_sea && rise > 150 {
+                let dv = lattice.direction(node);
+                let v = [dv[0].raw() as f64, dv[1].raw() as f64, dv[2].raw() as f64];
+                let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                let d = [v[0] / len, v[1] / len, v[2] / len];
+                let elev = (d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2])
+                    .asin()
+                    .to_degrees();
+                if (25.0..=60.0).contains(&elev) {
+                    steep.push((f64::from(rise), node, over, elev, d, true, LifeForm::Bare));
+                }
+            }
             if around.iter().any(|&n| {
                 n == vd_terrain::macro_lattice::NO_NODE
                     || (!vd_terrain::substance::is_sea(rows[n as usize])
@@ -502,7 +544,37 @@ fn main() {
                 .map_or(Gf::ZERO, |x| (Gf::ONE / x).lesser(Gf::ONE));
             let c = cover(&clim, alpha, climate.green(gd, row), Gf::ONE);
             let entry = (c.share.to_f64(), node, over, elev, d, at_sea, c.form);
+            let by_lake = around
+                .iter()
+                .any(|&n| vd_terrain::substance::is_lake(rows[n as usize]));
+            if !at_sea && by_lake && over < 200 {
+                lake_shore.push(entry);
+            }
+            let water = vd_terrain::substance::law_water_of_row(row).to_f64();
+            if !at_sea && !by_lake {
+                river.push((water, node, over, elev, d, at_sea, c.form));
+            }
             if at_sea && over < 40 {
+                let rocks = vd_terrain::substance::province_rocks(
+                    vd_terrain::strata::Province::from_code(row.province)
+                        .unwrap_or(vd_terrain::strata::Province::CrystallineBasement),
+                );
+                let one = f64::from(vd_terrain::substance::SHARE_ONE);
+                let basalt_share =
+                    f64::from(rocks[vd_terrain::substance::Material::Basalt as usize]) / one;
+                if basalt_share >= 0.5 {
+                    basalt.push((basalt_share, node, over, elev, d, true, c.form));
+                }
+
+                println!(
+                    "COASTINFO node {node}: basalt {:.2} limestone {:.2} coldest {:.1} C, {over} m, star {elev:.1}, dir {:.9},{:.9},{:.9}",
+                    f64::from(rocks[vd_terrain::substance::Material::Basalt as usize]) / one,
+                    f64::from(rocks[vd_terrain::substance::Material::Limestone as usize]) / one,
+                    coldest_c(gd),
+                    d[0],
+                    d[1],
+                    d[2]
+                );
                 coast.push(entry);
             } else if !at_sea && c.form == LifeForm::Grass {
                 grass.push(entry);
@@ -525,6 +597,10 @@ fn main() {
             ("GRASS", &mut grass),
             ("FOREST", &mut forest),
             ("COAST", &mut coast),
+            ("LAKESHORE", &mut lake_shore),
+            ("RIVER", &mut river),
+            ("STEEPCOAST", &mut steep),
+            ("BASALTCOAST", &mut basalt),
         ] {
             list.sort_by(|a, b| b.0.total_cmp(&a.0));
             println!("{name}: {} nodes", list.len());
@@ -542,7 +618,10 @@ fn main() {
                 let sea_dir = lattice
                     .neighbours(*node)
                     .iter()
-                    .find(|&&n| vd_terrain::substance::is_sea(rows[n as usize]))
+                    .find(|&&n| {
+                        vd_terrain::substance::is_sea(rows[n as usize])
+                            || vd_terrain::substance::is_lake(rows[n as usize])
+                    })
                     .map_or(String::new(), |&n| {
                         let v = lattice.direction(n).map(|g| g.raw() as f64);
                         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -1741,6 +1820,54 @@ fn main() {
     }
     if wet_seasons.is_some() {
         write_wet_map(out, w, &classes, &heights, &wet_cells, cell_m);
+    }
+    // ★ THE WATERLINE (the shore's pictures, `--waterline`): the dry cell nearest the block's middle with standing water on
+    // a side (the solve's water, or ground under the sea's level: today's rule draws no water map), its direction, its height
+    // over the sea and its water's direction — a walker's stand on the shore.
+    if args.iter().any(|a| a == "--waterline") {
+        let n4 = f64::from(body.ladder().cells_per_edge(L2_RUNG));
+        let (i0, j0) = ((centre.0 - 1) << shift4, (centre.1 - 1) << shift4);
+        let dir_at = |x: usize, y: usize| -> [f64; 3] {
+            let a = (f64::from(i0) + x as f64 + 0.5) / n4 * 2.0 - 1.0;
+            let b = (f64::from(j0) + y as f64 + 0.5) / n4 * 2.0 - 1.0;
+            vd_seed::bend::direction(key.face, a, b)
+        };
+        let mid = w as f64 / 2.0;
+        let best = (0..w * w)
+            .filter(|&i| !matches!(classes[i], Class::Water | Class::Hole) && heights[i] >= 0.0)
+            .filter_map(|i| {
+                let (x, y) = (i % w, i / w);
+                let water = [
+                    (x > 0).then(|| i - 1),
+                    (x + 1 < w).then_some(i + 1),
+                    (y > 0).then(|| i - w),
+                    (y + 1 < w).then_some(i + w),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|&j| matches!(classes[j], Class::Water) || heights[j] < 0.0)?;
+                let d = (x as f64 + 0.5 - mid).hypot(y as f64 + 0.5 - mid);
+                Some((d, i, water))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match best {
+            Some((_, i, j)) => {
+                let (d, e) = (dir_at(i % w, i / w), dir_at(j % w, j / w));
+                println!(
+                    "WATERLINE cell {},{} {:.2} m over the sea, dir {:.12},{:.12},{:.12}, water {:.12},{:.12},{:.12}",
+                    i % w,
+                    i / w,
+                    heights[i],
+                    d[0],
+                    d[1],
+                    d[2],
+                    e[0],
+                    e[1],
+                    e[2]
+                );
+            }
+            None => println!("WATERLINE none in the block"),
+        }
     }
     write_maps(out, w, &classes, &heights, &rank, cell_m);
     println!("maps written under {out}");

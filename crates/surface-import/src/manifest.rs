@@ -18,7 +18,7 @@ pub struct Manifest {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Material {
     pub kind: String,
-    /// `polyhaven` or `ambientcg`.
+    /// `polyhaven`, `ambientcg` or `cgaxis` (the id: the zip's file stem, e.g. `black_beach_sand_60_86`).
     pub source: String,
     pub id: String,
     /// The scan's real size along a side, metres.
@@ -132,6 +132,19 @@ fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
                 exr: false,
             })
         }
+        // CGAxis (bought, outside git; B178 Q7): 4K PNG maps and a 16-bit TIFF height, its own folder per scan.
+        "cgaxis" => {
+            let d = library.join("cgaxis").join(&m.id);
+            let f = |map: &str| d.join(format!("{}_{map}.png", m.id));
+            Ok(Maps {
+                colour: f("basecolor_diffuse"),
+                normal: f("normal_opengl"),
+                rough: f("roughness"),
+                occlusion: f("ao"),
+                height: d.join(format!("{}_height.tif", m.id)),
+                exr: false,
+            })
+        }
         other => Err(format!("unknown source {other}")),
     }
 }
@@ -140,7 +153,7 @@ fn load(path: &Path, exr: bool, channels: usize, srgb: bool) -> Result<Img, Stri
     let img = if exr {
         image_io::load_exr(path)?
     } else {
-        image_io::load_png(path, channels, srgb)?
+        image_io::load_image(path, channels, srgb)?
     };
     if img.channels < channels {
         return Err(format!(

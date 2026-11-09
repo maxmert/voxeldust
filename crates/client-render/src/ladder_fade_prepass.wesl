@@ -32,7 +32,7 @@ struct LadderFade {
     // The ground materials' words and layers (`ladder_fade.wesl`); not read here.
     surface: vec4<f32>,
     layers: vec4<f32>,
-    kinds: array<vec4<f32>, 7>,
+    kinds: array<vec4<f32>, 8>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
@@ -80,7 +80,7 @@ const KIND_SOIL: u32 = 7u;
 const SOIL_CRITICAL_SLOPE: f32 = 1.25;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
-const MATERIAL_KIND_VEC4S: u32 = 7u;
+const MATERIAL_KIND_VEC4S: u32 = 8u;
 const CURVE_VEC4S: u32 = 7u;
 const RELIEF_VEC4S: u32 = 8u;
 // A layer's heights' distribution after every layer's relief (`detail::CDF_VEC4S`; ruling B217): 65 shares a mip, 13 mips.
@@ -160,7 +160,8 @@ struct MaterialWords {
     cover: vec3<f32>,
     exposure: f32,
     rock: vec3<f32>,
-    rock_share: f32,
+    // ★ The wet rock's share (`vd_client::substance::TexelWords::rock_wet`: the rock the swash wets).
+    wet: f32,
     cover_share: f32,
     rock_kind: u32,
     cover_kind: u32,

@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(FINE_PAGE, 1024);
         assert_eq!(OWN_PAGE, 512);
         assert_eq!(MATERIAL_PAGE, 144);
-        assert_eq!(KIND_VEC4S, 7);
+        assert_eq!(KIND_VEC4S, 8);
     }
 
     /// ★ THE RELIEF'S BLOCK IS ONE (R2): `ladder_fade_prepass.wesl` (the shadow pass) holds the relief's shared block word
@@ -621,6 +621,12 @@ mod tests {
             ),
             format!("const RELIEF_OCTAVES: u32 = {}u;", 4 * RELIEF_OCTAVE_VEC4S),
             format!("const RELIEF_MISSING: f32 = {:.1e};", crate::relief::MISSING),
+            format!(
+                "const WET_LEKNER_DORF: vec3<f32> = vec3<f32>({}, {}, {});",
+                vd_client::wet::LEKNER_DORF[0],
+                vd_client::wet::LEKNER_DORF[1],
+                vd_client::wet::LEKNER_DORF[2]
+            ),
             format!("const RELIEF_STEEP_AT: u32 = {RELIEF_STEEP_AT}u;"),
             format!("const HAZE_VEC4S: u32 = {}u;", vd_client::sky::HAZE_VEC4S),
             format!("const HAZE_STEPS: u32 = {}u;", vd_client::sky::HAZE_STEPS),

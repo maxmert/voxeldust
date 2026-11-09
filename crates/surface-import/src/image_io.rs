@@ -1,5 +1,6 @@
 //! Reading the library's scans as linear f32 images: Poly Haven's half-float EXR maps (colour and normal as R, G, B; the
-//! grey maps as one `Y` channel) and ambientCG's PNG maps (the colour sRGB-encoded, the others linear).
+//! grey maps as one `Y` channel), ambientCG's and CGAxis's PNG maps (the colour sRGB-encoded, the others linear) and
+//! CGAxis's 16-bit grey TIFF heights.
 
 use crate::Img;
 use crate::colour::srgb_to_linear;
@@ -41,8 +42,9 @@ pub fn load_exr(path: &Path) -> Result<Img, String> {
     Ok(img)
 }
 
-/// A PNG map as `channels` (3: R, G, B; 1: the first channel) linear values in [0, 1]; `srgb` decodes the colour.
-pub fn load_png(path: &Path, channels: usize, srgb: bool) -> Result<Img, String> {
+/// A PNG or TIFF map (the format by its extension) as `channels` (3: R, G, B; 1: the first channel) linear values in
+/// [0, 1]; `srgb` decodes the colour.
+pub fn load_image(path: &Path, channels: usize, srgb: bool) -> Result<Img, String> {
     let decoded = image::ImageReader::open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .decode()
