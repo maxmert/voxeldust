@@ -338,6 +338,53 @@ fn main() {
     });
     let cache = Arc::new(cache);
     let lattice = body.macro_lattice().expect("a lattice");
+    // `--far-lakes SX,SY,SZ` (the banks' close-ups, 2026-11-10): the far lake list's nodes with a lake's shore inside them
+    // (a wet share of 30–70 %, a level over the sea), each with its level and floor over the sea, its direction and the
+    // star's elevation there (the star's direction in the planet's frame given) — where a drawn lake has its banks.
+    if let Some(star) = arg_after(&args, "--far-lakes") {
+        let s: Vec<f64> = star
+            .split(',')
+            .map(|v| v.parse().expect("a number"))
+            .collect();
+        let sea = i32::from(cache.head.sea_m);
+        println!(
+            "FARLAKES the list holds {:?} rows, the sea {sea} m",
+            cache.far_rows_count()
+        );
+        let mut shares = [0usize; 4];
+        let mut found = Vec::new();
+        for node in 0..lattice.node_count() as u32 {
+            let Some(row) = cache.far_node(node) else {
+                continue;
+            };
+            let over = i32::from(row.level_m) - sea;
+            shares[usize::from(row.share / 64)] += 1;
+            if !(77..=178).contains(&row.share) || over <= 0 {
+                continue;
+            }
+            let d = vd_terrain::units::unit_of_direction(lattice.direction(node));
+            let elev = (d[0] * s[0] + d[1] * s[1] + d[2] * s[2])
+                .asin()
+                .to_degrees();
+            found.push((elev, node, row, over, d));
+        }
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!(
+            "FARLAKES {} shore nodes; rows by share quarter {shares:?}",
+            found.len()
+        );
+        for (elev, node, row, over, d) in found.iter().take(12) {
+            println!(
+                "FARLAKE node {node}: share {} level {over} m over the sea, floor {} m, the star {elev:.1}° up, dir {:.9},{:.9},{:.9}",
+                row.share,
+                i32::from(row.floor_m) - sea,
+                d[0],
+                d[1],
+                d[2]
+            );
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--fine-census") {
         fine_census(&cache, eye, universe_seed, &fine_bytes);
     }
@@ -993,6 +1040,78 @@ fn main() {
             detail_maps.len(),
             detail_maps.values().sum::<usize>() as f64 / 1e6
         );
+        // `--eye-crossings R` (the slab at a walker's feet, 2026-11-10): every rung-0 piece within R metres of the eye, and
+        // for the cells within three of the eye's foot every crossing its drawn triangles make along the cell's radial —
+        // metres under the eye's radius, and the facing (+ the sky) — with the view the piece was built on; a second
+        // surface over the ground, or one piece standing off its neighbours, shows here.
+        if let Some(reach) = arg_after(&args, "--eye-crossings").filter(|_| round + 1 == rounds) {
+            let reach: f64 = reach.parse().expect("metres");
+            let eye_v = vd_core::glam::DVec3::from_array(eye);
+            let n_l = body.ladder().cells_per_edge(0);
+            let edge = vd_terrain::chunk::CHUNK_EDGE as i32;
+            for (_, key, _, g) in &built {
+                let Some(g) = g else { continue };
+                if key.rung != 0
+                    || (vd_core::glam::DVec3::from_array(g.origin_m) - eye_v).length() > reach
+                {
+                    continue;
+                }
+                let Some(base) = vd_client::relief::BaseMesh::of(g) else {
+                    continue;
+                };
+                let (t, s) = vd_seed::bend::face_coords(key.face, eye_v.normalize().to_array());
+                let cells =
+                    |p: f64| ((vd_seed::bend::unbend(p) + 1.0) * f64::from(n_l) - 1.0) / 2.0;
+                let (ea, eb) = (
+                    cells(t) - f64::from(key.x * edge),
+                    cells(s) - f64::from(key.y * edge),
+                );
+                let view = if cache.is_rough(&lattice, *key) {
+                    "rough"
+                } else if cache.is_coarse(&lattice, *key) {
+                    "coarse"
+                } else {
+                    "fine"
+                };
+                println!(
+                    "EYE {key:?} view {view} eye at cell ({ea:.2}, {eb:.2}) triangles {} skirt from {}",
+                    g.triangles.len(),
+                    g.skirt_start
+                );
+                let (a0, b0) = (ea.round() as i32, eb.round() as i32);
+                let w: i32 =
+                    arg_after(&args, "--eye-window").map_or(3, |s| s.parse().expect("cells"));
+                for b in (b0 - w)..=(b0 + w) {
+                    for a in (a0 - w)..=(a0 + w) {
+                        if !(-1..edge + 1).contains(&a) || !(-1..edge + 1).contains(&b) {
+                            continue;
+                        }
+                        let dir = vd_client::relief::lattice_dir(
+                            key.face,
+                            n_l,
+                            (key.x, key.y),
+                            edge,
+                            (f64::from(a), f64::from(b)),
+                        );
+                        let hits = base.crossings_facing(a, b, dir);
+                        if hits.is_empty() {
+                            continue;
+                        }
+                        let list: Vec<String> = hits
+                            .iter()
+                            .map(|(r, f)| format!("{:+.3} m ({f:+.2})", r - eye_v.length()))
+                            .collect();
+                        println!(
+                            "  cell ({a:3}, {b:3}) global ({}, {}) z {}: {}",
+                            key.x * edge + a,
+                            key.y * edge + b,
+                            key.z,
+                            list.join(", ")
+                        );
+                    }
+                }
+            }
+        }
         // `--draw-census`: what the renderer draws of each piece, by rung — the ground's vertices its drawn triangles use
         // (the deep floor under the sea left out, as `vd_client_render::terrain` leaves it), of them the skirts', its
         // drawn triangles, and the sea sheet's vertices and triangles.

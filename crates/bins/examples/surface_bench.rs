@@ -122,7 +122,11 @@ fn main() {
             if seen.insert((format!("{face:?}"), i / 100, j / 100)) && seen.len() <= 16 {
                 let province =
                     vd_terrain::strata::Province::from_code(artifact.rows[*node as usize].province);
-                println!("  node {node} ({face:?} {i} {j}, {province:?}): {over} m over the sea");
+                let d = vd_terrain::units::unit_of_direction(lattice.direction(*node));
+                println!(
+                    "  node {node} ({face:?} {i} {j}, {province:?}): {over} m over the sea, dir {:.9},{:.9},{:.9}",
+                    d[0], d[1], d[2]
+                );
             }
         }
         return;

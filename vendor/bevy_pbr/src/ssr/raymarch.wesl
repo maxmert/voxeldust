@@ -14,7 +14,7 @@
 //
 // at your option.
 
-import package::render::mesh_view_bindings::depth_prepass_texture;
+import package::render::mesh_view_bindings::{depth_prepass_texture, view};
 import package::render::view_transformations::{
     direction_world_to_clip,
     ndc_to_uv,
@@ -62,18 +62,34 @@ fn depth_sample_bilinear_clamped(uv: vec2<f32>, tex_size: vec2<f32>) -> f32 {
     return mix(d0, d1, frac.y);
 }
 
+// VOXELDUST PATCH (the march's rectangle, 2026-11-10): the march's `uv` spans the MAIN PASS's viewport, which the depth
+// prepass drew into at the render size (`MainPassResolutionOverride`); upstream read it across the whole depth texture, so at
+// a render size under the target's every tap read another pixel's depth — the contact shadows drew straight-edged squares
+// of false shadow (the walker's "slab"). The tap is mapped into that rectangle and held a half texel inside it, so a
+// bilinear tap never reads the undrawn texels beyond it. Without an override the rectangle is the target's viewport, and
+// this is upstream's rule.
+fn main_pass_depth_uv(uv: vec2<f32>, tex_size: vec2<f32>) -> vec2<f32> {
+    let rect = view.main_pass_viewport;
+    let texel = rect.xy + clamp(uv, vec2(0.0), vec2(1.0)) * rect.zw;
+    let lo = rect.xy + vec2(0.5);
+    let hi = max(lo, rect.xy + rect.zw - vec2(0.5));
+    return clamp(texel, lo, hi) / tex_size;
+}
+
 fn depth_sample_linear(uv: vec2<f32>, tex_size: vec2<f32>) -> f32 {
+    let at = main_pass_depth_uv(uv, tex_size);
     @if(USE_DEPTH_SAMPLERS)
-    return textureSampleLevel(depth_prepass_texture, depth_linear_sampler, uv, 0u);
+    return textureSampleLevel(depth_prepass_texture, depth_linear_sampler, at, 0u);
     @else
-    return depth_sample_bilinear_clamped(uv, tex_size);
+    return depth_sample_bilinear_clamped(at, tex_size);
 }
 
 fn depth_sample_nearest(uv: vec2<f32>, tex_size: vec2<f32>) -> f32 {
+    let at = main_pass_depth_uv(uv, tex_size);
     @if(USE_DEPTH_SAMPLERS)
-    return textureSampleLevel(depth_prepass_texture, depth_nearest_sampler, uv, 0u);
+    return textureSampleLevel(depth_prepass_texture, depth_nearest_sampler, at, 0u);
     @else
-    return depth_sample_nearest_clamped(uv, tex_size);
+    return depth_sample_nearest_clamped(at, tex_size);
 }
 
 // Main code
@@ -502,7 +518,8 @@ fn depth_ray_march_march(raymarch: ptr<function, DepthRayMarch>) -> DepthRayMarc
     let ray_end_uv = ndc_to_uv((*raymarch).ray_end_cs.xy);
 
     let ray_uv_delta = ray_end_uv - ray_start_uv;
-    let ray_len_px = ray_uv_delta * (*raymarch).depth_tex_size;
+    // VOXELDUST PATCH (the march's rectangle): the ray's length in the pixels the main pass drew.
+    let ray_len_px = ray_uv_delta * view.main_pass_viewport.zw;
 
     let min_px_per_step = 1u;
     let step_count = max(

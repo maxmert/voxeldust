@@ -4101,3 +4101,6 @@ scans downloaded (12 credits), their maps in `voxeldust-assets/cgaxis/`; the own
 scans normalised and lit (basalt, granite, sandstone, limestone and shale each one bought scan beside a CC0 one or two bought,
 the dark sand bought, glacier ice textured for the first time) and the importer's HUE RULE (one contrast factor for the three
 channels; the cut layers imported again); `built29`. D-TERRAIN-17.
+- 2026-11-10 — THE SLAB AT A WALKER'S FEET CURED: the engine's contact shadows marched the depth across the whole texture
+while the window draws at 0.67 of it; the vendored march reads inside the main pass's rectangle (`PATCH.md`). Not the relief,
+not the ground (measured: one surface under the eye). D-TERRAIN-17.

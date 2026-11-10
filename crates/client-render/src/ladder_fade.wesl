@@ -1139,6 +1139,28 @@ fn kind_variant(kind: u32) -> i32 {
 // The snow's kind (`vd_terrain::substance::Material::Snow`).
 const MATERIAL_SNOW: u32 = 14u;
 
+// ★ THE KINDS' PAINT (the bench's switch 524288, 2026-11-10: which kind a beach draws): a false colour a cover kind — the
+// quartz sand yellow, the mud brown, the wet swash sand blue, the wet ground's plants teal, the carbonate sand white, the dark
+// sand magenta, the shingle orange, every life form's plants green, any other kind red-brown (`vd_client::ground_lattice`'s
+// kind ids: the seventeen materials, the seven life forms, then the kinds after the plants).
+fn kind_paint(k: u32) -> vec3<f32> {
+    switch k {
+        case 12u: { return vec3<f32>(0.90, 0.80, 0.10); }
+        case 24u: { return vec3<f32>(0.35, 0.20, 0.05); }
+        case 25u: { return vec3<f32>(0.10, 0.30, 0.90); }
+        case 26u: { return vec3<f32>(0.00, 0.50, 0.40); }
+        case 27u: { return vec3<f32>(1.00, 1.00, 1.00); }
+        case 28u: { return vec3<f32>(0.80, 0.00, 0.80); }
+        case 29u: { return vec3<f32>(1.00, 0.45, 0.00); }
+        default: {
+            if k >= 17u && k < 24u {
+                return vec3<f32>(0.10, 0.70, 0.10);
+            }
+            return vec3<f32>(0.50, 0.25, 0.25);
+        }
+    }
+}
+
 // ★ THE SECOND SCALE'S READ (the surface design §6.3 item 10): a class's large scan at the pixel — its LUMINANCE's ratio
 // to its own mean, the same on every channel (one past its last shown mip; the import normalised its mean, so the class's
 // mean colour is kept) — the law colour's hue stays the law's: MEASURED 2026-11-04, a ratio by channel carried the aerial
@@ -2118,6 +2140,10 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         }
         // ★ THE SECOND SCALE: each class's colour times its large scan's ratio, its slope beside the near's.
         shade.paint = rock_c * m_rock.ratio + cover_c * m_cover.ratio + snow_c * m_snow.ratio;
+        // The bench's switch 524288: each class painted by its kind (the rock grey, the snow white, the cover `kind_paint`).
+        if (u32(fade.surface.z) & 524288u) != 0u {
+            shade.paint = w.x * vec3<f32>(0.30) + w.y * kind_paint(words.cover_kind) + w.z * vec3<f32>(0.95);
+        }
         slope += w.x * m_rock.slope + w.y * m_cover.slope + w.z * m_snow.slope;
         // ★ THE TEXTURES' OWN SHADOW (ruling B187): the star's direct light the pixel's own textures let through — the
         // star from the band table's sun row (one in its fourth word where a star shines), turned into the piece's frame.

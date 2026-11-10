@@ -13143,6 +13143,23 @@ PET (`SeasonAir::pet`) and the stored world's chain is one call (`sea_wind::stor
   sea where the stand finder read land (one of the two off by a node), and a hollow under the sea's level counts as water —
   a shore finder on the stored world's 16 m water map owed; a dark-outlined quadrilateral on the grass at the basalt coast
   and a reddish slab at the steep coast's corner, with the orange quad seen before (relief quads, cause not found).
+  ★ CURED (2026-11-10): the straight-edged "slabs" at a walker's feet were NOT the relief and not the ground (the chunk
+  bench's `--eye-crossings` on the login's recording: one surface under the eye, its largest kink 2.5 cm) — the ENGINE'S
+  CONTACT SHADOWS (B186) read the depth prepass across the whole texture while the window draws at 0.67 of it (the
+  reconstruction's `MainPassResolutionOverride`), so every tap read another pixel's depth; gone with the contact shadows
+  off or at render scale 1, and the vendored march now reads inside the main pass's rectangle (`vendor/bevy_pbr/PATCH.md`,
+  THE MARCH'S RECTANGLE): the slab gone at its stand, the contact shadows kept. The basalt coast's outlined shape is a
+  square islet in a shallow sea (the square shoals, below), not a quad.
+  ★ SEEN CLOSE (2026-11-10, `built29`, the window's path; stands from overview pixels cast onto the sea's sphere and aim shots'
+  ruler hits; the bench's new KINDS PAINT, `VD_SURFACE_PARTS_OFF=524288`, a false colour a cover kind): the basalt coast's
+  beach IS the dark sand by law (magenta over the whole strip), drawn a dark-grey mixed beach — its coast's rocks 75 % basalt,
+  so its sand 75 % dark grains (measured ~0.09 albedo against the dark sand's 0.040; a black beach needs a coast of nearly
+  pure basalt); a steep coast's cove holds the wet swash sand, the shingle and the carbonate sand by law; GLACIER ICE close
+  (the bought Ice 6650 on an icefield at 4.97 km). NOT YET SEEN: the wet rock (from 28 m its swash band is a pixel or two),
+  the banks' band (no drawn lake in the lake-shore node's view: a drawn lake owed from the shard's far-lakes list, each
+  node's wet share — at the recorded login the list came in 2 parts of 38 bytes and never whole, likely its lake tiles
+  not yet all solved as the shard's idle work; the chunk bench's `--far-lakes` reads it from a recording). FOUND AGAIN: the
+  beach's stepped edge (the 16 m cells) and the orange-tan shallow floor under the sea.
   ★ THE BOUGHT SCANS (2026-11-09, B178 Q7's buy list; the owner's CGAxis plan, outside git: `voxeldust-assets/cgaxis/`, each
   scan's five maps and its zip's SHA-256 in `cgaxis/SOURCES.json`; the importer's `cgaxis` source reads their 16-bit TIFF
   heights): thirteen bought, the owner's mix in `built29` (53 layers) — basalt `dark_rock` + Porous Volcanic Rock 7944,
