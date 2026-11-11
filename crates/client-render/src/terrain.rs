@@ -1997,6 +1997,8 @@ pub struct Terrain {
     water_materials: BTreeMap<(RealmId, u8, bool), Handle<GroundMaterial>>,
     /// ★ THE WAVE BANDS of each realm with a sea (slice S3), built once from its body's seed and gravity.
     wave_bands: BTreeMap<RealmId, vd_client::waves::WaveBands>,
+    /// ★ THE ROCK BEDS (B220 step three): each realm's body's bed table, built once (`vd_client::substance::BedTable`).
+    bed_tables: BTreeMap<RealmId, vd_client::substance::BedTable>,
     /// The probe materials, one per realm, kind and rung, built on first use.
     probe_materials: BTreeMap<(RealmId, u8, u8), Handle<ProbeMaterial>>,
     /// THE SHADOW LADDER'S state: the light-caster materials per realm and rung; how many
@@ -2277,6 +2279,7 @@ impl Terrain {
             materials: BTreeMap::new(),
             water_materials: BTreeMap::new(),
             wave_bands: BTreeMap::new(),
+            bed_tables: BTreeMap::new(),
             probe_materials: BTreeMap::new(),
             morph_totals: [0; 4],
             bytes_drawn: 0,
@@ -5954,6 +5957,10 @@ struct BandTableWords {
     /// ★ THE WAVES (slice S3; `vd_client::waves`): the realm's wave block, [`vd_client::waves::BLOCK_ROWS`] rows after the
     /// sun's — all nought (its header's first word nought) where the realm draws no waves.
     waves: Vec<[f32; 4]>,
+    /// ★ THE ROCK BEDS (B220 step three; `vd_client::substance::BedTable::rows`): the bed block,
+    /// [`vd_client::substance::BED_ROWS`] rows after the wave block — all nought (its header's last word nought) where the
+    /// realm states no beds; the frame's pole row's last word names its first row.
+    beds: Vec<[f32; 4]>,
 }
 
 impl BandTableWords {
@@ -5968,6 +5975,7 @@ impl BandTableWords {
             [0.0; 4],
             [0.0; 4],
             &[],
+            &[],
         );
         BandTableWords {
             bytes,
@@ -5976,6 +5984,7 @@ impl BandTableWords {
             snow: [0.0; 4],
             sun: [0.0; 4],
             waves: Vec::new(),
+            beds: Vec::new(),
         }
     }
 
@@ -5993,12 +6002,14 @@ impl BandTableWords {
             self.snow,
             self.sun,
             &self.waves,
+            &self.beds,
         );
     }
 
     /// ★ THE WAVE BLOCK (slice S3), written by the placement every frame: the table's last rows.
     fn set_waves(&mut self, rows: Vec<[f32; 4]>) {
-        let at = self.bytes.len() - 16 * vd_client::waves::BLOCK_ROWS;
+        let at =
+            self.bytes.len() - 16 * (vd_client::waves::BLOCK_ROWS + vd_client::substance::BED_ROWS);
         for (k, row) in rows.iter().take(vd_client::waves::BLOCK_ROWS).enumerate() {
             for (c, value) in row.iter().enumerate() {
                 let o = at + 16 * k + 4 * c;
@@ -6011,7 +6022,8 @@ impl BandTableWords {
     /// ★ THE SUN'S ROW (ruling B109), written by the placement every frame: the row before the wave block.
     fn set_sun(&mut self, to_light: Vec3) {
         self.sun = [to_light.x, to_light.y, to_light.z, 1.0];
-        let at = self.bytes.len() - 16 * (1 + vd_client::waves::BLOCK_ROWS);
+        let at = self.bytes.len()
+            - 16 * (1 + vd_client::waves::BLOCK_ROWS + vd_client::substance::BED_ROWS);
         for (k, value) in self.sun.iter().enumerate() {
             self.bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -6024,9 +6036,12 @@ impl BandTableWords {
     /// half-metre step at six thousand kilometres turns a radial by under 1e-7 rad.
     fn set_frame(&mut self, centre: DVec3, facing: DQuat) {
         let pole = facing * DVec3::Z;
+        // ★ The bed block's first row (B220 step three) in the pole row's last word: after this frame's rows and last
+        // frame's, the snow's, the sun's and the wave block.
+        let beds_at = 2 * self.rows.len() + 2 + vd_client::waves::BLOCK_ROWS;
         let words = [
             [centre.x as f32, centre.y as f32, centre.z as f32, 1.0],
-            [pole.x as f32, pole.y as f32, pole.z as f32, 0.0],
+            [pole.x as f32, pole.y as f32, pole.z as f32, beds_at as f32],
         ];
         let mut at = BAND_TABLE_FRAME_AT;
         for row in words {
@@ -6035,6 +6050,19 @@ impl BandTableWords {
                 at += 4;
             }
         }
+    }
+
+    /// ★ THE BED BLOCK (B220 step three), written by the placement every frame (its header carries the eye's height over the
+    /// beds' datum): the table's last rows.
+    fn set_beds(&mut self, rows: Vec<[f32; 4]>) {
+        let at = self.bytes.len() - 16 * vd_client::substance::BED_ROWS;
+        for (k, row) in rows.iter().take(vd_client::substance::BED_ROWS).enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                let o = at + 16 * k + 4 * c;
+                self.bytes[o..o + 4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        self.beds = rows;
     }
 
     /// ★ THE REALM'S STEP (T1), written by the placement once it knows this frame's placement.
@@ -6073,8 +6101,14 @@ pub(crate) struct BandGpu<'w> {
 /// - ★ THE REALM'S SNOW LINE (ruling B75 item 4), one `vec4<f32>` after them: the row at twice the count, which only
 ///   the fade shader reads;
 /// - ★ THE SUN (ruling B109), one `vec4<f32>`: the row at twice the count and one, which only the fade shader reads;
-/// - ★ THE WAVE BLOCK (slice S3), [`vd_client::waves::BLOCK_ROWS`] rows last (nought where the realm draws no waves),
-///   which only the fade shader reads.
+/// - ★ THE WAVE BLOCK (slice S3), [`vd_client::waves::BLOCK_ROWS`] rows (nought where the realm draws no waves),
+///   which only the fade shader reads;
+/// - ★ THE BED BLOCK (B220 step three), [`vd_client::substance::BED_ROWS`] rows last (nought where the realm states no
+///   beds), which the fade shader and the prepass's relief read.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the table's blocks in their order, each its own words"
+)]
 fn band_table_bytes(
     clock: [u32; 3],
     step: [[f32; 4]; 3],
@@ -6083,6 +6117,7 @@ fn band_table_bytes(
     snow: [f32; 4],
     sun: [f32; 4],
     waves: &[[f32; 4]],
+    beds: &[[f32; 4]],
 ) -> Vec<u8> {
     let last = if last_rows.len() == rows.len() {
         last_rows
@@ -6108,6 +6143,11 @@ fn band_table_bytes(
     }
     for k in 0..vd_client::waves::BLOCK_ROWS {
         for value in waves.get(k).copied().unwrap_or([0.0; 4]) {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    for k in 0..vd_client::substance::BED_ROWS {
+        for value in beds.get(k).copied().unwrap_or([0.0; 4]) {
             out.extend_from_slice(&value.to_le_bytes());
         }
     }
@@ -6247,6 +6287,7 @@ pub(crate) fn place_chunks(
             lane,
             config,
             wave_bands,
+            bed_tables,
             ..
         } = &mut *terrain;
         let mut drawn = BTreeMap::new();
@@ -6298,6 +6339,14 @@ pub(crate) fn place_chunks(
             let step = RealmStep::between(last, now);
             table.words.set_step(step.rows());
             table.words.set_frame(centre, facing);
+            // ★ THE ROCK BEDS (B220 step three): the body's beds, built once, with the eye's radius this frame (the render
+            // space's origin is the eye, so the body's centre lies `centre` from it).
+            if let Some(body) = lane.body(*realm) {
+                let beds = bed_tables
+                    .entry(*realm)
+                    .or_insert_with(|| vd_client::substance::BedTable::of(body));
+                table.words.set_beds(beds.rows(centre.length()));
+            }
             if let Some(to_light) = to_light {
                 table.words.set_sun(to_light);
             }
@@ -6509,7 +6558,13 @@ mod band_table_tests {
         // (slice S3: nought where the realm draws no waves).
         assert_eq!(
             b.len(),
-            BAND_TABLE_FRAME_AT + 32 + 16 * 4 + 16 + 16 + 16 * vd_client::waves::BLOCK_ROWS
+            BAND_TABLE_FRAME_AT
+                + 32
+                + 16 * 4
+                + 16
+                + 16
+                + 16 * vd_client::waves::BLOCK_ROWS
+                + 16 * vd_client::substance::BED_ROWS
         );
         assert_eq!(row(b, 4), [0.0; 4], "no snow line yet");
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [100, 512, 100, 2]);
@@ -6553,7 +6608,13 @@ mod band_table_tests {
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [134, 512, 117, 3]);
         assert_eq!(
             b.len(),
-            BAND_TABLE_FRAME_AT + 32 + 16 * 6 + 16 + 16 + 16 * vd_client::waves::BLOCK_ROWS
+            BAND_TABLE_FRAME_AT
+                + 32
+                + 16 * 6
+                + 16
+                + 16
+                + 16 * vd_client::waves::BLOCK_ROWS
+                + 16 * vd_client::substance::BED_ROWS
         );
         assert_eq!(row(b, 6), [4_000.0, -1_500.0, 900.0, 1.0]);
         assert_eq!((3..6).map(|i| row(b, i)).collect::<Vec<_>>(), three);

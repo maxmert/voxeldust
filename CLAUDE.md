@@ -968,6 +968,26 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     upslope recharge passes what its soil carries down (O'Loughlin 1986; Montgomery & Dietrich 1994; loam's K_s a named Earth
     calibration); BUILD: the record's seasons' rain/PET shares (0.52 MB, B178 Q3), the client's per-cell wetness, the wet look
     and mud; pictures in a wet season; then the shores' and banks' bands.
+    ★ B222 (2026-11-10, "Let's do the recalculation if needed when the proper laws will be done, ideally tested on the bench with
+    visuals, but make sure that we have enough disk space"): THE ROCK'S STRUCTURE BY LAW FIRST (K3 laws 5 and 7: beds tilted by
+    the uplift since laid, belts folded at the competent stack's buckling wavelength, the basement unlayered under the cover's
+    base, the outcrop rule); BENCHED WITH PICTURES on three bodies; THE WORLD MOVES only when the laws are done, with the queued
+    generator items; THE DISK MEASURED AND ROOM MADE first (home store 32 GB, 13 GB free).
+    ★ B223 (2026-11-10, "Proceed"): the first bench left the basement bare on 87.5 % of the home planet's land (64.8 % under 1 km
+    of starting cover; Earth ~20 %) — the solve only removes rock; THE FOUR ACCOMMODATION LAWS (the thermal sag, the rifts' and
+    margins' subsidence, the foredeep by flexure, the to-sea rock on the shelves) BENCHED ONE AT A TIME in the solve copy with
+    maps and close-ups, the sag first; THE STARTING COVER decided after, on their numbers; THE FOLDS' STRESS the Zagros' 40 MPa
+    a named calibration; one planet solve at a time.
+    ★ B224 (2026-11-10, "I agree with your recommendations, please proceed"): laws 1–3 alone leave the sunken land bare (72.8–98.2 %:
+    the solve's rivers only cut); LAW 4 (the sea floor's spreading, no waves first, Kenyon & Turcotte's coefficient marked
+    second-hand until read) AND THE RIVERS' DEPOSIT (Davy & Lague 2009 in Hergarten 2020's rescaled form, V named from Guerit et
+    al. 2019) BENCHED TOGETHER; the rebound under water by a named sediment density 2 400 kg/m³; the sea's rise measured first;
+    the freeboard law balances the continents AFTER their sag; laid rock as hard as its region's; the twins' gate from the first
+    bench; the starting cover after the laws.
+    ★ B225 (2026-11-11, "Please commit all work. Please research the sea floor … final renders … from different height, all
+    textures we currently support, clouds"): the first fill measured (bare 87.6 → 50.6 %, the sea +732 m: no sink for the sea
+    floor's rock); ONE LOCAL COMMIT; Q10 (a) THE SEA FLOOR'S SINK RESEARCHED (read-only, then the bench); RENDERS in the game's
+    drawing from several heights with every texture and the clouds, on the world the game holds.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

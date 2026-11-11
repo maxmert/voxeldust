@@ -685,21 +685,52 @@ impl BedLaw {
         bed: vd_recipe::gi::Gi,
         province: crate::strata::Province,
     ) -> crate::strata::Stratum {
+        province.rocks()[self.slot(bed)]
+    }
+
+    /// ★ WHICH OF A PROVINCE'S FOUR ROCKS a bed is (`Province::rocks`' index: twice its hardness bit and its pick), by its
+    /// index — the seed's identity draws (`bed_hardness`, `bed_pick`), the same in every province (B220 step three: the
+    /// drawing reads it per bed, the province per place).
+    #[must_use]
+    pub fn slot(&self, bed: vd_recipe::gi::Gi) -> usize {
         let hard = vd_recipe::terrace::bed_hardness(self.seed, bed) > vd_recipe::gi::Gi::ZERO;
         let pick = vd_recipe::terrace::bed_pick(self.seed, bed).raw() as usize;
-        province.rocks()[2 * usize::from(hard) + pick]
+        2 * usize::from(hard) + pick
+    }
+
+    /// ★ THE BEDS' FRAME for a host outside the recipe (B220 step three, the drawing): the datum's radius from the body's
+    /// centre and the beds' spacing, metres — bed `b` stands from `datum + b·spacing` to the next.
+    #[must_use]
+    pub fn bed_frame_m(&self) -> (f64, f64) {
+        let per_m = STEPS_PER_M as f64;
+        (
+            self.datum_steps as f64 / per_m,
+            self.spacing_steps as f64 / per_m,
+        )
+    }
+
+    /// ★ THE BED at `h` metres over the sea: its index (`vd_recipe::terrace::bed_of` on the body's datum and spacing), the
+    /// one every host reads — the solve's erodibility, the cell pass's rock and the drawing's rock kind (B220 step three).
+    #[must_use]
+    pub fn bed_at(&self, h: Gf) -> vd_recipe::gi::Gi {
+        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
+        vd_recipe::terrace::bed_of(
+            self.datum,
+            self.spacing_recip,
+            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
+        )
+    }
+
+    /// ★ THE ROCK of the bed at `h` metres over the sea in `province` (B220 step three: the rock the ground shows there).
+    #[must_use]
+    pub fn rock_at(&self, h: Gf, province: crate::strata::Province) -> crate::strata::Stratum {
+        self.rock(self.bed_at(h), province)
     }
 
     /// The rock family of the bed at `h` in `province` (an index into the families).
     #[must_use]
     pub fn family_at(&self, h: Gf, province: crate::strata::Province) -> usize {
-        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
-        let bed = vd_recipe::terrace::bed_of(
-            self.datum,
-            self.spacing_recip,
-            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
-        );
-        rock_family(self.rock(bed, province))
+        rock_family(self.rock_at(h, province))
     }
 
     /// ★ THE ROCK'S HOLD OVER A LINK (B209, B211): its family's [`CliffLaw::cycle_tan`] for a hillslope `relief` tall.
@@ -735,13 +766,7 @@ impl BedLaw {
     /// `(T_shale / T)²` over the solve's reference.
     #[must_use]
     pub fn erodibility_at(&self, h: Gf, province: crate::strata::Province) -> Gf {
-        let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
-        let bed = vd_recipe::terrace::bed_of(
-            self.datum,
-            self.spacing_recip,
-            vd_recipe::gi::Gi::new(steps << LENGTH_BITS),
-        );
-        self.erodibility(bed, province)
+        self.erodibility(self.bed_at(h), province)
     }
 
     /// ★ THE HOLD of a point at `h` over the sea in `province` (B206): the threshold `tan`, or — in a bed stronger than the bed
@@ -1479,6 +1504,21 @@ mod tests {
             }
         }
         assert_eq!(seen, [true, true, true]);
+        // ★ The drawing's readers (B220 step three): each bed's rock is its slot's of the province's four, and the frame
+        // puts a height inside its own bed.
+        let (datum, spacing) = law.bed_frame_m();
+        let r0 = body.radius_steps.raw() as f64 / STEPS_PER_M as f64;
+        for b in -40..40 {
+            let h = f64::from(b) * 69.0 + 1.0;
+            let bed = law.bed_at(Gf::from_f64(h));
+            assert_eq!(bed.raw(), ((r0 + h - datum) / spacing).floor() as i64);
+            for province in [Province::FlatShelf, Province::FoldedBelt] {
+                assert_eq!(
+                    law.rock_at(Gf::from_f64(h), province),
+                    province.rocks()[law.slot(bed)]
+                );
+            }
+        }
     }
 
     /// ★ THE ROCK MASS (B206) on a body's own gravity: Chuckanut's envelope (35 m vertical, 433 m at 35° on Earth's

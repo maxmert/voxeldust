@@ -4104,3 +4104,158 @@ channels; the cut layers imported again); `built29`. D-TERRAIN-17.
 - 2026-11-10 — THE SLAB AT A WALKER'S FEET CURED: the engine's contact shadows marched the depth across the whole texture
 while the window draws at 0.67 of it; the vendored march reads inside the main pass's rectangle (`PATCH.md`). Not the relief,
 not the ground (measured: one surface under the eye). D-TERRAIN-17.
+- 2026-11-10 — B220 STEP THREE, THE ROCK BEDS BY HEIGHT (the owner: "Commit and proceed"), BENCHED AND BUILT BEHIND
+`VD_ROCK_BEDS=0`, the owner's look owed (D-TERRAIN-18). BENCH (`surface_bench --bed-kinds`, `substance_bench beds` on three
+bodies): each 16 m cell's rock as the bed at its height (the generator's beds, the rock the 16 m solve erodes it as) draws
+contour bands; on the belt stand (4731088) today's granite everywhere becomes shale and granite bands ~220 m wide, 26 beds up
+a 5 km side; the home planet's land crosses 42 beds of 138 m (45 % hard), the desert world's 56 of 122 m (its deep-sediment
+floors in one bed: whole basins sandstone), the moon's 263 of 94 m (its lowest land UNDER the beds' datum, bed −4 — a
+defect). The hard beds stand barely steeper than the soft in the shape (36.6° against 34.3° at 168007; 35.2° against 37.4°
+at 1272). BUILT: the drawing reads each pixel's bed (its height over the datum from the eye's, exact on the CPU, plus its own
+over the eye's) and its texel's two heaviest provinces in their split (no lattice line). PICTURES (2 m and 120 m, on and off,
+six stands): the near rock changes kind and reads natural at 2 m; from 120 m the bed contacts are horizontal lines across
+every hill, knife-sharp and high in contrast (pale limestone over dark shale at 1272) — a layer-cake look; one rock a bed
+replaces B218's two-kind mottling (4862131 one smooth tan). Horizontal beds on the folded belt and the basement (83 % of the
+land) are the generator's today, geologically a flat-lying stack's only.
+- 2026-11-10 — RULING B222 (the owner: "Let's do the recalculation if needed when the proper laws will be done, ideally tested on
+the bench with visuals, but make sure that we have enough disk space"): THE ROCK'S STRUCTURE BY LAW FIRST, benched with pictures,
+the world moving only when the laws are done (with the queued generator items). Two read-only literature studies started:
+`docs/investigation/2026-11-10/folded_belt_structure_sources.md` (the belts' folds, axes, thrusts, the internal zone) and
+`cover_and_basement_sources.md` (the cover's base and the outcrop rule, the basement's look, the tilt by uplift, rifts, airless
+bodies). THE DISK (MEASURED): 13 GB free of 460; the home planet's store 32 GiB (12.9 GB on 2026-10-14, 23.6 GB on 2026-11-07:
+older fine versions' rows and the advance calculation's raws and far copies, 47 682 land and shallow tiles), the desert world's and
+the third planet's 0.27 GB each, the worktree's build folder 27 GB (debug 9.5, release 15, bench copies 2.8), the scratch folders
+3.9 GB. At a generator change every stored fine tile turns unread; `store_prune` after the new 8 km world lands copies only the
+live rows (a small fresh file), the old file then the backup to remove — the room the move needs. The advance calculation's full
+size on one world version UNMEASURED (to read at the move).
+- 2026-11-10 (later) — B222's FIRST BENCH: THE COVER'S BASE THROUGH THE SOLVE, THE OUTCROP RULE AND THE FOLDS. The bench copy
+(`crates/bins/src/solve_copy.rs`) carries each tracked inherited cover `C`'s base as a passive marker (moved by uplift, subsidence
+and rebound, never by erosion; reset where the ground rose from under it — a new unconformity); `substance_bench cover-solve` /
+`cover-map`, `surface_bench --bed-kinds --base=…` (each 16 m cell under the bilinear base the basement, granite or basalt by
+province; over it the bed counted from the base, folded in belts by Biot's wavelength, the chevron lock at 60° and the axes along
+the plate boundary). THE COPY HOLDS: the moon byte for byte; the home planet's rows, pyramid and coast mask byte for byte (3 600 s on
+12 cores, 23 GB at its peak — two planet solves at once ran the Mac out of memory and both were reaped; one at a time), the copy
+writing no lake ages (24 468 in the stored world; unread here). MEASURED (the nodes' mean heights): the home planet's basement bare
+on 87.5 % of the land with no inherited cover, 64.8 % with 1 km (Earth's GLiM ~20 % crystalline, 64 % sediments: readings); the
+moon 24.9 % (its cover the craters' ejecta, median ~1 km where it stands, as the megaregolith's ~2 km). THE STANDS: the belt
+(4731088) 100 % granite at 0 m, 89.6 % at 1 km (the folds 3.9 km apart by the wedge's stress, 5.7 km by the Zagros 40 MPa, limbs
+32–50°, only along the south-east ridges); the plain (168007) 100 % granite (~2.1 km of rock worn off, nothing laid back); the
+raised deep sediment (1272) 100 % basement (uplift 8.3 km, the base 0.4–8 km over today's ground). THE CAUSE: the solve only takes
+rock away — the accommodation laws are missing (the thermal sag, the margins' and rifts' subsidence, the foreland's flexure, the
+sea-bound rock laid on the shelves; `cover_and_basement_sources.md` §2.7). Pictures and the owner's three questions on the private
+page https://claude.ai/artifact/Ux2RZ9jp89RCdRhSMtEYXi (recommended: bench the four laws one at a time; the inherited cover decided
+after them; the fold stress the Zagros's named measurement). The desert world solving; nothing in the game, nothing committed.
+- 2026-11-10 (evening) — RULING B223 (the owner: "Proceed"): the four accommodation laws benched one at a time in the solve copy,
+the thermal sag first; the inherited cover decided after them; the fold stress the Zagros's 40 MPa, named. LAW 1 WRITTEN (bench
+only, `solve_copy::ACCOMMODATION_SAG`, `substance_bench cover-solve … sag`): McKenzie 1978's syn-rift and thermal sag, AIR-LOADED
+(the solve's rebound loads the fill), at each plate's last raise (the reworking law's time; a plate never raised never stretched),
+times the node's crust share; `β` a named scatter uniform on [1, 1.5] (Xie & Heller 2009, Allen & Armitage 2012) smooth at the
+cratonic basins' 868 km (the zero-isopach areas' geometric mean); Angevine et al. 1990's `a` 125 km (scaled by the relief cap),
+`α`, `T₁`, `κ` named. By the law a 35 km crust at β 1.25 sinks ~1.05 km, at 1.5 ~1.8 km. The control's land 22.15 % of the
+globe. The home planet's sag solve queued behind the desert's (one at a time); the shelf law (law 4) researched beside, read-only.
+- 2026-11-10 (evening) — B223's LAWS 2 AND 3 WRITTEN, LAW 4 RESEARCHED (bench only, switches `margin`, `foredeep`): law 2 the
+rifted margin's post-rift cooling with `β = t_c/t(S)` read off the land's own thinned column (the syn-rift is the Airy height
+already), `S·S_t(β)` where no boundary moves the ground; law 3 the belt's rise a load on its plate, the point-load deflection
+`w = −P·α²/(2πD)·kei(r/α)` (Brotchie & Silvester 1969; `α` air-filled, the fill loads through the rebound) on the ground no
+boundary moves, the belt keeping its own law's surface, the kernel to 12α (Kelvin's series tested: `kei(0) = −π/4`, the zero at
+3.915, the volume the load's to 0.1 %). Each queued as its own home solve after law 1's. LAW 4's SOURCES
+`docs/investigation/2026-11-10/shelf_deposit_sources.md` (a read-only agent): the sea floor's depth-dependent diffusion
+(Kenyon & Turcotte 1985; Kaufman et al. 1991; the wave term by Friedrichs & Wright 2004), the share past the shelf an output
+(readings: two thirds to 80 % over Myr, Carvajal et al. 2009); FOUND: the rebound sinks a marine deposit at 0.848 where Airy under
+water gives 0.56–0.65, and the game has no sink for trench rock (the running sea would rise); eight questions for the owner
+(the waves, `D_g`'s calibration — published values span ~34–10⁴ m²/yr —, the rebound under water, the deep sea's sink, the
+lowstands, grain classes, compaction, SL6). The bench now prints the solve's whole rock to the sea.
+- 2026-11-10 (evening) — THE DESERT WORLD'S COVER BENCH: solved alone in the copy, 8 822 s on 12 cores, 27.7 GB at its peak (more
+than the home planet's 23), its ground the stored world's byte for byte before the lake record. No sea and no rivers: the solve
+wears nothing, so its rock is exactly the inherited cover — base rock on 99.8 % of the ground at 0 m (the rest crater ejecta,
+40 m – 1.7 km), none at 1 km. A dry body's rock is decided by `C_pre` alone until a wind law moves sand. `cover-map` now counts a
+cover under one metre as bare (the rows hold whole metres; at 0 m the desert read 71.5 % by rounding): home 87.6 % / 64.9 %.
+The page (version 1794337856-c44e) carries the desert map, the laws' progress and the shelf law's questions 4–7 for the owner.
+- 2026-11-10 (night) — LAW 1 ALONE MEASURED (home planet, 3 287 s, 22.8 GB peak): THE SAG DROWNS THE CONTINENTS — land 22.15 →
+11.73 % of the globe; 49.4 % of the globe sank (median 1 134 m, deepest 2 666 m: the freeboard-thickened crust deepens the
+syn-rift term); what stays dry is the least-stretched ground, base rock bare 98.2 % at 0 m (control 87.6) and 74.6 % at 1 km
+(64.9); re-basings 3.39 M → 0.29 M. The rock to the sea over the history 1.85 × 10⁸ km³ (414 m over today's ocean, no isostasy).
+READ: the sag only makes cover together with law 4 (the sunken platforms are what the sea fills), and the freeboard law
+(Wise 1974) balances the first land BEFORE the sag while Earth's freeboard is measured on cooled continents — asked as Q8
+(recommended: the freeboard law balances the continents after their sag, benched with law 4). The bench's β noise (value noise)
+draws blocky squares — a bench defect; gradient noise if the law is kept. Page version 1794341107-c83b.
+- 2026-11-10 (night) — LAW 2 ALONE MEASURED (3 486 s, 22.8 GB peak): the margins sink in a band (15.7 % of the globe, median
+243 m, deepest 607 m air-loaded) almost wholly UNDER TODAY'S SEA — the land's rock unchanged (86.6 % / 65.4 % bare, control 87.6 /
+64.9), the land 22.15 → 23.61 % (the deeper margins hold more water, the sea falls). Law 2 is the shelves' room, working only with
+law 4. The rock to the sea over the history 4.60 × 10⁸ km³ (1 196 m over today's ocean, no isostasy) — the size of Q7. Page
+version 1794344584-5c3e. Law 3's solve running.
+- 2026-11-10 (night) — LAW 3 ALONE MEASURED, FIRST RUN (3 493 s, 23.3 GB peak): the belts bend their plates (10.2 % of the globe
+sank, deepest 2 826 m, the bulges and the faint second trough as `kei` predicts) but THE LAND'S ROCK IS UNCHANGED (88.2 % / 65.4 %
+bare, land 22.56 %); 71 % of the sunk volume lies under today's sea. TWO CAUSES: (1) A BENCH DEFECT — the kernel crossed plate
+edges, so an Andean belt bent the ocean plate beyond its trench; CURED in the copy: a load bends only the plate it stands on (the
+kernel walked inside that plate, scaled so the plate takes the load's whole `ρc/ρm` volume — two at a straight edge, Turcotte &
+Schubert §3.18's broken plate), re-solving. (2) THE FINDING FOR ALL THREE LAWS — `cover-map` now reads the land that sank over
+100 m: still bare on 79.7 % (law 3), 72.8 % (law 2), 98.2 % (law 1). Sinking makes room but the solve's rivers only cut; they
+lay rock only in closed hollows, so rock crosses a sinking plain to the sea. Earth's forelands and platforms fill by rivers
+dropping the load they cannot carry (Davy & Lague 2009's erosion–deposition; its implicit O(N) form on the river tree, Yuan et
+al. 2019 — written from the paper, FastScape GPL; Flemings & Jordan 1989; Paola et al. 1992; named from notes, not yet read at
+first hand) — asked as Q9 (recommended: research beside law 4, bench the two together). Page version 1794348526-706e.
+- 2026-11-10 (night) — Q9 RESEARCHED (read-only agent, `docs/investigation/2026-11-10/river_deposit_sources.md`; read at first
+hand: Davy & Lague 2009, Yuan et al. 2019, Guerit et al. 2019, Hergarten 2020, Shobe et al. 2017): the law Davy & Lague's
+erosion–deposition `D = V·Qs/Q` in Hergarten's rescaled form (eq. 34: a steadily uplifted range unchanged, the joint law's K_lp
+keeps its meaning; rock laid only where the uplift is uneven), the deposit on each node's outflow folding into today's
+`joint_root_from` with shifted inputs, Yuan's Gauss–Seidel coupling (n ≠ 1 one sentence, unproven); ONE named calibration V from
+Guerit et al.'s 68 catchment–fan pairs (median ζ 17 yr/m, V ≈ 0.059 m/yr at n = 2; their Table DR2 needed to recompute at 2.2,
+not found); price ~2–8 sweeps a pass; THE RISK convergence (B47's gate with twins from the first bench). The corrected law 3
+(plate-bound, α 55.6 km at Te 37 km, kernel on the 32.8 km level) solving. Page version with Q9 filled.
+- 2026-11-10/11 (night) — RULING B224 (the owner: "I agree with your recommendations, please proceed"): law 4 and the rivers'
+deposit benched together; Q4 `D_g` ~10⁴ m²/yr marked second-hand; Q5 no waves first; Q6 the named sediment density 2 400 kg/m³
+under water; Q7 the sea's rise measured; Q8 (a) the freeboard after the sag; Q9 (a). LAW 3 CORRECTED MEASURED (4 279 s, 24.0 GB
+peak): the plates took the belts' load (7.30 × 10⁷ km³, `ρc/ρm` of it 6.19 × 10⁷), gains 0.97 / 1.00 / 1.13 at the 10th/50th/90th
+(most reaches inside their plate); the open ground sank only 5.0 × 10⁶ km³ — 8 % of the bend, the rest under the belts, whose
+own law sets their surface; the picture as the first run's (the sea bands are the plates' own ocean floor and drowned forelands);
+land 22.65 %, bare 87.8 / 65.2 %, 81.6 % bare where today's land sank over 100 m. BUILT IN THE COPY (bench only):
+`ACCOMMODATION_DEPOSIT` (8) — Davy & Lague in Hergarten's rescaled form on the sweep's own trees, Yuan's Gauss–Seidel per tree to
+the integer fixed point (a two-state cycle read as settled and counted), the net rock handed to the game's own walk at each dry
+chain's exit (the remainder carried), laid rock loading at 2 400/2 800 on land and (2 400 − 1 000)/2 800 in the lakes' fills;
+`ACCOMMODATION_SHELF` (16, needs the deposit) — the mouths' book (the rock to the sea traced down the trees, the walk's rest past
+full bodies spread in proportion, the traced share a reading) and law 4 as the implicit diffusion `∂z/∂t = ∇·(D∇z) + q/A`, once a
+pass, on the coarse level resolving `√(D·Δt)` by eight blocks (32.8 km), only laid rock moving (the covered set by rounds), each
+block's change laid lowest first on its 8 km sea nodes, the load at (2 400 − 1 030)/2 800. The game's solve: `BasinGroups`' fields
+and `drain_to_saddles` made public (no behaviour change). The first wet-moon reading ran 44 min without settling (suspected integer
+two-state cycles at the 64-iteration bound): cycles now detected; read again before any home solve.
+- 2026-11-11 (night) — THE DEPOSIT MEASURED. The wet moon (the control test's water-bearing moon, bench only): its solve is
+the climate's (~5 s a pass), the deposit's trees settle in 1.7–3.4 iterations (at most 9, none at the bound, two-state cycles
+read as settled); the deposit lays almost nothing NET where the ground rises evenly (≈ 50 km³ against 10⁷ km³ cut) — the law's
+own answer at `G = V/R ≈ 0.15`: the rivers deposit at ~15 % of their erosion rate, big rivers carry everything, rock stays only
+where the ground sinks. FOUND AND CURED in the copy: a deposit under a sixteenth a sweep (~0.04 mm/yr, the size of slow
+subsidence) was rounded away every sweep — each node now carries its fraction. THE HOME PLANET, DEPOSIT ALONE (5 935 s beside
+the wet moon, 23.2 GB peak): 1.14 iterations a tree, 9 trees at the bound over the solve; the dry ground cut 5.93 × 10⁸ km³,
+laid net 8.7 × 10⁵ km³; the rock to the sea 4.83 × 10⁸ km³; land 22.15 → 24.74 % of the globe; base rock bare 88.5 / 65.3 %
+(unchanged). The deposit alone fills nothing: it works only where laws 1–3 sink the ground. The combined run (deposit, shelf,
+margins, foredeep) solving.
+- 2026-11-11 (morning) — THE SHELF ON THE WET MOON. First form: the covered set (the blocks holding laid rock, which alone
+give) switched back and forth to its 64-round bound every pass, and the clamp made 5.2 × 10⁶ km³ of rock — the combined home run
+on it was stopped. CURED: a block that gives more than it holds stays still for the pass (monotone switches), and a block left
+under its basement borrows from the next pass's largest source. MEASURED after: 5.2 rounds a pass (23 at most, none unsettled),
+the gradients 231 steps a round, all converged; handed 6.80 × 10⁶ km³, laid net 6.84 × 10⁶ (the carry closes it; 0.7 % borrowed);
+the mouths' trace finds 100 % of the walk's rock; 30.6 % laid within 200 m of the sea's level. THE SEA'S RISE (Q7, measured):
+the wet moon's 3 × 10⁶ km³ of water against 6.8 × 10⁶ km³ of rock reaching its seas — the sea rose 286 → 3 270 m and the land
+fell to 1 007 nodes (12 175 with the deposit alone): with no sink for the sea floor's rock, the fill lifts the water over the
+land. The candidate sink (Q7 (b), not yet researched): the ocean floor recycled at its plates' own turnover (`t_m`, the belts'
+law), its laid rock with it. The combined home run solving.
+- 2026-11-11 (morning) — THE FIRST FILL MEASURED (home planet; the deposit, the shelf, laws 2–3; 7 783 s, 24.2 GB peak): base
+rock bare 87.6 → 50.6 % of the land at 0 m and 64.9 → 38.9 % at 1 km (Earth's ~20 % a reading); where today's land sank over
+100 m (12.35 % of it) 37.5 % bare, the cover there 46 / 872 / 5 251 m at the 10th/50th/90th. The shelf: handed 5.43 × 10⁸ km³,
+laid net 5.43 × 10⁸ (closed), 31.6 % within 200 m of the sea's level, 3.9 M node-passes of new land (deltas over the sea's
+level); its covered set 27 rounds a pass (83 passes at the 64 bound; 2.4 × 10³ km³ borrowed and owed back), the gradients
+converged. The deposit: 1.16 iterations a tree, 27 trees at the bound, laid net 2.3 × 10⁶ km³; the mouths' trace 77.3 %. THE
+SEA ROSE 732 m over the history (Q7 measured): land 22.15 → 20.10 % of the globe, the long northern continent drowned into an
+island chain, new coastal plains where the deltas filled the shelves. The rock to the sea 6.04 × 10⁸ km³. The cost: the
+shelf's late passes ~20 s each, mostly on one core (130 min a solve against ~55). Asked as Q10 (recommended (a): research and
+bench the sea floor's rock carried down at its plates' turnover; (b) accept; (c) the freeboard at the present). Page version
+1794375771-44b7. Every law with the freeboard after the sag (Q8 a) solving.
+- 2026-11-11 (morning) — EVERY LAW TOGETHER (sag with the freeboard after it, margins, foredeep, deposit, shelf; 7 969 s, 24.9 GB
+peak): the land copy is the solve's land byte for byte (factor 1.3981); the freeboard balanced after the sag moved the factor
+1.398 → 1.721 → 1.808 over its two rounds (unsettled, the fixed point near 1.85 — the next build iterates to a stop). LAND 26.39 %
+of the globe (the continents no longer drown); the sag sinks 99.7 % of the land (median 1.69 km); base rock bare 52.8 % at 0 m,
+44.6 % at 1 km (the fill without law 1: 50.6 / 38.9); the sea rose 2 862 → 3 644 m (782 m); the rock to the sea 7.85 × 10⁸ km³; the
+shelf laid net 7.29 × 10⁸ km³ (closed), 34.8 % within 200 m of the sea's level, 19.9 rounds a pass (56 passes at the bound).
+READ: the sag's deepest parts close into inland basins the rivers fill (Michigan/Paris/Williston-like); the platforms between stay
+bare — Earth's were covered by its seas' high stands, a sea-level history the game has no law for. The β field now gradient
+noise (no squares). Page version 1794383778-dbe5; Q10 (the sea floor's sink) owed the owner's word.

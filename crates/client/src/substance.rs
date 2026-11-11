@@ -95,6 +95,101 @@ pub fn plants_on() -> bool {
     *ON.get_or_init(|| !std::env::var(PLANTS_ENV).is_ok_and(|v| v.trim() == "0"))
 }
 
+/// ★ THE ROCK BEDS' RUN CONTROL (B220 step three): `VD_ROCK_BEDS=0` draws the rock as the province's strongest over the
+/// whole rock part (ruling B181) — a bench's control for the pictures' "before" (never the product's).
+const ROCK_BEDS_ENV: &str = "VD_ROCK_BEDS";
+
+/// Whether each pixel's rock is its own bed's (the default), else the province's strongest ([`ROCK_BEDS_ENV`]).
+#[must_use]
+pub fn rock_beds_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var(ROCK_BEDS_ENV).is_ok_and(|v| v.trim() == "0"))
+}
+
+/// The beds a [`BedTable`] holds: each two bits, sixteen to a word, four words to a row.
+pub const BED_TABLE_BEDS: usize = 1024;
+/// ★ THE BED BLOCK'S ROWS in a realm's band table (`vd_client_render`'s, after the wave block): one header and the beds'
+/// words, four to a row.
+pub const BED_ROWS: usize = 1 + BED_TABLE_BEDS / 64;
+
+/// ★ THE ROCK BEDS BY HEIGHT (B220 step three; the colours design §3.3, the surface design §2): each pixel's rock is THE BED
+/// ITS GROUND CUTS — the generator's beds at a fixed radius (`vd_terrain::fine::refine::BedLaw`, the one the 16 m solve erodes
+/// each point as and the cell pass digs), the bed's slot among its place's province's four rocks. The drawing holds each
+/// body's table once: the beds' datum and spacing and, for [`BED_TABLE_BEDS`] beds about the ladder radius, each bed's slot
+/// (`BedLaw::slot`, two bits). The province stays its node's (the outcrop rule, C14, owed).
+///
+/// **Example.** The belt stand's mountainside climbs from 1 200 m to 4 900 m over the sea, 26 beds of the home planet's
+/// 138 m: the shader reads each pixel's height over the datum, its bed and the bed's slot — a soft bed's shale, a hard bed's
+/// granite — so the rock runs in bands along the contours, the same rock the solve held there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BedTable {
+    /// The datum's radius and the beds' spacing, metres.
+    pub datum_r_m: f64,
+    pub spacing_m: f64,
+    /// The first bed the words hold (its index from the datum).
+    pub lo: i64,
+    /// Each bed's slot, two bits, the bed `lo + k` at bits `2·(k % 16)` of word `k / 16`.
+    pub words: Vec<u32>,
+}
+
+impl BedTable {
+    /// A body's table: its beds about the ladder radius.
+    #[must_use]
+    pub fn of(body: &BodyDefinition) -> BedTable {
+        let law = vd_terrain::fine::refine::BedLaw::new(body, 0);
+        let (datum_r_m, spacing_m) = law.bed_frame_m();
+        let lo = law.bed_at(vd_terrain::Gf::ZERO).raw() - (BED_TABLE_BEDS / 2) as i64;
+        let mut words = vec![0u32; BED_TABLE_BEDS / 16];
+        for k in 0..BED_TABLE_BEDS {
+            let slot = law.slot(vd_recipe::gi::Gi::new(lo + k as i64)) as u32;
+            words[k / 16] |= slot << (2 * (k % 16));
+        }
+        BedTable {
+            datum_r_m,
+            spacing_m,
+            lo,
+            words,
+        }
+    }
+
+    /// The slot of the bed at radius `r_m` (metres from the body's centre); the table's ends hold past it.
+    #[must_use]
+    pub fn slot_at(&self, r_m: f64) -> usize {
+        let k = ((r_m - self.datum_r_m) / self.spacing_m).floor() as i64 - self.lo;
+        let k = k.clamp(0, BED_TABLE_BEDS as i64 - 1) as usize;
+        ((self.words[k / 16] >> (2 * (k % 16))) & 3) as usize
+    }
+
+    /// ★ THE BED BLOCK'S ROWS for an eye `eye_r_m` from the body's centre: the header (the eye's height over the datum, the
+    /// spacing, the first bed, one), then the words as `f32` bit patterns (the shader reads them back by `bitcast`). The
+    /// shader adds each pixel's own height over the eye's, so no planet-scale number crosses into `f32`.
+    #[must_use]
+    pub fn rows(&self, eye_r_m: f64) -> Vec<[f32; 4]> {
+        let mut rows = Vec::with_capacity(BED_ROWS);
+        rows.push([
+            (eye_r_m - self.datum_r_m) as f32,
+            self.spacing_m as f32,
+            self.lo as f32,
+            1.0,
+        ]);
+        for four in self.words.chunks(4) {
+            rows.push(std::array::from_fn(|i| f32::from_bits(four[i])));
+        }
+        rows
+    }
+}
+
+/// ★ A PROVINCE'S FOUR ROCKS AS THE SHADER HOLDS THEM (B220 step three; `ladder_fade.wesl`'s `province_rocks`): each bed
+/// slot's rock material (`Province::rocks`' by `rock_material`), four bits a slot from the lowest.
+#[must_use]
+pub fn province_rock_word(p: vd_terrain::strata::Province) -> u32 {
+    p.rocks()
+        .iter()
+        .enumerate()
+        .map(|(s, r)| (vd_terrain::substance::rock_material(*r) as u32) << (4 * s))
+        .sum()
+}
+
 /// ★ A GROUND KIND (ruling B220): a material, or the ground under a life form's plants, or (ruling B221) the mud — its byte
 /// the kind id the shader's tables read (`crate::ground_lattice::KINDS`: the materials, then the forms, then the mud).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,6 +316,8 @@ pub enum NodeDraw {
         /// (nought where none passes or no season is read).
         soil_m: f64,
         recharge: f64,
+        /// ★ THE ROCK BEDS (B220 step three): the node's province (its code), whose four rocks the beds' slots name.
+        province: u8,
     },
     Water,
 }
@@ -264,6 +361,7 @@ pub fn node_draw_wet(
         form: plants.map_or(0, |c| c.form as u8),
         soil_m: node.soil_m.map_or(0.0, vd_terrain::Gf::to_f64),
         recharge,
+        province: node.province.code(),
     }
 }
 
@@ -383,6 +481,11 @@ pub struct TexelWords {
     /// ★ THE WET ROCK (B220 step two): the share of the texel's ground that is rock the swash wets — the shader darkens the
     /// rock there by Lekner & Dorf's law and smooths it by the water's gloss (`crate::wet::LEKNER_DORF`).
     pub rock_wet: f64,
+    /// ★ THE ROCK BEDS (B220 step three): the texel's two heaviest provinces by its land nodes' weights (their codes) and the
+    /// first's share of the two — the shader shows each pixel's own bed's rock of each ([`province_rock_word`]) in that split,
+    /// so a province border slides across the nodes' blend as the colours do and never follows the lattice; none for
+    /// [`TODAY`].
+    pub bed_provinces: Option<(u8, u8, f64)>,
 }
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
@@ -402,6 +505,7 @@ pub const TODAY: TexelWords = TexelWords {
     form: 0,
     wet: 0.0,
     rock_wet: 0.0,
+    bed_provinces: None,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -515,6 +619,7 @@ pub fn texel_words_shore(
     let mut rock = [0.0; ROCK_MATERIALS];
     let mut cover = [0.0; MATERIALS];
     let (mut plant, mut forms) = (0.0, [0.0f64; 7]);
+    let mut provinces = [0.0f64; 8];
     for (w, d) in around {
         if let Some(NodeDraw::Land {
             exposure: e,
@@ -522,10 +627,12 @@ pub fn texel_words_shore(
             cover: c,
             plant: p,
             form: f,
+            province,
             ..
         }) = d
         {
             weight += w;
+            provinces[usize::from(*province).min(7)] += w;
             exposure += w * e;
             plant += w * p;
             forms[usize::from(*f).min(6)] += w * p;
@@ -622,6 +729,12 @@ pub fn texel_words_shore(
         form: (0..7).fold(0usize, |b, k| if forms[k] > forms[b] { k } else { b }) as u8,
         wet,
         rock_wet: rock_wet.clamp(0.0, 1.0),
+        // The two heaviest provinces (ties to the lower) and the first's share of the two.
+        bed_provinces: {
+            let first = (0..8).fold(0, |b, k| if provinces[k] > provinces[b] { k } else { b });
+            let (next, split) = second(&provinces, first);
+            Some((first as u8, next as u8, split))
+        },
     }
 }
 
@@ -645,7 +758,8 @@ fn unorm(v: f64) -> u8 {
 
 /// ★ A TEXEL'S FOUR PACKED WORDS: `a` the cover's colour (sRGB) and the exposure, `b` the rock's colour (sRGB) and the
 /// rock kind's share, `c` the cover kind's share, the rock kind, the cover kind (their [`Material`] indices) and one, `d` the
-/// rock's second kind and the split, the cover's second kind and the split (ruling B217).
+/// rock's second kind and the split (ruling B217) — or, with the rock beds (B220 step three), the two heaviest provinces under
+/// the top bit (three bits each) and the first's share — then the cover's second kind and the split.
 #[must_use]
 pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
     let [cr, cg, cb] = w.cover.map(srgb_byte);
@@ -662,12 +776,22 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
             // One where written (over a half), and the plants' life form in its low bits (ruling B220).
             128 + w.form.min(127),
         ],
-        [
-            w.rock_kind2 as u8,
-            unorm(w.rock_split),
-            w.cover_kind2.id(),
-            unorm(w.cover_split),
-        ],
+        // ★ THE ROCK BEDS (B220 step three): the two provinces in place of the rock's second kind (its byte's top bit set,
+        // which a kind's byte never sets) and the first's share in place of the split.
+        match w.bed_provinces.filter(|_| rock_beds_on()) {
+            Some((p1, p2, split)) => [
+                0x80 | (p1 & 7) | (p2 & 7) << 3,
+                unorm(split),
+                w.cover_kind2.id(),
+                unorm(w.cover_split),
+            ],
+            None => [
+                w.rock_kind2 as u8,
+                unorm(w.rock_split),
+                w.cover_kind2.id(),
+                unorm(w.cover_split),
+            ],
+        },
     ]
 }
 
@@ -991,6 +1115,55 @@ mod tests {
         );
     }
 
+    /// ★ THE ROCK BEDS (B220 step three): a texel names its two heaviest provinces and the first's share (a folded belt's
+    /// three quarters beside a shelf's quarter), packed under the top bit; a province's word holds its four rocks by slot;
+    /// the body's table answers each radius with the generator's own slot, and its rows carry the eye's height over the
+    /// datum and the words' bits unchanged.
+    #[test]
+    fn a_texel_names_its_provinces_and_the_table_its_beds() {
+        let belt = node_draw(land(Province::FoldedBelt, whole(Material::Soil)));
+        let shelf = node_draw(land(Province::FlatShelf, whole(Material::Soil)));
+        let w = texel_words(&[(0.75, Some(belt)), (0.25, Some(shelf))]);
+        assert_eq!(
+            w.bed_provinces,
+            Some((
+                Province::FoldedBelt.code(),
+                Province::FlatShelf.code(),
+                0.75
+            ))
+        );
+        assert_eq!(TODAY.bed_provinces, None);
+        let d = pack(&w)[3];
+        assert_eq!(
+            [d[0], d[1]],
+            [
+                0x80 | Province::FoldedBelt.code() | Province::FlatShelf.code() << 3,
+                191
+            ]
+        );
+        assert_eq!(province_rock_word(Province::FoldedBelt), 0x1144);
+        assert_eq!(province_rock_word(Province::FlatShelf), 0x3234);
+        assert_eq!(pack(&TODAY)[3][0], Material::WeatheredRockFace as u8);
+        let body = vd_terrain::home::home_planet();
+        let table = BedTable::of(&body);
+        let law = vd_terrain::fine::refine::BedLaw::new(&body, 0);
+        let r0 = body.radius_m();
+        for k in -60..60 {
+            let h = f64::from(k) * 61.0 + 0.5;
+            let bed = law.bed_at(vd_terrain::Gf::from_f64(h));
+            assert_eq!(table.slot_at(r0 + h), law.slot(bed), "{h}");
+        }
+        let rows = table.rows(r0 + 100.0);
+        assert_eq!(rows.len(), BED_ROWS);
+        assert!((f64::from(rows[0][0]) - (r0 + 100.0 - table.datum_r_m)).abs() < 1e-3);
+        assert_eq!(rows[1][2].to_bits(), table.words[2]);
+        // Past the table's ends the end beds hold.
+        assert_eq!(
+            table.slot_at(table.datum_r_m - 1.0e9),
+            table.slot_at(table.datum_r_m + (table.lo as f64) * table.spacing_m)
+        );
+    }
+
     /// ★ THE SECOND KIND (ruling B217): the next strongest and the strongest's share of the two; one kind answers itself and
     /// one; a tie goes to the lower.
     #[test]
@@ -1172,6 +1345,7 @@ mod tests {
             form: LifeForm::Grass as u8,
             soil_m: 0.0,
             recharge: 0.0,
+            province: 1,
         };
         let w = texel_words(&[(0.5, Some(grown)), (0.5, Some(soil))]);
         let grass = PLANT_LAW_COLOUR[LifeForm::Grass as usize];
@@ -1202,6 +1376,7 @@ mod tests {
             form: LifeForm::Conifer as u8,
             soil_m: 0.0,
             recharge: 0.0,
+            province: 1,
         };
         let w = texel_words(&[(1.0, Some(rocky))]);
         assert_eq!(
@@ -1255,6 +1430,7 @@ mod tests {
             form: 0,
             soil_m: 0.0,
             recharge: 0.0,
+            province: 1,
         };
         let shore = crate::wet::Beach {
             dry: 0.5,

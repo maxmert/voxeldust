@@ -463,11 +463,13 @@ fn base_level(z: i32, z_flood: i32, pit: u32, ocean: bool, sea_z: i32) -> i32 {
 /// The sweep's work dealt to the cores ([`MacroSolve::basin_groups`]): valid while the routing's receivers and order
 /// stand.
 pub struct BasinGroups {
-    lists: Vec<Vec<u32>>,
-    skip: Vec<usize>,
-    local: Vec<u32>,
+    /// Each core's nodes, its read-only roots first (`skip` of them), then its trees' nodes outlets first.
+    pub lists: Vec<Vec<u32>>,
+    pub skip: Vec<usize>,
+    /// Each node's place in its list.
+    pub local: Vec<u32>,
     /// The list that sweeps each node ([`NO_NODE`] for a node no list sweeps: a read-only root, or a lone outlet).
-    group: Vec<u32>,
+    pub group: Vec<u32>,
 }
 
 /// What the deposit with the budget's closed hollows did ([`MacroSolve::deposit_basins`]): the nodes it raised and the
@@ -1324,7 +1326,7 @@ impl MacroSolve {
     /// ★ THE CAPTURE INSIDE THE SWEEP (ruling B62 item 2): every closed body's standing water drains to its spill as it
     /// stands now ([`MacroSolve::spill_now`]) — a river that cut the body's saddle under its lake lets the lake out in the
     /// same sweep, not at the next routing, and the floor it uncovers is cut like any dry node. Returns the nodes drained.
-    fn drain_to_saddles(&mut self, basins: &Basins) -> usize {
+    pub fn drain_to_saddles(&mut self, basins: &Basins) -> usize {
         let mut drained = 0usize;
         for b in 0..basins.bodies.len() {
             let spill = self.spill_now(basins, b);

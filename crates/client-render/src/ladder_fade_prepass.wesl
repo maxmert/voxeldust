@@ -57,6 +57,38 @@ struct BandTable {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> table: BandTable;
 
+// ★ THE ROCK BEDS (B220 step three; `vd_client::substance::BedTable`, the band table's bed block, its first row named by the
+// pole row's last word): the slot (0–3) among its province's four rocks of the bed a point of this frame's render space (the
+// eye at its origin) stands in — its height over the beds' datum the eye's (the block's header, exact on the CPU) plus its
+// own over the eye's, `(2·R·(û·q) + |q|²) / (|p| + R)` with `q` the point, `û` and `R` the eye's radial and radius, so no
+// planet-scale number is subtracted in f32 (a millimetre at ten kilometres); four where the realm states no beds.
+const BED_TABLE_BEDS: u32 = 1024u;
+// ★ A PROVINCE'S FOUR ROCKS by bed slot, four bits a slot (`vd_client::substance::province_rock_word`, a test holds them
+// equal): the crystalline basement, the folded belt, the flat shelf, the rift basalt, the deep sediment.
+fn province_rocks(p: u32) -> u32 {
+    return select(select(select(select(0x3224u, 0x0001u, p == 3u), 0x3234u, p == 2u), 0x1144u, p == 1u), 0x1134u, p == 0u);
+}
+// The rock of the bed in slot `bed` of the province `p`.
+fn bed_rock(p: u32, bed: u32) -> i32 {
+    return i32((province_rocks(p) >> (4u * bed)) & 15u);
+}
+fn bed_slot(q: vec3<f32>) -> u32 {
+    let at = u32(max(table.pole.w, 0.0));
+    if at == 0u {
+        return 4u;
+    }
+    let head = table.rows[at];
+    if head.w < 0.5 {
+        return 4u;
+    }
+    let eye = -table.centre.xyz;
+    let r = length(eye);
+    let over = (2.0 * dot(eye, q) + dot(q, q)) / (length(q + eye) + r);
+    let k = u32(clamp(floor((head.x + over) / head.y) - head.z, 0.0, f32(BED_TABLE_BEDS - 1u)));
+    let word = bitcast<u32>(table.rows[at + 1u + k / 64u][(k / 16u) % 4u]);
+    return (word >> (2u * (k % 16u))) & 3u;
+}
+
 // ★★ THE RELIEF'S DEPENDENCIES — BEGIN (each line `ladder_fade.wesl`'s own: `detail.rs`' test)
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var detail_fine: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var detail_sampler: sampler;
@@ -66,6 +98,8 @@ struct BandTable {
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
+// ★ THE ROCK BEDS' SLOTS (B220 step three; `vd_client::substance::pack`'s fourth word): the relief lifts the bed's rock.
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var material_d: texture_2d_array<f32>;
 const HEX_SCALE: f32 = 3.4641016;
 const HEX_SHARPNESS: f32 = 7.0;
 const TAP_FLOOR: f32 = 0.01;
@@ -125,7 +159,7 @@ fn relief_word(layer: u32, k: u32) -> f32 {
     let layers = u32(fade.layers.x);
     return curve_word((2u + CURVE_VEC4S) * layers + layer * RELIEF_VEC4S, k);
 }
-fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32) -> MaterialWords {
+fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
                               KindPair(i32(KIND_SOIL), i32(KIND_SOIL), 1.0));
@@ -138,9 +172,20 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32) -> Materi
     if c.a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
         return today;
     }
-    let rk = i32(round(c.g * 255.0));
+    var rk = i32(round(c.g * 255.0));
     let ck = i32(round(c.b * 255.0));
-    return MaterialWords(a.rgb, a.a, b.rgb, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
+    // ★ THE ROCK BEDS (B220 step three): with the texel's provinces, the rock is the point's own bed's of the heavier.
+    var rock = b.rgb;
+    let d = textureLoad(material_d, t, i32(page), 0);
+    let d0 = u32(round(d.r * 255.0));
+    if bed < 4u && (d0 & 128u) != 0u {
+        rk = bed_rock(d0 & 7u, bed);
+        rock = layer_law(kind_layer(u32(rk)), b.rgb);
+    }
+    return MaterialWords(a.rgb, a.a, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
+}
+fn layer_law(layer: i32, fallback: vec3<f32>) -> vec3<f32> {
+    return select(fallback, bitcast<vec3<f32>>(ground_lattice[u32(max(layer, 0))].xyz), layer >= 0);
 }
 fn kind_layer(kind: u32) -> i32 {
     let k = min(kind, 4u * MATERIAL_KIND_VEC4S - 1u);
@@ -384,7 +429,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let words = material_words_near(corner, at, page);
+    let words = material_words_near(corner, at, page, bed_slot(world));
     let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
     let cover = (1.0 - rock) * words.cover_share;
     let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));

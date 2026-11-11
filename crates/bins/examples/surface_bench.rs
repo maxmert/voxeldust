@@ -1702,6 +1702,25 @@ fn main() {
         "the four 16 m tiles in {:.1} s",
         started.elapsed().as_secs_f64()
     );
+    // ★ B220 STEP THREE (`--bed-kinds`): each 16 m cell's rock as the bed at its own height, beside today's province
+    // expectation — the census and the maps, then return.
+    if args.iter().any(|a| a == "--bed-kinds") {
+        let ctx = Context {
+            lattice: &lattice,
+            rows: &artifact,
+            sea_m: artifact.sea_m,
+            words: SubstanceWords::of(&words),
+        };
+        let tiles: Vec<(Option<&L2Tile>, u32)> = solved
+            .iter()
+            .zip(&nodes)
+            .map(|(t, nd)| (t.as_ref(), lattice.index(key.face, nd.0, nd.1)))
+            .collect();
+        // ★ B222 (`--base=FILE`, a `substance_bench cover-solve` base): each cell's rock by the outcrop rule as well.
+        let base = args.iter().find_map(|a| a.strip_prefix("--base="));
+        bed_kinds(out, &body, &artifact, &ctx, &tiles, node4, cell_m, base);
+        return;
+    }
     // The node laws (L1a's), each node's context.
     let ctx = Context {
         lattice: &lattice,
@@ -2722,4 +2741,626 @@ fn crag_views(out: &str, w: usize, cell_m: f64, rows: &[(&str, &[f32])]) {
         "  the crags: {} cells past 55° in their kilometre; {out}/crags.png",
         most
     );
+}
+
+/// The rock materials' map colours (basalt, granite, sandstone, limestone, shale), the soil and the water.
+const BED_PALETTE: [[f64; 3]; vd_terrain::substance::ROCK_MATERIALS] = [
+    [55.0, 55.0, 65.0],
+    [220.0, 150.0, 140.0],
+    [215.0, 135.0, 60.0],
+    [238.0, 232.0, 205.0],
+    [85.0, 110.0, 150.0],
+];
+const BED_SOIL: [f64; 3] = [150.0, 140.0, 105.0];
+const BED_WATER: [f64; 3] = [40.0, 80.0, 160.0];
+
+/// ★ B220 STEP THREE, THE ROCK BEDS BY HEIGHT (`--bed-kinds`): on the four 16 m node squares (the game's solve), each cell's
+/// rock as the BED AT ITS OWN HEIGHT (`BedLaw::rock_at`, the rock the 16 m solve erodes it as and the cell pass digs) beside
+/// TODAY's drawing (the province's strongest rock over the whole rock part, B181). The census: the rock seen by material under
+/// both; the hard and the soft beds' slopes; each bed's outcrop width along the rows. The maps (`beds_*.ppm`): the rock seen
+/// over the soil by the drawing's own share (the slope's `(S/1.25)²` joined with the node's exposure), shaded.
+#[allow(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "one bench reading: the cells, the census and the maps in their order, on the bench's own inputs"
+)]
+fn bed_kinds(
+    out: &str,
+    body: &vd_terrain::BodyDefinition,
+    artifact: &vd_terrain::artifact::Artifact,
+    ctx: &Context<'_>,
+    tiles: &[(Option<&L2Tile>, u32)],
+    node4: usize,
+    cell_m: f64,
+    base: Option<&str>,
+) {
+    use vd_terrain::gf::Gf;
+    use vd_terrain::strata::Province;
+    use vd_terrain::substance::{ROCK_MATERIALS, province_rocks, rock_material};
+    let law = BedLaw::new(body, artifact.sea_m);
+    let spacing = body.bed_spacing_m();
+    let w = 2 * node4;
+    let mut h = vec![f64::NAN; w * w];
+    let mut water = vec![false; w * w];
+    let mut seen = vec![0.0f64; w * w];
+    let mut bed = vec![i64::MIN; w * w];
+    let mut kind_bed = vec![usize::MAX; w * w];
+    let mut kind_today = vec![usize::MAX; w * w];
+    let mut hard = vec![false; w * w];
+    println!(
+        "THE ROCK BEDS BY HEIGHT (B220 step three): beds {spacing:.1} m apart, each cell its own bed's rock"
+    );
+    for (k, (t, node)) in tiles.iter().enumerate() {
+        let (dx, dy) = (k % 2, k / 2);
+        let Some(t) = t else {
+            println!("  node {node}: the 16 m tile did not solve");
+            continue;
+        };
+        let row = artifact.rows[*node as usize];
+        let province =
+            Province::from_code(row.province).unwrap_or(vd_terrain::strata::DEFAULT_PROVINCE);
+        let exposure = match vd_terrain::substance::node(ctx, *node, None) {
+            Some(Ground::Land(n)) => {
+                n.shares[..ROCK_MATERIALS]
+                    .iter()
+                    .map(|&s| f64::from(s))
+                    .sum::<f64>()
+                    / f64::from(vd_terrain::substance::SHARE_ONE)
+            }
+            _ => 0.0,
+        };
+        // Today's textured rock: the province's strongest (ties to the lower index), B181.
+        let comp = province_rocks(province);
+        let today = (0..ROCK_MATERIALS)
+            .max_by(|&a, &b| comp[a].cmp(&comp[b]).then(b.cmp(&a)))
+            .expect("five rocks");
+        let off = (t.side - node4) / 2;
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for y in 0..node4 {
+            for x in 0..node4 {
+                let i = (y + off) * t.side + x + off;
+                let q = t.quarters[i];
+                if q == i32::MIN {
+                    continue;
+                }
+                let z = f64::from(q) / 4.0;
+                let o = (dy * node4 + y) * w + dx * node4 + x;
+                h[o] = z;
+                water[o] = t
+                    .water
+                    .get(i)
+                    .is_some_and(|&wl| wl != DRY && f64::from(wl) / 4.0 > z);
+                let zg = Gf::from_f64(z);
+                bed[o] = law.bed_at(zg).raw();
+                let rock = law.rock_at(zg, province);
+                kind_bed[o] = rock_material(rock).index();
+                kind_today[o] = today;
+                hard[o] = vd_recipe::terrace::bed_hardness(
+                    body.terrace_at(0).hardness_seed.raw() as u64,
+                    law.bed_at(zg),
+                ) > vd_recipe::gi::Gi::ZERO;
+                seen[o] = exposure; // joined with the slope's share below
+                lo = lo.min(z);
+                hi = hi.max(z);
+            }
+        }
+        let rocks = province.rocks();
+        println!(
+            "  node {node} ({province:?}: soft {:?}/{:?}, hard {:?}/{:?}), exposure {exposure:.2}, ground {lo:.0}–{hi:.0} m over \
+             the sea: {:.1} beds",
+            rocks[0],
+            rocks[1],
+            rocks[2],
+            rocks[3],
+            (hi - lo) / spacing
+        );
+    }
+    // Each cell's slope (central differences) and the rock the drawing shows: `1 − (1 − (S/S_c)²)(1 − e)`.
+    let sc = vd_terrain::surface::SOIL_CRITICAL_SLOPE;
+    let mut slope = vec![f64::NAN; w * w];
+    let mut shade = vec![1.0f64; w * w];
+    for y in 1..w - 1 {
+        for x in 1..w - 1 {
+            let o = y * w + x;
+            let (l, r, u, d) = (h[o - 1], h[o + 1], h[o - w], h[o + w]);
+            if [h[o], l, r, u, d].iter().any(|v| v.is_nan()) {
+                continue;
+            }
+            let (gx, gy) = ((r - l) / (2.0 * cell_m), (d - u) / (2.0 * cell_m));
+            let s = (gx * gx + gy * gy).sqrt();
+            slope[o] = s;
+            let len = (gx * gx + gy * gy + 1.0).sqrt();
+            shade[o] =
+                ((-0.5 * gx - 0.5 * gy + std::f64::consts::FRAC_1_SQRT_2) / len).clamp(0.0, 1.0);
+            let slope_rock = (s / sc).powi(2).min(1.0);
+            seen[o] = 1.0 - (1.0 - slope_rock) * (1.0 - seen[o]);
+        }
+    }
+    // ---- THE CENSUS ----
+    let names = ["basalt", "granite", "sandstone", "limestone", "shale"];
+    let (mut by_bed, mut by_today) = ([0.0f64; ROCK_MATERIALS], [0.0f64; ROCK_MATERIALS]);
+    let mut seen_sum = 0.0;
+    // Hard and soft beds: cells, slope sum, over 35°, over 45°, rock seen.
+    let mut hs = [[0.0f64; 5]; 2];
+    let t35 = 35f64.to_radians().tan();
+    let t45 = 45f64.to_radians().tan();
+    for o in 0..w * w {
+        if slope[o].is_nan() || water[o] {
+            continue;
+        }
+        by_bed[kind_bed[o]] += seen[o];
+        by_today[kind_today[o]] += seen[o];
+        seen_sum += seen[o];
+        let k = usize::from(hard[o]);
+        hs[k][0] += 1.0;
+        hs[k][1] += slope[o].atan().to_degrees();
+        hs[k][2] += f64::from(u8::from(slope[o] > t35));
+        hs[k][3] += f64::from(u8::from(slope[o] > t45));
+        hs[k][4] += seen[o];
+    }
+    println!(
+        "  the rock seen: {:.1} % of the land cells' ground (the drawing's share)",
+        100.0 * seen_sum / (hs[0][0] + hs[1][0]).max(1.0)
+    );
+    for m in 0..ROCK_MATERIALS {
+        if by_bed[m] + by_today[m] > 0.0 {
+            println!(
+                "    {:9}: by the bed {:5.1} %, today {:5.1} % of the rock seen",
+                names[m],
+                100.0 * by_bed[m] / seen_sum.max(1e-9),
+                100.0 * by_today[m] / seen_sum.max(1e-9)
+            );
+        }
+    }
+    for (k, name) in [(1, "hard"), (0, "soft")] {
+        let n = hs[k][0].max(1.0);
+        println!(
+            "  {name} beds: {:.1} % of the land cells, mean slope {:.1}°, over 35° {:.1} %, over 45° {:.1} %, rock seen {:.1} %",
+            100.0 * hs[k][0] / (hs[0][0] + hs[1][0]).max(1.0),
+            hs[k][1] / n,
+            100.0 * hs[k][2] / n,
+            100.0 * hs[k][3] / n,
+            100.0 * hs[k][4] / n
+        );
+    }
+    // Each bed's outcrop width along the rows and the columns (runs of one bed index on land), by the run's mean slope.
+    let mut runs: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    for (step, count, stride) in [(1usize, w, w), (w, w, 1usize)] {
+        for line in 0..count {
+            let mut start = 0usize;
+            while start < w {
+                let o0 = line * stride + start * step;
+                if bed[o0] == i64::MIN || water[o0] || slope[o0].is_nan() {
+                    start += 1;
+                    continue;
+                }
+                let mut end = start + 1;
+                let mut sum = slope[o0];
+                while end < w {
+                    let o = line * stride + end * step;
+                    if bed[o] != bed[o0] || water[o] || slope[o].is_nan() {
+                        break;
+                    }
+                    sum += slope[o];
+                    end += 1;
+                }
+                // A run touching the block's edge is cut short: kept out.
+                if start > 0 && end < w {
+                    let mean = (sum / (end - start) as f64).atan().to_degrees();
+                    let class = if mean < 10.0 {
+                        0
+                    } else if mean < 25.0 {
+                        1
+                    } else {
+                        2
+                    };
+                    runs[class].push((end - start) as f64 * cell_m);
+                }
+                start = end;
+            }
+        }
+    }
+    for (class, name) in ["under 10°", "10–25°", "over 25°"].iter().enumerate() {
+        let r = &mut runs[class];
+        r.sort_by(f64::total_cmp);
+        if r.is_empty() {
+            continue;
+        }
+        let q = |p: f64| r[((r.len() - 1) as f64 * p) as usize];
+        println!(
+            "  a bed's outcrop along a line, {name}: {} runs, median {:.0} m, 90th {:.0} m",
+            r.len(),
+            q(0.5),
+            q(0.9)
+        );
+    }
+    // The ground's place in its bed: the flat cells (under 5°) by their height over the bed boundary under them, and by
+    // their distance to the nearer boundary — where the hold's treads stand.
+    let (datum_r, _) = law.bed_frame_m();
+    let r0 = body.radius_m() + f64::from(artifact.sea_m);
+    let mut near = [0usize; 4];
+    let mut flat = 0usize;
+    let mut phase = [0usize; 10];
+    for o in 0..w * w {
+        if slope[o].is_nan() || water[o] || slope[o] > 5f64.to_radians().tan() {
+            continue;
+        }
+        flat += 1;
+        let x = (r0 + h[o] - datum_r) / spacing;
+        let f = x - x.floor();
+        phase[((f * 10.0) as usize).min(9)] += 1;
+        let d = f.min(1.0 - f) * spacing;
+        for (k, lim) in [0.5, 1.0, 2.0, 5.0].iter().enumerate() {
+            near[k] += usize::from(d < *lim);
+        }
+    }
+    println!(
+        "  the flat cells (under 5°): {:.1} % of the land; within 0.5 / 1 / 2 / 5 m of a bed boundary {:.1} / {:.1} / {:.1} / \
+         {:.1} % (an even spread: {:.1} / {:.1} / {:.1} / {:.1} %); their place in the bed by tenths from its base {:?}",
+        100.0 * flat as f64 / (hs[0][0] + hs[1][0]).max(1.0),
+        100.0 * near[0] as f64 / flat.max(1) as f64,
+        100.0 * near[1] as f64 / flat.max(1) as f64,
+        100.0 * near[2] as f64 / flat.max(1) as f64,
+        100.0 * near[3] as f64 / flat.max(1) as f64,
+        100.0 * 1.0 / spacing,
+        100.0 * 2.0 / spacing,
+        100.0 * 4.0 / spacing,
+        100.0 * 10.0 / spacing,
+        phase
+    );
+    // ---- THE MAPS ----
+    let write = |name: &str, colour: &dyn Fn(usize) -> [f64; 3]| {
+        let mut img = Vec::with_capacity(w * w * 3);
+        for o in 0..w * w {
+            let c = if h[o].is_nan() {
+                [255.0, 0.0, 255.0]
+            } else if water[o] {
+                BED_WATER
+            } else {
+                colour(o)
+            };
+            let s = 0.35 + 0.65 * shade[o];
+            img.extend(c.map(|v| (v * s).clamp(0.0, 255.0) as u8));
+        }
+        let mut f = std::fs::File::create(format!("{out}/beds_{name}.ppm")).expect("a map file");
+        write!(f, "P6\n{w} {w}\n255\n").expect("the header");
+        f.write_all(&img).expect("the map");
+    };
+    let mix = |a: [f64; 3], b: [f64; 3], t: f64| -> [f64; 3] {
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0))
+    };
+    write("kinds", &|o| {
+        mix(BED_SOIL, BED_PALETTE[kind_bed[o]], seen[o])
+    });
+    write("today", &|o| {
+        mix(BED_SOIL, BED_PALETTE[kind_today[o]], seen[o])
+    });
+    write("geology", &|o| {
+        let c = BED_PALETTE[kind_bed[o]];
+        if hard[o] { c } else { c.map(|v| v * 0.8) }
+    });
+    println!(
+        "  maps: {out}/beds_kinds.ppm (the rock seen by the bed), beds_today.ppm, beds_geology.ppm (every cell's bed)"
+    );
+    if let Some(base) = base {
+        let fields = OutcropFields::read(base, ctx.lattice);
+        outcrop(
+            out, body, artifact, tiles, node4, cell_m, &fields, &h, &water, &seen, &shade, &slope,
+            &law,
+        );
+    }
+}
+
+/// The fields a `substance_bench cover-solve` wrote: one base (`base_<C>.bin`, its inherited cover `C` metres) and, beside
+/// it, the rock's tectonic uplift and the plate boundary's distance (each one a node).
+struct OutcropFields<'a> {
+    cover_m: f64,
+    base: Vec<i32>,
+    uplifted: Option<Vec<i32>>,
+    boundary_m: Option<Vec<u32>>,
+    lattice: &'a vd_terrain::macro_lattice::MacroLattice,
+}
+
+impl<'a> OutcropFields<'a> {
+    fn read(path: &str, lattice: &'a vd_terrain::macro_lattice::MacroLattice) -> OutcropFields<'a> {
+        let words = |p: &std::path::Path| -> Option<Vec<[u8; 4]>> {
+            std::fs::read(p).ok().map(|b| {
+                b.chunks_exact(4)
+                    .map(|c| [c[0], c[1], c[2], c[3]])
+                    .collect()
+            })
+        };
+        let p = std::path::Path::new(path);
+        let dir = p.parent().expect("the base's folder");
+        let cover_m: f64 = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_prefix("base_"))
+            .and_then(|s| s.parse().ok())
+            .expect("a base_<C>.bin");
+        OutcropFields {
+            cover_m,
+            base: words(p)
+                .expect("the base reads")
+                .into_iter()
+                .map(i32::from_le_bytes)
+                .collect(),
+            uplifted: words(&dir.join("rock_uplifted.bin"))
+                .map(|v| v.into_iter().map(i32::from_le_bytes).collect()),
+            boundary_m: words(&dir.join("boundary_m.bin"))
+                .map(|v| v.into_iter().map(u32::from_le_bytes).collect()),
+            lattice,
+        }
+    }
+}
+
+/// ★ B222, THE OUTCROP RULE ON THE 16 m CELLS (the sources `docs/investigation/2026-11-10/cover_and_basement_sources.md` §3,
+/// §8.2): the cover's base `B` (a `cover-solve` base, sixteenths from the ladder radius) between the four nodes' centres
+/// (bilinear; held flat past them); a cell under it is BASEMENT — granite on a continental province, basalt on an oceanic
+/// one — and a cell over it is COVER, its bed counted from the base, `⌊(h − B)/spacing⌋`, its rock the cover list's
+/// (the shelf's sediments on a continent, the deep sea's on an ocean floor) by the seed's own bed draws.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one bench reading over the bed bench's own fields"
+)]
+fn outcrop(
+    out: &str,
+    body: &vd_terrain::BodyDefinition,
+    artifact: &vd_terrain::artifact::Artifact,
+    tiles: &[(Option<&L2Tile>, u32)],
+    node4: usize,
+    cell_m: f64,
+    fields: &OutcropFields<'_>,
+    h: &[f64],
+    water: &[bool],
+    seen: &[f64],
+    shade: &[f64],
+    slope: &[f64],
+    law: &BedLaw,
+) {
+    use vd_terrain::strata::{Province, Stratum};
+    use vd_terrain::substance::rock_material;
+    let w = 2 * node4;
+    let spacing = body.bed_spacing_m();
+    let sea = f64::from(artifact.sea_m);
+    let per_m = f64::from(vd_terrain::solve::Z_STEPS_PER_M);
+    let base = &fields.base;
+    // Each node's base over the sea, and its province (the four in the bench's 2 × 2 order).
+    let b: Vec<f64> = tiles
+        .iter()
+        .map(|(_, n)| f64::from(base[*n as usize]) / per_m - sea)
+        .collect();
+    let prov: Vec<Province> = tiles
+        .iter()
+        .map(|(_, n)| {
+            Province::from_code(artifact.rows[*n as usize].province)
+                .unwrap_or(vd_terrain::strata::DEFAULT_PROVINCE)
+        })
+        .collect();
+    for (k, (_, n)) in tiles.iter().enumerate() {
+        println!(
+            "  OUTCROP node {n} ({:?}): the node's mean {:.0} m, its cover's base {:.0} m over the sea (the cover {:.0} m)",
+            prov[k],
+            f64::from(artifact.rows[*n as usize].z_m) - sea,
+            b[k],
+            f64::from(artifact.rows[*n as usize].z_m) - sea - b[k]
+        );
+    }
+    let half = node4 as f64 / 2.0;
+    let folds = fold_law(body, tiles, fields, node4, cell_m);
+    let mut kind = vec![usize::MAX; w * w];
+    let mut is_base = vec![false; w * w];
+    let mut cover_bed = vec![i64::MIN; w * w];
+    let (mut cells, mut bare, mut bare_seen, mut seen_sum) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let mut by = [0.0f64; vd_terrain::substance::ROCK_MATERIALS];
+    for y in 0..w {
+        for x in 0..w {
+            let o = y * w + x;
+            if h[o].is_nan() {
+                continue;
+            }
+            let fx = ((x as f64 + 0.5 - half) / node4 as f64).clamp(0.0, 1.0);
+            let fy = ((y as f64 + 0.5 - half) / node4 as f64).clamp(0.0, 1.0);
+            let bb =
+                (b[0] * (1.0 - fx) + b[1] * fx) * (1.0 - fy) + (b[2] * (1.0 - fx) + b[3] * fx) * fy;
+            let p = prov[(usize::from(fy >= 0.5)) * 2 + usize::from(fx >= 0.5)];
+            let ocean = matches!(p, Province::RiftBasalt | Province::DeepSediment);
+            let rock = if h[o] < bb {
+                is_base[o] = true;
+                if ocean {
+                    Stratum::Basalt
+                } else {
+                    Stratum::Granite
+                }
+            } else {
+                let lift = folds.as_ref().map_or(0.0, |f| {
+                    f.surface(x as f64 * cell_m, y as f64 * cell_m, fx, fy)
+                });
+                let bed = ((h[o] - bb - lift) / spacing).floor() as i64;
+                cover_bed[o] = bed;
+                let list = if ocean {
+                    Province::DeepSediment
+                } else {
+                    Province::FlatShelf
+                };
+                list.rocks()[law.slot(vd_recipe::gi::Gi::new(bed))]
+            };
+            kind[o] = rock_material(rock).index();
+            if !water[o] && !slope[o].is_nan() {
+                cells += 1.0;
+                seen_sum += seen[o];
+                by[kind[o]] += seen[o];
+                if is_base[o] {
+                    bare += 1.0;
+                    bare_seen += seen[o];
+                }
+            }
+        }
+    }
+    let names = ["basalt", "granite", "sandstone", "limestone", "shale"];
+    println!(
+        "  OUTCROP: the basement under {:.1} % of the land cells ({:.1} % of the rock seen); the rock seen {}",
+        100.0 * bare / cells.max(1.0),
+        100.0 * bare_seen / seen_sum.max(1e-9),
+        (0..names.len())
+            .filter(|&m| by[m] > 0.0)
+            .map(|m| format!("{} {:.1} %", names[m], 100.0 * by[m] / seen_sum.max(1e-9)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let write = |name: &str, colour: &dyn Fn(usize) -> [f64; 3]| {
+        let mut img = Vec::with_capacity(w * w * 3);
+        for o in 0..w * w {
+            let c = if h[o].is_nan() {
+                [255.0, 0.0, 255.0]
+            } else if water[o] {
+                BED_WATER
+            } else {
+                colour(o)
+            };
+            let s = 0.35 + 0.65 * shade[o];
+            img.extend(c.map(|v| (v * s).clamp(0.0, 255.0) as u8));
+        }
+        let mut f = std::fs::File::create(format!("{out}/beds_{name}.ppm")).expect("a map file");
+        write!(f, "P6\n{w} {w}\n255\n").expect("the header");
+        f.write_all(&img).expect("the map");
+    };
+    let mix = |a: [f64; 3], b: [f64; 3], t: f64| -> [f64; 3] {
+        [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0))
+    };
+    let tag = if folds.is_some() { "folded" } else { "outcrop" };
+    write(&format!("{tag}_kinds"), &|o| {
+        mix(BED_SOIL, BED_PALETTE[kind[o]], seen[o])
+    });
+    write(&format!("{tag}_geology"), &|o| {
+        let c = BED_PALETTE[kind[o]];
+        if is_base[o] || cover_bed[o].rem_euclid(2) == 0 {
+            c
+        } else {
+            c.map(|v| v * 0.8)
+        }
+    });
+    println!(
+        "  maps: {out}/beds_{tag}_kinds.ppm (the rock seen), beds_{tag}_geology.ppm (every cell's rock)"
+    );
+}
+
+/// ★ B222, THE FOLDS OF A BELT'S COVER ON THE BENCH (`docs/investigation/2026-11-10/folded_belt_structure_sources.md` §1–§3,
+/// §7.2): each node's crust thickened by its tectonic uplift under Airy, `ΔT = U·ρm/(ρm − ρc)`, its shortening
+/// `e = ΔT/(T₀ + ΔT)` (plane strain, the study's [A]); the layer-parallel part first (Sak et al. 2012's 20 %, NAMED), the rest
+/// the folds' own, `1 − e_fold = (1 − e)/(1 − e_LPS)`, as chevrons, `e_fold = 1 − cos θ`, locking at 60° (Ramsay 1974);
+/// the wavelength Biot's gravity law over the cover `H` (the inherited cover), `λ = 2π√(σH/(2ρg))`, the stress σ the
+/// critical wedge's Coulomb state (Taiwan's frictions, the game's own wedge, `λ/H = 2π√(k/4)`) or the Zagros calcite twins'
+/// 40 MPa (NAMED; `VD_FOLD_STRESS=zagros`); the axes along the plate boundary (its distance's gradient across them). The
+/// surface `F = A·tri(φ)`, `A = (λ/4)·tan θ`, a plane wave across the block (a bench's reading, not the phasor field).
+struct Folds {
+    /// The unit shortening direction in the block's cell axes (x along the node's i, y along j).
+    across: (f64, f64),
+    wavelength_m: f64,
+    /// The four nodes' chevron amplitudes, metres (the block's 2 × 2 order).
+    amplitude_m: [f64; 4],
+    phase0: f64,
+}
+
+impl Folds {
+    /// The fold surface's lift at a cell `(x, y)` metres in the block, its amplitude between the nodes by `(fx, fy)`.
+    fn surface(&self, x: f64, y: f64, fx: f64, fy: f64) -> f64 {
+        let a = &self.amplitude_m;
+        let amp =
+            (a[0] * (1.0 - fx) + a[1] * fx) * (1.0 - fy) + (a[2] * (1.0 - fx) + a[3] * fx) * fy;
+        let s = (x * self.across.0 + y * self.across.1) / self.wavelength_m + self.phase0;
+        let f = s - s.floor();
+        // The triangle wave: −1 at the trough, +1 at the crest.
+        amp * (1.0 - 4.0 * (f - 0.5).abs())
+    }
+}
+
+fn fold_law(
+    body: &vd_terrain::BodyDefinition,
+    tiles: &[(Option<&L2Tile>, u32)],
+    fields: &OutcropFields<'_>,
+    node4: usize,
+    cell_m: f64,
+) -> Option<Folds> {
+    use vd_terrain::land::{
+        CONTINENTAL_CRUST_DENSITY_KGM3, EARTH_CONTINENTAL_CRUST_M, MANTLE_DENSITY_KGM3,
+    };
+    let (Some(uplifted), Some(boundary)) = (&fields.uplifted, &fields.boundary_m) else {
+        return None;
+    };
+    if fields.cover_m <= 0.0 {
+        println!("  FOLDS: no inherited cover, nothing to fold");
+        return None;
+    }
+    let per_m = f64::from(vd_terrain::solve::Z_STEPS_PER_M);
+    let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+    // NAMED calibrations (the study §2.2, §1.3): the layer-parallel shortening, the cover's density, Earth's crust.
+    const E_LPS: f64 = 0.20;
+    const RHO_COVER: f64 = 2_500.0;
+    let lock = 60f64.to_radians();
+    let amplitude: Vec<f64> = tiles
+        .iter()
+        .map(|(_, n)| {
+            let u = f64::from(uplifted[*n as usize]).max(0.0) / per_m;
+            let dt = u * MANTLE_DENSITY_KGM3 / (MANTLE_DENSITY_KGM3 - CONTINENTAL_CRUST_DENSITY_KGM3);
+            let e = dt / (EARTH_CONTINENTAL_CRUST_M + dt);
+            let e_fold = (1.0 - (1.0 - e) / (1.0 - E_LPS)).max(0.0);
+            let theta = (1.0 - e_fold).acos().min(lock);
+            println!(
+                "  FOLDS node {n}: tectonic uplift {u:.0} m → thickening {dt:.0} m, shortening {:.1} %, the folds' {:.1} %, limb dip \
+                 {:.1}°",
+                100.0 * e,
+                100.0 * e_fold,
+                theta.to_degrees()
+            );
+            theta
+        })
+        .collect();
+    let stress = std::env::var("VD_FOLD_STRESS").unwrap_or_default();
+    let h = fields.cover_m;
+    let wavelength_m = if stress == "zagros" {
+        2.0 * std::f64::consts::PI * (40.0e6 * h / (2.0 * RHO_COVER * g)).sqrt()
+    } else {
+        // Taiwan's frictions (the game's wedge): μ 1.03, the pore pressure's share 0.7.
+        let phi = 1.03f64.atan();
+        let k = (1.0 - 0.7) * 2.0 * phi.sin() / (1.0 - phi.sin());
+        2.0 * std::f64::consts::PI * (k / 4.0).sqrt() * h
+    };
+    // The axes: across them, the boundary distance's gradient about the block's centre node (three nodes each way).
+    let (face, i, j) = fields.lattice.split(tiles[3].1);
+    let e = fields.lattice.edge as i32;
+    let at = |di: i32, dj: i32| {
+        let (ii, jj) = ((i + di).clamp(0, e - 1), (j + dj).clamp(0, e - 1));
+        f64::from(boundary[fields.lattice.index(face, ii, jj) as usize])
+    };
+    let (gx, gy) = (at(3, 0) - at(-3, 0), at(0, 3) - at(0, -3));
+    let len = (gx * gx + gy * gy).sqrt();
+    if len == 0.0 {
+        println!("  FOLDS: no boundary gradient here");
+        return None;
+    }
+    let across = (gx / len, gy / len);
+    let phase0 = f64::from(tiles[3].1 % 1_000) / 1_000.0;
+    let amplitude_m = [0, 1, 2, 3].map(|k| wavelength_m / 4.0 * amplitude[k].tan());
+    println!(
+        "  FOLDS: the cover {h:.0} m, the stress {}, wavelength {wavelength_m:.0} m ({:.1} × the cover; {:.0} cells), across the \
+         axes ({:.2}, {:.2}), the amplitudes {:?} m; the block {:.0} m",
+        if stress == "zagros" {
+            "the Zagros twins' 40 MPa"
+        } else {
+            "the wedge's Coulomb state"
+        },
+        wavelength_m / h,
+        wavelength_m / cell_m,
+        across.0,
+        across.1,
+        amplitude_m.map(|a| a.round()),
+        2.0 * node4 as f64 * cell_m
+    );
+    Some(Folds {
+        across,
+        wavelength_m,
+        amplitude_m,
+        phase0,
+    })
 }

@@ -767,6 +767,545 @@ fn body(planet: u64, art: &str, out: &Path, tag: &str, map_w: u32, exact: bool) 
     }
 }
 
+/// ★ B220 STEP THREE, THE ROCK BEDS BY HEIGHT ON A WHOLE BODY (`beds PLANET WORLD.art OUT_DIR TAG [MAP_W]`): the body's
+/// beds (`vd_terrain::fine::refine::BedLaw`, the generator's: their spacing, how many the land's heights cross, the hard
+/// share among them) and, at each land node's mean height, the bed's rock by province against the province's expectation
+/// (its four rocks a quarter each, today's drawing) — area-weighted shares; and a geological map `OUT_DIR/TAG_beds.png`
+/// (each land node the colour of its mean height's bed rock, the soft beds darker; the water blue-grey).
+fn beds(planet: u64, art: &str, out: &Path, tag: &str, map_w: u32) {
+    use vd_terrain::fine::refine::BedLaw;
+    use vd_terrain::substance::{province_rocks, rock_material};
+    std::fs::create_dir_all(out).expect("the output folder");
+    let (body, _) = find(planet);
+    let lattice = body.macro_lattice().expect("a lattice");
+    let a = vd_bins::artifact_file::read(art).expect("the world reads");
+    let n = lattice.node_count();
+    assert_eq!(a.rows.len(), n, "the world is this body's");
+    // The rows' heights stand over the ladder radius, so the law is read with its "sea" there.
+    let law = BedLaw::new(&body, 0);
+    let seed = body.terrace_at(0).hardness_seed.raw() as u64;
+    let spacing = body.bed_spacing_m();
+    let land = |i: usize| !is_sea(a.rows[i]) && !is_lake(a.rows[i]);
+    let mut z: Vec<f64> = (0..n)
+        .filter(|&i| land(i))
+        .map(|i| f64::from(a.rows[i].z_m))
+        .collect();
+    if z.is_empty() {
+        println!("Planet({planet}) [{tag}]: no land");
+        return;
+    }
+    let (z1, z99) = (pct(&mut z, 0.01), pct(&mut z, 0.99));
+    let (b1, b99) = (
+        law.bed_at(Gf::from_f64(z1)).raw(),
+        law.bed_at(Gf::from_f64(z99)).raw(),
+    );
+    let hard = (b1..=b99)
+        .filter(|&b| {
+            vd_recipe::terrace::bed_hardness(seed, vd_recipe::gi::Gi::new(b))
+                > vd_recipe::gi::Gi::ZERO
+        })
+        .count();
+    println!(
+        "Planet({planet}) [{tag}]: beds {spacing:.1} m apart; the land's nodes 1st–99th {z1:.0}–{z99:.0} m over the ladder \
+         radius cross beds {b1}–{b99} ({} beds), {hard} of them hard ({:.0} %)",
+        b99 - b1 + 1,
+        100.0 * hard as f64 / (b99 - b1 + 1) as f64
+    );
+    // By province: its land share, and the rock at its nodes' mean heights against its expectation.
+    let names = ["basalt", "granite", "sandstone", "limestone", "shale"];
+    let mut area_by = [0.0f64; 5];
+    let mut by_bed = [[0.0f64; ROCK_MATERIALS]; 5];
+    let mut land_area = 0.0;
+    for i in 0..n {
+        if !land(i) {
+            continue;
+        }
+        let area = lattice.area_m2(i as u32) as f64;
+        land_area += area;
+        let p =
+            Province::from_code(a.rows[i].province).unwrap_or(vd_terrain::strata::DEFAULT_PROVINCE);
+        area_by[p as usize] += area;
+        let rock = law.rock_at(Gf::from_f64(f64::from(a.rows[i].z_m)), p);
+        by_bed[p as usize][rock_material(rock).index()] += area;
+    }
+    for (k, p) in [
+        Province::CrystallineBasement,
+        Province::FoldedBelt,
+        Province::FlatShelf,
+        Province::RiftBasalt,
+        Province::DeepSediment,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if area_by[k] <= 0.0 {
+            continue;
+        }
+        let expect = province_rocks(p);
+        let line: Vec<String> = (0..ROCK_MATERIALS)
+            .filter(|&m| expect[m] > 0 || by_bed[k][m] > 0.0)
+            .map(|m| {
+                format!(
+                    "{} {:.0} % (today {:.0} %)",
+                    names[m],
+                    100.0 * by_bed[k][m] / area_by[k],
+                    100.0 * f64::from(expect[m]) / f64::from(SHARE_ONE)
+                )
+            })
+            .collect();
+        println!(
+            "  {p:?}: {:.1} % of the land; at its nodes' mean heights {}",
+            100.0 * area_by[k] / land_area,
+            line.join(", ")
+        );
+    }
+    // The geological map.
+    const BED_PALETTE: [[u8; 3]; ROCK_MATERIALS] = [
+        [55, 55, 65],
+        [220, 150, 140],
+        [215, 135, 60],
+        [238, 232, 205],
+        [85, 110, 150],
+    ];
+    let h = map_w / 2;
+    let mut img = image::RgbImage::new(map_w, h);
+    for y in 0..h {
+        let lat = 90.0 - (f64::from(y) + 0.5) * 180.0 / f64::from(h);
+        for x in 0..map_w {
+            let lon = (f64::from(x) + 0.5) * 360.0 / f64::from(map_w);
+            let d = vd_core::glam::DVec3::new(
+                lat.to_radians().cos() * lon.to_radians().cos(),
+                lat.to_radians().cos() * lon.to_radians().sin(),
+                lat.to_radians().sin(),
+            );
+            let i = vd_bins::drainage_gates::node_under(&lattice, d) as usize;
+            let px = if is_sea(a.rows[i]) {
+                SEA_RGB
+            } else if is_lake(a.rows[i]) {
+                LAKE_RGB
+            } else {
+                let p = Province::from_code(a.rows[i].province)
+                    .unwrap_or(vd_terrain::strata::DEFAULT_PROVINCE);
+                let zg = Gf::from_f64(f64::from(a.rows[i].z_m));
+                let c = BED_PALETTE[rock_material(law.rock_at(zg, p)).index()];
+                if vd_recipe::terrace::bed_hardness(seed, law.bed_at(zg)) > vd_recipe::gi::Gi::ZERO
+                {
+                    c
+                } else {
+                    c.map(|v| (f64::from(v) * 0.75) as u8)
+                }
+            };
+            img.put_pixel(x, y, image::Rgb(px));
+        }
+    }
+    let p = out.join(format!("{tag}_beds.png"));
+    img.save(&p).expect("the map writes");
+    println!("  map {}", p.display());
+}
+
+// ---- ★ THE COVER'S BASE (ruling B222; `docs/investigation/2026-11-10/cover_and_basement_sources.md`) -------------------
+
+/// `cover-solve PLANET OUT_DIR CORES COVERS_M`: the planet's 8 km world solved by the bench copy of the macro solve (every
+/// law as the game runs it, `vd_bins::solve_copy`) with the cover's base tracked for each inherited cover (metres, comma
+/// separated; `vd_bins::solve_copy::COVER_BASES_M`). The world goes to `OUT_DIR/world.art` — its digest printed, so the
+/// control (the copy is the game's solve) is read against the stored world's — and each base to `OUT_DIR/base_<C>.bin`
+/// (i32 little-endian, sixteenths of a metre from the ladder radius, one a node).
+fn cover_solve(planet: u64, out: &Path, cores: usize, covers: Vec<i32>, laws: u32) {
+    use vd_bins::solve_copy::{ACCOMMODATION, COVER_BASES_M, Laws, artifact_of, solve_copy_on};
+    std::fs::create_dir_all(out).expect("the output folder");
+    let (body, charter) = find(planet);
+    let words = vd_bins::solve_words_of(&charter);
+    *COVER_BASES_M.lock().expect("the bases' list") = covers;
+    ACCOMMODATION.store(laws, std::sync::atomic::Ordering::Relaxed);
+    let clock = std::time::Instant::now();
+    let solved = solve_copy_on(
+        &body,
+        &words,
+        {
+            // B47's gate (bench only): `VD_BENCH_T_MAX_YR` halves the longest pass (twice the passes), `VD_BENCH_ROUTINGS`
+            // sets the routings a pass; the standard schedule otherwise.
+            let mut schedule = vd_terrain::solve::Schedule::standard(words.age_yr);
+            if let Some(t) = std::env::var("VD_BENCH_T_MAX_YR")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                schedule.t_max_yr = t;
+            }
+            if let Some(r) = std::env::var("VD_BENCH_ROUTINGS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
+                schedule.routings = r;
+            }
+            eprintln!(
+                "  the schedule: {} passes, the longest {} yr, {} routings and {} sweeps a pass",
+                schedule.times().len() - 1,
+                schedule.t_max_yr,
+                schedule.routings,
+                schedule.sub_sweeps
+            );
+            schedule
+        },
+        &Laws::default(),
+        false,
+        vd_terrain::par::Cores(cores),
+    )
+    .expect("the body solves");
+    let artifact = artifact_of(&words, &solved);
+    println!(
+        "Planet({planet}): solved by the copy in {:.0} s on {cores} cores; the world's digest {:x?}",
+        clock.elapsed().as_secs_f64(),
+        artifact.digest()
+    );
+    // ★ THE ROCK THE SOLVE SENDS TO THE SEA (law 4's first measurement, `shelf_deposit_sources.md` §3.5): the sweeps' sums,
+    // sixteenths·m² → km³, and the floor it would make if all of it were laid over today's ocean (no isostasy).
+    let km3 = |x: u128| x as f64 / f64::from(vd_terrain::solve::Z_STEPS_PER_M) / 1.0e9;
+    let sum = |f: fn(&vd_terrain::solve::SweepReport) -> u128| -> u128 {
+        solved.report.sweeps.iter().map(f).sum()
+    };
+    let to_sea = km3(sum(|r| r.rock_to_sea));
+    let globe_km2 = 4.0 * std::f64::consts::PI * (body.radius_m() / 1_000.0).powi(2);
+    let ocean_km2 = globe_km2 * solved.report.ocean_share;
+    println!(
+        "  the rock to the sea {to_sea:.3e} km³ (dropped {:.3e}, over spills {:.3e}, remainders {:.3e}); laid over today's ocean \
+         ({:.1} % of the globe) it is {:.0} m of floor",
+        km3(sum(|r| r.rock_dropped)),
+        km3(sum(|r| r.rock_over_spill)),
+        km3(sum(|r| r.rock_remainder)),
+        100.0 * solved.report.ocean_share,
+        to_sea / ocean_km2.max(1.0) * 1_000.0
+    );
+    let world = out.join("world.art");
+    vd_bins::artifact_file::write(world.to_str().expect("a path"), &artifact)
+        .expect("the world writes");
+    for (c, base, rebased) in &solved.bases {
+        let bytes: Vec<u8> = base.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let path = out.join(format!("base_{c}.bin"));
+        std::fs::write(&path, bytes).expect("the base writes");
+        println!(
+            "  inherited cover {c} m: {rebased} re-basings over the solve → {}",
+            path.display()
+        );
+    }
+    let words_out = |name: &str, bytes: Vec<u8>| {
+        std::fs::write(out.join(name), bytes).expect("a field writes");
+    };
+    words_out(
+        "first_ground.bin",
+        solved
+            .first_ground
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+    );
+    words_out(
+        "rock_risen.bin",
+        solved
+            .rock_risen
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+    );
+    words_out(
+        "rock_uplifted.bin",
+        solved
+            .rock_uplifted
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+    );
+    words_out(
+        "boundary_m.bin",
+        solved
+            .boundary_m
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect(),
+    );
+    words_out("boundary_kind.bin", solved.boundary_kind.clone());
+    if !solved.sag.is_empty() {
+        words_out(
+            "sag.bin",
+            solved.sag.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        );
+        words_out(
+            "sag_beta.bin",
+            solved
+                .sag_beta
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+        );
+        let sunk: Vec<f64> = solved.sag.iter().map(|&s| f64::from(-s) / 16.0).collect();
+        let deepest = sunk.iter().copied().fold(0.0, f64::max);
+        let moved = sunk.iter().filter(|&&s| s > 0.0).count();
+        println!(
+            "  the thermal sag: {moved} nodes sank, the deepest {deepest:.0} m → sag.bin (i32 sixteenths, negative), sag_beta.bin (f32)"
+        );
+    }
+    println!(
+        "  beside: first_ground.bin, rock_risen.bin, rock_uplifted.bin (i32 sixteenths), boundary_m.bin (u32 m), boundary_kind.bin (u8)"
+    );
+}
+
+/// The bases a `cover-solve` wrote into `dir`, by inherited cover (metres), lowest first.
+fn read_bases(dir: &Path, n: usize) -> Vec<(i32, Vec<i32>)> {
+    let mut out: Vec<(i32, Vec<i32>)> = std::fs::read_dir(dir)
+        .expect("the folder reads")
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let c: i32 = name
+                .strip_prefix("base_")?
+                .strip_suffix(".bin")?
+                .parse()
+                .ok()?;
+            let bytes = std::fs::read(e.path()).ok()?;
+            let base: Vec<i32> = bytes
+                .chunks_exact(4)
+                .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                .collect();
+            (base.len() == n).then_some((c, base))
+        })
+        .collect();
+    out.sort_by_key(|(c, _)| *c);
+    out
+}
+
+/// Whether a province's crust is oceanic (its basement basalt, not granite and gneiss).
+fn oceanic(p: Province) -> bool {
+    matches!(p, Province::RiftBasalt | Province::DeepSediment)
+}
+
+/// `cover-map PLANET DIR TAG [MAP_W]`: the land's rock at each node's mean height under each tracked base — the cover over
+/// it, the basement under it (the outcrop rule, K3 law 7) — by province: the share of the land where the basement stands
+/// at the surface and the cover's thickness elsewhere; and the map (`DIR/<TAG>_cover_<C>.png`: the sea and the lakes, the
+/// basement bare — continental pink, oceanic dark —, the cover by its thickness, pale where thin, brown where kilometres).
+fn cover_map(planet: u64, dir: &Path, tag: &str, map_w: u32) {
+    let (body, _) = find(planet);
+    let lattice = body.macro_lattice().expect("a lattice");
+    let world = dir.join("world.art");
+    let a = vd_bins::artifact_file::read(world.to_str().expect("a path")).expect("the world reads");
+    let n = lattice.node_count();
+    assert_eq!(a.rows.len(), n, "the world is this body's");
+    let bases = read_bases(dir, n);
+    let land = |i: usize| !is_sea(a.rows[i]) && !is_lake(a.rows[i]);
+    let provinces = [
+        Province::CrystallineBasement,
+        Province::FoldedBelt,
+        Province::FlatShelf,
+        Province::RiftBasalt,
+        Province::DeepSediment,
+    ];
+    let province_of = |i: usize| {
+        Province::from_code(a.rows[i].province).unwrap_or(vd_terrain::strata::DEFAULT_PROVINCE)
+    };
+    // The cover's thickness at a node's mean height, metres (negative: the basement stands that far over its base). The row holds
+    // whole metres, so a cover under one metre cannot be read: it counts as bare.
+    let thickness = |base: &[i32], i: usize| {
+        f64::from(a.rows[i].z_m) - f64::from(base[i]) / f64::from(vd_terrain::solve::Z_STEPS_PER_M)
+    };
+    let total_area: f64 = (0..n).map(|i| lattice.area_m2(i as u32) as f64).sum();
+    let land_total: f64 = (0..n)
+        .filter(|&i| land(i))
+        .map(|i| lattice.area_m2(i as u32) as f64)
+        .sum();
+    println!(
+        "Planet({planet}) [{tag}]: the land {:.2} % of the globe",
+        100.0 * land_total / total_area
+    );
+    // ★ THE THERMAL SAG (B223), where the solve ran it: what each node sank, on the land and over the whole globe, and its map.
+    if let Ok(bytes) = std::fs::read(dir.join("sag.bin")) {
+        let sag: Vec<f64> = bytes
+            .chunks_exact(4)
+            .map(|b| -f64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) / 16.0)
+            .collect();
+        assert_eq!(sag.len(), n, "the sag is this body's");
+        let mut on_land: Vec<f64> = (0..n).filter(|&i| land(i)).map(|i| sag[i]).collect();
+        let mut sunk: Vec<f64> = sag.iter().copied().filter(|&s| s > 0.0).collect();
+        let sunk_area: f64 = (0..n)
+            .filter(|&i| sag[i] > 0.0)
+            .map(|i| lattice.area_m2(i as u32) as f64)
+            .sum();
+        println!(
+            "  the thermal sag: {:.1} % of the globe sank, 10th/50th/90th {:.0} / {:.0} / {:.0} m; on today's land 10th/50th/90th \
+             {:.0} / {:.0} / {:.0} m",
+            100.0 * sunk_area / total_area,
+            pct(&mut sunk, 0.1),
+            pct(&mut sunk, 0.5),
+            pct(&mut sunk, 0.9),
+            pct(&mut on_land, 0.1),
+            pct(&mut on_land, 0.5),
+            pct(&mut on_land, 0.9)
+        );
+        // Where on today's land it sank, and how the sunk volume splits between today's land and today's sea.
+        let (mut land_area, mut land_sunk_area, mut vol_land, mut vol_all) = (0.0, 0.0, 0.0, 0.0);
+        let mut sunk_on_land: Vec<f64> = Vec::new();
+        for (i, &s) in sag.iter().enumerate() {
+            let a = lattice.area_m2(i as u32) as f64;
+            let s = s.max(0.0);
+            vol_all += s * a;
+            if land(i) {
+                land_area += a;
+                vol_land += s * a;
+                if s > 0.0 {
+                    land_sunk_area += a;
+                    sunk_on_land.push(s);
+                }
+            }
+        }
+        println!(
+            "  on today's land: {:.1} % of the land sank, there 10th/50th/90th {:.0} / {:.0} / {:.0} m; {:.1} % of the sunk \
+             volume ({:.3e} km³) lies under today's land",
+            100.0 * land_sunk_area / land_area,
+            pct(&mut sunk_on_land, 0.1),
+            pct(&mut sunk_on_land, 0.5),
+            pct(&mut sunk_on_land, 0.9),
+            100.0 * vol_land / vol_all.max(1.0),
+            vol_all / 1.0e9
+        );
+        let h = map_w / 2;
+        let mut img = image::RgbImage::new(map_w, h);
+        for y in 0..h {
+            let lat = 90.0 - (f64::from(y) + 0.5) * 180.0 / f64::from(h);
+            for x in 0..map_w {
+                let lon = (f64::from(x) + 0.5) * 360.0 / f64::from(map_w);
+                let d = vd_core::glam::DVec3::new(
+                    lat.to_radians().cos() * lon.to_radians().cos(),
+                    lat.to_radians().cos() * lon.to_radians().sin(),
+                    lat.to_radians().sin(),
+                );
+                let i = vd_bins::drainage_gates::node_under(&lattice, d) as usize;
+                // White where nothing sank, deep blue at 2 km; today's coast drawn dark over it.
+                let f = (sag[i] / 2_000.0).clamp(0.0, 1.0);
+                let lerp = |a: f64, b: f64| (a + (b - a) * f) as u8;
+                let mut px = [lerp(250.0, 20.0), lerp(250.0, 60.0), lerp(250.0, 150.0)];
+                if sag[i] <= 0.0 {
+                    px = [150, 150, 150];
+                }
+                if !land(i) {
+                    px = [px[0] / 2 + 20, px[1] / 2 + 20, px[2] / 2 + 30];
+                }
+                img.put_pixel(x, y, image::Rgb(px));
+            }
+        }
+        let p = dir.join(format!("{tag}_sag.png"));
+        img.save(&p).expect("the map writes");
+        println!("  map {}", p.display());
+    }
+    // What each node sank under the laws the solve ran (metres, down positive), to read the cover where the land sank.
+    let sank_m: Option<Vec<f64>> = std::fs::read(dir.join("sag.bin")).ok().map(|bytes| {
+        bytes
+            .chunks_exact(4)
+            .map(|b| -f64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) / 16.0)
+            .collect()
+    });
+    for (c, base) in &bases {
+        if let Some(sank) = &sank_m {
+            // Where today's land sank more than 100 m: is the hole filled, and how thick is its cover?
+            let (mut area, mut bare) = (0.0, 0.0);
+            let mut covers: Vec<f64> = Vec::new();
+            for i in (0..n).filter(|&i| land(i) && sank[i] > 100.0) {
+                let a = lattice.area_m2(i as u32) as f64;
+                area += a;
+                let t = thickness(base, i);
+                if t < 1.0 {
+                    bare += a;
+                } else {
+                    covers.push(t);
+                }
+            }
+            println!(
+                "  inherited cover {c} m, where today's land sank over 100 m ({:.2} % of the land): the basement bare on {:.1} %; \
+                 the cover where it stands 10th/50th/90th {:.0} / {:.0} / {:.0} m",
+                100.0 * area
+                    / (0..n)
+                        .filter(|&i| land(i))
+                        .map(|i| lattice.area_m2(i as u32) as f64)
+                        .sum::<f64>(),
+                100.0 * bare / area.max(1.0),
+                pct(&mut covers, 0.1),
+                pct(&mut covers, 0.5),
+                pct(&mut covers, 0.9)
+            );
+        }
+        let mut land_area = 0.0;
+        let mut bare_area = 0.0;
+        let mut area_by = [0.0f64; 5];
+        let mut bare_by = [0.0f64; 5];
+        let mut cover_by: [Vec<f64>; 5] = Default::default();
+        for i in (0..n).filter(|&i| land(i)) {
+            let area = lattice.area_m2(i as u32) as f64;
+            let p = province_of(i) as usize;
+            land_area += area;
+            area_by[p] += area;
+            let t = thickness(base, i);
+            if t < 1.0 {
+                bare_area += area;
+                bare_by[p] += area;
+            } else {
+                cover_by[p].push(t);
+            }
+        }
+        println!(
+            "Planet({planet}) [{tag}] inherited cover {c} m: the basement bare on {:.1} % of the land (at the nodes' mean heights)",
+            100.0 * bare_area / land_area.max(1.0)
+        );
+        for (k, p) in provinces.iter().enumerate() {
+            if area_by[k] <= 0.0 {
+                continue;
+            }
+            let v = &mut cover_by[k];
+            println!(
+                "  {p:?}: {:.1} % of the land; the basement bare on {:.1} % of it; the cover where it stands 10th/50th/90th \
+                 {:.0} / {:.0} / {:.0} m",
+                100.0 * area_by[k] / land_area,
+                100.0 * bare_by[k] / area_by[k],
+                pct(v, 0.1),
+                pct(v, 0.5),
+                pct(v, 0.9)
+            );
+        }
+        let h = map_w / 2;
+        let mut img = image::RgbImage::new(map_w, h);
+        for y in 0..h {
+            let lat = 90.0 - (f64::from(y) + 0.5) * 180.0 / f64::from(h);
+            for x in 0..map_w {
+                let lon = (f64::from(x) + 0.5) * 360.0 / f64::from(map_w);
+                let d = vd_core::glam::DVec3::new(
+                    lat.to_radians().cos() * lon.to_radians().cos(),
+                    lat.to_radians().cos() * lon.to_radians().sin(),
+                    lat.to_radians().sin(),
+                );
+                let i = vd_bins::drainage_gates::node_under(&lattice, d) as usize;
+                let px = if is_sea(a.rows[i]) {
+                    SEA_RGB
+                } else if is_lake(a.rows[i]) {
+                    LAKE_RGB
+                } else {
+                    let t = thickness(base, i);
+                    if t < 1.0 {
+                        if oceanic(province_of(i)) {
+                            [55, 55, 65]
+                        } else {
+                            [215, 120, 125]
+                        }
+                    } else {
+                        // Pale sand at a metre, brown at 5 km, by the logarithm.
+                        let f = (t.max(1.0).log10() / 5_000f64.log10()).clamp(0.0, 1.0);
+                        let lerp = |a: f64, b: f64| (a + (b - a) * f) as u8;
+                        [lerp(245.0, 120.0), lerp(235.0, 80.0), lerp(190.0, 40.0)]
+                    }
+                };
+                img.put_pixel(x, y, image::Rgb(px));
+            }
+        }
+        let p = dir.join(format!("{tag}_cover_{c}.png"));
+        img.save(&p).expect("the map writes");
+        println!("  map {}", p.display());
+    }
+}
+
 /// ★ EARTH'S PUBLISHED GLOBAL NUMBERS, printed beside as READINGS (B23, B38, B41: never a target; nothing is fitted to them).
 fn earth_readings() {
     println!(
@@ -800,8 +1339,56 @@ fn main() {
             let exact = args.get(6).is_some_and(|m| m == "exact");
             body(planet, art, out, tag, map_w, exact);
         }
+        Some("beds") => {
+            let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
+            let art = args.get(2).expect("WORLD.art");
+            let out = Path::new(args.get(3).expect("OUT_DIR"));
+            let tag = args.get(4).expect("TAG");
+            let map_w: u32 = args.get(5).map_or(1_440, |s| s.parse().expect("MAP_W"));
+            beds(planet, art, out, tag, map_w);
+        }
+        Some("cover-solve") => {
+            let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
+            let out = Path::new(args.get(2).expect("OUT_DIR"));
+            let cores: usize = args.get(3).map_or(1, |s| s.parse().expect("CORES"));
+            let covers: Vec<i32> = args
+                .get(4)
+                .map_or("0", String::as_str)
+                .split(',')
+                .map(|c| c.parse().expect("a cover in metres"))
+                .collect();
+            let laws = args.get(5).map_or(0, |list| {
+                list.split(',').fold(0u32, |bits, law| {
+                    bits | match law {
+                        "sag" => vd_bins::solve_copy::ACCOMMODATION_SAG,
+                        "margin" => vd_bins::solve_copy::ACCOMMODATION_MARGIN,
+                        "foredeep" => vd_bins::solve_copy::ACCOMMODATION_FOREDEEP,
+                        "deposit" => vd_bins::solve_copy::ACCOMMODATION_DEPOSIT,
+                        "shelf" => vd_bins::solve_copy::ACCOMMODATION_SHELF,
+                        "freeboard" => vd_bins::solve_copy::ACCOMMODATION_FREEBOARD_AFTER_SAG,
+                        "none" => 0,
+                        other => panic!(
+                            "an accommodation law: sag, margin, foredeep, deposit, shelf, freeboard or none, not {other}"
+                        ),
+                    }
+                })
+            });
+            cover_solve(planet, out, cores, covers, laws);
+        }
+        Some("cover-map") => {
+            let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
+            let dir = Path::new(args.get(2).expect("DIR"));
+            let tag = args.get(3).expect("TAG");
+            let map_w: u32 = args.get(4).map_or(1_440, |s| s.parse().expect("MAP_W"));
+            cover_map(planet, dir, tag, map_w);
+        }
         _ => {
             eprintln!("body PLANET WORLD.art OUT_DIR TAG [MAP_W] [row|exact]");
+            eprintln!(
+                "cover-solve PLANET OUT_DIR CORES COVERS_M (comma separated) [LAWS: sag,margin,foredeep,deposit,shelf,freeboard]"
+            );
+            eprintln!("cover-map PLANET DIR TAG [MAP_W]");
+            eprintln!("beds PLANET WORLD.art OUT_DIR TAG [MAP_W]");
             for (m, mat) in Material::ALL.iter().enumerate() {
                 eprintln!("  {m:>2} {} {:?}", mat.kind_word(), PALETTE[m]);
             }

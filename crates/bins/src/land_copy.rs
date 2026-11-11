@@ -428,6 +428,21 @@ pub fn initial_land_from_copy(
             .collect(),
         _ => vec![Gf::ZERO; n],
     };
+    // ★ RULING B224 Q8 (a), THE FREEBOARD AFTER THE SAG (bench only): where the solve copy states the sag each node will
+    // have reached at the present, the freeboard law balances the continents as they will stand then.
+    let present_sag = crate::solve_copy::PRESENT_SAG_M
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let balanced: Vec<Gf> = if present_sag.len() == n {
+        older
+            .iter()
+            .zip(&present_sag)
+            .map(|(&r, &s)| r - Gf::from_f64(s))
+            .collect()
+    } else {
+        older.clone()
+    };
     let freeboard_factor = freeboard_factor(
         lattice,
         &part_o,
@@ -435,7 +450,7 @@ pub fn initial_land_from_copy(
         &crust,
         &area,
         words.water_km3,
-        &older,
+        &balanced,
     );
     let (dry, tallest) = dry_field(&part_o, &part_c, &area, freeboard_factor);
     let room = (relief - tallest).greater(Gf::ZERO);

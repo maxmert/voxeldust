@@ -601,6 +601,23 @@ mod tests {
             "    return (2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;"
                 .to_owned(),
             format!("const RELIEF_SLOTS: u32 = {}u;", crate::relief::SLOTS),
+            // ★ The rock beds (B220 step three): the bed table's size and each province's four rocks by slot.
+            format!(
+                "const BED_TABLE_BEDS: u32 = {}u;",
+                vd_client::substance::BED_TABLE_BEDS
+            ),
+            {
+                use vd_terrain::strata::Province;
+                let w = |p| format!("{:#06x}u", vd_client::substance::province_rock_word(p));
+                format!(
+                    "    return select(select(select(select({}, {}, p == 3u), {}, p == 2u), {}, p == 1u), {}, p == 0u);",
+                    w(Province::DeepSediment),
+                    w(Province::RiftBasalt),
+                    w(Province::FlatShelf),
+                    w(Province::FoldedBelt),
+                    w(Province::CrystallineBasement)
+                )
+            },
             format!(
                 "const RELIEF_MAX_NODES: u32 = {}u;",
                 crate::relief::MAX_NODES

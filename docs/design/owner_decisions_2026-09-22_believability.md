@@ -4669,3 +4669,68 @@ BUILD IT: the climate record's next version with each season's shares of its cel
 "the wetness by season"); the client's wetness per 16 m cell from the tiles it holds against each node's season threshold, the
 node's soil and recharge blended between node centres (no node edge); the wet look (Lagarde 2013) and the mud on the saturated
 soil; pictures in a wet season; then the shores' and banks' wet bands.
+
+## B222 — THE ROCK'S STRUCTURE BY LAW BEFORE THE WORLD MOVES (2026-11-10)
+
+B220 step three (the rock beds by height, D-TERRAIN-18) drew every province's beds level at one spacing: right for a flat-lying
+stack (the shelf, the deep sediment), wrong for a collision belt (its beds tilted and folded) and for the crystalline basement
+(unlayered); the 16 m solve's erodibility reads the same level beds, so the belts' shapes are carved as if flat-lying. The owner
+was offered (1) the beds on the flat-lying provinces only, (2) everywhere as built, (3) the structure first, (4) parked. **The
+owner: "Let's do the recalculation if needed when the proper laws will be done, ideally tested on the bench with visuals, but make
+sure that we have enough disk space"** — THE STRUCTURE BY ITS PUBLISHED LAWS FIRST (the ground design's K3 laws 5 and 7: the beds
+tilted by the uplift since they were laid, the belts folded at the competent stack's buckling wavelength, the basement unlayered
+under the cover's base, the outcrop rule; each law sourced, its calibrations named); BENCHED WITH PICTURES on the three bodies
+before anything moves the world; THE RECALCULATION (a generator change, every first solve again) ONLY WHEN THE LAWS ARE DONE, with
+the items already queued for the next generator change; THE DISK MEASURED AND ROOM MADE before it (the home planet's store 32 GB,
+13 GB free on 2026-11-10). Step three's code stays uncommitted, behind its switch, until then.
+
+## B223 — THE ACCOMMODATION LAWS ON THE BENCH, ONE AT A TIME (2026-11-10)
+
+B222's first bench (the solve copy tracking each node's cover base, `substance_bench cover-solve`/`cover-map`, the close-ups
+by `surface_bench --base`; page "Rock Structure Bench"): the laws work as written, but on today's world the basement shows on
+87.5 % of the home planet's land with no starting cover and 64.8 % with 1 km (Earth's GLiM reading: ~20 % crystalline, 64 %
+sediments); the belt stand 90 % granite, its folds (3.9–5.7 km apart, limbs 32–50°) only where cover survives; the plain and the
+deep-sediment stand all basement; the moon fine (crater debris ~1 km). THE CAUSE: the solve only REMOVES rock — the
+accommodation laws are missing (the cover doc §2.7): the thermal sag after the raise (McKenzie 1978 / Sleep 1971), the rifts' and
+margins' subsidence, the foredeep under the belt's load (flexure), the to-sea rock laid on the shelves. **The owner: "Proceed"**
+— the three recommendations: (Q1) THE FOUR ACCOMMODATION LAWS BENCHED ONE AT A TIME in the solve copy, each with its maps and
+close-ups (the thermal sag first), Earth's ~20 % a reading, never a target; the world moves only when they are done (B222);
+(Q2) THE STARTING COVER (`C_pre`, no law: zero or a named platform ~1 km) decided AFTER them, on their numbers; (Q3) THE FOLDS'
+STRESS the Zagros' measured 40 MPa as a NAMED CALIBRATION in place of the wedge's own stress (which spaces folds ~1.7× Zagros'),
+judged again when layers survive to fold. One planet solve at a time on this Mac (23 GB at its peak).
+
+## B224 — THE SEA AND THE LAND FILL TOGETHER: LAW 4 WITH THE RIVERS' DEPOSIT (2026-11-10)
+
+Laws 1–3 benched alone (the page "Rock Structure Bench"): law 1 drowned the continents (land 22.2 → 11.7 % of the globe); law 2's
+margins sank under today's sea; law 3's first run bent the ocean plate beyond the trench (a bench defect, cured: a load bends only
+the plate it stands on, the broken plate's gain) and is solved again. THE FINDING FOR ALL THREE: the land that sank stays bare
+base rock (72.8–98.2 % of it), because the solve's rivers only cut — they lay rock only in closed hollows, so every grain crosses
+a sinking plain to the sea. **The owner: "I agree with your recommendations, please proceed"** — every recommendation on the page:
+- (Q2, as B223) THE STARTING COVER decided after the laws, on their numbers.
+- (Q4 a) THE SEA FLOOR'S SPREADING COEFFICIENT by its own calibration, Kenyon & Turcotte 1985's delta-front fits; until read at
+  first hand the ~10⁴ m²/yr quoted from them by Flemings & Jordan 1990, MARKED second-hand.
+- (Q5) LAW 4 FIRST WITHOUT WAVES (the delta fronts alone); the waves asked again with pictures.
+- (Q6) THE REBOUND UNDER WATER CURED WITH LAW 4: rock laid under water loads the plate by its own weight less the water's, a
+  NAMED sediment density 2 400 kg/m³ (the middle of 2 300–2 500).
+- (Q7) THE SEA'S RISE MEASURED FIRST (the runs print the rock reaching the sea), then accepted or a trench sink researched.
+- (Q8 a) THE FREEBOARD LAW BALANCES THE CONTINENTS AFTER THEIR SAG (Earth's freeboard is measured on cooled continents), benched
+  with law 4.
+- (Q9 a) THE RIVERS' DEPOSIT BENCHED TOGETHER WITH LAW 4 (`docs/investigation/2026-11-10/river_deposit_sources.md`): Davy &
+  Lague 2009's erosion–deposition in Hergarten 2020's rescaled form (a steadily uplifted range unchanged; rock laid where the
+  uplift is uneven), Yuan et al. 2019's coupling on the river tree, the settling rate V a NAMED calibration from Guerit et al.
+  2019's 68 catchment–fan pairs recomputed at the joint law's exponent; laid rock as hard as the region's own rock (a stated bench
+  simplification, no law exists); single-flow deposition first, the stripe (B11) measured before any sideways spreading; the
+  convergence gate's twins (B47) from the first bench.
+All in the solve copy, one planet solve at a time; the world moves only when the laws are done (B222).
+
+## B225 — COMMIT, THE SEA FLOOR'S SINK RESEARCHED, THE RENDERS (2026-11-11)
+
+The first fill (the deposit, the shelf, laws 2–3) left base rock bare on 50.6 % of the home planet's land (87.6 % before) but
+the sea rose 732 m over the history (782 m with every law): nothing takes the sea floor's rock away. With every law and the
+freeboard after the sag the land holds (26.4 %), the sag's deepest parts close into inland basins the rivers fill, the platforms
+between stay bare. **The owner: "Please commit all work. Please research the sea floor. I'll also prefer to have some final
+renders that we have with the new terrain from different height, all textures we currently support, clouds, etc"** —
+(1) ONE LOCAL COMMIT of all the work (B220 step 3, B222, B223, B224), no push; (2) Q10 (a): THE SEA FLOOR'S SINK RESEARCHED (the
+ocean floor's laid rock carried down at the trenches as the plates renew it; read-only, sources first, then the bench);
+(3) RENDERS in the game's own drawing from several heights, every texture the ground supports, the clouds — the world the game
+holds (the bench's laws move the world only when they are done, B222).

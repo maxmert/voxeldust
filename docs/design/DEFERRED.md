@@ -13216,6 +13216,36 @@ PET (`SeasonAir::pet`) and the stored world's chain is one call (`sea_wind::stor
   its points under the water, a texel across the waterline held half its share and drew its plants there). (5) OPEN: a
   single relief quad near the eye painted the shallow floor's orange (the view along the shore); cause not found.
 
+### D-TERRAIN-18 🟨 THE ROCK BEDS BY HEIGHT (ruling B220 step three) — built behind a switch, the owner's look owed (2026-11-10)
+
+Built: the generator's bed law has its readers for a host outside the recipe (`vd_terrain::fine::refine::BedLaw::bed_at`,
+`rock_at`, `slot`, `bed_frame_m`; `family_at` and `erodibility_at` read through them); the client's
+`vd_client::substance::BedTable` (each body's beds about the ladder radius, two bits a bed, the band table's bed block after
+the wave block, its first row named by the frame's pole row) and each texel's two heaviest provinces with the first's share
+(`TexelWords::bed_provinces`, packed in place of the rock's second kind under the byte's top bit); the ground shaders'
+`bed_slot` (the pixel's height over the datum: the eye's from the CPU plus `(2·R·(û·q) + |q|²)/(|p| + R)`) and
+`province_rocks` (a test holds it equal to `province_rock_word`), the relief lifting the bed's rock in both passes.
+`VD_ROCK_BEDS=0` draws the province's strongest (ruling B181). The bench: `surface_bench --bed-kinds`, `substance_bench beds`.
+- 🟥 **THE STRUCTURE:** every province's beds are horizontal at a fixed radius — right for a flat-lying stack (the shelf, the
+  deep sediment) only; a folded belt's beds tilt and fold (the ground design's K3 law 5, Biot's wavelength), the crystalline
+  basement is massive or foliated, the moon gets no beds (K3). The shape (the 16 m solve's erodibility, the cell pass) reads
+  the same horizontal beds. A generator change. ★ B222 (2026-11-10): the structure's laws researched and benched with
+  pictures FIRST; the world moves only when they are done, the disk measured and room made before it. The first bench
+  (2026-11-10, the status file): the cover's base tracked as a passive marker, the outcrop rule and the belts' folds work, but
+  the home planet's basement is bare on 87.5 % / 64.8 % of the land (no / 1 km inherited cover; Earth ~20 %) — 🟥 THE
+  ACCOMMODATION LAWS MISSING from the solve (the thermal sag, the margins' and rifts' subsidence, the foreland's flexure, the
+  sea-bound rock laid on the shelves); the owner's word owed on benching them.
+- 🟥 **THE PROVINCE IS ITS NODE'S** (8 km squares in the shape); the drawing slides it across the nodes' blend. The outcrop rule
+  (C14, the cover's thickness A6) owed.
+- 🟧 **ONE THICKNESS:** 138 / 122 / 94 m on the home planet / desert world / moon, every bed alike (ASSUMED); the hard share
+  half (ASSUMED, W5).
+- 🟧 **THE CONTACT LOOKS PAINTED:** knife-sharp, the hard beds barely steeper than the soft in the shape (1–2°), no debris from
+  the bed above over the one below (the scree law, the colours design §3.4); one rock a bed replaces B218's two kinds.
+- 🟥 **THE MOON'S DATUM:** its lowest land stands under the beds' datum (bed −4 at −12.8 km); the datum's claim "under every
+  surface" fails there (the cell pass's truncation reads one bed off under it).
+- The desert world's deep-sediment floors stand in one bed (whole basins one rock); its marine provinces on a waterless body
+  are B180's registered defect.
+
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 
 The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 3, §8 the order). Built so far — STEP (1),
