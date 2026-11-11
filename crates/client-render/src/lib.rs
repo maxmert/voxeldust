@@ -3862,6 +3862,15 @@ fn setup_capture(
     setup_world(&mut commands, &mut meshes, &mut materials);
 }
 
+/// ★ THE CLEAN CAPTURE (`VD_CAPTURE_CLEAN=1`, a capture's switch, never the product's; ruling B225's renders): the
+/// capture leaves out the dev text and the ruler ball, so a picture shows the world alone. Off, the capture is the one
+/// the pixel gates were measured against, byte for byte.
+pub(crate) fn capture_clean() -> bool {
+    static CLEAN: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("VD_CAPTURE_CLEAN").is_ok_and(|v| v == "1"));
+    *CLEAN
+}
+
 /// The offscreen HUD: draw into the (non-primary) egui context bound to the Image camera.
 fn hud_offscreen(
     mut ctx: Single<&mut EguiContext, Without<PrimaryEguiContext>>,
@@ -3869,7 +3878,9 @@ fn hud_offscreen(
     terrain: Option<Res<terrain::Terrain>>,
 ) {
     draw_loading(ctx.get_mut(), terrain.as_deref());
-    draw_hud(ctx.get_mut(), &net);
+    if !capture_clean() {
+        draw_hud(ctx.get_mut(), &net);
+    }
 }
 
 /// ★ THE LOADING SCREEN (ruling B86 item 6; the owner: "put player at the starting position immediately, so whole

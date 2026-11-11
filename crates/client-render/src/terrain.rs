@@ -5403,7 +5403,7 @@ pub(crate) fn sync_terrain(
                     }
                 })
             });
-            if let (Some(f), true) = (nose, probe_materials.is_some()) {
+            if let (Some(f), true) = (nose, probe_materials.is_some() && !crate::capture_clean()) {
                 let forward_body = (facing.inverse() * f).to_array();
                 let fresh = terrain.ruler_cache.as_ref().is_some_and(|c| {
                     (c.eye_body == eye_body)

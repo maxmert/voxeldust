@@ -988,6 +988,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     textures we currently support, clouds"): the first fill measured (bare 87.6 → 50.6 %, the sea +732 m: no sink for the sea
     floor's rock); ONE LOCAL COMMIT; Q10 (a) THE SEA FLOOR'S SINK RESEARCHED (read-only, then the bench); RENDERS in the game's
     drawing from several heights with every texture and the clouds, on the world the game holds.
+    ★★ B226 (2026-11-11, the owner on the renders: "All rungs should show very realistic and believable view … Rock horizontal
+    contours are also not believable. Please fix all defects you've found before we continue"): EVERY DEFECT THE RENDERS SHOWED
+    CURED FIRST, by law, judged by renders at the same stands before and after — the far view (one colour a region, the province's
+    straight edge), the beds' horizontal stripes (none on basement), the grass–rock blotches, the forest from above, the cloud
+    layer's bands, the capture's eyes under the ground.
+    ★★ B227 (2026-11-11, the owner on the ground-split design: "all far and close rungs should show exactly the same view, but
+    with less details, so the experience is seamless"; "Don't mimic, but we need to start using the real textures in places where
+    they belong using laws"): EVERY RUNG THE SAME VIEW, ONLY COARSER (a coarser level's ground the fold of the finer's); the
+    soil's constants from the Oregon Coast Range; NO CANOPY IMITATION — the ground under every cover drawn with its real textures,
+    each kind placed by law at the fine level; the clouds' horizon strip cured (the ground ends the ray; no base under its ground).
+    ★ B228 (2026-11-11, "Fix the domain, re-measure, then coarse decides"): the soil law built (`terrain::soil`); the channels and
+    their banks are the river's ground, never the hillslope law's; the 128 m→16 m closure measured again on the remaining rock; if
+    a far pixel's error is within one display level the 128 m level decides each cell's amount and the 16 m level only places it.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -1366,9 +1366,10 @@ fn main() {
                         "deposit" => vd_bins::solve_copy::ACCOMMODATION_DEPOSIT,
                         "shelf" => vd_bins::solve_copy::ACCOMMODATION_SHELF,
                         "freeboard" => vd_bins::solve_copy::ACCOMMODATION_FREEBOARD_AFTER_SAG,
+                        "sink" => vd_bins::solve_copy::ACCOMMODATION_SINK,
                         "none" => 0,
                         other => panic!(
-                            "an accommodation law: sag, margin, foredeep, deposit, shelf, freeboard or none, not {other}"
+                            "an accommodation law: sag, margin, foredeep, deposit, shelf, freeboard, sink or none, not {other}"
                         ),
                     }
                 })
@@ -1385,7 +1386,7 @@ fn main() {
         _ => {
             eprintln!("body PLANET WORLD.art OUT_DIR TAG [MAP_W] [row|exact]");
             eprintln!(
-                "cover-solve PLANET OUT_DIR CORES COVERS_M (comma separated) [LAWS: sag,margin,foredeep,deposit,shelf,freeboard]"
+                "cover-solve PLANET OUT_DIR CORES COVERS_M (comma separated) [LAWS: sag,margin,foredeep,deposit,shelf,freeboard,sink]"
             );
             eprintln!("cover-map PLANET DIR TAG [MAP_W]");
             eprintln!("beds PLANET WORLD.art OUT_DIR TAG [MAP_W]");

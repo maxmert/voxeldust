@@ -4259,3 +4259,70 @@ shelf laid net 7.29 × 10⁸ km³ (closed), 34.8 % within 200 m of the sea's lev
 READ: the sag's deepest parts close into inland basins the rivers fill (Michigan/Paris/Williston-like); the platforms between stay
 bare — Earth's were covered by its seas' high stands, a sea-level history the game has no law for. The β field now gradient
 noise (no squares). Page version 1794383778-dbe5; Q10 (the sea floor's sink) owed the owner's word.
+- 2026-11-11 (day) — RULING B225 (the owner: "Please commit all work. Please research the sea floor. … final renders … from
+different height, all textures we currently support, clouds"): ONE LOCAL COMMIT `55a64bd` (B220 step 3, B222–B225), no push.
+THE SEA FLOOR'S SINK RESEARCHED (`docs/investigation/2026-11-11/sea_floor_sink_sources.md`, read-only agent; Clift & Vannucchi
+2004 and Peters & Husson 2017 read in full): Parsons' steady area–age state as a removal rate — the rock law 4 laid on oceanic
+crust consumed with its floor, `s ← s·exp(−k·φ_oc·Δt)`, `k = 3/t_m` (the plates' turnover, the belts' law; home 225 Myr, the
+residence 75 Myr; no new constant); Earth's checks (not fitted) the mean floor age 60 Myr against 64.2; the home planet's rise
+predicted 9–13 m if the laid rock lies on oceanic crust — THE RISK the rock on drowned continental margins (Earth 42 %), which
+the law keeps. WRITTEN in the copy (`ACCOMMODATION_SINK`, 64, needs the shelf; the end of the solve prints the stock on
+oceanic and continental crust); the run waits for the renders (one big job at a time). THE RENDERS: the slot-8 cluster with
+`render_poses.txt` (50 new eyes at 1, 10, 50, 300 km over the held stands and six orbit eyes), the window's path (the
+reconstruction at 0.67, the one geometry pass, built29, the clouds on) and a new capture switch `VD_CAPTURE_CLEAN=1` (the dev
+text and the ruler ball left out; off, the capture is the gates' byte for byte). The owner on the first: "Why it's all just a
+solid Color?" — the far ground is each 8 km node's share-weighted law colours by design (the textures' mips end), and in
+today's world one province's rock covers a plate (88 % bare basement: granite pink from orbit, the province's straight edge
+seen); the geology patterns that vary it (the cover by the accommodation laws, the beds, the outcrop rule) are bench-only until
+the world moves.
+- 2026-11-11 (day) — B225's RENDERS DONE (37 shots, 24 on the page version 1794392105-300b, section "The game today, from orbit
+to the ground"): orbit 6 000 km, 300/150/50/10/1 km, 600/300/120/60/30/2 m over the coast, grassland, forest, the wet walker's
+stand and four mountain stands. SEEN: one colour a region from orbit to ~10 km (the far ground's node means; the province's
+straight edge from orbit); the clouds read well from orbit to 10 km; from 1 km the relief carries the picture; near the ground
+the textures show WITH DEFECTS — the grass–rock blotches (camouflage-like), the rock beds' dark stripes repeating identically on
+steep walls (the wet stand), "forest" a flat olive floor (no trees yet). TWO DRAWING DEFECTS FOUND: horizontal bands where the eye
+looks through the cloud layer's base (the wet stand at 600 m, the forest at 1 km); two mountain 2 m eyes under the drawn ground
+(m1038 −0.85 m, m1042 −90 m and at night) — not shown. THE DISK: a cluster run takes ~11 GB of room while it runs (the open store
+and swap; it returns at stop) — the captures stopped twice by the guard; room made: 26 old bench clients (2.7 GB) and the debug
+build cache `target/debug` (9.5 GB, regenerable) removed; a watchdog (`disk_watch.sh`, scratch) brings the cluster down under
+3 GB. The cluster down after the shots. The sink's home solve (every law + `sink`) solving.
+- 2026-11-11 (day) — RULING B226 (the owner on the renders: "That's bad, we need to fix it … All rungs should show very
+realistic and believable view — in reality nothing like this will ever happen. Rock horizontal contours are also not believable.
+Please fix all defects you've found before we continue"). THE PLAN, each judged by renders at the same stands and heights
+before and after: (5) THE CLOUD LAYER'S BANDS — a drawing defect, the cause read first (a read-only agent); (6) THE CAPTURE'S
+EYES ON THE DRAWN GROUND — DONE in the tooling (`fix_poses.py`, scratch: each eye moved along its radial by the client's own
+`altitude_m`; five moved, m1042 by +91.6 m) for the after renders; (3) THE GRASS–ROCK SPLIT BY THE SOIL'S LAW — the cause read:
+the 8 km node's bare-rock share is spread evenly over the node and split by the textures' heights, so rock lands at random
+spots; the cure the steady-state soil depth on hillslopes (Heimsath et al. 1997) at the fine level on both hosts, rock where the
+soil is nought, the textures only breaking the boundary (a design study, read-only agent); (4) THE FOREST FROM ABOVE — the
+canopy's measured colour where the cover is forest (same study); (2) THE BEDS — no beds on unlayered basement, the beds tilted
+and folded by the structure laws (B222), their thicknesses not uniform; (1) THE FAR VIEW — the cover and basement by the
+accommodation laws (the outcrop rule; boundaries follow each place's history, not the plates' straight bisectors) and the 128 m
+fields read at the far rungs. (1) and (2) move the world (a generator change with the bench's laws, the sink's result first) and
+need an SL6 word on the cover's base reaching the client.
+- 2026-11-11 (day) — RULING B227 (one view at every rung, only coarser; real textures where they belong, by law; no mimicry;
+Oregon's soil constants). THE CLOUDS' TWO "BANDS" READ (read-only study): the forest's horizon strip IS the clouds — the shell's
+bottom under the sea at some texel (`floor_range`'s lowest base), `ray_near_far` (`clouds_march.wesl`) ending a ground-stopped
+ray at the deeper sphere's crossing it never meets (−1: the whole ray dropped) — CURED (the ray ends at the ground's own crossing
+when the shell's bottom is under it; built, not yet seen); the condensation level's own bound (no base under its ground) waits for
+each parcel's ground. The wet stand's bands are THE ROCK BEDS BY HEIGHT (`bed_slot`, `ladder_fade.wesl:577-590`: one of the
+province's four rocks a 138 m bed, the far rock at the bed's law colour at full share) — B226 (2), not the clouds.
+THE BUILD ORDER (B226/B227): (A) THE GROUND'S SPLIT BY THE SOIL LAW (`docs/investigation/2026-11-11/ground_split_design.md` §3):
+`soil_plane` in the generator on both hosts (Heimsath's production against Roering's nonlinear creep divergence from each 16 m
+cell's slope and curvatures, Oregon's P₀ 268 m/Myr, h₀ 0.37 m, κ 0.003 m²/yr, S_c 1.25, ρr/ρs 2), the client's plane per held
+16 m tile, the rock share at the reference pixel in two new detail arrays, the shader's split by it with the textures only in a
+band one cell wide; THE SEAMLESS RULE (B227): the 128 m level decides each cell's amount (its law and the transfer measured from
+the game's own 16 m fold) and the 16 m level only places it inside each 128 m cell (its mean kept), so every coarser rung is the
+fold of the finer; (A') THE COVER'S KINDS BY LAW AT THE FINE LEVEL (the forest floor's litter, moss, soil, grass, the meadow's
+flowers placed by the cell's wetness, soil depth and light, each with its real texture; no canopy); (B) THE BEDS by the
+structure laws (none on basement, tilted, folded, thicknesses by law) and (C) THE FAR VIEW's geology (the cover and basement)
+with THE WORLD MOVE after the sink's result and an SL6 word on the cover's base; (D) renders at the same stands before and after.
+- 2026-11-11 (afternoon) — THE SINK MEASURED (every law + `sink`; 7 863 s, 25.0 GB peak): the sea 2 862 → 2 971 m (+109 m, against
++782 m without); to the mantle 9.55 × 10⁸ km³; the laid rock standing at the end 0.84 × 10⁸ km³ on oceanic crust and 2.18 × 10⁸ on
+continental (the drowned margins, which the law keeps: the remaining rise); the rock to the sea 1.33 × 10⁹ km³; LAND 33.22 %;
+base rock bare (no layered cover) 69.2 % at 0 m, 62.4 % at 1 km — the sea no longer drowns the low land, which keeps wearing; the
+platforms' cover on Earth came from the seas' high stands (a sea level that changes over the ages: no law in the game,
+registered for research). THE SOIL LAW BUILT (`crates/terrain/src/soil.rs`, 9 tests by name; `soil_bench` on the stored ground):
+16 m bare 13–32 % at the eight stands in a pattern that follows the land, half of it the carved channels' banks; the 128 m law
+alone ~0 %; the closure 15 % of the variance — RULING B228 (the channels the river's ground; re-measure; then the 128 m decides).
+Page: the sink's section.

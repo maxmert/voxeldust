@@ -606,10 +606,15 @@ fn ray_near_far(camera: vec3<f32>, ray_direction: vec3<f32>) -> vec2<f32> {
         }
         return vec2<f32>(crossings.second.y, min(crossings.second.z, MAX_RAY_DISTANCE));
     }
+    // ★ THE GROUND ENDS THE RAY (B227): where the shell's bottom stands under the ground (a cloud base under the sea level at
+    // some texel), the ray the ground stops ends at the GROUND's own near crossing — the deeper sphere's crossing it never
+    // reaches read −1 and dropped the whole ray (MEASURED 2026-11-11: a cloudless strip between the sea's horizon and the
+    // deeper sphere's, the forest stand at 1 km).
+    let ground_end = select(crossings.first.y, crossings.first.x, clouds.shell.x < 0.0);
     if camera_height < clouds.shell.y {
-        return vec2<f32>(0.0, select(crossings.second.z, crossings.first.y, hits_ground));
+        return vec2<f32>(0.0, select(crossings.second.z, ground_end, hits_ground));
     }
-    return vec2<f32>(crossings.first.z, select(crossings.second.z, crossings.first.y, hits_ground));
+    return vec2<f32>(crossings.first.z, select(crossings.second.z, ground_end, hits_ground));
 }
 
 // ★ THE WEATHER'S LEVEL at a ray's start `near` metres from the eye (the texel's footprint there in the local weather's

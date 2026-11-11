@@ -4734,3 +4734,47 @@ renders that we have with the new terrain from different height, all textures we
 ocean floor's laid rock carried down at the trenches as the plates renew it; read-only, sources first, then the bench);
 (3) RENDERS in the game's own drawing from several heights, every texture the ground supports, the clouds — the world the game
 holds (the bench's laws move the world only when they are done, B222).
+
+## B226 — FIX EVERY DEFECT THE RENDERS SHOWED BEFORE CONTINUING (2026-11-11)
+
+The renders from orbit to 2 m (page "Rock Structure Bench", section "The game today") showed: one colour a region from orbit
+to ~10 km (each 8 km node's mean, one province's rock under a whole plate, the province's straight edge seen from orbit); the
+grass–rock split in blotches like camouflage; the rock beds by height as identical horizontal stripes on steep walls (on the
+crystalline basement too, which has no beds); a "forest" drawn as its floor alone; horizontal bands where the eye looks through
+the cloud layer's base; two capture eyes under the drawn ground. **The owner: "That's bad, we need to fix it … All rungs should
+show very realistic and believable view — in reality nothing like this will ever happen. Rock horizontal contours are also not
+believable. Please fix all defects you've found before we continue"** — EVERY DEFECT FOUND IS CURED BEFORE ANY OTHER WORK, each
+by law (no caps, no tuning, the binding laws kept), each judged by renders at the same stands and heights before and after:
+(1) THE FAR VIEW REALISTIC AT EVERY RUNG — no region one colour, no straight province edge; (2) THE ROCK'S BEDS BELIEVABLE — no
+uniform horizontal stripes, none on unlayered basement; (3) THE GRASS–ROCK SPLIT by the ground's own laws, never texture
+blotches; (4) THE FOREST seen as a forest from above; (5) the cloud layer's bands; (6) the capture's eyes on the drawn ground.
+
+## B227 — ONE VIEW AT EVERY RUNG; REAL TEXTURES WHERE THEY BELONG, BY LAW; NO MIMICRY (2026-11-11)
+
+The ground-split design (`docs/investigation/2026-11-11/ground_split_design.md`: the steady-state soil depth per 16 m cell,
+Heimsath's production against Roering's creep, rock where no soil stands) and its questions. **The owner:** (Q1) "Oregon Coast
+Range" — the soil's four constants from one body (Roering 1999's κ and S_c, Heimsath 2001's P₀ 268 m/Myr, h₀ ≈ 0.37 m);
+(Q3) "Look, all far and close rungs should show exactly the same view, but with less details, so the experience is seamless" —
+EVERY RUNG THE SAME VIEW, ONLY COARSER: a coarser level's ground is the fold (the mean) of what the finer levels show, so
+nothing changes when the eye moves in or out (W16 for the ground's materials); (Q7) "The forest itself - nothing. But we need to
+use the ground textures, like soil, grass, flowers, whatever ground we have in the forests. Don't mimic, but we need to start
+using the real textures in places where they belong using laws" — NO CANOPY IMITATION (the trees come with the assets); the
+ground under every cover drawn with its REAL TEXTURES, each kind placed where it belongs BY LAW at the fine level; (the rest)
+"Read my previous comment" — the two statements above are the rule: the canopy items (Q5, Q6) are refused; the plants' water
+per cell (it places the wet kinds) kept. THE CLOUDS' CAUSE (read-only study): the forest's edge at the horizon is the march
+dropping rays where a cloud base stands under the sea (`ray_near_far` reading the deeper sphere) — cured by the ground ending
+the ray, and a condensation level never under its own ground (the law's own definition); the wet stand's bands are the rock
+beds by height, not the clouds (B226 (2)).
+
+## B228 — THE SOIL'S SPLIT: THE CHANNELS ARE THE RIVER'S, THEN THE COARSE LEVEL DECIDES (2026-11-11)
+
+The soil law built (`crates/terrain/src/soil.rs`: Heimsath's production against Roering's nonlinear creep divergence per cell,
+Oregon's constants) and benched on the stored ground (`soil_bench`): at 16 m 13–32 % of the eight stands bare, in a pattern that
+follows the land (channel walls, crags past S_c, steep convex shoulders); at 128 m the same law ~0 %; the transfer from the 128 m
+cell's potential and slope to the 16 m fold not monotone, 15 % of its variance. About half the 16 m bare cells are the banks of
+the carved channels — the river's ground, outside the hillslope law's domain. **The owner: "Fix the domain, re-measure, then
+coarse decides"** — (1) the channel cells and their banks are the RIVER's ground (alluvium, or bedrock only where the river's own
+law cuts rock), never the hillslope soil law's; (2) the closure from the 128 m level to the 16 m fold MEASURED AGAIN on the
+remaining rock (crags, shoulders), with the 128 m level's own fields; (3) if a far pixel's error stays within one display level,
+THE 128 m LEVEL DECIDES each cell's amount and the 16 m level only places it (its mean kept): every coarser rung the fold of the
+finer by construction (B227).

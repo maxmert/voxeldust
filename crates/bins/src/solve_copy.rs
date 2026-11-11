@@ -1262,6 +1262,16 @@ fn book_mouths(
 /// sixteenths cannot hold is carried to the next pass's largest source.
 pub const ACCOMMODATION_SHELF: u32 = 16;
 
+/// ★ RULING B225 Q10 (a), THE SEA FLOOR'S SINK — A CANDIDATE THE BENCH ADDS, NOT A LAW OF THE GAME
+/// (`docs/investigation/2026-11-11/sea_floor_sink_sources.md`): the rock law 4 laid on OCEANIC crust goes down with its floor
+/// as the plates renew it, at Parsons' steady rate (Parsons 1982; the destruction uniform over ages, Becker et al. 2009;
+/// the deep sea's exponential record, Peters & Husson 2017): once a pass `s ← s·exp(−k·φ_oc·Δt)`, `k = 3/t_m` (the mean
+/// remaining life of floor chosen by area in the steady triangle of ages, `t_m/3`), `t_m` the plates' own turnover (the
+/// belts' law, no new constant), `φ_oc` the node's oceanic share; rock on continental crust is kept. The removed rock goes
+/// to the mantle (booked), unloading the plate at the sediment's density less sea water's; the share accreted at the trench
+/// is none first (the study's Q2). Needs [`ACCOMMODATION_SHELF`].
+pub const ACCOMMODATION_SINK: u32 = 64;
+
 /// The delta front's diffusivity, m²/yr: Kenyon & Turcotte 1985's fits to the Mississippi, Fraser and Rhine deltas, ~10⁴ as
 /// quoted by Flemings & Jordan 1990 (ruling B224 Q4: MARKED second-hand until read at first hand).
 pub const SHELF_DIFFUSIVITY_M2_YR: f64 = 1.0e4;
@@ -1292,6 +1302,8 @@ struct ShelfReadings {
     unconverged: u64,
     /// Rock the solve asked of bare blocks (the covered set unsettled at its bound), m³.
     created: f64,
+    /// Rock the sea floor's sink took to the mantle, m³.
+    sunk: f64,
     sea_first: Option<i32>,
     sea_last: i32,
 }
@@ -1308,6 +1320,11 @@ struct Shelf {
     edges: Vec<[u32; 4]>,
     /// The rock law 4 laid on each 8 km node, sixteenths.
     sed: Vec<i32>,
+    /// The sink ([`ACCOMMODATION_SINK`]): its rate a year (nought: off), each node's oceanic share, and each node's removal
+    /// under a sixteenth carried to the next pass.
+    sink_per_yr: f64,
+    oceanic: Vec<f32>,
+    sink_frac: Vec<f32>,
     /// The rock each river mouth handed the sea this pass (sixteenths·m², the deposit's sweep books it), and the rock
     /// carried to the next pass (sixteenths·m²; negative where a pass laid more than it was given).
     book: std::collections::BTreeMap<u32, u128>,
@@ -1316,10 +1333,26 @@ struct Shelf {
 }
 
 impl Shelf {
-    fn of(lattice: &vd_terrain::macro_lattice::MacroLattice, pass_yr: f64) -> Option<Shelf> {
-        if ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed) & ACCOMMODATION_SHELF == 0 {
+    fn of(
+        lattice: &vd_terrain::macro_lattice::MacroLattice,
+        pass_yr: f64,
+        land: &vd_terrain::land::Land,
+        t_m_yr: u64,
+    ) -> Option<Shelf> {
+        let laws = ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed);
+        if laws & ACCOMMODATION_SHELF == 0 {
             return None;
         }
+        let sink_per_yr = if (laws & ACCOMMODATION_SINK != 0) & (t_m_yr > 0) {
+            3.0 / t_m_yr as f64
+        } else {
+            0.0
+        };
+        let oceanic: Vec<f32> = land
+            .crust
+            .iter()
+            .map(|&c| f32::from(255 - c) / 255.0)
+            .collect();
         let reach_m = (SHELF_DIFFUSIVITY_M2_YR * pass_yr).sqrt();
         let mut k = 0u32;
         let mut level = 0u32;
@@ -1374,6 +1407,9 @@ impl Shelf {
             full,
             edges,
             sed: vec![0; n],
+            sink_per_yr,
+            oceanic,
+            sink_frac: vec![0.0; n],
             book: std::collections::BTreeMap::new(),
             carry: 0.0,
             readings: ShelfReadings::default(),
@@ -1598,6 +1634,37 @@ impl Shelf {
             }
             self.carry += change - done;
         }
+        // 5. ★ THE SEA FLOOR'S SINK: the laid rock on oceanic crust goes down with its floor.
+        if self.sink_per_yr > 0.0 {
+            for i in 0..self.sed.len() {
+                let (held, share) = (self.sed[i], self.oceanic[i]);
+                if (held <= 0) | (share <= 0.0) {
+                    continue;
+                }
+                let gone = 1.0 - (-self.sink_per_yr * f64::from(share) * dt_yr).exp();
+                let exact = f64::from(held) * gone + f64::from(self.sink_frac[i]);
+                let take = (exact.floor() as i32).min(held);
+                self.sink_frac[i] = (exact - f64::from(take)) as f32;
+                if take > 0 {
+                    state.z[i] -= take;
+                    self.sed[i] -= take;
+                    state.pending[i] += (f64::from(take) * load).round() as i32;
+                    r.sunk += f64::from(take) / steps * state.area[i].max(1) as f64;
+                }
+            }
+        }
+    }
+
+    /// The laid rock standing at the solve's end on oceanic and on continental crust (by each node's share), m³.
+    fn stock_by_crust(&self, area: &[u64]) -> (f64, f64) {
+        let steps = f64::from(Z_STEPS_PER_M);
+        let (mut oc, mut co) = (0.0, 0.0);
+        for (i, (&h, &share)) in self.sed.iter().zip(&self.oceanic).enumerate() {
+            let v = f64::from(h.max(0)) / steps * area[i].max(1) as f64;
+            oc += v * f64::from(share);
+            co += v * (1.0 - f64::from(share));
+        }
+        (oc, co)
     }
 }
 
@@ -2527,6 +2594,8 @@ fn solve_copy_inner(
     let mut shelf = Shelf::of(
         &lattice,
         schedule.age_yr as f64 / (schedule.times().len() - 1) as f64,
+        &land,
+        belts.report.t_m_yr,
     );
     assert!(
         shelf.is_none() || depositing,
@@ -3052,6 +3121,21 @@ fn solve_copy_inner(
     }
     if let Some(sh) = &shelf {
         sh.readings.print(state.sea_z, sh.carry);
+        let (oc, co) = sh.stock_by_crust(&state.area);
+        eprintln!(
+            "  the sea floor's sink: {} (k {:.3e} a year, the residence {:.0} Myr); to the mantle {:.3e} km³; the laid rock \
+             standing at the end on oceanic crust {:.3e} km³, on continental crust {:.3e} km³",
+            if sh.sink_per_yr > 0.0 { "on" } else { "off" },
+            sh.sink_per_yr,
+            if sh.sink_per_yr > 0.0 {
+                1.0e-6 / sh.sink_per_yr
+            } else {
+                0.0
+            },
+            sh.readings.sunk / 1.0e9,
+            oc / 1.0e9,
+            co / 1.0e9
+        );
     }
     let widened = if laws.wedge {
         belts.plateau.clone()
