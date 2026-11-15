@@ -1046,6 +1046,51 @@ fn cover_solve(planet: u64, out: &Path, cores: usize, covers: Vec<i32>, laws: u3
     println!(
         "  beside: first_ground.bin, rock_risen.bin, rock_uplifted.bin (i32 sixteenths), boundary_m.bin (u32 m), boundary_kind.bin (u8)"
     );
+    // ★ THE STRATIGRAPHIC COLUMN (B232, S0), where asked: the file, the land's crust share and the belts' kinds beside it.
+    if let Some(col) = &solved.column {
+        let (summed, orphan) = col.mismatches();
+        let packages: usize = col.stack.iter().map(Vec::len).sum();
+        println!(
+            "  THE COLUMN: {packages} packages over {} nodes ({} hold any); its own check: {summed} nodes whose packages miss \
+             their ground, {orphan} bare nodes over their base (both must be nought); {} re-basings; {} merges inside a pass \
+             with another share byte; {} belt nodes folded; {} packages under half a metre joined the one over them",
+            col.stack.len(),
+            col.stack.iter().filter(|s| !s.is_empty()).count(),
+            col.rebased,
+            col.merged_other_share,
+            col.folded_nodes,
+            col.joined
+        );
+        for (k, name) in vd_bins::solve_copy::SETTING_NAMES.iter().enumerate() {
+            println!("    laid as {name}: {:.3e} km³", col.laid_m3[k] / 1.0e9);
+        }
+        println!(
+            "    cut from the column by the surface steps {:.3e} km³; the sink's take {:.3e} km³",
+            col.cut_m3 / 1.0e9,
+            col.sunk_m3 / 1.0e9
+        );
+        words_out("column.bin", col.to_bytes());
+        // ★ R1 (B239 item 4): the sea's history beside the column.
+        let mut csv =
+            String::from("t1_yr,sea_m,land_share,within_50m,within_100m,within_200m,within_400m\n");
+        for r in &col.sea_passes {
+            csv.push_str(&format!(
+                "{:.0},{:.2},{:.6},{:.6},{:.6},{:.6},{:.6}\n",
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6]
+            ));
+        }
+        words_out("sea_passes.csv", csv.into_bytes());
+        words_out(
+            "sea_sample.bin",
+            col.sea_sample
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect(),
+        );
+        words_out("crust.bin", solved.crust.clone());
+        words_out("belt_kind.bin", solved.belt_kind.clone());
+        println!("  → column.bin, crust.bin (u8, 0 oceanic), belt_kind.bin (u8)");
+    }
 }
 
 /// The bases a `cover-solve` wrote into `dir`, by inherited cover (metres), lowest first.
@@ -1367,9 +1412,24 @@ fn main() {
                         "shelf" => vd_bins::solve_copy::ACCOMMODATION_SHELF,
                         "freeboard" => vd_bins::solve_copy::ACCOMMODATION_FREEBOARD_AFTER_SAG,
                         "sink" => vd_bins::solve_copy::ACCOMMODATION_SINK,
+                        // ★ B249 item 5: law 4's graded front in place of S0's ring fill (needs `shelf`).
+                        "front" => vd_bins::solve_copy::ACCOMMODATION_GRADED_FRONT,
+                        // ★ B250 item 1: a closed body's rock goes only where its water goes (needs `deposit`).
+                        "keep" => vd_bins::solve_copy::ACCOMMODATION_ROCK_WITH_WATER,
+                        // ★ B250 item 2: law 4 with the storm waves' diffusivity (needs `shelf`).
+                        "waves" => vd_bins::solve_copy::ACCOMMODATION_SHELF_WAVES,
+                        // ★ B251: basin integration — a closed body full of rock to its spill passes its water on (needs
+                        // `deposit`).
+                        "integrate" => vd_bins::solve_copy::ACCOMMODATION_BASIN_INTEGRATION,
+                        // ★ THE STRATIGRAPHIC COLUMN (B232, S0): a reading, no law — the column written beside the world.
+                        "column" => {
+                            vd_bins::solve_copy::COLUMN
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            0
+                        }
                         "none" => 0,
                         other => panic!(
-                            "an accommodation law: sag, margin, foredeep, deposit, shelf, freeboard, sink or none, not {other}"
+                            "an accommodation law: sag, margin, foredeep, deposit, shelf, freeboard, sink, front, keep, waves, integrate, column or none, not {other}"
                         ),
                     }
                 })
@@ -1386,7 +1446,7 @@ fn main() {
         _ => {
             eprintln!("body PLANET WORLD.art OUT_DIR TAG [MAP_W] [row|exact]");
             eprintln!(
-                "cover-solve PLANET OUT_DIR CORES COVERS_M (comma separated) [LAWS: sag,margin,foredeep,deposit,shelf,freeboard,sink]"
+                "cover-solve PLANET OUT_DIR CORES COVERS_M (comma separated) [LAWS: sag,margin,foredeep,deposit,shelf,freeboard,sink,column]"
             );
             eprintln!("cover-map PLANET DIR TAG [MAP_W]");
             eprintln!("beds PLANET WORLD.art OUT_DIR TAG [MAP_W]");

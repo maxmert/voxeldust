@@ -63,6 +63,25 @@ pub const DRAG_COEFFICIENT: f64 = 1.3e-3;
 pub const TROPOPAUSE_PA: f64 = 10_000.0;
 /// The rounds of the departure's fixed point between its speed and its drag.
 pub const DEPARTURE_ROUNDS: usize = 6;
+/// ★ THE EDDIES' DIFFUSIVITY LAW'S CONSTANT (ruling B240, bench W-A, read only under [`StepFields::eddy_law`] or
+/// [`StepFields::eddy_belts`]): Lapeyre &
+/// Held 2003's closure (J. Atmos. Sci. 60, 2907, their eq. 15) `D = C·β⁻²·U³·λ⁻³·(1 − ξ⁻¹)^{3/2}` leaves its O(1) constant
+/// free. It is fixed ONCE, on Earth (named): on Earth's charter and relief the year's mean of the law's diffusivity at the
+/// two 45° rows equals Siler, Roe & Armour's fitted `D` (ERA-Interim; the middle latitudes, where the eddies carry nearly
+/// all of Earth's transport) — MEASURED 2026-11-11 by `climate_bench chain-winds earth` at `C = 1`: `D_e/D` = 2.231 there,
+/// so `C` = 1/2.231. The first choice, the cells' annual 30° edge ([`EARTH_EDGE_DEG`]), cannot fix it: the chain's Earth
+/// climate is subcritical at 30° (Stone's `ξ < 1`), where the law gives nought whatever `C`.
+pub const EDDY_LAW_CONSTANT: f64 = 0.448_174;
+/// ★ THE ROBUST FORM'S CONSTANT (the owner's ruling 2026-11-11 "Bench the robust form", after W-A failed; read only under
+/// [`StepFields::eddy_robust`]): Lapeyre & Held 2003's eq. 11, `D = c·β^{-4/5}·ε^{3/5}`, with `ε` the heat engine's work per
+/// unit mass by Barry, Craig & Thuburn 2002's entropy budget (Lapeyre & Held's eqs. 18–19) — `ε = η·F·(−∂T/∂y)/(T·m)`,
+/// [`eddy_rows_robust`]. Their two O(1) numbers enter only as the product `c·η^{3/5}`, fixed ONCE on Earth (named), by the
+/// same rule as [`EDDY_LAW_CONSTANT`]: on Earth's charter and relief the year's mean of the law's diffusivity at the two 45°
+/// rows equals Siler, Roe & Armour 2018's fitted `D` (ERA-Interim; the middle latitudes, where the eddies carry nearly all of
+/// Earth's transport, Trenberth & Stepaniak 2003) — MEASURED 2026-11-11 by `climate_bench chain-winds earth` at a constant
+/// of 1: `D_e/D` = 3.0026 there, so the constant is its inverse. Lapeyre & Held's own fits of `c` alone were 1–1.44 (their
+/// Fig. 3); with it `η` ≈ 0.09–0.16 (`(C/c)^{5/3}`), the share of the transport's Carnot work the eddies spend.
+pub const EDDY_ROBUST_CONSTANT: f64 = 0.333_049;
 
 /// One step's winds: east and north components at each cell, m/s; and the rising branch's latitude's sine.
 #[derive(Clone, Debug)]
@@ -81,6 +100,14 @@ pub struct Winds {
     pub row_gms: Vec<Gf>,
     pub row_h: Vec<Gf>,
     pub row_psi: Vec<Gf>,
+    /// The eddies' share of the transport by ROW, `D_e/D` (a reading; nought unless [`StepFields::eddy_law`] or
+    /// [`StepFields::eddy_belts`]).
+    pub row_eddy: Vec<Gf>,
+    /// The zonal-mean temperature by ROW, K (a reading for the bench: the heat engine's work, [`eddy_rows_robust`]).
+    pub row_t: Vec<Gf>,
+    /// The momentum law's own torque over the cells' easterly torque (a reading; one where the law's own stress returns the
+    /// cells' torque exactly, under nought where its net torque is easterly; nought unless [`StepFields::eddy_momentum`]).
+    pub belt_scale: Gf,
 }
 
 /// One step's fields the winds read: the temperature `t` (K), the kept sunlight `kept` (W/m²), the heat store
@@ -99,6 +126,24 @@ pub struct StepFields<'a> {
     pub exact_crossing: bool,
     /// ★ THE BENCH'S SWITCH (B170): every upward crossing of the transport a rising branch, each weighted by its own ascent.
     pub both_branches: bool,
+    /// ★ THE BENCH'S SWITCH (B240, W-A): the eddies' share of the transport by LAW ([`eddy_rows`]: Lapeyre & Held 2003 on
+    /// Stone's supercriticality) in place of Siler, Roe & Armour's Gaussian — the mean cells carry the rest, `w = 1 − F_e/F`.
+    pub eddy_law: bool,
+    /// ★ THE BENCH'S SWITCH (B240, W-A): the storm belts' westerly stress spread by the eddies' own transport `|F_e|`
+    /// ([`eddy_rows`]) in place of the cells' Gaussian width beyond their edges.
+    pub eddy_belts: bool,
+    /// ★ THE BENCH'S SWITCH (the robust form, after W-A): under [`StepFields::eddy_law`] / [`StepFields::eddy_belts`] the
+    /// eddies' diffusivity by Lapeyre & Held 2003's eq. 11 on the heat engine's work ([`eddy_rows_robust`]) in place of
+    /// their eq. 15 on Stone's supercriticality ([`eddy_rows`]).
+    pub eddy_robust: bool,
+    /// ★ THE BENCH'S SWITCH (B243 (1)): the belts' stress spread by the eddies' momentum-flux convergence
+    /// ([`eddy_momentum_rows`], signed: easterly where subcritical) in place of `|F_e|` or the cells' Gaussian, the torque
+    /// return kept.
+    pub eddy_momentum: bool,
+    /// ★ THE BENCH'S SWITCH (B243 (2)): the lower branch's depth the mixed layer's top — the condensation level of the row's
+    /// surface air (Romps 2017, [`super::condensation::condensation_level_m`]; the lifted layer of
+    /// [`super::cloud_heights`]) — in place of Siler et al.'s lower tenth of the column's mass.
+    pub lower_mixed: bool,
 }
 
 /// ★ THE STEP'S WINDS on a body spinning at `omega` rad/s.
@@ -118,6 +163,11 @@ pub fn winds(
         departures,
         exact_crossing,
         both_branches,
+        eddy_law,
+        eddy_belts,
+        eddy_robust,
+        eddy_momentum,
+        lower_mixed,
     } = step_fields;
     let rows = grid.rows;
     let cols = grid.cols;
@@ -127,6 +177,7 @@ pub fn winds(
     let mut net = vec![Gf::ZERO; rows];
     let mut h = vec![Gf::ZERO; rows];
     let mut tz = vec![Gf::ZERO; rows];
+    let mut rh_row = vec![Gf::ZERO; rows];
     let inv_cols = Gf::ONE / Gf::from_i64(cols as i64);
     for i in 0..n {
         let r = grid.row(i);
@@ -134,6 +185,7 @@ pub fn winds(
         net[r] += (kept[i] - olr - g_store[i]) * grid.area[r];
         h[r] += moist_energy(words, t[i], rh[i]).0 * inv_cols;
         tz[r] += t[i] * inv_cols;
+        rh_row[r] += rh[i] * inv_cols;
     }
     // The northward transport at each row's northern edge (W): the southern cap's net heating carried north.
     let mut f_edge = vec![Gf::ZERO; rows];
@@ -294,12 +346,40 @@ pub fn winds(
     };
     let share = |x: Gf| weighted(x, &share_of);
     let eddy_weight = |x: Gf| weighted(x, &eddy_of);
+    // ★ B240 (W-A, the bench's switch): the eddies' share of the transport by law, per row (eq. 15, or the robust eq. 11).
+    let row_eddy = if (eddy_law || eddy_belts) && eddy_robust {
+        eddy_rows_robust(grid, words, omega, &tz, &f_edge)
+    } else if eddy_law || eddy_belts {
+        eddy_rows(grid, words, omega, &tz)
+    } else {
+        vec![Gf::ZERO; rows]
+    };
+    // ★ B243 (1): the eddies' momentum-flux convergence's own stress, per row (kinematic, m²/s²).
+    let row_momentum = if eddy_momentum {
+        eddy_momentum_rows(grid, words, omega, &tz, &f_edge)
+    } else {
+        Vec::new()
+    };
     // Each row's zonal-mean meridional wind at its centre: the mean cells' lower branch.
     let two_pi_a = Gf::TWO * pi * grid.radius_m;
     let low_mass = Gf::from_f64(LOWER_BRANCH_SHARE) * words.column_kg_m2;
     // The surface air's density at the equator's row (the gas law), and the lower tenth's depth.
     let rho = words.p_surf_pa / rd_t(words, tz[rows / 2]);
     let delta = low_mass / rho;
+    // ★ B243 (2): each row's lower branch as deep as its mixed layer (the row's surface air's condensation level), its mass
+    // that depth's air; today's lower tenth otherwise (the same words, so the game's bytes stand).
+    let (delta_row, low_row): (Vec<Gf>, Vec<Gf>) = if lower_mixed {
+        let g = gravity_from(words);
+        let depth: Vec<Gf> = (0..rows)
+            .map(|r| {
+                super::condensation::condensation_level_m(words.p_surf_pa, tz[r], rh_row[r], g)
+            })
+            .collect();
+        let mass = depth.iter().map(|&z| rho * z).collect();
+        (depth, mass)
+    } else {
+        (vec![delta; rows], vec![low_mass; rows])
+    };
     let cd = Gf::from_f64(DRAG_COEFFICIENT);
     let mut v_row = vec![Gf::ZERO; rows];
     let mut u_row = vec![Gf::ZERO; rows];
@@ -315,7 +395,15 @@ pub fn winds(
         let x = grid.sin_lat[r];
         // The transport at the row's centre: the mean of its two edges.
         let f_mid = ((if r == 0 { Gf::ZERO } else { f_edge[r - 1] }) + f_edge[r]) * Gf::HALF;
-        let w = share(x);
+        // Under the eddy law the direct cells carry what the eddies do not (`F − F_e`, over `F` the row's `1 − D_e/D`, since
+        // the balance's transport is the moist energy's diffusion by `D`); where the eddies carry it all the mean flow is the
+        // indirect (Ferrel) cell, which the belts' torque return below stands for — the regime's own split, continuous at
+        // `D_e = D`.
+        let w = if eddy_law {
+            (Gf::ONE - row_eddy[r]).greater(Gf::ZERO)
+        } else {
+            share(x)
+        };
         cell_share[r] = w;
         // A column whose own air outdoes the tropics' free troposphere convects through it (the same quasi-equilibrium,
         // read locally): its upper air is at least the ratio over its own moist energy, so g_ms stays positive.
@@ -323,9 +411,9 @@ pub fn winds(
         let psi = w * f_mid / g_ms;
         (row_transport[r], row_gms[r], row_psi[r]) = (f_mid, g_ms, psi);
         let cosl = grid.cos_lat[r];
-        let v = -psi / (two_pi_a * cosl * low_mass);
+        let v = -psi / (two_pi_a * cosl * low_row[r]);
         let f = Gf::TWO * omega * x;
-        let a = f * v * delta / cd;
+        let a = f * v * delta_row[r] / cd;
         let u_mag = (((v * v * v * v + Gf::from_i64(4) * a * a).sqrt() - v * v) * Gf::HALF).sqrt();
         let u = if a < Gf::ZERO { -u_mag } else { u_mag };
         v_row[r] = v;
@@ -335,14 +423,28 @@ pub fn winds(
         let stress = rho * cd * speed * u;
         let ring = grid.area[r] * Gf::from_i64(cols as i64);
         torque += stress * grid.radius_m * cosl * ring;
-        // The eddy belts only: beyond the cells' edges, rising out of the edge's calm.
-        eddy_shape[r] = eddy_weight(x) * f_mid.abs();
+        // The eddy belts only: beyond the cells' edges, rising out of the edge's calm (under the eddy law: the eddies' own
+        // transport `|F_e| = (D_e/D)·|F|`, wherever it runs).
+        eddy_shape[r] = if eddy_momentum {
+            row_momentum[r]
+        } else if eddy_belts {
+            row_eddy[r] * f_mid.abs()
+        } else {
+            eddy_weight(x) * f_mid.abs()
+        };
     }
     // The eddy belts return the torque: their westerly stress spread by the eddies' share.
     let mut shape_torque = Gf::ZERO;
     for ((shape, area), cosl) in eddy_shape.iter().zip(&grid.area).zip(&grid.cos_lat) {
         shape_torque += *shape * grid.radius_m * *cosl * *area * Gf::from_i64(cols as i64);
     }
+    // The momentum law's own torque over the cells' easterly torque (a reading: one closes the budget by itself; under
+    // nought the law's net torque is easterly too and there is nothing for the return to scale).
+    let belt_scale = if eddy_momentum && torque < Gf::ZERO {
+        rho * shape_torque / -torque
+    } else {
+        Gf::ZERO
+    };
     if torque < Gf::ZERO && shape_torque > Gf::ZERO {
         for r in 0..rows {
             let stress = -torque * eddy_shape[r] / shape_torque;
@@ -353,7 +455,7 @@ pub fn winds(
             let f = Gf::TWO * omega * grid.sin_lat[r];
             // The same balance gives the eddy belt's meridional wind: v = C_D·|U|·u/(f·δ).
             let v = if f.abs() > Gf::ZERO {
-                cd * u.abs() * u / (f * delta)
+                cd * u.abs() * u / (f * delta_row[r])
             } else {
                 Gf::ZERO
             };
@@ -419,7 +521,178 @@ pub fn winds(
         row_gms,
         row_h: h,
         row_psi,
+        row_eddy,
+        row_t: tz,
+        belt_scale,
     }
+}
+
+/// ★ THE EDDIES' SHARE OF THE TRANSPORT BY LAW, per row (ruling B240, bench W-A): `D_e/D`, the baroclinic eddies'
+/// diffusivity over the balance's own moist diffusivity `D`. At each edge between two rows, on the step's zonal-mean
+/// temperatures:
+///
+/// - Stone's supercriticality (Stone 1978; Phillips 1954's criterion, as `vd_weather_shard` reads it)
+///   `ξ = |f|·g·|∂T/∂y| / (β·T·N²·H)`, `f = 2Ω·sin φ`, `β = 2Ω·cos φ/a`, `N` and `H` the column's stability and the
+///   troposphere's depth under the body's own lapse ([`column_stability`]) — the two-layer model's `U/(β·λ²)` with the
+///   thermal wind `U = g·H·|∂T/∂y|/(f·T)` and the deformation radius `λ = N·H/|f|`;
+/// - Lapeyre & Held 2003's diffusivity (their eq. 15; Held & Larichev 1996 its `ξ → ∞` limit)
+///   `D_e = C·β⁻²·(U/λ)³·(1 − ξ⁻¹)^{3/2}`, `U/λ = g·|∂T/∂y|/(T·N)` the Eady shear's frequency, and nought where `ξ ≤ 1`
+///   (no baroclinic instability: the law's own threshold, not a clamp); `C` = [`EDDY_LAW_CONSTANT`] (named, Earth).
+///
+/// A row reads the mean of its two edges (the polar rows their one edge).
+#[must_use]
+pub fn eddy_rows(grid: &ClimateGrid, words: &BalanceWords, omega: Gf, tz: &[Gf]) -> Vec<Gf> {
+    let rows = grid.rows;
+    let pi = Gf::from_f64(std::f64::consts::PI);
+    let dy = pi / Gf::from_i64(rows as i64) * grid.radius_m;
+    let g = gravity_from(words);
+    let c_law = Gf::from_f64(EDDY_LAW_CONSTANT);
+    let edges: Vec<Gf> = (0..rows.saturating_sub(1))
+        .map(|r| {
+            let s = (grid.sin_lat[r] + grid.sin_lat[r + 1]) * Gf::HALF;
+            let c = (Gf::ONE - s * s).sqrt();
+            let t = (tz[r] + tz[r + 1]) * Gf::HALF;
+            let grad = (tz[r + 1] - tz[r]).abs() / dy;
+            let (n, depth) = column_stability(g, words.p_surf_pa, words.cp_j_kg_k, t);
+            let f = (Gf::TWO * omega * s).abs();
+            let beta = Gf::TWO * omega * c / grid.radius_m;
+            let xi = f * g * grad / (beta * t * n * n * depth);
+            if xi <= Gf::ONE {
+                return Gf::ZERO;
+            }
+            let shear = g * grad / (t * n);
+            let excess = Gf::ONE - Gf::ONE / xi;
+            c_law * shear * shear * shear / (beta * beta) * excess * excess.sqrt()
+                / words.diffusivity_m2_s
+        })
+        .collect();
+    (0..rows)
+        .map(
+            |r| match (r.checked_sub(1).and_then(|k| edges.get(k)), edges.get(r)) {
+                (Some(&a), Some(&b)) => (a + b) * Gf::HALF,
+                (Some(&a), None) | (None, Some(&a)) => a,
+                (None, None) => Gf::ZERO,
+            },
+        )
+        .collect()
+}
+
+/// ★ THE EDDIES' SHARE OF THE TRANSPORT BY THE ROBUST LAW, per row (the owner's ruling 2026-11-11, "Bench the robust form"):
+/// `D_e/D`, the eddies' diffusivity over the balance's own moist diffusivity `D`. At each edge between two rows, on the step's
+/// zonal-mean temperatures `tz` and the northward transport `f_edge` (W) the balance carries across the edge:
+///
+/// - the heat engine's work per unit mass (Barry, Craig & Thuburn 2002, Nature 415, 774, as Lapeyre & Held 2003 state it in
+///   their eqs. 18–19: `ε/T₀ = η·[Q/T]`, `ε ∝ Q₀·δT/T₀`; their §3b: satisfied at each latitude where the eddies are made and
+///   spent at about the same latitude) — the transport `F` carries its heat down the temperature's gradient, and the Carnot
+///   work it does over a metre of latitude, `F·(−∂T/∂y)/T`, is spent over that metre's ring of air,
+///   `m = 2π·a·cos φ·p_s/g` kg/m: `ε = F·(−∂T/∂y)/(T·m)` (W/kg; `T₀` the latitude's own air, where the friction spends it).
+///   A transport running UP the gradient does no work (a heat engine runs only down it): there the law gives no eddies — its
+///   own condition, not a clamp;
+/// - the inverse cascade halted by `β` (Lapeyre & Held 2003's eq. 11; Rhines 1975, Vallis & Maltrud 1993's `k_β`)
+///   `D_e = C·β^{-4/5}·ε^{3/5}`, `β = 2Ω·cos φ/a`; `C` = [`EDDY_ROBUST_CONSTANT`] (named, Earth: `c·η^{3/5}`).
+///
+/// No supercriticality enters (eq. 11 is the half Lapeyre & Held found robust; the fragile half, eq. 14, ties `ε` to the
+/// mean shear and gives eq. 15 back). A row reads the mean of its two edges (the polar rows their one edge).
+#[must_use]
+pub fn eddy_rows_robust(
+    grid: &ClimateGrid,
+    words: &BalanceWords,
+    omega: Gf,
+    tz: &[Gf],
+    f_edge: &[Gf],
+) -> Vec<Gf> {
+    let edges: Vec<Gf> = robust_edges(grid, omega, tz, f_edge, words.column_kg_m2)
+        .into_iter()
+        .map(|d| d / words.diffusivity_m2_s)
+        .collect();
+    edges_to_rows(&edges, grid.rows)
+}
+
+/// The robust law's diffusivity `D_e` (m²/s) at each edge between two rows ([`eddy_rows_robust`]'s law, undivided).
+fn robust_edges(
+    grid: &ClimateGrid,
+    omega: Gf,
+    tz: &[Gf],
+    f_edge: &[Gf],
+    column_kg_m2: Gf,
+) -> Vec<Gf> {
+    let rows = grid.rows;
+    let pi = Gf::from_f64(std::f64::consts::PI);
+    let dy = pi / Gf::from_i64(rows as i64) * grid.radius_m;
+    let c_law = Gf::from_f64(EDDY_ROBUST_CONSTANT);
+    let (three_fifths, four_fifths) = (Gf::from_f64(0.6), Gf::from_f64(0.8));
+    (0..rows.saturating_sub(1))
+        .map(|r| {
+            let s = (grid.sin_lat[r] + grid.sin_lat[r + 1]) * Gf::HALF;
+            let c = (Gf::ONE - s * s).sqrt();
+            let t = (tz[r] + tz[r + 1]) * Gf::HALF;
+            let grad = (tz[r + 1] - tz[r]) / dy;
+            let ring = Gf::TWO * pi * grid.radius_m * c * column_kg_m2;
+            let eps = -f_edge[r] * grad / (t * ring);
+            let beta = Gf::TWO * omega * c / grid.radius_m;
+            if eps <= Gf::ZERO || beta <= Gf::ZERO {
+                return Gf::ZERO;
+            }
+            c_law * (three_fifths * eps.ln() - four_fifths * beta.ln()).exp()
+        })
+        .collect()
+}
+
+/// A row's value: the mean of its two edges (the polar rows their one edge).
+fn edges_to_rows(edges: &[Gf], rows: usize) -> Vec<Gf> {
+    (0..rows)
+        .map(
+            |r| match (r.checked_sub(1).and_then(|k| edges.get(k)), edges.get(r)) {
+                (Some(&a), Some(&b)) => (a + b) * Gf::HALF,
+                (Some(&a), None) | (None, Some(&a)) => a,
+                (None, None) => Gf::ZERO,
+            },
+        )
+        .collect()
+}
+
+/// ★ THE SURFACE STRESS OF THE EDDIES' MOMENTUM-FLUX CONVERGENCE, per row (the owner's ruling B243, "Two more laws on bench"):
+/// the kinematic drag `C_D·|U|·u` (m²/s², westerly positive) the eddies' vertically integrated momentum-flux convergence holds,
+/// `−∂_y∫u'v'dz`. By the quasi-geostrophic Taylor identity `v'q' = −∂_y(u'v') + ∂_z(f·v'b'/N²)` (Edmon, Hoskins & McIntyre
+/// 1980) integrated over the column, it is the column's eddy PV flux with the surface's heat flux (Bretherton's sheet); under
+/// Green 1970's down-gradient closure `v'q' = −K·∂_y q̄`, `v'b' = −K·∂_y b̄` with ONE transfer coefficient `K` through the
+/// troposphere of depth `H` (the tropopause's sharp PV gradient not mixed), on a β-plane (the relative vorticity's curvature
+/// neglected) and the thermal wind's shear constant with height:
+///
+/// `drag = K·(f²·Λ/N² − β·H)`, `Λ = ∂_z ū = −(g/(f·T))·∂T/∂y`,
+///
+/// westerly where the column is supercritical (`ξ = f²Λ/(β·N²·H) > 1`, Phillips's criterion) and easterly where it is not —
+/// the eddies' momentum converging into the baroclinic zone and diverging over the subtropics. `K` is the robust law's `D_e`
+/// (Lapeyre & Held 2003's eq. 11 is the lower layer's PV diffusivity, [`robust_edges`]); `N` and `H` the column's
+/// ([`column_stability`]); `f` signed, so a reversed gradient (a warm pole) gives an easterly shear and an easterly stress.
+#[must_use]
+pub fn eddy_momentum_rows(
+    grid: &ClimateGrid,
+    words: &BalanceWords,
+    omega: Gf,
+    tz: &[Gf],
+    f_edge: &[Gf],
+) -> Vec<Gf> {
+    let rows = grid.rows;
+    let pi = Gf::from_f64(std::f64::consts::PI);
+    let dy = pi / Gf::from_i64(rows as i64) * grid.radius_m;
+    let g = gravity_from(words);
+    let k = robust_edges(grid, omega, tz, f_edge, words.column_kg_m2);
+    let edges: Vec<Gf> = (0..rows.saturating_sub(1))
+        .map(|r| {
+            let s = (grid.sin_lat[r] + grid.sin_lat[r + 1]) * Gf::HALF;
+            let c = (Gf::ONE - s * s).sqrt();
+            let t = (tz[r] + tz[r + 1]) * Gf::HALF;
+            let grad = (tz[r + 1] - tz[r]) / dy;
+            let (n, depth) = column_stability(g, words.p_surf_pa, words.cp_j_kg_k, t);
+            let f = Gf::TWO * omega * s;
+            let beta = Gf::TWO * omega * c / grid.radius_m;
+            // f²·Λ/N² with Λ = −(g/(f·T))·∂T/∂y: −f·g·∂T/∂y/(T·N²).
+            let stretch = -f * g * grad / (t * n * n);
+            k[r] * (stretch - beta * depth)
+        })
+        .collect();
+    edges_to_rows(&edges, rows)
 }
 
 /// ★ THE CONVECTING TROPICS' BAND, the sine of its edge's latitude: the equatorial deformation radius
@@ -603,6 +876,11 @@ mod tests {
                 departures: false,
                 exact_crossing: false,
                 both_branches: false,
+                eddy_law: false,
+                eddy_belts: false,
+                eddy_robust: false,
+                eddy_momentum: false,
+                lower_mixed: false,
             },
         );
         assert!(
@@ -652,6 +930,169 @@ mod tests {
         assert_eq!(
             tropics_band_sin(&bw, earth / Gf::from_i64(10_000), grid.radius_m, t),
             Gf::ONE
+        );
+    }
+
+    /// ★ THE EDDIES' SHARE BY LAW (ruling B240, W-A): an even temperature drives no eddies anywhere; a winter's gradient (80 K
+    /// from the equator to the pole as `sin²φ`, ~1.3 × 10⁻⁵ K/m at 45°) makes the middle latitudes supercritical and leaves
+    /// the deep tropics, where
+    /// `f` is small and `β` large, below Stone's criticality (nought, the law's own threshold); a third of the spin leaves
+    /// the threshold where it stands (`f/β = a·tan φ`: Stone's `ξ` holds no spin) and, past it, multiplies the diffusivity
+    /// by nine (`β⁻²`: slower spin, larger eddies).
+    #[test]
+    fn the_eddies_share_is_nought_below_criticality_and_grows_past_it() {
+        let (grid, bw, _, _, _) = aquaplanet(36, 1_024);
+        let earth = Gf::from_f64(7.292e-5);
+        let even = vec![Gf::from_f64(288.0); grid.rows];
+        assert!(
+            eddy_rows(&grid, &bw, earth, &even)
+                .iter()
+                .all(|&e| e == Gf::ZERO)
+        );
+        let tz: Vec<Gf> = grid
+            .sin_lat
+            .iter()
+            .map(|&s| Gf::from_f64(300.0) - Gf::from_f64(80.0) * s * s)
+            .collect();
+        let e = eddy_rows(&grid, &bw, earth, &tz);
+        // The row holding a latitude: the rows are even in latitude from the south pole.
+        let row = |lat: f64| ((lat + 90.0) * grid.rows as f64 / 180.0) as usize;
+        assert_eq!(e[row(2.5)], Gf::ZERO, "the deep tropics are subcritical");
+        assert!(e[row(47.5)] > Gf::ZERO, "the middle latitudes carry eddies");
+        let (north, south) = (e[row(47.5)].to_f64(), e[row(-47.5)].to_f64());
+        assert!(
+            (north - south).abs() < 1.0e-9 * north,
+            "the hemispheres alike: {north} {south}"
+        );
+        let slow = eddy_rows(&grid, &bw, earth / Gf::from_i64(3), &tz);
+        let first = |v: &[Gf]| {
+            (row(0.0)..grid.rows)
+                .find(|&r| v[r] > Gf::ZERO)
+                .expect("a supercritical row")
+        };
+        assert_eq!(first(&slow), first(&e), "the threshold holds no spin");
+        let r = row(47.5);
+        let ratio = (slow[r] / e[r]).to_f64();
+        assert!((ratio - 9.0).abs() < 1.0e-6, "β⁻²: {ratio}");
+    }
+
+    /// ★ THE ROBUST FORM (Lapeyre & Held 2003 eq. 11 on the heat engine's work): no transport or an even temperature makes
+    /// no eddies; a transport down the gradient makes them everywhere it works, with no threshold; a transport UP the
+    /// gradient does no work and makes none; a third of the spin multiplies the diffusivity by `3^{4/5}` (`β^{-4/5}`) and
+    /// twice the transport by `2^{3/5}` (`ε^{3/5}`).
+    #[test]
+    fn the_robust_eddies_follow_the_heat_engines_work() {
+        let (grid, bw, _, _, _) = aquaplanet(36, 1_024);
+        let earth = Gf::from_f64(7.292e-5);
+        let tz: Vec<Gf> = grid
+            .sin_lat
+            .iter()
+            .map(|&s| Gf::from_f64(300.0) - Gf::from_f64(80.0) * s * s)
+            .collect();
+        // Five petawatts poleward in each hemisphere, as `sin 2φ` (northward in the north, southward in the south).
+        let poleward: Vec<Gf> = (0..grid.rows)
+            .map(|r| {
+                let s = (grid.sin_lat[r] + grid.sin_lat.get(r + 1).copied().unwrap_or(Gf::ONE))
+                    * Gf::HALF;
+                Gf::from_f64(5.0e15) * Gf::TWO * s * (Gf::ONE - s * s).sqrt()
+            })
+            .collect();
+        let none = vec![Gf::ZERO; grid.rows];
+        let even = vec![Gf::from_f64(288.0); grid.rows];
+        assert!(
+            eddy_rows_robust(&grid, &bw, earth, &tz, &none)
+                .iter()
+                .all(|&e| e == Gf::ZERO)
+        );
+        assert!(
+            eddy_rows_robust(&grid, &bw, earth, &even, &poleward)
+                .iter()
+                .all(|&e| e == Gf::ZERO)
+        );
+        let e = eddy_rows_robust(&grid, &bw, earth, &tz, &poleward);
+        let row = |lat: f64| ((lat + 90.0) * grid.rows as f64 / 180.0) as usize;
+        assert!(e[row(7.5)] > Gf::ZERO, "no threshold: the tropics too");
+        assert!(
+            e[row(47.5)] > e[row(7.5)],
+            "more where the gradient is steep"
+        );
+        let (north, south) = (e[row(47.5)].to_f64(), e[row(-47.5)].to_f64());
+        assert!((north - south).abs() < 1.0e-9 * north, "{north} {south}");
+        let equatorward: Vec<Gf> = poleward.iter().map(|&f| -f).collect();
+        assert!(
+            eddy_rows_robust(&grid, &bw, earth, &tz, &equatorward)
+                .iter()
+                .all(|&x| x == Gf::ZERO),
+            "up the gradient: no work"
+        );
+        let r = row(47.5);
+        let slow = eddy_rows_robust(&grid, &bw, earth / Gf::from_i64(3), &tz, &poleward);
+        let spin = (slow[r] / e[r]).to_f64();
+        let three = Gf::from_i64(3).powf(Gf::from_f64(0.8)).to_f64();
+        assert!((spin - three).abs() < 1.0e-9, "β^(-4/5): {spin}");
+        let twice: Vec<Gf> = poleward.iter().map(|&f| f * Gf::TWO).collect();
+        let more = eddy_rows_robust(&grid, &bw, earth, &tz, &twice);
+        let work = (more[r] / e[r]).to_f64();
+        let two = Gf::TWO.powf(Gf::from_f64(0.6)).to_f64();
+        assert!((work - two).abs() < 1.0e-9, "ε^(3/5): {work}");
+    }
+
+    /// ★ THE EDDIES' MOMENTUM-FLUX STRESS (B243 (1), Green 1970's closure on the Taylor identity): no eddies make no stress; a
+    /// winter's gradient makes the middle latitudes supercritical (westerly) and the subtropics subcritical (easterly, the
+    /// momentum flux diverging there), alike in both hemispheres; a warm pole (an easterly shear) makes the stress easterly.
+    #[test]
+    fn the_momentum_stress_is_westerly_where_supercritical() {
+        let (grid, bw, _, _, _) = aquaplanet(36, 1_024);
+        let earth = Gf::from_f64(7.292e-5);
+        let edge_sin = |r: usize| {
+            (grid.sin_lat[r] + grid.sin_lat.get(r + 1).copied().unwrap_or(Gf::ONE)) * Gf::HALF
+        };
+        let poleward: Vec<Gf> = (0..grid.rows)
+            .map(|r| {
+                let s = edge_sin(r);
+                Gf::from_f64(5.0e15) * Gf::TWO * s * (Gf::ONE - s * s).sqrt()
+            })
+            .collect();
+        let tz: Vec<Gf> = grid
+            .sin_lat
+            .iter()
+            .map(|&s| Gf::from_f64(300.0) - Gf::from_f64(80.0) * s * s)
+            .collect();
+        let even = vec![Gf::from_f64(288.0); grid.rows];
+        assert!(
+            eddy_momentum_rows(&grid, &bw, earth, &even, &poleward)
+                .iter()
+                .all(|&x| x == Gf::ZERO)
+        );
+        let m = eddy_momentum_rows(&grid, &bw, earth, &tz, &poleward);
+        let row = |lat: f64| ((lat + 90.0) * grid.rows as f64 / 180.0) as usize;
+        assert!(
+            m[row(47.5)] > Gf::ZERO,
+            "westerly at 47.5°: {}",
+            m[row(47.5)].to_f64()
+        );
+        assert!(
+            m[row(17.5)] < Gf::ZERO,
+            "easterly at 17.5°: {}",
+            m[row(17.5)].to_f64()
+        );
+        let (north, south) = (m[row(47.5)].to_f64(), m[row(-47.5)].to_f64());
+        assert!(
+            (north - south).abs() < 1.0e-9 * north.abs(),
+            "{north} {south}"
+        );
+        // A warm pole: the heat runs toward the equator, down its own gradient, under an easterly shear.
+        let warm_pole: Vec<Gf> = grid
+            .sin_lat
+            .iter()
+            .map(|&s| Gf::from_f64(220.0) + Gf::from_f64(80.0) * s * s)
+            .collect();
+        let equatorward: Vec<Gf> = poleward.iter().map(|&f| -f).collect();
+        let w = eddy_momentum_rows(&grid, &bw, earth, &warm_pole, &equatorward);
+        assert!(
+            w[row(47.5)] < Gf::ZERO,
+            "easterly under a warm pole: {}",
+            w[row(47.5)].to_f64()
         );
     }
 }

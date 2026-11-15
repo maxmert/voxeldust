@@ -4778,3 +4778,325 @@ law cuts rock), never the hillslope soil law's; (2) the closure from the 128 m l
 remaining rock (crags, shoulders), with the 128 m level's own fields; (3) if a far pixel's error stays within one display level,
 THE 128 m LEVEL DECIDES each cell's amount and the 16 m level only places it (its mean kept): every coarser rung the fold of the
 finer by construction (B227).
+
+## B229 — CURE BOTH 16 m DEFECTS, THEN MEASURE THE CLOSURE AGAIN (2026-11-11)
+
+B228 measured: the 128 m level cannot decide the rock's amount within one display level (the best closure 10 % of the variance;
+57 % of 8 km nodes past one level). Two defects of the 16 m ground found beside it: (1) THE PROVINCE'S STRAIGHT-EDGED STEP — each
+16 m point reads its rock (erodibility, the hard beds' hold, the rock family's envelope) from its own 8 km node's province
+(`fine/l2.rs` `solve_l2_beds`; the 128 m solve the same for erodibility, `fine/l1.rs`), so where shelf meets basement the slopes,
+the share past S_c and the rock step along the node's straight edge, in the heights themselves (168007|168008: past S_c 6.6–7.2 %
+→ 17.8–18.8 %); (2) THE 16 m SOLVE DOES NOT CONVERGE — every tile at 168007 stopped at the 180-pass bound, two neighbours' solves of
+the same overlap 5.5–25 m RMS apart (B97's "stops by convergence" does not hold). With the node offsets removed the closure still
+fails (47 % of nodes past one level). **The owner: "Cure both 16 m defects, then re-measure"** — (1) THE OUTCROP RULE (C14, B222's
+structure laws): each point's rock from the structure at its own place, the contacts following the ground, never the lattice — with
+the world move that brings the accommodation laws into the game; (2) the 16 m solve's non-convergence found and cured by law; then
+the closure measured again and the far view decided on its numbers.
+
+## B230 — THE FOREST FLOOR BY ITS LAWS; THE LITTER SCANS; THE FLOWERS' LAW RESEARCHED (2026-11-11)
+
+The ground-kinds study (`docs/investigation/2026-11-11/ground_kinds_by_law.md`): under trees the crowns' green share `f` is drawn
+as a ground kind (a broad-leaved floor drawn with grass scans; the conifers' `forest_leaves_02` a mossy broad-leaved floor); the
+litter is a closed law set on held fields (leaf area from `f` by Beer's law with Cai's k 0.5, input over the leaf's lifespan,
+decay by Meentemeyer 1978 from the actual evapotranspiration, Olson 1963's steady mass, Gregory 1982's random-overlap cover);
+moss and lichen, herbs, forbs/flowers have no closed share law on held fields yet. **The owner:** (1) "Accept" — the crowns' share
+no longer a drawn kind; THE FLOOR BY ITS LAWS, the litter after a bench, moss and lichen researched beside the build; (2) "Accept"
+— THE CC0 LITTER SCANS IMPORTED (Poly Haven `forest_leaves_03`, `leaves_forest_ground`, `dry_decay_leaves`; the needle litter
+`forrest_ground_03`, `forrest_sand_01` already in the asset folder), the grass scans dropped from the broad-leaved floor and
+`forest_leaves_02` from the conifers', the kinds with no scan anywhere (feather-moss carpet, lichen mat, tundra mat, flowering
+meadow, crusts) on the buy list; (3) "Research a law now" — THE MEADOW'S FORBS AND FLOWERS: a placing law researched now.
+
+## B231 — THE 16 m SOLVE: THE CONTACT RULE, AND THE BORDERS' CURE DESIGNED (2026-11-11)
+
+The 16 m non-convergence read (`fine_converge` bench): a limit cycle where a softer bed lies over a harder one (each point's bed
+read at its own last height has no fixed point; B202/B206) and a slow drift of B97's own form past the 180-pass bound. The
+contact rule (each point's bed read at the height its own form gives it, walking up from its receiver's bed; a point whose bed's
+form falls under the bed's base stands at the contact) ends the cycle; with a bound high enough for the settle law every tile
+settles (53–144 s a tile, today 36–51 s at the bound) — but settled neighbours agree less where they overlap (15.3 → 19.5 m RMS):
+each tile settles on its own drainage, picked by its rim. **The owner: "Contact rule + design the border cure"** — THE CONTACT
+RULE adopted with a bound high enough for the settle law to end the passes (a guarantee of an end, never a law); A CURE SO
+NEIGHBOURING TILES SHARE ONE DRAINAGE AT THEIR BORDERS designed before the build. The world move's nine questions: "Discuss first"
+— one by one.
+
+## B232 — THE WORLD MOVE'S NINE QUESTIONS; THE LITTER'S OWN COLOUR (2026-11-11)
+
+The world-move design (`docs/investigation/2026-11-11/world_move_outcrop_design.md`), discussed one by one. **The owner:**
+(Q1, after asking "Random you mean it will be different for different users? Then no" — told every option gives every player the
+same ground, the difference being a law against a seeded pick per bed) "Full column, yes on measured size" — SL6 YES ON ITS
+MEASURED SIZE: each 8 km node's STRATIGRAPHIC COLUMN (the cover's base, each preserved package's top, age, setting and sand share,
+the fold bit) goes from the planet's shard to clients inside `ArtifactTile`, coded, no new arm, once slice S0 has measured it;
+(Q2) "Zero" — no inherited cover; (Q3) BEDS BY THE PUBLISHED THICKNESS LAWS inside each package (the mean thicknesses named Earth
+calibrations), their own look in S4; (Q4) the fold's strike DERIVED and its error measured in S0, the boundary distance shipped
+only if the derivation draws stepped axes; (Q5) the macro erodibility from the exposed rock BENCHED IN S1, adopted only if the gate
+passes; (Q6) CARBONATE PRODUCTION RESEARCHED beside S0, joining the move only if benched in time; (Q7) GRANITE for the continental
+basement for now; (Q8) only laws benched and passing by S1 join, named in GENERATOR 30's entry; (Q9) THE CONVERGENCE GATE before the
+move. THE LITTER (B230's import): "Measured litter colour, own kind" — LITTER ITS OWN GROUND KIND (broad-leaf and needle), its law
+colour from measured litter/dry-leaf spectra folded as the other law colours; "Import it too" — the third broad-leaf litter scan
+(`leaves_forest_ground`) imported as a layer as well.
+
+## B233 — NO SEAMS, NO STRAIGHT LINES BETWEEN KINDS OF TERRAIN, AT EVERY RUNG (2026-11-11)
+
+**The owner: "Remember, that we need very believable visuals, that means no seams, no strait lines between different kinds of the
+terrain. On all rungs."** — BINDING ON EVERY CHANGE (it restates W16/B81/B227 for the ground's kinds): every boundary between
+kinds of terrain (rock and soil, one rock and another, cover and cover, wet and dry, sand and grass, a province or a bed contact)
+follows the ground's own fields, never a lattice, a tile, a node or a chunk edge; no seam where tiles, nodes or rungs meet; at
+every rung from orbit to the walker's eye. Each change is judged by renders at several heights inspected for straight edges and
+seams before it is offered; a straight line found is a defect, cured before the step closes.
+
+## B234 — FLOWERS OUT UNTIL A LAW; THE BLOOM SEASON MAPPED; A FIRST-HAND READING (2026-11-11)
+
+The meadow flowers' study (`docs/investigation/2026-11-11/meadow_flowers_sources.md`): a drawn petal share is the forb share of
+the cover (no law on held fields) × the share in bloom that season (thermal time over a base temperature with B221's water
+season — partly lawful, its bloom curve needing a named species pool's spread) × the petal cover of a blooming forb (measured site
+by site, no general relation); no top-down flowering-meadow scan in any source. **The owner: "Accept"** — NO FLOWERS DRAWN NOW (no
+mimicry); THE BLOOM SEASON BENCHED AS MAPS (it gives the grass's green and dormant seasons too); A FIRST-HAND READING STUDY of
+whether the three factors close on the held fields; flowers later as PLANT MODELS with the vegetation step; no meadow scan bought.
+
+## B235 — CARBONATE: THE FACTORY MAP FIRST (2026-11-11)
+
+The carbonate study (`docs/investigation/2026-11-11/carbonate_production_sources.md`): only the tropical factory has a published
+production law (Bosscher & Schlager 1992, light-limited, its constants second-hand), which at a pass's length becomes a keep-up
+law (a shelf shallower than its keep-up depth fills to the sea's level); its window by Laugié et al. 2019's thresholds (yearly
+minimum SST ≥ 18 °C); the home planet's coasts likely too cool (cool-water only, no production–depth law until law 4's waves);
+no published law for the rivers' mud suppressing it; every factory biological (the life word). **The owner: "Accept"** — A FACTORY
+MAP from the stored climate first (where the seas allow each factory); the reef keep-up law benched at both ends of its published
+light constant only if warm seas exist (two home solves, one at a time); the cool-water factory waits for law 4's wave term;
+carbonate joins GENERATOR 30 only if benched and through the gate by S1.
+
+## B236 — GET EVERY LAW A BELIEVABLE, NEAR-REALISTIC VIEW NEEDS (2026-11-11)
+
+Asked why the world must move again and whether every law is in hand, the owner was told: the world records one province a node, so
+the rock steps on the lattice, the beds are uniform stripes and regions are one colour; the cure is each place's rock history
+(the stratigraphic column), which only the 8 km solve can compute — a generator change, every world solved again; and the laws
+are NOT all in hand (a sea level that changes over the ages — Earth's platforms covered in its high stands, the home planet's 69 %
+bare basement; cool-water carbonate and law 4's waves; moss, lichen, herbs, flowers; the basement's variety; the far view's
+rock amount). **The owner: "Please proceed with getting all you need to make a believable and close to realistic view"** —
+EVERY GAP RESEARCHED NOW, beside S0, so the laws benched in time join the one world move (B232 Q8): the SEA LEVEL OVER THE AGES
+(eustasy by law), the STORM WAVES law 4 and the cool-water carbonate need, MOSS AND LICHEN's share laws, THE BASEMENT'S VARIETY
+(gneiss, plutons, foliation; its scans on the buy list); each by published laws with named calibrations, judged by renders, under
+B233 (no seams, no straight lines between kinds, at every rung).
+
+## B237 — THE STORM WAVES FOR LAW 4; THE WIND'S RESEARCH RESUMED (2026-11-11)
+
+The storm-waves study (`docs/investigation/2026-11-11/storm_waves_sources.md`): the wave growth (CEM/JONSWAP fetch and duration,
+the Pierson–Moskowitz limit) closes on held fields (the season wind per cell, a fetch walked over the solve's own ocean, g); law 4's
+wave diffusivity is the time mean `Ri_c²<u_b³>/(c_d·s·g)` over the whole wave climate (no `f_w`, no design storm), set by the wind
+distribution's tail, its spread from the 16 seasons' winds and the storm belts (Monahan 2005); the shelf break and the cool-water
+carbonate's top come out of law 4; FOUND: `solve::coast_band` scales the storm height by the air's density, which changes the
+growth, not the developed height (Lorenz & Hayes 2012). The home planet's stored winds are calm (median 2.3 m/s against ExoPlaSim's
+~6.0): its waves reach ~45 m at most. **The owner: "Accept all eight"** — the wave term built on the bench as recommended (the
+storm laws moved into the generator, shared by the solve and the weather; `coast_band` retired; swell, tides, tropical cyclones
+registered); **"Resume the wind research"** — B111–B113's parked research (the trades' mixing, the storm belts' closure) RESUMED
+beside the other work, read-only study and bench, so the waves, the shelves and the drawn sea can be believable.
+
+## B238 — THE PLATES' BOUNDARIES BY LAW (2026-11-11)
+
+The plate-boundary study (`docs/investigation/2026-11-11/plate_boundary_shape_sources.md`): every boundary is a site pair's
+bisector (a great-circle arc) with one kind and one rate along its length; `boundary_of` measures to the second-nearest site's
+bisector, not always the cell's nearest edge (the rectangular notch from each triple junction, seen from orbit); laws found: rigid
+rotations about Euler poles (Morgan 1968), the ridge–transform orthogonality (Lachenbruch & Thompson 1972), Sandwell 1986's
+transform spacing W/v ≈ 6.28 Myr, no transforms on ultraslow ridges (Dick et al. 2003), oblique rifting as the rule (Brune 2018);
+no closed law for trench arcs; coasts fractal below ~50 km as the relief's contours (Kondev & Henley: D 1.23 on the game's own
+spectrum). **The owner: "Accept"** — G1 each drift read as a rotation (ω = s × v) so a boundary changes kind along its length; G2 the
+distance to the nearest real Voronoi edge (the notch cured in any case); G3 the kind read continuously (`TRANSFORM_SHARE`'s yes/no
+retires); G4 the ridge–transform staircase at Sandwell's spacing (the rate read at source first), inherited by rifted coasts as
+promontories and embayments; G5 the arcs a MARKED interim from Earth's measured radii after reading the full texts; NO NOISE WARP;
+second-order rift segments not now; it joins GENERATOR 30 only if benched by S1.
+
+## B239 — THE 16 m BORDERS BY BASINS; TIER 1 MOSS; THE BASEMENT BY FORMER DEPTH; THE SEA LEVEL'S LAWFUL PARTS (2026-11-11)
+
+The border-cure bench (`docs/investigation/2026-11-11/fine_border_cure.md`): the straight-edged steps at 16 m tile borders are the
+PROVINCE's (cured by the world move's per-point rock, S3); the drainage's seam lies along the stitch's cut (2.25–3.71 m RMS, a
+wandering line), unmoved by four candidate cures — the basin decomposition (e) recommended. **The owner, four "Accept":** (1) THE
+BASIN DECOMPOSITION benched after the world move's per-point rock (the 16 m tiles solved again once), a basin cut at the 3×3 block's
+edge (B85 kept), the contact rule's slower settling accepted, a faster numerical path benched beside; (2) TIER 1 MOSS benched now
+(feather moss under conifers where the litter leaves room and the floor's light passes the moss's compensation; Jean et al. 2019),
+a wet-day law researched for lichens and the tundra's split, the moss/lichen scans on the buy list; (3) THE BASEMENT'S GRADE BY ITS
+FORMER DEPTH `B − h` (S0's column base) with a named geotherm, the drawing first (each keeping its family's strength, the world not
+moved for it), the colours measured when the spectral library allows, the scans bought after a foliation shader trial;
+(4) THE SEA LEVEL: R1 the land's and the bare platforms' height over the running sea printed on S0's run; R2 the solve's own ice
+taken out of the sea (glacio-eustasy, one home solve); R3 no ridge-volume history (no law from a body's facts); R4 law 1's
+stretching of crust without widening the continents investigated (a possible +0.5 km sea).
+
+## B240 — THE WIND'S STEP W-A (2026-11-11)
+
+The resumed wind research (`docs/investigation/2026-11-11/wind_research_resumed.md`): the chain's wind law is right; the cells'
+mass flux feeding it is 15–35× too weak at the home planet's solstices (the cross-equatorial energy F, the gross moist stability,
+Siler's Gaussian share — Earth fits that break at 55°). **The owner: "Accept"** — W-A on the one-layer chain, no world change: the
+eddies' transport by Lapeyre & Held (one named Earth calibration), the cells taking the rest `w = 1 − F_e/F` (Siler's Gaussian
+retires), the storm belts shaped by the eddies' own transport, winds compared at 10 m, the readings (ExoPlaSim's home run,
+NCEP/GPCP, the aquaplanet) rebuilt first; W-B (the magnitude: the two-layer winds inside the step) only after a performance bound;
+THE WORLD MOVE DOES NOT WAIT FOR THE WIND — W-A joins it only if it passes in time.
+
+## B241 — THE ECOTONES BY EACH CELL'S OWN CLIMATE AND WATER (2026-11-11)
+
+The ecotone study (`docs/investigation/2026-11-11/ecotone_sources.md`): the floor's step is BIOME1's discrete gate; the mountains'
+speckle is each 8 km node's class read at one height (one kelvin of the rows' byte ≈ 154 m); the rows' temperature is a closed
+formula of latitude and height both hosts can evaluate at each 16 m cell; real models keep the limits hard (LPJ-GUESS: the 30-year
+mean; their gradual edges are cover dynamics, a state no seed function holds); a width needs the climate's year-to-year spread
+(not held). **The owner: "Accept"** — (1) THE CLIMATE AT EACH 16 m CELL'S OWN HEIGHT, BIOME1 and TREELIM per cell (the class change
+follows the slope's contour; no new data); (2) EACH CELL'S SOIL WATER from its own bucket at its soil depth (BIOME1's own α; a
+per-node table; the vegetation map moves planet-wide); (3) TWO EDGES BENCHED SIDE BY SIDE — as sharp as the law gives against a
+width from the years' spread as named Earth calibrations (both read at source first); (4) the slope's aspect after (a sunlight
+term in the evaporation law); Earth's forest–grass fits as checks only; the krummholz band registered.
+
+## B242 — THE WIND'S ROBUST CLOSURE ON THE BENCH (2026-11-11)
+
+W-A (Lapeyre & Held's eq. 15 on Stone's ξ) failed its gate: the chain's middle latitudes stand at ξ ≈ 1, where the thresholded
+diffusivity jumps from nought to β⁻²-large (home's trade halves backwards, Earth 10.9 m/s against NCEP's 4.06, the home pole row
+448 m/s, straight zonal calm lines). **The owner: "Bench the robust form"** — Lapeyre & Held's eq. 11 (`D ∝ β^{-4/5}·ε^{3/5}`)
+with the eddies' energy production ε BY LAW (the heat engine's entropy budget, Barry, Craig & Thuburn 2002, or the form that
+closes on the one-layer chain), one named Earth calibration, behind the bench switch, the game's climate byte-identical; the same
+gate on home, Earth and the aquaplanet (wind study §4.1), the maps checked for straight lines (B233). If ε does not close lawfully
+on the one-layer chain, the bench reports it rather than inventing a form.
+
+## B243 — THE WIND: THE BELTS BY THE EDDIES' MOMENTUM FLUX, THE CELLS' INPUTS BY LAW (2026-11-11)
+
+B242's robust form benched (`wind_research_resumed.md` §8): smooth (no runaway, no straight calm row in Earth's year map) but it
+FAILS — the westerly stress placed by the eddies' heat flux lands in the winter trades and cancels them (the halves backwards on all
+three bodies), Earth's median +22 %, the home planet's ψ ~10× under ExoPlaSim's, the home settle 14 calls. **The owner: "Two more
+laws on bench"** — (1) eq. 11's diffusivity KEPT; the belts' surface stress by the eddies' MOMENTUM-flux convergence (Green 1970,
+White 1977, Stone & Yao 1987; §4.1 item 3), gated first on Earth's and the aquaplanet's halves; (2) the cells' two Earth-fitted
+inputs (§4.1 item 5: the 1.06 and the lower tenth) by their lawful forms, alone and together, for the home planet's weak cell;
+bench only, the game's climate byte-identical, pictures with the numbers; the world move does not wait.
+
+## B244 — THE WIND: W-B'S PERFORMANCE DESIGN (2026-11-11)
+
+B243's two laws benched (`wind_research_resumed.md` §9): NEITHER CLOSES on the one-layer chain — the belts by the eddies' momentum
+flux push mostly EASTERLY (the chain subcritical equatorward of ~50°: the aquaplanet loses every westerly, Earth's median 18.9 m/s
+and 30 calls unconverged, home unchanged); the QE upper branch leaves ψ undefined on 34 of home's 90 rows (not built); the lower
+branch as deep as the mixed layer moves the winds by hundredths and never ψ (home 0.23 × 10¹¹ kg/s against ExoPlaSim's 3.7–6.0).
+Every lawful one-layer reading has stopped (W-A, §8, (1), (2a)): the belts' shape and the cells' strength are both set by the
+VERTICAL structure. **The owner: "W-B speed design (Recommended)"** — W-B's PERFORMANCE DESIGN NOW, DOCUMENTS ONLY, NO CODE, beside
+S0 (wind study Q6): the two-layer climate with the winds solved inside its step (§4.2; B167–B173's bench), its bound a two-layer
+call within 4× today's; if no design meets it W-B stays parked and today's chain stands; THE WORLD MOVE DOES NOT WAIT (B240).
+
+## B245 — W-B'S STEP 1, THE GO/NO-GO (2026-11-11)
+
+W-B's performance design (`docs/investigation/2026-11-11/wind_wb_performance_design.md`): MEASURED on the parked bench — a
+two-layer year ~4 s against ~0.3 s; the hour was the LOOP (the winds a call behind the evaporation, the year never periodic, calls
+of 6–400 years to the 30-call bound; held winds settle in 5 calls); the route — the wind–evaporation–heating loop solved INSIDE the
+step on the 90 rows (Newton on the row winds, the full 2-D step corrected once or twice, Brandt's two-grid), then numerics only
+(parallel solvers with sums in row order, a coarse correction, two WTG solves for three, warm starts, Anderson on the year); the
+estimate 34–75 s a cold aquaplanet chain against the 70 s bound; THE RISK a physical evaporation–wind mode (Neelin, Held & Cook
+1987). **The owner: "Step 1 now, all recs (Recommended)"** — STEP 1 NOW on today's slow code (the aquaplanet and Earth's charter,
+no home-planet solve while S0 runs): GO if the in-step solve averages ≤ 3 full 2-D solves, the year is periodic and the settle gate
+passes; the design's seven recommendations ACCEPTED (the yardsticks each on a quiet machine; step 1 before any speed work; the
+row-level two-grid with plain Anderson only as a first measurement; a physical mode → the damping law nature uses researched
+first, NO GATE CHANGE without the owner's word; 64 → 32 steps only if both agree; parallel solvers the same bytes on any core
+count; the later physics stages wait for go); bench only, the game's climate byte-identical, pictures with the numbers; NO-GO →
+W-B parked, today's chain stands; the world move does not wait.
+
+## B246 — JUDGED BY FINAL VIEWS; THE STRIPES AND THE FAR VIEW'S STRAIGHT DIVISIONS FIRST (2026-11-12)
+
+The owner on the bench reports' maps: **"It's impossible for me to judge by graphics and maps. I need proper final views to
+judge."** — every visual question comes as renders in the game's own textured drawing (several heights, the same pose and light,
+today beside the change); maps and charts only as support. The ecotones carried into the client behind bench switches
+(`crates/client/src/ecotone.rs`, `VD_BENCH_ECOTONE*`) and rendered: the per-cell soil and cover help the mountains, the plain
+reads as a crest-by-crest ripple, nothing believable yet. **The owner: "Agree with not believable - stripes not good. Top view
+has strait divisions between areas" → "Continue"** — THE ROCK BEDS' HORIZONTAL STRIPES and THE FAR VIEW'S STRAIGHT DIVISIONS
+(the fine tiles' rectangles, the province's and the plates' straight edges) CURED FIRST, by law (B226 items 1–2, B233), each judged
+by renders at the same stands before and after; the ecotones wait behind their switches.
+
+## B247 — THE DRAWING'S CURE INTO THE GAME; THE GROUND'S CURE ON FAIR RENDERS; THE FAR SHARES BUILT (2026-11-12)
+
+B246's renders (`docs/investigation/2026-11-12/stripes_and_far_divisions.md`; the owner's page, section "Rock stripes and
+straight lines from orbit") showed four causes: the drawn 138 m beds at fixed radii on every province (S1), the ledges the fine
+solves erode from the same beds (S2), the client's row-tile square with today's paint outside it (D2), the solved/unsolved far
+pieces (D3), and the plates' great-circle edges (D4). Three answers, each the recommended one:
+1. **"Into the game now"** — THE DRAWING HALF OF THE STRUCTURE INTERIM IS THE GAME'S DEFAULT: a basement province drawn as one
+   massive rock (the shield granite, the rift basalt), a layered province without beds at fixed radii; the bench switch for the
+   drawing retires; no new data, no frame cost; the fine solves (the ground half) unchanged.
+2. **"Fair renders first"** — THE GROUND HALF (each basement point eroded as one rock, a layered province as its stack's harmonic
+   mean) is NOT adopted yet: rendered again at the SAME absolute camera poses as today's (the capture holds the eye over the drawn
+   ground, and the ground moved 117–123 m), and the faint evenly spaced horizontal lines on its planar faces traced to their cause
+   (the rung handovers' rings or the rock envelope's straight-segment kinks) and cured by law; then the owner's look. Bench only, on
+   a copy-on-write clone of the store.
+3. **"Build it now"** — THE FAR SHARES (B178 Q5, SL6 already given) BUILT: the planet's shard folds every node into the far
+   pyramid once per world version and ships it on an existing bulk arm; the client draws every far texel from it (no texel on
+   today's paint, no row-tile square); before/after renders from orbit, 1 000, 300 and 50 km. D3 (the advance calculation's
+   completion) and D4 (B238 with generator 30) stay in their places.
+
+## B248 — TODAY'S GROUND STAYS; THE CAP-ROCK BENCH RETIRES WITH THE WORLD MOVE; THE REFERENCES AT THE NEXT PICTURE GATE (2026-11-12)
+
+B247's results: the drawing half is the game's default (the basement drawn as one rock, no bed at a fixed radius; the rock law
+`vd_terrain::substance::bare_rock` in the one generator; no pin moves); the far shares are built (the shard's fold on the coast
+stream, `docs/investigation/2026-11-12/far_shares_build.md`); the ground half rendered at fixed absolute poses
+(`stripes_and_far_divisions.md` §5) is PLAINER than today's ground at every mountain stand (long uniform faces at the threshold
+slope, no crags, spurs or rock bands), and its faint horizontal lines are THE CAP-ROCK BENCH (`vd_recipe::terrace`, B202's
+retirement never built; fixed on the ground, on the bed contacts, absent from the stored tiles, gone with
+`VD_BENCH_CAP_ROCK_OFF=1`). Three answers, each the recommended one:
+1. **"Keep today's ground"** — THE GROUND HALF STAYS ON THE BENCH (`VD_BENCH_STRUCTURE_GROUND`); the ledges' cure is the world
+   move's stratigraphic column (a layered province eroded by its real units, the basement by its own strength).
+2. **"With the world move"** — THE CAP-ROCK BENCH RETIRES WITH GENERATOR 30 (its golden tables — `golden_home.txt` 268 of 4 374
+   lines, `golden_home_mesh.txt` 238 of 1 458 surface rows — re-recorded with that move; D-TERRAIN-14).
+3. **"At the next picture check"** — the frozen references re-frozen on the drawing fix at the next picture gate (with the world
+   move; B71), no gate run now.
+The cell pass's veneer band (7–46 m deep, the four rocks by 138 m bed, the same bytes on both hosts, not drawn) stays until the
+volume step (B99 step 4) replaces it (D-TERRAIN-18).
+
+## B249 — S0's CURES ACCEPTED: THE FORMATIONS, THE SEA'S LEVEL BOUNDS THE MARINE FILL (2026-11-13)
+
+S0's faults cured on the bench (`docs/investigation/2026-11-12/s0_column_faults.md`): the 570 km columns were two bookkeeping
+defects in law 4 (a stale ledger the sink and the taking-back read; no bound at the sea's level — river mouths in blocks with few
+wet neighbours raised sea nodes by up to 665 km, the peak law spreading them as one-node walls at the relief cap); the cures —
+every law reads the cover that stands, and marine rock fills only the room under the sea's level, the rest moving on ring by ring
+(Kenyon & Turcotte's delta top); the cover now 9.8 km at most, 0.70 formations a node, 72 MB raw / 22–30 MB coded planet-wide;
+the land 29.3 % of the globe (S0 34.4 %), the highest land 4.5 km, the sea +75 m over the history. The owner: **"Accept all five
+(Recommended)"**:
+1. THE PACKAGE IS A FORMATION (one depositional system's conformable succession, split where the system changes, the fold bit
+   differs, or an unconformity cut a whole formation away); the setting as FIELDS (sand share, evaporite share), 7 bytes a formation.
+2. THE SL6 SIZE STANDS AS RULED (B232 Q1); the coder chosen in S2.
+3. THE SYSTEMS INTERFINGER unit by unit (land, marine, talus), no line where they meet — benched first in S2/S4.
+4. RENDER STANDS CHOSEN BY RULE THAT HOLD COVER (the thickest land cover, the most formations a node, an evaporite basin, a shelf
+   coast) beside the eight mountain stands (bare by law).
+5. LAW 4's CURES INTO S1 after the graded front is benched (the sea-level ring fill leaves 1.4 % of the globe as flat platforms
+   within a metre of the sea: law 4's own diffusion grades the front under the sea, the rivers the delta top over it).
+Found on the way: the solve copy's control (`the_control_is_the_games_own_solve`) FAILS ON THE ARTIFACT DIGEST AT THE COMMITTED
+TREE TOO (`78714e5`: the climate part; ground, water, receivers, discharge, facies and report match) — not the uncommitted wind
+bench code; its cause owed before the copy's readings stand for the world move.
+
+## B250 — THE ROCK GOES WHERE ITS WATER GOES; THEN THE GRADED FRONT AGAIN; THEN LAW 4 WITH THE STORM WAVES (2026-11-13)
+
+The graded front (B249 item 5) benched: its marine half holds (the sea's level as law 4's obstacle, ~1 000 blocks held a pass,
+rock conserved); its topset half REFUSED — 23–39 % of the rock reaching the sea from pass 176 arrives at mouths with over a
+hundredth of rock to water by volume (6–16 % over a tenth; Earth's mean ~2 × 10⁻⁴), whose graded slopes (0.2–0.6) stand fans
+20–87 km tall. THE CAUSE is upstream in the game's walk (`MacroSolve::deposit_basins`, `pass_on`; B51/B54/B56): a full closed
+body passes its rest over a saddle its evaporating water never crosses; S0's ring fill hid it (the 1.4 % of the globe within a
+metre of the sea). The copy's control CURED (the copy kept no lakes' record, B121). Two answers, each the recommended one:
+1. **"Fix the rock's path first"** — A CLOSED BODY'S ROCK GOES ONLY WHERE ITS WATER GOES: a body whose water evaporates keeps
+   its rock (its fill rising over the saddle); benched in the copy (one home solve), the mouths' rock against their water read
+   after it; then the graded front benched again (one home solve); law 4 joins S1 when the delta top stands. The ring fill stays
+   the copy's default until then; the graded front behind `ACCOMMODATION_GRADED_FRONT`.
+2. **"Add storm waves after"** — law 4 benched with the storm waves' diffusivity (B237's wave climate over the whole wind
+   distribution) after item 1, so a shelf stands at its wave base.
+Defaults taken: the wet cross-section coupling stays with the graded front; the cover stands' RULE is the pin (re-read on the
+world move's run).
+
+## B251 — BASIN INTEGRATION: A CLOSED BODY FILLED TO ITS SPILL PASSES ITS WATER WITH ITS ROCK (2026-11-13)
+
+B250 item 1 benched and REFUSED (`substance_bench … keep`, `ACCOMMODATION_ROCK_WITH_WATER`): a full closed body keeping its rest
+on its own nodes stacked it — from pass 176 the old interiors' erosion drained into small bodies at millions of km³ a pass,
+nodes raised over a kilometre 114 282 times in passes 176–179, single nodes to 857 and 1 507 km, walls at the relief cap; the
+mouths' high loads only thinned (over a hundredth of rock to water 9–21 %, against 22–39 %). B250 item 2 not run (its
+condition unmet). The owner: **"Basin integration (Recommended)"** — a closed body whose hollow stands full of rock to its spill
+holds no lake to hand its water to the air, so ITS WATER CROSSES THE SPILL WITH ITS ROCK (basin integration by overfilling): the
+budget treats such a body as open, the river below carries its water with its load. Benched in the copy first (the game's walk
+and budget untouched); a change to the water's routing, so it joins the world move (generator 30) if benched. Then the graded
+front (B250 item 2) and law 4 with the storm waves (item 3, running) as ruled.
+
+## B252 — THE PLAN STANDS (2026-11-14)
+
+Asked whether the planet's laws are near their end (the owner: "You are working on the planet formation laws for several months
+and we are still quite far from believable and beautiful results. Are we close to the finalisation of it? We haven't built the
+game itself yet."), told plainly: no — the world move (generator 30) has its slices S1–S6 left, ~5–8 weeks by its own design's
+ESTIMATE (`docs/investigation/2026-11-11/world_move_outcrop_design.md` §7), and B215's queue follows it; the game's own systems
+(P5–P11) are not begun and the parallel game track (B105, deferred by B215) was never opened; the work's estimates have run long
+and two rulings (B250, B251) answered a fault in the bench's own book. The recommendation was to park generator 30 after the
+graded front's verdict and build the game's foundation (the one volume, the edit system, standing and collision) on today's
+ground, the look a side track. The owner: **"Please continue with initial plan. I afraid the more deviations from it will hurt
+more"** —
+1. THE ORDER STANDS: the graded front's verdict → law 4 with the storm waves (B250 item 3) → the world move's S1–S6 (generator 30,
+   B232's answers) → its window look → B215's order (the detailed assets, the bench's ground made the game's, the water's own
+   volume, the surface point laws, the clouds' cover and weather, the waves' height, the 4 m level, the far view's polish).
+2. No re-ordering is proposed again unless a measured cause breaks the plan; the parallel game track stays as B215 left it.

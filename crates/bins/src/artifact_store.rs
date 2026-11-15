@@ -146,6 +146,25 @@ pub fn read_sea_wind(store: &dyn Store, digest: [u64; 2]) -> Option<SeaWind> {
     SeaWind::from_bytes(&bytes)
 }
 
+/// ★ THE FAR SHARES BESIDE THE WORLD (ruling B247 item 3): the generator's record (`vd_terrain::far_shares`), written
+/// (staged; the caller commits) under the artifact's digest.
+pub fn write_far_shares(store: &mut dyn Store, digest: [u64; 2], record: &[u8]) {
+    store.put(
+        &vd_sim::stub::built_store::far_shares_key(digest),
+        &record.to_vec().into(),
+    );
+}
+
+/// ★ The far shares the store holds for the artifact of `digest` when they were folded from `input` (the input word the
+/// shard computes now, `vd_terrain::far_shares::input_of`): `None` with no row, a row of another version or another
+/// digest, or one folded from other inputs — the shard folds the world again.
+#[must_use]
+pub fn read_far_shares(store: &dyn Store, digest: [u64; 2], input: u64) -> Option<Vec<u8>> {
+    let bytes = store.get(&vd_sim::stub::built_store::far_shares_key(digest))?;
+    let head = vd_terrain::far_shares::FarShares::head_of(&bytes)?;
+    (head == (vd_terrain::far_shares::FAR_SHARES_VERSION, digest, input)).then(|| bytes.to_vec())
+}
+
 /// The head an artifact writes, under `world_tag`.
 #[must_use]
 pub fn head_of(artifact: &Artifact, world_tag: u64) -> ArtifactHead {

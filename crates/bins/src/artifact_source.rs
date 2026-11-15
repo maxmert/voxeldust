@@ -11,6 +11,10 @@
 //!   the sim pages through — the far view stands first, then the sea's sheet reads which node is sea.
 //!   The pyramid's parts still ship their heights alone (ruling B22: the lakes' water words return
 //!   with the water map, slice W2);
+//! - ★ THE FAR SHARES AFTER THE MASK (ruling B247 item 3; B178 Q5's data, SL6 yes): the coast stream is the far view's
+//!   ground words — each node's side, then the fold of every node's ground by level (`vd_terrain::far_shares`) — so the
+//!   far record starts on a part of its own after the mask's last part and the head's coast count covers both: one arm
+//!   every body with ground ships, the gateway's cache unchanged (it reads no coast part);
 //! - the TILES under a direction: the face and the macro cell the direction falls in through the
 //!   bend's inverse, then every tile whose rows lie within the radius on that face (a stated
 //!   limit: tiles across a cube edge from the occupant are owed — the next face's tiles arrive as
@@ -74,6 +78,9 @@ pub struct ArtifactTiles {
     /// ★ THE SEA'S WIND's record (ruling B109), the generator's own bytes, shipped after the coast's parts; empty where
     /// the world has none.
     wind: Vec<u8>,
+    /// ★ THE FAR SHARES' record (ruling B247 item 3), the generator's own bytes, shipped as the coast stream's last parts;
+    /// empty where none is folded yet.
+    far: Vec<u8>,
 }
 
 impl ArtifactTiles {
@@ -93,6 +100,7 @@ impl ArtifactTiles {
         top_rung: u8,
         step_m: f64,
         wind: Option<&vd_terrain::sea_wind::SeaWind>,
+        far: Option<&[u8]>,
     ) -> ArtifactTiles {
         let digest = artifact.digest();
         // ★ THE DRAWN GROUND'S RANGE (ruling B55), read once off every row and level: the head states
@@ -116,6 +124,7 @@ impl ArtifactTiles {
             digest,
             parts: std::sync::OnceLock::new(),
             wind: wind.map_or_else(Vec::new, vd_terrain::sea_wind::SeaWind::to_bytes),
+            far: far.map_or_else(Vec::new, <[u8]>::to_vec),
         }
     }
 
@@ -154,8 +163,14 @@ impl ArtifactTiles {
         }
         // ★ THE COAST MASK, AFTER THE PYRAMID (2026-09-22, ruling W10; again 2026-10-17, B106): the same
         // list, so the sim pages through one queue and the gateway caches one arrival order.
+        // ★ AND THE FAR SHARES AFTER THE MASK (ruling B247 item 3), on parts of their own: the mask's cut, then the record's.
         let parts = self.coast_parts();
-        for (part, bits) in self.artifact.coast.chunks(COAST_PART_BYTES).enumerate() {
+        let cuts = self
+            .artifact
+            .coast
+            .chunks(COAST_PART_BYTES)
+            .chain(self.far.chunks(COAST_PART_BYTES));
+        for (part, bits) in cuts.enumerate() {
             out.push(encode(&BulkMsg::ArtifactCoast {
                 realm: self.realm,
                 part: part as u32,
@@ -181,11 +196,12 @@ impl ArtifactTiles {
     pub fn wind_parts(&self) -> u32 {
         self.wind.len().div_ceil(COAST_PART_BYTES) as u32
     }
-    /// How many coast parts this artifact's mask is cut into; ZERO for a body with no mask at all
-    /// (a lattice of no nodes), which no shipped body is.
+    /// How many coast parts this artifact's mask is cut into, and the far shares' record after it (ruling B247 item 3);
+    /// ZERO for a body with no mask at all (a lattice of no nodes), which no shipped body is.
     #[must_use]
     pub fn coast_parts(&self) -> u32 {
-        self.artifact.coast.len().div_ceil(COAST_PART_BYTES) as u32
+        (self.artifact.coast.len().div_ceil(COAST_PART_BYTES)
+            + self.far.len().div_ceil(COAST_PART_BYTES)) as u32
     }
 
     /// The tile that holds macro cell `(i, j)` of a face.
@@ -204,6 +220,7 @@ pub fn artifact_source_of(
     body: &vd_terrain::BodyDefinition,
     artifact: &Arc<Artifact>,
     wind: Option<&vd_terrain::sea_wind::SeaWind>,
+    far: Option<&[u8]>,
 ) -> Option<Box<dyn TileSource>> {
     let lattice = body.macro_lattice()?;
     // ★ THE STEP THE TILE RING IS FLOORED BY (ruling W17), taken once with the source.
@@ -221,6 +238,7 @@ pub fn artifact_source_of(
         top_rung,
         step_m,
         wind,
+        far,
     )))
 }
 
@@ -342,7 +360,8 @@ mod tests {
                 moon.step_bound_m(rung)
                     + vd_terrain::artifact::field_step_m(&moon, &lattice, levels, rung)
             },
-            // The airless moon has no sea's wind (ruling B109).
+            // The airless moon has no sea's wind (ruling B109), and no far shares folded here.
+            None,
             None,
         );
         assert_eq!(source.digest(), artifact.digest());
@@ -418,6 +437,35 @@ mod tests {
                 water_m: Vec::new(),
             }
         );
+        // ★ THE FAR SHARES AFTER THE MASK (ruling B247 item 3): a record of 40 000 bytes rides as two parts of its own
+        // after the mask's one, the head's coast count covering all three; the mask's part is unchanged.
+        let far: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+        let with_far = artifact_source_of(
+            vd_core::pose::RealmId::Planet(moon.seed()),
+            5,
+            &moon,
+            &artifact,
+            None,
+            Some(&far),
+        )
+        .expect("a source");
+        let far_parts = with_far.artifact_parts();
+        assert_eq!(far_parts.len(), 5);
+        let coast = |b: &Bytes| match postcard::from_bytes::<BulkMsg>(b).expect("decodes") {
+            BulkMsg::ArtifactCoast {
+                part, parts, bits, ..
+            } => (part, parts, bits),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(coast(&far_parts[2]), (0, 3, artifact.coast.clone()));
+        let (p3, n3, b3) = coast(&far_parts[3]);
+        let (p4, _, b4) = coast(&far_parts[4]);
+        assert_eq!((p3, n3, p4), (1, 3, 2));
+        assert_eq!([b3, b4].concat(), far);
+        match postcard::from_bytes::<BulkMsg>(&with_far.head()).expect("decodes") {
+            BulkMsg::ArtifactHead { coast_parts, .. } => assert_eq!(coast_parts, 3),
+            other => panic!("{other:?}"),
+        }
         // Under +Z at the face centre (node 34 of 68), 250 km is 31 nodes (8.15 km each): the
         // four tiles of face +Z, the nearest first; 100 km (13 nodes) stays inside tile 0. At
         // 300 km (37 nodes) the reach crosses the face's edges, and the partner faces' first
@@ -436,10 +484,10 @@ mod tests {
         // A small radius near the corner of the face keeps one tile.
         let corner = source.tiles_within([0.0, 0.0, 1.0], 10.0);
         assert_eq!(corner.len(), 1);
-        // ★ THE TILES REACH AS FAR AS THE FINE RUNGS READ (2026-09-20): an occupant 20 km up sees
-        // to a 121 km horizon, one tile; 200 km up the horizon is 426 km and the rung-9 ring's
-        // 445 km bounds nothing, so all four tiles of the face come, and the interest side wins
-        // when it is the larger.
+        // ★ THE TILES REACH AS FAR AS THE FINE RUNGS READ (2026-09-20): the reach is the ground seen
+        // (the eye's horizon and the tallest ground's), bounded by the rung's ask ring, and the ring's
+        // last piece past it; 200 km up the horizon is 426 km and the rung-9 ring's 445 km bounds
+        // nothing, and the interest side wins when it is the larger.
         let r = moon.radius_m();
         // ★ OVER THE GROUND THE ARTIFACT STATES (2026-10-01): the reach reads the eye's height over
         // the rows' own ground under it, the client's ground, never over the radius.
@@ -465,7 +513,25 @@ mod tests {
             source.tiles_under(pole, r + 20_000.0),
             source.tiles_within(pole, reach)
         );
-        assert_eq!(source.tiles_under([0.0, 0.0, 1.0], r + 20_000.0).len(), 1);
+        // ★ 20 km OVER THE RADIUS AT THE POLE (MEASURED 2026-11-13; the line read one tile until then, stale since
+        // 2026-10-18): the pole's ground stands 363.8 km from the centre (9.1 km over the 354.6 km radius), so the eye is
+        // 10.9 km over it; the seen ring is its horizon (89 km) and the tallest ground's (the band's top, 19.3 km: 118 km),
+        // 210 km; the ring's last piece adds one rung-9 chunk's diagonal and two nodes (61 km, 2026-10-18): 271 km, past
+        // the face's edges (the 250 km ring above names the four tiles of +Z alone). So the four tiles of +Z come, the
+        // nearest first, and the partner faces' nearest tiles with them.
+        let low = source.tiles_under(pole, r + 20_000.0);
+        assert!(reach > 250_000.0, "{reach}");
+        assert_eq!(low.len(), 8, "{low:?}");
+        assert_eq!(low[0], (Face::PosZ.index(), 0, 0));
+        for tile in &under {
+            assert!(low.contains(tile), "{tile:?} not in {low:?}");
+        }
+        assert_eq!(
+            low.iter()
+                .filter(|&&(f, _, _)| f == Face::PosZ.index())
+                .count(),
+            4
+        );
         // ★ Past the face's edges the reach names the partner faces' tiles too (2026-09-21): the
         // four tiles of +Z are all there, and the reach is bounded by the ladder's outer edge, so
         // the count is more than four and less than the whole cube.
@@ -508,6 +574,7 @@ mod tests {
             &moon,
             &artifact,
             None,
+            None,
         )
         .expect("a source");
         assert_eq!(installed.head(), source.head());
@@ -519,6 +586,7 @@ mod tests {
                 5,
                 &pebble,
                 &artifact,
+                None,
                 None
             )
             .is_none()

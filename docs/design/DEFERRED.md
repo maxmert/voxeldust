@@ -12985,6 +12985,16 @@ generation alone), so a body solves once per generation on a machine, not once p
   thickness (`refine::BedLaw::hold`, `CliffLaw::of_rock_mass`); the drainage carves the escarpments. The 1 m wall design
   (§R: the face word, the kernel at five doors, the bounds, the SL6 crossing) RETIRED by the ruling; the cap-rock bench
   (`terrace`) retirement and the macro solve's harmonic K (B202, B203) stand.
+- 🟥 **THE CAP-ROCK BENCH IS STILL DRAWN (MEASURED 2026-11-12, ruling B247 item 2; WHEN ruled by B248: WITH GENERATOR 30, the world move, its golden tables re-recorded there):** B202's retirement was never built — the
+  column rule (`vd_recipe::plan::column_height_at`, `column_height_of_axes`, both hosts and the card) still pulls the drawn
+  surface toward every hard bed's top at a fixed radius at rungs 0–4, over the fine ground's own height. On the structure
+  interim's ground half it is the faint, evenly spaced horizontal lines on the planar faces (fixed on the ground, on the bed
+  contacts, absent from the stored 16 m tiles); with `VD_BENCH_CAP_ROCK_OFF=1` (`vd_terrain::body::set_cap_rock_retired_bench`,
+  the strength nought; client and shard) they are gone. WHAT: the retirement built (the terrace's strength nought or the kernel
+  out of the column rule, its bounds and its card words). PRICE (MEASURED, `examples/cap_rock_cost.rs`): the cell table 268 of
+  4 374 lines and the mesh table 238 of 1 458 surface rows move (rungs 0–4), the world identity `HOME_IDENTITY_MEASURED` holds,
+  no stored byte reads the terrace; `GENERATOR_VERSION` by the pin's rule, and a bump makes every store refuse (every realm
+  solved again) — the owner's word owed: now without a bump, now with one, or with generator 30. `docs/investigation/2026-11-12/stripes_and_far_divisions.md` §5.3.
 - 🟧 **THE ROCK MASS IS ONE EARTH CALIBRATION** — Chuckanut's sedimentary envelope (c 150 kPa, φ 21°, 25 kN/m³; Schmidt &
   Montgomery 1995) for every flat-lying hard bed of every body, on the body's own gravity: a NAMED, MARKED interim until a law
   turns a rock's strength into its rock mass's (none found, `cliff_law_sources.md`). WHEN: with the missing rocks' research.
@@ -13245,6 +13255,119 @@ the wave block, its first row named by the frame's pole row) and each texel's tw
   surface" fails there (the cell pass's truncation reads one bed off under it).
 - The desert world's deep-sediment floors stand in one bed (whole basins one rock); its marine provinces on a waterless body
   are B180's registered defect.
+- ★ **B247 item 1 (2026-11-12): THE DRAWING PAINTS NO BED AT A FIXED RADIUS** — the drawing's per-pixel beds RETIRED in the
+  game (`VD_ROCK_BEDS` and the drawing's `VD_BENCH_STRUCTURE` gone): each node's rock is `vd_terrain::substance::bare_rock`
+  (the node law both hosts read) — a basement province its one massive rock (`strata::Province::massive_rock`: the shield
+  granite, the rift basalt), a layered province its stack's quarters; `pack` never sets the bed word's top bit. 🟨 DORMANT:
+  `BedTable`, the band table's bed block and the shaders' `bed_slot`/`bed_rock` stand unreached (no frame cost changed) until
+  the world move's column draws its packages' contacts or they are removed. 🟥 STILL READING THE BEDS: the fine solves (the
+  ground half, `VD_BENCH_STRUCTURE_GROUND=1` on the bench, B247 item 2) and the CELL PASS's veneer band
+  (`vd_recipe::cell::CellCharter::bed_rock` through `chunk::charter_of`'s province rows: a basement column's cells 7–46 m deep
+  still hold the four rocks by 138 m bed) — unchanged because the golden chunk tables (`crates/terrain/tests/golden_home.txt`,
+  the terrain pin) carry every cell's substance and a recipe change asks a `GENERATOR_VERSION` bump (the world tag: every
+  store refused); the cell pass's veneer is slice 8d's, already not the drawn surface (its topsoil is the biome's), and the
+  volume step (B99 step 4) replaces it; the owner's word owed on moving it sooner.
+
+### D-TERRAIN-19 🟨 THE FAR SHARES (ruling B178 Q5's data, built by B247 item 3) — built on the game's path, what is owed (2026-11-12)
+
+Built (`docs/investigation/2026-11-12/far_shares_build.md`): the generator's fold of every node's ground by level
+(`vd_terrain::far_shares`: the node laws and the plants' cover, integer sums, levels 2 to a face of one cell, the masked Rice
+code `fine::coder::encode_masked`), folded by the planet's shard once per world version (`artifact_worker::far_of`, the boot's
+read-or-fold under `far_shares_key`, its head's input word with a sample of the laws' answers), shipped as the coast stream's
+parts after the mask (`artifact_source`), split and decoded by the client (`artifact_book::accept_coast`) and drawn by every
+far texel (`far_fold`); `VD_FAR_SHARES=0` the pictures' "before".
+- 🟧 **THE ARM**: the record rides the existing `ArtifactCoast` arm after the mask (B247's "an existing bulk arm"; no wire change).
+  An older client refuses a stream longer than its mask, as it refuses a newer climate record; a dedicated arm (B178 Q5 named
+  "a new bulk class and its arm") is the owner's choice if the coast arm is not wanted.
+- 🟥 **A HEAD SERVED BEFORE A LATE FOLD**: where the wind is owed at boot the ship is armed without the wind and without the
+  far shares and armed again when they land; a gateway that cached the first head keeps it until it forgets the realm (the
+  same gap the sea's wind has had since B109). Where the fold alone is owed the ship waits for it (seconds). The cure (the
+  shard re-answering its gateways when its source changes) owed.
+- 🟧 **THE NODE LAWS, NOT THE FINE TILES**: the fold reads each node's own laws (what the near drawing reads); B178 Q5's
+  fold of the solved tiles' surface plane and the calibrated closure come with the surface plane (B178 Q4, L2).
+- 🟧 **NO FINER FAR LEVEL THAN 4 × 4 NODES**: a rung-10–12 texel past the row square reads level 2 (32 km cells), coarser than
+  its 4–15 km texel; none was in view at the stands rendered (300 and 50 km unchanged); a finer level shipped by place (by row
+  tile, beyond the tile reach) is the cure if a view ever shows the square's edge as a change of detail.
+- 🟧 **NO WET GROUND, NO BEACH, NO ECOTONE AT FAR RUNGS**: the fold carries no soil depth or recharge (the wet ground reads the
+  16 m index anyway) and the ecotone bench reads its nodes.
+- 🟥 **HR5**: the new code's coverage not run (B74); owed — see the build document's §6.
+
+### D-TERRAIN-20 🟨 THE STRATIGRAPHIC COLUMN ON THE BENCH (the world move's S0, ruling B232) — S0's faults cured in the solve copy, what is owed (2026-11-12)
+
+Benched only (`crates/bins/src/solve_copy.rs`, `examples/column_bench.rs`; `docs/investigation/2026-11-12/s0_column_faults.md`);
+nothing the game reads changed. Cured on the bench: law 4 and the sink read the cover that stands (`Shelf::base`); the sea's level
+bounds law 4's fill, what does not fit moving on to the nearest room (no more walls at the relief cap; the cover at most 9.8 km);
+the package is a FORMATION of one depositional system with its fields (0.70 a node, 72 MB raw, 22–30 MB coded); law 4 lays toward
+a smooth floor. Owed:
+- 🟥 **THE PLATFORMS AT THE SEA**: the bound fills rings of blocks exactly to the sea's level (1.4 % of the globe within a metre of
+  it, 3.6 % within 10 m; the drawn coast 10.0 % on a node line against 5.0 % by chance). ★ THE GRADED FRONT BENCHED 2026-11-13
+  (`docs/investigation/2026-11-13/graded_front.md`, B249 item 5) and REFUSED IN ITS TOPSET HALF: the obstacle at the sea's level
+  and the wet cross-section coupling work; the delta tops at the river law's graded slope stand 20–87 km tall where mouths
+  receive rock their water cannot carry. Kept behind `ACCOMMODATION_GRADED_FRONT`; S0's ring fill stays the copy's default
+  (byte for byte on the wet moon). ★ 2026-11-13 evening: those walls read the bench's flawed mouths' book (the item below);
+  the graded front RUNS AGAIN on the cured book (the doc §9.4), its numbers owed.
+  ★ 2026-11-15 THE VERDICT (the doc §10): ON THE CURED BOOK THE GRADED FRONT CURES THE PLATFORMS — within 1 m of the sea
+  1.371 → 0.352 % of the globe, within 10 m 3.627 → 2.866 %, the coast on a kernel line 10.0 → 6.1 % (chance ~5.1), coastal
+  nodes over 1 km 0.570 → 0.213 %; renders at six stands by rule in three worlds show the ring fill's platforms and
+  node-square lakes gone. RECOMMENDED: the graded front as law 4's form. OWED: its fan's cure for a mouth over the sea
+  (built and tested in the copy, not yet run on the planet) and law 4 with the storm waves together with it (B252's next step).
+- 🟩 ~~**ROCK WITHOUT WATER AT THE MOUTHS**~~ — ★ NOT THE GAME'S: THE BENCH'S MOUTHS' BOOK (2026-11-13 evening, the doc §9.3).
+  Set against the water each sweep's river carried, no rock reaches the sea over 10⁻³ (0.0 % over 10⁻², passes 176–202). The
+  book set a pass's rock against the pass's last discharge after the mouths moved, and released rock kept at mouths the coast
+  left passes later. CURED IN THE COPY (`book_mouths` books each mouth's water beside its rock; a left mouth's rock moves down
+  to the river's new mouth; the readings and the graded front's fans read the booked water). B251's basin integration
+  (`ACCOMMODATION_BASIN_INTEGRATION`) benched: no change to the loads; kept behind its switch, not recommended. STILL OWED, small:
+  where the rock the game's walk passes over a full body's saddle lands (about a fifth of the rock to the sea, spread over the
+  traced mouths in proportion); the walk's side rule (the sea's side or a body not yet full, never a spilling hollow) may send
+  it another way than the water. As first written: the game's walk (`deposit_basins`, `pass_on`) passes a full closed body's
+  rock over the saddle its evaporating water never crosses; from pass 176, 23–39 % of the rock reaching the sea arrives at
+  mouths with over 10⁻² rock to water by volume (Earth's mean ~2 × 10⁻⁴), 6–16 % over 10⁻¹. The over-spill volume below is
+  the same defect. ★ B250 item 1 BENCHED AND REFUSED AS RULED (`ACCOMMODATION_ROCK_WITH_WATER`, the doc §6): a body keeping
+  its rock over its saddle on its own nodes stacks columns from pass 176 (nodes to 1 507 km over the sea); the mouths' loads
+  thin (over 10⁻¹: 0–8.5 %) but 9–21 % stays over 10⁻². Owed: the owner's Q5 (a full body spills its water with its rock,
+  recommended; or the fill spreads over its sill); the graded front (B250 item 2's first half) waits for it.
+- 🟧 **THE SHELVES FULL TO THE SEA** (law 4 without waves, B224 Q5): the rock past the sea's level is most of the supply
+  (2.5–3.7 × 10⁶ km³ a pass from pass 176). ★ THE STORM WAVES' TERM BUILT on the bench (B250 item 2,
+  `ACCOMMODATION_SHELF_WAVES`, the doc §8: Friedrichs & Wright's wave-supported diffusivity over each season's CEM/P–M sea on
+  its own fetch). On the home planet: the wave base 1 / 10 / 49–51 m (10th / 50th / 90th), seas to 6.2 m — lawful and
+  shallow under the calm winds; it does NOT cure the platforms (within 10 m of the sea 3.63 → 4.90 % of the globe, within 1 m
+  1.37 → 1.52 %; the ring fill still moves 5.35 × 10⁸ km³ on); the drawn coast leans less on the lattice (kernel lines
+  10.0 → 7.6 %). Kept behind its switch; what else holds a shelf under the sea (the sea's level over the ages, the front's gravity
+  flows, `D_g` second-hand) owed.
+- 🟥 **LOW LAND DRAWN AS SMALL HILLS — NO AGGRADING LAW AT THE FINE LEVELS** (found 2026-11-15 by the graded front's
+  renders, the doc §10.5): in today's game, the ring fill and the graded front alike, a low plain (a platform at 1 m, a delta
+  plain at 15–150 m) is drawn as dense hills tens of metres high; where the land stands a few metres over the sea the hills'
+  valleys fall under it and the plain draws as shallow water with bars. Likely cause (unmeasured): the 128 m and 16 m levels
+  solve the joint law's erosion form about each node's mean (B80, B84, B97, B179 Q4) and hold no law for ground the rivers
+  build up (a floodplain, a delta top). OWED: the relief's measurement on the stands (the fine relief against the node's
+  setting), then a published aggrading law at the fine levels, benched with renders; where it sits in B252's order is the
+  owner's word. The close views (2026-11-15, §10.5) show it worst up close: from 200 m fields of sharp knolls, on foot steep
+  grassy hillsides with bare rock faces where a delta plain stands 25–150 m over the sea.
+- 🟥 **DRAWING DEFECTS SEEN IN THE PLAYER'S VIEWS** (2026-11-15, the mountains as a player sees them and the graded front's
+  close views; the status file's entries of that day), each a client drawing fix, none tied to the world move; WHEN: beside
+  B252's order only on the owner's word. (a) STARS IN THE LIT SKY with the star 40–70° up, in every view — the stars' light
+  should fade by the sky's own brightness. (b) A LONG STRAIGHT SHADOW EDGE across a slope at an 11° sun (m1030 at 2 km); the
+  terrain shadows' reach suspected, unmeasured. (c) A LAKE'S EDGE DRAWN AS A WALL OF VERTICAL STRIPES (m1032 on foot, turned
+  round). (d) ROWS OF SMALL RECTANGULAR BLOCKS ON THE HORIZON over flat ground (the bench worlds' platforms on foot; thin
+  spikes from 3 km); cause unchecked — single finished fine tiles over the 8 km rows of a partly solved world, or the pieces'
+  skirts. (e) A STRAIGHT-EDGED FRAME IN THE NEAR WATER along the picture's left, right and bottom edges, the floor showing
+  through in sharp-edged patches (a screen-space pass's border by its look). (f) CAMOUFLAGE BLOTCHES: a second material in
+  hard blob-shaped patches (grass and rock on foot), and the rock scans' repetition visible a few metres off. (b)–(e) are
+  straight lines by B233. Also owed: a clean frame-time reading with the clouds on (the capture read 60–320 ms a frame
+  against 25–90 ms without, the servers busy).
+- 🟧 **THE SYSTEMS MEET HALFWAY BETWEEN NODES** in the bench's outcrop rule; interfingering by units proposed for S2/S4 (owner's
+  word, the doc's Q3).
+- 🟧 **THE REBOUND UNDER WATER** divides by `ρm` (air-loaded), Airy wants `ρm − ρw` (fills 1.7 × a basin's depth, not 2.5 ×).
+- 🟧 **NO COMPACTION** (Athy), the laid rock at a bulk 2 400 kg/m³; **A FORMATION SPANS A PAUSE** (paraconformities).
+- 🟧 **THE OVER-SPILL VOLUME** 8.4 × 10¹⁰ km³ (over a hundred times the rock to the sea) unread.
+- 🟥 **NOT DONE**: the desert world's run, the units of the design's §4.2, the 16 → 128 m rock closure, HR5 of the new bench code
+  (B74).
+- 🟩 **THE COPY'S CONTROL** (2026-11-13): its artifact differed from the game's on wet words only — the copy kept no lakes'
+  record (B121's `mark_lakes`, `lake_records_at`). Cured in the copy; the control test checks the record by name.
+- 🟩 **THE COVER STANDS** (B249 item 4, 2026-11-13): four by rule (`column_bench cover-stands`: the thickest land cover, the
+  most formations, an evaporite basin, a shelf coast), recorded as `COVER_STANDS`; re-read by the rule on generator 30's run.
+- 🟧 **THE EVAPORITE ALL OR NOTHING**: a closed body whose air's demand passes its rain lays all its rock as evaporite (the
+  evaporite stand: 4.6 km read 100 % evaporite); with the units (S2).
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

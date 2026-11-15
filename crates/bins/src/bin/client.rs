@@ -221,6 +221,8 @@ impl vd_sim::io::Transport for RecordedTransport {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::init_tracing();
+    // ★ B247's bench (never the product's): the cap-rock bench retired on this host before any chunk is built.
+    vd_bins::asset_forms::read_cap_rock_bench();
     let args = parse_args()?;
     let env = EnvConfig::from_process_env();
     let signing_key = env.hex32("VD_AUTH_SIGNING_KEY")?;

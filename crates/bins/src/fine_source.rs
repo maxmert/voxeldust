@@ -258,6 +258,8 @@ fn solve_game(
 
 /// ★ ONE JOB'S WORK, the same on any thread and any host.
 fn work(ctx: &Ctx, job: Job) -> Answer {
+    // ★ B246's bench switch read (and the generator's set) before the first solve on this host.
+    let _ = crate::asset_forms::structure_bench();
     match job {
         Job::Round(lake, level, key, others) => {
             let mut levels = (*others).clone();

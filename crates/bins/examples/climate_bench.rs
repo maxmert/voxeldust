@@ -30,9 +30,15 @@
 //!   on Earth's relief (`/tmp/vd-g27/bench/earth_z.bin` from `earth-data`) — each season's surface wind in its two parts
 //!   (the cells' law and Gill's departures) as `OUT_DIR/<tag>_winds.f32` (seasons × 4 parts × rows × cols, little-endian
 //!   f32: cell east, cell north, departure east, departure north, m/s), each cell's sea share as `OUT_DIR/<tag>_sea.f32`
-//!   and the shape in `OUT_DIR/<tag>_meta.txt`; the cells' closure by row as `OUT_DIR/<tag>_rows.f32` (seasons × 5 × rows:
-//!   the energy transport W, the gross moist stability J/kg, the moist energy J/kg, the mass flux kg/s, the cells' share;
-//!   then the seasons' rising branch's sines), for an outside reading against ExoPlaSim's home run and NCEP's Earth.
+//!   and the shape in `OUT_DIR/<tag>_meta.txt`; the cells' closure by row as `OUT_DIR/<tag>_rows.f32` (seasons × 7 × rows:
+//!   the energy transport W, the gross moist stability J/kg, the moist energy J/kg, the mass flux kg/s, the cells' share,
+//!   the eddies' share `D_e/D`, the zonal temperature K; then the seasons' rising branch's sines), for an outside reading against ExoPlaSim's home
+//!   run and NCEP's Earth. `WORLD` may also be `aquaplanet` (Earth's words over a sea everywhere, 4 km deep); `earth` reads
+//!   `VD_EARTH_DIR/earth_z.bin`. `VD_BENCH_EDDY_LAW=1` (ruling B240, W-A): the eddies' share of the
+//!   transport by law and the belts by the eddies' own transport (`share` / `belts`: one part alone); `robust`
+//!   (`robust-share` / `robust-belts`): the same by Lapeyre & Held 2003's eq. 11 on the heat engine's work.
+//!   `VD_BENCH_BELTS=momentum` (B243): the belts by the eddies' momentum-flux convergence on that law's `D_e`;
+//!   `VD_BENCH_LOWER=mixed`: the lower branch as deep as the mixed layer (the row's condensation level).
 //! - `chain-cover FILE.art OUT_DIR [THREADS]`: THE CLOUDS' HUMIDITY (C1, ruling B133: measured first): the game's seasons
 //!   chain from a cold state on a stored home-planet world, each climate cell's COLUMN SATURATION (the column's water over
 //!   its saturated column, `r`), its year's mean and its seasons' spread, over the sea and the land and by latitude; and the
@@ -278,6 +284,11 @@ fn step_winds(
             departures,
             exact_crossing: false,
             both_branches: false,
+            eddy_law: false,
+            eddy_belts: false,
+            eddy_robust: false,
+            eddy_momentum: false,
+            lower_mixed: false,
         },
     )
 }
@@ -3347,6 +3358,8 @@ fn chain_cover(world: &str, out: &Path, threads: usize) {
 }
 
 static TRACE_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// The calls traced so far over every spin of a run (B245's trace files).
+static TRACE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The spin-up's progress, one line a call on the error stream (B168: the stepped water's cost and its settling, seen as it
 /// runs): the call, the seconds since the first, the rain's worst change over its stop and the cells past it, the years the
@@ -3369,6 +3382,71 @@ fn call_trace(state: &vd_terrain::seasons::chain::SeasonState, calls: usize) {
         "  the air's solve: most {} iterations a step, all met {}",
         state.last_air_solve.0, state.last_air_solve.1
     );
+    // ★ B245: the in-step fixed point of the call's final year — its full solves a step and each step's winds' change after
+    // each solve (into `VD_BENCH_TRACE_DIR/fixed_<n>.txt`, one step a line, when set).
+    if !state.last_fixed_solves.is_empty() {
+        let solves = &state.last_fixed_solves;
+        let mean = solves.iter().sum::<usize>() as f64 / solves.len() as f64;
+        eprintln!(
+            "  the in-step fixed point: {mean:.2} solves a step (most {}), every step met its stop {}; the probe's base solved \
+             twice differs by {:?} m/s",
+            solves.iter().max().copied().unwrap_or(0),
+            state.last_fixed_met,
+            state.last_fixed_repeat.map(Gf::to_f64)
+        );
+        for (f, len, res, err) in &state.last_fixed_line {
+            eprintln!(
+                "  the line probe: {:.2} of the Newton step (its largest row move {:.3} m/s): the residual {:.3} m/s, the map \
+                 off its linear prediction by {:.3} m/s",
+                f.to_f64(),
+                len.to_f64(),
+                res.to_f64(),
+                err.to_f64()
+            );
+        }
+        if let Ok(dir) = std::env::var("VD_BENCH_TRACE_DIR") {
+            let k = TRACE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // Each solve as `max/rms@latitude`.
+            let text: String = state
+                .last_fixed_trace
+                .iter()
+                .zip(&state.last_fixed_rms)
+                .zip(&state.last_fixed_at)
+                .map(|((t, r), a)| {
+                    let v: Vec<String> = t
+                        .iter()
+                        .zip(r)
+                        .zip(a)
+                        .map(|((x, y), z)| {
+                            format!(
+                                "{:.5}/{:.5}@{:.1}",
+                                x.to_f64(),
+                                y.to_f64(),
+                                z.to_f64().asin().to_degrees()
+                            )
+                        })
+                        .collect();
+                    v.join(" ") + "\n"
+                })
+                .collect();
+            let _ = std::fs::write(Path::new(&dir).join(format!("fixed_{k:02}.txt")), text);
+            if let Some((step, j)) = &state.last_fixed_jacobian {
+                let dim = (j.len() as f64).sqrt() as usize;
+                let rows: String = j
+                    .chunks(dim.max(1))
+                    .map(|r| {
+                        let v: Vec<String> =
+                            r.iter().map(|x| format!("{:.6e}", x.to_f64())).collect();
+                        v.join(" ") + "\n"
+                    })
+                    .collect();
+                let _ = std::fs::write(
+                    Path::new(&dir).join(format!("jacobian_{k:02}_step{step}.txt")),
+                    rows,
+                );
+            }
+        }
+    }
     if state.wtg && !state.last_band.1.is_empty() {
         let (s, ts) = &state.last_band;
         let (lo, hi) = ts.iter().fold((f64::MAX, f64::MIN), |(a, b), v| {
@@ -3470,6 +3548,19 @@ fn chain_cool(world: &str, out: &Path, threads: usize) {
             vec![true; n],
             0,
         )
+    } else if world == "earth" {
+        // ★ B245: Earth's charter on Earth's relief (`VD_EARTH_DIR/earth_z.bin`), as `chain-winds earth` reads it.
+        let bytes = std::fs::read(earth_dir().join("earth_z.bin"))
+            .expect("run earth-data VD_EARTH_DIR first: VD_EARTH_DIR/earth_z.bin");
+        let z: Vec<i32> = bytes
+            .chunks_exact(4)
+            .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) * steps)
+            .collect();
+        let area: Vec<u64> = (0..fine.node_count() as u32)
+            .map(|k| fine.area_m2(k))
+            .collect();
+        let ocean = vd_terrain::land::ocean_mask(&fine, &z, &area, 0).ocean;
+        ("earth", earth_words(), z, ocean, 0)
     } else {
         let a = vd_bins::artifact_file::read(world).expect("the world reads");
         let z: Vec<i32> = a.rows.iter().map(|r| i32::from(r.z_m) * steps).collect();
@@ -3520,6 +3611,40 @@ fn chain_cool(world: &str, out: &Path, threads: usize) {
     state.qe_air = std::env::var("VD_BENCH_QE_AIR").is_ok_and(|v| v == "1");
     // ★ THE BENCH'S SWITCH (B172): the flat tropical air (`VD_BENCH_WTG=1`).
     state.wtg = std::env::var("VD_BENCH_WTG").is_ok_and(|v| v == "1");
+    // ★ THE BENCH'S SWITCH (B245, W-B step 1): the two-layer year's winds from each step's own state, the step solved again
+    // until they agree (`VD_BENCH_STEP_FIXED=anderson|picard`; its stop `VD_BENCH_FIXED_TOL` m/s, 0.01 by default, its
+    // bound `VD_BENCH_FIXED_BOUND` solves, 12 by default) — the winds in the step with it.
+    if let Ok(mode) = std::env::var("VD_BENCH_STEP_FIXED") {
+        let tol = std::env::var("VD_BENCH_FIXED_TOL")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.01);
+        let bound = std::env::var("VD_BENCH_FIXED_BOUND")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(12);
+        // ★ A BENCH PROBE (`VD_BENCH_FIXED_PROBE=<step>`): the map's Jacobian at that step of each year, then Newton's steps.
+        let probe = std::env::var("VD_BENCH_FIXED_PROBE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok());
+        // `VD_BENCH_FIXED_LINE=1`: the probe reads the map along the Newton step (the linearization's error).
+        let line = std::env::var("VD_BENCH_FIXED_LINE").is_ok_and(|v| v == "1");
+        state.step_fixed = Some(vd_terrain::seasons::balance::StepFixed {
+            accel: mode == "anderson",
+            tol_m_s: Gf::from_f64(tol),
+            bound,
+            probe,
+            line,
+        });
+        state.wind_in_step = true;
+    }
+    // ★ A BENCH PROBE (B245): the spin-up's bound on its calls (`VD_BENCH_SPIN_BOUND=<calls>`).
+    if let Some(b) = std::env::var("VD_BENCH_SPIN_BOUND")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        state.spin_bound = b;
+    }
     // ★ A BENCH PROBE: the two-layer year's bound over a call (`VD_BENCH_YEAR_BOUND=<years>`).
     if let Some(b) = std::env::var("VD_BENCH_YEAR_BOUND")
         .ok()
@@ -3553,6 +3678,9 @@ fn chain_cool(world: &str, out: &Path, threads: usize) {
         Gf::from_f64(body.ladder().radius_m()),
         vd_terrain::seasons::chain::CLIMATE_ROWS,
     );
+    // ★ B245: the first start's winds as `chain-winds` writes them (`OUT/<tag>_cold_*`), and the second's after the gate.
+    let sea_cells = sea_share(&fine, &grid, &ocean);
+    write_wind_files(out, &format!("{tag}_cold"), &state, &grid, &sea_cells);
     // ★ THE SETTLE GATE (B101/B167; `VD_BENCH_SETTLE=1`): the converged state perturbed (the slab's start 5 K warmer, the sea
     // layers' humidity 30 % drier) and the chain run again — both starts must reach one climate.
     if state.layer_law && std::env::var("VD_BENCH_SETTLE").is_ok_and(|v| v == "1") {
@@ -3624,6 +3752,7 @@ fn chain_cool(world: &str, out: &Path, threads: usize) {
             clock.elapsed().as_secs_f64(),
             state.last_spin
         );
+        write_wind_files(out, &format!("{tag}_warm"), &state, &grid, &sea_cells);
     }
     let trace: Vec<String> = state
         .spin_trace
@@ -4107,13 +4236,79 @@ fn chain_cool(world: &str, out: &Path, threads: usize) {
     );
 }
 
+/// The chain's last call's season winds, the cells' closure by row and the sea's share as `chain-winds` writes them
+/// (`OUT/<tag>_winds.f32`, `_rows.f32`, `_sea.f32`, `_meta.txt`).
+fn write_wind_files(
+    out: &Path,
+    tag: &str,
+    state: &vd_terrain::seasons::chain::SeasonState,
+    grid: &ClimateGrid,
+    share: &[Gf],
+) {
+    let f32s = |v: &mut Vec<u8>, xs: &[Gf]| {
+        for x in xs {
+            v.extend_from_slice(&(x.to_f64() as f32).to_le_bytes());
+        }
+    };
+    let mut winds = Vec::new();
+    for w in &state.last_season_winds {
+        for part in [&w.cell_east, &w.cell_north, &w.dep_east, &w.dep_north] {
+            f32s(&mut winds, part);
+        }
+    }
+    std::fs::write(out.join(format!("{tag}_winds.f32")), winds).expect("the winds save");
+    // The cells' closure by row and season: transport (W), gross moist stability (J/kg), moist energy (J/kg), mass flux
+    // (kg/s), the cells' share, the eddies' share, the zonal temperature (K), then each season's rising branch's sine.
+    let mut rows_bytes = Vec::new();
+    for w in &state.last_season_winds {
+        for part in [
+            &w.row_transport,
+            &w.row_gms,
+            &w.row_h,
+            &w.row_psi,
+            &w.row_share,
+            &w.row_eddy,
+            &w.row_t,
+        ] {
+            f32s(&mut rows_bytes, part);
+        }
+    }
+    for w in &state.last_season_winds {
+        f32s(&mut rows_bytes, &[w.rising_sin_lat]);
+    }
+    std::fs::write(out.join(format!("{tag}_rows.f32")), rows_bytes).expect("the rows save");
+    let mut sea_bytes = Vec::new();
+    f32s(&mut sea_bytes, share);
+    std::fs::write(out.join(format!("{tag}_sea.f32")), sea_bytes).expect("the sea saves");
+    std::fs::write(
+        out.join(format!("{tag}_meta.txt")),
+        format!(
+            "seasons {} parts 4 rows {} cols {}\n",
+            state.last_season_winds.len(),
+            grid.rows,
+            grid.cols
+        ),
+    )
+    .expect("the shape saves");
+}
+
 fn chain_winds(world: &str, out: &Path, threads: usize) {
     std::fs::create_dir_all(out).expect("the output folder");
     let body = home_planet();
     let fine = MacroLattice::of(&body).expect("the home planet's lattice");
     let steps = vd_terrain::solve::Z_STEPS_PER_M;
-    let (tag, words, z, ocean, level) = if world == "earth" {
-        let bytes = std::fs::read("/tmp/vd-g27/bench/earth_z.bin").expect("run earth-data first");
+    let (tag, words, z, ocean, level) = if world == "aquaplanet" {
+        let n = fine.node_count();
+        (
+            "aquaplanet",
+            earth_words(),
+            vec![-4_000 * steps; n],
+            vec![true; n],
+            0,
+        )
+    } else if world == "earth" {
+        let bytes = std::fs::read(earth_dir().join("earth_z.bin"))
+            .expect("run earth-data VD_EARTH_DIR first: VD_EARTH_DIR/earth_z.bin");
         let z: Vec<i32> = bytes
             .chunks_exact(4)
             .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]) * steps)
@@ -4148,6 +4343,22 @@ fn chain_winds(world: &str, out: &Path, threads: usize) {
         ocean: &ocean,
     };
     let mut state = vd_terrain::seasons::chain::SeasonState::new(&fine, threads);
+    // ★ THE BENCH'S SWITCH (B240, W-A): the eddies' share of the transport by law.
+    // `1`: both parts; `share`: the cells' share alone; `belts`: the belts' shape alone.
+    // `robust` / `robust-share` / `robust-belts`: the same parts by Lapeyre & Held's eq. 11 on the heat engine's work.
+    let eddy = std::env::var("VD_BENCH_EDDY_LAW").unwrap_or_default();
+    let (robust, part) = match eddy.strip_prefix("robust") {
+        Some("") => (true, "1"),
+        Some(rest) => (true, rest.trim_start_matches('-')),
+        None => (false, eddy.as_str()),
+    };
+    state.eddy_law = part == "1" || part == "share";
+    state.eddy_belts = part == "1" || part == "belts";
+    state.eddy_robust = robust;
+    // ★ B243: `VD_BENCH_BELTS=momentum` — the belts by the eddies' momentum-flux convergence (the robust law's `D_e`);
+    // `VD_BENCH_LOWER=mixed` — the lower branch as deep as the mixed layer.
+    state.eddy_momentum = std::env::var("VD_BENCH_BELTS").is_ok_and(|v| v == "momentum");
+    state.lower_mixed = std::env::var("VD_BENCH_LOWER").is_ok_and(|v| v == "mixed");
     let clock = std::time::Instant::now();
     let _ = vd_terrain::seasons::chain::seasonal_climate(
         &body,
@@ -4163,54 +4374,23 @@ fn chain_winds(world: &str, out: &Path, threads: usize) {
         clock.elapsed().as_secs_f64(),
         state.last_spin
     );
+    if state.eddy_momentum {
+        let scales: Vec<String> = state
+            .last_season_winds
+            .iter()
+            .map(|w| format!("{:.2}", w.belt_scale.to_f64()))
+            .collect();
+        println!(
+            "{tag}: the momentum law's own torque over the cells' easterly torque, by season: {}",
+            scales.join(" ")
+        );
+    }
     let grid = ClimateGrid::new(
         Gf::from_f64(body.ladder().radius_m()),
         vd_terrain::seasons::chain::CLIMATE_ROWS,
     );
     let share = sea_share(&fine, &grid, &ocean);
-    let f32s = |v: &mut Vec<u8>, xs: &[Gf]| {
-        for x in xs {
-            v.extend_from_slice(&(x.to_f64() as f32).to_le_bytes());
-        }
-    };
-    let mut winds = Vec::new();
-    for w in &state.last_season_winds {
-        for part in [&w.cell_east, &w.cell_north, &w.dep_east, &w.dep_north] {
-            f32s(&mut winds, part);
-        }
-    }
-    std::fs::write(out.join(format!("{tag}_winds.f32")), winds).expect("the winds save");
-    // The cells' closure by row and season: transport (W), gross moist stability (J/kg), moist energy (J/kg), mass flux
-    // (kg/s), the cells' share, then each season's rising branch's sine.
-    let mut rows_bytes = Vec::new();
-    for w in &state.last_season_winds {
-        for part in [
-            &w.row_transport,
-            &w.row_gms,
-            &w.row_h,
-            &w.row_psi,
-            &w.row_share,
-        ] {
-            f32s(&mut rows_bytes, part);
-        }
-    }
-    for w in &state.last_season_winds {
-        f32s(&mut rows_bytes, &[w.rising_sin_lat]);
-    }
-    std::fs::write(out.join(format!("{tag}_rows.f32")), rows_bytes).expect("the rows save");
-    let mut sea_bytes = Vec::new();
-    f32s(&mut sea_bytes, &share);
-    std::fs::write(out.join(format!("{tag}_sea.f32")), sea_bytes).expect("the sea saves");
-    std::fs::write(
-        out.join(format!("{tag}_meta.txt")),
-        format!(
-            "seasons {} parts 4 rows {} cols {}\n",
-            state.last_season_winds.len(),
-            grid.rows,
-            grid.cols
-        ),
-    )
-    .expect("the shape saves");
+    write_wind_files(out, tag, &state, &grid, &share);
     // The year's mean of the seasons' speeds over the sea's cells (the shipped reading's own rule), by area.
     let mut sea_speeds: Vec<(f64, f64)> = (0..grid.len())
         .filter(|&i| share[i].to_f64() > 0.5)

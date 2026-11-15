@@ -161,13 +161,17 @@ pub fn arm_sources(
     let Some(artifact) = boot.artifact() else {
         return;
     };
-    if let Some(source) = crate::artifact_source::artifact_source_of(
-        own_realm,
-        vd_terrain::artifact_world_tag(universe_seed),
-        body,
-        artifact,
-        boot.wind().map(AsRef::as_ref),
-    ) {
+    // ★ THE SHIP WAITS FOR THE FAR SHARES' FOLD (ruling B247 item 3) when it is the one thing owed: armed when it lands.
+    if !boot.far_owed()
+        && let Some(source) = crate::artifact_source::artifact_source_of(
+            own_realm,
+            vd_terrain::artifact_world_tag(universe_seed),
+            body,
+            artifact,
+            boot.wind().map(AsRef::as_ref),
+            boot.far().map(|f| f.as_slice()),
+        )
+    {
         *world.resource_mut::<vd_sim::stub::artifact_ship::ArtifactSource>() =
             vd_sim::stub::artifact_ship::ArtifactSource(Some(source));
         tracing::info!(sea_m = ?artifact.sea(), "the artifact ship is armed");

@@ -163,11 +163,14 @@ const ARTIFACT_WORDS: u8 = 14;
 const SEASON_ROWS: u8 = 15;
 /// ★ THE WEATHER'S FAMILY (ruling B147; the weather design §3.6 and WQ8): its own sub-tags, append-only — 1 the epoch (one
 /// row, eight bytes, drawn once from the entropy seam and never shipped), 2 the edited storms (one row an id). Append-only
-/// numbering: 17 is the next free tag (taken by [`FINE_FAR`]; 18 is the next).
+/// numbering: 17 is the next free tag (taken by [`FINE_FAR`]; 18 by [`FAR_SHARES`]; 19 is the next).
 const WEATHER: u8 = 16;
 /// ★ THE FINE TILES' FAR COPIES (B215 step 2, the advance calculation): a tile's coarse levels alone, each a tile's parts — the
 /// planet's shard solves every tile once per world version and keeps only what a far view reads. Append-only numbering.
 const FINE_FAR: u8 = 17;
+/// ★ THE FAR SHARES (ruling B178 Q5, built by B247 item 3): one row per artifact digest, the generator's own record (the
+/// fold of every node's ground by level, its head naming the input word it was folded from). Append-only numbering.
+const FAR_SHARES: u8 = 18;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
 const WEATHER_EDITED: u8 = 2;
@@ -517,6 +520,17 @@ pub fn sea_wind_key(digest: [u64; 2]) -> Vec<u8> {
 pub fn far_lakes_key(input: u64) -> Vec<u8> {
     let mut k = vec![FAR_LAKES];
     k.extend_from_slice(&input.to_be_bytes());
+    k
+}
+
+/// ★ THE FAR SHARES' ROW (ruling B178 Q5, built by B247 item 3): the fold of every node's ground the realm's shard made
+/// once on the artifact of `digest`, kept so a later boot ships it with no second fold (its own head names the inputs it
+/// was folded from; a reader whose inputs differ folds again). The sim never names the generator: the row is bytes.
+#[must_use]
+pub fn far_shares_key(digest: [u64; 2]) -> Vec<u8> {
+    let mut k = vec![FAR_SHARES];
+    k.extend_from_slice(&digest[0].to_be_bytes());
+    k.extend_from_slice(&digest[1].to_be_bytes());
     k
 }
 
@@ -883,7 +897,7 @@ mod tests {
         decode_artifact_coast_part, decode_artifact_head, decode_artifact_pyramid_index,
         decode_artifact_pyramid_part, decode_artifact_tile, encode_artifact_coast_part,
         encode_artifact_head, encode_artifact_pyramid_index, encode_artifact_pyramid_part,
-        encode_artifact_tile, far_lakes_key, sea_wind_key,
+        encode_artifact_tile, far_lakes_key, far_shares_key, sea_wind_key,
     };
     use super::{
         BERTH_SCHEMA, BODY_SCHEMA, BlockStoreTuning, CHUNK_DELTA_SCHEMA, CHUNK_PYRAMID_SCHEMA,
@@ -958,6 +972,11 @@ mod tests {
         );
         // ★ The far lakes' row (ruling B116): its own family, then the fine input word.
         assert_eq!(far_lakes_key(3), vec![12, 0, 0, 0, 0, 0, 0, 0, 3]);
+        // ★ The far shares' row (ruling B247 item 3): its own family, then the digest's two words.
+        assert_eq!(
+            far_shares_key([1, 2]),
+            vec![18, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2]
+        );
         assert_eq!(artifact_lakes_key(), vec![13]);
         // ★ The words the world was solved from (ruling B141): one row beside the head.
         assert_eq!(artifact_words_key(), vec![14]);

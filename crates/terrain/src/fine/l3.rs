@@ -227,6 +227,7 @@ pub fn solve_l3(
         STEADY_BOUND,
         soil,
         None,
+        None,
     );
     let half = BUFFER_CELLS >> 1;
     let rside = ts + 2 * half;

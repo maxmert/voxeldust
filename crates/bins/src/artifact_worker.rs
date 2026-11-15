@@ -39,6 +39,9 @@ pub struct SolveDone {
     pub wind: Option<SeaWind>,
     /// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147), from the same run of the chain: the storms' season, server-private.
     pub rows: Option<SeasonRows>,
+    /// ★ THE FAR SHARES (ruling B247 item 3): the fold of every node's ground on the world, the generator's record — after
+    /// the climate it reads; `None` where the job folded none (no lattice, or a job that did not fold).
+    pub far: Option<Vec<u8>>,
     pub millis: u64,
 }
 
@@ -55,9 +58,33 @@ impl SolveDone {
             artifact,
             wind,
             rows,
+            far: None,
             millis,
         }
     }
+
+    /// The same answer with the far shares folded on `world` (the job's new world, or the stored one) after its climate.
+    #[must_use]
+    pub fn with_far(mut self, job: &SolveJob, world: &Artifact, cores: Cores) -> SolveDone {
+        self.far = far_of(job, world, self.wind.as_ref(), cores);
+        self
+    }
+}
+
+/// ★ THE FAR SHARES of a world on the job's body (ruling B247 item 3): the generator's fold of every node's ground
+/// (`vd_terrain::far_shares::fold_artifact`), the plants from the climate record `wind` where the body carries life, on
+/// `cores` — the record's bytes. `None` where the body has no lattice.
+#[must_use]
+pub fn far_of(
+    job: &SolveJob,
+    artifact: &Artifact,
+    wind: Option<&SeaWind>,
+    cores: Cores,
+) -> Option<Vec<u8>> {
+    let lattice = job.body.macro_lattice()?;
+    let words = vd_terrain::substance::SubstanceWords::of(&job.words);
+    vd_terrain::far_shares::fold_artifact(artifact, &lattice, words, wind, cores.threads())
+        .to_bytes()
 }
 
 /// ★ THE SEA'S WIND of a world on the job's body (ruling B109), and each season's air by latitude for its storms (B147):
@@ -99,8 +126,17 @@ pub fn run_solve_on(job: &SolveJob, cores: Cores) -> Option<Artifact> {
 pub trait ArtifactWorker: Send {
     /// Begin solving `job`, then its sea's wind; a job already running is refused (`false`).
     fn start(&mut self, job: SolveJob) -> bool;
-    /// ★ Begin computing the sea's wind of `stored`, a world already in the store (ruling B109); refused like `start`.
+    /// ★ Begin computing the sea's wind of `stored`, a world already in the store (ruling B109), then its far shares
+    /// (ruling B247 item 3); refused like `start`.
     fn start_wind(&mut self, job: SolveJob, stored: Arc<Artifact>) -> bool;
+    /// ★ Begin folding the far shares of `stored` alone (ruling B247 item 3), its climate record `wind` already held;
+    /// refused like `start`.
+    fn start_far(
+        &mut self,
+        job: SolveJob,
+        stored: Arc<Artifact>,
+        wind: Option<Arc<SeaWind>>,
+    ) -> bool;
     /// The finished solve, once; `None` while it runs or when nothing was started. A body with no
     /// lattice answers `Some(None)`.
     fn poll(&mut self) -> Option<Option<SolveDone>>;
@@ -123,7 +159,17 @@ impl ArtifactWorker for InlineWorker {
         self.busy = true;
         self.done = Some(run_solve(&job).map(|artifact| {
             let climate = wind_of(&job, &artifact, Cores::default());
-            SolveDone::of(Some(artifact), climate, 0)
+            // ★ THE FAR SHARES after the climate they read (ruling B247 item 3).
+            let far = far_of(
+                &job,
+                &artifact,
+                climate.as_ref().map(|(w, _)| w),
+                Cores::default(),
+            );
+            SolveDone {
+                far,
+                ..SolveDone::of(Some(artifact), climate, 0)
+            }
         }));
         true
     }
@@ -133,11 +179,30 @@ impl ArtifactWorker for InlineWorker {
             return false;
         }
         self.busy = true;
-        self.done = Some(Some(SolveDone::of(
-            None,
-            wind_of(&job, &stored, Cores::default()),
-            0,
-        )));
+        self.done = Some(Some(
+            SolveDone::of(None, wind_of(&job, &stored, Cores::default()), 0).with_far(
+                &job,
+                &stored,
+                Cores::default(),
+            ),
+        ));
+        true
+    }
+
+    fn start_far(
+        &mut self,
+        job: SolveJob,
+        stored: Arc<Artifact>,
+        wind: Option<Arc<SeaWind>>,
+    ) -> bool {
+        if self.busy {
+            return false;
+        }
+        self.busy = true;
+        self.done = Some(Some(SolveDone {
+            far: far_of(&job, &stored, wind.as_deref(), Cores::default()),
+            ..SolveDone::of(None, None, 0)
+        }));
         true
     }
 
@@ -188,11 +253,16 @@ impl ArtifactWorker for ThreadedWorker {
                 let started = std::time::Instant::now();
                 let answer = run_solve_on(&job, cores).map(|artifact| {
                     let climate = wind_of(&job, &artifact, cores);
-                    SolveDone::of(
-                        Some(artifact),
-                        climate,
-                        started.elapsed().as_millis() as u64,
-                    )
+                    // ★ THE FAR SHARES after the climate they read (ruling B247 item 3).
+                    let far = far_of(&job, &artifact, climate.as_ref().map(|(w, _)| w), cores);
+                    SolveDone {
+                        far,
+                        ..SolveDone::of(
+                            Some(artifact),
+                            climate,
+                            started.elapsed().as_millis() as u64,
+                        )
+                    }
                 });
                 // The receiver may be gone (the shard shut down mid-solve): nobody to answer.
                 let _ = sender.send(answer);
@@ -214,14 +284,43 @@ impl ArtifactWorker for ThreadedWorker {
                 // ★ BELOW THE TICK AND THE WINDOW (ruling B91), as the solve's own thread.
                 vd_terrain::par::adopt_start_step(crate::thread_class::lower_to_solve_class);
                 let started = std::time::Instant::now();
-                let answer = SolveDone::of(
-                    None,
-                    wind_of(&job, &stored, cores),
-                    started.elapsed().as_millis() as u64,
-                );
+                let answer = SolveDone::of(None, wind_of(&job, &stored, cores), 0)
+                    .with_far(&job, &stored, cores);
+                let answer = SolveDone {
+                    millis: started.elapsed().as_millis() as u64,
+                    ..answer
+                };
                 let _ = sender.send(Some(answer));
             })
             .expect("a wind thread spawns");
+        self.receiver = Some(receiver);
+        true
+    }
+
+    fn start_far(
+        &mut self,
+        job: SolveJob,
+        stored: Arc<Artifact>,
+        wind: Option<Arc<SeaWind>>,
+    ) -> bool {
+        if self.receiver.is_some() {
+            return false;
+        }
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        let cores = self.cores;
+        std::thread::Builder::new()
+            .name("far-shares".to_owned())
+            .spawn(move || {
+                // ★ BELOW THE TICK AND THE WINDOW (ruling B91), as the solve's own thread.
+                vd_terrain::par::adopt_start_step(crate::thread_class::lower_to_solve_class);
+                let started = std::time::Instant::now();
+                let far = far_of(&job, &stored, wind.as_deref(), cores);
+                let _ = sender.send(Some(SolveDone {
+                    far,
+                    ..SolveDone::of(None, None, started.elapsed().as_millis() as u64)
+                }));
+            })
+            .expect("a far shares thread spawns");
         self.receiver = Some(receiver);
         true
     }

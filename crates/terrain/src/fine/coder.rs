@@ -166,6 +166,88 @@ pub fn decode(bytes: &[u8], w: usize, h: usize) -> Option<Vec<i32>> {
     Some(q)
 }
 
+/// ★ THE MASKED ENCODER (the far shares, ruling B178 Q5 / B247 item 3): [`encode`] over the samples `mask` names alone —
+/// a sample the mask leaves out costs no bit and stands, for its neighbours' prediction, at its own prediction (both hosts
+/// fill it the same way, so the decoder needs nothing but the mask). A raster mostly outside its mask (the sea under a
+/// share of the land) costs its land alone, where [`encode`] pays a bit a sample everywhere.
+#[must_use]
+pub fn encode_masked(q: &[i32], mask: &[bool], w: usize, h: usize) -> Option<Vec<u8>> {
+    let mut bits = Bits {
+        out: Vec::new(),
+        acc: 0,
+        count: 0,
+    };
+    let mut p = vec![0i32; w * h];
+    let (mut a, mut n) = (4u64, 1u64);
+    for y in 0..h {
+        for x in 0..w {
+            let k = y * w + x;
+            let guess = predict(&p, w, x, y);
+            if !*mask.get(k)? {
+                p[k] = guess as i32;
+                continue;
+            }
+            let v = *q.get(k)?;
+            let r = i64::from(v) - guess;
+            let z = ((r << 1) ^ (r >> 63)) as u64;
+            if z >> RAW_BITS != 0 {
+                return None;
+            }
+            let kk = rice_k(a, n);
+            let quot = z >> kk;
+            if quot >= ESCAPE {
+                bits.put((1u64 << ESCAPE) - 1, ESCAPE as u32);
+                bits.put(z, RAW_BITS);
+            } else {
+                bits.put(((1u64 << quot) - 1) << 1, quot as u32 + 1);
+                bits.put(z & ((1u64 << kk) - 1), kk);
+            }
+            rice_update(&mut a, &mut n, z);
+            p[k] = v;
+        }
+    }
+    bits.put(0, 7);
+    Some(bits.out)
+}
+
+/// ★ THE MASKED DECODER: [`encode_masked`]'s raster back from `bytes` and the same `mask`; a sample outside the mask
+/// reads as its fill (its prediction). `None` where the bytes end early or the mask is short.
+#[must_use]
+pub fn decode_masked(bytes: &[u8], mask: &[bool], w: usize, h: usize) -> Option<Vec<i32>> {
+    let mut q = vec![0i32; w * h];
+    let end = bytes.len() << 3;
+    let mut bit = 0usize;
+    let (mut a, mut n) = (4u64, 1u64);
+    for y in 0..h {
+        for x in 0..w {
+            let k = y * w + x;
+            let guess = predict(&q, w, x, y);
+            if !*mask.get(k)? {
+                q[k] = guess as i32;
+                continue;
+            }
+            let kk = rice_k(a, n);
+            let word = peek(bytes, bit);
+            let ones = u64::from(word.leading_ones());
+            let z = if ones >= ESCAPE {
+                bit += (ESCAPE as usize) + RAW_BITS as usize;
+                (word << ESCAPE) >> (64 - RAW_BITS)
+            } else {
+                let low = (word << (ones + 1)).checked_shr(64 - kk).unwrap_or(0);
+                bit += ones as usize + 1 + kk as usize;
+                (ones << kk) | low
+            };
+            if bit > end {
+                return None;
+            }
+            let r = ((z >> 1) as i64) ^ -((z & 1) as i64);
+            q[k] = (guess + r) as i32;
+            rice_update(&mut a, &mut n, z);
+        }
+    }
+    Some(q)
+}
+
 #[cfg(test)]
 mod tests {
     //! A test may divide (ruling F7's rule is about the shipped path): a fixture's pattern picks its cells with a
@@ -293,6 +375,43 @@ mod tests {
         let bytes = encode(&[5, 6, 7, 8], 2, 2).expect("encodes");
         assert_eq!(decode(&bytes[..0], 2, 2), None);
         assert_eq!(decode(&bytes, 2, 2), Some(vec![5, 6, 7, 8]));
+    }
+
+    /// ★ THE MASKED CODE (the far shares): the samples the mask names decode back exactly, the others read as their
+    /// fill; a sea of unmasked samples costs nothing; an all-true mask is the plain code bit for bit; a short mask or short
+    /// bytes refuse, and a step too large for the plain word refuses.
+    #[test]
+    fn the_masked_code_carries_its_masked_samples_alone() {
+        let (w, h) = (31, 19);
+        let cells: Vec<(usize, usize)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).collect();
+        let q: Vec<i32> = cells
+            .iter()
+            .map(|&(x, y)| (x as i32 * 7 - y as i32 * 3) % 255)
+            .collect();
+        let mask: Vec<bool> = cells.iter().map(|&(x, y)| x > 9 && y < 14).collect();
+        let bytes = encode_masked(&q, &mask, w, h).expect("encodes");
+        let back = decode_masked(&bytes, &mask, w, h).expect("decodes");
+        for (k, m) in mask.iter().enumerate() {
+            if *m {
+                assert_eq!(back[k], q[k], "sample {k}");
+            }
+        }
+        let all = vec![true; w * h];
+        assert_eq!(encode_masked(&q, &all, w, h), encode(&q, w, h));
+        let none = vec![false; w * h];
+        let empty = encode_masked(&q, &none, w, h).expect("encodes");
+        assert!(empty.is_empty(), "no sample, no byte");
+        assert_eq!(decode_masked(&empty, &none, w, h), Some(vec![0; w * h]));
+        assert_eq!(encode_masked(&q, &mask[..10], w, h), None);
+        assert_eq!(decode_masked(&bytes, &mask[..10], w, h), None);
+        assert_eq!(decode_masked(&bytes[..1], &mask, w, h), None);
+        assert_eq!(encode_masked(&[0, 1 << 24], &[true, true], 2, 1), None);
+        // A cliff escapes and comes back.
+        let cliff = [0, 3_000_000, 5, 3_000_007];
+        let m = [true, true, false, true];
+        let b = encode_masked(&cliff, &m, 2, 2).expect("encodes");
+        let d = decode_masked(&b, &m, 2, 2).expect("decodes");
+        assert_eq!((d[0], d[1], d[3]), (0, 3_000_000, 3_000_007));
     }
 
     #[test]

@@ -611,7 +611,33 @@ pub struct BedLaw {
     /// ★ THE ROCK LAW (B211, the game's 16 m solve): each link held at its rock family's failure-cycle slope for its hillslope
     /// ([`BedLaw::cycle_hold`]) and every point under its family's envelope ([`rock_envelope`]); off, the B206 form.
     pub rock_by_kind: bool,
+    /// ★ THE STRUCTURE INTERIM'S GROUND HALF (rulings B246, B247 item 2, a BENCH switch: [`set_structure_bench`]; off,
+    /// today's bytes): no bed at a fixed radius — a basement province is its one massive rock ([`crate::strata::Province::massive_rock`]) and a layered one
+    /// erodes as its stack ([`BedLaw::stack_erodibility`]) with the interbedded stack's own landscape envelope, no hard bed's
+    /// hold (its units lie under the cell; the formations' contacts are the world move's column).
+    pub structure: bool,
 }
+
+/// ★ THE STRUCTURE INTERIM'S GROUND SWITCH (rulings B246, B247 item 2): set once by a bench host (the shard under
+/// `VD_BENCH_STRUCTURE_GROUND`) before any fine solve; every [`BedLaw::new`] after it reads it. Never the product's: off,
+/// every tile is today's. (The drawing half is the game's since B247 item 1: `crate::substance::bare_rock`.)
+static STRUCTURE_BENCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set the structure interim's bench switch ([`STRUCTURE_BENCH`]).
+pub fn set_structure_bench(on: bool) {
+    STRUCTURE_BENCH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the structure interim's bench switch is set ([`STRUCTURE_BENCH`]).
+#[must_use]
+pub fn structure_bench() -> bool {
+    STRUCTURE_BENCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// ★ THE INTERBEDDED STACK'S FAMILY (ruling B246's interim): the sedimentary and foliated family, whose envelope IS a layered
+/// stack's — the Chuckanut Formation, folded interbedded sandstone and mudstone (Schmidt & Montgomery 1995;
+/// `docs/investigation/2026-11-07/rock_mass_strength_sources.md` §7.5) — an index into [`ROCK_FAMILIES`].
+const STACK_FAMILY: usize = 1;
 
 /// ★ THE ROCK FAMILIES (B207, B210; `docs/investigation/2026-11-07/rock_mass_strength_sources.md` §7): each
 /// family's Earth landscape envelope `(c Pa, sin φ, cos φ, γ N/m³)` read by Culmann on the body's gravity — W, the weak and
@@ -666,11 +692,40 @@ impl BedLaw {
                 .map(|f| f.envelope_lines(ENVELOPE_LINES)),
             families,
             rock_by_kind: false,
+            structure: structure_bench(),
         }
     }
 
-    /// A bed's erodibility over the reference's, `(T_shale / T)²`, by its index, in `province`.
+    /// ★ A LAYERED STACK'S ERODIBILITY over the reference's (ruling B246's interim; ruling B203's own rule, the macro
+    /// solve's): its units lie under the cell, and a river cutting alternating layers spends longer in the hard ones, so the
+    /// stack erodes at the HARMONIC MEAN of its rocks' `(T_shale / T)²` (Forte et al. 2016; Perne et al. 2017) —
+    /// `T_shale² · n / Σ T²` over the province's rocks, each rock its share; a basement province its one rock's.
+    fn stack_erodibility(province: crate::strata::Province) -> Gf {
+        let reference = i64::from(crate::strata::tensile_strength_mpa(
+            crate::strata::Stratum::Shale,
+        ));
+        if let Some(rock) = province.massive_rock() {
+            let ratio = Gf::from_i64(reference)
+                / Gf::from_i64(i64::from(crate::strata::tensile_strength_mpa(rock)));
+            return ratio * ratio;
+        }
+        let rocks = province.rocks();
+        let squares: i64 = rocks
+            .iter()
+            .map(|&r| {
+                let t = i64::from(crate::strata::tensile_strength_mpa(r));
+                t * t
+            })
+            .sum();
+        Gf::from_i64(reference * reference * rocks.len() as i64) / Gf::from_i64(squares)
+    }
+
+    /// A bed's erodibility over the reference's, `(T_shale / T)²`, by its index, in `province` (under the structure interim
+    /// the province's stack's, [`BedLaw::stack_erodibility`]).
     fn erodibility(&self, bed: vd_recipe::gi::Gi, province: crate::strata::Province) -> Gf {
+        if self.structure {
+            return Self::stack_erodibility(province);
+        }
         let rock = self.rock(bed, province);
         let reference = Gf::from_i64(i64::from(crate::strata::tensile_strength_mpa(
             crate::strata::Stratum::Shale,
@@ -685,6 +740,11 @@ impl BedLaw {
         bed: vd_recipe::gi::Gi,
         province: crate::strata::Province,
     ) -> crate::strata::Stratum {
+        if self.structure
+            && let Some(rock) = province.massive_rock()
+        {
+            return rock;
+        }
         province.rocks()[self.slot(bed)]
     }
 
@@ -710,7 +770,7 @@ impl BedLaw {
     }
 
     /// ★ THE BED at `h` metres over the sea: its index (`vd_recipe::terrace::bed_of` on the body's datum and spacing), the
-    /// one every host reads — the solve's erodibility, the cell pass's rock and the drawing's rock kind (B220 step three).
+    /// one every host reads — the fine solves' erodibility and the cell pass's rock (the drawing reads no bed since B247).
     #[must_use]
     pub fn bed_at(&self, h: Gf) -> vd_recipe::gi::Gi {
         let steps = self.sea_steps + (h * Gf::from_i64(STEPS_PER_M)).to_i64_floor();
@@ -721,7 +781,8 @@ impl BedLaw {
         )
     }
 
-    /// ★ THE ROCK of the bed at `h` metres over the sea in `province` (B220 step three: the rock the ground shows there).
+    /// ★ THE ROCK of the bed at `h` metres over the sea in `province` (B220 step three: the rock the fine solves erode there;
+    /// the ground's drawing shows `crate::substance::bare_rock` since B247).
     #[must_use]
     pub fn rock_at(&self, h: Gf, province: crate::strata::Province) -> crate::strata::Stratum {
         self.rock(self.bed_at(h), province)
@@ -730,6 +791,9 @@ impl BedLaw {
     /// The rock family of the bed at `h` in `province` (an index into the families).
     #[must_use]
     pub fn family_at(&self, h: Gf, province: crate::strata::Province) -> usize {
+        if self.structure && province.massive_rock().is_none() {
+            return STACK_FAMILY;
+        }
         rock_family(self.rock_at(h, province))
     }
 
@@ -775,10 +839,12 @@ impl BedLaw {
     /// bed's thickness.
     #[must_use]
     pub fn hold(&self, h: Gf, province: crate::strata::Province, tan: Gf) -> Gf {
-        let flat = matches!(
-            province,
-            crate::strata::Province::FlatShelf | crate::strata::Province::DeepSediment
-        );
+        // ★ The structure interim (B246): no bed at a fixed radius, so no hard bed's hold (a formation's is the column's).
+        let flat = !self.structure
+            && matches!(
+                province,
+                crate::strata::Province::FlatShelf | crate::strata::Province::DeepSediment
+            );
         let (k, k_under, base, top) = self.layer(h, province);
         if !flat || k >= k_under {
             return tan;
@@ -824,6 +890,59 @@ fn hillslope_relief(
         .collect()
 }
 
+/// ★ THE STEADY FORM'S BENCH (ruling B229, bench only: why the 16 m solve does not settle): the switches a bench sets and
+/// what each pass moved. The game's solve passes none ([`steady`]'s `bench` is `None`), and its bytes do not move.
+#[derive(Clone, Debug, Default)]
+pub struct SteadyBench {
+    /// Build the drainage again only every this many passes (nought or one: every pass, the game's).
+    pub rebuild_every: usize,
+    /// The passes' bound in place of the solve's (nought: the solve's own).
+    pub bound: usize,
+    /// ★ THE CONTACT RULE (a candidate cure): a point's bed read at the height its own form gives it, not at its last
+    /// height — walked up from its receiver's bed; where a bed's form falls back under that bed's base (a softer bed over a
+    /// harder one), the point stands at their contact.
+    pub contact: bool,
+    /// ★ THE FULL STEP WHERE THE DRAINAGE HOLDS (a candidate cure): the half step only on points whose receiver changed at
+    /// the last build; every other point takes its full form.
+    pub full_where_kept: bool,
+    /// ★ THE FINER DRAINAGE REFINES THE COARSER (ruling B231's candidate (a)): each point drains within its own coarser
+    /// cell or into the cell its coarser cell drains to — the coarser points' receivers, filled by the level's solve
+    /// (`fine::l2::solve_l2_traced`) when [`SteadyBench::refine_coarse`] is set.
+    pub refine_coarse: bool,
+    pub coarse_recv: Option<Vec<u32>>,
+    /// ★ THE SOLVE'S BUFFER as a shift under the node (nought: the level's own); the raster stays the level's.
+    pub buffer_shift: u32,
+    /// Each pass's readings, filled by the solve.
+    pub trace: Vec<PassTrace>,
+}
+
+/// One pass of the steady form, read by the bench ([`SteadyBench`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PassTrace {
+    /// The settle law's reading: the largest move of a coarser cell's mean, metres.
+    pub moved: f64,
+    /// That cell's index among the coarser points.
+    pub top_cell: usize,
+    /// The largest and the RMS move of a point, metres.
+    pub max_dh: f64,
+    pub rms_dh: f64,
+    /// The correlation of the points' moves with the last pass's (−1 a 2-cycle, +1 a drift).
+    pub corr_prev: f64,
+    /// Whether the drainage was built this pass, and how many points' receivers changed against the last build.
+    pub rebuilt: bool,
+    pub recv_changed: usize,
+    /// The share of the squared moves on points whose receiver changed this pass, on points with no donor (crests), and on
+    /// points whose bed changed.
+    pub on_recv_changed: f64,
+    pub on_crests: f64,
+    pub on_bed_changed: f64,
+    /// The points whose bed changed this pass, and the points standing at their hold or the threshold.
+    pub bed_changed: usize,
+    pub at_cap: usize,
+    /// The point that moved most: its cell on its face's chart.
+    pub top_point: (i32, i32),
+}
+
 /// ★ THE STEADY FORM, the 128 m level's own law (ruling B97): each pass builds the drainage from the last pass's heights
 /// (the first from the drawn coarser ground), brings each point the water its tree carries, and stands each point over
 /// its receiver by the joint law's slope for its rate and that water, never steeper than `tan`; from the second pass each
@@ -832,7 +951,8 @@ fn hillslope_relief(
 /// the gentler of the river law's slope and the soil law's (its area drained per unit of contour: the area through it
 /// over the square root of its own). With `beds` each point erodes as its bed's rock and stands at most at its bed's own
 /// hold ([`BedLaw::hold`], B206) — the soil law is not read there. Returns the heights, the passes and how many points the
-/// soil law set in the last.
+/// soil law set in the last. A `bench` ([`SteadyBench`], ruling B229) sets the bench's switches and reads each pass.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn steady(
     s: &Setup,
     ncell: usize,
@@ -841,6 +961,7 @@ pub(crate) fn steady(
     bound: usize,
     soil: Option<&SoilLaw>,
     beds: Option<(&BedLaw, &[crate::strata::Province])>,
+    mut bench: Option<&mut SteadyBench>,
 ) -> (Vec<Gf>, usize, usize) {
     let cell_means = |h: &[Gf]| -> Vec<Gf> {
         let (mut sum, mut area) = (vec![Gf::ZERO; ncell], vec![Gf::ZERO; ncell]);
@@ -876,14 +997,58 @@ pub(crate) fn steady(
             });
     let mut passes = 0usize;
     let mut on_soil = 0usize;
+    // The bench's drainage rebuild (the game's: every pass) and its readings' memory.
+    let rebuild_every = bench.as_ref().map_or(1, |b| b.rebuild_every.max(1));
+    let contact = bench.as_ref().is_some_and(|b| b.contact);
+    let full_where_kept = bench.as_ref().is_some_and(|b| b.full_where_kept);
+    let mut kept: Vec<bool> = Vec::new();
+    let mut last_recv: Option<Vec<u32>> = None;
+    let one_step = Gf::ONE / Gf::from_i64(STEPS_PER_M);
+    let bound = bench
+        .as_ref()
+        .and_then(|b| (b.bound > 0).then_some(b.bound))
+        .unwrap_or(bound);
+    let mut age = 0usize;
+    let mut built: Option<(super::tree::Tree, Vec<Gf>)> = None;
+    let mut prev_recv: Option<Vec<u32>> = None;
+    let mut prev_dh: Option<Vec<Gf>> = None;
     for pass in 1..=bound {
         passes = pass;
         on_soil = 0;
-        let t = tree(&h, &s.outlet, &s.graph, &s.geom.len);
-        let q = accumulate(&t, &s.water);
+        let rebuilt = built.is_none() || age >= rebuild_every;
+        if rebuilt {
+            let t = match bench.as_ref().and_then(|b| b.coarse_recv.as_ref()) {
+                Some(cr) => {
+                    let allowed = |c: usize, m: usize| {
+                        let (a, b) = (s.cell_of[c], s.cell_of[m]);
+                        a == b || (a != u32::MAX && cr.get(a as usize) == Some(&b))
+                    };
+                    super::tree::tree_within(&h, &s.outlet, &s.graph, &s.geom.len, &allowed)
+                }
+                None => tree(&h, &s.outlet, &s.graph, &s.geom.len),
+            };
+            let q = accumulate(&t, &s.water);
+            built = Some((t, q));
+            age = 0;
+        }
+        age += 1;
+        let Some((t, q)) = built.as_ref() else {
+            break;
+        };
+        if full_where_kept && rebuilt {
+            kept = match &last_recv {
+                Some(p) => p.iter().zip(&t.recv).map(|(a, b)| a == b).collect(),
+                None => vec![false; h.len()],
+            };
+            last_recv = Some(t.recv.clone());
+        }
+        let half_at =
+            |c: usize| pass > 1 && !(full_where_kept && kept.get(c).copied().unwrap_or(false));
+        let before: Option<Vec<Gf>> = bench.as_ref().map(|_| h.clone());
+        let mut at_cap = 0usize;
         // ★ THE CLIFF LAW (bench, B192): each point's bound by its hillslope's height on the last pass's heights.
         let per_width: Option<Vec<Gf>> = soil.map(|_| {
-            accumulate(&t, &s.geom.area)
+            accumulate(t, &s.geom.area)
                 .iter()
                 .zip(&s.geom.area)
                 .map(|(&a, &own)| a / own.sqrt())
@@ -904,16 +1069,47 @@ pub(crate) fn steady(
                 if let Some(cycle) = &cycle_cap {
                     cap = cap.greater(cycle[c]);
                 }
-                let slope = river_slope(s.rate[c] / k, q[c]).lesser(cap);
-                let full = h[r as usize] + slope * t.link[c];
-                h[c] = if pass == 1 {
-                    full
-                } else {
+                let river = river_slope(s.rate[c] / k, q[c]);
+                at_cap += usize::from(river >= cap);
+                let slope = river.lesser(cap);
+                let mut full = h[r as usize] + slope * t.link[c];
+                if contact {
+                    // The bed at the point's own new height: walked up from the receiver's.
+                    let slope_in = |z: Gf| -> Gf {
+                        let k = law.erodibility_at(z, province);
+                        let mut cap = law.hold(z, province, tan);
+                        if let Some(cycle) = &cycle_cap {
+                            cap = cap.greater(cycle[c]);
+                        }
+                        river_slope(s.rate[c] / k, q[c]).lesser(cap)
+                    };
+                    let (hr, l) = (h[r as usize], t.link[c]);
+                    let mut at = hr;
+                    let mut z = hr + slope_in(at) * l;
+                    full = loop {
+                        let (_, _, _, top) = law.layer(at, province);
+                        if z < top {
+                            break z;
+                        }
+                        let next = top + one_step;
+                        let z2 = hr + slope_in(next) * l;
+                        if z2 < top {
+                            break top;
+                        }
+                        at = next;
+                        z = z2;
+                    };
+                }
+                h[c] = if half_at(c) {
                     (h[c] + full) * Gf::HALF
+                } else {
+                    full
                 };
                 continue;
             }
-            let mut slope = river_slope(s.rate[c], q[c]).lesser(tan);
+            let river = river_slope(s.rate[c], q[c]);
+            at_cap += usize::from(river >= tan);
+            let mut slope = river.lesser(tan);
             if let (Some(law), Some(x)) = (soil, &per_width) {
                 let creep = soil_slope(law, s.rate[c], x[c], tan);
                 if creep < slope {
@@ -922,20 +1118,86 @@ pub(crate) fn steady(
                 }
             }
             let full = h[r as usize] + slope * t.link[c];
-            h[c] = if pass == 1 {
-                full
-            } else {
+            h[c] = if half_at(c) {
                 (h[c] + full) * Gf::HALF
+            } else {
+                full
             };
         }
         let now = cell_means(&h);
-        let moved = now
+        let (moved, top_cell) = now
             .iter()
             .zip(&last)
             .map(|(x, y)| (*x - *y).abs())
-            .fold(Gf::ZERO, Gf::greater);
+            .enumerate()
+            .fold(
+                (Gf::ZERO, 0usize),
+                |(m, k), (i, d)| {
+                    if d > m { (d, i) } else { (m, k) }
+                },
+            );
         last = now;
-        if moved <= settle {
+        if let (Some(b), Some(before)) = (bench.as_deref_mut(), before) {
+            let dh: Vec<Gf> = h.iter().zip(&before).map(|(a, z)| *a - *z).collect();
+            let sq: Vec<f64> = dh.iter().map(|d| (*d * *d).to_f64()).collect();
+            let total: f64 = sq.iter().sum();
+            let changed: Vec<bool> = match (&prev_recv, rebuilt) {
+                (Some(p), true) => p.iter().zip(&t.recv).map(|(a, b)| a != b).collect(),
+                _ => vec![false; h.len()],
+            };
+            let crest: Vec<bool> = (0..h.len()).map(|c| q[c] <= s.water[c]).collect();
+            let bed: Vec<bool> = match beds {
+                Some((law, _)) => (0..h.len())
+                    .map(|c| law.bed_at(h[c]) != law.bed_at(before[c]))
+                    .collect(),
+                None => vec![false; h.len()],
+            };
+            let share = |on: &[bool]| -> f64 {
+                sq.iter()
+                    .zip(on)
+                    .filter(|(_, o)| **o)
+                    .map(|(v, _)| v)
+                    .sum::<f64>()
+                    / if total > 0.0 { total } else { 1.0 }
+            };
+            let corr_prev = prev_dh.as_ref().map_or(0.0, |p| {
+                let (mut xy, mut xx, mut yy) = (0.0f64, 0.0f64, 0.0f64);
+                for (a, z) in dh.iter().zip(p) {
+                    let (a, z) = (a.to_f64(), z.to_f64());
+                    xy += a * z;
+                    xx += a * a;
+                    yy += z * z;
+                }
+                let norm = (xx * yy).sqrt();
+                if norm > 0.0 { xy / norm } else { 0.0 }
+            });
+            let top = (0..dh.len()).fold(0usize, |k, c| if sq[c] > sq[k] { c } else { k });
+            b.trace.push(PassTrace {
+                top_point: (s.cells[top].i, s.cells[top].j),
+                moved: moved.to_f64(),
+                top_cell,
+                max_dh: dh
+                    .iter()
+                    .map(|d| d.abs().to_f64())
+                    .fold(0.0, |m, v| if v > m { v } else { m }),
+                rms_dh: (total / h.len().max(1) as f64).sqrt(),
+                corr_prev,
+                rebuilt,
+                recv_changed: changed.iter().filter(|c| **c).count(),
+                on_recv_changed: share(&changed),
+                on_crests: share(&crest),
+                on_bed_changed: share(&bed),
+                bed_changed: bed.iter().filter(|c| **c).count(),
+                at_cap,
+            });
+            if rebuilt {
+                prev_recv = Some(t.recv.clone());
+            }
+            prev_dh = Some(dh);
+        }
+        // The settle law reads a pass that built its drainage (every pass in the game's solve; on a bench that keeps the
+        // drainage, a pass on the last build's tree reads only that tree's own form).
+        if moved <= settle && rebuilt {
             break;
         }
     }
@@ -970,6 +1232,7 @@ fn rock_envelope(s: &Setup, h: &mut [Gf], law: &BedLaw, provinces: &[crate::stra
 /// starts from the points that lower a neighbour (a walk from any other point is never the shortest), each later one from
 /// the points lowered since that family last read the ground (no other point's reach has changed). A point reads the
 /// others through its neighbours, never its own height. Returns the rounds.
+
 fn envelope_on(
     graph: &Graph,
     len: &[Gf],
@@ -1519,6 +1782,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ★ THE STRUCTURE INTERIM (ruling B246): no bed at a fixed radius — a basement province reads its one massive rock at
+    /// every height (granite on the shield, basalt on the rift), a layered one erodes as its stack's harmonic mean with the
+    /// interbedded stack's family and holds no hard bed; nothing a point reads changes with its height. Off, today's beds.
+    #[test]
+    fn the_structure_interim_reads_no_bed_at_any_height() {
+        use crate::strata::{Province, Stratum};
+        let body = crate::home::home_planet();
+        // (Setting the process-wide switch OFF changes nothing another test reads; ON is never set in the tests.)
+        set_structure_bench(false);
+        assert!(!structure_bench());
+        let today = BedLaw::new(&body, 0);
+        assert!(
+            !today.structure,
+            "the bench switch is off unless a host sets it"
+        );
+        let mut law = BedLaw::new(&body, 0);
+        law.structure = true;
+        let tan = Gf::from_f64(0.700_207_538);
+        for province in Province::ALL {
+            let k0 = law.erodibility_at(Gf::ZERO, province);
+            let f0 = law.family_at(Gf::ZERO, province);
+            let mut today_ks = std::collections::BTreeSet::new();
+            for b in -60..60 {
+                let h = Gf::from_f64(f64::from(b) * 47.0 + 3.0);
+                assert_eq!(law.erodibility_at(h, province), k0, "{province:?} at {b}");
+                assert_eq!(law.family_at(h, province), f0, "{province:?} at {b}");
+                assert_eq!(law.hold(h, province, tan), tan, "{province:?} at {b}");
+                today_ks.insert(today.erodibility_at(h, province).to_f64().to_bits());
+            }
+            match province.massive_rock() {
+                Some(rock) => {
+                    assert_eq!(law.rock_at(Gf::from_f64(1_234.0), province), rock);
+                    assert_eq!(f0, 2, "a basement is crystalline");
+                    let t = f64::from(crate::strata::tensile_strength_mpa(rock));
+                    assert!((k0.to_f64() - (3.0 / t) * (3.0 / t)).abs() < 1e-9);
+                }
+                None => {
+                    assert_eq!(
+                        f0, STACK_FAMILY,
+                        "a layered stack is Chuckanut's interbedded family"
+                    );
+                    // The harmonic mean of `(T_shale / T)²` over the stack: B203's own `erodibility_q8` over 256.
+                    let want = f64::from(province.erodibility_q8()) / 256.0;
+                    assert!(
+                        (k0.to_f64() - want).abs() < 4.0 / 256.0,
+                        "{province:?} {k0:?} {want}"
+                    );
+                }
+            }
+            // Today's beds give a layered or a mixed province more than one erodibility over the heights.
+            if province != Province::RiftBasalt {
+                assert!(today_ks.len() > 1, "{province:?}");
+            }
+        }
+        assert_eq!(
+            Province::CrystallineBasement.massive_rock(),
+            Some(Stratum::Granite)
+        );
     }
 
     /// ★ THE ROCK MASS (B206) on a body's own gravity: Chuckanut's envelope (35 m vertical, 433 m at 35° on Earth's

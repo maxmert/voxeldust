@@ -149,3 +149,31 @@ for each of the sixteen materials plus glacier ice. Documents only: nothing in t
 - **Weathered surfaces of granite, sandstone, shale**: neither library labels any; rows 2, 3, 5 are whole-rock specimens of
   unstated surface.
 - **The official splib07 host** refused an automated download; the files came from a public mirror (§2).
+
+## 7. The forest floor's litters (ruling B232, 2026-11-11)
+
+The owner: *"Measured litter colour, own kind"* — the broad-leaf litter and the needle litter are their own ground kinds
+(`vd_client::ground_lattice::LITTER_BROADLEAF_KIND`, `LITTER_NEEDLE_KIND`), each at a measured colour folded by §1 (the fold
+checked here against row 13's three sands: [0.235, 0.198, 0.137], to the thousandth).
+
+| Kind | Spectra (sample IDs) | Surface | Linear Rec.709 | sRGB 8-bit | Y |
+|---|---|---|---|---|---|
+| Broad-leaf litter | ECOSTRESS 1.0 (UCSB, ASD, bidirectional): `Misc Leaf Litter` LL-1-87y, LL-2-89z (Harvard Forest, Massachusetts, 2013) + `Quercus sp. litter` VH318, VH319, VH320 (Sierra Nevada, 37.044 N 119.302 W, 2014); each spectrum alike | fallen leaves, lab | **[0.291, 0.211, 0.124]** | 147, 127, 99 | 0.226 |
+| Needle litter (MARKED) | ECOSTRESS 1.0 (UCSB, ASD) `dry needles`: *Abies concolor* VH325–VH327, *Pinus lambertiana* VH328–VH330, *P. ponderosa* VH322–VH324 (all Sierra Nevada, 2014), *P. coulteri* VH339–VH341 (Santa Barbara, 2015; "taken from dead trees"); each spectrum alike (three a species) | dead dry needles, lab | **[0.225, 0.136, 0.076]** | 131, 103, 78 | 0.155 |
+
+- **splib07a holds no litter.** Its `Oak Oak-Leaf-2 dried` (rec. 21778) and `Willow Willow-Leaves-1 dry` are GREEN leaves
+  oven-dried (the oak "a dull green", folding [0.159, 0.179, 0.082]); `Aspen Aspen-4 yellow-top` is a senescent leaf cut from
+  the tree ([0.496, 0.330, 0.010]); `Willow_Dead FluvTailSite_A` a dead standing willow ([0.194, 0.117, 0.059]); every needle
+  in splib07a is fresh. So both rows come from ECOSTRESS (§2), the law colours' second library.
+- **The needles are MARKED**: the four species' records say "dry needles" in the non-photosynthetic class, collected with the
+  `Quercus sp. litter` at the same place and date, but none says the needles lay on the floor (*P. coulteri*'s were taken from
+  dead trees). They are the nearest measured needle litter found.
+- **Spread.** Broad-leaf: Harvard [0.225, 0.158, 0.095] (Y 0.147–0.194) against the oak litter [0.335, 0.247, 0.143] (Y 0.204–
+  0.293); the oak's brighter, the temperate forest's mixed litter darker. Needles by species: Abies [0.202, 0.135, 0.079],
+  *P. lambertiana* [0.251, 0.136, 0.074], *P. ponderosa* [0.262, 0.153, 0.080], *P. coulteri* [0.187, 0.120, 0.068]
+  (Y 0.106–0.208). For comparison, ECOSTRESS's grass litter VH356–VH359 folds to [0.225, 0.157, 0.090].
+- **What the colour is not.** A damp floor is darker (the wet law's darkening is the wet ground's, not folded here); the litter's
+  decay stage moves it toward the humus's; the season's fresh fall (Aspen's yellow) is the season look's (the study's Q9).
+- **Files.** splib07a's from the public mirror (§2; the official ScienceBase host still refuses an automated download), ECOSTRESS
+  from `speclib.jpl.nasa.gov/ecospeclibdata/`, the CIE table from `files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv`
+  (MD5 17cca777db64b17170f06f67ce9d3ab7) — read as data, outside the repo.

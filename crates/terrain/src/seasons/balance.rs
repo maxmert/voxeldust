@@ -205,6 +205,111 @@ pub struct Year {
     /// temperature, K.
     pub band_sin: Gf,
     pub band_t: Vec<Gf>,
+    /// ★ THE IN-STEP FIXED POINT (B245; empty without [`TwoLayer::step_fixed`]): each step's full solves and, per step, the
+    /// winds' change after each solve (the largest change of a row's east or north wind between the winds the solve read
+    /// and the winds its own state gives), m/s; whether every step met the stop.
+    pub fixed_solves: Vec<usize>,
+    pub fixed_trace: Vec<Vec<Gf>>,
+    pub fixed_met: bool,
+    /// Beside each change: the rows' root mean square change, m/s, and the sine of the latitude of the row that changed most.
+    pub fixed_rms: Vec<Vec<Gf>>,
+    pub fixed_at: Vec<Vec<Gf>>,
+    /// The probe's Jacobian of the year (its step, and the map's row-major matrix `∂G_i/∂x_k` over the rows' east then north
+    /// winds; empty without the probe).
+    pub fixed_jacobian: Option<(usize, Vec<Gf>)>,
+    /// The probe's base solved twice: the largest change of a row wind between the two (the map's determinism), m/s.
+    pub fixed_repeat: Option<Gf>,
+    /// The line probe's readings: each fraction, the step's largest row change there (m/s), the map's residual there and its
+    /// error against the Jacobian's prediction (m/s).
+    pub fixed_line: Vec<(Gf, Gf, Gf, Gf)>,
+}
+
+/// ★ THE IN-STEP FIXED POINT'S WORDS (ruling B245, W-B step 1; bench only): the step's cells' winds read from the step's OWN
+/// state — the step solved again from its start with the winds its last solve gave until they agree within `tol_m_s`
+/// (numerics: the fixed point is the law's own), within `bound` solves (a bound the bench reports, never a law); `accel`
+/// combines the solves by Anderson's acceleration (Walker & Ni 2011; [`super::accel`]), else each solve reads the last's
+/// winds as they came (Picard).
+#[derive(Clone, Copy, Debug)]
+pub struct StepFixed {
+    pub accel: bool,
+    pub tol_m_s: Gf,
+    pub bound: usize,
+    /// ★ A BENCH PROBE: at this step of every year the map's Jacobian by finite differences (each row wind moved by
+    /// [`PROBE_STEP_M_S`], one full solve each), then Newton's steps on it frozen (the chord method) in place of Anderson's.
+    pub probe: Option<usize>,
+    /// ★ A BENCH PROBE: after the Jacobian, the map along the full Newton step from the base, at [`LINE_FRACTIONS`] of it,
+    /// against the Jacobian's own prediction (in place of Newton's steps).
+    pub line: bool,
+}
+
+/// The fractions of the Newton step the line probe reads.
+pub const LINE_FRACTIONS: [f64; 7] = [0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0];
+
+/// The probe's finite difference, m/s.
+pub const PROBE_STEP_M_S: f64 = 0.1;
+
+/// `a·x = b` for a dense `n × n` matrix (row-major), by elimination with partial pivoting; `None` where a pivot vanishes.
+fn solve_dense(mut a: Vec<Gf>, mut b: Vec<Gf>, n: usize) -> Option<Vec<Gf>> {
+    for col in 0..n {
+        let p = (col..n).fold(col, |best, r| {
+            if a[r * n + col].abs() > a[best * n + col].abs() {
+                r
+            } else {
+                best
+            }
+        });
+        if a[p * n + col] == Gf::ZERO {
+            return None;
+        }
+        if p != col {
+            for q in 0..n {
+                a.swap(col * n + q, p * n + q);
+            }
+            b.swap(col, p);
+        }
+        for r in col + 1..n {
+            let l = a[r * n + col] / a[col * n + col];
+            if l == Gf::ZERO {
+                continue;
+            }
+            for q in col..n {
+                let v = a[col * n + q];
+                a[r * n + q] -= l * v;
+            }
+            let v = b[col];
+            b[r] -= l * v;
+        }
+    }
+    let mut x = vec![Gf::ZERO; n];
+    for r in (0..n).rev() {
+        let mut v = b[r];
+        for q in r + 1..n {
+            v -= a[r * n + q] * x[q];
+        }
+        x[r] = v / a[r * n + r];
+    }
+    Some(x)
+}
+
+/// The rows' east and north winds of a step's cells' winds (the cells' law without departures: each row one wind), east
+/// rows then north rows.
+fn row_winds(grid: &ClimateGrid, w: &super::wind::Winds) -> Vec<Gf> {
+    let cols = grid.cols;
+    (0..grid.rows)
+        .map(|r| w.east[r * cols])
+        .chain((0..grid.rows).map(|r| w.north[r * cols]))
+        .collect()
+}
+
+/// `base` with its rows' east and north winds set from `x` ([`row_winds`]'s order).
+fn with_rows(grid: &ClimateGrid, base: &super::wind::Winds, x: &[Gf]) -> super::wind::Winds {
+    let mut w = base.clone();
+    for i in 0..grid.len() {
+        let r = grid.row(i);
+        w.east[i] = x[r];
+        w.north[i] = x[grid.rows + r];
+    }
+    w
 }
 
 /// The frozen share of a surface at `t_k` (one below [`ICE_FROZEN_K`], nought above [`ICE_FREE_K`], linear between).
@@ -264,6 +369,14 @@ pub fn balance_year(
         qe_gap: Vec::new(),
         band_sin: Gf::ZERO,
         band_t: Vec::new(),
+        fixed_solves: Vec::new(),
+        fixed_trace: Vec::new(),
+        fixed_met: true,
+        fixed_rms: Vec::new(),
+        fixed_at: Vec::new(),
+        fixed_jacobian: None,
+        fixed_repeat: None,
+        fixed_line: Vec::new(),
     };
     let contrast = if words.ice {
         Gf::from_f64(ICE_CONTRAST)
@@ -547,6 +660,9 @@ pub struct TwoLayer {
     /// Bretherton 2000), the heat carried inside the band whole; the sea layers' hold beneath it keeps each convecting layer
     /// on its adiabat (quasi-equilibrium). `None`: every air by its own budget.
     pub wtg_omega: Option<Gf>,
+    /// ★ THE IN-STEP FIXED POINT (B245, W-B step 1; the bench's switch, with [`TwoLayer::step_winds`]): the step's winds from
+    /// its own state ([`StepFixed`]); `None` reads the step before's (B168).
+    pub step_fixed: Option<StepFixed>,
 }
 
 /// The parts of the winds in the step ([`TwoLayer::step_winds`]): the body's spin, rad/s; each season's land–sea departures
@@ -560,6 +676,11 @@ pub struct StepWinds {
     pub start: Option<super::wind::Winds>,
     pub exact_crossing: bool,
     pub both_branches: bool,
+    pub eddy_law: bool,
+    pub eddy_belts: bool,
+    pub eddy_robust: bool,
+    pub eddy_momentum: bool,
+    pub lower_mixed: bool,
 }
 
 /// The fixed parts of the radiation in the step ([`TwoLayer::step_rad`]): the charter's infrared optical depth, each season's
@@ -651,6 +772,14 @@ pub fn balance_year_two(
         qe_gap: Vec::new(),
         band_sin: Gf::ZERO,
         band_t: Vec::new(),
+        fixed_solves: Vec::new(),
+        fixed_trace: Vec::new(),
+        fixed_met: true,
+        fixed_rms: Vec::new(),
+        fixed_at: Vec::new(),
+        fixed_jacobian: None,
+        fixed_repeat: None,
+        fixed_line: Vec::new(),
     };
     let mut w = if two.w_start.len() == n {
         two.w_start.clone()
@@ -697,398 +826,591 @@ pub fn balance_year_two(
     };
     for step in 0..steps {
         let m = (step / per).min(seasons - 1);
-        let row_sun: Vec<Gf> = (0..grid.rows)
-            .map(|r| sun.season_mean(grid.sin_lat[r], step, steps_shift))
-            .collect();
-        let kept: Vec<Gf> = (0..n)
-            .map(|i| {
-                let q = row_sun[grid.row(i)];
-                let albedo = alpha_free + contrast * frozen_share(ts[i]);
-                let area = grid.area[grid.row(i)];
-                reflected += q * albedo * area;
-                incoming += q * area;
-                q * (Gf::ONE - albedo)
-            })
-            .collect();
-        let he: Vec<(Gf, Gf)> = (0..n)
-            .map(|i| moist_energy(words, t[i], surface.rh[i]))
-            .collect();
-        let mut sw_air = vec![Gf::ZERO; n];
-        // ★ THE RADIATION IN THE STEP (the bench's switch): each cell's emissivity, sunlight share and cooling from the
-        // step's own air, the water and the rain of the step before.
-        let rad: Option<Vec<(Gf, Gf, Gf)>> = two.step_rad.as_ref().map(|sr| {
-            crate::par::map(n, two.threads.max(1), |i| {
-                let r = grid.row(i);
-                let cover = super::cover::convective_cover(rain_prev[i]);
-                let mu = sr.mu[m][r];
-                let cool = super::layer::column_cooling(
-                    &two.layer_air,
-                    &super::layer::ColumnCell {
-                        t_k: t[i],
-                        p_pa: two.p_pa,
-                        w_kg_m2: w[i],
-                        cover,
-                        toa_w_m2: sr.toa[m][r],
-                        mu,
-                        olr_w_m2: sr.a_olr + sr.b_w * t[i],
-                        tau_ir: sr.tau_ir,
-                    },
-                );
-                (
-                    super::layer::air_emissivity(sr.tau_ir, w[i], cover),
-                    super::layer::sunlight_share(w[i], mu),
-                    cool.k_s,
-                )
-            })
+        // ★ B245 (the in-step fixed point): the step's start, kept so the step can be solved again from it.
+        let fixed = two.step_fixed.filter(|_| two.step_winds.is_some());
+        let saved = fixed.map(|_| {
+            (
+                t.clone(),
+                ts.clone(),
+                w.clone(),
+                carry.clone(),
+                land_gust.clone(),
+                rain_prev.clone(),
+                (reflected, incoming),
+                out.band_t.len(),
+            )
         });
-        // ★ THE WINDS IN THE STEP (the bench's switch): the cells' winds of the step before plus the season's departures, their
-        // speed, and the cells' share of the transport by row.
-        #[allow(clippy::type_complexity)]
-        let stepped: Option<(Vec<Gf>, Vec<Gf>, Vec<Gf>, Vec<Gf>)> =
-            match (&two.step_winds, &wind_prev) {
-                (Some(sw), Some(cw)) => {
-                    let east: Vec<Gf> = (0..n).map(|i| cw.east[i] + sw.dep_east[m][i]).collect();
-                    let north: Vec<Gf> = (0..n).map(|i| cw.north[i] + sw.dep_north[m][i]).collect();
-                    let share = (0..n).map(|i| cw.cell_share[grid.row(i)]).collect();
-                    let speed = (0..n)
-                        .map(|i| (east[i] * east[i] + north[i] * north[i]).sqrt())
-                        .collect();
-                    Some((east, north, share, speed))
-                }
-                _ => None,
+        let mut wind_in = wind_prev.clone();
+        let mut fixed_accel = super::accel::Anderson::new();
+        let mut trace: Vec<Gf> = Vec::new();
+        let (mut trace_rms, mut trace_at): (Vec<Gf>, Vec<Gf>) = (Vec::new(), Vec::new());
+        // ★ The probe (at its step): the base winds and their map, the Jacobian's columns, then Newton's frozen matrix `J − I`.
+        let probing = fixed.is_some_and(|f| f.probe == Some(step));
+        let (mut x0, mut g0, mut columns): (Vec<Gf>, Vec<Gf>, Vec<Vec<Gf>>) =
+            (Vec::new(), Vec::new(), Vec::new());
+        let mut newton: Option<Vec<Gf>> = None;
+        let mut repeat: Option<Gf> = None;
+        // The line probe: the Newton step from the base, its image under the Jacobian, the fractions read so far.
+        let (mut line_d, mut line_jd, mut line_k): (Vec<Gf>, Vec<Gf>, usize) =
+            (Vec::new(), Vec::new(), 0);
+        let (stepped, kept, sw_air, evap_sea, latent, sensible, lw_net, water) = loop {
+            let row_sun: Vec<Gf> = (0..grid.rows)
+                .map(|r| sun.season_mean(grid.sin_lat[r], step, steps_shift))
+                .collect();
+            let kept: Vec<Gf> = (0..n)
+                .map(|i| {
+                    let q = row_sun[grid.row(i)];
+                    let albedo = alpha_free + contrast * frozen_share(ts[i]);
+                    let area = grid.area[grid.row(i)];
+                    reflected += q * albedo * area;
+                    incoming += q * area;
+                    q * (Gf::ONE - albedo)
+                })
+                .collect();
+            let he: Vec<(Gf, Gf)> = (0..n)
+                .map(|i| moist_energy(words, t[i], surface.rh[i]))
+                .collect();
+            let mut sw_air = vec![Gf::ZERO; n];
+            // ★ THE RADIATION IN THE STEP (the bench's switch): each cell's emissivity, sunlight share and cooling from the
+            // step's own air, the water and the rain of the step before.
+            let rad: Option<Vec<(Gf, Gf, Gf)>> = two.step_rad.as_ref().map(|sr| {
+                crate::par::map(n, two.threads.max(1), |i| {
+                    let r = grid.row(i);
+                    let cover = super::cover::convective_cover(rain_prev[i]);
+                    let mu = sr.mu[m][r];
+                    let cool = super::layer::column_cooling(
+                        &two.layer_air,
+                        &super::layer::ColumnCell {
+                            t_k: t[i],
+                            p_pa: two.p_pa,
+                            w_kg_m2: w[i],
+                            cover,
+                            toa_w_m2: sr.toa[m][r],
+                            mu,
+                            olr_w_m2: sr.a_olr + sr.b_w * t[i],
+                            tau_ir: sr.tau_ir,
+                        },
+                    );
+                    (
+                        super::layer::air_emissivity(sr.tau_ir, w[i], cover),
+                        super::layer::sunlight_share(w[i], mu),
+                        cool.k_s,
+                    )
+                })
+            });
+            // ★ THE WINDS IN THE STEP (the bench's switch): the cells' winds of the step before plus the season's departures, their
+            // speed, and the cells' share of the transport by row.
+            #[allow(clippy::type_complexity)]
+            let stepped: Option<(Vec<Gf>, Vec<Gf>, Vec<Gf>, Vec<Gf>)> =
+                match (&two.step_winds, &wind_in) {
+                    (Some(sw), Some(cw)) => {
+                        let east: Vec<Gf> =
+                            (0..n).map(|i| cw.east[i] + sw.dep_east[m][i]).collect();
+                        let north: Vec<Gf> =
+                            (0..n).map(|i| cw.north[i] + sw.dep_north[m][i]).collect();
+                        let share = (0..n).map(|i| cw.cell_share[grid.row(i)]).collect();
+                        let speed = (0..n)
+                            .map(|i| (east[i] * east[i] + north[i] * north[i]).sqrt())
+                            .collect();
+                        Some((east, north, share, speed))
+                    }
+                    _ => None,
+                };
+            let speed_of = |i: usize| {
+                stepped
+                    .as_ref()
+                    .map_or(two.sea_cells[m][i].wind_m_s, |s| s.3[i])
             };
-        let speed_of = |i: usize| {
-            stepped
-                .as_ref()
-                .map_or(two.sea_cells[m][i].wind_m_s, |s| s.3[i])
-        };
-        let eps_of = |i: usize| rad.as_ref().map_or(two.emissivity[m][i], |r| r[i].0);
-        let sw_of = |i: usize| rad.as_ref().map_or(two.sw_air[m][i], |r| r[i].1);
-        let cool_of = |i: usize| {
-            rad.as_ref()
-                .map_or(two.sea_cells[m][i].cooling_k_s, |r| r[i].2)
-        };
-        // ★ THE SEA LAYERS IN THE STEP: one pass of the layer's law per sea cell from the step before, on the step's own slab
-        // and air (no layer lagged across calls — the settle gate's cause); the land's conductance by its own thermals.
-        carry = crate::par::map(n, two.threads.max(1), |i| {
-            if two.sea[i] <= Gf::ZERO {
-                return super::layer::SeaLayer::default();
+            let eps_of = |i: usize| rad.as_ref().map_or(two.emissivity[m][i], |r| r[i].0);
+            let sw_of = |i: usize| rad.as_ref().map_or(two.sw_air[m][i], |r| r[i].1);
+            let cool_of = |i: usize| {
+                rad.as_ref()
+                    .map_or(two.sea_cells[m][i].cooling_k_s, |r| r[i].2)
+            };
+            // ★ THE SEA LAYERS IN THE STEP: one pass of the layer's law per sea cell from the step before, on the step's own slab
+            // and air (no layer lagged across calls — the settle gate's cause); the land's conductance by its own thermals.
+            carry = crate::par::map(n, two.threads.max(1), |i| {
+                if two.sea[i] <= Gf::ZERO {
+                    return super::layer::SeaLayer::default();
+                }
+                let mut cell = two.sea_cells[m][i];
+                cell.t_a = ts[i];
+                cell.t_air = t[i];
+                cell.qe_air = two.qe_air;
+                cell.wind_m_s = speed_of(i);
+                if rad.is_some() {
+                    cell.w_kg_m2 = w[i];
+                    cell.cooling_k_s = cool_of(i);
+                    cell.rain = rain_prev[i];
+                }
+                super::layer::sea_pass(&two.layer_air, &cell, &carry[i], carry[i].q_m)
+            });
+            let rcu_sea_now: Vec<Gf> = carry.iter().map(|l| l.rho * l.cu).collect();
+            let rcu_land_now: Vec<Gf> = (0..n)
+                .map(|i| {
+                    let rho = if t[i] > Gf::ZERO {
+                        two.p_pa / (two.layer_air.r_d * t[i])
+                    } else {
+                        Gf::ZERO
+                    };
+                    let wind = speed_of(i);
+                    let gust = Gf::from_f64(super::layer::GUSTINESS) * land_gust[i];
+                    rho * super::layer::land_conductance((wind * wind + gust * gust).sqrt())
+                })
+                .collect();
+            // ★ THE WATER STEPPED (B168): the sea's evaporation by the layers' column law `A − B·W` (a convecting cell's held
+            // by quasi-equilibrium, its evaporation the water's own no more), one implicit step of the vapour from the last
+            // step's column — the evaporation and the water solved together in the step.
+            let law: Vec<(Gf, Gf)> = carry
+                .iter()
+                .map(|lay| {
+                    if lay.q_d > Gf::ZERO {
+                        (lay.rho * lay.cu * (lay.q_sea_sat - lay.q_d), Gf::ZERO)
+                    } else {
+                        lay.sea_law()
+                    }
+                })
+                .collect();
+            let zero = vec![Gf::ZERO; n];
+            let w0 = w.clone();
+            let t_start = t.clone();
+            let ts_before = ts.clone();
+            let vapour = |held: Option<&[Option<Gf>]>, from: Option<&[Gf]>| {
+                super::vapour::season_water(
+                    grid,
+                    words,
+                    super::vapour::Forcing {
+                        east: stepped.as_ref().map_or(&two.east[m], |s| &s.0),
+                        north: stepped.as_ref().map_or(&two.north[m], |s| &s.1),
+                        t: &t_start,
+                        kept: &kept,
+                        g_store: &zero,
+                        sea: &two.sea,
+                        height_m: &two.height,
+                        land_evap: &two.e_land[m],
+                        cell_share: stepped.as_ref().map_or(&two.share[m], |s| &s.2),
+                        kept_mean: two.kept_mean,
+                        rain_law: super::vapour::RainLaw::Residence,
+                        eddy_everywhere: true,
+                        rain_rate: &two.rain_rate[m],
+                        lapse_k_m: two.lapse,
+                        sea_law: Some(&law),
+                        step: Some((dt, &w0)),
+                        held,
+                        from,
+                    },
+                )
+            };
+            let mut water = vapour(None, None);
+            // ★ STAGE B (the bench's switch): each sea cell's air on the layer's moist adiabat (nought: no layer, the air free);
+            // a cell convects from the step's start where its air is colder.
+            let qe: Vec<Gf> = (0..n)
+                .map(|i| {
+                    if two.qe_air & (two.sea[i] > Gf::ZERO) {
+                        carry[i].t_qe
+                    } else {
+                        Gf::ZERO
+                    }
+                })
+                .collect();
+            if two.qe_air {
+                let (mut gs, mut ga, mut k) = (Gf::ZERO, Gf::ZERO, 0i64);
+                for i in 0..n {
+                    if (qe[i] > Gf::ZERO) & (grid.sin_lat[grid.row(i)].abs() < Gf::from_f64(0.342))
+                    {
+                        gs += qe[i] - ts[i];
+                        ga += qe[i] - t_start[i];
+                        k += 1;
+                    }
+                }
+                let k = Gf::from_i64(k.max(1));
+                out.qe_gap.push((gs / k, ga / k, 0));
             }
-            let mut cell = two.sea_cells[m][i];
-            cell.t_a = ts[i];
-            cell.t_air = t[i];
-            cell.qe_air = two.qe_air;
-            cell.wind_m_s = speed_of(i);
-            if rad.is_some() {
-                cell.w_kg_m2 = w[i];
-                cell.cooling_k_s = cool_of(i);
-                cell.rain = rain_prev[i];
+            let mut column = vec![Column::Free; n];
+            for i in 0..n {
+                if (qe[i] > Gf::ZERO) & (t_start[i] <= qe[i]) {
+                    column[i] = Column::Convects;
+                }
             }
-            super::layer::sea_pass(&two.layer_air, &cell, &carry[i], carry[i].q_m)
-        });
-        let rcu_sea_now: Vec<Gf> = carry.iter().map(|l| l.rho * l.cu).collect();
-        let rcu_land_now: Vec<Gf> = (0..n)
-            .map(|i| {
+            let mut held: Vec<Option<Gf>> = vec![None; n];
+            let mut heat = vec![Gf::ZERO; n];
+            let mut e_step: Vec<Gf>;
+            let mut passes = 0usize;
+            let tol = Gf::from_f64(QE_TOL);
+            loop {
+                let w_now = &water.column;
+                e_step = (0..n).map(|i| law[i].0 - law[i].1 * w_now[i]).collect();
+                for i in 0..n {
+                    let area = grid.area[grid.row(i)];
+                    let (s0, a0) = (ts[i], t_start[i]);
+                    let sea = two.sea[i];
+                    let eps = eps_of(i);
+                    let s_a = sw_of(i) * kept[i];
+                    sw_air[i] = s_a;
+                    let s_s = kept[i] - s_a;
+                    let cs = two.slab[i] / dt;
+                    let ca = two.air / dt;
+                    let s3 = sigma * s0 * s0 * s0;
+                    let a3 = eps * sigma * a0 * a0 * a0;
+                    // The sea's saturation and its slope at the slab's start (Tetens, as the moist energy reads it).
+                    let (_, dq) = saturation_and_slope(words, s0, two.p_pa);
+                    let rcu_sea = rcu_sea_now[i] * sea;
+                    let rcu = rcu_sea + rcu_land_now[i] * (Gf::ONE - sea);
+                    let e_land = two.e_land[m][i] * (Gf::ONE - sea);
+                    let d_s = cs + Gf::from_i64(4) * s3 + l * rcu_sea * dq + c_p * rcu;
+                    let c_sa = Gf::from_i64(4) * a3 + c_p * rcu;
+                    let r_s = cs * s0 + s_s - (s3 * s0 - Gf::from_i64(4) * s3 * s0)
+                        + (a3 * a0 - Gf::from_i64(4) * a3 * a0)
+                        - l * sea * (e_step[i] - rcu_sea_now[i] * dq * s0)
+                        - l * e_land;
+                    slab_r[i] = r_s;
+                    slab_c[i] = c_sa;
+                    slab_d[i] = d_s;
+                    let mut d = area * (ca + words.b_w_m2_k + cs * c_sa / d_s);
+                    let mut b = area * (ca * a0 + s_a - a_olr + s_s + cs * s0 - cs * r_s / d_s);
+                    if two.heat_at_rain | two.qe_air {
+                        heat[i] = area * l * (w_now[i] - w0[i]) / dt;
+                        b -= heat[i];
+                    }
+                    for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
+                        let Some((m2, c)) = edge else {
+                            coupling[i][slot] = Gf::ZERO;
+                            continue;
+                        };
+                        let dh = (he[i].1 + he[m2].1) * Gf::HALF;
+                        let kk = k0 * c * dh;
+                        coupling[i][slot] = kk;
+                        d += kk;
+                        b += k0 * c * ((he[m2].0 - he[i].0) - dh * (t_start[m2] - t_start[i]));
+                    }
+                    diag[i] = d;
+                    rhs[i] = b;
+                }
+                if !two.qe_air {
+                    let (iterations, met) = if band.iter().any(|b| *b) {
+                        let (level, iterations, met) =
+                            band_solve(grid, &diag, &coupling, &rhs, &band, &mut t);
+                        out.band_t.push(level);
+                        (iterations, met)
+                    } else {
+                        conjugate_gradient(grid, &diag, &coupling, &rhs, &mut t)
+                    };
+                    out.worst_iterations = out.worst_iterations.max(iterations);
+                    out.all_met &= met;
+                    break;
+                }
+                passes += 1;
+                // The air with the convecting columns' air given: their rows the adiabat's temperature, their neighbours' couplings
+                // to them moved to the right side (the matrix stays symmetric and positive).
+                let (mut d2, mut c2, mut r2) = (diag.clone(), coupling.clone(), rhs.clone());
+                for i in 0..n {
+                    if column[i] == Column::Convects {
+                        (d2[i], r2[i], c2[i]) = (Gf::ONE, qe[i], [Gf::ZERO; 4]);
+                        t[i] = qe[i];
+                        continue;
+                    }
+                    for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
+                        if let Some((m2, _)) = edge
+                            && column[m2] == Column::Convects
+                        {
+                            r2[i] += coupling[i][slot] * qe[m2];
+                            c2[i][slot] = Gf::ZERO;
+                        }
+                    }
+                }
+                let t_pass = t.clone();
+                let (iterations, met) = conjugate_gradient(grid, &d2, &c2, &r2, &mut t);
+                out.worst_iterations = out.worst_iterations.max(iterations);
+                out.all_met &= met;
+                // Each convecting column's water: the moist energy its free row lacks at the adiabat, taken from (or left in)
+                // its vapour; a column the energy would empty runs dry (its water nought, its air free); a free air colder than
+                // its adiabat starts convecting.
+                let mut changed = false;
+                let mut moved = Gf::ZERO;
+                for i in 0..n {
+                    match column[i] {
+                        Column::Convects => {
+                            let area = grid.area[grid.row(i)];
+                            let mut lack = diag[i] * qe[i] - (rhs[i] + heat[i]);
+                            for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
+                                if let Some((m2, _)) = edge {
+                                    lack -= coupling[i][slot] * t[m2];
+                                }
+                            }
+                            let w_held = w0[i] - dt * lack / (area * l);
+                            if w_held < Gf::ZERO {
+                                column[i] = Column::Dry;
+                                held[i] = Some(Gf::ZERO);
+                                changed = true;
+                            } else {
+                                moved = moved.greater((w_held - held[i].unwrap_or(w_now[i])).abs());
+                                held[i] = Some(w_held);
+                            }
+                        }
+                        Column::Free => {
+                            if (qe[i] > Gf::ZERO) & (t[i] < qe[i]) {
+                                column[i] = Column::Convects;
+                                changed = true;
+                            }
+                        }
+                        Column::Dry => {}
+                    }
+                    moved = moved.greater((t[i] - t_pass[i]).abs());
+                }
+                water = vapour(Some(held.as_slice()), Some(water.column.as_slice()));
+                // A convecting column whose rain falls under the rain law's needs no convection: its air free again.
+                for i in 0..n {
+                    if (column[i] == Column::Convects)
+                        & (water.rain[i] < water.column[i] * two.rain_rate[m][i])
+                    {
+                        column[i] = Column::Free;
+                        held[i] = None;
+                        changed = true;
+                    }
+                }
+                if (!changed & (moved < tol)) | (passes >= QE_BOUND) {
+                    out.qe_met &= !changed & (moved < tol);
+                    break;
+                }
+            }
+            if two.qe_air {
+                if let Some(g) = out.qe_gap.last_mut() {
+                    g.2 = passes;
+                }
+                out.qe_worst = out.qe_worst.max(passes);
+                out.qe_dry += column.iter().filter(|c| **c == Column::Dry).count();
+                let convecting = column.iter().filter(|c| **c == Column::Convects).count();
+                out.qe_share
+                    .push(Gf::from_i64(convecting as i64) / Gf::from_i64(n as i64));
+            }
+            w.clone_from(&water.column);
+            rain_prev.clone_from(&water.rain);
+            // The slab from the air, and the fluxes it paid (linearised at the step's start, as the step solved them).
+            let (mut evap_sea, mut latent, mut sensible, mut lw_net) = (
+                vec![Gf::ZERO; n],
+                vec![Gf::ZERO; n],
+                vec![Gf::ZERO; n],
+                vec![Gf::ZERO; n],
+            );
+            for i in 0..n {
+                let (s0, a0) = (ts[i], t_start[i]);
+                let new_s = (slab_r[i] + slab_c[i] * t[i]) / slab_d[i];
+                let sea = two.sea[i];
+                let eps = eps_of(i);
+                let (_, dq) = saturation_and_slope(words, s0, two.p_pa);
+                let e_sea = e_step[i] + rcu_sea_now[i] * dq * (new_s - s0);
+                evap_sea[i] = e_sea;
+                latent[i] = l * (e_sea * sea + two.e_land[m][i] * (Gf::ONE - sea));
+                let rcu = rcu_sea_now[i] * sea + rcu_land_now[i] * (Gf::ONE - sea);
+                sensible[i] = c_p * rcu * (new_s - t[i]);
+                // The land's thermals for the next step: its sensible heat over the layer its energy holds against the cooling.
                 let rho = if t[i] > Gf::ZERO {
                     two.p_pa / (two.layer_air.r_d * t[i])
                 } else {
                     Gf::ZERO
                 };
-                let wind = speed_of(i);
-                let gust = Gf::from_f64(super::layer::GUSTINESS) * land_gust[i];
-                rho * super::layer::land_conductance((wind * wind + gust * gust).sqrt())
-            })
-            .collect();
-        // ★ THE WATER STEPPED (B168): the sea's evaporation by the layers' column law `A − B·W` (a convecting cell's held
-        // by quasi-equilibrium, its evaporation the water's own no more), one implicit step of the vapour from the last
-        // step's column — the evaporation and the water solved together in the step.
-        let law: Vec<(Gf, Gf)> = carry
-            .iter()
-            .map(|lay| {
-                if lay.q_d > Gf::ZERO {
-                    (lay.rho * lay.cu * (lay.q_sea_sat - lay.q_d), Gf::ZERO)
-                } else {
-                    lay.sea_law()
-                }
-            })
-            .collect();
-        let zero = vec![Gf::ZERO; n];
-        let w0 = w.clone();
-        let t_start = t.clone();
-        let ts_before = ts.clone();
-        let vapour = |held: Option<&[Option<Gf>]>, from: Option<&[Gf]>| {
-            super::vapour::season_water(
-                grid,
-                words,
-                super::vapour::Forcing {
-                    east: stepped.as_ref().map_or(&two.east[m], |s| &s.0),
-                    north: stepped.as_ref().map_or(&two.north[m], |s| &s.1),
-                    t: &t_start,
-                    kept: &kept,
-                    g_store: &zero,
-                    sea: &two.sea,
-                    height_m: &two.height,
-                    land_evap: &two.e_land[m],
-                    cell_share: stepped.as_ref().map_or(&two.share[m], |s| &s.2),
-                    kept_mean: two.kept_mean,
-                    rain_law: super::vapour::RainLaw::Residence,
-                    eddy_everywhere: true,
-                    rain_rate: &two.rain_rate[m],
-                    lapse_k_m: two.lapse,
-                    sea_law: Some(&law),
-                    step: Some((dt, &w0)),
-                    held,
-                    from,
-                },
-            )
-        };
-        let mut water = vapour(None, None);
-        // ★ STAGE B (the bench's switch): each sea cell's air on the layer's moist adiabat (nought: no layer, the air free);
-        // a cell convects from the step's start where its air is colder.
-        let qe: Vec<Gf> = (0..n)
-            .map(|i| {
-                if two.qe_air & (two.sea[i] > Gf::ZERO) {
-                    carry[i].t_qe
+                let cooling = cool_of(i);
+                let h_kin = if rho > Gf::ZERO {
+                    (rcu_land_now[i] / rho * (new_s - t[i])).greater(Gf::ZERO)
                 } else {
                     Gf::ZERO
-                }
-            })
-            .collect();
-        if two.qe_air {
-            let (mut gs, mut ga, mut k) = (Gf::ZERO, Gf::ZERO, 0i64);
-            for i in 0..n {
-                if (qe[i] > Gf::ZERO) & (grid.sin_lat[grid.row(i)].abs() < Gf::from_f64(0.342)) {
-                    gs += qe[i] - ts[i];
-                    ga += qe[i] - t_start[i];
-                    k += 1;
-                }
-            }
-            let k = Gf::from_i64(k.max(1));
-            out.qe_gap.push((gs / k, ga / k, 0));
-        }
-        let mut column = vec![Column::Free; n];
-        for i in 0..n {
-            if (qe[i] > Gf::ZERO) & (t_start[i] <= qe[i]) {
-                column[i] = Column::Convects;
-            }
-        }
-        let mut held: Vec<Option<Gf>> = vec![None; n];
-        let mut heat = vec![Gf::ZERO; n];
-        let mut e_step: Vec<Gf>;
-        let mut passes = 0usize;
-        let tol = Gf::from_f64(QE_TOL);
-        loop {
-            let w_now = &water.column;
-            e_step = (0..n).map(|i| law[i].0 - law[i].1 * w_now[i]).collect();
-            for i in 0..n {
-                let area = grid.area[grid.row(i)];
-                let (s0, a0) = (ts[i], t_start[i]);
-                let sea = two.sea[i];
-                let eps = eps_of(i);
-                let s_a = sw_of(i) * kept[i];
-                sw_air[i] = s_a;
-                let s_s = kept[i] - s_a;
-                let cs = two.slab[i] / dt;
-                let ca = two.air / dt;
+                };
+                land_gust[i] = if (h_kin > Gf::ZERO) & (cooling > Gf::ZERO) {
+                    (two.layer_air.g / t[i] * h_kin * (h_kin / cooling))
+                        .powf(Gf::ONE / Gf::from_i64(3))
+                } else {
+                    Gf::ZERO
+                };
                 let s3 = sigma * s0 * s0 * s0;
                 let a3 = eps * sigma * a0 * a0 * a0;
-                // The sea's saturation and its slope at the slab's start (Tetens, as the moist energy reads it).
-                let (_, dq) = saturation_and_slope(words, s0, two.p_pa);
-                let rcu_sea = rcu_sea_now[i] * sea;
-                let rcu = rcu_sea + rcu_land_now[i] * (Gf::ONE - sea);
-                let e_land = two.e_land[m][i] * (Gf::ONE - sea);
-                let d_s = cs + Gf::from_i64(4) * s3 + l * rcu_sea * dq + c_p * rcu;
-                let c_sa = Gf::from_i64(4) * a3 + c_p * rcu;
-                let r_s = cs * s0 + s_s - (s3 * s0 - Gf::from_i64(4) * s3 * s0)
-                    + (a3 * a0 - Gf::from_i64(4) * a3 * a0)
-                    - l * sea * (e_step[i] - rcu_sea_now[i] * dq * s0)
-                    - l * e_land;
-                slab_r[i] = r_s;
-                slab_c[i] = c_sa;
-                slab_d[i] = d_s;
-                let mut d = area * (ca + words.b_w_m2_k + cs * c_sa / d_s);
-                let mut b = area * (ca * a0 + s_a - a_olr + s_s + cs * s0 - cs * r_s / d_s);
-                if two.heat_at_rain | two.qe_air {
-                    heat[i] = area * l * (w_now[i] - w0[i]) / dt;
-                    b -= heat[i];
-                }
-                for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
-                    let Some((m2, c)) = edge else {
-                        coupling[i][slot] = Gf::ZERO;
-                        continue;
-                    };
-                    let dh = (he[i].1 + he[m2].1) * Gf::HALF;
-                    let kk = k0 * c * dh;
-                    coupling[i][slot] = kk;
-                    d += kk;
-                    b += k0 * c * ((he[m2].0 - he[i].0) - dh * (t_start[m2] - t_start[i]));
-                }
-                diag[i] = d;
-                rhs[i] = b;
+                let up = s3 * s0 + Gf::from_i64(4) * s3 * (new_s - s0);
+                let down = a3 * a0 + Gf::from_i64(4) * a3 * (t[i] - a0);
+                lw_net[i] = up - down;
+                ts[i] = new_s;
             }
-            if !two.qe_air {
-                let (iterations, met) = if band.iter().any(|b| *b) {
-                    let (level, iterations, met) =
-                        band_solve(grid, &diag, &coupling, &rhs, &band, &mut t);
-                    out.band_t.push(level);
-                    (iterations, met)
-                } else {
-                    conjugate_gradient(grid, &diag, &coupling, &rhs, &mut t)
-                };
-                out.worst_iterations = out.worst_iterations.max(iterations);
-                out.all_met &= met;
-                break;
+            // The step's own cells' winds (the next step reads them): its air, its sunlight and the column's storage over it.
+            let mut wind_out = None;
+            if let Some(sw) = &two.step_winds {
+                let g: Vec<Gf> = (0..n)
+                    .map(|i| {
+                        two.slab[i] * (ts[i] - ts_before[i]) / dt
+                            + two.air * (t[i] - t_start[i]) / dt
+                    })
+                    .collect();
+                wind_out = Some(super::wind::winds(
+                    grid,
+                    words,
+                    sw.omega,
+                    super::wind::StepFields {
+                        t: &t,
+                        kept: &kept,
+                        g_store: &g,
+                        rh: &surface.rh,
+                        a_olr,
+                        departures: false,
+                        exact_crossing: sw.exact_crossing,
+                        both_branches: sw.both_branches,
+                        eddy_law: sw.eddy_law,
+                        eddy_belts: sw.eddy_belts,
+                        eddy_robust: sw.eddy_robust,
+                        eddy_momentum: sw.eddy_momentum,
+                        lower_mixed: sw.lower_mixed,
+                    },
+                ));
             }
-            passes += 1;
-            // The air with the convecting columns' air given: their rows the adiabat's temperature, their neighbours' couplings
-            // to them moved to the right side (the matrix stays symmetric and positive).
-            let (mut d2, mut c2, mut r2) = (diag.clone(), coupling.clone(), rhs.clone());
-            for i in 0..n {
-                if column[i] == Column::Convects {
-                    (d2[i], r2[i], c2[i]) = (Gf::ONE, qe[i], [Gf::ZERO; 4]);
-                    t[i] = qe[i];
-                    continue;
-                }
-                for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
-                    if let Some((m2, _)) = edge
-                        && column[m2] == Column::Convects
-                    {
-                        r2[i] += coupling[i][slot] * qe[m2];
-                        c2[i][slot] = Gf::ZERO;
+            // ★ B245: the winds this solve read against the winds its own state gives; within the stop the step stands, else it is
+            // solved again from its start with the next winds (the last's, or Anderson's combination of the solves).
+            match (fixed, saved.as_ref(), wind_in.as_ref(), wind_out.as_ref()) {
+                (Some(fx), Some(sv), Some(win), Some(wout)) => {
+                    let (x_in, x_out) = (row_winds(grid, win), row_winds(grid, wout));
+                    let dim = x_in.len();
+                    let h = Gf::from_f64(PROBE_STEP_M_S);
+                    // The base solved twice first (the map's own determinism, a reading), then the columns.
+                    let repeating = probing & newton.is_none() & !x0.is_empty() & repeat.is_none();
+                    if repeating {
+                        repeat = Some(
+                            x_out
+                                .iter()
+                                .zip(&g0)
+                                .fold(Gf::ZERO, |a, (p, q)| a.greater((*p - *q).abs())),
+                        );
+                        out.fixed_repeat = repeat;
                     }
-                }
-            }
-            let t_pass = t.clone();
-            let (iterations, met) = conjugate_gradient(grid, &d2, &c2, &r2, &mut t);
-            out.worst_iterations = out.worst_iterations.max(iterations);
-            out.all_met &= met;
-            // Each convecting column's water: the moist energy its free row lacks at the adiabat, taken from (or left in)
-            // its vapour; a column the energy would empty runs dry (its water nought, its air free); a free air colder than
-            // its adiabat starts convecting.
-            let mut changed = false;
-            let mut moved = Gf::ZERO;
-            for i in 0..n {
-                match column[i] {
-                    Column::Convects => {
-                        let area = grid.area[grid.row(i)];
-                        let mut lack = diag[i] * qe[i] - (rhs[i] + heat[i]);
-                        for (slot, edge) in grid.neighbours(i).into_iter().enumerate() {
-                            if let Some((m2, _)) = edge {
-                                lack -= coupling[i][slot] * t[m2];
+                    let in_jacobian = probing & newton.is_none() & !x0.is_empty() & !repeating;
+                    if in_jacobian {
+                        columns.push((0..dim).map(|i| (x_out[i] - g0[i]) / h).collect());
+                    }
+                    if probing & x0.is_empty() {
+                        x0.clone_from(&x_in);
+                        g0.clone_from(&x_out);
+                    }
+                    let (mut change, mut at, mut sq) = (Gf::ZERO, 0usize, Gf::ZERO);
+                    for (k, (p, q)) in x_in.iter().zip(&x_out).enumerate() {
+                        let d = (*q - *p).abs();
+                        sq += d * d;
+                        if d > change {
+                            (change, at) = (d, k % grid.rows);
+                        }
+                    }
+                    if !in_jacobian {
+                        trace.push(change);
+                        // The readings beside it: the rows' root mean square change and the sine of the row that changed most.
+                        trace_rms.push((sq / Gf::from_i64(x_in.len() as i64)).sqrt());
+                        trace_at.push(grid.sin_lat[at]);
+                    }
+                    let probe_busy = probing & newton.is_none();
+                    if !probe_busy & ((change < fx.tol_m_s) | (trace.len() >= fx.bound)) {
+                        out.fixed_met &= change < fx.tol_m_s;
+                        wind_prev = wind_out;
+                        break (
+                            stepped, kept, sw_air, evap_sea, latent, sensible, lw_net, water,
+                        );
+                    }
+                    t.clone_from(&sv.0);
+                    ts.clone_from(&sv.1);
+                    w.clone_from(&sv.2);
+                    carry.clone_from(&sv.3);
+                    land_gust.clone_from(&sv.4);
+                    rain_prev.clone_from(&sv.5);
+                    (reflected, incoming) = sv.6;
+                    out.band_t.truncate(sv.7);
+                    let mut x = x_in;
+                    if probing & newton.is_none() & repeat.is_none() {
+                        x.clone_from(&x0);
+                    } else if probing & newton.is_none() & (columns.len() < dim) {
+                        // The next column: the base winds with one row's wind moved.
+                        x.clone_from(&x0);
+                        x[columns.len()] += h;
+                    } else if probing {
+                        if newton.is_none() {
+                            // `J − I`, row-major, frozen; Newton's steps from the base.
+                            let mut a = vec![Gf::ZERO; dim * dim];
+                            for (k, col) in columns.iter().enumerate() {
+                                for i in 0..dim {
+                                    a[i * dim + k] = col[i];
+                                }
                             }
+                            out.fixed_jacobian = Some((step, a.clone()));
+                            for i in 0..dim {
+                                a[i * dim + i] -= Gf::ONE;
+                            }
+                            newton = Some(a);
+                            x.clone_from(&x0);
                         }
-                        let w_held = w0[i] - dt * lack / (area * l);
-                        if w_held < Gf::ZERO {
-                            column[i] = Column::Dry;
-                            held[i] = Some(Gf::ZERO);
-                            changed = true;
+                        if fx.line {
+                            if line_d.is_empty() {
+                                let rhs: Vec<Gf> = (0..dim).map(|i| x0[i] - g0[i]).collect();
+                                line_d = newton
+                                    .as_ref()
+                                    .and_then(|a| solve_dense(a.clone(), rhs, dim))
+                                    .unwrap_or_else(|| vec![Gf::ZERO; dim]);
+                                line_jd = (0..dim)
+                                    .map(|i| {
+                                        (0..dim)
+                                            .fold(Gf::ZERO, |a, k| a + columns[k][i] * line_d[k])
+                                    })
+                                    .collect();
+                            } else {
+                                // The fraction just read: the map against its linear prediction.
+                                let f = Gf::from_f64(LINE_FRACTIONS[line_k - 1]);
+                                let err = (0..dim).fold(Gf::ZERO, |a, i| {
+                                    a.greater((x_out[i] - (g0[i] + f * line_jd[i])).abs())
+                                });
+                                let step_len =
+                                    line_d.iter().fold(Gf::ZERO, |a, v| a.greater(v.abs())) * f;
+                                out.fixed_line.push((f, step_len, change, err));
+                            }
+                            if line_k < LINE_FRACTIONS.len() {
+                                let f = Gf::from_f64(LINE_FRACTIONS[line_k]);
+                                for i in 0..dim {
+                                    x[i] = x0[i] + f * line_d[i];
+                                }
+                                line_k += 1;
+                            } else {
+                                x.clone_from(&x_out);
+                            }
+                            wind_in = Some(with_rows(grid, wout, &x));
+                            continue;
+                        }
+                        let (g_now, x_now) = if columns.len() == dim && trace.len() == 1 {
+                            (g0.clone(), x0.clone())
                         } else {
-                            moved = moved.greater((w_held - held[i].unwrap_or(w_now[i])).abs());
-                            held[i] = Some(w_held);
+                            (x_out.clone(), x.clone())
+                        };
+                        let rhs: Vec<Gf> = (0..dim).map(|i| x_now[i] - g_now[i]).collect();
+                        if let Some(d) = newton
+                            .as_ref()
+                            .and_then(|a| solve_dense(a.clone(), rhs, dim))
+                        {
+                            for i in 0..dim {
+                                x[i] = x_now[i] + d[i];
+                            }
+                        } else {
+                            x.clone_from(&x_out);
                         }
+                    } else if fx.accel {
+                        let wide = Gf::from_i64(1_000);
+                        fixed_accel.step(&mut x, &x_out, change, (-wide, wide));
+                    } else {
+                        x.clone_from(&x_out);
                     }
-                    Column::Free => {
-                        if (qe[i] > Gf::ZERO) & (t[i] < qe[i]) {
-                            column[i] = Column::Convects;
-                            changed = true;
-                        }
-                    }
-                    Column::Dry => {}
+                    wind_in = Some(with_rows(grid, wout, &x));
                 }
-                moved = moved.greater((t[i] - t_pass[i]).abs());
-            }
-            water = vapour(Some(held.as_slice()), Some(water.column.as_slice()));
-            // A convecting column whose rain falls under the rain law's needs no convection: its air free again.
-            for i in 0..n {
-                if (column[i] == Column::Convects)
-                    & (water.rain[i] < water.column[i] * two.rain_rate[m][i])
-                {
-                    column[i] = Column::Free;
-                    held[i] = None;
-                    changed = true;
+                _ => {
+                    if wind_out.is_some() {
+                        wind_prev = wind_out;
+                    }
+                    break (
+                        stepped, kept, sw_air, evap_sea, latent, sensible, lw_net, water,
+                    );
                 }
             }
-            if (!changed & (moved < tol)) | (passes >= QE_BOUND) {
-                out.qe_met &= !changed & (moved < tol);
-                break;
-            }
-        }
-        if two.qe_air {
-            if let Some(g) = out.qe_gap.last_mut() {
-                g.2 = passes;
-            }
-            out.qe_worst = out.qe_worst.max(passes);
-            out.qe_dry += column.iter().filter(|c| **c == Column::Dry).count();
-            let convecting = column.iter().filter(|c| **c == Column::Convects).count();
-            out.qe_share
-                .push(Gf::from_i64(convecting as i64) / Gf::from_i64(n as i64));
-        }
-        w.clone_from(&water.column);
-        rain_prev.clone_from(&water.rain);
-        // The slab from the air, and the fluxes it paid (linearised at the step's start, as the step solved them).
-        let (mut evap_sea, mut latent, mut sensible, mut lw_net) = (
-            vec![Gf::ZERO; n],
-            vec![Gf::ZERO; n],
-            vec![Gf::ZERO; n],
-            vec![Gf::ZERO; n],
-        );
-        for i in 0..n {
-            let (s0, a0) = (ts[i], t_start[i]);
-            let new_s = (slab_r[i] + slab_c[i] * t[i]) / slab_d[i];
-            let sea = two.sea[i];
-            let eps = eps_of(i);
-            let (_, dq) = saturation_and_slope(words, s0, two.p_pa);
-            let e_sea = e_step[i] + rcu_sea_now[i] * dq * (new_s - s0);
-            evap_sea[i] = e_sea;
-            latent[i] = l * (e_sea * sea + two.e_land[m][i] * (Gf::ONE - sea));
-            let rcu = rcu_sea_now[i] * sea + rcu_land_now[i] * (Gf::ONE - sea);
-            sensible[i] = c_p * rcu * (new_s - t[i]);
-            // The land's thermals for the next step: its sensible heat over the layer its energy holds against the cooling.
-            let rho = if t[i] > Gf::ZERO {
-                two.p_pa / (two.layer_air.r_d * t[i])
-            } else {
-                Gf::ZERO
-            };
-            let cooling = cool_of(i);
-            let h_kin = if rho > Gf::ZERO {
-                (rcu_land_now[i] / rho * (new_s - t[i])).greater(Gf::ZERO)
-            } else {
-                Gf::ZERO
-            };
-            land_gust[i] = if (h_kin > Gf::ZERO) & (cooling > Gf::ZERO) {
-                (two.layer_air.g / t[i] * h_kin * (h_kin / cooling)).powf(Gf::ONE / Gf::from_i64(3))
-            } else {
-                Gf::ZERO
-            };
-            let s3 = sigma * s0 * s0 * s0;
-            let a3 = eps * sigma * a0 * a0 * a0;
-            let up = s3 * s0 + Gf::from_i64(4) * s3 * (new_s - s0);
-            let down = a3 * a0 + Gf::from_i64(4) * a3 * (t[i] - a0);
-            lw_net[i] = up - down;
-            ts[i] = new_s;
-        }
-        // The step's own cells' winds (the next step reads them): its air, its sunlight and the column's storage over it.
-        if let Some(sw) = &two.step_winds {
-            let g: Vec<Gf> = (0..n)
-                .map(|i| {
-                    two.slab[i] * (ts[i] - ts_before[i]) / dt + two.air * (t[i] - t_start[i]) / dt
-                })
-                .collect();
-            wind_prev = Some(super::wind::winds(
-                grid,
-                words,
-                sw.omega,
-                super::wind::StepFields {
-                    t: &t,
-                    kept: &kept,
-                    g_store: &g,
-                    rh: &surface.rh,
-                    a_olr,
-                    departures: false,
-                    exact_crossing: sw.exact_crossing,
-                    both_branches: sw.both_branches,
-                },
-            ));
+        };
+        if fixed.is_some() {
+            out.fixed_solves.push(trace.len());
+            out.fixed_trace.push(trace);
+            out.fixed_rms.push(trace_rms);
+            out.fixed_at.push(trace_at);
         }
         if let Some(s) = &stepped {
             out.speed.push(s.3.clone());
@@ -1402,5 +1724,37 @@ pub(crate) mod tests {
         let (h, dh) = moist_energy(&bw, Gf::from_f64(250.0), Gf::from_f64(0.8));
         assert_eq!(h, bw.cp_j_kg_k * Gf::from_f64(250.0));
         assert_eq!(dh, bw.cp_j_kg_k);
+    }
+
+    /// ★ THE BENCH'S DENSE SOLVE: a system that needs a row swap answers exactly; a singular one answers `None`.
+    #[test]
+    fn the_dense_solve_pivots_and_refuses_a_singular_system() {
+        let g = Gf::from_f64;
+        // 0·x + 2·y = 4, 3·x + 1·y = 5 → x = 1, y = 2 (the first pivot is zero: a swap).
+        let x = solve_dense(
+            vec![g(0.0), g(2.0), g(3.0), g(1.0)],
+            vec![g(4.0), g(5.0)],
+            2,
+        )
+        .expect("a regular system");
+        assert!((x[0].to_f64() - 1.0).abs() < 1e-12);
+        assert!((x[1].to_f64() - 2.0).abs() < 1e-12);
+        // A lower row already free of the column skips its elimination.
+        let x = solve_dense(
+            vec![g(2.0), g(1.0), g(0.0), g(4.0)],
+            vec![g(4.0), g(8.0)],
+            2,
+        )
+        .expect("a triangular system");
+        assert!((x[0].to_f64() - 1.0).abs() < 1e-12);
+        assert!((x[1].to_f64() - 2.0).abs() < 1e-12);
+        assert_eq!(
+            solve_dense(
+                vec![g(1.0), g(2.0), g(2.0), g(4.0)],
+                vec![g(1.0), g(2.0)],
+                2
+            ),
+            None
+        );
     }
 }

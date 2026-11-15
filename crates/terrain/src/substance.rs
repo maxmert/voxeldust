@@ -47,6 +47,9 @@ use crate::macro_lattice::{MacroLattice, NO_NODE};
 use crate::solve::{FACIES_ICE, FACIES_LAKE, FACIES_SEA, JOINT_K_LP, JOINT_N, SolveWords};
 use crate::strata::{DEFAULT_PROVINCE, Province, Stratum};
 
+pub mod ecotone;
+pub mod floor;
+
 // ---- THE LAWS' CONSTANTS ----------------------------------------------------------------------------------------------
 
 /// Heimsath, Dietrich, Nishiizumi & Finkel 1997 (Nature 388, 358–361), Tennessee Valley, California: the soil production
@@ -183,8 +186,8 @@ pub const fn rock_material(s: Stratum) -> Material {
 /// A node's shares by material, in [`SHARE_ONE`]: a land node's sum to it exactly.
 pub type Shares = [u16; MATERIALS];
 
-/// ★ A PROVINCE'S BARE ROCK: each of its four rocks a quarter, by its material group — the expectation of the generator's
-/// bed draw, and the rock kind under every cover until the outcrop rule (C14) says which bed stands at the surface.
+/// ★ A PROVINCE'S FOUR ROCKS: each a quarter, by its material group — the expectation of the generator's bed draw (the
+/// fine solves' beds and the cell pass's veneer band). The ground SHOWS [`bare_rock`].
 #[must_use]
 pub fn province_rocks(p: Province) -> Shares {
     let mut out = [0u16; MATERIALS];
@@ -192,6 +195,24 @@ pub fn province_rocks(p: Province) -> Shares {
         out[rock_material(s).index()] += QUARTER;
     }
     out
+}
+
+/// ★ A PROVINCE'S BARE ROCK AS THE GROUND SHOWS IT (ruling B247 item 1; B226 item 2: no bed on unlayered basement): no bed
+/// at a fixed radius — a BASEMENT province is its one massive rock whole ([`Province::massive_rock`]: the shield's granite,
+/// the rift's and the new floor's basalt), and a LAYERED province (the folded belt, the shelf, the deep sediment) its
+/// stack's composition, each of its four rocks a quarter ([`province_rocks`]), its units under the 16 m cell
+/// (`docs/investigation/2026-11-11/world_move_outcrop_design.md` §4.2). Nothing here reads a height, so no rock changes along
+/// a contour. The rock kind under every cover until the world move's column (the outcrop rule, C14) says which package
+/// stands at the surface; the node law ([`node`]) reads it on both hosts.
+///
+/// **Example.** The treeline stand's mountainside on the crystalline shield shows granite from its foot to its crest; a
+/// folded belt beside it shows its sandstone, limestone, slate and quartzite blended as the stack, at every height alike.
+#[must_use]
+pub fn bare_rock(p: Province) -> Shares {
+    match p.massive_rock() {
+        Some(rock) => whole(rock_material(rock)),
+        None => province_rocks(p),
+    }
 }
 
 /// The whole share on one material.
@@ -570,7 +591,7 @@ pub fn node(ctx: &Context<'_>, node: u32, law_water: Option<Gf>) -> Option<Groun
         degree: None,
         soil_m: None,
         province,
-        shares: province_rocks(province),
+        shares: bare_rock(province),
     };
     if facies(row) & FACIES_ICE != 0 {
         out.shares = whole(Material::GlacierIce);
@@ -653,7 +674,11 @@ impl LifeForm {
 /// sources' §6, [B]): `(dominance class, Tc min, Tc max, GDD5 min, GDD0 min, Tw min, α min, α max, is a tree, form)`;
 /// `f64::NAN` where Table 1 sets no limit.
 type PlantType = (u8, f64, f64, f64, f64, f64, f64, f64, bool, LifeForm);
-const PLANT_TYPES: [PlantType; 14] = {
+/// BIOME1's plant types' count ([`kept_types`]' mask has one bit a type, in this order: tropical evergreen, tropical
+/// raingreen, warm-temperate evergreen, temperate summergreen, cool-temperate conifer, boreal evergreen conifer, boreal
+/// summergreen, sclerophyll, warm grass, cool grass, cold grass, hot desert shrub, cold desert shrub, polar desert).
+pub const PLANT_TYPE_COUNT: usize = 14;
+const PLANT_TYPES: [PlantType; PLANT_TYPE_COUNT] = {
     const N: f64 = f64::NAN;
     use LifeForm::{Bare, Broadleaf, Conifer, Desert, Grass, Scrub, Tundra};
     [
@@ -732,6 +757,22 @@ pub fn plant_climate(t_mean_k: Gf, anomalies_k: &[Gf], year_days: Gf) -> Option<
 /// the conifers' alone where no broad-leaved type is kept, the cold grass alone the tundra's.
 #[must_use]
 pub fn life_form(c: &PlantClimate, alpha: Gf) -> LifeForm {
+    kept_types(c, alpha).0
+}
+
+/// ★ A PLANT TYPE'S LIFE FORM AND WHETHER IT IS A TREE (BIOME1's Table 1, in [`PLANT_TYPE_COUNT`]'s order); `None` past the
+/// last type.
+#[must_use]
+pub fn plant_type(index: usize) -> Option<(LifeForm, bool)> {
+    PLANT_TYPES.get(index).map(|t| (t.9, t.8))
+}
+
+/// ★ BIOME1's DOMINANT LIFE FORM AND THE TYPES IT KEEPS (the floor's laws read the kept types' leaves, ruling B230): every
+/// plant type of the lowest dominance class whose limits pass, one bit a type in [`PLANT_TYPE_COUNT`]'s order; the form as
+/// [`life_form`] states it (the broad-leaved form wherever a broad-leaved type is kept, then the grass, then the first
+/// kept type's).
+#[must_use]
+pub fn kept_types(c: &PlantClimate, alpha: Gf) -> (LifeForm, u16) {
     let a = alpha.to_f64();
     let pass = |lo: f64, x: f64| lo.is_nan() || x >= lo;
     let under = |hi: f64, x: f64| hi.is_nan() || x < hi;
@@ -742,8 +783,10 @@ pub fn life_form(c: &PlantClimate, alpha: Gf) -> LifeForm {
         c.gdd5.to_f64(),
     );
     let mut best: Option<u8> = None;
-    let mut kept: Vec<LifeForm> = Vec::new();
-    for &(class, tc_min, tc_max, g5, g0, tw_min, a_min, a_max, tree, form) in &PLANT_TYPES {
+    let mut kept: u16 = 0;
+    for (i, &(class, tc_min, tc_max, g5, g0, tw_min, a_min, a_max, tree, _)) in
+        PLANT_TYPES.iter().enumerate()
+    {
         let present = pass(tc_min, tc)
             && under(tc_max, tc)
             && pass(g5, gdd5)
@@ -757,21 +800,28 @@ pub fn life_form(c: &PlantClimate, alpha: Gf) -> LifeForm {
         }
         match best {
             Some(b) if class > b => {}
-            Some(b) if class == b => kept.push(form),
+            Some(b) if class == b => kept |= 1 << i,
             _ => {
                 best = Some(class);
-                kept.clear();
-                kept.push(form);
+                kept = 1 << i;
             }
         }
     }
-    if kept.contains(&LifeForm::Broadleaf) {
+    let forms = || {
+        PLANT_TYPES
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| kept & (1 << i) != 0)
+            .map(|(_, t)| t.9)
+    };
+    let form = if forms().any(|f| f == LifeForm::Broadleaf) {
         LifeForm::Broadleaf
-    } else if kept.contains(&LifeForm::Grass) {
+    } else if forms().any(|f| f == LifeForm::Grass) {
         LifeForm::Grass
     } else {
-        kept.first().copied().unwrap_or(LifeForm::Bare)
-    }
+        forms().next().unwrap_or(LifeForm::Bare)
+    };
+    (form, kept)
 }
 
 /// ★ THE COVER OF A NODE (S7, ruling B220): its life form, and its share of the ground — Liebig's minimum of the plants'
@@ -1027,6 +1077,16 @@ impl CoverClimate {
             rh += weight * self.rh[cell];
         }
         (anomaly, sun, rh)
+    }
+
+    /// ★ EACH SEASON'S AIR AND SUNLIGHT AT A NODE (the floor's light, ruling B239 item 2): the season's air, K (the node's
+    /// annual mean plus its cell's anomaly, as [`plant_climate`] reads it), and the sunlight reaching the surface, W/m² (the
+    /// day's mean), over the four cells round the unit direction `dir`, in the record's seasons' order.
+    #[must_use]
+    pub fn seasons_at(&self, dir: [Gf; 3], row: Row) -> (Vec<Gf>, Vec<Gf>) {
+        let (anomaly, sun, _) = self.read(dir);
+        let t = temperature_k(row);
+        (anomaly.into_iter().map(|a| t + a).collect(), sun)
     }
 
     /// The plants' climate of a node at the unit direction `dir` whose row is `row`.
@@ -1937,6 +1997,35 @@ mod tests {
         assert_eq!(whole(Material::Salt)[Material::Salt.index()], SHARE_ONE);
     }
 
+    /// ★ THE GROUND'S BARE ROCK HAS NO BED AT A FIXED RADIUS (ruling B247 item 1): a basement province shows its one massive
+    /// rock whole — the shield granite, the rift basalt — and a layered province its stack, its four rocks a quarter each; the
+    /// node law's bare and threshold nodes read it. No height enters it.
+    #[test]
+    fn the_bare_rock_is_a_basements_one_rock_and_a_layered_provinces_stack() {
+        assert_eq!(
+            bare_rock(Province::CrystallineBasement),
+            whole(Material::Granite)
+        );
+        assert_eq!(bare_rock(Province::RiftBasalt), whole(Material::Basalt));
+        for p in [
+            Province::FoldedBelt,
+            Province::FlatShelf,
+            Province::DeepSediment,
+        ] {
+            assert_eq!(p.massive_rock(), None, "{p:?} is layered");
+            assert_eq!(bare_rock(p), province_rocks(p), "{p:?}");
+        }
+        for p in Province::ALL {
+            let r = bare_rock(p);
+            assert_eq!(
+                r.iter().map(|&x| u32::from(x)).sum::<u32>(),
+                u32::from(SHARE_ONE),
+                "{p:?}"
+            );
+            assert!(r[ROCK_MATERIALS..].iter().all(|&x| x == 0), "{p:?}");
+        }
+    }
+
     #[test]
     fn the_words_come_off_the_solve_words() {
         let mut w = crate::home::home_moon_solve_words();
@@ -2134,7 +2223,7 @@ mod tests {
         // The steep head: the province's rock (the threshold).
         let head = land(node(&ctx, start, None));
         assert_eq!(head.rise, Rise::Steep);
-        assert_eq!(head.shares, province_rocks(DEFAULT_PROVINCE));
+        assert_eq!(head.shares, bare_rock(DEFAULT_PROVINCE));
         assert_eq!(head.degree, None);
         // The pit: a closed basin's floor, salt; the flats beside it drain to it across flats: salt too.
         let pit = land(node(&ctx, start + 4, None));
@@ -2164,7 +2253,7 @@ mod tests {
         assert!(soils.iter().any(|&m| soil.shares == whole(m)));
         // Much water: the lowering passes the production twice — rock; between once and twice — the weathered face.
         let rock = land(node(&ctx, start + 1, Some(Gf::from_f64(1.0e12))));
-        assert_eq!(rock.shares, province_rocks(DEFAULT_PROVINCE));
+        assert_eq!(rock.shares, bare_rock(DEFAULT_PROVINCE));
         assert_eq!(rock.soil_m, Some(Gf::ZERO));
         // Solve U = 1.5·P₀ for its water at the slope (1 000 m over the chord).
         let s = 1_000.0 / f64::from(l.chord_m(start + 1, start + 2).max(1));
@@ -2230,7 +2319,7 @@ mod tests {
             ..airless
         };
         let d = land(node(&desert, start + 1, None));
-        assert_eq!(d.shares, province_rocks(DEFAULT_PROVINCE));
+        assert_eq!(d.shares, bare_rock(DEFAULT_PROVINCE));
         assert_eq!(d.alpha, Some(Gf::ZERO));
         // The ICE facies: glacier ice, before the air.
         let mut iced = held.0.clone();

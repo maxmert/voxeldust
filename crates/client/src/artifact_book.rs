@@ -149,11 +149,21 @@ pub struct ArtifactCache {
     /// The far lake list's rows themselves, by node (each node under or beside a lake on the 128 m ground): a piece read
     /// on the 8 km rows takes its lakes from them.
     far_rows: Option<Arc<Vec<vd_terrain::fine::far::FarNode>>>,
+    /// ★ THE FAR SHARES (ruling B247 item 3; B178 Q5's data): the fold of every node's ground by level, the coast stream's
+    /// record after the mask — `None` until the coast lands, or where the shard folded none (a far texel then reads its
+    /// nodes, today's paint where none is held).
+    far_shares: Option<Arc<vd_terrain::far_shares::FarShares>>,
     /// Bumped on every accepted change, so a reader tells a changed cache from the one it read.
     pub epoch: u64,
 }
 
 impl ArtifactCache {
+    /// ★ The far shares (ruling B247 item 3), to share by pointer; `None` before the coast lands or where none ships.
+    #[must_use]
+    pub fn far_shares(&self) -> Option<&Arc<vd_terrain::far_shares::FarShares>> {
+        self.far_shares.as_ref()
+    }
+
     /// ★ Whether the far lake list is folded into the far levels (ruling B116 part 2).
     #[must_use]
     pub fn far_applied(&self) -> bool {
@@ -324,6 +334,7 @@ impl ArtifactCache {
             coarse: false,
             far: None,
             far_rows: None,
+            far_shares: None,
             epoch: first_epoch(),
         }
     }
@@ -605,6 +616,9 @@ pub struct ArtifactCounters {
     /// Sea-wind parts kept, and the winds made whole (ruling B109).
     pub wind_parts: u64,
     pub winds_whole: u64,
+    /// ★ Far shares' records read with a coast, and records this build refused (ruling B247 item 3).
+    pub far_shares: u64,
+    pub far_refused: u64,
     /// Tiles parked before their head, and the parked tiles dropped past the bound.
     pub parked: u64,
     pub parked_dropped: u64,
@@ -985,9 +999,22 @@ impl ArtifactReceiver {
         // widened to two bits a node, and the client REFUSED every realm's mask — four refusals,
         // no coast held, and every far chunk drew the recipe's own relief instead of the solve's.
         let nodes = 6 * (head.edge as usize).pow(2);
-        if mask.len() != vd_terrain::artifact::coast_bytes(nodes) {
+        // ★ THE FAR SHARES AFTER THE MASK (ruling B247 item 3): the stream is the mask, then the far record on parts of its
+        // own; a record this build does not read (another version, another digest) is left aside — the far texels then
+        // read their nodes, as before it shipped — and never refuses the mask.
+        let mask_len = vd_terrain::artifact::coast_bytes(nodes);
+        if mask.len() < mask_len {
             return ArtifactIngest::Shape;
         }
+        let far = (mask.len() > mask_len)
+            .then(|| vd_terrain::far_shares::FarShares::from_bytes(&mask[mask_len..]))
+            .flatten()
+            .filter(|f| (f.digest == head.digest) & (f.edge == head.edge))
+            .map(Arc::new);
+        self.counters.far_shares += u64::from(far.is_some());
+        self.counters.far_refused += u64::from(far.is_none() & (mask.len() > mask_len));
+        let mut mask = mask;
+        mask.truncate(mask_len);
         let mask: Arc<[u8]> = mask.into();
         let book = Arc::make_mut(&mut self.book);
         let cache = book
@@ -1000,6 +1027,7 @@ impl ArtifactReceiver {
         let counts = Arc::new(CoastCounts::of(&mask, head.edge));
         cache.coast = Some(Arc::clone(&mask));
         cache.counts = Some(Arc::clone(&counts));
+        cache.far_shares = far;
         for level in cache.pyramid.iter_mut().flatten() {
             let mut rebuilt = PyramidField::clone(level);
             rebuilt.coast = Some(Arc::clone(&mask));
@@ -2154,6 +2182,77 @@ mod tests {
         assert_eq!(rx.counters.coasts_whole, 1);
     }
 
+    /// ★ THE FAR SHARES AFTER THE MASK (ruling B247 item 3): the coast stream holds the mask, then the far record on parts
+    /// of its own; the cache holds the mask as before and the far shares beside it. A record of another digest, or bytes
+    /// that are no record, are left aside (counted) and the mask is still held; a stream shorter than the mask is refused.
+    #[test]
+    fn the_far_shares_ride_the_coast_stream_after_the_mask() {
+        let (_moon, lattice, artifact) = moon();
+        let draw = |_n: u32| {
+            Some(vd_terrain::far_shares::NodeShares {
+                land: true,
+                exposure: 1_024,
+                ..Default::default()
+            })
+        };
+        let record = |digest: [u64; 2]| {
+            vd_terrain::far_shares::FarShares::make(digest, 3, &lattice, &draw, 1)
+                .to_bytes()
+                .expect("codes")
+        };
+        let stream = |tail: &[u8]| {
+            let mut bits = artifact.coast.clone();
+            bits.extend_from_slice(tail);
+            BulkMsg::ArtifactCoast {
+                realm: realm(),
+                part: 0,
+                parts: 1,
+                bits,
+            }
+        };
+        let mut rx = ArtifactReceiver::default();
+        rx.accept(head_with_coast_parts(&artifact, 1));
+        assert_eq!(
+            rx.accept(stream(&record(artifact.digest()))),
+            ArtifactIngest::CoastWhole
+        );
+        let book = rx.book();
+        let cache = book.get(realm()).expect("a cache");
+        assert_eq!(
+            cache.coast().map(|m| m.to_vec()),
+            Some(artifact.coast.clone())
+        );
+        let far = cache.far_shares().expect("the far shares");
+        assert_eq!(far.digest, artifact.digest());
+        assert_eq!(
+            far.cell(2, vd_seed::bend::Face::ALL[0], 0, 0)
+                .map(|c| c[vd_terrain::far_shares::EXPOSURE]),
+            Some(64)
+        );
+        assert_eq!((rx.counters.far_shares, rx.counters.far_refused), (1, 0));
+        for tail in [record([9, 9]), vec![1, 2, 3]] {
+            let mut rx = ArtifactReceiver::default();
+            rx.accept(head_with_coast_parts(&artifact, 1));
+            assert_eq!(rx.accept(stream(&tail)), ArtifactIngest::CoastWhole);
+            let book = rx.book();
+            let cache = book.get(realm()).expect("a cache");
+            assert!(cache.coast_held());
+            assert!(cache.far_shares().is_none());
+            assert_eq!((rx.counters.far_shares, rx.counters.far_refused), (0, 1));
+        }
+        let mut rx = ArtifactReceiver::default();
+        rx.accept(head_with_coast_parts(&artifact, 1));
+        assert_eq!(
+            rx.accept(BulkMsg::ArtifactCoast {
+                realm: realm(),
+                part: 0,
+                parts: 1,
+                bits: artifact.coast[1..].to_vec(),
+            }),
+            ArtifactIngest::Shape
+        );
+    }
+
     /// ★ THE WATER WORDS' SHAPE (2026-09-21): a part whose water words are neither none nor one
     /// per height is refused, and a level whose parts assemble to water words of another count
     /// than its heights is refused too — never a level with a word for some nodes and not others.
@@ -2465,6 +2564,9 @@ mod tests {
                 // Nor a wind: its head announces none.
                 wind_parts: 0,
                 winds_whole: 0,
+                // Nor far shares (ruling B247 item 3): they ride the coast's stream.
+                far_shares: 0,
+                far_refused: 0,
                 // No fine part rides this statement.
                 fine_parts: 0,
                 fine_tiles: 0,

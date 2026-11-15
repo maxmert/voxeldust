@@ -22,6 +22,10 @@
 //! already in, drew the clouds with no record (MEASURED: the record's version 8 never reached the client). It is a few
 //! megabytes the wire brings at every login; parts of it kept by an older client are not read back either.
 //!
+//! **Nor are the far shares** (ruling B247 item 3): the coast stream's parts after the mask carry the shard's fold of every
+//! node's ground, which, like the climate record, a new law folds again under the same digest — so only the mask's own
+//! parts are kept, and the far record comes with the wire at every login (2.2 MB on the home planet).
+//!
 //! **What is kept, and how.** One directory per artifact: its digest and the two fine levels' input words
 //! (`vd_terrain::fine::tile::input_word_of`), so a new world version, or a new version of the fine tiles' law, names a
 //! directory nothing has written. In it, every part of the artifact but its head, one file a part named by its bytes'
@@ -114,6 +118,8 @@ pub struct DiskCache {
     held_bytes: u64,
     /// The artifact each realm's head named last: its digest and its directory.
     heads: BTreeMap<RealmId, ([u64; 2], PathBuf)>,
+    /// Each realm's lattice edge, by its last head: where its coast stream's mask ends and its far shares begin.
+    edges: BTreeMap<RealmId, u32>,
     /// The directories whose parts were read back this run (a head stated again is not read twice).
     read: BTreeSet<PathBuf>,
     /// The files each directory holds, as names (read once per directory).
@@ -148,6 +154,7 @@ impl DiskCache {
             budget,
             held_bytes,
             heads: BTreeMap::new(),
+            edges: BTreeMap::new(),
             read: BTreeSet::new(),
             names: BTreeMap::new(),
             records: BTreeMap::new(),
@@ -180,7 +187,15 @@ impl DiskCache {
             return Vec::new();
         };
         match msg {
-            BulkMsg::ArtifactHead { realm, digest, .. } => self.head(realm, digest),
+            BulkMsg::ArtifactHead {
+                realm,
+                digest,
+                edge,
+                ..
+            } => {
+                self.edges.insert(realm, edge);
+                self.head(realm, digest)
+            }
             BulkMsg::FineTilePart {
                 realm,
                 level,
@@ -212,6 +227,7 @@ impl DiskCache {
             }
             other => {
                 if let Some(realm) = realm_of(&other)
+                    && !self.is_far_shares(&other)
                     && let Some((_, dir)) = self.heads.get(&realm).cloned()
                 {
                     self.keep(&dir, &part_name(part), part);
@@ -255,6 +271,17 @@ impl DiskCache {
         self.names.insert(dir.clone(), names);
         touch(&dir);
         parts
+    }
+
+    /// ★ Whether a part is a coast part past its mask's own parts — the far shares' record (ruling B247 item 3), never kept.
+    fn is_far_shares(&self, msg: &BulkMsg) -> bool {
+        let BulkMsg::ArtifactCoast { realm, part, .. } = msg else {
+            return false;
+        };
+        self.edges.get(realm).is_none_or(|&edge| {
+            let mask = vd_terrain::artifact::coast_bytes(6 * (edge as usize).pow(2));
+            *part as usize >= mask.div_ceil(vd_sim::stub::built_store::COAST_PART_BYTES)
+        })
     }
 
     /// Whether the realm's head names the artifact `digest`.
@@ -735,6 +762,31 @@ mod tests {
         std::fs::write(dir.join(part_name(&wind)), &wind).expect("an old part");
         let mut next = DiskCache::open(&root, 64).expect("a cache");
         assert_eq!(next.pass(&head(R, [1, 2])), vec![pyramid]);
+    }
+
+    /// ★ THE FAR SHARES ARE NEVER KEPT (ruling B247 item 3): the edge-16 head's mask is one coast part, so a coast part
+    /// past it (the far record) passing the named head writes nothing, while the mask's own part is kept; a coast part of a
+    /// realm whose head never came is not kept either.
+    #[test]
+    fn the_far_shares_after_the_mask_are_not_kept() {
+        let root = temp_root("far");
+        let coast = |realm: RealmId, part: u32| {
+            postcard::to_allocvec(&BulkMsg::ArtifactCoast {
+                realm,
+                part,
+                parts: 3,
+                bits: vec![part as u8; 8],
+            })
+            .expect("encode")
+        };
+        let mut cache = DiskCache::open(&root, 64).expect("a cache");
+        assert!(cache.pass(&head(R, [1, 2])).is_empty());
+        cache.pass(&coast(R, 0));
+        assert_eq!(cache.counts().written, 1, "the mask's part is kept");
+        cache.pass(&coast(R, 1));
+        cache.pass(&coast(R, 2));
+        cache.pass(&coast(RealmId::Planet(8), 0));
+        assert_eq!(cache.counts().written, 1, "the far record's parts are not");
     }
 
     /// ★ THE HEAD BRINGS THE ARTIFACT'S PARTS, THE NEEDS BRING THE FINE RECORDS: the next run's head returns the pyramid

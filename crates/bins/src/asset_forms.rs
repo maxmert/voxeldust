@@ -125,9 +125,51 @@ pub fn try_forms() -> Option<&'static TryForms> {
     TRY.as_ref()
 }
 
-/// The try's own word folded into a stored tile's input word, so its tiles never meet today's.
+/// ★ THE STRUCTURE INTERIM'S GROUND SWITCH (rulings B246, B247 item 2; `VD_BENCH_STRUCTURE_GROUND=1`, never the
+/// product's — the drawing half is the game's since B247 item 1): the fine solves read no bed at a fixed radius — a
+/// basement massive, a layered stack eroding as its stack (`vd_terrain::fine::refine::BedLaw`'s `structure`). Read once;
+/// it sets the generator's switch before any solve and salts the tiles' words ([`salt`]).
+static STRUCTURE: LazyLock<bool> = LazyLock::new(|| {
+    let on = std::env::var("VD_BENCH_STRUCTURE_GROUND").is_ok_and(|v| v.trim() == "1");
+    vd_terrain::fine::refine::set_structure_bench(on);
+    // ★ The cap-rock bench's retirement (B247 item 2's bench) set beside it, before any solve.
+    read_cap_rock_bench();
+    if on {
+        tracing::info!(
+            "B247's bench: the fine solves read the structure interim's ground half (no beds at a fixed radius)"
+        );
+    }
+    on
+});
+
+/// ★ THE CAP-ROCK BENCH'S RETIREMENT ON THE BENCH (ruling B247 item 2; `VD_BENCH_CAP_ROCK_OFF=1`, never the product's): the
+/// column rule's terrace pulls no tread toward a hard bed's top (`vd_terrain::body::set_cap_rock_retired_bench`). Read by
+/// every host that builds chunks — the client at its start, the shard with the fine solves' switches. No tile is keyed by
+/// it: the fine solves never read the terrace.
+pub fn read_cap_rock_bench() {
+    if std::env::var("VD_BENCH_CAP_ROCK_OFF").is_ok_and(|v| v.trim() == "1") {
+        vd_terrain::body::set_cap_rock_retired_bench(true);
+        tracing::info!(
+            "B247's bench: the cap-rock bench is retired (no terrace over the fine ground)"
+        );
+    }
+}
+
+/// Whether the structure interim's bench switch is on ([`STRUCTURE`]); the first call sets the generator's.
+#[must_use]
+pub fn structure_bench() -> bool {
+    *STRUCTURE
+}
+
+/// The try's own word folded into a stored tile's input word, so its tiles never meet today's — and the structure
+/// interim's ground half (ruling B247 item 2), so its tiles never meet today's either.
 #[must_use]
 pub fn salt(word: u64) -> u64 {
+    let word = if structure_bench() {
+        vd_seed::digest::fnv1a_u64(word, 0x000B_2465_7C7E_0001_u64)
+    } else {
+        word
+    };
     match try_forms() {
         Some(t) => vd_seed::digest::fnv1a_u64(
             vd_seed::digest::fnv1a_u64(word, 0x000B_214F_0E4A_55E7_u64),

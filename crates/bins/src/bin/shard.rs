@@ -737,12 +737,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                      start solves again"
                 );
             }
-            // ★ THE SEA'S WIND ALONE LANDED (ruling B109) over the world the store already held: the ship is armed now.
+            // ★ THE SEA'S WIND ALONE LANDED (ruling B109) over the world the store already held — or THE FAR SHARES alone
+            // (ruling B247 item 3): the ship is armed now.
             if let Some(landed) = landed.filter(|l| !l.new_artifact) {
                 tracing::info!(
                     millis = landed.millis,
                     held = boot.wind().is_some(),
-                    "the sea's wind landed and was written to this realm's store"
+                    far_bytes = boot.far().map_or(0, |f| f.len()),
+                    "the sea's wind or the far shares landed and were written to this realm's store"
                 );
                 if let Some((artifact, body)) = boot.artifact().zip(own_body.as_ref())
                     && let Some(source) = vd_bins::artifact_source::artifact_source_of(
@@ -751,6 +753,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         body,
                         artifact,
                         boot.wind().map(AsRef::as_ref),
+                        boot.far().map(|f| f.as_slice()),
                     )
                 {
                     *node

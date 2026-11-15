@@ -273,6 +273,15 @@ impl MacroLattice {
         chord_between(self.radius_m, self.direction(a), self.direction(b))
     }
 
+    /// The chord (whole metres, floored) between two unit directions already read by
+    /// [`MacroLattice::direction`]: the number [`MacroLattice::chord_m`] gives for their nodes, for a
+    /// caller that reads one node against many and keeps the directions (a delta's mouth against every
+    /// node its fan reaches), sparing the two bends a chord takes.
+    #[must_use]
+    pub fn chord_between_directions(&self, a: [Gi; 3], b: [Gi; 3]) -> u32 {
+        chord_between(self.radius_m, a, b)
+    }
+
     /// The ladder radius the areas and chords scale by, for the solve's own chord reads.
     #[must_use]
     pub(crate) fn radius_m(&self) -> Gf {
@@ -483,6 +492,10 @@ mod tests {
             "ratio {ratio}"
         );
         assert_eq!(moon.chord_m(node, node), 0);
+        assert_eq!(
+            moon.chord_between_directions(moon.direction(node), moon.direction(ring[0])),
+            diagonal
+        );
         let corner = moon.index(Face::PosZ, 0, 0);
         let corner_side = moon.chord_m(corner, moon.neighbours(corner)[4]);
         assert!(

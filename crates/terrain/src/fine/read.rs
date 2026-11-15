@@ -617,6 +617,18 @@ impl FineBook {
         Some(held.water.as_ref()?.level[at][index])
     }
 
+    /// ★ THE FINEST LEVEL'S WET MARK (ruling B228: the river's ground is outside the hillslope soil law): the level-0 sample
+    /// `(x, y)` of `face`'s chart's wet share — [`super::tile::WET_FULL`] where water holds it whole, a narrower river's share
+    /// of the cell (its width over the cell's, in 255ths), nought where dry; `None` where the tile that holds it does not hold
+    /// level 0 or its water.
+    #[must_use]
+    pub fn wet0(&self, face: Face, x: i64, y: i64) -> Option<i32> {
+        let (key, index) = self.locate(face, 0, x, y);
+        let held = self.tiles.get(&key)?;
+        let at = 0u32.checked_sub(held.lo)? as usize;
+        Some(held.water.as_ref()?.wet[at][index])
+    }
+
     /// The level's cells along a face's edge (at its own rung).
     #[must_use]
     pub fn edge_cells(&self) -> i32 {
@@ -1129,6 +1141,23 @@ mod tests {
         assert_eq!(book.water0(face, i64::from(x), i64::from(y)), Some(want));
         assert_eq!(book.water0(face, 4 * 512 + 3, 3 * 512 + 9), None);
         assert_eq!(book.water0(face, 2 * 512 + 9, 5 * 512 + 4), None);
+        // Its wet mark: whole, a narrower river's share, or dry, by the same rule; nothing where the water is not held.
+        let wet_want = match mix(x, y).rem_euclid(3) {
+            0 => super::super::tile::WET_FULL,
+            1 => mix(x + 1, y) * 2,
+            _ => 0,
+        };
+        assert_eq!(book.wet0(face, i64::from(x), i64::from(y)), Some(wet_want));
+        assert_eq!(book.wet0(face, 4 * 512 + 3, 3 * 512 + 9), None);
+        assert_eq!(book.wet0(face, 2 * 512 + 9, 5 * 512 + 4), None);
+        // A far copy (its levels from the first mean on) holds no level-0 sample: no wet mark and no water there.
+        let mut far = wet_tile(5, 3);
+        for plane in [&mut far.heights, &mut far.level, &mut far.wet] {
+            plane.remove(0);
+        }
+        assert!(book.insert_water_from(TileKey { face, tx: 5, ty: 3 }, 1, far));
+        assert_eq!(book.wet0(face, 5 * 512 + 3, 3 * 512 + 9), None);
+        assert_eq!(book.water0(face, 5 * 512 + 3, 3 * 512 + 9), None);
         assert_eq!(book.shore_water_block(face, 13, (0, 0), (4, 4)), None);
         assert_eq!(
             book.shore_water_block(face, 7, (2 * 512, 3 * 512), (4, 0)),

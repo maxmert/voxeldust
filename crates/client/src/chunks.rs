@@ -3940,6 +3940,8 @@ impl ChunkLane {
         // time — the body's age, ruling B179 Q1's named interim (the census's one system age, `HOME_SYSTEM_AGE_YR`) — stated
         // again with every change of the cache, since a dropped piece set forgets them with its nodes.
         if let Some(charter) = self.charters.get(&realm) {
+            // (The ecotone bench's switch reads the charter's own words; nothing is kept with the switch off.)
+            crate::ecotone::set_charter(realm, crate::surface::charter_words(charter));
             self.parents.details().nodes().set_words(
                 realm,
                 vd_terrain::substance::SubstanceWords {

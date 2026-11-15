@@ -233,6 +233,22 @@ impl Province {
         256 * 4 * shale * shale / squares
     }
 
+    /// ★ THE STRUCTURE INTERIM (rulings B246, B247; until the world move's column, `world_move_outcrop_design.md` §4): the
+    /// rock of a province that is BASEMENT — massive, unlayered, one rock: the crystalline shield's granite (ruling B232 Q7,
+    /// "granite for the continental basement for now") and the rift's and the new floor's basalt (the oceanic basement, the
+    /// design's §4.1 step 4). `None` for a LAYERED province (the folded belt, the shelf, the deep sediment), whose units lie
+    /// under the 16 m cell (the design's §4.2: the platform's mean unit 0.48 m, Wilkinson et al. 1999). The ground's DRAWING
+    /// reads it in the game (B247 item 1, `substance::bare_rock`); the fine solves read it only under the ground half's bench
+    /// switch (`fine::refine::BedLaw::structure`, B247 item 2).
+    #[must_use]
+    pub const fn massive_rock(self) -> Option<Stratum> {
+        match self {
+            Province::CrystallineBasement => Some(Stratum::Granite),
+            Province::RiftBasalt => Some(Stratum::Basalt),
+            Province::FoldedBelt | Province::FlatShelf | Province::DeepSediment => None,
+        }
+    }
+
     pub const ALL: [Province; 5] = [
         Province::CrystallineBasement,
         Province::FoldedBelt,

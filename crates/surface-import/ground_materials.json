@@ -52,6 +52,11 @@
     { "kind": "shingle", "source": "polyhaven", "id": "ganges_river_pebbles", "real_size_m": 2.16, "target_albedo": [0.198, 0.171, 0.142] },
     { "kind": "shingle", "source": "ambientcg", "id": "Gravel041", "real_size_m": 1.0, "target_albedo": [0.198, 0.171, 0.142] },
     { "kind": "shale", "source": "cgaxis", "id": "layered_sharp_rock_58_08", "real_size_m": 2.0, "target_albedo": [0.133, 0.115, 0.104] },
-    { "kind": "glacier_ice", "source": "cgaxis", "id": "ice_66_50", "real_size_m": 2.0, "target_albedo": [0.430, 0.452, 0.441] }
+    { "kind": "glacier_ice", "source": "cgaxis", "id": "ice_66_50", "real_size_m": 2.0, "target_albedo": [0.430, 0.452, 0.441] },
+    { "kind": "litter_broadleaf", "source": "polyhaven", "id": "forest_leaves_03", "real_size_m": 2.3, "target_albedo": [0.291, 0.211, 0.124] },
+    { "kind": "litter_broadleaf", "source": "polyhaven", "id": "dry_decay_leaves", "real_size_m": 2.0, "target_albedo": [0.291, 0.211, 0.124] },
+    { "kind": "litter_broadleaf", "source": "polyhaven", "id": "leaves_forest_ground", "real_size_m": 1.26, "target_albedo": [0.291, 0.211, 0.124] },
+    { "kind": "litter_needle", "source": "polyhaven", "id": "forrest_ground_03", "real_size_m": 2.0, "target_albedo": [0.225, 0.136, 0.076] },
+    { "kind": "litter_needle", "source": "polyhaven", "id": "forrest_sand_01", "real_size_m": 2.0, "target_albedo": [0.225, 0.136, 0.076] }
   ]
 }

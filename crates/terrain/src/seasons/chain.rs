@@ -141,6 +141,36 @@ pub struct SeasonState {
     /// ★ THE BENCH'S SWITCH (B170): every upward crossing of the transport a rising branch
     /// ([`super::wind::StepFields::both_branches`]).
     pub both_branches: bool,
+    /// ★ THE BENCH'S SWITCH (B240, W-A): the eddies' share of the transport by law ([`super::wind::StepFields::eddy_law`]).
+    pub eddy_law: bool,
+    /// ★ THE BENCH'S SWITCH (B240, W-A): the storm belts by the eddies' own transport
+    /// ([`super::wind::StepFields::eddy_belts`]).
+    pub eddy_belts: bool,
+    /// ★ THE BENCH'S SWITCH (the robust form, after W-A): the eddies by Lapeyre & Held's eq. 11 on the heat engine's work
+    /// ([`super::wind::StepFields::eddy_robust`]).
+    pub eddy_robust: bool,
+    /// ★ THE BENCH'S SWITCHES (B243): the belts by the eddies' momentum-flux convergence
+    /// ([`super::wind::StepFields::eddy_momentum`]) and the lower branch as deep as the mixed layer
+    /// ([`super::wind::StepFields::lower_mixed`]).
+    pub eddy_momentum: bool,
+    pub lower_mixed: bool,
+    /// ★ THE BENCH'S SWITCH (B245, W-B step 1): the two-layer year's winds from each step's own state, the step solved again
+    /// until they agree ([`super::balance::TwoLayer::step_fixed`]; with [`SeasonState::wind_in_step`]).
+    pub step_fixed: Option<super::balance::StepFixed>,
+    /// The last call's final year's in-step readings (B245): each step's full solves, each step's winds' change after each
+    /// solve (m/s), and whether every step met the stop.
+    pub last_fixed_solves: Vec<usize>,
+    pub last_fixed_trace: Vec<Vec<Gf>>,
+    pub last_fixed_met: bool,
+    pub last_fixed_rms: Vec<Vec<Gf>>,
+    pub last_fixed_at: Vec<Vec<Gf>>,
+    /// The probe's Jacobian of the last call's final year (its step and the row-major matrix).
+    pub last_fixed_jacobian: Option<(usize, Vec<Gf>)>,
+    pub last_fixed_repeat: Option<Gf>,
+    pub last_fixed_line: Vec<(Gf, Gf, Gf, Gf)>,
+    /// ★ A BENCH PROBE (B245): the spin-up's bound on its calls ([`SPIN_BOUND`] by default), so a probe of a spin that does not
+    /// settle ends early enough to read.
+    pub spin_bound: usize,
     /// ★ A BENCH PROBE: the two-layer year's bound over a call ([`YEAR_BOUND`] by default), so a call that never becomes
     /// periodic ends early enough to read.
     pub year_bound: usize,
@@ -262,6 +292,21 @@ impl SeasonState {
             heat_at_rain: false,
             exact_crossing: false,
             both_branches: false,
+            eddy_law: false,
+            eddy_belts: false,
+            eddy_robust: false,
+            eddy_momentum: false,
+            lower_mixed: false,
+            step_fixed: None,
+            last_fixed_solves: Vec::new(),
+            last_fixed_trace: Vec::new(),
+            last_fixed_met: true,
+            last_fixed_rms: Vec::new(),
+            last_fixed_at: Vec::new(),
+            last_fixed_jacobian: None,
+            last_fixed_repeat: None,
+            last_fixed_line: Vec::new(),
+            spin_bound: SPIN_BOUND,
             year_bound: YEAR_BOUND,
             qe_air: false,
             last_qe: (0, true, 0, Gf::ZERO),
@@ -501,6 +546,11 @@ fn two_layer_input(
             start: state.wind_end.clone(),
             exact_crossing: state.exact_crossing,
             both_branches: state.both_branches,
+            eddy_law: state.eddy_law,
+            eddy_belts: state.eddy_belts,
+            eddy_robust: state.eddy_robust,
+            eddy_momentum: state.eddy_momentum,
+            lower_mixed: state.lower_mixed,
         }),
         heat_at_rain: state.heat_at_rain,
         qe_air: state.qe_air,
@@ -508,6 +558,7 @@ fn two_layer_input(
             Gf::TWO * Gf::from_f64(std::f64::consts::PI)
                 / Gf::from_i64(i64::from(words.day_s.unwrap_or(0).max(1)))
         }),
+        step_fixed: state.step_fixed,
     }
 }
 
@@ -590,6 +641,12 @@ pub struct SeasonWinds {
     pub row_h: Vec<Gf>,
     pub row_psi: Vec<Gf>,
     pub row_share: Vec<Gf>,
+    /// The eddies' share `D_e/D` by row, the season's steps' mean (nought unless the eddy law's switch, B240).
+    pub row_eddy: Vec<Gf>,
+    /// The zonal-mean temperature by row, K, the season's steps' mean (a reading for the bench).
+    pub row_t: Vec<Gf>,
+    /// The momentum law's own torque over the cells' easterly torque, the season's steps' mean (a reading, B243).
+    pub belt_scale: Gf,
     pub rising_sin_lat: Gf,
     /// The steps with more than one rising branch (the transport's upward crossings) over the season's.
     pub double_share: Gf,
@@ -727,7 +784,7 @@ pub fn seasonal_climate_spun(
         if let Some(hook) = state.on_call {
             hook(state, calls);
         }
-        if settled || calls >= SPIN_BOUND {
+        if settled || calls >= state.spin_bound {
             state.last_spin = (calls, settled);
             return c;
         }
@@ -917,6 +974,11 @@ fn climate_once(
                     departures: false,
                     exact_crossing: state.exact_crossing,
                     both_branches: state.both_branches,
+                    eddy_law: state.eddy_law,
+                    eddy_belts: state.eddy_belts,
+                    eddy_robust: state.eddy_robust,
+                    eddy_momentum: state.eddy_momentum,
+                    lower_mixed: state.lower_mixed,
                 },
             )
         })
@@ -1100,6 +1162,13 @@ fn climate_once(
                     row_h: rows_mean(&|w| &w.row_h),
                     row_psi: rows_mean(&|w| &w.row_psi),
                     row_share: rows_mean(&|w| &w.cell_share),
+                    row_eddy: rows_mean(&|w| &w.row_eddy),
+                    row_t: rows_mean(&|w| &w.row_t),
+                    belt_scale: range
+                        .clone()
+                        .map(|st| step_w[st].belt_scale)
+                        .fold(Gf::ZERO, |a, b| a + b)
+                        / k,
                     rising_sin_lat: range
                         .clone()
                         .map(|st| step_w[st].rising_sin_lat)
@@ -1276,6 +1345,14 @@ fn climate_once(
             (most.max(w.sweeps), sum + w.sweeps, met & w.met)
         });
     state.last_air_solve = (p.year.worst_iterations, p.year.all_met);
+    state.last_fixed_solves.clone_from(&p.year.fixed_solves);
+    state.last_fixed_trace.clone_from(&p.year.fixed_trace);
+    state.last_fixed_met = p.year.fixed_met;
+    state.last_fixed_rms.clone_from(&p.year.fixed_rms);
+    state.last_fixed_at.clone_from(&p.year.fixed_at);
+    state.last_fixed_jacobian.clone_from(&p.year.fixed_jacobian);
+    state.last_fixed_repeat = p.year.fixed_repeat;
+    state.last_fixed_line.clone_from(&p.year.fixed_line);
     if !p.year.band_t.is_empty() {
         state.last_band = (p.year.band_sin, p.year.band_t.clone());
     }

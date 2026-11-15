@@ -24,8 +24,8 @@ use vd_terrain::artifact::Artifact;
 use vd_terrain::solve::SolveWords;
 
 use crate::artifact_store::{
-    read_artifact, read_sea_wind, read_season_rows, read_words, words_digest, write_artifact,
-    write_sea_wind, write_season_rows, write_words,
+    read_artifact, read_far_shares, read_sea_wind, read_season_rows, read_words, words_digest,
+    write_artifact, write_far_shares, write_sea_wind, write_season_rows, write_words,
 };
 use crate::artifact_worker::{ArtifactWorker, SolveJob};
 use vd_terrain::sea_wind::{SeaWind, SeasonRows};
@@ -44,6 +44,9 @@ pub enum SolveReason {
     /// ★ The world in the store was solved from OTHER words than the body's told charter — or before the record of its
     /// words existed (ruling B141): solved again, for this body alone.
     OtherWords,
+    /// ★ The world and its climate are in the store but its far shares are not, or were folded from other inputs (ruling
+    /// B247 item 3): the worker folds them alone.
+    FarShares,
 }
 
 /// ★ WHAT A JOB LANDED (ruling B109): its wall time, and whether a new world landed with it (a solve) or only the wind
@@ -64,6 +67,10 @@ pub struct ArtifactBoot {
     wind: Option<Arc<SeaWind>>,
     /// ★ EACH SEASON'S AIR BY LATITUDE (ruling B147), once computed or read: the storms' season, server-private.
     rows: Option<Arc<SeasonRows>>,
+    /// ★ THE FAR SHARES (ruling B247 item 3), the generator's record, once folded or read; `None` while owed.
+    far: Option<Arc<Vec<u8>>>,
+    /// Whether the job running folds the far shares alone (its answer leaves the climate held as it is).
+    far_only: bool,
     worker: Box<dyn ArtifactWorker>,
     /// Why the worker runs, while it runs.
     pub solving: Option<SolveReason>,
@@ -98,14 +105,30 @@ impl ArtifactBoot {
                     let rows = read_season_rows(store, artifact.digest()).map(Arc::new);
                     let owed = (wind.is_none() | rows.is_none())
                         & vd_terrain::sea_wind::blows(words, &artifact);
+                    let job = SolveJob {
+                        body: *body,
+                        words: *words,
+                    };
+                    // ★ THE FAR SHARES (ruling B247 item 3): read where the store holds them folded from this world, its
+                    // climate and this build's laws; else folded by the worker — with the wind when the wind is owed too.
+                    let far = (!owed)
+                        .then(|| {
+                            let input = vd_terrain::far_shares::input_of(
+                                &artifact,
+                                &lattice,
+                                vd_terrain::substance::SubstanceWords::of(words),
+                                wind.as_deref(),
+                            );
+                            read_far_shares(store, artifact.digest(), input)
+                        })
+                        .flatten()
+                        .map(Arc::new);
+                    let far_owed = !owed & far.is_none();
                     if owed {
-                        let started = worker.start_wind(
-                            SolveJob {
-                                body: *body,
-                                words: *words,
-                            },
-                            Arc::clone(&artifact),
-                        );
+                        let started = worker.start_wind(job, Arc::clone(&artifact));
+                        debug_assert!(started, "a fresh worker starts");
+                    } else if far_owed {
+                        let started = worker.start_far(job, Arc::clone(&artifact), wind.clone());
                         debug_assert!(started, "a fresh worker starts");
                     }
                     return Ok(ArtifactBoot {
@@ -114,8 +137,14 @@ impl ArtifactBoot {
                         artifact: Some(artifact),
                         wind,
                         rows,
+                        far,
+                        far_only: far_owed,
                         worker,
-                        solving: owed.then_some(SolveReason::SeaWind),
+                        solving: if owed {
+                            Some(SolveReason::SeaWind)
+                        } else {
+                            far_owed.then_some(SolveReason::FarShares)
+                        },
                     });
                 }
                 // ★ B141: a world solved from other words — or stored before its words were recorded — solves again.
@@ -138,6 +167,8 @@ impl ArtifactBoot {
             artifact: None,
             wind: None,
             rows: None,
+            far: None,
+            far_only: false,
             worker,
             solving: Some(reason),
         })
@@ -166,14 +197,21 @@ impl ArtifactBoot {
             if let (Some(rows), Some(digest)) = (done.rows.as_ref(), digest) {
                 write_season_rows(store, digest, rows);
             }
+            if let (Some(far), Some(digest)) = (done.far.as_ref(), digest) {
+                write_far_shares(store, digest, far);
+            }
             // ★ THE LANDING'S OWN COMMIT (2026-10-28, found by the climate record's version 4): the world's write commits
             // itself, but the sea's wind and the season rows were staged after it and nothing committed them — a wind
             // computed again over a world the store already held was lost at the shard's stop and computed once more at
             // every start, unless some other write (a fine tile's) happened to commit it first.
             store.commit();
         }
-        self.wind = done.wind.map(Arc::new);
-        self.rows = done.rows.map(Arc::new);
+        // A fold alone leaves the climate it read as it is held.
+        if !std::mem::take(&mut self.far_only) {
+            self.wind = done.wind.map(Arc::new);
+            self.rows = done.rows.map(Arc::new);
+        }
+        self.far = done.far.map(Arc::new);
         Some(Landed {
             millis: done.millis,
             new_artifact,
@@ -184,6 +222,12 @@ impl ArtifactBoot {
     #[must_use]
     pub fn season_rows(&self) -> Option<&Arc<SeasonRows>> {
         self.rows.as_ref()
+    }
+
+    /// ★ The far shares' record, once folded or read (ruling B247 item 3).
+    #[must_use]
+    pub fn far(&self) -> Option<&Arc<Vec<u8>>> {
+        self.far.as_ref()
     }
 
     /// The sea's wind, once it is here (ruling B109).
@@ -202,6 +246,14 @@ impl ArtifactBoot {
     #[must_use]
     pub fn solving(&self) -> bool {
         self.solving.is_some()
+    }
+
+    /// ★ Whether the worker folds the far shares alone (ruling B247 item 3): the artifact ship waits the few seconds the
+    /// fold takes, so every gateway's first head already counts the far record's parts — a head served before them is
+    /// held by the gateway until it forgets the realm.
+    #[must_use]
+    pub fn far_owed(&self) -> bool {
+        self.solving == Some(SolveReason::FarShares)
     }
 }
 
@@ -258,6 +310,46 @@ mod tests {
         .expect("begins");
         assert!(!again.solving());
         assert_eq!(again.artifact().map(|a| a.as_ref()), Some(first.as_ref()));
+        // ★ THE FAR SHARES (ruling B247 item 3): folded with the first solve and read beside the world; a store that lost
+        // them (or holds them folded from other inputs) folds them alone, the climate it holds untouched.
+        let far = again.far().expect("the far shares are read").clone();
+        assert_eq!(
+            vd_terrain::far_shares::FarShares::head_of(&far).map(|(_, d, _)| d),
+            Some(first.digest())
+        );
+        store.delete(&vd_sim::stub::built_store::far_shares_key(first.digest()));
+        store.commit();
+        let mut lost = ArtifactBoot::begin(
+            Some(&store),
+            7,
+            &moon,
+            &words,
+            Box::new(InlineWorker::default()),
+        )
+        .expect("begins");
+        assert_eq!(lost.solving, Some(SolveReason::FarShares));
+        assert!(lost.far_owed());
+        assert!(lost.far().is_none());
+        assert_eq!(
+            lost.poll(Some(&mut store)),
+            Some(Landed {
+                millis: 0,
+                new_artifact: false
+            })
+        );
+        assert_eq!(lost.far().map(|f| f.as_slice()), Some(far.as_slice()));
+        assert!(!lost.solving());
+        assert!(!lost.far_owed());
+        assert!(
+            crate::artifact_store::read_far_shares(
+                &store,
+                first.digest(),
+                vd_terrain::far_shares::FarShares::head_of(&far)
+                    .expect("a head")
+                    .2
+            )
+            .is_some()
+        );
         // ★ B141: told OTHER words (a tilt moved), the stored world is solved again; and a world stored before its words
         // were recorded is solved again too.
         let tilted = SolveWords {

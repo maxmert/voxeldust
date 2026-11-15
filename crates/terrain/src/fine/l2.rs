@@ -194,6 +194,19 @@ pub(crate) fn l2_domain(
     book: &FineBook,
     key: super::l1::TileKey,
 ) -> Option<L2Domain> {
+    l2_domain_buffered(body, lattice, artifact, book, key, BUFFER_SHIFT)
+}
+
+/// [`l2_domain`] with the buffer `node >> buffer_shift` each side (ruling B231's bench: the level's own is
+/// [`BUFFER_SHIFT`]).
+pub(crate) fn l2_domain_buffered(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    book: &FineBook,
+    key: super::l1::TileKey,
+    buffer_shift: u32,
+) -> Option<L2Domain> {
     let (face, ni, nj) = (key.face, key.tx, key.ty);
     let f1 = flow(body, lattice, artifact, book, face, (ni, nj))?;
     let sea = Gf::from_i32(i32::from(artifact.sea_m));
@@ -206,7 +219,7 @@ pub(crate) fn l2_domain(
     let shift7 = cells_per_node_shift(body, lattice, L1_RUNG)?;
     let down = shift4.checked_sub(shift7)?;
     let node4 = 1i32 << shift4;
-    let buf = node4 >> BUFFER_SHIFT;
+    let buf = node4 >> buffer_shift;
     let (fi0, fj0) = ((ni - FLOW_NODES) << shift7, (nj - FLOW_NODES) << shift7);
     let fside = (2 * FLOW_NODES + 1) << shift7;
     let coarse = Coarse {
@@ -301,7 +314,36 @@ pub fn solve_l2_beds(
     rule: super::l1::OutletRule,
     beds: Option<&super::refine::BedLaw>,
 ) -> Option<L2Tile> {
-    let d = l2_domain(body, lattice, artifact, book, key)?;
+    solve_l2_traced(body, lattice, artifact, book, key, rule, beds, None)
+}
+
+/// ★ [`solve_l2_beds`] ON THE BENCH (ruling B229): the steady form under the bench's switches, each pass read into
+/// `bench` ([`super::refine::SteadyBench`]); `None` is the game's solve, byte for byte.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the 16 m solve's own inputs and the bench's switches"
+)]
+#[must_use]
+pub fn solve_l2_traced(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    book: &FineBook,
+    key: super::l1::TileKey,
+    rule: super::l1::OutletRule,
+    beds: Option<&super::refine::BedLaw>,
+    mut bench: Option<&mut super::refine::SteadyBench>,
+) -> Option<L2Tile> {
+    let buffer_shift = bench
+        .as_ref()
+        .and_then(|b| (b.buffer_shift > 0).then_some(b.buffer_shift))
+        .unwrap_or(BUFFER_SHIFT);
+    let d = l2_domain_buffered(body, lattice, artifact, book, key, buffer_shift)?;
+    if let Some(b) = bench.as_deref_mut()
+        && b.refine_coarse
+    {
+        b.coarse_recv = Some(d.f1.recv.clone());
+    }
     // Each point's province: its own 8 km node's row (the outcrop rule's lawful borders owed, C14).
     let provinces: Vec<crate::strata::Province> =
         d.s.cells
@@ -323,10 +365,12 @@ pub fn solve_l2_beds(
         STEADY_BOUND,
         None,
         beds.map(|b| (b, provinces.as_slice())),
+        bench,
     );
     // THE RASTER: the tile and half its buffer, cell centres at rung 4.
     let node4 = 1i32 << d.shift4;
-    let half = d.buf >> 1;
+    // The raster: the tile and half the level's own buffer (a bench's wider solve buffer keeps the level's raster).
+    let half = (node4 >> BUFFER_SHIFT) >> 1;
     let rside = node4 + 2 * half;
     let sea = d.sea;
     let drawn_at = |c: &CellId| drawn(book, c, L2_RUNG, sea);

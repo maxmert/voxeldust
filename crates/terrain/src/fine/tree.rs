@@ -85,6 +85,79 @@ pub fn tree(h: &[Gf], outlet: &[bool], graph: &Graph, len: &[Gf]) -> Tree {
     }
 }
 
+/// ★ [`tree`] WITH EACH POINT'S RECEIVER LIMITED (ruling B231's bench: the 16 m drainage refining the 128 m tree): each
+/// point drains to its steepest lower neighbour among those `allowed(point, neighbour)` names; a point with no allowed lower
+/// neighbour takes its steepest lower one of any, and a point with no lower neighbour at all hands the whole tree to the
+/// flood, as [`tree`]'s. Bench only: the game's solve calls [`tree`].
+#[must_use]
+pub fn tree_within(
+    h: &[Gf],
+    outlet: &[bool],
+    graph: &Graph,
+    len: &[Gf],
+    allowed: &dyn Fn(usize, usize) -> bool,
+) -> Tree {
+    let n = h.len();
+    let (mut recv, mut link) = (vec![NONE; n], vec![Gf::ZERO; n]);
+    for c in 0..n {
+        if outlet[c] {
+            continue;
+        }
+        let (a, b) = (graph.start[c] as usize, graph.start[c + 1] as usize);
+        let (mut bs, mut bm, mut bl) = (Gf::ZERO, NONE, Gf::ZERO);
+        let (mut fs, mut fm, mut fl) = (Gf::ZERO, NONE, Gf::ZERO);
+        for (&m, &l) in graph.adj[a..b].iter().zip(&len[a..b]) {
+            if h[m as usize] < h[c] {
+                let s = (h[c] - h[m as usize]) / l;
+                if allowed(c, m as usize) && s > bs {
+                    (bs, bm, bl) = (s, m, l);
+                }
+                if s > fs {
+                    (fs, fm, fl) = (s, m, l);
+                }
+            }
+        }
+        if bm == NONE {
+            (bm, bl) = (fm, fl);
+        }
+        if bm == NONE {
+            return flood(h, outlet, graph, len);
+        }
+        recv[c] = bm;
+        link[c] = bl;
+    }
+    let mut start = vec![0u32; n + 1];
+    for &r in &recv {
+        if r != NONE {
+            start[r as usize + 1] += 1;
+        }
+    }
+    for c in 0..n {
+        start[c + 1] += start[c];
+    }
+    let mut fill = start.clone();
+    let mut donors = vec![0u32; start[n] as usize];
+    for (c, &r) in recv.iter().enumerate() {
+        if r != NONE {
+            donors[fill[r as usize] as usize] = c as u32;
+            fill[r as usize] += 1;
+        }
+    }
+    let mut order: Vec<u32> = (0..n as u32).filter(|&c| outlet[c as usize]).collect();
+    let mut k = 0;
+    while k < order.len() {
+        let c = order[k] as usize;
+        order.extend_from_slice(&donors[start[c] as usize..start[c + 1] as usize]);
+        k += 1;
+    }
+    Tree {
+        order,
+        recv,
+        link,
+        flooded: false,
+    }
+}
+
 /// The priority flood (see the module's head).
 fn flood(h: &[Gf], outlet: &[bool], graph: &Graph, len: &[Gf]) -> Tree {
     let n = h.len();
@@ -227,5 +300,42 @@ mod tests {
         );
         assert!(t.flooded);
         assert_eq!(t.recv, vec![NONE, NONE, 0, 2]);
+    }
+
+    /// ★ THE LIMITED TREE (B231's bench): a point drains to its steepest ALLOWED lower neighbour; with none allowed, its
+    /// steepest lower one of any; with no lower neighbour at all, the flood.
+    #[test]
+    fn a_limited_tree_takes_the_allowed_receiver_then_any_then_the_flood() {
+        // 0 and 1 outlets, 2 touches both: 0 is steeper but only 1 is allowed.
+        let g = graph(&[&[2], &[2], &[0, 1]]);
+        let len = gf(&[1.0; 4]);
+        let only_1 = |_c: usize, m: usize| m == 1;
+        let t = tree_within(
+            &gf(&[0.0, 0.5, 1.0]),
+            &[true, true, false],
+            &g,
+            &len,
+            &only_1,
+        );
+        assert_eq!(t.recv, vec![NONE, NONE, 1]);
+        assert_eq!(t.order, vec![0, 1, 2]);
+        assert!(!t.flooded);
+        // Nothing allowed: the steepest lower neighbour of any (0).
+        let none = |_c: usize, _m: usize| false;
+        let t = tree_within(&gf(&[0.0, 0.5, 1.0]), &[true, true, false], &g, &len, &none);
+        assert_eq!(t.recv, vec![NONE, NONE, 0]);
+        // A pit (2 under both): the flood, as the plain tree's.
+        let t = tree_within(
+            &gf(&[1.0, 1.0, 0.0]),
+            &[true, true, false],
+            &g,
+            &len,
+            &only_1,
+        );
+        assert!(t.flooded);
+        assert_eq!(
+            t,
+            tree(&gf(&[1.0, 1.0, 0.0]), &[true, true, false], &g, &len)
+        );
     }
 }

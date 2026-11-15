@@ -22,6 +22,8 @@
 //!
 //! A texel whose nodes the client does not hold (no tile under them yet) or that stands wholly under water carries TODAY'S
 //! PAINT ([`TODAY`]): the weathered rock face by the slope and the moderate soil — the look before this step, byte for byte.
+//! ★ Since ruling B247 item 3 a far texel (3 nodes or more under it) and a texel over nodes not held read THE FAR SHARES
+//! (`crate::far_fold`, the shard's fold of every node's ground) once they land, so today's paint stands only before them.
 //!
 //! **Example.** A piece on the home planet's basement at 600 m: its nodes are soil-mantled, two of them under the young
 //! soil and one under the strongly weathered; the texels between them carry a cover colour sliding from the young soil's
@@ -39,7 +41,7 @@ use vd_terrain::chunk::CHUNK_EDGE;
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_terrain::substance::{
     Context, Ground, LIFE_FORMS, LifeForm, MATERIALS, Material, ROCK_MATERIALS, SHARE_ONE,
-    SubstanceWords, province_rocks,
+    SubstanceWords, bare_rock,
 };
 
 use crate::artifact_book::ArtifactCache;
@@ -95,16 +97,12 @@ pub fn plants_on() -> bool {
     *ON.get_or_init(|| !std::env::var(PLANTS_ENV).is_ok_and(|v| v.trim() == "0"))
 }
 
-/// ★ THE ROCK BEDS' RUN CONTROL (B220 step three): `VD_ROCK_BEDS=0` draws the rock as the province's strongest over the
-/// whole rock part (ruling B181) — a bench's control for the pictures' "before" (never the product's).
-const ROCK_BEDS_ENV: &str = "VD_ROCK_BEDS";
-
-/// Whether each pixel's rock is its own bed's (the default), else the province's strongest ([`ROCK_BEDS_ENV`]).
-#[must_use]
-pub fn rock_beds_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var(ROCK_BEDS_ENV).is_ok_and(|v| v.trim() == "0"))
-}
+// ★ NO BED AT A FIXED RADIUS IS DRAWN (ruling B247 item 1; the structure interim's drawing half, the game's default — its
+// bench switch `VD_BENCH_STRUCTURE` and the beds' run control `VD_ROCK_BEDS` retired): each node's rock is the generator's
+// bare rock of its province (`vd_terrain::substance::bare_rock`, the node law both hosts read) — a basement province its one
+// massive rock (the shield's granite, the rift's basalt) at every rung, a layered province its stack's two strongest kinds
+// in their split over its mean law colour — and no texel names its provinces for the shader's per-pixel beds (`pack`).
+// The `BedTable` and the shader's bed path stand unreached until the world move's column states its packages.
 
 /// The beds a [`BedTable`] holds: each two bits, sixteen to a word, four words to a row.
 pub const BED_TABLE_BEDS: usize = 1024;
@@ -206,6 +204,10 @@ pub enum GroundKind {
     SandDark,
     /// A beach of pebbles.
     Shingle,
+    /// The fallen broad leaves of a forest floor (ruling B232; placed by no law yet).
+    LitterBroadleaf,
+    /// The fallen needles of a conifers' floor (ruling B232; placed by no law yet).
+    LitterNeedle,
 }
 
 impl GroundKind {
@@ -221,6 +223,8 @@ impl GroundKind {
             GroundKind::SandCarbonate => crate::ground_lattice::SAND_CARBONATE_KIND as u8,
             GroundKind::SandDark => crate::ground_lattice::SAND_DARK_KIND as u8,
             GroundKind::Shingle => crate::ground_lattice::SHINGLE_KIND as u8,
+            GroundKind::LitterBroadleaf => crate::ground_lattice::LITTER_BROADLEAF_KIND as u8,
+            GroundKind::LitterNeedle => crate::ground_lattice::LITTER_NEEDLE_KIND as u8,
         }
     }
 
@@ -236,6 +240,8 @@ impl GroundKind {
             GroundKind::SandCarbonate => SAND_CARBONATE_LAW_COLOUR,
             GroundKind::SandDark => SAND_DARK_LAW_COLOUR,
             GroundKind::Shingle => SHINGLE_LAW_COLOUR,
+            GroundKind::LitterBroadleaf => LITTER_BROADLEAF_LAW_COLOUR,
+            GroundKind::LitterNeedle => LITTER_NEEDLE_LAW_COLOUR,
         }
     }
 }
@@ -278,6 +284,20 @@ pub const SAND_DARK_LAW_COLOUR: [f64; 3] = [0.040, 0.038, 0.038];
 /// ★ THE SHINGLE'S LAW COLOUR: a pebble is its source rock (no shingle spectrum exists, §1d), so the mixed rocks' — the
 /// weathered rock face's law colour; each place's own rock owed.
 pub const SHINGLE_LAW_COLOUR: [f64; 3] = LAW_COLOUR[Material::WeatheredRockFace as usize];
+
+/// ★ THE BROAD-LEAF LITTER'S LAW COLOUR (ruling B232): fallen broad leaves as measured on the floor — ECOSTRESS 1.0 (UCSB,
+/// ASD, bidirectional) `Misc Leaf Litter` LL-1-87y and LL-2-89z (Harvard Forest, Massachusetts) and `Quercus sp. litter`
+/// VH318–VH320 (Sierra Nevada), each spectrum weighed alike, folded as the law colours are (`docs/investigation/2026-11-03/
+/// ground_law_colours.md` §7). splib07a holds no leaf litter (its "dried" leaves are oven-dried green ones). A NAMED Earth
+/// calibration.
+pub const LITTER_BROADLEAF_LAW_COLOUR: [f64; 3] = [0.291, 0.211, 0.124];
+
+/// ★ THE NEEDLE LITTER'S LAW COLOUR (ruling B232): dead dry conifer needles — ECOSTRESS 1.0 (UCSB, ASD) `dry needles` of
+/// *Abies concolor* VH325–VH327, *Pinus lambertiana* VH328–VH330, *P. ponderosa* VH322–VH324 and *P. coulteri* VH339–VH341
+/// (the last from dead trees), each spectrum weighed alike, folded as the law colours are (`ground_law_colours.md` §7). splib07a
+/// holds no dead needles; the records do not say the needles lay on the floor — the nearest measured litter, MARKED. A NAMED
+/// Earth calibration.
+pub const LITTER_NEEDLE_LAW_COLOUR: [f64; 3] = [0.225, 0.136, 0.076];
 
 /// ★ THE GROUND A WATER TABLE TURNS TO MUD (ruling B221): the fine-grained cover — the four soils and the alluvium; the
 /// sand, the gravel, the salt, the snow, the ice and the regolith keep their kind.
@@ -346,7 +366,7 @@ pub fn node_draw_wet(
     };
     let one = f64::from(SHARE_ONE);
     let share = node.shares.map(|s| f64::from(s) / one);
-    let province = province_rocks(node.province);
+    let province = bare_rock(node.province);
     let mut rock = [0.0; ROCK_MATERIALS];
     for (r, p) in rock.iter_mut().zip(province) {
         *r = f64::from(p) / one;
@@ -481,11 +501,6 @@ pub struct TexelWords {
     /// ★ THE WET ROCK (B220 step two): the share of the texel's ground that is rock the swash wets — the shader darkens the
     /// rock there by Lekner & Dorf's law and smooths it by the water's gloss (`crate::wet::LEKNER_DORF`).
     pub rock_wet: f64,
-    /// ★ THE ROCK BEDS (B220 step three): the texel's two heaviest provinces by its land nodes' weights (their codes) and the
-    /// first's share of the two — the shader shows each pixel's own bed's rock of each ([`province_rock_word`]) in that split,
-    /// so a province border slides across the nodes' blend as the colours do and never follows the lattice; none for
-    /// [`TODAY`].
-    pub bed_provinces: Option<(u8, u8, f64)>,
 }
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
@@ -505,7 +520,6 @@ pub const TODAY: TexelWords = TexelWords {
     form: 0,
     wet: 0.0,
     rock_wet: 0.0,
-    bed_provinces: None,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -550,14 +564,16 @@ fn second(comp: &[f64], best: usize) -> (usize, f64) {
 }
 
 /// The kinds after the plants in their order (`crate::ground_lattice::EXTRA_WORDS`'): the mud, the wet swash sand, the
-/// wet ground's plants, the carbonate, the dark sand and the shingle.
-const EXTRA_KINDS: [GroundKind; 6] = [
+/// wet ground's plants, the carbonate, the dark sand, the shingle and the two litters.
+const EXTRA_KINDS: [GroundKind; 8] = [
     GroundKind::Mud,
     GroundKind::SandWet,
     GroundKind::PlantWet,
     GroundKind::SandCarbonate,
     GroundKind::SandDark,
     GroundKind::Shingle,
+    GroundKind::LitterBroadleaf,
+    GroundKind::LitterNeedle,
 ];
 
 /// The cover's kinds in their order: the soils (the materials past the rocks), then each life form's plants, then the
@@ -608,6 +624,20 @@ pub fn texel_words_shore(
     shore: crate::wet::Beach,
     warm: bool,
 ) -> TexelWords {
+    texel_words_plants(around, wet, shore, warm, None, None)
+}
+
+/// ★ [`texel_words_shore`] WITH THE TEXEL'S OWN PLANTS (the ecotone bench's switch, `crate::ecotone`): each life form's
+/// plants' share of the texel's ground in place of its nodes' blend; `None` draws the nodes' (today's).
+#[must_use]
+pub fn texel_words_plants(
+    around: &[(f64, Option<NodeDraw>)],
+    wet: f64,
+    shore: crate::wet::Beach,
+    warm: bool,
+    plants: Option<crate::ecotone::Forms>,
+    bare: Option<f64>,
+) -> TexelWords {
     let crate::wet::Beach {
         dry,
         swash,
@@ -619,7 +649,6 @@ pub fn texel_words_shore(
     let mut rock = [0.0; ROCK_MATERIALS];
     let mut cover = [0.0; MATERIALS];
     let (mut plant, mut forms) = (0.0, [0.0f64; 7]);
-    let mut provinces = [0.0f64; 8];
     for (w, d) in around {
         if let Some(NodeDraw::Land {
             exposure: e,
@@ -627,12 +656,10 @@ pub fn texel_words_shore(
             cover: c,
             plant: p,
             form: f,
-            province,
             ..
         }) = d
         {
             weight += w;
-            provinces[usize::from(*province).min(7)] += w;
             exposure += w * e;
             plant += w * p;
             forms[usize::from(*f).min(6)] += w * p;
@@ -643,6 +670,31 @@ pub fn texel_words_shore(
                 *acc += w * v;
             }
         }
+    }
+    // (The floor switch's kinds: the broad-leaf litter, the needle litter and the moss, shares of the ground as the plants'.)
+    let mut floor = [0.0f64; 3];
+    if let Some(own) = plants {
+        for (f, o) in forms.iter_mut().zip(&own) {
+            *f = o * weight;
+        }
+        for (f, o) in floor.iter_mut().zip(&own[LIFE_FORMS..]) {
+            *f = o * weight;
+        }
+        plant = forms.iter().sum::<f64>() + floor.iter().sum::<f64>();
+    }
+    // (The bench's soil switch, `crate::ecotone::soil_on`: the texel's own bare share; its soils keep their proportions over
+    // the rest, the moderate soil where its nodes hold none.)
+    if let Some(b) = bare {
+        let held: f64 = cover[ROCK_MATERIALS..].iter().sum();
+        let want = (1.0 - b).clamp(0.0, 1.0) * weight;
+        if held > 1e-9 {
+            for c in &mut cover[ROCK_MATERIALS..] {
+                *c *= want / held;
+            }
+        } else {
+            cover[Material::Soil.index()] = want;
+        }
+        exposure = b.clamp(0.0, 1.0) * weight;
     }
     // No land node: no rock composition either (a land node's province rocks sum to its weight).
     let Some((rock_colour, rock_kind, rock_share)) = mean_and_strongest(&rock, |k| LAW_COLOUR[k])
@@ -670,10 +722,13 @@ pub fn texel_words_shore(
             }
             GroundKind::Material(m) => cover[m.index()] * (1.0 - t),
             GroundKind::Plants(f) => forms[f as usize] * to_plants * (1.0 - wet),
-            GroundKind::PlantWet => plant * to_plants * wet,
+            GroundKind::PlantWet => plant * to_plants * wet + floor[2] * to_plants * (1.0 - wet),
+            GroundKind::LitterBroadleaf => floor[0] * to_plants * (1.0 - wet),
+            GroundKind::LitterNeedle => floor[1] * to_plants * (1.0 - wet),
             GroundKind::Mud => {
                 MUD_FROM.iter().map(|m| cover[m.index()]).sum::<f64>() * (1.0 - t) * wet
             }
+            // ★ THE LITTERS (ruling B232): no law places them yet (the floor's litter law, B230, is benched first).
             GroundKind::SandWet
             | GroundKind::SandCarbonate
             | GroundKind::SandDark
@@ -729,12 +784,6 @@ pub fn texel_words_shore(
         form: (0..7).fold(0usize, |b, k| if forms[k] > forms[b] { k } else { b }) as u8,
         wet,
         rock_wet: rock_wet.clamp(0.0, 1.0),
-        // The two heaviest provinces (ties to the lower) and the first's share of the two.
-        bed_provinces: {
-            let first = (0..8).fold(0, |b, k| if provinces[k] > provinces[b] { k } else { b });
-            let (next, split) = second(&provinces, first);
-            Some((first as u8, next as u8, split))
-        },
     }
 }
 
@@ -758,8 +807,8 @@ fn unorm(v: f64) -> u8 {
 
 /// ★ A TEXEL'S FOUR PACKED WORDS: `a` the cover's colour (sRGB) and the exposure, `b` the rock's colour (sRGB) and the
 /// rock kind's share, `c` the cover kind's share, the rock kind, the cover kind (their [`Material`] indices) and one, `d` the
-/// rock's second kind and the split (ruling B217) — or, with the rock beds (B220 step three), the two heaviest provinces under
-/// the top bit (three bits each) and the first's share — then the cover's second kind and the split.
+/// rock's second kind and the split (ruling B217) — never the provinces of the per-pixel beds under the top bit (B220 step
+/// three's, retired by ruling B247: no bed at a fixed radius is drawn) — then the cover's second kind and the split.
 #[must_use]
 pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
     let [cr, cg, cb] = w.cover.map(srgb_byte);
@@ -776,22 +825,12 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
             // One where written (over a half), and the plants' life form in its low bits (ruling B220).
             128 + w.form.min(127),
         ],
-        // ★ THE ROCK BEDS (B220 step three): the two provinces in place of the rock's second kind (its byte's top bit set,
-        // which a kind's byte never sets) and the first's share in place of the split.
-        match w.bed_provinces.filter(|_| rock_beds_on()) {
-            Some((p1, p2, split)) => [
-                0x80 | (p1 & 7) | (p2 & 7) << 3,
-                unorm(split),
-                w.cover_kind2.id(),
-                unorm(w.cover_split),
-            ],
-            None => [
-                w.rock_kind2 as u8,
-                unorm(w.rock_split),
-                w.cover_kind2.id(),
-                unorm(w.cover_split),
-            ],
-        },
+        [
+            w.rock_kind2 as u8,
+            unorm(w.rock_split),
+            w.cover_kind2.id(),
+            unorm(w.cover_split),
+        ],
     ]
 }
 
@@ -961,6 +1000,8 @@ pub fn material_map_at(
     let finer = a
         .finer()
         .filter(|_| wet_at.is_some() && rung <= l2.top_rung());
+    let mut ecotone =
+        crate::ecotone::Field::new(body, a, realm, &lattice, words).filter(|_| climate.is_some());
     let mut wet_field = finer.map(|f| {
         crate::wet::WetField::new(
             f,
@@ -1009,11 +1050,25 @@ pub fn material_map_at(
         // is never built again for a record that will not come.
         awaits_climate: life && !a.wind_held(),
     };
+    // ★ THE FAR SHARES (ruling B247 item 3, `crate::far_fold`): a far texel's ground the fold of the nodes under it, inside
+    // the row square or outside it; `None` before the shard's fold lands (or under `VD_FAR_SHARES=0`): its nodes.
+    let fold = crate::far_fold::of(a);
     for (k, four) in around.iter().enumerate() {
-        let near: Vec<(f64, Option<NodeDraw>)> = four
-            .iter()
-            .map(|&(w, n)| (w, draws.get(&n).copied()))
-            .collect();
+        let unheld = four.iter().all(|(_, n)| !draws.contains_key(n));
+        let near: Vec<(f64, Option<NodeDraw>)> = match fold.and_then(|f| {
+            f.texel(
+                &lattice,
+                footprint,
+                (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS),
+                unheld,
+            )
+        }) {
+            Some(folded) => folded,
+            None => four
+                .iter()
+                .map(|&(w, n)| (w, draws.get(&n).copied()))
+                .collect(),
+        };
         // The texel's threshold from its land nodes' soil and recharge, blended; its wet share over the 16 m index.
         let (mut weight, mut z, mut q) = (0.0, 0.0, 0.0);
         for (w, d) in &near {
@@ -1067,7 +1122,31 @@ pub fn material_map_at(
             }
             _ => (crate::wet::Beach::default(), false),
         };
-        let [pa, pb, pc, pd] = pack(&texel_words_shore(&near, wet, beach, warm));
+        // ★ THE ECOTONE BENCH'S SWITCH (`crate::ecotone`; off: `None`, today's words): the texel's own plants.
+        let own_plants = ecotone.as_mut().and_then(|f| {
+            let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+            let scale = f64::from(1u32 << rung);
+            let centre =
+                |c: i32, t: usize| (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * scale;
+            let land: Vec<(f64, u32, f64)> = four
+                .iter()
+                .filter_map(|&(w, n)| match draws.get(&n) {
+                    Some(NodeDraw::Land { soil_m, .. }) => Some((w, n, *soil_m)),
+                    _ => None,
+                })
+                .collect();
+            f.texel(
+                face,
+                rung,
+                (centre(x, tx), centre(y, ty)),
+                MATERIAL_STEP * scale,
+                &land,
+            )
+        });
+        let (own_plants, own_bare) = own_plants.unwrap_or((None, None));
+        let [pa, pb, pc, pd] = pack(&texel_words_plants(
+            &near, wet, beach, warm, own_plants, own_bare,
+        ));
         map.a.push(pa);
         map.b.push(pb);
         map.c.push(pc);
@@ -1115,35 +1194,57 @@ mod tests {
         );
     }
 
-    /// ★ THE ROCK BEDS (B220 step three): a texel names its two heaviest provinces and the first's share (a folded belt's
-    /// three quarters beside a shelf's quarter), packed under the top bit; a province's word holds its four rocks by slot;
-    /// the body's table answers each radius with the generator's own slot, and its rows carry the eye's height over the
-    /// datum and the words' bits unchanged.
+    /// ★ THE DRAWING PAINTS NO BED AT A FIXED RADIUS (ruling B247 item 1): a basement node's rock is its one massive rock
+    /// whole (the shield's granite, the rift's basalt), a layered node's its stack (the province's four rocks a quarter
+    /// each), and no texel's last word names provinces for the shader's per-pixel beds — its top bit is never set, whatever
+    /// the mix; the word carries the rock's second kind and the split.
     #[test]
-    fn a_texel_names_its_provinces_and_the_table_its_beds() {
-        let belt = node_draw(land(Province::FoldedBelt, whole(Material::Soil)));
-        let shelf = node_draw(land(Province::FlatShelf, whole(Material::Soil)));
-        let w = texel_words(&[(0.75, Some(belt)), (0.25, Some(shelf))]);
+    fn the_drawing_paints_no_bed_at_a_fixed_radius() {
+        let rock_of = |p: Province| {
+            let NodeDraw::Land { rock, .. } = node_draw(land(p, whole(Material::Soil))) else {
+                panic!("land");
+            };
+            rock
+        };
         assert_eq!(
-            w.bed_provinces,
-            Some((
-                Province::FoldedBelt.code(),
-                Province::FlatShelf.code(),
-                0.75
-            ))
+            rock_of(Province::CrystallineBasement),
+            [0.0, 1.0, 0.0, 0.0, 0.0]
         );
-        assert_eq!(TODAY.bed_provinces, None);
-        let d = pack(&w)[3];
-        assert_eq!(
-            [d[0], d[1]],
-            [
-                0x80 | Province::FoldedBelt.code() | Province::FlatShelf.code() << 3,
-                191
-            ]
-        );
+        assert_eq!(rock_of(Province::RiftBasalt), [1.0, 0.0, 0.0, 0.0, 0.0]);
+        for p in [
+            Province::FoldedBelt,
+            Province::FlatShelf,
+            Province::DeepSediment,
+        ] {
+            let quarters = vd_terrain::substance::province_rocks(p)
+                .map(|x| f64::from(x) / f64::from(SHARE_ONE));
+            assert_eq!(rock_of(p)[..], quarters[..ROCK_MATERIALS], "{p:?}");
+        }
+        let draw = |p: Province| node_draw(land(p, whole(Material::Soil)));
+        for (a, b) in [
+            (Province::FoldedBelt, Province::FlatShelf),
+            (Province::CrystallineBasement, Province::FoldedBelt),
+            (Province::RiftBasalt, Province::DeepSediment),
+            (Province::CrystallineBasement, Province::CrystallineBasement),
+        ] {
+            let w = texel_words(&[(0.75, Some(draw(a))), (0.25, Some(draw(b)))]);
+            let d = pack(&w)[3];
+            assert_eq!(d[0] & 0x80, 0, "{a:?} beside {b:?}");
+            assert_eq!([d[0], d[1]], [w.rock_kind2 as u8, unorm(w.rock_split)]);
+        }
+        // The shield's texel: granite, whole.
+        let w = texel_words(&[(1.0, Some(draw(Province::CrystallineBasement)))]);
+        assert_eq!((w.rock_kind, w.rock_share), (Material::Granite, 1.0));
+        assert_eq!(pack(&TODAY)[3][0], Material::WeatheredRockFace as u8);
+    }
+
+    /// ★ THE BED TABLE (B220 step three; unreached by the drawing since B247): a province's word holds its four rocks by
+    /// slot; the body's table answers each radius with the generator's own slot, and its rows carry the eye's height over
+    /// the datum and the words' bits unchanged.
+    #[test]
+    fn the_bed_table_answers_the_generators_slots() {
         assert_eq!(province_rock_word(Province::FoldedBelt), 0x1144);
         assert_eq!(province_rock_word(Province::FlatShelf), 0x3234);
-        assert_eq!(pack(&TODAY)[3][0], Material::WeatheredRockFace as u8);
         let body = vd_terrain::home::home_planet();
         let table = BedTable::of(&body);
         let law = vd_terrain::fine::refine::BedLaw::new(&body, 0);
@@ -1251,6 +1352,18 @@ mod tests {
                 "{w} against {s}"
             );
         }
+        // ★ The litters, each its own kind with its own scans (ruling B232: the three broad-leaf litter scans, the two
+        // needle-litter scans), their targets the measured litter colours (checked above).
+        for (word, scans) in [("litter_broadleaf", 3), ("litter_needle", 2)] {
+            assert_eq!(
+                materials
+                    .iter()
+                    .filter(|e| e["kind"].as_str() == Some(word))
+                    .count(),
+                scans,
+                "{word}"
+            );
+        }
         // Today's paint is the law colours of the weathered rock face and the moderate soil.
         assert_eq!(TODAY.rock, [0.198, 0.171, 0.142]);
         assert_eq!(TODAY.cover, [0.225, 0.138, 0.075]);
@@ -1271,15 +1384,12 @@ mod tests {
             panic!("land");
         };
         assert_eq!((exposure, plant, form), (0.0, 0.0, 0));
-        // The basement's rocks: granite half, slate (shale) and marble (limestone) a quarter each.
-        assert_eq!(rock, [0.0, 0.5, 0.0, 0.25, 0.25]);
+        // The basement's rock: its one massive rock, the shield's granite (ruling B247).
+        assert_eq!(rock, [0.0, 1.0, 0.0, 0.0, 0.0]);
         assert_eq!(cover[Material::Soil.index()], 1.0);
         let NodeDraw::Land {
             exposure, cover, ..
-        } = node_draw(land(
-            Province::FlatShelf,
-            province_rocks(Province::FlatShelf),
-        ))
+        } = node_draw(land(Province::FlatShelf, bare_rock(Province::FlatShelf)))
         else {
             panic!("land");
         };
@@ -1299,7 +1409,7 @@ mod tests {
         ));
         let rock = node_draw(land(
             Province::CrystallineBasement,
-            province_rocks(Province::CrystallineBasement),
+            bare_rock(Province::CrystallineBasement),
         ));
         // Halfway between a young and a weathered soil: the cover colour their mean, the young one textured (ties low).
         let w = texel_words(&[(0.5, Some(soil)), (0.5, Some(red))]);
@@ -1313,8 +1423,8 @@ mod tests {
             (GroundKind::Material(Material::SoilYoung), 0.5)
         );
         assert_eq!(w.exposure, 0.0);
-        // The rock: the basement's mean, granite textured over half.
-        assert_eq!((w.rock_kind, w.rock_share), (Material::Granite, 0.5));
+        // The rock: the basement's one rock, granite textured whole (ruling B247).
+        assert_eq!((w.rock_kind, w.rock_share), (Material::Granite, 1.0));
         // Water and an unheld node take no part: a quarter of rock beside water reads the rock node whole.
         let w = texel_words(&[
             (0.25, Some(rock)),
@@ -1661,13 +1771,13 @@ mod tests {
             1.0,
             Some(node_draw(land(
                 Province::RiftBasalt,
-                province_rocks(Province::RiftBasalt),
+                bare_rock(Province::RiftBasalt),
             ))),
         )]);
         assert_eq!(rift.rock_kind, Material::Basalt);
         assert!(
-            (rift.rock_share - 0.75).abs() < 1e-12,
-            "andesite a quarter, basalt and gabbro the rest"
+            (rift.rock_share - 1.0).abs() < 1e-12,
+            "the rift's one massive rock, basalt (ruling B247)"
         );
         assert!(map.a.iter().all(|t| *t == pack(&rift)[0]));
         assert!(map.c.iter().all(|t| *t == pack(&rift)[2]));
