@@ -5147,3 +5147,26 @@ the world if all cured. What after that?"** —
    world move, which brings the column it reads.
 2. THEN B252's ORDER: the world move's S1–S6 (generator 30) and its window look; right after it the clouds' cost (B255); then
    B215's order.
+
+## B257 — COMMIT; THEN THE PROPER BLENDING THAT REMOVES EVERY DEFECT AND ARTIFACT (2026-11-16)
+
+Told the lake's striped walls are the rung 5/6 step on steep ground the morph leaves open at the pieces' boundary (the larger
+horizon blocks the same family), the cure belonging to the morph's boundary rule after an exact measurement, the owner:
+**"Please commit. Then do the proper blending to remove all defects and artifacts"** —
+1. ONE COMMIT of the work so far (`7b160ae`, the `perf` branch), no push.
+2. THE PROPER BLENDING: a rung's boundary closed exactly — the finer piece's surface onto the coarser piece's at their shared
+   edge, whatever the ground's steepness — so no skirt shows (the lake's walls, the horizon's blocks) and no rung change is seen
+   (W16, B16, B27's seam law); measured exactly first (both meshes along the shared edge at the eye's morph weights), cured,
+   then renders before and after at the same poses.
+
+## B258 — COMMIT AND PUSH EVERYTHING; THEN THE WORLD MOVE (2026-11-16)
+
+Told B257's work is done — the lake's walls were a hole (the descent's skyline judged the valley under the summit hidden by the
+coarsest column's wall, which reaches 100+ km; cured: a wall hides only what lies past it, `vd_client::skyline::Front`), the
+horizon's comb was the reconstruction (its depth test dropped the history along the grazing sea; cured: the current depth read
+at the same taps, `vd_client::reconstruction::current_depth`), option (a) the default (`VD_BENCH_ECOTONE=off` the control),
+every B256 cure a default; owed: a moving-eye reading of the silhouettes' ghosting, the filled world's horizon on the moved
+world — the owner: **"Commit and push everything! Then start the world move"** —
+1. ONE COMMIT of everything since `7b160ae`, PUSHED to the `perf` branch's remote.
+2. THE WORLD MOVE STARTS (B252's order: S1–S6 by `docs/investigation/2026-11-11/world_move_outcrop_design.md`, then the
+   owner's window look; the clouds' cost right after the move, B255; then B215's order).

@@ -736,6 +736,20 @@ const MSAA_ENV: &str = "VD_WINDOW_MSAA";
 const BLOOM_ENV: &str = "VD_WINDOW_BLOOM";
 const DIRECT_DRAWS_ENV: &str = "VD_WINDOW_DIRECT_DRAWS";
 
+/// ★ THE SINK'S SCALE, a measurement's switch (`VD_TERRAIN_SINK_SCALE=k`, one by default): every rung's crossfade sink times
+/// `k` — whether the lake's walls (DEFERRED's player-view defects (c)) are a coarser rung standing through a finer one by more
+/// than its sink.
+fn sink_scale() -> f64 {
+    static K: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *K.get_or_init(|| {
+        std::env::var("VD_TERRAIN_SINK_SCALE")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|k| k.is_finite() && *k > 0.0)
+            .unwrap_or(1.0)
+    })
+}
+
 /// What the window's measurement switches said at startup (ONE struct, read once).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 struct WindowMeasure {
@@ -1260,7 +1274,12 @@ impl ProbeMaterial {
             params: ProbeParams {
                 code: f32::from(vd_client_harness::probe::probe_byte(kind, rung)),
                 cell_m: vd_seed::ladder::cell_m(rung) as f32,
-                sink: Vec4::new(sink_m as f32, stand_in_sink_m as f32, f32::from(row), 0.0),
+                sink: Vec4::new(
+                    (sink_m * sink_scale()) as f32,
+                    stand_in_sink_m as f32,
+                    f32::from(row),
+                    0.0,
+                ),
             },
             table,
         }
@@ -1425,12 +1444,17 @@ impl LadderFade {
             light_caster: false,
             foam: false,
             height: false,
-            sink: Vec4::new(sink_m as f32, stand_in_sink_m as f32, f32::from(row), 0.0),
+            sink: Vec4::new(
+                (sink_m * sink_scale()) as f32,
+                stand_in_sink_m as f32,
+                f32::from(row),
+                0.0,
+            ),
             splat: Vec4::new(cell_m as f32, 0.0, 0.0, 0.0),
             surface: Vec4::new(
                 ground_materials::surface_bench_reads() as f32,
                 0.0,
-                ground_materials::surface_parts_off() as f32,
+                ground_materials::surface_parts() as f32,
                 0.0,
             ),
             layers: words.layers,

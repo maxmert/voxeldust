@@ -41,6 +41,18 @@
 //! peak may be higher than the ground, never lower; the far cap may be wider than the column,
 //! never narrower; a ray's exit shorter, never longer.
 //!
+//! ★ **A WALL HIDES ONLY WHAT LIES PAST IT** (2026-11-16, ruling B257; the lake's walls, DEFERRED's player-view defects
+//! (c)). A line of sight under a plateau's elevation at a ray's exit crosses the ground somewhere before that exit — so
+//! it hides what stands PAST the exit, and nothing nearer: the ground that blocks it may be the plateau's far end. Each
+//! ray therefore keeps its walls with HOW FAR they reach ([`Front`]: the exits rising with the elevations, a nearer
+//! lower wall kept under a farther higher one), and a column is judged only against the walls that end nearer than its
+//! own nearest point; a ray with none is open. MEASURED before (the summit over the lake, `m1032_2m_out`): the descent's
+//! coarsest column beside the eye — 120 km across, its floor 15.5 km under the eye — reached 102–131 km out, so its
+//! plateau stood at −9.1° on the rays toward a lake 5–11 km away and 1.8–3.5 km under the eye (−13° to −16°). The
+//! four 32 m columns over the lake were judged hidden, their 64 m parent had handed them the ground, and nobody drew
+//! it: a hole showing the sky, ringed by the neighbours' skirts — the lake's walls. The draw's own occlusion already
+//! raised a wall only once it ended nearer than the column it judged; the descent did not.
+//!
 //! Everything is exact spherical geometry — a point of radius `r` at central angle `φ` from an
 //! eye of radius `e` stands at elevation `atan2(r cos φ − e, r sin φ)` — so no flat-earth sagitta
 //! is approximated anywhere; the only approximations are the quad's edges drawn straight on the
@@ -243,7 +255,111 @@ fn quad_holds_origin(quad: &[DVec2; 4]) -> bool {
     positive | negative
 }
 
-/// THE SKYLINE: the highest wall on every ray, as an elevation from the eye.
+/// How many walls a ray keeps by their reach ([`Front`]): past this, two neighbours merge the safe way.
+const FRONT_LEN: usize = 4;
+
+/// ★ ONE RAY'S WALLS BY THEIR REACH (2026-11-16; [`Skyline`]'s "a wall hides only what lies past it"): the walls raised on
+/// the ray as `(exit, tangent)` pairs — the central angle past which the wall's ground surely stands, and the tangent of
+/// its elevation there — ordered by the exit, the tangents rising with it: a wall both nearer and higher than another
+/// replaces it, so the front holds only walls that each hide more than every nearer one. What hides a column whose
+/// nearest point stands at central angle `phi` is the highest wall ending at or before `phi` ([`Front::within`]).
+///
+/// **Example.** The eye on a summit: the slope below it raises walls 0.5–3.5 km out at −23°, and the coarse column beside
+/// it, its floor 15.5 km down, one reaching 125 km at −7.6° (farther and higher: both kept). A lake 8 km out with its top
+/// at −17° reads the slope's −23° and is seen; a valley 140 km out under −7.6° reads the coarse column's wall and is
+/// hidden.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Front {
+    n: usize,
+    exit: [f64; FRONT_LEN],
+    tan: [f64; FRONT_LEN],
+}
+
+impl Front {
+    /// A ray with no wall.
+    const OPEN: Front = Front {
+        n: 0,
+        exit: [0.0; FRONT_LEN],
+        tan: [f64::NEG_INFINITY; FRONT_LEN],
+    };
+
+    /// The tangent of the highest wall on the ray, however far it reaches; `−∞` with none.
+    fn highest(&self) -> f64 {
+        self.within(f64::INFINITY)
+    }
+
+    /// The tangent of the highest wall that ends at or before central angle `phi`; `−∞` with none. The tangents rise with
+    /// the exits, so it is the last such wall's.
+    fn within(&self, phi: f64) -> f64 {
+        let mut tan = f64::NEG_INFINITY;
+        let mut i = 0;
+        while i < self.n {
+            tan = if self.exit[i] <= phi {
+                self.tan[i]
+            } else {
+                tan
+            };
+            i += 1;
+        }
+        tan
+    }
+
+    /// A wall ending at central angle `exit` with tangent `tan`: kept unless a wall ending no farther stands as high; the
+    /// walls it is nearer and as high as leave. Past [`FRONT_LEN`] walls the nearer of the two whose reaches stand closest
+    /// leaves — the columns between the two reaches read the wall before it, lower: hidden less, never more; the ray's
+    /// farthest and highest wall always stays. MEASURED with the closest heights merged instead: from the ground a ray
+    /// crosses dozens of walls, each farther and a little higher, and the merges lowered the highest — the stand's every
+    /// cull was lost.
+    fn insert(&mut self, exit: f64, tan: f64) {
+        if self.within(exit) >= tan {
+            return;
+        }
+        let mut e = [0.0; FRONT_LEN + 1];
+        let mut t = [f64::NEG_INFINITY; FRONT_LEN + 1];
+        let mut n = 0;
+        let mut i = 0;
+        while i < self.n {
+            if self.exit[i] < exit {
+                (e[n], t[n]) = (self.exit[i], self.tan[i]);
+                n += 1;
+            }
+            i += 1;
+        }
+        (e[n], t[n]) = (exit, tan);
+        n += 1;
+        let mut i = 0;
+        while i < self.n {
+            if (self.exit[i] > exit) & (self.tan[i] > tan) {
+                (e[n], t[n]) = (self.exit[i], self.tan[i]);
+                n += 1;
+            }
+            i += 1;
+        }
+        if n > FRONT_LEN {
+            let mut j = 0;
+            let mut k = 1;
+            while k + 1 < n {
+                j = if e[k + 1] - e[k] < e[j + 1] - e[j] {
+                    k
+                } else {
+                    j
+                };
+                k += 1;
+            }
+            let mut k = j;
+            while k + 1 < n {
+                (e[k], t[k]) = (e[k + 1], t[k + 1]);
+                k += 1;
+            }
+            n -= 1;
+        }
+        self.n = n;
+        self.exit.copy_from_slice(&e[..FRONT_LEN]);
+        self.tan.copy_from_slice(&t[..FRONT_LEN]);
+    }
+}
+
+/// THE SKYLINE: the walls on every ray by their reach ([`Front`]), as elevations from the eye.
 ///
 /// ★ A WALL IS HELD AS ITS ELEVATION'S TANGENT (the speed work, 2026-10-22): an elevation `atan2(y, x)` with `x > 0` is the
 /// arctangent of `y / x`, and the arctangent rises with its argument, so the highest wall, the lowest over a span and every
@@ -257,7 +373,7 @@ fn quad_holds_origin(quad: &[DVec2; 4]) -> bool {
 /// flights' heights nothing is hidden, and the rays were most of a descent.
 #[derive(Clone, Debug)]
 pub struct Skyline {
-    walls: Vec<f64>,
+    walls: Vec<Front>,
     eye_m: f64,
     /// The walls stated and not yet raised on the rays, in the order stated, each with the tangent of its highest.
     held: Vec<([DVec2; 4], f64, f64)>,
@@ -294,18 +410,18 @@ impl Skyline {
     #[must_use]
     pub fn new(eye_m: f64) -> Skyline {
         Skyline {
-            walls: vec![f64::NEG_INFINITY; SKYLINE_RAYS],
+            walls: vec![Front::OPEN; SKYLINE_RAYS],
             eye_m,
             held: Vec::new(),
             reach: f64::NEG_INFINITY,
         }
     }
 
-    /// The wall on one ray, as an elevation.
+    /// The highest wall on one ray, however far it reaches, as an elevation.
     #[must_use]
     pub fn wall(&mut self, ray: usize) -> f64 {
         self.raise_held();
-        self.walls[ray % SKYLINE_RAYS].atan()
+        self.walls[ray % SKYLINE_RAYS].highest().atan()
     }
 
     /// Raise every held wall on its rays, in the order stated.
@@ -335,6 +451,10 @@ impl Skyline {
     /// [`Skyline::raise`] on the rays, `highest` the tangent of the highest the wall can reach.
     fn raise_rays(&mut self, quad: &[DVec2; 4], floor_m: f64, highest: f64) {
         let holds = quad_holds_origin(quad);
+        // The nearest reach any of its rays can have ([`Front`]'s exits stand lengthened by the margin, the chords read
+        // as arcs, so a wall never claims to end nearer than it does).
+        let near_reach =
+            if holds { 0.0 } else { quad_nearest_m(quad) } * (1.0 + DISC_MARGIN) / self.eye_m;
         let (lo, hi) = if holds {
             (0, SKYLINE_RAYS as i64 - 1)
         } else {
@@ -353,11 +473,13 @@ impl Skyline {
         // its nearest point and its farthest corner, so no ray's elevation passes the plateau's highest over that range
         // of central angles; when the lowest wall over the rays stands past it by [`RAISE_SKIP_MARGIN_RAD`], no ray would
         // be raised and the walls are the same without the per-ray work. MEASURED before: near-to-far, most of a far
-        // column's rays already stood higher.
+        // column's rays already stood higher. ★ Only a wall ending no farther than this one's nearest reach counts (a
+        // farther one hides less near ground: [`Front`]).
         let mut lowest = f64::INFINITY;
         let mut ray = lo;
         while ray <= hi {
-            lowest = lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]);
+            lowest = lowest
+                .min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize].within(near_reach));
             ray += 1;
         }
         if highest < lowest {
@@ -368,7 +490,7 @@ impl Skyline {
         let mut ray = lo;
         while ray <= hi {
             let i = ray.rem_euclid(SKYLINE_RAYS as i64) as usize;
-            if highest >= self.walls[i]
+            if highest >= self.walls[i].within(near_reach)
                 && let Some(exit_m) = quad_exit_along(quad, ray_dir(ray))
             {
                 let theta = elevation_tan(
@@ -376,7 +498,7 @@ impl Skyline {
                     floor_m,
                     exit_m * (1.0 - DISC_MARGIN) / self.eye_m,
                 );
-                self.walls[i] = self.walls[i].max(theta);
+                self.walls[i].insert(exit_m * (1.0 + DISC_MARGIN) / self.eye_m, theta);
             }
             ray += 1;
         }
@@ -386,7 +508,8 @@ impl Skyline {
     /// `phi` and azimuth `az` from the eye's foot, no point of it over the radius `peak_m` — can
     /// show over the skyline anywhere in its span: the highest elevation any point of it can
     /// reach, plus `margin` (radians, the caller's hysteresis), against the lowest wall on the
-    /// rays the cap touches.
+    /// rays the cap touches — ★ each ray's highest wall that ends nearer than the cap's nearest point ([`Front::within`]: a
+    /// wall hides only what lies past it).
     pub fn clears(&mut self, phi: f64, az: f64, rho: f64, peak_m: f64, margin: f64) -> bool {
         let phi_n = (phi - rho).max(0.0);
         let phi_f = phi + rho;
@@ -405,7 +528,8 @@ impl Skyline {
         let mut lowest = f64::INFINITY;
         let mut ray = lo;
         while ray <= hi {
-            lowest = lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize]);
+            lowest =
+                lowest.min(self.walls[ray.rem_euclid(SKYLINE_RAYS as i64) as usize].within(phi_n));
             ray += 1;
         }
         theta + margin >= lowest.atan()
@@ -618,12 +742,14 @@ mod tests {
             R - 90.0,
             0.0
         ));
-        // A far column the eye stands over reads the lowest wall of all: under an all-round
-        // crest a low peak is hidden and a high one seen.
+        // ★ A column the eye stands over is never hidden (a wall hides only what lies past it, and nothing lies nearer than
+        // the eye's own foot): under an all-round crest a low peak and a high one are both seen; one past the crest, low,
+        // is hidden on every ray.
         let mut sky = Skyline::new(e);
         sky.raise(&square(0.0, 5.0, 31.0), e + 2.0);
-        assert!(!sky.clears(cap(10.0, 31.0).0, 0.0, cap(10.0, 31.0).1, R - 90.0, 0.0));
+        assert!(sky.clears(cap(10.0, 31.0).0, 0.0, cap(10.0, 31.0).1, R - 90.0, 0.0));
         assert!(sky.clears(cap(10.0, 31.0).0, 0.0, cap(10.0, 31.0).1, e + 100.0, 0.0));
+        assert!(!sky.clears(cap(500.0, 31.0).0, 0.0, cap(500.0, 31.0).1, R - 90.0, 0.0));
     }
 
     /// ★ A WALL THAT CANNOT SHOW LEAVES THE WALLS AS THEY WERE (the speed work, 2026-10-21): a low plateau far behind a
@@ -643,7 +769,12 @@ mod tests {
         // 2 km over the eye at the same place: it shows, and its rays rise.
         sky.raise(&square(13_600.0, 0.0, 500.0), e + 2_000.0);
         sky.raise_held();
-        assert!(sky.walls.iter().zip(&before).any(|(a, b)| a > b));
+        assert!(
+            sky.walls
+                .iter()
+                .zip(&before)
+                .any(|(a, b)| a.highest() > b.highest())
+        );
         for ray in [0i64, 1, 1799, 3599, 3600, -1] {
             let az = ray_az(ray.rem_euclid(SKYLINE_RAYS as i64));
             assert_eq!(ray_dir(ray), DVec2::new(az.cos(), az.sin()), "ray {ray}");
@@ -785,6 +916,70 @@ mod tests {
         assert!(verdicts < 60, "{verdicts}");
         assert!(held.held.is_empty());
         assert_eq!(held.walls, raised.walls);
+    }
+
+    /// ★ A RAY KEEPS ITS WALLS BY THEIR REACH ([`Front`]): a wall ending no nearer and no higher than one kept is dropped;
+    /// a nearer, higher one replaces the walls it beats; an equal reach keeps the higher; each reach reads the highest
+    /// wall ending at or before it; past four walls the two whose heights stand closest merge into the farther's reach and
+    /// the nearer's height — never hiding more than before.
+    #[test]
+    fn a_ray_keeps_its_walls_by_their_reach() {
+        let mut f = Front::OPEN;
+        assert_eq!(f.within(10.0), f64::NEG_INFINITY);
+        assert_eq!(f.highest(), f64::NEG_INFINITY);
+        f.insert(1.0, 0.5);
+        f.insert(2.0, 0.4);
+        assert_eq!((f.n, f.exit[0], f.tan[0]), (1, 1.0, 0.5));
+        f.insert(3.0, 0.7);
+        f.insert(0.5, 0.6);
+        assert_eq!(
+            (f.n, &f.exit[..2], &f.tan[..2]),
+            (2, &[0.5, 3.0][..], &[0.6, 0.7][..])
+        );
+        f.insert(3.0, 0.8);
+        assert_eq!(
+            (f.n, &f.exit[..2], &f.tan[..2]),
+            (2, &[0.5, 3.0][..], &[0.6, 0.8][..])
+        );
+        assert_eq!(f.within(0.4), f64::NEG_INFINITY);
+        assert_eq!(f.within(1.0), 0.6);
+        assert_eq!(f.within(10.0), 0.8);
+        // The fifth wall: the closest reaches are 5 and 5.5 — the nearer, 5, leaves; the farthest and highest stays.
+        f.insert(4.0, 0.9);
+        f.insert(5.0, 1.0);
+        f.insert(5.5, 1.05);
+        assert_eq!(f.n, 4);
+        assert_eq!(f.exit, [0.5, 3.0, 4.0, 5.5]);
+        assert_eq!(f.tan, [0.6, 0.8, 0.9, 1.05]);
+        // The first two closest: the first leaves, the rest move down.
+        let mut g = Front::OPEN;
+        for (e, t) in [(1.0, 0.6), (1.5, 0.61), (3.0, 0.9), (4.0, 1.2), (6.0, 1.5)] {
+            g.insert(e, t);
+        }
+        assert_eq!(g.exit, [1.5, 3.0, 4.0, 6.0]);
+        assert_eq!(g.tan, [0.61, 0.9, 1.2, 1.5]);
+    }
+
+    /// ★ A WALL HIDES ONLY WHAT LIES PAST IT (2026-11-16, the lake's walls): the eye on a summit 3.5 km over the surface;
+    /// the coarse column beside it — 15 to 125 km out, its floor 15.5 km under the eye — and the slope under the eye, 0.5
+    /// to 3.5 km out, 1.5 km down. A lake 8 km out whose top stands under the coarse wall's elevation but over the
+    /// slope's is seen (MEASURED before: hidden — no ground drawn there, the sky through a hole); one under the slope's
+    /// line is hidden; a valley past the coarse wall, under it, is hidden.
+    #[test]
+    fn a_wall_hides_only_what_lies_past_it() {
+        let e = R + 3_500.0;
+        let mut sky = Skyline::new(e);
+        sky.raise(&square(70_000.0, 0.0, 55_000.0), e - 15_500.0);
+        sky.raise(&square(2_000.0, 0.0, 1_500.0), e - 1_500.0);
+        let (phi, rho) = cap(8_000.0, 1_000.0);
+        let far_wall = elevation_rad(e, e - 15_500.0, 125_000.0 / e);
+        let lake = elevation_rad(e, e - 2_500.0, 7_000.0 / e);
+        assert!(lake < far_wall, "{lake} {far_wall}");
+        assert!(sky.clears(phi, 0.0, rho, e - 2_500.0, 0.0));
+        assert!(!sky.clears(phi, 0.0, rho, e - 5_000.0, 0.0));
+        let (phi, rho) = cap(140_000.0, 1_000.0);
+        assert!(!sky.clears(phi, 0.0, rho, e - 20_000.0, 0.0));
+        assert!(sky.clears(phi, 0.0, rho, e, 0.0));
     }
 
     /// The tangent of an elevation: the rise over the run in front of the eye, an infinity straight over or under it, nought

@@ -1730,6 +1730,31 @@ pub fn column_span(
     (whole.unwrap_or_else(recipe), true)
 }
 
+/// ★ THE COLUMN TRACE (`VD_TERRAIN_COLUMN_TRACE=rung,x,y`, a measurement's switch; the lake's walls, DEFERRED's player-view
+/// defects (c)): the descent's reading of one column and every finer column inside it — its distance, the eye's horizon, its span and top, the skyline's
+/// verdict — logged whenever a descent visits it.
+fn column_traced(col: Column) -> bool {
+    static AT: std::sync::OnceLock<Option<(u8, i32, i32)>> = std::sync::OnceLock::new();
+    let at = AT.get_or_init(|| {
+        let v: Vec<i64> = std::env::var("VD_TERRAIN_COLUMN_TRACE")
+            .ok()?
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        (v.len() == 3).then(|| (v[0] as u8, v[1] as i32, v[2] as i32))
+    });
+    at.is_some_and(|(r, x, y)| {
+        let k = u32::from(r.saturating_sub(col.rung));
+        (col.rung <= r) & ((col.x >> k) == x) & ((col.y >> k) == y)
+    })
+}
+
+/// Whether the column trace is on: every wall the near ground raises is logged with it (`WALL_TRACE`).
+fn trace_walls() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_TERRAIN_COLUMN_TRACE").is_ok())
+}
+
 /// How far inside the horizon a column the skyline culled must lie before the horizon alone
 /// wants it: a quarter of the horizon's distance.
 pub const HORIZON_HYSTERESIS: f64 = 0.25;
@@ -1938,6 +1963,15 @@ impl Sweep<'_> {
         // stands inside that rung's DELIVERABLE HORIZON; past the horizon it does not split, and
         // its own rung — whose territory now reaches in to the horizon — stands whole instead.
         let (fade_in, fade_out) = bound.fade_bands(col.rung, ladder.rungs);
+        if column_traced(col) {
+            eprintln!(
+                "COLUMN_TRACE descend col={col:?} near={:.0} far={:.0} fade_in={fade_in:?} fade_out={fade_out:?} split={} drawn={} inside_horizon={inside_horizon}",
+                geo.near,
+                geo.far,
+                (col.rung > 0) & (geo.near < fade_in[1]),
+                (geo.far > fade_in[0]) & (geo.near < fade_out[1])
+            );
+        }
         if (col.rung > 0) & (geo.near < fade_in[1]) {
             let child_rung = col.rung - 1;
             let last = (ladder.cells_per_edge(child_rung) as i32 - 1) / edge;
@@ -2246,6 +2280,12 @@ impl LadderView {
                     continue;
                 }
                 let (span, top_m) = self.span(body, artifact, col);
+                if column_traced(col) {
+                    eprintln!(
+                        "COLUMN_TRACE pass=A col={col:?} near={:.0} far={:.0} horizon={horizon:.0} span={span:?} top_m={top_m:.1} surface={surface:.1}",
+                        geo.near, geo.far
+                    );
+                }
                 // The guaranteed floor of the DRAWN ground: the lowest sample less the bounds the
                 // peak adds (the field's), less a cell (the extractor's mesh stands within a
                 // cell of the field) and the sink its mesh may stand under while a finer rung is
@@ -2256,6 +2296,23 @@ impl LadderView {
                         - (span.peak_m - span.sampled_high_m)
                         - f64::from(cell_m(col.rung))
                         - crate::chunks::sink_m(body, col.rung);
+                    if trace_walls() {
+                        let q = geo.quad;
+                        eprintln!(
+                            "WALL_TRACE eye={len:.1} col={col:?} floor={floor:.1} low={:.1} high={:.1} peak={:.1} quad={:.1},{:.1};{:.1},{:.1};{:.1},{:.1};{:.1},{:.1}",
+                            span.sampled_low_m,
+                            span.sampled_high_m,
+                            span.peak_m,
+                            q[0].x,
+                            q[0].y,
+                            q[1].x,
+                            q[1].y,
+                            q[2].x,
+                            q[2].y,
+                            q[3].x,
+                            q[3].y
+                        );
+                    }
                     skyline.raise(&geo.quad, floor);
                 }
                 sweep.descend(col, &geo, (&span, top_m), true, &mut next);
@@ -2282,6 +2339,27 @@ impl LadderView {
                     WANT_MARGIN_RAD
                 };
                 let clears = skyline.clears(geo.phi, geo.az, geo.rho, top_m, margin);
+                if column_traced(col) {
+                    let width = 2.0 * std::f64::consts::PI / crate::skyline::SKYLINE_RAYS as f64;
+                    let beta = crate::skyline::cap_half_width(geo.phi, geo.rho);
+                    let lo = ((geo.az - beta + std::f64::consts::PI) / width).floor() as i64;
+                    let hi = ((geo.az + beta + std::f64::consts::PI) / width).ceil() as i64;
+                    let (low_ray, low_wall) = (lo..=hi)
+                        .map(|r| {
+                            let i = r.rem_euclid(crate::skyline::SKYLINE_RAYS as i64) as usize;
+                            (i, skyline.wall(i))
+                        })
+                        .fold((0, f64::INFINITY), |m, w| if w.1 < m.1 { w } else { m });
+                    eprintln!(
+                        "COLUMN_TRACE walls col={col:?} az={:.6} rays={lo}..{hi} lowest_ray={low_ray} lowest_wall_rad={low_wall:.6} top_rad={:.6}",
+                        geo.az,
+                        crate::skyline::elevation_rad(len, top_m, geo.phi)
+                    );
+                    eprintln!(
+                        "COLUMN_TRACE pass=B col={col:?} near={:.0} far={:.0} horizon={horizon:.0} phi={:.6} rho={:.6} span={span:?} top_m={top_m:.1} surface={surface:.1} clears={clears} margin={margin}",
+                        geo.near, geo.far, geo.phi, geo.rho
+                    );
+                }
                 if clears {
                     cleared.insert(col);
                 } else {

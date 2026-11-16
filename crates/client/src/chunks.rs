@@ -2479,7 +2479,12 @@ pub fn geometry_from_thin(
     let drop_m = skirt_drop_m(body, key.rung);
     let ceiling_m = f64::from(SKIRT_CELLS) * f64::from(vd_seed::ladder::cell_m(key.rung));
     piece_probe(body, &geometry);
-    if skirts_on() {
+    // `VD_TERRAIN_SKIRTS_ONLY=R` (a measurement's switch): skirts on the pieces of rung `R` alone — which rung's skirts stand
+    // a wall.
+    let only = std::env::var("VD_TERRAIN_SKIRTS_ONLY")
+        .ok()
+        .and_then(|v| v.trim().parse::<u8>().ok());
+    if skirts_on() && only.is_none_or(|r| r == key.rung) {
         add_skirts(&mut geometry, drop_m, ceiling_m);
     } else {
         geometry.skirt_start = geometry.vertices.len() as u32;
@@ -3265,7 +3270,14 @@ fn piece_probe(body: &BodyDefinition, g: &ChunkGeometry) {
     };
     // `VD_TERRAIN_PIECE_DUMP=FILE` beside it: every vertex of a probed piece of rungs 4–7 as `rung x y z dx dy dz height`
     // (the piece's key, the vertex's direction, its height over the sea), appended — to match two rungs' vertices offline.
-    if (4..=7).contains(&g.key.rung)
+    let (lo, hi) = std::env::var("VD_TERRAIN_PIECE_DUMP_RUNGS")
+        .ok()
+        .and_then(|v| {
+            let (a, b) = v.split_once(',')?;
+            Some((a.trim().parse::<u8>().ok()?, b.trim().parse::<u8>().ok()?))
+        })
+        .unwrap_or((4, 7));
+    if (lo..=hi).contains(&g.key.rung)
         && let Ok(path) = std::env::var("VD_TERRAIN_PIECE_DUMP")
     {
         use std::io::Write as _;

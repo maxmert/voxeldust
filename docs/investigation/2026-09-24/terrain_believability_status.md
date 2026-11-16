@@ -4934,3 +4934,20 @@ re-runs): the clouds' pass 2.4 → 24.0 ms, the GPU's frame 25.2 → 46.8 ms; no
 ~2 ms — the march itself at every marched texel (half the display each way, every frame); the cures all trade picture (a
 checkerboard over frames reprojected by K4's motion, a coarser march, fewer steps), each to be measured by its picture and its
 flights' ghosting first.
+RULING B257 (one commit `7b160ae`; then the proper blending — every rung boundary closed exactly, no skirt and no rung change
+seen). THE NEAR LAKE'S WALLS' CAUSE FOUND — NOT THE STEP BETWEEN RUNGS (the statement above refuted): a deeper sink shortened
+the walls; only rung 6's skirts stood them; the probe picture read NOTHING drawn over the lake (the sky through a hole, the same
+with the water off) and rung 6 alone the land at 10–12 km; rung 6's column over the lake never built. The descent's trace
+(`chain38.sh`–`chain40.sh`): the column cleared the skyline and handed its ground to its four rung-5 children, all four judged
+hidden by the wall of the coarsest column beside the eye (120 km across, its floor 15.5 km down), standing at −9.1° at its exit
+100+ km out over a lake 5–11 km away at −13° to −16°. A WALL HIDES ONLY WHAT LIES PAST IT: the skyline now keeps each ray's walls
+by their reach (`vd_client::skyline::Front`), a column judged only against the walls ending nearer than it (DEFERRED's
+player-view defects (c)); renders before/after at six poses (`chain41.sh`). THE HORIZON'S COMB
+FOUND AND CURED: not the terrain but the reconstruction's depth test (FSR 2.2's), which at a grazing horizon compared the
+jittered nearest sample's depth with its neighbours' rebuilt depths and dropped the history every frame; it now reads the
+current frame's depths at the same taps (`vd_client::reconstruction::current_depth`) — platform 2's horizon 0.221 → 0.088 px
+column to column, newland 2's comb and far-sea blocks gone, other views within 0.03 % (`chain47.sh`). OPTION (a) THE
+DEFAULT (B256: the cures the defaults): the slope's rock by the soil law (each node's exposure placed on its 16 m cells, the soil
+law's bare cells, no rock by the pixel's own slope); one setting drives the client's texels and the shader; `VD_BENCH_ECOTONE=off`
+the control; the far views unchanged at 10 and 30 km (`chain49.sh`); the far shares' fold of the soil law owed with the surface
+plane.

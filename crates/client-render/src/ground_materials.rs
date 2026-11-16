@@ -55,6 +55,20 @@ const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// taken after it settles and folded on the period, never split by their thirds.
 const PARTS_ENV: &str = "VD_SURFACE_PARTS_OFF";
 
+/// ★ THE NO-SLOPE-ROCK BIT (1048576, the blotch note's option (a); THE DEFAULT since ruling B256): set while the soil law places
+/// the rock (`vd_client::ecotone::slope_rock_off`), so the shader draws no rock by the pixel's own slope.
+const NO_SLOPE_ROCK: u32 = 1_048_576;
+
+/// The surface word's parts: the bench's parts left out, with option (a)'s bit while the soil law places the rock.
+pub(crate) fn surface_parts() -> u32 {
+    surface_parts_off()
+        | if vd_client::ecotone::slope_rock_off() {
+            NO_SLOPE_ROCK
+        } else {
+            0
+        }
+}
+
 /// The cost bench's reads a ground pixel, read once.
 pub(crate) fn surface_bench_reads() -> u32 {
     static READS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {

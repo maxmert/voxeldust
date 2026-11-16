@@ -333,6 +333,23 @@ pub fn depth_clip(
     }
 }
 
+/// ★ THE CURRENT DEPTH THE DEPTH TEST READS (2026-11-16, ruling B257; DEFERRED's player-view defects (d)): the nearest of the
+/// pixel's own dilated depth (its nearest sample's 3 × 3) and the current frame's dilated depths at the bilinear taps of its
+/// own place — the same taps, dilated the same way, that the rebuilt previous depth is read at for a still pixel. So a still
+/// eye compares each tap with itself and keeps every history; a surface uncovered by motion still finds the nearer surface
+/// rebuilt at its last-frame place, and drops it.
+///
+/// **Why.** MEASURED (the flat plains on foot, the eye ~10 m over the sea, `front_renders/chain43.sh`–`chain46.sh`): FSR
+/// 2.2's test read the pixel's depth at its nearest sample alone, which walks with the jitter, against the rebuilt depth of the
+/// four render pixels round its place; on the sea near the horizon one row spans kilometres, so a neighbour's 3 × 3 reached a
+/// row nearer, the test read "hidden last frame" and the history went every frame. Each frame's own aliased edge stood: the
+/// horizon shifted 0.27 px RMS from column to column, every third display pixel at two thirds scale — the comb of 1–2 pixel
+/// ticks along every flat horizon. The depth test off: 0.088 px (the horizon's own slope).
+#[must_use]
+pub fn current_depth(own: f64, taps: &[f64]) -> f64 {
+    taps.iter().fold(own, |nearest, &tap| nearest.max(tap))
+}
+
 /// ★ THE REACTIVE VALUE of a render pixel (the design §4.2 step 3; FSR 2's automatic reactive mask): the
 /// change the transparent pass made to it — `before` and `after` the pass, each through the reversible
 /// tone map `c ÷ (1 + max c)` — its largest channel times the scale; under the threshold nought, else the
@@ -810,6 +827,42 @@ mod tests {
         let gaps = [520.0, 560.0, 700.0]
             .map(|m| depth_clip(depth_at(m), &[(depth_at(500.0), 1.0)], near, sep, 3.0));
         assert!(gaps.windows(2).all(|w| w[0] < w[1]), "{gaps:?}");
+    }
+
+    /// ★ THE CURRENT DEPTH THE TEST READS: a still eye at a grazing horizon — the rebuilt taps the current ones, one of them
+    /// a row nearer than the pixel's own sample (kilometres on the sea) — keeps its history with the taps' nearest, and
+    /// lost it with the sample's own depth alone (the comb); a valley uncovered behind a moving rock still drops it.
+    #[test]
+    fn a_still_eye_keeps_its_history_at_a_grazing_horizon() {
+        let near = 0.1;
+        let sep = 0.025;
+        let depth_at = |m: f64| near / m;
+        let own = depth_at(11_000.0);
+        let taps_now = [
+            depth_at(11_000.0),
+            depth_at(9_500.0),
+            depth_at(11_000.0),
+            depth_at(9_500.0),
+        ];
+        let rebuilt: Vec<(f64, f64)> = taps_now.iter().map(|&d| (d, 0.25)).collect();
+        let lost = depth_clip(own, &rebuilt, near, sep, 3.0);
+        assert!(lost > 0.5, "{lost}");
+        assert_eq!(current_depth(own, &taps_now), depth_at(9_500.0));
+        assert_eq!(
+            depth_clip(current_depth(own, &taps_now), &rebuilt, near, sep, 3.0),
+            0.0
+        );
+        assert_eq!(current_depth(own, &[]), own);
+        // The valley at 3 km, now under every current tap; the rock stood at its last-frame place.
+        let valley = [depth_at(3_000.0); 4];
+        let hidden = depth_clip(
+            current_depth(depth_at(3_000.0), &valley),
+            &[(depth_at(40.0), 1.0)],
+            near,
+            sep,
+            3.0,
+        );
+        assert!(hidden > 0.999, "{hidden}");
     }
 
     /// ★ THE REACTIVE VALUE: nought where the transparent pass changed nothing or little; the settings'

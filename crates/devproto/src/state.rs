@@ -500,6 +500,7 @@ pub(crate) mod tests {
                 rough_upgrades: 5,
                 rough_resident: 1,
                 coarse_per_rung: vec![(6, 2)],
+                stand_ins_per_rung: vec![(6, 2, 1)],
                 chunks_hidden: 0,
                 lattice_edge: 1216,
                 eyes: vec![("Planet(7)".to_owned(), 3.4)],
@@ -869,6 +870,11 @@ pub struct DevTerrainStamp {
     /// landed; the lake's walls between rungs 5 and 6 (DEFERRED's player-view defects (c)) read against it.
     #[serde(default)]
     pub coarse_per_rung: Vec<(u8, u64)>,
+    /// ★ THE STAND-INS STILL DRAWN by rung, each `(rung, drawn, covered)` — a stand-in stands unsunk at its own height until it
+    /// is covered (`vd_client::stand_in`); one never covered stands over the finer ground for good (the lake's walls, DEFERRED's
+    /// player-view defects (c)).
+    #[serde(default)]
+    pub stand_ins_per_rung: Vec<(u8, u64, u64)>,
     /// ★ THE DRAWN CHUNKS LEFT OUT OF THE PICTURE (ruling B89): held, but hidden by the nearer ground from the eye and the
     /// eye ahead.
     #[serde(default)]

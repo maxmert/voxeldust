@@ -13468,7 +13468,23 @@ a smooth floor. Owed:
   wrong target from an unfinished morph). STATED: the walls are the rung 5/6 STEP ON STEEP GROUND left where the morph does not
   close it at the pieces' boundary, seen where it borders a flat surface; the cure belongs to the morph's boundary rule (a
   target exactly on the coarser piece's mesh, the weight whole along the piece's edge — the seam law B27), measured by an exact
-  instrument (the two meshes' heights along the shared edge at the eye's morph weights) before any change. (d) CURED — a skirt took its side from its edge's one triangle, and at a waterline the top's shore vertex
+  instrument (the two meshes' heights along the shared edge at the eye's morph weights) before any change. ★ THAT STATEMENT
+  REFUTED AND THE CAUSE FOUND (2026-11-16, ruling B257; `front_renders/chain31.sh`–`chain40.sh`): the coarser rungs stand within
+  40 m of the lake at the lake (median 5 m, under the 121 m sink); a deeper sink (`VD_TERRAIN_SINK_SCALE`, a run switch)
+  SHORTENS the walls; only rung 6's skirts stand them (`VD_TERRAIN_SKIRTS_ONLY=r`); no stand-in is drawn (the stamp's new
+  `stand_ins_per_rung`); the probe picture (now kept by the capture) reads NOTHING DRAWN over the lake — the pale "lake" is the
+  sky through a HOLE, unchanged with the water off — and rung 6 alone draws the land at 10–12 km. Rung 6's column (1757, 499)
+  was never built (the pieces' readout); the descent's trace (`VD_TERRAIN_COLUMN_TRACE=rung,x,y`, a run switch) read it
+  clearing the skyline and handing its ground to its four rung-5 children (its far edge 10.9 km, inside rung 5's reach), and
+  all four judged HIDDEN — by the wall of the coarsest column beside the eye (rung 11, 120 km across, its floor 15.5 km under
+  the eye), whose plateau stood at −9.1° at its exit 102–131 km out, over a lake 5–11 km away at −13° to −16°. A line of sight
+  under a plateau's elevation at a ray's exit is blocked somewhere BEFORE that exit, so a wall hides only what lies past it; the
+  skyline compared elevations alone (the draw's own occlusion already raised a wall only once it ended nearer than the column
+  it judged). CURED in `vd_client::skyline`: each ray keeps its walls by their reach (`Front`, four a ray, exits rising with the
+  elevations; past four the nearer of the two closest reaches leaves, the ray's farthest and highest always kept — MEASURED with
+  the closest heights merged instead: the ground stand's every cull lost), a column judged only against the walls ending
+  nearer than its nearest point. Tests: `a_wall_hides_only_what_lies_past_it` (the summit case), `a_ray_keeps_its_walls_by_
+  their_reach`; the descent's 42 and the skyline's 13 pass. Renders before/after at six poses: `chain41.sh`. (d) CURED — a skirt took its side from its edge's one triangle, and at a waterline the top's shore vertex
   folds a sliver triangle facing the centre, so its skirt stood two cells UP; the side is now the surface's (the edge's two
   vertices' area-weighted normals, `chunks::add_skirts`; tests `a_folded_sliver_on_the_grounds_edge_hangs_down`, the
   ceiling test). (e) CURED — the engine's contact-shadow march ran on the sea from the sheet's rest place against the
@@ -13490,7 +13506,12 @@ a smooth floor. Owed:
   `VD_BENCH_SOIL_ROCK=1` + `VD_BENCH_ECOTONE=placed` + the shader's switch 1048576; `chain23.sh`, page 1794832655-bc85): the
   grassy hills lose their flecks (platform 1; no rock class left), the basin's slopes show soil in streaks where it holds, the
   far views move under 1.5 % of their pixels; the owner's call on the default owed (built properly then: the far rungs read
-  the same soil law). (g) FOUND 2026-11-16 on the alluvial fill's flat plains: A RIVER
+  the same soil law). ★ THE DEFAULT (ruling B256, 2026-11-16): `vd_client::ecotone::mode` unset is `Placed`,
+  `soil_rock` on unless `VD_BENCH_SOIL_ROCK=0`, and the shader's no-slope-rock bit set by the same setting
+  (`ecotone::slope_rock_off`, `ground_materials::surface_parts`) — `VD_BENCH_ECOTONE=off` the control (the picture before).
+  THE FAR VIEWS MEASURED (`chain49.sh`, 10 and 30 km over the range and the plains): no pixel moved at 10 km, 0.6 % of the
+  nearest band at 30 km — the far rungs read each node's own exposure either way. OWED with the surface plane (D-TERRAIN-19,
+  B178 Q4): the 16 m soil law's bare share folded into the far shares, so the far rungs read the same law, not the node's. (g) FOUND 2026-11-16 on the alluvial fill's flat plains: A RIVER
   NARROWER THAN A CELL DRAWN AS A STAIRCASE OF 16 m SQUARES (128 m ones from afar) — the drawn place took its nearest
   sample's share. CURED: the share read bilinearly between its four samples (`vd_terrain::fine::read::blend_wet`; the shore's
   read and its block read alike); RENDERED 2026-11-16 (`chain12.sh`, the owner's page 1794808353-74db): at 200 m the chain of
@@ -13499,7 +13520,20 @@ a smooth floor. Owed:
   pixels tall) still stand on the horizon with both clients (platform 2, the filled delta world). MEASURED 2026-11-16
   (`chain22.sh`, the cured fill's world, with and without skirts): the LARGER dark blocks are skirts over steps between
   pieces (gone with `VD_TERRAIN_SKIRTS=0`: the lake walls' family); the fine comb of 1–2 pixel ticks along the whole horizon
-  stays without skirts — another cause, the far pieces' outline suspected, unmeasured.
+  stays without skirts — another cause, the far pieces' outline suspected, unmeasured. ★ THE COMB'S CAUSE FOUND AND CURED (2026-11-16, ruling B257;
+  `front_renders/chain43.sh`–`chain47.sh`): NOT THE TERRAIN — the reconstruction (B90's default). The comb stands only under
+  the reconstruction's up-scale (none at full size with it, none with it off; the sharpen and the reactive value change
+  nothing); THE DEPTH TEST off removes it (the horizon's column-to-column spread 0.267 → 0.088 px, the period of three display
+  pixels at two thirds scale gone). FSR 2.2's test read the pixel's depth at its nearest sample alone — walking with the
+  jitter — against the rebuilt depth of the four render pixels round its place; on the sea near the horizon one row spans
+  kilometres, so a neighbour's 3 × 3 reached a row nearer, the test read "hidden last frame" and dropped the history every
+  frame: each frame's aliased edge stood. CURED (`vd_client::reconstruction::current_depth`, the shader's `current_depth`):
+  the test reads the nearest of the pixel's own dilated depth and the current frame's dilated depths at the SAME bilinear
+  taps — a still eye compares each tap with itself; a surface uncovered by motion still drops its history (test
+  `a_still_eye_keeps_its_history_at_a_grazing_horizon`). RENDERED (`chain47.sh`): platform 2's horizon 0.221 → 0.088 px,
+  newland 2's comb and the dark blocks in its far sea gone, the summit and the basin within 0.03 % of their pixels. OWED: a
+  moving-eye reading of the silhouettes' ghosting (the current depth now reads at most one render pixel beyond FSR 2.2's own
+  3 × 3), at the window look or the moving-eye gate.
 - 🟧 **THE SYSTEMS MEET HALFWAY BETWEEN NODES** in the bench's outcrop rule; interfingering by units proposed for S2/S4 (owner's
   word, the doc's Q3).
 - 🟧 **THE REBOUND UNDER WATER** divides by `ρm` (air-loaded), Airy wants `ρm − ρw` (fills 1.7 × a basin's depth, not 2.5 ×).

@@ -1084,6 +1084,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     CURED (the drawing's cures the defaults — the river's share, option (a)'s slope rock by the soil law through the far rungs,
     the lake's cure —, their switches kept as controls; the alluvial fill joins the world move); THEN B252's ORDER (S1–S6,
     the window look), the clouds' cost right after the move (B255), then B215's order.
+    ★ B257 (2026-11-16, "Please commit. Then do the proper blending to remove all defects and artifacts"): ONE COMMIT
+    (`7b160ae`); THE PROPER BLENDING — a rung's boundary closed exactly (the finer surface onto the coarser at their shared edge,
+    any steepness), no skirt seen, no rung change seen; measured exactly first, then cured, renders before/after.
+    ★ B258 (2026-11-16, "Commit and push everything! Then start the world move"): B257's cures (the skyline's reach — the lake's
+    walls were a hole; the reconstruction's depth test at the same taps — the horizon's comb; option (a) the default) COMMITTED
+    AND PUSHED; THE WORLD MOVE STARTS (S1–S6 by the outcrop design, then the window look; the clouds' cost after it).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

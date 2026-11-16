@@ -5676,6 +5676,19 @@ pub(crate) fn sync_terrain(
                     rough_upgrades: counters.rough_upgrades,
                     rough_resident: terrain.lane.rough_resident(*realm) as u64,
                     coarse_per_rung: terrain.lane.coarse_per_rung(*realm),
+                    stand_ins_per_rung: {
+                        let mut counts: BTreeMap<u8, (u64, u64)> = BTreeMap::new();
+                        for (r, k) in terrain.drawn_stand_ins.iter().filter(|(r, _)| r == realm) {
+                            let covered = terrain
+                                .entities
+                                .get(&(*r, *k))
+                                .is_some_and(|d| vd_client::arrival::tag_covered(d.tag));
+                            let e = counts.entry(k.rung).or_insert((0, 0));
+                            e.0 += 1;
+                            e.1 += u64::from(covered);
+                        }
+                        counts.into_iter().map(|(r, (n, c))| (r, n, c)).collect()
+                    },
                     chunks_hidden: terrain.hidden_drawn.values().sum(),
                     lattice_edge,
                     eyes: with_bodies

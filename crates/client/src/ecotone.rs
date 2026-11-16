@@ -2,8 +2,15 @@
 //! ecotone_sources.md` §10–§11). `VD_BENCH_ECOTONE=sharp|spread|spread-today-alpha` replaces each material texel's plants
 //! (their share of the ground by life form, `crate::substance::texel_words_shore`) by the per-cell ecotone law's
 //! (`vd_terrain::substance::ecotone`), read through THE CHEAP PATH: a table of expected shares per 8 km node over the air
-//! and the soil's bucket, four nodes blended, read at samples of the finest ground the client holds. Unset or `off`: today's
-//! picture, byte for byte (no call reaches this module's work). Client-only: no wire, no store, no world change.
+//! and the soil's bucket, four nodes blended, read at samples of the finest ground the client holds. Client-only: no wire,
+//! no store, no world change.
+//!
+//! ★ **THE DEFAULT IS OPTION (a)** (ruling B256, 2026-11-16: the cures the defaults once all are cured): unset, the mode is
+//! [`Mode::Placed`] with [`soil_rock`] — each node's exposure placed on its 16 m cells by the steady soil law's rank, the soil
+//! law's own bare cells with it, and no rock by the pixel's own slope (the blotch note's option (a); renders `chain21.sh`,
+//! `chain23.sh`; at 10 and 30 km no pixel of the far views moved, `chain49.sh`). `VD_BENCH_ECOTONE=off` is the control (the
+//! node's flat exposure and the shader's slope rock: the picture before, byte for byte), `VD_BENCH_SOIL_ROCK=0` the placed
+//! exposure with the slope's rock.
 //!
 //! **THE THREE VARIANTS.** `sharp` — the law at each sample, no spread (the control (a)); `spread` — the years' spread
 //! (Huybers & Curry's σ_T, Conrad's rain) with BIOME1's own α from the bucket at the sample's soil; `spread-today-alpha` —
@@ -59,7 +66,7 @@ pub enum Mode {
     /// Today's classes — BIOME1 at each node's own row (its byte's height, today's α), no spread — read through this module
     /// so the floor switch can draw their forest floors: the per-node control of the floor's look.
     Node,
-    /// ★ THE BLOTCHES' LAYOUT (DEFERRED's player-view defects (f), ruling B253; `VD_BENCH_ECOTONE=placed`): today's plants
+    /// ★ THE BLOTCHES' LAYOUT (DEFERRED's player-view defects (f), ruling B253; THE DEFAULT since B256): today's plants
     /// and each node's own bare-rock amount (its exposure, the node laws'), PLACED on its 16 m cells by the steady soil law's
     /// rank ([`Field::placed`]) in place of one flat share over the node.
     Placed,
@@ -76,8 +83,8 @@ pub fn mode() -> Mode {
             Ok("spread-today-alpha") => Mode::SpreadTodayAlpha,
             Ok("soil") => Mode::SoilOnly,
             Ok("node") => Mode::Node,
-            Ok("placed") => Mode::Placed,
-            _ => Mode::Off,
+            Ok("off") => Mode::Off,
+            _ => Mode::Placed,
         },
     )
 }
@@ -100,14 +107,22 @@ pub fn placing() -> bool {
     mode() == Mode::Placed
 }
 
-/// ★ THE SLOPE'S ROCK BY THE SOIL LAW (`VD_BENCH_SOIL_ROCK=1`, with [`Mode::Placed`]; the blotch note's option (a)): the shader
-/// draws no rock by the pixel's own slope (`VD_SURFACE_PARTS_OFF` bit 1048576 with it), and each node's bare cells are the
-/// soil law's own (no steady soil: past the creep's critical slope, or sharply convex) together with its exposure placed by
-/// the potential's rank — one threshold a node, the higher of the two.
+/// ★ THE SLOPE'S ROCK BY THE SOIL LAW (with [`Mode::Placed`]; the blotch note's option (a), THE DEFAULT since B256 —
+/// `VD_BENCH_SOIL_ROCK=0` the control): the shader draws no rock by the pixel's own slope ([`slope_rock_off`]), and each
+/// node's bare cells are the soil law's own (no steady soil: past the creep's critical slope, or sharply convex) together with
+/// its exposure placed by the potential's rank — one threshold a node, the higher of the two.
 #[must_use]
 pub fn soil_rock() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VD_BENCH_SOIL_ROCK").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| !std::env::var("VD_BENCH_SOIL_ROCK").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ WHETHER THE SHADER DRAWS NO ROCK BY THE PIXEL'S OWN SLOPE: exactly while the soil law places the rock ([`placing`] and
+/// [`soil_rock`]) — one setting for the client's texels and the shader's pixels, so the two never draw the slope's rock twice
+/// or not at all.
+#[must_use]
+pub fn slope_rock_off() -> bool {
+    placing() & soil_rock()
 }
 
 /// ★ THE FOREST FLOOR'S SWITCH (`VD_BENCH_ECOTONE_FLOOR=1`, with a variant on): where the outcome is a forest, its ground is
@@ -1017,6 +1032,8 @@ mod tests {
         assert!((t.read(280.5, w_col(4))[5] - 1.0).abs() < 1e-9);
         assert!((t.read(280.25, w_col(4))[5] - 0.5).abs() < 1e-9);
         assert_eq!(t.read(100.0, 0.0)[5], 0.0);
-        assert_eq!(mode(), Mode::Off);
+        assert_eq!(mode(), Mode::Placed);
+        assert!(soil_rock());
+        assert!(slope_rock_off());
     }
 }

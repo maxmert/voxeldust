@@ -318,6 +318,24 @@ fn depth_clip(previous_px: vec2<f32>, current: f32) -> f32 {
     return select(0.0, saturate(1.0 - kept / weight), weight > 0.0);
 }
 
+// ★ THE CURRENT DEPTH THE TEST READS (`vd_client::reconstruction::current_depth`, ruling B257): the nearest of the pixel's own
+// dilated depth and the current frame's dilated depths at the bilinear taps of its own place `at_px` (render pixels) — the
+// taps the rebuilt depth is read at for a still pixel, so a still eye compares each tap with itself. MEASURED before: the
+// pixel's nearest sample alone, walking with the jitter, against its neighbours' rebuilt depths dropped the history along
+// every grazing horizon (the sea's comb).
+fn current_depth(at_px: vec2<f32>, own: f32) -> f32 {
+    let fp = footprint(at_px);
+    let last = vec2<i32>(params.render_size) - 1;
+    var nearest = own;
+    for (var k = 0; k < 4; k++) {
+        let q = fp.base + vec2<i32>(k & 1, k >> 1);
+        if all(q >= vec2<i32>(0)) && all(q <= last) && (fp.weights[k] > params.bilinear_tap_floor) {
+            nearest = max(nearest, textureLoad(nearest_tex, q, 0).x);
+        }
+    }
+    return nearest;
+}
+
 // The history at `uv` by Catmull-Rom (five taps, Bevy's TAA after MJP and Activision): sharp, no blur.
 fn history_at(uv: vec2<f32>) -> vec4<f32> {
     let size = params.display_size;
@@ -391,7 +409,7 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     let off_screen = any(history_uv < vec2<f32>(0.0)) || any(history_uv > vec2<f32>(1.0));
     let restart = (params.reset != 0u) || off_screen;
     let history_px = clamp(vec2<i32>(history_uv * params.display_size), vec2<i32>(0), vec2<i32>(params.display_size) - 1);
-    let clip = depth_clip(history_uv * params.render_size, closest_depth);
+    let clip = depth_clip(history_uv * params.render_size, current_depth(uv * params.render_size, closest_depth));
 
     // ★ THE UPSAMPLE (FSR 2.2's with its de-ringing; `vd_client::reconstruction::{pixel_kernel_bias, upsample}`):
     // the filter narrowed by the scale and widened for a pixel that starts again, was hidden or is reactive; each
