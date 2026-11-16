@@ -430,7 +430,9 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
     let words = material_words_near(corner, at, page, bed_slot(world));
-    let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
+    // The bench's switch 1048576 as in the picture's composition (no rock by the pixel's own slope).
+    let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
+    let rock = slope_part + (1.0 - slope_part) * words.exposure;
     let cover = (1.0 - rock) * words.cover_share;
     let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));
     // The render pixel at this point's distance: the CPU's (the header's x, the main camera's over the render grid's rows)

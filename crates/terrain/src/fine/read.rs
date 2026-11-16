@@ -285,11 +285,12 @@ impl FineBook {
 
     /// ★ THE WATER A DRAWN PLACE READS — THE COLUMN RULE (the one-volume revision §3.4): the place takes the level of the
     /// water that holds the level's samples around it whole (the highest of the four samples bracketing its centre), and
-    /// its share from the sample nearest it. The drawing then wets the place where its OWN smooth ground stands under that
+    /// its share read between those four ([`blend_wet`]: a narrower river's tint follows the field, never a cell's square).
+    /// The drawing then wets the place where its OWN smooth ground stands under that
     /// level, so the shore follows the ground's crossing of the level and never a sample's square. MEASURED before
     /// (2026-10-18, the owner's window at the basin lake: *"The shores squared"*): the nearest sample alone held a level
     /// only where its cell lay wholly under water, so every shore stepped along the cells — 128 m squares from afar, 16 m
-    /// ones near. A solve never reads this (it takes [`Self::water`]), so no stored tile changes.
+    /// ones near. A solve reads only its level (the 16 m level's reach, `l2`), never its share, so no stored tile changes.
     #[must_use]
     pub fn shore_water(
         &self,
@@ -360,16 +361,20 @@ impl FineBook {
             };
         }
         let mut top = super::stitch::MISSING;
-        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            match at(x + dx, y + dy) {
-                Ok((l, w)) if w == super::tile::WET_FULL => top = top.max(l),
-                Ok(_) => {}
+        let mut wets = [0i32; 4];
+        for (n, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
+            let (l, w) = match at(x + dx, y + dy) {
+                Ok(lw) => lw,
                 Err(key) => return FineWater::Missing(key),
+            };
+            if w == super::tile::WET_FULL {
+                top = top.max(l);
             }
+            wets[n] = w;
         }
         FineWater::Held {
             level: top,
-            wet: nearest.1,
+            wet: blend_wet(wets, tx, ty),
         }
     }
 
@@ -522,7 +527,8 @@ impl FineBook {
     /// ★ A BLOCK OF THE SHORE'S READ (the speed work, 2026-10-23): [`Self::shore_water`] of the columns `(i0 + a, j0 + b)`
     /// of `rung` on `face`, each its own rung read twice, in rows — where the squares the block reads lie on the face and
     /// every tile they read holds its water (else `None`, and the reader reads column by column). Each sample is read
-    /// once: a column takes its nearest sample's share and the highest whole water of its square, as it does alone.
+    /// once: a column takes its square's share between its four samples and the highest whole water of its square, as it
+    /// does alone.
     #[must_use]
     pub fn shore_water_block(
         &self,
@@ -536,13 +542,9 @@ impl FineBook {
             return None;
         }
         let k = u32::from(rung.saturating_sub(level.rung()));
-        let half = Gi::new(1i64 << (NOISE_BITS - 1));
-        let along = |first: i32, count: usize| -> Vec<(i64, i64)> {
+        let along = |first: i32, count: usize| -> Vec<(i64, Gi)> {
             (0..count as i32)
-                .map(|c| {
-                    let (s, t) = sample_and_fraction(level.rung(), k, rung, first + c);
-                    (s, i64::from(t >= half))
-                })
+                .map(|c| sample_and_fraction(level.rung(), k, rung, first + c))
                 .collect()
         };
         let (xs, ys) = (along(i0, w), along(j0, h));
@@ -580,18 +582,20 @@ impl FineBook {
         }
         let at = |x: i64, y: i64| samples[(y - y_lo) as usize * sw + (x - x_lo) as usize];
         let mut out = Vec::with_capacity(w * h);
-        for &(y, ry) in &ys {
-            for &(x, rx) in &xs {
+        for &(y, ty) in &ys {
+            for &(x, tx) in &xs {
                 let mut top = super::stitch::MISSING;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let mut wets = [0i32; 4];
+                for (n, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
                     let (l, wet) = at(x + dx, y + dy);
                     if wet == super::tile::WET_FULL {
                         top = top.max(l);
                     }
+                    wets[n] = wet;
                 }
                 out.push(FineWater::Held {
                     level: top,
-                    wet: at(x + rx, y + ry).1,
+                    wet: blend_wet(wets, tx, ty),
                 });
             }
         }
@@ -835,6 +839,28 @@ impl ZField for FineField {
     }
 }
 
+/// The bits of each axis's fraction [`blend_wet`] weighs by.
+const BLEND_BITS: u32 = 16;
+
+/// ★ A NARROWER RIVER'S SHARE BETWEEN ITS FOUR SAMPLES (rulings B233, B58; the alluvial fill's renders, 2026-11-16): the
+/// shares of the samples `(x, y)`, `(x + 1, y)`, `(x, y + 1)`, `(x + 1, y + 1)` read bilinearly at the fractions `tx`, `ty`
+/// past the first, rounded to the share's unit — the field's own reading between its samples, as the wet ground reads its
+/// index (`vd_client::wet`). MEASURED before: the nearest sample's share tinted each 16 m cell whole, so on the filled
+/// plains (platform 2, 200 m up) a river narrower than a cell drew as a staircase of 16 m squares, and from afar as 128 m
+/// ones. A solve never reads it ([`FineBook::water`] keeps the nearest sample, the identity a finer level takes).
+fn blend_wet(w: [i32; 4], tx: Gi, ty: Gi) -> i32 {
+    let one = 1i64 << BLEND_BITS;
+    let (fx, fy) = (
+        tx.raw() >> (NOISE_BITS - BLEND_BITS),
+        ty.raw() >> (NOISE_BITS - BLEND_BITS),
+    );
+    let sum = i64::from(w[0]) * (one - fx) * (one - fy)
+        + i64::from(w[1]) * fx * (one - fy)
+        + i64::from(w[2]) * (one - fx) * fy
+        + i64::from(w[3]) * fx * fy;
+    ((sum + (1i64 << (2 * BLEND_BITS - 1))) >> (2 * BLEND_BITS)) as i32
+}
+
 /// The level-`k` sample of a level at `rung` at or before the centre of cell `i` of `cell_rung` along one axis, and the
 /// fraction past it at [`NOISE_BITS`]: the centre in half rung-0 cells less the first sample's, by the samples' spacing
 /// as a shift.
@@ -886,6 +912,20 @@ mod tests {
     /// A quarter-metre word in the height's unit.
     fn gap(q: i64) -> Gi {
         Gi::new(q * QUARTER_STEPS) << LENGTH_BITS
+    }
+
+    /// ★ A NARROWER RIVER'S SHARE between its four samples: each sample's own at its corner, their mean at the middle,
+    /// the edge's two alone along it, rounded to the share's unit.
+    #[test]
+    fn a_narrower_rivers_share_reads_bilinearly_between_its_four_samples() {
+        let f = |q: i64| Gi::new(q << (NOISE_BITS - 2));
+        let w = [200, 40, 0, 100];
+        assert_eq!(blend_wet(w, f(0), f(0)), 200);
+        assert_eq!(blend_wet(w, Gi::new((1 << NOISE_BITS) - 1), f(0)), 40);
+        assert_eq!(blend_wet(w, f(0), Gi::new((1 << NOISE_BITS) - 1)), 0);
+        assert_eq!(blend_wet(w, f(2), f(2)), 85);
+        assert_eq!(blend_wet(w, f(2), f(0)), 120);
+        assert_eq!(blend_wet(w, f(1), f(2)), 93);
     }
 
     #[test]

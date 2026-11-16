@@ -1128,6 +1128,25 @@ pub fn material_map_at(
             let scale = f64::from(1u32 << rung);
             let centre =
                 |c: i32, t: usize| (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * scale;
+            // ★ THE BLOTCHES' BENCH (`crate::ecotone::placing`): today's plants, each node's exposure placed on its cells.
+            if crate::ecotone::placing() {
+                let land: Vec<(f64, u32, f64)> = four
+                    .iter()
+                    .filter_map(|&(w, n)| match draws.get(&n) {
+                        Some(NodeDraw::Land { exposure, .. }) => Some((w, n, *exposure)),
+                        _ => None,
+                    })
+                    .collect();
+                return f
+                    .placed(
+                        face,
+                        rung,
+                        (centre(x, tx), centre(y, ty)),
+                        MATERIAL_STEP * scale,
+                        &land,
+                    )
+                    .map(|b| (None, Some(b)));
+            }
             let land: Vec<(f64, u32, f64)> = four
                 .iter()
                 .filter_map(|&(w, n)| match draws.get(&n) {

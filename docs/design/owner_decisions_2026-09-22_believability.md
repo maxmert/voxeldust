@@ -5100,3 +5100,50 @@ more"** —
    B232's answers) → its window look → B215's order (the detailed assets, the bench's ground made the game's, the water's own
    volume, the surface point laws, the clouds' cover and weather, the waves' height, the 4 m level, the far view's polish).
 2. No re-ordering is proposed again unless a measured cause breaks the plan; the parallel game track stays as B215 left it.
+
+## B253 — COMMIT, FIX WHAT THE PLAYER'S VIEWS SHOWED, THEN THE PLAN; EVERY CALCULATION ON ALL CORES (2026-11-15)
+
+After the graded front's close and walker views and the mountains as a player sees them today (the owner's page; the status
+file's 2026-11-15 entries), the owner: **"Commit please. Fix the issues we found, then proceed with the agreed plan. For any
+calculations use all cores / gpu resources please, so we speed up the work"** —
+1. ONE COMMIT of the work so far (`0ebbb6b`), no push.
+2. THE ISSUES THE VIEWS FOUND ARE FIXED BEFORE THE PLAN GOES ON (D-TERRAIN-20's "drawing defects seen in the player's views"
+   and the low land drawn as hills), each judged by renders at the same poses before and after. The steps that ARE the plan
+   (plants as models, rocks placed by law, the world move's rock column) stay in B252's order.
+3. THEN B252's ORDER: law 4 with the storm waves and the graded front with the fan's cure on the home planet, S1–S6, the world
+   move.
+4. EVERY CALCULATION ON ALL CORES (and the GPU where the code can use it): measured first — the graded front's whole-planet run
+   took 10.3 h at ~2 of 10 cores on average (17.6 GB at peak); the solve copy now sums each stage's wall time
+   (`VD_BENCH_TIMES`) so the next run names the single-threaded steps to put on all cores. The terrain solves are CPU code; a
+   GPU port is not proposed.
+
+## B254 — THE FUTURE SPACEPORT'S SITE (2026-11-15)
+
+The owner, on the basin stand's 10 km view: **"Can you please save the position of this place with two mountains? I'd like to
+build the spaceport in the future there"** — the valley between the two mountains on the home planet, latitude −18.860°,
+longitude −93.150° (8 km node NegY (565, 352)), recorded with its peaks, heights and camera in `docs/design/owner_places.md`.
+Read again on the moved world (generator 30) before anything is placed: the valley runs along one node row and may change.
+
+## B255 — EVERY TERRAIN FIX CURED BEFORE THE MOVE; THE CLOUDS' COST AFTER IT (2026-11-16)
+
+Told where the B253 fixes stand (the river staircase cured; the alluvial fill's two faults — newland 1 hillier, cured on the bench
+and rendering, and the filled plains' rivers following the 8 km lattice, not yet; the lake's walls one cause cured on test, the
+near lake's open; the blotches' main cause the slope rule's own rock, the layout's options on the page; the horizon's tiny blocks
+open; the clouds' cost measured at 22 of 47 ms, every cure trading picture), the owner: **"Ok, we need all to be cured, but
+clouds - it's a separate topic, let's not do that together with terrain now. Maybe right after we move all to the world"** —
+1. EVERY TERRAIN FIX IS CURED before the plan goes on: the fill's two faults (and the owner's look at the plains), the lake's
+   walls, the blotches' layout, the horizon's blocks — each judged by renders at the same poses before and after (B253 item 2).
+2. THE CLOUDS' COST IS ITS OWN TOPIC, NOT WORKED WITH THE TERRAIN: its measurement stands registered (DEFERRED's player-view
+   defects); its cure is taken up right after the world move.
+
+## B256 — THE CURES APPLIED ONCE ALL ARE CURED; THEN THE WORLD MOVE (2026-11-16)
+
+Shown the fill cured (both faults; the owner's page 1794829040-ac4c) and option (a) for the slope rule's rock flecks rendered
+(page 1794832655-bc85), with the lake's walls and the horizon's fine comb still open, the owner: **"I think we can apply it to
+the world if all cured. What after that?"** —
+1. WHEN EVERY CURE IS DONE (the lake's walls, the horizon's comb), THEY ARE APPLIED: the drawing's cures become the defaults
+   (the river's share between its samples, option (a) — the slope's rock by the soil law, built through the far rungs —, the
+   shore's morph and the lake's cure), their bench switches kept as controls; the alluvial fill (both faults cured) joins the
+   world move, which brings the column it reads.
+2. THEN B252's ORDER: the world move's S1–S6 (generator 30) and its window look; right after it the clouds' cost (B255); then
+   B215's order.

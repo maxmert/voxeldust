@@ -1069,6 +1069,21 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     months from done at this pace (the world move's S1–S6 ~5–8 weeks by its design, then B215's queue) and the game's systems
     (P5–P11) not begun, with a recommendation to park generator 30 — THE PLAN STANDS: the graded front's verdict → law 4 with the
     storm waves → S1–S6 → the world move and its window look → B215's order; no re-ordering proposed without a measured cause.
+    ★ B253 (2026-11-15, "Commit please. Fix the issues we found, then proceed with the agreed plan. For any calculations use
+    all cores / gpu resources please"): ONE COMMIT (`0ebbb6b`); THE ISSUES THE PLAYER'S VIEWS FOUND FIXED FIRST (D-TERRAIN-20's
+    drawing defects and the low land drawn as hills), renders before/after at the same poses; the plan's own steps (plants,
+    rocks, the rock column) keep B252's order; THEN B252's ORDER; EVERY CALCULATION ON ALL CORES (the graded front's run used
+    ~2 of 10; `VD_BENCH_TIMES` now sums each stage's wall time to find the single-threaded steps; the solves are CPU code).
+    ★ B254 (2026-11-15): THE FUTURE SPACEPORT'S SITE — the valley between two mountains on the home planet, lat −18.860°,
+    lon −93.150° (`docs/design/owner_places.md`); read again on the moved world before anything is placed.
+    ★ B255 (2026-11-16, "we need all to be cured, but clouds - it's a separate topic … Maybe right after we move all to the
+    world"): EVERY TERRAIN FIX CURED BEFORE THE PLAN GOES ON (the fill's two faults and the owner's look at the plains, the
+    lake's walls, the blotches' layout, the horizon's blocks; renders before/after); THE CLOUDS' COST A SEPARATE TOPIC, taken
+    up right after the world move.
+    ★ B256 (2026-11-16, "I think we can apply it to the world if all cured. What after that?"): THE CURES APPLIED ONCE ALL ARE
+    CURED (the drawing's cures the defaults — the river's share, option (a)'s slope rock by the soil law through the far rungs,
+    the lake's cure —, their switches kept as controls; the alluvial fill joins the world move); THEN B252's ORDER (S1–S6,
+    the window look), the clouds' cost right after the move (B255), then B215's order.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

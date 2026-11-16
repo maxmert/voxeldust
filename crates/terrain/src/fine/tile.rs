@@ -369,6 +369,20 @@ fn level_where_full(level: &mut [i32], wet: &[i32]) {
     }
 }
 
+/// ★ A COARSE COPY'S LEVEL WHERE ITS MAJORITY IS WATER ([`class_mean_levels`]' own rule: half its cells or more wet, a tie
+/// wet): the level plane where twice the share reaches full, [`MISSING`] elsewhere. MEASURED before (2026-11-16, the lake's
+/// striped walls at m1032; `planet_stand l2-levels` on the stored 16 m tiles): a rung-6 cell on a lake's shore with half its
+/// cells wet stood at its wet class's floor (−48 m) while its level was dropped for a share short of full, so it drew as a
+/// dry pit tens of metres under the water its rung-5 children drew (0 m) beside their rim (+16 m) — 42 such cells in one
+/// tile, the walls between them and the lake.
+fn level_where_half(level: &mut [i32], wet: &[i32]) {
+    for (l, &s) in level.iter_mut().zip(wet) {
+        if 2 * s < WET_FULL {
+            *l = MISSING;
+        }
+    }
+}
+
 /// ★ THE RAW RECORD WITH ITS WATER: [`encode_raw`]'s heights and the raster's water level and share, each a
 /// length-prefixed code. `None` where a plane cannot be coded.
 #[must_use]
@@ -606,7 +620,12 @@ fn decode_water_codes(
         out.heights.push(pop_code(&mut rest, s, s)?);
         let mut level = pop_code(&mut rest, s, s)?;
         let wet = pop_code(&mut rest, s, s)?;
-        level_where_full(&mut level, &wet);
+        // The finest level's water holds a cell whole or not at all; a coarse copy's by its majority (B116 part 1).
+        if k == 0 {
+            level_where_full(&mut level, &wet);
+        } else {
+            level_where_half(&mut level, &wet);
+        }
         out.level.push(level);
         out.wet.push(wet);
     }
@@ -817,7 +836,22 @@ mod tests {
         levels.level.extend(lv);
         levels.wet.extend(wt);
         let bytes = encode_water_levels(&levels, 5).expect("codes");
-        assert_eq!(decode_water_levels(&bytes, L1), Some((5, levels.clone())));
+        // The coded level plane is filled (`filled`), so the reader names a level by the share: the finest level's where
+        // the share is full, a coarse copy's where its majority is water (`level_where_half`, the class rule's).
+        let mut read = levels.clone();
+        for (k, (l, w)) in read.level.iter_mut().zip(&read.wet).enumerate() {
+            if k == 0 {
+                level_where_full(l, w);
+            } else {
+                level_where_half(l, w);
+            }
+        }
+        // The coarsest cell is a quarter lake: its level is not named; the fourth level's half-lake box keeps it.
+        assert_eq!(
+            (read.level[n as usize][0], read.level[n as usize - 1][0]),
+            (MISSING, 100)
+        );
+        assert_eq!(decode_water_levels(&bytes, L1), Some((5, read.clone())));
         assert_eq!(
             decode_levels(&bytes, L1),
             None,
@@ -826,9 +860,9 @@ mod tests {
         let range = water_range_record(&bytes, 3, n + 1).expect("a range");
         let (ts, lo, part) = decode_water_range(&range, L1).expect("decodes");
         assert_eq!((ts, lo), (5, 3));
-        assert_eq!(part.heights[..], levels.heights[3..]);
-        assert_eq!(part.level[..], levels.level[3..]);
-        assert_eq!(part.wet[..], levels.wet[3..]);
+        assert_eq!(part.heights[..], read.heights[3..]);
+        assert_eq!(part.level[..], read.level[3..]);
+        assert_eq!(part.wet[..], read.wet[3..]);
         assert_eq!(water_range_record(&bytes, 4, 4), None);
         assert_eq!(decode_water_range(&bytes, L1), None);
     }

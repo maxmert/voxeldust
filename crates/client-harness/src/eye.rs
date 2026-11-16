@@ -162,45 +162,8 @@ impl Display {
 pub const SR_PER_ARCMIN2: f64 =
     (std::f64::consts::PI / 10_800.0) * (std::f64::consts::PI / 10_800.0);
 
-/// ★ RICCÒ'S CONSTANT in steradians on a field of `field` cd/m² (Crumey 2014, equations 25 and 28, the
-/// whole range of Blackwell's fields): under Riccò's area the threshold contrast is `R / A`.
-#[must_use]
-pub fn ricco_sr(field: f64) -> f64 {
-    let (a1, a2, a3, a4, a5) = (5.949e-8, -2.389e-7, 2.459e-7, 4.120e-4, -4.225e-4);
-    let s = field.powf(-0.25);
-    let r = (a1 * s * s + a2 * s + a3).sqrt() + a4 * s + a5;
-    r * r
-}
-
-/// ★ THE WEBER CONTRAST of a large patch on a field of `field` cd/m² (Crumey 2014, equations 39 and
-/// 40): the threshold the contrast falls to as the area grows.
-#[must_use]
-pub fn weber_contrast(field: f64) -> f64 {
-    let (b1, b2, b3, b4, b5) = (9.606e-6, -4.112e-5, 5.019e-5, 4.837e-3, -4.884e-3);
-    let s = field.powf(-0.25);
-    (b1 * s * s + b2 * s + b3).sqrt() + b4 * s + b5
-}
-
-/// THE JOINING EXPONENT on a field of `field` cd/m² (Crumey 2014, equations 42 to 44): day, twilight,
-/// night.
-#[must_use]
-pub fn joining_exponent(field: f64) -> f64 {
-    if field >= 3.40 {
-        1.146 - 0.0885 * field.log10()
-    } else if field >= 0.193 {
-        0.8861 + 0.4 * field.log10()
-    } else {
-        0.6
-    }
-}
-
-/// ★ THE EYE'S THRESHOLD CONTRAST for a patch of `area_sr` steradians on a field of `field` cd/m²
-/// (Crumey 2014, equation 41): the contrast that Blackwell's observers saw half of the time.
-#[must_use]
-pub fn threshold_contrast(area_sr: f64, field: f64) -> f64 {
-    let q = joining_exponent(field);
-    ((ricco_sr(field) / area_sr).powf(q) + weber_contrast(field).powf(q)).powf(1.0 / q)
-}
+/// ★ THE THRESHOLD LAW (Crumey 2014), one copy in `vd_client::eye_law`: the gates and the drawing read the same.
+pub use vd_client::eye_law::{joining_exponent, ricco_sr, threshold_contrast, weber_contrast};
 
 /// ★ THE SEAT: a pixel's side in arcminutes of the eye when the picture's vertical field `fov_y`
 /// (radians) fills the same angle on the eye over its `rows`.

@@ -125,6 +125,7 @@ fn flow(
         Gf::from_f64(JOINT_N),
         Gf::from_f64(TAN_REPOSE),
     );
+    let read_back_k = super::refine::hillslope_bench() & super::refine::HILLSLOPE_READ_BACK_K != 0;
     let mut samples: Vec<Vec<Gf>> = vec![Vec::new(); d.nodes.len()];
     for c in 0..h.len() {
         let r = t.recv[c];
@@ -133,7 +134,15 @@ fn flow(
         }
         let s = (h[c] - h[r as usize]) / t.link[c];
         if s > Gf::ZERO && s < tan && q[c] > Gf::ZERO {
-            samples[d.pnode[c] as usize].push(k * q[c] * s.powf_fine(n));
+            // ★ THE HILLSLOPE BENCH (B253): the link's own bed erodibility read back with it — the rate the 128 m form was
+            // solved with — so the 16 m form's division by its point's erodibility counts it once.
+            let bed = if read_back_k {
+                d.beds
+                    .erodibility_at(h[c], d.node_province[d.pnode[c] as usize])
+            } else {
+                Gf::ONE
+            };
+            samples[d.pnode[c] as usize].push(k * bed * q[c] * s.powf_fine(n));
         }
     }
     let overall =

@@ -298,6 +298,10 @@ impl PointsPipeline {
         if key.air {
             shader_defs.push("AIR".into());
         }
+        // The history's tone weight, as the reconstruction wrote it (`reconstruction.rs`: on an HDR view).
+        if key.format == TextureFormat::Rgba16Float {
+            shader_defs.push("TONEMAP".into());
+        }
         let format = key.format;
         RenderPipelineDescriptor {
             label: Some(format!("vd_points_{entry}").into()),

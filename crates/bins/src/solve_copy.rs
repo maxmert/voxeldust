@@ -123,6 +123,10 @@ impl CoverBases {
 struct Spikes {
     on: bool,
     z: Vec<i32>,
+    /// ★ THE STAGES' CLOCK (`VD_BENCH_TIMES`, ruling B253: every calculation on all cores, so first find where the time
+    /// goes): the wall time from the last stage's reading to this one's, summed by stage name; the spikes' own scan is
+    /// left out.
+    clock: Option<(std::time::Instant, Vec<(&'static str, f64)>)>,
 }
 
 impl Spikes {
@@ -131,10 +135,38 @@ impl Spikes {
         Spikes {
             on,
             z: if on { z.to_vec() } else { Vec::new() },
+            clock: std::env::var("VD_BENCH_TIMES")
+                .is_ok()
+                .then(|| (std::time::Instant::now(), Vec::new())),
         }
     }
 
-    fn see(&mut self, pass: usize, stage: &str, state: &MacroSolve) {
+    /// The stages' sums so far, in the order each stage first ran: `name s`.
+    fn stage_times(&self) -> String {
+        self.clock.as_ref().map_or_else(String::new, |(_, stages)| {
+            stages
+                .iter()
+                .map(|(name, s)| format!("{name} {s:.0} s"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+    }
+
+    fn see(&mut self, pass: usize, stage: &'static str, state: &MacroSolve) {
+        if let Some((since, stages)) = self.clock.as_mut() {
+            let s = since.elapsed().as_secs_f64();
+            match stages.iter_mut().find(|(name, _)| *name == stage) {
+                Some((_, sum)) => *sum += s,
+                None => stages.push((stage, s)),
+            }
+        }
+        self.scan(pass, stage, state);
+        if let Some((since, _)) = self.clock.as_mut() {
+            *since = std::time::Instant::now();
+        }
+    }
+
+    fn scan(&mut self, pass: usize, stage: &str, state: &MacroSolve) {
         if !self.on {
             return;
         }
@@ -2270,6 +2302,9 @@ struct Shelf {
     fan_workers: Vec<FanScratch>,
     fan_nbrs: Option<std::sync::Arc<Vec<[u32; 8]>>>,
     fan_dirs: Option<std::sync::Arc<Vec<[vd_recipe::Gi; 3]>>>,
+    /// ★ THE FANS' CLOCK (`VD_BENCH_TIMES`, ruling B253: every calculation on all cores): the fans' wall time summed over the
+    /// passes, and of it the laying thread's time waiting for a plan and planning a stale fan again ([`FanClock`]).
+    fan_clock: FanClock,
     /// ★ The storm waves ([`ACCOMMODATION_SHELF_WAVES`]): each block's sixteen seasons' height and period (m, s), read at
     /// each climate call, and the body's gravity (m/s²); `None` while the law is off or no climate was read.
     waves: Option<Vec<[(f32, f32); 16]>>,
@@ -2365,6 +2400,7 @@ impl Shelf {
             staged: Vec::new(),
             scratch: None,
             fan_workers: Vec::new(),
+            fan_clock: FanClock::default(),
             fan_nbrs: None,
             fan_dirs: None,
             waves: None,
@@ -3027,7 +3063,8 @@ impl Shelf {
                     }))
                 })
                 .clone();
-            let (laid, replanned) = lay_fans(
+            let started = std::time::Instant::now();
+            let (laid, replanned, clock) = lay_fans(
                 &mut zn,
                 &state.lattice,
                 &state.area,
@@ -3038,6 +3075,12 @@ impl Shelf {
                 Some(nbrs),
                 Some(dirs),
                 threads,
+            );
+            self.fan_clock.add(
+                started.elapsed().as_secs_f64(),
+                clock,
+                fans.len(),
+                replanned,
             );
             if std::env::var_os("VD_BENCH_SPIKES").is_some() {
                 eprintln!(
@@ -3785,8 +3828,9 @@ fn lay_fans(
     nbrs: Option<std::sync::Arc<Vec<[u32; 8]>>>,
     dirs: Option<std::sync::Arc<Vec<[vd_recipe::Gi; 3]>>>,
     threads: usize,
-) -> (Vec<(f64, f64, f64)>, u64) {
+) -> (Vec<(f64, f64, f64)>, u64, FanClock) {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut clock = FanClock::default();
     let steps = f64::from(Z_STEPS_PER_M);
     let n = lattice.node_count();
     let threads = threads.max(1);
@@ -3867,14 +3911,17 @@ fn lay_fans(
             let mut early: Vec<Option<(FanPlan, Vec<u32>, usize)>> =
                 (0..fans.len()).map(|_| None).collect();
             for (k, &(volume, mouth, slope, _, _)) in fans.iter().enumerate() {
+                let waited = std::time::Instant::now();
                 while early[k].is_none() {
                     let (j, plan, read, seen) = rx.recv().expect("every fan is planned");
                     early[j] = Some((plan, read, seen));
                 }
                 let (plan, read, seen) = early[k].take().expect("this fan's plan");
+                clock.wait_s += waited.elapsed().as_secs_f64();
                 let plan = if fan_stale(&read, seen, &written, lattice, nbrs.as_deref()) {
                     replanned += 1;
-                    fan_plan(
+                    let again = std::time::Instant::now();
+                    let plan = fan_plan(
                         &ground,
                         lattice,
                         area,
@@ -3884,7 +3931,9 @@ fn lay_fans(
                         sea,
                         scratch,
                         None,
-                    )
+                    );
+                    clock.replan_s += again.elapsed().as_secs_f64();
+                    plan
                 } else {
                     plan
                 };
@@ -3897,7 +3946,36 @@ fn lay_fans(
     for (d, cell) in z.iter_mut().zip(&ground) {
         *d = cell.load(Ordering::Relaxed);
     }
-    (out, replanned)
+    (out, replanned, clock)
+}
+
+/// ★ THE FANS' CLOCK (`VD_BENCH_TIMES`; ruling B253): where [`lay_fans`]'s wall time goes — the laying thread waiting for the
+/// next fan's plan (the planners behind it) and planning a stale fan again (one thread while the planners wait at their
+/// lead); the rest is laying. Summed over the passes with the fans' count and the plans made again.
+#[derive(Clone, Copy, Debug, Default)]
+struct FanClock {
+    all_s: f64,
+    wait_s: f64,
+    replan_s: f64,
+    fans: u64,
+    replanned: u64,
+}
+
+impl FanClock {
+    fn add(&mut self, all_s: f64, pass: FanClock, fans: usize, replanned: u64) {
+        self.all_s += all_s;
+        self.wait_s += pass.wait_s;
+        self.replan_s += pass.replan_s;
+        self.fans += fans as u64;
+        self.replanned += replanned;
+    }
+
+    fn reading(&self) -> String {
+        format!(
+            "the fans {:.0} s ({} fans, {} planned again): waiting for a plan {:.0} s, planning again {:.0} s",
+            self.all_s, self.fans, self.replanned, self.wait_s, self.replan_s
+        )
+    }
 }
 
 /// Whether a fan's plan, made after `seen` fans were laid, must be planned again: a fan laid after them (`written`: each
@@ -5523,6 +5601,13 @@ fn solve_copy_inner(
                 times_s[3],
                 times_s[4]
             );
+            eprintln!(
+                "STAGES pass {pass}/{passes} (each the wall time up to its reading): {}",
+                spikes.stage_times()
+            );
+            if let Some(sh) = shelf.as_ref() {
+                eprintln!("FANS pass {pass}/{passes}: {}", sh.fan_clock.reading());
+            }
         }
         if ledger_on {
             (entry.relief_p50_m, entry.plains_pct) =
@@ -6166,7 +6251,7 @@ mod tests {
         let lay = |threads: usize, nbrs: Option<std::sync::Arc<Vec<[u32; 8]>>>, dirs: Dirs| {
             let mut z = ground.clone();
             let (mut s, mut w) = (FanScratch::of(n), Vec::new());
-            let (laid, again) = lay_fans(
+            let (laid, again, _) = lay_fans(
                 &mut z, &lattice, &area, &fans, 0.0, &mut s, &mut w, nbrs, dirs, threads,
             );
             let bits: Vec<[u64; 3]> = laid

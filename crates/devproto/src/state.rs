@@ -499,6 +499,7 @@ pub(crate) mod tests {
                 rough_builds: 6,
                 rough_upgrades: 5,
                 rough_resident: 1,
+                coarse_per_rung: vec![(6, 2)],
                 chunks_hidden: 0,
                 lattice_edge: 1216,
                 eyes: vec![("Planet(7)".to_owned(), 3.4)],
@@ -864,6 +865,10 @@ pub struct DevTerrainStamp {
     pub rough_upgrades: u64,
     #[serde(default)]
     pub rough_resident: u64,
+    /// ★ THE RESIDENT CHUNKS BUILT ON THE 128 m GROUND UNDER THE 16 m LEVEL (ruling B95) by rung — a 16 m tile they read had not
+    /// landed; the lake's walls between rungs 5 and 6 (DEFERRED's player-view defects (c)) read against it.
+    #[serde(default)]
+    pub coarse_per_rung: Vec<(u8, u64)>,
     /// ★ THE DRAWN CHUNKS LEFT OUT OF THE PICTURE (ruling B89): held, but hidden by the nearer ground from the eye and the
     /// eye ahead.
     #[serde(default)]

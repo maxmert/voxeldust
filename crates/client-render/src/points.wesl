@@ -23,7 +23,7 @@
 // out; it never flickers in and out with the jitter.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import vd_client_render::star_law::{StarSkyUniform, one_pixel_world_m, star_amplitude, star_crop_px, star_profile};
+import vd_client_render::star_law::{StarSkyUniform, one_pixel_world_m, star_amplitude, star_crop_px, star_profile, star_seen_share};
 @if(AIR) import bevy_pbr::atmosphere::bindings::{view, atmosphere};
 @if(AIR) import bevy_pbr::atmosphere::functions::{get_view_position, get_eye_position, sample_sun_radiance, sample_transmittance_lut, below_transmittance};
 
@@ -65,6 +65,30 @@ fn air_transmittance(ray_ws: vec3<f32>) -> vec3<f32> {
 // The sky share at a display pixel.
 fn sky_share(pixel: vec2<f32>) -> f32 {
     return textureLoad(history_tex, vec2<i32>(pixel), 0).a;
+}
+
+// The reconstruction's tone weight undone (`reconstruction.wesl`'s `reverse_tonemap`: its history holds `c / (max + 1)`
+// on an HDR view), so the history's colour reads as the exposed picture's light.
+fn history_light(c: vec3<f32>) -> vec3<f32> {
+    @if(TONEMAP)
+    return c / max(1.0 - max(c.r, max(c.g, c.b)), 1.0e-4);
+    @if(!TONEMAP)
+    return c;
+}
+
+// ★ THE TRUE LIGHT BEHIND A STAR, cd/m² (ruling B253): the exposed picture's luminance (Rec. 709's Y of the linear
+// light) at the star's own display pixel, read from the reconstruction's new history (the stars and the sun's disc are
+// not in it), times the true luminance of one unit. A star off the picture or behind the eye reads nothing.
+fn light_behind(clip: vec4<f32>) -> f32 {
+    if (clip.w <= 0.0) {
+        return 0.0;
+    }
+    let size = vec2<f32>(textureDimensions(history_tex));
+    let ndc = clip.xy / clip.w;
+    let at = vec2<f32>((ndc.x * 0.5 + 0.5) * size.x, (0.5 - ndc.y * 0.5) * size.y);
+    let pixel = vec2<i32>(clamp(at, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    let light = history_light(max(textureLoad(history_tex, pixel, 0).rgb, vec3<f32>(0.0)));
+    return dot(light, vec3<f32>(0.2126, 0.7152, 0.0722)) * star.sky_cd_m2_per_value;
 }
 
 // ★ THE SUN'S DISC, over the whole display picture: the air's own disc law (`sample_sun_radiance`: its angular
@@ -140,7 +164,11 @@ fn star_vertex(in: StarIn) -> StarOut {
     let dist_m = length(view_pos.xyz);
     let dir = normalize(view_pos.xyz);
     let placed = dir * star.sky_radius_m;
-    let amplitude = star_amplitude(star, in.base_radius_m, dist_m);
+    // ★ BY DAY THE STARS GO (ruling B253): the law's amplitude times the eye's share behind the star — one under a
+    // dark sky, so the night's look is unchanged; the crop and the cull read the dimmed amplitude, so a star the sky
+    // hides collapses its quad (the cull pass keeps a superset: it does not read the sky).
+    let amplitude = star_amplitude(star, in.base_radius_m, dist_m)
+        * star_seen_share(star, light_behind(points.clip_from_view * vec4<f32>(placed, 1.0)));
     let crop_px = star_crop_px(star, amplitude);
     // Grown by half a pixel, so every pixel with a covered sample is drawn; a culled star stays collapsed.
     let grown_px = select(0.0, crop_px + GROWTH_PX, crop_px > 0.0);

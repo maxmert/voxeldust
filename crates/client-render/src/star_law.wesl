@@ -31,6 +31,13 @@ struct StarSkyUniform {
     core_sigma_px: f32,
     min_crop_px: f32,
     cull_level: f32,
+    // ★ THE EYE'S THRESHOLD FOR A POINT OF LIGHT (ruling B253; Tier-A `vd_client::eye_law`): Riccò's constant's
+    // coefficients a1..a4 and a5 (Crumey 2014), the natural night sky's luminance (cd/m²), and the true luminance of
+    // one unit of the exposed picture (cd/m²; nought with no sun: every star as under a dark sky).
+    ricco_a: vec4<f32>,
+    ricco_a5: f32,
+    natural_sky_cd_m2: f32,
+    sky_cd_m2_per_value: f32,
 };
 
 // THE WORLD SIZE OF ONE PIXEL at a view distance — a transliteration of Tier-A's `one_pixel_world_m`.
@@ -84,4 +91,22 @@ fn star_profile(star: StarSkyUniform, r_px: f32) -> f32 {
     let core = exp(-0.5 * (r_px * r_px) / (star.core_sigma_px * star.core_sigma_px));
     let halo = exp(-0.5 * (r_px * r_px) / (star.halo_sigma_px * star.halo_sigma_px));
     return core + star.halo_weight * halo;
+}
+
+// ★ THE THRESHOLD OF A POINT OF LIGHT, lux, on a field of `field_cd_m2` (Crumey 2014: Riccò's `R` times the field) —
+// a transliteration of `vd_client::eye_law::point_threshold_lux`. The root's argument never falls under nought (the
+// quadratic's discriminant is negative).
+fn point_threshold_lux(star: StarSkyUniform, field_cd_m2: f32) -> f32 {
+    let s = pow(field_cd_m2, -0.25);
+    let a = star.ricco_a;
+    let r = sqrt(a.x * s * s + a.y * s + a.z) + a.w * s + star.ricco_a5;
+    return r * r * field_cd_m2;
+}
+
+// ★ THE STARS' SHARE behind `sky_cd_m2` of true light (ruling B253) — `vd_client::eye_law::star_seen_share`: the eye's
+// point threshold under the natural night sky over its threshold under that sky plus the light behind the star. One
+// under a dark sky; a ten-thousandth on a day sky, where only a Venus-bright point stays over the cull.
+fn star_seen_share(star: StarSkyUniform, sky_cd_m2: f32) -> f32 {
+    let n = star.natural_sky_cd_m2;
+    return point_threshold_lux(star, n) / point_threshold_lux(star, n + max(sky_cd_m2, 0.0));
 }

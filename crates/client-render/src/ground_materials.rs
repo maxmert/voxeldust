@@ -48,7 +48,8 @@ const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// tinted; 8192 the relief's height painted (grey a half, ten times the metres, red over and blue under); 16384 THE RELIEF'S
 /// CAST BLINKS (its nodes out of the shadow map alone, rung 0's sink kept there, four seconds out and four in); 32768 THE
 /// TEXTURES' OWN SHADOW BLINKS (B187, four seconds out, four in); 65536 that shadow painted as a grey; 524288 each class
-/// painted by its kind (the cover's kind a false colour, `ladder_fade.wesl`'s `kind_paint`); and 128 THE
+/// painted by its kind (the cover's kind a false colour, `ladder_fade.wesl`'s `kind_paint`); 1048576 no rock by the pixel's own
+/// slope (the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`); and 128 THE
 /// BLINK — the textured ground on for four seconds and off for four, so its price is read inside one login: MEASURED
 /// (2026-11-03) the pass times fall for about a minute after a login while the ground is thinned (B127), so readings are
 /// taken after it settles and folded on the period, never split by their thirds.

@@ -59,6 +59,10 @@ pub enum Mode {
     /// Today's classes — BIOME1 at each node's own row (its byte's height, today's α), no spread — read through this module
     /// so the floor switch can draw their forest floors: the per-node control of the floor's look.
     Node,
+    /// ★ THE BLOTCHES' LAYOUT (DEFERRED's player-view defects (f), ruling B253; `VD_BENCH_ECOTONE=placed`): today's plants
+    /// and each node's own bare-rock amount (its exposure, the node laws'), PLACED on its 16 m cells by the steady soil law's
+    /// rank ([`Field::placed`]) in place of one flat share over the node.
+    Placed,
 }
 
 /// The run's variant ([`ECOTONE_ENV`]).
@@ -72,6 +76,7 @@ pub fn mode() -> Mode {
             Ok("spread-today-alpha") => Mode::SpreadTodayAlpha,
             Ok("soil") => Mode::SoilOnly,
             Ok("node") => Mode::Node,
+            Ok("placed") => Mode::Placed,
             _ => Mode::Off,
         },
     )
@@ -87,6 +92,22 @@ pub fn soil_on() -> bool {
         mode() == Mode::SoilOnly
             || std::env::var("VD_BENCH_ECOTONE_SOIL").is_ok_and(|v| v.trim() == "1")
     })
+}
+
+/// ★ THE BLOTCHES' BENCH ([`Mode::Placed`]): the texel's bare rock is its nodes' amount placed by the soil law's rank.
+#[must_use]
+pub fn placing() -> bool {
+    mode() == Mode::Placed
+}
+
+/// ★ THE SLOPE'S ROCK BY THE SOIL LAW (`VD_BENCH_SOIL_ROCK=1`, with [`Mode::Placed`]; the blotch note's option (a)): the shader
+/// draws no rock by the pixel's own slope (`VD_SURFACE_PARTS_OFF` bit 1048576 with it), and each node's bare cells are the
+/// soil law's own (no steady soil: past the creep's critical slope, or sharply convex) together with its exposure placed by
+/// the potential's rank — one threshold a node, the higher of the two.
+#[must_use]
+pub fn soil_rock() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_BENCH_SOIL_ROCK").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// ★ THE FOREST FLOOR'S SWITCH (`VD_BENCH_ECOTONE_FLOOR=1`, with a variant on): where the outcome is a forest, its ground is
@@ -173,6 +194,43 @@ struct Store {
     points: BTreeMap<u32, Forms>,
     planes: BTreeMap<(u8, TileKey), Option<Arc<Vec<f32>>>>,
     order: VecDeque<(u8, TileKey)>,
+    /// The 16 m tiles' ranks ([`Rank`]) and their order, held to [`KEPT_RANKS`]; each node's placing threshold.
+    ranks: BTreeMap<TileKey, Arc<Rank>>,
+    rank_order: VecDeque<TileKey>,
+    thresholds: BTreeMap<TileKey, f32>,
+}
+
+/// The 16 m tiles' ranks kept (about 3 MB each).
+const KEPT_RANKS: usize = 32;
+
+/// ★ ONE 16 m TILE'S CELLS AS THE PLACING READS THEM (the steady soil law, `vd_terrain::soil::tile_ground`): each cell's soil
+/// potential (`NaN` where its soil's window is not whole or the cell is all river), its hillslope's share (the river's ground
+/// is never the hillslope's rock) and its ground off the slope's own rock, `1 − (S/S_c)²` held to `[0, 1]` (the shader's
+/// `slope_rock`, which the placed rock joins as the node's exposure does: `slope + (1 − slope)·placed`).
+struct Rank {
+    potential: Vec<f32>,
+    hill: Vec<f32>,
+    off_slope: Vec<f32>,
+}
+
+/// ★ A NODE'S PLACING THRESHOLD: the potential under which its cells' weights `(potential, weight)` reach `want` — the cells
+/// taken lowest potential first (the steep spurs and the sharp crests the law strips first, the hollows last). Bare where
+/// the potential stands under the threshold; minus infinity places nothing, plus infinity every cell.
+///
+/// **Example.** Potentials 3, 1, 2, 4 of weight one each and `want` 2: the cells at 1 and 2 bare, the threshold 3.
+fn threshold(mut cells: Vec<(f32, f32)>, want: f64) -> f32 {
+    if want <= 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut acc = 0.0;
+    for (p, w) in &cells {
+        if acc >= want {
+            return *p;
+        }
+        acc += f64::from(*w);
+    }
+    f32::INFINITY
 }
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
@@ -352,6 +410,8 @@ pub struct Field<'a> {
     points: BTreeMap<u32, Option<Forms>>,
     planes: BTreeMap<(u8, i32, i32), Plane>,
     inputs: BTreeMap<u32, Option<(f64, f64)>>,
+    /// The 16 m tiles' ranks this piece has read ([`Mode::Placed`]).
+    ranks: BTreeMap<(i32, i32), Option<Arc<Rank>>>,
 }
 
 impl<'a> Field<'a> {
@@ -413,6 +473,7 @@ impl<'a> Field<'a> {
             points: BTreeMap::new(),
             planes: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            ranks: BTreeMap::new(),
         })
     }
 
@@ -608,6 +669,193 @@ impl<'a> Field<'a> {
         (held > 0.0).then(|| (z, w / held, bare / held))
     }
 
+    /// The 16 m tile `(tx, ty)` of `face` as the placing reads it; `None` while the tile is not held at its finest level (not
+    /// kept: it is read again when it lands).
+    fn rank(&mut self, book: &FineBook, face: Face, tx: i32, ty: i32) -> Option<Arc<Rank>> {
+        if let Some(r) = self.ranks.get(&(tx, ty)) {
+            return r.clone();
+        }
+        let key = TileKey { face, tx, ty };
+        let kept = store().ranks.get(&key).cloned();
+        let rank = kept.or_else(|| {
+            let ground = vd_terrain::soil::tile_ground(book, key)?;
+            let sc2 =
+                vd_terrain::surface::SOIL_CRITICAL_SLOPE * vd_terrain::surface::SOIL_CRITICAL_SLOPE;
+            let n = ground.len();
+            let mut r = Rank {
+                potential: Vec::with_capacity(n),
+                hill: Vec::with_capacity(n),
+                off_slope: Vec::with_capacity(n),
+            };
+            for g in &ground {
+                let (p, h, a) = match g {
+                    None => (f32::NAN, 0.0, 0.0),
+                    Some(g) => {
+                        let hill = f64::from(RIVER_WHOLE - g.river) / f64::from(RIVER_WHOLE);
+                        match g.soil {
+                            Some(c) => {
+                                let s = c.slope.to_f64();
+                                let off = 1.0 - (s * s / sc2).min(1.0);
+                                (c.potential.to_f64() as f32, hill as f32, off as f32)
+                            }
+                            // All river: no hillslope, its ground off the slope's rock.
+                            None => (f32::NAN, 0.0, 1.0),
+                        }
+                    }
+                };
+                r.potential.push(p);
+                r.hill.push(h);
+                r.off_slope.push(a);
+            }
+            let r = Arc::new(r);
+            let mut s = store();
+            if s.ranks.insert(key, Arc::clone(&r)).is_none() {
+                s.rank_order.push_back(key);
+            }
+            while s.rank_order.len() > KEPT_RANKS {
+                if let Some(old) = s.rank_order.pop_front() {
+                    s.ranks.remove(&old);
+                }
+            }
+            Some(r)
+        });
+        self.ranks.insert((tx, ty), rank.clone());
+        rank
+    }
+
+    /// ★ NODE `node`'s PLACING THRESHOLD for its exposure `e`, from its own 16 m tile (one tile is one node), its edge ring
+    /// left out so the threshold never waits on a neighbour: the potential under which its hillslope's cells, weighted by
+    /// their ground off the slope's own rock, hold `e` of all its cells' ground off that rock — so the node's rock beyond
+    /// the slope's is its exposure's, as the flat share drew it (the river's ground takes none; where the hillslope cannot
+    /// hold the amount, all of it is bare). `None` where the node lies on another face or its tile is not held.
+    fn node_threshold(&mut self, book: &FineBook, face: Face, node: u32, e: f64) -> Option<f32> {
+        let (f, i, j) = self.lattice.split(node);
+        if f != face {
+            return None;
+        }
+        let key = TileKey { face, tx: i, ty: j };
+        if let Some(&t) = store().thresholds.get(&key) {
+            return Some(t);
+        }
+        let rank = self.rank(book, face, i, j)?;
+        let side = book.side();
+        let (mut cells, mut all) = (Vec::with_capacity(side * side), 0.0);
+        // Under the soil's own rock no slope's rock is drawn, so the exposure is placed over the whole ground.
+        let soil = soil_rock();
+        for y in 1..side - 1 {
+            for x in 1..side - 1 {
+                let c = y * side + x;
+                let a = if soil {
+                    1.0
+                } else {
+                    f64::from(rank.off_slope[c])
+                };
+                all += a;
+                let p = rank.potential[c];
+                if !p.is_nan() {
+                    cells.push((p, rank.hill[c] * a as f32));
+                }
+            }
+        }
+        let t = threshold(cells, e.clamp(0.0, 1.0) * all);
+        // The soil law's own bare cells (a potential at or under nought) are bare whatever the exposure.
+        let t = if soil { t.max(f32::MIN_POSITIVE) } else { t };
+        store().thresholds.insert(key, t);
+        Some(t)
+    }
+
+    /// ★ A TEXEL'S PLACED BARE ROCK ([`Mode::Placed`]): the texel centred on `(cu, cv)` of `face` in rung-0 cells, `span`
+    /// wide, at `rung`, its land nodes `nodes` (each with its blend's weight and its exposure). The texel's 16 m cells are
+    /// sampled as the soil switch samples them (4–8 points a side, each the four cells about it, bilinear); under each
+    /// node's threshold a sample's cells are bare by their hillslope's share; the texel's share is the nodes' blended by
+    /// their weights (so no border follows the 8 km lattice), a node whose threshold is not known taking its own exposure.
+    /// `None` past the 16 m level's rungs or where half the samples find no held cell: today's flat share.
+    pub fn placed(
+        &mut self,
+        face: Face,
+        rung: u8,
+        (cu, cv): (f64, f64),
+        span: f64,
+        nodes: &[(f64, u32, f64)],
+    ) -> Option<f64> {
+        let l2 = vd_terrain::fine::level::FineLevel::L2;
+        let total: f64 = nodes.iter().map(|n| n.0).sum();
+        if rung > l2.top_rung() || total <= 0.0 {
+            return None;
+        }
+        let artifact = self.artifact;
+        let book: &FineBook = artifact.finer()?;
+        let limits: Vec<Option<f32>> = nodes
+            .iter()
+            .map(|&(_, n, e)| self.node_threshold(book, face, n, e))
+            .collect();
+        let cell = f64::from(1u32 << book.level().rung());
+        let (u, v, sp) = (cu / cell, cv / cell, span / cell);
+        let points = (sp.ceil() as usize).clamp(4, 8);
+        let n = i64::from(book.edge_cells());
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let mut under = vec![0.0; nodes.len()];
+        let mut held = 0usize;
+        for b in 0..points {
+            'sample: for a in 0..points {
+                let pu = u + sp * ((a as f64 + 0.5) / points as f64 - 0.5) - 0.5;
+                let pv = v + sp * ((b as f64 + 0.5) / points as f64 - 0.5) - 0.5;
+                let (x, y) = (pu.floor() as i64, pv.floor() as i64);
+                let (ax, ay) = (pu - pu.floor(), pv - pv.floor());
+                let mut four = [(0.0f64, f32::NAN, 0.0f32); 4];
+                let mut weight = 0.0;
+                for (k, (dx, dy, wt)) in [
+                    (0, 0, (1.0 - ax) * (1.0 - ay)),
+                    (1, 0, ax * (1.0 - ay)),
+                    (0, 1, (1.0 - ax) * ay),
+                    (1, 1, ax * ay),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let (cx, cy) = (x + dx, y + dy);
+                    if cx < 0 || cy < 0 || cx >= n || cy >= n {
+                        continue 'sample;
+                    }
+                    let Some(r) = self.rank(book, face, (cx >> s) as i32, (cy >> s) as i32) else {
+                        continue 'sample;
+                    };
+                    let c = (((cy & mask) << s) | (cx & mask)) as usize;
+                    // A cell with no soil word (its window not whole) leaves its weight to the others; an all-river cell
+                    // counts, never bare.
+                    if r.potential[c].is_nan() && r.hill[c] > 0.0 {
+                        continue;
+                    }
+                    four[k] = (wt, r.potential[c], r.hill[c]);
+                    weight += wt;
+                }
+                if weight <= 0.0 {
+                    continue;
+                }
+                held += 1;
+                for (u, limit) in under.iter_mut().zip(&limits) {
+                    if let Some(t) = limit {
+                        *u += four
+                            .iter()
+                            .filter(|(_, p, _)| *p < *t)
+                            .map(|(wt, _, h)| wt * f64::from(*h))
+                            .sum::<f64>()
+                            / weight;
+                    }
+                }
+            }
+        }
+        if held * 2 < points * points {
+            return None;
+        }
+        let mut share = 0.0;
+        for ((&(w, _, e), limit), u) in nodes.iter().zip(&limits).zip(&under) {
+            share += w * limit.map_or(e, |_| u / held as f64);
+        }
+        Some((share / total).clamp(0.0, 1.0))
+    }
+
     /// ★ A TEXEL'S PLANTS BY LIFE FORM: the texel centred on `(cu, cv)` of `face` in rung-0 cells, `span` wide, at `rung`,
     /// its land nodes `nodes` (each with its blend's weight and its soil, m); `None` where no node answers.
     pub fn texel(
@@ -719,6 +967,26 @@ impl<'a> Field<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nodes_placing_threshold_bares_its_lowest_potentials_to_its_amount() {
+        let cells = vec![(3.0, 1.0), (1.0, 1.0), (2.0, 1.0), (4.0, 1.0)];
+        // Half the ground: the two lowest potentials bare, the threshold the third.
+        assert_eq!(threshold(cells.clone(), 2.0), 3.0);
+        // No amount places nothing; more than the hillslope holds places it all.
+        assert_eq!(threshold(cells.clone(), 0.0), f32::NEG_INFINITY);
+        assert_eq!(threshold(cells.clone(), 4.5), f32::INFINITY);
+        // A cell of no weight (all slope rock) is passed over without spending the amount.
+        let steep = vec![(-32.0, 0.0), (1.0, 1.0), (2.0, 1.0)];
+        assert_eq!(threshold(steep, 1.0), 2.0);
+        // Over many cells the bare weight under the threshold is the amount, to one cell.
+        let many: Vec<(f32, f32)> = (0..1000)
+            .map(|k| (((k * 7919) % 1000) as f32, 1.0))
+            .collect();
+        let t = threshold(many.clone(), 300.0);
+        let bare: f32 = many.iter().filter(|(p, _)| *p < t).map(|(_, w)| w).sum();
+        assert_eq!(bare, 300.0);
+    }
 
     #[test]
     fn the_capacity_axis_inverts_its_columns() {

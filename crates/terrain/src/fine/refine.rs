@@ -623,6 +623,30 @@ pub struct BedLaw {
 /// every tile is today's. (The drawing half is the game's since B247 item 1: `crate::substance::bare_rock`.)
 static STRUCTURE_BENCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// ★ THE HILLSLOPE BENCH (ruling B253; `docs/investigation/2026-11-15/hillslope_creep_research.md`), the 16 m level's
+/// switches, nought the game's solve byte for byte: [`HILLSLOPE_READ_BACK_K`] and [`HILLSLOPE_CREEP`].
+static HILLSLOPE_BENCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// ★ The erodibility counted once: the 16 m level reads the rate back from the drawn 128 m links WITH each link's bed
+/// erodibility (`U = K_lp·k·Q·Sⁿ`, the rate the 128 m form was solved with), so dividing by the 16 m point's own `k` counts
+/// it once (without it the read-back is `U/k₁₂₈` and the 16 m slopes stand `k^(−1/n)` too steep).
+pub const HILLSLOPE_READ_BACK_K: u32 = 1;
+/// ★ The soil creep below the channel head (Roering, Kirchner & Dietrich 1999; Roering, Perron & Kirchner 2007): each 16 m
+/// point takes the gentler of the river law's slope and the creep's steady slope for the node's erosion rate (the rate over
+/// the basement's erodibility, Adams' calibration body) and the area it drains per unit of contour, under Roering's critical
+/// gradient — the channel head where the two cross. Oregon's calibration ([`crate::soil`], B227).
+pub const HILLSLOPE_CREEP: u32 = 2;
+
+/// Set the hillslope bench's switches ([`HILLSLOPE_BENCH`]).
+pub fn set_hillslope_bench(bits: u32) {
+    HILLSLOPE_BENCH.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The hillslope bench's switches ([`HILLSLOPE_BENCH`]).
+#[must_use]
+pub fn hillslope_bench() -> u32 {
+    HILLSLOPE_BENCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Set the structure interim's bench switch ([`STRUCTURE_BENCH`]).
 pub fn set_structure_bench(on: bool) {
     STRUCTURE_BENCH.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -995,6 +1019,15 @@ pub(crate) fn steady(
                     .map(|c| law.cycle_hold(h[c], provinces[c], relief[c]))
                     .collect()
             });
+    // ★ THE HILLSLOPE BENCH's creep (B253): the soil law of the project's one soil body, read only on the beds path.
+    let creep = (beds.is_some() && hillslope_bench() & HILLSLOPE_CREEP != 0).then_some(SoilLaw {
+        kh_m2_yr: crate::soil::CREEP_KAPPA_M2_YR,
+        rock_over_soil: crate::soil::ROCK_OVER_SOIL,
+    });
+    let creep_sc = Gf::from_f64(crate::soil::CREEP_CRITICAL_SLOPE);
+    let basement_k = Gf::from_i64(i64::from(
+        crate::strata::Province::CrystallineBasement.erodibility_q8(),
+    )) / Gf::from_i64(256);
     let mut passes = 0usize;
     let mut on_soil = 0usize;
     // The bench's drainage rebuild (the game's: every pass) and its readings' memory.
@@ -1047,7 +1080,7 @@ pub(crate) fn steady(
         let before: Option<Vec<Gf>> = bench.as_ref().map(|_| h.clone());
         let mut at_cap = 0usize;
         // ★ THE CLIFF LAW (bench, B192): each point's bound by its hillslope's height on the last pass's heights.
-        let per_width: Option<Vec<Gf>> = soil.map(|_| {
+        let per_width: Option<Vec<Gf>> = soil.or(creep.as_ref()).map(|_| {
             accumulate(t, &s.geom.area)
                 .iter()
                 .zip(&s.geom.area)
@@ -1071,7 +1104,16 @@ pub(crate) fn steady(
                 }
                 let river = river_slope(s.rate[c] / k, q[c]);
                 at_cap += usize::from(river >= cap);
-                let slope = river.lesser(cap);
+                let mut slope = river.lesser(cap);
+                // ★ THE CREEP BELOW THE CHANNEL HEAD (the hillslope bench, B253): the gentler slope sets the point.
+                if let (Some(law), Some(x)) = (&creep, &per_width) {
+                    let e = s.rate[c] / basement_k;
+                    let held = soil_slope(law, e, x[c], creep_sc);
+                    if held < slope {
+                        slope = held;
+                        on_soil += 1;
+                    }
+                }
                 let mut full = h[r as usize] + slope * t.link[c];
                 if contact {
                     // The bed at the point's own new height: walked up from the receiver's.

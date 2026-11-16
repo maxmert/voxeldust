@@ -22,6 +22,7 @@ pub mod card_gate;
 pub mod chunks;
 pub mod detail;
 pub mod ecotone;
+pub mod eye_law;
 pub mod far_fold;
 pub mod ground_lattice;
 pub mod input;

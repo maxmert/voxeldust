@@ -309,9 +309,25 @@ fn hex_plane(layer: u32, slot: u32, plane: u32, mean: vec3<f32>, period: f32, at
         occlusion += w.z * t.occlusion;
         height += w.z * t.height;
     }
-    // The height rides in the quantile's slot here, the taps' weighted mean; `ground_layer` maps it through the layer's
-    // distribution.
-    return LayerRead(deviation / sqrt(dot(w, w)), slope, rough, occlusion, height, 1.0);
+    // The height rides in the quantile's slot here; `ground_layer` maps it through the layer's distribution. ★ ITS SPREAD
+    // KEPT (ruling B253), as the colour's: the taps' weighted mean about the layer's mean height, over `√Σw²` — a plain
+    // mean narrowed the heights at every hex border, so a share's picks leaned to the hex centres and the patches stood
+    // on the hex lattice.
+    return LayerRead(deviation / sqrt(dot(w, w)), slope, rough, occlusion, kept_spread(layer, height, w), 1.0);
+}
+
+// ★ A LAYER'S MEAN HEIGHT (its relief words' second; B180): the even mid-height for a layer the import stated no relief
+// for, whose distribution is the straight line.
+fn layer_height_mean(layer: u32) -> f32 {
+    return select(0.5, relief_word(layer, 1u), relief_word(layer, 0u) > 0.0);
+}
+
+// ★ THE HEIGHTS' SPREAD KEPT THROUGH A MIX (ruling B253; Heitz & Neyret 2018's variance-preserving blend, as the colour's):
+// the weighted mean `h` of independent reads, with weights `w` summing to one, moved back to a single read's spread about the
+// layer's mean — `μ + (h − μ)/√Σw²`. One read alone is itself.
+fn kept_spread(layer: u32, h: f32, w: vec3<f32>) -> f32 {
+    let mu = layer_height_mean(layer);
+    return mu + (h - mu) / sqrt(dot(w, w));
 }
 
 // ★ A LAYER'S HEIGHTS' DISTRIBUTION AT ONE MIP (ruling B217; `detail::CDF_VEC4S`): the share of its texels at or under `h`,
@@ -503,7 +519,8 @@ fn ground_layer(layer: u32, slot: u32, local: vec3<f32>, dp: vec3<f32>, dq: vec3
     out.slope = near * slope;
     out.rough = mix(last.x, rough, near);
     out.occlusion = mix(last.y, occlusion, near);
-    out.quantile = height_quantile(layer, lod, height);
+    // (The two planes' heights mixed with their spread kept, as the taps', ruling B253.)
+    out.quantile = height_quantile(layer, lod, kept_spread(layer, height, vec3<f32>(w, 0.0)));
     out.near = near;
     return out;
 }
@@ -1003,7 +1020,9 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
     let words = material_words_near(corner, at, page, bed_slot(world));
-    let rock = slope_rock + (1.0 - slope_rock) * words.exposure;
+    // The bench's switch 1048576 as in the picture's composition (no rock by the pixel's own slope).
+    let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
+    let rock = slope_part + (1.0 - slope_part) * words.exposure;
     let cover = (1.0 - rock) * words.cover_share;
     let kinds = vec2<i32>(kind_layer(words.rock_kind), kind_layer(words.cover_kind));
     // The render pixel at this point's distance: the CPU's (the header's x, the main camera's over the render grid's rows)
@@ -2094,8 +2113,12 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     let words = material_words(corner, place.xy, page, bed_slot(in.world_position.xyz));
     @if(DETAIL_MAP)
     let snow = (1.0 - slope_rock) * place.w;
+    // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
+    // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
-    let rock = slope_rock + (1.0 - slope_rock) * words.exposure * (1.0 - place.w);
+    let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
+    @if(DETAIL_MAP)
+    let rock = slope_part + (1.0 - slope_part) * words.exposure * (1.0 - place.w);
     @if(DETAIL_MAP)
     var ground = words.rock * rock + SNOW_ALBEDO * snow + words.cover * (1.0 - rock - snow);
     // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in

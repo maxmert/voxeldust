@@ -5675,6 +5675,7 @@ pub(crate) fn sync_terrain(
                     rough_builds: counters.rough_builds,
                     rough_upgrades: counters.rough_upgrades,
                     rough_resident: terrain.lane.rough_resident(*realm) as u64,
+                    coarse_per_rung: terrain.lane.coarse_per_rung(*realm),
                     chunks_hidden: terrain.hidden_drawn.values().sum(),
                     lattice_edge,
                     eyes: with_bodies

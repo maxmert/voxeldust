@@ -916,6 +916,15 @@ fn ground_vertex_layout(
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(WATER_SHADER_DEF.into());
                 fragment.shader_defs.push("VERTEX_TANGENTS".into());
+                // ★ NO CONTACT-SHADOW MARCH ON THE SEA (ruling B253): the engine's screen-space march (its interim length
+                // and thickness, `relief.rs`) starts from the sheet's REST place while the depth it marches through holds
+                // the waves' moved surface, so it hit wherever the heave fell in its thickness — sharp-edged dark patches
+                // and, where the rays leave the frustum, a straight band along the picture's edges. The water's light is
+                // its own laws' (the medium law, B109; Cox–Munk's slopes with GGX's shadowing); the star's cascades and
+                // the clouds' shadow still fall on it.
+                fragment.shader_defs.retain(|d| {
+                    !matches!(d, bevy::shader::ShaderDefVal::Bool(name, _) if name == "CONTACT_SHADOWS")
+                });
             }
         }
     }
@@ -982,6 +991,18 @@ pub(crate) struct StarSkyParams {
     core_sigma_px: f32,
     min_crop_px: f32,
     cull_level: f32,
+    /// ★ THE EYE'S THRESHOLD FOR A POINT OF LIGHT (ruling B253): Riccò's constant's five coefficients (Crumey 2014),
+    /// from Tier-A's `vd_client::eye_law::RICCO_COEFFICIENTS` — `a1..a4` here, `a5` below.
+    ricco_a: Vec4,
+    ricco_a5: f32,
+    /// The natural night sky's luminance (cd/m², `vd_client::eye_law::NATURAL_NIGHT_SKY_CD_M2`): the background the
+    /// eye always has and the drawn sky leaves out.
+    natural_sky_cd_m2: f32,
+    /// ★ THE TRUE LUMINANCE OF ONE UNIT OF THE EXPOSED PICTURE, cd/m²: the true sun's illuminance (`eye_law::star_lux`
+    /// of the brightest luminous row at the eye's distance) over π — the sun is drawn at `π / exposure` lux
+    /// (`terrain::sun_lux`) and the picture holds light times the exposure, so a picture value `v` stands for
+    /// `v · E_true / π` of the true sky. Nought with no sun in the window: every star drawn as under a dark sky.
+    sky_cd_m2_per_value: f32,
 }
 
 impl Material for StarSkyMaterial {
@@ -2623,6 +2644,8 @@ fn sync_star_sky(
     mut clouds: Query<(&mut Transform, Option<&mut points::PointsCloud>), With<StarPointMarker>>,
     mut commands: Commands,
     render_measure: Res<measure::RenderMeasure>,
+    // The brightest luminous row's luminosity and distance (the sun the terrain placed), for the stars by day.
+    terrain: Option<Res<terrain::Terrain>>,
 ) {
     // THE TEMPORAL PATH'S T0 (`measure`, `VD_STARS=0`): no star cloud is built — M-4 prices it, and
     // the picture census wants no star on its sky.
@@ -2643,6 +2666,15 @@ fn sync_star_sky(
         _ => f64::from(DEFAULT_SKY_FAR_M),
     };
     let tuning = vd_client::realm_scene::StarTuning::default();
+    // ★ THE STARS BY DAY (ruling B253): the eye's point threshold reads the true light behind each star; the picture's
+    // values become cd/m² through the true sun's illuminance (see `StarSkyParams::sky_cd_m2_per_value`).
+    let ricco = vd_client::eye_law::RICCO_COEFFICIENTS;
+    let sky_cd_m2_per_value = terrain
+        .as_ref()
+        .and_then(|t| t.sun_star)
+        .map_or(0.0, |(luma, distance_m)| {
+            vd_client::eye_law::star_lux(luma, distance_m) / std::f64::consts::PI
+        });
     let params = StarSkyParams {
         min_apparent_radius_px: vd_client_harness::camera::DOT_MIN_APPARENT_RADIUS_PX as f32,
         tan_half_fov: (fov_y * 0.5).tan() as f32,
@@ -2664,6 +2696,15 @@ fn sync_star_sky(
         core_sigma_px: tuning.core_sigma_px as f32,
         min_crop_px: tuning.min_crop_px as f32,
         cull_level: tuning.cull_level as f32,
+        ricco_a: Vec4::new(
+            ricco[0] as f32,
+            ricco[1] as f32,
+            ricco[2] as f32,
+            ricco[3] as f32,
+        ),
+        ricco_a5: ricco[4] as f32,
+        natural_sky_cd_m2: vd_client::eye_law::NATURAL_NIGHT_SKY_CD_M2 as f32,
+        sky_cd_m2_per_value: sky_cd_m2_per_value as f32,
     };
     // ★ REWRITTEN ONLY WHEN A NUMBER CHANGED (2026-09-24, the window's heat): a rewritten material
     // makes the engine re-prepare its uniform and re-queue the star cloud, every frame, for the

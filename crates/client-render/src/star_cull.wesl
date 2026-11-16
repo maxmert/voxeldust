@@ -7,6 +7,9 @@
 // ★ THE SAME ARITHMETIC AS THE VERTEX STAGE (`points.wesl`'s `star_vertex`, step for step): the star's direction at the
 // sky's depth slot, its amplitude and crop by the one law, the square grown by half a pixel, each corner through the
 // unjittered projection. A star kept here draws exactly what it drew; a star dropped here drew nothing on the picture.
+// ONE STEP IS NOT HERE (ruling B253): the vertex stage also dims each star by the eye's share behind it (the sky's
+// light, read from the reconstruction's history); this stage keeps every star the law alone keeps, a superset, so a
+// star the sky hides is kept here and collapses its quad there.
 //
 // MEASURED before (the GPU's record, the walker's stand, the window's path): the points pass's vertex stage 0.8 ms a
 // frame for 600 000 corners, while the display shows a fraction of the sky.

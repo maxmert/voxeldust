@@ -2186,6 +2186,19 @@ pub fn geometry_from_thin(
     let reach_m = sink_m(body, coarser);
     let mut fallbacks = 0u32;
     let mut seam = 0u32;
+    // ★ THE MORPH'S MEASUREMENT TINT (`VD_TERRAIN_MORPH_TINT=1`, DEFERRED's player-view defects (c)): each vertex whose
+    // radial met no parent triangle within the reach is drawn wet (its own water share whole), so a render shows where the
+    // finer surface morphs onto the coarser FIELD instead of the coarser mesh. A run's switch, never a gate's path.
+    let mut missed: Vec<bool> = Vec::with_capacity(mesh.vertices.len());
+    // ★ THE SHORE'S MORPH, A BENCH SWITCH (`VD_TERRAIN_MORPH_LAKE=1`, DEFERRED's player-view defects (c)): the coarser rung's
+    // field, read where a vertex finds no parent triangle within the reach — so a dry vertex standing over the coarser
+    // rung's water morphs onto that water (the parent mesh is built on the top for exactly that), never onto the coarser
+    // ground field tens of metres off it.
+    let lake_morph = morph_lake_on() && coarser != key.rung;
+    let coarser_water = artifact
+        .filter(|_| lake_morph)
+        .zip(body.macro_lattice().as_ref())
+        .and_then(|(a, l)| a.field_at_rung(l, coarser));
     // THE FACE SEAM: a vertex on or past the face's edge (the halo across a seam, or the shared
     // edge itself) reads the coarser FIELD, from both faces alike — the parents are this face's
     // own, and the two faces would read two meshes for one vertex.
@@ -2225,7 +2238,23 @@ pub fn geometry_from_thin(
             // A hit farther than the two surfaces can stand apart is another surface (a cave
             // under this one): the field, then.
             let on_mesh = nearest_parent_hit(&parent_meshes, at_seam, key, *v, dir, len)
-                .filter(|(h, _)| (h - len).abs() <= reach_m);
+                .filter(|(h, _)| (h - len).abs() <= reach_m)
+                .or_else(|| {
+                    if !lake_morph {
+                        return None;
+                    }
+                    let wet = coarser_water.as_deref().is_some_and(|f| {
+                        let (face, a, b) =
+                            vd_terrain::height::rung0_cell_of(body, [dir.x, dir.y, dir.z]);
+                        matches!(
+                            f.fine_water(face, coarser, 0, a, b),
+                            vd_terrain::fine::read::FineWater::Held { level, .. }
+                                if level != vd_terrain::fine::stitch::MISSING
+                        )
+                    });
+                    nearest_parent_hit(&parent_meshes, at_seam, key, *v, dir, len)
+                        .filter(|(h, _)| wet & (*h < len))
+                });
             let hit_shade = on_mesh.map(|(_, s)| s);
             let on_mesh = on_mesh.map(|(h, _)| h);
             // The coarser field, read only where no hit stands: the target then, and the
@@ -2239,6 +2268,7 @@ pub fn geometry_from_thin(
                 |_| len,
             );
             let missing = on_mesh.is_none() & !at_seam;
+            missed.push(missing);
             fallbacks += u32::from(missing & ((field - len).abs() <= reach_m));
             // ★ THE COARSER SHADE AT A FIELD TARGET (2026-09-24; the owner, low over the belt's
             // highland: "the underneath of the first rung is visible when flying"). A vertex that
@@ -2306,10 +2336,15 @@ pub fn geometry_from_thin(
             let target = shades.get(i).copied().flatten().map_or(own, |s| {
                 crate::surface::vertex_rock([s.x as f32, s.y as f32, s.z as f32], *radial)
             });
+            let tint = morph_tint_on() && missed.get(i).copied().unwrap_or(false);
             [
                 own,
                 target,
-                own_water.as_ref().map_or(0, |w| share_of(w[i])),
+                if tint {
+                    u8::MAX
+                } else {
+                    own_water.as_ref().map_or(0, |w| share_of(w[i]))
+                },
                 coarser_field.as_deref().map_or(0, |f| {
                     let (face, a, b) = cells[i];
                     share_of(f.fine_water(face, coarser, 0, a, b))
@@ -2443,7 +2478,12 @@ pub fn geometry_from_thin(
     geometry.sea.bounds = sea_bounds(&geometry.sea, geometry.sink_m, geometry.stand_in_sink_m);
     let drop_m = skirt_drop_m(body, key.rung);
     let ceiling_m = f64::from(SKIRT_CELLS) * f64::from(vd_seed::ladder::cell_m(key.rung));
-    add_skirts(&mut geometry, drop_m, ceiling_m);
+    piece_probe(body, &geometry);
+    if skirts_on() {
+        add_skirts(&mut geometry, drop_m, ceiling_m);
+    } else {
+        geometry.skirt_start = geometry.vertices.len() as u32;
+    }
     geometry.bounds = geometry.measure_bounds();
     Some(geometry)
 }
@@ -3187,6 +3227,113 @@ pub fn skirt_drop_m(body: &BodyDefinition, rung: u8) -> f64 {
     (f64::from(SKIRT_CELLS) * cell).max((sink_m(body, coarser) + cell) * has_coarser)
 }
 
+/// ★ THE PIECES' WATER READOUT (`VD_TERRAIN_PIECE_PROBE=X,Y,Z,R`, a measurement's switch; the lake's walls, DEFERRED's
+/// player-view defects (c)): every piece built whose centre stands within `R` metres (along the surface) of the direction
+/// `X,Y,Z` logs its key, its ground's heights over the sea (least, mean, most), its water points and their levels over the
+/// sea — which rung draws water where, read from the client's own build.
+fn piece_probe(body: &BodyDefinition, g: &ChunkGeometry) {
+    static PROBE: std::sync::OnceLock<Option<(DVec3, f64)>> = std::sync::OnceLock::new();
+    let probe = PROBE.get_or_init(|| {
+        let v: Vec<f64> = std::env::var("VD_TERRAIN_PIECE_PROBE")
+            .ok()?
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        (v.len() == 4).then(|| (DVec3::new(v[0], v[1], v[2]).normalize(), v[3]))
+    });
+    let Some((dir, reach)) = *probe else {
+        return;
+    };
+    let o = DVec3::from_array(g.origin_m);
+    if o.length() <= 0.0 || dir.angle_between(o.normalize()) * body.radius_m() > reach {
+        return;
+    }
+    let sea_r = body.sea_radius_m();
+    let over = |v: &[f32; 3]| {
+        (o + DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]))).length() - sea_r
+    };
+    let ground: Vec<f64> = g.vertices.iter().map(over).collect();
+    let water: Vec<f64> = g.sea.vertices.iter().map(over).collect();
+    let stats = |v: &[f64]| {
+        if v.is_empty() {
+            (0.0, 0.0, 0.0)
+        } else {
+            let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            (lo, v.iter().sum::<f64>() / v.len() as f64, hi)
+        }
+    };
+    // `VD_TERRAIN_PIECE_DUMP=FILE` beside it: every vertex of a probed piece of rungs 4–7 as `rung x y z dx dy dz height`
+    // (the piece's key, the vertex's direction, its height over the sea), appended — to match two rungs' vertices offline.
+    if (4..=7).contains(&g.key.rung)
+        && let Ok(path) = std::env::var("VD_TERRAIN_PIECE_DUMP")
+    {
+        use std::io::Write as _;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let mut out = String::new();
+            for (k, (v, h)) in g.vertices.iter().zip(&ground).enumerate() {
+                let d =
+                    (o + DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]))).normalize();
+                // The vertex's morph metre: its target stands that far along its radial (the coarser rung's surface).
+                let m = g.morph_m.get(k).copied().unwrap_or(0.0);
+                out.push_str(&format!(
+                    "{} {} {} {} {:.9} {:.9} {:.9} {:.2} {:.2}\n",
+                    g.key.rung, g.key.x, g.key.y, g.key.z, d.x, d.y, d.z, h, m
+                ));
+            }
+            let _ = f.write_all(out.as_bytes());
+        }
+    }
+    let (gl, gm, gh) = stats(&ground);
+    let (wl, wm, wh) = stats(&water);
+    eprintln!(
+        "PIECE_PROBE key={:?} rung={} dist_m={:.0} ground={:.1}/{:.1}/{:.1} water_points={} water={:.1}/{:.1}/{:.1} sea_tris={} coarse={} rough={}",
+        g.key,
+        g.key.rung,
+        dir.angle_between(o.normalize()) * body.radius_m(),
+        gl,
+        gm,
+        gh,
+        water.len(),
+        wl,
+        wm,
+        wh,
+        g.sea.triangles.len(),
+        g.coarse,
+        g.rough
+    );
+}
+
+/// ★ THE SHORE'S MORPH's bench switch (`VD_TERRAIN_MORPH_LAKE=1`).
+fn morph_lake_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_TERRAIN_MORPH_LAKE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ THE MORPH'S MEASUREMENT TINT's switch (`VD_TERRAIN_MORPH_TINT=1`).
+fn morph_tint_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_TERRAIN_MORPH_TINT").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ THE SKIRTS' MEASUREMENT SWITCH (`VD_TERRAIN_SKIRTS=0`: no piece hangs a skirt; `=down`: every skirt hangs down, none
+/// up under a roof; the lake's striped wall, DEFERRED's player-view defects (c), drawn each way tells a skirt standing up
+/// from one covering a step between two pieces). A run's switch, never a gate's path.
+fn skirts_switch() -> &'static str {
+    static WAY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WAY.get_or_init(|| {
+        std::env::var("VD_TERRAIN_SKIRTS").map_or_else(|_| String::new(), |v| v.trim().to_owned())
+    })
+}
+
+fn skirts_on() -> bool {
+    skirts_switch() != "0"
+}
+
 /// THE SKIRTS: a strip hanging `drop_m` radially under every boundary edge of the chunk's mesh —
 /// an edge one triangle alone uses, which is where a neighbour's quads meet this chunk's. Two
 /// neighbours state their shared vertices from one set of quanta, but the engine adds each
@@ -3225,12 +3372,16 @@ fn add_skirts(g: &mut ChunkGeometry, drop_m: f64, ceiling_m: f64) {
         // cave's roof, a dug tunnel's ceiling), so it never hangs into open space as a curtain at a
         // chunk's border and cannot pierce a roof thicker than that. MEASURED with the deep drop
         // both ways (`skirt_gap`): ceiling skirts of rungs 2 and 3 rose up to 62 m, through shallow
-        // caves' roofs toward the sky. The side is the edge's own triangle's, read along the radial
-        // at the edge (a wall reads "down").
-        let rise = (pb - pa)
-            .cross(pc - pa)
+        // caves' roofs toward the sky. ★ THE SIDE IS THE SURFACE'S, NOT ONE TRIANGLE'S (ruling B253): read
+        // along the radial at the edge from its two vertices' normals — each the area-weighted sum of
+        // every triangle round it, the sea's included (`smooth_normals` over the whole extracted mesh) —
+        // so the side the ground is solid on decides it (a wall reads "down"). MEASURED before: the
+        // edge's own triangle decided, and at a waterline the top's shore vertex, moved onto the water's
+        // level inside its cell, folds a sliver triangle there; it read "ceiling", and its skirt stood
+        // two cells UP into the air — the rows of flat-topped blocks on every flat coast's horizon.
+        let facing = (at(g.normals[a as usize]) + at(g.normals[b as usize]))
             .dot((o + (pa + pb) * 0.5).normalize());
-        let down = rise >= 0.0;
+        let down = facing >= 0.0 || skirts_switch() == "down";
         let hang = if down { drop_m } else { -ceiling_m };
         // A skirt vertex is its top moved along the radial into that rock; its target moves by the
         // same, so the metre along the radial from the vertex to the target is its top's (step 5).
@@ -4302,6 +4453,16 @@ impl ChunkLane {
     #[must_use]
     pub fn rough_resident(&self, realm: RealmId) -> usize {
         self.rough.iter().filter(|(r, _)| *r == realm).count()
+    }
+
+    /// ★ THE RESIDENT CHUNKS ON THE 128 m GROUND UNDER THE 16 m LEVEL, by rung (the stamp's `coarse_per_rung`).
+    #[must_use]
+    pub fn coarse_per_rung(&self, realm: RealmId) -> Vec<(u8, u64)> {
+        let mut counts: BTreeMap<u8, u64> = BTreeMap::new();
+        for (_, key) in self.coarse.iter().filter(|(r, _)| *r == realm) {
+            *counts.entry(key.rung).or_insert(0) += 1;
+        }
+        counts.into_iter().collect()
     }
 
     /// Whether a resident chunk stands on the rough ground (built while one of its fine tiles had not landed).
@@ -7809,10 +7970,13 @@ mod tests {
     /// ★ A CEILING'S SKIRT HANGS UP INTO THE ROCK (2026-09-24): one triangle whose face turns to the
     /// body's centre — a cave's roof, a tunnel's ceiling — is all boundary; each of its three edges
     /// hangs a skirt OUTWARD from the centre, never down into the open space under it; the same
-    /// triangle wound to face the sky hangs its skirts down.
+    /// triangle wound to face the sky hangs its skirts down. The side is the surface's, read from the
+    /// vertices' normals as the build derives them (`smooth_normals` over the triangles).
     #[test]
     fn a_ceilings_skirt_hangs_up_and_a_grounds_hangs_down() {
         let skirted = |tri: [u32; 3]| -> ChunkGeometry {
+            let vertices = vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let normals = smooth_normals(&vertices, &[tri]);
             let mut g = ChunkGeometry {
                 key: surface_key(&home_planet(), 0, 300, 700),
                 origin_m: [1_000_000.0, 0.0, 0.0],
@@ -7822,8 +7986,8 @@ mod tests {
                 sink_m: 0.0,
                 stand_in_sink_m: 0.0,
                 // A small triangle across the radial +X, a metre on a side.
-                vertices: vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                normals: vec![[1.0, 0.0, 0.0]; 3],
+                vertices,
+                normals,
                 packed_normals: vec![[0, 0]; 3],
                 morph_normals: vec![[0, 0]; 3],
                 surface: vec![[0, 0, 0, 0]; 3],
@@ -7865,6 +8029,55 @@ mod tests {
                 .iter()
                 .all(|v| (v[0] - 2.0).abs() < 1e-3)
         );
+    }
+
+    /// ★ A FOLDED SLIVER AT THE EDGE OF GROUND HANGS DOWN (ruling B253): the shore vertex the top moves onto the water's
+    /// level can fold a sliver triangle facing the body's centre at the ground's edge; the surface round it faces the
+    /// sky, so every skirt hangs down — none stands up into the air (the horizon's rows of blocks).
+    #[test]
+    fn a_folded_sliver_on_the_grounds_edge_hangs_down() {
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.51, 0.51],
+        ];
+        // The ground faces +X (the sky); the sliver (1, 2, 3) faces −X with a fiftieth of its area.
+        let triangles = vec![[0, 1, 2], [1, 2, 3]];
+        let normals = smooth_normals(&vertices, &triangles);
+        let mut g = ChunkGeometry {
+            key: surface_key(&home_planet(), 0, 300, 700),
+            origin_m: [1_000_000.0, 0.0, 0.0],
+            morph_m: vec![0.0; 4],
+            morph_fallbacks: 0,
+            morph_seam: 0,
+            sink_m: 0.0,
+            stand_in_sink_m: 0.0,
+            vertices,
+            normals,
+            packed_normals: vec![[0, 0]; 4],
+            morph_normals: vec![[0, 0]; 4],
+            surface: vec![[0, 0, 0, 0]; 4],
+            heights: vec![0.0; 4],
+            quarters: vec![0; 4],
+            detail_uv: Vec::new(),
+            detail: None,
+            radials: vec![[1.0, 0.0, 0.0]; 4],
+            triangles,
+            bounds: ([0.0; 3], [0.0; 3]),
+            skirt_start: 0,
+            field_level: NO_FIELD,
+            built_on: None,
+            rough: false,
+            coarse: false,
+            sea: SeaSheet::default(),
+            dry: false,
+            far: false,
+            thinned: true,
+        };
+        add_skirts(&mut g, 5.0, 2.0);
+        assert!(g.vertices.len() > 4);
+        assert!(g.vertices[4..].iter().all(|v| (v[0] + 5.0).abs() < 1e-3));
     }
 
     #[test]

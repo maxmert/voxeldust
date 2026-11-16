@@ -168,6 +168,9 @@ struct Ctx {
     geoms: [LevelGeom; 2],
     /// ★ B214's try: every node's mountain share, read once per world version (`asset_forms::shares`), when the try is on.
     form_shares: Option<Vec<f32>>,
+    /// ★ THE ALLUVIAL FILL'S BENCH (ruling B253, `VD_BENCH_FILL`): the bedrock (the bedrock view's rows less each node's
+    /// active fill) and each node's fill, metres — read once per world version from the column file the switch names.
+    fill: Option<(Arc<Artifact>, Arc<Vec<f32>>)>,
 }
 
 impl Ctx {
@@ -252,7 +255,31 @@ fn solve_game(
                 &form,
             )
         }
-        _ => solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, levels),
+        _ => match &ctx.fill {
+            // ★ THE ALLUVIAL FILL'S BENCH (B253): the bedrock solved, the fill laid back over it.
+            Some((bedrock, thickness)) => {
+                let at = |n: u32| {
+                    vd_terrain::Gf::from_f64(f64::from(
+                        thickness.get(n as usize).copied().unwrap_or(0.0),
+                    ))
+                };
+                let fill = vd_terrain::fine::l1::AlluvialFill {
+                    top: &ctx.bed,
+                    thickness_m: &at,
+                    smooth: crate::lowland_fill::smooth_top(),
+                };
+                vd_terrain::fine::l1::solve_l1_fill(
+                    &ctx.body,
+                    &ctx.lattice,
+                    bedrock,
+                    key,
+                    GAME_RULE,
+                    levels,
+                    &fill,
+                )
+            }
+            None => solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, levels),
+        },
     }
 }
 
@@ -264,9 +291,16 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
         Job::Round(lake, level, key, others) => {
             let mut levels = (*others).clone();
             levels.insert(lake, level);
-            // The lakes' spill search stays on the steady solve (B214's try changes only the tiles drawn).
-            let spill = solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels)
-                .and_then(|t| t.spills.iter().find(|&&(l, _)| l == lake).map(|&(_, p)| p));
+            // The lakes' spill search stays on the steady solve (B214's try changes only the tiles drawn) — but under the
+            // alluvial fill's bench on the filled ground the final solve reads (B253: the fill lays rock beside the lakes, so
+            // a spill found on the unfilled ground is not the final raster's, and the lake reopens at every final solve).
+            let solved = if ctx.fill.is_some() {
+                solve_game(ctx, key, &levels)
+            } else {
+                solve_l1_levels(&ctx.body, &ctx.lattice, &ctx.bed, key, GAME_RULE, &levels)
+            };
+            let spill =
+                solved.and_then(|t| t.spills.iter().find(|&&(l, _)| l == lake).map(|&(_, p)| p));
             Answer::Round(lake, level, key, spill)
         }
         Job::Plain(key) => {
@@ -540,6 +574,10 @@ impl FineWork {
         };
         let form_shares = crate::asset_forms::try_forms()
             .map(|_| crate::asset_forms::shares(&lattice, &artifact));
+        let fill = crate::lowland_fill::bench(&lattice, &bed);
+        let has_fill = fill.is_some();
+        // ★ The hillslope bench's switches set in the generator before the first solve on this host (B253).
+        let _ = crate::lowland_fill::hillslope_bench();
         let ctx = Arc::new(Ctx {
             body,
             lattice,
@@ -547,6 +585,7 @@ impl FineWork {
             bed,
             geoms,
             form_shares,
+            fill,
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
@@ -585,8 +624,16 @@ impl FineWork {
             ctx,
             // ★ B214's try keys its own tiles (`crate::asset_forms::salt`; the plain word without the switch).
             inputs: [
-                crate::asset_forms::salt(input_word_of(FineLevel::L1, artifact.digest())),
-                crate::asset_forms::salt(input_word_of(FineLevel::L2, artifact.digest())),
+                crate::lowland_fill::salt(
+                    crate::asset_forms::salt(input_word_of(FineLevel::L1, artifact.digest())),
+                    has_fill,
+                    false,
+                ),
+                crate::lowland_fill::salt(
+                    crate::asset_forms::salt(input_word_of(FineLevel::L2, artifact.digest())),
+                    has_fill,
+                    true,
+                ),
             ],
             head_band,
             state: Arc::new(Mutex::new(State {

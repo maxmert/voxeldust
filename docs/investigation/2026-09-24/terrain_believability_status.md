@@ -4787,3 +4787,150 @@ WATER along the picture's left, right and bottom edges with the floor showing th
 version 1794739897-915c. NEXT by B252's order: law 4 with the storm waves and the graded front (with the fan's cure) on the
 home planet; the drawing-only defects (stars by day, the straight shadow edge, the lake's edge, the horizon blocks, the
 near-water frame, the blending) registered in D-TERRAIN-20, beside the order only on the owner's word.
+- 2026-11-15 (afternoon) — RULING B253 ("Commit please. Fix the issues we found, then proceed with the agreed plan. For any
+calculations use all cores / gpu resources"): committed `0ebbb6b`; B254 the future spaceport's site (`docs/design/owner_places.md`).
+THE DRAWING FIXES, renders at the same poses before/after in today's world (owner's page version 1794746734-0eb6): STARS BY DAY
+CURED (the eye's point threshold behind each star, `vd_client::eye_law`; Crumey 2014, Falchi et al. 2016, Darula et al. 2005;
+the night unchanged); THE HORIZON'S BLOCKS CURED (a skirt's side from the surface's normals, not one folded waterline triangle);
+THE NEAR WATER'S PATCHES CURED (no contact-shadow march on the sea); the heights' spread kept through the hex and plane mixes
+(a fault; the blotches' look barely moved — their layout is the node's flat rock share placed by the scan's pattern, and on
+the mountains the two rock kinds of B218's choice interleaved: options for the owner); THE STRAIGHT SHADOW EDGE not a drawing
+fault (the cloud deck's flat interim top, B163); THE LAKE'S STRIPED WALL open (not the skirt). SPEED MEASURED: a frame 231 ms
+with the clouds against 31 ms without at the same 2 km approach (one session): the clouds' cost a speed defect. THE LOW LAND'S
+TWO CAUSES (D-TERRAIN-20; `docs/investigation/2026-11-15/lowland_fill_research.md`, `hillslope_creep_research.md`): depositional
+plains get no laid ground at the fine levels — THE ALLUVIAL FILL benched (`fine::l1::solve_l1_fill`, the shard's
+`VD_BENCH_FILL`; newland 4 under water 97 → 14 %); eroding low land is steep at 16 m by the erodibility counted twice (a slip
+from B202, ×1.6–4.3 on hard rock), the rock law's cap lifting 35° to ~73° on low relief, and no creep below the channel heads —
+THE CREEP and the read-back cured behind `VD_BENCH_HILLSLOPE=k|creep`; the bench's tiles keyed apart in the store, the
+captures on a fresh tile cache (the player's disk cache keys tiles by world and law version, not by a bench switch). Renders
+of both cures running (the delta world; today's world with the mountains as controls). The solve copy sums each stage's wall
+time (`VD_BENCH_TIMES`): the graded front's run used ~2 of 10 cores. NEXT: the cures' renders for the owner's look; then
+B252's order — law 4 with the storm waves and the graded front on all cores (queued after the renders). THE CURES' FIRST RENDERS (16:20): the
+creep in today's world turns the spaceport's basin into a flat floor with a river, but flattens the mountains' crests and a
+rolling upland (rates ~100× under Earth's), breaks the 16/128 m tie and shows dark rectangles — not adopted; the fill's
+renders failed (its tiles had not arrived) and run again after the whole-planet run, which started at 16:18 on all 10 cores. THE WHOLE-PLANET RUN (B252's
+next step: law 4 with the storm waves + the graded front with the fan's cure) DONE 18:49 in 2 h 31 min (the graded front alone
+10 h 19 min; ~2.9 cores on average; the fans 3 179 s, the sweeps 2 497 s, the climate and budget 2 253 s): within 1 m of the sea
+0.352 → 0.410 %, within 10 m 2.866 → 2.735 %, land 30.5 → 32.4 %, coast on kernel lines 6.1 → 6.5 % (chance 5.0), the highest
+delta apex 2 115 → 775 m (the fan's cure works); `graded_front.md` §10.5b. The alluvial fill's second form (each node's level
+on its own points, laid by the rows' Catmull–Rom: the first form's Gaussian-coupled offsets swung hundreds of metres) benched
+sane (newland 4 a plain at a median 5 m, 6 % wet) and rendering.
+- 2026-11-15 (evening) — THE FILL'S RENDERS FOUND TWO BENCH DEFECTS (B253). Four render sessions stood on the placeholder
+ground: the fourth's first view waited 52 min with the planet's shard finishing NO 128 m tile (raw solves ~5 a minute, nothing
+finished, nothing sent) while it logged ~95 000 lines a minute — lakes 7702325, 7719351, 7692577 … reopened ~1 600 times a
+second. (1) THE BENCH'S BEDROCK CHANGED THE LAKES: the rows lowered by their fill left the water words standing over dry
+nodes beside the lakes, so the fill's solve read lake nodes the shard's lake rounds (on the drawn rows) did not know; every
+plain solve reopened them, the rounds never ran. CURED (`lowland_fill::bedrock_of`): a lake node keeps its lake's own law (no
+fill; the bedrock view already takes its laid rock off, B122), a dry node's water word sinks with its row (every lake keeps its
+nodes); the lakes' passes read the drawn rows under the fill (`cell_row`); the lakes' rounds solve on the filled ground the
+final solve reads. (2) THE FILL OVERFILLED WHERE THE BEDROCK SINKS UNDER THE SEA: the solve holds land whose rows stand under
+the sea's level near the sea (newland 1: rows −86 m, the solved bedrock 37 / 56 / 74 m), and the column's whole fill laid over
+that put the ground at 170 / 216 / 268 m over a 56 m row. CURED: each filled node's volume keeps its drawn row's mean (the 8 km
+world's mass; the column's fill wherever the solved bedrock stands at its rows). THE OFFLINE BENCH AFTER (heights P5/P50/P95 over
+the sea, game → fill): newland 4 −10/−8/−2 m, 97 % under water → 2/4/5 m, dry; newland 2 22/45/74 m, 3.4 % over 5° → 41/47/53 m,
+none; platform 2 10/17/28 → 13/19/22 m; newland 1 46/57/66 → 48/61/74 m; the controls (newland 3, platform 1) unchanged; a
+fill tile 2.1–4.1 s against the game's 2.2–3.6 s. The fifth render session started 23:21.
+- 2026-11-16 (night) — THE FILL RENDERED ON FINISHED GROUND (B253; the fifth session, `front_renders/chain10.sh`): all ten views
+(newland 1–4, platform 2 at 200 m and on foot) stood on finished tiles (no placeholder piece; no lake reopened). Newland 4
+(97 % under water in the game) and newland 2 (rocky 16 m hills) are flat plains; platform 2 flatter; newland 1 kept its hills
+(CORRECTED in the next entry: hillier than without the fill); newland 3, the eroding control, unchanged. The
+plains read uniform from 200 m (the near ground's spread 2–5 levels of 255), as the game's own flat ground does (platform 2 in
+today's drawing the same): a cover and texture question, not the fill's. THEIR FLATNESS SHOWED A DRAWING DEFECT (B233, B58): a
+river narrower than a cell drew as a STAIRCASE OF 16 m SQUARES (from afar 128 m ones) — each drawn place took the nearest
+16 m sample's share (`fine::read::water_read`, the shore's read). CURED: the share read bilinearly between its four samples
+(`fine::read::blend_wet`; the block read the same to the bit, test `a_block_of_the_shores_read_is_every_columns_own`); a
+drawing read only — no solve reads the share, no stored tile moves. Also: the bench's bedrock keeps a sea node's water word
+(the sea's level is the body's; the count names land nodes only); the solve copy's fans timed by their parts
+(`VD_BENCH_TIMES`: waiting for a plan, planning again). QUEUED on slot 9: the control (the delta world without the fill, the
+same client and poses), the river cure's pairs on the filled plains (both clients at 3 km), the lake's striped wall three ways
+(as drawn / the old sheet / no water), the clouds' cost by pass (the GPU's clock, each march part dropped alone), and the plan's
+latest world (law 4 with the storm waves) at the same poses.
+- 2026-11-16 (morning) — THE FILL'S PAIRS ON THE OWNER'S PAGE (1794804249-6a96): the control (`chain11.sh`, the delta world
+without the fill, the same client and poses) rendered all ten views on finished ground. Newland 4 from the sea to a dry plain,
+newland 2's knolls and platform 2's dunes to flat plains (platform 2's river the staircase cured above), newland 3 the same from
+200 m (on foot its grass patches turned to rock: the 16 m ground 1.3 m apart, the neighbours' lowered bedrock read by its
+solve). ★ NEWLAND 1 HILLIER WITH THE FILL, A FAULT (`examples/lowland_fill`, its 3 × 3 nodes): the 128 m relief P5–P95
+19 m (game) / 37 m (the bedrock solved alone) / 26 m (filled), the eye on foot 22 m lower; its column holds 141.7 m of fill,
+its rows sink to −59…−150 m, the solve holds that dry bedrock at 37 / 56 / 74 m (it cannot stand dry land under its base
+level, the sea), rougher than the game's, and the mean-keeping volume is then about nought — the fill buries nothing. The cure
+(the buried relief's own base level, or the volume where the solve cannot lower the bedrock) is a design question before
+the fill joins the world move (DEFERRED's low-land entry). THE STORED WORLD LOST TO THE SYSTEM'S TEMP CLEANER: macOS's
+`dirhelper` (daily at 03:35 local) deletes what in the user's temp folder (`/var/folders/…/T`) nobody read for three days; it
+emptied `vd-devcluster/realms/slot-8` (the renders' base store; a `cp -c` clone does not read its source). Rebuilt in three
+minutes from `front_renders/today/world.art` (store-get of 2026-11-15) by `planet_stand store-put` + `store-wind` into
+`~/Projects/my/voxeldust-bench/realm_base/slot-8`, outside every temp folder; the renders clone from there. The dev cluster's
+own stores (`vd_bins::realm_store_dir`, beside the slot in `$TMPDIR`) are exposed the same way — REGISTERED, the owner's word
+owed on moving them. THE FAR PLANETS' PAUSE NEVER MATCHED: the shard's log colours each field's name, so `pause_far.sh`'s
+`reason=Some(AnotherBuild)` found nothing — every render session since chain 7 ran the far planets' whole-world solves beside
+the home planet's tiles (part of the slow tiles). Cured (the reason's `Some(…)` alone, a never-solved and other-words body too);
+the four far planets paused. The queue relaunched at 04:40 UTC. NEWLAND 1'S FAULT CURED ON THE BENCH: THE BURIED SURFACE'S
+OWN BASE LEVEL (`fine::l1::fill_base_levels`) — the bedrock under a fill was graded to the base level of its own time, today's
+less the accommodation its fill has filled, so each filled node's base level is lowered by its fill and the solve holds its
+bedrock at its row; the 128 m heights P5 / P50 / P95 with the fill: newland 1 50 / 56 / 62 m (relief 12 m, was 26 m; the game
+19 m), newland 2 41 / 47 / 53 m, newland 4 2 / 4 / 5 m (0.3 % under water), platform 2 12 / 19 / 24 m, newland 3 (no fill)
+as the game's; a filled tile 2.4–17 s (was 2.4–3.7 s); renders queued (`chain17.sh`, the release shard rebuilt with
+`render,dev-control` as before). THE BLOTCHES' LAYOUT BENCHED (`docs/investigation/2026-11-16/blotch_layout.md`,
+`VD_BENCH_ECOTONE=placed`): each node's exposure placed on its 16 m cells in the soil potential's order, the amount kept to
+one cell; renders queued (`chain16.sh`). THE RIVER CURE RENDERED (`chain12.sh`, ten views, page 1794808353-74db): the
+staircase gone at 200 m, the edges smooth at 3 km, a sub-cell river a 16 m smudge right at the eye. TWO FAULTS FOUND BY IT:
+(1) THE FILLED PLAINS' RIVERS FOLLOW THE LATTICE from 3 km (long straight stretches, right-angle turns) — MEASURED: a low
+plain's drawn rows are whole-metre terraces (exact flats with 1 m steps along lattice lines, platform 2's 17 × 17 rows), and
+the fill's top is their smooth surface, so its rivers trace the steps; the cure (the fill's top graded by its rivers' own law,
+its node means kept) to design before the fill joins the move (DEFERRED's low-land entry). (2) The horizon's tiny blocks
+(1–3 pixels) remain over flat plains on foot (DEFERRED (d) reopened in part). THE LAKE'S STRIPED WALL IS SKIRTS
+(`chain13.sh`, `chain16.sh`, m1032 on foot): as drawn, with the old sheet and with the sea sheet off the walls stand; with no
+skirts (`VD_TERRAIN_SKIRTS=0`, a new run switch) every wall goes, the long straight one too, and no hole shows; whether they
+stand up (the roof rule at a shore) or hang down over a neighbour drawing the lake where this piece draws dry rim (W16)
+renders next (`VD_TERRAIN_SKIRTS=down`, `chain16b.sh`) — THE WALLS STAY with every skirt down: they cover a real step
+where the piece beyond the lake draws dry rim at its edge and its neighbour the lake's surface tens of metres lower (two rungs
+disagreeing at a shore, against W16/B16); which piece is wrong is the next reading. THE BLOTCHES' FIRST PAIRS (`chain16.sh`)
+say nothing: the mountain stands are near-whole bare rock or snow (mean difference 0.07–0.4 levels) and today's newland 2 is
+sea; grassy places queued (`chain18.sh`). The owner's page 1794811721-f084. THE PLAN'S LATEST WORLD RENDERED (B252's order;
+`chain15.sh`: `home_waves_front`, law 4 with the storm waves + the graded front, no fill, the delta world's control poses, ten
+views on finished ground; page 1794817702-d1bc): the low land stands lower and plainer — newland 2 and platform 2 flat grassy
+plains even without the fill (their ground 14 m and 8.5 m over the sea, against 59 m and 24 m in the delta world); newland 4
+still sea, shallower; newland 1's hills deeper; newland 3 the same from 200 m (on foot its ground moved, +41 against +26 m);
+no new drawing fault seen. Its 200 m views took 80 min of tile solves (the far planets paused). The lake's cure on test
+(`VD_TERRAIN_MORPH_LAKE=1`: a dry vertex with no parent triangle within the reach, over the coarser rung's water, morphs onto
+the parent's surface below it) and the morph tint (`VD_TERRAIN_MORPH_TINT=1`) RENDERED (`chain18.sh`): the cure removes the
+long straight wall across the view, not the near lake's walls; the tint shows nothing at that distance; the 120 m view
+without a lake unchanged. The near lake's walls need an instrument (each drawn edge's step to its neighbour, both rungs and
+waters, the morph at the eye) before their cure. THE BLOTCHES' CURE RENDERED AT GRASSY PLACES (`chain18.sh`): it moves the
+rock where a node's exposure is partial (the spaceport basin), nothing on the grassy hills — their flecks are the slope's own
+rock, the shader's per-pixel `(S/S_c)²` (B75), scattered by the height blend; the owner's question on its layout (the blotch
+note's options) on the page 1794819273-d628. RULING B255 (every terrain fix cured before the plan goes on; the clouds' cost
+after the world move). THE FILLED PLAINS' LATTICE: the fill's top read by the domain's own Gaussian (`AlluvialFill::smooth`,
+`VD_BENCH_FILL_SMOOTH=1`; the offsets read alike, no correction rounds) — the top-down maps (`examples/lowland_fill`,
+`VD_FILL_MAP`) show the lattice's rectangles gone (curved divides); the five stands' heights within a few metres of the
+Catmull–Rom's; renders queued with the buried base level and the river cure (`chain20.sh`, the superseded `chain17.sh`
+cancelled). THE NEAR LAKE'S WALLS LOCATED (`chain19.sh`, hiding rungs 5–8): rungs 5 and under draw a large lake where rung 6
+draws dry ground over it — two of the 16 m tile's mean levels disagree on the lake's extent. THE SLOPE RULE'S ROCK BY THE SOIL
+LAW, option (a), on the bench (`VD_BENCH_SOIL_ROCK=1` with `VD_BENCH_ECOTONE=placed` and the shader's switch 524288: no rock by
+the pixel's own slope; each node's bare cells the soil law's plus its placed exposure); renders queued (`chain21.sh`). THE
+FILL CURED, RENDERED (`chain20.sh`: the buried base level + the smooth top + the river cure, twelve views on finished
+ground; page 1794829040-ac4c): the plains' rivers wind from 3 km (no right-angle turn), newland 1 a grass plain with one
+broad rise (its eye 55 m over the sea, the first fill's valley 34 m), the other places plains, newland 4 dry; the owner's
+look at the plains owed. THE HORIZON'S BLOCKS (`chain22.sh`, with and without skirts): the larger dark blocks are skirts over
+steps between pieces (the lake walls' family); the fine comb of 1–2 pixel ticks stays without skirts (another cause, the far
+pieces' outline suspected). OPTION (a)'s FIRST RENDERS (`chain21.sh`) drew the class paint, not the textures — its switch
+took bit 524288, already the kinds' false colour; they show option (a)'s classes all the same (platform 1's gentle hills all
+cover, the basin's steep ground rock); the switch moved to bit 1048576 and the textured pairs rendered again (`chain23.sh`;
+page 1794832655-bc85): the grassy hills lose their flecks, the basin's slopes show soil streaks, the far views under 1.5 % of
+their pixels moved; the owner's call on the default. THE LAKE'S RUNGS: no rung-5/6 piece on the 128 m ground (the stamp's new
+`coarse_per_rung`; `vdctl` rebuilt for the field) — the 16 m tile's own mean levels disagree on the lake. A READER DEFECT
+CURED (`fine::tile::level_where_half`: a coarse copy's water level named where its majority is water, as its height's class
+rule; it was named only where full, so a half-wet shore cell drew as a dry pit 25–65 m under the lake — 42 rung-6 cells in
+one tile, 5 ordinary shore cells after); the near lake's walls still stand (`chain25.sh`) — their pieces take their water
+elsewhere (the 128 m level's water by the read's fallback suspected); an instrument naming each piece's water source next.
+THE PIECES' READOUT (`VD_TERRAIN_PIECE_PROBE`, `chain27.sh`): no piece within 3 km of the stand carries a water triangle — the
+"lake" is drawn as ground (an ice-covered lake 1.4–1.6 km under the peak suspected), so the walls are rung 5's and rung 6's
+GROUND disagreeing; the boundary vertices at the wall read next. THE VERTICES DUMPED (`chain28.sh`/`chain29.sh`): rungs 5
+and 6 differ by up to 40–67 m on the steep range (median 5 m), the morph targets a median 3–4 m off the coarser vertices (the
+worst on cliffs, where the bin test cannot decide) — the walls are the rung 5/6 step on steep ground the morph leaves open at
+the pieces' boundary, seen against a flat surface; an exact instrument of the shared edge (both meshes at the eye's morph
+weights) comes before the cure.
+RULING B256 (the cures applied once all are cured; then the world move). THE CLOUDS' COST BY PASS (m1032 at 2 km, the GPU's clock, clean
+re-runs): the clouds' pass 2.4 → 24.0 ms, the GPU's frame 25.2 → 46.8 ms; no part of the march dropped alone saves more than
+~2 ms — the march itself at every marched texel (half the display each way, every frame); the cures all trade picture (a
+checkerboard over frames reprojected by K4's motion, a coarser march, fewer steps), each to be measured by its picture and its
+flights' ghosting first.

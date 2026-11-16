@@ -4997,6 +4997,147 @@ fn main() {
             println!("pictures in {out}");
         }
         Some("words") => println!("{:?}", vd_bins::solve_words_of(&charter)),
+        Some("l2-levels") => {
+            // ★ THE 16 m TILES' OWN COARSE COPIES AT A STAND (the lake's walls, DEFERRED's player-view defects (c)): the finished
+            // 16 m tiles a store COPY holds for the 3 × 3 nodes about the direction `X,Y,Z`, each one's levels 1 (rungs 5)
+            // and 2 (rung 6) read as the client draws them — a copy's top the higher of its height and its water's level
+            // where its share is half or more — and every rung-6 cell whose top stands more than 10 m off its four rung-5
+            // children's mean top, with both tops and the water's words. Reads the store `VD_REALM_STORE` names.
+            use vd_sim::io::Store as _;
+            use vd_sim::stub::built_store::{FineAt, FineForm, read_fine_record};
+            use vd_terrain::fine::level::FineLevel;
+            use vd_terrain::fine::tile::{decode_water_levels, input_word_of};
+            let store = vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                .expect("the store opens")
+                .expect("VD_REALM_STORE names a file");
+            let head = vd_sim::stub::built_store::decode_artifact_head(
+                &store
+                    .get(&vd_sim::stub::built_store::artifact_head_key())
+                    .expect("the store holds a world"),
+            )
+            .expect("the head decodes");
+            let artifact = vd_bins::artifact_store::read_artifact(&store, head.world_tag, &lattice)
+                .expect("the stored world reads")
+                .expect("the stored world is whole");
+            let p: Vec<f64> = args
+                .get(2)
+                .expect("X,Y,Z")
+                .split(',')
+                .map(|x| x.trim().parse().expect("a number"))
+                .collect();
+            let node = vd_bins::drainage_gates::node_under(
+                &lattice,
+                vd_core::glam::DVec3::new(p[0], p[1], p[2]).normalize(),
+            );
+            let (face, i, j) = lattice.split(node);
+            let word = input_word_of(FineLevel::L2, artifact.digest());
+            {
+                // The stored 16 m tiles nearest (keys: family, word, level, face, tx, ty), to check the key.
+                let (from, to) =
+                    vd_sim::stub::built_store::fine_word_range(FineForm::Finished, word);
+                let rows = store.range(&from, &to, 1_000_000);
+                let mut near: Vec<(u8, u8, u32, u32)> = rows
+                    .iter()
+                    .filter(|(k, _)| k.len() >= 19)
+                    .map(|(k, _)| {
+                        (
+                            k[9],
+                            k[10],
+                            u32::from_be_bytes([k[11], k[12], k[13], k[14]]),
+                            u32::from_be_bytes([k[15], k[16], k[17], k[18]]),
+                        )
+                    })
+                    .collect();
+                near.sort_by_key(|t| {
+                    (i64::from(t.2) - i64::from(i)).pow(2)
+                        + (i64::from(t.3) - i64::from(j)).pow(2)
+                        + if t.1 == face.index() { 0 } else { 1 << 40 }
+                });
+                println!(
+                    "node {node} = {face:?} ({i}, {j}); the 16 m word {word:#x}: {} rows, nearest keys {:?}",
+                    rows.len(),
+                    &near[..near.len().min(6)]
+                );
+            }
+            let full = vd_terrain::fine::tile::WET_FULL;
+            let missing = vd_terrain::fine::stitch::MISSING;
+            let mut worst: Vec<(i32, String)> = Vec::new();
+            for dj in -1..=1 {
+                for di in -1..=1 {
+                    let at = FineAt {
+                        form: FineForm::Finished,
+                        input: input_word_of(FineLevel::L2, artifact.digest()),
+                        level: FineLevel::L2.id(),
+                        face: face.index(),
+                        tx: (i + di) as u32,
+                        ty: (j + dj) as u32,
+                    };
+                    let Ok(Some(record)) = read_fine_record(&store, &at) else {
+                        println!("tile ({}, {}): not stored", i + di, j + dj);
+                        continue;
+                    };
+                    let Some((ts, lv)) = decode_water_levels(&record, FineLevel::L2) else {
+                        println!("tile ({}, {}): does not decode", i + di, j + dj);
+                        continue;
+                    };
+                    let top = |k: usize, c: usize| -> i32 {
+                        let (h, l, w) = (lv.heights[k][c], lv.level[k][c], lv.wet[k][c]);
+                        if l != missing && 2 * w >= full {
+                            h.max(l)
+                        } else {
+                            h
+                        }
+                    };
+                    let n2 = (lv.heights[2].len() as f64).sqrt() as usize;
+                    let n1 = 2 * n2;
+                    let (mut cells, mut off) = (0usize, 0usize);
+                    for y in 0..n2 {
+                        for x in 0..n2 {
+                            let c2 = y * n2 + x;
+                            let kids = [
+                                (2 * y) * n1 + 2 * x,
+                                (2 * y) * n1 + 2 * x + 1,
+                                (2 * y + 1) * n1 + 2 * x,
+                                (2 * y + 1) * n1 + 2 * x + 1,
+                            ];
+                            if kids.iter().any(|&c| lv.heights[1][c] == missing)
+                                || lv.heights[2][c2] == missing
+                            {
+                                continue;
+                            }
+                            cells += 1;
+                            let mean1 =
+                                kids.iter().map(|&c| f64::from(top(1, c))).sum::<f64>() / 4.0 / 4.0;
+                            let t2 = f64::from(top(2, c2)) / 4.0;
+                            if (t2 - mean1).abs() > 10.0 {
+                                off += 1;
+                                worst.push((
+                                    ((t2 - mean1).abs() * 4.0) as i32,
+                                    format!(
+                                        "tile ({}, {}) cell ({x}, {y}): rung 6 top {t2:.1} m (h {} lv {} wet {}) | rung 5 tops {:?} (h {:?} lv {:?} wet {:?})",
+                                        i + di, j + dj,
+                                        lv.heights[2][c2] / 4, lv.level[2][c2] / 4, lv.wet[2][c2],
+                                        kids.map(|c| top(1, c) / 4),
+                                        kids.map(|c| lv.heights[1][c] / 4),
+                                        kids.map(|c| lv.level[1][c] / 4),
+                                        kids.map(|c| lv.wet[1][c])
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    println!(
+                        "tile ({}, {}): ts {ts}, {cells} rung-6 cells, {off} off their rung-5 children by more than 10 m",
+                        i + di,
+                        j + dj
+                    );
+                }
+            }
+            worst.sort_by(|a, b| b.0.cmp(&a.0));
+            for (_, line) in worst.iter().take(12) {
+                println!("  {line}");
+            }
+        }
         Some("store-check") => {
             // ★ THE LIVE REFUSAL HUNT (slice W2): the stored finished record of the 128 m tile `F,TX,TY` read back, then
             // replayed as the gateway serves it — one level a record, the coarsest first — into a book made as the

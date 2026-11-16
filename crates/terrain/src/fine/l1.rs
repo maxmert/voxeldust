@@ -1246,8 +1246,9 @@ impl<'a> Waters<'a> {
         receiver
     }
 
-    /// Whether the node is the sea's.
-    fn sea(&self, node: u32) -> bool {
+    /// Whether the node is the sea's (its facies; the sea's level is the body's, never its row's water word).
+    #[must_use]
+    pub fn sea(&self, node: u32) -> bool {
         use crate::artifact::FACIES_SHIFT;
         (self.artifact.rows[node as usize].receiver_facies >> FACIES_SHIFT)
             & crate::solve::FACIES_SEA
@@ -2110,6 +2111,46 @@ pub fn base_levels(d: &mut Domain, waters: &Waters<'_>) {
         .collect();
 }
 
+/// ★ THE BURIED SURFACE'S OWN BASE LEVEL (the alluvial fill, ruling B253; BENCH ONLY): the bedrock under a node's fill was
+/// graded to the base level of its own time — today's less the room its fill has filled since (the accommodation the
+/// fill's thickness measures) — so each filled node's base level is lowered by its fill, and the solve holds its bedrock at
+/// its row even where the column puts that row under today's sea. A node under a lake keeps its lake's law; a node with no
+/// fill keeps today's base level. MEASURED before (2026-11-16, newland 1, the fill 142 m): its bedrock rows at −59…−150 m
+/// stood under today's base level (the sea), so the solve held no node there; the bedrock stood at 37 / 56 / 74 m, rougher
+/// than the game's ground (the 128 m relief 37 m against 19 m), and the fill's volume, the drawn mean less that, was nought.
+fn fill_base_levels(d: &mut Domain, fill: &AlluvialFill<'_>, waters: &Waters<'_>) {
+    let thick = |k: u32| {
+        if waters.under_lake(k) {
+            Gf::ZERO
+        } else {
+            (fill.thickness_m)(k).greater(Gf::ZERO)
+        }
+    };
+    for (&k, b) in d.nodes.iter().zip(d.node_base.iter_mut()) {
+        *b = *b - thick(k);
+    }
+    d.held = d
+        .node_z
+        .iter()
+        .zip(&d.node_base)
+        .map(|(&z, &b)| z > b)
+        .collect();
+    let artifact = waters.artifact;
+    let sea = i32::from(artifact.sea_m);
+    d.ref_u0 = d
+        .refs
+        .iter()
+        .map(|&m| {
+            let z = Gf::from_i32(i32::from(artifact.rows[m as usize].z_m) - sea);
+            Gf::from_f64(if z > base_level(waters, m) - thick(m) {
+                U0_LAND
+            } else {
+                U0_SEA
+            })
+        })
+        .collect();
+}
+
 /// Hack's law in Whipple & Tucker 1999's metric form `A = ka·x^h` (Hack 1957): the coefficient (m^0.33) and the exponent.
 pub const HACK_KA: f64 = 6.69;
 pub const HACK_H: f64 = 1.67;
@@ -2292,7 +2333,9 @@ pub fn solve_l1_levels(
     rule: OutletRule,
     levels: &BTreeMap<u32, i32>,
 ) -> Option<L1Tile> {
-    solve_l1_inner(body, lattice, artifact, key, rule, levels, None, None, None)
+    solve_l1_inner(
+        body, lattice, artifact, key, rule, levels, None, None, None, None,
+    )
 }
 
 /// ★ [`solve_l1_levels`] WITH THE ASSET AS THE START OF A TRANSIENT EROSION (B214's try, option 1): the game's own solve
@@ -2317,6 +2360,7 @@ pub fn solve_l1_levels_transient(
         None,
         None,
         Some(form),
+        None,
     )
 }
 
@@ -2340,6 +2384,7 @@ pub fn solve_l1_transient(
         None,
         None,
         Some(form),
+        None,
     )
 }
 
@@ -2362,6 +2407,7 @@ pub fn solve_l1_form(
         &BTreeMap::new(),
         None,
         Some(form),
+        None,
         None,
     )
 }
@@ -2395,7 +2441,240 @@ pub fn solve_l1_glacial(
         Some(nodes),
         None,
         None,
+        None,
     )
+}
+
+/// ★ THE ALLUVIAL FILL (ruling B253, BENCH ONLY; `docs/investigation/2026-11-15/lowland_fill_research.md` §3): land the
+/// rivers built up is a plain at its laid rock's top, not an erosion form about its node's height. The solve's `artifact` is
+/// the BEDROCK (each row less its node's active fill); the fill is laid back over the solved bedrock as the smooth 8 km
+/// surface of the drawn rows ([`AlluvialFill::top`]) lifted or lowered by each node's own offset — the offsets laid between
+/// the nodes as the rows are, so the fill's top has no node edge (B233) — each node's offset found so the ground's mean over
+/// its points is its drawn surface's (mass balance with the 8 km world: the column's fill wherever the solved bedrock
+/// stands at its rows). A node with no fill in its column takes none; the bedrock's lowering is the fill's only other
+/// word (where the solve shapes the buried relief). The ground is the higher of the bedrock and the fill's top: a thick fill buries the old relief, a thin
+/// one fills the valleys and leaves the hills. A node under a lake keeps its lake's own law (`delta_fans`).
+pub struct AlluvialFill<'a> {
+    /// The drawn rows the fill's top stands on.
+    pub top: &'a Artifact,
+    /// Each 8 km node's active fill, metres, by its global index (the youngest river, lake, basin and sea formations).
+    pub thickness_m: &'a (dyn Fn(u32) -> Gf + Sync),
+    /// ★ THE TOP READ SMOOTH (BENCH ONLY; the filled plains' rivers followed the lattice, 2026-11-16): the fill's top is laid
+    /// on the domain's own Gaussian read of the nodes' VISIBLE surface (a wet node at its water's level), its nodes' offsets
+    /// read the same way, with no correction rounds — so the rows' whole-metre terraces (exact flats with 1 m steps along the
+    /// lattice) no longer steer the plain's rivers; each node's volume is kept on its own points before the read and
+    /// regionally after it. `false` is the Catmull–Rom laying through the rows.
+    pub smooth: bool,
+}
+
+/// The fill's corrections: each node's offset moved by its volume's shortfall over its wet area after the offsets are laid
+/// between the nodes (the laying moves each node's volume a little; four rounds bring it within a few per cent).
+const FILL_CORRECTIONS: usize = 4;
+/// The halvings of each node's offset's bracket (a bracket of twice the body's relief range to under a millimetre).
+const FILL_HALVINGS: usize = 26;
+
+/// ★ [`solve_l1_levels`] WITH THE ALLUVIAL FILL (B253, BENCH ONLY): `bedrock` the rows less their fill, `fill` its top's
+/// rows and each node's thickness.
+#[must_use]
+pub fn solve_l1_fill(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    bedrock: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    levels: &BTreeMap<u32, i32>,
+    fill: &AlluvialFill<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        bedrock,
+        key,
+        rule,
+        levels,
+        None,
+        None,
+        None,
+        Some(fill),
+    )
+}
+
+/// ★ THE FILL LAID BACK ([`AlluvialFill`]): `h` the solved bedrock at the domain's points, `top_base` the drawn rows'
+/// smooth surface at the same points. Each node's offset is found on its own points alone (the highest offset whose rock
+/// over the bedrock is at most its fill's volume — the rock that keeps the node's drawn mean: stable and exact), then the offsets are laid between the nodes by the
+/// rows' own Catmull–Rom (`sample_z`; whole metres, a node outside the domain at nought), so the fill's top has no node
+/// edge (B233); the laying moves each node's volume a little, so its offset is corrected by the shortfall over its wet area.
+/// (A first form read the offsets by the rise's Gaussian and solved them together: undoing a blur, the offsets swung to
+/// hundreds of metres — MEASURED on the bench at newland 2, heights −58 to 156 m against 22 to 74 m.)
+fn alluvial_fill(
+    d: &Domain,
+    lattice: &MacroLattice,
+    top_base: &[Gf],
+    laid_base: Option<&[Gf]>,
+    fill: &AlluvialFill<'_>,
+    waters: &Waters,
+    h: &mut [Gf],
+) {
+    // The surface the fill is laid on: the rows' Catmull–Rom, or (`fill.smooth`) their Gaussian read.
+    let lay_base = laid_base.unwrap_or(top_base);
+    use crate::artifact::ZField;
+    let nl = d.nodes.len();
+    let mut points: Vec<Vec<u32>> = vec![Vec::new(); nl];
+    let mut area = vec![Gf::ZERO; nl];
+    for (p, &k) in d.pnode.iter().enumerate() {
+        points[k as usize].push(p as u32);
+        area[k as usize] += d.geom.area[p];
+    }
+    let bedrock = h.to_vec();
+    // ★ EACH FILLED NODE'S VOLUME KEEPS ITS DRAWN ROW (the 8 km world's mass; B84, B227): the rock that brings the ground's
+    // mean over its points to the drawn surface's mean — the column's own fill wherever the solved bedrock stands at its
+    // rows (their mean the drawn row less the fill), less where the solve holds the bedrock over its rows. MEASURED before
+    // (2026-11-15, newland 1, the fill 142 m): the volume was the column's fill over the SOLVED bedrock; the rows sank to
+    // −86 m under the sea, the solve held the bedrock at 37 / 56 / 74 m, and the fill stood at 170 / 216 / 268 m over a
+    // 56 m row (half the fill: 131 m; a quarter: 60 m).
+    let target: Vec<Gf> = (0..nl)
+        .map(|k| {
+            let node = d.nodes[k];
+            if waters.under_lake(node) || (fill.thickness_m)(node) <= Gf::ZERO {
+                return Gf::ZERO;
+            }
+            let mut v = Gf::ZERO;
+            for &p in &points[k] {
+                let p = p as usize;
+                v += (top_base[p] - bedrock[p]) * d.geom.area[p];
+            }
+            v.greater(Gf::ZERO)
+        })
+        .collect();
+    let reach = Gf::from_i64(i64::from(i16::MAX));
+    // Each node's own offset: the highest whose rock over its points' bedrock is at most its volume.
+    let mut offset: Vec<Gf> = (0..nl)
+        .map(|k| {
+            let volume = |o: Gf| -> Gf {
+                let mut v = Gf::ZERO;
+                for &p in &points[k] {
+                    let p = p as usize;
+                    v += (lay_base[p] + o - bedrock[p]).greater(Gf::ZERO) * d.geom.area[p];
+                }
+                v
+            };
+            let (mut lo, mut hi) = (-reach, reach);
+            for _ in 0..FILL_HALVINGS {
+                let mid = (lo + hi) * Gf::HALF;
+                if volume(mid) <= target[k] {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo
+        })
+        .collect();
+    // The offsets laid between the nodes as the rows are (whole metres; a node outside the domain at nought).
+    struct Offsets<'a> {
+        index: &'a BTreeMap<u32, usize>,
+        offset: &'a [Gf],
+    }
+    impl ZField for Offsets<'_> {
+        fn z_m(&self, node: u32) -> Option<i16> {
+            let o = self
+                .index
+                .get(&node)
+                .map_or(0.0, |&k| self.offset[k].to_f64());
+            Some(o.round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16)
+        }
+        fn water_facies(&self, _node: u32) -> Option<(i16, u8)> {
+            None
+        }
+        fn province(&self, _node: u32) -> Option<u8> {
+            None
+        }
+        fn water_side(&self, _node: u32) -> Option<crate::artifact::Side> {
+            None
+        }
+    }
+    if laid_base.is_some() {
+        // ★ THE OFFSETS READ BY THE SAME GAUSSIAN, no correction rounds (undoing a blur swings the offsets: the doc above).
+        let mut by_ref = vec![Gf::ZERO; d.refs.len()];
+        for (k, &r) in d.node_ref.iter().enumerate() {
+            if let Some(o) = by_ref.get_mut(r as usize) {
+                *o = offset[k];
+            }
+        }
+        for (p, hp) in h.iter_mut().enumerate() {
+            let (mut num, mut den) = (Gf::ZERO, Gf::ZERO);
+            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+                num += d.wval[t] * by_ref[d.wnode[t] as usize];
+                den += d.wval[t];
+            }
+            let laid = if den > Gf::ZERO { num / den } else { Gf::ZERO };
+            *hp = bedrock[p].greater(lay_base[p] + laid);
+        }
+        return;
+    }
+    let index: BTreeMap<u32, usize> = d.nodes.iter().enumerate().map(|(k, &n)| (n, k)).collect();
+    let mut laid = vec![Gf::ZERO; bedrock.len()];
+    for round in 0..=FILL_CORRECTIONS {
+        let field = Offsets {
+            index: &index,
+            offset: &offset,
+        };
+        for (p, c) in d.cells.iter().enumerate() {
+            laid[p] = Face::from_index(c.face)
+                .and_then(|face| sample_z(lattice, &field, face, L1_RUNG, c.i, c.j))
+                .map_or(Gf::ZERO, |g| metres_over_sea(g, 0));
+        }
+        if round == FILL_CORRECTIONS {
+            break;
+        }
+        for k in 0..nl {
+            let (mut v, mut wet) = (Gf::ZERO, Gf::ZERO);
+            for &p in &points[k] {
+                let p = p as usize;
+                let over = top_base[p] + laid[p] - bedrock[p];
+                if over > Gf::ZERO {
+                    v += over * d.geom.area[p];
+                    wet += d.geom.area[p];
+                }
+            }
+            if wet > Gf::ZERO {
+                offset[k] += (target[k] - v) / wet;
+            }
+        }
+    }
+    for (p, hp) in h.iter_mut().enumerate() {
+        *hp = bedrock[p].greater(top_base[p] + laid[p]);
+    }
+}
+
+/// ★ THE NODES' VISIBLE SURFACE READ BY THE DOMAIN'S GAUSSIAN at each point (the fill's smooth top, BENCH ONLY): each read
+/// node's row over the sea, or its water's level where that stands higher (the sea, a lake), weighted as the rises are.
+fn visible_read(d: &Domain, rows: &Artifact) -> Vec<Gf> {
+    let sea = i32::from(rows.sea_m);
+    let vis: Vec<Gf> = d
+        .refs
+        .iter()
+        .map(|&m| {
+            let r = rows.rows[m as usize];
+            let z = i32::from(r.z_m) - sea;
+            let w = if r.water_m == crate::artifact::DRY_M {
+                z
+            } else {
+                z.max(i32::from(r.water_m) - sea)
+            };
+            Gf::from_i32(w)
+        })
+        .collect();
+    (0..d.dirs.len())
+        .map(|p| {
+            let (mut num, mut den) = (Gf::ZERO, Gf::ZERO);
+            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+                num += d.wval[t] * vis[d.wnode[t] as usize];
+                den += d.wval[t];
+            }
+            if den > Gf::ZERO { num / den } else { Gf::ZERO }
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -2409,6 +2688,7 @@ fn solve_l1_inner(
     ice: Option<&GlacialNodes<'_>>,
     form: Option<&UpliftForm<'_>>,
     transient: Option<&TransientForm<'_>>,
+    fill: Option<&AlluvialFill<'_>>,
 ) -> Option<L1Tile> {
     let waters = Waters::new(lattice, artifact, levels);
     // The solve's view: the same waters, or under [`OutletRule::Drowned`] every lake's basin as land.
@@ -2424,6 +2704,9 @@ fn solve_l1_inner(
         drowned_exits(&mut coarse, lattice, artifact, &solving);
         coarse.outlet = standing_water_outlets(&coarse, &solving);
         base_levels(&mut coarse, &solving);
+        if let Some(f) = fill {
+            fill_base_levels(&mut coarse, f, &solving);
+        }
         exits_at_bed(&mut coarse, body, lattice, artifact);
     }
     let mut uc = coarse.ref_u0.clone();
@@ -2436,6 +2719,9 @@ fn solve_l1_inner(
         drowned_exits(&mut fine, lattice, artifact, &solving);
         fine.outlet = standing_water_outlets(&fine, &solving);
         base_levels(&mut fine, &solving);
+        if let Some(f) = fill {
+            fill_base_levels(&mut fine, f, &solving);
+        }
         exits_at_bed(&mut fine, body, lattice, artifact);
     }
     // The fine rises: the coarse start's where it read the node, else the first rise by the row.
@@ -2496,6 +2782,31 @@ fn solve_l1_inner(
     if rule == OutletRule::Graded {
         passes.push(graded_rounds(&mut fine, &waters, &smooth, &mut u, &mut h));
     }
+    // ★ THE ALLUVIAL FILL (B253, BENCH ONLY): the laid rock back over the bedrock just solved, at its own volume.
+    if let Some(f) = fill {
+        // The drawn rows' smooth surface at the same points (the domain's own base rule, `sample_z` read on the top's rows;
+        // no second domain).
+        let sea = f.top.sea_m;
+        let top_base: Vec<Gf> = fine
+            .cells
+            .iter()
+            .map(|c| {
+                Face::from_index(c.face)
+                    .and_then(|face| sample_z(lattice, f.top, face, L1_RUNG, c.i, c.j))
+                    .map_or(Gf::ZERO, |z| metres_over_sea(z, sea))
+            })
+            .collect();
+        let laid_base = f.smooth.then(|| visible_read(&fine, f.top));
+        alluvial_fill(
+            &fine,
+            lattice,
+            &top_base,
+            laid_base.as_deref(),
+            f,
+            &waters,
+            &mut h,
+        );
+    }
     let deltas = if rule == OutletRule::Deltas {
         delta_fans(
             &fine,
@@ -2536,6 +2847,9 @@ fn solve_l1_inner(
     let mut cell_lake: Vec<u32> = Vec::with_capacity(side * side);
     let mut cell_row: Vec<i32> = Vec::with_capacity(side * side);
     let sea = i32::from(artifact.sea_m);
+    // The rows a lake's pass reads (`cell_row`): under the alluvial fill (B253, bench only) the drawn rows — the bedrock's
+    // stand each node's fill under them, so a filled plain beside a lake would read as lower ground and drain the lake.
+    let rows_of = fill.map_or(artifact, |f| f.top);
     let mut share = vec![0u8; side * side];
     let mut row_from = 0u32;
     for b in 0..side as i32 {
@@ -2558,7 +2872,7 @@ fn solve_l1_inner(
             } else {
                 super::spill::NO_LAKE
             });
-            cell_row.push(4 * (i32::from(artifact.rows[node as usize].z_m) - sea));
+            cell_row.push(4 * (i32::from(rows_of.rows[node as usize].z_m) - sea));
             let q = vd_recipe::bend::direction(i32::from(c.face), c.i, c.j, inv_n);
             let (t, w) = locate(&fine.dirs, &fine.graph, from, &q)?;
             let v = fine.graph.tris[t as usize];

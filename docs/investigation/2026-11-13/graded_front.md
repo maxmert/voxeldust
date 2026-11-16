@@ -819,6 +819,29 @@ newland 1 −1.5 / +55.8 / −62.3 m; newland 2 −40.0 / +59.4 / −33.4; newla
   look) and shows the floor through the water as dark patches with sharp edges (ring fill newland 2 and 3, graded front
   newland 4's thin dark line).
 
+### 10.5b Law 4 with the storm waves and the graded front with the fan's cure, on the home planet [M] (2026-11-15)
+
+B252's next step, run after B253's fixes (`s0f/front/home_waves_front`; laws sag, margin, foredeep, deposit, shelf, freeboard,
+sink, front, waves, column; all 10 cores; `VD_BENCH_TIMES`): **2 h 31 min** (9 045 s; the graded front's run alone took
+10 h 19 min), 26 555 s of CPU — about 2.9 cores on average; 17.7 GB at the peak. THE STAGES' WALL TIMES (the new reading):
+the shelf with the fans 3 179 s, the sweeps 2 497 s, the climate with the budget and the routing 2 253 s, the rebound 145 s —
+the fans are the next step to spread over the cores (each pass plans them on every core and plans again on one the ~7 % an
+earlier fan made stale).
+
+| Whole planet, at the end | graded front (front8) | + storm waves + the fan's cure |
+|---|---|---|
+| Ground within 1 m of the sea | 0.352 % | 0.410 % |
+| Ground within 10 m of the sea | 2.866 % | 2.735 % |
+| Coast on a kernel line (chance 5.0–5.1 %) | 6.1 % | 6.5 % |
+| Land | 30.5 % | 32.4 % |
+| Highest land | 4 380 m | 4 531 m |
+| The highest delta apex at the last pass | 2 115 m over the sea | 775 m |
+
+The fan's cure works: no mouth over the sea lays its delta one step later at another mouth; the delta tops 1.5–3 km over the
+sea are gone. The storm waves move the bands little (law 4 lays 62 % of its rock within 200 m of the sea's level). The
+mouths' rock against their water over 10⁻³: 0.2 % of the rock handed the sea. The rivers' deposit lays 0.2 % of the dry
+ground's cut. Renders of this world: with the next render session.
+
 ### 10.6 Recommendation [A]
 
 Keep the graded front as law 4's form, with the fan's cure (§10.4). Next, by B252's order: law 4 with the storm waves and the
