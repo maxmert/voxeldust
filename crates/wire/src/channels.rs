@@ -454,6 +454,11 @@ pub enum BulkMsg {
         /// body whose seasons do not run or that holds no sea. A client's cache is whole only when every one of them is
         /// here. A field APPEND to an arm minor 39 shipped, which moved [`crate::version::PROTO_MINOR_FLOOR`] to 40.
         wind_parts: u32,
+        /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (2026-11-19, ruling B263; the record's data owner-approved by
+        /// B232): every [`BulkMsg::ArtifactTile`] of this realm's world is followed by its record in
+        /// [`BulkMsg::ArtifactRecordPart`]s, and a tile is whole only with them; `false` for a world stored without the
+        /// record. A field APPEND to an arm minor 44 shipped, which moved [`crate::version::PROTO_MINOR_FLOOR`] to 45.
+        records: bool,
     },
     /// ★ ONE PART OF A PYRAMID LEVEL: level `level` (from 1), part `part` of `parts`, the heights in
     /// whole metres in the coarser lattice's node order — the globe from orbit. APPENDED
@@ -554,6 +559,26 @@ pub enum BulkMsg {
     /// **Example.** The home planet at step 179 278 000: one southern low 3 000 km across, 16 hPa under its
     /// surroundings, drifting east at 1.3 m/s — about 30 bytes.
     WeatherStatement(WeatherStatement),
+    /// ★ ONE PART OF ONE TILE'S ROCK RECORD (2026-11-19, ruling B263: "Record in parts"; the record's data owner-approved
+    /// under SL6 by B232): `bytes` holds part `part` of `parts` of the tile `(face, tx, ty)`'s record (the generator's own
+    /// coded block, `vd_terrain::structure::encode_tile`), at most 512 KiB a part. Every tile of a world whose head states
+    /// `records` sends its rows in [`BulkMsg::ArtifactTile`] and its record in these parts after it, on the same realm
+    /// audience; the gateway serves a tile only with its record whole, and the client joins the parts before it holds the
+    /// tile. One path for every tile, bounded by construction: the transport carries at most 1 MiB a message, and a deep
+    /// basin's record passes it (the home planet's largest 1.84 MB, 3.19 MB on the plates' boundaries by law). APPENDED
+    /// (discriminant 11, minor 45).
+    ///
+    /// **Example.** The home planet's 2 166 tiles carry 87–90 MB of record: 2 163 tiles in one part each, the dry
+    /// basin's tile (3, 12, 2) in four.
+    ArtifactRecordPart {
+        realm: RealmId,
+        face: u8,
+        tx: u32,
+        ty: u32,
+        part: u32,
+        parts: u32,
+        bytes: Vec<u8>,
+    },
 }
 
 /// ★ ONE WEATHER STEP OF A REALM'S BODY (ruling B147 WA1; the weather design §4.1–§4.2).
@@ -1651,6 +1676,7 @@ mod tests {
                     low_m: -9_870,
                     high_m: 12_420,
                     wind_parts: 3,
+                    records: true,
                 },
                 3,
             ),
@@ -1732,6 +1758,18 @@ mod tests {
                     }],
                 }),
                 10,
+            ),
+            (
+                BulkMsg::ArtifactRecordPart {
+                    realm: RealmId::Planet(7),
+                    face: 3,
+                    tx: 12,
+                    ty: 2,
+                    part: 1,
+                    parts: 4,
+                    bytes: vec![7, 8],
+                },
+                11,
             ),
         ];
         for (msg, index) in bulk {

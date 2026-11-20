@@ -29,7 +29,8 @@ use std::sync::Arc;
 use vd_seed::bend::Face;
 use vd_sim::io::Bytes;
 use vd_sim::stub::artifact_ship::TileSource;
-use vd_terrain::artifact::{Artifact, TILE_EDGE};
+use vd_sim::stub::built_store::RECORD_PART_BYTES;
+use vd_terrain::artifact::{Artifact, TILE_EDGE, Tile};
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
 
@@ -265,6 +266,7 @@ impl TileSource for ArtifactTiles {
             low_m: self.drawn.0,
             high_m: self.drawn.1,
             wind_parts: self.wind_parts(),
+            records: !self.artifact.structure.is_empty(),
         })
     }
 
@@ -307,20 +309,39 @@ impl TileSource for ArtifactTiles {
         self.tiles_within(dir, reach_m)
     }
 
-    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Bytes> {
+    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<Bytes>> {
         let face = Face::from_index(face)?;
         let per = self.artifact.tiles_per_edge();
         if tx >= per || ty >= per {
             return None;
         }
         let tile = self.artifact.tile(face, tx, ty);
-        Some(encode(&BulkMsg::ArtifactTile {
+        // ★ THE ROWS ALONE, THEN THE ROCK RECORD IN PARTS (ruling B263): every tile of a world with the record the same
+        // way, one part for nearly every tile; the transport carries at most 1 MiB a message.
+        let parts = tile.structure.len().div_ceil(RECORD_PART_BYTES) as u32;
+        let mut out = Vec::with_capacity(1 + parts as usize);
+        out.push(encode(&BulkMsg::ArtifactTile {
             realm: self.realm,
             face: face.index(),
             tx,
             ty,
-            rows: tile_bytes(&tile),
-        }))
+            rows: tile_bytes(&Tile {
+                structure: Vec::new(),
+                ..tile.clone()
+            }),
+        }));
+        for (part, bytes) in tile.structure.chunks(RECORD_PART_BYTES).enumerate() {
+            out.push(encode(&BulkMsg::ArtifactRecordPart {
+                realm: self.realm,
+                face: face.index(),
+                tx,
+                ty,
+                part: part as u32,
+                parts,
+                bytes: bytes.to_vec(),
+            }));
+        }
+        Some(out)
     }
 }
 
@@ -389,6 +410,7 @@ mod tests {
                 low_m: drawn.0,
                 high_m: drawn.1,
                 wind_parts: 0,
+                records: false,
             }
         );
         let parts = source.artifact_parts();
@@ -552,17 +574,45 @@ mod tests {
         assert_eq!(far[0].0, Face::NegZ.index());
         // No direction at all stands under no tile.
         assert!(source.tiles_under([0.0, 0.0, 0.0], r).is_empty());
-        let tile = source.tile(Face::PosZ.index(), 1, 1).expect("a tile");
+        // ★ The tile's rows alone, then its rock record's parts, which join to the tile's own record (ruling B263).
+        let messages = source.tile(Face::PosZ.index(), 1, 1).expect("a tile");
+        let whole = artifact.tile(Face::PosZ, 1, 1);
         assert_eq!(
-            postcard::from_bytes::<BulkMsg>(&tile).expect("decodes"),
+            postcard::from_bytes::<BulkMsg>(&messages[0]).expect("decodes"),
             BulkMsg::ArtifactTile {
                 realm: vd_core::pose::RealmId::Planet(moon.seed()),
                 face: Face::PosZ.index(),
                 tx: 1,
                 ty: 1,
-                rows: tile_bytes(&artifact.tile(Face::PosZ, 1, 1)),
+                rows: tile_bytes(&Tile {
+                    structure: Vec::new(),
+                    ..whole.clone()
+                }),
             }
         );
+        let parts = whole.structure.len().div_ceil(RECORD_PART_BYTES);
+        assert_eq!(messages.len(), 1 + parts);
+        let mut record = Vec::new();
+        for (k, bytes) in messages[1..].iter().enumerate() {
+            let BulkMsg::ArtifactRecordPart {
+                face,
+                tx,
+                ty,
+                part,
+                parts: count,
+                bytes,
+                ..
+            } = postcard::from_bytes::<BulkMsg>(bytes).expect("decodes")
+            else {
+                panic!("a record part");
+            };
+            assert_eq!(
+                (face, tx, ty, part, count),
+                (Face::PosZ.index(), 1, 1, k as u32, parts as u32)
+            );
+            record.extend_from_slice(&bytes);
+        }
+        assert_eq!(record, whole.structure);
         assert_eq!(source.tile(Face::PosZ.index(), 2, 0), None);
         assert_eq!(source.tile(Face::PosZ.index(), 0, 2), None);
         assert_eq!(source.tile(9, 0, 0), None);

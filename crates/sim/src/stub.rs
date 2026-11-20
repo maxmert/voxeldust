@@ -28,6 +28,7 @@
 //! The whole surface is re-exported here, so `vd_sim::stub::X` resolves exactly as it did when
 //! this was one file.
 
+pub mod almanac;
 mod aoi;
 pub mod artifact_ship;
 pub mod built_store;
@@ -56,10 +57,9 @@ mod saga_arms;
 mod session;
 pub mod stand;
 mod stats;
-pub mod almanac;
-pub mod weather;
 pub mod told;
 mod transient;
+pub mod weather;
 mod window;
 
 #[cfg(test)]

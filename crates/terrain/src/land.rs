@@ -68,6 +68,9 @@ use crate::par::Cores;
 use crate::solve::Z_STEPS_PER_M;
 use crate::strata::Province;
 
+pub mod curves;
+pub mod edges;
+
 /// ★ THE CHARTER WORDS THE INITIAL LAND READS, as whole numbers, stated by the body's own realm
 /// (ruling V13 L12): the water inventory and the lithosphere's elastic thickness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +255,70 @@ pub struct Boundary {
     pub kind: Kind,
     /// The convergence rate `−(v · n̂)`, a share in `[−2, 2]`: positive when they push together.
     pub convergence: Gf,
+    /// The relative motion's speed `|v|`, a share (ruling B238's G3 reads the normal share `|convergence|/speed`).
+    pub speed: Gf,
+}
+
+/// ★ HOW THE LAND READS ITS PLATES' BOUNDARIES (ruling B238, benched by B260).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlateLaw {
+    /// Every generator to 30: one boundary a point, the bisector of its two nearest sites ([`boundary_of`]), one kind and
+    /// one rate a pair.
+    #[default]
+    Bisector,
+    /// ★ B238's G1–G3 ([`edges`]): each drift a rotation, the nearest real edge of the point's own cell, the kind read
+    /// continuously from the motion at the edge; every edge of the cell within the widest profile's reach read with its
+    /// own distance — the crust ramp the least column they give, the uplift the highest rise plus the deepest fall, so
+    /// nothing steps where the nearest edge changes inside a cell. With one edge listed both rules are
+    /// [`PlateLaw::Bisector`]'s reading bit for bit. The belts' wedges stay on their own nearest edge's ground
+    /// ([`crate::belts::belts_by`]).
+    Edges,
+    /// ★ A B238 CANDIDATE (the bench, B260): [`PlateLaw::Edges`] whose belts' wedges also continue past the line where the
+    /// nearest edge changes inside a cell — a node rises to the highest of its cell's closing edges' wedges. MEASURED on the
+    /// home planet's first land: the wedges' plateaus then reach 3 500 km from their edge at the median (today 405 km).
+    EdgesSpread,
+    /// ★ B238's G1–G5 (the bench, B260): [`PlateLaw::Edges`] with each edge bent between its triple junctions — the
+    /// ridge–transform staircase where it opens, the trench arc where it closes ([`curves`]).
+    Shaped,
+}
+
+impl PlateLaw {
+    /// Whether the law reads the plates' edges ([`edges`]).
+    #[must_use]
+    pub fn reads_edges(self) -> bool {
+        self != PlateLaw::Bisector
+    }
+}
+
+/// ★ HOW ONE POINT READS ITS BOUNDARIES under a [`PlateLaw`]: the bisector's one boundary, or (`edges`) every edge of its
+/// cell within `reach` (a sine), nearest first, and always the nearest.
+#[derive(Clone, Copy)]
+pub(crate) struct Reader<'a> {
+    pub(crate) edges: Option<&'a edges::PlateEdges>,
+    pub(crate) reach: Gf,
+}
+
+impl Reader<'_> {
+    /// The boundaries at `d` into `out` (cleared first); `out` never ends empty.
+    pub(crate) fn read(&self, plates: &[Plate], d: [Gf; 3], out: &mut Vec<Boundary>) {
+        out.clear();
+        let Some(table) = self.edges else {
+            out.push(boundary_of(plates, d));
+            return;
+        };
+        table.near(plates, d, self.reach, out);
+        if out.is_empty() {
+            out.push(table.nearest(plates, d));
+        }
+    }
+
+    /// The one boundary at `d`: the nearest.
+    pub(crate) fn one(&self, plates: &[Plate], d: [Gf; 3]) -> Boundary {
+        match self.edges {
+            None => boundary_of(plates, d),
+            Some(table) => table.nearest(plates, d),
+        }
+    }
 }
 
 /// ★ THE INITIAL LAND of one body over its macro lattice.
@@ -424,6 +491,7 @@ pub fn boundary_of(plates: &[Plate], d: [Gf; 3]) -> Boundary {
             sine: Gf::ONE,
             kind: Kind::None,
             convergence: Gf::ZERO,
+            speed: Gf::ZERO,
         };
     }
     let (p1, p2) = (&plates[best], &plates[second]);
@@ -444,6 +512,7 @@ pub fn boundary_of(plates: &[Plate], d: [Gf; 3]) -> Boundary {
         sine: dot(d, n).abs(),
         kind,
         convergence: -normal_rate,
+        speed,
     }
 }
 
@@ -634,24 +703,30 @@ fn affinity_noise(octaves: &[Octave], dir: [Gi; 3]) -> Gf {
     Gf::from_i64(relief(octaves, dir).raw()) / Gf::from_i64(1 << NOISE_BITS)
 }
 
-/// ★ THE SUB-CELLS' BOUNDARIES of node `node` (ruling B59 item 2): the boundary at each of its
-/// [`CELL_SUBCELLS`]² sub-cells, the recipe's own bend on a lattice `K` times finer (`inv_sub` is
-/// its reciprocal), row by row, into `out`.
+/// ★ THE SUB-CELLS' BOUNDARIES of node `node` (ruling B59 item 2): the boundaries at each of its
+/// [`CELL_SUBCELLS`]² sub-cells as `reader` reads them, the recipe's own bend on a lattice `K` times finer (`inv_sub` is
+/// its reciprocal), row by row, into `out`, each sub-cell's span into `spans`.
 fn sub_boundaries(
     lattice: &MacroLattice,
     plates: &[Plate],
+    reader: Reader<'_>,
     node: u32,
     inv_sub: Gi,
     out: &mut Vec<Boundary>,
+    spans: &mut Vec<(usize, usize)>,
 ) {
     out.clear();
+    spans.clear();
     let (face, i, j) = lattice.split(node);
     let k = CELL_SUBCELLS as i32;
+    let mut one = Vec::new();
     for b in 0..k {
         for a in 0..k {
             let d =
                 vd_recipe::bend::direction(i32::from(face.index()), i * k + a, j * k + b, inv_sub);
-            out.push(boundary_of(plates, dir_of(d)));
+            reader.read(plates, dir_of(d), &mut one);
+            spans.push((out.len(), one.len()));
+            out.extend_from_slice(&one);
         }
     }
 }
@@ -1343,13 +1418,81 @@ pub fn initial_land_from(
 /// [`initial_land_from`] ON THE SOLVE'S CORES (ruling B64): each node's cell mean on its own thread, the same land on
 /// any number of them.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn initial_land_from_on(
     body: &BodyDefinition,
     lattice: &MacroLattice,
     words: &LandWords,
     plates: Vec<Plate>,
     cores: crate::par::Cores,
+) -> Land {
+    initial_land_after_sag_on(
+        body,
+        lattice,
+        words,
+        plates,
+        cores,
+        None,
+        PlateLaw::Bisector,
+    )
+}
+
+/// ★ THE INITIAL LAND BALANCED AFTER ITS SAG (ruling B224 Q8 (a); the world move's S1, ruling B258): [`initial_land_on`] whose
+/// freeboard law (Wise 1974, measured on Earth's COOLED continents) balances the continents as they will stand at the
+/// present, after the sag the solve then applies over the history (`crate::accommodation::Sag`): the freeboard reads each
+/// node's older relief less its `present_sag` (metres down; `None` the land as before). The fixed point is
+/// `crate::accommodation::balanced_land`'s.
+#[must_use]
+pub fn initial_land_after_sag(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &LandWords,
+    cores: crate::par::Cores,
+    present_sag: Option<&[Gf]>,
+) -> Land {
+    let plates = draw_plates(
+        body.seed(),
+        plate_count(body.ladder().radius_m(), words.elastic_thickness_m),
+    );
+    initial_land_after_sag_on(
+        body,
+        lattice,
+        words,
+        plates,
+        cores,
+        present_sag,
+        PlateLaw::Bisector,
+    )
+}
+
+/// ★ [`initial_land_after_sag`] UNDER A [`PlateLaw`] (ruling B260's bench; the game's shipped land reads
+/// [`PlateLaw::Bisector`] until the world move adopts B238).
+#[must_use]
+pub fn initial_land_by(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &LandWords,
+    cores: crate::par::Cores,
+    present_sag: Option<&[Gf]>,
+    law: PlateLaw,
+) -> Land {
+    let plates = draw_plates(
+        body.seed(),
+        plate_count(body.ladder().radius_m(), words.elastic_thickness_m),
+    );
+    initial_land_after_sag_on(body, lattice, words, plates, cores, present_sag, law)
+}
+
+/// [`initial_land_after_sag`] on drawn `plates`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+fn initial_land_after_sag_on(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &LandWords,
+    plates: Vec<Plate>,
+    cores: crate::par::Cores,
+    present_sag: Option<&[Gf]>,
+    law: PlateLaw,
 ) -> Land {
     let n = lattice.node_count();
     let gravity = body.facts().gravity_mm_s2;
@@ -1359,6 +1502,14 @@ pub fn initial_land_from_on(
     let width =
         Gf::from_f64(flexural_parameter_m(words.elastic_thickness_m, gravity) * BELT_HALF_WIDTHS);
     let relief = Gf::from_f64(body.relief_m());
+    // ★ B238 ([`PlateLaw::Edges`]): the plates' partition and motion, read once.
+    let table = law
+        .reads_edges()
+        .then(|| edges::PlateEdges::for_law(&plates, law, body.seed(), body.ladder().radius_m()));
+    let mut reader = Reader {
+        edges: table.as_ref(),
+        reach: Gf::ZERO,
+    };
     // 1. The plates and the affinity at every node's centre.
     let mut boundaries = Vec::with_capacity(n);
     let mut affinity = Vec::with_capacity(n);
@@ -1367,7 +1518,7 @@ pub fn initial_land_from_on(
     for node in 0..n as u32 {
         let gi = lattice.direction(node);
         let d = dir_of(gi);
-        let b = boundary_of(&plates, d);
+        let b = reader.one(&plates, d);
         let a = affinity_noise(&octaves, gi);
         affinity.push(a + plates[usize::from(b.plate)].affinity);
         noise.push(a);
@@ -1403,6 +1554,11 @@ pub fn initial_land_from_on(
             &flat,
         )
     };
+    // ★ B238: the widest profile's reach as a sine (every margin's width at the first estimate, the belt's half-width),
+    // past which an edge's terms are exact zeros and its ramps the plate's own.
+    reader.reach =
+        edges::profile_reach_m(&plates, width, cap_m, first, words.elastic_thickness_m) / radius;
+    let reader = reader;
     // ★ ONE SUB-CELL'S CRUST SHARE AND SCATTER (rulings B59 item 2, B61 item 1): its own plate's,
     // or — on the side of a boundary whose crust column stands higher, by the land's own Airy parts
     // at the first estimate — a linear ramp from the other plate's terms at the boundary to its own
@@ -1425,12 +1581,38 @@ pub fn initial_land_from_on(
         if column(own_share, own.crust_scatter) <= column(other_share, other.crust_scatter) {
             return (own_share, own.crust_scatter);
         }
-        let w = margin_width_m(sb.kind, own, cap_m, first, words.elastic_thickness_m);
+        // ★ B238 (G3): the width blended by the motion's normal share.
+        let w = match law {
+            PlateLaw::Bisector => {
+                margin_width_m(sb.kind, own, cap_m, first, words.elastic_thickness_m)
+            }
+            PlateLaw::Edges | PlateLaw::EdgesSpread | PlateLaw::Shaped => {
+                edges::margin_width_by_motion(sb, own, cap_m, first, words.elastic_thickness_m)
+            }
+        };
         let t = (radius * sb.sine / w).clamp(Gf::ZERO, Gf::ONE);
         (
             other_share + (own_share - other_share) * t,
             other.crust_scatter + (own.crust_scatter - other.crust_scatter) * t,
         )
+    };
+    // ★ B238: the least column a sub-cell's edges give (one edge listed: that edge's terms).
+    let terms_of = |k: usize, list: &[Boundary]| -> (Gf, Gf) {
+        let column = |share: Gf, scatter: Gf| -> Gf {
+            let (o, c) = isostatic_parts_m(share, cap_m, scatter);
+            o + first * c
+        };
+        let mut best = terms(k, &list[0]);
+        let mut low = column(best.0, best.1);
+        for sb in &list[1..] {
+            let t = terms(k, sb);
+            let c = column(t.0, t.1);
+            if c < low {
+                best = t;
+                low = c;
+            }
+        }
+        best
     };
     // 3. Isostasy, dry, about the area-weighted mean — each node the MEAN of its sub-cells' Airy
     //    parts and crust shares (ruling B59 item 2) — and the room the belts have under the relief.
@@ -1446,11 +1628,14 @@ pub fn initial_land_from_on(
     // ranges, each with its own scratch, and joined in order.
     let parts = crate::par::per_range(n, cores.threads(), |r| {
         let mut subs = Vec::with_capacity((CELL_SUBCELLS * CELL_SUBCELLS) as usize);
+        let mut spans = Vec::with_capacity((CELL_SUBCELLS * CELL_SUBCELLS) as usize);
         r.map(|k| {
-            sub_boundaries(lattice, &plates, k as u32, inv_sub, &mut subs);
+            sub_boundaries(
+                lattice, &plates, reader, k as u32, inv_sub, &mut subs, &mut spans,
+            );
             let (mut o_sum, mut c_sum, mut s_sum) = (Gf::ZERO, Gf::ZERO, Gf::ZERO);
-            for sb in &subs {
-                let (share, scatter) = terms(k, sb);
+            for &(at, len) in &spans {
+                let (share, scatter) = terms_of(k, &subs[at..at + len]);
                 let (o, c) = isostatic_parts_m(share, cap_m, scatter);
                 o_sum += o;
                 c_sum += c;
@@ -1479,6 +1664,11 @@ pub fn initial_land_from_on(
         .zip(&crust)
         .map(|(r, &c)| Gf::from_i64(i64::from(c)) / Gf::from_i64(255) * r)
         .collect();
+    // ★ THE FREEBOARD AFTER THE SAG: the law balances the land as it will stand at the present.
+    let balanced: Vec<Gf> = match present_sag {
+        Some(s) if s.len() == n => older.iter().zip(s).map(|(&r, &d)| r - d).collect(),
+        _ => older.clone(),
+    };
     let freeboard_factor = freeboard_factor(
         lattice,
         &part_o,
@@ -1486,7 +1676,7 @@ pub fn initial_land_from_on(
         &crust,
         &area,
         words.water_km3,
-        &older,
+        &balanced,
     );
     let (dry, tallest) = dry_field(&part_o, &part_c, &area, freeboard_factor);
     let room = (relief - tallest).greater(Gf::ZERO);
@@ -1498,60 +1688,75 @@ pub fn initial_land_from_on(
     //    under it holds the trench's inner wall — the outer wall's own profile, so the trough is one
     //    trough with its axis on the boundary — and its wedge rises from the coast inland (the
     //    belts' law).
+    //    ★ B238 ([`PlateLaw::Edges`]): a sub-cell's profile is the highest rise plus the deepest fall over its listed edges
+    //    (one edge listed: that edge's profile).
+    let profile = |sb: &Boundary, s: Gf| -> Gf {
+        let own = &plates[usize::from(sb.plate)];
+        let (other_continental, other_lower) = match sb.other {
+            Some(o) => (plates[usize::from(o)].affinity >= Gf::ZERO, o < sb.plate),
+            None => (false, false),
+        };
+        let amplitude = room
+            * (sb.convergence.abs() / Gf::TWO).clamp(Gf::ZERO, Gf::ONE)
+            * (Gf::ONE - own.age * Gf::HALF);
+        let distance = radius * sb.sine;
+        let andean = (sb.kind == Kind::Convergent)
+            & (own.affinity >= Gf::ZERO)
+            & sb.other
+                .is_some_and(|o| plates[usize::from(o)].affinity < Gf::ZERO);
+        let (continental, oceanic) = if andean {
+            let wall = uplift_m(
+                Kind::Convergent,
+                false,
+                true,
+                true,
+                distance,
+                amplitude,
+                width,
+            );
+            (wall, wall)
+        } else {
+            (
+                uplift_m(
+                    sb.kind,
+                    true,
+                    other_continental,
+                    !other_lower,
+                    distance,
+                    amplitude,
+                    width,
+                ),
+                uplift_m(
+                    sb.kind,
+                    false,
+                    other_continental,
+                    !other_lower,
+                    distance,
+                    amplitude,
+                    width,
+                ),
+            )
+        };
+        continental * s + oceanic * (Gf::ONE - s)
+    };
     let mut uplift: Vec<i32> = crate::par::join(crate::par::per_range(n, cores.threads(), |r| {
         let mut subs = Vec::with_capacity((CELL_SUBCELLS * CELL_SUBCELLS) as usize);
+        let mut spans = Vec::with_capacity((CELL_SUBCELLS * CELL_SUBCELLS) as usize);
         r.map(|k| {
-            sub_boundaries(lattice, &plates, k as u32, inv_sub, &mut subs);
+            sub_boundaries(
+                lattice, &plates, reader, k as u32, inv_sub, &mut subs, &mut spans,
+            );
             let mut sum = Gf::ZERO;
-            for sb in &subs {
-                let own = &plates[usize::from(sb.plate)];
-                let (other_continental, other_lower) = match sb.other {
-                    Some(o) => (plates[usize::from(o)].affinity >= Gf::ZERO, o < sb.plate),
-                    None => (false, false),
-                };
-                let amplitude = room
-                    * (sb.convergence.abs() / Gf::TWO).clamp(Gf::ZERO, Gf::ONE)
-                    * (Gf::ONE - own.age * Gf::HALF);
-                let distance = radius * sb.sine;
-                let andean = (sb.kind == Kind::Convergent)
-                    & (own.affinity >= Gf::ZERO)
-                    & sb.other
-                        .is_some_and(|o| plates[usize::from(o)].affinity < Gf::ZERO);
-                let (continental, oceanic) = if andean {
-                    let wall = uplift_m(
-                        Kind::Convergent,
-                        false,
-                        true,
-                        true,
-                        distance,
-                        amplitude,
-                        width,
-                    );
-                    (wall, wall)
-                } else {
-                    (
-                        uplift_m(
-                            sb.kind,
-                            true,
-                            other_continental,
-                            !other_lower,
-                            distance,
-                            amplitude,
-                            width,
-                        ),
-                        uplift_m(
-                            sb.kind,
-                            false,
-                            other_continental,
-                            !other_lower,
-                            distance,
-                            amplitude,
-                            width,
-                        ),
-                    )
-                };
-                let s = terms(k, sb).0;
-                sum += continental * s + oceanic * (Gf::ONE - s);
+            for &(at, len) in &spans {
+                let list = &subs[at..at + len];
+                let s = terms_of(k, list).0;
+                let (mut rise, mut fall) = (Gf::ZERO, Gf::ZERO);
+                for sb in list {
+                    let u = profile(sb, s);
+                    rise = rise.greater(u);
+                    fall = fall.lesser(u);
+                }
+                sum += rise + fall;
             }
             (sum / count * steps).to_i64_floor() as i32
         })

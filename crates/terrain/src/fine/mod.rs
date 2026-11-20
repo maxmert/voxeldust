@@ -23,6 +23,7 @@ pub mod level;
 pub mod points;
 pub mod read;
 pub mod refine;
+pub mod rock;
 pub mod spill;
 pub mod stitch;
 pub mod tile;

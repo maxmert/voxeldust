@@ -399,7 +399,13 @@ pub const PROTO_MAJOR: u16 = 1;
 /// own units — and a new `GatewayToShard::WeatherWant` (disc 9), the gateway's once-a-beat ask for the newer statement
 /// of a drawn realm with air. APPENDED, so the floor does not move: a gateway relays a statement only to a session that
 /// negotiated 44, and an older client draws no live weather.
-pub const PROTO_MINOR: u16 = 44;
+/// **45** — THE ROCK RECORD IN PARTS (owner-approved 2026-11-19 under SL6, ruling B263: "Record in parts"; the record's
+/// data owner-approved by B232): a new `BulkMsg::ArtifactRecordPart` (disc 11) carries one part of one tile's rock record,
+/// at most 512 KiB, after the tile's rows in `BulkMsg::ArtifactTile`; `BulkMsg::ArtifactHead` carries `records`, whether
+/// every tile's record follows it. A deep basin's record passes the transport's 1 MiB message (1.84 MB at the home
+/// planet's largest tile). A FIELD APPEND to an arm minor 44 shipped, which postcard cannot make additive, so
+/// [`PROTO_MINOR_FLOOR`] moves to 45: a minor-44 client is refused, never served a head it would mis-frame.
+pub const PROTO_MINOR: u16 = 45;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -430,9 +436,11 @@ pub const PROTO_MINOR: u16 = 44;
 /// **36**: the drawn ground's `low_m` and `high_m` inside `BulkMsg::ArtifactHead`
 /// (ruling B55) — a field append of the same kind as minor 34's, so a minor-35 peer would decode the
 /// head's bytes two fields short. The ledger entry above names it.
-/// **40** (the current floor): the sea wind's `wind_parts` inside `BulkMsg::ArtifactHead` (ruling B109) — a field append
-/// of the same kind, so a minor-39 peer would decode the head's bytes one field short. The ledger entry above names it.
-pub const PROTO_MINOR_FLOOR: u16 = 40;
+/// **40**: the sea wind's `wind_parts` inside `BulkMsg::ArtifactHead` (ruling B109) — a field append of the same kind, so
+/// a minor-39 peer would decode the head's bytes one field short. The ledger entry above names it.
+/// **45** (the current floor): the rock record's `records` inside `BulkMsg::ArtifactHead` (ruling B263) — a field append
+/// of the same kind, so a minor-44 peer would decode the head's bytes one field short. The ledger entry above names it.
+pub const PROTO_MINOR_FLOOR: u16 = 45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoVersion {
@@ -586,10 +594,11 @@ mod tests {
         );
         // The refusal SENTENCE distinguishes the two causes; reported identically they send an operator
         // hunting a version generation mismatch when the real answer is "your client is stale".
-        // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36.
+        // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36; restated
+        // 2026-11-19 at 45 (the rock record's flag, ruling B263).
         assert_eq!(
             ours.refusal_reason(below),
-            "protocol minor below the floor (40): the scene is server-composed from v1.40"
+            "protocol minor below the floor (45): the scene is server-composed from v1.45"
         );
         assert_eq!(
             ours.refusal_reason(ProtoVersion::speaking(PROTO_MAJOR + 1, PROTO_MINOR)),
@@ -666,8 +675,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 44,
-            "minor 44 is THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1): WeatherStatement (disc 10) on BulkMsg and WeatherWant (disc 9) on GatewayToShard, appended, the floor unmoved; \
+            PROTO_MINOR, 45,
+            "minor 45 is THE ROCK RECORD IN PARTS (owner-approved 2026-11-19 under SL6, ruling B263): ArtifactRecordPart (disc 11) on BulkMsg and ArtifactHead carries records, a field append, the floor at 45; \
+             minor 44 is THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1): WeatherStatement (disc 10) on BulkMsg and WeatherWant (disc 9) on GatewayToShard, appended, the floor unmoved; \
              minor 43 is THE LIVE TOLD ROW (owner-approved 2026-10-27 under SL6, ruling B137 Q3): Told::Row appended to PlacementTold, the parent's authored row per tick to a running child, mesh-only, the floor unmoved; \
              minor 42 is THE STAR SYSTEM STATES ITS CHILDREN'S CHARTERS (owner-approved 2026-10-27 under SL6, rulings B139 and B140): PlacementTold (disc 45) on InterShardFlow and BodyStmt::Charter (index 2) on the window body lane, appended and mesh-only, the floor unmoved; \
              minor 41 is THE FAR LAKES (owner-approved 2026-10-19 under SL6, ruling B116 part 2): ArtifactLakes (disc 9) on BulkMsg, appended, the floor unmoved; \
@@ -774,8 +784,10 @@ mod tests {
              minor 2 OwnEntity, minor 1 UniverseRate"
         );
         assert_eq!(
-            PROTO_MINOR_FLOOR, 40,
-            "the floor tracks the last break a peer cannot be served across, and minor 40 IS one \
+            PROTO_MINOR_FLOOR, 45,
+            "the floor tracks the last break a peer cannot be served across, and minor 45 IS one \
+             (owner-approved 2026-11-19, ruling B263): ArtifactHead gained records in place, so a \
+             minor-44 peer mis-frames the head. Minor 40 was one of the same kind \
              (owner-approved 2026-10-17, ruling B109): ArtifactHead gained wind_parts in place, so a \
              minor-39 peer mis-frames the head. Minor 36 was one of the same kind \
              (owner-approved 2026-10-05, ruling B55): ArtifactHead gained low_m and high_m in place, so a \
@@ -796,7 +808,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.44");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.45");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

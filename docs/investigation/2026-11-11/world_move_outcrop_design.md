@@ -192,6 +192,29 @@ triangle profile). `PointRock` = `{stratum, package (age), unit, folded, basemen
    is the top of its youngest package laid at or before `t`, or `B_i` if there is none. A package absent at a node (never
    laid, or eroded) has zero thickness there, so it **pinches out** between nodes. `H(t) = Σ wᵢ hᵢ(t)`, and the same for
    `H_B`.
+   ★ **AMENDED IN S2 (2026-11-18, observed failing first):** as written, a contact ERODED at a node collapses to that
+   node's eroded top, so the interpolated contact is dragged down to the ground wherever a valley cut it: the rule of V's
+   pointed UP-dip (the valley's contact 3 quarter-nodes up-dip of the plateau's) and a valley floor's inlier read the younger
+   rock. Built instead (`vd_terrain::structure::outcrop::isochron_m`): a node's contact at `t` is EXACT where rock laid
+   after `t` buries it; where nothing younger lies on the node (eroded or never laid) it stands at least at the node's own
+   top, at the mean of its own eight neighbours' buried contacts — so a dipping contact runs on into the air over a valley
+   and the ground cuts it, and a formation never laid still pinches out (its contact falls to the node's top). The
+   neighbours are the node's own (the lattice's ring), so each node's isochron is the same in every stencil: no seam at a
+   node line.
+   ★ **AMENDED AGAIN (2026-11-18, the home planet's outcrop maps, B233):** the first maps at 300/150/50 km drew node squares,
+   steps and a checkerboard on the flat coastal plains, four causes measured: (1) a contact the ground meets at a node TIED
+   with the ground there, so a younger formation's edge ran through the node centres along the lattice's lines — the eroded
+   contact now stands at least the SIGNED PINCH-OUT over the node's top (the buried neighbours' younger cover, weighed four
+   an edge and one a corner as the B-spline weighs them at the node, over six: a straight edge's zero midway between its
+   rows, a lone node keeping its sign); (2) the Catmull–Rom's negative lobes rang such margins into slivers — each contact is
+   now the drawn ground `Z` (the rows' Catmull–Rom) plus its DEPARTURE `hᵢ(t) − zᵢ` read by the cubic B-spline (positive,
+   variation-diminishing), and the base the same; (3) a layer's system came from one dominant node and switched along the
+   lines between nodes — now the system with the most rock under the quintic B-spline's weights over the 6 × 6 block; (4)
+   the ages came from the 16 nodes while their isochrons read the nodes' own neighbours, so an age held one node further out
+   appeared or vanished where the stencil moved — the ages now come from the block; and a bare column's top is its ground
+   (the record keeps its cover's base in the air, up to 1 km over a plain at the sea, which lifted every contact round it in
+   a square), its base an eroded contact like any other. A buried contact then follows the ground between nodes by the two
+   kernels' difference (tens of metres under rugged 8 km ground).
 3. **Fold lift (folded ages only).** `F(p) = A(p)·tri(φ(p))`.
    - φ = d_b(p)/λ(p) + a hashed phase per belt. The axes therefore run along the boundary's strike, as Alavi 2007 and Vernant
      et al. 2004 [S/2, fold doc §3.1] put them.

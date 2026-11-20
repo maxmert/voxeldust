@@ -171,6 +171,7 @@ pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
     session.artifact_held.remove(&realm);
     session.artifact_parts_sent.remove(&realm);
     session.artifact_tiles_sent.remove(&realm);
+    session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
     session.fine_sent.remove(&realm);
     session.fine_acked.remove(&realm);
     session.artifact_redrive.repass.remove(&realm);
@@ -225,6 +226,10 @@ pub(crate) struct GatewayArtifact {
     /// ★ THE TILES HELD (the one tile path): the shard's answers to the viewers' wants, by tile,
     /// shared by every session that draws the realm.
     pub(crate) tiles: BTreeMap<(u8, u32, u32), Vec<u8>>,
+    /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (ruling B263, the head's word), and each tile's record parts as the
+    /// wire's own messages by part, `None` for one not here: a tile is served only with its record whole.
+    pub(crate) records: bool,
+    pub(crate) record_parts: BTreeMap<(u8, u32, u32), Vec<Option<Vec<u8>>>>,
     /// ★ THE HEAD'S THREE NUMBERS THE FINE REACH READS (ruling B87): the drawn ground's lowest and highest metres and
     /// the sea — the shard names its answers by the same three.
     pub(crate) band: (i32, i32, i16),
@@ -249,6 +254,23 @@ struct FineAssembling {
 }
 
 impl GatewayArtifact {
+    /// ★ A TILE'S MESSAGES to serve, in order: its rows, then its rock record's parts where the head states them (ruling
+    /// B263) — `None` until the rows are here and, for a world with the record, every part of it.
+    #[must_use]
+    pub(crate) fn tile_messages(&self, tile: (u8, u32, u32)) -> Option<Vec<&Vec<u8>>> {
+        let rows = self.tiles.get(&tile)?;
+        let record: Vec<&Vec<u8>> = if self.records {
+            self.record_parts
+                .get(&tile)?
+                .iter()
+                .map(Option::as_ref)
+                .collect::<Option<_>>()?
+        } else {
+            Vec::new()
+        };
+        Some(std::iter::once(rows).chain(record).collect())
+    }
+
     /// ★ The far lake list's parts once every one is here (ruling B116 part 2).
     #[must_use]
     pub(crate) fn lakes_whole(&self) -> Option<Vec<&Vec<u8>>> {
@@ -297,6 +319,7 @@ pub(crate) fn cache_artifact_part(
             low_m,
             high_m,
             wind_parts,
+            records,
             ..
         }) if named == realm => {
             match sessions.artifacts.get_mut(&realm) {
@@ -329,6 +352,8 @@ pub(crate) fn cache_artifact_part(
                             coast_seen: BTreeSet::new(),
                             wind_seen: BTreeSet::new(),
                             tiles: BTreeMap::new(),
+                            records,
+                            record_parts: BTreeMap::new(),
                             band: (low_m, high_m, sea_m),
                             fine: BTreeMap::new(),
                             fine_assembling: BTreeMap::new(),
@@ -339,6 +364,7 @@ pub(crate) fn cache_artifact_part(
                         session.lakes_sent.remove(&realm);
                         session.artifact_parts_sent.remove(&realm);
                         session.artifact_tiles_sent.remove(&realm);
+                        session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
                         session.fine_sent.remove(&realm);
                         session.fine_acked.remove(&realm);
                         session.artifact_redrive.repass.remove(&realm);
@@ -476,6 +502,33 @@ pub(crate) fn cache_artifact_part(
                 return;
             }
             cache.tiles.insert((face, tx, ty), bytes);
+            cache.last_part_at = now;
+            stats.artifact_parts_cached += 1;
+        }
+        // ★ A TILE'S ROCK RECORD PART (ruling B263): held by its tile beside the tile's rows; another cut of the same tile
+        // starts the record over. A part for a realm with no head, from another node, or past its count is a stray.
+        Ok(BulkMsg::ArtifactRecordPart {
+            realm: named,
+            face,
+            tx,
+            ty,
+            part,
+            parts,
+            ..
+        }) if named == realm => {
+            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
+                stats.artifact_parts_stray += 1;
+                return;
+            };
+            if cache.shard != from || parts == 0 || part >= parts {
+                stats.artifact_parts_stray += 1;
+                return;
+            }
+            let slot = cache.record_parts.entry((face, tx, ty)).or_default();
+            if slot.len() != parts as usize {
+                *slot = vec![None; parts as usize];
+            }
+            slot[part as usize] = Some(bytes);
             cache.last_part_at = now;
             stats.artifact_parts_cached += 1;
         }
@@ -876,6 +929,9 @@ pub(crate) fn serve_artifacts(
             .artifact_tiles_sent
             .retain(|realm, _| drawn.contains_key(realm));
         session
+            .artifact_tile_parts
+            .retain(|(realm, _), _| drawn.contains_key(realm));
+        session
             .artifact_redrive
             .repass
             .retain(|realm| drawn.contains_key(realm));
@@ -1073,22 +1129,36 @@ pub(crate) fn serve_artifacts(
                     .flat_map(|view| tiles_in_reach(&body, cache.levels, *view))
                     .filter(|tile| named.insert(*tile))
                     .filter(|tile| !sent.contains(tile))
-                    .filter_map(|tile| cache.tiles.get(&tile).map(|bytes| (tile, bytes)))
+                    .filter_map(|tile| cache.tile_messages(tile).map(|messages| (tile, messages)))
                     .collect();
-                for (tile, bytes) in due {
+                for (tile, messages) in due {
                     if budget == 0 {
                         break;
                     }
-                    push_control(
-                        outbox,
-                        session.client,
-                        &ServerControlMsg::ArtifactPart {
-                            bytes: bytes.clone(),
-                        },
-                    );
-                    sent.insert(tile);
-                    stats.artifact_parts_served += 1;
-                    budget = budget.saturating_sub(bytes.len());
+                    // ★ The tile's rows, then its rock record's parts (ruling B263), PACED BY THE BEAT'S BUDGET message by
+                    // message: a deep basin's record (1.84 MB on the home planet, 3.19 MB on the G1–G5 world) all in one
+                    // beat overfilled the link's 4 MB retry buffer, every shed re-served the whole set, and two stands'
+                    // views waited an hour on tiles that never landed (MEASURED 2026-11-20: ~1 750 re-serves a session).
+                    let key = (realm, tile);
+                    let mut next = session.artifact_tile_parts.get(&key).copied().unwrap_or(0);
+                    while (next < messages.len()) & (budget > 0) {
+                        push_control(
+                            outbox,
+                            session.client,
+                            &ServerControlMsg::ArtifactPart {
+                                bytes: messages[next].clone(),
+                            },
+                        );
+                        stats.artifact_parts_served += 1;
+                        budget = budget.saturating_sub(messages[next].len());
+                        next += 1;
+                    }
+                    if next == messages.len() {
+                        sent.insert(tile);
+                        session.artifact_tile_parts.remove(&key);
+                    } else {
+                        session.artifact_tile_parts.insert(key, next);
+                    }
                 }
             }
             if session.artifact_held.get(&realm) == Some(&cache.digest) {
@@ -1219,6 +1289,7 @@ fn redrive(
     redrive.shed_at = None;
     redrive.repass.extend(owed);
     session.artifact_tiles_sent.clear();
+    session.artifact_tile_parts.clear();
     // ★ THE FAR LAKE LIST GOES AGAIN (ruling B116 part 2): it leaves in one beat, all its parts at once, and a shed part
     // leaves the client's list unfinished for good; the client keeps the parts it holds and counts a whole list's parts
     // as duplicates.

@@ -102,6 +102,9 @@ pub struct DetailMap {
     pub own: Vec<[u8; 4]>,
     pub fine_ground: FineGround,
     pub material: crate::substance::MaterialMap,
+    /// ★ THE ROCK RECORD'S BANDS (S4a, `crate::outcrop`): each material texel's contacts and rocks; `None` where the world
+    /// holds no record (the material words draw it as before).
+    pub structure: Option<crate::outcrop::StructureMap>,
 }
 
 impl DetailMap {
@@ -351,12 +354,22 @@ pub fn detail_map_at(
     let own = level_texels(&own_points, OWN_TEXELS, &own_rivers);
     let material =
         crate::substance::material_map_at(body, artifact, realm, book, (face, rung, x, y), season);
+    // ★ THE ROCK RECORD'S BANDS (S4a) on the piece's own ground; `VD_RECORD_DRAW=0` draws the old way (a bench control, retired
+    // with S6).
+    let structure = match (artifact, own_field.as_ref()) {
+        _ if std::env::var("VD_RECORD_DRAW").is_ok_and(|v| v == "0") => None,
+        (Some(a), Some(f)) => {
+            crate::outcrop::structure_map(body, a, (realm, &book.records), &**f, (face, rung, x, y))
+        }
+        _ => None,
+    };
     let Some(finer) = rung.checked_sub(1) else {
         return Some(DetailMap {
             fine: spread_own(&own),
             own,
             fine_ground: FineGround::Own,
             material,
+            structure,
         });
     };
     let coarse = artifact.map(ArtifactCache::coarse_view);
@@ -391,6 +404,7 @@ pub fn detail_map_at(
         own,
         fine_ground,
         material,
+        structure,
     })
 }
 

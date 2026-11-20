@@ -1693,6 +1693,7 @@ mod tests {
                 low_m: drawn_of(&artifact).0,
                 high_m: drawn_of(&artifact).1,
                 wind_parts: 0,
+                records: false,
             }),
         );
         c.step(0.0);

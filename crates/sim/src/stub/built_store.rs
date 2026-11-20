@@ -73,6 +73,14 @@ const _: () = assert!(COAST_PART_BYTES < vd_core::tlv::MAX_FIELD_BYTES);
 /// record — the raw solve the shard keeps for a neighbour solved later, or the finished tile it ships. The sim never
 /// names the generator: a part is bytes it stores and ships, and the record's form is the generator's own.
 pub const FINE_PART_SCHEMA: SchemaId = SchemaId(41);
+/// ★ ONE PART OF A ROW TILE'S ROCK RECORD (S2; [`ARTIFACT_RECORD_PART`]).
+pub const ARTIFACT_RECORD_PART_SCHEMA: SchemaId = SchemaId(42);
+/// A rock record part's bytes at most: half the field cap.
+pub const RECORD_PART_BYTES: usize = vd_core::tlv::MAX_FIELD_BYTES / 2;
+const _: () = assert!(RECORD_PART_BYTES < vd_core::tlv::MAX_FIELD_BYTES);
+/// ★ A ROW TILE'S BYTES the store keeps in its own row at most: under the field cap by a framing margin. A tile past it keeps
+/// its rows there and its rock record in [`ArtifactRecordPart`]s.
+pub const TILE_ROW_BYTES_CAP: usize = vd_core::tlv::MAX_FIELD_BYTES - 4_096;
 /// ★ A FINE PART's size in BYTES: 32 KiB, the artifact parts' weight and the wire's cut, so a shard ships what it stores
 /// and the coder's worst case (four bytes a sample) never passes the field cap.
 pub const FINE_PART_BYTES: usize = 32_768;
@@ -171,6 +179,9 @@ const FINE_FAR: u8 = 17;
 /// ★ THE FAR SHARES (ruling B178 Q5, built by B247 item 3): one row per artifact digest, the generator's own record (the
 /// fold of every node's ground by level, its head naming the input word it was folded from). Append-only numbering.
 const FAR_SHARES: u8 = 18;
+/// ★ THE ROCK RECORD'S PARTS (the world move's S2): a row tile whose rows and rock record together pass the field cap keeps
+/// its rows in its tile row and its record cut into parts under the cap, one row a part. Append-only numbering.
+const ARTIFACT_RECORD_PART: u8 = 19;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
 const WEATHER_EDITED: u8 = 2;
@@ -190,6 +201,9 @@ mod art {
     pub const TX: u16 = 2;
     pub const TY: u16 = 3;
     pub const BYTES: u16 = 4;
+    /// A rock record part's place among its tile's (S2).
+    pub const RECORD_PART: u16 = 5;
+    pub const RECORD_PARTS: u16 = 6;
     /// The pyramid index's fields.
     pub const PART_WORDS: u16 = 1;
     pub const PARTS_PER_LEVEL: u16 = 2;
@@ -468,6 +482,18 @@ pub struct ArtifactTile {
     pub bytes: Vec<u8>,
 }
 
+/// ★ ONE PART OF A ROW TILE'S ROCK RECORD (S2): part `part` of `parts` of the tile `(face, tx, ty)`'s record bytes,
+/// [`RECORD_PART_BYTES`] at most.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ArtifactRecordPart {
+    pub face: u8,
+    pub tx: u32,
+    pub ty: u32,
+    pub part: u32,
+    pub parts: u32,
+    pub bytes: Vec<u8>,
+}
+
 /// ★ The pyramid's index: how its levels were cut into part rows.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ArtifactPyramidIndex {
@@ -626,6 +652,53 @@ pub fn artifact_coast_part_key(part: u32) -> Vec<u8> {
     let mut k = vec![ARTIFACT_COAST_PART];
     k.extend(part.to_be_bytes());
     k
+}
+
+/// The key for one part of a row tile's rock record: the family tag, the tile, the part.
+#[must_use]
+pub fn artifact_record_part_key(face: u8, tx: u32, ty: u32, part: u32) -> Vec<u8> {
+    let mut k = vec![ARTIFACT_RECORD_PART, face];
+    k.extend_from_slice(&tx.to_be_bytes());
+    k.extend_from_slice(&ty.to_be_bytes());
+    k.extend_from_slice(&part.to_be_bytes());
+    k
+}
+
+/// The prefix that reads every rock record part in one scan.
+#[must_use]
+pub fn artifact_record_part_prefix() -> Vec<u8> {
+    vec![ARTIFACT_RECORD_PART]
+}
+
+/// A rock record part, framed (cut under the field cap: infallible).
+#[must_use]
+pub fn encode_artifact_record_part(part: &ArtifactRecordPart) -> Vec<u8> {
+    TlvWriter::new(ARTIFACT_RECORD_PART_SCHEMA)
+        .required(art::FACE, &part.face)
+        .and_then(|w| w.required(art::TX, &part.tx))
+        .and_then(|w| w.required(art::TY, &part.ty))
+        .and_then(|w| w.required(art::BYTES, &part.bytes))
+        .and_then(|w| w.required(art::RECORD_PART, &part.part))
+        .and_then(|w| w.required(art::RECORD_PARTS, &part.parts))
+        .expect("a record part is cut under the field cap and encodes infallibly")
+        .finish()
+}
+
+/// A rock record part read back, or a named refusal.
+///
+/// # Errors
+/// The bytes are not a record part this build can read.
+pub fn decode_artifact_record_part(bytes: &[u8]) -> Result<ArtifactRecordPart, String> {
+    let r = TlvReader::parse(ARTIFACT_RECORD_PART_SCHEMA, bytes)
+        .map_err(|e| format!("a stored rock record part does not decode: {e}"))?;
+    Ok(ArtifactRecordPart {
+        face: field(&r, art::FACE, "face")?,
+        tx: field(&r, art::TX, "tx")?,
+        ty: field(&r, art::TY, "ty")?,
+        bytes: field(&r, art::BYTES, "bytes")?,
+        part: field(&r, art::RECORD_PART, "part")?,
+        parts: field(&r, art::RECORD_PARTS, "parts")?,
+    })
 }
 
 /// The prefix that reads every coast part in one scan.

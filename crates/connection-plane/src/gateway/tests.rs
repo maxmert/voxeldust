@@ -4061,6 +4061,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             lakes_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
+            artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
             fine_acked: std::collections::BTreeMap::new(),
             eye: Default::default(),
@@ -4156,6 +4157,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             lakes_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
+            artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
             fine_acked: std::collections::BTreeMap::new(),
             eye: Default::default(),
@@ -4422,6 +4424,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             lakes_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
+            artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
             fine_acked: std::collections::BTreeMap::new(),
             eye: Default::default(),
@@ -5506,6 +5509,7 @@ fn active_session() -> Session {
         lakes_sent: std::collections::BTreeMap::new(),
         artifact_parts_sent: std::collections::BTreeMap::new(),
         artifact_tiles_sent: std::collections::BTreeMap::new(),
+        artifact_tile_parts: std::collections::BTreeMap::new(),
         fine_sent: std::collections::BTreeMap::new(),
         fine_acked: std::collections::BTreeMap::new(),
         eye: Default::default(),
@@ -10912,6 +10916,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             lakes_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
+            artifact_tile_parts: std::collections::BTreeMap::new(),
             fine_sent: std::collections::BTreeMap::new(),
             fine_acked: std::collections::BTreeMap::new(),
             eye: Default::default(),
@@ -12028,6 +12033,7 @@ fn the_realm_the_occupant_stands_in_has_its_artifact_wanted_and_served_too() {
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         }),
         bulk(&BulkMsg::ArtifactPyramid {
             realm: RealmId::System(7),
@@ -12258,6 +12264,7 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         }),
         bulk(&BulkMsg::ArtifactPyramid {
             realm: RealmId::Planet(7),
@@ -12538,6 +12545,7 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
         low_m: 0,
         high_m: 0,
         wind_parts: 0,
+        records: false,
     };
     let head = head_for(RealmId::Planet(7));
     let part = |level: u32, part: u32, parts: u32| BulkMsg::ArtifactPyramid {
@@ -12729,6 +12737,7 @@ fn a_drawn_realms_artifact_is_wanted_once_cached_once_and_served_per_session() {
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         },
     )]);
     assert!(!rig.world.resource::<GatewaySessions>().artifacts[&RealmId::Planet(7)].whole());
@@ -12936,6 +12945,7 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
         low_m: 0,
         high_m: 0,
         wind_parts: 0,
+        records: false,
     };
     let part = BulkMsg::ArtifactPyramid {
         realm: RealmId::Star(7),
@@ -13026,6 +13036,7 @@ fn a_view_of_no_length_or_a_realm_with_no_look_is_served_no_tiles() {
                 low_m: 0,
                 high_m: 0,
                 wind_parts: 0,
+                records: false,
             },
             BulkMsg::ArtifactPyramid {
                 realm,
@@ -13281,6 +13292,95 @@ fn a_shards_bulk_for_an_activating_session_is_held_and_delivered_on_activation()
 // the solved-world walk: five whole artifacts served at once overran the client's retry buffer,
 // 452 sends were shed, and three far pyramids were never whole for that client).
 
+/// ★ A TILE OF A WORLD WITH THE RECORD IS SERVED WITH ITS WHOLE RECORD (ruling B263): the rows and the parts land in the
+/// realm's cache by tile; the tile has nothing to serve until every part is here, then its rows and its parts in order; a
+/// part from another node or past its count is a stray, and another cut of the same tile starts its record over. A world
+/// without the record serves its rows alone.
+#[test]
+fn a_tile_of_a_world_with_the_record_is_served_with_its_whole_record() {
+    use vd_wire::channels::BulkMsg;
+    let realm = RealmId::Planet(7);
+    let mut sessions = GatewaySessions::default();
+    let mut stats = GatewayStats::default();
+    let mut land = |from: NodeId, msg: &BulkMsg, sessions: &mut GatewaySessions| {
+        super::artifact::cache_artifact_part(
+            from,
+            realm,
+            postcard::to_allocvec(msg).expect("encode"),
+            TickId(1),
+            sessions,
+            &mut stats,
+        );
+    };
+    let head = |records: bool| BulkMsg::ArtifactHead {
+        realm,
+        world_tag: 9,
+        version: 11,
+        edge: 16,
+        digest: [3, u64::from(records)],
+        tiles_per_edge: 1,
+        levels: 1,
+        sea_m: 0,
+        coast_parts: 0,
+        low_m: 0,
+        high_m: 0,
+        wind_parts: 0,
+        records,
+    };
+    let rows = BulkMsg::ArtifactTile {
+        realm,
+        face: 2,
+        tx: 0,
+        ty: 0,
+        rows: vec![7; 9],
+    };
+    let part = |part: u32, parts: u32| BulkMsg::ArtifactRecordPart {
+        realm,
+        face: 2,
+        tx: 0,
+        ty: 0,
+        part,
+        parts,
+        bytes: vec![0x40 + part as u8],
+    };
+    let bytes = |msg: &BulkMsg| postcard::to_allocvec(msg).expect("encode");
+    land(DEST, &head(true), &mut sessions);
+    land(DEST, &rows, &mut sessions);
+    land(DEST, &part(1, 2), &mut sessions);
+    let cache = |s: &GatewaySessions| {
+        s.artifacts[&realm]
+            .tile_messages((2, 0, 0))
+            .map(|m| m.into_iter().cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(cache(&sessions), None, "a part owed: nothing to serve");
+    land(SHARD, &part(0, 2), &mut sessions);
+    land(DEST, &part(2, 2), &mut sessions);
+    assert_eq!(cache(&sessions), None, "strays leave it owed");
+    land(DEST, &part(0, 3), &mut sessions);
+    land(DEST, &part(0, 2), &mut sessions);
+    assert_eq!(
+        cache(&sessions),
+        None,
+        "another cut started the record over"
+    );
+    land(DEST, &part(1, 2), &mut sessions);
+    assert_eq!(
+        cache(&sessions),
+        Some(vec![bytes(&rows), bytes(&part(0, 2)), bytes(&part(1, 2))]),
+        "the rows, then the parts in order"
+    );
+    assert_eq!(
+        sessions.artifacts[&realm].tile_messages((2, 0, 1)),
+        None,
+        "a tile not held"
+    );
+    // A world without the record: the rows alone.
+    let mut plain = GatewaySessions::default();
+    land(DEST, &head(false), &mut plain);
+    land(DEST, &rows, &mut plain);
+    assert_eq!(cache(&plain), Some(vec![bytes(&rows)]));
+}
+
 /// A whole one-level artifact for `realm`, cached the way a shard's answers land: a head and
 /// `parts` pyramid parts of about `part_bytes` bytes each.
 fn cache_whole(
@@ -13305,6 +13405,7 @@ fn cache_whole(
         low_m: 0,
         high_m: 0,
         wind_parts: 0,
+        records: false,
     };
     super::artifact::cache_artifact_part(
         DEST,
@@ -13660,6 +13761,7 @@ fn every_new_transfer_forgets_an_owed_pass() {
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         })
         .expect("encode")
     };
@@ -13746,6 +13848,7 @@ fn a_coast_part_before_its_head_is_a_stray_and_a_missing_part_keeps_a_cache_shor
         low_m: 0,
         high_m: 0,
         wind_parts: 0,
+        records: false,
     };
     let part = |part: u32| BulkMsg::ArtifactPyramid {
         realm,
@@ -13864,6 +13967,7 @@ fn a_realm_that_leaves_the_picture_and_returns_is_served_again() {
         low_m: 0,
         high_m: 0,
         wind_parts: 0,
+        records: false,
     };
     let part = BulkMsg::ArtifactPyramid {
         realm: RealmId::Planet(7),

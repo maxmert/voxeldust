@@ -95,12 +95,21 @@ const MATERIAL_C: Handle<Image> = bevy::asset::uuid_handle!("1f7c9e24-6b3d-4a58-
 /// ★ THE FOURTH (ruling B217): each class's second kind and its split.
 const MATERIAL_D: Handle<Image> = bevy::asset::uuid_handle!("5a2e8c47-9d1b-4f36-b0e5-3c7a19d4e862");
 
-/// ★ THE ARRAYS every ground material binds: the detail map's two levels and the material words' three.
+/// ★ THE ROCK RECORD'S BANDS' ARRAYS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts in metres
+/// over the ladder radius (f32), and its five bands' rocks packed in four words with the written mark (read texel by texel).
+const STRUCTURE_H: Handle<Image> =
+    bevy::asset::uuid_handle!("2c6d8e91-7a4b-4f3e-9d15-6b0a3c8e2f47");
+const STRUCTURE_K: Handle<Image> =
+    bevy::asset::uuid_handle!("9e1b4c73-5d2a-4e86-a7f0-3b9c6d2e8a15");
+
+/// ★ THE ARRAYS every ground material binds: the detail map's two levels, the material words' four and the rock record's
+/// bands' two.
 #[derive(Clone, Debug)]
 pub(crate) struct DetailArrays {
     pub(crate) fine: Handle<Image>,
     pub(crate) own: Handle<Image>,
     pub(crate) material: [Handle<Image>; 4],
+    pub(crate) structure: [Handle<Image>; 2],
 }
 
 /// ★ THE LAYERS' WORDS every ground material carries ([`DetailAtlas::layer_words`]): the layers held and the paint's
@@ -342,6 +351,7 @@ impl DetailAtlas {
             fine: FINE_ARRAY,
             own: OWN_ARRAY,
             material: [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D],
+            structure: [STRUCTURE_H, STRUCTURE_K],
         }
     }
 
@@ -421,6 +431,15 @@ pub(crate) fn create_detail_atlas(
         let _ = images.insert(&MATERIAL_B, array_image_of(MATERIAL_PAGE, pages, srgb));
         let _ = images.insert(&MATERIAL_C, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_D, array_image(MATERIAL_PAGE, pages));
+        // ★ The rock record's bands (S4a): exact words, never filtered.
+        let _ = images.insert(
+            &STRUCTURE_H,
+            array_image_of(MATERIAL_PAGE, pages, TextureFormat::Rgba32Float),
+        );
+        let _ = images.insert(
+            &STRUCTURE_K,
+            array_image_of(MATERIAL_PAGE, pages, TextureFormat::Rgba32Uint),
+        );
     }
 }
 
@@ -434,7 +453,7 @@ fn words_bytes(words: &[u32]) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
-    arrays: Option<[AssetId<Image>; 6]>,
+    arrays: Option<[AssetId<Image>; 8]>,
     words: Vec<(u64, Vec<u8>)>,
     lattice: Option<Buffer>,
 }
@@ -452,6 +471,8 @@ pub(crate) fn extract_detail_uploads(
             MATERIAL_B.id(),
             MATERIAL_C.id(),
             MATERIAL_D.id(),
+            STRUCTURE_H.id(),
+            STRUCTURE_K.id(),
         ]);
         uploads.pending.extend(t.detail.pending.iter().cloned());
         uploads.lattice.clone_from(&t.detail.lattice);
@@ -467,6 +488,18 @@ pub(crate) fn extract_detail_uploads(
 
 /// One level of a map into its slot of an array.
 fn write_level(queue: &RenderQueue, texture: &GpuImage, slot: u32, texels: u32, level: &[[u8; 4]]) {
+    write_bytes(queue, texture, slot, texels, level.as_flattened(), 4);
+}
+
+/// One level of a map into its slot of an array, `bytes` texel by texel, `per` bytes a texel.
+fn write_bytes(
+    queue: &RenderQueue,
+    texture: &GpuImage,
+    slot: u32,
+    texels: u32,
+    bytes: &[u8],
+    per: u32,
+) {
     let (page, x, y) = slot_origin(slot, texels);
     queue.write_texture(
         TexelCopyTextureInfo {
@@ -475,10 +508,10 @@ fn write_level(queue: &RenderQueue, texture: &GpuImage, slot: u32, texels: u32, 
             origin: Origin3d { x, y, z: page },
             aspect: TextureAspect::All,
         },
-        level.as_flattened(),
+        bytes,
         TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(4 * texels),
+            bytes_per_row: Some(per * texels),
             rows_per_image: Some(texels),
         },
         Extent3d {
@@ -512,6 +545,8 @@ pub(crate) fn write_detail_uploads(
         Some(mb),
         Some(mc),
         Some(md),
+        Some(sh),
+        Some(sk),
     ] = ids.map(|id| images.get(id))
     else {
         return;
@@ -524,6 +559,22 @@ pub(crate) fn write_detail_uploads(
         write_level(&queue, mb, slot, side, &map.material.b);
         write_level(&queue, mc, slot, side, &map.material.c);
         write_level(&queue, md, slot, side, &map.material.d);
+        // ★ The rock record's bands (S4a); a piece without them writes the unwritten mark (zeros), so a slot's earlier
+        // piece's bands never show through.
+        let n = (side * side) as usize;
+        let (h, k) = match &map.structure {
+            Some(s) => (
+                s.h.iter()
+                    .flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes()))
+                    .collect::<Vec<u8>>(),
+                s.k.iter()
+                    .flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes()))
+                    .collect::<Vec<u8>>(),
+            ),
+            None => (vec![0u8; 16 * n], vec![0u8; 16 * n]),
+        };
+        write_bytes(&queue, sh, slot, side, &h, 16);
+        write_bytes(&queue, sk, slot, side, &k, 16);
     }
 }
 
@@ -678,6 +729,7 @@ mod tests {
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
             fine_ground: vd_client::detail::FineGround::Whole,
             material: vd_client::substance::MaterialMap::today(),
+            structure: None,
         });
         let first = atlas.lease(&map, [0.0; 3]).expect("a free slot");
         assert_eq!(first.slot(), 0);
@@ -740,11 +792,13 @@ mod tests {
             arrays.material,
             [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D]
         );
+        assert_eq!(arrays.structure, [STRUCTURE_H, STRUCTURE_K]);
         let map = Arc::new(DetailMap {
             fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
             own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
             fine_ground: vd_client::detail::FineGround::Whole,
             material: vd_client::substance::MaterialMap::today(),
+            structure: None,
         });
         let origin = [1_000.0, -2_000.0, 3_000.0];
         let _a = atlas.lease(&map, origin);

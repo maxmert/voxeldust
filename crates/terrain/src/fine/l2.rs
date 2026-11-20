@@ -137,8 +137,7 @@ fn flow(
             // ★ THE HILLSLOPE BENCH (B253): the link's own bed erodibility read back with it — the rate the 128 m form was
             // solved with — so the 16 m form's division by its point's erodibility counts it once.
             let bed = if read_back_k {
-                d.beds
-                    .erodibility_at(h[c], d.node_province[d.pnode[c] as usize])
+                d.beds.erodibility_on(h[c], d.ground(c))
             } else {
                 Gf::ONE
             };
@@ -353,19 +352,26 @@ pub fn solve_l2_traced(
     {
         b.coarse_recv = Some(d.f1.recv.clone());
     }
-    // Each point's province: its own 8 km node's row (the outcrop rule's lawful borders owed, C14).
-    let provinces: Vec<crate::strata::Province> =
-        d.s.cells
-            .iter()
-            .map(|c| {
-                let (ni, nj) = lattice.node_of_cell(L2_RUNG, c.i, c.j);
-                Face::from_index(c.face)
-                    .map(|face| lattice.index(face, ni, nj))
-                    .and_then(|node| artifact.rows.get(node as usize))
-                    .and_then(|row| crate::strata::Province::from_code(row.province))
-                    .unwrap_or(crate::strata::DEFAULT_PROVINCE)
-            })
-            .collect();
+    // ★ EACH POINT'S ROCK (the world move's S3, B229 item 1): its own column from the world's rock record by the outcrop rule
+    // (`super::rock`); a world stored without the record reads each point's own 8 km node's province, as before.
+    let grounds = match beds
+        .and_then(|_| super::rock::point_columns(body, lattice, artifact, L2_RUNG, &d.s.cells))
+    {
+        Some(columns) => super::refine::Grounds::Columns(columns),
+        None => super::refine::Grounds::Provinces(
+            d.s.cells
+                .iter()
+                .map(|c| {
+                    let (ni, nj) = lattice.node_of_cell(L2_RUNG, c.i, c.j);
+                    Face::from_index(c.face)
+                        .map(|face| lattice.index(face, ni, nj))
+                        .and_then(|node| artifact.rows.get(node as usize))
+                        .and_then(|row| crate::strata::Province::from_code(row.province))
+                        .unwrap_or(crate::strata::DEFAULT_PROVINCE)
+                })
+                .collect(),
+        ),
+    };
     let (h, passes, _) = steady(
         &d.s,
         d.f1.h.len(),
@@ -373,7 +379,7 @@ pub fn solve_l2_traced(
         Gf::from_f64(STEADY_SETTLE_M),
         STEADY_BOUND,
         None,
-        beds.map(|b| (b, provinces.as_slice())),
+        beds.map(|b| (b, &grounds)),
         bench,
     );
     // THE RASTER: the tile and half its buffer, cell centres at rung 4.

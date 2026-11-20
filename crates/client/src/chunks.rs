@@ -5145,6 +5145,7 @@ mod tests {
             low_m: -100,
             high_m: 100,
             wind_parts: u32::from(wind.is_some()),
+            records: false,
         });
         if let Some(bits) = mask {
             rx.accept(BulkMsg::ArtifactCoast {
@@ -5655,6 +5656,7 @@ mod tests {
             low_m: drawn_of(&artifact).0,
             high_m: drawn_of(&artifact).1,
             wind_parts: 0,
+            records: false,
         });
         for (k, level) in artifact.pyramid.iter().enumerate().rev() {
             rx.accept(BulkMsg::ArtifactPyramid {
@@ -5770,6 +5772,7 @@ mod tests {
             low_m: drawn_of(&artifact).0,
             high_m: drawn_of(&artifact).1,
             wind_parts: 0,
+            records: false,
         });
         for (k, level) in artifact.pyramid.iter().enumerate().rev() {
             rx.accept(BulkMsg::ArtifactPyramid {
@@ -5912,6 +5915,7 @@ mod tests {
             low_m: drawn_of(&artifact).0,
             high_m: drawn_of(&artifact).1,
             wind_parts: 0,
+            records: false,
         });
         for (k, level) in artifact.pyramid.iter().enumerate().rev() {
             rx.accept(BulkMsg::ArtifactPyramid {
@@ -6195,6 +6199,7 @@ mod tests {
                 low_m: other.low_m,
                 high_m: other.high_m,
                 wind_parts: 0,
+                records: false,
             });
             rx2.book().get(realm).cloned().expect("a cache")
         };
@@ -6240,6 +6245,7 @@ mod tests {
             low_m: drawn_of(&artifact).0,
             high_m: drawn_of(&artifact).1,
             wind_parts: 0,
+            records: false,
         });
         half.accept(BulkMsg::ArtifactPyramid {
             realm,
@@ -7919,6 +7925,7 @@ mod tests {
             low_m: drawn_of(&artifact).0,
             high_m: drawn_of(&artifact).1,
             wind_parts: 0,
+            records: false,
         });
         let head = rx.book().get(realm).cloned().expect("a head");
         for (k, level) in artifact.pyramid.iter().enumerate().rev() {

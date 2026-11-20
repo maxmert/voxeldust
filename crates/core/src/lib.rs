@@ -18,6 +18,7 @@
 //!
 //! Coverage: Tier-A — 100% region + branch (HR5).
 
+pub mod almanac;
 pub mod built;
 pub mod child_index;
 pub mod chunk_row;
@@ -33,7 +34,6 @@ pub mod grid;
 pub mod home;
 pub mod ids;
 pub mod incarnation;
-pub mod almanac;
 pub mod kinematics;
 pub mod law;
 pub mod look;

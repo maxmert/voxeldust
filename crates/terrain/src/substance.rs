@@ -2048,6 +2048,7 @@ mod tests {
             pyramid_water: Vec::new(),
             coast: Vec::new(),
             lakes: Vec::new(),
+            structure: Vec::new(),
         };
         assert_eq!(Rows::row(&a, 5), Some(row));
         assert_eq!(Rows::row(&a, 6), None);

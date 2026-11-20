@@ -4951,3 +4951,75 @@ DEFAULT (B256: the cures the defaults): the slope's rock by the soil law (each n
 law's bare cells, no rock by the pixel's own slope); one setting drives the client's texels and the shader; `VD_BENCH_ECOTONE=off`
 the control; the far views unchanged at 10 and 30 km (`chain49.sh`); the far shares' fold of the soil law owed with the surface
 plane.
+ RULING B258 (commit `154a8314`, pushed; THE WORLD MOVE STARTS): S1's laws in the game's solve under the
+fence — the sag and the margin, the freeboard's fixed point, the foredeep, the rivers' deposit, law 4 (the graded front, the storm
+waves, the sink), the column — behind one word, off until GENERATOR 30; the sag and the foredeep bit for bit against the bench on
+the home planet; the comparison on the wet moon running (DEFERRED D-TERRAIN-21).
+ S1's PORT
+VERIFIED (2026-11-17): exact against the bench for the sag, the margin, the foredeep, the deposit, the column and the graded front;
+the storm waves within the bench's 32-bit rounding (the full history then diverges by the fans' sensitivity, B56's noise); the same
+bytes on any core count; the one home planet solve with the generator-30 laws running (`s0f/front/home_gen30`).
+ THE WORLD MOVE'S FIRST WORLD RENDERED (2026-11-17/18): the home planet solved once with
+every generator-30 law in the game's code (7 434 s on 10 cores, 25 GB; land 33.22 %, the sea 2 859 m; the column 21.5 M
+formations, no mismatch). Its first renders (`chain51.sh`) drew a range as a sea arm with needles at m1038: the alluvial fill read
+every system's package down to ejecta as fill (55.8 % of the nodes, to 9.6 km), the raised sea floor's rock among them. THE FILL
+READS THE LAND'S UNFOLDED FORMATIONS (the research's river, lake and basin packages; 12.0 %, to 4.2 km): m1038 an eroded range,
+the river plains still filled (`chain53.sh`); every view again (`chain54.sh`) on the owner's page beside the previous worlds
+(1794963780-ef38, newland 1 from 200 m retaken clean). OWED: the research's "uncut" (a young platform's formations fill, a
+range's raised ones do not); the owner's look; then S2.
+ S2 BUILT AND MAPPED (2026-11-18, ruling B259): the column's record per node in the row tile (`vd_terrain::structure`; the
+store, the bench file, the client's tile cache; today's worlds byte for byte) and the outcrop rule (`structure::outcrop`). The
+home planet solved again with the record (7 535 s, 10 cores, 25 GB): 89.5 MB coded, 41.3 KB a tile, one tile 1.8 MB (a basin of
+up to 242 formations a node). THE MAPS at 300/150/50 km over ten places (`examples/outcrop_map.rs`) showed node squares, steps
+and a checkerboard — FOUR DEFECTS OF THE RULE, cured (the design §4.1 step 2's second note): the contacts' ties with the ground
+at the nodes (the signed pinch-out), the Catmull–Rom's ringing (the departures by the cubic B-spline), the dominant node's
+system (the quintic vote over the 6 × 6 block) and the ages' stencil (the block), and a bare column's base in the air (its top
+its ground). Fourteen tests pass. STRAIGHT LINES LEFT: the plates' great-circle boundaries (D4; m1030's range front cut where
+the boundary rule switches its second-nearest site, B238 item 1) and thin layers' edges on dead-flat coastal plains at the 8 km
+ground (S3's fine ground decides them). The owner's page 1794995590-c47f; B238's bench before S6 asked. NEXT: S3.
+
+B260 — B238 BENCHED BESIDE S3 (2026-11-18, the owner: "bench B238's plate boundaries now please and proceed with the plan"):
+G1–G3 BUILT in the game's crate behind the generator-30 word (`land::edges`, `land::PlateLaw`, `solve::Accommodation::edges`,
+out in `GENERATOR_30`); under the old rule the game's land and belts match the untouched bench copies (today's world unmoved).
+The home planet's first land under them: 22.3 % of the nodes read another plate across their boundary; land 28.83 → 28.87 %;
+the belts' wedges kept on their own nearest edge 481 543 nodes (today 483 928); let to continue past the medial axis 1 788 051
+(the wedge law's plateaus reach 3 500 km at the median — today's second-nearest regions were truncating them). G4 and G5
+BUILT as a candidate (`land::curves`: the ridge–transform staircase, Jarrard's arcs; the design
+`docs/investigation/2026-11-18/edge_curves_design.md`, three questions). S3 BUILT (`fine::rock`, `refine::Grounds`, the
+contact rule on the record's columns; the outcrop rule's block split exact on S2's 30 maps), measured at the seam stand
+168007. The home planet's G1–G3 solve and the renders (S3 alone, S3 + G1–G3, orbit / 60 km / 10 km and the usual stands)
+running. `DEFERRED.md` D-TERRAIN-21 (S3), D-TERRAIN-22 (B238).
+B262 (2026-11-18, "Perfect, report when you're done"): the contact rule leaves the game's solve (S3 measured: 3 of 4 16 m tiles
+settle, the steps between tiles a third of today's, no walls on a lowland); the G1–G5 world solved (land 32.0 %), found with
+13 254 nodes on another plate outside any lens (a staircase's bin plane past the pair's pole) — the LENS'S RULE cured it (a
+point changes plate only within its curve's stray of the arc), the lookups pruned by the stray (the same answers, a test),
+the belts' lookups on every core; the world solved again (queued). S4a BUILT (the record's bands drawn by the pixel's own
+height; `docs/investigation/2026-11-18/s4_drawing_build.md`); renders queued: S2's world under S3, then with S4a, then the
+corrected G1–G5 world, then the desert world's solve.
+
+B263 — THE ROCK RECORD IN PARTS (2026-11-19, the owner: "Record in parts (Recommended)"): the S3 render run drew an OLDER stored
+world — the record world's store-put had panicked on the TLV field cap (a deep basin's tile record 1.84 MB; 3.19 MB on the G1–G5
+world; real data: a dry basin of 63 formations a node at the median, `examples/record_census.rs`) — and the render cluster's
+`vd-shard` (2026-11-17) predated S2's read path and S3, so B260/B261's "S3" renders are VOID. CURED: the store keeps a big record
+in parts (a round trip byte for byte); THE WIRE (minor 45, floor 45) ships EVERY tile's record in `BulkMsg::ArtifactRecordPart`s
+after its rows, the head states `records`, the gateway and the client hold a tile only with its whole record (D-TERRAIN-21; the
+targeted tests green). The G1–G5 home world solved (7 737 s on 10 cores, land 32.28 %, the sea 2 838.9 m, the record 87.0 MB;
+the bench copy's CONTROL matches the game's land and belts). NEXT: the cluster and client rebuilt, the S4a check at m1034, then
+the render sets — the G1–G5 world and the S2 world under S3 + S4a — against B259's.
+
+2026-11-20 — B262's RENDERS ON TODAY'S CODE (client-b263, the cluster rebuilt): the S2 world (the rows of B259's) under S3 + S4a,
+13 views against B259 (the owner's page, version 1795132886-bfc9): the mountains crisper (hard rock holds steep slopes), the low land
+flatter (the record's soft sediment graded lower: newland4's 16 m ground 59 → 35 m over 16 km, the law's detail 1.5–2 → 0.7–1 m on
+the bench), newland3's spiky low hills (B253's "low land drawn as hills") smoother, the filled plains unchanged; the owner's look on
+the plains' flatness owed. DEFECTS FOUND: (1) a river drawn as DASHES on the flat plain at newland2 (the water only where the 16 m
+ground's ~1 m undulations dip under its level); (2) the ground stands' eyes are absolute poses placed on B259's ground — under S3
+newland3's eye stands 2.9 m under the drawn ground (an eye per world's own ground owed). The G1–G5 world's stands below 60 km
+stand on unrelated ground (every node moved): only its high views compare; its two m1032 views got no artifact in an hour (the
+cause open, the gateway log of that run lost; the S2 world's run serves normally). The capture script and the keep-alive vanished
+from the scratchpad on 2026-11-19 ~23:46 (macOS's /tmp cleanup), so the S2 world's 10 km, 60 km and orbit views were lost and are
+queued after the desert world's solve (running since 00:57).
+
+B264 (2026-11-20, "Looks good, please commit. What's next?"): B238's G1–G5 join generator 30; the S3 + S4a look given; the S2 world's
+belt 1 rendered whole on the paced delivery (no shed send); one local commit. NEXT: the river drawn as dashes (a live probe, then
+the cure, B255), S4b and S4c, S5, then S6 (generator 30 with G1–G5, every first solve, the convergence gate and the pins on the
+owner's word).

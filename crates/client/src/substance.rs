@@ -126,6 +126,8 @@ pub struct BedTable {
     pub spacing_m: f64,
     /// The first bed the words hold (its index from the datum).
     pub lo: i64,
+    /// ★ THE LADDER RADIUS, metres (S4a): the header states the eye's height over it, where the rock record's contacts stand.
+    pub ladder_r_m: f64,
     /// Each bed's slot, two bits, the bed `lo + k` at bits `2·(k % 16)` of word `k / 16`.
     pub words: Vec<u32>,
 }
@@ -146,6 +148,7 @@ impl BedTable {
             datum_r_m,
             spacing_m,
             lo,
+            ladder_r_m: body.ladder().radius_m(),
             words,
         }
     }
@@ -158,16 +161,18 @@ impl BedTable {
         ((self.words[k / 16] >> (2 * (k % 16))) & 3) as usize
     }
 
-    /// ★ THE BED BLOCK'S ROWS for an eye `eye_r_m` from the body's centre: the header (the eye's height over the datum, the
-    /// spacing, the first bed, one), then the words as `f32` bit patterns (the shader reads them back by `bitcast`). The
+    /// ★ THE BED BLOCK'S ROWS for an eye `eye_r_m` from the body's centre: the header (the eye's height over the LADDER
+    /// RADIUS, S4a; the spacing; the first bed less the datum's height over the ladder radius in spacings; one), then the words as `f32` bit patterns (the shader reads them back by `bitcast`). The
     /// shader adds each pixel's own height over the eye's, so no planet-scale number crosses into `f32`.
     #[must_use]
     pub fn rows(&self, eye_r_m: f64) -> Vec<[f32; 4]> {
         let mut rows = Vec::with_capacity(BED_ROWS);
+        // ★ The eye over the ladder radius (S4a: the record's contacts' frame); the beds' first index shifted by the datum's
+        // height over it, so a bed reads `floor((h + Δ)/spacing − lo)` as before.
         rows.push([
-            (eye_r_m - self.datum_r_m) as f32,
+            (eye_r_m - self.ladder_r_m) as f32,
             self.spacing_m as f32,
-            self.lo as f32,
+            (self.lo as f64 + (self.datum_r_m - self.ladder_r_m) / self.spacing_m) as f32,
             1.0,
         ]);
         for four in self.words.chunks(4) {
@@ -392,6 +397,8 @@ pub struct NodeBook {
     store: Mutex<NodeStore>,
     /// ★ AND THE WET GROUND'S INDEX PLANES (ruling B221, [`crate::wet::WetPlanes`]), per realm, ground and 16 m tile.
     wet: crate::wet::WetPlanes,
+    /// ★ AND THE ROCK RECORD'S DECODED TILES (S4a, [`crate::outcrop::RecordBook`]).
+    pub records: crate::outcrop::RecordBook,
 }
 
 #[derive(Debug, Default)]
@@ -1688,6 +1695,7 @@ mod tests {
             pyramid_water: Vec::new(),
             coast: Vec::new(),
             lakes: Vec::new(),
+            structure: Vec::new(),
         };
         let mut rx = crate::artifact_book::ArtifactReceiver::default();
         rx.accept(BulkMsg::ArtifactHead {
@@ -1703,6 +1711,7 @@ mod tests {
             low_m: -100,
             high_m: 100,
             wind_parts,
+            records: false,
         });
         for (tx, ty) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             rx.accept(BulkMsg::ArtifactTile {

@@ -164,6 +164,7 @@ fn decode(b: &[u8]) -> Saved {
             coast,
             // The saved form predates the lakes' record (ruling B121).
             lakes: Vec::new(),
+            structure: Vec::new(),
         },
         z,
         water_z,

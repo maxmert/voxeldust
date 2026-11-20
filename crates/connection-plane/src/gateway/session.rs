@@ -382,6 +382,11 @@ pub(crate) struct Session {
         vd_core::pose::RealmId,
         std::collections::BTreeSet<(u8, u32, u32)>,
     >,
+    /// ★ A TILE PART-SERVED (ruling B263): how many of a tile's messages (its rows, then its rock record's parts) this session
+    /// was served so far, by realm and tile — a tile's parts are paced by the beat's budget like any other bytes, the rest
+    /// next beat; the tile joins `artifact_tiles_sent` with its last part. Cleared wherever `artifact_tiles_sent` is.
+    pub(crate) artifact_tile_parts:
+        std::collections::BTreeMap<(vd_core::pose::RealmId, (u8, u32, u32)), usize>,
     /// ★ THE FINE LEVELS THIS SESSION WAS SERVED per realm (ruling B87): each tile's finest level, served coarse first
     /// from the realm's cache by the session's own distance, whatever realm it stands in; evicted with the realm.
     pub(crate) fine_sent: std::collections::BTreeMap<

@@ -564,6 +564,7 @@ fn realm_of(msg: &BulkMsg) -> Option<RealmId> {
     match msg {
         BulkMsg::ArtifactPyramid { realm, .. }
         | BulkMsg::ArtifactTile { realm, .. }
+        | BulkMsg::ArtifactRecordPart { realm, .. }
         | BulkMsg::ArtifactCoast { realm, .. }
         | BulkMsg::ArtifactLakes { realm, .. } => Some(*realm),
         _ => None,
@@ -681,6 +682,7 @@ mod tests {
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         })
         .expect("encode")
     }

@@ -3280,14 +3280,131 @@ pub fn solve_full_shipped_on(
     schedule: Schedule,
     cores: crate::par::Cores,
 ) -> Option<(MacroSolve, Vec<u8>, FullReport, crate::climate::Climate)> {
+    solve_full_with_on(body, words, schedule, cores, SHIPPED_ACCOMMODATION)
+        .map(|s| (s.state, s.facies, s.report, s.climate))
+}
+
+/// ★ THE ACCOMMODATION LAWS A SOLVE APPLIES (the world move's S1, ruling B258; `crate::accommodation`): the ground sinks and
+/// fills where the solve before generator 30 only removed rock. Each a published law benched on three bodies
+/// (`docs/investigation/2026-11-11/world_move_outcrop_design.md` §2): the thermal sag after the raise and the rifted margin's
+/// (laws 1–2), the freeboard balanced after the sag (B224 Q8 (a)), the foredeep (law 3), the rivers' deposit (B224 Q9), law 4
+/// on the sea floor (the graded front, the storm waves, the sea floor's sink), and the stratigraphic column that records them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Accommodation {
+    pub sag: bool,
+    pub margin: bool,
+    pub freeboard_after_sag: bool,
+    pub foredeep: bool,
+    pub deposit: bool,
+    pub shelf: bool,
+    /// Law 4's storm waves (Friedrichs & Wright's wave-supported diffusivity) and the sea floor's sink (Parsons 1982).
+    pub waves: bool,
+    pub sink: bool,
+    pub column: bool,
+    /// ★ THE PLATES' BOUNDARIES BY LAW (ruling B238's G1–G3, benched by B260; `crate::land::PlateLaw::Edges`): the land
+    /// and the belts read each drift as a rotation and each point's nearest real edge with the motion there. Out in
+    /// [`Accommodation::GENERATOR_30`] until the bench and the owner's look pass.
+    pub edges: bool,
+    /// ★ B238's G4 and G5 too (`crate::land::PlateLaw::Shaped`, read with `edges`): each edge bent between its triple
+    /// junctions, the ridge–transform staircase where it opens, the trench arc where it closes.
+    pub shaped: bool,
+}
+
+impl Accommodation {
+    /// None of them: the solve before generator 30.
+    pub const NONE: Accommodation = Accommodation {
+        sag: false,
+        margin: false,
+        freeboard_after_sag: false,
+        foredeep: false,
+        deposit: false,
+        shelf: false,
+        waves: false,
+        sink: false,
+        column: false,
+        edges: false,
+        shaped: false,
+    };
+    /// Every one: GENERATOR 30's solve (the world move).
+    pub const GENERATOR_30: Accommodation = Accommodation {
+        sag: true,
+        margin: true,
+        freeboard_after_sag: true,
+        foredeep: true,
+        deposit: true,
+        shelf: true,
+        waves: true,
+        sink: true,
+        column: true,
+        edges: false,
+        shaped: false,
+    };
+}
+
+/// ★ THE LAWS THE SHIPPED SOLVE APPLIES: none until the world move flips this one word to [`Accommodation::GENERATOR_30`]
+/// with GENERATOR_VERSION 30 (the world moves once, rulings B224 and B252).
+pub const SHIPPED_ACCOMMODATION: Accommodation = Accommodation::NONE;
+
+/// A full solve's outputs: the state, the facies, the report, the final climate, and the stratigraphic column where it ran.
+pub struct FullSolve {
+    pub state: MacroSolve,
+    pub facies: Vec<u8>,
+    pub report: FullReport,
+    pub climate: crate::climate::Climate,
+    pub column: Option<crate::accommodation::Column>,
+}
+
+/// ★ THE FULL SOLVE UNDER `laws` ([`Accommodation`]): [`solve_full_shipped_on`]'s passes with each law at the bench's own
+/// point in them — the sag and the foredeep after the uplift, the deposit in the sweep, law 4 after the lakes' age, the
+/// column after every rock and surface step.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn solve_full_with_on(
+    body: &BodyDefinition,
+    words: &SolveWords,
+    schedule: Schedule,
+    cores: crate::par::Cores,
+    laws: Accommodation,
+) -> Option<FullSolve> {
+    use crate::accommodation::{Column, Foredeep, Lay, Sag, SagLaws, Shelf, ShelfLaws};
     let lattice = body.macro_lattice()?;
-    let mut land = crate::land::initial_land_on(body, &lattice, &words.land(), cores);
+    let sag_laws = SagLaws {
+        sag: laws.sag,
+        margin: laws.margin,
+    };
+    let plate_law = match (laws.edges, laws.shaped) {
+        (true, true) => crate::land::PlateLaw::Shaped,
+        (true, false) => crate::land::PlateLaw::Edges,
+        (false, _) => crate::land::PlateLaw::Bisector,
+    };
+    let mut land = if laws.freeboard_after_sag & (laws.sag | laws.margin) {
+        crate::accommodation::balanced_land(
+            body,
+            &lattice,
+            words,
+            schedule.age_yr,
+            cores,
+            sag_laws,
+            plate_law,
+        )
+        .land
+    } else {
+        crate::land::initial_land_by(body, &lattice, &words.land(), cores, None, plate_law)
+    };
     let n = lattice.node_count();
     let has_water = words.water_km3 > 0;
     let mut report = FullReport::default();
     // ★ THE BELTS BY THEIR INFLUX (phase 2): the critical wedges replace the room's belts where they rise; a wedge node
     // off its plateau reads the folded belt's rock, a plateau keeps its own.
-    let belts = crate::belts::belts(body, &lattice, words, &land, schedule.age_yr);
+    let belts = crate::belts::belts_by(
+        body,
+        &lattice,
+        words,
+        &land,
+        schedule.age_yr,
+        plate_law,
+        cores,
+    );
     let even_total = belt_land(&belts, &mut land);
     // ★ THE LANDSCAPE'S TIME: each node erodes only since its ground was last raised — its plate's raise, or its belt's
     // window where that opened later.
@@ -3311,6 +3428,39 @@ pub fn solve_full_shipped_on(
     let craters = crate::craters::crater_population(body, &lattice, words, &surface);
     drop(pre_climate);
     state.z_flood.clone_from(&state.z);
+    // ★ THE ACCOMMODATION LAWS' STATES ([`Accommodation`]): the column from the first ground (no inherited cover, B232 Q2).
+    let mut column = laws.column.then(|| Column::start(&state.z));
+    let mut sag = Sag::of(body, &lattice, &land, &raise_yr, schedule.age_yr, sag_laws);
+    let mut foredeep = if laws.foredeep {
+        Foredeep::of(body, &lattice, &land, &belts, words.elastic_thickness_m)
+    } else {
+        None
+    };
+    let mut deposit_carry: Vec<i128> = if laws.deposit { vec![0; n] } else { Vec::new() };
+    let mut deposit_frac: Vec<Gf> = if laws.deposit {
+        vec![Gf::ZERO; n]
+    } else {
+        Vec::new()
+    };
+    let mut deposit_readings = crate::accommodation::DepositReadings::default();
+    // Law 4 reads the mouths' book the deposit's sweep keeps: it runs with the deposit.
+    let pass_count = schedule.times().len() - 1;
+    let mut shelf = if laws.shelf & laws.deposit {
+        Shelf::of(
+            &lattice,
+            Gf::from_i64(schedule.age_yr as i64) / Gf::from_i64(pass_count as i64),
+            &land,
+            belts.report.t_m_yr,
+            &state.z,
+            ShelfLaws {
+                waves: laws.waves,
+                sink: laws.sink,
+            },
+        )
+    } else {
+        None
+    };
+    let radius_gf = Gf::from_f64(body.radius_m());
     let peak_cap = (Gf::from_f64(crate::land::relief_cap_m(body))
         * Gf::from_i64(i64::from(Z_STEPS_PER_M)))
     .to_i64_floor() as i32;
@@ -3342,6 +3492,12 @@ pub fn solve_full_shipped_on(
             .collect();
         crate::craters::apply_craters(&mut state.z, &lattice, &due, gravity);
         report.crater_record.extend_from_slice(&due);
+        if let Some(sh) = shelf.as_mut() {
+            sh.surface(&state.z);
+        }
+        if let Some(col) = column.as_mut() {
+            col.surface(&state, pass, &Lay::Ejecta);
+        }
         // ★ THE RUNNING SEA (W7 step 2) over the CONNECTED ocean only (ruling B7 item 1) every pass (ruling B69 item 1),
         // and the climate over the relief as it stands every [`ClimateSource::every`] passes (ruling B101).
         if let Some(sea) = crate::land::sea_level_connected_on(
@@ -3366,6 +3522,10 @@ pub fn solve_full_shipped_on(
                 has_water.then_some(state.sea_view()),
                 cores,
             ));
+            // ★ THE STORM WAVES (law 4): the wave climate over the seasons' winds just read.
+            if let (Some(sh), Some(seasons)) = (shelf.as_mut(), source.seasons.as_ref()) {
+                let _ = sh.wave_climate(&state, seasons, gravity, radius_gf, cores.threads());
+            }
         }
         let c: &crate::climate::Climate = climate
             .as_ref()
@@ -3382,6 +3542,12 @@ pub fn solve_full_shipped_on(
             report.talus.push(state.talus(&tan));
             talus_done += 1;
         }
+        if let Some(sh) = shelf.as_mut() {
+            sh.surface(&state.z);
+        }
+        if let Some(col) = column.as_mut() {
+            col.surface(&state, pass, &Lay::Talus);
+        }
         let epoch = crate::belts::overlap(epoch_start, schedule.age_yr, t0, t1);
         if epoch > 0 {
             let line: &[i32] = if has_water { &c.ela_z } else { &no_ice };
@@ -3391,7 +3557,37 @@ pub fn solve_full_shipped_on(
             report.ice_steps += steps;
             report.ice_floored += floored;
         }
+        if let Some(sh) = shelf.as_mut() {
+            sh.surface(&state.z);
+        }
+        if let Some(col) = column.as_mut() {
+            col.surface(&state, pass, &Lay::Till);
+        }
         pass_uplift(&mut state.z, &even_total, &belts, schedule.age_yr, t0, t1);
+        if let Some(sh) = shelf.as_mut() {
+            sh.rock(&state.z);
+        }
+        // ★ THE ROCK STEPS (laws 1–3, [`Accommodation`]): the uplift, the sag, the foredeep; the column rides them (the
+        // uplift its tectonic rise too) and folds where a belt's window opens.
+        if let Some(col) = column.as_mut() {
+            col.rock_uplift(&state.z);
+            col.fold(&belts, t0, t1);
+        }
+        if let Some(s) = sag.as_mut() {
+            s.step(&mut state.z, t1);
+            if let Some(sh) = shelf.as_mut() {
+                sh.rock(&state.z);
+            }
+        }
+        if let Some(f) = foredeep.as_mut() {
+            f.step(&mut state.z, &lattice, &belts, t0, t1);
+            if let Some(sh) = shelf.as_mut() {
+                sh.rock(&state.z);
+            }
+        }
+        if let Some(col) = column.as_mut() {
+            col.rock(&state.z);
+        }
         // ★ THE SWEEPS on the pass's routings, each a share of the pass's time, a rebound after each (ruling B45: the
         // rebound without its floors, at 12.5 Myr or finer); ★ THE WATER ROUTED AGAIN before each later share of them
         // (ruling B65 item 1, [`Schedule::routes_before`]).
@@ -3407,21 +3603,92 @@ pub fn solve_full_shipped_on(
                 basins = state.follow_the_budget(c, has_water);
                 groups = state.basin_groups();
             }
-            report
-                .sweeps
-                .push(state.sweep_grouped(dt, Some(&active), basins.as_ref(), &groups));
+            if let Some(sh) = shelf.as_mut() {
+                sh.surface(&state.z);
+            }
+            let swept = if laws.deposit {
+                crate::accommodation::sweep_depositing(
+                    &mut state,
+                    dt,
+                    Some(&active),
+                    basins.as_ref(),
+                    &groups,
+                    &mut deposit_carry,
+                    &mut deposit_frac,
+                    &mut deposit_readings,
+                    shelf.as_mut().map(|s| &mut s.book),
+                )
+            } else {
+                state.sweep_grouped(dt, Some(&active), basins.as_ref(), &groups)
+            };
+            report.sweeps.push(swept);
+            if let Some(sh) = shelf.as_mut() {
+                sh.surface(&state.z);
+            }
+            if let Some(col) = column.as_mut() {
+                col.surface(
+                    &state,
+                    pass,
+                    &Lay::Sweep {
+                        basins: basins.as_ref(),
+                        climate: c,
+                        gravity_mm_s2: gravity,
+                    },
+                );
+            }
             cut_sum = crate::par::map(n, cores.threads(), |i| {
                 cut_sum[i].saturating_add(state.cut_now[i])
             });
             report.rebounds.push(state.rebound(alpha_m));
+            if let Some(sh) = shelf.as_mut() {
+                sh.rock(&state.z);
+            }
+            if let Some(col) = column.as_mut() {
+                col.rock(&state.z);
+            }
         }
         state.cut_now = cut_sum;
         // ★ THE LAKES' AGE (ruling B121): a node under its water keeps when its water rose; a node out of it forgets.
         state.mark_lakes(t0);
+        // ★ LAW 4 ON THE SEA FLOOR (the graded front, the storm waves), THE DELTA PLAIN, THE SEA FLOOR'S SINK.
+        if let Some(sh) = shelf.as_mut() {
+            let years = Gf::from_i64((t1 - t0) as i64);
+            let _ = sh.pass(&mut state, years, cores.threads());
+            if let Some(col) = column.as_mut() {
+                col.surface(
+                    &state,
+                    pass,
+                    &Lay::Shelf {
+                        gravity_mm_s2: gravity,
+                    },
+                );
+            }
+            sh.topset(&mut state);
+            if let Some(col) = column.as_mut() {
+                col.surface(
+                    &state,
+                    pass,
+                    &Lay::Topset {
+                        gravity_mm_s2: gravity,
+                    },
+                );
+            }
+            sh.sink(&mut state, years);
+            if let Some(col) = column.as_mut() {
+                col.sink(&state);
+            }
+        }
         // ★ THE PEAK LAW after every pass, on the height that stands.
         let (collapsed, left) = state.peak_law(peak_cap);
         report.peak.0 += collapsed;
         report.peak.1 = report.peak.1.max(left);
+        if let Some(sh) = shelf.as_mut() {
+            sh.surface(&state.z);
+        }
+        if let Some(col) = column.as_mut() {
+            col.surface(&state, pass, &Lay::Talus);
+            col.consolidate();
+        }
     }
     report.craters = report.crater_record.len();
     // The climate over the final relief, for the talus's angle and the ice's line.
@@ -3538,10 +3805,22 @@ pub fn solve_full_shipped_on(
             cores,
         )
     };
+    // ★ THE COLUMN CLOSED (S2): the belts' words for the record.
+    if let Some(col) = column.as_mut() {
+        col.close(&belts, &land.boundary_m);
+    }
     report.belts = belts;
     report.raise_yr = raise_yr;
     let facies = state.facies(&ice_mask, report.coast_band, has_water);
-    Some((state, facies, report, shipped))
+    // The deposit's readings are the bench's own print; the game keeps them in the report's sweeps.
+    let _ = deposit_readings;
+    Some(FullSolve {
+        state,
+        facies,
+        report,
+        climate: shipped,
+        column,
+    })
 }
 
 /// ★ TWO HOLLOWS DUG INTO A SOLVED FIELD — compiled into the tests only, never into the game. Since phase 2 the wet moon

@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use vd_core::pose::RealmId;
 use vd_terrain::artifact::{
-    CoastCounts, PyramidField, Tile, TileCache, ZField, tile_width, tiles_of_chunk,
+    CoastCounts, PyramidField, Row, Tile, TileCache, ZField, tile_width, tiles_of_chunk,
 };
 use vd_terrain::chunk::ChunkKey;
 use vd_terrain::fine::l1::TileKey;
@@ -56,6 +56,9 @@ pub struct ArtifactHead {
     /// ★ HOW MANY SEA-WIND PARTS FOLLOW (ruling B109): the parts of the realm's year surface wind; zero where it ships
     /// none. The cache is whole only when every one is here.
     pub wind_parts: u32,
+    /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (ruling B263): a tile that arrives without its record inline waits in
+    /// the receiver for its [`BulkMsg::ArtifactRecordPart`]s and is held only with them.
+    pub records: bool,
 }
 
 impl ArtifactHead {
@@ -600,6 +603,10 @@ pub enum ArtifactIngest {
     FineTile,
     /// A whole fine tile parked until its realm's head arrives.
     FineParked,
+    /// ★ A rock record's part kept; the tile is not held yet (ruling B263).
+    RecordPart,
+    /// A tile's rows kept until its rock record is whole (ruling B263).
+    TileWaits,
 }
 
 /// The receiver's counters — every refusal by name.
@@ -630,6 +637,10 @@ pub struct ArtifactCounters {
     pub fine_parts: u64,
     pub fine_tiles: u64,
     pub fine_parked: u64,
+    /// ★ Rock record parts kept, tiles' rows waiting for their record, and records refused past the bound (ruling B263).
+    pub record_parts: u64,
+    pub tiles_waiting: u64,
+    pub records_dropped: u64,
 }
 
 /// The coast mask's parts, assembling: each part's bits, `None` for one not here.
@@ -668,8 +679,19 @@ pub struct ArtifactReceiver {
     /// ★ THE FINE TILES HELD, NOT YET STATED (ruling B81 Q3): each tile's finest level once it is held, for the client
     /// to state to its gateway (`ClientControlMsg::FineHeld`), taken by [`ArtifactReceiver::take_fine_held`].
     fine_held: Vec<(RealmId, (u8, u32, u32, u8))>,
+    /// ★ THE ROCK RECORDS ASSEMBLING (ruling B263): each tile's record parts by realm and tile, `None` for a part not here
+    /// — kept whole until the tile's rows are here, and before the realm's head.
+    records: BTreeMap<RecordKey, Vec<Option<Vec<u8>>>>,
+    /// The tiles' rows waiting for their record (a realm whose head states `records`).
+    waiting: BTreeMap<RecordKey, Vec<Row>>,
     pub counters: ArtifactCounters,
 }
+
+/// A tile's rock record is kept by its realm and its `(face, tx, ty)`.
+type RecordKey = (RealmId, u8, u32, u32);
+
+/// How many parts one tile's record may hold: 32 MiB at the shard's 512 KiB cut, far past the deepest basin's 3.2 MB.
+pub const MAX_RECORD_PARTS: u32 = 64;
 
 /// A fine tile's parts are kept by its realm, its level and its key.
 type FinePartsKey = (RealmId, FineLevel, TileKey);
@@ -685,6 +707,11 @@ type ParkedFine = (
     u32,
     vd_terrain::fine::tile::WaterLevels,
 );
+
+/// Whether every part of a record assembling is here.
+fn slot_whole(slot: Option<&Vec<Option<Vec<u8>>>>) -> bool {
+    slot.is_some_and(|s| s.iter().all(Option::is_some))
+}
 
 /// How many tiles a realm may park before its head arrives: the pace ships four a tick, so this
 /// is over a minute of tiles; past it the oldest is dropped and counted.
@@ -709,6 +736,8 @@ impl ArtifactReceiver {
         self.parked.remove(&realm);
         self.fine_parts.retain(|(r, _, _), _| *r != realm);
         self.fine_parked.remove(&realm);
+        self.records.retain(|(r, ..), _| *r != realm);
+        self.waiting.retain(|(r, ..), _| *r != realm);
     }
 
     /// ★ ONE PART IN. The book is written copy-on-write, so the renderer's pointer stays whole.
@@ -727,6 +756,7 @@ impl ArtifactReceiver {
                 low_m,
                 high_m,
                 wind_parts,
+                records,
             } => self.accept_head(
                 realm,
                 ArtifactHead {
@@ -741,6 +771,7 @@ impl ArtifactReceiver {
                     low_m,
                     high_m,
                     wind_parts,
+                    records,
                 },
             ),
             BulkMsg::ArtifactPyramid {
@@ -758,6 +789,15 @@ impl ArtifactReceiver {
                 ty,
                 rows,
             } => self.accept_tile(realm, face, tx, ty, &rows),
+            BulkMsg::ArtifactRecordPart {
+                realm,
+                face,
+                tx,
+                ty,
+                part,
+                parts,
+                bytes,
+            } => self.accept_record_part((realm, face, tx, ty), (part, parts), bytes),
             BulkMsg::ArtifactCoast {
                 realm,
                 part,
@@ -832,6 +872,8 @@ impl ArtifactReceiver {
                 c.fine_parts += 1;
                 c.fine_parked += 1;
             }
+            ArtifactIngest::RecordPart => c.record_parts += 1,
+            ArtifactIngest::TileWaits => c.tiles_waiting += 1,
         }
     }
 
@@ -841,6 +883,12 @@ impl ArtifactReceiver {
         }
         if head.edge == 0 || head.levels as usize > MAX_LEVELS {
             return ArtifactIngest::Shape;
+        }
+        // A NEW world for a realm that held one: its records and waiting rows were the old world's. Before any head they
+        // stay — a tile and its parts may land before the head (the tiles' own lane).
+        if self.book.realms.contains_key(&realm) {
+            self.records.retain(|(r, ..), _| *r != realm);
+            self.waiting.retain(|(r, ..), _| *r != realm);
         }
         Arc::make_mut(&mut self.book)
             .realms
@@ -1210,24 +1258,115 @@ impl ArtifactReceiver {
         if face >= 6 || tx >= head.tiles_per_edge || ty >= head.tiles_per_edge {
             return ArtifactIngest::Shape;
         }
-        let Some(rows) = Tile::rows_from_bytes(rows) else {
+        // ★ The tile's rows and, after them, its rock record's block where its world holds one (S2).
+        let want = (tile_width(head.edge, tx) * tile_width(head.edge, ty)) as usize;
+        let Some((rows, structure)) = Tile::split_bytes(rows, want) else {
             return ArtifactIngest::Shape;
         };
-        let want = (tile_width(head.edge, tx) * tile_width(head.edge, ty)) as usize;
-        if rows.len() != want {
+        if structure
+            .first()
+            .is_some_and(|&form| form != vd_terrain::structure::STRUCTURE_FORM)
+        {
             return ArtifactIngest::Shape;
         }
         if cache.tiles.holds(face, tx, ty) {
             return ArtifactIngest::Duplicate;
         }
+        // ★ A WORLD WITH THE ROCK RECORD (ruling B263): rows without their record inline wait for its parts.
+        let key = (realm, face, tx, ty);
+        let structure = match (head.records && structure.is_empty(), self.whole_record(key)) {
+            (false, _) => structure,
+            (true, Some(record)) => record,
+            (true, None) => {
+                self.waiting.insert(key, rows);
+                return ArtifactIngest::TileWaits;
+            }
+        };
+        self.hold_tile(key, rows, structure)
+    }
+
+    /// ★ A TILE HELD with its rows and its record (empty for a world without one): the cache's epoch moves.
+    fn hold_tile(&mut self, key: RecordKey, rows: Vec<Row>, structure: Vec<u8>) -> ArtifactIngest {
+        let (realm, face, tx, ty) = key;
+        self.records.remove(&key);
+        self.waiting.remove(&key);
         let book = Arc::make_mut(&mut self.book);
-        let cache = book
-            .realms
-            .get_mut(&realm)
-            .expect("the head was read above");
-        Arc::make_mut(&mut cache.tiles).apply(Tile { face, tx, ty, rows });
+        let Some(cache) = book.realms.get_mut(&realm) else {
+            return ArtifactIngest::NoHead;
+        };
+        Arc::make_mut(&mut cache.tiles).apply(Tile {
+            face,
+            tx,
+            ty,
+            rows,
+            structure,
+        });
         cache.epoch += 1;
         ArtifactIngest::Tile
+    }
+
+    /// A tile's record joined once every part is here and it is the record's own form; `None` otherwise.
+    fn whole_record(&self, key: RecordKey) -> Option<Vec<u8>> {
+        let parts = self.records.get(&key)?;
+        let record: Vec<u8> = parts
+            .iter()
+            .map(Option::as_deref)
+            .collect::<Option<Vec<&[u8]>>>()?
+            .concat();
+        (record.first() == Some(&vd_terrain::structure::STRUCTURE_FORM)).then_some(record)
+    }
+
+    /// ★ ONE ROCK RECORD PART IN (ruling B263): kept by its tile until every part is here; the record whole and the tile's
+    /// rows waiting, the tile is held. A part past its count, a count past [`MAX_RECORD_PARTS`] or another cut of the same
+    /// tile is refused by shape; a part of a tile already held is a duplicate; a new tile's record past the bound of
+    /// [`PARKED_TILES_MAX`] assembling for its realm is dropped and counted.
+    fn accept_record_part(
+        &mut self,
+        key: RecordKey,
+        (part, parts): (u32, u32),
+        bytes: Vec<u8>,
+    ) -> ArtifactIngest {
+        let (realm, face, tx, ty) = key;
+        if (parts == 0) | (part >= parts) | (parts > MAX_RECORD_PARTS) | (face >= 6) {
+            return ArtifactIngest::Shape;
+        }
+        if self
+            .book
+            .realms
+            .get(&realm)
+            .is_some_and(|c| c.tiles.holds(face, tx, ty))
+        {
+            return ArtifactIngest::Duplicate;
+        }
+        if !self.records.contains_key(&key)
+            && self.records.keys().filter(|(r, ..)| *r == realm).count() >= PARKED_TILES_MAX
+        {
+            self.counters.records_dropped += 1;
+            return ArtifactIngest::Parked;
+        }
+        let slot = self
+            .records
+            .entry(key)
+            .or_insert_with(|| vec![None; parts as usize]);
+        if slot.len() != parts as usize {
+            return ArtifactIngest::Shape;
+        }
+        if slot[part as usize].is_some() {
+            return ArtifactIngest::Duplicate;
+        }
+        slot[part as usize] = Some(bytes);
+        match (self.whole_record(key), self.waiting.contains_key(&key)) {
+            (Some(record), true) => {
+                let rows = self.waiting.remove(&key).unwrap_or_default();
+                self.hold_tile(key, rows, record)
+            }
+            (None, _) if slot_whole(self.records.get(&key)) => {
+                // Every part here and not the record's form: a block that is not one.
+                self.records.remove(&key);
+                ArtifactIngest::Shape
+            }
+            _ => ArtifactIngest::RecordPart,
+        }
     }
 
     /// ★ ONE FINE PART IN (B2; ruling B95): kept until the record's parts are all here, then the record decoded and its
@@ -1461,6 +1600,7 @@ mod tests {
             low_m: -100,
             high_m: 100,
             wind_parts: 0,
+            records: false,
         }
     }
 
@@ -1964,6 +2104,7 @@ mod tests {
             low_m: drawn_of(artifact).0,
             high_m: drawn_of(artifact).1,
             wind_parts: 0,
+            records: false,
         }
     }
 
@@ -2273,6 +2414,7 @@ mod tests {
             low_m: 0,
             high_m: 0,
             wind_parts: 0,
+            records: false,
         });
         let wrong = BulkMsg::ArtifactPyramid {
             realm: realm(),
@@ -2304,6 +2446,230 @@ mod tests {
         assert_eq!(rx.accept(second), ArtifactIngest::Shape);
         assert_eq!(rx.counters.shape, 2);
         assert_eq!(rx.book().get(realm()).expect("a head").levels_held(), 0);
+    }
+
+    /// The moon's artifact with a rock record on every tile: each node one formation of three metres under its row.
+    fn recorded_moon() -> Artifact {
+        use vd_terrain::structure::{Formation, NodeColumn, encode_tile};
+        let (_, _, mut artifact) = moon();
+        let per = artifact.tiles_per_edge();
+        let mut blocks = Vec::new();
+        for face in Face::ALL {
+            for ty in 0..per {
+                for tx in 0..per {
+                    let z: Vec<i16> = artifact
+                        .tile(face, tx, ty)
+                        .rows
+                        .iter()
+                        .map(|r| r.z_m)
+                        .collect();
+                    let columns: Vec<NodeColumn> = z
+                        .iter()
+                        .map(|&z| NodeColumn {
+                            base_m: i32::from(z) - 3,
+                            formations: vec![Formation {
+                                thick_m: 3,
+                                age: 7,
+                                first: 2,
+                                setting: 0,
+                                share: 40,
+                                evap: 0,
+                            }],
+                            belt: None,
+                        })
+                        .collect();
+                    let (w, h) = (
+                        tile_width(artifact.edge, tx) as usize,
+                        tile_width(artifact.edge, ty) as usize,
+                    );
+                    blocks.push(encode_tile(&columns, &z, w, h).expect("codes"));
+                }
+            }
+        }
+        artifact.structure = blocks;
+        artifact
+    }
+
+    /// A head of `artifact` that states its tiles' records follow (ruling B263).
+    fn head_with_records(artifact: &Artifact) -> BulkMsg {
+        let mut head = head_of(artifact);
+        if let BulkMsg::ArtifactHead { records, .. } = &mut head {
+            *records = true;
+        }
+        head
+    }
+
+    /// The tile's rows alone, as the shard ships them to a world with the record.
+    fn rows_of(artifact: &Artifact, face: Face, tx: u32, ty: u32) -> BulkMsg {
+        BulkMsg::ArtifactTile {
+            realm: realm(),
+            face: face.index(),
+            tx,
+            ty,
+            rows: Tile {
+                structure: Vec::new(),
+                ..artifact.tile(face, tx, ty)
+            }
+            .to_bytes(),
+        }
+    }
+
+    /// Part `part` of `parts` of the tile's record, the record cut in `parts` equal pieces.
+    fn record_part(
+        artifact: &Artifact,
+        (face, tx, ty): (Face, u32, u32),
+        part: u32,
+        parts: u32,
+    ) -> BulkMsg {
+        let block = artifact.tile(face, tx, ty).structure;
+        let size = block.len().div_ceil(parts as usize);
+        BulkMsg::ArtifactRecordPart {
+            realm: realm(),
+            face: face.index(),
+            tx,
+            ty,
+            part,
+            parts,
+            bytes: block
+                .chunks(size)
+                .nth(part as usize)
+                .unwrap_or_default()
+                .to_vec(),
+        }
+    }
+
+    /// ★ A TILE OF A WORLD WITH THE RECORD IS HELD ONLY WITH ITS WHOLE RECORD (ruling B263): its rows wait for its parts
+    /// and its parts for its rows, in either order, and the held tile reads its record back; a tile and its parts before
+    /// the head land with the head; a part of a held tile is a duplicate; a part past its count, a count past the bound,
+    /// another cut of an assembling record and a joined record that is not the record's form are refused by shape; a new
+    /// head of another digest drops the old world's parts, and a forget the realm's.
+    #[test]
+    fn a_tile_of_a_world_with_the_record_is_held_only_with_its_whole_record() {
+        let artifact = recorded_moon();
+        let holds = |rx: &ArtifactReceiver, face: Face, tx: u32, ty: u32| {
+            rx.book()
+                .get(realm())
+                .is_some_and(|c| c.tiles().holds(face.index(), tx, ty))
+        };
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(
+            rx.accept(head_with_records(&artifact)),
+            ArtifactIngest::Head
+        );
+        // Rows first: they wait; the parts out of order; the second one holds the tile with its record.
+        assert_eq!(
+            rx.accept(rows_of(&artifact, Face::PosX, 0, 0)),
+            ArtifactIngest::TileWaits
+        );
+        assert!(!holds(&rx, Face::PosX, 0, 0));
+        let a = (Face::PosX, 0, 0);
+        assert_eq!(
+            rx.accept(record_part(&artifact, a, 1, 2)),
+            ArtifactIngest::RecordPart
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, a, 1, 2)),
+            ArtifactIngest::Duplicate
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, a, 0, 2)),
+            ArtifactIngest::Tile
+        );
+        assert!(holds(&rx, Face::PosX, 0, 0));
+        let book = rx.book();
+        let cache = book.get(realm()).expect("a cache");
+        assert_eq!(
+            cache
+                .tiles()
+                .record(Face::PosX.index(), 0, 0)
+                .map(|(_, columns)| columns.len()),
+            Some((tile_width(artifact.edge, 0) * tile_width(artifact.edge, 0)) as usize),
+            "the held tile reads its record"
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, a, 0, 2)),
+            ArtifactIngest::Duplicate
+        );
+        // Parts first, then the rows.
+        let b = (Face::PosY, 1, 0);
+        assert_eq!(
+            rx.accept(record_part(&artifact, b, 0, 1)),
+            ArtifactIngest::RecordPart
+        );
+        assert_eq!(
+            rx.accept(rows_of(&artifact, Face::PosY, 1, 0)),
+            ArtifactIngest::Tile
+        );
+        // Refusals by shape.
+        let c = (Face::PosZ, 0, 1);
+        assert_eq!(
+            rx.accept(record_part(&artifact, c, 2, 2)),
+            ArtifactIngest::Shape
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, c, 0, MAX_RECORD_PARTS + 1)),
+            ArtifactIngest::Shape
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, c, 0, 2)),
+            ArtifactIngest::RecordPart
+        );
+        assert_eq!(
+            rx.accept(record_part(&artifact, c, 0, 3)),
+            ArtifactIngest::Shape
+        );
+        let junk = BulkMsg::ArtifactRecordPart {
+            realm: realm(),
+            face: Face::NegZ.index(),
+            tx: 0,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes: vec![0xEE, 1, 2],
+        };
+        assert_eq!(rx.accept(junk), ArtifactIngest::Shape);
+        assert_eq!(rx.counters.record_parts, 3);
+        assert_eq!(rx.counters.tiles_waiting, 1);
+        // Before the head: the rows park, the parts assemble, the head lands both.
+        let mut early = ArtifactReceiver::default();
+        assert_eq!(
+            early.accept(rows_of(&artifact, Face::PosX, 0, 0)),
+            ArtifactIngest::Parked
+        );
+        assert_eq!(
+            early.accept(record_part(&artifact, a, 0, 1)),
+            ArtifactIngest::RecordPart
+        );
+        assert_eq!(
+            early.accept(head_with_records(&artifact)),
+            ArtifactIngest::Head
+        );
+        assert!(holds(&early, Face::PosX, 0, 0));
+        // A new world drops the old one's parts: the rows then wait again.
+        let mut renewed = ArtifactReceiver::default();
+        renewed.accept(head_with_records(&artifact));
+        assert_eq!(
+            renewed.accept(record_part(&artifact, a, 0, 1)),
+            ArtifactIngest::RecordPart
+        );
+        let mut other = head_with_records(&artifact);
+        if let BulkMsg::ArtifactHead { digest, .. } = &mut other {
+            digest[0] ^= 1;
+        }
+        assert_eq!(renewed.accept(other), ArtifactIngest::Head);
+        assert_eq!(
+            renewed.accept(rows_of(&artifact, Face::PosX, 0, 0)),
+            ArtifactIngest::TileWaits
+        );
+        renewed.forget(realm());
+        assert!(renewed.records.is_empty() && renewed.waiting.is_empty());
+        // A world without the record: the rows alone are the tile.
+        let mut plain = ArtifactReceiver::default();
+        plain.accept(head_of(&artifact));
+        assert_eq!(
+            plain.accept(rows_of(&artifact, Face::PosX, 0, 0)),
+            ArtifactIngest::Tile
+        );
     }
 
     fn tile_of(artifact: &Artifact, face: Face, tx: u32, ty: u32) -> BulkMsg {
@@ -2509,6 +2875,11 @@ mod tests {
             rx.accept(bad_tile(1, 0, 0, vec![0; want * 9])),
             ArtifactIngest::Shape
         );
+        // ★ Bytes past the rows that are no rock record's block (S2) are refused too.
+        assert_eq!(
+            rx.accept(bad_tile(1, 0, 0, vec![0; want * 10 + 1])),
+            ArtifactIngest::Shape
+        );
         // The same tile at the row's real width is taken.
         assert_eq!(
             rx.accept(bad_tile(1, 0, 0, vec![0; want * 10])),
@@ -2555,7 +2926,7 @@ mod tests {
                 parked: PARKED_TILES_MAX as u64 + 2,
                 parked_dropped: 2,
                 no_head: 1,
-                shape: 11,
+                shape: 12,
                 duplicates: PARKED_TILES_MAX as u64 - 1 + 4,
                 not_artifact: 1,
                 // This statement ships no mask: its head announces none (`head_of`).
@@ -2571,6 +2942,10 @@ mod tests {
                 fine_parts: 0,
                 fine_tiles: 0,
                 fine_parked: 0,
+                // Nor a rock record's part (ruling B263): this head states none.
+                record_parts: 0,
+                tiles_waiting: 0,
+                records_dropped: 0,
             }
         );
         // A new head with another digest starts the realm over — with a part still assembling,
@@ -2595,6 +2970,7 @@ mod tests {
                 low_m: 0,
                 high_m: 0,
                 wind_parts: 0,
+                records: false,
             };
         let mut other_digest = artifact.digest();
         other_digest[0] ^= 1;

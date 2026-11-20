@@ -38,9 +38,9 @@ use std::collections::BTreeMap;
 use crate::body::BodyDefinition;
 use crate::gf::Gf;
 use crate::land::{
-    CONTINENTAL_CRUST_DENSITY_KGM3, EARTH_CONTINENTAL_CRUST_M, EARTH_ELASTIC_THICKNESS_M,
-    EARTH_RELIEF_CAP_M, Kind, Land, MANTLE_DENSITY_KGM3, boundary_of, dir_of, margin_width_m,
-    relief_cap_m,
+    Boundary, CONTINENTAL_CRUST_DENSITY_KGM3, EARTH_CONTINENTAL_CRUST_M, EARTH_ELASTIC_THICKNESS_M,
+    EARTH_RELIEF_CAP_M, Kind, Land, MANTLE_DENSITY_KGM3, PlateLaw, boundary_of, dir_of,
+    margin_width_m, relief_cap_m,
 };
 use crate::macro_lattice::MacroLattice;
 use crate::solve::{SolveWords, Z_STEPS_PER_M};
@@ -304,6 +304,35 @@ pub fn belts(
     land: &Land,
     age_yr: u64,
 ) -> Belts {
+    belts_by(
+        body,
+        lattice,
+        words,
+        land,
+        age_yr,
+        PlateLaw::Bisector,
+        crate::par::Cores::default(),
+    )
+}
+
+/// ★ [`belts`] UNDER A [`PlateLaw`] (ruling B260's bench). Under [`PlateLaw::Edges`] (B238) each node reads the nearest
+/// real edge of its cell with the motion at the edge; a pair's pro and retro sides come from the two plates' rotations at
+/// the middle of their edge (one pair, one polarity); the Andean coast stands at the margin's width by the motion, where
+/// the land's ramp ends; and (the candidate [`PlateLaw::EdgesSpread`]) a belt continues past the line where the nearest
+/// edge changes inside a cell (a medial axis) — a node rises to the highest of its cell's closing edges' wedges, each at its pair's one level, which only the pair's
+/// own nearest nodes set — the candidate [`PlateLaw::EdgesSpread`]; under [`PlateLaw::Edges`] each node's wedge is its
+/// nearest edge's. Under [`PlateLaw::Bisector`] every node reads its one boundary, as every generator to 30 did.
+#[allow(clippy::too_many_lines)]
+#[must_use]
+pub fn belts_by(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    words: &SolveWords,
+    land: &Land,
+    age_yr: u64,
+    law: PlateLaw,
+    cores: crate::par::Cores,
+) -> Belts {
     let n = lattice.node_count();
     let radius = Gf::from_f64(body.ladder().radius_m());
     let g = Gf::from_i64(i64::from(body.facts().gravity_mm_s2)) / Gf::from_i64(1_000);
@@ -317,9 +346,23 @@ pub fn belts(
     let tau_yr = Gf::ONE / (Gf::from_f64(TIBET_STRAIN_RATE_PER_S) * Gf::from_f64(SECONDS_PER_YEAR));
     let force = ceiling_force_n_m(words.elastic_thickness_m);
     let node_m = Gf::from_f64(lattice.node_m());
-    let bounds: Vec<crate::land::Boundary> = (0..n as u32)
-        .map(|k| boundary_of(&land.plates, dir_of(lattice.direction(k))))
-        .collect();
+    // ★ B238: the plates' partition and motion.
+    let table = law.reads_edges().then(|| {
+        crate::land::edges::PlateEdges::for_law(
+            &land.plates,
+            law,
+            body.seed(),
+            body.ladder().radius_m(),
+        )
+    });
+    // Each node's boundary reads only its own direction: on the solve's cores, the same answers on any number of them.
+    let bounds: Vec<Boundary> = crate::par::map(n, cores.threads(), |k| {
+        let d = dir_of(lattice.direction(k as u32));
+        match &table {
+            None => boundary_of(&land.plates, d),
+            Some(t) => t.nearest(&land.plates, d),
+        }
+    });
     // The plates' clock: the ridges' opening (the nodes within half a node of a divergent boundary's bisector) and the
     // oceanic crust's area — Parsons's turnover `t_m = 2 · area / C0`.
     let (mut c0, mut ocean) = (Gf::ZERO, Gf::ZERO);
@@ -346,14 +389,11 @@ pub fn belts(
     }
     let t_m = Gf::TWO * ocean / c0;
     out.report.t_m_yr = t_m.to_i64_floor() as u64;
-    // Every wedge node and its pair.
     let cap_m = relief_cap_m(body);
-    let mut wedge: Vec<(WedgeNode, u16)> = Vec::new();
-    for (k, &b) in bounds.iter().enumerate() {
+    // One node's wedge along one boundary `b`, with its pair's key.
+    let wedge_of = |k: usize, b: &Boundary| -> Option<(WedgeNode, u16)> {
         let closing = (b.kind == Kind::Convergent) & (land.crust[k] > 0);
-        let Some(o) = b.other.filter(|_| closing) else {
-            continue;
-        };
+        let o = b.other.filter(|_| closing)?;
         let s = Gf::from_i64(i64::from(land.crust[k])) / Gf::from_i64(255);
         let own = &land.plates[usize::from(b.plate)];
         let other = &land.plates[usize::from(o)];
@@ -365,8 +405,17 @@ pub fn belts(
         let nv = sub3(other.site, own.site);
         let len = dot3(nv, nv).sqrt();
         let nn = [nv[0] / len, nv[1] / len, nv[2] / len];
-        let own_toward = dot3(own.drift, nn);
-        let other_toward = -dot3(other.drift, nn);
+        // ★ B238: each plate's speed toward the other by its rotation at the middle of their edge.
+        let toward = table
+            .as_ref()
+            .and_then(|t| t.between(b.plate, o).map(|e| (t, e.middle())));
+        let (own_toward, other_toward) = match toward {
+            None => (dot3(own.drift, nn), -dot3(other.drift, nn)),
+            Some((t, m)) => (
+                dot3(t.velocity(usize::from(b.plate), m), nn),
+                -dot3(t.velocity(usize::from(o), m), nn),
+            ),
+        };
         let (side, f0) = if collision {
             let pro = own_toward > other_toward;
             let incoming = if pro { own } else { other };
@@ -383,15 +432,26 @@ pub fn belts(
         // An Andean wedge rises from the coast; the forearc raises none.
         let mut dist_m = radius * b.sine;
         if side == SIDE_ANDEAN {
-            let coast = margin_width_m(
-                Kind::Convergent,
-                own,
-                cap_m,
-                land.freeboard_factor,
-                words.elastic_thickness_m,
-            );
+            let coast = match law {
+                PlateLaw::Bisector => margin_width_m(
+                    Kind::Convergent,
+                    own,
+                    cap_m,
+                    land.freeboard_factor,
+                    words.elastic_thickness_m,
+                ),
+                PlateLaw::Edges | PlateLaw::EdgesSpread | PlateLaw::Shaped => {
+                    crate::land::edges::margin_width_by_motion(
+                        b,
+                        own,
+                        cap_m,
+                        land.freeboard_factor,
+                        words.elastic_thickness_m,
+                    )
+                }
+            };
             if dist_m < coast {
-                continue;
+                return None;
             }
             dist_m -= coast;
         }
@@ -402,7 +462,7 @@ pub fn belts(
             u64::from(key),
         ));
         let window = (share * t_m).to_i64_floor() as u64;
-        wedge.push((
+        Some((
             WedgeNode {
                 node: k as u32,
                 side,
@@ -414,29 +474,56 @@ pub fn belts(
                 tau_yr: collision.then_some(tau_yr),
             },
             key,
-        ));
-    }
-    // ONE LEVEL A PAIR: the area-weighted mean over the pair's wedge nodes of their platform plus their force height.
+        ))
+    };
+    // ONE LEVEL A PAIR: the area-weighted mean over the pair's wedge nodes (each node's nearest boundary's) of their
+    // platform plus their force height.
     let steps_m = Gf::from_i64(i64::from(Z_STEPS_PER_M));
     let platform = |w: &WedgeNode| Gf::from_i32(land.z[w.node as usize]) / steps_m;
     let mut sums: BTreeMap<u16, (Gf, Gf)> = BTreeMap::new();
-    for (w, key) in &wedge {
+    for (k, b) in bounds.iter().enumerate() {
+        let Some((w, key)) = wedge_of(k, b) else {
+            continue;
+        };
         let a = Gf::from_i64(lattice.area_m2(w.node) as i64);
-        let e = sums.entry(*key).or_insert((Gf::ZERO, Gf::ZERO));
-        e.0 += (platform(w) + w.ceil_m) * a;
+        let e = sums.entry(key).or_insert((Gf::ZERO, Gf::ZERO));
+        e.0 += (platform(&w) + w.ceil_m) * a;
         e.1 += a;
     }
-    for (w, key) in &mut wedge {
-        let (sum, area) = sums[key];
-        w.ceil_m = (sum / area - platform(w)).greater(Gf::ZERO);
-    }
-    // The nodes that rise by the end.
-    for (w, _) in wedge {
-        let (h, on) = wedge_height_m(&w, wedge_area_m2(&w, age_yr));
+    // The nodes that rise by the end: each node's wedge along its boundary — ★ B238's candidate `EdgesSpread`: the highest of
+    // its cell's closing edges' wedges, each at its pair's level (a pair with no nearest node of its own raises none).
+    let mut list = Vec::new();
+    for (k, b) in bounds.iter().enumerate() {
+        list.clear();
+        match table.as_ref().filter(|_| law == PlateLaw::EdgesSpread) {
+            None => list.push(*b),
+            Some(t) => t.near(
+                &land.plates,
+                dir_of(lattice.direction(k as u32)),
+                Gf::ONE,
+                &mut list,
+            ),
+        }
+        let mut best: Option<(WedgeNode, Gf, bool)> = None;
+        for cb in &list {
+            let Some((mut w, key)) = wedge_of(k, cb) else {
+                continue;
+            };
+            let Some(&(sum, area)) = sums.get(&key) else {
+                continue;
+            };
+            w.ceil_m = (sum / area - platform(&w)).greater(Gf::ZERO);
+            let (h, on) = wedge_height_m(&w, wedge_area_m2(&w, age_yr));
+            if best.as_ref().is_none_or(|x| h > x.1) {
+                best = Some((w, h, on));
+            }
+        }
+        let Some((w, h, on)) = best else {
+            continue;
+        };
         if h <= Gf::ZERO {
             continue;
         }
-        let k = w.node as usize;
         out.total[k] = (h * steps_m).to_i64_floor();
         out.start_yr[k] = w.start_yr;
         out.plateau[k] = on;

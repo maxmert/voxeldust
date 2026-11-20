@@ -59,6 +59,7 @@ fn main() {
         low_m: drawn.0,
         high_m: drawn.1,
         wind_parts: 0,
+        records: false,
     });
     for (k, level) in artifact.pyramid.iter().enumerate().rev() {
         rx.accept(BulkMsg::ArtifactPyramid {

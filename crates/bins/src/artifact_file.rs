@@ -61,6 +61,13 @@ pub fn encode(a: &Artifact) -> Vec<u8> {
     let lakes = vd_terrain::artifact::encode_lake_records(&a.lakes);
     put_len(&mut b, lakes.len());
     b.extend_from_slice(&lakes);
+    // ★ The rock record after it (S2; a file written before it ends at the lakes and reads none): the block count, then
+    // each tile's block with its length.
+    put_len(&mut b, a.structure.len());
+    for block in &a.structure {
+        put_len(&mut b, block.len());
+        b.extend_from_slice(block);
+    }
     b
 }
 
@@ -110,6 +117,19 @@ pub fn decode(b: &[u8]) -> Option<Artifact> {
         }
         None => Vec::new(),
     };
+    // The rock record where the file holds one (written from S2 on), else none.
+    let structure = match take(8) {
+        Some(n) => {
+            let n = len(n);
+            let mut blocks = Vec::with_capacity(n.min(1 << 16));
+            for _ in 0..n {
+                let m = len(take(8)?);
+                blocks.push(take(m)?.to_vec());
+            }
+            blocks
+        }
+        None => Vec::new(),
+    };
     let pyramid_water = sets.pop()?;
     let pyramid = sets.pop()?;
     Some(Artifact {
@@ -121,6 +141,7 @@ pub fn decode(b: &[u8]) -> Option<Artifact> {
         pyramid_water,
         coast,
         lakes,
+        structure,
     })
 }
 
@@ -145,6 +166,7 @@ mod tests {
                 age_kyr: 12_600,
                 laid_q: 164,
             }],
+            structure: vec![vec![1, 2, 3], Vec::new(), vec![9]],
         }
     }
 
@@ -162,6 +184,7 @@ mod tests {
         assert_eq!(back.pyramid_water, a.pyramid_water);
         assert_eq!(back.coast, a.coast);
         assert_eq!(back.lakes, a.lakes);
+        assert_eq!(back.structure, a.structure);
         assert_eq!(back.sea_m, a.sea_m);
     }
 

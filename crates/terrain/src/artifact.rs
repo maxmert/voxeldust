@@ -302,6 +302,12 @@ pub struct Artifact {
     /// ★ THE LAKES' RECORD (ruling B121; [`LakeRecord`]): each node under a lake's water at the present, in node order —
     /// stored and folded into the digest, never shipped in a tile (the planet's shard reads it).
     pub lakes: Vec<LakeRecord>,
+    /// ★ THE ROCK RECORD (the world move's S2; rulings B232, B259; [`crate::structure`]): ONE CODED BLOCK PER ROW TILE in
+    /// [`Artifact::tile_index`] order — every node's cover base and preserved formations, a belt node's words —, or EMPTY for
+    /// a world solved without the column (every world before GENERATOR 30). It rides after the tile's rows on the one tile
+    /// path and is folded into the digest after the lakes' record (an empty record folds nothing: an older world's digest
+    /// is unchanged).
+    pub structure: Vec<Vec<u8>>,
 }
 
 /// The bytes a coast mask of `nodes` fine nodes takes: a two-bit side word each, rounded up.
@@ -566,17 +572,29 @@ pub struct Tile {
     pub tx: u32,
     pub ty: u32,
     pub rows: Vec<Row>,
+    /// ★ The tile's rock record block ([`crate::structure`]; S2), empty for a world without it.
+    pub structure: Vec<u8>,
 }
 
 impl Tile {
-    /// The rows as bytes, [`ROW_BYTES`] a row in order: the store's and the wire's one framing.
+    /// The rows as bytes, [`ROW_BYTES`] a row in order, then the rock record's block where the world holds one: the
+    /// store's and the wire's one framing (a reader that knows the tile's node count splits them, [`Tile::split_bytes`]).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.rows.len() * ROW_BYTES);
+        let mut out = Vec::with_capacity(self.rows.len() * ROW_BYTES + self.structure.len());
         for r in &self.rows {
             out.extend_from_slice(&r.to_bytes());
         }
+        out.extend_from_slice(&self.structure);
         out
+    }
+
+    /// ★ A TILE'S BYTES SPLIT (S2): its `nodes` rows and the rock record's block after them (empty where the world holds
+    /// none); `None` for bytes shorter than the rows.
+    #[must_use]
+    pub fn split_bytes(bytes: &[u8], nodes: usize) -> Option<(Vec<Row>, Vec<u8>)> {
+        let (rows, block) = bytes.split_at_checked(nodes * ROW_BYTES)?;
+        Some((Tile::rows_from_bytes(rows)?, block.to_vec()))
     }
 
     /// The rows back from bytes; `None` for a length that is not whole rows.
@@ -739,6 +757,8 @@ pub struct TileCache {
     /// ([`side_of_row`]), exactly as the mask was written.
     pub sea_m: i16,
     tiles: BTreeMap<(u8, u32, u32), std::sync::Arc<[Row]>>,
+    /// ★ Each held tile's rock record block (S2), where its world holds one.
+    structure: BTreeMap<(u8, u32, u32), std::sync::Arc<[u8]>>,
 }
 
 impl TileCache {
@@ -750,6 +770,7 @@ impl TileCache {
             edge,
             sea_m: DRY_M,
             tiles: BTreeMap::new(),
+            structure: BTreeMap::new(),
         }
     }
 
@@ -763,8 +784,35 @@ impl TileCache {
 
     /// Keep a tile the realm shipped (a later tile with the same key replaces the earlier).
     pub fn apply(&mut self, tile: Tile) {
-        self.tiles
-            .insert((tile.face, tile.tx, tile.ty), tile.rows.into());
+        let key = (tile.face, tile.tx, tile.ty);
+        if tile.structure.is_empty() {
+            self.structure.remove(&key);
+        } else {
+            self.structure.insert(key, tile.structure.into());
+        }
+        self.tiles.insert(key, tile.rows.into());
+    }
+
+    /// ★ A HELD TILE'S ROCK RECORD (S2): its columns decoded over its rows ([`crate::structure::decode_tile`]), in the tile's
+    /// row order; `None` where the cache holds no such tile, its world no record, or the block does not decode.
+    #[must_use]
+    pub fn columns(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<crate::structure::NodeColumn>> {
+        let rows = self.tiles.get(&(face, tx, ty))?;
+        let block = self.structure.get(&(face, tx, ty))?;
+        let z_m: Vec<i16> = rows.iter().map(|r| r.z_m).collect();
+        let w = tile_width(self.edge, tx) as usize;
+        crate::structure::decode_tile(block, &z_m, w, rows.len() / w.max(1))
+    }
+
+    /// ★ A HELD TILE'S RECORD FOR THE OUTCROP RULE (S4): its rows' heights and provinces and its decoded columns, in the
+    /// tile's row order ([`crate::structure::TileRecord`]); `None` as [`TileCache::columns`].
+    #[must_use]
+    pub fn record(&self, face: u8, tx: u32, ty: u32) -> Option<crate::structure::TileRecord> {
+        let rows = self.tiles.get(&(face, tx, ty))?;
+        Some((
+            rows.iter().map(|r| (r.z_m, r.province)).collect(),
+            self.columns(face, tx, ty)?,
+        ))
     }
 
     /// Whether the cache holds a tile.
@@ -2059,7 +2107,29 @@ impl Artifact {
             pyramid_water,
             coast,
             lakes: state.lake_records.clone(),
+            structure: Vec::new(),
         }
+    }
+
+    /// ★ THE ROCK RECORD of a solve run with the column (S2): every tile's block from the solve's column over these rows'
+    /// heights ([`crate::structure::tile_blocks`]), on `threads` threads, the same bytes on any count.
+    #[must_use]
+    pub fn with_structure(
+        mut self,
+        lattice: &MacroLattice,
+        column: &crate::accommodation::Column,
+        threads: usize,
+    ) -> Artifact {
+        let z_m: Vec<i16> = self.rows.iter().map(|r| r.z_m).collect();
+        self.structure = crate::structure::tile_blocks(lattice, column, &z_m, threads);
+        self
+    }
+
+    /// The tile's place in the artifact's tile order: the face, then `ty`, then `tx`.
+    #[must_use]
+    pub fn tile_index(&self, face: Face, tx: u32, ty: u32) -> usize {
+        let per = self.tiles_per_edge();
+        ((u32::from(face.index()) * per + ty) * per + tx) as usize
     }
 
     /// ★ A node's lake record (ruling B121), if the solve left it under a lake's water.
@@ -2139,12 +2209,13 @@ impl Artifact {
         self.rows.len()
     }
 
-    /// The bytes the rows and the pyramid take.
+    /// The bytes the rows, the pyramid, the coast mask and the rock record take.
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.rows.len() * ROW_BYTES
             + self.pyramid.iter().map(|l| l.len() * 2).sum::<usize>()
             + self.coast.len()
+            + self.structure.iter().map(Vec::len).sum::<usize>()
     }
 
     /// ★ THE DIGEST: two FNV-1a folds over the version, the edge, every row's bytes in node order,
@@ -2175,6 +2246,13 @@ impl Artifact {
         let lakes = encode_lake_records(&self.lakes);
         a = fnv1a(a, &lakes);
         b = fnv1a(b, &lakes);
+        // ★ The rock record after it (S2): each tile's block with its length, so a store that lost or moved a block is
+        // refused; a world without the record folds nothing here.
+        for block in &self.structure {
+            let len = (block.len() as u64).to_le_bytes();
+            a = fnv1a(fnv1a(a, &len), block);
+            b = fnv1a(fnv1a(b, &len), block);
+        }
         [a, b]
     }
 
@@ -2202,6 +2280,11 @@ impl Artifact {
             tx,
             ty,
             rows,
+            structure: self
+                .structure
+                .get(self.tile_index(face, tx, ty))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 }

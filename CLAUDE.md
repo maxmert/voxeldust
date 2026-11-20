@@ -1090,6 +1090,26 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B258 (2026-11-16, "Commit and push everything! Then start the world move"): B257's cures (the skyline's reach — the lake's
     walls were a hole; the reconstruction's depth test at the same taps — the horizon's comb; option (a) the default) COMMITTED
     AND PUSHED; THE WORLD MOVE STARTS (S1–S6 by the outcrop design, then the window look; the clouds' cost after it).
+    ★ B259 (2026-11-18, "Looks good, proceed"): THE WORLD MOVE'S FIRST WORLD's LOOK GIVEN (every generator-30 law in the game's
+    solve; the alluvial fill on the land's unfolded formations — the first rule drew a range as a sea arm with needles); S2 NEXT
+    (ARTIFACT_VERSION 11: the column in the store, the digest and the tile's coded block; `structure::rock_at`; the client's
+    parse); the young platform's "uncut" REGISTERED.
+    ★ B260 (2026-11-18, "bench B238's plate boundaries now please and proceed with the plan"): B238 (G1–G5, no noise warp)
+    BENCHED NOW in the solve copy beside S3, readings and renders before and after; it joins GENERATOR 30 at S6 if it passes
+    (amends B238's "only if benched by S1"); S3 next, then S4–S6; one planet solve at a time.
+    ★ B261 (2026-11-18, "Agree with your recommendations, let's proceed"): B238's four decisions — the belts stay on their own
+    edge's ground (the plateau width registered); Sandwell's spacing on the full rate (MARKED); the trench arcs from Jarrard
+    1986's 37 radii (MARKED interim); every convergent edge arcs; NEXT the kites' exits cured, then G1–G5 solved and rendered.
+    ★ B262 (2026-11-18, "Perfect, report when you're done"): THE CONTACT RULE LEAVES THE GAME'S SOLVE (amends B231; a bench option;
+    the formations under the 16 m solve's resolution benched first); the order: renders, the desert world, the plates' table's
+    speed, S4, S5, S6 (gate on the owner's word), the clouds' cost, B215's order; report at the end.
+    ★ B263 (2026-11-19, "Record in parts (Recommended)"): THE ROCK RECORD CROSSES IN PARTS — a deep basin's tile record passes
+    the transport's 1 MiB message (1.84 MB home, 3.19 MB on G1–G5); `BulkMsg::ArtifactRecordPart` (disc 11, ≤ 512 KiB) carries
+    EVERY tile's record after its rows, the head states `records`, PROTO_MINOR and the floor 45; the store keeps a big record in
+    parts too; B260/B261's "S3" renders VOID (a stale cluster binary, the record world never stored).
+    ★ B264 (2026-11-20, "Looks good, please commit. What's next?"): B238's G1–G5 JOIN GENERATOR 30 (the junctions' belt triangles
+    registered with B261's plateau width); THE S3 + S4a LOOK GIVEN (each fine point's own rock, the rock drawn from the record);
+    one local commit of B263–B264, no push.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

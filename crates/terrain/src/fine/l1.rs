@@ -128,6 +128,10 @@ pub struct Domain {
     /// by `pnode`) — the outcrop rule's lawful borders owed (C14).
     pub beds: super::refine::BedLaw,
     pub node_province: Vec<crate::strata::Province>,
+    /// ★ EACH POINT'S OWN ROCK (the world move's S3, B229 item 1): its column from the world's rock record by the outcrop rule
+    /// ([`super::rock::point_columns`]); `None` for a world stored without the record, whose points read their node's
+    /// province (`node_province`) as before.
+    pub columns: Option<Vec<super::rock::PointColumn>>,
     /// ★ THE GLACIAL EPOCH (B208, BENCH ONLY): `None` is the game's solve.
     pub ice: Option<GlacialField>,
     /// ★ B214's TRY (BENCH ONLY): each point's natural log of the factor on its rise ([`UpliftForm`]); `None` is the game's
@@ -311,10 +315,7 @@ fn transient_form(d: &Domain, smooth: &[Gf], u: &[Gf], h: &mut [Gf], form: &Tran
                 h[c] = target;
                 continue;
             }
-            let ln_k = d
-                .beds
-                .erodibility_at(old[c], d.node_province[d.pnode[c] as usize])
-                .ln_fine();
+            let ln_k = d.beds.erodibility_on(old[c], d.ground(c)).ln_fine();
             let c_dt = dt * (ln_kq[c] + ln_k).exp_fine();
             // From the lesser of `x₀` and where the erosion term alone reaches `x₀` (both over the root).
             let start = x0.lesser(t.link[c] * (x0 / c_dt).powf_fine(one_over_n));
@@ -813,6 +814,7 @@ pub fn domain_nodes(
         })
         .collect();
     let beds = super::refine::BedLaw::new(body, artifact.sea_m);
+    let columns = super::rock::point_columns(body, lattice, artifact, rung, &cells);
     Some(Domain {
         dirs,
         cells,
@@ -835,9 +837,23 @@ pub fn domain_nodes(
         exits,
         beds,
         node_province,
+        columns,
         ice: None,
         uplift_form: None,
     })
+}
+
+impl Domain {
+    /// ★ Point `p`'s rock: its own column (the record's world, S3) or its node's province.
+    #[must_use]
+    pub fn ground(&self, p: usize) -> super::refine::PointGround<'_> {
+        match &self.columns {
+            Some(c) => super::refine::PointGround::Column(&c[p]),
+            None => {
+                super::refine::PointGround::Province(self.node_province[self.pnode[p] as usize])
+            }
+        }
+    }
 }
 
 /// Each held-or-not node's mean height over its points on `d`, weighted by the points' areas (nought for a node with none).
@@ -887,9 +903,7 @@ fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
             h[c] = d.base[c];
             continue;
         }
-        let k = d
-            .beds
-            .erodibility_at(h[c], d.node_province[d.pnode[c] as usize]);
+        let k = d.beds.erodibility_on(h[c], d.ground(c));
         let s = (up[c] / (k_lp * k * q[c].greater(tiny)))
             .powf_fine(inv_n)
             .lesser(tan);
@@ -914,10 +928,7 @@ fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
                 l += form[p];
             }
             // ★ Each point erodes as its own bed (B202), read at its last height.
-            let ln_k = d
-                .beds
-                .erodibility_at(h[p], d.node_province[d.pnode[p] as usize])
-                .ln_fine();
+            let ln_k = d.beds.erodibility_on(h[p], d.ground(p)).ln_fine();
             ((l - ln_kq[p] - ln_k) * inv_n).exp_fine().lesser(tan)
         })
         .collect()
@@ -1072,9 +1083,7 @@ fn epoch_slopes(
         for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
             l += d.wval[t] * ln_u[d.wnode[t] as usize];
         }
-        let k = d
-            .beds
-            .erodibility_at(h[p], d.node_province[d.pnode[p] as usize]);
+        let k = d.beds.erodibility_on(h[p], d.ground(p));
         slopes[p] = epoch_slope(
             gt.free[p],
             ln_kq[p].exp_fine() * k,
@@ -2127,7 +2136,7 @@ fn fill_base_levels(d: &mut Domain, fill: &AlluvialFill<'_>, waters: &Waters<'_>
         }
     };
     for (&k, b) in d.nodes.iter().zip(d.node_base.iter_mut()) {
-        *b = *b - thick(k);
+        *b -= thick(k);
     }
     d.held = d
         .node_z

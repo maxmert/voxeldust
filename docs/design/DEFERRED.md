@@ -13548,6 +13548,197 @@ a smooth floor. Owed:
 - 🟧 **THE EVAPORITE ALL OR NOTHING**: a closed body whose air's demand passes its rain lays all its rock as evaporite (the
   evaporite stand: 4.6 km read 100 % evaporite); with the units (S2).
 
+### D-TERRAIN-21 🟨 THE WORLD MOVE'S S1 — THE ACCOMMODATION LAWS IN THE GAME'S SOLVE (ruling B258, 2026-11-16)
+
+Built (`crates/terrain/src/accommodation.rs` and `accommodation/{foredeep,deposit,shelf,column}.rs`; the design
+`docs/investigation/2026-11-11/world_move_outcrop_design.md` §2): the bench's laws under the float fence — the sag and the margin
+(laws 1–2), the freeboard's fixed point after the sag (`balanced_land`, with `land::initial_land_after_sag`), the foredeep (law 3),
+the rivers' deposit with the mouths' book, law 4 as the graded front with the storm waves and the sea floor's sink (the ring fill
+dropped), the stratigraphic column — wired into `solve::solve_full_with_on` at the bench's own points of each pass, behind ONE
+word (`solve::SHIPPED_ACCOMMODATION`, `Accommodation::NONE` until the world move flips it with GENERATOR_VERSION 30). MEASURED at
+the port: the sag and the foredeep bit for bit against the bench on the home planet (414 passes); the bench copy calls the game's
+sag and foredeep. Deviations from the bench stated: the deposit's and law 4's carried fractions 64-bit (32-bit on the bench), law
+4's transcendentals as fenced series (cbrt, tanh, sinh, sin/cos, hypot, exp), the oceanic share in f64.
+- 🟧 **THE FREEBOARD'S FIXED POINT** iterates to the ground's own step (the bench stopped after two rounds); its rounds and factor
+  on the home planet owed.
+- 🟩 **THE COMPARISON** (2026-11-17, `vd_bins::solve_copy` tests, the wet moon): with every law off the game's refactored solve
+  is today's world (the control, 4.9 h); the sag, the margin, the foredeep, the deposit and the column EXACT against the bench over
+  a short history (34 passes, every node, the column's every package) once the bench's carried fraction is 64-bit too (its 32-bit
+  fraction alone moved 44 % of the nodes by up to 32 m over the full history); law 4's graded front EXACT; the storm waves' climate
+  within the bench's own 32-bit rounding at one step (5.9 × 10⁻⁸ relative over 443 904 seas) — over 34 passes that rounding moves
+  the fans' blocks and the ground diverges by up to 3.6 km (the system's own sensitivity, B56's noise rule's subject, not the
+  port's); the game's solve the same bytes on 1 and 10 cores (B64). The bench's deposit fraction is now 64-bit.
+- 🟨 **THE ONE HOME PLANET SOLVE** (2026-11-17, generator-30 laws, the game's code, `substance_bench game-solve`,
+  `s0f/front/home_gen30`): 7 434 s on 10 cores, 25 GB at the peak; land 33.22 % of the nodes, the sea at 2 859 m over the ladder
+  radius; the column 21.5 M formations, 1.2 M unconformities, no mismatch. RENDERED with the fill (`chain51.sh`, 16 views): the
+  plains filled flat (newland 4 land at 6.6 m), the ranges more cut, and at m1038 A RANGE DRAWN AS A SEA ARM WITH NEEDLES ALONG
+  ITS SHORE — gone with the fill off (`chain52.sh`): THE FILL'S RULE took every system's package down to ejecta (the bench's,
+  never the research's "youngest uncut river, lake and basin packages"), so the raised sea floor's rock counted as fill — 55.8 %
+  of the nodes, 5.3 % over a kilometre, to 9.6 km; the land's unfolded formations alone: 12.0 %, 0.3 %, 4.2 km. The rule now the
+  land's unfolded formations (`lowland_fill::thickness_from_column`, its test): m1038 an eroded range again, the river plains
+  still filled (`chain53.sh`); every view again (`chain54.sh`, 2026-11-18) ON THE OWNER'S PAGE beside the previous worlds; newland 1
+  from 200 m retaken clean (its first shot at the hour's limit, 668 pieces unsolved). Newland 4 (sea before, now a raised sea-floor
+  platform at +16 m) shows low hills, its marine formations no longer fill. OWED: the research's "uncut" (the column's record of a
+  formation's top cut since laid) — a young platform's formations fill, a range's raised ones do not; a column bit and a re-solve.
+  THE RENDERS' CLUSTER: far planets that state a first solve later than the first pass ran beside the home planet's tiles (3.4 of
+  10 cores); `pause_far.sh` now watches every half minute.
+- 🟨 **THE COLUMN'S RECORD AND THE OUTCROP RULE** (S2, ruling B259; built 2026-11-18, behind the column — today's worlds byte
+  for byte, the version flip with S6): `vd_terrain::structure` — each node's base, formations and belt words in whole metres
+  (the tops rounded, so a column stands to its row exactly), ONE CODED BLOCK PER ROW TILE (the fine tiles' adaptive Rice, ten
+  streams) after the tile's rows on the one tile path (`Tile::split_bytes`: the store's row and `ArtifactTile`'s bytes, no new
+  arm), folded into the digest after the lakes (an empty record folds nothing), in the store (all tiles or refused by name),
+  the bench file and the client's tile cache (`TileCache::columns`; a block of another form refused as a shape); the column
+  keeps the belts' tectonic rise and boundary distance (`Column::rock_uplift`, `close`). THE OUTCROP RULE
+  (`structure::outcrop::contacts_at`, `Contacts::rock`): the sixteen nodes' isochrons on the rows' kernel, superposition the
+  younger first, the basement by the oceanic province, the fold's chevron lift (Biot's wavelength, Airy's shortening less the
+  layer-parallel 20 %, locked at 60°, the periclines' envelope). ★ THE DESIGN'S ISOCHRON AMENDED (observed failing first: the
+  V pointed up-dip, the inlier vanished) — an eroded contact stands at its node's own neighbours' buried mean, never under the
+  node's top (the design §4.1 step 2's note). THE HOME PLANET SOLVED WITH THE RECORD (2026-11-18, 7 535 s on 10 cores, 25 GB):
+  89.5 MB coded, 41.3 KB a tile at the mean (the design's 19–90 MB at its top), formations a node 1 / 2 / 49 / 167 / 365 at
+  the 50th / 90th / 99th / 99.9th percentile and the most; ONE TILE 1.8 MB (face 3, 12, 2: a basin of up to 242 formations a
+  node) — the delivery's worst tile, measured again at S4. THE MAPS (`examples/outcrop_map.rs`, ten places at 300/150/50 km,
+  with a lattice overlay and sections; `examples/record_grid.rs` prints the record round a node) FOUND FOUR DEFECTS OF THE
+  RULE (node squares, steps, a checkerboard; B233) — cured (the design §4.1 step 2's second note: the signed pinch-out, the
+  B-spline departures, the quintic vote over the 6 × 6 block, a bare column's top its ground). Fourteen tests (the V, outlier
+  and inlier, pinch-out — now signed, the edge midway —, crossing, Biot and the lock, the folded lift, the moon's ejecta, a
+  bare node's base in the air, the younger rock's edge between nodes, both paths, the coder). STRAIGHT LINES LEFT, NONE THE
+  RULE'S: the plates' great-circle boundaries (the belts' fronts, the basalt's edges, the folds' strike; m1030's front cut
+  where `land::boundary_of` switches its second-nearest site — B238 item 1; m1036's boundary along a face edge, no seam), and on
+  dead-flat coastal plains layers of 1–3 m whose edges, read at the smooth 8 km ground, follow the record's own steps (the fine
+  ground decides them, S3). The owner's page 1794995590-c47f; B238's bench before S6 asked. OWED: the units inside a package
+  (the age's median thickness in the head; S4), the client's per-tile field for the drawing (S4), ARTIFACT_VERSION 11 with S6,
+  HR5 for the new code.
+- 🟨 **S3, THE FINE SOLVES' PER-POINT ROCK (2026-11-18, B260's plan) — BUILT, being measured.** `fine::rock` (each 128 m and 16 m
+  point's column from the record by the outcrop rule: per formation its erodibility, the harmonic mean of its members'
+  `(T_shale/T)²` by the sand and evaporite shares, shale the rest; its family, the interbedded stack's where it holds sand, the
+  weak family's where none; its interval and its fold bit; the basement granite or basalt; each point's column resolved ONCE
+  into stretches ascending by height — the superposition, checked at every height against `Contacts::rock` — so a read is one
+  binary search: a scan of the block's dozens of ages at every read of every pass ran the 16 m tile past thirteen times
+  today's, MEASURED and cured), read through
+  `refine::PointGround`/`Grounds` and `l1::Domain::ground` — a world stored WITHOUT the record reads each point's node province,
+  byte for byte as before; on the record's columns the 16 m solve takes B231's CONTACT RULE with `refine::STEADY_COLUMN_BOUND`
+  (2 000, the bench's measured need). The outcrop rule split into `structure::outcrop::BlockContacts` (one block a stencil
+  origin, the per-point weights after it, the same arithmetic in the same order: the fourteen tests unchanged; S2's maps
+  compared byte for byte). MARKED: ejecta, talus and till read the fine member's (no member rock named for breccia, scree or
+  till). ★ THE CONTACT RULE (B231) ON THE RECORD'S COLUMNS MEASURED PAST ITS PRICE: at the seam stand (the S2 world, tile
+  0,24,17) a median of 22 formations a point (99th 59), 42 % of them under 2 m and 66 % under 8 m; four 16 m tiles past sixteen
+  CPU-hours against today's four minutes, stopped — the record's columns take today's form (the contact rule the bench's), the
+  owner's word owed (it amends B231). MEASURED on the same stand, the same world, each point's own rock against its node's
+  province (`planet_stand l2`, the planet solve beside it): the 16 m tiles settle 3 of 4 (28 / 48 / 100 passes, one at 180;
+  today 0 of 4); each 128 m cell's mean off today's 1.9 / 4.8 / 6.8 m (median / 99th / most; today 5.2 / 15.3 / 21.4); the
+  joins between tiles after the stitch 4.8 / 13.8 / 16.0 m (today 15.8 / 42.8 / 63.8); links over 35° 6.1 % (today 55.8 %),
+  over 45° 0.17 % (40 %), over 63° none (9.4 %), the steepest 54.6° (76.6°) — the 138 m datum beds' walls gone from a plain
+  89 m over the sea; the 128 m tiles 55.6 s for 25 (today 25.3 s; the columns ~10 s a domain), the 16 m tiles 34–61 s (21–37 s),
+  both beside the planet solve. OWED: the renders in the game's drawing, FINE_VERSION/L2_VERSION with S6, the formations under
+  the 16 m solve's resolution (a lawful reading benched before the contact rule is asked again), HR5.
+- 🟨 **S4a, THE DRAWING FROM THE RECORD (2026-11-18, B262's order; `docs/investigation/2026-11-18/s4_drawing_build.md`) — BUILT,
+  renders queued.** The terrain crate (both hosts): `structure::Contacts::stretches` (the superposition laid out once; the fine
+  solves' `PointColumn` reads it too), `drawn_rocks` (a formation's coarse member, fine member and coarse share: sandstone over
+  shale by the sand share, salt over shale by the evaporite's; ejecta as regolith, scree and till as gravel, MARKED),
+  `Contacts::bands` (the four contacts nearest a ground height and the five rocks between and beyond them; checked against
+  `Contacts::rock` at every height in its window), `NodesField` (the record round a set of nodes from any host's tiles, by
+  pointer). The client: `outcrop::RecordBook` (decoded tiles per world, 256 kept), `outcrop::structure_map` (each material
+  texel's bands on the piece's own drawn ground), `DetailMap::structure`; the renderer's two arrays (`STRUCTURE_H`
+  rgba32float, `STRUCTURE_K` rgba32uint; bindings 115/116, a piece without bands writes the unwritten mark); the shaders'
+  `pixel_over_ladder` (the band table's header now the eye over the LADDER radius; the dead bed path kept consistent) and
+  `record_rock` — the pixel's band by its own height, the four texels weighed through the kinds' blend. A world without the
+  record draws as before. OWED: the renders (S2's world, the usual views, against chain_b261's), S4b (a finer grid next to the
+  eye, priced), S4c (the units), S4d (the retirements with S6), HR5.
+- 🟨 **S3's SPEED, THE SAME BYTES (2026-11-20):** profiled (`sample` on a symbolized bench at newland4, 25 128 m and four 16 m
+  tiles): the fixed per-point outcrop rule (`BlockContacts::at`) carried S3's cost (CPU 316 s against 130 s without the record).
+  Cured without moving a byte (the bench's digest of every solved quarter and the 128 m read `0xcbd4261c71d85b4a` before and
+  after): an age whose stencil departures repeat the previous age's reuses its spline (30 % of the ages), a fold weight is
+  nought where no stencil node is folded, the layer's vote reads a flat holder table built once per block (no `dyn` weight per
+  holder) and an age whose holders all agree gives its layer directly (40 %), `Contacts::stretches` claims its cuts in near
+  linear time (it scanned every layer for every cut). CPU 316 → 231 s (10.9 → 8.0 s a tile; 4.5 s without the record): the
+  rest is the per-point, per-age count itself (29 ages a block at the mean, median 13, 189 at most) with the recipe's spelled-out
+  wide multiply (one source for CPU and GPU, F7/F8 — kept).
+- 🟨 **THE RECORD IN PARTS (ruling B263, 2026-11-19) — BUILT, its targeted tests green.** A deep basin's tile record passes the
+  TLV field cap (1 MiB) and the transport's message (1 MiB): the home planet's largest 1.84 / 1.65 / 1.26 MB, 3.19 MB on the
+  G1–G5 world (`examples/record_census.rs`: tile (3, 12, 2) a dry basin, 63 formations a node at the median, 0–3 % of nought
+  metres). THE STORE (private): a tile past `built_store::TILE_ROW_BYTES_CAP` keeps its rows in its tile row and its record in
+  `ArtifactRecordPart` rows (family 19, schema 42, `RECORD_PART_BYTES` 512 KiB), joined back on read, stale parts dropped in the
+  same commit; the home world round-trips byte for byte. THE WIRE (minor 45, floor 45): `BulkMsg::ArtifactRecordPart` (disc 11)
+  after EVERY tile's rows, `ArtifactHead::records`; the shard's `TileSource::tile` answers a tile's messages in order and the
+  emitter paces them by bytes too (`TILE_BYTES_PER_TICK`, 1 MiB past the first tile); the gateway holds each tile's parts and
+  serves a tile only with its record whole (`GatewayArtifact::tile_messages`); the client's receiver holds a tile only with its
+  record (rows wait for parts, parts for rows, both before the head), the disk cache keeps the parts. Tests: wire 109, the
+  sim's ship 9 (the byte pace), the gateway 16 (the record served whole), the client's receiver 9, the store / source / disk
+  cache 12. FOUND WITH IT: the render cluster's `vd-shard` of 2026-11-17 predated S2 and S3 — B260/B261's "S3" renders VOID.
+  ★ THE PACE CURED (2026-11-20): the views nearest the multi-part tiles (the G1–G5 world's m1032, the S2 world's belt 1 at
+  495–567 km from the 1.84 MB tile) waited an hour on tiles that never landed — the gateway served a tile's rows and all its
+  parts in one beat past the beat's budget, the client link's 4 MB retry buffer overfilled, and each shed re-served the whole
+  set (~1 750 re-serves a session in the gateway's log). Now both ends pace MESSAGE BY MESSAGE: the gateway serves a tile's
+  messages within the beat's budget and resumes next beat (`Session::artifact_tile_parts`), the shard queues a tile's
+  messages and sends them within its byte pace (`TileWant::partial`); tests: the shard's 9 (the pace test rewritten: every
+  tile's rows then its parts in order across ticks, no tick past the pace by more than one message), the gateway's 19.
+  OWED: HR5 on the touched lines; the e2e suites on the owner's word (B74).
+- 🟥 **THE RIVER DRAWN AS DASHES** (found 2026-11-20, newland2 from 200 m on the S2 world under S3 + S4a; the owner's page): a
+  river on the flat filled plain shows as a row of short standing-water pieces with a faint tint between, where B259 drew one
+  faint continuous line. MEASURED so far: the 16 m tiles hold no water under today's outlet rule (the client reads the 128 m
+  level's water at the 16 m rungs: `FineWater::Held { level }` draws standing water, a missing level draws the narrower river's
+  share as a tint), so the dashes are 128 m cells holding a level along the river — likely the 16 m ground's ~1 m undulations
+  on S3's flatter plain dipping under a pool's spill. `examples/water_probe.rs` maps the water a client reads round a stand from
+  a world file and a player's disk cache, but the cache kept only the coarse levels of the stand's own tile (its budget): the
+  cause needs a live probe. To cure before the move (B255).
+- 🟥 the far view (S5, `docs/investigation/2026-11-20/s5_far_view_build.md`), the move (S6).
+- 🟥 **HR5** for the new modules (B74).
+
+### D-TERRAIN-22 🟨 B238's PLATE BOUNDARIES BY LAW ON THE BENCH (ruling B260, 2026-11-18)
+
+The study `docs/investigation/2026-11-11/plate_boundary_shape_sources.md`; its open items read at source
+`docs/investigation/2026-11-18/plate_boundary_sources_read.md` (Dick's ultraslow 12 mm/yr is the FULL rate; Naar & Hey's no
+transforms above ~145 mm/yr full; Jarrard 1986's 37 measured arc radii, log-normal, median 14°, faster convergence wider;
+Mahadevan's √(Rh) is an arc's LENGTH, not its radius; Brune's 34° ± 24° confirmed; Sandwell's full-or-half rate STILL OPEN).
+- 🟩 **G1–G3 BUILT in the game's crate behind the generator-30 word** (`solve::Accommodation::edges`, out in `GENERATOR_30` until
+  the bench and the look pass): `land::edges::PlateEdges` (each drift `ω = s × v`; the spherical Voronoi vertices and arcs; a
+  point's nearest edge of its own cell measured to the arc; the kind by the sign of the normal rate at the edge's nearest point,
+  `Boundary::speed` for the normal share; `margin_width_by_motion`); `land::PlateLaw` threaded through
+  `initial_land_by`, `accommodation::balanced_land` and `belts::belts_by`; every edge of a sub-cell's cell within the profiles'
+  reach read with its own distance (the crust ramp the least column, the uplift the highest rise plus the deepest fall). THE
+  CONTROL: under `PlateLaw::Bisector` the game's land and belts match the untouched bench copies (`coast_bench`'s two
+  CONTROLs), so today's world does not move. `examples/plate_edges_bench.rs` the first land's readings and maps.
+- MEASURED on the home planet's first land: 22.3 % of the nodes read another plate across their boundary (55 825 within
+  300 km of it); 2 of 36 edges both close and open along their length, 6.6 % of the edges' length inside the old transform
+  band; land 28.83 → 28.87 %, the sea 0.3 m lower, the turnover 226 → 190 Myr. ★ THE WEDGES: kept on their own nearest edge's
+  ground the belts hold 481 543 nodes (today 483 928); let to continue past the medial axis (`PlateLaw::EdgesSpread`, the
+  candidate that leaves no straight cut) they hold 1 788 051 — the wedge law's plateaus reach 3 500 km from their edge at the
+  median (today 405 km, 99th 2 503 km): the second-nearest-site regions were TRUNCATING the plateaus the belts' law makes
+  (the Andean margins' law, registered since B42, is where their width belongs).
+- 🟩 **THE OWNER'S FOUR DECISIONS (B261, every recommendation):** the belts on their own edge's ground (`PlateLaw::Edges`'s
+  wedges; the plateau width REGISTERED as the cause of the cuts left; `EdgesSpread` a reading); Sandwell on the FULL rate
+  (MARKED); Jarrard's arcs (MARKED interim); every convergent edge arcs.
+- 🟨 **G4 and G5 BUILT** (`land::curves`, `PlateLaw::Shaped`, `Accommodation::shaped`; the design
+  `docs/investigation/2026-11-18/edge_curves_design.md`): the staircase in the pair's relative-pole Mercator bins (Sandwell's
+  `W/v` on the full rate, each bin's ends jittered within his observed maximum, only between Dick's 12 and Naar & Hey's
+  145 mm/yr full), the arc a small circle through both vertices convex toward the underthrusting plate, its radius drawn
+  from Jarrard's class. THE KITE'S RULE MEASURED: 25 of 315 pieces' points stood outside their kites, all at staircases' end
+  bins by the triple junctions — CURED by law of the geometry (a bin whose pieces would leave the kite keeps the edge's own
+  line; 0 outside, 13 staircases and 8 arcs of 36 edges). The steps inside a plate (a neighbour's belt rise over 1 km):
+  today 17 991, G1–G3 17 513, G1–G5 16 802, spreading 47 909 (the count holds steep lawful flanks too). Four tests.
+- 🟨 **THE HOME PLANET SOLVED WITH G1–G5** (the game's solve, every generator-30 law, `game-solve … shaped`): 13 250 s on 10
+  cores beside the S3 bench (the S2 world 7 535 s alone) — each round of the freeboard's balance about four times slower with
+  the bent edges (the plates' table read at every sub-cell: its SPEED OWED before the move); land 32.02 % of the nodes (the S2
+  world 33.22 %), the sea at 2 850.8 m (2 859.4 m); the record 82.6 MB coded, 2.68 MB the largest tile (1.84 MB); the column's
+  mismatches 0 / 0. `b238/home_g15/world.art` (digest f898885a…).
+- 🟩 **THE LENS'S RULE AND THE PLATES' TABLE'S SPEED (2026-11-19):** the 13 254 nodes read on another plate outside any lens
+  cured (a point changes plate only within its curve's stray of the arc; the lookups pruned by the stray, the same answers by
+  a test); the home planet solved again ALONE (`b238/home_g15b`, the bench copy's CONTROL matching the game's land and belts
+  first): 7 739 s on 10 cores against the S2 world's 7 535 s — THE BENT EDGES COST +204 s (+2.7 %) of a first solve, the
+  earlier "four times slower" read beside the S3 bench; nothing to cure. Land 32.28 % of the nodes, the sea 2 838.9 m, the
+  record 87.0 MB (3.19 MB its largest tile, B263), the column's mismatches 0 / 0 (digest c46e712a…).
+- 🟨 **THE DESERT WORLD (2026-11-20):** solved with G1–G5 (`b238/desert_g15`, 10 539 s on 10 cores, peak footprint 37.6 GB — it
+  paged; land 100 %, 4 576 packages, the record 4.5 MB, mismatches 0 / 0). Its first land on the bench (`plate_edges_bench`, 21
+  plates, 57 edges): 26.4 % of the nodes read another plate under today's rule (G2's defect); 22 staircases and 8 arcs, 0 of 317
+  pieces outside their kites (the kite's rule holds on a second body); the belts 447 320 → 571 769 nodes; the steps of over a
+  kilometre inside a plate 8 916 → 12 170 (the home planet's fell 17 991 → 16 802) — near two triple junctions the wedges
+  become LARGE STRAIGHT-SIDED TRIANGLES (B261's registered cause, the plateau's width without a law, larger here): the
+  owner's look owed.
+- 🟥 OWED: renders of
+  S2's world under S3 and of the G1–G5 world (orbit, 60 km, 10 km, the usual stands); the staircases read as regular teeth on
+  the first land — the owner's look decides; HR5.
+
+
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 
 The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 3, §8 the order). Built so far — STEP (1),

@@ -71,10 +71,12 @@ pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
 
 /// The column file's mark (`solve_copy::COLUMN_FORMATIONS_MAGIC`).
 const COLUMN_MAGIC: u32 = u32::from_le_bytes(*b"COL2");
-/// A package's setting's bits and the systems that build a fill (`solve_copy`'s settings: river 0, lake 1, closed basin 2,
-/// shelf 3, deep sea 4; ejecta 5, talus 6, till 7).
+/// A package's setting's bits and the fold bit (the column's own: the land's formations 0, the sea's 3, ejecta 5, talus 6,
+/// till 7; `vd_terrain::accommodation::column`).
 const SETTING_MASK: u8 = 0x07;
-const FILL_SETTINGS: u8 = 4;
+/// The land's systems: the rivers' (the formations' land code), the lakes' and the closed basins' (S0's own codes).
+const LAND_SETTINGS: u8 = 2;
+const PACKAGE_FOLDED: u8 = 0x80;
 /// A package's bytes in the file's first block: its thickness (i32 sixteenths), last pass (u16), setting and share (u8).
 const PACKAGE_BYTES: usize = 8;
 /// The column's sixteenths a metre.
@@ -102,10 +104,15 @@ pub fn thickness_from_column(bytes: &[u8]) -> Option<Vec<f32>> {
     for count in counts {
         let packages = bytes.get(at..at + count * PACKAGE_BYTES)?;
         at += count * PACKAGE_BYTES;
-        // Oldest first: the active fill is the run from the top down to the first package another system laid.
+        // Oldest first: the active fill is the run from the top down of THE LAND'S FORMATIONS (the rivers', the lakes', the
+        // closed basins'; the research's "youngest uncut river, lake and basin packages", `lowland_fill_research.md`) that no
+        // belt has folded. ★ MEASURED on the world move's first column (2026-11-17, `s0f/front/home_gen30`): the rule that
+        // took every system's package down to ejecta counted the raised sea floor's rock as fill — 55.8 % of the nodes, 5.3 %
+        // over a kilometre, to 9.6 km — and drew a range as a sea arm with needles along its shore (m1038); the land's alone:
+        // 12.0 %, 0.3 % over a kilometre.
         let mut sixteenths = 0i64;
         for p in packages.chunks_exact(PACKAGE_BYTES).rev() {
-            if p[6] & SETTING_MASK > FILL_SETTINGS {
+            if (p[6] & SETTING_MASK > LAND_SETTINGS) | (p[6] & PACKAGE_FOLDED != 0) {
                 break;
             }
             sixteenths += i64::from(i32::from_le_bytes([p[0], p[1], p[2], p[3]]).max(0));
@@ -229,8 +236,8 @@ mod tests {
         out
     }
 
-    /// ★ THE ACTIVE FILL: the top run of the rivers', lakes', basins' and sea's formations, stopped by the first ejecta, talus
-    /// or till under it (the fold bit ignored); a node with no packages, or a talus on top, holds none.
+    /// ★ THE ACTIVE FILL: the top run of the land's unfolded formations (the rivers', lakes', basins'), stopped by the first
+    /// package of the sea, a folded one, ejecta, talus or till; a node with no packages, or a talus on top, holds none.
     #[test]
     fn the_active_fill_is_the_top_run_of_laid_formations() {
         let bytes = column(&[
@@ -238,7 +245,14 @@ mod tests {
             &[],
             &[(800, 2), (32, 6)],
         ]);
-        assert_eq!(thickness_from_column(&bytes), Some(vec![4.0, 0.0, 0.0]));
+        assert_eq!(thickness_from_column(&bytes), Some(vec![1.0, 0.0, 0.0]));
+        // The sea's formation and a folded land formation stop the run too.
+        let sea = column(&[
+            &[(800, 0), (160, 3)],
+            &[(800, 0), (160, 0x80)],
+            &[(800, 0), (160, 1)],
+        ]);
+        assert_eq!(thickness_from_column(&sea), Some(vec![0.0, 0.0, 60.0]));
         assert_eq!(thickness_from_column(&bytes[..10]), None);
         assert_eq!(thickness_from_column(b"COL1\0\0\0\0"), None);
     }

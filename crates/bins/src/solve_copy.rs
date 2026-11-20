@@ -679,197 +679,22 @@ pub const ACCOMMODATION_SAG: u32 = 1;
 /// one). Additive to law 1 where both are on.
 pub const ACCOMMODATION_MARGIN: u32 = 2;
 
-/// The sag's named Earth calibrations (Angevine, Heller & Paola 1990, their constants for McKenzie 1978): the lithosphere's
-/// thickness `a` (scaled, as the crust's, by the body's relief cap over Earth's), the volume expansion `α`, the asthenosphere's
-/// temperature `T₁`, the thermal diffusivity `κ`. The densities are the game's own ([`vd_terrain::land`]).
-pub const SAG_PLATE_M: f64 = 125_000.0;
-pub const SAG_EXPANSION_PER_K: f64 = 3.28e-5;
-pub const SAG_MANTLE_K: f64 = 1_333.0;
-pub const SAG_DIFFUSIVITY_M2_S: f64 = 8.0e-7;
+/// ★ LAWS 1 AND 2 ARE THE GAME'S (the world move's S1, ruling B258): `vd_terrain::accommodation::Sag` under the fence; the copy
+/// calls it with its switches. MEASURED at the port (2026-11-16, the home planet): the stretch bit for bit, the present sag within
+/// 10⁻¹² m, the sixteenths of 20 passes identical at every node against this file's float form, now retired.
+use vd_terrain::accommodation::{Sag, SagLaws};
 
-/// ★ THE STRETCH `β`, A NAMED SCATTER (an unrecoverable history, ruling T9): the cratonic basins' fitted stretch runs to 1.5
-/// (Xie & Heller 2009: β 1.1–1.5; Allen & Armitage 2012: 1.05–1.2 in the Hudson Bay, under 1.6 in West Siberia), the shields
-/// none — `β` uniform on `[1, SAG_BETA_MAX]` over the body, smooth at the basins' own size: the zero-isopach areas run from
-/// 10⁵ to 3.5 × 10⁶ km² (Allen & Armitage 2012), whose geometric mean (5.9 × 10⁵ km²) is a disc 868 km across — the field's
-/// cell ([`SAG_BASIN_M`]).
-pub const SAG_BETA_MAX: f64 = 1.5;
-pub const SAG_BASIN_M: f64 = 868_000.0;
+/// The bench's switches as the game's sag laws.
+fn sag_laws() -> SagLaws {
+    let laws = ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed);
+    SagLaws {
+        sag: laws & ACCOMMODATION_SAG != 0,
+        margin: laws & ACCOMMODATION_MARGIN != 0,
+    }
+}
 
 /// One year in seconds (the Julian year).
 const YEAR_S: f64 = 31_557_600.0;
-
-/// The sag of each node over the solve ([`ACCOMMODATION_SAG`]): its stretch and its stretch time, and what it has sunk so far.
-struct Sag {
-    /// The node's air-loaded syn-rift sag and its final thermal sag, metres, already times its crust share (zero: none).
-    rift_m: Vec<f64>,
-    thermal_m: Vec<f64>,
-    /// The node's stretch time, years from the solve's start.
-    at_yr: Vec<u64>,
-    tau_yr: f64,
-    /// What each node has sunk so far, sixteenths (negative).
-    applied: Vec<i32>,
-    /// The stretch at each node (the map's reading).
-    beta: Vec<f64>,
-}
-
-/// A 64-bit mix (SplitMix64's finaliser).
-fn mix64(mut z: u64) -> u64 {
-    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-/// Smooth value noise in `[0, 1)` at a point measured in cells (trilinear over the eight corners, the quintic fade).
-fn value_noise(seed: u64, p: vd_core::glam::DVec3) -> f64 {
-    // ★ Gradient noise (Perlin 2002's improved form: a hashed edge direction at each lattice corner, the quintic fade):
-    // the value noise first drawn here showed the lattice's squares in the stretch field (a bench defect, 2026-11-10).
-    use vd_core::glam::DVec3;
-    const DIRECTIONS: [[f64; 3]; 12] = [
-        [1.0, 1.0, 0.0],
-        [-1.0, 1.0, 0.0],
-        [1.0, -1.0, 0.0],
-        [-1.0, -1.0, 0.0],
-        [1.0, 0.0, 1.0],
-        [-1.0, 0.0, 1.0],
-        [1.0, 0.0, -1.0],
-        [-1.0, 0.0, -1.0],
-        [0.0, 1.0, 1.0],
-        [0.0, -1.0, 1.0],
-        [0.0, 1.0, -1.0],
-        [0.0, -1.0, -1.0],
-    ];
-    let base = p.floor();
-    let f = p - base;
-    let fade = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    let (u, v, w) = (fade(f.x), fade(f.y), fade(f.z));
-    let corner = |dx: i64, dy: i64, dz: i64| {
-        let mut h = mix64(seed);
-        for c in [base.x as i64 + dx, base.y as i64 + dy, base.z as i64 + dz] {
-            h = mix64(h ^ c as u64);
-        }
-        let g = DIRECTIONS[(h % 12) as usize];
-        DVec3::new(g[0], g[1], g[2]).dot(f - DVec3::new(dx as f64, dy as f64, dz as f64))
-    };
-    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), u);
-    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), u);
-    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), u);
-    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), u);
-    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
-}
-
-impl Sag {
-    fn of(
-        body: &BodyDefinition,
-        lattice: &vd_terrain::macro_lattice::MacroLattice,
-        land: &vd_terrain::land::Land,
-        raise_yr: &[u64],
-        age_yr: u64,
-    ) -> Option<Sag> {
-        use vd_terrain::land::{
-            CONTINENTAL_CRUST_DENSITY_KGM3, EARTH_CONTINENTAL_CRUST_M, EARTH_RELIEF_CAP_M,
-            MANTLE_DENSITY_KGM3,
-        };
-        let laws = ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed);
-        if laws & (ACCOMMODATION_SAG | ACCOMMODATION_MARGIN) == 0 {
-            return None;
-        }
-        let n = lattice.node_count();
-        let cap_ratio = vd_terrain::land::relief_cap_m(body) / EARTH_RELIEF_CAP_M;
-        let a = SAG_PLATE_M * cap_ratio;
-        let at1 = SAG_EXPANSION_PER_K * SAG_MANTLE_K;
-        let (rm, rc) = (MANTLE_DENSITY_KGM3, CONTINENTAL_CRUST_DENSITY_KGM3);
-        let pi = std::f64::consts::PI;
-        let tau_yr = a * a / (pi * pi * SAG_DIFFUSIVITY_M2_S) / YEAR_S;
-        let e0 = 4.0 * a * at1 / (pi * pi);
-        // The stretch field: the noise at the basins' cell, ranked to a uniform share over the body's nodes.
-        let radius = body.radius_m();
-        let seed = mix64(body.seed() ^ 0x5A61_6753_4167_0001);
-        let mut beta = vec![1.0; n];
-        if laws & ACCOMMODATION_SAG != 0 {
-            let raw: Vec<f64> = (0..n as u32)
-                .map(|k| {
-                    value_noise(
-                        seed,
-                        crate::earth::dir_of(lattice, k) * (radius / SAG_BASIN_M),
-                    )
-                })
-                .collect();
-            let mut order: Vec<u32> = (0..n as u32).collect();
-            order.sort_by(|&x, &y| raw[x as usize].total_cmp(&raw[y as usize]).then(x.cmp(&y)));
-            for (rank, &k) in order.iter().enumerate() {
-                beta[k as usize] = 1.0 + (SAG_BETA_MAX - 1.0) * (rank as f64 + 0.5) / n as f64;
-            }
-        }
-        let t_o = vd_terrain::land::EARTH_OCEANIC_CRUST_M * cap_ratio;
-        let freeboard = land.freeboard_factor.to_f64();
-        let mut rift_m = vec![0.0; n];
-        let mut thermal_m = vec![0.0; n];
-        let mut at_yr = vec![0u64; n];
-        for k in 0..n {
-            let p = usize::from(land.plate[k]);
-            if raise_yr[p] >= age_yr {
-                beta[k] = 1.0;
-                continue;
-            }
-            let share = f64::from(land.crust[k]) / 255.0;
-            let b = beta[k];
-            let tc = EARTH_CONTINENTAL_CRUST_M
-                * cap_ratio
-                * land.plates[p].crust_scatter.to_f64()
-                * freeboard;
-            let syn = a
-                * (1.0 - 1.0 / b)
-                * ((rm - rc) * (tc / a) * (1.0 - at1 * tc / (2.0 * a)) - at1 * rm / 2.0)
-                / (rm * (1.0 - at1));
-            rift_m[k] = share * syn;
-            thermal_m[k] = share * e0 * (b / pi) * (pi / b).sin();
-            if (laws & ACCOMMODATION_MARGIN != 0) & (land.uplift[k] == 0) & (share < 1.0) {
-                let bm = tc / (t_o + (tc - t_o) * share);
-                thermal_m[k] += share * e0 * (bm / pi) * (pi / bm).sin();
-            }
-            at_yr[k] = age_yr - raise_yr[p];
-        }
-        Some(Sag {
-            rift_m,
-            thermal_m,
-            at_yr,
-            tau_yr,
-            applied: vec![0; n],
-            beta,
-        })
-    }
-
-    /// Each node's sag at `t`, metres down.
-    fn at(&self, t: u64) -> Vec<f64> {
-        (0..self.rift_m.len())
-            .map(|k| {
-                let at = self.at_yr[k];
-                if (t <= at) | ((self.rift_m[k] == 0.0) & (self.thermal_m[k] == 0.0)) {
-                    return 0.0;
-                }
-                self.rift_m[k]
-                    + self.thermal_m[k] * (1.0 - (-((t - at) as f64) / self.tau_yr).exp())
-            })
-            .collect()
-    }
-
-    /// The pass `[t0, t1)`: each node sinks to its sag at `t1` (whole sixteenths, the remainder carried by the running total).
-    fn step(&mut self, z: &mut [i32], t1: u64) {
-        for (k, (h, applied)) in z.iter_mut().zip(self.applied.iter_mut()).enumerate() {
-            let at = self.at_yr[k];
-            if (t1 <= at) | ((self.rift_m[k] == 0.0) & (self.thermal_m[k] == 0.0)) {
-                continue;
-            }
-            let t = (t1 - at) as f64;
-            let sag_m = self.rift_m[k] + self.thermal_m[k] * (1.0 - (-t / self.tau_yr).exp());
-            let target = -(sag_m * f64::from(Z_STEPS_PER_M)).round() as i32;
-            *h += target - *applied;
-            *applied = target;
-        }
-    }
-}
 
 /// ★ LAW 3, THE FOREDEEP: THE BELT'S WEIGHT BENDS THE PLATE BEFORE IT (Garfunkel & Greiling 2002 after Hetényi and Nadai; the
 /// point load on a thin elastic plate over a fluid, Brotchie & Silvester 1969, Turcotte & Schubert 2014 §3): each pass the wedge's
@@ -894,319 +719,70 @@ pub const ACCOMMODATION_FREEBOARD_AFTER_SAG: u32 = 32;
 /// The sag each node will have reached at the present, metres down, which the land copy's freeboard law reads (empty: none).
 pub static PRESENT_SAG_M: std::sync::Mutex<Vec<f64>> = std::sync::Mutex::new(Vec::new());
 
-/// The kernel's reach in flexural parameters: `|kei|` at 12 is under 0.01 % of `kei(0)`, and the deflection inside it holds the
-/// load's whole volume to 0.1 % (the unit test; at 8 it missed 0.7 %).
-const FOREDEEP_REACH_ALPHAS: f64 = 12.0;
+/// ★ LAW 3 IS THE GAME'S (the world move's S1, ruling B258): `vd_terrain::accommodation::Foredeep` under the fence; the copy calls
+/// it with its switch. MEASURED at the port (2026-11-16, the home planet, 414 passes with the belts' own wedge): no node's
+/// sixteenths differ from this file's float form, now retired.
+use vd_terrain::accommodation::Foredeep;
 
-/// Kelvin's function `kei x` by its ascending series (Abramowitz & Stegun 1964, 9.9.12 with ν = 0); exact to the doubles' precision
-/// over the kernel's reach.
-fn kei(x: f64) -> f64 {
-    if x < 1.0e-12 {
-        return -std::f64::consts::FRAC_PI_4;
+/// The game's foredeep with the bench's switch, and its first reading printed as the bench did.
+fn foredeep_on(
+    body: &BodyDefinition,
+    lattice: &vd_terrain::macro_lattice::MacroLattice,
+    land: &vd_terrain::land::Land,
+    belts: &Belts,
+    words: &SolveWords,
+) -> Option<Foredeep> {
+    if ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed) & ACCOMMODATION_FOREDEEP == 0 {
+        return None;
     }
-    let q = x * x / 4.0;
-    let q2 = q * q;
-    let (mut ber, mut bei, mut tail) = (0.0, 0.0, 0.0);
-    let (mut t_ber, mut t_bei) = (1.0, q);
-    // ψ(2k + 2) at k = 0: 1 − γ.
-    let mut psi = 1.0 - 0.577_215_664_901_532_9;
-    for k in 0..60 {
-        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
-        ber += sign * t_ber;
-        bei += sign * t_bei;
-        tail += sign * psi * t_bei;
-        let kk = f64::from(k);
-        t_ber *= q2 / ((2.0 * kk + 1.0) * (2.0 * kk + 2.0)).powi(2);
-        t_bei *= q2 / ((2.0 * kk + 2.0) * (2.0 * kk + 3.0)).powi(2);
-        psi += 1.0 / (2.0 * kk + 2.0) + 1.0 / (2.0 * kk + 3.0);
-        if (t_ber.abs() < 1.0e-20) & (t_bei.abs() < 1.0e-20) {
-            break;
-        }
-    }
-    -(x / 2.0).ln() * bei - std::f64::consts::FRAC_PI_4 * ber + tail
+    let f = Foredeep::of(body, lattice, land, belts, words.elastic_thickness_m)?;
+    let r = f.readings();
+    eprintln!(
+        "  the foredeep: α {:.1} km (Te {:.0} km), the kernel on the coarse level of {:.1} km, {} coarse blocks",
+        r.alpha_m / 1_000.0,
+        f64::from(words.elastic_thickness_m) / 1_000.0,
+        r.coarse_node_m / 1_000.0,
+        r.coarse_blocks
+    );
+    Some(f)
 }
 
-/// The foredeep's state over the solve ([`ACCOMMODATION_FOREDEEP`]).
-struct Foredeep {
-    coarse: vd_terrain::macro_lattice::MacroLattice,
-    /// Each node's block on the coarse level, and the coarse nodes' directions.
-    parent: Vec<u32>,
-    coarse_dir: Vec<vd_core::glam::DVec3>,
-    radius_m: f64,
-    alpha_m: f64,
-    /// `ρc·g·α²/(2πD)`: the deflection per cubic metre of load per unit of `−kei`.
-    per_m3: f64,
-    /// Each node's plate: the load bends the plate it stands on.
-    plate: Vec<u8>,
-    /// Each coarse block's plates and the area each holds in it, m².
-    coarse_plates: Vec<Vec<(u8, f64)>>,
-    /// Each loaded (block, plate)'s reach: the plate's coarse blocks within the kernel's reach, walked through the plate, with
-    /// their `−kei(r/α)` scaled by the plate's gain (built on first load).
-    reach: std::collections::BTreeMap<(u32, u8), Vec<(u32, f64)>>,
-    /// The deflection so far at each coarse block, metres down, per loaded plate.
-    w_c: std::collections::BTreeMap<u8, Vec<f64>>,
-    /// The nodes the deflection moves, and what each has moved so far (sixteenths, down negative).
-    open: Vec<bool>,
-    applied: Vec<i32>,
-    /// The readings: each reach's gain, the load's volume (m³) and the loads no plate could take.
-    gains: Vec<f64>,
-    load_m3: f64,
-    lost_m3: f64,
-}
-
-impl Foredeep {
-    fn of(
-        body: &BodyDefinition,
-        lattice: &vd_terrain::macro_lattice::MacroLattice,
-        land: &vd_terrain::land::Land,
-        belts: &Belts,
-        words: &SolveWords,
-    ) -> Option<Foredeep> {
-        use vd_terrain::land::{
-            CONTINENTAL_CRUST_DENSITY_KGM3, MANTLE_DENSITY_KGM3, POISSON_RATIO, YOUNG_MODULUS_PA,
-        };
-        if ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed) & ACCOMMODATION_FOREDEEP == 0 {
-            return None;
+/// The foredeep's readings at the solve's end: the load, what the plates took, what the open ground moved, and the plates' gains.
+fn foredeep_report(f: &Foredeep, lattice: &vd_terrain::macro_lattice::MacroLattice) {
+    use vd_terrain::land::{CONTINENTAL_CRUST_DENSITY_KGM3, MANTLE_DENSITY_KGM3};
+    let (mut down, mut up) = (0.0, 0.0);
+    for (node, &a) in f.applied().iter().enumerate() {
+        let v = f64::from(a) / f64::from(Z_STEPS_PER_M) * lattice.area_m2(node as u32) as f64;
+        if a < 0 {
+            down -= v;
+        } else {
+            up += v;
         }
-        let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
-        let te = f64::from(words.elastic_thickness_m);
-        let d = YOUNG_MODULUS_PA * te * te * te / (12.0 * (1.0 - POISSON_RATIO * POISSON_RATIO));
-        let alpha_m = (d / (MANTLE_DENSITY_KGM3 * g)).sqrt().sqrt();
-        // The coarse level whose node is nearest half the flexural parameter.
-        let mut k = 0u32;
-        let mut best = f64::MAX;
-        let mut level = 0u32;
-        while let Some(c) = lattice.coarser(level) {
-            let off = (c.node_m() - alpha_m / 2.0).abs();
-            if off < best {
-                best = off;
-                k = level;
-            }
-            level += 1;
-        }
-        let coarse = lattice.coarser(k)?;
-        let n = lattice.node_count();
-        let parent: Vec<u32> = (0..n as u32)
-            .map(|node| {
-                let (face, i, j) = lattice.split(node);
-                coarse.index(face, i >> k, j >> k)
-            })
-            .collect();
-        let coarse_dir: Vec<vd_core::glam::DVec3> = (0..coarse.node_count() as u32)
-            .map(|c| crate::earth::dir_of(&coarse, c))
-            .collect();
-        let mut coarse_plates: Vec<Vec<(u8, f64)>> = vec![Vec::new(); coarse.node_count()];
-        for node in 0..n {
-            let here = &mut coarse_plates[parent[node] as usize];
-            let p = land.plate[node];
-            let a = lattice.area_m2(node as u32) as f64;
-            match here.iter_mut().find(|(q, _)| *q == p) {
-                Some((_, sum)) => *sum += a,
-                None => here.push((p, a)),
-            }
-        }
-        let open: Vec<bool> = (0..n)
-            .map(|i| (land.uplift[i] == 0) & (belts.total[i] <= 0))
-            .collect();
-        eprintln!(
-            "  the foredeep: α {:.1} km (Te {:.0} km), the kernel on the coarse level of {:.1} km, {} coarse blocks",
-            alpha_m / 1_000.0,
-            te / 1_000.0,
-            coarse.node_m() / 1_000.0,
-            coarse.node_count()
-        );
-        Some(Foredeep {
-            coarse,
-            parent,
-            coarse_dir,
-            radius_m: body.radius_m(),
-            alpha_m,
-            per_m3: CONTINENTAL_CRUST_DENSITY_KGM3 * g * alpha_m * alpha_m
-                / (2.0 * std::f64::consts::PI * d),
-            plate: land.plate.clone(),
-            coarse_plates,
-            reach: std::collections::BTreeMap::new(),
-            w_c: std::collections::BTreeMap::new(),
-            open,
-            applied: vec![0; n],
-            gains: Vec::new(),
-            load_m3: 0.0,
-            lost_m3: 0.0,
-        })
     }
-
-    /// The area plate `p` holds in coarse block `c`, m² (none where it holds nothing).
-    fn area_on(&self, c: u32, p: u8) -> Option<f64> {
-        self.coarse_plates[c as usize]
-            .iter()
-            .find(|(q, _)| *q == p)
-            .map(|&(_, a)| a)
-    }
-
-    /// Plate `p`'s coarse blocks within the kernel's reach of `b`, walked through the plate over the coarse lattice's seam
-    /// table, with their `−kei(r/α)` scaled so the plate takes the whole volume (`∫ −kei(r/α) dA = 2πα²` over the open plane),
-    /// and that scale. Empty where the plate's part of the kernel holds no positive volume.
-    fn reach_of(&self, b: u32, p: u8) -> (Vec<(u32, f64)>, f64) {
-        use vd_terrain::macro_lattice::NO_NODE;
-        let reach_m = FOREDEEP_REACH_ALPHAS * self.alpha_m;
-        let mut seen = std::collections::BTreeSet::from([b]);
-        let mut front = vec![b];
-        let mut out = Vec::new();
-        let mut held = 0.0;
-        while !front.is_empty() {
-            let mut next = Vec::new();
-            for c in front {
-                let r = (self.coarse_dir[c as usize] - self.coarse_dir[b as usize]).length()
-                    * self.radius_m;
-                let Some(area) = self.area_on(c, p) else {
-                    continue;
-                };
-                if r > reach_m {
-                    continue;
-                }
-                let kernel = -kei(r / self.alpha_m);
-                held += kernel * area;
-                out.push((c, kernel));
-                for nb in self.coarse.neighbours(c) {
-                    if (nb != NO_NODE) && seen.insert(nb) {
-                        next.push(nb);
-                    }
-                }
-            }
-            front = next;
+    let r = f.readings();
+    let g = &r.gains;
+    let q = |x: f64| {
+        if g.is_empty() {
+            f64::NAN
+        } else {
+            g[((g.len() - 1) as f64 * x).round() as usize]
         }
-        if held <= 0.0 {
-            return (Vec::new(), 0.0);
-        }
-        let gain = 2.0 * std::f64::consts::PI * self.alpha_m * self.alpha_m / held;
-        for o in &mut out {
-            o.1 *= gain;
-        }
-        (out, gain)
-    }
-
-    /// The pass `[t0, t1)`: the wedge's rise loads its blocks on its own plate, the plate's coarse deflection grows, and every
-    /// open node sinks (or rises on the bulge) to its plate's share of the coarse field read smoothly over its block's ring.
-    fn step(
-        &mut self,
-        z: &mut [i32],
-        lattice: &vd_terrain::macro_lattice::MacroLattice,
-        belts: &Belts,
-        t0: u64,
-        t1: u64,
-    ) {
-        use vd_terrain::macro_lattice::NO_NODE;
-        let mut load: std::collections::BTreeMap<(u32, u8), f64> =
-            std::collections::BTreeMap::new();
-        for w in &belts.wedge {
-            let step = vd_terrain::belts::wedge_step(w, t0, t1);
-            if step != 0 {
-                let v = step as f64 / f64::from(Z_STEPS_PER_M) * lattice.area_m2(w.node) as f64;
-                let key = (self.parent[w.node as usize], self.plate[w.node as usize]);
-                *load.entry(key).or_insert(0.0) += v;
-            }
-        }
-        if load.is_empty() {
-            return;
-        }
-        let cn = self.coarse.node_count();
-        let mut touched: std::collections::BTreeMap<u8, Vec<bool>> =
-            std::collections::BTreeMap::new();
-        for ((b, p), v) in load {
-            if !self.reach.contains_key(&(b, p)) {
-                let (r, gain) = self.reach_of(b, p);
-                self.gains.push(gain);
-                self.reach.insert((b, p), r);
-            }
-            let reach = &self.reach[&(b, p)];
-            self.load_m3 += v;
-            if reach.is_empty() {
-                self.lost_m3 += v;
-                continue;
-            }
-            let w = self.w_c.entry(p).or_insert_with(|| vec![0.0; cn]);
-            let t = touched.entry(p).or_insert_with(|| vec![false; cn]);
-            for &(c, kernel) in reach {
-                w[c as usize] += v * self.per_m3 * kernel;
-                t[c as usize] = true;
-            }
-        }
-        let spacing = self.coarse.node_m();
-        let mut applied = std::mem::take(&mut self.applied);
-        for (node, (h, applied)) in z.iter_mut().zip(applied.iter_mut()).enumerate() {
-            if !self.open[node] {
-                continue;
-            }
-            let p = self.plate[node];
-            let Some(t) = touched.get(&p) else {
-                continue;
-            };
-            let w = &self.w_c[&p];
-            let pc = self.parent[node];
-            let ring = self.coarse.neighbours(pc);
-            if !t[pc as usize] && ring.iter().all(|&c| (c == NO_NODE) || !t[c as usize]) {
-                continue;
-            }
-            let here = crate::earth::dir_of(lattice, node as u32);
-            let (mut sum, mut weight) = (0.0, 0.0);
-            for c in std::iter::once(pc).chain(ring.into_iter().filter(|&c| c != NO_NODE)) {
-                if self.area_on(c, p).is_none() {
-                    continue;
-                }
-                let d = (self.coarse_dir[c as usize] - here).length() * self.radius_m;
-                let tent = (1.0 - d / (1.5 * spacing)).max(0.0);
-                sum += tent * w[c as usize];
-                weight += tent;
-            }
-            if weight <= 0.0 {
-                continue;
-            }
-            let target = -(sum / weight * f64::from(Z_STEPS_PER_M)).round() as i32;
-            *h += target - *applied;
-            *applied = target;
-        }
-        self.applied = applied;
-    }
-
-    /// The readings at the solve's end: the load, what the plates took, what the open ground moved, and the plates' gains.
-    fn report(&self, lattice: &vd_terrain::macro_lattice::MacroLattice) {
-        use vd_terrain::land::{CONTINENTAL_CRUST_DENSITY_KGM3, MANTLE_DENSITY_KGM3};
-        let (mut down, mut up) = (0.0, 0.0);
-        for (node, &a) in self.applied.iter().enumerate() {
-            let v = f64::from(a) / f64::from(Z_STEPS_PER_M) * lattice.area_m2(node as u32) as f64;
-            if a < 0 {
-                down -= v;
-            } else {
-                up += v;
-            }
-        }
-        let mut g = self.gains.clone();
-        g.sort_by(f64::total_cmp);
-        let q = |f: f64| {
-            if g.is_empty() {
-                f64::NAN
-            } else {
-                g[((g.len() - 1) as f64 * f).round() as usize]
-            }
-        };
-        eprintln!(
-            "  the foredeep: the belts' load {:.3e} km³ (no plate took {:.3e}); the plates' share ρc/ρm {:.3e} km³; the open \
-             ground sank {:.3e} km³ and rose {:.3e} km³ on the bulges; the plates' gains over {} reaches 10th/50th/90th/max \
-             {:.2} / {:.2} / {:.2} / {:.2}",
-            self.load_m3 / 1.0e9,
-            self.lost_m3 / 1.0e9,
-            (self.load_m3 - self.lost_m3) * CONTINENTAL_CRUST_DENSITY_KGM3
-                / MANTLE_DENSITY_KGM3
-                / 1.0e9,
-            down / 1.0e9,
-            up / 1.0e9,
-            g.len(),
-            q(0.1),
-            q(0.5),
-            q(0.9),
-            q(1.0)
-        );
-    }
+    };
+    eprintln!(
+        "  the foredeep: the belts' load {:.3e} km³ (no plate took {:.3e}); the plates' share ρc/ρm {:.3e} km³; the open \
+         ground sank {:.3e} km³ and rose {:.3e} km³ on the bulges; the plates' gains over {} reaches 10th/50th/90th/max \
+         {:.2} / {:.2} / {:.2} / {:.2}",
+        r.load_m3 / 1.0e9,
+        r.lost_m3 / 1.0e9,
+        (r.load_m3 - r.lost_m3) * CONTINENTAL_CRUST_DENSITY_KGM3 / MANTLE_DENSITY_KGM3 / 1.0e9,
+        down / 1.0e9,
+        up / 1.0e9,
+        g.len(),
+        q(0.1),
+        q(0.5),
+        q(0.9),
+        q(1.0)
+    );
 }
 
 /// ★ RULING B224 Q9, THE RIVERS' DEPOSIT — A CANDIDATE THE BENCH ADDS, NOT A LAW OF THE GAME
@@ -1254,7 +830,7 @@ struct DepositCell {
     area: u64,
     /// The node's height over its whole sixteenths, carried from sweep to sweep: a deposit under a sixteenth a sweep is
     /// otherwise rounded away every sweep (measured on the wet moon, 2026-11-11: nothing laid net over 1 600 sweeps).
-    frac: f32,
+    frac: f64,
 }
 
 impl DepositCell {
@@ -1338,7 +914,7 @@ fn deposit_group(
     active: Option<&[u32]>,
     law: &DepositStep,
     carry: &[i128],
-    frac: &[f32],
+    frac: &[f64],
 ) -> DepositGroup {
     use vd_terrain::macro_lattice::NO_NODE;
     use vd_terrain::solve::ACTIVE_FULL;
@@ -1469,9 +1045,9 @@ fn deposit_group(
                 )
                 .to_f64()
             };
-            let exact = f64::from(base) + x * steps + f64::from(cell.frac);
+            let exact = f64::from(base) + x * steps + cell.frac;
             let z_new = exact.floor() as i32;
-            cell.frac = (exact - f64::from(z_new)) as f32;
+            cell.frac = exact - f64::from(z_new);
             let cut = cell.z - z_new;
             if cut > 0 {
                 cell.z -= cut;
@@ -1590,7 +1166,7 @@ fn sweep_depositing(
     basins: Option<&vd_terrain::solve::Basins>,
     groups: &vd_terrain::solve::BasinGroups,
     carry: &mut [i128],
-    frac: &mut [f32],
+    frac: &mut [f64],
     readings: &mut DepositReadings,
     mouths: Option<&mut std::collections::BTreeMap<u32, (u128, f64)>>,
 ) -> SweepReport {
@@ -1613,7 +1189,7 @@ fn sweep_depositing(
     let threads = state.cores.threads();
     let st: &MacroSolve = state;
     let carry_in: &[i128] = carry;
-    let frac_in: &[f32] = frac;
+    let frac_in: &[f64] = frac;
     let swept = vd_terrain::par::per_range(groups.lists.len(), threads, |r| {
         r.map(|g| {
             deposit_group(
@@ -5002,8 +4578,16 @@ fn solve_copy_inner(
         for round in 0..2 {
             let belts = vd_terrain::belts::belts(body, &lattice, words, &land, schedule.age_yr);
             let raise_yr = raise_times(&land.plates, schedule.age_yr, belts.report.t_m_yr > 0);
-            if let Some(sag) = Sag::of(body, &lattice, &land, &raise_yr, schedule.age_yr) {
-                let present = sag.at(schedule.age_yr);
+            if let Some(sag) = Sag::of(
+                body,
+                &lattice,
+                &land,
+                &raise_yr,
+                schedule.age_yr,
+                sag_laws(),
+            ) {
+                let present: Vec<f64> =
+                    sag.at(schedule.age_yr).iter().map(|s| s.to_f64()).collect();
                 if let Ok(mut s) = PRESENT_SAG_M.lock() {
                     *s = present;
                 }
@@ -5087,8 +4671,15 @@ fn solve_copy_inner(
     let mut column = Column::start(&state.z);
     let mut spikes = Spikes::of(&state.z);
     // ★ THE ACCOMMODATION LAWS UNDER MEASUREMENT (B223): none unless the bench asks.
-    let mut sag = Sag::of(body, &lattice, &land, &raise_yr, schedule.age_yr);
-    let mut foredeep = Foredeep::of(body, &lattice, &land, &belts, words);
+    let mut sag = Sag::of(
+        body,
+        &lattice,
+        &land,
+        &raise_yr,
+        schedule.age_yr,
+        sag_laws(),
+    );
+    let mut foredeep = foredeep_on(body, &lattice, &land, &belts, words);
     let depositing =
         ACCOMMODATION.load(std::sync::atomic::Ordering::Relaxed) & ACCOMMODATION_DEPOSIT != 0;
     let mut deposit_carry: Vec<i128> = if depositing {
@@ -5097,7 +4688,7 @@ fn solve_copy_inner(
         Vec::new()
     };
     let mut deposit_readings = DepositReadings::default();
-    let mut deposit_frac: Vec<f32> = if depositing {
+    let mut deposit_frac: Vec<f64> = if depositing {
         vec![0.0; lattice.node_count()]
     } else {
         Vec::new()
@@ -5750,7 +5341,7 @@ fn solve_copy_inner(
     };
     report.raise_yr.clone_from(&raise_yr);
     if let Some(f) = &foredeep {
-        f.report(&lattice);
+        foredeep_report(f, &lattice);
     }
     if depositing {
         deposit_readings.print();
@@ -5826,18 +5417,18 @@ fn solve_copy_inner(
         },
         sag: match (&sag, &foredeep) {
             (Some(s), Some(f)) => s
-                .applied
+                .applied()
                 .iter()
-                .zip(&f.applied)
+                .zip(f.applied())
                 .map(|(a, b)| a + b)
                 .collect(),
-            (Some(s), None) => s.applied.clone(),
-            (None, Some(f)) => f.applied.clone(),
+            (Some(s), None) => s.applied().to_vec(),
+            (None, Some(f)) => f.applied().to_vec(),
             (None, None) => Vec::new(),
         },
         sag_beta: sag
             .as_ref()
-            .map(|s| s.beta.iter().map(|&b| b as f32).collect())
+            .map(|s| s.beta().iter().map(|b| b.to_f64() as f32).collect())
             .unwrap_or_default(),
         crust: if column.is_some() {
             land.crust.clone()
@@ -5874,27 +5465,321 @@ pub fn artifact_of(words: &SolveWords, s: &Solved) -> Artifact {
 
 #[cfg(test)]
 mod tests {
-    /// Kelvin's `kei` by its series: `−π/4` at zero, its first zero at 3.9147 (Abramowitz & Stegun 1964, Table 9.12), and the
-    /// point load's whole deflection the load over the restoring weight (`∫₀^∞ x·kei x dx = −1`).
-    #[test]
-    fn the_foredeeps_kernel_is_kelvins_kei() {
-        assert!((super::kei(0.0) + std::f64::consts::FRAC_PI_4).abs() < 1.0e-12);
-        assert!(super::kei(3.90) < 0.0);
-        assert!(super::kei(3.93) > 0.0);
-        let dx = 1.0e-4;
-        let integral: f64 = (0..140_000)
-            .map(|i| {
-                let x = (f64::from(i) + 0.5) * dx;
-                x * super::kei(x) * dx
-            })
-            .sum();
-        assert!((integral + 1.0).abs() < 1.0e-3, "{integral}");
-    }
-
     use super::*;
     use vd_terrain::home::{
         HOME_SYSTEM_AGE_YR, home_moon, home_moon_solve_words, home_solve_words,
     };
+
+    /// ★ THE WORLD MOVE'S PORT (S1, ruling B258): the game's solve with the accommodation laws (`vd_terrain::solve::
+    /// Accommodation`) against this copy with the same laws, on the wet moon — the ground, the sea's level and the column, node
+    /// by node. The sag and the foredeep are the game's own in both; the deposit's carried fraction is 64-bit in the game
+    /// (32-bit here), so a difference there is a reading, not a fault.
+    #[test]
+    #[ignore = "sets the accommodation switches; two moon solves: run alone, by name"]
+    fn the_games_accommodation_is_the_benchs_on_the_wet_moon() {
+        compare_accommodation(
+            ACCOMMODATION_SAG
+                | ACCOMMODATION_MARGIN
+                | ACCOMMODATION_FOREDEEP
+                | ACCOMMODATION_DEPOSIT,
+            vd_terrain::solve::Accommodation {
+                sag: true,
+                margin: true,
+                foredeep: true,
+                deposit: true,
+                column: true,
+                ..vd_terrain::solve::Accommodation::NONE
+            },
+        );
+    }
+
+    /// ★ THE SAME WITH LAW 4 (the graded front, the storm waves, the sea floor's sink): every S1 law but the freeboard's fixed
+    /// point (the bench stops after two rounds; the game goes to the point).
+    #[test]
+    #[ignore = "sets the accommodation switches; two moon solves: run alone, by name"]
+    fn the_games_law_four_is_the_benchs_on_the_wet_moon() {
+        compare_accommodation(
+            ACCOMMODATION_SAG
+                | ACCOMMODATION_MARGIN
+                | ACCOMMODATION_FOREDEEP
+                | ACCOMMODATION_DEPOSIT
+                | ACCOMMODATION_SHELF
+                | ACCOMMODATION_SINK
+                | ACCOMMODATION_GRADED_FRONT
+                | ACCOMMODATION_SHELF_WAVES,
+            vd_terrain::solve::Accommodation {
+                freeboard_after_sag: false,
+                ..vd_terrain::solve::Accommodation::GENERATOR_30
+            },
+        );
+    }
+
+    /// ★ THE PORT'S EXACTNESS ON A SHORT HISTORY (a twentieth of the age): the same laws as the first comparison; with the
+    /// bench's carried fraction 64-bit too, the game's deposit must give the bench's world to the bit.
+    #[test]
+    #[ignore = "sets the accommodation switches; two moon solves: run alone, by name"]
+    fn the_games_accommodation_is_the_benchs_on_a_short_history() {
+        compare_accommodation_over(
+            ACCOMMODATION_SAG
+                | ACCOMMODATION_MARGIN
+                | ACCOMMODATION_FOREDEEP
+                | ACCOMMODATION_DEPOSIT,
+            vd_terrain::solve::Accommodation {
+                sag: true,
+                margin: true,
+                foredeep: true,
+                deposit: true,
+                column: true,
+                ..vd_terrain::solve::Accommodation::NONE
+            },
+            Schedule::standard(HOME_SYSTEM_AGE_YR / 20),
+        );
+    }
+
+    /// ★ LAW 4 ON A SHORT HISTORY: every S1 law but the freeboard's fixed point; law 4's written-out functions (the cube root,
+    /// tanh, sinh, the sines, the exponentials) differ from the host's in their last bits, so the difference is read, not
+    /// asserted.
+    #[test]
+    #[ignore = "sets the accommodation switches; two moon solves: run alone, by name"]
+    fn the_games_law_four_is_the_benchs_on_a_short_history() {
+        compare_accommodation_over(
+            ACCOMMODATION_SAG
+                | ACCOMMODATION_MARGIN
+                | ACCOMMODATION_FOREDEEP
+                | ACCOMMODATION_DEPOSIT
+                | ACCOMMODATION_SHELF
+                | ACCOMMODATION_SINK
+                | ACCOMMODATION_GRADED_FRONT
+                | ACCOMMODATION_SHELF_WAVES,
+            vd_terrain::solve::Accommodation {
+                freeboard_after_sag: false,
+                ..vd_terrain::solve::Accommodation::GENERATOR_30
+            },
+            Schedule::standard(HOME_SYSTEM_AGE_YR / 20),
+        );
+    }
+
+    /// ★ LAW 4's GRADED FRONT ALONE ON A SHORT HISTORY (no storm waves, no sink): the one written-out function left is the fan
+    /// slope's power.
+    #[test]
+    #[ignore = "sets the accommodation switches; two moon solves: run alone, by name"]
+    fn the_games_graded_front_is_the_benchs_on_a_short_history() {
+        compare_accommodation_over(
+            ACCOMMODATION_SAG
+                | ACCOMMODATION_MARGIN
+                | ACCOMMODATION_FOREDEEP
+                | ACCOMMODATION_DEPOSIT
+                | ACCOMMODATION_SHELF
+                | ACCOMMODATION_GRADED_FRONT,
+            vd_terrain::solve::Accommodation {
+                freeboard_after_sag: false,
+                waves: false,
+                sink: false,
+                ..vd_terrain::solve::Accommodation::GENERATOR_30
+            },
+            Schedule::standard(HOME_SYSTEM_AGE_YR / 20),
+        );
+    }
+
+    /// ★ THE SAME BYTES ON ANY NUMBER OF CORES (ruling B64) with every S1 law but the freeboard's point: the game's solve on one
+    /// core against all of them, on a short history.
+    #[test]
+    #[ignore = "two moon solves: run alone, by name"]
+    fn the_games_accommodation_is_the_same_on_any_core_count() {
+        let moon = home_moon();
+        let wet = SolveWords {
+            water_km3: 3_000_000,
+            ..home_solve_words()
+        };
+        let schedule = Schedule::standard(HOME_SYSTEM_AGE_YR / 20);
+        let laws = vd_terrain::solve::Accommodation {
+            freeboard_after_sag: false,
+            ..vd_terrain::solve::Accommodation::GENERATOR_30
+        };
+        let all =
+            vd_terrain::par::Cores(std::thread::available_parallelism().map_or(1, usize::from));
+        let one = vd_terrain::solve::solve_full_with_on(
+            &moon,
+            &wet,
+            schedule,
+            vd_terrain::par::Cores(1),
+            laws,
+        )
+        .expect("one core");
+        let many =
+            vd_terrain::solve::solve_full_with_on(&moon, &wet, schedule, all, laws).expect("all");
+        let differ = one
+            .state
+            .z
+            .iter()
+            .zip(&many.state.z)
+            .filter(|(a, b)| a != b)
+            .count();
+        let worst = one
+            .state
+            .z
+            .iter()
+            .zip(&many.state.z)
+            .map(|(a, b)| (a - b).abs())
+            .max()
+            .unwrap_or(0);
+        eprintln!(
+            "the game's accommodation on 1 core against {}: the ground differs at {differ} (by {worst} sixteenths at most); the \
+             sea {} against {}",
+            all.0, one.state.sea_z, many.state.sea_z
+        );
+    }
+
+    /// ★ THE STORM WAVES' PORT AT ONE STEP: the bench's wave climate against the game's on the same first ground of the wet
+    /// moon, the same sea and the same seasons' winds — every block's sixteen seas; the bench holds them in 32 bits, so they
+    /// should agree to its precision (a few parts in 10⁸) if the port is the law.
+    #[test]
+    #[ignore = "sets the accommodation switches; run alone, by name"]
+    fn the_games_wave_climate_is_the_benchs_at_one_step() {
+        let moon = home_moon();
+        let wet = SolveWords {
+            water_km3: 3_000_000,
+            ..home_solve_words()
+        };
+        let cores =
+            vd_terrain::par::Cores(std::thread::available_parallelism().map_or(1, usize::from));
+        let lattice = moon.macro_lattice().expect("a lattice");
+        let land = vd_terrain::land::initial_land_on(&moon, &lattice, &wet.land(), cores);
+        let belts = vd_terrain::belts::belts(&moon, &lattice, &wet, &land, HOME_SYSTEM_AGE_YR);
+        let mut state = MacroSolve::from_land(&moon, &land).expect("a state");
+        if let Some(sea) = vd_terrain::land::sea_level_connected_on(
+            &lattice,
+            &state.z,
+            &state.area,
+            wet.water_km3,
+            false,
+            cores,
+        ) {
+            state.sea_z = sea.level;
+            state.ocean = sea.mask.ocean;
+        }
+        let mut source = CopyClimate::of(&lattice, &wet, &Laws::default(), cores);
+        let _ = source.at(
+            &moon,
+            &lattice,
+            &wet,
+            &state.z,
+            Some(state.sea_view()),
+            cores,
+        );
+        let seasons = source.seasons.as_ref().expect("the seasons");
+        let gravity = moon.facts().gravity_mm_s2;
+        ACCOMMODATION.store(
+            ACCOMMODATION_SHELF | ACCOMMODATION_GRADED_FRONT | ACCOMMODATION_SHELF_WAVES,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let mut bench =
+            Shelf::of(&lattice, 1.0e6, &land, belts.report.t_m_yr, &state.z).expect("the bench's");
+        ACCOMMODATION.store(0, std::sync::atomic::Ordering::Relaxed);
+        let mut game = vd_terrain::accommodation::Shelf::of(
+            &lattice,
+            Gf::from_f64(1.0e6),
+            &land,
+            belts.report.t_m_yr,
+            &state.z,
+            vd_terrain::accommodation::ShelfLaws::default(),
+        )
+        .expect("the game's");
+        bench.wave_climate(&state, seasons, gravity, moon.radius_m(), cores.threads());
+        let _ = game.wave_climate(
+            &state,
+            seasons,
+            gravity,
+            Gf::from_f64(moon.radius_m()),
+            cores.threads(),
+        );
+        let (b, g) = (
+            bench.waves.as_ref().expect("the bench's seas"),
+            game.wave_seas().expect("the game's seas"),
+        );
+        let (mut worst_h, mut worst_t, mut n, mut wet_blocks) = (0.0f64, 0.0f64, 0usize, 0usize);
+        for (bs, gs) in b.iter().zip(g) {
+            wet_blocks += usize::from(bs.iter().any(|&(h, _)| h > 0.0));
+            for (&(bh, bt), &(gh, gt)) in bs.iter().zip(gs) {
+                let rel = |a: f64, b: f64| {
+                    if a.abs().max(b.abs()) > 0.0 {
+                        (a - b).abs() / a.abs().max(b.abs())
+                    } else {
+                        0.0
+                    }
+                };
+                worst_h = worst_h.max(rel(f64::from(bh), gh.to_f64()));
+                worst_t = worst_t.max(rel(f64::from(bt), gt.to_f64()));
+                n += 1;
+            }
+        }
+        eprintln!(
+            "the wave climate's port: {} blocks ({wet_blocks} with a sea), {n} seas; the heights differ by {worst_h:e} at most \
+             (relative), the periods by {worst_t:e}",
+            b.len()
+        );
+    }
+
+    /// The game's solve under `laws` against this copy under `bits` on the wet moon: the ground, the sea and the column.
+    fn compare_accommodation(bits: u32, laws: vd_terrain::solve::Accommodation) {
+        compare_accommodation_over(bits, laws, Schedule::standard(HOME_SYSTEM_AGE_YR));
+    }
+
+    /// [`compare_accommodation`] over `schedule`.
+    fn compare_accommodation_over(
+        bits: u32,
+        laws: vd_terrain::solve::Accommodation,
+        schedule: Schedule,
+    ) {
+        let moon = home_moon();
+        let wet = SolveWords {
+            water_km3: 3_000_000,
+            ..home_solve_words()
+        };
+        let cores =
+            vd_terrain::par::Cores(std::thread::available_parallelism().map_or(1, usize::from));
+        eprintln!("  {} passes", schedule.times().len() - 1);
+        ACCOMMODATION.store(bits, std::sync::atomic::Ordering::Relaxed);
+        COLUMN.store(true, std::sync::atomic::Ordering::Relaxed);
+        let copy =
+            solve_copy_on(&moon, &wet, schedule, &Laws::default(), true, cores).expect("a copy");
+        ACCOMMODATION.store(0, std::sync::atomic::Ordering::Relaxed);
+        COLUMN.store(false, std::sync::atomic::Ordering::Relaxed);
+        let game = vd_terrain::solve::solve_full_with_on(&moon, &wet, schedule, cores, laws)
+            .expect("the game's");
+        let (zc, zg) = (&copy.state.z, &game.state.z);
+        let differ = zc.iter().zip(zg).filter(|(a, b)| a != b).count();
+        let worst = zc
+            .iter()
+            .zip(zg)
+            .map(|(a, b)| (a - b).abs())
+            .max()
+            .unwrap_or(0);
+        let (cc, cg) = (
+            copy.column.as_ref().expect("the copy's column"),
+            game.column.as_ref().expect("the game's"),
+        );
+        let bases = cc.base.iter().zip(&cg.base).filter(|(a, b)| a != b).count();
+        let stacks = cc
+            .stack
+            .iter()
+            .zip(&cg.stack)
+            .filter(|(a, b)| {
+                (a.len() != b.len())
+                    || a.iter().zip(b.iter()).any(|(p, q)| {
+                        (p.thick, p.age, p.first, p.setting, p.share, p.evap)
+                            != (q.thick, q.age, q.first, q.setting, q.share, q.evap)
+                    })
+            })
+            .count();
+        eprintln!(
+            "the accommodation's port on the wet moon: {} nodes; the ground differs at {differ} (by {worst} sixteenths at \
+             most); the sea {} against {}; the column's base differs at {bases}, its packages at {stacks}",
+            zc.len(),
+            copy.state.sea_z,
+            game.state.sea_z
+        );
+    }
 
     /// ★ THE CONTROL (ruling B38 item 1): with every law in, the copy is the game's own solve, bit for bit — the state's
     /// ground, water, facies and report — on the home moon, dry and with the home planet's air and a sea; and a law

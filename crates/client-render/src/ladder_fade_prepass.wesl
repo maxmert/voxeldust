@@ -84,9 +84,25 @@ fn bed_slot(q: vec3<f32>) -> u32 {
     let eye = -table.centre.xyz;
     let r = length(eye);
     let over = (2.0 * dot(eye, q) + dot(q, q)) / (length(q + eye) + r);
-    let k = u32(clamp(floor((head.x + over) / head.y) - head.z, 0.0, f32(BED_TABLE_BEDS - 1u)));
+    let k = u32(clamp(floor((head.x + over) / head.y - head.z), 0.0, f32(BED_TABLE_BEDS - 1u)));
     let word = bitcast<u32>(table.rows[at + 1u + k / 64u][(k / 16u) % 4u]);
     return (word >> (2u * (k % 16u))) & 3u;
+}
+
+// ★ THE PIXEL'S HEIGHT OVER THE LADDER RADIUS (S4a): the eye's over it (the bed block's header, exact on the CPU) plus the
+// point's own over the eye's — no planet-scale number in f32; far under every contact where the realm states no header.
+fn pixel_over_ladder(q: vec3<f32>) -> f32 {
+    let at = u32(max(table.pole.w, 0.0));
+    if at == 0u {
+        return -1.0e30;
+    }
+    let head = table.rows[at];
+    if head.w < 0.5 {
+        return -1.0e30;
+    }
+    let eye = -table.centre.xyz;
+    let r = length(eye);
+    return head.x + (2.0 * dot(eye, q) + dot(q, q)) / (length(q + eye) + r);
 }
 
 // ★★ THE RELIEF'S DEPENDENCIES — BEGIN (each line `ladder_fade.wesl`'s own: `detail.rs`' test)
@@ -98,6 +114,8 @@ fn bed_slot(q: vec3<f32>) -> u32 {
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var structure_h: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(116) var structure_k: texture_2d_array<u32>;
 // ★ THE ROCK BEDS' SLOTS (B220 step three; `vd_client::substance::pack`'s fourth word): the relief lifts the bed's rock.
 @group(constants::MATERIAL_BIND_GROUP) @binding(114) var material_d: texture_2d_array<f32>;
 const HEX_SCALE: f32 = 3.4641016;
@@ -159,7 +177,27 @@ fn relief_word(layer: u32, k: u32) -> f32 {
     let layers = u32(fade.layers.x);
     return curve_word((2u + CURVE_VEC4S) * layers + layer * RELIEF_VEC4S, k);
 }
-fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32) -> MaterialWords {
+// ★ THE ROCK RECORD'S BAND AT A TEXEL (S4a; `vd_client::outcrop::StructureMap`, `pack_bands`): the band whose contacts
+// bracket the height `h` (metres over the ladder radius) — its coarse member's kind, its fine member's and the coarse share;
+// unwritten where the texel holds no record (a world stored without it draws as before).
+struct RecordRock {
+    k1: i32,
+    k2: i32,
+    split: f32,
+    written: bool,
+}
+fn record_rock(t: vec2<i32>, page: u32, h: f32) -> RecordRock {
+    let k = textureLoad(structure_k, t, i32(page), 0);
+    if (k.w & 0x80000000u) == 0u || h < -1.0e29 {
+        return RecordRock(-1, -1, 1.0, false);
+    }
+    let c = textureLoad(structure_h, t, i32(page), 0);
+    let band = u32(c.x < h) + u32(c.y < h) + u32(c.z < h) + u32(c.w < h);
+    let word = select(select(k.z, k.y, band < 4u), k.x, band < 2u);
+    let w = (word >> (16u * (band % 2u))) & 0xffffu;
+    return RecordRock(i32(w & 31u), i32((w >> 5u) & 31u), f32((w >> 10u) & 63u) / 63.0, true);
+}
+fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
                               KindPair(i32(KIND_SOIL), i32(KIND_SOIL), 1.0));
@@ -180,6 +218,12 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32)
     let d0 = u32(round(d.r * 255.0));
     if bed < 4u && (d0 & 128u) != 0u {
         rk = bed_rock(d0 & 7u, bed);
+        rock = layer_law(kind_layer(u32(rk)), b.rgb);
+    }
+    // ★ THE ROCK RECORD (S4a): the band the pixel's own height stands in, its heavier member.
+    let rr = record_rock(t, page, h);
+    if rr.written {
+        rk = select(rr.k2, rr.k1, rr.split >= 0.5);
         rock = layer_law(kind_layer(u32(rk)), b.rgb);
     }
     return MaterialWords(a.rgb, a.a, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
@@ -429,7 +473,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let words = material_words_near(corner, at, page, bed_slot(world));
+    let words = material_words_near(corner, at, page, bed_slot(world), pixel_over_ladder(world));
     // The bench's switch 1048576 as in the picture's composition (no rock by the pixel's own slope).
     let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
     let rock = slope_part + (1.0 - slope_part) * words.exposure;

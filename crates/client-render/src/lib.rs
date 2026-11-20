@@ -1392,6 +1392,12 @@ pub(crate) struct LadderFade {
     /// ★ EACH CLASS'S SECOND KIND AND ITS SPLIT (ruling B217, `vd_client::substance::pack`'s fourth), texel by texel.
     #[texture(114, dimension = "2d_array")]
     material_d: Handle<Image>,
+    /// ★ THE ROCK RECORD'S BANDS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts (f32 metres
+    /// over the ladder radius) and its five bands' rocks (four words), read texel by texel.
+    #[texture(115, dimension = "2d_array", sample_type = "float", filterable = false)]
+    structure_h: Handle<Image>,
+    #[texture(116, dimension = "2d_array", sample_type = "u_int")]
+    structure_k: Handle<Image>,
     /// ★ THE RELIEF'S BUFFER (the near-eye relief, R2; `relief::ReliefState`): its header, the frame's node records, each
     /// slot's column grid and base map — read by the relief's nodes and by rung 0's sink under them.
     #[storage(113, read_only, buffer)]
@@ -1438,6 +1444,7 @@ impl LadderFade {
         ),
     ) -> LadderFade {
         let [material_a, material_b, material_c, material_d] = arrays.material;
+        let [structure_h, structure_k] = arrays.structure;
         LadderFade {
             relief,
             relief_node: false,
@@ -1473,6 +1480,8 @@ impl LadderFade {
             material_b,
             material_c,
             material_d,
+            structure_h,
+            structure_k,
         }
     }
 

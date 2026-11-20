@@ -42,6 +42,10 @@ use crate::runtime::OutboundBox;
 /// MB a second at twenty ticks, which a reliable link carries without starving the lane the login
 /// shares (the sky's own lesson, 2026-08-29). A stated pace, never a cap: every tile arrives.
 pub const TILES_PER_TICK: usize = 4;
+/// ★ THE BYTE PACE beside it (ruling B263): past this many bytes a tick ships no further message to a gateway (its first
+/// always goes). A deep basin's tile carries its rock record in parts of up to 512 KiB — 3.2 MB at the most measured — so
+/// its parts spread over ticks; all in one went past the transport's 4 MB retry buffer.
+pub const TILE_BYTES_PER_TICK: usize = 1 << 20;
 /// How many pyramid parts one tick ships to one asking gateway.
 pub const PYRAMID_PARTS_PER_TICK: usize = 8;
 
@@ -62,8 +66,9 @@ pub trait TileSource: Send + Sync {
     /// under it, the client's own ground (2026-10-01; over the radius, a pilot over a deep floor
     /// waited on tiles never sent). One rule for every viewer (ruling B88).
     fn tiles_under(&self, dir: [f64; 3], radial_m: f64) -> Vec<(u8, u32, u32)>;
-    /// One tile, encoded as `BulkMsg::ArtifactTile`; `None` past the lattice.
-    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Bytes>;
+    /// ★ ONE TILE'S MESSAGES in order: its rows as `BulkMsg::ArtifactTile`, then its rock record's parts as
+    /// `BulkMsg::ArtifactRecordPart` where the world holds one (ruling B263); `None` past the lattice.
+    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<Bytes>>;
 }
 
 /// The injected source: `None` until the artifact is here (the shard solving it, a body with no
@@ -99,6 +104,8 @@ pub struct TileWant {
     pub views: Vec<ArtifactView>,
     pub queued: std::collections::VecDeque<(u8, u32, u32)>,
     pub sent: BTreeSet<(u8, u32, u32)>,
+    /// ★ The messages of the tile being sent that have not gone yet (ruling B263): its rock record's parts, paced by bytes.
+    pub partial: std::collections::VecDeque<Bytes>,
 }
 
 /// The wants by asking gateway — ONE head want per gateway (a newer want replaces an older,
@@ -227,14 +234,28 @@ pub(crate) fn emit_artifact(
                 }
             }
         }
-        let mut sent = 0usize;
-        while sent < TILES_PER_TICK {
-            let Some(tile) = want.queued.pop_front() else {
-                break;
-            };
-            let Some(bytes) = source.tile(tile.0, tile.1, tile.2) else {
+        // ★ MESSAGE BY MESSAGE within the byte pace: a tile's rows and parts go in order, a deep basin's over several ticks.
+        let (mut tiles, mut sent_bytes) = (0usize, 0usize);
+        while sent_bytes < TILE_BYTES_PER_TICK {
+            if want.partial.is_empty() {
+                if tiles == TILES_PER_TICK {
+                    break;
+                }
+                let Some(tile) = want.queued.pop_front() else {
+                    break;
+                };
+                let Some(messages) = source.tile(tile.0, tile.1, tile.2) else {
+                    continue;
+                };
+                want.partial.extend(messages);
+                want.sent.insert(tile);
+                stats.artifact_tiles_sent += 1;
+                tiles += 1;
+            }
+            let Some(bytes) = want.partial.pop_front() else {
                 continue;
             };
+            sent_bytes += bytes.len();
             push_bulk(
                 &mut outbox,
                 *gateway,
@@ -242,11 +263,8 @@ pub(crate) fn emit_artifact(
                 BulkAudience::Realm(config.realm),
                 bytes,
             );
-            want.sent.insert(tile);
-            stats.artifact_tiles_sent += 1;
-            sent += 1;
         }
-        if want.queued.is_empty() && want.sent.is_empty() {
+        if want.queued.is_empty() && want.sent.is_empty() && want.partial.is_empty() {
             stale_views.push(*gateway);
         }
     }

@@ -5,7 +5,7 @@
 //! no tile of its own — its gateway's view of it is; nothing ships with no source or no authority.
 
 use super::*;
-use crate::stub::artifact_ship::{ArtifactSource, ArtifactWants, TileSource};
+use crate::stub::artifact_ship::{ArtifactSource, ArtifactWants, TILE_BYTES_PER_TICK, TileSource};
 use vd_wire::session_flow::{BulkAudience, ShardToGateway};
 
 /// A stated source: one head, eleven pyramid parts (more than one tick's pace), six tiles under
@@ -39,8 +39,8 @@ impl TileSource for Stated {
         }
         (0..6).map(|k| (2, k, 0)).collect()
     }
-    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<crate::io::Bytes> {
-        (tx < 5).then(|| crate::io::bytes(vec![0xC0, face, tx as u8, ty as u8]))
+    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<crate::io::Bytes>> {
+        (tx < 5).then(|| vec![crate::io::bytes(vec![0xC0, face, tx as u8, ty as u8])])
     }
 }
 
@@ -292,9 +292,75 @@ impl TileSource for Twenty {
     fn tiles_under(&self, _dir: [f64; 3], _radial_m: f64) -> Vec<(u8, u32, u32)> {
         (0..20).map(|k| (1, k, 0)).collect()
     }
-    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<crate::io::Bytes> {
-        Some(crate::io::bytes(vec![0xC1, face, tx as u8, ty as u8]))
+    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<crate::io::Bytes>> {
+        Some(vec![crate::io::bytes(vec![0xC1, face, tx as u8, ty as u8])])
     }
+}
+
+/// A source whose ground under any view is six deep-basin tiles: each its rows and two record parts of 400 KiB.
+struct Deep;
+
+impl TileSource for Deep {
+    fn digest(&self) -> [u64; 2] {
+        DIGEST
+    }
+    fn head(&self) -> crate::io::Bytes {
+        crate::io::bytes(vec![0xA0])
+    }
+    fn artifact_parts(&self) -> Vec<crate::io::Bytes> {
+        Vec::new()
+    }
+    fn tiles_under(&self, _dir: [f64; 3], _radial_m: f64) -> Vec<(u8, u32, u32)> {
+        (0..6).map(|k| (3, k, 0)).collect()
+    }
+    fn tile(&self, face: u8, tx: u32, ty: u32) -> Option<Vec<crate::io::Bytes>> {
+        let part = |k: u8| {
+            crate::io::bytes(
+                [vec![0xD0 + k, face, tx as u8, ty as u8], vec![0; 400 << 10]].concat(),
+            )
+        };
+        Some(vec![
+            crate::io::bytes(vec![0xC2, face, tx as u8, ty as u8]),
+            part(0),
+            part(1),
+        ])
+    }
+}
+
+/// ★ A DEEP BASIN'S TILES SHIP BY THE BYTE PACE, MESSAGE BY MESSAGE (ruling B263): each tile's rows then its record's parts,
+/// in order across the ticks; a tick sends no further message once its bytes pass [`TILE_BYTES_PER_TICK`] (so no tick
+/// passes it by more than one message); every tile once. Example: the dry basin's tile (3, 12, 2), four parts of 512 KiB,
+/// goes over two ticks beside its neighbours, never in one burst past the link's retry buffer.
+#[test]
+fn a_deep_basins_tiles_ship_by_the_byte_pace_with_their_parts_in_order() {
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let realm = config().realm;
+    *rig.world.resource_mut::<ArtifactSource>() = ArtifactSource(Some(Box::new(Deep)));
+    let audience = BulkAudience::Realm(realm);
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    let mut ticks = 0usize;
+    let mut tick = bulks(&rig.tick(vec![view_msg(realm, DIGEST, 1_000.0)]), &audience);
+    while !tick.is_empty() {
+        let bytes: usize = tick.iter().map(Vec::len).sum();
+        let largest = tick.iter().map(Vec::len).max().unwrap_or(0);
+        assert!(
+            bytes < TILE_BYTES_PER_TICK + largest,
+            "a tick of {bytes} bytes"
+        );
+        all.extend(tick);
+        ticks += 1;
+        tick = bulks(&rig.tick(Vec::new()), &audience);
+    }
+    assert!(ticks >= 4, "the parts spread over ticks: {ticks}");
+    let order: Vec<(u8, u8)> = all.iter().map(|b| (b[0], b[2])).collect();
+    let want: Vec<(u8, u8)> = (0..6u8)
+        .flat_map(|tx| [(0xC2, tx), (0xD0, tx), (0xD1, tx)])
+        .collect();
+    assert_eq!(
+        order, want,
+        "each tile's rows then its parts, every tile once, in order"
+    );
 }
 
 /// ★ TWENTY TILES UNDER ONE VIEW SHIP FOUR A TICK, EACH ONCE: the queue drains over five ticks and

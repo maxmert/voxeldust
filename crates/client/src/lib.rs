@@ -30,6 +30,7 @@ pub mod interp;
 pub mod ladder_view;
 pub mod motion;
 pub mod net;
+pub mod outcrop;
 pub mod realm_scene;
 pub mod realm_view;
 pub mod reconstruction;

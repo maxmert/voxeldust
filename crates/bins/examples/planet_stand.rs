@@ -6520,6 +6520,20 @@ fn main() {
                     );
                 }
             }
+            // ★ THE 16 m WATER: the cells under standing water (a level) and the cells a narrower river crosses (a share), in
+            // each tile's own node square — a river broken into pools shows as many small standing-water runs beside it.
+            {
+                let dry = vd_terrain::fine::water::DRY;
+                let (mut standing, mut shared, mut cells) = (0usize, 0usize, 0usize);
+                for t in solved.iter().flatten() {
+                    cells += t.water.len();
+                    standing += t.water.iter().filter(|&&w| w != dry).count();
+                    shared += t.river_share.iter().filter(|&&r| r > 0).count();
+                }
+                println!(
+                    "  the 16 m water: {standing} cells under standing water, {shared} cells with a river's share, of {cells}"
+                );
+            }
             // The 16 m square: each tile's own node square (512 × 512 of its 640 × 640) laid side by side.
             let shift4 = cells_per_node_shift(&body, &lattice, L2_RUNG).expect("nests");
             let node4 = 1usize << shift4;
@@ -6562,6 +6576,54 @@ fn main() {
                         l1[y * w + x] = (m - sea) as f32;
                     }
                 }
+            }
+            // ★ THE SOLVED BYTES' DIGEST (a speed change must not move them): every 16 m tile's quarters and the 128 m read.
+            let mut digest = vd_seed::digest::FNV_OFFSET;
+            for t in solved.iter().flatten() {
+                for q in &t.quarters {
+                    digest = vd_seed::digest::fnv1a(digest, &q.to_le_bytes());
+                }
+            }
+            for v in &l1 {
+                digest = vd_seed::digest::fnv1a(digest, &v.to_le_bytes());
+            }
+            println!("  the solved ground's digest {digest:#018x}");
+            // ★ THE 128 m WATER AS THE CLIENT READS IT AT THE 16 m CELLS (the 16 m tiles hold none under today's rule): the
+            // cells under a standing level, the cells with a narrower river's share, and the runs of standing cells along rows.
+            {
+                use vd_terrain::fine::read::FineWater;
+                let (mut standing, mut shared, mut runs) = (0usize, 0usize, 0usize);
+                for y in 0..w {
+                    let mut prev = false;
+                    for x in 0..w {
+                        let held =
+                            chart_cell(key.face, (i0 + x) as i32, (j0 + y) as i32, n4).map(|c| {
+                                book.shore_water(
+                                    vd_seed::bend::Face::from_index(c.face).expect("a face"),
+                                    L2_RUNG,
+                                    L2_RUNG,
+                                    c.i,
+                                    c.j,
+                                )
+                            });
+                        let now = match held {
+                            Some(FineWater::Held { level, wet }) => {
+                                if wet > 0 && level == vd_terrain::fine::stitch::MISSING {
+                                    shared += 1;
+                                }
+                                level != vd_terrain::fine::stitch::MISSING
+                            }
+                            _ => false,
+                        };
+                        standing += usize::from(now);
+                        runs += usize::from(now & !prev);
+                        prev = now;
+                    }
+                }
+                println!(
+                    "  the 128 m water at the 16 m cells: {standing} standing, {runs} standing runs along rows, {shared} with a river's share, of {}",
+                    w * w
+                );
             }
             let cell = lattice.node_m() / node4 as f64;
             for (name, z) in [("today's 128 m curve", &l1), ("the 16 m ground", &l2)] {

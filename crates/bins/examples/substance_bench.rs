@@ -910,6 +910,88 @@ fn beds(planet: u64, art: &str, out: &Path, tag: &str, map_w: u32) {
 /// separated; `vd_bins::solve_copy::COVER_BASES_M`). The world goes to `OUT_DIR/world.art` — its digest printed, so the
 /// control (the copy is the game's solve) is read against the stored world's — and each base to `OUT_DIR/base_<C>.bin`
 /// (i32 little-endian, sixteenths of a metre from the ladder radius, one a node).
+/// ★ THE WORLD MOVE'S ONE SOLVE (S1, ruling B258): `game-solve PLANET OUT_DIR CORES` — the GAME's own solve
+/// (`vd_terrain::solve::solve_full_with_on`) under every generator-30 law (`Accommodation::GENERATOR_30`), no bench switch; the
+/// world to `OUT_DIR/world.art` (the artifact as the shard makes it), the stratigraphic column to `OUT_DIR/column.bin` (the
+/// column's own file, which the alluvial fill and S2's record read). ★ B260: `edges` adds B238's plate boundaries by law
+/// (`Accommodation::edges`), the bench's candidate.
+fn game_solve(planet: u64, out: &Path, cores: usize, edges: bool, shaped: bool) {
+    use vd_terrain::artifact::Artifact;
+    use vd_terrain::solve::{Accommodation, Schedule, solve_full_with_on};
+    std::fs::create_dir_all(out).expect("the output folder");
+    let (body, charter) = find(planet);
+    let words = vd_bins::solve_words_of(&charter);
+    let schedule = Schedule::standard(words.age_yr);
+    let laws = Accommodation {
+        edges,
+        shaped,
+        ..Accommodation::GENERATOR_30
+    };
+    eprintln!(
+        "  the schedule: {} passes, the longest {} yr, {} routings and {} sweeps a pass; the laws {:?}",
+        schedule.times().len() - 1,
+        schedule.t_max_yr,
+        schedule.routings,
+        schedule.sub_sweeps,
+        laws
+    );
+    let clock = std::time::Instant::now();
+    let solved = solve_full_with_on(&body, &words, schedule, vd_terrain::par::Cores(cores), laws)
+        .expect("the body solves");
+    let artifact = Artifact::of(
+        &solved.state,
+        &solved.facies,
+        &solved.climate,
+        words.water_km3 > 0,
+    );
+    // ★ THE ROCK RECORD (S2): every tile's block from the column, folded into the digest and written with the world.
+    let artifact = match &solved.column {
+        Some(col) => {
+            let lattice = vd_terrain::macro_lattice::MacroLattice::of(&body).expect("a lattice");
+            let a = artifact.with_structure(&lattice, col, cores);
+            let coded: usize = a.structure.iter().map(Vec::len).sum();
+            println!(
+                "  the rock record: {:.1} MB coded over {} tiles ({:.1} KB a tile at the mean, {:.1} KB at the most)",
+                coded as f64 / 1.0e6,
+                a.structure.len(),
+                coded as f64 / a.structure.len().max(1) as f64 / 1.0e3,
+                a.structure.iter().map(Vec::len).max().unwrap_or(0) as f64 / 1.0e3
+            );
+            a
+        }
+        None => artifact,
+    };
+    let land = solved
+        .state
+        .z
+        .iter()
+        .filter(|&&h| h > solved.state.sea_z)
+        .count();
+    println!(
+        "Planet({planet}): the game's generator-30 solve in {:.0} s on {cores} cores; the world's digest {:x?}; land {:.2} % of \
+         the nodes, the sea at {:.1} m",
+        clock.elapsed().as_secs_f64(),
+        artifact.digest(),
+        100.0 * land as f64 / solved.state.z.len() as f64,
+        f64::from(solved.state.sea_z) / f64::from(vd_terrain::solve::Z_STEPS_PER_M)
+    );
+    let world = out.join("world.art");
+    vd_bins::artifact_file::write(world.to_str().expect("a path"), &artifact)
+        .expect("the world writes");
+    if let Some(col) = &solved.column {
+        std::fs::write(out.join("column.bin"), col.to_bytes()).expect("the column writes");
+        let (summed, orphan) = col.mismatches();
+        let r = col.readings();
+        println!(
+            "  the column: {} packages, {} unconformities, {} folded nodes; mismatches {summed} / {orphan} (both must be nought)",
+            col.stack.iter().map(Vec::len).sum::<usize>(),
+            r.unconformities,
+            r.folded_nodes
+        );
+    }
+    println!("  → {}", world.display());
+}
+
 fn cover_solve(planet: u64, out: &Path, cores: usize, covers: Vec<i32>, laws: u32) {
     use vd_bins::solve_copy::{ACCOMMODATION, COVER_BASES_M, Laws, artifact_of, solve_copy_on};
     std::fs::create_dir_all(out).expect("the output folder");
@@ -1391,6 +1473,32 @@ fn main() {
             let tag = args.get(4).expect("TAG");
             let map_w: u32 = args.get(5).map_or(1_440, |s| s.parse().expect("MAP_W"));
             beds(planet, art, out, tag, map_w);
+        }
+        // ★ S3's BEFORE (ruling B260's plan): `strip-record IN.art OUT.art` — the world without its rock record, so the fine
+        // solves read each point's node province as every world before generator 30 did (the same ground, the same rows).
+        Some("strip-record") => {
+            let mut a = vd_bins::artifact_file::read(args.get(1).expect("IN.art"))
+                .expect("the world reads");
+            a.structure.clear();
+            vd_bins::artifact_file::write(args.get(2).expect("OUT.art"), &a)
+                .expect("the world writes");
+            println!("the world without its record: {}", args[2]);
+        }
+        Some("game-solve") => {
+            let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
+            let out = Path::new(args.get(2).expect("OUT_DIR"));
+            let cores: usize = args.get(3).map_or(1, |s| s.parse().expect("CORES"));
+            // ★ B260: `edges` adds B238's plate boundaries by law to the generator-30 laws.
+            // ★ B260: `shaped` adds G4 and G5 (each edge bent between its triple junctions) to G1–G3.
+            let (edges, shaped) = match args.get(4).map(String::as_str) {
+                None => (false, false),
+                Some("edges") => (true, false),
+                Some("shaped") => (true, true),
+                Some(other) => {
+                    panic!("game-solve's fourth word is `edges`, `shaped` or nothing, not {other}")
+                }
+            };
+            game_solve(planet, out, cores, edges, shaped);
         }
         Some("cover-solve") => {
             let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");

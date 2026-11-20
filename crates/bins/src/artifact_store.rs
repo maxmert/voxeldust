@@ -23,14 +23,15 @@ use vd_terrain::sea_wind::{SeaWind, SeasonRows};
 
 use vd_sim::io::Store;
 use vd_sim::stub::built_store::{
-    ArtifactCoastPart, ArtifactHead, ArtifactPyramidIndex, ArtifactPyramidPart, ArtifactTile,
-    COAST_PART_BYTES, PYRAMID_PART_WORDS, artifact_coast_part_key, artifact_coast_part_prefix,
-    artifact_head_key, artifact_lakes_key, artifact_pyramid_key, artifact_pyramid_part_key,
-    artifact_pyramid_part_prefix, artifact_tile_key, artifact_tile_prefix,
+    ArtifactCoastPart, ArtifactHead, ArtifactPyramidIndex, ArtifactPyramidPart, ArtifactRecordPart,
+    ArtifactTile, COAST_PART_BYTES, PYRAMID_PART_WORDS, RECORD_PART_BYTES, TILE_ROW_BYTES_CAP,
+    artifact_coast_part_key, artifact_coast_part_prefix, artifact_head_key, artifact_lakes_key,
+    artifact_pyramid_key, artifact_pyramid_part_key, artifact_pyramid_part_prefix,
+    artifact_record_part_key, artifact_record_part_prefix, artifact_tile_key, artifact_tile_prefix,
     decode_artifact_coast_part, decode_artifact_head, decode_artifact_pyramid_index,
-    decode_artifact_pyramid_part, decode_artifact_tile, encode_artifact_coast_part,
-    encode_artifact_head, encode_artifact_pyramid_index, encode_artifact_pyramid_part,
-    encode_artifact_tile,
+    decode_artifact_pyramid_part, decode_artifact_record_part, decode_artifact_tile,
+    encode_artifact_coast_part, encode_artifact_head, encode_artifact_pyramid_index,
+    encode_artifact_pyramid_part, encode_artifact_record_part, encode_artifact_tile,
 };
 use vd_terrain::artifact::{
     Artifact, Row, Tile, TileCache, coast_bytes, decode_lake_records, encode_lake_records,
@@ -225,21 +226,50 @@ pub fn write_artifact(store: &mut dyn Store, world_tag: u64, artifact: &Artifact
     let head = head_of(artifact, world_tag);
     store.put(&artifact_head_key(), &encode_artifact_head(&head).into());
     let per = artifact.tiles_per_edge();
+    let mut records_written = BTreeSet::new();
     for face in vd_seed::bend::Face::ALL {
         for ty in 0..per {
             for tx in 0..per {
                 let tile = artifact.tile(face, tx, ty);
+                let mut bytes = tile_bytes(&tile);
+                // ★ A TILE PAST THE FIELD CAP (a deep basin's rock record: 1.84 MB at the home planet's largest, S2) keeps
+                // its rows here and its record in parts under the cap, one row a part.
+                if bytes.len() > TILE_ROW_BYTES_CAP {
+                    let parts = tile.structure.len().div_ceil(RECORD_PART_BYTES) as u32;
+                    for (part, chunk) in tile.structure.chunks(RECORD_PART_BYTES).enumerate() {
+                        let key = artifact_record_part_key(face.index(), tx, ty, part as u32);
+                        let row = ArtifactRecordPart {
+                            face: face.index(),
+                            tx,
+                            ty,
+                            part: part as u32,
+                            parts,
+                            bytes: chunk.to_vec(),
+                        };
+                        store.put(&key, &encode_artifact_record_part(&row).into());
+                        records_written.insert(key);
+                    }
+                    bytes = tile_bytes(&Tile {
+                        structure: Vec::new(),
+                        ..tile
+                    });
+                }
                 let row = ArtifactTile {
                     face: face.index(),
                     tx,
                     ty,
-                    bytes: tile_bytes(&tile),
+                    bytes,
                 };
                 store.put(
                     &artifact_tile_key(face.index(), tx, ty),
                     &encode_artifact_tile(&row).into(),
                 );
             }
+        }
+    }
+    for (key, _) in store.scan(&artifact_record_part_prefix()) {
+        if !records_written.contains(&key) {
+            store.delete(&key);
         }
     }
     let mut parts_per_level = Vec::with_capacity(artifact.pyramid.len());
@@ -307,6 +337,19 @@ pub fn write_artifact(store: &mut dyn Store, world_tag: u64, artifact: &Artifact
     store.commit();
 }
 
+/// A tile's rock record from its parts in key order: every part `0..parts` once, each naming the same count, and the tile row
+/// holding no record of its own (`row_empty`); `None` otherwise.
+fn join_record_parts(parts: &[ArtifactRecordPart], row_empty: bool) -> Option<Vec<u8>> {
+    let count = parts.first()?.parts;
+    let whole = row_empty
+        & (parts.len() == count as usize)
+        & parts
+            .iter()
+            .enumerate()
+            .all(|(k, p)| (p.part == k as u32) & (p.parts == count) & !p.bytes.is_empty());
+    whole.then(|| parts.iter().flat_map(|p| p.bytes.iter().copied()).collect())
+}
+
 /// ★ READ the artifact back under `world_tag` for a lattice of `edge`: `Ok(None)` with no head
 /// (never solved here), the artifact when every row is present and agrees, or a REFUSAL by name.
 ///
@@ -345,25 +388,68 @@ pub fn read_artifact(
     }
     // The head's own sea, so a held row names a pocket's floor as the mask does.
     let mut cache = TileCache::new(head.edge).with_sea(head.sea_m);
+    // ★ THE ROCK RECORD (S2): each tile's block after its rows, kept by the tile's place; all or none.
+    let per = head.edge.div_ceil(vd_terrain::artifact::TILE_EDGE);
+    let mut structure = vec![Vec::new(); 6 * (per * per) as usize];
+    // A tile's record kept in parts (one past the field cap), joined back in the parts' key order.
+    let mut record_parts: std::collections::BTreeMap<(u8, u32, u32), Vec<ArtifactRecordPart>> =
+        std::collections::BTreeMap::new();
+    for (_, bytes) in store.scan(&artifact_record_part_prefix()) {
+        let part = decode_artifact_record_part(&bytes)?;
+        record_parts
+            .entry((part.face, part.tx, part.ty))
+            .or_default()
+            .push(part);
+    }
     for (_, bytes) in store.scan(&artifact_tile_prefix()) {
         let tile = decode_artifact_tile(&bytes)?;
-        let rows = rows_of(&tile.bytes).ok_or("a stored tile's bytes are not whole rows")?;
         let want = (tile_width(head.edge, tile.tx) * tile_width(head.edge, tile.ty)) as usize;
-        if rows.len() != want {
-            return Err(format!(
-                "a stored tile at ({}, {}, {}) holds {} rows, not {want}",
+        let (rows, mut block) = Tile::split_bytes(&tile.bytes, want).ok_or_else(|| {
+            format!(
+                "a stored tile at ({}, {}, {}) holds {} bytes, short of {want} rows",
                 tile.face,
                 tile.tx,
                 tile.ty,
-                rows.len()
+                tile.bytes.len()
+            )
+        })?;
+        if (tile.face >= 6) | (tile.tx >= per) | (tile.ty >= per) {
+            return Err(format!(
+                "a stored tile at ({}, {}, {}) stands outside the lattice",
+                tile.face, tile.tx, tile.ty
             ));
         }
+        if let Some(parts) = record_parts.remove(&(tile.face, tile.tx, tile.ty)) {
+            block = join_record_parts(&parts, block.is_empty()).ok_or_else(|| {
+                format!(
+                    "the stored rock record of the tile at ({}, {}, {}) is not one whole set of parts",
+                    tile.face, tile.tx, tile.ty
+                )
+            })?;
+        }
+        structure[((u32::from(tile.face) * per + tile.ty) * per + tile.tx) as usize]
+            .clone_from(&block);
         cache.apply(Tile {
             face: tile.face,
             tx: tile.tx,
             ty: tile.ty,
             rows,
+            structure: block,
         });
+    }
+    if let Some(&(face, tx, ty)) = record_parts.keys().next() {
+        return Err(format!(
+            "the store holds rock record parts of the tile at ({face}, {tx}, {ty}) and no such tile"
+        ));
+    }
+    let held = structure.iter().filter(|b| !b.is_empty()).count();
+    if held == 0 {
+        structure = Vec::new();
+    } else if held != structure.len() {
+        return Err(format!(
+            "the stored artifact holds the rock record of {held} tiles of {}",
+            structure.len()
+        ));
     }
     let n = lattice.node_count();
     let mut rows = Vec::with_capacity(n);
@@ -445,6 +531,7 @@ pub fn read_artifact(
         pyramid_water,
         coast,
         lakes,
+        structure,
     };
     if artifact.digest() != head.digest {
         return Err("the stored artifact's rows do not digest to its head".to_owned());
@@ -533,8 +620,9 @@ mod tests {
                 .expect_err("refused")
                 .contains("digest")
         );
-        // A tile of the wrong length, a tile of whole rows but too few, a tile that does not
-        // decode, a malformed head, a version from another build.
+        // A tile of the wrong length (since S2 a byte past the rows reads as a rock record's block, and one tile's record
+        // alone is refused), a tile short of its rows, a tile that does not decode, a malformed head, a version from
+        // another build.
         let mut odd = MemStore::default();
         write_artifact(&mut odd, 7, &artifact);
         tile.bytes.push(0);
@@ -543,7 +631,7 @@ mod tests {
         assert!(
             read_artifact(&odd, 7, &lattice)
                 .expect_err("refused")
-                .contains("whole rows")
+                .contains("rock record of 1 tiles")
         );
         tile.bytes.truncate(vd_terrain::artifact::ROW_BYTES);
         odd.put(&key, &encode_artifact_tile(&tile).into());
@@ -551,7 +639,7 @@ mod tests {
         assert!(
             read_artifact(&odd, 7, &lattice)
                 .expect_err("refused")
-                .contains("holds 1 rows")
+                .contains("short of")
         );
         odd.put(&key, &b"garbage".to_vec().into());
         odd.commit();
@@ -671,6 +759,172 @@ mod tests {
     /// **Example.** A shard re-solves its planet after the sea moved. The new mask is shorter than
     /// the old one; the rows past its end are dropped in the same commit, and the next boot reads
     /// one whole shoreline.
+    /// ★ THE ROCK RECORD THROUGH THE STORE (S2): a world with a block on every tile reads back as itself, its digest moved by
+    /// the record; a store whose one tile lost its block is refused by name, and one whose block was changed by the digest.
+    #[test]
+    fn the_rock_record_round_trips_through_the_store() {
+        let (lattice, mut artifact) = moon_artifact();
+        let plain = artifact.digest();
+        artifact.structure = one_formation_blocks(&artifact);
+        assert_ne!(artifact.digest(), plain);
+        let mut store = MemStore::default();
+        write_artifact(&mut store, 7, &artifact);
+        assert_eq!(
+            read_artifact(&store, 7, &lattice),
+            Ok(Some(artifact.clone()))
+        );
+        let key = artifact_tile_key(1, 0, 0);
+        let row = decode_artifact_tile(&store.get(&key).expect("held")).expect("decodes");
+        let rows = (tile_width(artifact.edge, 0) * tile_width(artifact.edge, 0)) as usize;
+        let mut cut = row.clone();
+        cut.bytes.truncate(rows * vd_terrain::artifact::ROW_BYTES);
+        // A store's clone shares its log: the cut tile in a store of its own.
+        let mut lost = MemStore::default();
+        write_artifact(&mut lost, 7, &artifact);
+        lost.put(&key, &encode_artifact_tile(&cut).into());
+        lost.commit();
+        assert!(
+            read_artifact(&lost, 7, &lattice)
+                .expect_err("refused")
+                .contains("rock record of")
+        );
+        let mut changed = row;
+        *changed.bytes.last_mut().expect("a block") ^= 1;
+        store.put(&key, &encode_artifact_tile(&changed).into());
+        store.commit();
+        assert!(
+            read_artifact(&store, 7, &lattice)
+                .expect_err("refused")
+                .contains("do not digest")
+        );
+    }
+
+    /// ★ A TILE'S RECORD PAST THE FIELD CAP IS KEPT IN PARTS (the world move's S2; a deep basin's tile, 1.84 MB on the home
+    /// planet): its tile row holds its rows alone, its record joins back from its parts, the world reads back as itself; a
+    /// lost part, a part of another cut or a part of no tile is refused by name; written again with a small record, the
+    /// tile keeps it inline and its old parts are dropped.
+    #[test]
+    fn a_tile_record_past_the_field_cap_is_kept_in_parts() {
+        let (lattice, mut artifact) = moon_artifact();
+        artifact.structure = one_formation_blocks(&artifact);
+        let small = artifact.structure[1].clone();
+        let mut big = vec![vd_terrain::structure::STRUCTURE_FORM];
+        big.extend((0..1_300_000u32).map(|k| (k.wrapping_mul(2_654_435_761) >> 24) as u8));
+        artifact.structure[1] = big.clone();
+        let mut store = MemStore::default();
+        write_artifact(&mut store, 7, &artifact);
+        let parts: Vec<_> = store.scan(&artifact_record_part_prefix());
+        assert_eq!(parts.len(), big.len().div_ceil(RECORD_PART_BYTES));
+        let row = decode_artifact_tile(&store.get(&artifact_tile_key(0, 1, 0)).expect("held"))
+            .expect("decodes");
+        let rows = (tile_width(artifact.edge, 1) * tile_width(artifact.edge, 0)) as usize;
+        assert_eq!(
+            row.bytes.len(),
+            rows * vd_terrain::artifact::ROW_BYTES,
+            "the rows alone"
+        );
+        assert_eq!(
+            read_artifact(&store, 7, &lattice),
+            Ok(Some(artifact.clone()))
+        );
+        // A lost part: the record is not whole.
+        let mut lost = MemStore::default();
+        write_artifact(&mut lost, 7, &artifact);
+        lost.delete(&artifact_record_part_key(0, 1, 0, 1));
+        lost.commit();
+        assert!(
+            read_artifact(&lost, 7, &lattice)
+                .expect_err("refused")
+                .contains("not one whole set of parts")
+        );
+        // A part of no tile the store holds.
+        let mut stray = MemStore::default();
+        write_artifact(&mut stray, 7, &artifact);
+        let part = ArtifactRecordPart {
+            face: 0,
+            tx: 1,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes: vec![1],
+        };
+        stray.put(
+            &artifact_record_part_key(5, 9, 9, 0),
+            &encode_artifact_record_part(&ArtifactRecordPart {
+                face: 5,
+                tx: 9,
+                ty: 9,
+                ..part.clone()
+            })
+            .into(),
+        );
+        stray.commit();
+        assert!(
+            read_artifact(&stray, 7, &lattice)
+                .expect_err("refused")
+                .contains("and no such tile")
+        );
+        // A part that names another count than its fellows.
+        let mut odd = MemStore::default();
+        write_artifact(&mut odd, 7, &artifact);
+        odd.put(
+            &artifact_record_part_key(0, 1, 0, 0),
+            &encode_artifact_record_part(&ArtifactRecordPart {
+                bytes: big[..RECORD_PART_BYTES].to_vec(),
+                parts: 9,
+                ..part
+            })
+            .into(),
+        );
+        odd.commit();
+        assert!(
+            read_artifact(&odd, 7, &lattice)
+                .expect_err("refused")
+                .contains("not one whole set of parts")
+        );
+        // Written again with a small record: inline, and no part left.
+        artifact.structure[1] = small;
+        write_artifact(&mut store, 7, &artifact);
+        assert!(store.scan(&artifact_record_part_prefix()).is_empty());
+        assert_eq!(read_artifact(&store, 7, &lattice), Ok(Some(artifact)));
+    }
+
+    /// Every tile's block: each node one formation of three metres under its row.
+    fn one_formation_blocks(artifact: &Artifact) -> Vec<Vec<u8>> {
+        use vd_terrain::structure::{Formation, NodeColumn, encode_tile};
+        let per = artifact.tiles_per_edge();
+        let mut blocks = Vec::new();
+        for face in vd_seed::bend::Face::ALL {
+            for ty in 0..per {
+                for tx in 0..per {
+                    let tile = artifact.tile(face, tx, ty);
+                    let z: Vec<i16> = tile.rows.iter().map(|r| r.z_m).collect();
+                    let columns: Vec<NodeColumn> = z
+                        .iter()
+                        .map(|&z| NodeColumn {
+                            base_m: i32::from(z) - 3,
+                            formations: vec![Formation {
+                                thick_m: 3,
+                                age: 7,
+                                first: 2,
+                                setting: 0,
+                                share: 40,
+                                evap: 0,
+                            }],
+                            belt: None,
+                        })
+                        .collect();
+                    let (w, h) = (
+                        tile_width(artifact.edge, tx) as usize,
+                        tile_width(artifact.edge, ty) as usize,
+                    );
+                    blocks.push(encode_tile(&columns, &z, w, h).expect("codes"));
+                }
+            }
+        }
+        blocks
+    }
+
     #[test]
     fn the_coast_mask_is_cut_into_parts_and_stale_parts_are_dropped() {
         let (lattice, artifact) = moon_artifact();

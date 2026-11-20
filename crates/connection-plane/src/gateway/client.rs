@@ -144,6 +144,7 @@ pub(crate) fn on_client_control(
                     lakes_sent: std::collections::BTreeMap::new(),
                     artifact_parts_sent: std::collections::BTreeMap::new(),
                     artifact_tiles_sent: std::collections::BTreeMap::new(),
+                    artifact_tile_parts: std::collections::BTreeMap::new(),
                     fine_sent: std::collections::BTreeMap::new(),
                     fine_acked: std::collections::BTreeMap::new(),
                     eye: Default::default(),

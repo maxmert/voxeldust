@@ -5170,3 +5170,86 @@ world — the owner: **"Commit and push everything! Then start the world move"**
 1. ONE COMMIT of everything since `7b160ae`, PUSHED to the `perf` branch's remote.
 2. THE WORLD MOVE STARTS (B252's order: S1–S6 by `docs/investigation/2026-11-11/world_move_outcrop_design.md`, then the
    owner's window look; the clouds' cost right after the move, B255; then B215's order).
+
+## B259 — THE WORLD MOVE'S FIRST WORLD: "LOOKS GOOD, PROCEED" (2026-11-18)
+
+Shown the home planet solved once with every generator-30 law in the game's own solve (the sag and margins, the freeboard after
+the sag, the foredeep, the rivers' deposit, law 4 with the storm waves and the sink, the column; exact against the bench but the
+storm waves within its 32-bit rounding), rendered at the sixteen usual views beside the previous worlds, with the alluvial fill
+reading THE LAND'S UNFOLDED FORMATIONS (the first rule took every system's package as fill and drew the range at m1038 as a sea
+arm with needles; 55.8 % → 12.0 % of the nodes) — the owner: **"Looks good, proceed"** —
+1. THE LOOK GIVEN on the generator-30 world and the fill's land rule (`lowland_fill::thickness_from_column`).
+2. S2 NEXT (the design §7): ARTIFACT_VERSION 11 — the column in the shard's store and the digest, its coded block on the
+   `ArtifactTile` rows (B232's SL6 YES), `vd_terrain::structure::rock_at` with §4.1's tests, the client's parse; the outcrop
+   drawn from the rows at 300/150/50 km.
+3. THE YOUNG PLATFORM'S "UNCUT" (a formation's top cut since laid: a young sea-floor platform's formations fill, a range's raised
+   ones do not) stays REGISTERED (D-TERRAIN-21), not built; it joins the column's record if S2–S4 need it.
+
+## B260 — B238'S PLATE BOUNDARIES BENCHED NOW, BESIDE S3 (2026-11-18)
+
+Shown S2's maps (the record's 89.5 MB, the outcrop rule's four cures, the straight lines left: the belts' fronts and the basalt's
+edges cut along the great circle where `land::boundary_of` switches its second-nearest site — B238 item G2 — and thin layers on
+dead-flat coastal plains read at the 8 km ground) and asked whether B238 should be benched now so it joins the one world move —
+the owner: **"bench B238's plate boundaries now please and proceed with the plan"** —
+1. B238 (G1 the drifts as rotations, G2 the nearest real edge, G3 the kind read continuously, G4 the ridge–transform staircase at
+   Sandwell's spacing, G5 the arcs a MARKED interim after the full texts; no noise warp) BENCHED NOW in the solve copy, with the
+   study's readings (§6) and renders before and after (B233, B246). AMENDS B238's "only if benched by S1": it joins GENERATOR 30
+   at S6 if it passes the bench and the owner's look; otherwise it is registered and generator 30 moves without it.
+2. THE PLAN GOES ON beside it (B252): S3 (the fine solves' per-point rock) next, then S4–S6; one planet solve at a time.
+
+## B261 — B238's FOUR DECISIONS: EVERY RECOMMENDATION (2026-11-18)
+
+Shown B238's first-land bench (G1–G3 built behind the generator-30 word, today's world unmoved; the belts' wedges, kept on their
+own edge's ground, about today's area, and let to spread past the medial axis, over whole continents; G4 and G5 built as a
+candidate with 25 of 315 pieces' points outside their kites) and the four questions of
+`docs/investigation/2026-11-18/edge_curves_design.md` — the owner: **"Agree with your recommendations, let's proceed"** —
+1. THE BELTS STAY ON THEIR OWN EDGE'S GROUND (`PlateLaw::Edges`'s wedges) in generator 30; the plateau's width (the Andean
+   margins' law, registered since B42) REGISTERED as the cause of the cuts left; `PlateLaw::EdgesSpread` stays a bench reading.
+2. SANDWELL'S SPACING ON THE FULL RATE, MARKED until his data section is read.
+3. THE TRENCH ARCS FROM JARRARD 1986's 37 MEASURED RADII by the convergence class, a MARKED interim until a law exists.
+4. EVERY CONVERGENT EDGE ARCS; Mahadevan's old-floor rule waits for the sea floor's age as a law.
+NEXT: the kites' 25 exits cured (a defect, never cut at the kite's side), then G1–G5 on the home planet and the desert world,
+renders before/after; it joins generator 30 on the owner's look.
+
+## B262 — THE PLAN ACCEPTED; THE CONTACT RULE LEAVES THE GAME'S SOLVE (2026-11-18)
+
+Shown S3 at the seam stand (each point's own rock: the 16 m tiles settle 3 of 4, the steps between tiles a third of today's, no
+walls on a lowland; the contact rule on the record's columns past sixteen CPU-hours for four tiles) and the next steps (the
+renders, the desert world's G1–G5 solve, the plates' table's speed, S4, S5, S6 with the gate on the owner's word, the clouds'
+cost, B215's order with the owner's Dynamic Nature packs) with the recommendation to take B231's contact rule out of the game's
+solve — the owner: **"Perfect, so what's next?"** then **"Perfect, report when you're done"** —
+1. THE CONTACT RULE LEAVES THE GAME'S SOLVE (amends B231; kept a bench option, `refine::SteadyBench::contact`); the formations the
+   16 m solve cannot resolve read lawfully (each acting as one layer of its averaged erodibility, B203's rule) BENCHED before it
+   is asked again. Read from "Perfect" after the explicit ask; the owner may correct it.
+2. THE ORDER AS STATED; the owner reported to at the end.
+
+## B263 — THE ROCK RECORD CROSSES IN PARTS (2026-11-19)
+
+Shown that the world move's rock record (S2, its data approved by B232 at 89.5 MB planet-wide) does not fit the wire for a few
+deep-basin tiles — the transport carries at most 1 MiB a message (`MAX_STREAM_FRAME_BYTES`), and the home planet's largest
+tiles carry 1.84 / 1.65 / 1.26 MB (3.19 MB on the G1–G5 world): real data, a dry basin with 63 formations a node at the median,
+0–3 % of them of nought metres — and that the same cap had kept the record world out of the render store (the store-put
+panicked on the TLV field cap, so the S3 renders drew an older stored world); the store cured by parts (private, a round
+trip byte for byte); three wire options (a record part arm for every tile, the same arm only past the cap, a larger frame
+cap) — the owner: **"Record in parts (Recommended)"** —
+1. A NEW BULK ARM `BulkMsg::ArtifactRecordPart { realm, face, tx, ty, part, parts, bytes }` (disc 11, at most 512 KiB a
+   part); EVERY tile's record crosses this way (one part for 2 163 of the home planet's 2 166 tiles), the tile message carries
+   its rows alone as before S2; `ArtifactHead` states `records`; the gateway serves a tile only with its record whole, the
+   client holds it only with its record. PROTO_MINOR 45, the floor 45 (a field append to the head). No new data: the record's
+   cut alone.
+2. FOUND WITH IT: the render cluster's `vd-shard` (built 2026-11-17) predated S2's read path and S3, so B260/B261's "S3"
+   renders ran neither the record world nor S3's code — they are VOID; the cluster binaries and the client are rebuilt
+   before every render set from now on.
+
+## B264 — B238 JOINS GENERATOR 30; THE S3 + S4a LOOK GIVEN (2026-11-20)
+
+Shown the renders of the S2 world under S3 + S4a against B259 at every stand (the mountains crisper, the low land flatter,
+newland3's crags grassy hills; the eyes on each world's own ground) and the G1–G5 world against today's rule over each world's
+own highest ranges from 60 km and orbit, with the desert world's first-land maps (the junctions' straight-sided belt triangles,
+B261's registered plateau-width cause) and the recommendation that G1–G5 join generator 30 — the owner: **"Looks good, please
+commit. What's next?"** —
+1. B238's G1–G5 JOIN GENERATOR 30 (`Accommodation::edges` and `shaped` on at S6); the junctions' triangles stay registered with
+   the plateau-width law (B261). Read from "Looks good" on the page's two asks; the owner may correct it.
+2. THE S3 + S4a LOOK GIVEN: each fine point's own rock and the rock drawn from the record stand as the drawing; S4b, S4c and S5
+   follow in the plan's order.
+3. ONE LOCAL COMMIT of B263–B264 (no push).

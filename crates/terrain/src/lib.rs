@@ -41,6 +41,7 @@
 #![deny(clippy::integer_division)]
 #![deny(clippy::modulo_arithmetic)]
 
+pub mod accommodation;
 pub mod artifact;
 pub mod belts;
 pub mod body;
@@ -72,6 +73,7 @@ pub mod seat;
 pub mod soil;
 pub mod solve;
 pub mod strata;
+pub mod structure;
 pub mod substance;
 pub mod surface;
 pub mod tag;

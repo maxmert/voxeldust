@@ -121,6 +121,7 @@ pub(crate) mod tests {
             low_m: -100,
             high_m: 100,
             wind_parts: 0,
+            records: false,
         });
         if let Some((z_m, water_m)) = level {
             rx.accept(BulkMsg::ArtifactPyramid {

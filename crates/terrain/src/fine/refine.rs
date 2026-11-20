@@ -878,6 +878,99 @@ impl BedLaw {
     }
 }
 
+/// ★ THE PASSES' BOUND ON THE RECORD'S COLUMNS (ruling B231: "the contact rule adopted with a bound high enough for the settle
+/// law to end the passes"): MEASURED on the bench under the contact rule, 211–793 passes at 168007 and up to 2 000 at 5121968
+/// (`docs/investigation/2026-11-11/fine_border_cure.md`); a guarantee of an end, never a law.
+pub const STEADY_COLUMN_BOUND: usize = 2_000;
+
+/// ★ WHAT A POINT'S ROCK IS READ FROM (the world move's S3): its 8 km node's province (every world stored before
+/// generator 30, byte for byte as before), or its own column from the world's rock record ([`super::rock`]).
+#[derive(Clone, Copy, Debug)]
+pub enum PointGround<'a> {
+    Province(crate::strata::Province),
+    Column(&'a super::rock::PointColumn),
+}
+
+/// ★ EVERY POINT'S ROCK OVER A DOMAIN: the points' provinces, or their columns ([`PointGround`]).
+#[derive(Clone, Debug)]
+pub enum Grounds {
+    Provinces(Vec<crate::strata::Province>),
+    Columns(Vec<super::rock::PointColumn>),
+}
+
+impl Grounds {
+    /// Point `p`'s rock.
+    #[must_use]
+    pub fn at(&self, p: usize) -> PointGround<'_> {
+        match self {
+            Grounds::Provinces(v) => PointGround::Province(v[p]),
+            Grounds::Columns(v) => PointGround::Column(&v[p]),
+        }
+    }
+
+    /// Whether the points read their own columns (the record's world).
+    #[must_use]
+    pub fn columns(&self) -> bool {
+        matches!(self, Grounds::Columns(_))
+    }
+}
+
+impl BedLaw {
+    /// [`BedLaw::erodibility_at`] on a point's rock: its province's bed, or (S3) its column's formation at `h`.
+    #[must_use]
+    pub fn erodibility_on(&self, h: Gf, g: PointGround<'_>) -> Gf {
+        match g {
+            PointGround::Province(p) => self.erodibility_at(h, p),
+            PointGround::Column(c) => c.erodibility_at(h),
+        }
+    }
+
+    /// [`BedLaw::family_at`] on a point's rock.
+    #[must_use]
+    pub fn family_on(&self, h: Gf, g: PointGround<'_>) -> usize {
+        match g {
+            PointGround::Province(p) => self.family_at(h, p),
+            PointGround::Column(c) => c.family_at(h),
+        }
+    }
+
+    /// [`BedLaw::cycle_hold`] on a point's rock.
+    #[must_use]
+    pub fn cycle_hold_on(&self, h: Gf, g: PointGround<'_>, relief: Gf) -> Gf {
+        self.families[self.family_on(h, g)].cycle_tan(relief)
+    }
+
+    /// [`BedLaw::layer`] on a point's rock: `(k, k_under, base, top)`.
+    #[must_use]
+    pub fn layer_on(&self, h: Gf, g: PointGround<'_>) -> (Gf, Gf, Gf, Gf) {
+        match g {
+            PointGround::Province(p) => self.layer(h, p),
+            PointGround::Column(c) => {
+                let (k, under, base, top, _) = c.layer(h);
+                (k, under, base, top)
+            }
+        }
+    }
+
+    /// [`BedLaw::hold`] on a point's rock: under a column (S3) the formation at `h` held at Perne's slope over the rock under
+    /// it where it is stronger and lies flat (its fold bit clear), at most the rock mass's critical slope at its own
+    /// thickness; the basement massive.
+    #[must_use]
+    pub fn hold_on(&self, h: Gf, g: PointGround<'_>, tan: Gf) -> Gf {
+        match g {
+            PointGround::Province(p) => self.hold(h, p, tan),
+            PointGround::Column(c) => {
+                let (k, k_under, base, top, flat) = c.layer(h);
+                if !flat || k >= k_under {
+                    return tan;
+                }
+                (tan * (k_under / k).powf_fine(Gf::from_f64(1.0 / (JOINT_N - 1.0))))
+                    .lesser(self.rock.tan_at(top - base))
+            }
+        }
+    }
+}
+
 /// ★ EACH POINT'S HILLSLOPE RELIEF (B209, B211; Schmidt & Montgomery 1995's ridge-to-valley relief): a point's
 /// hillslope runs down its receivers to its FOOT, the first point its river law grades at the threshold `tan` or gentler (an
 /// outlet, a point with no receiver); the relief is the highest point draining to that foot less the foot, on the heights `h`.
@@ -888,14 +981,14 @@ fn hillslope_relief(
     h: &[Gf],
     tan: Gf,
     law: &BedLaw,
-    provinces: &[crate::strata::Province],
+    grounds: &Grounds,
 ) -> Vec<Gf> {
     let n = h.len();
     let mut foot = vec![u32::MAX; n];
     for &c in &t.order {
         let c = c as usize;
         let r = t.recv[c];
-        let k = law.erodibility_at(h[c], provinces[c]);
+        let k = law.erodibility_on(h[c], grounds.at(c));
         let fluvial = s.outlet[c] || r == NONE || river_slope(s.rate[c] / k, q[c]) <= tan;
         foot[c] = if fluvial { c as u32 } else { foot[r as usize] };
     }
@@ -984,7 +1077,7 @@ pub(crate) fn steady(
     settle: Gf,
     bound: usize,
     soil: Option<&SoilLaw>,
-    beds: Option<(&BedLaw, &[crate::strata::Province])>,
+    beds: Option<(&BedLaw, &Grounds)>,
     mut bench: Option<&mut SteadyBench>,
 ) -> (Vec<Gf>, usize, usize) {
     let cell_means = |h: &[Gf]| -> Vec<Gf> {
@@ -1011,12 +1104,12 @@ pub(crate) fn steady(
     // the hillslope's relief read ONCE on the drawn coarser ground (never on the solve's own moving heights: no feedback).
     let cycle_cap: Option<Vec<Gf>> =
         beds.filter(|(law, _)| law.rock_by_kind)
-            .map(|(law, provinces)| {
+            .map(|(law, grounds)| {
                 let t0 = tree(&h, &s.outlet, &s.graph, &s.geom.len);
                 let q0 = accumulate(&t0, &s.water);
-                let relief = hillslope_relief(s, &t0, &q0, &h, tan, law, provinces);
+                let relief = hillslope_relief(s, &t0, &q0, &h, tan, law, grounds);
                 (0..h.len())
-                    .map(|c| law.cycle_hold(h[c], provinces[c], relief[c]))
+                    .map(|c| law.cycle_hold_on(h[c], grounds.at(c), relief[c]))
                     .collect()
             });
     // ★ THE HILLSLOPE BENCH's creep (B253): the soil law of the project's one soil body, read only on the beds path.
@@ -1032,6 +1125,11 @@ pub(crate) fn steady(
     let mut on_soil = 0usize;
     // The bench's drainage rebuild (the game's: every pass) and its readings' memory.
     let rebuild_every = bench.as_ref().map_or(1, |b| b.rebuild_every.max(1));
+    // THE CONTACT RULE (ruling B231) stays the bench's: on the record's columns MEASURED far past its price (the world move's
+    // S3 at 168007: a median of 22 formations a point, 42 % of them under 2 m, walked at every pass; four 16 m tiles past
+    // sixteen CPU-hours against today's four minutes, stopped), so the record's columns take today's form until a lawful
+    // reading of the formations the 16 m solve cannot resolve is benched ([`STEADY_COLUMN_BOUND`] the bench's then).
+    let on_columns = false;
     let contact = bench.as_ref().is_some_and(|b| b.contact);
     let full_where_kept = bench.as_ref().is_some_and(|b| b.full_where_kept);
     let mut kept: Vec<bool> = Vec::new();
@@ -1040,7 +1138,11 @@ pub(crate) fn steady(
     let bound = bench
         .as_ref()
         .and_then(|b| (b.bound > 0).then_some(b.bound))
-        .unwrap_or(bound);
+        .unwrap_or(if on_columns {
+            STEADY_COLUMN_BOUND
+        } else {
+            bound
+        });
     let mut age = 0usize;
     let mut built: Option<(super::tree::Tree, Vec<Gf>)> = None;
     let mut prev_recv: Option<Vec<u32>> = None;
@@ -1095,10 +1197,10 @@ pub(crate) fn steady(
                 continue;
             }
             // ★ THE BEDS (B202, B206): the point erodes as its bed at its last height, held at its bed's own hold.
-            if let Some((law, provinces)) = beds {
-                let province = provinces[c];
-                let k = law.erodibility_at(h[c], province);
-                let mut cap = law.hold(h[c], province, tan);
+            if let Some((law, grounds)) = beds {
+                let ground = grounds.at(c);
+                let k = law.erodibility_on(h[c], ground);
+                let mut cap = law.hold_on(h[c], ground, tan);
                 if let Some(cycle) = &cycle_cap {
                     cap = cap.greater(cycle[c]);
                 }
@@ -1118,8 +1220,8 @@ pub(crate) fn steady(
                 if contact {
                     // The bed at the point's own new height: walked up from the receiver's.
                     let slope_in = |z: Gf| -> Gf {
-                        let k = law.erodibility_at(z, province);
-                        let mut cap = law.hold(z, province, tan);
+                        let k = law.erodibility_on(z, ground);
+                        let mut cap = law.hold_on(z, ground, tan);
                         if let Some(cycle) = &cycle_cap {
                             cap = cap.greater(cycle[c]);
                         }
@@ -1129,7 +1231,7 @@ pub(crate) fn steady(
                     let mut at = hr;
                     let mut z = hr + slope_in(at) * l;
                     full = loop {
-                        let (_, _, _, top) = law.layer(at, province);
+                        let (_, _, _, top) = law.layer_on(at, ground);
                         if z < top {
                             break z;
                         }
@@ -1248,9 +1350,9 @@ pub(crate) fn steady(
     // between had rebuilt over it, 60–600 m at the coarser cells' means, whatever the passes; read once at the end the
     // passes settle as today's ground does, and a tile costs 18 s against 9 s today's.
     if cycle_cap.is_some()
-        && let Some((law, provinces)) = beds
+        && let Some((law, grounds)) = beds
     {
-        rock_envelope(s, &mut h, law, provinces);
+        rock_envelope(s, &mut h, law, grounds);
     }
     (h, passes, on_soil)
 }
@@ -1260,9 +1362,9 @@ pub(crate) fn steady(
 /// `R` the tallest slope its rock family holds over a run (Culmann, [`CliffLaw::rise_over`]), each point's family read once
 /// on the settled ground. Read in rounds ([`envelope_on`]) until a round lowers nothing: a point a weaker family lowered
 /// is a lower foot for a stronger family's points beside it.
-fn rock_envelope(s: &Setup, h: &mut [Gf], law: &BedLaw, provinces: &[crate::strata::Province]) {
+fn rock_envelope(s: &Setup, h: &mut [Gf], law: &BedLaw, grounds: &Grounds) {
     let family: Vec<usize> = (0..h.len())
-        .map(|c| law.family_at(h[c], provinces[c]))
+        .map(|c| law.family_on(h[c], grounds.at(c)))
         .collect();
     envelope_on(&s.graph, &s.geom.len, &s.outlet, h, &family, &law.envelopes);
 }
@@ -1274,7 +1376,6 @@ fn rock_envelope(s: &Setup, h: &mut [Gf], law: &BedLaw, provinces: &[crate::stra
 /// starts from the points that lower a neighbour (a walk from any other point is never the shortest), each later one from
 /// the points lowered since that family last read the ground (no other point's reach has changed). A point reads the
 /// others through its neighbours, never its own height. Returns the rounds.
-
 fn envelope_on(
     graph: &Graph,
     len: &[Gf],
