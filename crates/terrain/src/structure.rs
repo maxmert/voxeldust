@@ -431,6 +431,69 @@ impl ColumnField for NodesField {
     }
 }
 
+/// ★ A WORLD'S RECORD DECODED TILE BY TILE ON FIRST READ (the planet's shard's far fold, S5): each row tile's block decoded
+/// the first time a node in it is read and kept, so a reader that touches only some tiles (the laws' sample, the bare nodes)
+/// pays for those alone; safe to read from many threads.
+pub struct LazyRecord<'a> {
+    artifact: &'a crate::artifact::Artifact,
+    edge: u32,
+    per: u32,
+    tiles: Vec<std::sync::OnceLock<Option<TileRecord>>>,
+}
+
+impl<'a> LazyRecord<'a> {
+    /// The record of `artifact`; `None` for a world without one.
+    #[must_use]
+    pub fn of(
+        artifact: &'a crate::artifact::Artifact,
+        lattice: &MacroLattice,
+    ) -> Option<LazyRecord<'a>> {
+        if artifact.structure.is_empty() {
+            return None;
+        }
+        let edge = lattice.edge;
+        let per = edge.div_ceil(TILE_EDGE);
+        Some(LazyRecord {
+            artifact,
+            edge,
+            per,
+            tiles: (0..artifact.structure.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
+        })
+    }
+
+    fn decode(&self, face: u8, tx: u32, ty: u32) -> Option<TileRecord> {
+        let tile = self.artifact.tile(Face::ALL[usize::from(face)], tx, ty);
+        let rows: Vec<(i16, u8)> = tile.rows.iter().map(|r| (r.z_m, r.province)).collect();
+        let z: Vec<i16> = rows.iter().map(|r| r.0).collect();
+        let (w, h) = (
+            tile_width(self.edge, tx) as usize,
+            tile_width(self.edge, ty) as usize,
+        );
+        let columns = decode_tile(&tile.structure, &z, w, h)?;
+        Some((rows, columns))
+    }
+}
+
+impl ColumnField for LazyRecord<'_> {
+    fn node(&self, node: u32) -> Option<(i16, u8, &NodeColumn)> {
+        let per_face = self.edge * self.edge;
+        let (face, rest) = ((node / per_face) as u8, node % per_face);
+        let (i, j) = (rest % self.edge, rest / self.edge);
+        let (tx, ty) = (i / TILE_EDGE, j / TILE_EDGE);
+        let t = ((u32::from(face) * self.per + ty) * self.per + tx) as usize;
+        let record = self
+            .tiles
+            .get(t)?
+            .get_or_init(|| self.decode(face, tx, ty))
+            .as_ref()?;
+        let k = ((j - ty * TILE_EDGE) * tile_width(self.edge, tx) + (i - tx * TILE_EDGE)) as usize;
+        let &(z, p) = record.0.get(k)?;
+        Some((z, p, record.1.get(k)?))
+    }
+}
+
 impl ColumnField for Decoded {
     fn node(&self, node: u32) -> Option<(i16, u8, &NodeColumn)> {
         let k = node as usize;
@@ -595,6 +658,10 @@ mod tests {
             lakes: Vec::new(),
             structure: Vec::new(),
         };
+        assert!(
+            LazyRecord::of(&artifact, &lattice).is_none(),
+            "a world without the record"
+        );
         let one = artifact.clone().with_structure(&lattice, &column, 1);
         let four = artifact.with_structure(&lattice, &column, 4);
         assert_eq!(one.structure, four.structure);
@@ -608,6 +675,12 @@ mod tests {
                 "node {k}'s top"
             );
         }
+        // ★ The shard's far fold reads the record tile by tile (S5): every node as the whole decode gives it, in any order.
+        let lazy = LazyRecord::of(&four, &lattice).expect("the record");
+        for k in (0..n as u32).rev() {
+            assert_eq!(lazy.node(k), decoded.node(k), "node {k}");
+        }
+        assert_eq!(lazy.node(n as u32), None);
         // The client's path: a tile's bytes, split by its node count, into the tile cache, and its columns back.
         // The face's last tile along `x`: the narrow one where the edge is no whole number of tiles.
         let (face, tx, ty) = (Face::PosX, four.tiles_per_edge() - 1, 0);

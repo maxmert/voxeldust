@@ -94,6 +94,14 @@ const IDLE_THREADS_DIVISOR: usize = 2;
 /// solved whole, as ever.
 pub const FAR_FIRST_LEVEL: u32 = 2;
 
+/// ★ THE ADVANCE'S RUN CONTROL (2026-11-21, the owner's window look on the moved world: the advance's solves took the cores
+/// the window needed): `VD_ADVANCE=0` holds the advance calculation for a run — the views' own tiles still solve; a run's
+/// control, never the product's.
+fn advance_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_ADVANCE").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// ★ THE ADVANCE'S DOMAIN: a 128 m tile joins it when a node of it stands over the sea, or under it by less than this
 /// depth, metres (the shallow water whose floor the view shows; the deep floor is not drawn, B109).
 pub const AHEAD_SHALLOW_M: i32 = 200;
@@ -171,6 +179,8 @@ struct Ctx {
     /// ★ THE ALLUVIAL FILL'S BENCH (ruling B253, `VD_BENCH_FILL`): the bedrock (the bedrock view's rows less each node's
     /// active fill) and each node's fill, metres — read once per world version from the column file the switch names.
     fill: Option<(Arc<Artifact>, Arc<Vec<f32>>)>,
+    /// Whether the fill's top is the smooth one ([`crate::lowland_fill::smooth_top`]).
+    smooth: bool,
 }
 
 impl Ctx {
@@ -266,7 +276,7 @@ fn solve_game(
                 let fill = vd_terrain::fine::l1::AlluvialFill {
                     top: &ctx.bed,
                     thickness_m: &at,
-                    smooth: crate::lowland_fill::smooth_top(),
+                    smooth: ctx.smooth,
                 };
                 vd_terrain::fine::l1::solve_l1_fill(
                     &ctx.body,
@@ -574,8 +584,10 @@ impl FineWork {
         };
         let form_shares = crate::asset_forms::try_forms()
             .map(|_| crate::asset_forms::shares(&lattice, &artifact));
-        let fill = crate::lowland_fill::bench(&lattice, &bed);
-        let has_fill = fill.is_some();
+        // ★ THE ALLUVIAL FILL (B253, B256): the bench's column file, else the world's own record (a generator-30 world).
+        let (fill, bench_fill) = crate::lowland_fill::of_world(&lattice, &bed, threads);
+        let has_fill = fill.is_some() & bench_fill;
+        let smooth = crate::lowland_fill::smooth_top(fill.is_some() & !bench_fill);
         // ★ The hillslope bench's switches set in the generator before the first solve on this host (B253).
         let _ = crate::lowland_fill::hillslope_bench();
         let ctx = Arc::new(Ctx {
@@ -586,6 +598,7 @@ impl FineWork {
             geoms,
             form_shares,
             fill,
+            smooth,
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
@@ -745,7 +758,7 @@ impl FineWork {
     /// sea or under it by less than [`AHEAD_SHALLOW_M`], ordered by the angle from the first view's nearest tile (the
     /// nearest served first).
     fn ahead_begin(&self, state: &mut State, named: &[Vec<(LKey, u8)>]) {
-        if state.ahead_started {
+        if state.ahead_started || !advance_on() {
             return;
         }
         let Some(&((_, anchor), _)) = named

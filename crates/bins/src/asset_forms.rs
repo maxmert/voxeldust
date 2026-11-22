@@ -142,15 +142,15 @@ static STRUCTURE: LazyLock<bool> = LazyLock::new(|| {
     on
 });
 
-/// ★ THE CAP-ROCK BENCH'S RETIREMENT ON THE BENCH (ruling B247 item 2; `VD_BENCH_CAP_ROCK_OFF=1`, never the product's): the
-/// column rule's terrace pulls no tread toward a hard bed's top (`vd_terrain::body::set_cap_rock_retired_bench`). Read by
-/// every host that builds chunks — the client at its start, the shard with the fine solves' switches. No tile is keyed by
-/// it: the fine solves never read the terrace.
+/// ★ THE CAP-ROCK BENCH RETIRED (rulings B202, B248: with generator 30, the default; `vd_terrain::body::set_cap_rock_retired_bench`):
+/// `VD_BENCH_CAP_ROCK_ON=1` restores the old terrace for a bench's "before", never the product's. Read by every host that
+/// builds chunks — the client at its start, the shard with the fine solves' switches. No tile is keyed by it: the fine solves
+/// never read the terrace.
 pub fn read_cap_rock_bench() {
-    if std::env::var("VD_BENCH_CAP_ROCK_OFF").is_ok_and(|v| v.trim() == "1") {
-        vd_terrain::body::set_cap_rock_retired_bench(true);
+    if std::env::var("VD_BENCH_CAP_ROCK_ON").is_ok_and(|v| v.trim() == "1") {
+        vd_terrain::body::set_cap_rock_retired_bench(false);
         tracing::info!(
-            "B247's bench: the cap-rock bench is retired (no terrace over the fine ground)"
+            "a bench's before: the cap-rock bench's terrace restored over the fine ground"
         );
     }
 }

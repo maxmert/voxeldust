@@ -1110,6 +1110,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B264 (2026-11-20, "Looks good, please commit. What's next?"): B238's G1–G5 JOIN GENERATOR 30 (the junctions' belt triangles
     registered with B261's plateau width); THE S3 + S4a LOOK GIVEN (each fine point's own rock, the rock drawn from the record);
     one local commit of B263–B264, no push.
+    ★ B265 (2026-11-21, "Agree with your recommendations"): S4b PARKED (measured: no pixel reads past its texel's contacts) and
+    S4c's units prototype OFF and parked (0.9 % of pixels at m1034, the soil hides the rock); NEXT S5, then S6.
+    ★ B266 (2026-11-21, "Yes please, move the world now - I'd like to have the window look after the world is moved"): S6 NOW —
+    generator 30 with G1–G5 shipped, the fill from the record, the cap-rock retired, S5's far rock; the home planet's first solve;
+    THE WINDOW LOOK on the moved world, THEN the convergence gate; the advance calculation and the pins wait for the gate.
+    ★ B267 (2026-11-21, "Look soon, advance during"): both fine levels pre-solved round the owner's stand; the advance runs during.
+    ★ B268 (2026-11-22, "Sounds good. Can we please commit and proceed with the plan"): THE LOOK GIVEN ("I looked great"); the plan
+    page's five steps; ONE LOCAL COMMIT; STEP 1 NOW — the convergence gate, then the advance on all cores, then the fixes.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -379,7 +379,18 @@ use vd_seed::digest::{FNV_OFFSET, fnv1a_u64};
 ///    province's rocks' erodibilities, `256 · T_shale² / mean(T²)` — 6–9 % slower than the inverse square of the mean strength.
 /// 2. (to follow in this generator, B202, B198–B201) the fine solves' per-bed erodibility, the face decision and its word, the
 ///    column's carve in place of the cap-rock bench, the talus — `cliff_carve_design.md` §R.
-pub const GENERATOR_VERSION: u32 = 29;
+///
+/// ★ GENERATOR 30 (2026-11-21, ruling B266; THE WORLD MOVE, `docs/investigation/2026-11-11/world_move_outcrop_design.md`,
+/// `docs/investigation/2026-11-21/s6_world_move_build.md`):
+/// 1. **THE ACCOMMODATION LAWS** (S1, B258; `solve::Accommodation::GENERATOR_30` shipped): the thermal sag and the rifted
+///    margin, the freeboard balanced after the sag, the foredeep, the rivers' deposit, law 4 on the sea floor (the graded
+///    front, the storm waves, the sea floor's sink), and THE STRATIGRAPHIC COLUMN that records them.
+/// 2. **THE PLATES' BOUNDARIES BY LAW** (B238's G1–G5, B264): drifts as rotations, the nearest real edge, the kind read
+///    continuously, the ridge–transform staircases, the trench arcs.
+/// 3. **THE ROCK RECORD IN THE WORLD** (S2, ARTIFACT_VERSION 11): every tile's coded column, stored and shipped with its rows.
+/// 4. With it, beside the generator: the fine solves' per-point rock (S3, FINE_VERSION 17, L2_VERSION 11), the alluvial fill
+///    from the record (B256), the cap-rock bench retired (B202, B248), the far shares' rock (S5, FAR_SHARES_VERSION 2).
+pub const GENERATOR_VERSION: u32 = 30;
 
 /// The declared world tag: the recipe's version folded with the universe seed.
 #[must_use]
@@ -406,14 +417,15 @@ pub fn declared_world_tag(universe_seed: u64) -> u64 {
 /// of 2026-10-07 stored artifacts of an earlier generator-26 solve under 26, and the solve moved after
 /// it — the forearc's rock, four routings a pass, the climate and the sea every pass, rulings
 /// B63–B69), at 28 (generator 27's seasons' climate, rulings B99–B102), at 29 (generator 28: the lakes' record and the
-/// wind's Step 1, rulings B113 and B121) and at 30 (generator 29: the layered stack's erodibility, ruling B203) the solve
-/// moved and every stored artifact solves again.
+/// wind's Step 1, rulings B113 and B121), at 30 (generator 29: the layered stack's erodibility, ruling B203) and at 31
+/// (generator 30, the world move: the accommodation laws, the plates' boundaries by law, the rock record; ruling B266) the
+/// solve moved and every stored artifact solves again.
 ///
 /// **Example.** Generator 22 removes the shore law. The home planet's shard boots, finds its
 /// artifact stored under key generation 21, opens it and ships it at once; the client builds the
 /// chunks again under the new column rule, and nobody waits 205 s for a solve that would change
 /// nothing.
-pub const ARTIFACT_KEY_GENERATION: u32 = 30;
+pub const ARTIFACT_KEY_GENERATION: u32 = 31;
 
 /// The key a realm's stored artifact is written and read under: the artifact's own generation
 /// ([`ARTIFACT_KEY_GENERATION`]) folded with the universe seed.

@@ -237,6 +237,8 @@ pub fn drawn_basement(basalt: bool) -> crate::substance::Material {
 pub struct Bands {
     pub contacts: [Gi; 4],
     pub rocks: [(crate::substance::Material, crate::substance::Material, u8); 5],
+    /// ★ Each band's AGE (the last pass of its topmost formation; nought for the basement): the units' key (S4c).
+    pub ages: [u16; 5],
 }
 
 /// The sentinel contact under every height and over every height.
@@ -252,25 +254,33 @@ impl Contacts {
             (b, b, 255u8)
         };
         // The column's stretches from the bottom: the basement up to the base, then each stretch; a contact is each
-        // stretch's bottom (the base, then each stretch's top but the last's).
+        // stretch's bottom (the base, then each stretch's top) and the LAST stretch's top as well — the top formation's own
+        // isochron, at the ground where it was laid and in the air over it where the ground was cut (S4c: the band holding the
+        // ground is bracketed, so its units have a time coordinate; the band past it draws the same top rock, the rocks and
+        // ages clamped to their last).
         let stretches = self.stretches();
         let mut contacts: Vec<Gi> = Vec::with_capacity(stretches.len() + 1);
         let mut rocks: Vec<(crate::substance::Material, crate::substance::Material, u8)> =
             Vec::with_capacity(stretches.len() + 1);
+        let mut ages: Vec<u16> = Vec::with_capacity(stretches.len() + 1);
         rocks.push(basement);
+        ages.push(0);
         if !stretches.is_empty() {
             contacts.push(self.base);
-            for (k, (top, layer)) in stretches.iter().enumerate() {
+            for (top, layer) in &stretches {
                 let rock = layer.map_or(basement, drawn_rocks);
-                // One rock over the next stretch's bottom: one band.
+                let age = layer.map_or(0, |l| l.age);
+                // One rock over the next stretch's bottom: one band (its age the topmost formation's).
                 if rocks.last() != Some(&rock) {
                     rocks.push(rock);
+                    ages.push(age);
                 } else {
                     contacts.pop();
+                    if let Some(last) = ages.last_mut() {
+                        *last = age;
+                    }
                 }
-                if k + 1 < stretches.len() {
-                    contacts.push(*top);
-                }
+                contacts.push(*top);
             }
         }
         // The band holding the ground: the count of contacts under it (a height on a contact reads the band under it, as
@@ -284,6 +294,7 @@ impl Contacts {
             }
         };
         let rock = |k: isize| rocks[k.clamp(0, rocks.len() as isize - 1) as usize];
+        let age = |k: isize| ages[k.clamp(0, ages.len() as isize - 1) as usize];
         let at = at as isize;
         Bands {
             contacts: [pick(at - 2), pick(at - 1), pick(at), pick(at + 1)],
@@ -294,6 +305,7 @@ impl Contacts {
                 rock(at + 1),
                 rock(at + 2),
             ],
+            ages: [age(at - 2), age(at - 1), age(at), age(at + 1), age(at + 2)],
         }
     }
 }
@@ -680,6 +692,12 @@ impl<'a> BlockContacts<'a> {
         })
     }
 
+    /// ★ THE DRAWN GROUND at the fractions `(ta, tb)`: the rows' Catmull–Rom, the very ground [`Self::at`] reads.
+    #[must_use]
+    pub fn ground(&self, ta: Gi, tb: Gi) -> Gi {
+        catmull_rom_16(&self.rows, ta, tb)
+    }
+
     /// ★ THE CONTACTS at the fractions `(ta, tb)` inside the block's node (`artifact::node_and_fraction`'s).
     #[must_use]
     pub fn at(&self, laws: &OutcropLaws, ta: Gi, tb: Gi) -> Option<Contacts> {
@@ -891,6 +909,102 @@ pub fn rock_at(
     Some(contacts_at(lattice, field, laws, face, rung, i, j)?.rock(h))
 }
 
+/// The samples along a node's side for its rock ([`node_rock_shares`]): eight by eight, a sample a kilometre on the home
+/// planet's 8 km nodes — the S5 plan's measured choice is owed the renders (sixteen if they show a difference).
+pub const NODE_ROCK_SIDE: u32 = 8;
+
+/// ★ THE ROCK OF A NODE'S OWN GROUND (the world move's S5; rulings B227 — every rung the same view, only coarser — and B233):
+/// the outcrop rule sampled `side × side` over the node's own square (half a node each way of its centre: the stencils of the
+/// node and of its west and south neighbours, `BlockContacts`), each sample's rock at its drawn ground (the rows' Catmull–Rom)
+/// split as the drawing names it — a formation into its coarse and fine members by its share ([`drawn_rocks`]), the basement
+/// its own rock ([`drawn_basement`]) — as shares of [`crate::substance::SHARE_ONE`] summing to it exactly (the largest
+/// remainders take the rounding). Integers only: the planet's shard folds it into the far shares, a client reads it for the
+/// nodes it holds, the same bytes. `None` where the field lacks a column a stencil reads.
+///
+/// **Example.** A node on a valley side whose ground cuts a sandstone-rich river formation over a shale one: three quarters
+/// of its samples stand in the river formation (share 192 of 255) and a quarter in the shale: sandstone 2 312, shale 1 784.
+#[must_use]
+pub fn node_rock_shares(
+    lattice: &MacroLattice,
+    field: &dyn ColumnField,
+    laws: &OutcropLaws,
+    node: u32,
+    side: u32,
+) -> Option<crate::substance::Shares> {
+    node_rock_shares_in(lattice, field, laws, node, side, &mut NodeBlocks::default())
+}
+
+/// ★ THE STENCIL BLOCKS A READER KEEPS between nodes ([`node_rock_shares_in`]): a node's samples read four blocks, three of
+/// them its neighbours' too, so a reader folding many nodes of one field builds each block once (a drawn piece's nodes:
+/// MEASURED 438 µs a node alone).
+#[derive(Default)]
+pub struct NodeBlocks<'a> {
+    blocks: std::collections::BTreeMap<(u8, i64, i64), Option<BlockContacts<'a>>>,
+}
+
+/// [`node_rock_shares`] reading and keeping its blocks in `blocks` (the same field's, the same answer).
+#[must_use]
+pub fn node_rock_shares_in<'a>(
+    lattice: &MacroLattice,
+    field: &'a dyn ColumnField,
+    laws: &OutcropLaws,
+    node: u32,
+    side: u32,
+    blocks: &mut NodeBlocks<'a>,
+) -> Option<crate::substance::Shares> {
+    use crate::substance::{MATERIALS, SHARE_ONE};
+    let (face, i, j) = lattice.split(node);
+    let side = i64::from(side.max(1));
+    // A sample's stencil origin and fraction along one axis: the offset `(2k + 1 − side) / (2·side)` of a node from its
+    // centre, under nought read on the previous origin's stencil.
+    let along = |n: i32, k: i64| -> (i64, Gi) {
+        let num = 2 * k + 1 - side;
+        let den = 2 * side;
+        if num < 0 {
+            (i64::from(n) - 1, Gi::new(((den + num) << NOISE_BITS) / den))
+        } else {
+            (i64::from(n), Gi::new((num << NOISE_BITS) / den))
+        }
+    };
+    let mut counts = [0u64; MATERIALS];
+    for b in 0..side {
+        let (nj, tb) = along(j, b);
+        for a in 0..side {
+            let (ni, ta) = along(i, a);
+            let block = blocks
+                .blocks
+                .entry((face.index(), ni, nj))
+                .or_insert_with(|| BlockContacts::of(lattice, field, face, ni, nj))
+                .as_ref()?;
+            let contacts = block.at(laws, ta, tb)?;
+            match contacts.rock(block.ground(ta, tb)) {
+                PointRock::Basement { basalt } => counts[drawn_basement(basalt).index()] += 255,
+                PointRock::Formation(layer) => {
+                    let (coarse, fine, share) = drawn_rocks(&layer);
+                    counts[coarse.index()] += u64::from(share);
+                    counts[fine.index()] += u64::from(255 - share);
+                }
+            }
+        }
+    }
+    let total: u64 = counts.iter().sum();
+    let one = u64::from(SHARE_ONE);
+    let mut out = [0u16; MATERIALS];
+    let mut rest: Vec<(u64, usize)> = Vec::with_capacity(MATERIALS);
+    let mut given = 0u64;
+    for (m, &c) in counts.iter().enumerate() {
+        let q = c * one / total;
+        out[m] = q as u16;
+        given += q;
+        rest.push((c * one % total, m));
+    }
+    rest.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));
+    for &(_, m) in rest.iter().take((one - given) as usize) {
+        out[m] += 1;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1062,6 +1176,75 @@ mod tests {
         assert!(
             valley > plateau + 8,
             "the valley's contact at {valley} quarters, the plateau's {plateau}"
+        );
+    }
+
+    /// ★ A NODE'S ROCK FOLDED OVER ITS OWN GROUND (S5): on a plain wholly in the rivers' formation the node's rock is that
+    /// formation's two members by its share, summing to one exactly; under a hill capped by the younger formation over a
+    /// shelf plain, the hill's node mixes both (its square reaches the plain's older rock) and a plain node far off reads the
+    /// shelf's alone; a node whose stencil the field lacks answers nothing.
+    #[test]
+    fn a_nodes_rock_is_the_fold_of_its_own_ground() {
+        let mid = |w: &World| {
+            let m = (w.lattice.edge / 2) as i32;
+            w.lattice.index(Face::PosX, m, m)
+        };
+        let plain = world(|_, _| two(600, 500, -1_000));
+        let n = mid(&plain);
+        let shares = node_rock_shares(&plain.lattice, &plain.field, &plain.laws, n, NODE_ROCK_SIDE)
+            .expect("the field holds the stencil");
+        assert_eq!(
+            shares.iter().map(|&s| u32::from(s)).sum::<u32>(),
+            u32::from(crate::substance::SHARE_ONE)
+        );
+        let PointRock::Formation(top) = plain.contacts(0, 0).rock(words_of_m(600)) else {
+            panic!("the plain stands in a formation");
+        };
+        let (coarse, fine, share) = drawn_rocks(&top);
+        assert_eq!(share, 200);
+        assert_eq!(
+            shares[coarse.index()],
+            3_213,
+            "200 of 255, the largest remainder"
+        );
+        assert_eq!(shares[fine.index()], 883);
+        // The same fold on one sample: the node's centre only.
+        let one =
+            node_rock_shares(&plain.lattice, &plain.field, &plain.laws, n, 1).expect("one sample");
+        assert_eq!(one, shares);
+        let hill = world(|i, j| two(if (i, j) == (0, 0) { 700 } else { 450 }, 500, -1_000));
+        let h = node_rock_shares(
+            &hill.lattice,
+            &hill.field,
+            &hill.laws,
+            mid(&hill),
+            NODE_ROCK_SIDE,
+        )
+        .expect("the hill's node");
+        assert!(
+            (1..3_213).contains(&h[coarse.index()]),
+            "the hill mixes both formations: {h:?}"
+        );
+        let far = hill.lattice.index(
+            Face::PosX,
+            (hill.lattice.edge / 2) as i32 + 6,
+            (hill.lattice.edge / 2) as i32,
+        );
+        let f = node_rock_shares(&hill.lattice, &hill.field, &hill.laws, far, NODE_ROCK_SIDE)
+            .expect("a plain node");
+        assert_eq!(f[coarse.index()], 0, "the shelf's formation alone: {f:?}");
+        assert_eq!(
+            f.iter().map(|&s| u32::from(s)).sum::<u32>(),
+            u32::from(crate::substance::SHARE_ONE)
+        );
+        // No column for a stencil node: nothing.
+        let none = World {
+            field: Decoded::default(),
+            ..world(|_, _| two(600, 500, -1_000))
+        };
+        assert_eq!(
+            node_rock_shares(&none.lattice, &none.field, &none.laws, mid(&none), 2),
+            None
         );
     }
 

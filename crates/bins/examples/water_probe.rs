@@ -71,7 +71,12 @@ fn main() {
     let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
     let dir = vd_core::glam::DVec3::new(p[0] / len, p[1] / len, p[2] / len);
     let node = vd_bins::drainage_gates::node_under(&lattice, dir);
-    let (face, _, _) = lattice.split(node);
+    let (face, ni, nj) = lattice.split(node);
+    // A rung's cell at the stand's node's centre (the lattice is bent: the face's raw coordinates are not its cells).
+    let centre = |r: u8| {
+        let per = body.ladder().cells_per_edge(r) as i32 / lattice.edge as i32;
+        (ni * per + per / 2, nj * per + per / 2)
+    };
     // The fine records the square reads: the field names each tile it lacks (`Missing(key)`); every level's record of
     // those tiles is fed from the cache, and the square read again until nothing more is named.
     let records: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(cache_root)
@@ -86,7 +91,6 @@ fn main() {
         .map(|f| (f.file_name().into_string().unwrap_or_default(), f.path()))
         .filter(|(n, _)| n.starts_with("fine-") && n.ends_with(".rec"))
         .collect();
-    let (s, t) = vd_seed::bend::face_coords(face, dir.to_array());
     let mut fed = 0usize;
     let mut asked = std::collections::BTreeSet::new();
     // Round 0: the tiles an eye at the stand reads, by the client's own call (`disk_cache::needs_of`).
@@ -117,10 +121,7 @@ fn main() {
                 continue;
             };
             let nr = body.ladder().cells_per_edge(r) as i32;
-            let (ci, cj) = (
-                ((s + 1.0) * 0.5 * f64::from(nr)) as i32,
-                ((t + 1.0) * 0.5 * f64::from(nr)) as i32,
-            );
+            let (ci, cj) = centre(r);
             let cell = lattice.node_m() / f64::from(nr / lattice.edge as i32);
             let half = (half_km * 1_000.0 / cell) as i32;
             let stride = (half / 24).max(1);
@@ -144,21 +145,17 @@ fn main() {
     eprintln!("the receiver: {:?}", rx.counters);
     let book = rx.book();
     let cache = book.get(realm).expect("the receiver holds the artifact");
-    let rung = vd_terrain::fine::l2::L2_RUNG;
+    let rung: u8 = args.get(5).map_or(vd_terrain::fine::l2::L2_RUNG, |r| {
+        r.parse().expect("a rung")
+    });
     let field = cache
         .field_at_rung(&lattice, rung)
         .expect("a field at the 16 m rung");
     let n = body.ladder().cells_per_edge(rung) as i32;
-    let (ci, cj) = (
-        ((s + 1.0) * 0.5 * f64::from(n)) as i32,
-        ((t + 1.0) * 0.5 * f64::from(n)) as i32,
-    );
+    let (ci, cj) = centre(rung);
     for r in [rung, vd_terrain::fine::l1::L1_RUNG] {
         let nr = body.ladder().cells_per_edge(r) as i32;
-        let (i, j) = (
-            ((s + 1.0) * 0.5 * f64::from(nr)) as i32,
-            ((t + 1.0) * 0.5 * f64::from(nr)) as i32,
-        );
+        let (i, j) = centre(r);
         let f = cache.field_at_rung(&lattice, r).expect("a field");
         eprintln!(
             "rung {r}: cell ({i}, {j}) of {nr}: water {:?}, ground {:?}",
@@ -168,7 +165,11 @@ fn main() {
     }
     let cell_m = lattice.node_m() / f64::from(n / lattice.edge as i32);
     let half = (half_km * 1_000.0 / cell_m) as i32;
-    let step = 2;
+    let step = if rung <= vd_terrain::fine::l2::L2_RUNG {
+        2
+    } else {
+        1
+    };
     let w = (2 * half / step) as usize;
     let mut img = vec![0u8; w * w * 3];
     let (mut standing, mut shared, mut dry, mut runs, mut missing) =

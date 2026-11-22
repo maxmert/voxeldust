@@ -336,6 +336,10 @@ pub struct StubStats {
     /// a skipped subject, a refused arrival, a dropped relay batch — never a silently substituted
     /// nearby instant. 0 in any healthy run (the placement arc's S2 gate).
     pub placement_book_miss: u64,
+    /// ★ The boarding's diagnosis (2026-11-22): every refused containment verdict, a ship region asked, a ship holding.
+    pub containment_verdict_refused: u64,
+    pub containment_ship_asked: u64,
+    pub containment_ship_member: u64,
     /// Containment questions refused because the two frames do not count in the same unit — the ladder's
     /// own refusal, arriving at the scan (slice S8).
     ///

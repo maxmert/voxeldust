@@ -426,6 +426,16 @@ impl NodeBook {
         store.nodes.remove(&realm);
     }
 
+    /// How many of `nodes` the realm's book does not hold for the artifact `digest` (a piece's work still to do).
+    fn missing(&self, realm: RealmId, digest: [u64; 2], nodes: &[u32]) -> usize {
+        let store = self.lock();
+        let held = store.nodes.get(&realm).filter(|(d, _)| *d == digest);
+        nodes
+            .iter()
+            .filter(|n| held.is_none_or(|(_, m)| !m.contains_key(n)))
+            .count()
+    }
+
     /// How many nodes a realm holds (a reading).
     #[must_use]
     pub fn held(&self, realm: RealmId) -> usize {
@@ -433,13 +443,14 @@ impl NodeBook {
     }
 
     /// The draws of `nodes` on the artifact `digest` of `realm`: those kept, the rest computed by `compute` (outside the
-    /// lock) and kept where it answers.
+    /// lock) and kept where it answers with its word `true` (a draw answered `false` is used this once: it waits on data
+    /// still coming, S5b's record tiles round the node).
     fn draws(
         &self,
         realm: RealmId,
         digest: [u64; 2],
         nodes: &[u32],
-        compute: &dyn Fn(u32) -> Option<NodeDraw>,
+        compute: &dyn Fn(u32) -> Option<(NodeDraw, bool)>,
     ) -> BTreeMap<u32, NodeDraw> {
         let mut out = BTreeMap::new();
         let mut missing = Vec::new();
@@ -455,10 +466,16 @@ impl NodeBook {
                 }
             }
         }
-        let fresh: Vec<(u32, NodeDraw)> = missing
-            .into_iter()
-            .filter_map(|n| compute(n).map(|d| (n, d)))
-            .collect();
+        let mut fresh: Vec<(u32, NodeDraw)> = Vec::with_capacity(missing.len());
+        for n in missing {
+            match compute(n) {
+                Some((d, true)) => fresh.push((n, d)),
+                Some((d, false)) => {
+                    out.insert(n, d);
+                }
+                None => {}
+            }
+        }
         if !fresh.is_empty() {
             let mut store = self.lock();
             let entry = store
@@ -871,7 +888,8 @@ impl MaterialMap {
 
 /// The four nodes around a texel of the piece `(face, rung, x, y)` — texel `(tx, ty)` stands at the piece's own column
 /// `MATERIAL_STEP·(t − ½) − ½` — each with its bilinear weight.
-fn texel_nodes(
+#[must_use]
+pub fn texel_nodes(
     lattice: &MacroLattice,
     (face, rung, x, y): (Face, u8, i32, i32),
     (tx, ty): (usize, usize),
@@ -982,6 +1000,53 @@ pub fn material_map_at(
             ^ u64::from(climate.is_some())
             ^ wet_at.map_or(0, |(_, s)| (s as u64 + 1) << 8),
     ];
+    // ★ EACH NODE'S ROCK BY THE RECORD (the world move's S5b): where the world holds the rock record, a land node's rock is
+    // the outcrop rule's over its own ground (`structure::outcrop::node_rock_shares`, the very fold the planet's shard ships
+    // in the far shares), so a texel that draws no record bands — a coarse piece over the pyramid's ground, the unwritten
+    // texels — shows the rock its ground stands in, and the far texels continue it as its area mean; the province's rocks only
+    // without the record. A node whose record round it is not held yet draws its province's rocks this once, never kept.
+    let laws = vd_terrain::structure::OutcropLaws::of(body);
+    let by_record = a.head.records && crate::far_fold::far_rock_on();
+    // The piece's record once, round every node it still has to draw (each node's own where that fails: the record ring's
+    // edge), and the stencil blocks kept between its nodes (MEASURED 438 µs a node alone).
+    let tile = |f: u8, tx: u32, ty: u32| book.records.tile(realm, a, (f, tx, ty));
+    let piece_field = (by_record && book.missing(realm, key, &nodes) > 0)
+        .then(|| {
+            vd_terrain::structure::NodesField::gather(
+                &lattice,
+                &nodes.iter().copied().collect(),
+                &tile,
+            )
+        })
+        .flatten();
+    let blocks = std::cell::RefCell::new(vd_terrain::structure::outcrop::NodeBlocks::default());
+    let node_rock = |n: u32| -> Option<[f64; ROCK_MATERIALS]> {
+        let side = vd_terrain::structure::outcrop::NODE_ROCK_SIDE;
+        let shares = match &piece_field {
+            Some(field) => vd_terrain::structure::outcrop::node_rock_shares_in(
+                &lattice,
+                field,
+                &laws,
+                n,
+                side,
+                &mut blocks.borrow_mut(),
+            )?,
+            None => {
+                let own = vd_terrain::structure::NodesField::gather(
+                    &lattice,
+                    &std::collections::BTreeSet::from([n]),
+                    &tile,
+                )?;
+                vd_terrain::structure::outcrop::node_rock_shares(&lattice, &own, &laws, n, side)?
+            }
+        };
+        let one = f64::from(SHARE_ONE);
+        let mut rock = [0.0; ROCK_MATERIALS];
+        for (r, v) in rock.iter_mut().zip(&shares) {
+            *r = f64::from(*v) / one;
+        }
+        Some(rock)
+    };
     let draws = book.draws(realm, key, &nodes, &|n| {
         vd_terrain::substance::node(&ctx, n, None).map(|g| {
             let d = lattice.direction(n);
@@ -998,7 +1063,20 @@ pub fn material_map_at(
                     .map_or(0.0, |z| w.recharge(dir, row, z)[s].to_f64()),
                 _ => 0.0,
             };
-            node_draw_wet(g, plants, recharge)
+            let land = matches!(g, Ground::Land(_));
+            let mut draw = node_draw_wet(g, plants, recharge);
+            let mut keep = true;
+            if by_record && land {
+                match node_rock(n) {
+                    Some(r) => {
+                        if let NodeDraw::Land { rock, .. } = &mut draw {
+                            *rock = r;
+                        }
+                    }
+                    None => keep = false,
+                }
+            }
+            (draw, keep)
         })
     });
     // ★ THE 16 m INDEX the texels' wet shares read, where the 16 m level serves the piece's rung and the season is read.
@@ -1853,20 +1931,26 @@ mod tests {
         let seen = std::cell::Cell::new(0);
         let compute = |n: u32| {
             seen.set(seen.get() + 1);
-            (n != 2).then_some(NodeDraw::Water)
+            (n != 2).then_some((NodeDraw::Water, n != 3))
         };
         let first = book.draws(realm, [1, 1], &[1, 2, 3], &compute);
         assert_eq!(first.len(), 2);
         assert_eq!(seen.get(), 3);
         let again = book.draws(realm, [1, 1], &[1, 2, 3], &compute);
         assert_eq!(again, first);
-        assert_eq!(seen.get(), 4, "only the unanswered node again");
-        assert_eq!(book.held(realm), 2);
+        assert_eq!(
+            seen.get(),
+            5,
+            "the unanswered node and the one used once, again"
+        );
+        assert_eq!(book.held(realm), 1);
         // A new digest starts the realm's nodes anew.
         let _ = book.draws(realm, [2, 2], &[7], &compute);
         assert_eq!(book.held(realm), 1);
         let _ = book.draws(realm, [2, 2], &[2], &compute);
         assert_eq!(book.held(realm), 1);
+        let _ = book.draws(realm, [3, 3], &[3], &compute);
+        assert_eq!(book.held(realm), 1, "a draw used once is not kept");
         book.forget(realm);
         assert_eq!((book.words(realm), book.held(realm)), (None, 0));
     }

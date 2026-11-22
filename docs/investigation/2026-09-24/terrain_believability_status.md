@@ -5023,3 +5023,23 @@ B264 (2026-11-20, "Looks good, please commit. What's next?"): B238's G1–G5 joi
 belt 1 rendered whole on the paced delivery (no shed send); one local commit. NEXT: the river drawn as dashes (a live probe, then
 the cure, B255), S4b and S4c, S5, then S6 (generator 30 with G1–G5, every first solve, the convergence gate and the pins on the
 owner's word).
+
+B265 (2026-11-21, "Agree with your recommendations"): the dashed river was the delivery's fault (cured by B263's pacing); S4b
+parked (no pixel reads past its texel's contacts) and S4c's units prototype off (0.9 % of pixels at m1034: the soil hides the
+rock). S5 BUILT, RENDERS OWED (`docs/investigation/2026-11-20/s5_far_view_build.md` §5): S5a the far shares' rock planes
+(FAR_SHARES_VERSION 2, each land node's outcrop over its own ground, the land 92.7 → 78.6 % granite); S5b measured first — the
+coarse pieces over the pyramid's ground drew rock from hundreds of metres under the surface (99.5 % wrong at rung 10, newland2),
+cured by leaving those texels to their nodes' outcrop rock (1.8–3.6 %). NEXT: the renders, then S6.
+
+B266 (2026-11-21, "Yes please, move the world now - I'd like to have the window look after the world is moved"): THE WORLD MOVES —
+generator 30 with G1–G5 shipped (the versions in `docs/investigation/2026-11-21/s6_world_move_build.md`), the shard's solve now
+storing the rock record (found missing at the flip), the fill from the record, the cap-rock bench retired. The home planet's
+first solve started 09:55 UTC on slot 9 (the far planets paused); the owner's window look on it, then the convergence gate.
+The S5 renders stopped after two 10 km views (today against S5: nearly the same, a shade warmer far ranges, no seam).
+
+B266–B268 (2026-11-21/22): THE WORLD MOVED (generator 30 with G1–G5, the home planet's first solve 140 min, the record stored with
+the world, the fill from it); the owner's window look given ("I looked great") after two defects found and worked round (the
+hull standing 82 m over its drawn place — boarding failed; the paused far planets overloading the coordinator); the high views'
+holes are the unsolved 128 m tiles (the advance held). The plan page "Terrain: What's Left" (five steps). NEXT: the convergence
+gate, then the advance on all cores.
+

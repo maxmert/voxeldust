@@ -50,7 +50,7 @@ use vd_seed::bend::Face;
 use vd_seed::digest::{FNV_OFFSET, fnv1a, fnv1a_u64};
 
 /// ★ THE RECORD'S VERSION: bumped when its form or a law it reads changes in a way the input word's sample cannot see.
-pub const FAR_SHARES_VERSION: u32 = 1;
+pub const FAR_SHARES_VERSION: u32 = 2;
 /// The record's first bytes.
 const MAGIC: [u8; 4] = *b"VDFS";
 /// ★ THE FINEST LEVEL FOLDED: cells of 4 × 4 nodes. A material texel spans `MATERIAL_STEP · 2^rung / cells_per_node`
@@ -61,7 +61,7 @@ pub const COVER_KINDS: usize = MATERIALS - ROCK_MATERIALS;
 /// The provinces a cell carries.
 pub const PROVINCES: usize = Province::ALL.len();
 /// A cell's planes.
-pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + PROVINCES;
+pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + ROCK_MATERIALS + PROVINCES;
 /// The land share's plane.
 pub const LAND: usize = 0;
 /// The mean bare-rock share's plane.
@@ -71,7 +71,13 @@ pub const COVER: usize = 2;
 /// The first life form's plane.
 pub const PLANTS: usize = COVER + COVER_KINDS;
 /// The first province's plane.
-pub const PROVINCE: usize = PLANTS + LIFE_FORMS;
+pub const PROVINCE: usize = ROCK + ROCK_MATERIALS;
+/// ★ The first rock's plane (S5, version 2): each rock material's mean share of the land nodes' ROCK — what each node's ground
+/// shows where rock shows (its bare part, a steep pixel under soil): the record's outcrop over the node's own ground where the
+/// world holds it ([`crate::structure::outcrop::node_rock_shares`], the rock the near drawing reads pixel by pixel), else its
+/// province's rocks (`substance::bare_rock`, the drawing's rule without the record); a far texel draws them in place of its
+/// provinces' assumed rocks.
+pub const ROCK: usize = PLANTS + LIFE_FORMS;
 /// How many nodes the input word's sample of the laws reads (one every `node_count / LAW_SAMPLE` nodes).
 pub const LAW_SAMPLE: usize = 4_096;
 
@@ -84,6 +90,8 @@ pub type Cell = [u8; PLANES];
 pub struct NodeShares {
     pub land: bool,
     pub exposure: u16,
+    /// Each rock material's share of the node's rock (S5; sums to [`SHARE_ONE`] on land).
+    pub rock: [u16; ROCK_MATERIALS],
     pub cover: [u16; COVER_KINDS],
     pub plant: u16,
     pub form: u8,
@@ -99,9 +107,12 @@ impl NodeShares {
         };
         let mut cover = [0u16; COVER_KINDS];
         cover.copy_from_slice(&node.shares[ROCK_MATERIALS..]);
+        let mut rock = [0u16; ROCK_MATERIALS];
+        rock.copy_from_slice(&crate::substance::bare_rock(node.province)[..ROCK_MATERIALS]);
         NodeShares {
             land: true,
             exposure: node.shares[..ROCK_MATERIALS].iter().sum(),
+            rock,
             cover,
             plant: plants.map_or(0, |c| share_units(c.share)),
             form: plants.map_or(0, |c| c.form as u8),
@@ -148,12 +159,29 @@ pub fn node_shares(
     climate: Option<&CoverClimate>,
     n: u32,
 ) -> Option<NodeShares> {
+    node_shares_with_rock(ctx, climate, &|_| None, n)
+}
+
+/// [`node_shares`] with each land node's rock from `rock` where it answers (the record's outcrop, S5).
+#[must_use]
+pub fn node_shares_with_rock(
+    ctx: &Context<'_>,
+    climate: Option<&CoverClimate>,
+    rock: &dyn Fn(u32) -> Option<crate::substance::Shares>,
+    n: u32,
+) -> Option<NodeShares> {
     let ground = crate::substance::node(ctx, n, None)?;
     let plants = match (&ground, climate, ctx.rows.row(n)) {
         (Ground::Land(node), Some(c), Some(row)) => c.cover(node_dir(ctx.lattice, n), row, node),
         _ => None,
     };
-    Some(NodeShares::of(&ground, plants))
+    let mut out = NodeShares::of(&ground, plants);
+    if out.land
+        && let Some(r) = rock(n)
+    {
+        out.rock.copy_from_slice(&r[..ROCK_MATERIALS]);
+    }
+    Some(out)
 }
 
 /// Level `k`'s cells along a face's edge.
@@ -186,6 +214,9 @@ fn add_node(s: &mut Sums, w: Option<&NodeShares>) {
         *a += u64::from(*v);
     }
     s[PLANTS + usize::from(w.form).min(LIFE_FORMS - 1)] += u64::from(w.plant);
+    for (a, v) in s[ROCK..PROVINCE].iter_mut().zip(&w.rock) {
+        *a += u64::from(*v);
+    }
     s[PROVINCE + usize::from(w.province).min(PROVINCES - 1)] += 1;
 }
 
@@ -492,6 +523,9 @@ pub fn law_sample(lattice: &MacroLattice, draw: &dyn Fn(u32) -> Option<NodeShare
                 let mut b = vec![u8::from(w.land), w.form, w.province];
                 b.extend_from_slice(&w.exposure.to_le_bytes());
                 b.extend_from_slice(&w.plant.to_le_bytes());
+                for r in w.rock {
+                    b.extend_from_slice(&r.to_le_bytes());
+                }
                 for c in w.cover {
                     b.extend_from_slice(&c.to_le_bytes());
                 }
@@ -511,9 +545,14 @@ pub fn fold_artifact(
     lattice: &MacroLattice,
     words: SubstanceWords,
     record: Option<&SeaWind>,
+    laws: Option<&crate::structure::OutcropLaws>,
     threads: usize,
 ) -> FarShares {
     let climate = living_climate(record, &words, artifact.sea_m);
+    // ★ THE BARE ROCK BY THE RECORD (S5): the world's rock record decoded tile by tile as read, each bare node's rock its own ground's
+    // outcrop ([`crate::structure::outcrop::node_rock_shares`]); a world without the record keeps the provinces' rocks.
+    let held = laws.and_then(|_| crate::structure::LazyRecord::of(artifact, lattice));
+    let rock = |n: u32| rock_of(lattice, laws, held.as_ref(), n);
     let draw = |n: u32| -> Option<NodeShares> {
         let ctx = Context {
             lattice,
@@ -521,7 +560,7 @@ pub fn fold_artifact(
             sea_m: artifact.sea_m,
             words,
         };
-        node_shares(&ctx, climate.as_ref(), n)
+        node_shares_with_rock(&ctx, climate.as_ref(), &rock, n)
     };
     let input = input_word(
         artifact.digest(),
@@ -532,6 +571,22 @@ pub fn fold_artifact(
     FarShares::make(artifact.digest(), input, lattice, &draw, threads)
 }
 
+/// A node's bare rock by the decoded record, where the world holds one and the laws are given.
+fn rock_of(
+    lattice: &MacroLattice,
+    laws: Option<&crate::structure::OutcropLaws>,
+    record: Option<&crate::structure::LazyRecord<'_>>,
+    n: u32,
+) -> Option<crate::substance::Shares> {
+    crate::structure::outcrop::node_rock_shares(
+        lattice,
+        record?,
+        laws?,
+        n,
+        crate::structure::outcrop::NODE_ROCK_SIDE,
+    )
+}
+
 /// ★ THE INPUT WORD OF A STORED WORLD without its fold: what a shard compares a stored record's word against.
 #[must_use]
 pub fn input_of(
@@ -539,8 +594,11 @@ pub fn input_of(
     lattice: &MacroLattice,
     words: SubstanceWords,
     record: Option<&SeaWind>,
+    laws: Option<&crate::structure::OutcropLaws>,
 ) -> u64 {
     let climate = living_climate(record, &words, artifact.sea_m);
+    let held = laws.and_then(|_| crate::structure::LazyRecord::of(artifact, lattice));
+    let rock = |n: u32| rock_of(lattice, laws, held.as_ref(), n);
     let draw = |n: u32| -> Option<NodeShares> {
         let ctx = Context {
             lattice,
@@ -548,7 +606,7 @@ pub fn input_of(
             sea_m: artifact.sea_m,
             words,
         };
-        node_shares(&ctx, climate.as_ref(), n)
+        node_shares_with_rock(&ctx, climate.as_ref(), &rock, n)
     };
     input_word(
         artifact.digest(),

@@ -37,6 +37,9 @@ fn main() {
         .expect("the stored world is whole");
     let record = vd_bins::artifact_store::read_sea_wind(&store, artifact.digest());
     let words = SubstanceWords::of(&vd_bins::solve_words_of(&charter));
+    // ★ S5: the bare rock by the record's outcrop (the shard's own call), or by the provinces under `VD_FAR_ROCK=0`.
+    let laws = (std::env::var("VD_FAR_ROCK").as_deref() != Ok("0"))
+        .then(|| vd_terrain::structure::OutcropLaws::of(&body));
     println!(
         "the far shares: digest {:x?}, edge {}, {} nodes, climate record {}",
         artifact.digest(),
@@ -47,7 +50,14 @@ fn main() {
     let mut fold = None;
     for t in threads {
         let started = std::time::Instant::now();
-        let f = fold_artifact(&artifact, &lattice, words, record.as_ref(), t);
+        let f = fold_artifact(
+            &artifact,
+            &lattice,
+            words,
+            record.as_ref(),
+            laws.as_ref(),
+            t,
+        );
         println!(
             "fold on {t} threads: {:.2} s",
             started.elapsed().as_secs_f64()
@@ -55,6 +65,30 @@ fn main() {
         fold = Some(f);
     }
     let fold = fold.expect("a fold");
+    // ★ S5: the land's rock mix over the first level (each cell's rock planes weighted by its land).
+    let k = fold.first();
+    let n = cells_per_edge(fold.edge, k);
+    let mut mix = [0.0f64; vd_terrain::substance::ROCK_MATERIALS];
+    for f in vd_seed::bend::Face::ALL {
+        for j in 0..n {
+            for i in 0..n {
+                if let Some(c) = fold.cell(k, f, i, j) {
+                    let land = f64::from(c[vd_terrain::far_shares::LAND]);
+                    for (m, x) in mix.iter_mut().enumerate() {
+                        *x += land * f64::from(c[vd_terrain::far_shares::ROCK + m]);
+                    }
+                }
+            }
+        }
+    }
+    let total: f64 = mix.iter().sum();
+    let names: Vec<String> = vd_terrain::substance::Material::ALL[..mix.len()]
+        .iter()
+        .zip(mix)
+        .filter(|(_, x)| *x > 0.0)
+        .map(|(m, x)| format!("{m:?} {:.1} %", 100.0 * x / total))
+        .collect();
+    println!("the land's rock: {}", names.join(", "));
     let started = std::time::Instant::now();
     let bytes = fold.to_bytes().expect("the record codes");
     let coded_s = started.elapsed().as_secs_f64();
@@ -66,14 +100,20 @@ fn main() {
     // planes, each a length and its code).
     let mut at = 39usize;
     let mut total_raw = 0usize;
+    let mut rock_coded = 0usize;
     for k in fold.first()..=fold.last() {
         let n = cells_per_edge(fold.edge, k) as usize;
         let raw = 6 * n * n * PLANES;
         total_raw += raw;
         let mut coded = 0usize;
-        for _ in 0..6 * PLANES {
+        for q in 0..6 * PLANES {
             let len = u32::from_le_bytes(bytes[at..at + 4].try_into().expect("a length")) as usize;
             coded += 4 + len;
+            if (vd_terrain::far_shares::ROCK..vd_terrain::far_shares::PROVINCE)
+                .contains(&(q % PLANES))
+            {
+                rock_coded += 4 + len;
+            }
             at += 4 + len;
         }
         let mut land = 0usize;
@@ -100,6 +140,7 @@ fn main() {
         bytes.len() as f64 / 1.0e6,
         total_raw as f64 / 1.0e6,
     );
+    println!("the rock planes: {:.3} MB coded", rock_coded as f64 / 1.0e6);
     std::fs::write(out, &bytes).expect("the record writes");
     println!("wrote {out}");
 }

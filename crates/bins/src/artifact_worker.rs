@@ -19,7 +19,7 @@ use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::Artifact;
 use vd_terrain::par::Cores;
 use vd_terrain::sea_wind::{SeaWind, SeasonRows};
-use vd_terrain::solve::{Schedule, SolveWords, solve_full_shipped_on};
+use vd_terrain::solve::{Schedule, SolveWords};
 
 /// What the worker is asked: a body and its charter's words.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,8 +83,17 @@ pub fn far_of(
 ) -> Option<Vec<u8>> {
     let lattice = job.body.macro_lattice()?;
     let words = vd_terrain::substance::SubstanceWords::of(&job.words);
-    vd_terrain::far_shares::fold_artifact(artifact, &lattice, words, wind, cores.threads())
-        .to_bytes()
+    // ★ THE BARE ROCK BY THE RECORD (the world move's S5): the body's outcrop laws, read where the world holds the record.
+    let laws = vd_terrain::structure::OutcropLaws::of(&job.body);
+    vd_terrain::far_shares::fold_artifact(
+        artifact,
+        &lattice,
+        words,
+        wind,
+        Some(&laws),
+        cores.threads(),
+    )
+    .to_bytes()
 }
 
 /// ★ THE SEA'S WIND of a world on the job's body (ruling B109), and each season's air by latitude for its storms (B147):
@@ -108,18 +117,25 @@ pub fn run_solve_on(job: &SolveJob, cores: Cores) -> Option<Artifact> {
     // ★ THE CLIMATE THE SOLVE READ LAST OVER THE FINAL GROUND (ruling B101; before it, 2026-09-24, ruling B7 item 1, the
     // climate over the connected ocean): the seasons' chain on a body with air, the same sea the solve's own budget read,
     // so the artifact's climate bytes and its lakes agree.
-    let (state, facies, _, climate) = solve_full_shipped_on(
+    let solved = vd_terrain::solve::solve_full_with_on(
         &job.body,
         &job.words,
         Schedule::standard(job.words.age_yr),
         cores,
+        vd_terrain::solve::SHIPPED_ACCOMMODATION,
     )?;
-    Some(Artifact::of(
-        &state,
-        &facies,
-        &climate,
+    let artifact = Artifact::of(
+        &solved.state,
+        &solved.facies,
+        &solved.climate,
         job.words.water_km3 > 0,
-    ))
+    );
+    // ★ THE ROCK RECORD (the world move's S2, B266): the column the shipped laws recorded, every tile's block, folded into
+    // the digest and stored with the world — the outcrop's drawing, the fine solves' per-point rock and the fill read it.
+    Some(match (&solved.column, job.body.macro_lattice()) {
+        (Some(column), Some(lattice)) => artifact.with_structure(&lattice, column, cores.threads()),
+        _ => artifact,
+    })
 }
 
 /// The seam: start a solve, poll for its answer. ONE job at a time per worker.

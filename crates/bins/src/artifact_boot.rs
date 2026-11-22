@@ -113,11 +113,13 @@ impl ArtifactBoot {
                     // climate and this build's laws; else folded by the worker — with the wind when the wind is owed too.
                     let far = (!owed)
                         .then(|| {
+                            let laws = vd_terrain::structure::OutcropLaws::of(body);
                             let input = vd_terrain::far_shares::input_of(
                                 &artifact,
                                 &lattice,
                                 vd_terrain::substance::SubstanceWords::of(words),
                                 wind.as_deref(),
+                                Some(&laws),
                             );
                             read_far_shares(store, artifact.digest(), input)
                         })

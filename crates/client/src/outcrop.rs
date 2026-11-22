@@ -108,7 +108,8 @@ pub const BANDS_WRITTEN: u32 = 1 << 31;
 
 /// ★ THE BANDS' ROCKS PACKED for the shader: sixteen bits a band — its coarse member's kind (five bits), its fine member's
 /// (five), and the coarse share in sixty-fourths (six) — bands 0–1 in the first word, 2–3 in the second, 4 in the third's low
-/// half; the fourth word the written mark.
+/// half; the fourth word the written mark (bit 31) and the AGES of the three bracketed bands 1–3, nine bits each from bit 0
+/// (S4c: the units' key; a band past both stored contacts has no time coordinate and draws its heavier member).
 #[must_use]
 pub fn pack_bands(
     rocks: &[(
@@ -116,6 +117,7 @@ pub fn pack_bands(
         vd_terrain::substance::Material,
         u8,
     ); 5],
+    ages: &[u16; 5],
 ) -> [u32; 4] {
     let band = |k: usize| {
         let (a, b, s) = rocks[k];
@@ -126,8 +128,21 @@ pub fn pack_bands(
         band(0) | (band(1) << 16),
         band(2) | (band(3) << 16),
         band(4),
-        BANDS_WRITTEN,
+        BANDS_WRITTEN
+            | (1..4).fold(0, |w, k| {
+                w | (u32::from(ages[k].min(UNIT_AGE_MAX)) << (UNIT_AGE_BITS * (k as u32 - 1)))
+            }),
     ]
+}
+
+/// The bits of a band's age in the fourth word, and the largest age they hold (a later pass reads as this one).
+pub const UNIT_AGE_BITS: u32 = 9;
+pub const UNIT_AGE_MAX: u16 = (1 << UNIT_AGE_BITS) - 1;
+
+/// A bracketed band's age back from [`pack_bands`]' words (band 1–3).
+#[must_use]
+pub fn unpack_age(words: [u32; 4], band: usize) -> u16 {
+    ((words[3] >> (UNIT_AGE_BITS * (band as u32 - 1))) & u32::from(UNIT_AGE_MAX)) as u16
 }
 
 /// The band's rocks back from [`pack_bands`]' words (the shader's own read): coarse kind, fine kind, coarse share in [0, 1].
@@ -191,6 +206,8 @@ pub fn structure_map(
         records.tile(realm, artifact, (f, tx, ty))
     })?;
     let laws = OutcropLaws::of(body);
+    let pyramid =
+        vd_terrain::artifact::PyramidField::level_for(&lattice, artifact.head.levels, rung) > 0;
     let mut blocks: BTreeMap<(i64, i64), Option<BlockContacts<'_>>> = BTreeMap::new();
     let mut map = StructureMap {
         h: Vec::with_capacity(cells.len()),
@@ -206,11 +223,21 @@ pub fn structure_map(
         let contacts = block.at(&laws, ta, tb)?;
         let ground = match field.fine_z(face, rung, rung, i, j) {
             FineZ::Held(z) => z,
+            // ★ NO BANDS ON THE PYRAMID'S GROUND (the world move's S5b, measured): a coarse piece's ground where no fine tile
+            // stands is a level of the pyramid (16 km nodes and coarser), hundreds of metres off the rows' ground on the
+            // slopes, and bands bracketing it name rock from deep under the true surface (at newland2, rung 10: 99.5 % of a
+            // texel's footprint wrong). Such a texel is left unwritten: the shader draws its nodes' rock, each the outcrop
+            // over its own ground (`substance::material_map_at`), the far shares' own fold.
+            FineZ::Missing(_) | FineZ::Outside if pyramid && crate::far_fold::far_rock_on() => {
+                map.h.push([-CONTACT_NONE_M; 4]);
+                map.k.push([0; 4]);
+                continue;
+            }
             FineZ::Missing(_) | FineZ::Outside => sample_z(&lattice, field, face, rung, i, j)?,
         };
         let bands = contacts.bands(ground);
         map.h.push(bands.contacts.map(metres));
-        map.k.push(pack_bands(&bands.rocks));
+        map.k.push(pack_bands(&bands.rocks, &bands.ages));
     }
     Some(map)
 }
@@ -229,8 +256,12 @@ mod tests {
             (Material::Sandstone, Material::Shale, 0),
             (Material::Gravel, Material::Gravel, 255),
         ];
-        let w = pack_bands(&rocks);
-        assert_eq!(w[3], BANDS_WRITTEN);
+        let ages = [0, 17, 300, 511, 9];
+        let w = pack_bands(&rocks, &ages);
+        assert_eq!(w[3] & BANDS_WRITTEN, BANDS_WRITTEN);
+        for (k, &age) in ages.iter().enumerate().take(4).skip(1) {
+            assert_eq!(unpack_age(w, k), age);
+        }
         for (k, &(a, b, s)) in rocks.iter().enumerate() {
             let (ua, ub, us) = unpack_band(w, k);
             assert_eq!((ua, ub), (a as u32, b as u32));

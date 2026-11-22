@@ -829,6 +829,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window_frames = st.window_frames_sent,
                     "tick pace"
                 );
+                // ★ THE CROSSINGS' COUNTERS (2026-11-22, the boarding's diagnosis): requested, suppressed, re-driven,
+                // the scan's misses and refusals, and the ships asked and holding.
+                tracing::info!(
+                    requested = st.crossings_requested,
+                    suppressed_in_flight = st.crossings_suppressed_in_flight,
+                    redriven = st.crossings_redriven,
+                    exhausted = st.crossings_exhausted,
+                    no_session = st.crossing_durable_no_session,
+                    applied = st.crossings_applied,
+                    book_miss = st.placement_book_miss,
+                    cross_tier = st.cross_tier_refused,
+                    prior_unhosted = st.containment_prior_unhosted,
+                    verdict_refused = st.containment_verdict_refused,
+                    ship_asked = st.containment_ship_asked,
+                    ship_member = st.containment_ship_member,
+                    "the crossings' counters"
+                );
                 // ★ THE TOLD ROWS AND THE FRAME'S TURN (rulings B137 Q1, Q3): a line only where rows travel, so a lapse
                 // or a refusal names itself.
                 let turn = world.resource::<vd_sim::stub::drive::FrameTurn>().0;

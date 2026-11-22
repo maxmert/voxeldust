@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use vd_core::glam::{DMat3, DQuat, DVec3};
 use vd_core::pose::RealmId;
-use vd_seed::bend::Face;
 use vd_sim::stub::built_store::{FineAt, FineForm, read_fine_record};
 use vd_terrain::BodyDefinition;
 use vd_terrain::artifact::ZField;
@@ -75,34 +74,49 @@ fn main() {
         let mut book =
             FineBook::new(level, &body, &lattice, artifact.sea_m).expect("the level applies");
         let input = input_word_of(level, artifact.digest());
-        for ((f, tx, ty), _) in vd_terrain::artifact::fine_needs_of_head(
-            level,
-            &body,
-            (drawn.0, drawn.1, artifact.sea_m),
-            up.to_array(),
-            at.length(),
-            vd_core::geometry::drawable_theta_min_rad(),
-        ) {
-            let at = FineAt {
-                form: FineForm::Finished,
-                input,
-                level: level.id(),
-                face: f,
-                tx,
-                ty,
-            };
-            if let Ok(Some(bytes)) = read_fine_record(&store, &at)
-                && let Some((_, levels)) = decode_levels(&bytes, level)
-            {
-                let key = TileKey {
-                    face: Face::from_index(f).expect("a face"),
-                    tx: tx as i32,
-                    ty: ty as i32,
+        // ★ The level's tiles round the stand, three by three about the node under it (2026-11-21: the viewer's needs list
+        // named none of the stored tiles' keys).
+        let (sf, si, sj) = lattice.split(vd_bins::drainage_gates::node_under(&lattice, up));
+        let shift = level.tile_nodes_shift();
+        for dy in -1..=1i32 {
+            for dx in -1..=1i32 {
+                let (tx, ty) = ((si >> shift) + dx, (sj >> shift) + dy);
+                if tx < 0 || ty < 0 {
+                    continue;
+                }
+                let at = FineAt {
+                    form: FineForm::Finished,
+                    input,
+                    level: level.id(),
+                    face: sf.index(),
+                    tx: tx as u32,
+                    ty: ty as u32,
                 };
-                book.insert(key, levels);
+                // A finished record carries its water (slice W2's form); an older one its heights alone.
+                if let Ok(Some(bytes)) = read_fine_record(&store, &at) {
+                    let key = TileKey { face: sf, tx, ty };
+                    if let Some((_, w)) = vd_terrain::fine::tile::decode_water_levels(&bytes, level)
+                    {
+                        book.insert_water_from(key, 0, w);
+                    } else if let Some((_, levels)) = decode_levels(&bytes, level) {
+                        book.insert(key, levels);
+                    }
+                }
             }
         }
-        println!("{level:?}: {} stored tiles held", book.len());
+        println!(
+            "{level:?}: {} stored tiles held (input word {input:#x}; the tiles a viewer here reads: {})",
+            book.len(),
+            vd_terrain::artifact::fine_needs_of_head(
+                level,
+                &body,
+                (drawn.0, drawn.1, artifact.sea_m),
+                up.to_array(),
+                at.length(),
+                vd_core::geometry::drawable_theta_min_rad(),
+            )
+            .len()
+        );
         Arc::new(book)
     };
     let (l1, l2) = (book(FineLevel::L1), book(FineLevel::L2));

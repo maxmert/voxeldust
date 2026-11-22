@@ -81,6 +81,16 @@ fn main() {
             let n = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
             [g[0] / n, g[1] / n, g[2] / n]
         };
+        for &k in order.iter().take(3) {
+            let c = centre(k);
+            let r_m = body.ladder().radius_m();
+            println!(
+                "TILE_CENTRE {k} {},{},{}",
+                c[0] * r_m,
+                c[1] * r_m,
+                c[2] * r_m
+            );
+        }
         let big: Vec<(usize, [f64; 3])> = order
             .iter()
             .take_while(|&&k| a.structure[k].len() > 1_000_000)

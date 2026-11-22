@@ -62,7 +62,7 @@ fn main() {
     let fill = AlluvialFill {
         top: &bed,
         thickness_m: &at,
-        smooth: vd_bins::lowland_fill::smooth_top(),
+        smooth: vd_bins::lowland_fill::smooth_top(false),
     };
     let none = BTreeMap::new();
     let rule = vd_bins::fine_source::GAME_RULE;

@@ -63,3 +63,48 @@ at the tile ring's edge show no line.
 
 1. **Starts after the S4a look:** both halves draw what S4a's rule says; if the look changes the rule, they follow it.
 2. **2.2 (b) over (a)** — no new data and no re-solve; (a) stays the route if the client's cost shows in the frame readings.
+
+## 5. Built (2026-11-21, B265's "S5 next")
+
+### 5.1 S5a: the far shares' rock planes (FAR_SHARES_VERSION 2)
+
+- `structure::outcrop::node_rock_shares` folds the outcrop rule `8 × 8` over a node's own square (`NODE_ROCK_SIDE`, a sample
+  a kilometre on the home planet; sixteen if the renders show a difference), each sample's rock at the rows' Catmull–Rom
+  ground split into its members as the drawing names them (`drawn_rocks`, `drawn_basement`); integers only, shares of
+  `SHARE_ONE` by the largest remainders.
+- The rock planes carry EACH LAND NODE'S rock (not only the bare nodes'): the near drawing shows rock on its bare part and on
+  every steep pixel under soil, so the far mean must be the rock under the whole land. Without the record a node's rock is its
+  province's bare rock (`substance::bare_rock`, the drawing's own rule today), so a world without the record draws as before.
+  The generator's answer (`substance::node`) is unchanged; the record enters the far fold alone
+  (`far_shares::node_shares_with_rock`).
+- The planet's shard reads the record tile by tile as the fold touches it (`structure::LazyRecord`, the boot's input word on
+  the laws' sample alone touching a few tiles). The client's `far_fold` reads the cell's rock planes in place of its
+  provinces' rocks; `VD_FAR_ROCK=0` is the run control (the provinces' rocks, today's far view).
+- The province planes stay until S5c (S6's version flip, with S4d).
+- **MEASURED on the S2 world (`far_fold`, 9 threads):** the fold 1.3 → 38.5 s, peak 1.8 GB, once per world version (the shard
+  boot: landed in 67 s); the record 3.336 → 3.507 MB coded (the rock planes 0.54 MB over the provinces' rocks, ~0.71 MB with the
+  record's); the land's rock 92.7 → 78.6 % granite, shale 3.3 → 13.9 %, sandstone 1.3 → 6.5 %, limestone 1.4 → 0 (no
+  carbonate law, B235).
+
+### 5.2 S5b: the coarse texels (replaces §2.2's footprint fold, measured first)
+
+`examples/footprint_rock.rs` samples each texel's footprint `4 × 4` (the rows' ground, each sample's own contacts) against what
+the texel draws, round m1034, newland2 and newland4 (the S2 world, 16 pieces a rung, the rows' fields):
+- rungs 2–9: a texel's stored bands at a pixel's own height are within 0.3–2.7 % of its footprint's mean rock (5–9 % of
+  texels past 10 %): the bands hold, no fold needed;
+- rungs 10 and up (a piece's ground a level of the PYRAMID where no 128 m tile stands): the bands bracket a ground hundreds of
+  metres off the true surface and name rock from under it — **99.5 % / 86 % / 51 % wrong at rungs 10 / 11 / 12 at newland2**;
+  at m1034 and newland4 the read failed and no piece had a map at all (the material map's province rocks).
+
+THE CURE, two rules: (1) a texel standing on the pyramid's ground is left unwritten (`outcrop::structure_map`; the shader draws
+its nodes' rock); (2) every land node's drawn rock is the outcrop over its own ground (`substance::material_map_at`: the same
+`node_rock_shares` the shard folds, from the record tiles the client holds; a node whose record round it is not held yet draws
+its province's rocks once, never kept). MEASURED after: rungs 10–12 within 1.8–3.6 % (6–13 % of texels past 10 %); rung 13 and
+up read the far fold. No new data.
+
+THE BUILDERS' PRICE (MEASURED, `footprint_rock`, 2 025 nodes round m1034, the record book warm): a node alone 426 µs (its four
+stencil blocks and its own gather); as a piece reads them — one gather round the piece's nodes, the blocks kept between them
+(`outcrop::NodeBlocks`, the same shares on every node) — 259 µs, most of it the 64 samples. Once per node per world: about 2 s
+of the builders' CPU for the ~8 000 nodes a 10 km view sees.
+
+Owed: the renders (today against S5 at 10 km, 60 km and orbit, `s5_all.sh`).

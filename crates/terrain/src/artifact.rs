@@ -95,7 +95,9 @@ use crate::units::{LENGTH_BITS, STEPS_PER_M};
 /// out of hollows the budget held (MEASURED at generator 20).
 /// ★ Version 10 (2026-10-19, ruling B121) adds THE LAKES' RECORD ([`Artifact::lakes`]): each lake node's age and the
 /// sediment the solve laid in it since its water rose — stored and folded into the digest, never shipped in a tile.
-pub const ARTIFACT_VERSION: u32 = 10;
+/// ★ Version 11 (2026-11-21, the world move, rulings B232, B259, B266) adds THE ROCK RECORD ([`Artifact::structure`]): each
+/// row tile's coded column after its rows, stored, folded into the digest and shipped in the tile (`structure`).
+pub const ARTIFACT_VERSION: u32 = 11;
 
 /// ★ ONE LAKE NODE'S RECORD (ruling B121; the lake shore design, `docs/investigation/2026-10-19/lake_shore_laws_design.md`
 /// Part 3): a node the solve leaves in a lake at the present — under its water, or filled by rock up to its level (a

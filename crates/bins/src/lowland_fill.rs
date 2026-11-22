@@ -16,12 +16,48 @@ use vd_terrain::artifact::Artifact;
 /// The switch's variable: the column file's path.
 pub const FILL_ENV: &str = "VD_BENCH_FILL";
 
-/// ★ THE FILL'S SMOOTH TOP's bench switch (`VD_BENCH_FILL_SMOOTH=1`; `vd_terrain::fine::l1::AlluvialFill::smooth`): the top laid
-/// on the domain's Gaussian read of the nodes' visible surface (the filled plains' rivers followed the lattice, 2026-11-16).
+/// ★ THE FILL'S SMOOTH TOP (`vd_terrain::fine::l1::AlluvialFill::smooth`): the top laid on the domain's Gaussian read of the
+/// nodes' visible surface (the filled plains' rivers followed the lattice, 2026-11-16) — the game's with the world's own record
+/// (the world move, B256), the bench's on `VD_BENCH_FILL_SMOOTH=1`; `VD_BENCH_FILL_SMOOTH=0` a run's control.
 #[must_use]
-pub fn smooth_top() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VD_BENCH_FILL_SMOOTH").is_ok_and(|v| v.trim() == "1"))
+pub fn smooth_top(record: bool) -> bool {
+    static ENV: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| {
+        std::env::var("VD_BENCH_FILL_SMOOTH")
+            .ok()
+            .map(|v| v.trim() == "1")
+    })
+    .unwrap_or(record)
+}
+
+/// ★ EACH NODE'S ACTIVE FILL, metres, FROM THE WORLD'S OWN RECORD (the world move, ruling B256: the fill joins the move): the
+/// rule of [`thickness_from_column`] on each node's formations (`vd_terrain::structure`'s whole metres) — the run from the top
+/// down of the land's systems no belt has folded. `None` for a world without the record.
+#[must_use]
+pub fn thickness_from_record(
+    lattice: &vd_terrain::macro_lattice::MacroLattice,
+    artifact: &Artifact,
+    threads: usize,
+) -> Option<Vec<f32>> {
+    let decoded = vd_terrain::structure::Decoded::of(artifact, lattice, threads)?;
+    Some(
+        decoded
+            .columns
+            .iter()
+            .map(|c| {
+                let mut metres = 0i64;
+                for f in c.formations.iter().rev() {
+                    if (f.setting & SETTING_MASK > LAND_SETTINGS)
+                        | (f.setting & PACKAGE_FOLDED != 0)
+                    {
+                        break;
+                    }
+                    metres += i64::from(f.thick_m.max(0));
+                }
+                metres as f32
+            })
+            .collect(),
+    )
 }
 /// ★ THE HILLSLOPE BENCH'S SWITCH (ruling B253; `docs/investigation/2026-11-15/hillslope_creep_research.md`): `k` — the 16 m
 /// level reads the rate back with each link's erodibility (the double count cured); `creep` — that and the soil creep below
@@ -172,6 +208,32 @@ pub fn bedrock_of(
     (bedrock, fill, kept)
 }
 
+/// ★ THE BEDROCK AND FILL OF A WORLD: the bench's column file where the switch names one ([`bench`]), else the world's own
+/// record ([`thickness_from_record`], a generator-30 world), else none (a world without the record: today's solve). The
+/// second value: whether the bench's file gave it (a bench keys its 16 m tiles apart, [`salt`]).
+#[must_use]
+pub fn of_world(
+    lattice: &vd_terrain::macro_lattice::MacroLattice,
+    bed: &Artifact,
+    threads: usize,
+) -> (Option<(Arc<Artifact>, Arc<Vec<f32>>)>, bool) {
+    if std::env::var(FILL_ENV).is_ok() {
+        return (bench(lattice, bed), true);
+    }
+    let Some(thickness) = thickness_from_record(lattice, bed, threads.max(1)) else {
+        return (None, false);
+    };
+    let (bedrock, thickness, kept) = bedrock_of(lattice, bed, &thickness);
+    let filled = thickness.iter().filter(|&&m| m >= 1.0).count();
+    tracing::info!(
+        filled,
+        lake_nodes = kept.lake_nodes,
+        kept_dry = kept.kept_dry,
+        "THE ALLUVIAL FILL from the world's record: the 128 m tiles solved on the bedrock, the fill laid back"
+    );
+    (Some((Arc::new(bedrock), Arc::new(thickness))), false)
+}
+
 /// ★ THE BENCH'S BEDROCK AND FILL for the bedrock view `bed`, when the switch names a column of the same body; `None` (with
 /// a line saying why) otherwise.
 #[must_use]
@@ -255,5 +317,58 @@ mod tests {
         assert_eq!(thickness_from_column(&sea), Some(vec![0.0, 0.0, 60.0]));
         assert_eq!(thickness_from_column(&bytes[..10]), None);
         assert_eq!(thickness_from_column(b"COL1\0\0\0\0"), None);
+    }
+
+    /// ★ THE FILL FROM THE WORLD'S OWN RECORD (the world move, B256): the column rule on the record's formations — every
+    /// node of the moon a shelf's 100 m under a river's 30 m (fill 30 m), every third row the river's folded (fill nought);
+    /// a world without the record has none.
+    #[test]
+    fn the_record_gives_the_columns_fill() {
+        use vd_terrain::accommodation::column::{Column, Package, SETTING_RIVER, SETTING_SHELF};
+        use vd_terrain::artifact::{ARTIFACT_VERSION, Artifact, ROW_BYTES, Row};
+        let moon = vd_terrain::home::home_moon();
+        let lattice = vd_terrain::macro_lattice::MacroLattice::of(&moon).expect("a lattice");
+        let n = lattice.node_count();
+        let z16 = vec![500 * 16; n];
+        let mut column = Column::start(&z16);
+        let package = |thick: i32, setting: u8| Package {
+            thick: thick * 16,
+            age: 9,
+            first: 2,
+            setting,
+            share: 100,
+            evap: 0,
+        };
+        for k in 0..n {
+            let (_, _, j) = lattice.split(k as u32);
+            let folded = if j % 3 == 0 { PACKAGE_FOLDED } else { 0 };
+            column.base[k] = z16[k] - 130 * 16;
+            column.stack[k] = vec![
+                package(100, SETTING_SHELF),
+                package(30, SETTING_RIVER | folded),
+            ];
+        }
+        column.belt = vec![false; n];
+        column.boundary_m = vec![u32::MAX; n];
+        let mut row = Row::from_bytes([0u8; ROW_BYTES]);
+        row.z_m = 500;
+        let world = Artifact {
+            edge: lattice.edge,
+            version: ARTIFACT_VERSION,
+            sea_m: vd_terrain::artifact::DRY_M,
+            rows: vec![row; n],
+            pyramid: Vec::new(),
+            pyramid_water: Vec::new(),
+            coast: Vec::new(),
+            lakes: Vec::new(),
+            structure: Vec::new(),
+        };
+        assert_eq!(thickness_from_record(&lattice, &world, 2), None);
+        let recorded = world.with_structure(&lattice, &column, 2);
+        let fill = thickness_from_record(&lattice, &recorded, 2).expect("the record");
+        for (k, m) in fill.iter().enumerate() {
+            let (_, _, j) = lattice.split(k as u32);
+            assert_eq!(*m, if j % 3 == 0 { 0.0 } else { 30.0 }, "node {k}");
+        }
     }
 }

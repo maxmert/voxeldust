@@ -862,9 +862,30 @@ fn evaluate_one_subject(
                     e,
                     vd_core::frame::FrameError::CrossTierCrossing(_)
                 ));
+                stats.containment_verdict_refused += 1;
                 (false, f64::MAX)
             }
         };
+        // ★ THE BOARDING'S DIAGNOSIS (2026-11-22, the owner could not board a berthed hull on the moved world): how often a
+        // ship's region is asked about a subject, how often it holds it, and — one ask in five hundred — the answer itself.
+        if matches!(region.realm, RealmId::Ship(_)) {
+            stats.containment_ship_asked += 1;
+            stats.containment_ship_member += u64::from(now);
+            if stats.containment_ship_asked % 500 == 1 {
+                tracing::info!(
+                    ship = ?region.realm,
+                    entity = entity.0,
+                    member = now,
+                    was_member,
+                    signed_distance_m = sd,
+                    placement = ?book.of(region.frame).map(|p| p.origin),
+                    pose_at = %vd_core::pose::describe(pose.pos, pose.frame),
+                    reframed = ?vd_core::frame::transfer_frame(&measured, region.frame, book)
+                        .map(|p| p.pos.delta_m(vd_core::pose::LatticePos::ORIGIN, p.frame.tier())),
+                    "THE BOARDING'S DIAGNOSIS: a ship's region asked about a subject"
+                );
+            }
+        }
         // EVERY REGION'S ANSWER, AND THE PLACEMENT IT WAS MEASURED AGAINST, whenever a NON-OWNED region
         // claims this point. A wrong container is chosen somewhere on the live path and the label follows
         // the decision: an occupant in the star was measured carrying a frame of a planet it is nowhere

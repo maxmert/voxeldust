@@ -1327,7 +1327,8 @@ pub(crate) struct LadderFade {
     splat: Vec4,
     /// ★ THE GROUND MATERIALS' WORDS (the surface design §6, `ground_materials`): (x) the cost bench's reads a ground pixel
     /// (`VD_SURFACE_BENCH`, nought unless asked); (y) the bench's weight in the colour, held at nought so the picture
-    /// does not change while the GPU pays the reads; (z) the bench's parts left out (`VD_SURFACE_PARTS_OFF`); (w) unused.
+    /// does not change while the GPU pays the reads; (z) the bench's parts left out (`VD_SURFACE_PARTS_OFF`); (w) the units'
+    /// bins a formation (S4c's look prototype, `VD_UNITS_BINS`; nought: the heavier member, as S4a).
     #[uniform(100)]
     surface: Vec4,
     /// ★ THE LAYERS (`detail::DetailAtlas::layer_words`): the layers held, the paint's rock, soil and snow layers (−1: none).
@@ -1462,7 +1463,7 @@ impl LadderFade {
                 ground_materials::surface_bench_reads() as f32,
                 0.0,
                 ground_materials::surface_parts() as f32,
-                0.0,
+                ground_materials::unit_bins() as f32,
             ),
             layers: words.layers,
             kinds: words.kinds,

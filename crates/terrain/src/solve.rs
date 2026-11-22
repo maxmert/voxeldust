@@ -3302,8 +3302,8 @@ pub struct Accommodation {
     pub sink: bool,
     pub column: bool,
     /// ★ THE PLATES' BOUNDARIES BY LAW (ruling B238's G1–G3, benched by B260; `crate::land::PlateLaw::Edges`): the land
-    /// and the belts read each drift as a rotation and each point's nearest real edge with the motion there. Out in
-    /// [`Accommodation::GENERATOR_30`] until the bench and the owner's look pass.
+    /// and the belts read each drift as a rotation and each point's nearest real edge with the motion there. In
+    /// [`Accommodation::GENERATOR_30`] since the owner's look (B264).
     pub edges: bool,
     /// ★ B238's G4 and G5 too (`crate::land::PlateLaw::Shaped`, read with `edges`): each edge bent between its triple
     /// junctions, the ridge–transform staircase where it opens, the trench arc where it closes.
@@ -3336,14 +3336,14 @@ impl Accommodation {
         waves: true,
         sink: true,
         column: true,
-        edges: false,
-        shaped: false,
+        edges: true,
+        shaped: true,
     };
 }
 
-/// ★ THE LAWS THE SHIPPED SOLVE APPLIES: none until the world move flips this one word to [`Accommodation::GENERATOR_30`]
-/// with GENERATOR_VERSION 30 (the world moves once, rulings B224 and B252).
-pub const SHIPPED_ACCOMMODATION: Accommodation = Accommodation::NONE;
+/// ★ THE LAWS THE SHIPPED SOLVE APPLIES: [`Accommodation::GENERATOR_30`] with GENERATOR_VERSION 30 — THE WORLD MOVED ONCE
+/// (rulings B224, B252, B266; G1–G5 by B264).
+pub const SHIPPED_ACCOMMODATION: Accommodation = Accommodation::GENERATOR_30;
 
 /// A full solve's outputs: the state, the facies, the report, the final climate, and the stratigraphic column where it ran.
 pub struct FullSolve {

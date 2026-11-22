@@ -1595,9 +1595,9 @@ impl BodyDefinition {
     /// where the rung's cells are too coarse to carry a tread, so the kernel answers its argument
     /// unchanged and pays one multiply by zero for saying so.
     ///
-    /// ★ Under the cap-rock bench's retirement bench switch ([`set_cap_rock_retired_bench`], ruling B247 item 2 — the owner's
-    /// B202 "Retire it everywhere", not yet built in the game) the strength is nought at every rung: the column rule draws the
-    /// ground the fine solves made, with no tread pulled toward a hard bed's top at a fixed radius.
+    /// ★ THE CAP-ROCK BENCH RETIRED (the owner's B202 "Retire it everywhere", built with generator 30 by ruling B248; the
+    /// switch [`set_cap_rock_retired_bench`]): the strength is nought at every rung — the column rule draws the ground the fine
+    /// solves made, with no tread pulled toward a hard bed's top at a fixed radius (the faint horizontal lines, B247 item 2).
     #[must_use]
     pub fn terrace_at(&self, rung: u8) -> Terrace {
         Terrace {
@@ -1741,13 +1741,13 @@ impl BodyDefinition {
     }
 }
 
-/// ★ THE CAP-ROCK BENCH'S RETIREMENT, A BENCH SWITCH (ruling B247 item 2: the faint lines at every hard bed's top on the
-/// ground half's planar faces are this bench, which the column rule still pulls the drawn surface with — `vd_recipe::plan`'s
-/// `column_height_at` and `column_height_of_axes` over the fine ground; the owner ruled it retired in B202, the retirement
-/// owed with the next generator change). Set once by a bench host (the client and the shard under `VD_BENCH_CAP_ROCK_OFF`)
-/// before any chunk is built; off, every byte is today's.
+/// ★ THE CAP-ROCK BENCH'S RETIREMENT (ruling B247 item 2: the faint lines at every hard bed's top on the ground half's
+/// planar faces were this bench, which the column rule pulled the drawn surface with — `vd_recipe::plan`'s
+/// `column_height_at` and `column_height_of_axes` over the fine ground; the owner ruled it retired in B202, built with
+/// generator 30 by B248): ON by default; a bench host restores the old terrace for a "before" (`VD_BENCH_CAP_ROCK_ON=1`, the
+/// client and the shard alike) before any chunk is built.
 static CAP_ROCK_RETIRED_BENCH: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+    std::sync::atomic::AtomicBool::new(true);
 
 /// Set the cap-rock bench's retirement switch ([`CAP_ROCK_RETIRED_BENCH`]).
 pub fn set_cap_rock_retired_bench(on: bool) {

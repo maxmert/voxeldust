@@ -5253,3 +5253,51 @@ commit. What's next?"** —
 2. THE S3 + S4a LOOK GIVEN: each fine point's own rock and the rock drawn from the record stand as the drawing; S4b, S4c and S5
    follow in the plan's order.
 3. ONE LOCAL COMMIT of B263–B264 (no push).
+
+## B265 — S4b AND S4c PARKED; S5 THEN S6 (2026-11-21)
+
+Shown S4b measured (no texel anywhere lets a pixel read past its stored contacts: 0 of 22 032 pairs at the deep basin, the plain
+and the mountain; twelve times the builders' cost) and S4c's look prototype (the units at m1034's sandstone-over-shale formation,
+500 m – 2 km: 0.9 % of the pixels past 8 levels, no stripe — the slopes' soil and weathered face hide the rock's own colour), with the
+recommendation to park both — the owner: **"Agree with your recommendations"** —
+1. S4b PARKED (registered, reopens with a thin-bedded cliff that shows it); S4c's prototype stays in the code behind
+   `VD_UNITS_BINS`, OFF; the shard's per-pass unit table waits for bare cliffs (the 1 m volume).
+2. NEXT S5 (the far view: the far shares' rock the outcrop fold, the coarse texels' footprint fold), then S6 (the world move,
+   generator 30 with G1–G5).
+
+## B266 — THE WORLD MOVES NOW; THE WINDOW LOOK ON THE MOVED WORLD; THE GATE AFTER (2026-11-21)
+
+Told every generator-30 law is built (S1–S5, G1–G5 by B264), that three registered items are not in it (the last uplift pulse,
+the glacial epoch, the "uncut" bit), and the convergence gate's risk (past gates failed their first run more often than not; a
+failure moves the world a second time, ~2.5 h for the home planet), with the recommendation to move now, gate after the window
+look and hold the advance calculation until the gate passes — the owner: **"Yes please, move the world now - I'd like to have the
+window look after the world is moved."**
+1. THE WORLD MOVES NOW (S6): `SHIPPED_ACCOMMODATION = GENERATOR_30` with G1–G5, GENERATOR_VERSION 30, ARTIFACT_KEY_GENERATION 31,
+   ARTIFACT_VERSION 11, FINE_VERSION 17, L2_VERSION 11; the alluvial fill from the world's own record; the cap-rock bench retired;
+   S5's far rock. The home planet's first solve on the cluster, one planet at a time.
+2. THE OWNER'S WINDOW LOOK on the moved world, then THE CONVERGENCE GATE (414/828 passes with the chaos twins, ~9–10 h).
+3. THE ADVANCE CALCULATION (B217) waits for the gate; the pins re-recorded after it, on the owner's word.
+4. The S5 renders stop after the 10 km views; their 60 km and orbit comparisons are rendered on the moved world
+   (`VD_FAR_ROCK=0` the control until S5c).
+
+## B267 — LOOK SOON, THE ADVANCE DURING (2026-11-21)
+
+Asked for every rung of the home world ready in the window ("including weather, clouds, water"), and told that the whole
+planet's far copies (the advance calculation) take ~26–53 h while the near levels solve round the viewer in minutes (the 16 m
+level never planet-wide, B87), with the gate still owed — the owner chose **"Look soon, advance during"**:
+1. Both fine levels PRE-SOLVED round the spawn and the main stands (headless views name the tiles), the climate record, the far
+   shares, the lakes' list and the live weather checked landed; then THE OWNER'S WINDOW LOOK.
+2. THE ADVANCE CALCULATION RUNS DURING AND AFTER the look (it begins at the first view; amends B266 item 3); far views from
+   altitude show the coarser ground where it has not reached.
+3. Then the convergence gate (B266 item 2), then the advance's remainder; a failed gate moves the world again.
+
+## B268 — THE WINDOW LOOK ON THE MOVED WORLD GIVEN; COMMIT; THE PLAN PROCEEDS (2026-11-22)
+
+The owner flew the moved world in the window ("I looked great"; the high views' holes are the unsolved 128 m tiles, B125/B215 —
+the advance calculation held), read the terrain plan (the page "Terrain: What's Left": Step 1 finish the world move, Step 2 the
+clouds' cost, Step 3 the ground's look, Step 4 the rest of the terrain base, Step 5 the base freeze), and ruled: **"Sounds good.
+Can we please commit and proceed with the plan"** —
+1. ONE LOCAL COMMIT of S5a/S5b, S6 (generator 30 shipped), the boarding's diagnosis and today's tools; no push.
+2. STEP 1 NOW: THE CONVERGENCE GATE (the cluster down, one solve at a time), THEN THE ADVANCE CALCULATION ON ALL CORES (background
+   work takes every solve thread while no view wants tiles), then the fixes, the far planets' solves, the clean-ups and the
+   tests on the owner's word.

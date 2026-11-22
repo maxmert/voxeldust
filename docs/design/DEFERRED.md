@@ -12611,6 +12611,18 @@ generation alone), so a body solves once per generation on a machine, not once p
 - 🟥 **LOWERING NEEDS NO GRAVITY YET, BUT A LANDED HULL IS NOT RE-STOOD.** A hull that flew and stopped is a drive state
   away from its parked place: it stands on nothing until the next boot re-plants it at its berth. Owed with the colliders.
 
+- 🟥 **A PARKED HULL STOOD ON THE COARSE GROUND AT BOOT, NEVER LOWERED (MEASURED 2026-11-22, the owner could not board):** the
+  planet stood hull 32 on the ground it held at boot (`stub::stand`, first statement), 82 m over the 16 m ground its berth was read
+  on (`valley_hull`), and in that session never lowered it; the client drew it at the berth, so the owner walked inside a hull the
+  planet held 82 m higher and no crossing ever started (the boarding's counters: no ship asked). In the next session the fine
+  ground arrived after the first statement and the planet lowered it within 2 s (6 347 856.6 → 6 347 774.4 m); the owner logged in
+  inside it and crossed at the second try (the first dropped: the hull's shard still starting). OWED: the first statement on the
+  finest ground the realm will hold there (or a re-settle when it arrives), and the drawn placement the physical one.
+- 🟥 **PAUSED SHARDS OVERLOAD THE COORDINATOR (MEASURED 2026-11-22):** the renders' practice of pausing the far planets' first
+  solves (`front_renders/pause_watch.sh`, SIGSTOP) fills the orchestrator's and the planet's queues toward the stopped peers
+  within ~2 h (the reliable frames shed, the overload alert), and the orchestrator then never relaunched the hull the planet
+  demanded. OWED: a lawful way to hold a realm's first solve (a run control the shard itself reads), never a stopped process.
+
 ### D-TERRAIN-12 🟨 THE 16 m LEVEL IN THE GAME — built, what is still owed (rulings B95, B96, 2026-10-14)
 
 - 🟨 **BUILT, NOT RUN (2026-10-14).** The one tile machinery serves both levels (`vd_terrain::fine::level`): the 16 m solve
@@ -13673,15 +13685,37 @@ sag and foredeep. Deviations from the bench stated: the deposit's and law 4's ca
   messages and sends them within its byte pace (`TileWant::partial`); tests: the shard's 9 (the pace test rewritten: every
   tile's rows then its parts in order across ticks, no tick past the pace by more than one message), the gateway's 19.
   OWED: HR5 on the touched lines; the e2e suites on the owner's word (B74).
-- 🟥 **THE RIVER DRAWN AS DASHES** (found 2026-11-20, newland2 from 200 m on the S2 world under S3 + S4a; the owner's page): a
-  river on the flat filled plain shows as a row of short standing-water pieces with a faint tint between, where B259 drew one
-  faint continuous line. MEASURED so far: the 16 m tiles hold no water under today's outlet rule (the client reads the 128 m
-  level's water at the 16 m rungs: `FineWater::Held { level }` draws standing water, a missing level draws the narrower river's
-  share as a tint), so the dashes are 128 m cells holding a level along the river — likely the 16 m ground's ~1 m undulations
-  on S3's flatter plain dipping under a pool's spill. `examples/water_probe.rs` maps the water a client reads round a stand from
-  a world file and a player's disk cache, but the cache kept only the coarse levels of the stand's own tile (its budget): the
-  cause needs a live probe. To cure before the move (B255).
-- 🟥 the far view (S5, `docs/investigation/2026-11-20/s5_far_view_build.md`), the move (S6).
+- 🟩 **THE RIVER DRAWN AS DASHES — a delivery artifact, gone on the paced build** (found 2026-11-20, newland2 from 200 m on the S2
+  world under S3 + S4a): the water the client reads round the stand (`examples/water_probe.rs`, from a world file and an
+  unbounded disk cache of the very records the client drew) holds no standing water near the stand at any rung — the rivers
+  are continuous tints — and the same view captured again on today's build (the paced B263 delivery) draws no dash, with the
+  rock record drawn and without it: 944 of 494 328 pixels of the band differ from the first capture, the dashes alone. The
+  first capture ran on the cluster with B263's delivery fault.
+- 🟦 **S4b — REGISTERED, NOT BUILT (2026-11-20, measured):** the finer structure grid next to the eye would draw the same
+  rocks: no neighbouring texels' ground steps past the stored contacts anywhere measured (0 of 22 032 pairs at the deep basin,
+  newland2 and m1034, rungs 0 and 2), at 12× the builders' cost (`examples/structure_price.rs`; the S4 plan §6). Reopens with a
+  thin-bedded cliff that shows it.
+- 🟦 **S4c — THE UNITS' LOOK PROTOTYPE BUILT, OFF, PARKED (2026-11-21, measured):** each band carries its age
+  (`structure::Bands::ages`; the top formation's own top now a contact, so the band at the ground is bracketed — no rock pick
+  changes, the outcrop tests unchanged), the client packs the three bracketed bands' ages in the structure word's spare bits
+  (`outcrop::pack_bands`), the shaders' `record_rock` picks a unit by a binned Bernoulli walk keyed by the age when
+  `VD_UNITS_BINS` is set (a stand-in count in place of the shard's per-pass table; over the record's top the top formation's
+  units continue). MEASURED at m1034 (a sandstone-over-shale formation everywhere, 500 m – 2 km, 512 bins ≈ 1–2 m units):
+  0.9 % of the frame's pixels change past 8 levels, 4 past 24 — the slopes' soil and weathered face hide the rock's own
+  colour; no stripe. PARKED with the per-pass table (~0.8 KB) until bare cliffs exist to show beds (the 1 m volume); the
+  owner's page recommends it.
+- 🟨 **S5a + S5b BUILT, RENDERS OWED (2026-11-21; `docs/investigation/2026-11-20/s5_far_view_build.md` §5):** the far shares'
+  rock planes (FAR_SHARES_VERSION 2: each land node's rock by the record's outcrop over its own ground, 8 × 8 samples; the
+  shard's fold 38.5 s on 9 threads, the record 3.34 → 3.51 MB coded), the client's far cells on them; the coarse texels on the
+  pyramid's ground unwritten and every node's drawn rock its outcrop (rungs 10–12: 35–99 % → 1.8–3.6 % off the footprint).
+  OWED: the renders, the login's builder cost; S5c (the province planes retire) with S6. `VD_FAR_ROCK=0` the run control.
+- 🟨 **S6, THE WORLD MOVE, BUILT AND SOLVING (2026-11-21, ruling B266; `docs/investigation/2026-11-21/s6_world_move_build.md`):**
+  `SHIPPED_ACCOMMODATION = GENERATOR_30` with G1–G5, GENERATOR_VERSION 30, ARTIFACT_KEY_GENERATION 31, ARTIFACT_VERSION 11,
+  FINE_VERSION 17, L2_VERSION 11; THE SHARD'S SOLVE NOW STORES THE ROCK RECORD with its world (`artifact_worker::run_solve_on`:
+  the shipped solve had dropped the column — the moved world would have held no record); the fill from the record
+  (`lowland_fill::of_world`); the cap-rock bench retired by default (`VD_BENCH_CAP_ROCK_ON=1` the before). OWED: the owner's
+  window look, the convergence gate after it, the pins and the golden tables (the cell and mesh tables move at rungs 0–4), S4d
+  and S5c, the desert world's and the far planets' first solves (one at a time), `store_prune`, then the advance calculation.
 - 🟥 **HR5** for the new modules (B74).
 
 ### D-TERRAIN-22 🟨 B238's PLATE BOUNDARIES BY LAW ON THE BENCH (ruling B260, 2026-11-18)

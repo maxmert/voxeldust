@@ -69,6 +69,19 @@ pub(crate) fn surface_parts() -> u32 {
         }
 }
 
+/// ★ THE UNITS' LOOK PROTOTYPE (S4c, before the shard's per-age table): `VD_UNITS_BINS=n` cuts each bracketed formation's own
+/// time coordinate into `n` bins whose edges are unit tops with even odds (a binned Bernoulli process: units of two bins at the
+/// mean, the design §4.1 step 5); nought (the default) draws the band's heavier member, as S4a.
+pub(crate) fn unit_bins() -> u32 {
+    static BINS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        std::env::var("VD_UNITS_BINS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    *BINS
+}
+
 /// The cost bench's reads a ground pixel, read once.
 pub(crate) fn surface_bench_reads() -> u32 {
     static READS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {

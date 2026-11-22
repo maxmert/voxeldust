@@ -55,8 +55,10 @@ pub const RAW_FORM: u8 = 1;
 /// nought, so mud). 15 (the owner: squared shores — sheets of water on the plain): a delta's top and the shoreface band
 /// stand at their river's bankfull stage over the lake's level, never a flat at the level itself. 16 (rulings B194, B202):
 /// EACH POINT ERODES AS ITS OWN BED — the rock of the generator's bed at its height, of its node's province, its
-/// erodibility `(T_shale / T)²` in the rounds and the exact pass (`refine::BedLaw::erodibility_at`).
-pub const FINE_VERSION: u32 = 16;
+/// erodibility `(T_shale / T)²` in the rounds and the exact pass (`refine::BedLaw::erodibility_at`). 17 (the world move, ruling
+/// B266): each point's rock from the world's rock record by the outcrop rule (S3, `fine::rock`), and the alluvial fill from the
+/// record laid back over the bedrock (B256, `vd_bins::lowland_fill::of_world`).
+pub const FINE_VERSION: u32 = 17;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.
@@ -73,8 +75,8 @@ pub const FINE_VERSION: u32 = 16;
 /// 10 (rulings B207–B211): THE ROCK LAW — each link held at its rock family's failure-cycle slope `(3β_c + φ)/4` for its
 /// hillslope (Culmann on the family's Earth envelope) and every point under the family's envelope between any two points
 /// (HyLands' certain-failure boundary, `refine::rock_envelope`, once on the settled ground): crags in strong rock, weak rock
-/// gentle.
-pub const L2_VERSION: u32 = 10;
+/// gentle. 11 (the world move, ruling B266): each 16 m point's rock from the world's rock record (S3).
+pub const L2_VERSION: u32 = 11;
 
 /// ★ THE INPUT WORD of a stored tile of `level`: the 128 m level's is [`input_word`]; the 16 m level folds its own
 /// version and number in after it (a 16 m tile reads the finished 128 m ground, so it changes with it).

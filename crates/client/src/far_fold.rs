@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use vd_seed::bend::Face;
 use vd_terrain::chunk::CHUNK_EDGE;
 use vd_terrain::far_shares::{
-    COVER, COVER_KINDS, Cell, EXPOSURE, FarShares, LAND, PLANTS, PROVINCE, PROVINCES,
+    COVER, COVER_KINDS, Cell, EXPOSURE, FarShares, LAND, PLANTS, PROVINCE, PROVINCES, ROCK,
 };
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_terrain::strata::Province;
@@ -35,6 +35,17 @@ pub const FOLD_MIN_SPAN: f64 = 3.0;
 /// ★ THE FAR SHARES' RUN CONTROL: `VD_FAR_SHARES=0` draws the far texels from their nodes alone, as before the shares
 /// shipped — a bench's control for the pictures' "before" (never the product's).
 const FAR_SHARES_ENV: &str = "VD_FAR_SHARES";
+
+/// ★ THE ROCK PLANES' RUN CONTROL (S5): `VD_FAR_ROCK=0` draws a far cell's rock by its provinces' rocks as before S5 — a
+/// bench's control for the pictures' "before" (never the product's).
+const FAR_ROCK_ENV: &str = "VD_FAR_ROCK";
+
+/// Whether a far cell's rock is its rock planes (the default), else its provinces' rocks ([`FAR_ROCK_ENV`]).
+#[must_use]
+pub fn far_rock_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var(FAR_ROCK_ENV).is_ok_and(|v| v.trim() == "0"))
+}
 
 /// Whether the far texels read the far shares (the default), else their nodes alone ([`FAR_SHARES_ENV`]).
 #[must_use]
@@ -119,6 +130,20 @@ impl Far<'_> {
         if provinces <= 0.0 {
             return;
         }
+        // ★ THE CELL'S ROCK (S5): the mean of its land nodes' rock as the record's outcrop names it under each node's own
+        // ground — the rock the near drawing reads pixel by pixel; the province's rocks only where the cell carries none.
+        let mut rock = [0.0; ROCK_MATERIALS];
+        for (r, v) in rock.iter_mut().zip(&cell[ROCK..ROCK + ROCK_MATERIALS]) {
+            *r = s(*v);
+        }
+        let rocks: f64 = if far_rock_on() {
+            rock.iter().sum()
+        } else {
+            0.0
+        };
+        for r in &mut rock {
+            *r /= rocks.max(f64::MIN_POSITIVE);
+        }
         for p in 0..PROVINCES {
             let share = s(cell[PROVINCE + p]) / provinces;
             if share <= 0.0 {
@@ -126,7 +151,7 @@ impl Far<'_> {
             }
             let draw = |plant: f64, form: usize| NodeDraw::Land {
                 exposure: s(cell[EXPOSURE]),
-                rock: self.rocks[p],
+                rock: if rocks > 0.0 { rock } else { self.rocks[p] },
                 cover,
                 plant,
                 form: form as u8,

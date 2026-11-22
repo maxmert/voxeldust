@@ -56,3 +56,13 @@ of height; the seam stand's formations are 22 a point, 42 % under 2 m].
 | S4b | the finer grid next to the eye (the detail atlas's own size), priced | pairs at 2 m and 120 m |
 | S4c | the units (the head's per-age median, the hash in both hosts) | renders; G-OUTCROP-AGREE (the share of pixels whose drawn rock differs from the CPU's at the pixel's ground, ESTIMATE under 0.1 %, at contacts only) |
 | S4d | the retirements: `BedTable`, `bed_slot`, the province word, `sediment_m`, `TexelWords`' bed provinces — with S6's version flip | the suite on the owner's word (B74, B177) |
+
+## 6. S4b measured (2026-11-20): not needed on today's world
+
+`examples/structure_price.rs` on the S2 world's record (the rows' field, 36 pieces round each place): the structure map costs
+5.6–12.6 µs a texel (1.8–4.1 ms a piece at 18 × 18; 23–52 ms at 64 × 64, the deep basin the dearest). Every texel holds two real
+contacts under its ground and none over it (the ground is its column's top), and NO pair of neighbouring texels has its ground
+step past the texel's stored contacts — 0 of 22 032 pairs at the dry basin's deepest tile (3, 12, 2), at newland2 and at m1034,
+at rungs 0 and 2: the formations under the ground are thicker than a texel's step on the slopes there. A finer grid would draw
+the same rocks at twelve times the builders' cost. S4b is REGISTERED, not built: it reopens if a view shows a pixel reading past
+its texel's window (a thin-bedded cliff), with this bench as its measure.

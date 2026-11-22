@@ -833,7 +833,45 @@ fn record_rock(t: vec2<i32>, page: u32, h: f32) -> RecordRock {
     let band = u32(c.x < h) + u32(c.y < h) + u32(c.z < h) + u32(c.w < h);
     let word = select(select(k.z, k.y, band < 4u), k.x, band < 2u);
     let w = (word >> (16u * (band % 2u))) & 0xffffu;
-    return RecordRock(i32(w & 31u), i32((w >> 5u) & 31u), f32((w >> 10u) & 63u) / 63.0, true);
+    var split = f32((w >> 10u) & 63u) / 63.0;
+    // ★ THE UNITS (S4c's look prototype; `ground_materials::unit_bins`): a bracketed band's own time coordinate cut into
+    // `fade.surface.w` bins whose edges are unit tops with even odds, keyed by the band's age (`pack_bands`' fourth word); the
+    // unit's rock is the coarse member where its own draw falls under the share, the fine member otherwise.
+    let bins = u32(fade.surface.w);
+    if bins > 0u && band >= 1u && band <= 3u {
+        let age = (k.w >> (9u * (band - 1u))) & 511u;
+        var lower = c[band - 1u];
+        var upper = c[band];
+        // Over the record's top (the drawn ground's hills over the column): still the top formation, its units continuing
+        // upward at its own spacing — the time coordinate past one, read on the formation under the top contact.
+        if upper > 1.0e8 && band >= 2u {
+            upper = c[band - 1u];
+            lower = c[band - 2u];
+        }
+        if age > 0u && upper > lower && upper < 1.0e8 && lower > -1.0e8 {
+            let f = max((h - lower) / (upper - lower), 0.0);
+            var bin = u32(f * f32(bins));
+            for (var i = 0u; i < 16u; i = i + 1u) {
+                if bin == 0u || (unit_key(age, bin, 1u) & 1u) == 1u {
+                    break;
+                }
+                bin = bin - 1u;
+            }
+            let draw = f32(unit_key(age, bin, 2u) >> 8u) / 16777216.0;
+            split = select(0.0, 1.0, draw < split);
+        }
+    }
+    return RecordRock(i32(w & 31u), i32((w >> 5u) & 31u), split, true);
+}
+// The units' hash (PCG's output function over a 32-bit state) and a unit's key: its age, its bin and a salt (1: the boundary
+// odds, 2: the rock's draw).
+fn unit_hash(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+fn unit_key(age: u32, bin: u32, salt: u32) -> u32 {
+    return unit_hash(unit_hash((age * 2654435769u) ^ salt) ^ bin);
 }
 fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
