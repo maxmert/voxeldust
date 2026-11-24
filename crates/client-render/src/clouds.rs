@@ -76,6 +76,12 @@ static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
 });
 /// ★ The switch that restores the clouds' short march toward the sun (ruling B270: off by default).
 pub const SUN_MARCH_ENV: &str = "VD_CLOUDS_SUN_MARCH";
+/// ★ THE CHECKERBOARD (Step 2, rulings B271–B272; ON BY DEFAULT, the owner on the pairs: "Perfect"): one texel of every 2 × 2
+/// block marched a frame, in turn, and the resolve carries the other three from the clouds' history — under a full deck at the
+/// 2 km pose the clouds ~39 → ~12 ms. `VD_CLOUDS_CHECKER=0` marches every texel every frame again.
+pub const CHECKER_ENV: &str = "VD_CLOUDS_CHECKER";
+static CLOUDS_CHECKER: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| !std::env::var(CHECKER_ENV).is_ok_and(|v| v.trim() == "0"));
 /// The bench's `VD_CLOUDS_NO_HISTORY=1`: the resolve takes each frame's march alone (its probe views as marched).
 static CLOUDS_NO_HISTORY: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_NO_HISTORY").is_ok_and(|v| v == "1"));
@@ -106,6 +112,9 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     // before the shadow map again (~13 ms under a full cumulus deck at the 2 km pose).
     if std::env::var(SUN_MARCH_ENV).is_ok_and(|v| v.trim() == "1") {
         defs.push("SUN_MARCH".into());
+    }
+    if *CLOUDS_CHECKER {
+        defs.push("CHECKER".into());
     }
     // ★ THE MARCH'S COST BY ITS PARTS (2026-10-31, the owner in the window: "movement is still very discrete" — 10–12 fps,
     // the march 20 ms of 57 at a quarter of the window's pixels): `VD_CLOUDS_COST=ground,onedraw,nodetail,gapjump,sunone,step15` drops or trims a part
@@ -1016,6 +1025,8 @@ struct CloudsUniform {
 struct ResolveUniform {
     has_history: u32,
     temporal_alpha: f32,
+    /// ★ The checkerboard's texel of every 2 × 2 block marched this frame (0–3; ruling B271), 4 with no checkerboard.
+    phase: u32,
 }
 
 /// takram's `temporalAlpha`: the share of this frame's march in the resolve's blend.
@@ -3052,11 +3063,16 @@ fn prepare_clouds(
             && frame.last_from_now.is_some();
         resolve.set(ResolveUniform {
             has_history: u32::from(continues),
+            // ★ Under the checkerboard a texel takes a fresh march every fourth frame, blended by the share four frames of
+            // the plain resolve would have given it (`1 − (1 − α)⁴`, 0.34): the same time a texel's history takes to follow.
             temporal_alpha: if *CLOUDS_NO_HISTORY {
                 1.0
+            } else if *CLOUDS_CHECKER {
+                1.0 - (1.0 - TEMPORAL_ALPHA).powi(4)
             } else {
                 TEMPORAL_ALPHA
             },
+            phase: if *CLOUDS_CHECKER { count % 4 } else { 4 },
         });
         resolve.write_buffer(&device, &queue);
         *last_size = size;
@@ -3849,9 +3865,19 @@ fn clouds_pass(
                 lights_offset.offset,
             ],
         );
+        // ★ Under the checkerboard (ruling B271) one thread a 2 × 2 block, each on the block's texel of this frame's turn — a
+        // quarter of the threads, every one marching (a full grid's three idle lanes of four held each group to its slowest).
+        let texels = if *CLOUDS_CHECKER {
+            UVec2::new(
+                clouds_view.size.x.div_ceil(2),
+                clouds_view.size.y.div_ceil(2),
+            )
+        } else {
+            clouds_view.size
+        };
         pass.dispatch_workgroups(
-            clouds_view.size.x.div_ceil(MARCH_GROUP),
-            clouds_view.size.y.div_ceil(MARCH_GROUP),
+            texels.x.div_ceil(MARCH_GROUP),
+            texels.y.div_ceil(MARCH_GROUP),
             1,
         );
         span.end(&mut pass);

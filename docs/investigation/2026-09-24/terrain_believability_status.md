@@ -5119,4 +5119,28 @@ REFUTED by the owner ("I think you appeared inside the hull"): account 1000's po
 frame `ShipLocal`); the planet's own realm draws a deep blue sky (`newland1_200m_sky_planet`). NOT A DEFECT (the owner: "the hull
 is half transparent, so all ok"): the mauve is the sky through the hull's tinted shell. The "on foot" cost pairs above were taken
 inside the hull (the clouds drawn the same).
+STEP 2 FINISHED (B271): THE CHECKERBOARD built behind `VD_CLOUDS_CHECKER=1` (off by default until the owner's look): one texel
+of every 2 × 2 block marched a frame in turn, the march LAUNCHED ON A QUARTER GRID (one thread a block: the full grid's idle lanes
+held each group to its slowest — that first build saved ~4 ms), the resolve reading only this frame's marched texels (the motion
+from the 3 × 3's, the clip box from the 5 × 5's) and blending a marched texel by `1 − 0.9⁴` (0.34). MEASURED under the held deck at
+m1032's 2 km pose (`cost_q9.sh`, alternated; one inflated run discarded): the default 54.7 / 55.6 ms on the GPU, 68.7 / 67.0 wall;
+the checkerboard 28.1 / 28.8 ms, 38.5 / 33.0 wall — the clouds ~39 → ~12 ms. Its still picture 0.90–0.92 levels from the default,
+its own two runs 1.04 apart against the default's 0.51 (a little more grain); the cloud edges clean in a 1.5 rad/s turn
+(`pairs_g30far/checker_turn06_default_left.mp4`, `checker_turn15_default_left.mp4`, `checker_still_crop.png`). THE INFLATED
+READINGS (a third of all runs: the prepass and the main stamp swell, the wall time with them) strike any client; every number
+above is a pair of runs.
+STEP 3 BEGUN (B272 the checkerboard on by default; B273 the textures from the owner's NatureManufacture packs, no full test
+sets): THE LOOK STANDS by the law (`examples/look_stands.rs`: the far shares' widest all-land cell of each plant form, 500 km
+apart; `front_renders/look_stands.txt`, `look_poses.py`, `labels_look.txt`): conifer ×2, broad-leaved ×2, grass ×2, scrub ×2,
+tundra ×2, desert ×1 (its best cell 7/255: the planet ~2 % desert), no all-land cell with lying snow (the crags stand in).
+THE PACKS INVENTORIED (`scratch_2026-11/nm_inventory/`): 58 terrain layers — litters, needles, mosses, heather, grasses, soils,
+17 sands, clay and sand cliffs, algae — and NO snow, glacier ice, basalt, granite, limestone, salt or lichen (named to the owner
+to buy; CC0/CGAxis stand-ins in the library meanwhile). THE IMPORT: nine layers extracted (`nm/layers/`), each split into the
+importer's five maps and tiled 2 × 2 to 4096 px (`nm/scans/`, the source `nm` in `vd-surface-import`); BUILT30 = built29's 53
+layers less its two CC0 mosses plus the packs' two broad-leaf litters, two needle litters, two mosses (`plant_wet`) and the
+heather (`plant_tundra`), with the heights' distributions. THE PAIRS on foot (`look_pairs.sh`, built29 against built30, six
+stands): the moss and the heather change a little; THE LITTERS DRAW NOTHING YET — the floor's kinds take a share only under
+the bench's floor switch (`substance.rs`: `plants` none by default, so `floor` nought), the floor's litter law (B230) owed.
+broadleaf2's capture was the night side (the star −21.5°). NEXT: the floor's litter law (Olson's steady state on the climate's
+litterfall and decay), then the snow's holding law (SnowSlide on the climate bucket's snow), then the moss under conifers.
 

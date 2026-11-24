@@ -701,14 +701,28 @@ fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
+// ★ THE CHECKERBOARD (Step 2, rulings B271–B272, on by default; `VD_CLOUDS_CHECKER=0` off, the shader's `CHECKER`): each frame one texel of every
+// 2 × 2 block is marched, in turn by the frame's count; the resolve (`clouds_resolve.wesl`) carries the other three from the
+// clouds' history. Its texel test is the resolve's own.
+fn checker_marched(texel: vec2<u32>, frame: u32) -> bool {
+    let phase = frame % 4u;
+    return (texel.x & 1u) == (phase & 1u) && (texel.y & 1u) == (phase >> 1u);
+}
+
 @compute @workgroup_size(8, 8, 1)
-fn march(@builtin(global_invocation_id) id: vec3<u32>) {
+fn march(@builtin(global_invocation_id) thread: vec3<u32>) {
     let size = textureDimensions(march_out);
-    if any(id.xy >= size) {
+    // The texel this thread marches: its own, or under the checkerboard its 2 × 2 block's of this frame's turn (the dispatch a
+    // quarter of the grid's threads, so no group waits on idle lanes; `checker_marched` names the same texel).
+    @if(!CHECKER)
+    let texel = thread.xy;
+    @if(CHECKER)
+    let texel = thread.xy * 2u + vec2<u32>((clouds.frame % 4u) & 1u, (clouds.frame % 4u) >> 1u);
+    if any(texel >= size) {
         return;
     }
     march_pixel_rad = clouds.pixel_rad;
-    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    let uv = (vec2<f32>(texel) + 0.5) / vec2<f32>(size);
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let at = clouds.view_from_clip * vec4<f32>(ndc, 1.0, 1.0);
     let ray_direction = normalize((clouds.world_from_view * vec4<f32>(normalize(at.xyz / at.w), 0.0)).xyz);
@@ -778,24 +792,24 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
                 tint = vec4<f32>(0.0, 0.0, 1.0, 0.0);
             }
         }
-        textureStore(march_out, id.xy, tint);
-        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        textureStore(march_out, texel, tint);
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
         return;
     }
     if any(near_far < vec2<f32>(0.0)) || near_far.y < near_far.x {
-        textureStore(march_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
-        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, motion(uv, ray_direction, scene_distance), 0.0));
+        textureStore(march_out, texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, motion(uv, ray_direction, scene_distance), 0.0));
         return;
     }
     // The bench's view 10 draws no cloud; the ground keeps their shadows (the shadow map is marched apart).
     if clouds.debug == 10u {
-        textureStore(march_out, id.xy, vec4<f32>(0.0, 0.0, 0.0, 1.0));
-        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        textureStore(march_out, texel, vec4<f32>(0.0, 0.0, 0.0, 1.0));
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
         return;
     }
     let ray_origin = near_far.x * ray_direction + camera;
     let mip_level = ray_mip_level(near_far.x, camera_height);
-    let jitter = interleaved_gradient_noise(vec2<f32>(id.xy) + 5.588238 * f32(clouds.frame % 64u));
+    let jitter = interleaved_gradient_noise(vec2<f32>(texel) + 5.588238 * f32(clouds.frame % 64u));
     // (The bench's view 9 draws the near march alone.)
     let far = select(shape_far_weight(near_far.x * march_pixel_rad), 0.0, clouds.debug == 9u);
     let marched = march_both(ray_origin, ray_direction, near_far, cos_theta, jitter, mip_level, far);
@@ -804,8 +818,8 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     // (The bench's view 14, Step 2's measure: red the steps in a layer that found no cloud, green the steps lit in a cloud,
     // blue the steps across gaps — each over 64, opaque.)
     if clouds.debug == 14u {
-        textureStore(march_out, id.xy, vec4<f32>(marched.counts.yzx / 64.0, 0.0));
-        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        textureStore(march_out, texel, vec4<f32>(marched.counts.yzx / 64.0, 0.0));
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
         return;
     }
     // (The probe views 1–8; from 9 the views draw the clouds.)
@@ -825,12 +839,12 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
         // (View 6: red the first cloud's distance, green the ray's end, both over 400 km.)
         if clouds.debug == 6u {
             let front = select(0.0, (near_far.x + marched.front_depth) / 4.0e5, marched.front_depth >= 0.0);
-            textureStore(march_out, id.xy, vec4<f32>(front, near_far.y / 4.0e5, 0.0, 0.0));
-            textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+            textureStore(march_out, texel, vec4<f32>(front, near_far.y / 4.0e5, 0.0, 0.0));
+            textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
             return;
         }
-        textureStore(march_out, id.xy, vec4<f32>(vec3<f32>(v), 0.0));
-        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        textureStore(march_out, texel, vec4<f32>(vec3<f32>(v), 0.0));
+        textureStore(motion_out, texel, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
         return;
     }
     if marched.front_depth >= 0.0 {
@@ -843,8 +857,8 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
         color = vec4<f32>(color.rgb * air.transmittance + air.inscattering * color.a, color.a);
     }
     // Premultiplied: the composite lays the picture under by one less the alpha.
-    textureStore(march_out, id.xy, vec4<f32>(color.rgb * view.exposure, 1.0 - color.a));
-    textureStore(motion_out, id.xy, vec4<f32>(front_depth, motion(uv, ray_direction, front_depth), 0.0));
+    textureStore(march_out, texel, vec4<f32>(color.rgb * view.exposure, 1.0 - color.a));
+    textureStore(motion_out, texel, vec4<f32>(front_depth, motion(uv, ray_direction, front_depth), 0.0));
 }
 
 // ★ THE CLOUDS IN THE SKY'S LIGHT (ruling B157): the air's sky-light cube (the engine filters it into the ground's and the

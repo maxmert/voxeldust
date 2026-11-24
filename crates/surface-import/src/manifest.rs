@@ -18,7 +18,7 @@ pub struct Manifest {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Material {
     pub kind: String,
-    /// `polyhaven`, `ambientcg` or `cgaxis` (the id: the zip's file stem, e.g. `black_beach_sand_60_86`).
+    /// `polyhaven`, `ambientcg`, `cgaxis` or `nm` (the id: the zip's file stem, e.g. `black_beach_sand_60_86`).
     pub source: String,
     pub id: String,
     /// The scan's real size along a side, metres.
@@ -142,6 +142,21 @@ fn maps(library: &Path, m: &Material) -> Result<Maps, String> {
                 rough: f("roughness"),
                 occlusion: f("ao"),
                 height: d.join(format!("{}_height.tif", m.id)),
+                exr: false,
+            })
+        }
+        // ★ NATUREMANUFACTURE (the owner's packs, outside git; ruling B273): each terrain layer split into the five maps
+        // (`nm/scans/<id>/`, 8-bit PNGs and a 16-bit PNG height) by the scratch converter from the pack's colour, normal and
+        // Unity terrain mask, tiled 2 × 2 to the library's side.
+        "nm" => {
+            let d = library.join("nm/scans").join(&m.id);
+            let f = |map: &str| d.join(format!("{}_{map}.png", m.id));
+            Ok(Maps {
+                colour: f("basecolor_diffuse"),
+                normal: f("normal_opengl"),
+                rough: f("roughness"),
+                occlusion: f("ao"),
+                height: f("height"),
                 exr: false,
             })
         }

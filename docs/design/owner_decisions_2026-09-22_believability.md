@@ -5338,3 +5338,26 @@ the 2 step please and report to me. Then we will switch to 3d"** —
    clouds' own history), measured on the quiet machine with the clouds held, still pairs and fast-flight recordings, then the
    report.
 3. THEN STEP 3 (the ground's look).
+
+## B272 — THE CLOUDS' CHECKERBOARD ON BY DEFAULT; STEP 2 CLOSES (2026-11-24)
+
+Step 2's report (the checkerboard, a quarter grid launched, the clouds under a full deck at the 2 km pose ~39 → ~12 ms, the frame
+~55 → ~28.5 ms; the still picture 0.9 levels from the default with a little more grain, the cloud edges clean in 0.6 and 1.5 rad/s
+turns; a clear sky ~32 → ~16 ms by the exact cut before it; B270's sun march off). Asked whether to make it the default with
+`VD_CLOUDS_CHECKER=0` the off switch, the owner: **"Perfect. What do we have for step 3 now?"** —
+1. THE CHECKERBOARD ON BY DEFAULT; `VD_CLOUDS_CHECKER=0` restores the full march.
+2. STEP 2 CLOSES; the fast flight through the clouds judged in the window when the owner next flies.
+3. STEP 3 NEXT (the ground's look).
+
+## B273 — STEP 3 AT SPEED: THE TEXTURES FROM THE NATUREMANUFACTURE PACKS; NO FULL TEST SETS (2026-11-24)
+
+Shown Step 3's state (the litter's import unfinished, the snow's holding law registered, moss tier 1 researched, the rock
+textures on the buy list, no plant or rock models drawn yet, the stands to re-pick on the moved world), the owner ruled: **"You
+can take all required textures from the NatureManufacture packs. If something else missing, you can let me know, we will buy.
+Please proceed with the plan. I'm interested in super fast progression now, so please don't run full set of tests for now. The
+quality and ground rules should not be broken though"** —
+1. THE TEXTURES FROM THE OWNER'S NATUREMANUFACTURE PACKS (archive, outside git) wherever they hold the kind; a gap is named to
+   the owner to buy (amends B178 Q7's buy list).
+2. STEP 3 PROCEEDS IN THE PLAN'S ORDER, AT SPEED: no full test set, suite, gate or coverage run (B74 stands); targeted tests by
+   name only.
+3. THE QUALITY AND THE GROUND RULES UNBROKEN (renders judge; laws, no caps, no seams).

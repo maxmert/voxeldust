@@ -1126,6 +1126,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     it; the first exact cut (no coverage, no cloud) halves a clear sky.
     ★ B271 (2026-11-24, "Commit. Then finish the 2 step please and report to me. Then we will switch to 3d"): one local commit; STEP 2
     FINISHED with the 2 × 2 checkerboard behind a switch (still pairs, fast flights, the report); then STEP 3.
+    ★ B272 (2026-11-24, "Perfect"): THE CLOUDS' CHECKERBOARD ON BY DEFAULT (`VD_CLOUDS_CHECKER=0` off; a deck's clouds ~39 → ~12 ms at
+    the 2 km pose); STEP 2 CLOSES; STEP 3 NEXT.
+    ★ B273 (2026-11-24, "take all required textures from the NatureManufacture packs … super fast progression … don't run full set
+    of tests … quality and ground rules should not be broken"): STEP 3 AT SPEED, the textures from the owner's NatureManufacture
+    packs (gaps named to buy), targeted tests only, the laws and the look unbroken.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
