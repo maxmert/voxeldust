@@ -992,6 +992,166 @@ fn game_solve(planet: u64, out: &Path, cores: usize, edges: bool, shaped: bool) 
     println!("  → {}", world.display());
 }
 
+/// ★ THE CONVERGENCE GATE ON THE GAME'S OWN SOLVE (rulings B39, B47, B56, B65; B266/B268, the world move's gate): `gate
+/// PLANET CASE OUT_DIR CORES` solves the planet with the SHIPPED laws (`solve::SHIPPED_ACCOMMODATION`, generator 30 with G1–G5)
+/// on one of four axes — `n` the solve's own (`Schedule::standard`), `2n` every pass length halved (about twice the passes),
+/// and each one's CHAOS TWIN (`-twin`: the last pass 4 % longer, a change of the discretisation at one resolution, B56) —
+/// and writes its readings to `OUT_DIR/CASE.txt`: the land's share, the four relief classes, the land over 1 km and the land's
+/// mean height (all land, and away from closed basins), the closed basins' share, and each plate's land away from closed
+/// basins (its share of that land and its mean height; the old plains' reading of B65, without the copy's cause split).
+fn gate_case(planet: u64, case: &str, out: &Path, cores: usize) {
+    use vd_bins::stands::{read_land, relief_readings};
+    use vd_terrain::solve::{
+        FACIES_SEA, SHIPPED_ACCOMMODATION, Schedule, Z_STEPS_PER_M, solve_full_with_on,
+    };
+    std::fs::create_dir_all(out).expect("the output folder");
+    let (body, charter) = find(planet);
+    let words = vd_bins::solve_words_of(&charter);
+    let standard = Schedule::standard(words.age_yr);
+    let (fineness, twin) = match case {
+        "n" => (1, false),
+        "n-twin" => (1, true),
+        "2n" => (2, false),
+        "2n-twin" => (2, true),
+        other => panic!("a gate case is n, n-twin, 2n or 2n-twin, not {other}"),
+    };
+    let t_min = standard.t_min_yr / fineness;
+    let schedule = Schedule {
+        t_min_yr: if twin { t_min + t_min / 25 } else { t_min },
+        t_max_yr: standard.t_max_yr / fineness,
+        ..standard
+    };
+    let passes = schedule.times().len() - 1;
+    eprintln!(
+        "gate case {case}: {passes} passes, the last {} yr, the longest {} yr",
+        schedule.t_min_yr, schedule.t_max_yr
+    );
+    let clock = std::time::Instant::now();
+    let solved = solve_full_with_on(
+        &body,
+        &words,
+        schedule,
+        vd_terrain::par::Cores(cores),
+        SHIPPED_ACCOMMODATION,
+    )
+    .expect("the planet solves");
+    let secs = clock.elapsed().as_secs_f64();
+    let lattice = vd_terrain::macro_lattice::MacroLattice::of(&body).expect("a lattice");
+    let state = &solved.state;
+    let metres = |z: i32| (f64::from(z) / f64::from(Z_STEPS_PER_M)).round() as i32;
+    let sea_m = metres(state.sea_z);
+    let over: Vec<i32> = state.z.iter().map(|&z| metres(z) - sea_m).collect();
+    let land: Vec<bool> = solved.facies.iter().map(|&f| f & FACIES_SEA == 0).collect();
+    let area: Vec<u64> = (0..lattice.node_count() as u32)
+        .map(|v| lattice.area_m2(v))
+        .collect();
+    let readings = relief_readings(&lattice, &over, &land);
+    let away = |v: u32| readings[v as usize].as_ref().is_some_and(|r| r.lo_m > 0);
+    let all_r = read_land(&lattice, &area, &over, &land, &readings, &|_| true, false);
+    let away_r = read_land(&lattice, &area, &over, &land, &readings, &away, false);
+    let mut lines = vec![format!("passes {passes}"), format!("seconds {secs:.0}")];
+    for (tag, r) in [("all", &all_r), ("away", &away_r)] {
+        lines.push(format!("{tag}.land_pct {:.4}", r.land_pct));
+        for (k, name) in ["plains", "tablelands", "hills", "mountains"]
+            .iter()
+            .enumerate()
+        {
+            lines.push(format!("{tag}.{name}_pct {:.4}", r.class_pct[k]));
+        }
+        lines.push(format!("{tag}.high_pct {:.4}", r.high_pct));
+        lines.push(format!("{tag}.mean_m {:.2}", r.land_mean_m));
+    }
+    lines.push(format!("all.basin_pct {:.4}", all_r.basin_pct));
+    // Each plate's land away from closed basins: the partition the solve itself read (the shipped plate law).
+    let plate_law = vd_terrain::land::PlateLaw::Shaped;
+    let land0 = vd_terrain::land::initial_land_by(
+        &body,
+        &lattice,
+        &words.land(),
+        vd_terrain::par::Cores(cores),
+        None,
+        plate_law,
+    );
+    let plates = land0.plates.len();
+    let (mut sum_a, mut sum_h) = (vec![0.0f64; plates], vec![0.0f64; plates]);
+    let mut total = 0.0;
+    for v in 0..lattice.node_count() {
+        if land[v] && away(v as u32) {
+            let p = usize::from(land0.plate[v]).min(plates - 1);
+            let a = area[v] as f64;
+            sum_a[p] += a;
+            sum_h[p] += a * f64::from(over[v]);
+            total += a;
+        }
+    }
+    for p in 0..plates {
+        if sum_a[p] > 0.01 * total {
+            lines.push(format!(
+                "plate{p:02}.share_pct {:.4}",
+                100.0 * sum_a[p] / total
+            ));
+            lines.push(format!("plate{p:02}.mean_m {:.2}", sum_h[p] / sum_a[p]));
+        }
+    }
+    let path = out.join(format!("{case}.txt"));
+    std::fs::write(&path, lines.join("\n") + "\n").expect("the readings write");
+    println!(
+        "gate case {case}: {passes} passes in {secs:.0} s; readings in {}",
+        path.display()
+    );
+}
+
+/// ★ THE GATE'S VERDICT (B47's tolerance under B56's noise rule): for each reading the two axes compared by their pairs'
+/// means; the tolerance the larger of B47's (a share within 2 points, a height within 10 %) and the reading's own noise (the
+/// larger twin spread of the two axes). A reading one axis lacks (a plate under 1 % of the land) is listed, not judged.
+fn gate_compare(out: &Path) {
+    let read = |case: &str| -> std::collections::BTreeMap<String, f64> {
+        std::fs::read_to_string(out.join(format!("{case}.txt")))
+            .unwrap_or_else(|e| panic!("{case}.txt: {e}"))
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .filter_map(|(k, v)| v.parse().ok().map(|x| (k.to_owned(), x)))
+            .collect()
+    };
+    let (n, nt, f, ft) = (read("n"), read("n-twin"), read("2n"), read("2n-twin"));
+    let (mut judged, mut failed) = (0, 0);
+    println!(
+        "{:<26} {:>10} {:>10} {:>10} {:>9} {:>9}  verdict",
+        "reading", "n (pair)", "2n (pair)", "diff", "noise", "tol"
+    );
+    for (key, a) in &n {
+        if key == "passes" || key == "seconds" {
+            println!(
+                "{key:<26} {a:>10.0} {:>10.0}",
+                f.get(key).copied().unwrap_or(f64::NAN)
+            );
+            continue;
+        }
+        let (Some(a2), Some(b), Some(b2)) = (nt.get(key), f.get(key), ft.get(key)) else {
+            println!("{key:<26} {a:>10.2} {:>10} (not on every axis)", "-");
+            continue;
+        };
+        let (ma, mb) = ((a + a2) / 2.0, (b + b2) / 2.0);
+        let noise = (a - a2).abs().max((b - b2).abs());
+        let is_height = key.ends_with("_m");
+        let b47 = if is_height {
+            0.10 * ma.abs().max(mb.abs())
+        } else {
+            2.0
+        };
+        let tol = b47.max(noise);
+        let diff = mb - ma;
+        let pass = diff.abs() <= tol;
+        judged += 1;
+        failed += usize::from(!pass);
+        println!(
+            "{key:<26} {ma:>10.2} {mb:>10.2} {diff:>+10.2} {noise:>9.2} {tol:>9.2}  {}",
+            if pass { "pass" } else { "FAIL" }
+        );
+    }
+    println!("THE GATE: {} of {judged} readings pass", judged - failed);
+}
+
 fn cover_solve(planet: u64, out: &Path, cores: usize, covers: Vec<i32>, laws: u32) {
     use vd_bins::solve_copy::{ACCOMMODATION, COVER_BASES_M, Laws, artifact_of, solve_copy_on};
     std::fs::create_dir_all(out).expect("the output folder");
@@ -1500,6 +1660,17 @@ fn main() {
             };
             game_solve(planet, out, cores, edges, shaped);
         }
+        Some("gate") => {
+            let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
+            let case = args
+                .get(2)
+                .expect("CASE: n, n-twin, 2n or 2n-twin")
+                .as_str();
+            let out = Path::new(args.get(3).expect("OUT_DIR"));
+            let cores: usize = args.get(4).map_or(1, |s| s.parse().expect("CORES"));
+            gate_case(planet, case, out, cores);
+        }
+        Some("gate-compare") => gate_compare(Path::new(args.get(1).expect("OUT_DIR"))),
         Some("cover-solve") => {
             let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");
             let out = Path::new(args.get(2).expect("OUT_DIR"));

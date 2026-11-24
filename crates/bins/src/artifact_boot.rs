@@ -10,6 +10,8 @@
 //! - A head that agrees but rows that do not (a tile missing, a digest wrong): the store lies, and a
 //!   store that lies REFUSES the boot — never a quiet re-solve over corrupt rows.
 //! - No store at all (a test rig, a seeded-only shard): the worker solves and nothing is written.
+//! - ★ A whole world's solve the run's control holds (`VD_WORLD_SOLVES`, [`world_solve_held`]): the worker is never started,
+//!   the realm holds no world and no work in hand, and its next start without the hold solves it.
 //!
 //! **Example.** The home planet's shard boots on a pod for the first time: no head, the worker
 //! starts, the shard ticks and states its look; a minute later the worker answers, the rows are
@@ -74,6 +76,35 @@ pub struct ArtifactBoot {
     worker: Box<dyn ArtifactWorker>,
     /// Why the worker runs, while it runs.
     pub solving: Option<SolveReason>,
+    /// ★ Why the worker WOULD run, when the run's control holds the world's solve ([`world_solve_held`]).
+    pub held: Option<SolveReason>,
+}
+
+/// ★ THE WORLD SOLVES' RUN CONTROL (2026-11-23; DEFERRED "PAUSED SHARDS OVERLOAD THE COORDINATOR": a far planet's first solve
+/// was held by stopping its process, which filled its peers' queues within ~2 h). Unset, every body solves its world as the
+/// product does; `held` (any word that names no seed) holds every whole world's solve; a comma list of planet seeds lets only
+/// those solve. A held shard runs and answers its peers; it only never starts the solve. A run's control, never the product's;
+/// the sea's wind and the far shares over a world already held are never held (seconds, and the world is in hand).
+pub const WORLD_SOLVES_ENV: &str = "VD_WORLD_SOLVES";
+
+/// Whether the run's control ([`WORLD_SOLVES_ENV`], read once) holds the whole-world solve of the planet `planet_seed`.
+#[must_use]
+pub fn world_solve_held(planet_seed: u64) -> bool {
+    static RULE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    held_by(
+        RULE.get_or_init(|| std::env::var(WORLD_SOLVES_ENV).ok())
+            .as_deref(),
+        planet_seed,
+    )
+}
+
+/// The rule itself: no rule holds nothing; a rule holds every seed it does not list.
+fn held_by(rule: Option<&str>, planet_seed: u64) -> bool {
+    rule.is_some_and(|rule| {
+        !rule
+            .split(',')
+            .any(|seed| seed.trim().parse::<u64>() == Ok(planet_seed))
+    })
 }
 
 impl ArtifactBoot {
@@ -87,7 +118,23 @@ impl ArtifactBoot {
         world_tag: u64,
         body: &BodyDefinition,
         words: &SolveWords,
+        worker: Box<dyn ArtifactWorker>,
+    ) -> Result<ArtifactBoot, String> {
+        Self::begin_held(store, world_tag, body, words, worker, false)
+    }
+
+    /// ★ BEGIN, with the run's control: as [`ArtifactBoot::begin`], but when `hold` is set a whole world's solve is never
+    /// started — the boot holds no world and is not solving; [`ArtifactBoot::held`] says why it would have solved.
+    ///
+    /// # Errors
+    /// The store's artifact rows are present and wrong (a held boot refuses them too).
+    pub fn begin_held(
+        store: Option<&dyn Store>,
+        world_tag: u64,
+        body: &BodyDefinition,
+        words: &SolveWords,
         mut worker: Box<dyn ArtifactWorker>,
+        hold: bool,
     ) -> Result<ArtifactBoot, String> {
         let lattice = body
             .macro_lattice()
@@ -147,6 +194,7 @@ impl ArtifactBoot {
                         } else {
                             far_owed.then_some(SolveReason::FarShares)
                         },
+                        held: None,
                     });
                 }
                 // ★ B141: a world solved from other words — or stored before its words were recorded — solves again.
@@ -158,11 +206,12 @@ impl ArtifactBoot {
                 Err(reason) => return Err(reason),
             },
         };
-        let started = worker.start(SolveJob {
-            body: *body,
-            words: *words,
-        });
-        debug_assert!(started, "a fresh worker starts");
+        let started = !hold
+            && worker.start(SolveJob {
+                body: *body,
+                words: *words,
+            });
+        debug_assert!(started | hold, "a fresh worker starts");
         Ok(ArtifactBoot {
             world_tag,
             words: digest,
@@ -172,7 +221,8 @@ impl ArtifactBoot {
             far: None,
             far_only: false,
             worker,
-            solving: Some(reason),
+            solving: started.then_some(reason),
+            held: hold.then_some(reason),
         })
     }
 
@@ -443,5 +493,35 @@ mod tests {
         assert_eq!(none.solving, Some(SolveReason::NoStore));
         none.poll(None);
         assert!(none.artifact().is_some());
+    }
+
+    /// ★ THE RUN'S HOLD: a held fresh store starts no worker — no world, no work in hand, nothing written — and says why it
+    /// would have solved; the rule holds every seed a list does not name, and nothing when unset.
+    #[test]
+    fn a_held_world_solve_never_starts_and_the_rule_names_who_may_solve() {
+        let moon = home_moon();
+        let words = home_moon_solve_words();
+        let mut store = MemStore::default();
+        let mut held = ArtifactBoot::begin_held(
+            Some(&store),
+            7,
+            &moon,
+            &words,
+            Box::new(InlineWorker::default()),
+            true,
+        )
+        .expect("begins");
+        assert_eq!(held.solving, None);
+        assert_eq!(held.held, Some(SolveReason::NeverSolved));
+        assert_eq!(held.poll(Some(&mut store)), None);
+        assert!(held.artifact().is_none());
+        assert_eq!(
+            read_artifact(&store, 7, &moon.macro_lattice().expect("a lattice")),
+            Ok(None)
+        );
+        assert!(!held_by(None, 5));
+        assert!(held_by(Some("held"), 5));
+        assert!(!held_by(Some("4, 5"), 5));
+        assert!(held_by(Some("4,6"), 5));
     }
 }

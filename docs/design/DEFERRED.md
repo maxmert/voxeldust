@@ -12616,12 +12616,24 @@ generation alone), so a body solves once per generation on a machine, not once p
   on (`valley_hull`), and in that session never lowered it; the client drew it at the berth, so the owner walked inside a hull the
   planet held 82 m higher and no crossing ever started (the boarding's counters: no ship asked). In the next session the fine
   ground arrived after the first statement and the planet lowered it within 2 s (6 347 856.6 → 6 347 774.4 m); the owner logged in
-  inside it and crossed at the second try (the first dropped: the hull's shard still starting). OWED: the first statement on the
-  finest ground the realm will hold there (or a re-settle when it arrives), and the drawn placement the physical one.
+  inside it and crossed at the second try (the first dropped: the hull's shard still starting). THE CAUSE (read 2026-11-22, both
+  sessions' logs): the first statement comes as the fine tiles arm, before any tile is held, so every parked child stands on the
+  8 km rows; it is lowered only when a tile under its footprint later JOINS THE SHARD'S BOOK — and the shard loads a tile only
+  when a view names it, while a client serves its own disk cache (B86) and names nothing it holds, so in the first session the
+  hull's tiles never joined and the hull stayed 82 m up. THE CURE, BUILT 2026-11-23 (the targeted tests green: `vd-sim`'s
+  `the_realm_keeps_the_ground_its_standing_book_reads` and the stand tests, `vd-bins`' `a_patch_id_reads_back_as_its_tile`;
+  the cluster's proof owed at its next start): the standing book states the patches its children stand on to the realm's
+  ground (`stand::Ground::keep`, only when that set changes — SL9, never per tick); the shard's fine work holds those tiles
+  whole every tick after the views' tiles (`GroundBook::keep`, `State::kept`), and the advance begins from the first kept
+  128 m tile when no view names one; so the tile under a parked child joins the book with or without a viewer, and the
+  child is re-settled on the ground every client draws.
 - 🟥 **PAUSED SHARDS OVERLOAD THE COORDINATOR (MEASURED 2026-11-22):** the renders' practice of pausing the far planets' first
   solves (`front_renders/pause_watch.sh`, SIGSTOP) fills the orchestrator's and the planet's queues toward the stopped peers
   within ~2 h (the reliable frames shed, the overload alert), and the orchestrator then never relaunched the hull the planet
-  demanded. OWED: a lawful way to hold a realm's first solve (a run control the shard itself reads), never a stopped process.
+  demanded. THE HOLD BUILT 2026-11-23: `VD_WORLD_SOLVES` (`artifact_boot::world_solve_held`, read once by the shard): unset
+  every body solves its world; `held` holds every whole world's solve; a comma list of planet seeds lets only those solve. A
+  held shard runs and answers its peers and never starts the solve (no world, no work in hand); the test
+  `a_held_world_solve_never_starts_and_the_rule_names_who_may_solve`; the cluster's proof owed at the advance's start.
 
 ### D-TERRAIN-12 🟨 THE 16 m LEVEL IN THE GAME — built, what is still owed (rulings B95, B96, 2026-10-14)
 
@@ -13709,6 +13721,9 @@ sag and foredeep. Deviations from the bench stated: the deposit's and law 4's ca
   shard's fold 38.5 s on 9 threads, the record 3.34 → 3.51 MB coded), the client's far cells on them; the coarse texels on the
   pyramid's ground unwritten and every node's drawn rock its outcrop (rungs 10–12: 35–99 % → 1.8–3.6 % off the footprint).
   OWED: the renders, the login's builder cost; S5c (the province planes retire) with S6. `VD_FAR_ROCK=0` the run control.
+  🟩 2026-11-24: the renders on the moved world (every high view complete; the provinces' path within 0.04–0.21 levels) and
+  S5c BUILT — the provinces' planes (`FAR_SHARES_VERSION` 3), `VD_FAR_ROCK` and the draws' province word retired. OWED still:
+  the login's builder cost.
 - 🟨 **S6, THE WORLD MOVE, BUILT AND SOLVING (2026-11-21, ruling B266; `docs/investigation/2026-11-21/s6_world_move_build.md`):**
   `SHIPPED_ACCOMMODATION = GENERATOR_30` with G1–G5, GENERATOR_VERSION 30, ARTIFACT_KEY_GENERATION 31, ARTIFACT_VERSION 11,
   FINE_VERSION 17, L2_VERSION 11; THE SHARD'S SOLVE NOW STORES THE ROCK RECORD with its world (`artifact_worker::run_solve_on`:

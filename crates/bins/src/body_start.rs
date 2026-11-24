@@ -75,8 +75,15 @@ pub fn start_body(
     let boot = match (&body, solid) {
         (Some(body), true) => {
             let store = world.resource::<vd_sim::stub::exterior::RealmStore>();
+            // ★ THE RUN'S HOLD on a whole world's solve (`VD_WORLD_SOLVES`), by the planet's own seed.
+            let hold = match own_frame {
+                FrameRef::PlanetCentered { planet_seed } => {
+                    crate::artifact_boot::world_solve_held(planet_seed)
+                }
+                _ => false,
+            };
             Some(
-                ArtifactBoot::begin(
+                ArtifactBoot::begin_held(
                     store.0.as_deref().map(|s| s as &dyn vd_sim::io::Store),
                     // The artifact's OWN key (ruling B22 step 1): a column rule's change leaves it valid.
                     vd_terrain::artifact_world_tag(universe_seed),
@@ -85,6 +92,7 @@ pub fn start_body(
                     Box::new(crate::artifact_worker::ThreadedWorker::with_cores(
                         solve_cores,
                     )),
+                    hold,
                 )
                 .map_err(|reason| format!("this realm's store holds a wrong artifact: {reason}"))?,
             )
@@ -120,9 +128,18 @@ pub fn start_body(
             let reason = boot.as_ref().and_then(|b| b.solving);
             tracing::info!(%own_realm, ?reason, "the body started from its told charter; its world is solved off the tick")
         }
-        Some(false) => {
-            tracing::info!(%own_realm, "the body started from its told charter; its world was read from the store")
-        }
+        Some(false) => match boot.as_ref().and_then(|b| b.held) {
+            Some(reason) => tracing::warn!(
+                %own_realm,
+                ?reason,
+                "the body started from its told charter; its world's solve is HELD by the run's control \
+                 (VD_WORLD_SOLVES): no world until a start without the hold"
+            ),
+            None => tracing::info!(
+                %own_realm,
+                "the body started from its told charter; its world was read from the store"
+            ),
+        },
         None => {
             tracing::info!(%own_realm, "the body started from its told charter; it has no solid surface to solve")
         }

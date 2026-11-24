@@ -198,6 +198,9 @@ pub(crate) fn note_send_shed(
     stats.client_sends_shed += 1;
 }
 
+/// One tile's rock record as the wire's own messages by part, `None` for a part not here (ruling B263).
+pub(crate) type RecordParts = Vec<Option<Vec<u8>>>;
+
 /// ★ AN ARTIFACT THE GATEWAY HOLDS for the realms its sessions draw: the shard it came from, the
 /// digest, the head's bytes and the pyramid parts' bytes in arrival order, and what makes it whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,7 +232,7 @@ pub(crate) struct GatewayArtifact {
     /// ★ WHETHER EACH TILE'S ROCK RECORD FOLLOWS IT (ruling B263, the head's word), and each tile's record parts as the
     /// wire's own messages by part, `None` for one not here: a tile is served only with its record whole.
     pub(crate) records: bool,
-    pub(crate) record_parts: BTreeMap<(u8, u32, u32), Vec<Option<Vec<u8>>>>,
+    pub(crate) record_parts: BTreeMap<(u8, u32, u32), RecordParts>,
     /// ★ THE HEAD'S THREE NUMBERS THE FINE REACH READS (ruling B87): the drawn ground's lowest and highest metres and
     /// the sea — the shard names its answers by the same three.
     pub(crate) band: (i32, i32, i16),

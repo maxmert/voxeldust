@@ -39,10 +39,13 @@ pub struct RecordBook {
     store: Mutex<RecordStore>,
 }
 
+/// A kept record's tile: the realm, its world's digest, and the tile's face and place.
+type RecordKey = (RealmId, [u64; 2], u8, u32, u32);
+
 #[derive(Debug, Default)]
 struct RecordStore {
     tick: u64,
-    tiles: BTreeMap<(RealmId, [u64; 2], u8, u32, u32), (Arc<TileRecord>, u64)>,
+    tiles: BTreeMap<RecordKey, (Arc<TileRecord>, u64)>,
 }
 
 impl RecordBook {
@@ -228,7 +231,7 @@ pub fn structure_map(
             // slopes, and bands bracketing it name rock from deep under the true surface (at newland2, rung 10: 99.5 % of a
             // texel's footprint wrong). Such a texel is left unwritten: the shader draws its nodes' rock, each the outcrop
             // over its own ground (`substance::material_map_at`), the far shares' own fold.
-            FineZ::Missing(_) | FineZ::Outside if pyramid && crate::far_fold::far_rock_on() => {
+            FineZ::Missing(_) | FineZ::Outside if pyramid => {
                 map.h.push([-CONTACT_NONE_M; 4]);
                 map.k.push([0; 4]);
                 continue;

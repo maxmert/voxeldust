@@ -14,6 +14,13 @@
 //!   or lowered, until it flies: until its drive state leaves the place it was stood on, or moves.
 //! - **WHEN.** Once, when the ground arrives (every parked child: the realm's first statement of where they stand), and
 //!   then only for the children over a patch whose ground changed — a lookup, never a walk of every child (SL9).
+//! - **WHAT IT KEEPS** (2026-11-23, the stand's cure). The first statement comes before the realm holds any fine tile, so
+//!   it stands its children on the coarser ground; the fine ground under them joined the realm's ground only when a
+//!   viewer's want named its tiles, and left it with the viewer (a client serving its own disk cache names nothing it
+//!   holds: MEASURED 2026-11-21, a hull stood 82 m over the ground every client drew, and no crossing started). The realm
+//!   now KEEPS the patches its standing book reads ([`Ground::keep`]): the provider holds that ground whether anyone looks
+//!   or not, so the children stand on the ground every client draws there. A child judged hovering on the coarser ground
+//!   is kept too — the finer ground may still rise into it.
 //! - **HOW FAST.** A change after the first statement follows the ground over [`STAND_RAMP_S`], the fine ground's own
 //!   arrival ramp (ruling B18 Q7), so the body and the ground under it move together.
 //! - **WHAT IT WRITES.** The parent's own lift for the child (SL1: the parent is the only writer), added to the centre it
@@ -52,6 +59,11 @@ pub trait Ground: Send + Sync {
     fn patches(&self, dir: DVec3) -> Vec<u64>;
     /// The patches whose ground changed since the last call.
     fn changed(&self) -> Vec<u64>;
+    /// ★ THE GROUND THE REALM'S CHILDREN STAND ON, KEPT (2026-11-23, the stand's cure): `patches` are every patch a child in
+    /// the standing book reads (the set as a whole, the last call's replaced); the provider holds their ground — reading
+    /// or solving what it lacks — for as long as they are kept, with or without a viewer. Called when the set changes,
+    /// never once a tick.
+    fn keep(&self, patches: &[u64]);
 }
 
 /// The injected ground: `None` until the realm's ground is here (a body still solving, a realm with no ground, a test
@@ -97,6 +109,8 @@ pub struct Standing {
     patches_of: BTreeMap<RealmId, Vec<u64>>,
     standing: BTreeSet<RealmId>,
     ramps: BTreeMap<RealmId, Ramp>,
+    /// Whether the patches the book reads changed since the realm last stated them to its ground ([`Ground::keep`]).
+    kept_changed: bool,
 }
 
 impl Standing {
@@ -123,10 +137,21 @@ impl Standing {
         self.standing.remove(&child);
         self.ramps.remove(&child);
         for p in self.patches_of.remove(&child).unwrap_or_default() {
-            if let Some(set) = self.on_patch.get_mut(&p) {
-                set.remove(&child);
-            }
+            self.on_patch.entry(p).or_default().remove(&child);
+            self.kept_changed = true;
         }
+    }
+
+    /// ★ THE KEPT GROUND: when the patches the book reads changed, the patches no child reads any more leave it, and the
+    /// rest are stated to the ground ([`Ground::keep`]) — once a change, never once a tick.
+    fn keep(&mut self, ground: &dyn Ground) {
+        if !self.kept_changed {
+            return;
+        }
+        self.kept_changed = false;
+        self.on_patch.retain(|_, children| !children.is_empty());
+        let kept: Vec<u64> = self.on_patch.keys().copied().collect();
+        ground.keep(&kept);
     }
 
     /// ★ ONE CHILD AGAINST ITS GROUND: stood on it at once on the `first` statement, else followed over the ramp.
@@ -165,6 +190,7 @@ impl Standing {
                 self.on_patch.entry(*p).or_default().insert(child);
             }
             self.patches_of.insert(child, patches);
+            self.kept_changed = true;
         }
         let Some((need, _)) = floor_of(ground, at, parked.shape, parked.facing) else {
             return; // some of its ground is not held: it waits for the change that brings it
@@ -299,7 +325,8 @@ fn footprint(at: DVec3, half: DVec3, axes: [DVec3; 3]) -> Vec<DVec3> {
 }
 
 /// ★ THE SYSTEM, before the placement writer each synced tick: the first statement of where every parked child stands
-/// once the ground is here, then the children over the patches whose ground changed, then the ramps one tick on.
+/// once the ground is here, then the children over the patches whose ground changed, then the ramps one tick on, then
+/// the ground the book reads kept when it changed.
 pub(crate) fn stand_on_ground(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
@@ -324,4 +351,5 @@ pub(crate) fn stand_on_ground(
         standing.settle(ground, &mut regions, &mut driven, child, now_s, first);
     }
     standing.step(&mut regions, &mut driven, now_s);
+    standing.keep(ground);
 }

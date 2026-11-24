@@ -102,95 +102,22 @@ pub fn plants_on() -> bool {
 // bare rock of its province (`vd_terrain::substance::bare_rock`, the node law both hosts read) — a basement province its one
 // massive rock (the shield's granite, the rift's basalt) at every rung, a layered province its stack's two strongest kinds
 // in their split over its mean law colour — and no texel names its provinces for the shader's per-pixel beds (`pack`).
-// The `BedTable` and the shader's bed path stand unreached until the world move's column states its packages.
+// Where the world holds its rock record (S2, generator 30) the record draws each pixel's own rock (S4a); the bed table and
+// the shader's bed path, unreached since B247, are retired (S4d, 2026-11-23).
 
-/// The beds a [`BedTable`] holds: each two bits, sixteen to a word, four words to a row.
-pub const BED_TABLE_BEDS: usize = 1024;
-/// ★ THE BED BLOCK'S ROWS in a realm's band table (`vd_client_render`'s, after the wave block): one header and the beds'
-/// words, four to a row.
-pub const BED_ROWS: usize = 1 + BED_TABLE_BEDS / 64;
+/// ★ THE LADDER HEAD's rows in a realm's band table (`vd_client_render`'s, after the wave block): one.
+pub const LADDER_HEAD_ROWS: usize = 1;
 
-/// ★ THE ROCK BEDS BY HEIGHT (B220 step three; the colours design §3.3, the surface design §2): each pixel's rock is THE BED
-/// ITS GROUND CUTS — the generator's beds at a fixed radius (`vd_terrain::fine::refine::BedLaw`, the one the 16 m solve erodes
-/// each point as and the cell pass digs), the bed's slot among its place's province's four rocks. The drawing holds each
-/// body's table once: the beds' datum and spacing and, for [`BED_TABLE_BEDS`] beds about the ladder radius, each bed's slot
-/// (`BedLaw::slot`, two bits). The province stays its node's (the outcrop rule, C14, owed).
+/// ★ THE LADDER HEAD (S4a; S4d kept it when the bed table it rode in retired): the band table's row the shader reads each
+/// pixel's height over the LADDER RADIUS from (`ladder_fade.wesl`'s `pixel_over_ladder`: the rock record's contacts stand
+/// over it) — the eye's height over that radius, exact on the CPU, and a one that says the row is written. The shader adds
+/// the pixel's own height over the eye's, so no planet-scale number crosses into `f32`.
 ///
-/// **Example.** The belt stand's mountainside climbs from 1 200 m to 4 900 m over the sea, 26 beds of the home planet's
-/// 138 m: the shader reads each pixel's height over the datum, its bed and the bed's slot — a soft bed's shale, a hard bed's
-/// granite — so the rock runs in bands along the contours, the same rock the solve held there.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BedTable {
-    /// The datum's radius and the beds' spacing, metres.
-    pub datum_r_m: f64,
-    pub spacing_m: f64,
-    /// The first bed the words hold (its index from the datum).
-    pub lo: i64,
-    /// ★ THE LADDER RADIUS, metres (S4a): the header states the eye's height over it, where the rock record's contacts stand.
-    pub ladder_r_m: f64,
-    /// Each bed's slot, two bits, the bed `lo + k` at bits `2·(k % 16)` of word `k / 16`.
-    pub words: Vec<u32>,
-}
-
-impl BedTable {
-    /// A body's table: its beds about the ladder radius.
-    #[must_use]
-    pub fn of(body: &BodyDefinition) -> BedTable {
-        let law = vd_terrain::fine::refine::BedLaw::new(body, 0);
-        let (datum_r_m, spacing_m) = law.bed_frame_m();
-        let lo = law.bed_at(vd_terrain::Gf::ZERO).raw() - (BED_TABLE_BEDS / 2) as i64;
-        let mut words = vec![0u32; BED_TABLE_BEDS / 16];
-        for k in 0..BED_TABLE_BEDS {
-            let slot = law.slot(vd_recipe::gi::Gi::new(lo + k as i64)) as u32;
-            words[k / 16] |= slot << (2 * (k % 16));
-        }
-        BedTable {
-            datum_r_m,
-            spacing_m,
-            lo,
-            ladder_r_m: body.ladder().radius_m(),
-            words,
-        }
-    }
-
-    /// The slot of the bed at radius `r_m` (metres from the body's centre); the table's ends hold past it.
-    #[must_use]
-    pub fn slot_at(&self, r_m: f64) -> usize {
-        let k = ((r_m - self.datum_r_m) / self.spacing_m).floor() as i64 - self.lo;
-        let k = k.clamp(0, BED_TABLE_BEDS as i64 - 1) as usize;
-        ((self.words[k / 16] >> (2 * (k % 16))) & 3) as usize
-    }
-
-    /// ★ THE BED BLOCK'S ROWS for an eye `eye_r_m` from the body's centre: the header (the eye's height over the LADDER
-    /// RADIUS, S4a; the spacing; the first bed less the datum's height over the ladder radius in spacings; one), then the words as `f32` bit patterns (the shader reads them back by `bitcast`). The
-    /// shader adds each pixel's own height over the eye's, so no planet-scale number crosses into `f32`.
-    #[must_use]
-    pub fn rows(&self, eye_r_m: f64) -> Vec<[f32; 4]> {
-        let mut rows = Vec::with_capacity(BED_ROWS);
-        // ★ The eye over the ladder radius (S4a: the record's contacts' frame); the beds' first index shifted by the datum's
-        // height over it, so a bed reads `floor((h + Δ)/spacing − lo)` as before.
-        rows.push([
-            (eye_r_m - self.ladder_r_m) as f32,
-            self.spacing_m as f32,
-            (self.lo as f64 + (self.datum_r_m - self.ladder_r_m) / self.spacing_m) as f32,
-            1.0,
-        ]);
-        for four in self.words.chunks(4) {
-            rows.push(std::array::from_fn(|i| f32::from_bits(four[i])));
-        }
-        rows
-    }
-}
-
-/// ★ A PROVINCE'S FOUR ROCKS AS THE SHADER HOLDS THEM (B220 step three; `ladder_fade.wesl`'s `province_rocks`): each bed
-/// slot's rock material (`Province::rocks`' by `rock_material`), four bits a slot from the lowest.
+/// **Example.** The eye 6 347 900 m from the home planet's centre, its ladder radius 6 347 000 m: the row reads 900 m, and a
+/// pixel 30 m under the eye stands 870 m over the ladder radius.
 #[must_use]
-pub fn province_rock_word(p: vd_terrain::strata::Province) -> u32 {
-    p.rocks()
-        .iter()
-        .enumerate()
-        .map(|(s, r)| (vd_terrain::substance::rock_material(*r) as u32) << (4 * s))
-        .sum()
+pub fn ladder_head_row(eye_r_m: f64, ladder_r_m: f64) -> [f32; 4] {
+    [(eye_r_m - ladder_r_m) as f32, 0.0, 0.0, 1.0]
 }
 
 /// ★ A GROUND KIND (ruling B220): a material, or the ground under a life form's plants, or (ruling B221) the mud — its byte
@@ -321,8 +248,9 @@ pub const MATERIAL_TEXELS: usize = 18;
 /// `MATERIAL_STEP·(t − ½) − ½`.
 pub const MATERIAL_STEP: f64 = CHUNK_EDGE as f64 / (MATERIAL_TEXELS - 2) as f64;
 
-/// ★ ONE NODE AS THE DRAWING READS IT: land with its exposure, its province's rock composition (summing to one) and its
-/// cover's shares (the non-rock kinds, summing to `1 − exposure`), or water.
+/// ★ ONE NODE AS THE DRAWING READS IT: land with its exposure, its rock composition (summing to one: its province's bare
+/// rock, or the record's outcrop over its own ground, or a far cell's mean) and its cover's shares (the non-rock kinds,
+/// summing to `1 − exposure`), or water.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
@@ -341,8 +269,6 @@ pub enum NodeDraw {
         /// (nought where none passes or no season is read).
         soil_m: f64,
         recharge: f64,
-        /// ★ THE ROCK BEDS (B220 step three): the node's province (its code), whose four rocks the beds' slots name.
-        province: u8,
     },
     Water,
 }
@@ -386,7 +312,6 @@ pub fn node_draw_wet(
         form: plants.map_or(0, |c| c.form as u8),
         soil_m: node.soil_m.map_or(0.0, vd_terrain::Gf::to_f64),
         recharge,
-        province: node.province.code(),
     }
 }
 
@@ -1006,7 +931,7 @@ pub fn material_map_at(
     // texels — shows the rock its ground stands in, and the far texels continue it as its area mean; the province's rocks only
     // without the record. A node whose record round it is not held yet draws its province's rocks this once, never kept.
     let laws = vd_terrain::structure::OutcropLaws::of(body);
-    let by_record = a.head.records && crate::far_fold::far_rock_on();
+    let by_record = a.head.records;
     // The piece's record once, round every node it still has to draw (each node's own where that fails: the record ring's
     // edge), and the stencil blocks kept between its nodes (MEASURED 438 µs a node alone).
     let tile = |f: u8, tx: u32, ty: u32| book.records.tile(realm, a, (f, tx, ty));
@@ -1342,31 +1267,14 @@ mod tests {
         assert_eq!(pack(&TODAY)[3][0], Material::WeatheredRockFace as u8);
     }
 
-    /// ★ THE BED TABLE (B220 step three; unreached by the drawing since B247): a province's word holds its four rocks by
-    /// slot; the body's table answers each radius with the generator's own slot, and its rows carry the eye's height over
-    /// the datum and the words' bits unchanged.
+    /// ★ THE LADDER HEAD (S4a, S4d): the eye's height over the ladder radius, and the one that says the row is written.
     #[test]
-    fn the_bed_table_answers_the_generators_slots() {
-        assert_eq!(province_rock_word(Province::FoldedBelt), 0x1144);
-        assert_eq!(province_rock_word(Province::FlatShelf), 0x3234);
-        let body = vd_terrain::home::home_planet();
-        let table = BedTable::of(&body);
-        let law = vd_terrain::fine::refine::BedLaw::new(&body, 0);
-        let r0 = body.radius_m();
-        for k in -60..60 {
-            let h = f64::from(k) * 61.0 + 0.5;
-            let bed = law.bed_at(vd_terrain::Gf::from_f64(h));
-            assert_eq!(table.slot_at(r0 + h), law.slot(bed), "{h}");
-        }
-        let rows = table.rows(r0 + 100.0);
-        assert_eq!(rows.len(), BED_ROWS);
-        assert!((f64::from(rows[0][0]) - (r0 + 100.0 - table.datum_r_m)).abs() < 1e-3);
-        assert_eq!(rows[1][2].to_bits(), table.words[2]);
-        // Past the table's ends the end beds hold.
+    fn the_ladder_head_states_the_eye_over_the_ladder_radius() {
         assert_eq!(
-            table.slot_at(table.datum_r_m - 1.0e9),
-            table.slot_at(table.datum_r_m + (table.lo as f64) * table.spacing_m)
+            ladder_head_row(6_347_900.0, 6_347_000.0),
+            [900.0, 0.0, 0.0, 1.0]
         );
+        assert_eq!(LADDER_HEAD_ROWS, 1);
     }
 
     /// ★ THE SECOND KIND (ruling B217): the next strongest and the strongest's share of the two; one kind answers itself and
@@ -1559,7 +1467,6 @@ mod tests {
             form: LifeForm::Grass as u8,
             soil_m: 0.0,
             recharge: 0.0,
-            province: 1,
         };
         let w = texel_words(&[(0.5, Some(grown)), (0.5, Some(soil))]);
         let grass = PLANT_LAW_COLOUR[LifeForm::Grass as usize];
@@ -1590,7 +1497,6 @@ mod tests {
             form: LifeForm::Conifer as u8,
             soil_m: 0.0,
             recharge: 0.0,
-            province: 1,
         };
         let w = texel_words(&[(1.0, Some(rocky))]);
         assert_eq!(
@@ -1644,7 +1550,6 @@ mod tests {
             form: 0,
             soil_m: 0.0,
             recharge: 0.0,
-            province: 1,
         };
         let shore = crate::wet::Beach {
             dry: 0.5,

@@ -319,6 +319,9 @@ struct MarchResult {
     // The bench's probe at the first cloud: the shadow map's optical depth, the march's toward the sun, the extinction, the
     // far field's cover.
     probe: vec4<f32>,
+    // ★ The bench's step count (view 14, Step 2's measure): the steps across a gap between layers, the steps in a layer
+    // that found no cloud, the steps lit inside a cloud, and every step.
+    counts: vec4<f32>,
 }
 
 fn march_clouds(
@@ -335,7 +338,12 @@ fn march_clouds(
     var weighted_distance_sum = 0.0;
     var transmittance_sum = 0.0;
     let max_ray_distance = near_far.y - near_far.x;
-    var step_size = MIN_STEP_SIZE + (PERSPECTIVE_STEP_SCALE - 1.0) * near_far.x;
+    // (The bench's `VD_CLOUDS_COST=step15`: every step half as long again — Step 2's milder trim, a picture to judge.)
+    @if(COST_STEP_COARSE)
+    let step_trim = 1.5;
+    @if(!COST_STEP_COARSE)
+    let step_trim = 1.0;
+    var step_size = (MIN_STEP_SIZE + (PERSPECTIVE_STEP_SCALE - 1.0) * near_far.x) * step_trim;
     // ★ THE FIRST STEP HELD TO THE LAYER'S CROSSING (C5): from far off the perspective step outgrows the whole cloud deck
     // (80 km from 8 000 km against 7.25 km of layers at the nadir), so the jittered start left most pixels under the ground
     // and the rest as specks; the start is jittered over the step the layer allows, as every later step is.
@@ -350,10 +358,12 @@ fn march_clouds(
     // ★ THE FAR FIELD (C5): the pixel's share under cloud, read at its first cloudy sample.
     var far_cover = -1.0;
     var probe = vec4<f32>(0.0, 0.0, 0.0, -2.0);
+    var counts = vec4<f32>(0.0);
     for (var i = 0; i < MAX_ITERATION_COUNT; i++) {
         if ray_distance > max_ray_distance {
             break;
         }
+        counts.w += 1.0;
         let position = ray_distance * ray_direction + ray_origin;
         let height = length(position) - atmosphere.inner_radius;
         let mip_level = log2(max(1.0, ray_start_texels_per_pixel + ray_distance * 1.0e-5));
@@ -371,13 +381,20 @@ fn march_clouds(
             // ★ THE GAP CROSSED TO ITS EDGE (C5): never past the next layer's boundary; inside it by the jittered share of
             // the layer's own step, as the ray's start is.
             let exit = gap_exit(position, ray_direction, height, reach);
-            if exit < gap_step {
+            // (The bench's `VD_CLOUDS_COST=gapjump`: every gap crossed to its edge in one step, whatever its length — the gaps'
+            // stepping's price, Step 2's measure; unsafe where the layers' heights change along the ray.)
+            @if(COST_GAP_JUMP)
+            let jump = true;
+            @if(!COST_GAP_JUMP)
+            let jump = exit < gap_step;
+            if jump {
                 let mu = dot(ray_direction, position) / (height + atmosphere.inner_radius);
                 let next = height + exit * mu + sign(mu);
                 ray_distance += exit + min(step_size, layer_step(next, mean_layers, mu)) * jitter;
             } else {
                 ray_distance += gap_step;
             }
+            counts.x += 1.0;
             continue;
         }
         let crossing = layer_step(height, mean_layers, dot(ray_direction, position) / (height + atmosphere.inner_radius));
@@ -396,6 +413,7 @@ fn march_clouds(
             if mean.x <= 0.0 || mean.y <= 1.0e-3 {
                 step_size *= PERSPECTIVE_STEP_SCALE;
                 ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
+                counts.y += 1.0;
                 continue;
             }
             if far_cover < 0.0 {
@@ -412,20 +430,26 @@ fn march_clouds(
             media.water_share = 1.0;
         } else {
             let here = here_with(planet, floor, column);
-            let place = place_at(planet, here);
             cover = local_cover_at(planet, here);
             land = here_land(here);
-            weather = sample_weather(
-                place,
-                height,
-                here.layers,
-                mip_level,
-                vec4<f32>(1.0),
-                layer_coverage_of(cover, here, mip_level),
-            );
+            let coverage = layer_coverage_of(cover, here, mip_level);
+            // ★ NO COVERAGE, NO CLOUD (Step 2, the clouds' cost; exact): a layer's density is the weather remapped from
+            // `1 − coverage·h` to that plus the filter's width (`sample_weather`), and the weather is at most one — so with
+            // every layer's coverage nought the density is nought whatever the weather texture holds. Such a step is the empty
+            // step below without the weather's placement and its texture reads: the same samples, the same picture (a clear
+            // sky marched the whole layer at full price: MEASURED ~25 ms of 32 at m1032's 2 km pose, 2026-11-24).
+            if !any(coverage > vec4<f32>(0.0)) {
+                step_size *= PERSPECTIVE_STEP_SCALE;
+                ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
+                counts.y += 1.0;
+                continue;
+            }
+            let place = place_at(planet, here);
+            weather = sample_weather(place, height, here.layers, mip_level, vec4<f32>(1.0), coverage);
             if !any(weather.density > vec4<f32>(MIN_DENSITY)) {
                 step_size *= PERSPECTIVE_STEP_SCALE;
                 ray_distance += min(mix(step_size, MAX_STEP_SIZE, min(1.0, mip_level)), crossing);
+                counts.y += 1.0;
                 continue;
             }
             // ★ THE SAMPLE'S FOOTPRINT (C5): the pixel's angle at the sample's distance from the eye.
@@ -441,15 +465,26 @@ fn march_clouds(
         let step = min(step_size, crossing);
         let footprint_m = (near_far.x + ray_distance) * march_pixel_rad;
         if media.extinction > MIN_EXTINCTION {
+            counts.z += 1.0;
             let sun = sun_irradiance(position);
             let surface_normal = normalize(position);
-            @if(COST_NO_SUN)
+            // ★ THE SUN'S LIGHT THROUGH THE SHADOW MAP ALONE BY DEFAULT (ruling B270, 2026-11-24, the owner on the pair: "I don't
+            // see the difference, so maybe let's cut the cost right away, but please make is configurable, so we can enable it
+            // later"): the clouds toward the sun read from the sample itself in the Beer shadow map, takram's short march
+            // before it skipped — ~13 ms of the ~50 a full cumulus deck costs at m1032's 2 km pose, the picture 1.2 levels from
+            // the march's against 0.5 between two runs. `VD_CLOUDS_SUN_MARCH=1` (`SUN_MARCH`) restores the march.
+            @if(!SUN_MARCH)
             let to_sun = SecondaryMarch(0.0, 0.0);
-            @if(!COST_NO_SUN)
+            // (The bench's `VD_CLOUDS_COST=sunone`, with the march: one sample toward the sun — Step 2's milder trim.)
+            @if(COST_SUN_ONE)
+            let sun_iterations = 1;
+            @if(!COST_SUN_ONE)
+            let sun_iterations = MAX_ITERATION_COUNT_TO_SUN;
+            @if(SUN_MARCH)
             let to_sun = march_optical_depth(
                 position,
                 sun_direction(),
-                MAX_ITERATION_COUNT_TO_SUN,
+                sun_iterations,
                 mip_level,
                 jitter,
                 footprint_m,
@@ -562,6 +597,7 @@ fn march_clouds(
     }
     var result: MarchResult;
     result.probe = probe;
+    result.counts = counts;
     result.front_depth = select(-1.0, weighted_distance_sum / transmittance_sum, transmittance_sum > 0.0);
     result.color = vec4<f32>(radiance_integral, remap_clamped(transmittance_integral, 1.0, MIN_TRANSMITTANCE));
     // ★ THE FAR FIELD'S PIXEL (C5): its share under cloud shows the in-cloud look, the clear rest nothing — the two-state
@@ -642,11 +678,13 @@ fn march_both(
     marched.color = vec4<f32>(0.0);
     marched.front_depth = -1.0;
     marched.probe = vec4<f32>(0.0);
+    marched.counts = vec4<f32>(0.0);
     if far < 1.0 {
         marched = march_clouds(ray_origin, ray_direction, near_far, cos_theta, jitter, pow(2.0, mip_level), false);
     }
     if far > 0.0 {
         let distant = march_clouds(ray_origin, ray_direction, near_far, cos_theta, jitter, pow(2.0, mip_level), true);
+        marched.counts += distant.counts;
         marched.color = mix(marched.color, distant.color, far);
         if far >= 0.5 {
             marched.probe = distant.probe;
@@ -763,6 +801,13 @@ fn march(@builtin(global_invocation_id) id: vec3<u32>) {
     let marched = march_both(ray_origin, ray_direction, near_far, cos_theta, jitter, mip_level, far);
     var color = marched.color;
     var front_depth = scene_distance;
+    // (The bench's view 14, Step 2's measure: red the steps in a layer that found no cloud, green the steps lit in a cloud,
+    // blue the steps across gaps — each over 64, opaque.)
+    if clouds.debug == 14u {
+        textureStore(march_out, id.xy, vec4<f32>(marched.counts.yzx / 64.0, 0.0));
+        textureStore(motion_out, id.xy, vec4<f32>(scene_distance, 0.0, 0.0, 0.0));
+        return;
+    }
     // (The probe views 1–8; from 9 the views draw the clouds.)
     if clouds.debug >= 1u && clouds.debug <= 8u {
         let p = marched.probe;

@@ -19,12 +19,9 @@ use std::sync::OnceLock;
 
 use vd_seed::bend::Face;
 use vd_terrain::chunk::CHUNK_EDGE;
-use vd_terrain::far_shares::{
-    COVER, COVER_KINDS, Cell, EXPOSURE, FarShares, LAND, PLANTS, PROVINCE, PROVINCES, ROCK,
-};
+use vd_terrain::far_shares::{COVER, COVER_KINDS, Cell, EXPOSURE, FarShares, LAND, PLANTS, ROCK};
 use vd_terrain::macro_lattice::MacroLattice;
-use vd_terrain::strata::Province;
-use vd_terrain::substance::{Ground, LIFE_FORMS, MATERIALS, ROCK_MATERIALS};
+use vd_terrain::substance::{LIFE_FORMS, MATERIALS, ROCK_MATERIALS};
 
 use crate::artifact_book::ArtifactCache;
 use crate::substance::{MATERIAL_STEP, NodeDraw};
@@ -36,17 +33,6 @@ pub const FOLD_MIN_SPAN: f64 = 3.0;
 /// shipped — a bench's control for the pictures' "before" (never the product's).
 const FAR_SHARES_ENV: &str = "VD_FAR_SHARES";
 
-/// ★ THE ROCK PLANES' RUN CONTROL (S5): `VD_FAR_ROCK=0` draws a far cell's rock by its provinces' rocks as before S5 — a
-/// bench's control for the pictures' "before" (never the product's).
-const FAR_ROCK_ENV: &str = "VD_FAR_ROCK";
-
-/// Whether a far cell's rock is its rock planes (the default), else its provinces' rocks ([`FAR_ROCK_ENV`]).
-#[must_use]
-pub fn far_rock_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !std::env::var(FAR_ROCK_ENV).is_ok_and(|v| v.trim() == "0"))
-}
-
 /// Whether the far texels read the far shares (the default), else their nodes alone ([`FAR_SHARES_ENV`]).
 #[must_use]
 pub fn far_shares_on() -> bool {
@@ -55,11 +41,11 @@ pub fn far_shares_on() -> bool {
 }
 
 /// ★ A REALM'S FAR SHARES AS THE DRAWING READS THEM: the cache's fold (`None` before it lands, where none ships, or under
-/// the run control), with the drawing's own rock composition of each province.
+/// the run control). (S5c, 2026-11-24: the provinces' planes and `VD_FAR_ROCK` retired — every far cell's rock is its rock
+/// planes, the record's outcrop or its provinces' bare rock as the shard folded it.)
 #[derive(Clone, Copy)]
 pub struct Far<'a> {
     shares: &'a FarShares,
-    rocks: &'a [[f64; ROCK_MATERIALS]; PROVINCES],
     plants: bool,
 }
 
@@ -69,40 +55,14 @@ pub fn of(cache: &ArtifactCache) -> Option<Far<'_>> {
     let shares = cache.far_shares().filter(|_| far_shares_on())?;
     Some(Far {
         shares,
-        rocks: province_rocks(),
         plants: crate::substance::plants_on(),
     })
 }
 
-/// ★ EACH PROVINCE'S ROCKS AS THE DRAWING NAMES THEM — the very node draw a near texel reads (`node_draw` on a land node
-/// of the province), so a far texel's rock is the near texels' mean by construction, whatever rule the drawing holds.
-fn province_rocks() -> &'static [[f64; ROCK_MATERIALS]; PROVINCES] {
-    static ROCKS: OnceLock<[[f64; ROCK_MATERIALS]; PROVINCES]> = OnceLock::new();
-    ROCKS.get_or_init(|| {
-        let mut out = [[0.0; ROCK_MATERIALS]; PROVINCES];
-        for (rock, p) in out.iter_mut().zip(Province::ALL) {
-            let node = vd_terrain::substance::Node {
-                rise: vd_terrain::substance::Rise::Read,
-                u_m_yr: vd_terrain::Gf::ZERO,
-                alpha: None,
-                degree: None,
-                soil_m: None,
-                province: p,
-                shares: vd_terrain::substance::province_rocks(p),
-            };
-            if let NodeDraw::Land { rock: r, .. } = crate::substance::node_draw(Ground::Land(node))
-            {
-                *rock = r;
-            }
-        }
-        out
-    })
-}
-
 impl Far<'_> {
-    /// One cell of weight `w` as weighted node draws: one a province that holds its land (and, where plants grow, one a
-    /// province and life form, each carrying the cell's whole plant share), so the draws' sums are the cell's own means —
-    /// the land weighted by its share of the cell, the rock by its provinces, the plants by their forms.
+    /// One cell of weight `w` as weighted node draws: one for its land (and, where plants grow, one a life form, each
+    /// carrying the cell's whole plant share), so the draws' sums are the cell's own means — the land weighted by its share
+    /// of the cell, the plants by their forms.
     fn cell_draws(&self, cell: &Cell, w: f64, out: &mut Vec<(f64, Option<NodeDraw>)>) {
         let s = |v: u8| f64::from(v) / 255.0;
         let land = s(cell[LAND]);
@@ -123,51 +83,33 @@ impl Far<'_> {
             }
         }
         let total: f64 = forms.iter().sum();
-        let provinces: f64 = cell[PROVINCE..PROVINCE + PROVINCES]
-            .iter()
-            .map(|v| s(*v))
-            .sum();
-        if provinces <= 0.0 {
-            return;
-        }
         // ★ THE CELL'S ROCK (S5): the mean of its land nodes' rock as the record's outcrop names it under each node's own
-        // ground — the rock the near drawing reads pixel by pixel; the province's rocks only where the cell carries none.
+        // ground — the rock the near drawing reads pixel by pixel (its province's bare rock where the world holds no record).
         let mut rock = [0.0; ROCK_MATERIALS];
         for (r, v) in rock.iter_mut().zip(&cell[ROCK..ROCK + ROCK_MATERIALS]) {
             *r = s(*v);
         }
-        let rocks: f64 = if far_rock_on() {
-            rock.iter().sum()
-        } else {
-            0.0
-        };
+        let rocks: f64 = rock.iter().sum();
         for r in &mut rock {
             *r /= rocks.max(f64::MIN_POSITIVE);
         }
-        for p in 0..PROVINCES {
-            let share = s(cell[PROVINCE + p]) / provinces;
-            if share <= 0.0 {
-                continue;
-            }
-            let draw = |plant: f64, form: usize| NodeDraw::Land {
-                exposure: s(cell[EXPOSURE]),
-                rock: if rocks > 0.0 { rock } else { self.rocks[p] },
-                cover,
-                plant,
-                form: form as u8,
-                soil_m: 0.0,
-                recharge: 0.0,
-                province: p as u8,
-            };
-            let wp = w * land * share;
-            if total <= 0.0 {
-                out.push((wp, Some(draw(0.0, 0))));
-                continue;
-            }
-            for (f, v) in forms.iter().enumerate() {
-                if *v > 0.0 {
-                    out.push((wp * v / total, Some(draw(total, f))));
-                }
+        let draw = |plant: f64, form: usize| NodeDraw::Land {
+            exposure: s(cell[EXPOSURE]),
+            rock,
+            cover,
+            plant,
+            form: form as u8,
+            soil_m: 0.0,
+            recharge: 0.0,
+        };
+        let wl = w * land;
+        if total <= 0.0 {
+            out.push((wl, Some(draw(0.0, 0))));
+            return;
+        }
+        for (f, v) in forms.iter().enumerate() {
+            if *v > 0.0 {
+                out.push((wl * v / total, Some(draw(total, f))));
             }
         }
     }
@@ -229,14 +171,12 @@ mod tests {
             .expect("a lattice")
     }
 
-    /// ★ A CELL'S DRAWS SUM TO ITS MEANS: a cell of half land, two provinces and two life forms gives weights summing to
-    /// its land share, plant shares summing by form to the cell's, and rock by province; a cell with no land gives none.
+    /// ★ A CELL'S DRAWS SUM TO ITS MEANS: a cell of half land and two life forms gives weights summing to its land share,
+    /// plant shares summing by form to the cell's, and its rock planes as the draws' rock; a cell with no land gives none.
     #[test]
     fn a_cells_draws_sum_to_its_means() {
-        let rocks = province_rocks();
         let far = Far {
             shares: &FarShares::make([0, 0], 0, &lattice(), &|_| None, 1),
-            rocks,
             plants: true,
         };
         let mut cell = [0u8; vd_terrain::far_shares::PLANES];
@@ -244,19 +184,18 @@ mod tests {
         cell[EXPOSURE] = 51;
         cell[PLANTS + 3] = 102;
         cell[PLANTS + 5] = 51;
-        cell[PROVINCE] = 191;
-        cell[PROVINCE + 1] = 64;
+        cell[ROCK] = 191;
+        cell[ROCK + 1] = 64;
         let mut out = Vec::new();
         far.cell_draws(&cell, 1.0, &mut out);
-        assert_eq!(out.len(), 4);
+        assert_eq!(out.len(), 2);
         let weight: f64 = out.iter().map(|(w, _)| w).sum();
         assert!((weight - 128.0 / 255.0).abs() < 1e-12);
-        let (mut grass, mut forest, mut basement) = (0.0, 0.0, 0.0);
+        let (mut grass, mut forest) = (0.0, 0.0);
         for (w, d) in &out {
             let Some(NodeDraw::Land {
                 plant,
                 form,
-                province,
                 exposure,
                 rock,
                 ..
@@ -265,19 +204,16 @@ mod tests {
                 panic!("land draws only");
             };
             assert!((exposure - 0.2).abs() < 1e-12);
+            assert!((rock[0] - 191.0 / 255.0).abs() < 1e-12);
+            assert!((rock[1] - 64.0 / 255.0).abs() < 1e-12);
             match form {
                 3 => grass += w * plant,
                 5 => forest += w * plant,
                 _ => panic!("form {form}"),
             }
-            if *province == 0 {
-                basement += w;
-                assert_eq!(*rock, rocks[0]);
-            }
         }
         assert!((grass / weight - 0.4).abs() < 1e-12);
         assert!((forest / weight - 0.2).abs() < 1e-12);
-        assert!((basement / weight - 191.0 / 255.0).abs() < 1e-12);
         let mut none = Vec::new();
         far.cell_draws(&[0u8; vd_terrain::far_shares::PLANES], 1.0, &mut none);
         assert!(none.is_empty());
@@ -287,7 +223,7 @@ mod tests {
         };
         let mut out = Vec::new();
         bare.cell_draws(&cell, 1.0, &mut out);
-        assert_eq!(out.len(), 2, "no plants: a draw a province");
+        assert_eq!(out.len(), 1, "no plants: one draw for the land");
     }
 
     /// ★ THE TEXEL READS THE LEVEL ITS SPAN SPANS: a near texel reads none (its nodes) unless its nodes are not held, a
@@ -304,7 +240,6 @@ mod tests {
                 Some(NodeShares {
                     land: true,
                     exposure: SHARE_ONE / 2,
-                    province: 1,
                     ..NodeShares::default()
                 })
             },
@@ -312,7 +247,6 @@ mod tests {
         );
         let far = Far {
             shares: &shares,
-            rocks: province_rocks(),
             plants: true,
         };
         let face = Face::ALL[2];
@@ -332,7 +266,7 @@ mod tests {
             assert!((weight - 1.0).abs() < 1e-9, "rung {rung}: {weight}");
             assert!(draws.iter().all(|(_, d)| matches!(
                 d,
-                Some(NodeDraw::Land { exposure, province: 1, .. }) if (exposure - 128.0 / 255.0).abs() < 1e-12
+                Some(NodeDraw::Land { exposure, .. }) if (exposure - 128.0 / 255.0).abs() < 1e-12
             )));
         }
     }

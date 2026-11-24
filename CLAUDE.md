@@ -1118,6 +1118,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B267 (2026-11-21, "Look soon, advance during"): both fine levels pre-solved round the owner's stand; the advance runs during.
     ★ B268 (2026-11-22, "Sounds good. Can we please commit and proceed with the plan"): THE LOOK GIVEN ("I looked great"); the plan
     page's five steps; ONE LOCAL COMMIT; STEP 1 NOW — the convergence gate, then the advance on all cores, then the fixes.
+    ★ B269 (2026-11-24, "let's not solve other planets for now, let's build all we have for the home planet" → "Keep far copies, go
+    on"): the gate passed (35/35), the advance done (9.5 h, far copies); THE FAR PLANETS' SOLVES PARKED (`VD_WORLD_SOLVES=held`);
+    the far copies stand (no whole-tile pre-solve); the home planet's remaining work next (the high views' pairs, S5c, Step 2).
+    ★ B270 (2026-11-24, "I don't see the difference, so maybe let's cut the cost right away, but please make is configurable"): THE
+    CLOUDS' SHORT MARCH TOWARD THE SUN OFF BY DEFAULT (the shadow map alone; ~13 ms under a deck), `VD_CLOUDS_SUN_MARCH=1` restores
+    it; the first exact cut (no coverage, no cloud) halves a clear sky.
+    ★ B271 (2026-11-24, "Commit. Then finish the 2 step please and report to me. Then we will switch to 3d"): one local commit; STEP 2
+    FINISHED with the 2 × 2 checkerboard behind a switch (still pairs, fast flights, the report); then STEP 3.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

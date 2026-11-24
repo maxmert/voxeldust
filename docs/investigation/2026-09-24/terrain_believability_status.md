@@ -5043,3 +5043,80 @@ hull standing 82 m over its drawn place — boarding failed; the paused far plan
 holes are the unsolved 128 m tiles (the advance held). The plan page "Terrain: What's Left" (five steps). NEXT: the convergence
 gate, then the advance on all cores.
 
+STEP 1 (2026-11-22/23, B268): THE CONVERGENCE GATE on generator 30 as shipped (`substance_bench gate`, the four cases one at a
+time on all cores): n 414 passes 7 740 s, its twin 7 787 s, 2n 814 passes 44 758 s (5.8× n, not 2×; cause not read). 34 of 35
+readings already pass whatever the last twin gives; plate 11's old plains swing between two states (210 / 300 / 301 m at n /
+n-twin / 2n: the chaos noise, B56). 2n-twin 45 737 s, plate 11 at 273 m: THE GATE PASSES, 35 OF 35 READINGS (the nearest
+margins plate 5's old plains −26.6 m of 43.7, plate 2's −6.8 m of 14.1). THE STAND'S CURE BUILT (DEFERRED: the realm keeps the
+tiles under its parked children) and PROVED at the cluster's start: hull 32 stood on the 8 km rows at 6 347 856.6 m, lowered
+0.6 s later with no viewer to 6 347 774.4 m. THE WORLD SOLVES' HOLD BUILT (`VD_WORLD_SOLVES=held`, DEFERRED: the paused shards):
+the four far planets with ground start no solve and keep running. `store_prune`: nothing to prune (17.2 GB, both live words
+only). THE ADVANCE BEGAN 2026-11-23 20:38 UTC on 10 threads: 53 674 tiles, anchored at the kept hull's tile.
+S4d's drawing half built beside the advance (the bed table and the shaders' bed path retired, the ladder head kept; the
+render owed after the advance); `sediment_m` and the province word stay until the next generator change (the solves read them).
+STEP 2's BASELINE (the clouds' cost on the moved world, 2026-11-23, beside the advance — the GPU idle, CPU only; m1032's 2 km pose,
+6 279 m over the moved ground, a broken cumulus deck over three quarters of the screen; `front_renders/cost_g30.sh`, `cost_g30b.sh`,
+client-g30, `VD_GPU_CLOCK=passes`, the medians): the GPU's frame 19.5 ms clouds off, 74.5 on (55 ms the clouds, against 22 ms on
+16 November's world and pose); the stamps now book the march before the main pass. SPLIT: the shadow maps alone (no cloud drawn,
+shadows kept) 22.0 ms, so ~2.5 ms; the near march alone 74.7 (the far field nothing here); the sun's short march dropped 60.0
+(~14.5 ms); the ground's light dropped 72.6 (~2); the detail noise dropped 73.0 (~1.5). THE VIEW'S MARCH ~50 ms, ~35 of it the
+march's own samples. A repeat read 227 ms with every pass inflated (pre 41, air 14: the GPU shared with something else) — one
+reading is not a number; each cut is judged on repeated pairs. NEXT: the cuts that keep the picture, each by its GPU time and its
+picture pair.
+S4d PROVED: client-step2a (S4d's shaders) compiles every pipeline (none failed) and its clouds-off picture stands within 0.16
+levels of client-g30's (max 8, 0.008 % past two: a login's own noise). THE MARCH'S STEPS (view 14, `VD_CLOUDS_DEBUG=14`, bench
+only): from 6.3 km most of a ray's steps cross the GAP over the low layer, 50–100 m apiece, each reading the layers' heights —
+the first cut to price (`VD_CLOUDS_COST=gapjump`, bench only: every gap crossed in one step, unsafe where the heights change).
+NOT PRICED: beside the advance the GPU's readings swing 72 → 225 ms for the same default (the prepass 2 → 157 ms, the air's
+tables 7 → 48: the machine hot under hours of the advance on every core), and two captures of one default differ 15 levels in
+the mean (the clouds drift between logins). Step 2's timings and pairs wait for a quiet machine, the clouds' clock held, both
+sides in pairs alternated.
+THE ADVANCE DONE 2026-11-24 ~06:07 UTC: all 53 674 land and shallow 128 m tiles of the home planet in 9.5 h on 10 threads (the
+plan's ESTIMATE 26–53 h; the first ~1 000 read from the store, the captures' views served first beside it), no error; the store
+file 17.2 GB as before (the advance drops each block's raws once its finished tiles are done); the disk 15–19 GB free through
+the night (Time Machine's hourly local snapshots hold the rewritten pages). NEXT: the high views' renders (S5's pairs at 10 km,
+60 km and orbit; the holes gone, B125), then the far planets' first solves one at a time (`VD_WORLD_SOLVES=<seed>`).
+B269 (2026-11-24): the far planets' solves PARKED, the far copies stand. THE HIGH VIEWS (`s5_moved.sh`, 18 captures): all complete,
+the orbit's far ring too (B125 met by the advance); a first visit near the ground still solves its whole tiles on demand
+(8–14 min at 60 km; 1.5–3.5 min again); the provinces' path within 0.04–0.21 levels of the rock planes. m1030 and m1036 are
+no longer mountain stands on the moved world (G1–G5 moved the belts: m1030's 10 km view is a plain where a snowy range stood),
+the mountain stands owed a new pick by the rule. S5c BUILT (the provinces' planes, `VD_FAR_ROCK`, the draws' province word
+retired; `FAR_SHARES_VERSION` 3). Found beside: two float-fence errors in `land/curves.rs`' tests (clippy on vd-terrain's tests,
+since d90adb25), owed before the base freeze's gate.
+S5c PROVED in the game: the far shares re-folded at version 3 at the shard's start (38.5 s, 2.94 MB) and the orbit and 60 km
+views over m1032 with client-s5c differ from the morning's only in the ridges' shading (the sun 50.9° → 56.2° between the
+sessions; the coast, the lakes, the rock's colour unchanged). STEP 2 ON THE QUIET MACHINE (`cost_q1.sh`: the clouds held —
+`VD_CLOUDS_SECONDS`, `VD_CLOUDS_TIME_RATE=0`, `VD_CLOUDS_SEASON` —, alternated, client-s5c): the GPU's frame 16.3 ms clouds off,
+48.7 / 48.1 / 48.2 ms on (the clouds ~32 ms at this held instant); the gaps crossed in one step 43.3 ms (two more runs inflated
+in passes the clouds never touch, the prepass 65 ms: discarded), so the gaps' stepping ~5 ms (~15 %); the gap jump's picture
+0.04–0.06 levels from the default, as two defaults differ (0.06–0.07). THE METHOD: the clouds held, a quiet machine, repeated
+alternated runs, a run discarded when an untouched pass inflates. NEXT: the in-layer steps priced the same way (the clear steps
+between clouds, the lit steps' short march toward the sun), then the cuts that keep the picture.
+STEP 2's ROUND 2 (`cost_q2.sh`, the clouds held at 1 000 000 s — which proved a CLEAR sky over the pose): the default 49.5 / 47.6
+ms, the sun's short march dropped 44.5 / 46.7, the detail noise dropped 46.8 / 46.4, the gaps jumped 42.3 / 42.7 — every picture
+within the defaults' own 0.05–0.07 levels: A CLEAR SKY COST THE MARCH ~32 ms, its steps through empty layers at full price.
+THE FIRST EXACT CUT BUILT — NO COVERAGE, NO CLOUD (`clouds_march.wesl`: a layer's density is the weather remapped from
+`1 − coverage·h`, the weather at most one, so with every layer's coverage nought the step is empty whatever the weather holds; the
+coverage is read first and the weather's placement and texture reads skipped there — the same samples). MEASURED (`cost_q3.sh`,
+client-s5c against client-step2c, alternated, held 0 s cloudy and 1 000 000 s clear; two inflated "before" runs discarded): CLEAR
+45.4 → 32.2 / 32.4 ms (the clouds ~32 → ~16 ms), the pictures 0.04–0.05 levels apart against 0.06 between one client's own runs;
+CLOUDY (a full cumulus deck) 66.4 → 67.4 / 67.0 ms (no gain: every step holds coverage), 0.46–0.51 apart against 0.57–0.58. The
+sun's short march keeps its reads (its media sample under a far weight reads the shape's table at nought, not proved nought).
+NEXT: under a deck (~50 ms of clouds) the steps between the clouds and the lit steps.
+UNDER THE DECK PRICED (`cost_q4.sh`, held 0 s): the default ~67 ms; the sun's short march dropped 54.2 / 54.9 (~13 ms); the
+detail noise dropped 70.4 / 69.6 and the ground's light dropped 67.3 (nothing); the gaps jumped 99.8 / 99.3 (SLOWER: the gaps'
+stepping grows the step the layer then takes). The picture without the sun's march 1.2 levels from the default against 0.5–0.6
+between two runs (the turrets' self-shadow softer in the crop). THE MILDER TRIMS (`cost_q5.sh`, the march on): one sample toward
+the sun 62.7 / 62.0 against 67.1 (~5 ms) at 0.55–0.61 levels (within the runs' own 0.57: invisible); the step 1.5× 61.6 (~5.5 ms)
+at 1.10 levels. RULING B270 (the owner on the crop: "I don't see the difference … cut the cost right away, but please make is
+configurable"): THE SUN'S SHORT MARCH OFF BY DEFAULT, `VD_CLOUDS_SUN_MARCH=1` restores it (client-b270). CHECKED (`b270_check.sh`,
+`b270_split.sh`): over the deck from 2 km 57.6 / 55.4 against 66.5 (~10 ms), on foot at the owner's stand 52.9 against 59.1 (~6 ms;
+the near march alone 51.1 against 59.4; no cloud drawn 28.8 / 28.7). A FIRST CAPTURE AFTER A POSE CHANGE IS NOT A READING (the
+terrain's builders still at work: two on-foot runs read 173 ms right after the 2 km pose) — pairs at one pose only. Found beside:
+the owner's stand's sky reads mauve overhead, bluer toward the horizon, with the star 60° up — with the clouds off entirely
+too (`stand_sky_clouds0`), so the air's own; the client's haze is the charter's fixed Earth placeholder (no dust by place), so
+REFUTED by the owner ("I think you appeared inside the hull"): account 1000's pose is the boarding spawn INSIDE hull 32 (the capture's
+frame `ShipLocal`); the planet's own realm draws a deep blue sky (`newland1_200m_sky_planet`). NOT A DEFECT (the owner: "the hull
+is half transparent, so all ok"): the mauve is the sky through the hull's tinted shell. The "on foot" cost pairs above were taken
+inside the hull (the clouds drawn the same).
+

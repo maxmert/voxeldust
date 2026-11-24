@@ -59,6 +59,15 @@ at the tile ring's edge show no line.
 | S5b | the client's footprint fold on coarse texels | 150 / 50 / 10 km renders before and after; the record ring's edge from 50 km (no line) |
 | S5c | the province planes and `province_rocks` retire with S6's version flip (with S4d) | the suite on the owner's word (B74) |
 
+**S5c BUILT 2026-11-24 (B269, after S6 and the advance).** The pairs first, on the moved world: the far rock by the record's rock
+planes against the provinces' rocks (`VD_FAR_ROCK=0`) at 10 km, 60 km and orbit over m1030, m1032 and m1036 (`front_renders/
+s5_moved.sh`, `pairs_g30far/`): every view complete (none pending or rough; the orbit's far ring now completes, B125), the pairs
+0.04–0.21 levels apart in the mean — on this world the provinces' path draws nothing the planes do not. RETIRED: the far shares'
+provinces' planes (`FAR_SHARES_VERSION` 3; a stored version-2 fold is folded again at the shard's start), `NodeShares::province`,
+the client's `province_rocks` table and its per-province draws, `NodeDraw::Land::province` (the beds' word, read by nothing since
+B247), and the run control `VD_FAR_ROCK` everywhere (the far fold, the near texels' record path, the outcrop's pyramid rule).
+Tests green (`vd-terrain` far_shares, `vd-client` far_fold / substance / outcrop), clippy clean.
+
 ## 4. Open for the owner
 
 1. **Starts after the S4a look:** both halves draw what S4a's rule says; if the look changes the rule, they follow it.

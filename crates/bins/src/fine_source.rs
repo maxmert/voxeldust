@@ -464,6 +464,10 @@ struct State {
     whole: BTreeSet<LKey>,
     /// Every tile some view names (whole or for its coarse copies): the rest of the reasons are the far lakes' idle work.
     viewed: BTreeSet<LKey>,
+    /// ★ THE TILES UNDER THE REALM'S PARKED CHILDREN (2026-11-23, the stand's cure; [`GroundBook::keep`]): read whole and
+    /// kept in the book after every tile a view names, with or without a viewer, so the realm stands its children on the
+    /// ground every client draws there.
+    kept: Vec<LKey>,
     /// ★ THE LAKES (ruling B115): each lake's settled fine level, the lakes in their rounds, the round solves in flight,
     /// the lakes the store does not hold, and two caches — each 128 m tile's domain lakes, each lake's tiles.
     lake_level: BTreeMap<u32, i32>,
@@ -552,6 +556,12 @@ impl GroundBook {
         std::mem::take(&mut self.lock().book_changed)
             .into_iter()
             .collect()
+    }
+
+    /// ★ THE GROUND THE REALM'S CHILDREN STAND ON (2026-11-23, the stand's cure): `tiles` replace the kept set — each read
+    /// whole and held in the book from the next tick, whether a view names it or not.
+    pub fn keep(&self, tiles: Vec<LKey>) {
+        self.lock().kept = tiles;
     }
 }
 
@@ -663,6 +673,7 @@ impl FineWork {
                 reasons: Vec::new(),
                 whole: BTreeSet::new(),
                 viewed: BTreeSet::new(),
+                kept: Vec::new(),
                 lake_level: BTreeMap::new(),
                 rounds: BTreeMap::new(),
                 round_flight: BTreeSet::new(),
@@ -754,17 +765,20 @@ impl FineWork {
                 .is_some_and(|&k| u32::from(k) >= FAR_FIRST_LEVEL)
     }
 
-    /// ★ THE ADVANCE BEGINS (B215 step 2), once a view names a tile: every 128 m tile of the body holding a node over the
-    /// sea or under it by less than [`AHEAD_SHALLOW_M`], ordered by the angle from the first view's nearest tile (the
-    /// nearest served first).
+    /// ★ THE ADVANCE BEGINS (B215 step 2), once a view names a tile or the realm keeps the ground under a parked child
+    /// (2026-11-23): every 128 m tile of the body holding a node over the sea or under it by less than [`AHEAD_SHALLOW_M`],
+    /// ordered by the angle from the first view's nearest tile, else the first kept one (the nearest served first).
     fn ahead_begin(&self, state: &mut State, named: &[Vec<(LKey, u8)>]) {
         if state.ahead_started || !advance_on() {
             return;
         }
-        let Some(&((_, anchor), _)) = named
+        // The first view's nearest 128 m tile, else (nobody looking) the first kept tile under a parked child.
+        let Some((_, anchor)) = named
             .iter()
             .flatten()
-            .find(|((level, _), _)| *level == FineLevel::L1)
+            .map(|&(key, _)| key)
+            .chain(state.kept.iter().copied())
+            .find(|(level, _)| *level == FineLevel::L1)
         else {
             return;
         };
@@ -1459,6 +1473,15 @@ impl FineTiles for FineWork {
             })
             .filter(|key| seen.insert(*key))
             .collect();
+        // ★ THE GROUND UNDER THE PARKED CHILDREN NEXT (2026-11-23, the stand's cure): read whole, after every tile a view
+        // names, before any idle work.
+        let kept: Vec<LKey> = state
+            .kept
+            .iter()
+            .copied()
+            .filter(|key| seen.insert(*key))
+            .collect();
+        state.reasons.extend(kept);
         // ★ THE FAR LAKES' TILES LAST (ruling B116 part 2): the list begins on the first tick with the store; a lake tile
         // whose finish or block was refused leaves the list; the rest follow every tile a view names, as idle work.
         self.far_begin(state, store.as_deref());
@@ -1489,12 +1512,16 @@ impl FineTiles for FineWork {
             .iter()
             .flatten()
             .filter_map(|&(key, k)| (k == 0).then_some(key))
+            .chain(state.kept.iter().copied())
             .collect();
         state.viewed = named.iter().flatten().map(|&(key, _)| key).collect();
         state.finest.clear();
         for &(key, k) in named.iter().flatten() {
             let e = state.finest.entry(key).or_insert(k);
             *e = (*e).min(k);
+        }
+        for &key in &state.kept {
+            state.finest.insert(key, 0);
         }
         let threads = match &state.pool {
             Pool::Threads { threads, .. } => *threads,
@@ -1614,8 +1641,10 @@ impl FineTiles for FineWork {
             if !serving.contains(&key) {
                 continue;
             }
-            // Idle work (a far lake tile no view names) fills only its share of the threads.
-            let limit = if state.viewed.contains(&key) {
+            // Idle work (a far lake tile no view names, the advance's tiles) fills only its share of the threads while a view
+            // names tiles — ★ and EVERY thread while none does (2026-11-22, ruling B268: the advance on all cores; at half the
+            // threads with nobody looking it ran ~5 days for the home planet).
+            let limit = if state.viewed.contains(&key) | state.viewed.is_empty() {
                 threads
             } else {
                 threads.div_ceil(IDLE_THREADS_DIVISOR)

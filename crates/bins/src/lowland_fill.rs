@@ -208,6 +208,9 @@ pub fn bedrock_of(
     (bedrock, fill, kept)
 }
 
+/// A world's bedrock view and its fill's thickness per node in metres.
+pub type BedrockAndFill = (Arc<Artifact>, Arc<Vec<f32>>);
+
 /// ★ THE BEDROCK AND FILL OF A WORLD: the bench's column file where the switch names one ([`bench`]), else the world's own
 /// record ([`thickness_from_record`], a generator-30 world), else none (a world without the record: today's solve). The
 /// second value: whether the bench's file gave it (a bench keys its 16 m tiles apart, [`salt`]).
@@ -216,7 +219,7 @@ pub fn of_world(
     lattice: &vd_terrain::macro_lattice::MacroLattice,
     bed: &Artifact,
     threads: usize,
-) -> (Option<(Arc<Artifact>, Arc<Vec<f32>>)>, bool) {
+) -> (Option<BedrockAndFill>, bool) {
     if std::env::var(FILL_ENV).is_ok() {
         return (bench(lattice, bed), true);
     }
@@ -339,10 +342,10 @@ mod tests {
             share: 100,
             evap: 0,
         };
-        for k in 0..n {
+        for (k, &z) in z16.iter().enumerate() {
             let (_, _, j) = lattice.split(k as u32);
             let folded = if j % 3 == 0 { PACKAGE_FOLDED } else { 0 };
-            column.base[k] = z16[k] - 130 * 16;
+            column.base[k] = z - 130 * 16;
             column.stack[k] = vec![
                 package(100, SETTING_SHELF),
                 package(30, SETTING_RIVER | folded),

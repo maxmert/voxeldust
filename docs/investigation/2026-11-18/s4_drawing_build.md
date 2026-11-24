@@ -57,6 +57,16 @@ of height; the seam stand's formations are 22 a point, 42 % under 2 m].
 | S4c | the units (the head's per-age median, the hash in both hosts) | renders; G-OUTCROP-AGREE (the share of pixels whose drawn rock differs from the CPU's at the pixel's ground, ESTIMATE under 0.1 %, at contacts only) |
 | S4d | the retirements: `BedTable`, `bed_slot`, the province word, `sediment_m`, `TexelWords`' bed provinces — with S6's version flip | the suite on the owner's word (B74, B177) |
 
+**S4d, 2026-11-23 (after S6's flip).** The drawing's half BUILT: `vd_client::substance::BedTable`, `BED_TABLE_BEDS`,
+`province_rock_word` and the shaders' `bed_slot` / `bed_rock` / `province_rocks` and the material words' bed branches retired
+(both ground shaders); the bed block's one live row, the eye's height over the ladder radius that the record's contacts read,
+kept as THE LADDER HEAD (`ladder_head_row`, `LADDER_HEAD_ROWS` = 1). `TexelWords` named no province since B247 (`pack` never sets
+the top bit; `the_drawing_paints_no_bed_at_a_fixed_radius`). Tests green (`vd-client` substance, `vd-client-render` detail and the
+band table), clippy clean; THE RENDER proving no picture change OWED after the advance. NOT retired, the world's half:
+`StrataTable::sediment_m` and the row's province word are still read by the game's solves (`fine::refine::BedLaw`: a point
+without a column takes its province's bed at the `sediment_m` spacing; the body's draw stream holds `sediment_m`) — removing
+either moves the world, so they retire at the next generator change, once every point reads its column.
+
 ## 6. S4b measured (2026-11-20): not needed on today's world
 
 `examples/structure_price.rs` on the S2 world's record (the rows' field, 36 pieces round each place): the structure map costs

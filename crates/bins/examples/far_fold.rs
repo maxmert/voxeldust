@@ -37,9 +37,8 @@ fn main() {
         .expect("the stored world is whole");
     let record = vd_bins::artifact_store::read_sea_wind(&store, artifact.digest());
     let words = SubstanceWords::of(&vd_bins::solve_words_of(&charter));
-    // ★ S5: the bare rock by the record's outcrop (the shard's own call), or by the provinces under `VD_FAR_ROCK=0`.
-    let laws = (std::env::var("VD_FAR_ROCK").as_deref() != Ok("0"))
-        .then(|| vd_terrain::structure::OutcropLaws::of(&body));
+    // ★ S5: the bare rock by the record's outcrop (the shard's own call; S5c retired the provinces' "before").
+    let laws = Some(vd_terrain::structure::OutcropLaws::of(&body));
     println!(
         "the far shares: digest {:x?}, edge {}, {} nodes, climate record {}",
         artifact.digest(),
@@ -109,9 +108,7 @@ fn main() {
         for q in 0..6 * PLANES {
             let len = u32::from_le_bytes(bytes[at..at + 4].try_into().expect("a length")) as usize;
             coded += 4 + len;
-            if (vd_terrain::far_shares::ROCK..vd_terrain::far_shares::PROVINCE)
-                .contains(&(q % PLANES))
-            {
+            if (vd_terrain::far_shares::ROCK..PLANES).contains(&(q % PLANES)) {
                 rock_coded += 4 + len;
             }
             at += 4 + len;

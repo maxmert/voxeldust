@@ -13,8 +13,8 @@
 //! - [`LAND`]: its land nodes' share of its nodes (the sea's and the lakes' nodes are water);
 //! - over its land nodes: [`EXPOSURE`], the mean bare-rock share; [`COVER`], the mean share of each non-rock kind (the
 //!   weathered face, the soils, the salt, the regolith, the ice …, [`crate::substance::Material`]'s order after the rocks);
-//!   [`PLANTS`], each life form's mean share of the ground; [`PROVINCE`], each province's share of the land nodes (the
-//!   drawing names a province's rocks itself, so its own rule for them reaches every rung).
+//!   [`PLANTS`], each life form's mean share of the ground; [`ROCK`], each rock material's mean share of the land nodes'
+//!   rock (S5; the provinces' planes retired with S5c, version 3: the rock planes name every far cell's rock).
 //!
 //! **THE LEVELS.** Level [`FIRST_LEVEL`] (cells of 4 × 4 nodes, the finest a far texel reads: a material texel spans 3.9
 //! nodes at the first rung that reads a fold) up to the level whose face is one cell; each level is the exact sum of the one
@@ -41,7 +41,6 @@ use crate::fine::coder;
 use crate::gf::Gf;
 use crate::macro_lattice::MacroLattice;
 use crate::sea_wind::SeaWind;
-use crate::strata::Province;
 use crate::substance::{
     Context, Cover, CoverClimate, Ground, LIFE_FORMS, MATERIALS, ROCK_MATERIALS, SHARE_ONE,
     SubstanceWords,
@@ -49,8 +48,9 @@ use crate::substance::{
 use vd_seed::bend::Face;
 use vd_seed::digest::{FNV_OFFSET, fnv1a, fnv1a_u64};
 
-/// ★ THE RECORD'S VERSION: bumped when its form or a law it reads changes in a way the input word's sample cannot see.
-pub const FAR_SHARES_VERSION: u32 = 2;
+/// ★ THE RECORD'S VERSION: bumped when its form or a law it reads changes in a way the input word's sample cannot see
+/// (3, S5c: the provinces' planes retired).
+pub const FAR_SHARES_VERSION: u32 = 3;
 /// The record's first bytes.
 const MAGIC: [u8; 4] = *b"VDFS";
 /// ★ THE FINEST LEVEL FOLDED: cells of 4 × 4 nodes. A material texel spans `MATERIAL_STEP · 2^rung / cells_per_node`
@@ -58,10 +58,8 @@ const MAGIC: [u8; 4] = *b"VDFS";
 pub const FIRST_LEVEL: u32 = 2;
 /// The non-rock kinds a cell carries (the materials after the rocks).
 pub const COVER_KINDS: usize = MATERIALS - ROCK_MATERIALS;
-/// The provinces a cell carries.
-pub const PROVINCES: usize = Province::ALL.len();
 /// A cell's planes.
-pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + ROCK_MATERIALS + PROVINCES;
+pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + ROCK_MATERIALS;
 /// The land share's plane.
 pub const LAND: usize = 0;
 /// The mean bare-rock share's plane.
@@ -70,13 +68,10 @@ pub const EXPOSURE: usize = 1;
 pub const COVER: usize = 2;
 /// The first life form's plane.
 pub const PLANTS: usize = COVER + COVER_KINDS;
-/// The first province's plane.
-pub const PROVINCE: usize = ROCK + ROCK_MATERIALS;
 /// ★ The first rock's plane (S5, version 2): each rock material's mean share of the land nodes' ROCK — what each node's ground
 /// shows where rock shows (its bare part, a steep pixel under soil): the record's outcrop over the node's own ground where the
 /// world holds it ([`crate::structure::outcrop::node_rock_shares`], the rock the near drawing reads pixel by pixel), else its
-/// province's rocks (`substance::bare_rock`, the drawing's rule without the record); a far texel draws them in place of its
-/// provinces' assumed rocks.
+/// province's rocks (`substance::bare_rock`, the drawing's rule without the record); a far texel draws them.
 pub const ROCK: usize = PLANTS + LIFE_FORMS;
 /// How many nodes the input word's sample of the laws reads (one every `node_count / LAW_SAMPLE` nodes).
 pub const LAW_SAMPLE: usize = 4_096;
@@ -85,7 +80,8 @@ pub const LAW_SAMPLE: usize = 4_096;
 pub type Cell = [u8; PLANES];
 
 /// ★ ONE NODE AS THE FOLD READS IT: land or water, and over land its bare-rock share, its non-rock kinds' shares (in
-/// [`SHARE_ONE`], summing with the rock share to it), its plants' share of the ground and life form, and its province.
+/// [`SHARE_ONE`], summing with the rock share to it), its rock's materials, and its plants' share of the ground and life
+/// form.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NodeShares {
     pub land: bool,
@@ -95,7 +91,6 @@ pub struct NodeShares {
     pub cover: [u16; COVER_KINDS],
     pub plant: u16,
     pub form: u8,
-    pub province: u8,
 }
 
 impl NodeShares {
@@ -116,7 +111,6 @@ impl NodeShares {
             cover,
             plant: plants.map_or(0, |c| share_units(c.share)),
             form: plants.map_or(0, |c| c.form as u8),
-            province: node.province.code(),
         }
     }
 }
@@ -214,10 +208,9 @@ fn add_node(s: &mut Sums, w: Option<&NodeShares>) {
         *a += u64::from(*v);
     }
     s[PLANTS + usize::from(w.form).min(LIFE_FORMS - 1)] += u64::from(w.plant);
-    for (a, v) in s[ROCK..PROVINCE].iter_mut().zip(&w.rock) {
+    for (a, v) in s[ROCK..PLANES].iter_mut().zip(&w.rock) {
         *a += u64::from(*v);
     }
-    s[PROVINCE + usize::from(w.province).min(PROVINCES - 1)] += 1;
 }
 
 /// `num / den` in 255ths, rounded half up.
@@ -237,11 +230,8 @@ fn cell_of(s: &Sums) -> Cell {
         return out;
     }
     let unit = land * u64::from(SHARE_ONE);
-    for p in EXPOSURE..PROVINCE {
+    for p in EXPOSURE..PLANES {
         out[p] = byte(s[p], unit);
-    }
-    for p in PROVINCE..PLANES {
-        out[p] = byte(s[p], land);
     }
     out
 }
@@ -520,7 +510,7 @@ pub fn law_sample(lattice: &MacroLattice, draw: &dyn Fn(u32) -> Option<NodeShare
     for n in (0..count).step_by(step) {
         h = match draw(n as u32) {
             Some(w) => {
-                let mut b = vec![u8::from(w.land), w.form, w.province];
+                let mut b = vec![u8::from(w.land), w.form];
                 b.extend_from_slice(&w.exposure.to_le_bytes());
                 b.extend_from_slice(&w.plant.to_le_bytes());
                 for r in w.rock {
@@ -623,6 +613,7 @@ mod tests {
         reason = "a fixture's pattern picks its nodes with a remainder; never a kernel's path"
     )]
     use super::*;
+    use crate::strata::Province;
     use crate::substance::{Node, Rise, whole};
 
     /// A small lattice on the home moon's ladder: `edge` nodes a face edge.
@@ -643,15 +634,16 @@ mod tests {
         })
     }
 
-    /// ★ A NODE'S WORDS: its rock share as the exposure, its other kinds as the cover, its plants and province; water is
-    /// none of them.
+    /// ★ A NODE'S WORDS: its rock share as the exposure, its province's bare rock as its rock (no record here), its other
+    /// kinds as the cover, its plants; water is none of them.
     #[test]
     fn a_nodes_words_are_its_shares() {
         use crate::substance::{LifeForm, Material};
         let rock = NodeShares::of(&land(Province::FoldedBelt, Material::Granite), None);
+        assert_eq!((rock.land, rock.exposure), (true, SHARE_ONE));
         assert_eq!(
-            (rock.land, rock.exposure, rock.province),
-            (true, SHARE_ONE, 1)
+            rock.rock[..],
+            crate::substance::bare_rock(Province::FoldedBelt)[..ROCK_MATERIALS]
         );
         assert_eq!(rock.cover, [0; COVER_KINDS]);
         let soil = NodeShares::of(
@@ -708,11 +700,20 @@ mod tests {
             64,
             "a quarter of the cell's land nodes stand at i ≡ 1 (mod 4)"
         );
-        assert_eq!(c[PROVINCE + 1], 255);
         let whole_face = one.cell(4, Face::ALL[0], 0, 0).expect("the face's cell");
         assert_eq!(whole_face[LAND], 128);
-        assert_eq!(whole_face[PROVINCE + 1], 128);
-        assert_eq!(whole_face[PROVINCE + 2], 128);
+        // The rock planes: the belt's bare rock in the belt's cell, the two provinces' mean over the face.
+        let belt = crate::substance::bare_rock(Province::FoldedBelt);
+        let shelf = crate::substance::bare_rock(Province::FlatShelf);
+        let one_share = u64::from(SHARE_ONE);
+        for k in 0..ROCK_MATERIALS {
+            assert_eq!(c[ROCK + k], byte(u64::from(belt[k]), one_share), "{k}");
+            assert_eq!(
+                whole_face[ROCK + k],
+                byte(u64::from(belt[k]) + u64::from(shelf[k]), 2 * one_share),
+                "{k}"
+            );
+        }
         assert_eq!(one.cell(5, Face::ALL[0], 0, 0), None);
         assert_eq!(one.cell(2, Face::ALL[0], 4, 0), None);
         let bytes = one.to_bytes().expect("codes");

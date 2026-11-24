@@ -576,40 +576,10 @@ struct BandTable {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<storage, read> table: BandTable;
 
-// ★ THE ROCK BEDS (B220 step three; `vd_client::substance::BedTable`, the band table's bed block, its first row named by the
-// pole row's last word): the slot (0–3) among its province's four rocks of the bed a point of this frame's render space (the
-// eye at its origin) stands in — its height over the beds' datum the eye's (the block's header, exact on the CPU) plus its
-// own over the eye's, `(2·R·(û·q) + |q|²) / (|p| + R)` with `q` the point, `û` and `R` the eye's radial and radius, so no
-// planet-scale number is subtracted in f32 (a millimetre at ten kilometres); four where the realm states no beds.
-const BED_TABLE_BEDS: u32 = 1024u;
-// ★ A PROVINCE'S FOUR ROCKS by bed slot, four bits a slot (`vd_client::substance::province_rock_word`, a test holds them
-// equal): the crystalline basement, the folded belt, the flat shelf, the rift basalt, the deep sediment.
-fn province_rocks(p: u32) -> u32 {
-    return select(select(select(select(0x3224u, 0x0001u, p == 3u), 0x3234u, p == 2u), 0x1144u, p == 1u), 0x1134u, p == 0u);
-}
-// The rock of the bed in slot `bed` of the province `p`.
-fn bed_rock(p: u32, bed: u32) -> i32 {
-    return i32((province_rocks(p) >> (4u * bed)) & 15u);
-}
-fn bed_slot(q: vec3<f32>) -> u32 {
-    let at = u32(max(table.pole.w, 0.0));
-    if at == 0u {
-        return 4u;
-    }
-    let head = table.rows[at];
-    if head.w < 0.5 {
-        return 4u;
-    }
-    let eye = -table.centre.xyz;
-    let r = length(eye);
-    let over = (2.0 * dot(eye, q) + dot(q, q)) / (length(q + eye) + r);
-    let k = u32(clamp(floor((head.x + over) / head.y - head.z), 0.0, f32(BED_TABLE_BEDS - 1u)));
-    let word = bitcast<u32>(table.rows[at + 1u + k / 64u][(k / 16u) % 4u]);
-    return (word >> (2u * (k % 16u))) & 3u;
-}
-
-// ★ THE PIXEL'S HEIGHT OVER THE LADDER RADIUS (S4a): the eye's over it (the bed block's header, exact on the CPU) plus the
-// point's own over the eye's — no planet-scale number in f32; far under every contact where the realm states no header.
+// ★ THE PIXEL'S HEIGHT OVER THE LADDER RADIUS (S4a): the eye's over it (`vd_client::substance::ladder_head_row`, the band
+// table's row the pole row's last word names, exact on the CPU) plus the point's own over the eye's,
+// `(2·R·(û·q) + |q|²) / (|p| + R)` with `q` the point, `û` and `R` the eye's radial and radius — no planet-scale number in
+// f32; far under every contact where the realm states no head.
 fn pixel_over_ladder(q: vec3<f32>) -> f32 {
     let at = u32(max(table.pole.w, 0.0));
     if at == 0u {
@@ -734,8 +704,8 @@ fn top_two(k: vec4<i32>, w: vec4<f32>) -> KindPair {
 // `place`: the colours, the exposure and the shares filtered between the texels (the nodes' shares interpolated twice
 // over, so no border follows the 8 km lattice), the kinds at the nearest texel. Today's paint where the slot holds no words
 // (and under the bench's switch 16).
-fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f32) -> MaterialWords {
-    var words = material_words_near(corner, place, page, bed, h);
+fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
+    var words = material_words_near(corner, place, page, h);
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
     if textureLoad(material_c, t, i32(page), 0).a < 0.5 || (u32(fade.surface.z) & 16u) != 0u {
@@ -751,7 +721,7 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f
     var rw = vec4<f32>(0.0);
     var ck = vec4<i32>(-1);
     var cw = vec4<f32>(0.0);
-    var by_bed = false;
+    var by_record = false;
     for (var j = 0u; j < 4u; j++) {
         let o = vec2<f32>(f32(j & 1u), f32(j >> 1u));
         let w = select(1.0 - f.x, f.x, (j & 1u) == 1u) * select(1.0 - f.y, f.y, (j >> 1u) == 1u);
@@ -768,21 +738,8 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f
             r1 = i32(round(cc.g * 255.0));
             c1 = i32(round(cc.b * 255.0));
             let d0 = u32(round(dd.r * 255.0));
-            // ★ THE ROCK BEDS (B220 step three): a texel with its two provinces (the first byte's top bit) shows the pixel's
-            // own bed's rock of each in its split; with no beds stated, its strongest.
-            if (d0 & 128u) != 0u {
-                if bed < 4u {
-                    r1 = bed_rock(d0 & 7u, bed);
-                    r2 = bed_rock((d0 >> 3u) & 7u, bed);
-                    rs = dd.g;
-                    by_bed = true;
-                } else {
-                    r2 = r1;
-                }
-            } else {
-                r2 = i32(d0);
-                rs = dd.g;
-            }
+            r2 = i32(d0);
+            rs = dd.g;
             c2 = i32(round(dd.b * 255.0));
             cs = dd.a;
         }
@@ -793,7 +750,7 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f
             r1 = rr.k1;
             r2 = rr.k2;
             rs = rr.split;
-            by_bed = true;
+            by_record = true;
         }
         add_kind(&rk, &rw, r1, w * rs);
         add_kind(&rk, &rw, r2, w * (1.0 - rs));
@@ -802,9 +759,9 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f
     }
     words.rock_pair = top_two(rk, rw);
     words.cover_pair = top_two(ck, cw);
-    // ★ THE ROCK BEDS: the rock's colour is its kinds' own law colours in their split (no province mean to keep), and its
+    // ★ THE ROCK RECORD: the rock's colour is its kinds' own law colours in their split (no province mean to keep), and its
     // strongest kind the second scale's.
-    if by_bed {
+    if by_record {
         let l1 = layer_law(kind_layer(u32(max(words.rock_pair.k1, 0))), words.rock);
         let l2 = layer_law(kind_layer(u32(max(words.rock_pair.k2, 0))), words.rock);
         words.rock = mix(l2, l1, words.rock_pair.split);
@@ -873,7 +830,7 @@ fn unit_hash(v: u32) -> u32 {
 fn unit_key(age: u32, bin: u32, salt: u32) -> u32 {
     return unit_hash(unit_hash((age * 2654435769u) ^ salt) ^ bin);
 }
-fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32, h: f32) -> MaterialWords {
+fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
                               KindPair(i32(KIND_SOIL), i32(KIND_SOIL), 1.0));
@@ -888,14 +845,7 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, bed: u32,
     }
     var rk = i32(round(c.g * 255.0));
     let ck = i32(round(c.b * 255.0));
-    // ★ THE ROCK BEDS (B220 step three): with the texel's provinces, the rock is the point's own bed's of the heavier.
     var rock = b.rgb;
-    let d = textureLoad(material_d, t, i32(page), 0);
-    let d0 = u32(round(d.r * 255.0));
-    if bed < 4u && (d0 & 128u) != 0u {
-        rk = bed_rock(d0 & 7u, bed);
-        rock = layer_law(kind_layer(u32(rk)), b.rgb);
-    }
     // ★ THE ROCK RECORD (S4a): the band the pixel's own height stands in, its heavier member.
     let rr = record_rock(t, page, h);
     if rr.written {
@@ -1110,7 +1060,7 @@ fn relief_point(slot: u32, detail_slot: u32, at: vec2<f32>, instance_index: u32)
     let c = clamp(dot(local_n, base.radial), 0.0, 1.0);
     let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
     let slope_rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
-    let words = material_words_near(corner, at, page, bed_slot(world), pixel_over_ladder(world));
+    let words = material_words_near(corner, at, page, pixel_over_ladder(world));
     // The bench's switch 1048576 as in the picture's composition (no rock by the pixel's own slope).
     let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
     let rock = slope_part + (1.0 - slope_part) * words.exposure;
@@ -2201,7 +2151,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // rock too — `snow = (1 − slope_rock)·word`, the rock seen the rest of that; the rock at its province's mean law colour,
     // the cover (a soil by its weathering, the playa's salt, the regolith, the ice) at its own. Nought exposure: today's.
     @if(DETAIL_MAP)
-    let words = material_words(corner, place.xy, page, bed_slot(in.world_position.xyz), pixel_over_ladder(in.world_position.xyz));
+    let words = material_words(corner, place.xy, page, pixel_over_ladder(in.world_position.xyz));
     @if(DETAIL_MAP)
     let snow = (1.0 - slope_rock) * place.w;
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no

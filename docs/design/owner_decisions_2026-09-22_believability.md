@@ -5301,3 +5301,40 @@ Can we please commit and proceed with the plan"** —
 2. STEP 1 NOW: THE CONVERGENCE GATE (the cluster down, one solve at a time), THEN THE ADVANCE CALCULATION ON ALL CORES (background
    work takes every solve thread while no view wants tiles), then the fixes, the far planets' solves, the clean-ups and the
    tests on the owner's word.
+
+## B269 — THE HOME PLANET FIRST; THE FAR PLANETS' SOLVES PARKED; THE FAR COPIES STAND (2026-11-24)
+
+The convergence gate passed (35 of 35 readings, 2026-11-23), the stand's cure and the world solves' hold (`VD_WORLD_SOLVES`)
+were proved at the cluster's start, and the advance calculation finished in 9.5 h (all 53 674 land and shallow 128 m tiles as
+far copies). Told that a view within a few hundred kilometres of the ground still solves its WHOLE tiles on demand (8–14 min on
+a first visit), that whole tiles planet-wide cost ~7–9 h and ~16–22 GB, and that the 16 m level planet-wide is not feasible, the
+owner ruled: **"let's not solve other planets for now, let's build all we have for the home planet please"**, then **"Keep far
+copies, go on"** —
+1. THE FAR PLANETS' FIRST SOLVES PARKED (amends B268 item 2): every start holds them (`VD_WORLD_SOLVES=held`).
+2. THE ADVANCE'S FAR COPIES STAND: no whole-tile pre-solve; a near view solves its tiles on demand as built.
+3. THE HOME PLANET'S REMAINING WORK NEXT: the high views' pairs (S5, 10 km / 60 km / orbit), S5c, then Step 2 (the clouds'
+   cost) on a quiet machine, then B268's plan.
+
+## B270 — THE CLOUDS' SHORT MARCH TOWARD THE SUN OFF BY DEFAULT, BEHIND A SWITCH (2026-11-24)
+
+Step 2 (the clouds' cost) on a quiet machine with the clouds held (m1032's 2 km pose): the first exact cut (no coverage, no
+cloud: the weather's reads skipped where every layer's coverage is nought) halves a clear sky (~32 → ~16 ms) with the picture
+unchanged; under a full cumulus deck (~50 ms) the march toward the sun costs ~13 ms, and dropping it moves the picture 1.2 levels
+against 0.5 between two runs. Shown the crop pair, the owner chose "Show me milder trims first", then ruled: **"Actually on your
+comparison above I don't see the difference, so maybe let's cut the cost right away, but please make is configurable, so we can
+enable it later"** —
+1. THE SUN'S SHORT MARCH OFF BY DEFAULT: the clouds toward the sun read from the sample itself in the Beer shadow map.
+2. `VD_CLOUDS_SUN_MARCH=1` restores takram's march (the shader's `SUN_MARCH`).
+3. The milder trims' pairs (one sample toward the sun, a coarser step) stay bench readings (`VD_CLOUDS_COST=sunone,step15`).
+
+## B271 — COMMIT; STEP 2 FINISHED WITH THE CHECKERBOARD; THEN STEP 3 (2026-11-24)
+
+Told the clouds' cost so far (a clear sky ~32 → ~16 ms by the exact cut, a full deck ~50 → ~40 ms by B270) and what a 2 × 2
+checkerboard would and would not change (the same clouds at full resolution once a still view has its four frames; a moving
+view's edges may smear and a still one grow grainier — judged on pairs and fast flights), the owner ruled: **"Commit. Then finish
+the 2 step please and report to me. Then we will switch to 3d"** —
+1. ONE LOCAL COMMIT of the work since f280086f, no push.
+2. STEP 2 FINISHED: the checkerboard built behind a switch (a quarter of the cloud texels marched each frame, the rest from the
+   clouds' own history), measured on the quiet machine with the clouds held, still pairs and fast-flight recordings, then the
+   report.
+3. THEN STEP 3 (the ground's look).

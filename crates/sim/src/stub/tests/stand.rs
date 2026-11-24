@@ -27,13 +27,14 @@ const NESTED: RealmId = RealmId::Ship(EntityId(20));
 const GROUND_R: f64 = 1_000.0;
 const HULL_HALF: DVec3 = DVec3::new(6.0, 3.0, 20.0);
 
-/// The test's ground: each patch's height over the sphere, patch 4 dark until lit, and the patches changed since the last
-/// read.
+/// The test's ground: each patch's height over the sphere, patch 4 dark until lit, the patches changed since the last
+/// read, and every kept set the realm stated.
 #[derive(Default)]
 struct Sphere {
     raised: Mutex<BTreeMap<u64, f64>>,
     lit: Mutex<bool>,
     changed: Mutex<Vec<u64>>,
+    kept: Mutex<Vec<Vec<u64>>>,
 }
 
 impl Sphere {
@@ -85,6 +86,13 @@ impl crate::stub::stand::Ground for Shared {
     }
     fn changed(&self) -> Vec<u64> {
         std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"))
+    }
+    fn keep(&self, patches: &[u64]) {
+        self.0
+            .kept
+            .lock()
+            .expect("the ground's lock")
+            .push(patches.to_vec());
     }
 }
 
@@ -345,6 +353,41 @@ fn a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book() {
     sphere.raise(3, 1.0);
     tick(&mut world, 400);
     assert!(!stands(&world, PAD));
+}
+
+/// ★ THE REALM KEEPS THE GROUND ITS CHILDREN STAND ON (2026-11-23, the stand's cure): the first statement keeps every
+/// patch a parked child reads — the standing hull's, the hovering hull's, the pad's and the dark hull's (the hull at the
+/// centre reads none) —, a tick with no change states nothing, and a child that flies or leaves the realm takes its
+/// patch out of the kept set.
+#[test]
+fn the_realm_keeps_the_ground_its_standing_book_reads() {
+    let sphere = Arc::new(Sphere::default());
+    let mut world = world_over(&sphere);
+    let kept = |s: &Sphere| s.kept.lock().expect("the ground's lock").clone();
+    at_rest(&mut world, HULL);
+    tick(&mut world, 100);
+    assert_eq!(kept(&sphere), vec![vec![1, 2, 3, 4]]);
+    tick(&mut world, 101);
+    assert_eq!(kept(&sphere).len(), 1, "no change, no statement");
+    // Mid-ramp the pilot pushes off: hull 15's patch leaves.
+    sphere.raise(1, 10.0);
+    tick(&mut world, 200);
+    world
+        .resource_mut::<crate::stub::drive::DrivenChildren>()
+        .0
+        .get_mut(&HULL)
+        .expect("held")
+        .state
+        .vel_mps = DVec3::new(0.0, 3.0, 0.0);
+    tick(&mut world, 205);
+    assert_eq!(kept(&sphere).last(), Some(&vec![2, 3, 4]));
+    // The pad leaves the realm: its patch leaves too.
+    let without: Vec<RealmRegion> = forest().into_iter().filter(|r| r.realm != PAD).collect();
+    *world.resource_mut::<RealmRegions>() = RealmRegions::new(without).with_own_realm(PLANET);
+    sphere.raise(3, 1.0);
+    tick(&mut world, 400);
+    assert_eq!(kept(&sphere).last(), Some(&vec![2, 4]));
+    assert_eq!(kept(&sphere).len(), 3);
 }
 
 /// The regions' side: a lift for a realm the forest does not hold is kept and moves no row; the parked children are the

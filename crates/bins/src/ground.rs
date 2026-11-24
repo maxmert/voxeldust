@@ -5,8 +5,9 @@
 //! so a hull stands on the surface the player sees under it.
 //!
 //! **Example.** Hull 15's berth over the home planet: at boot the shard holds no fine tile, so the hull is stood on the
-//! 8 km ground; when the pilot's view names the tile under it and the shard reads it back from the store, the tile joins
-//! the book, its patch changes, and the hull follows the fine ground up over half a second.
+//! 8 km ground; the realm keeps the patches under it ([`vd_sim::stub::stand::Ground::keep`], 2026-11-23), the shard reads
+//! their tiles back from the store (or solves them) with or without a viewer, the tiles join the book, their patches
+//! change, and the hull follows the fine ground over half a second.
 
 use std::sync::Arc;
 
@@ -63,6 +64,18 @@ fn patch_id((level, key): (FineLevel, TileKey)) -> u64 {
         | (u64::from(key.ty as u32) & 0x1FFF_FFFF)
 }
 
+/// The tile a patch id names ([`patch_id`] read back); `None` for an id no level or face holds.
+fn key_of(id: u64) -> Option<(FineLevel, TileKey)> {
+    Some((
+        FineLevel::from_id((id >> 61) as u8)?,
+        TileKey {
+            face: vd_seed::bend::Face::from_index(((id >> 58) & 0x7) as u8)?,
+            tx: ((id >> 29) & 0x1FFF_FFFF) as i32,
+            ty: (id & 0x1FFF_FFFF) as i32,
+        },
+    ))
+}
+
 impl vd_sim::stub::stand::Ground for ShardGround {
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         let d = dir.to_array();
@@ -106,5 +119,35 @@ impl vd_sim::stub::stand::Ground for ShardGround {
             .as_ref()
             .map(|fine| fine.take_changed().into_iter().map(patch_id).collect())
             .unwrap_or_default()
+    }
+
+    fn keep(&self, patches: &[u64]) {
+        if let Some(fine) = &self.fine {
+            fine.keep(patches.iter().filter_map(|&id| key_of(id)).collect());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vd_seed::bend::Face;
+
+    /// A patch id reads back as its tile, at both levels, on every face, at the indices' far ends.
+    #[test]
+    fn a_patch_id_reads_back_as_its_tile() {
+        for level in FineLevel::ALL {
+            for face in 0..6 {
+                for (tx, ty) in [(0, 0), (3, 917), (0x1FFF_FFFF, 12)] {
+                    let key = TileKey {
+                        face: Face::from_index(face).expect("a face"),
+                        tx,
+                        ty,
+                    };
+                    assert_eq!(key_of(patch_id((level, key))), Some((level, key)));
+                }
+            }
+        }
+        assert_eq!(key_of(0), None, "no level holds id 0");
     }
 }

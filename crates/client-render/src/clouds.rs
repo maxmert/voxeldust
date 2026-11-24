@@ -66,13 +66,16 @@ use vd_terrain::artifact::CoastCounts;
 /// march's opacity, 7 its luminance, 8 the extinction); 9 the picture with the near march alone, 10 the picture with no
 /// cloud and their shadows kept, 11 the picture with every shadow cascade marched every frame (the map's whole cost), 12 the
 /// picture with the field standing still (no drift), 13 the ground coloured by the clouds' optical depth along the beam over it
-/// (blue under 2, cyan to 5, green to 10, yellow to 20, orange to 50, red past); read once at start.
+/// (blue under 2, cyan to 5, green to 10, yellow to 20, orange to 50, red past); 14 the march's steps (Step 2's measure:
+/// red those in a layer that found no cloud, green those lit in a cloud, blue those across gaps, each over 64); read once at start.
 static CLOUDS_DEBUG: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     std::env::var("VD_CLOUDS_DEBUG")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
 });
+/// ★ The switch that restores the clouds' short march toward the sun (ruling B270: off by default).
+pub const SUN_MARCH_ENV: &str = "VD_CLOUDS_SUN_MARCH";
 /// The bench's `VD_CLOUDS_NO_HISTORY=1`: the resolve takes each frame's march alone (its probe views as marched).
 static CLOUDS_NO_HISTORY: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("VD_CLOUDS_NO_HISTORY").is_ok_and(|v| v == "1"));
@@ -99,17 +102,24 @@ fn cover_defs() -> Vec<bevy::shader::ShaderDefVal> {
     if std::env::var("VD_CLOUDS_NO_FOLD").is_ok_and(|v| v.trim() == "1") {
         defs.push("NO_FOLD".into());
     }
+    // ★ THE SUN'S SHORT MARCH, OFF BY DEFAULT (ruling B270): `VD_CLOUDS_SUN_MARCH=1` marches takram's samples toward the sun
+    // before the shadow map again (~13 ms under a full cumulus deck at the 2 km pose).
+    if std::env::var(SUN_MARCH_ENV).is_ok_and(|v| v.trim() == "1") {
+        defs.push("SUN_MARCH".into());
+    }
     // ★ THE MARCH'S COST BY ITS PARTS (2026-10-31, the owner in the window: "movement is still very discrete" — 10–12 fps,
-    // the march 20 ms of 57 at a quarter of the window's pixels): `VD_CLOUDS_COST=ground,sun,onedraw,nodetail` drops a part
+    // the march 20 ms of 57 at a quarter of the window's pixels): `VD_CLOUDS_COST=ground,onedraw,nodetail,gapjump,sunone,step15` drops or trims a part
     // to time it alone. Each changes the picture: a bench's reading, never a default.
     if let Ok(parts) = std::env::var("VD_CLOUDS_COST") {
         for part in parts.split(',').map(str::trim) {
             match part {
                 "ground" => defs.push("COST_NO_GROUND".into()),
-                "sun" => defs.push("COST_NO_SUN".into()),
                 "onedraw" => defs.push("COST_ONE_DRAW".into()),
                 "nodetail" => defs.push("COST_NO_DETAIL".into()),
                 "marchground" => defs.push("GROUND_BY_MARCH".into()),
+                "gapjump" => defs.push("COST_GAP_JUMP".into()),
+                "sunone" => defs.push("COST_SUN_ONE".into()),
+                "step15" => defs.push("COST_STEP_COARSE".into()),
                 _ => {}
             }
         }
