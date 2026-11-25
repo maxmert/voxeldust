@@ -5138,6 +5138,216 @@ fn main() {
                 println!("  {line}");
             }
         }
+        Some("tie") => {
+            // ★ THE 16/128 m TIE IN THE STORE (B276; DEFERRED's 15 November creep verdict: "the 128 m hills vanish only where
+            // the 16 m ground is drawn"): for the 3 × 3 nodes about the direction `X,Y,Z`, each stored finished 16 m tile's
+            // 64 m copy folded to 128 m cells against the stored finished 128 m tile's own cells — the gap per cell, and each
+            // node's relief (the cells' spread) on both. Reads the store `VD_REALM_STORE` names (the cluster down).
+            use vd_sim::io::Store as _;
+            use vd_sim::stub::built_store::{FineAt, FineForm, read_fine_record};
+            use vd_terrain::fine::level::FineLevel;
+            use vd_terrain::fine::tile::{decode_water_levels, input_word_of};
+            let store = vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                .expect("the store opens")
+                .expect("VD_REALM_STORE names a file");
+            let head = vd_sim::stub::built_store::decode_artifact_head(
+                &store
+                    .get(&vd_sim::stub::built_store::artifact_head_key())
+                    .expect("the store holds a world"),
+            )
+            .expect("the head decodes");
+            let artifact = vd_bins::artifact_store::read_artifact(&store, head.world_tag, &lattice)
+                .expect("the stored world reads")
+                .expect("the stored world is whole");
+            let p: Vec<f64> = args
+                .get(2)
+                .expect("X,Y,Z")
+                .split(',')
+                .map(|x| x.trim().parse().expect("a number"))
+                .collect();
+            let node = vd_bins::drainage_gates::node_under(
+                &lattice,
+                vd_core::glam::DVec3::new(p[0], p[1], p[2]).normalize(),
+            );
+            let (face, i, j) = lattice.split(node);
+            let shift = FineLevel::L1.tile_nodes_shift();
+            let read = |level: FineLevel, tx: i32, ty: i32| {
+                let at = FineAt {
+                    form: FineForm::Finished,
+                    input: input_word_of(level, artifact.digest()),
+                    level: level.id(),
+                    face: face.index(),
+                    tx: tx as u32,
+                    ty: ty as u32,
+                };
+                read_fine_record(&store, &at)
+                    .ok()
+                    .flatten()
+                    .and_then(|r| decode_water_levels(&r, level))
+            };
+            let spread = |v: &[f64]| {
+                let m = v.iter().sum::<f64>() / v.len().max(1) as f64;
+                (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len().max(1) as f64).sqrt()
+            };
+            let mut gaps: Vec<f64> = Vec::new();
+            let reach: i32 = args.get(3).map_or(1, |v| v.parse().expect("a reach"));
+            for dj in -reach..=reach {
+                for di in -reach..=reach {
+                    let (ni, nj) = (i + di, j + dj);
+                    // The node's row and its 128 m tile's own mean over the node square (the safety net's ground against the
+                    // solved one: a wall where they part).
+                    if let Some((_, coarse)) = read(FineLevel::L1, ni >> shift, nj >> shift) {
+                        let n7c = (coarse.heights[0].len() as f64).sqrt() as usize;
+                        let per = n7c >> shift;
+                        let (ox, oy) = (
+                            (ni as usize - ((ni as usize >> shift) << shift)) * per,
+                            (nj as usize - ((nj as usize >> shift) << shift)) * per,
+                        );
+                        let (mut sum, mut lo, mut hi) = (0f64, f64::MAX, f64::MIN);
+                        for y in 0..per {
+                            for x in 0..per {
+                                let v = f64::from(coarse.heights[0][(oy + y) * n7c + ox + x]) / 4.0;
+                                sum += v;
+                                lo = lo.min(v);
+                                hi = hi.max(v);
+                            }
+                        }
+                        let row = lattice.index(face, ni, nj);
+                        {
+                            let missing = vd_terrain::fine::stitch::MISSING;
+                            let (mut wet, mut lv) =
+                                (0usize, std::collections::BTreeMap::<i32, usize>::new());
+                            for y in 0..per {
+                                for x in 0..per {
+                                    let c = (oy + y) * n7c + ox + x;
+                                    if coarse.wet[0][c] > 0 {
+                                        wet += 1;
+                                    }
+                                    if coarse.level[0][c] != missing {
+                                        *lv.entry(coarse.level[0][c] / 4).or_default() += 1;
+                                    }
+                                }
+                            }
+                            println!(
+                                "node ({ni}, {nj}): water — {wet} wet cells of {}, levels {lv:?}",
+                                per * per
+                            );
+                        }
+                        {
+                            // The steepest steps between neighbouring 128 m cells (the drawn faces).
+                            let (mut over60, mut over75, mut pairs, mut step) =
+                                (0usize, 0usize, 0usize, 0f64);
+                            for y in 0..per {
+                                for x in 0..per {
+                                    let h = |xx: usize, yy: usize| {
+                                        f64::from(coarse.heights[0][(oy + yy) * n7c + ox + xx])
+                                            / 4.0
+                                    };
+                                    for (dx, dy) in [(1usize, 0usize), (0, 1)] {
+                                        if x + dx < per && y + dy < per {
+                                            let d = (h(x + dx, y + dy) - h(x, y)).abs();
+                                            let deg = (d / 128.0).atan().to_degrees();
+                                            pairs += 1;
+                                            over60 += usize::from(deg > 60.0);
+                                            over75 += usize::from(deg > 75.0);
+                                            step = step.max(d);
+                                        }
+                                    }
+                                }
+                            }
+                            println!(
+                                "node ({ni}, {nj}): 128 m links over 60° {:.2} %, over 75° {:.2} %, the largest step {step:.0} m in one cell",
+                                100.0 * over60 as f64 / pairs as f64,
+                                100.0 * over75 as f64 / pairs as f64
+                            );
+                        }
+                        if std::env::var("TIE_MAP").is_ok_and(|v| v == format!("{ni},{nj}")) {
+                            // The node's 128 m cells in 4 × 4 blocks (their highest), hundreds of metres over the sea.
+                            for by in (0..per).step_by(4).rev() {
+                                let line: String = (0..per)
+                                    .step_by(4)
+                                    .map(|bx| {
+                                        let mut m = f64::MIN;
+                                        for y in by..by + 4 {
+                                            for x in bx..bx + 4 {
+                                                m = m.max(
+                                                    f64::from(
+                                                        coarse.heights[0][(oy + y) * n7c + ox + x],
+                                                    ) / 4.0,
+                                                );
+                                            }
+                                        }
+                                        format!("{:3.0}", m / 100.0)
+                                    })
+                                    .collect();
+                                println!("    {line}");
+                            }
+                        }
+                        println!(
+                            "node ({ni}, {nj}): row {} m (sea {}), the 128 m tile's mean {:.0} m, range {lo:.0}..{hi:.0} m",
+                            artifact.rows[row as usize].z_m,
+                            artifact.sea_m,
+                            sum / (per * per) as f64
+                        );
+                    } else {
+                        println!("node ({ni}, {nj}): no finished 128 m tile stored");
+                    }
+                    let Some((_, fine)) = read(FineLevel::L2, ni, nj) else {
+                        println!("node ({ni}, {nj}): no finished 16 m tile stored");
+                        continue;
+                    };
+                    let Some((_, coarse)) = read(FineLevel::L1, ni >> shift, nj >> shift) else {
+                        println!("node ({ni}, {nj}): no finished 128 m tile stored");
+                        continue;
+                    };
+                    // The 16 m tile's 64 m copy (level 2) over the node square; the 128 m tile's own cells (level 0).
+                    let n6 = (fine.heights[2].len() as f64).sqrt() as usize;
+                    let n7c = (coarse.heights[0].len() as f64).sqrt() as usize;
+                    let per_node = n6 / 2;
+                    let tile_nodes = 1usize << shift;
+                    let border = (n7c - per_node * tile_nodes) / 2;
+                    let (ox, oy) = (
+                        border + (ni as usize - ((ni as usize >> shift) << shift)) * per_node,
+                        border + (nj as usize - ((nj as usize >> shift) << shift)) * per_node,
+                    );
+                    let (mut f7, mut c7) = (Vec::new(), Vec::new());
+                    for y in 0..per_node {
+                        for x in 0..per_node {
+                            let kid = |dx: usize, dy: usize| {
+                                f64::from(fine.heights[2][(2 * y + dy) * n6 + 2 * x + dx]) / 4.0
+                            };
+                            let f = (kid(0, 0) + kid(1, 0) + kid(0, 1) + kid(1, 1)) / 4.0;
+                            let c = f64::from(coarse.heights[0][(oy + y) * n7c + ox + x]) / 4.0;
+                            f7.push(f);
+                            c7.push(c);
+                            gaps.push(f - c);
+                        }
+                    }
+                    let mut d: Vec<f64> = f7.iter().zip(&c7).map(|(f, c)| (f - c).abs()).collect();
+                    d.sort_by(f64::total_cmp);
+                    println!(
+                        "node ({ni}, {nj}): {} cells (16 m copy {n6}², 128 m tile {n7c}², border {border}); |gap| median {:.1} m, \
+                         99th {:.1} m, largest {:.1} m; relief (cells' spread) 128 m {:.1} m, the 16 m folded {:.1} m",
+                        d.len(),
+                        d[d.len() / 2],
+                        d[d.len() * 99 / 100],
+                        d[d.len() - 1],
+                        spread(&c7),
+                        spread(&f7)
+                    );
+                }
+            }
+            gaps.sort_by(f64::total_cmp);
+            if !gaps.is_empty() {
+                let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+                println!(
+                    "all: {} cells, signed gap mean {mean:.2} m, p1 {:.1} m, p99 {:.1} m",
+                    gaps.len(),
+                    gaps[gaps.len() / 100],
+                    gaps[gaps.len() * 99 / 100]
+                );
+            }
+        }
         Some("store-check") => {
             // ★ THE LIVE REFUSAL HUNT (slice W2): the stored finished record of the 128 m tile `F,TX,TY` read back, then
             // replayed as the gateway serves it — one level a record, the coarsest first — into a book made as the
@@ -5536,6 +5746,269 @@ fn main() {
                 render(&z, w, 128.0, &format!("{out}/{name}.png"));
             }
             println!("pictures in {out}");
+        }
+        // ★ ONE TILE LOOKED AT (Step 3's cones, 2026-11-25): `tile-look WORLD.art F,TX,TY OUT_DIR` — the 128 m tile solved by the
+        // game's tile solve, its relief at 1 km and 5 km, its cells' slopes, its nodes' rows, and its side view.
+        Some("snow-share") => {
+            // ★ THE DRAWN SNOW LINE'S REACH (Step 3a's snow law, B276): the summer freezing line the client draws
+            // (`vd_terrain::surface::SnowLine`, the sea's share from the rows) and the land nodes whose row stands over it, by
+            // latitude band — where the snow's holding law could be seen at all.
+            let world = args.get(2).expect("WORLD.art");
+            let artifact = vd_bins::artifact_file::read(world).expect("the world reads");
+            let sea = i32::from(artifact.sea_m);
+            let wet = artifact
+                .rows
+                .iter()
+                .filter(|r| i32::from(r.water_m) == sea && i32::from(r.z_m) < sea)
+                .count();
+            let share = vd_terrain::Gf::from_i64(wet as i64)
+                / vd_terrain::Gf::from_i64(artifact.rows.len() as i64);
+            let laws =
+                vd_terrain::climate::climate_laws(&body, &vd_bins::solve_words_of(&charter), share);
+            let Some(line) = vd_terrain::surface::SnowLine::of(&laws, sea) else {
+                println!("no snow line on this body");
+                return;
+            };
+            let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+            let (mut land, mut over) = (0usize, 0usize);
+            let mut bands = [(0usize, 0usize, f64::MAX); 10];
+            for (n, r) in artifact.rows.iter().enumerate() {
+                if i32::from(r.z_m) < sea || i32::from(r.water_m) == sea {
+                    continue;
+                }
+                let d = lattice.direction(n as u32).map(|g| g.raw() as f64 / unit);
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let sin = d[vd_terrain::surface::POLE_AXIS] / l;
+                let at = line.at(vd_terrain::Gf::from_f64(sin)).to_f64();
+                let b = ((sin.abs() * 10.0) as usize).min(9);
+                land += 1;
+                bands[b].0 += 1;
+                bands[b].2 = bands[b].2.min(at - f64::from(sea));
+                if f64::from(r.z_m) >= at {
+                    over += 1;
+                    bands[b].1 += 1;
+                }
+            }
+            println!(
+                "the snow line over the sea: {:.0} m at the equator, {:.0} m at the pole; land nodes over it {over} of {land} ({:.3} %)",
+                line.at(vd_terrain::Gf::ZERO).to_f64() - f64::from(sea),
+                line.at(vd_terrain::Gf::ONE).to_f64() - f64::from(sea),
+                100.0 * over as f64 / land.max(1) as f64
+            );
+            for (b, (l, o, low)) in bands.iter().enumerate() {
+                println!(
+                    "  |sin lat| {:.1}–{:.1}: land {l}, over the line {o}, the line's lowest {low:.0} m over the sea",
+                    b as f64 / 10.0,
+                    (b + 1) as f64 / 10.0
+                );
+            }
+        }
+        Some("tile-look") => {
+            let world = args.get(2).expect("WORLD.art");
+            let k: Vec<i32> = args
+                .get(3)
+                .expect("F,TX,TY")
+                .split(',')
+                .map(|v| v.parse().expect("an integer"))
+                .collect();
+            let out = args.get(4).expect("OUT_DIR");
+            std::fs::create_dir_all(out).expect("the output directory");
+            let artifact = vd_bins::artifact_file::read(world).expect("the world reads");
+            let key = TileKey {
+                face: vd_seed::bend::Face::from_index(k[0] as u8).expect("a face"),
+                tx: k[1],
+                ty: k[2],
+            };
+            let face = key.face;
+            let mut rows: Vec<(i16, u8, u8, u8, u8)> = Vec::new();
+            for j in 0..TILE_NODES {
+                for i in 0..TILE_NODES {
+                    let n = lattice.index(face, key.tx * TILE_NODES + i, key.ty * TILE_NODES + j);
+                    let r = artifact.rows[n as usize];
+                    rows.push((r.z_m, r.province, r.rain, r.temperature, r.discharge_log));
+                }
+            }
+            let zs: Vec<i32> = rows.iter().map(|r| i32::from(r.0)).collect();
+            println!(
+                "tile {key:?}: its 64 nodes' rows z {}..{} m over the ladder (sea {} m), provinces {:?}, rain bytes {}..{}",
+                zs.iter().min().unwrap_or(&0),
+                zs.iter().max().unwrap_or(&0),
+                artifact.sea_m,
+                rows.iter()
+                    .map(|r| r.1)
+                    .collect::<std::collections::BTreeSet<_>>(),
+                rows.iter().map(|r| r.2).min().unwrap_or(0),
+                rows.iter().map(|r| r.2).max().unwrap_or(0),
+            );
+            // The node law's answer at each of the tile's nodes: its rise, its erosion over the soil's production, its ground.
+            let ctx = vd_terrain::substance::Context {
+                lattice: &lattice,
+                rows: &artifact,
+                sea_m: artifact.sea_m,
+                words: vd_terrain::substance::SubstanceWords::of(&vd_bins::solve_words_of(
+                    &charter,
+                )),
+            };
+            let mut by: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            let mut ratios: Vec<f64> = Vec::new();
+            for j in 0..TILE_NODES {
+                for i in 0..TILE_NODES {
+                    let n = lattice.index(face, key.tx * TILE_NODES + i, key.ty * TILE_NODES + j);
+                    if let Some(vd_terrain::substance::Ground::Land(node)) =
+                        vd_terrain::substance::node(&ctx, n, None)
+                    {
+                        let top = vd_terrain::substance::Material::ALL
+                            .iter()
+                            .max_by_key(|m| node.shares[m.index()])
+                            .copied();
+                        *by.entry(format!("{:?} {:?}", node.rise, top)).or_default() += 1;
+                        ratios.push(node.u_m_yr.to_f64() / vd_terrain::substance::P0_M_YR);
+                    }
+                }
+            }
+            ratios.sort_by(f64::total_cmp);
+            let rq = |f: f64| {
+                ratios
+                    .get(((ratios.len().max(1) - 1) as f64 * f).round() as usize)
+                    .copied()
+                    .unwrap_or(0.0)
+            };
+            println!("  the node law: {by:?}");
+            println!(
+                "  erosion over soil production (U/P0): p10 {:.2} p50 {:.2} p90 {:.2} (bare past 1, the patchy band to {})",
+                rq(0.1),
+                rq(0.5),
+                rq(0.9),
+                vd_terrain::substance::PATCHY_END
+            );
+            let started = std::time::Instant::now();
+            // (B275's bench: `creep` after the folder solves the tile with the hillslope's creep.)
+            let mode = args.get(5).map_or("", String::as_str);
+            let none = std::collections::BTreeMap::new();
+            let rule = vd_bins::fine_source::GAME_RULE;
+            let tile = match mode {
+                "creep" => vd_terrain::fine::l1::solve_l1_creep(
+                    &body,
+                    &lattice,
+                    &artifact,
+                    key,
+                    vd_terrain::fine::l1::Creep::oregon(),
+                ),
+                // ★ THE GAME'S 128 m SOLVE (the walls, 2026-11-25): the game's outlet rule, no lake rounds; `game` with the
+                // alluvial fill from the world's record, `rule` without it.
+                "rule" => vd_terrain::fine::l1::solve_l1_levels(
+                    &body, &lattice, &artifact, key, rule, &none,
+                ),
+                "game" => {
+                    let threads =
+                        std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+                    let (fill, _) = vd_bins::lowland_fill::of_world(&lattice, &artifact, threads);
+                    let (bedrock, thickness) = fill.expect("a world with the record");
+                    let at = |n: u32| {
+                        vd_terrain::Gf::from_f64(f64::from(
+                            thickness.get(n as usize).copied().unwrap_or(0.0),
+                        ))
+                    };
+                    let f = vd_terrain::fine::l1::AlluvialFill {
+                        top: &artifact,
+                        thickness_m: &at,
+                        smooth: vd_bins::lowland_fill::smooth_top(true),
+                    };
+                    vd_terrain::fine::l1::solve_l1_fill(
+                        &body, &lattice, &bedrock, key, rule, &none, &f,
+                    )
+                }
+                _ => solve_l1(&body, &lattice, &artifact, key),
+            }
+            .expect("the tile solves");
+            println!(
+                "  solved in {:.1} s, {} points, passes {:?}",
+                started.elapsed().as_secs_f64(),
+                tile.points,
+                tile.passes
+            );
+            let z: Vec<f32> = tile.quarters.iter().map(|&q| q as f32 / 4.0).collect();
+            let w = tile.side;
+            let h = z.len() / w;
+            let (mut r1, mut r5) = (reliefs(&z, w, 8), reliefs(&z, w, 39));
+            summary("relief, 1 km windows", &mut r1);
+            summary("relief, 5 km windows", &mut r5);
+            // Each cell's steepest slope to a neighbour, degrees.
+            let mut slopes: Vec<f32> = Vec::new();
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let c = z[y * w + x];
+                    let mut s = 0.0f32;
+                    for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                        let o = z[((y as i64 + dy) as usize) * w + (x as i64 + dx) as usize];
+                        s = s.max(((c - o).abs() / 128.0).atan().to_degrees());
+                    }
+                    slopes.push(s);
+                }
+            }
+            slopes.sort_by(f32::total_cmp);
+            let q = |f: f64| slopes[((slopes.len() - 1) as f64 * f).round() as usize];
+            let over = |d: f32| {
+                100.0 * slopes.iter().filter(|v| **v > d).count() as f64 / slopes.len() as f64
+            };
+            println!(
+                "  slopes: p50 {:.1}° p90 {:.1}° p99 {:.1}° | over 20° {:.1} %, 30° {:.1} %, 35° {:.1} %, 45° {:.1} %",
+                q(0.5),
+                q(0.9),
+                q(0.99),
+                over(20.0),
+                over(30.0),
+                over(35.0),
+                over(45.0)
+            );
+            {
+                let (mut o60, mut o75, mut n, mut step) = (0usize, 0usize, 0usize, 0f32);
+                for y in 0..h {
+                    for x in 0..w {
+                        for (dx, dy) in [(1usize, 0usize), (0, 1)] {
+                            if x + dx < w && y + dy < h {
+                                let d = (z[(y + dy) * w + x + dx] - z[y * w + x]).abs();
+                                let deg = (d / 128.0).atan().to_degrees();
+                                n += 1;
+                                o60 += usize::from(deg > 60.0);
+                                o75 += usize::from(deg > 75.0);
+                                step = step.max(d);
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "  links over 60° {:.3} %, over 75° {:.3} %, the largest step {step:.0} m in one cell",
+                    100.0 * o60 as f64 / n as f64,
+                    100.0 * o75 as f64 / n as f64
+                );
+            }
+            let lo = z.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = z.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            println!("  heights {lo:.0}..{hi:.0} m over the sea");
+            // The soil rule's bare cells on the 128 m raster (the drawing's per-cell rock, B228).
+            let plane =
+                vd_terrain::soil::soil_plane(&tile.quarters, w, vd_terrain::Gf::from_f64(128.0));
+            let cells: Vec<_> = plane.iter().flatten().collect();
+            let bare = cells.iter().filter(|c| c.is_bare()).count();
+            println!(
+                "  the soil rule's bare cells: {:.1} % of {} cells",
+                100.0 * bare as f64 / cells.len().max(1) as f64,
+                cells.len()
+            );
+            let tag = if mode.is_empty() {
+                String::new()
+            } else {
+                format!("_{mode}")
+            };
+            render(
+                &z,
+                w,
+                128.0,
+                &format!("{out}/tile_{}_{}_{}{tag}.png", k[0], k[1], k[2]),
+            );
+            println!("picture in {out}");
         }
         Some("forms") => {
             let world = args.get(2).expect("WORLD.art");
@@ -6404,7 +6877,16 @@ fn main() {
                 .split(',')
                 .map(|x| x.trim().parse().expect("an integer"))
                 .collect();
-            let out = args.get(4).expect("OUT_DIR");
+            // ★ THE HILLSLOPE SWITCH (B253, B276): `VD_BENCH_HILLSLOPE=off|k` sets the 16 m solve's switches off the game's as
+            // the shard does; the pictures then go to a folder named by the bits.
+            let hill = vd_bins::lowland_fill::hillslope_bench();
+            let out_base = args.get(4).expect("OUT_DIR");
+            let out_owned = if hill == vd_terrain::fine::refine::HILLSLOPE_GAME {
+                out_base.clone()
+            } else {
+                format!("{out_base}/hillslope_{hill}")
+            };
+            let out = &out_owned;
             std::fs::create_dir_all(out).expect("the output directory");
             let artifact = vd_bins::artifact_file::read(world).expect("the world reads");
             let key = TileKey {

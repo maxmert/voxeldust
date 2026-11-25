@@ -75,8 +75,10 @@ pub const FINE_VERSION: u32 = 17;
 /// 10 (rulings B207–B211): THE ROCK LAW — each link held at its rock family's failure-cycle slope `(3β_c + φ)/4` for its
 /// hillslope (Culmann on the family's Earth envelope) and every point under the family's envelope between any two points
 /// (HyLands' certain-failure boundary, `refine::rock_envelope`, once on the settled ground): crags in strong rock, weak rock
-/// gentle. 11 (the world move, ruling B266): each 16 m point's rock from the world's rock record (S3).
-pub const L2_VERSION: u32 = 11;
+/// gentle. 11 (the world move, ruling B266): each 16 m point's rock from the world's rock record (S3). 12 (ruling B276): THE
+/// CREEP BELOW THE CHANNEL HEAD and THE ERODIBILITY COUNTED ONCE (B253's bench adopted, `refine::HILLSLOPE_GAME`): each point
+/// the gentler of the river law's slope and Roering's steady creep slope for its node's rate — the knife-edge crests rounded.
+pub const L2_VERSION: u32 = 12;
 
 /// ★ THE INPUT WORD of a stored tile of `level`: the 128 m level's is [`input_word`]; the 16 m level folds its own
 /// version and number in after it (a 16 m tile reads the finished 128 m ground, so it changes with it).

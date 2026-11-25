@@ -59,33 +59,38 @@ pub fn thickness_from_record(
             .collect(),
     )
 }
-/// ★ THE HILLSLOPE BENCH'S SWITCH (ruling B253; `docs/investigation/2026-11-15/hillslope_creep_research.md`): `k` — the 16 m
-/// level reads the rate back with each link's erodibility (the double count cured); `creep` — that and the soil creep below
-/// the channel head. Unset: today's 16 m solve, byte for byte.
+/// ★ THE 16 m LEVEL'S HILLSLOPE SWITCH (ruling B253's bench; `docs/investigation/2026-11-15/hillslope_creep_research.md`;
+/// the creep ADOPTED by ruling B276): unset or `creep` — the game's 16 m solve (the rate read back with each link's
+/// erodibility and the soil creep below the channel head); `k` — the read-back alone; `off` — the 16 m solve before B276,
+/// a bench's control.
 pub const HILLSLOPE_ENV: &str = "VD_BENCH_HILLSLOPE";
 
-/// ★ The hillslope bench's bits from [`HILLSLOPE_ENV`], set into the generator (`refine::set_hillslope_bench`) once a
-/// process; nought (the game's) for unset or an unknown word.
+/// ★ The 16 m level's hillslope bits from [`HILLSLOPE_ENV`], set into the generator (`refine::set_hillslope_bench`) once a
+/// process; [`vd_terrain::fine::refine::HILLSLOPE_GAME`] (the game's) for unset or an unknown word.
 pub fn hillslope_bench() -> u32 {
-    use vd_terrain::fine::refine::{HILLSLOPE_CREEP, HILLSLOPE_READ_BACK_K, set_hillslope_bench};
+    use vd_terrain::fine::refine::{HILLSLOPE_GAME, HILLSLOPE_READ_BACK_K, set_hillslope_bench};
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
         let bits = match std::env::var(HILLSLOPE_ENV).as_deref().map(str::trim) {
             Ok("k") => HILLSLOPE_READ_BACK_K,
-            Ok("creep") => HILLSLOPE_READ_BACK_K | HILLSLOPE_CREEP,
-            _ => 0,
+            Ok("off") => 0,
+            _ => HILLSLOPE_GAME,
         };
         set_hillslope_bench(bits);
-        if bits != 0 {
-            tracing::info!(bits, "THE HILLSLOPE BENCH: the 16 m level's switches set");
+        if bits != HILLSLOPE_GAME {
+            tracing::info!(
+                bits,
+                "THE HILLSLOPE BENCH: the 16 m level's switches set off the game's"
+            );
         }
         bits
     })
 }
 
 /// ★ A STORED TILE'S WORD UNDER THE BENCHES (as B214's try keys its own, `crate::asset_forms::salt`): the plain word with
-/// neither switch, so the game's tiles and a bench's never share a key in the realm's store. The fill changes both levels
-/// (the 16 m level reads the 128 m ground); the hillslope bench only the 16 m level (`fine16`).
+/// neither bench (the hillslope switch at the game's), so the game's tiles and a bench's never share a key in the realm's
+/// store. The fill changes both levels (the 16 m level reads the 128 m ground); the hillslope switch only the 16 m level
+/// (`fine16`).
 #[must_use]
 pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
     // ★ THE 128 m WORD STAYS THE PLAIN ONE (MEASURED 2026-11-15: salted, the views' wants named the plain word, so the shard
@@ -100,7 +105,7 @@ pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
         word
     };
     match hillslope_bench() {
-        0 => word,
+        vd_terrain::fine::refine::HILLSLOPE_GAME => word,
         bits => vd_seed::digest::fnv1a_u64(word, 0x000B_2530_C4EE_0000_u64 | u64::from(bits)),
     }
 }

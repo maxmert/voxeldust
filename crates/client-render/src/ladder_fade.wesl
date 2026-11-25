@@ -1265,8 +1265,9 @@ const MATERIAL_SNOW: u32 = 14u;
 
 // ★ THE KINDS' PAINT (the bench's switch 524288, 2026-11-10: which kind a beach draws): a false colour a cover kind — the
 // quartz sand yellow, the mud brown, the wet swash sand blue, the wet ground's plants teal, the carbonate sand white, the dark
-// sand magenta, the shingle orange, every life form's plants green, any other kind red-brown (`vd_client::ground_lattice`'s
-// kind ids: the seventeen materials, the seven life forms, then the kinds after the plants).
+// sand magenta, the shingle orange, every life form's plants green, the broad-leaf litter red, the needle litter olive, the
+// rocks and the weathered face grey, the young soil pink, any other kind red-brown (`vd_client::ground_lattice`'s kind ids:
+// the seventeen materials, the seven life forms, then the kinds after the plants).
 fn kind_paint(k: u32) -> vec3<f32> {
     switch k {
         case 12u: { return vec3<f32>(0.90, 0.80, 0.10); }
@@ -1276,7 +1277,15 @@ fn kind_paint(k: u32) -> vec3<f32> {
         case 27u: { return vec3<f32>(1.00, 1.00, 1.00); }
         case 28u: { return vec3<f32>(0.80, 0.00, 0.80); }
         case 29u: { return vec3<f32>(1.00, 0.45, 0.00); }
+        // (B275's look: the broad-leaf litter red, the needle litter olive; the rocks and the weathered face grey, the young
+        // soil pink.)
+        case 30u: { return vec3<f32>(0.90, 0.10, 0.10); }
+        case 31u: { return vec3<f32>(0.55, 0.55, 0.05); }
+        case 6u: { return vec3<f32>(0.95, 0.60, 0.70); }
         default: {
+            if k <= 5u {
+                return vec3<f32>(0.55, 0.55, 0.55);
+            }
             if k >= 17u && k < 24u {
                 return vec3<f32>(0.10, 0.70, 0.10);
             }

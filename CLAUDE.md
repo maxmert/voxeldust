@@ -1133,6 +1133,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     packs (gaps named to buy), targeted tests only, the laws and the look unbroken.
     ★ B274 (2026-11-24, "Yes: floor everywhere now"): THE FOREST FLOOR BY ITS LAWS THE DEFAULT, near and far (the litters, the moss
     under conifers in place of the leaf-green kinds); SL6 YES for its three far-shares planes; `VD_FOREST_FLOOR=0` the control.
+    ★ B275 (2026-11-25, "Bench the creep law now"): the conifer stand's grey cones benched — Roering's creep in a bench copy of
+    the 128 m solve (`fine::l1::Creep`), side views and renders before and after; the fine ground moves only on the owner's look.
+    ★ B276 (2026-11-25, "Adopt at 16 m"): THE GREY CRESTS WERE THE 16 m LEVEL'S KNIFE-EDGES (43.6 % of its links over 35°); THE
+    GAME'S 16 m SOLVE TAKES B253's CREEP BELOW THE CHANNEL HEAD AND THE READ-BACK (`refine::HILLSLOPE_GAME`, L2_VERSION 12; rounded
+    hills, the mountains kept, their 63° needles gone); only the 16 m tiles move; `VD_BENCH_HILLSLOPE=off` the control.
+    ★ B277 (2026-11-25, "Cure both now" / "Bare steep faces" / "Commit now"): THE 128 m WALLS CURED FIRST (0.9–1.5 km single-cell
+    steps: the mountains' unsettled solve, the lakes' rounds at the second conifer stand), bench and side views, before Step 3b;
+    THE SNOW HOLDS BY SNOWSLIDE'S EXPONENTIAL READING (`120·e^(−0.12θ)` m) with Helbig 2015's cover share; one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

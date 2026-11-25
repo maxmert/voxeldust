@@ -5152,4 +5152,59 @@ from the green); at 60 km and orbit over m1032 0.15–0.27 levels (little forest
 FINE GROUND IS A FIELD OF GREY CONES (`conifer1_high_crop.png`; ~100–200 m tall, rock on every slope, both drawings alike — the
 shape, not the floor): the same pose read smooth olive hills before its fine tiles loaded (rough 880); cause not read (the 128 m
 law's slopes on this plateau, the rock envelope's teeth (B208/B209), or the 16 m level) — the owner's word owed on its order.
+THE CONES MEASURED (`planet_stand tile-look`, new: one tile solved by the game's tile law on the moved world `g30/world.art`,
+its relief, slopes, rows and side view; `scratchpad/cones/`): look_conifer1's tile (NegY, 136, 98) is a crystalline-basement
+plateau 1 526–2 698 m over the sea, relief p50 124 m in 1 km windows and 305 m in 5 km, slopes p50 12.3°, p90 25.8°, p99 33.2°
+(0.4 % past 35°), its last round at the 180-pass bound (B229's non-convergence) — a dissected upland on Earth's scale, NOT steep
+cones. The window's cones are (1) THE CRESTS — V-shaped, no convex soil-mantled hilltop (no creep rounding in the 128 m law's
+form here, to be read in the code), which from 350 m reads as cones, and (2) THE GREY — the node's own bare share (the soil law's
+balance on this plateau), not the pixel's slope rock (`VD_SURFACE_PARTS_OFF=1048576` leaves it grey; the slope law paints 15 %
+at 26° with S_c 1.25). NEXT: the bare share's numbers at this tile's nodes and the 128 m law's hillslope term, then a cure by law.
+B275 (the owner: "Bench the creep law now"): THE NODE LAW at the tile's 64 nodes says soil (63 young, 1 soil; U/P₀ p50 0.12, p90
+0.37) — not bare. THE CREEP BENCHED (`fine::l1::Creep`, `solve_l1_creep`, BENCH ONLY — a domain option, the game's solve unchanged:
+each fine round's slope held under the slope at which Roering et al. 1999's nonlinear creep, κ 0.003 m²/yr, ρr/ρs 2, S_c 1.25 — the
+soil law's Oregon calibration — carries `E·(ρr/ρs)·A/w`): slopes p50 12.3° → 7.8°, p90 25.8° → 19.3°, over 20° 24.4 → 8.8 %,
+relief 1 km p50 124 → 103 m, 5 km 305 → 288 m (`scratchpad/cones/creep_pair.png`, side views at 2 km). THE GREY IS NOT BARE ROCK:
+the soil rule's bare cells on the 128 m raster read 0.0 % with and without creep — the crests' grey from 350 m is most likely the
+young soil's stony scans (built30's `soil_young`: Ground109, rocks_ground_05) between the floor's kinds, or the floor not reaching
+the far texels there; to be read in the game. NEXT: the game's renders with creep need the shard's tile solve behind a bench switch
+(its tiles keyed apart); and the grey's kind read in the window.
+THE GREY READ IN THE WINDOW (the kinds' paint, the bench's switch 524288, the litters and the rock given their own colours): the
+crests are ROCK, the hollows the floor's moss — and the rock is the 16 m level's: THE 16 m LEVEL MAKES THE KNIFE-EDGES. `planet_stand
+l2` (now honouring `VD_BENCH_HILLSLOPE`) at the conifer stand's tile 3,136,98: today's 16 m ground adds ~100 m of relief a km over
+the 128 m curve (1 km windows p50 262 against 165 m), 43.6 % of its links over 35°, 30.7 % over 45°, 8.5 % over 63°, the steepest
+77°; with B253's read-back (`k`) alone 49.4 / 31.8 / 3.5 %; with the creep (`creep` = read-back + Roering's creep below the channel
+head, Oregon's κ) 0.49 / 0.008 / 0 %, the steepest 52°, the 16 m ground the 128 m curve's within 0.6 m a cell (the law's detail
+1–2 m), relief 171 m — ROUNDED HILLS (`scratchpad/l2creep/creep16_bench.png`). At the mountain stand (tile 3,103,26, the crag of
+5 444 m): relief unchanged (1 km p50 731 → 732 m), over 35° 26.9 → 25.0 %, over 45° 8.6 → 4.5 %, over 63° 1.40 → 0.03 % (the
+needles gone), the mountain's look kept (`scratchpad/l2mtn/mtn_creep_bench.png`); its tile 33 → 75 s. THE 15 NOVEMBER VERDICT
+("flattens the mountains' crests") NOT REPEATED here. In the game (the shard under `VD_BENCH_HILLSLOPE=creep`, its 16 m tiles keyed
+apart): the conifer stand's cones become smooth rolling hills; the in-game pair at the same sun next for the owner's look.
+THE GAME'S PAIR AT THE SAME SUN (24°, the cluster's uptime matched; `pairs_g30far/creep16_game.png`): today's grey cones against
+dark rolling ground (the moss's low albedo under a high sun shows the 128 m hills faintly from 350 m). B276 (the owner: "Adopt at
+16 m (Recommended)"): THE CREEP AND THE READ-BACK ARE THE GAME'S 16 m SOLVE (`refine::HILLSLOPE_GAME`, `L2_VERSION` 12;
+`VD_BENCH_HILLSLOPE=off` the control); only the 16 m tiles move. NEXT: the cluster on the new solve, the conifer and mountain
+stands again in the game; then Step 3a's rest (moss tier 1; the snow's holding law — the home planet holds no all-land snow
+cell, so the snow law is judged on its few high crags).
+THE FIRST b276 CAPTURES were the client's DISK CACHE: the capture client predated L2_VERSION 12, so it named the old 16 m word
+and drew the old tiles (the cones); the client rebuilt (`client-b276`), the stands captured again. THE STORE'S TIE MEASURED
+(`planet_stand tie`, the cluster down): the one creep 16 m tile under the second conifer stand folds onto its 128 m tile within
+0.8 m median (relief 69.2 against 69.9 m) — no broken tie. ★ A DEFECT FOUND, OLDER THAN B276 (the same in the 24 November
+capture `look_conifer2_high_g30look`): A WALL — at the second conifer stand node (994, 827)'s 128 m ground is a flat plain at
+1.8 km over the sea (the alluvial fill's top, no standing water) with a mass of the eroded bedrock rising 0.4–1.1 km out of it
+inside 512 m (2.2–2.9 km), drawn from 6 km as a vertical wall with a straight end; the fill's top is laid so each node keeps its
+row's mean (`fine::l1::AlluvialFill`), so where the bedrock's relief stands over it the plain sits under the row and the bedrock
+stands as walls. Registered for the owner with the stands' pictures.
+B276's targeted tests (`vd-terrain` `fine::refine`, `fine::l2`, `fine::tile`, release): 20 passed (the wet moon's 16 m tile
+on the creep solve among them; 62 min beside the cluster's solves).
+THE LOOK STANDS ON THE CREEP SOLVE (`client-b276`, built30; `pairs_g30far/b276/sheet_*.png`): the thirteen high views and their
+views on foot (each from its b276 stamp, 2 m over the creep ground); broadleaf2, scrub1 and scrub2 stood on the NIGHT SIDE at the
+capture (the star 14–25° under the horizon: black, retaken when lit); mtn1's pose (the crag's row height + 300 m) stood 195 m
+INSIDE its 128 m ground — a second view 600 m over the drawn ground. ★ THE WALLS MEASURED (`planet_stand tie` on the store, the
+cluster down; `tile-look … rule|game` on the bench): 128 m single-cell steps of 0.9–1.5 km (~85°) — at mtn2 node (1076, 124)
+2.5 % of links over 60°, the largest step 1 476 m; at conifer2 node (994, 827) 2.8 %, 898 m. TWO CAUSES: (1) THE MOUNTAIN TILE
+(3,134,15): the bench's plain 128 m solve already leaves a 1 336 m step (0.057 % of the tile's links over 60°; every round at its
+pass bound, never settled — a B93-type defect), the game's rule and fill 1 616 m; (2) THE CONIFER TILE (3,124,103): the bench's
+game solve with the fill but no lake rounds has none (largest step 237 m), the stored tile 898 m — the lakes' rounds (a lake's
+level or a delta in the final solve) make it. For the owner with the sheets.
 

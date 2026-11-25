@@ -137,6 +137,57 @@ pub struct Domain {
     /// ★ B214's TRY (BENCH ONLY): each point's natural log of the factor on its rise ([`UpliftForm`]); `None` is the game's
     /// solve.
     pub uplift_form: Option<Vec<Gf>>,
+    /// ★ B275's BENCH (BENCH ONLY): the hillslope's creep held under each point's slope ([`Creep`]); `None` is the game's solve.
+    pub creep: Option<Creep>,
+}
+
+/// ★ THE HILLSLOPE'S CREEP (ruling B275, BENCH ONLY): Roering, Kirchner & Dietrich 1999's nonlinear creep,
+/// `q_s = κ·S/(1 − (S/S_c)²)`, carrying at steady state the rock its hillslope lowers, `q_s = E·(ρr/ρs)·A/w` (the point's
+/// rise `E`, its upstream area `A` over its contour width `w`); a point's slope is held under the slope that creep alone
+/// carries its flux at, so a divide's points, which drain almost nothing, stand on a convex hilltop of curvature
+/// `−E·(ρr/ρs)/κ` (Roering, Perron & Kirchner 2007) in place of the river law's steepest slope.
+#[derive(Clone, Copy, Debug)]
+pub struct Creep {
+    /// `κ`, m²/yr ([`crate::soil::CREEP_KAPPA_M2_YR`]).
+    pub kappa_m2_yr: Gf,
+    /// `ρr/ρs` ([`crate::soil::ROCK_OVER_SOIL`]).
+    pub rock_over_soil: Gf,
+    /// `S_c` ([`crate::soil::CREEP_CRITICAL_SLOPE`]).
+    pub critical: Gf,
+}
+
+impl Creep {
+    /// The soil law's Oregon calibration.
+    #[must_use]
+    pub fn oregon() -> Creep {
+        Creep {
+            kappa_m2_yr: Gf::from_f64(crate::soil::CREEP_KAPPA_M2_YR),
+            rock_over_soil: Gf::from_f64(crate::soil::ROCK_OVER_SOIL),
+            critical: Gf::from_f64(crate::soil::CREEP_CRITICAL_SLOPE),
+        }
+    }
+}
+
+/// ★ B275's CREEP (BENCH ONLY) on a round's slopes: each point's held under the creep's slope for its flux, the quadratic
+/// `(b/S_c²)·S² + κ·S − b = 0` with `b = E·(ρr/ρs)·A/w`, `w` the square root of the point's own area.
+fn creep_slopes(d: &Domain, t: &Tree, u: &[Gf], c: &Creep, slopes: &mut [Gf]) {
+    let up = point_rises(d, u);
+    let area = accumulate(t, &d.geom.area);
+    let inv_sc2 = Gf::ONE / (c.critical * c.critical);
+    let (two, four) = (Gf::from_i64(2), Gf::from_i64(4));
+    for (p, slope) in slopes.iter_mut().enumerate() {
+        let w = d.geom.area[p].sqrt();
+        if w <= Gf::ZERO {
+            continue;
+        }
+        let b = up[p] * c.rock_over_soil * area[p] / w;
+        if b <= Gf::ZERO {
+            continue;
+        }
+        let a = b * inv_sc2;
+        let s = ((c.kappa_m2_yr * c.kappa_m2_yr + four * a * b).sqrt() - c.kappa_m2_yr) / (two * a);
+        *slope = (*slope).lesser(s);
+    }
 }
 
 /// ★ B214's TRY (BENCH ONLY): AN UPLIFT FORM over the fine points — the natural log of each point's factor on the rise its
@@ -840,6 +891,7 @@ pub fn domain_nodes(
         columns,
         ice: None,
         uplift_form: None,
+        creep: None,
     })
 }
 
@@ -1039,6 +1091,9 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
         let mut slopes = round_slopes(d, u, &ln_kq, h);
         if let Some(gt) = &terms {
             epoch_slopes(d, u, &ln_kq, h, gt, &mut slopes);
+        }
+        if let Some(c) = &d.creep {
+            creep_slopes(d, &t, u, c, &mut slopes);
         }
         integrate(d, &t, &slopes, h);
         if let Some(gt) = &terms {
@@ -2343,7 +2398,32 @@ pub fn solve_l1_levels(
     levels: &BTreeMap<u32, i32>,
 ) -> Option<L1Tile> {
     solve_l1_inner(
-        body, lattice, artifact, key, rule, levels, None, None, None, None,
+        body, lattice, artifact, key, rule, levels, None, None, None, None, None,
+    )
+}
+
+/// ★ [`solve_l1`] WITH THE HILLSLOPE'S CREEP (ruling B275, BENCH ONLY): the tile under today's outlets, each round's slopes
+/// held under the creep's ([`Creep`]).
+#[must_use]
+pub fn solve_l1_creep(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    key: TileKey,
+    creep: Creep,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        artifact,
+        key,
+        OutletRule::Today,
+        &BTreeMap::new(),
+        None,
+        None,
+        None,
+        None,
+        Some(creep),
     )
 }
 
@@ -2370,6 +2450,7 @@ pub fn solve_l1_levels_transient(
         None,
         Some(form),
         None,
+        None,
     )
 }
 
@@ -2394,6 +2475,7 @@ pub fn solve_l1_transient(
         None,
         Some(form),
         None,
+        None,
     )
 }
 
@@ -2416,6 +2498,7 @@ pub fn solve_l1_form(
         &BTreeMap::new(),
         None,
         Some(form),
+        None,
         None,
         None,
     )
@@ -2448,6 +2531,7 @@ pub fn solve_l1_glacial(
         rule,
         &BTreeMap::new(),
         Some(nodes),
+        None,
         None,
         None,
         None,
@@ -2505,6 +2589,7 @@ pub fn solve_l1_fill(
         None,
         None,
         Some(fill),
+        None,
     )
 }
 
@@ -2698,6 +2783,7 @@ fn solve_l1_inner(
     form: Option<&UpliftForm<'_>>,
     transient: Option<&TransientForm<'_>>,
     fill: Option<&AlluvialFill<'_>>,
+    creep: Option<Creep>,
 ) -> Option<L1Tile> {
     let waters = Waters::new(lattice, artifact, levels);
     // The solve's view: the same waters, or under [`OutletRule::Drowned`] every lake's basin as land.
@@ -2776,6 +2862,7 @@ fn solve_l1_inner(
             states: nodes.states.clone(),
         });
     }
+    fine.creep = creep;
     if let Some(f) = form {
         fine.uplift_form = Some(
             fine.dirs

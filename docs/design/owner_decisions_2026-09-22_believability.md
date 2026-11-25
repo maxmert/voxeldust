@@ -5374,3 +5374,43 @@ view's same look needs three more far-shares planes; forests read litter-brown f
 2. SL6 YES: THE FAR SHARES CARRY THREE MORE PLANES PER CELL (the floor's broad-leaf litter, needle litter and moss; on the
    existing far-shares arm, ~+0.4 MB ESTIMATE, `FAR_SHARES_VERSION` 4).
 3. `VD_FOREST_FLOOR=0` the control (today's leaf-green kinds, near and far); pairs on foot, at 60 km and from orbit.
+
+## B275 — THE HILLTOPS' CREEP BENCHED (2026-11-25)
+
+The cones seen from 350 m over a conifer stand (the B274 pairs) measured: the 128 m tile a dissected upland (relief p50 124 m in
+1 km, slopes p90 26°), its crests V-shaped — the 128 m law (the joint law's steady state, `min(S, S_c)·L`) holds no creep regime,
+so a point by a divide drains nothing and takes the steepest slope the cap allows — and grey because the soil rule reads those
+crests bare (the node law says soil: U/P₀ 0.12). The owner chose **"Bench the creep law now (Recommended)"** — the hillslope's
+nonlinear creep (Roering et al. 1999; the soil law's Oregon calibration) in a bench copy of the 128 m solve, side views and renders
+at the conifer stand and a mountain stand before and after with the slopes' and the bare share's numbers; the fine ground moves
+only on the owner's look.
+
+## B276 — THE CREEP BELOW THE CHANNEL HEAD IN THE GAME'S 16 m SOLVE (2026-11-25)
+
+B275's bench read the grey in the window (the kinds' paint): the crests are ROCK and the rock is the 16 m level's — at the
+conifer stand's tile today's 16 m ground adds ~100 m of relief a km over the 128 m curve, 43.6 % of its links over 35°, 8.5 % over
+63° (the knife-edges); the 128 m tile alone holds no bare cell. B253's hillslope bench (the erodibility counted once and Roering's
+creep below the channel head, Oregon's κ) on the same block: 0.49 % over 35°, the steepest 52°, the 16 m ground the 128 m curve's
+within 0.6 m a cell — ROUNDED HILLS; at the mountain stand the relief unchanged and the needles over 63° gone (1.40 → 0.03 %), a
+tile 33 → 75 s. Shown the bench's side views and the game's pair at the same sun, the owner chose **"Adopt at 16 m
+(Recommended)"** —
+1. THE GAME'S 16 m SOLVE TAKES THE CREEP AND THE READ-BACK (`vd_terrain::fine::refine::HILLSLOPE_GAME`, `L2_VERSION` 12): each
+   16 m point the gentler of the river law's slope and the creep's steady slope; only the 16 m tiles move (re-solved on demand
+   near the players), the 128 m world and its advance stay. `VD_BENCH_HILLSLOPE=off` keeps the old solve as a bench's control.
+2. THE 128 m CREEP (`fine::l1::Creep`, B275's bench) STAYS A BENCH — not in the game.
+
+## B277 — THE WALLS CURED FIRST; THE SNOW HOLDS BY THE EXPONENTIAL READING; COMMIT (2026-11-25)
+
+The look stands on the creep solve (`pairs_g30far/b276/sheet_*.png`) showed two walls older than B276, measured in the 128 m
+ground itself (single-cell steps of 0.9–1.5 km, ~85°): at the mountain tile the plain 128 m solve never settles (every round at
+its pass bound) and leaves km steps (a B93-type defect); at the second conifer stand the lakes' rounds in the final solve make a
+898 m step the solve without them does not. The snow's sources (`docs/investigation/2026-11-25/snow_holding_sources.md`): no law
+gives a share from the slope alone; SnowSlide's holding depth with Helbig 2015's cover share does, but the two published readings
+of SnowSlide's curve differ tenfold at 60°. The owner chose —
+1. **"Cure both now (Recommended)"**: each wall's cause found on the bench and cured by law, side views before and after, those
+   tiles solved again, before Step 3b.
+2. **"Bare steep faces"**: THE SNOW'S HOLDING DEPTH BY THE EXPONENTIAL READING (`120·e^(−0.12θ)` m, θ in degrees, the 5 cm SWE
+   floor — the original constants as Kneib et al. 2025 state them), the share by Helbig et al. 2015 on the point's slope: 0.80 at
+   45°, 0.39 at 60°, 0.24 at 75° (Blöschl & Kirnbauer 1992's mostly bare faces over 60°).
+3. **"Commit now"**: one local commit of B275–B277, no push.
+

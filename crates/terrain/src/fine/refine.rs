@@ -623,9 +623,11 @@ pub struct BedLaw {
 /// every tile is today's. (The drawing half is the game's since B247 item 1: `crate::substance::bare_rock`.)
 static STRUCTURE_BENCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// ★ THE HILLSLOPE BENCH (ruling B253; `docs/investigation/2026-11-15/hillslope_creep_research.md`), the 16 m level's
-/// switches, nought the game's solve byte for byte: [`HILLSLOPE_READ_BACK_K`] and [`HILLSLOPE_CREEP`].
-static HILLSLOPE_BENCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// ★ THE 16 m LEVEL'S HILLSLOPE SWITCHES (ruling B253's bench, `docs/investigation/2026-11-15/hillslope_creep_research.md`;
+/// ADOPTED by ruling B276): [`HILLSLOPE_READ_BACK_K`] and [`HILLSLOPE_CREEP`], the game's solve [`HILLSLOPE_GAME`] (both);
+/// nought the 16 m solve before B276 byte for byte, a bench's control.
+static HILLSLOPE_BENCH: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(HILLSLOPE_GAME);
 /// ★ The erodibility counted once: the 16 m level reads the rate back from the drawn 128 m links WITH each link's bed
 /// erodibility (`U = K_lp·k·Q·Sⁿ`, the rate the 128 m form was solved with), so dividing by the 16 m point's own `k` counts
 /// it once (without it the read-back is `U/k₁₂₈` and the 16 m slopes stand `k^(−1/n)` too steep).
@@ -635,13 +637,17 @@ pub const HILLSLOPE_READ_BACK_K: u32 = 1;
 /// the basement's erodibility, Adams' calibration body) and the area it drains per unit of contour, under Roering's critical
 /// gradient — the channel head where the two cross. Oregon's calibration ([`crate::soil`], B227).
 pub const HILLSLOPE_CREEP: u32 = 2;
+/// ★ THE GAME'S 16 m SOLVE (ruling B276, the owner on the conifer stand's pairs: "Adopt at 16 m"): the erodibility counted once
+/// and the creep below the channel head — the knife-edge crests (44 % of the 16 m links over 35° at the conifer stand) rounded
+/// into the 128 m level's hills, the mountains kept (their needles over 63° gone).
+pub const HILLSLOPE_GAME: u32 = HILLSLOPE_READ_BACK_K | HILLSLOPE_CREEP;
 
-/// Set the hillslope bench's switches ([`HILLSLOPE_BENCH`]).
+/// Set the 16 m level's hillslope switches ([`HILLSLOPE_BENCH`]; [`HILLSLOPE_GAME`] the game's).
 pub fn set_hillslope_bench(bits: u32) {
     HILLSLOPE_BENCH.store(bits, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The hillslope bench's switches ([`HILLSLOPE_BENCH`]).
+/// The 16 m level's hillslope switches ([`HILLSLOPE_BENCH`]).
 #[must_use]
 pub fn hillslope_bench() -> u32 {
     HILLSLOPE_BENCH.load(std::sync::atomic::Ordering::Relaxed)
@@ -1112,7 +1118,8 @@ pub(crate) fn steady(
                     .map(|c| law.cycle_hold_on(h[c], grounds.at(c), relief[c]))
                     .collect()
             });
-    // ★ THE HILLSLOPE BENCH's creep (B253): the soil law of the project's one soil body, read only on the beds path.
+    // ★ THE CREEP BELOW THE CHANNEL HEAD (B253's bench, the game's by B276): the soil law of the project's one soil body, read
+    // only on the beds path.
     let creep = (beds.is_some() && hillslope_bench() & HILLSLOPE_CREEP != 0).then_some(SoilLaw {
         kh_m2_yr: crate::soil::CREEP_KAPPA_M2_YR,
         rock_over_soil: crate::soil::ROCK_OVER_SOIL,
