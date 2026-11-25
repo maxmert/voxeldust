@@ -5469,3 +5469,11 @@ own, but one deposit region ends straight — on an even slope its outline follo
 neighbours). The owner chose **"Cure the grid lean first (Recommended)"** (the shed snow routed where the client holds the 16 m
 ground, so the outline is the ground's own; the look again) and **"Commit now"** (one local commit of B281, no push).
 
+## B283 — THE GULLY SNOW ACCEPTED AS IT STANDS; COMMIT (2026-11-25)
+
+B282 built (Quinn's split, a lower cell's surface by the snow its slope holds, the 16 m routing round each 16 m tile, the
+deposit the EXTRA over each place's own residual added to the pixel's own): in the game the deposit's edge no longer runs along
+the 128 m grid (`pairs_g30far/gully3_sheet.png`); one field stays a sheet ~1 km wide (the 128 m pass's multiple-flow dispersion
+down an even slope). The owner chose **"Accept as it stands"** (judged again on the far ranges after the advance; the narrower
+routing not now) and **"Commit now"** (one local commit, no push).
+

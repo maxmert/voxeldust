@@ -5308,4 +5308,17 @@ height (`lasting = D − G·(line − z)`): most of the edge follows the ground 
 deposit region still ends straight — the diagnosis (the bench's switch 4194304: red the depth, green written, blue under the line)
 shows the field smooth, the straight run its own outline along the 128 m raster (the routing's eight neighbours on a near-planar
 slope). The far ranges unchanged until their whole 128 m tiles are held. `pairs_g30far/gully_sheet.png`.
+B282 BUILT (the grid lean's cure): (1) the split to the lower neighbours by Quinn et al. 1991's `tan β·L` (a split by the drop
+alone sends twice a side's share down the corners); (2) a lower cell's snow surface counts only the snow its slope holds — the
+surplus still to pass on was read as standing snow and pushed the stream sideways (a plane at 60° falling 30° off the grid: the
+wetted outline's lean 37.8° → 30.2°, the test `a_plane_carries_its_flow_down_its_own_fall_line`); (3) where the client holds
+the 16 m ground (rungs 0–6) the 128 m routed snow is routed again down the 16 m ground round each 16 m tile (`fine_plane`, a
+1 km halo); (4) the texel carries each place's EXTRA over its own year's residual and the drawing adds it to the pixel's own
+`G·(z − line)` (the line's law the case of no extra; the earlier form lowered a sunny face's line by its flat-line residual).
+IN THE GAME (`pairs_g30far/gully3_sheet.png`): the deposit's edge no longer runs along the 128 m grid — the gully under the rib
+a tongue, the right-hand field's edge a smooth curve; the down-valley view unchanged. OPEN: the right-hand field is a sheet ~1 km
+wide (the diagnosis: a broad smooth extra) — the 128 m pass's multiple-flow dispersion widens a stream down an even slope, and
+the 16 m ground there holds no hollows to gather it.
+B283: ACCEPTED AS IT STANDS ("Accept as it stands"), committed; the sheet REGISTERED (a less spreading 128 m routing, D∞ of
+Tarboton 1997, the road if the far ranges show it); judged again on the far ranges after the advance.
 

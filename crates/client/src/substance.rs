@@ -1082,16 +1082,12 @@ pub fn material_map_at(
     let l1 = vd_terrain::fine::level::FineLevel::L1;
     let snow_words = book.snow(realm);
     let sea_m = f64::from(a.head.sea_m);
-    let tile_line = |tx: i32, ty: i32| -> f64 {
+    let node_line = |i: i32, j: i32| -> f64 {
         let Some([base, per2, per1, _]) = snow_words else {
             return f64::INFINITY;
         };
-        let nodes = vd_terrain::fine::l1::TILE_NODES;
         let edge_n = lattice.edge as i32;
-        let (i, j) = (
-            (tx * nodes + nodes / 2).min(edge_n - 1),
-            (ty * nodes + nodes / 2).min(edge_n - 1),
-        );
+        let (i, j) = (i.clamp(0, edge_n - 1), j.clamp(0, edge_n - 1));
         let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
         let d = lattice
             .direction(lattice.index(face, i, j))
@@ -1100,14 +1096,15 @@ pub fn material_map_at(
             d[vd_terrain::surface::POLE_AXIS] / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         base + per2 * s * s + per1 * s.abs() - sea_m
     };
+    // ★ AND THE 16 m GROUND WHERE THE PIECE'S RUNG READS IT (ruling B282): the 128 m deposit routed down its own hollows.
     let mut snow_field = match (a.fine(), snow_words) {
         (Some(f), Some(w)) if rung <= l1.top_rung() && w[3] > 0.0 => {
             Some(crate::snow_deposit::SnowField::new(
-                f,
+                (f, a.finer().map(|b| &**b).filter(|_| rung <= l2.top_rung())),
                 &book.snow,
                 (a.head.digest, realm),
-                (face, f64::from(vd_seed::ladder::cell_m(l1.rung()))),
-                (&tile_line, w[3]),
+                face,
+                (&node_line, w[3]),
             ))
         }
         _ => None,

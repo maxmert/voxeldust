@@ -704,9 +704,9 @@ fn top_two(k: vec4<i32>, w: vec4<f32>) -> KindPair {
 // `place`: the colours, the exposure and the shares filtered between the texels (the nodes' shares interpolated twice
 // over, so no border follows the 8 km lattice), the kinds at the nearest texel. Today's paint where the slot holds no words
 // (and under the bench's switch 16).
-// ★ THE GULLY SNOW'S DEPTH AT A PIXEL (ruling B281, `vd_client::snow_deposit`): the written byte's bits over the life form
-// (sixteen steps, `depth_level`: nought none, then 5 cm·√2^(k − 1)), each texel's depth bilinear between the four round it;
-// nought on a texel not written.
+// ★ THE GULLY SNOW'S EXTRA AT A PIXEL (rulings B281, B282, `vd_client::snow_deposit`): the written byte's bits over the life
+// form (sixteen steps, `depth_level`: nought none, then 5 cm·√2^(k − 1)), each texel's extra bilinear between the four round
+// it; nought on a texel not written.
 fn snow_deposit_m(corner: vec2<f32>, place: vec2<f32>, page: u32) -> f32 {
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let x = s - 0.5;
@@ -2263,13 +2263,13 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     let band_gain = table.rows[2u * table.clock.w + 1u].w;
     // ★ THE SNOW THE SLOPE HOLDS (ruling B277, [`snow_held_share`]) over the line; the ground it leaves bare shows its rock and
     // cover as it would without snow.
-    // ★ AND THE GULLY SNOW (ruling B281, [`snow_deposit_m`]): under the line, the routed depth less the summer's melt at the
-    // pixel's own height, `G·(line − z)`, its share by the same cover law — the deposit's edge the ground's own contour.
+    // ★ AND THE GULLY SNOW (rulings B281, B282, [`snow_deposit_m`]): the deposit's extra over the place's own residual added to
+    // the pixel's own, `G·(z − line) + extra` on the pixel's own line and height — the line's law the case of no extra, the
+    // deposit's edge the ground's own contour.
     @if(DETAIL_MAP)
-    let lasting = max(snow_deposit_m(corner, place.xy, page) - band_gain * max(-above_line, 0.0), 0.0);
+    let deposit = select(0.0, snow_deposit_m(corner, place.xy, page), line_drawn && band_gain > 0.0);
     @if(DETAIL_MAP)
-    let snow = max(snow_held_share(tan2, above_line, band_gain),
-                   select(0.0, snow_held_share(tan2, lasting / max(band_gain, 1e-6), band_gain), line_drawn && lasting > 0.0));
+    let snow = snow_held_share(tan2, above_line + deposit / max(band_gain, 1e-6), band_gain);
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
