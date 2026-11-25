@@ -1149,6 +1149,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     THE SNOW LINE MOVES BY EACH SLOPE'S MELT-SEASON SUNLIGHT (Giesen & Oerlemans 2012, the direct beam, α 0.7) with Helbig's band.
     ★ B280 (2026-11-25, "Bench the gully snow" / "Commit now"): THE WALLS GONE IN THE GAME; SNOWSLIDE'S DOWN-SLOPE DEPOSIT (the
     snow a slope cannot hold laid down the drainage: the line dips down the gullies) BENCHED with renders, judged after the advance.
+    ★ B281 (2026-11-25, "Build it, judge after advance"): SNOWSLIDE'S DOWN-SLOPE DEPOSIT COMPUTED PER TILE ON THE CLIENT (no new
+    data; a deposit word in the detail map), judged on the far ranges once the advance gives them their 128 m ground.
+    ★ B282 (2026-11-25, "Cure the grid lean first" / "Commit now"): THE GULLY SNOW ROUTED ON THE 16 m GROUND WHERE HELD (its
+    outline the ground's own, not the 128 m grid's), then the look again; B281 committed.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

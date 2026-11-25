@@ -40,6 +40,7 @@ pub mod render_snapshot;
 pub mod season;
 pub mod sky;
 pub mod skyline;
+pub mod snow_deposit;
 pub mod stamps;
 pub mod stand_in;
 pub mod star_sky;

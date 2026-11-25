@@ -4112,6 +4112,18 @@ impl ChunkLane {
             Some(edge) => self.snow_edges.insert(realm, edge),
             None => self.snow_edges.remove(&realm),
         };
+        // ★ THE GULLY SNOW'S WORDS (ruling B281): the line and the band's gain to the material builders' book.
+        self.parents.details().nodes().set_snow(
+            realm,
+            self.snow_lines.get(&realm).zip(edge).map(|(l, e)| {
+                [
+                    l.base_m.to_f64(),
+                    l.per_sin2_m.to_f64(),
+                    l.per_sin_m.to_f64(),
+                    f64::from(e[3]),
+                ]
+            }),
+        );
         // ★ THE SUBSTANCE LAWS' WORDS (the node laws on both hosts, `crate::substance`): the charter's air and the landscape's
         // time — the body's age, ruling B179 Q1's named interim (the census's one system age, `HOME_SYSTEM_AGE_YR`) — stated
         // again with every change of the cache, since a dropped piece set forgets them with its nodes.

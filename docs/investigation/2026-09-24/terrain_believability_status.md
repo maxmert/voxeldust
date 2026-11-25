@@ -5285,4 +5285,27 @@ the tundra — 1 050 of its pieces still on the 8 km rows, its 128 m tiles not y
 slightly toothed but STILL NEAR-LEVEL: the facing moves a whole face together, the band's patches fall under a pixel at 30 km, and
 the rows' ground holds no gully to dip into. A cluster's first start on FINE 18 solves ~55 tiles a minute's hour (65 s a tile on ten
 threads); the advance runs on.
+B279–B280 COMMITTED (`80a44592`). B280's GULLY SNOW BENCHED (`planet_stand snow-gully`, `scratchpad/gully/`): SnowSlide's down-slope
+deposit on the two mountain tiles solved the game's way — over the line (the tile's middle latitude; the facet's sun left out) one
+year's residual `G·(z − line)`, from the highest cell down a cell steeper than 25° keeps its hold and passes the surplus to its
+lower neighbours by their drop on the snow's surface, under the line a deposit stays where deeper than `G·(line − z)`; the share by
+Helbig. Cells over half snow UNDER the line 0 → 3 038 of 361 728 (3,134,15; the line 3 305 m over the sea) and 0 → 4 946 of 237 579
+(3,103,26); from above the snow already follows the line's contour, which winds with the ground — seen side-on a contour is one
+height, so a straight band; the routing adds tongues down the valley floors under the big faces (modest: the paper's split by drop
+spreads the surplus, it does not channel it).
+B281 BUILT (the owner: "Build it, judge after advance"): `vd_client::snow_deposit` — each held 128 m tile's DEPOSIT PLANE (its
+heights and a 32-cell halo, 4 km; the line at the tile's middle latitude; SnowSlide's routing as benched; each cell's Helbig share of
+the snow lasting under the line), kept per ground, realm, tile and line (as the wet index's planes, `crate::wet`); the lane states
+each realm's line and gain to the node book (`NodeBook::set_snow`); a material texel's mean share over its footprint, sixteen steps,
+rides the written byte's free bits over the life form (rungs to the 128 m level's top); the shader (`snow_deposit_at`, bilinear over
+four texels) lays it where the line's own snow is less. No data crosses. A far piece reads it only where its whole 128 m tile is held
+(the far copies hold no level 0) — the far ranges after the advance and their own tiles' arrival. Unit tests: a face over the line
+feeds its gully below it; the hold and the share by their laws.
+B281 IN THE GAME (poses 400 m over the bench's strongest deposits on the second mountain's tile, `gully_poses.py`; one client
+without and one with): THE FIRST FORM (a texel's mean SHARE, each 128 m cell read flat) drew 128 m blocks and diamonds — refused
+(B233); NOW the texel carries the routed DEPTH read bilinearly and each pixel keeps the snow where it passes the melt at ITS OWN
+height (`lasting = D − G·(line − z)`): most of the edge follows the ground (the deposit's tongues, the band's patches), but one
+deposit region still ends straight — the diagnosis (the bench's switch 4194304: red the depth, green written, blue under the line)
+shows the field smooth, the straight run its own outline along the 128 m raster (the routing's eight neighbours on a near-planar
+slope). The far ranges unchanged until their whole 128 m tiles are held. `pairs_g30far/gully_sheet.png`.
 

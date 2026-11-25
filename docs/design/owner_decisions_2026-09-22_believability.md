@@ -5453,3 +5453,19 @@ it its 128 m ground. The owner chose —
    ranges their gullies (amends B279 item 2's "leave out for now" for the avalanche part; wind stays out).
 2. **"Commit now"**: one local commit of B278–B280, no push.
 
+## B281 — THE GULLY SNOW BUILT, JUDGED AFTER THE ADVANCE (2026-11-25)
+
+B280's bench (`scratchpad/gully/above_sheet.png`): from above the snow follows its line's contour, which winds with the ground — side-on
+from afar a contour is one height, a straight band; SnowSlide's down-slope deposit adds tongues below the line along the valley floors
+under the big faces (0 → 3 038 and 0 → 4 946 snowy cells under the line on two mountain tiles). The owner chose **"Build it, judge
+after advance (Recommended)"**: THE DEPOSIT COMPUTED PER TILE ON THE CLIENT (a routing pass over each tile it holds, at build time,
+from what it holds — no new data crosses; a deposit word in the detail map), then the far ranges judged on their 128 m ground with the
+facing, the band and the gully snow together.
+
+## B282 — THE GULLY SNOW'S GRID LEAN CURED FIRST; COMMIT (2026-11-25)
+
+The gully snow in the game (`pairs_g30far/gully_sheet.png`): tongues down the hollows under the line, most of the edge the ground's
+own, but one deposit region ends straight — on an even slope its outline follows the 128 m grid (the routing to the grid's eight
+neighbours). The owner chose **"Cure the grid lean first (Recommended)"** (the shed snow routed where the client holds the 16 m
+ground, so the outline is the ground's own; the look again) and **"Commit now"** (one local commit of B281, no push).
+

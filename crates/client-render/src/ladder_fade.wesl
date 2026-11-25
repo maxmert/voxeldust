@@ -704,6 +704,27 @@ fn top_two(k: vec4<i32>, w: vec4<f32>) -> KindPair {
 // `place`: the colours, the exposure and the shares filtered between the texels (the nodes' shares interpolated twice
 // over, so no border follows the 8 km lattice), the kinds at the nearest texel. Today's paint where the slot holds no words
 // (and under the bench's switch 16).
+// ★ THE GULLY SNOW'S DEPTH AT A PIXEL (ruling B281, `vd_client::snow_deposit`): the written byte's bits over the life form
+// (sixteen steps, `depth_level`: nought none, then 5 cm·√2^(k − 1)), each texel's depth bilinear between the four round it;
+// nought on a texel not written.
+fn snow_deposit_m(corner: vec2<f32>, place: vec2<f32>, page: u32) -> f32 {
+    let s = (place + 0.5) / MATERIAL_STEP + 1.0;
+    let x = s - 0.5;
+    let i0 = floor(x);
+    let f = x - i0;
+    var sum = 0.0;
+    for (var j = 0u; j < 4u; j++) {
+        let o = vec2<f32>(f32(j & 1u), f32(j >> 1u));
+        let w = select(1.0 - f.x, f.x, (j & 1u) == 1u) * select(1.0 - f.y, f.y, (j >> 1u) == 1u);
+        let tt = vec2<i32>(corner * MATERIAL_TEXELS + clamp(i0 + o, vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+        let byte = u32(round(textureLoad(material_c, tt, i32(page), 0).a * 255.0));
+        let level = (byte >> 3u) & 15u;
+        let depth = select(0.0, 0.05 * exp2((f32(level) - 1.0) * 0.5), byte >= 128u && level > 0u);
+        sum += w * depth;
+    }
+    return sum;
+}
+
 fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
     var words = material_words_near(corner, place, page, h);
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
@@ -2242,8 +2263,13 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     let band_gain = table.rows[2u * table.clock.w + 1u].w;
     // ★ THE SNOW THE SLOPE HOLDS (ruling B277, [`snow_held_share`]) over the line; the ground it leaves bare shows its rock and
     // cover as it would without snow.
+    // ★ AND THE GULLY SNOW (ruling B281, [`snow_deposit_m`]): under the line, the routed depth less the summer's melt at the
+    // pixel's own height, `G·(line − z)`, its share by the same cover law — the deposit's edge the ground's own contour.
     @if(DETAIL_MAP)
-    let snow = snow_held_share(tan2, above_line, band_gain);
+    let lasting = max(snow_deposit_m(corner, place.xy, page) - band_gain * max(-above_line, 0.0), 0.0);
+    @if(DETAIL_MAP)
+    let snow = max(snow_held_share(tan2, above_line, band_gain),
+                   select(0.0, snow_held_share(tan2, lasting / max(band_gain, 1e-6), band_gain), line_drawn && lasting > 0.0));
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
@@ -2395,6 +2421,16 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // The bench's switch 512: the haze's transmittance itself, as a grey (one: none of the ground's light lost).
         if (u32(fade.surface.z) & 512u) != 0u {
             shade.paint = vec3<f32>(haze);
+            shade.textured = 0.0;
+        }
+        // The bench's switch 4194304 (ruling B281's diagnosis): red the gully snow's routed depth (a metre full), green where
+        // the piece's material word is written, blue the pixel's height under the line (100 m full).
+        if (u32(fade.surface.z) & 4194304u) != 0u {
+            let st = (place.xy + 0.5) / MATERIAL_STEP + 1.0;
+            let tt = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(st), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+            let written = textureLoad(material_c, tt, i32(page), 0).a >= 0.5;
+            shade.paint = vec3<f32>(clamp(snow_deposit_m(corner, place.xy, page), 0.0, 1.0), select(0.0, 0.5, written),
+                                    clamp(-above_line / 100.0, 0.0, 1.0));
             shade.textured = 0.0;
         }
         // The bench's switch 8192: the relief's height painted, grey a half and ten times the metres (red over, blue under).

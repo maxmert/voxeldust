@@ -338,6 +338,9 @@ pub struct NodeBook {
     store: Mutex<NodeStore>,
     /// ★ AND THE WET GROUND'S INDEX PLANES (ruling B221, [`crate::wet::WetPlanes`]), per realm, ground and 16 m tile.
     wet: crate::wet::WetPlanes,
+    /// ★ AND THE GULLY SNOW'S DEPOSIT PLANES (ruling B281, [`crate::snow_deposit::SnowPlanes`]), per realm, ground, 128 m tile
+    /// and line.
+    snow: crate::snow_deposit::SnowPlanes,
     /// ★ AND THE ROCK RECORD'S DECODED TILES (S4a, [`crate::outcrop::RecordBook`]).
     pub records: crate::outcrop::RecordBook,
 }
@@ -345,6 +348,8 @@ pub struct NodeBook {
 #[derive(Debug, Default)]
 struct NodeStore {
     words: BTreeMap<RealmId, SubstanceWords>,
+    /// ★ Each realm's snow line (its three words over the ladder radius) and the band's gain (ruling B281's deposit).
+    snow: BTreeMap<RealmId, [f64; 4]>,
     nodes: BTreeMap<RealmId, ([u64; 2], BTreeMap<u32, NodeDraw>)>,
 }
 
@@ -360,10 +365,27 @@ impl NodeBook {
         self.lock().words.get(&realm).copied()
     }
 
+    /// ★ State a realm's snow line and the band's gain (ruling B281): `[base, per sin², per |sin|, gain]`, the line's heights
+    /// over the ladder radius; `None` forgets it (no line drawn).
+    pub fn set_snow(&self, realm: RealmId, snow: Option<[f64; 4]>) {
+        let mut store = self.lock();
+        match snow {
+            Some(s) => store.snow.insert(realm, s),
+            None => store.snow.remove(&realm),
+        };
+    }
+
+    /// A realm's snow line and gain, if stated.
+    #[must_use]
+    pub fn snow(&self, realm: RealmId) -> Option<[f64; 4]> {
+        self.lock().snow.get(&realm).copied()
+    }
+
     /// Forget a realm's nodes and words.
     pub fn forget(&self, realm: RealmId) {
         let mut store = self.lock();
         store.words.remove(&realm);
+        store.snow.remove(&realm);
         store.nodes.remove(&realm);
     }
 
@@ -1055,6 +1077,42 @@ pub fn material_map_at(
             f64::from(vd_seed::ladder::cell_m(l2.rung())),
         )
     });
+    // ★ THE GULLY SNOW (ruling B281, `crate::snow_deposit`): the 128 m book's deposit planes under the realm's line, where the
+    // 128 m level serves the piece's rung.
+    let l1 = vd_terrain::fine::level::FineLevel::L1;
+    let snow_words = book.snow(realm);
+    let sea_m = f64::from(a.head.sea_m);
+    let tile_line = |tx: i32, ty: i32| -> f64 {
+        let Some([base, per2, per1, _]) = snow_words else {
+            return f64::INFINITY;
+        };
+        let nodes = vd_terrain::fine::l1::TILE_NODES;
+        let edge_n = lattice.edge as i32;
+        let (i, j) = (
+            (tx * nodes + nodes / 2).min(edge_n - 1),
+            (ty * nodes + nodes / 2).min(edge_n - 1),
+        );
+        let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+        let d = lattice
+            .direction(lattice.index(face, i, j))
+            .map(|g| g.raw() as f64 / unit);
+        let s =
+            d[vd_terrain::surface::POLE_AXIS] / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        base + per2 * s * s + per1 * s.abs() - sea_m
+    };
+    let mut snow_field = match (a.fine(), snow_words) {
+        (Some(f), Some(w)) if rung <= l1.top_rung() && w[3] > 0.0 => {
+            Some(crate::snow_deposit::SnowField::new(
+                f,
+                &book.snow,
+                (a.head.digest, realm),
+                (face, f64::from(vd_seed::ladder::cell_m(l1.rung()))),
+                (&tile_line, w[3]),
+            ))
+        }
+        _ => None,
+    };
+    let to_snow_cells = f64::from(1u32 << rung) / f64::from(1u32 << l1.rung());
     let to_cells = f64::from(1u32 << rung) / f64::from(1u32 << l2.rung());
     let bank_rise = crate::wet::bank_rise_m(f64::from(body.facts().gravity_mm_s2) / 1_000.0);
     let edge = CHUNK_EDGE as f64;
@@ -1207,9 +1265,25 @@ pub fn material_map_at(
             )
         });
         let (own_plants, own_bare) = own_plants.unwrap_or((None, None));
-        let [pa, pb, pc, pd] = pack(&texel_words_plants(
+        let [pa, pb, mut pc, pd] = pack(&texel_words_plants(
             &near, wet, beach, warm, own_plants, own_bare,
         ));
+        // ★ THE GULLY SNOW'S DEPTH (ruling B281) in the written byte's free bits over the life form: sixteen steps
+        // (`crate::snow_deposit::depth_level`); the drawing keeps it where it passes the melt at the pixel's own height.
+        if let Some(f) = &mut snow_field {
+            let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
+            let centre = |c: i32, t: usize| {
+                (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * to_snow_cells
+            };
+            let depth = f.depth(
+                (centre(x, tx), centre(y, ty)),
+                MATERIAL_STEP * to_snow_cells,
+            );
+            let level = crate::snow_deposit::depth_level(depth);
+            if pc[3] >= 128 {
+                pc[3] = 128 | (level << 3) | (pc[3] & 7);
+            }
+        }
         map.a.push(pa);
         map.b.push(pb);
         map.c.push(pc);

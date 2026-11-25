@@ -160,6 +160,90 @@ fn artifact_sea(_body: &vd_terrain::BodyDefinition) -> i16 {
     0
 }
 
+/// [`render`]'s view with each cell's snow share painted white over the ground (the gully snow bench, B280).
+fn render_snow(
+    z: &[f32],
+    snow: &[f32],
+    w: usize,
+    cell_m: f64,
+    eye: (f64, f64, f64),
+    heading_deg: f64,
+    path: &str,
+) {
+    let h = z.len() / w;
+    let (wpx, hpx) = (960u32, 480u32);
+    let fov = 60f64.to_radians();
+    let (ex, ey) = (eye.0 * cell_m, eye.1 * cell_m);
+    let sample = |f: &[f32], x: f64, y: f64| -> Option<f64> {
+        let (cx, cy) = (x / cell_m, y / cell_m);
+        if cx < 0.0 || cy < 0.0 || cx >= (w - 1) as f64 || cy >= (h - 1) as f64 {
+            return None;
+        }
+        let (ix, iy) = (cx as usize, cy as usize);
+        let (fx, fy) = (cx - ix as f64, cy - iy as f64);
+        let v = |a: usize, b: usize| f64::from(f[b * w + a]);
+        let g = v(ix, iy) * (1.0 - fx) * (1.0 - fy)
+            + v(ix + 1, iy) * fx * (1.0 - fy)
+            + v(ix, iy + 1) * (1.0 - fx) * fy
+            + v(ix + 1, iy + 1) * fx * fy;
+        g.is_finite().then_some(g)
+    };
+    let ground = |x: f64, y: f64| sample(z, x, y).map(|g| g.max(0.0));
+    let eye_z = ground(ex, ey).unwrap_or(0.0) + eye.2;
+    let pitch = -8f64.to_radians();
+    let hd = heading_deg.to_radians();
+    let sun = {
+        let (az, el) = (225f64.to_radians(), 25f64.to_radians());
+        [el.cos() * az.sin(), -el.cos() * az.cos(), el.sin()]
+    };
+    let mut img = image::RgbImage::new(wpx, hpx);
+    for py in 0..hpx {
+        for px in 0..wpx {
+            let ax = ((f64::from(px) + 0.5) / f64::from(wpx) - 0.5) * fov + hd;
+            let ay = (0.5 - (f64::from(py) + 0.5) / f64::from(hpx)) * fov * f64::from(hpx)
+                / f64::from(wpx)
+                + pitch;
+            let d = [ax.sin() * ay.cos(), -ax.cos() * ay.cos(), ay.sin()];
+            let (mut t, mut hit) = (0.0f64, None);
+            while t < 80_000.0 {
+                let (x, y, zz) = (ex + d[0] * t, ey + d[1] * t, eye_z + d[2] * t);
+                match ground(x, y) {
+                    None => break,
+                    Some(gz) if zz <= gz => {
+                        hit = Some((x, y, gz, t));
+                        break;
+                    }
+                    _ => {}
+                }
+                t += cell_m * 0.5 * (1.0 + t / 8_000.0);
+            }
+            let sky = [150.0, 180.0, 215.0];
+            let c = match hit {
+                None => sky,
+                Some((x, y, gz, t)) => {
+                    let dzx =
+                        ground(x + cell_m, y).unwrap_or(gz) - ground(x - cell_m, y).unwrap_or(gz);
+                    let dzy =
+                        ground(x, y + cell_m).unwrap_or(gz) - ground(x, y - cell_m).unwrap_or(gz);
+                    let n = [-dzx, -dzy, 2.0 * cell_m];
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    let lit = ((n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2]) / l).max(0.0);
+                    let share = sample(snow, x, y).unwrap_or(0.0).clamp(0.0, 1.0);
+                    let rock = [150.0, 135.0, 115.0];
+                    let white = [245.0, 248.0, 252.0];
+                    let base: [f64; 3] =
+                        [0, 1, 2].map(|k| rock[k] * (1.0 - share) + white[k] * share);
+                    let shade = 0.25 + 0.75 * lit;
+                    let haze = 1.0 - (-t / 60_000.0).exp();
+                    [0, 1, 2].map(|k| base[k] * shade * (1.0 - haze) + sky[k] * haze)
+                }
+            };
+            img.put_pixel(px, py, image::Rgb(c.map(|v| v.clamp(0.0, 255.0) as u8)));
+        }
+    }
+    img.save(path).expect("the picture saves");
+}
+
 fn render(z: &[f32], w: usize, cell_m: f64, path: &str) {
     let h = z.len() / w;
     let (wpx, hpx) = (960u32, 480u32);
@@ -5846,6 +5930,330 @@ fn main() {
                     (b + 1) as f64 / 10.0
                 );
             }
+        }
+        Some("snow-gully") => {
+            // ★ THE GULLY SNOW BENCH (ruling B280): SnowSlide's own down-slope deposit (Bernhardt & Schulz 2010) on a 128 m
+            // tile solved the game's way. Over the snow line (the climate law's at the tile's middle latitude; the facet's sun
+            // left out here) each cell holds one year's residual `G·(z − line)` (B279's band gain); from the highest cell down,
+            // a cell steeper than 25° keeps at most its hold (`120·e^(−0.12θ)` m, the 5 cm floor) and passes the surplus to its
+            // lower neighbours by their drop (the snow's own surface, as the paper routes); under the line a deposit stays
+            // where it is deeper than the summer's extra melt `G·(line − z)`. The share Helbig 2015's `tanh(1.30·HS/σ)`. Side
+            // views without and with the routing, the numbers of the snow under the line.
+            let world = args.get(2).expect("WORLD.art");
+            let k: Vec<i32> = args
+                .get(3)
+                .expect("F,TX,TY")
+                .split(',')
+                .map(|v| v.parse().expect("an integer"))
+                .collect();
+            let out = args.get(4).expect("OUT_DIR");
+            std::fs::create_dir_all(out).expect("the output directory");
+            let artifact = vd_bins::artifact_file::read(world).expect("the world reads");
+            let key = TileKey {
+                face: vd_seed::bend::Face::from_index(k[0] as u8).expect("a face"),
+                tx: k[1],
+                ty: k[2],
+            };
+            let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+            let (fill, _) = vd_bins::lowland_fill::of_world(&lattice, &artifact, threads);
+            let (bedrock, thickness) = fill.expect("a world with the record");
+            let at = |n: u32| {
+                vd_terrain::Gf::from_f64(f64::from(
+                    thickness.get(n as usize).copied().unwrap_or(0.0),
+                ))
+            };
+            let f = vd_terrain::fine::l1::AlluvialFill {
+                top: &artifact,
+                thickness_m: &at,
+                smooth: vd_bins::lowland_fill::smooth_top(true),
+            };
+            let none = std::collections::BTreeMap::new();
+            let tile = vd_terrain::fine::l1::solve_l1_fill(
+                &body,
+                &lattice,
+                &bedrock,
+                key,
+                vd_bins::fine_source::GAME_RULE,
+                &none,
+                &f,
+            )
+            .expect("the tile solves");
+            let w = tile.side;
+            let z: Vec<f64> = tile.quarters.iter().map(|&q| f64::from(q) / 4.0).collect();
+            // The line at the tile's middle, metres over the sea; the band's gain.
+            let sea = i32::from(artifact.sea_m);
+            let wet = artifact
+                .rows
+                .iter()
+                .filter(|r| i32::from(r.water_m) == sea && i32::from(r.z_m) < sea)
+                .count();
+            let share = vd_terrain::Gf::from_i64(wet as i64)
+                / vd_terrain::Gf::from_i64(artifact.rows.len() as i64);
+            let laws =
+                vd_terrain::climate::climate_laws(&body, &vd_bins::solve_words_of(&charter), share);
+            let line = vd_terrain::surface::SnowLine::of(&laws, sea).expect("a snow line");
+            let mid = lattice.index(
+                key.face,
+                key.tx * TILE_NODES + TILE_NODES / 2,
+                key.ty * TILE_NODES + TILE_NODES / 2,
+            );
+            let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+            let d = lattice.direction(mid).map(|g| g.raw() as f64 / unit);
+            let sin_lat = d[vd_terrain::surface::POLE_AXIS]
+                / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let line_m = line.at(vd_terrain::Gf::from_f64(sin_lat)).to_f64() - f64::from(sea);
+            let gain = vd_client::surface::SNOW_EDGE_C_W_M2_K
+                * laws.lapse_k_m.to_f64()
+                * charter.year_s as f64
+                / 2.0
+                / (vd_client::surface::SNOW_EDGE_DENSITY_KG_M3
+                    * vd_client::surface::LATENT_HEAT_FUSION_J_KG);
+            let cell = 128.0f64;
+            let n = z.len();
+            let h = n / w;
+            let nb = |i: usize| -> Vec<(usize, f64)> {
+                let (x, y) = ((i % w) as i64, (i / w) as i64);
+                let mut v = Vec::with_capacity(8);
+                for dy in -1i64..=1 {
+                    for dx in -1i64..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let (xx, yy) = (x + dx, y + dy);
+                        if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                            let dist = cell * ((dx * dx + dy * dy) as f64).sqrt();
+                            v.push(((yy as usize) * w + xx as usize, dist));
+                        }
+                    }
+                }
+                v
+            };
+            let valid = |i: usize| z[i].is_finite() && tile.quarters[i] != i32::MIN;
+            // Each cell's steepest descent angle (degrees) and its hold (SnowSlide: none under 25°).
+            let theta: Vec<f64> = (0..n)
+                .map(|i| {
+                    if !valid(i) {
+                        return 0.0;
+                    }
+                    nb(i)
+                        .iter()
+                        .filter(|&&(j, _)| valid(j))
+                        .map(|&(j, l)| ((z[i] - z[j]) / l).atan().to_degrees())
+                        .fold(0.0, f64::max)
+                })
+                .collect();
+            let hold = |t: f64| -> f64 {
+                if t < 25.0 {
+                    f64::INFINITY
+                } else {
+                    (120.0 * (-0.12 * t).exp()).max(0.05)
+                }
+            };
+            let helbig = |hs: f64, t: f64| -> f64 {
+                if hs <= 0.0 {
+                    return 0.0;
+                }
+                let mu = t.to_radians().tan() / std::f64::consts::SQRT_2;
+                if mu < 1e-4 {
+                    return 1.0;
+                }
+                let sigma = hs.powf(0.549) * mu.powf(0.309);
+                (1.30 * hs / sigma).min(20.0).tanh()
+            };
+            let supply: Vec<f64> = (0..n)
+                .map(|i| {
+                    if valid(i) {
+                        (gain * (z[i] - line_m)).max(0.0)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            // Before: each cell its own residual under its hold.
+            let before: Vec<f32> = (0..n)
+                .map(|i| {
+                    let hs = supply[i].min(hold(theta[i]).min(120.0));
+                    helbig(hs, theta[i]) as f32
+                })
+                .collect();
+            // After: SnowSlide's routing from the highest cell down.
+            let mut order: Vec<usize> = (0..n).filter(|&i| valid(i)).collect();
+            order.sort_by(|&a, &b| z[b].total_cmp(&z[a]).then(a.cmp(&b)));
+            let mut depth = supply.clone();
+            for &i in &order {
+                let hd = hold(theta[i]);
+                if depth[i] <= hd {
+                    continue;
+                }
+                let surplus = depth[i] - hd;
+                depth[i] = hd;
+                let top = z[i] + depth[i];
+                let lower: Vec<(usize, f64)> = nb(i)
+                    .into_iter()
+                    .filter(|&(j, _)| valid(j) && z[j] + depth[j] < top)
+                    .map(|(j, _)| (j, top - (z[j] + depth[j])))
+                    .collect();
+                let total: f64 = lower.iter().map(|&(_, dz)| dz).sum();
+                if total > 0.0 {
+                    for (j, dz) in lower {
+                        depth[j] += surplus * dz / total;
+                    }
+                }
+            }
+            let after: Vec<f32> = (0..n)
+                .map(|i| {
+                    if !valid(i) {
+                        return 0.0;
+                    }
+                    let hs = if z[i] >= line_m {
+                        depth[i].min(120.0)
+                    } else {
+                        (depth[i] - gain * (line_m - z[i])).max(0.0)
+                    };
+                    helbig(hs, theta[i]) as f32
+                })
+                .collect();
+            let count = |v: &[f32], below: bool| -> (usize, usize) {
+                let cells: Vec<usize> = (0..n)
+                    .filter(|&i| valid(i) && ((z[i] < line_m) == below))
+                    .collect();
+                (cells.iter().filter(|&&i| v[i] > 0.5).count(), cells.len())
+            };
+            let (b_under, n_under) = count(&before, true);
+            let (a_under, _) = count(&after, true);
+            let (b_over, n_over) = count(&before, false);
+            let (a_over, _) = count(&after, false);
+            println!(
+                "the line {line_m:.0} m over the sea (sin lat {sin_lat:.3}), the band's gain {:.2} m of snow a 100 m; heights {:.0}..{:.0} m",
+                gain * 100.0,
+                z.iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f64::MAX, f64::min),
+                z.iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f64::MIN, f64::max)
+            );
+            println!(
+                "cells over half snow: under the line {b_under} → {a_under} of {n_under}; over it {b_over} → {a_over} of {n_over}"
+            );
+            // The strongest deposits under the line inside the tile's own square: their face cells, directions and heights (a
+            // pose's place).
+            {
+                let rim = (w - (w * 4) / 5) / 2;
+                let n7 = f64::from(body.ladder().cells_per_edge(vd_terrain::fine::l1::L1_RUNG));
+                let mut best: Vec<(f32, usize)> = (0..n)
+                    .filter(|&i| {
+                        valid(i)
+                            && z[i] < line_m
+                            && (i % w) >= rim
+                            && (i % w) < w - rim
+                            && (i / w) >= rim
+                            && (i / w) < h - rim
+                    })
+                    .map(|i| (after[i], i))
+                    .filter(|&(s, _)| s > 0.5)
+                    .collect();
+                best.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                let mut shown: Vec<(usize, usize)> = Vec::new();
+                for &(s, i) in &best {
+                    let (x, y) = (i % w, i / w);
+                    if shown
+                        .iter()
+                        .any(|&(a, b)| a.abs_diff(x) + b.abs_diff(y) < 40)
+                    {
+                        continue;
+                    }
+                    shown.push((x, y));
+                    let (cx, cy) = (
+                        (key.tx as i64) * ((w - 2 * rim) as i64) + (x as i64 - rim as i64),
+                        (key.ty as i64) * ((w - 2 * rim) as i64) + (y as i64 - rim as i64),
+                    );
+                    let u = |c: i64| (c as f64 + 0.5) / n7 * 2.0 - 1.0;
+                    let d = vd_seed::bend::direction(key.face, u(cx), u(cy));
+                    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    println!(
+                        "DEPOSIT {s:.2} cell ({x}, {y}) height {:.0} m (line {line_m:.0}) dir {:.9} {:.9} {:.9}",
+                        z[i],
+                        d[0] / l,
+                        d[1] / l,
+                        d[2] / l
+                    );
+                    if shown.len() >= 4 {
+                        break;
+                    }
+                }
+            }
+            let zf: Vec<f32> = z.iter().map(|&v| v as f32).collect();
+            let tag = format!("{}_{}_{}", k[0], k[1], k[2]);
+            // The tile from above: the ground's hillshade, its snow white, the line's contour red.
+            for (name, snow) in [("before", &before), ("after", &after)] {
+                let mut img = image::RgbImage::new(w as u32, h as u32);
+                for y in 0..h {
+                    for x in 0..w {
+                        let i = y * w + x;
+                        let c = if !valid(i) {
+                            [0.0, 0.0, 0.0]
+                        } else {
+                            let zz = |xx: usize, yy: usize| {
+                                if valid(yy * w + xx) {
+                                    z[yy * w + xx]
+                                } else {
+                                    z[i]
+                                }
+                            };
+                            let (x0, x1, y0, y1) = (
+                                x.saturating_sub(1),
+                                (x + 1).min(w - 1),
+                                y.saturating_sub(1),
+                                (y + 1).min(h - 1),
+                            );
+                            let (dx, dy) = (zz(x1, y) - zz(x0, y), zz(x, y1) - zz(x, y0));
+                            let nrm = [-dx, -dy, 2.0 * cell];
+                            let l = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt();
+                            let sun = [-0.5f64, -0.5, 0.707];
+                            let lit = ((nrm[0] * sun[0] + nrm[1] * sun[1] + nrm[2] * sun[2]) / l)
+                                .max(0.0);
+                            let sh = f64::from(snow[i]);
+                            let base: [f64; 3] = [0, 1, 2].map(|q| {
+                                [150.0, 135.0, 115.0][q] * (1.0 - sh)
+                                    + [250.0, 252.0, 255.0][q] * sh
+                            });
+                            let on_line = (z[i] - line_m).abs() < 12.0;
+                            if on_line {
+                                [220.0, 40.0, 40.0]
+                            } else {
+                                base.map(|v| v * (0.3 + 0.7 * lit))
+                            }
+                        };
+                        img.put_pixel(
+                            x as u32,
+                            y as u32,
+                            image::Rgb(c.map(|v: f64| v.clamp(0.0, 255.0) as u8)),
+                        );
+                    }
+                }
+                img.save(format!("{out}/gully_{tag}_{name}_above.png"))
+                    .expect("the map saves");
+            }
+            for (name, snow) in [("before", &before), ("after", &after)] {
+                for (view, eye, heading) in [
+                    ("south", (w as f64 / 2.0, h as f64 * 0.95, 1500.0), 0.0),
+                    ("west", (w as f64 * 0.95, h as f64 / 2.0, 1500.0), -90.0),
+                ] {
+                    render_snow(
+                        &zf,
+                        snow,
+                        w,
+                        cell,
+                        eye,
+                        heading,
+                        &format!("{out}/gully_{tag}_{name}_{view}.png"),
+                    );
+                }
+            }
+            println!("pictures in {out}");
         }
         Some("tile-look") => {
             let world = args.get(2).expect("WORLD.art");
