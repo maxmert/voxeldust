@@ -1141,6 +1141,14 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B277 (2026-11-25, "Cure both now" / "Bare steep faces" / "Commit now"): THE 128 m WALLS CURED FIRST (0.9–1.5 km single-cell
     steps: the mountains' unsettled solve, the lakes' rounds at the second conifer stand), bench and side views, before Step 3b;
     THE SNOW HOLDS BY SNOWSLIDE'S EXPONENTIAL READING (`120·e^(−0.12θ)` m) with Helbig 2015's cover share; one local commit.
+    ★ B278 (2026-11-25, "Bench more first" / "Make sure that we don't have the strait line of snow"): THE WALLS' LEAST-HEIGHT CURE
+    BENCHED ON MORE TILES with side views before it enters the game; THE SNOW LAW AND THE LINE'S CURE (the sea share off the heights)
+    STAY, THE LINE'S EDGE BY LAW (no straight band), researched then built, judged by renders.
+    ★ B279 (2026-11-25, "Build it now" / "Direct beam, snow 0.7" / "Melt-season mean" / "Leave out for now"): THE 128 m ROUNDS ARE
+    THE LEAST-HEIGHT STEADY STATE (no wall: every point at most its slope over every neighbour; FINE_VERSION 18; the advance again);
+    THE SNOW LINE MOVES BY EACH SLOPE'S MELT-SEASON SUNLIGHT (Giesen & Oerlemans 2012, the direct beam, α 0.7) with Helbig's band.
+    ★ B280 (2026-11-25, "Bench the gully snow" / "Commit now"): THE WALLS GONE IN THE GAME; SNOWSLIDE'S DOWN-SLOPE DEPOSIT (the
+    snow a slope cannot hold laid down the drainage: the line dips down the gullies) BENCHED with renders, judged after the advance.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

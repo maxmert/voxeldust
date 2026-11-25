@@ -1328,6 +1328,37 @@ const DETAIL_QUANTUM: f32 = 256.0;
 // pixel from the map's normal.
 const SOIL_CRITICAL_SLOPE: f32 = 1.25;
 
+// ★ THE SNOW'S HOLDING LAW (ruling B277; `docs/investigation/2026-11-25/snow_holding_sources.md`): over the snow line the
+// supply is unlimited, so the snow on a slope is what the slope holds — SnowSlide's holding depth (Bernhardt & Schulz 2010,
+// GRL 37 L11502, in the exponential reading Kneib et al. 2025 state as the original constants: `120·e^(−0.12·θ)` metres, θ
+// in degrees, a 5 cm floor) — and the share of the ground it covers Helbig et al. 2015's (HESS 19, 1339):
+// `tanh(1.30·HS/σ)`, `σ = HS^0.549 · μ^0.309`, μ the terrain's slope parameter (`2μ² = tan²θ` at a point; the correlation
+// term at one). Shares 0.99 at 30°, 0.80 at 45°, 0.39 at 60°, 0.24 at 75°: the faces over 60° mostly bare (Blöschl &
+// Kirnbauer 1992).
+const SNOW_HOLD_M: f32 = 120.0;
+const SNOW_HOLD_PER_DEG: f32 = 0.12;
+const SNOW_HOLD_FLOOR_M: f32 = 0.05;
+const SNOW_COVER_K: f32 = 1.30;
+const SNOW_COVER_DEPTH_POW: f32 = 0.549;
+const SNOW_COVER_SLOPE_POW: f32 = 0.309;
+
+// The share of a slope whose tangent squared is `tan2` the snow covers `above_m` over its facet's line ([SNOW_HOLD_M]'s law;
+// ruling B279's partial band: the depth the lesser of the slope's hold and the band's `gain` a metre over the line).
+fn snow_held_share(tan2: f32, above_m: f32, gain: f32) -> f32 {
+    if above_m <= 0.0 {
+        return 0.0;
+    }
+    let t = sqrt(max(tan2, 0.0));
+    let hold = max(SNOW_HOLD_M * exp(-SNOW_HOLD_PER_DEG * degrees(atan(t))), SNOW_HOLD_FLOOR_M);
+    let held = select(hold, min(hold, gain * above_m), gain > 0.0);
+    let mu = t * 0.70710678;
+    if mu < 1e-4 {
+        return 1.0;
+    }
+    let spread = pow(held, SNOW_COVER_DEPTH_POW) * pow(mu, SNOW_COVER_SLOPE_POW);
+    return tanh(min(SNOW_COVER_K * held / spread, 20.0));
+}
+
 // This material's row of the table.
 fn bands() -> vec4<f32> {
     return table.rows[u32(fade.sink.z)];
@@ -1519,6 +1550,39 @@ fn snow_over(height_m: f32, sin_lat: f32) -> f32 {
     return select(0.0, 1.0, (line.w > 0.5) && (height_m >= at));
 }
 
+// ★ THE SNOW LINE AT A FACET (ruling B279; `vd_client::surface::snow_edge_row`, the row after the snow line's): the line
+// the climate law puts at the pixel's latitude, moved by the melt energy the facet's own sun brings over flat ground's —
+// `A·(B̄(facet) − B̄(flat))`, `B̄` the summer half-year's mean of the day's bracket `ω sin φ' sin δ + cos φ' cos δ sin ω`
+// at its two declinations, `φ'` the facet's equivalent latitude (`sin φ' = n·P`, Lee 1962), `ω` the hour angle both the real
+// horizon and the facet's allow. Flat ground keeps the climate's line; a shaded face's line lower, a sunny spur's higher.
+fn half_day(sin_x: f32, cos_x: f32, sin_d: f32, cos_d: f32) -> f32 {
+    return acos(clamp(-(sin_x * sin_d) / max(cos_x * cos_d, 1e-6), -1.0, 1.0));
+}
+
+fn melt_sun(sin_lat: f32, sin_eq: f32, edge: vec4<f32>) -> f32 {
+    let hemi = select(-1.0, 1.0, sin_lat >= 0.0);
+    let cos_lat = sqrt(max(1.0 - sin_lat * sin_lat, 0.0));
+    let cos_eq = sqrt(max(1.0 - sin_eq * sin_eq, 0.0));
+    var total = 0.0;
+    for (var k = 0u; k < 2u; k++) {
+        let sd = hemi * select(edge.z, edge.y, k == 0u);
+        let cd = sqrt(max(1.0 - sd * sd, 0.0));
+        let omega = min(half_day(sin_lat, cos_lat, sd, cd), half_day(sin_eq, cos_eq, sd, cd));
+        total += omega * sin_eq * sd + cos_eq * cd * sin(omega);
+    }
+    return 0.5 * total;
+}
+
+fn snow_line_at(sin_lat: f32, n_dot_pole: f32) -> f32 {
+    let line = table.rows[2u * table.clock.w];
+    let edge = table.rows[2u * table.clock.w + 1u];
+    let at = line.x + line.y * sin_lat * sin_lat + line.z * abs(sin_lat);
+    if edge.w <= 0.0 {
+        return at;
+    }
+    return at + edge.x * (melt_sun(sin_lat, n_dot_pole, edge) - melt_sun(sin_lat, sin_lat, edge));
+}
+
 // How whole the rung is at a distance: one below its fade-out band, zero past it.
 fn whole(d: f32) -> f32 {
     let b = bands();
@@ -1641,7 +1705,7 @@ struct SeaSurface {
 // cause): the sums stand under the `SEA_FOAM` define, which a sheet's material carries only where its wind passes the onset.
 fn sea_waves(p: vec3<f32>, wind: vec3<f32>, depth: f32, foot: f32) -> SeaSurface {
     let n = normalize(p - table.centre.xyz);
-    let base = 2u * table.clock.w + 2u;
+    let base = 2u * table.clock.w + 3u;
     let head = table.rows[base];
     let speed = length(wind);
     let cox_munk = COX_MUNK_FLOOR + COX_MUNK_RATE * speed;
@@ -1806,7 +1870,7 @@ struct WaveMotion {
 
 fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotion {
     let still = WaveMotion(vec3<f32>(0.0), vec3<f32>(0.0));
-    let base = 2u * table.clock.w + 2u;
+    let base = 2u * table.clock.w + 3u;
     let head = table.rows[base];
     let speed = length(wind);
     if head.x < 0.5 || speed < 0.1 {
@@ -2160,15 +2224,32 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // rock too — `snow = (1 − slope_rock)·word`, the rock seen the rest of that; the rock at its province's mean law colour,
     // the cover (a soil by its weathering, the playa's salt, the regolith, the ice) at its own. Nought exposure: today's.
     @if(DETAIL_MAP)
-    let words = material_words(corner, place.xy, page, pixel_over_ladder(in.world_position.xyz));
+    let over_ladder = pixel_over_ladder(in.world_position.xyz);
     @if(DETAIL_MAP)
-    let snow = (1.0 - slope_rock) * place.w;
+    let words = material_words(corner, place.xy, page, over_ladder);
+    // ★ THE SNOW OVER THE FACET'S OWN LINE (ruling B279, [`snow_line_at`]): the pixel's height over the line its latitude
+    // and its facing put it at, the snow thinning to nought at it through the partial band ([`snow_held_share`]); no line
+    // drawn, no snow.
+    @if(DETAIL_MAP)
+    let sin_lat = dot(radial, table.pole.xyz);
+    @if(DETAIL_MAP)
+    let line_here = snow_line_at(sin_lat, dot(n, table.pole.xyz));
+    @if(DETAIL_MAP)
+    let line_drawn = table.rows[2u * table.clock.w].w > 0.5 && over_ladder > -1.0e29;
+    @if(DETAIL_MAP)
+    let above_line = select(-1.0, over_ladder - line_here, line_drawn);
+    @if(DETAIL_MAP)
+    let band_gain = table.rows[2u * table.clock.w + 1u].w;
+    // ★ THE SNOW THE SLOPE HOLDS (ruling B277, [`snow_held_share`]) over the line; the ground it leaves bare shows its rock and
+    // cover as it would without snow.
+    @if(DETAIL_MAP)
+    let snow = snow_held_share(tan2, above_line, band_gain);
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
     // rock by the pixel's own slope — the texel's exposure carries the soil law's bare cells instead.
     @if(DETAIL_MAP)
     let slope_part = select(slope_rock, 0.0, (u32(fade.surface.z) & 1048576u) != 0u);
     @if(DETAIL_MAP)
-    let rock = slope_part + (1.0 - slope_part) * words.exposure * (1.0 - place.w);
+    let rock = (slope_part + (1.0 - slope_part) * words.exposure) * (1.0 - snow);
     @if(DETAIL_MAP)
     var ground = words.rock * rock + SNOW_ALBEDO * snow + words.cover * (1.0 - rock - snow);
     // ★ THE TEXTURED GROUND (the surface design §6.3): each paint kind whose layer the arrays hold draws its texture in
@@ -2285,7 +2366,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // ★ THE TEXTURES' OWN SHADOW (ruling B187): the star's direct light the pixel's own textures let through — the
         // star from the band table's sun row (one in its fourth word where a star shines), turned into the piece's frame.
         // The bench's switch 32768 blinks it (four seconds out, four in).
-        let star = table.rows[2u * table.clock.w + 1u];
+        let star = table.rows[2u * table.clock.w + 2u];
         let shadow_out = (u32(fade.surface.z) & 32768u) != 0u && ((table.clock.x >> 12u) & 1u) == 1u;
         if star.w > 0.5 && !shadow_out {
             shade.lit = self_shadow(shadow_kinds, tex, slot, at, at_dx, at_dy, up, normalize(turn * star.xyz),
@@ -2547,7 +2628,7 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     let depth = mix(vertex.water.y, vertex.water.x, w);
     // The sun's row (the band table's last, after the snow's): the direction to it, and one where a sun shines.
     @if(WATER_SURFACE)
-    let sun = table.rows[2u * table.clock.w + 1u];
+    let sun = table.rows[2u * table.clock.w + 2u];
     @if(WATER_SURFACE)
     let cos_sun = select(1.0, max(dot(radial, sun.xyz), 0.0), sun.w > 0.5);
     @if(WATER_SURFACE)

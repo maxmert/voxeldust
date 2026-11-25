@@ -12245,10 +12245,12 @@ generation alone), so a body solves once per generation on a machine, not once p
       (three numbers of the climate law, from the moment the artifact is whole); nothing new crosses a realm boundary.
       INTERIMS, each owed: (1) the DRAWN slope — a coarser rung shows less rock than the average of the finer one; K12's
       expected shares under the dropped variance (rule 1, the average) are owed; (2) the soil law's second half (bare rock
-      where the local lowering rate passes soil production, Heimsath et al. 1997) waits for R3; (3) snow's own holding
-      angle (Bernhardt & Schulz 2010) is stood in for by the soil's; (4) the line is the summer's, never the day's season
+      where the local lowering rate passes soil production, Heimsath et al. 1997) waits for R3; (3) ✅ 2026-11-25 (ruling
+      B277): snow's own holding law — SnowSlide's exponential reading with Helbig 2015's cover share, per pixel
+      (`ladder_fade.wesl` `snow_held_share`), the soil's angle no longer stands in; (4) the line is the summer's, never the day's season
       (the almanac); no glacier ice, no wind-blown snow, no aspect (A4); (5) the sea's share for the season's heat store
-      is read from the finest pyramid level, not the solve's ocean mask (UNMEASURED against the solve's 76.04 %); a body
+      is read from the finest pyramid level, not the solve's ocean mask (UNMEASURED against the solve's 76.04 %; ★ 2026-11-25:
+      since B22 the levels carry no water words and the share read NOUGHT — cured: the blocks under the sea's level, 0.677); a body
       with no sea draws no snow; (6) the paint table (three albedos) is a first table, the art's own step owed (Q14);
       (7) one source (K12): the shard computes no surface yet, and the client's slope is its own float normal; (8) the
       airless body's regolith is painted as soil. **Example.** A pilot on the belt sees grey rock on a 50° flank, brown

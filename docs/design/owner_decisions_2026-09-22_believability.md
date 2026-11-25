@@ -5414,3 +5414,42 @@ of SnowSlide's curve differ tenfold at 60°. The owner chose —
    45°, 0.39 at 60°, 0.24 at 75° (Blöschl & Kirnbauer 1992's mostly bare faces over 60°).
 3. **"Commit now"**: one local commit of B275–B277, no push.
 
+## B278 — THE WALLS' CURE BENCHED WIDER; THE SNOW WITH NO STRAIGHT LINE (2026-11-25)
+
+The walls' mechanism measured (the 128 m solve holds a point at tan 35° over its own receiver only, its tree a round behind its
+heights: two branches drift apart across a divide) and a prototype cure benched (each round's heights the least-height steady
+state: links over 60° 0.000 % on both tiles, the largest step 1.6 km → 125 m, the relief kept; every 128 m tile moves, ~1.5× a
+tile). The snow: the drawn line had stood on a sea share of nought since B22 (the pyramid's water words stopped) — cured with no
+new data; with the holding law the high ranges white, the steep faces grey, a far range snow-capped, its lower edge one sharp height
+(a straight band from afar). The owner chose —
+1. **"Bench more first"**: the least-height cure on more tiles (mountains, plains, coasts, the wall stands) with side views before
+   and after, before it enters the game.
+2. **"Make sure that we don't have the strait line of snow - it should look very believable"**: the snow law and the line's cure
+   stay; THE LINE'S EDGE BY LAW (B233: no straight line) — research first, then build, judged by renders.
+
+## B279 — THE LEAST-HEIGHT SOLVE BUILT; THE SNOW'S EDGE BY THE SLOPE'S OWN SUN (2026-11-25)
+
+The walls' cure benched on eight tiles (`scratchpad/wallsbench/sheet_*.png`): every wall gone (links over 60° to 0.000 %, the
+largest step at most 141 m), the forms kept, a sunken coast at the grass stand brought toward its 8 km rows. The snow's edge
+researched (`docs/investigation/2026-11-25/snow_edge_sources.md`). The owner chose —
+1. **"Build it now (Recommended)"**: THE 128 m SOLVE'S ROUNDS ARE THE LEAST-HEIGHT STEADY STATE (each point the least of its
+   neighbours' heights plus its own slope over that link; the round's pinned points at their base; FINE_VERSION 18), built
+   without bench switches; in-game renders at the wall stands; the advance again on all cores. The rounds' pass limit and the
+   rises' runaway stay registered beside it.
+2. **"Direct beam, snow 0.7 (Recommended)"**, **"Melt-season mean (Recommended)"**, **"Leave out for now (Recommended)"**: THE SNOW
+   LINE MOVES BY EACH SLOPE'S OWN SUNLIGHT — `z_line = z_freeze(φ) − (1−α)·τ_b·[S̄(slope) − S̄(flat)] / (c·Γ)` (Giesen &
+   Oerlemans 2012: c 10 W m⁻² K⁻¹; the direct beam's share of τ; α 0.7), S̄ the melt season's mean top-of-atmosphere flux on the
+   slope's plane, Γ the climate's own lapse rate; the partial band by Helbig 2015 as the paper states it; wind and gullies out
+   until the weather step.
+
+## B280 — THE GULLY SNOW BENCHED; COMMIT (2026-11-25)
+
+In the game the walls are gone at both stands (a dissected range at the second conifer stand, a snow-covered massif at the second
+mountain). The snow's edge with each slope's own sun and the partial band stays near-level on a far range: the facing moves a whole
+face together, the band's patches fall under a pixel at 30 km, and that range still stands on the 8 km rows until the advance gives
+it its 128 m ground. The owner chose —
+1. **"Bench the gully snow (Recommended)"**: SNOWSLIDE'S OWN DOWN-SLOPE DEPOSIT (Bernhardt & Schulz 2010 — the snow a slope cannot
+   hold laid down the drainage, so the line dips down the gullies) benched with renders, judged after the advance gives the far
+   ranges their gullies (amends B279 item 2's "leave out for now" for the avalanche part; wind stays out).
+2. **"Commit now"**: one local commit of B278–B280, no push.
+

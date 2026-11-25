@@ -3705,6 +3705,8 @@ pub struct ChunkLane {
     /// ★ THE SNOW LINE of each realm whose artifact is whole and whose body has snow (ruling B75 item 4;
     /// [`crate::surface::snow_line_of`]): the drawing paints snow over it.
     snow_lines: BTreeMap<RealmId, vd_terrain::surface::SnowLine>,
+    /// ★ Each realm's snow edge row (ruling B279, [`crate::surface::snow_edge_row`]).
+    snow_edges: BTreeMap<RealmId, [f32; 4]>,
     /// ★ THE SEASON'S STEP on each realm's climate record (ruling B157, [`ChunkLane::set_season_step`]).
     season_steps: BTreeMap<RealmId, i64>,
     /// ★ THE ARTIFACT EACH REALM STATES it serves (the far-view ship): a realm that states a
@@ -3768,6 +3770,7 @@ impl ChunkLane {
             bodies: BTreeMap::new(),
             charters: BTreeMap::new(),
             snow_lines: BTreeMap::new(),
+            snow_edges: BTreeMap::new(),
             season_steps: BTreeMap::new(),
             refused: BTreeSet::new(),
             charterless: BTreeSet::new(),
@@ -3996,6 +3999,7 @@ impl ChunkLane {
         self.bodies.remove(&realm);
         self.charters.remove(&realm);
         self.snow_lines.remove(&realm);
+        self.snow_edges.remove(&realm);
         self.refused.remove(&realm);
         self.charterless.remove(&realm);
         self.artifacts.remove(&realm);
@@ -4099,6 +4103,15 @@ impl ChunkLane {
             Some(line) => self.snow_lines.insert(realm, line),
             None => self.snow_lines.remove(&realm),
         };
+        let edge = self
+            .bodies
+            .get(&realm)
+            .zip(self.charters.get(&realm))
+            .and_then(|(body, charter)| crate::surface::snow_edge_row(body, charter, cache));
+        match edge {
+            Some(edge) => self.snow_edges.insert(realm, edge),
+            None => self.snow_edges.remove(&realm),
+        };
         // ★ THE SUBSTANCE LAWS' WORDS (the node laws on both hosts, `crate::substance`): the charter's air and the landscape's
         // time — the body's age, ruling B179 Q1's named interim (the census's one system age, `HOME_SYSTEM_AGE_YR`) — stated
         // again with every change of the cache, since a dropped piece set forgets them with its nodes.
@@ -4133,6 +4146,13 @@ impl ChunkLane {
                 1.0,
             ]
         })
+    }
+
+    /// ★ THE SNOW LINE'S EDGE ROW of a realm (ruling B279, [`crate::surface::snow_edge_row`]): `[A, sin δ₁, sin δ₂, 1]`;
+    /// `None` where the realm draws no snow.
+    #[must_use]
+    pub fn snow_edge(&self, realm: RealmId) -> Option<[f32; 4]> {
+        self.snow_edges.get(&realm).copied()
     }
 
     /// ★ THE SEASON'S STEP a realm's builds read its climate record at (ruling B157: the waves' wind), stated by the engine

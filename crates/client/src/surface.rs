@@ -74,19 +74,96 @@ pub fn snow_line_of(
     SnowLine::of(&laws, sea_m)
 }
 
+/// ★ THE SNOW LINE'S EDGE BY EACH SLOPE'S OWN SUN (ruling B279; `docs/investigation/2026-11-25/snow_edge_sources.md`): a
+/// facet's line stands higher by the melt energy its extra sunlight brings — `Δz = (1−α)·τ_b·ΔS̄ / (c·Γ)` (Giesen & Oerlemans
+/// 2012, The Cryosphere 6, 1463: the melt energy `(1−α)·τ·S_TOA + ψ_min + c·T_a`, set1's `c` and `τ`), `α` fresh snow's
+/// [`SNOW_EDGE_ALBEDO`] (B279), only the DIRECT beam depending on the facing: `τ_b = τ·(1 − K_d(τ))`, `K_d` Erbs, Klein &
+/// Duffie 1982's diffuse fraction at the clearness index `τ` (Solar Energy 28, 293); `Γ` the climate's own lapse rate;
+/// `ΔS̄` the melt half-year's mean daily top-of-atmosphere flux on the facet less on flat ground (the drawing's own sun law:
+/// Lee 1962's parallel surface — the facet's equivalent latitude `sin φ' = n·P` — over the day the real horizon and the
+/// facet's both allow; two declinations, the midpoints of the summer half-year's quarters). ★ THE PARTIAL BAND (Helbig et al.
+/// 2015 as the drawing's cover share reads it): the snow over a facet's line deepens by the same law's melt over the half-year
+/// — `G = c·Γ·(year/2) / (ρ_s·L_f)` metres of snow a metre of height (`L_f` water's latent heat of fusion, `ρ_s` Sturm et al.
+/// 2010's alpine class's season-end density [`SNOW_EDGE_DENSITY_KG_M3`]), so a band over the line holds a thin, patchy cover.
+/// The row the drawing reads: `[A, sin δ₁, sin δ₂, G]`, `A = k·S₀/π` metres a unit of the day's bracket (`ω sin φ' sin δ + cos φ'
+/// cos δ sin ω`), `S₀` the charter's insolation at Earth's solar constant (`vd_terrain::climate::SOLAR_CONSTANT_W_M2`); `G` over
+/// nought marks the row drawn. `None` with no snow line.
+#[must_use]
+pub fn snow_edge_row(
+    body: &BodyDefinition,
+    charter: &BodyCharter,
+    cache: &ArtifactCache,
+) -> Option<[f32; 4]> {
+    let sea_m = cache.head.sea().filter(|_| cache.whole())?;
+    let laws = climate_laws(body, &charter_words(charter), wet_share_of(cache, sea_m));
+    SnowLine::of(&laws, sea_m)?;
+    let lapse = laws.lapse_k_m.to_f64();
+    if lapse <= 0.0 {
+        return None;
+    }
+    let s0 = vd_terrain::climate::SOLAR_CONSTANT_W_M2 * f64::from(charter.insolation_q12) / 4_096.0;
+    // (The climate law's own reading: no stated tilt is none.)
+    let cos_eps = f64::from(charter.obliquity_cos_q1024.unwrap_or(1_024)) / 1_024.0;
+    let sin_eps = (1.0 - cos_eps * cos_eps).max(0.0).sqrt();
+    let tau_b = SNOW_EDGE_TAU * (1.0 - erbs_diffuse_fraction(SNOW_EDGE_TAU));
+    let k = (1.0 - SNOW_EDGE_ALBEDO) * tau_b / (SNOW_EDGE_C_W_M2_K * lapse);
+    let quarter = std::f64::consts::FRAC_PI_8;
+    let half_year_s = charter.year_s as f64 / 2.0;
+    let gain = SNOW_EDGE_C_W_M2_K * lapse * half_year_s
+        / (SNOW_EDGE_DENSITY_KG_M3 * LATENT_HEAT_FUSION_J_KG);
+    Some([
+        (k * s0 / std::f64::consts::PI) as f32,
+        (sin_eps * quarter.sin()) as f32,
+        (sin_eps * (3.0 * quarter).sin()) as f32,
+        gain as f32,
+    ])
+}
+
+/// Water's latent heat of fusion, J/kg.
+pub const LATENT_HEAT_FUSION_J_KG: f64 = 333_550.0;
+/// The season-end bulk density of snow, kg/m³: Sturm et al. 2010 (J. Hydrometeor. 11, 1380), the alpine class's `ρ_max`
+/// 0.5975 g/cm³ — a named Earth calibration.
+pub const SNOW_EDGE_DENSITY_KG_M3: f64 = 597.5;
+
+/// Giesen & Oerlemans 2012's set1 sensitivity of the melt energy to the air's temperature, W m⁻² K⁻¹.
+pub const SNOW_EDGE_C_W_M2_K: f64 = 10.0;
+/// Giesen & Oerlemans 2012's set1 atmospheric transmissivity (the clearness index of Erbs' law).
+pub const SNOW_EDGE_TAU: f64 = 0.5;
+/// Fresh snow's albedo (Giesen & Oerlemans 2012, Table 1: 0.69–0.90; the owner's choice, ruling B279).
+pub const SNOW_EDGE_ALBEDO: f64 = 0.7;
+
+/// Erbs, Klein & Duffie 1982's diffuse fraction of the global radiation at the clearness index `kt`.
+#[must_use]
+pub fn erbs_diffuse_fraction(kt: f64) -> f64 {
+    if kt <= 0.22 {
+        1.0 - 0.09 * kt
+    } else if kt <= 0.80 {
+        0.9511 - 0.1604 * kt + 4.388 * kt.powi(2) - 16.638 * kt.powi(3) + 12.336 * kt.powi(4)
+    } else {
+        0.165
+    }
+}
+
 /// The sea's share of the surface as the finest pyramid level shows it: a block that holds a sea node (its water word is
-/// the sea's level) AND whose mean stands under the sea's level counts whole. Nought with no pyramid.
+/// the sea's level) AND whose mean stands under the sea's level counts whole. ★ A LEVEL WITH NO WATER WORDS (every level
+/// the shard ships since ruling B22, which stopped the words because no column read them — this reading did, so the drawn
+/// snow line stood on a sea share of nought, 2026-11-25): a block whose mean stands under the sea's level counts (MEASURED
+/// on the moved world: 0.677 against the words' 0.676). Nought with no pyramid.
 #[must_use]
 pub fn wet_share_of(cache: &ArtifactCache, sea_m: i32) -> Gf {
     let Some(level) = cache.level(1) else {
         return Gf::ZERO;
     };
-    let wet = level
-        .z_m
-        .iter()
-        .zip(&level.water_m)
-        .filter(|&(&z, &w)| (i32::from(w) == sea_m) & (i32::from(z) < sea_m))
-        .count();
+    let wet = if level.water_m.is_empty() {
+        level.z_m.iter().filter(|&&z| i32::from(z) < sea_m).count()
+    } else {
+        level
+            .z_m
+            .iter()
+            .zip(&level.water_m)
+            .filter(|&(&z, &w)| (i32::from(w) == sea_m) & (i32::from(z) < sea_m))
+            .count()
+    };
     Gf::from_i64(wet as i64) / Gf::from_i64(level.z_m.len().max(1) as i64)
 }
 
@@ -203,6 +280,9 @@ pub(crate) mod tests {
         let realm = RealmId::Planet(7);
         let whole = tiny_cache(realm, 0, Some(six_blocks()));
         assert_eq!(wet_share_of(&whole, 0).to_f64(), 2.0 / 6.0);
+        // ★ A level with no water words (the shard's since ruling B22): the blocks under the sea's level count — four of six.
+        let heights = tiny_cache(realm, 0, Some((six_blocks().0, Vec::new())));
+        assert_eq!(wet_share_of(&heights, 0).to_f64(), 4.0 / 6.0);
         // Only the head: no level, no share.
         assert_eq!(wet_share_of(&tiny_cache(realm, 0, None), 0), Gf::ZERO);
     }

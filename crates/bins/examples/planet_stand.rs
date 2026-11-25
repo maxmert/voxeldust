@@ -5763,6 +5763,50 @@ fn main() {
                 .count();
             let share = vd_terrain::Gf::from_i64(wet as i64)
                 / vd_terrain::Gf::from_i64(artifact.rows.len() as i64);
+            // The client's own reading (`vd_client::surface::wet_share_of`): the finest pyramid level's blocks whose water word
+            // is the sea's and whose mean stands under it.
+            {
+                let pw = artifact.pyramid_water.first();
+                let pz = artifact.pyramid.first();
+                match (pz, pw) {
+                    (Some(z), Some(w)) if !w.is_empty() => {
+                        let wet = z
+                            .iter()
+                            .zip(w)
+                            .filter(|&(&z, &w)| (i32::from(w) == sea) & (i32::from(z) < sea))
+                            .count();
+                        let under = z.iter().filter(|&&z| i32::from(z) < sea).count();
+                        println!(
+                            "  the pyramid's level 1: {} blocks, the client's wet share {:.3}, the share under the sea's level {:.3}",
+                            z.len(),
+                            wet as f64 / z.len() as f64,
+                            under as f64 / z.len() as f64
+                        );
+                    }
+                    (Some(z), _) => println!(
+                        "  the pyramid's level 1: {} blocks and NO water words",
+                        z.len()
+                    ),
+                    _ => println!("  no pyramid"),
+                }
+            }
+            // The line against the sea's share (the client reads its share off the pyramid, DEFERRED item (5)).
+            for w in [0.0, 0.25, 0.5, share.to_f64()] {
+                let l = vd_terrain::climate::climate_laws(
+                    &body,
+                    &vd_bins::solve_words_of(&charter),
+                    vd_terrain::Gf::from_f64(w),
+                );
+                if let Some(line) = vd_terrain::surface::SnowLine::of(&l, sea) {
+                    let at = |s: f64| line.at(vd_terrain::Gf::from_f64(s)).to_f64();
+                    println!(
+                        "  the sea's share {w:.3}: the line over the ladder {:.0} / {:.0} / {:.0} m at the equator, 45° and the pole",
+                        at(0.0),
+                        at(std::f64::consts::FRAC_1_SQRT_2),
+                        at(1.0)
+                    );
+                }
+            }
             let laws =
                 vd_terrain::climate::climate_laws(&body, &vd_bins::solve_words_of(&charter), share);
             let Some(line) = vd_terrain::surface::SnowLine::of(&laws, sea) else {
@@ -5884,6 +5928,51 @@ fn main() {
             );
             let started = std::time::Instant::now();
             // (B275's bench: `creep` after the folder solves the tile with the hillslope's creep.)
+            // ★ THE TILE'S LAKE NODES (the walls, 2026-11-25): each lake node in the tile and its one-node rim, its row, its
+            // water's level and the rock its record laid — the levels the deltas build to.
+            {
+                let sea = i32::from(artifact.sea_m);
+                let mut lakes: Vec<(i32, i32, i32, i32, u32)> = Vec::new();
+                for j in -1..=TILE_NODES {
+                    for i in -1..=TILE_NODES {
+                        let (ni, nj) = (key.tx * TILE_NODES + i, key.ty * TILE_NODES + j);
+                        if ni < 0
+                            || nj < 0
+                            || ni >= lattice.edge as i32
+                            || nj >= lattice.edge as i32
+                        {
+                            continue;
+                        }
+                        let node = lattice.index(key.face, ni, nj);
+                        let r = &artifact.rows[node as usize];
+                        if r.water_m != vd_terrain::artifact::DRY_M
+                            && r.water_m > r.z_m
+                            && i32::from(r.water_m) != sea
+                        {
+                            let laid = artifact.lake_record(node).map_or(0, |l| l.laid_q / 4);
+                            lakes.push((
+                                ni,
+                                nj,
+                                i32::from(r.z_m) - sea,
+                                i32::from(r.water_m) - sea,
+                                laid,
+                            ));
+                        }
+                    }
+                }
+                let mut by_level: std::collections::BTreeMap<i32, Vec<(i32, i32, i32, u32)>> =
+                    std::collections::BTreeMap::new();
+                for (i, j, z, w, laid) in lakes {
+                    by_level.entry(w).or_default().push((i, j, z, laid));
+                }
+                for (w, nodes) in &by_level {
+                    println!(
+                        "  a lake at {w} m over the sea: {} nodes, e.g. {:?}",
+                        nodes.len(),
+                        &nodes[..nodes.len().min(4)]
+                    );
+                }
+            }
             let mode = args.get(5).map_or("", String::as_str);
             let none = std::collections::BTreeMap::new();
             let rule = vd_bins::fine_source::GAME_RULE;
@@ -5900,7 +5989,74 @@ fn main() {
                 "rule" => vd_terrain::fine::l1::solve_l1_levels(
                     &body, &lattice, &artifact, key, rule, &none,
                 ),
-                "game" => {
+                "bedrock" => {
+                    let threads =
+                        std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+                    let (fill, _) = vd_bins::lowland_fill::of_world(&lattice, &artifact, threads);
+                    let (bedrock, _) = fill.expect("a world with the record");
+                    vd_terrain::fine::l1::solve_l1_levels(
+                        &body, &lattice, &bedrock, key, rule, &none,
+                    )
+                }
+                // ★ THE GAME'S SOLVE WITH THE SHARD'S OWN LAKE LEVELS (the conifer wall, B277): each lake of the tile's domain
+                // at the fine level the planet's store holds (`VD_REALM_STORE`, the cluster down; the key `fine_source`'s
+                // `lake_at`: the raw form, the 128 m word, level 0, the lake in `tx`), a lake with none at its 8 km word.
+                "levels" => {
+                    use vd_sim::stub::built_store::{FineAt, FineForm, read_fine_record};
+                    let threads =
+                        std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+                    let (fill, _) = vd_bins::lowland_fill::of_world(&lattice, &artifact, threads);
+                    let (bedrock, thickness) = fill.expect("a world with the record");
+                    let store = vd_bins::open_realm_store(&vd_bins::process_env(), RealmId::Planet(planet))
+                        .expect("the store opens")
+                        .expect("VD_REALM_STORE names a file");
+                    let word = vd_terrain::fine::tile::input_word_of(
+                        vd_terrain::fine::level::FineLevel::L1,
+                        artifact.digest(),
+                    );
+                    let waters = vd_terrain::fine::l1::Waters::new(&lattice, &artifact, &none);
+                    let mut levels = std::collections::BTreeMap::new();
+                    for lake in waters.domain_lakes(key) {
+                        let at = FineAt {
+                            form: FineForm::Raw,
+                            input: word,
+                            level: 0,
+                            face: 0,
+                            tx: lake,
+                            ty: 0,
+                        };
+                        let stored = read_fine_record(&store, &at).ok().flatten();
+                        let word8 = waters.lake_level_q(lake);
+                        if let Some([1, a, b, c, d]) = stored.as_deref().and_then(|v| <[u8; 5]>::try_from(v).ok()) {
+                            let level = i32::from_le_bytes([a, b, c, d]);
+                            println!(
+                                "  lake {lake}: its 8 km word {:.1} m, the stored fine level {:.1} m",
+                                f64::from(word8) / 4.0,
+                                f64::from(level) / 4.0
+                            );
+                            if level != word8 {
+                                levels.insert(lake, level);
+                            }
+                        } else {
+                            println!("  lake {lake}: its 8 km word {:.1} m, no stored fine level", f64::from(word8) / 4.0);
+                        }
+                    }
+                    let at = |n: u32| {
+                        vd_terrain::Gf::from_f64(f64::from(thickness.get(n as usize).copied().unwrap_or(0.0)))
+                    };
+                    let f = vd_terrain::fine::l1::AlluvialFill {
+                        top: &artifact,
+                        thickness_m: &at,
+                        smooth: vd_bins::lowland_fill::smooth_top(true),
+                    };
+                    vd_terrain::fine::l1::solve_l1_fill(&body, &lattice, &bedrock, key, rule, &levels, &f)
+                }
+                "game" | "fillonly" => {
+                    let rule = if mode == "game" {
+                        rule
+                    } else {
+                        vd_terrain::fine::l1::OutletRule::Today
+                    };
                     let threads =
                         std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
                     let (fill, _) = vd_bins::lowland_fill::of_world(&lattice, &artifact, threads);
@@ -5930,6 +6086,11 @@ fn main() {
             );
             let z: Vec<f32> = tile.quarters.iter().map(|&q| q as f32 / 4.0).collect();
             let w = tile.side;
+            // The raster's heights as raw little-endian f32 rows (`TILE_DUMP=<file>`), for a diff between two solves.
+            if let Ok(path) = std::env::var("TILE_DUMP") {
+                let bytes: Vec<u8> = z.iter().flat_map(|v| v.to_le_bytes()).collect();
+                std::fs::write(path, bytes).expect("the dump writes");
+            }
             let h = z.len() / w;
             let (mut r1, mut r5) = (reliefs(&z, w, 8), reliefs(&z, w, 39));
             summary("relief, 1 km windows", &mut r1);
@@ -5983,6 +6144,43 @@ fn main() {
                     100.0 * o60 as f64 / n as f64,
                     100.0 * o75 as f64 / n as f64
                 );
+                // The largest steps' places and the heights about the first (the walls, 2026-11-25).
+                // Inside the tile's own square only (the raw tile's one-node rim is cut away by the finish).
+                let rim = (w - (w * 4) / 5) / 2;
+                let mut steps: Vec<(f32, usize, usize)> = Vec::new();
+                for y in rim..h - rim {
+                    for x in rim..w - rim - 1 {
+                        steps.push(((z[y * w + x + 1] - z[y * w + x]).abs(), x, y));
+                        if y + 1 < h - rim {
+                            steps.push(((z[(y + 1) * w + x] - z[y * w + x]).abs(), x, y));
+                        }
+                    }
+                }
+                let inside = steps.len();
+                let o60 = steps
+                    .iter()
+                    .filter(|s| (s.0 / 128.0).atan().to_degrees() > 60.0)
+                    .count();
+                println!(
+                    "  inside the tile's own square (rim {rim}): links over 60° {:.3} %",
+                    100.0 * o60 as f64 / inside.max(1) as f64
+                );
+                steps.sort_by(|a, b| b.0.total_cmp(&a.0));
+                for &(d, x, y) in steps.iter().take(6) {
+                    println!("  a step of {d:.0} m at cell ({x}, {y}) of {w}");
+                }
+                let at_env: Option<(usize, usize)> = std::env::var("TILE_AT").ok().and_then(|v| {
+                    let mut it = v.split(',').map(|x| x.trim().parse::<usize>());
+                    Some((it.next()?.ok()?, it.next()?.ok()?))
+                });
+                if let Some((x0, y0)) = at_env.or_else(|| steps.first().map(|&(_, x, y)| (x, y))) {
+                    for y in y0.saturating_sub(4)..(y0 + 5).min(h) {
+                        let line: String = (x0.saturating_sub(6)..(x0 + 7).min(w))
+                            .map(|x| format!("{:6.0}", z[y * w + x]))
+                            .collect();
+                        println!("    {line}");
+                    }
+                }
             }
             let lo = z.iter().copied().fold(f32::INFINITY, f32::min);
             let hi = z.iter().copied().fold(f32::NEG_INFINITY, f32::max);

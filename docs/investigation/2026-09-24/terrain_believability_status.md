@@ -5207,4 +5207,82 @@ cluster down; `tile-look … rule|game` on the bench): 128 m single-cell steps o
 pass bound, never settled — a B93-type defect), the game's rule and fill 1 616 m; (2) THE CONIFER TILE (3,124,103): the bench's
 game solve with the fill but no lake rounds has none (largest step 237 m), the stored tile 898 m — the lakes' rounds (a lake's
 level or a delta in the final solve) make it. For the owner with the sheets.
+B277 (the owner: "Cure both now" / "Bare steep faces" / "Commit now"; committed `b0ccce42`). THE WALLS' FIRST CAUSE NARROWED on the
+bench (`tile-look` modes on the mountain tile 3,134,15, inside the tile's own square): plain 0.059 % of links over 60° (982 m), the
+game's outlet rule (Deltas) 0.077 % (1 766 m, ground at 6.3–6.9 km over the sea against rows at most 4 450 m), the bedrock alone
+0.022 % (1 046 m), THE FILL WITHOUT THE DELTAS RULE 0.015 % (553 m, the stored wall's place smooth), the game's 0.150 % (1 616 m);
+the tile holds NO lake node, so the rule's other parts (not the deltas' rock) make them — a read-only investigation finds the
+mechanism. THE SNOW'S HOLDING LAW BUILT in the drawing (`ladder_fade.wesl` `snow_held_share`: SnowSlide's exponential reading
+`120·e^(−0.12θ)` m, the 5 cm floor, Helbig 2015's `tanh(1.30·HS/σ)`, `σ = HS^0.549·μ^0.309`, `μ = tan θ/√2`); over the line the
+bare remainder shows its rock and cover as without snow. It holds MORE snow on steep faces than today's stand-in (the soil's angle:
+0.36 at 45°, none past 51°; the law 0.80 / 0.39 / 0.24 at 45° / 60° / 75°). The mountain pairs (today's client against the law's,
+one session) next.
+THE FIRST PAIR SHOWED NOTHING (0.18 levels apart): the client's DRAWN SNOW LINE stood at 5 182 / 16 053 / 20 571 m over the
+ladder at the equator, 45° and the pole — exactly the climate law with A SEA SHARE OF NOUGHT (`planet_stand snow-share`: 0.675 gives
+5 182 / 6 523 / 7 093 m); the mountain stands stood under it, their white another kind. THE CAUSE: B22 (2026-09-28) stopped the
+pyramid's water words ("no column reads them") but `vd_client::surface::wet_share_of` read them for the snow line — since then every
+level arrives without them and the line has drawn continental seasons. CURED with no new data: a level with no water words counts
+the blocks whose mean stands under the sea's level (0.677 against the words' 0.676 on the moved world; a unit case). The pairs
+again (today's client against the law's with the cure).
+THE WALLS' MECHANISM (a read-only investigation with bench-only instrumentation in `fine/l1.rs`, `VD_L1_TRACE`/`VD_L1_DUMP`/
+`VD_L1_EIKONAL`/`VD_L1_KFIX`, inert unset): NOT the deltas — the 128 m solve never settles on these tiles in ANY mode (every round at
+180, node means moving 450–560 m a round), and `integrate` holds a point at tan 35° over ITS OWN RECEIVER only, the tree rebuilt
+every second round: two branches drift apart across a divide and stand as a wall no link reads (900–46 000 links over 60° in every
+round, none of them a point to its own receiver; the 6 658 m point drains south-west at ~tan 35° while its northern neighbour
+stands at 4 813 m; 7 363 receivers change when the tree is rebuilt on the final heights). The rule's only difference on the
+mountain tile is its 14 rim exits' bases (`exits_at_bed`); the erodibility read at each point's last height (B202) keeps the
+rounds swinging (read at the 8 km surface the rule mode settles at round 162 but keeps a 1 284 m step). THE PROTOTYPE CURE — each
+round's heights the LEAST-HEIGHT STEADY STATE (each point at the least of its neighbours' heights plus its own slope over that
+link, the outlets at their base, a priority walk from the outlets, ties by index): the same joint law and threshold, the drainage
+consistent with the heights inside the round, no point over ANY neighbour by more than its slope — links over 60° 0.000 % in
+every mode on both tiles (the largest step 112–125 m), the mountain's relief kept (1 km p50 594 → 588 m), its highest ground
+6 916 → 5 550 m in the rule mode, ~1.5× a tile; the rounds still end at their bound (the erodibility read's cycle, B229/B231,
+its own cure). Side views `scratchpad/m/walls_pairs.png`. The conifer tile's stored wall comes with the lakes' settled levels
+(the bench has none; `delta_fans` the likely maker) — measured after the cure is in the game.
+B278 item 1 — THE CURE BENCHED WIDER (`scratchpad/wallsbench/`, the game's way: the fill and the game's rule; the prototype's walk
+now pins every point the round's tree pins, as `integrate` does): eight tiles — both mountain crags, both conifer stands, the
+broad-leaved, the grass by the sea, the tundra and the desert. Links over 60° inside each tile's own square → 0.000 % on all (before
+0.024 / 0.150 / 0 / 0 / 0 / 0.033 / 0 / 0 %), the largest step 1 049 / 1 616 / 131 / 237 / 18 / 1 071 / 204 / 242 m → 121 / 125 /
+104 / 112 / 12 / 141 / 108 / 124 m; slopes' p50 and p99 within a degree except the second conifer tile (p50 0.9 → 8.8°: its bedrock
+stands out of the fill's plain more); a tile 2–2.6× as long beside the cluster (10 → 25 s). THE GRASS STAND'S COAST MOVES: 32 515 of
+its raster's cells turn from shallow sea floor to land — the old solve held those coastal nodes' 128 m ground 180–210 m UNDER their
+8 km rows (rows 68–151 m over the sea, means −181 to −208 m: land drawn as sea); the cure brings the means to 26–72 m, toward the
+world's own coast. The node rises still run away (u to 3 783) and the rounds still end at their bound — registered beside it.
+B279 BUILT. (1) THE LEAST-HEIGHT ROUNDS (`fine::l1::least_heights`, no bench switch; the tree's integration removed;
+FINE_VERSION 18): the built solve reads as the bench's (the mountain tile 0.000 % over 60°, the largest step 125 m; the coastal
+141 m); the agent's instrumentation kept aside (`scratchpad/l1.rs.agent_bench`), not in the tree. (2) THE SNOW'S EDGE
+(`vd_client::surface::snow_edge_row` → the band table's row after the snow line's, `ladder_fade.wesl` `snow_line_at`): each
+facet's line moved by `A·(B̄(facet) − B̄(flat))` — Giesen & Oerlemans 2012's `(1−α)τ_b/(cΓ)` (c 10, τ 0.5, α 0.7, Γ the climate's
+lapse), the direct beam's share by Erbs, Klein & Duffie 1982 at τ (1 − 0.659), the day's bracket over the summer half-year's two
+quarter-midpoint declinations on the facet's equivalent latitude (Lee 1962, `sin φ' = n·P`) within the real horizon's and the
+facet's hour angles; the pixel's own height over the ladder against it, the step over its footprint; the sun's and the waves'
+rows one later in the table. The cluster restarted on both; the wall stands and the edge pairs captured next.
+THE FIRST B279 CAPTURES STOOD ON THE OLD SHARD: the launcher builds only a missing binary, and the server binaries were not
+rebuilt after the 128 m change — both walls as before (the shard loaded the old word's raw tiles); rebuilt and captured again.
+THE SNOW EDGE'S FIRST PAIRS (the line by latitude against each facet's own, the same ground and sun): the mountains 2.7 km over the
+line unchanged (0.11–0.21 levels); the far range across the tundra its line moved (up, its face turned one way) but STILL LEVEL along
+that face — the facing alone moves a whole face together. THE PARTIAL BAND ADDED (B279 item 2's Helbig band): the depth over a
+facet's line the lesser of its hold and `G·(z − z_line)`, `G = c·Γ·(year/2)/(ρ_s·L_f)` (Giesen's c and the climate's Γ over the
+melt half-year; L_f 333.55 kJ/kg; ρ_s Sturm et al. 2010's alpine season-end 597.5 kg/m³ — ~0.5 m of snow a 100 m on an Earth
+year), the share Helbig's `tanh(1.30·HS/σ)` — the textures' own heights lay a thin share as patches; the edge row's last word
+carries `G`.
+★ A CACHE HOLE FOUND (2026-11-25): the player's disk cache files tiles under the words THE CLIENT computes, not the word the
+shard's tile states — the first B279 run's old shard (FINE 17) sent its tiles to the FINE-18 client, which filed them under its
+FINE-18 folder and read them back as current at the next login (the old walls drawn on the new solve). Harmless when client and
+shard agree (the game's case); a robustness defect registered: the cache should key a tile by the word its record states and refuse
+a mismatch. The poisoned folder removed; the walls captured again on a clean cache.
+B279's targeted tests (`vd-terrain` `fine::l1`, `fine::tile`, release; 84 min beside the cluster): 9 passed, 1 failed — the wet
+moon's end-to-end tile test's LAST PIN (the tile its rule picks, `(NegX, 7, 2)` since generator 27), chosen from the moon's 8 km
+world alone before any 128 m solve: a stale pin since the world moved (generator 30), not the least-height solve — every assertion
+before it held on the new solve (each round within its passes, the fine rounds within their bound, every raster cell held).
+Registered; the pin is the owner's to re-record at the next gate.
+B279 IN THE GAME (the rebuilt shard, FINE 18; captures waiting until at most 60 pieces stand on the rows): THE WALLS GONE at both
+stands — the second conifer stand's 1 km wall over the fill's plain now a dissected range with ridges and valleys (the eye 357 m
+over the new ground against 529 m: the bedrock the old solve buried under the plain stands), the second mountain's wall a snow-
+covered massif with a natural summit (`pairs_g30far/walls_*_game.png`; the "before" the b276 captures, another sun). THE SNOW EDGE,
+one client both sides (`VD_SNOW_EDGE=0` the control): the mountains far over the line unchanged (0.13 levels); the far range across
+the tundra — 1 050 of its pieces still on the 8 km rows, its 128 m tiles not yet solved by the advance — its lower edge moved and
+slightly toothed but STILL NEAR-LEVEL: the facing moves a whole face together, the band's patches fall under a pixel at 30 km, and
+the rows' ground holds no gully to dip into. A cluster's first start on FINE 18 solves ~55 tiles a minute's hour (65 s a tile on ten
+threads); the advance runs on.
 

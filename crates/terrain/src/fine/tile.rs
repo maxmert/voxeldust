@@ -57,8 +57,10 @@ pub const RAW_FORM: u8 = 1;
 /// EACH POINT ERODES AS ITS OWN BED — the rock of the generator's bed at its height, of its node's province, its
 /// erodibility `(T_shale / T)²` in the rounds and the exact pass (`refine::BedLaw::erodibility_at`). 17 (the world move, ruling
 /// B266): each point's rock from the world's rock record by the outcrop rule (S3, `fine::rock`), and the alluvial fill from the
-/// record laid back over the bedrock (B256, `vd_bins::lowland_fill::of_world`).
-pub const FINE_VERSION: u32 = 17;
+/// record laid back over the bedrock (B256, `vd_bins::lowland_fill::of_world`). 18 (ruling B279): THE ROUNDS' HEIGHTS THE
+/// LEAST-HEIGHT STEADY STATE (`l1::least_heights`): no point over any neighbour by more than its slope — the km walls between
+/// branches gone.
+pub const FINE_VERSION: u32 = 18;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.

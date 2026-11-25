@@ -3954,6 +3954,13 @@ pub(crate) fn sync_terrain(
                 );
             }
             table.words.snow = snow;
+            // ★ THE SNOW LINE'S EDGE (ruling B279): each facet's line moved by its own sun, the drawing's own law
+            // (`VD_SNOW_EDGE=0`, a run's control: the line by latitude alone, no band).
+            table.words.snow_edge = if snow_edge_on() {
+                lane.snow_edge(*realm).unwrap_or([0.0; 4])
+            } else {
+                [0.0; 4]
+            };
             let (Some(ladder), Some(body)) = (ladders.get(realm), lane.body(*realm)) else {
                 // A realm with no ladder this frame keeps its rows; its clock still moves, so a
                 // ramp under way runs on.
@@ -5961,6 +5968,8 @@ struct BandTableWords {
     /// ★ THE REALM'S SNOW LINE (ruling B75 item 4; `ChunkLane::snow_line`): `[base, per sin², per |sin|, 1]`, or all
     /// nought where the realm draws no snow; the row after the rows, written with every fill.
     snow: [f32; 4],
+    /// ★ THE SNOW LINE'S EDGE ROW (ruling B279; `vd_client::surface::snow_edge_row`), the row after the snow's.
+    snow_edge: [f32; 4],
     /// ★ THE SUN (ruling B109): the direction to the terrain's sun in this frame's render space and one, or all nought
     /// with no sun; the row after the snow's — the sea's vertex stage bends its ray into the water (the view's lights
     /// are the fragment stage's alone).
@@ -5985,6 +5994,7 @@ impl BandTableWords {
             &rows,
             [0.0; 4],
             [0.0; 4],
+            [0.0; 4],
             &[],
             &[],
         );
@@ -5993,6 +6003,7 @@ impl BandTableWords {
             rows,
             clock: clock[0],
             snow: [0.0; 4],
+            snow_edge: [0.0; 4],
             sun: [0.0; 4],
             waves: Vec::new(),
             ladder_head: Vec::new(),
@@ -6011,6 +6022,7 @@ impl BandTableWords {
             &self.rows,
             &last_rows,
             self.snow,
+            self.snow_edge,
             self.sun,
             &self.waves,
             &self.ladder_head,
@@ -6048,8 +6060,8 @@ impl BandTableWords {
     fn set_frame(&mut self, centre: DVec3, facing: DQuat) {
         let pole = facing * DVec3::Z;
         // ★ The bed block's first row (B220 step three) in the pole row's last word: after this frame's rows and last
-        // frame's, the snow's, the sun's and the wave block.
-        let beds_at = 2 * self.rows.len() + 2 + vd_client::waves::BLOCK_ROWS;
+        // frame's, the snow's, the snow edge's (B279), the sun's and the wave block.
+        let beds_at = 2 * self.rows.len() + 3 + vd_client::waves::BLOCK_ROWS;
         let words = [
             [centre.x as f32, centre.y as f32, centre.z as f32, 1.0],
             [pole.x as f32, pole.y as f32, pole.z as f32, beds_at as f32],
@@ -6130,6 +6142,7 @@ fn band_table_bytes(
     rows: &[[f32; 4]],
     last_rows: &[[f32; 4]],
     snow: [f32; 4],
+    snow_edge: [f32; 4],
     sun: [f32; 4],
     waves: &[[f32; 4]],
     ladder_head: &[[f32; 4]],
@@ -6150,7 +6163,7 @@ fn band_table_bytes(
         .chain(&frame)
         .chain(rows)
         .chain(last)
-        .chain([&snow, &sun])
+        .chain([&snow, &snow_edge, &sun])
     {
         for value in row {
             out.extend_from_slice(&value.to_le_bytes());
@@ -6167,6 +6180,13 @@ fn band_table_bytes(
         }
     }
     out
+}
+
+/// ★ THE SNOW EDGE'S CONTROL (ruling B279): `VD_SNOW_EDGE=0` draws the snow line by latitude alone (no facet's sun, no partial
+/// band); unset, the law's edge.
+fn snow_edge_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_SNOW_EDGE").map_or(true, |v| v.trim() != "0"))
 }
 
 /// THE BAND TABLES AS THE RENDER WORLD HOLDS THEM: each realm's buffer and this frame's bytes.
@@ -6579,6 +6599,7 @@ mod band_table_tests {
                 + 16 * 4
                 + 16
                 + 16
+                + 16
                 + 16 * vd_client::waves::BLOCK_ROWS
                 + 16 * vd_client::substance::LADDER_HEAD_ROWS
         );
@@ -6591,6 +6612,7 @@ mod band_table_tests {
         );
 
         table.snow = [4_000.0, -1_500.0, 900.0, 1.0];
+        table.snow_edge = [2.5, 0.1, 0.3, 1.0];
         table.fill([117, 512, 0, 0], second.clone());
         let b = &table.bytes;
         assert_eq!([0, 4, 8, 12].map(|at| word(b, at)), [117, 512, 100, 2]);
@@ -6598,6 +6620,11 @@ mod band_table_tests {
             row(b, 4),
             [4_000.0, -1_500.0, 900.0, 1.0],
             "the snow line rides last"
+        );
+        assert_eq!(
+            row(b, 5),
+            [2.5, 0.1, 0.3, 1.0],
+            "the snow edge rides after it"
         );
         assert_eq!(step(b), RealmStep::IDENTITY.rows());
         assert_eq!(
@@ -6627,6 +6654,7 @@ mod band_table_tests {
             BAND_TABLE_FRAME_AT
                 + 32
                 + 16 * 6
+                + 16
                 + 16
                 + 16
                 + 16 * vd_client::waves::BLOCK_ROWS

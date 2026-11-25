@@ -986,17 +986,55 @@ fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
         .collect()
 }
 
-/// The heights along the network from its outlets up: each point its receiver's height plus its slope over its link (an
-/// outlet or a point no outlet reaches its base).
-fn integrate(d: &Domain, t: &Tree, slopes: &[Gf], h: &mut [Gf]) {
-    for &c in &t.order {
+/// ★ THE ROUND'S HEIGHTS AS THE LEAST-HEIGHT STEADY STATE (ruling B279; the walls, 2026-11-25): each point stands at the
+/// least of its neighbours' heights plus its own slope over the link to it, solved from the points the round's tree pins
+/// (an outlet, or a point with no receiver: at its base, as the tree's integration held them) up, by a priority walk — the point
+/// nearest the pins' heights first, ties by index. The same joint law and threshold as the tree's integration, the
+/// drainage consistent with the heights inside the round: the water leaves each point through the neighbour it stands
+/// lowest over (its steepest descent on the result), and no point stands over ANY neighbour by more than its own slope
+/// times their link (at most tan 35°, Burbank 1996), where the tree's integration held it only over its own receiver and
+/// two branches drifted apart across a divide (MEASURED: single-cell steps of 0.9–1.6 km; after, links over 60° 0.000 %
+/// on eight tiles, the largest step 141 m).
+fn least_heights(d: &Domain, t: &Tree, slopes: &[Gf], h: &mut [Gf]) {
+    use std::cmp::Reverse;
+    // The walk's order: whole 1/4096 m of height, then the point's index (the same order on every host).
+    let key = |z: Gf| (z * Gf::from_i64(4_096) + Gf::HALF).to_i64_floor();
+    let pinned = |p: usize| d.outlet[p] || t.recv[p] == NONE;
+    let mut done = vec![false; h.len()];
+    let mut set = vec![false; h.len()];
+    let mut heap = std::collections::BinaryHeap::new();
+    for p in 0..h.len() {
+        if pinned(p) {
+            h[p] = d.base[p];
+            set[p] = true;
+            heap.push(Reverse((key(h[p]), p as u32)));
+        }
+    }
+    while let Some(Reverse((_, c))) = heap.pop() {
         let c = c as usize;
-        let r = t.recv[c];
-        if d.outlet[c] || r == NONE {
-            h[c] = d.base[c];
+        if done[c] {
             continue;
         }
-        h[c] = h[r as usize] + slopes[c] * t.link[c];
+        done[c] = true;
+        let (a, b) = (d.graph.start[c] as usize, d.graph.start[c + 1] as usize);
+        for (&m, &l) in d.graph.adj[a..b].iter().zip(&d.geom.len[a..b]) {
+            let m = m as usize;
+            if done[m] || pinned(m) {
+                continue;
+            }
+            let z = h[c] + slopes[m] * l;
+            if !set[m] || z < h[m] {
+                h[m] = z;
+                set[m] = true;
+                heap.push(Reverse((key(z), m as u32)));
+            }
+        }
+    }
+    // A point no pinned point reaches (none in a connected domain) keeps its base.
+    for p in 0..h.len() {
+        if !set[p] {
+            h[p] = d.base[p];
+        }
     }
 }
 
@@ -1095,7 +1133,7 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
         if let Some(c) = &d.creep {
             creep_slopes(d, &t, u, c, &mut slopes);
         }
-        integrate(d, &t, &slopes, h);
+        least_heights(d, &t, &slopes, h);
         if let Some(gt) = &terms {
             hang(d, &t, &slopes, gt, h);
         }

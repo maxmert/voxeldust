@@ -584,7 +584,7 @@ struct WaveMotion {
 
 fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotion {
     let still = WaveMotion(vec3<f32>(0.0), vec3<f32>(0.0));
-    let base = 2u * table.clock.w + 2u;
+    let base = 2u * table.clock.w + 3u;
     let head = table.rows[base];
     let speed = length(wind);
     if head.x < 0.5 || speed < 0.1 {
