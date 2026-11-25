@@ -1155,6 +1155,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     outline the ground's own, not the 128 m grid's), then the look again; B281 committed.
     ★ B283 (2026-11-25, "Accept as it stands" / "Commit now"): THE GULLY SNOW ON THE 16 m GROUND ACCEPTED (Quinn's split, the
     held snow's surface, the extra over each place's residual); the 1 km sheet registered; judged again after the advance.
+    ★ B284 (2026-11-25, "Let's buy first there" / "Research it beside 3b" / "Conifer trees"): STEP 3a's LAST SCANS BOUGHT ON
+    CGAxis (Snow 6633, Rough Rock 83 32 with lichen, Dark Grey Rock With Moss 6109; no salt flat or lichen mat there); THE
+    LICHEN's wet-day law researched beside; STEP 3b BEGINS WITH THE CONIFERS (one tree first, placed by the cover law).
+    ★ B285 (2026-11-25, "Design the forest by law" / "Rain over evaporation" / "Commit now"): the fir's try in the game (a
+    plantation, a 400 m edge, ~2× the frame); THE FOREST DESIGNED BY LAW WITH REVIEWS before more code (stand density and sizes,
+    species by climate, the far form the trees' own fold, batched drawing with wind); LICHEN's wet share min(1, P/PET), LiBry's
+    tables read first.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

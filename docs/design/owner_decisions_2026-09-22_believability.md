@@ -5477,3 +5477,30 @@ the 128 m grid (`pairs_g30far/gully3_sheet.png`); one field stays a sheet ~1 km 
 down an even slope). The owner chose **"Accept as it stands"** (judged again on the far ranges after the advance; the narrower
 routing not now) and **"Commit now"** (one local commit, no push).
 
+## B284 — STEP 3a's LAST TEXTURES BOUGHT FIRST ON CGAxis; LICHEN RESEARCHED BESIDE 3b; THE CONIFERS FIRST (2026-11-25)
+
+Step 3a done as far as it goes without the owner (the snow's law, edge and gully snow; the forest floor's litters and moss,
+B274). Three answers:
+1. **"There was a website where we had credits and we bought the dark sand texture. Let's buy first there. Just give me the
+   list"** — CGAxis (the 9 November purchase already holds basalt, granite, layered sandstone, limestone, shale, glacier ice and
+   the dark sand). THE LIST GIVEN: Snow 6633 (an old settled snow, the snow's second kind), Rough Rock 83 32 (grey rock with
+   white and beige lichen), Dark Grey Rock With Moss 6109 (the bought shale's twin with moss and lichen). NOT ON CGAxis: a
+   natural salt flat (the cracked-mud stand-in stays), a tundra lichen mat. The scans imported and compared once downloaded.
+2. **"Research it beside 3b (Recommended)"** — the lichen's wet-day law researched read-only beside 3b, benched and shown
+   before anything is drawn.
+3. **"Conifer trees (Recommended)"** — STEP 3b BEGINS WITH THE CONIFERS from the owner's Dynamic Nature packs, one tree first,
+   placed by the plant cover law.
+
+## B285 — THE FOREST DESIGNED BY LAW; LICHEN'S WET SHARE BY P/PET; COMMIT (2026-11-25)
+
+Step 3b's first try in the game (`pairs_g30far/trees_sheet.png`): the owner's `Fir_06_Forest` on the drawn ground where the
+cover law names conifer forest — a forest on foot (trunks, crowns, their shadows on the floor), but a PLANTATION (one species,
+one size, an even 8 m lattice), A HARD EDGE at 400 m (the ground's far canopy colour beyond), the frame ~2× (26 000 parts). The
+owner chose:
+1. **"Design the forest by law (Recommended)"** — ONE DESIGN WITH REVIEWS before more code: the stand's density and sizes by
+   published laws, the species by the climate (the packs' firs and pines), THE FAR FORM AS THE TREES' OWN FOLD (no edge, B227),
+   our own batched drawing with wind; then the build and the pictures again.
+2. **"Rain over evaporation (Recommended)"** — the lichen's wet share `min(1, P/PET)` a season (an upper bound, no dew); LiBry's
+   parameter tables (Porada 2013) read before anything is built.
+3. **"Commit now"** — one local commit, no push.
+

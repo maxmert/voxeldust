@@ -5321,4 +5321,27 @@ wide (the diagnosis: a broad smooth extra) — the 128 m pass's multiple-flow di
 the 16 m ground there holds no hollows to gather it.
 B283: ACCEPTED AS IT STANDS ("Accept as it stands"), committed; the sheet REGISTERED (a less spreading 128 m routing, D∞ of
 Tarboton 1997, the road if the far ranges show it); judged again on the far ranges after the advance.
+B284 (2026-11-25): STEP 3a closed as far as it goes without the owner; THE BUY LIST GIVEN (CGAxis: Snow 6633, Rough Rock 83 32
+with lichen, Dark Grey Rock With Moss 6109; no salt flat or lichen mat there; the 9 November purchase already holds the rocks
+and the ice). THE LICHEN STUDY (`docs/investigation/2026-11-25/lichen_sources.md`): no published law gives wet days from
+monthly totals (the generators take them as input); the rock lichens' share closes as LiBry's cover averaged over one surface
+cycle (Porada 2013; no spin-up) with the wet share an OWNER'S CHOICE — (a) the `P/PET` ceiling from held fields, (b) Raggio
+2017's regression (paywalled, reads a derived humidity), (c) a rain-event law in the climate (a generator change); the tundra
+mat stays one kind (no published lichen/moss split on held fields); LiBry's parameter tables read before any build.
+STEP 3b's FIRST TRY (the owner: "Conifer trees"): the Mountain Trees pack's `Fir_06_Forest` (19.6 m, crown ~8 m; LOD0–3
+7 115 / 2 826 / 1 639 / 631 triangles, a crossed-plane far form in the pack's own asset) extracted alone
+(`nm_extract.py`, streaming the package through the system's gzip) to `voxeldust-assets/nm/trees/`, converted by Blender
+(`fir_convert.py`: the pack's Unity maps repacked for glTF — occlusion, roughness = 1 − smoothness, metallic — at 2 048 px,
+the pack's readme's own advice) to `nm/trees/glb/fir_06_forest_lod0..3.gltf` with shared textures (101 MB). The pack: the
+Asset Store EULA; its wind shaders (Unity Companion License) not used. THE TRY (`client-render::try_trees`, `VD_TREES=<dir>`,
+off by default, client-only): on the eye's realm, a tree in each 8 m chart cell within 400 m where the node's cover law names
+conifer forest (its share the chance), on the drawn ground at rung 0, hashed place and turn; LOD by distance; the engine's
+standard material (needles alpha-masked, two-sided). Interims named in the module (the spacing, one species and size, the
+node's cover, no far form).
+THE TRY IN THE GAME (`pairs_g30far/trees_sheet.png`; new poses 2 m and 25 m over each conifer stand's own 16 m ground,
+`tree_poses.py` — the old ground poses stood 1.4 m and 168 m UNDER the ground the least-height solve now draws): ~8 800 firs
+within 400 m at each stand (the node's cover conifer); on foot a forest of trunks with the crowns above and their shadows on
+the floor; from 25 m a closed canopy — EVEN, ONE SPECIES, ONE SIZE (a plantation's look: the try's interims) — ENDING IN A HARD
+EDGE at 400 m where the ground's far canopy colour (brown-olive) stands: the far form must be the trees' own fold (B227). THE
+COST: the frame 102–126 ms without, 209–233 ms with (26 000 separate parts, no instancing of levels, no far form).
 

@@ -67,7 +67,11 @@ pub(crate) fn mountains_dir() -> Option<&'static str> {
 /// folder (`Deny`: only a load that overrides it) while the switch names a folder.
 pub(crate) fn asset_plugin() -> bevy::asset::AssetPlugin {
     bevy::asset::AssetPlugin {
-        unapproved_path_mode: if mountains_dir().is_some() {
+        // (Step 3b's try: a glTF's own textures load as nested paths outside the folder, which no override reaches, so the
+        // trees' switch lets every path through for its run.)
+        unapproved_path_mode: if crate::try_trees::trees_dir().is_some() {
+            bevy::asset::UnapprovedPathMode::Allow
+        } else if mountains_dir().is_some() {
             bevy::asset::UnapprovedPathMode::Deny
         } else {
             bevy::asset::UnapprovedPathMode::default()

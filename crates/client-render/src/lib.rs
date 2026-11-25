@@ -1221,6 +1221,7 @@ mod sky;
 mod storm_composite;
 pub mod terrain;
 mod try_assets;
+mod try_trees;
 
 struct StarSkyShaderPlugin;
 
@@ -1843,6 +1844,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                         sky::judge_sky_light,
                         terrain::place_chunks,
                         try_assets::place_mountains,
+                        try_trees::place_trees,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
@@ -3765,6 +3767,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                         sky::judge_sky_light,
                         terrain::place_chunks,
                         try_assets::place_mountains,
+                        try_trees::place_trees,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
