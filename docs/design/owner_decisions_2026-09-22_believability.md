@@ -5361,3 +5361,16 @@ quality and ground rules should not be broken though"** —
 2. STEP 3 PROCEEDS IN THE PLAN'S ORDER, AT SPEED: no full test set, suite, gate or coverage run (B74 stands); targeted tests by
    name only.
 3. THE QUALITY AND THE GROUND RULES UNBROKEN (renders judge; laws, no caps, no seams).
+
+## B274 — THE FOREST FLOOR BY ITS LAWS, NEAR AND FAR; SL6 YES FOR ITS THREE FAR PLANES (2026-11-24)
+
+The built30 pairs showed the packs' litters drawn nowhere: the floor's kinds took a share only under the ecotone bench's floor
+switch (B230/B239/B241's `vd_terrain::substance::floor` — the litters by Olson's steady state on the canopy's leaf turnover and
+Meentemeyer's decay, Gregory's random overlap; the moss under conifers by the floor's light). Asked how to proceed (the far
+view's same look needs three more far-shares planes; forests read litter-brown from the air until 3b's trees), the owner chose
+**"Yes: floor everywhere now (Recommended)"** —
+1. THE FLOOR LAW THE DEFAULT under the broad-leaved and the conifer forests, on foot and at every rung: each forest node's
+   broad-leaf litter, needle litter and moss in place of the form's leaf-green kind (B227: no canopy imitation).
+2. SL6 YES: THE FAR SHARES CARRY THREE MORE PLANES PER CELL (the floor's broad-leaf litter, needle litter and moss; on the
+   existing far-shares arm, ~+0.4 MB ESTIMATE, `FAR_SHARES_VERSION` 4).
+3. `VD_FOREST_FLOOR=0` the control (today's leaf-green kinds, near and far); pairs on foot, at 60 km and from orbit.

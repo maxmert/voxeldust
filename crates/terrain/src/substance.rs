@@ -1129,6 +1129,28 @@ impl CoverClimate {
         )
     }
 
+    /// ★ A FOREST NODE'S FLOOR (ruling B274; the floor's laws, [`floor::floor`]): the broad-leaf litter, the needle litter
+    /// and the moss on its ground by its kept trees, its green share, its actual evaporation (the row's rain less its runoff,
+    /// Turc–Pike) and the moss's light through the crowns over its thawed seasons — `None` where the node is no forest or holds
+    /// no α.
+    #[must_use]
+    pub fn floor(&self, dir: [Gf; 3], row: Row, node: &Node) -> Option<floor::Floor> {
+        let alpha = node.alpha?;
+        let climate = self.climate(dir, row)?;
+        let (form, kept) = kept_types(&climate, alpha);
+        if !matches!(form, LifeForm::Broadleaf | LifeForm::Conifer) {
+            return None;
+        }
+        let green = self.green(dir, row).lesser(Gf::ONE).greater(Gf::ZERO);
+        let aet = (rain_mm_yr(row) - runoff_of_row(row)).greater(Gf::ZERO);
+        let (air, sun) = self.seasons_at(dir, row);
+        let light = floor::moss_persists(
+            floor::floor_transmittance(green),
+            &floor::active_sun(&air, &sun),
+        );
+        Some(floor::floor(form, kept, green, aet, light))
+    }
+
     /// ★ A LAND NODE'S COVER: its plants' climate, its α, its green share, its soil-mantled share.
     #[must_use]
     pub fn cover(&self, dir: [Gf; 3], row: Row, node: &Node) -> Option<Cover> {

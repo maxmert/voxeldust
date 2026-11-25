@@ -97,6 +97,17 @@ pub fn plants_on() -> bool {
     *ON.get_or_init(|| !std::env::var(PLANTS_ENV).is_ok_and(|v| v.trim() == "0"))
 }
 
+/// ★ THE FOREST FLOOR'S SWITCH (ruling B274): the floor by its laws under the forests, near and far, by default;
+/// `VD_FOREST_FLOOR=0` draws the forms' leaf-green kinds as before (a run's control).
+const FOREST_FLOOR_ENV: &str = "VD_FOREST_FLOOR";
+
+/// Whether the forests' ground is their floor by its laws (the default), else their leaf-green kinds ([`FOREST_FLOOR_ENV`]).
+#[must_use]
+pub fn forest_floor_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var(FOREST_FLOOR_ENV).is_ok_and(|v| v.trim() == "0"))
+}
+
 // ★ NO BED AT A FIXED RADIUS IS DRAWN (ruling B247 item 1; the structure interim's drawing half, the game's default — its
 // bench switch `VD_BENCH_STRUCTURE` and the beds' run control `VD_ROCK_BEDS` retired): each node's rock is the generator's
 // bare rock of its province (`vd_terrain::substance::bare_rock`, the node law both hosts read) — a basement province its one
@@ -269,6 +280,10 @@ pub enum NodeDraw {
         /// (nought where none passes or no season is read).
         soil_m: f64,
         recharge: f64,
+        /// ★ THE FOREST FLOOR (ruling B274): the broad-leaf litter's, the needle litter's and the moss's shares of the ground by
+        /// their laws (`vd_terrain::substance::CoverClimate::floor`), drawn in place of a forest's leaf-green kind; nought off
+        /// the forests and under `VD_FOREST_FLOOR=0`.
+        floor: [f64; 3],
     },
     Water,
 }
@@ -312,6 +327,7 @@ pub fn node_draw_wet(
         form: plants.map_or(0, |c| c.form as u8),
         soil_m: node.soil_m.map_or(0.0, vd_terrain::Gf::to_f64),
         recharge,
+        floor: [0.0; 3],
     }
 }
 
@@ -598,6 +614,9 @@ pub fn texel_words_plants(
     let mut rock = [0.0; ROCK_MATERIALS];
     let mut cover = [0.0; MATERIALS];
     let (mut plant, mut forms) = (0.0, [0.0f64; 7]);
+    // The forest floor's kinds (ruling B274; the ecotone bench's own below): the broad-leaf litter, the needle litter and the
+    // moss, shares of the ground as the plants'.
+    let mut floor = [0.0f64; 3];
     for (w, d) in around {
         if let Some(NodeDraw::Land {
             exposure: e,
@@ -605,9 +624,14 @@ pub fn texel_words_plants(
             cover: c,
             plant: p,
             form: f,
+            floor: fl,
             ..
         }) = d
         {
+            for (acc, v) in floor.iter_mut().zip(fl) {
+                *acc += w * v;
+            }
+            plant += w * fl.iter().sum::<f64>();
             weight += w;
             exposure += w * e;
             plant += w * p;
@@ -620,8 +644,7 @@ pub fn texel_words_plants(
             }
         }
     }
-    // (The floor switch's kinds: the broad-leaf litter, the needle litter and the moss, shares of the ground as the plants'.)
-    let mut floor = [0.0f64; 3];
+    // (The ecotone bench's floor switch: its own forms and floor in place of the nodes'.)
     if let Some(own) = plants {
         for (f, o) in forms.iter_mut().zip(&own) {
             *f = o * weight;
@@ -988,8 +1011,19 @@ pub fn material_map_at(
                     .map_or(0.0, |z| w.recharge(dir, row, z)[s].to_f64()),
                 _ => 0.0,
             };
+            // ★ THE FOREST FLOOR (ruling B274): a forest node's litters and moss by their laws, in place of its leaf-green kind.
+            let forest_floor = match (&g, &climate, ctx.rows.row(n)) {
+                (Ground::Land(node), Some(c), Some(row)) if forest_floor_on() => {
+                    c.floor(dir, row, node)
+                }
+                _ => None,
+            };
             let land = matches!(g, Ground::Land(_));
             let mut draw = node_draw_wet(g, plants, recharge);
+            if let (Some(f), NodeDraw::Land { plant, floor, .. }) = (forest_floor, &mut draw) {
+                *plant = 0.0;
+                *floor = [f.broadleaf_litter, f.needle_litter, f.moss].map(vd_terrain::Gf::to_f64);
+            }
             let mut keep = true;
             if by_record && land {
                 match node_rock(n) {
@@ -1467,6 +1501,7 @@ mod tests {
             form: LifeForm::Grass as u8,
             soil_m: 0.0,
             recharge: 0.0,
+            floor: [0.0; 3],
         };
         let w = texel_words(&[(0.5, Some(grown)), (0.5, Some(soil))]);
         let grass = PLANT_LAW_COLOUR[LifeForm::Grass as usize];
@@ -1497,6 +1532,7 @@ mod tests {
             form: LifeForm::Conifer as u8,
             soil_m: 0.0,
             recharge: 0.0,
+            floor: [0.0; 3],
         };
         let w = texel_words(&[(1.0, Some(rocky))]);
         assert_eq!(
@@ -1550,6 +1586,7 @@ mod tests {
             form: 0,
             soil_m: 0.0,
             recharge: 0.0,
+            floor: [0.0; 3],
         };
         let shore = crate::wet::Beach {
             dry: 0.5,

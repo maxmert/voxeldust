@@ -14,7 +14,9 @@
 //! - over its land nodes: [`EXPOSURE`], the mean bare-rock share; [`COVER`], the mean share of each non-rock kind (the
 //!   weathered face, the soils, the salt, the regolith, the ice …, [`crate::substance::Material`]'s order after the rocks);
 //!   [`PLANTS`], each life form's mean share of the ground; [`ROCK`], each rock material's mean share of the land nodes'
-//!   rock (S5; the provinces' planes retired with S5c, version 3: the rock planes name every far cell's rock).
+//!   rock (S5; the provinces' planes retired with S5c, version 3: the rock planes name every far cell's rock); [`FLOOR`], the
+//!   forests' floor by its laws — the broad-leaf litter's, the needle litter's and the moss's mean share of the ground (ruling
+//!   B274, version 4; SL6 yes).
 //!
 //! **THE LEVELS.** Level [`FIRST_LEVEL`] (cells of 4 × 4 nodes, the finest a far texel reads: a material texel spans 3.9
 //! nodes at the first rung that reads a fold) up to the level whose face is one cell; each level is the exact sum of the one
@@ -49,8 +51,8 @@ use vd_seed::bend::Face;
 use vd_seed::digest::{FNV_OFFSET, fnv1a, fnv1a_u64};
 
 /// ★ THE RECORD'S VERSION: bumped when its form or a law it reads changes in a way the input word's sample cannot see
-/// (3, S5c: the provinces' planes retired).
-pub const FAR_SHARES_VERSION: u32 = 3;
+/// (3, S5c: the provinces' planes retired; 4, B274: the forest floor's three planes).
+pub const FAR_SHARES_VERSION: u32 = 4;
 /// The record's first bytes.
 const MAGIC: [u8; 4] = *b"VDFS";
 /// ★ THE FINEST LEVEL FOLDED: cells of 4 × 4 nodes. A material texel spans `MATERIAL_STEP · 2^rung / cells_per_node`
@@ -58,8 +60,10 @@ const MAGIC: [u8; 4] = *b"VDFS";
 pub const FIRST_LEVEL: u32 = 2;
 /// The non-rock kinds a cell carries (the materials after the rocks).
 pub const COVER_KINDS: usize = MATERIALS - ROCK_MATERIALS;
+/// The forest floor's kinds a cell carries (ruling B274): the broad-leaf litter, the needle litter, the moss.
+pub const FLOOR_KINDS: usize = 3;
 /// A cell's planes.
-pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + ROCK_MATERIALS;
+pub const PLANES: usize = 2 + COVER_KINDS + LIFE_FORMS + ROCK_MATERIALS + FLOOR_KINDS;
 /// The land share's plane.
 pub const LAND: usize = 0;
 /// The mean bare-rock share's plane.
@@ -73,6 +77,10 @@ pub const PLANTS: usize = COVER + COVER_KINDS;
 /// world holds it ([`crate::structure::outcrop::node_rock_shares`], the rock the near drawing reads pixel by pixel), else its
 /// province's rocks (`substance::bare_rock`, the drawing's rule without the record); a far texel draws them.
 pub const ROCK: usize = PLANTS + LIFE_FORMS;
+/// ★ The first floor plane (ruling B274, version 4): the forest floor's broad-leaf litter, needle litter and moss, each its
+/// mean share of the land nodes' ground (`substance::CoverClimate::floor`), beside the forests' own green share — the drawing
+/// takes the one or the other (`VD_FOREST_FLOOR`).
+pub const FLOOR: usize = ROCK + ROCK_MATERIALS;
 /// How many nodes the input word's sample of the laws reads (one every `node_count / LAW_SAMPLE` nodes).
 pub const LAW_SAMPLE: usize = 4_096;
 
@@ -91,6 +99,9 @@ pub struct NodeShares {
     pub cover: [u16; COVER_KINDS],
     pub plant: u16,
     pub form: u8,
+    /// ★ The forest floor's shares of the ground (ruling B274; [`SHARE_ONE`]): the broad-leaf litter, the needle litter, the
+    /// moss — nought off the forests.
+    pub floor: [u16; FLOOR_KINDS],
 }
 
 impl NodeShares {
@@ -111,6 +122,7 @@ impl NodeShares {
             cover,
             plant: plants.map_or(0, |c| share_units(c.share)),
             form: plants.map_or(0, |c| c.form as u8),
+            floor: [0; FLOOR_KINDS],
         }
     }
 }
@@ -175,6 +187,12 @@ pub fn node_shares_with_rock(
     {
         out.rock.copy_from_slice(&r[..ROCK_MATERIALS]);
     }
+    // ★ THE FOREST FLOOR (ruling B274): a forest node's litters and moss by their laws.
+    if let (Ground::Land(node), Some(c), Some(row)) = (&ground, climate, ctx.rows.row(n))
+        && let Some(f) = c.floor(node_dir(ctx.lattice, n), row, node)
+    {
+        out.floor = [f.broadleaf_litter, f.needle_litter, f.moss].map(share_units);
+    }
     Some(out)
 }
 
@@ -208,7 +226,10 @@ fn add_node(s: &mut Sums, w: Option<&NodeShares>) {
         *a += u64::from(*v);
     }
     s[PLANTS + usize::from(w.form).min(LIFE_FORMS - 1)] += u64::from(w.plant);
-    for (a, v) in s[ROCK..PLANES].iter_mut().zip(&w.rock) {
+    for (a, v) in s[ROCK..FLOOR].iter_mut().zip(&w.rock) {
+        *a += u64::from(*v);
+    }
+    for (a, v) in s[FLOOR..PLANES].iter_mut().zip(&w.floor) {
         *a += u64::from(*v);
     }
 }
@@ -518,6 +539,9 @@ pub fn law_sample(lattice: &MacroLattice, draw: &dyn Fn(u32) -> Option<NodeShare
                 }
                 for c in w.cover {
                     b.extend_from_slice(&c.to_le_bytes());
+                }
+                for f in w.floor {
+                    b.extend_from_slice(&f.to_le_bytes());
                 }
                 fnv1a(h, &b)
             }

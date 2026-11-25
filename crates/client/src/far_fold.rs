@@ -19,9 +19,11 @@ use std::sync::OnceLock;
 
 use vd_seed::bend::Face;
 use vd_terrain::chunk::CHUNK_EDGE;
-use vd_terrain::far_shares::{COVER, COVER_KINDS, Cell, EXPOSURE, FarShares, LAND, PLANTS, ROCK};
+use vd_terrain::far_shares::{
+    COVER, COVER_KINDS, Cell, EXPOSURE, FLOOR, FLOOR_KINDS, FarShares, LAND, PLANTS, ROCK,
+};
 use vd_terrain::macro_lattice::MacroLattice;
-use vd_terrain::substance::{LIFE_FORMS, MATERIALS, ROCK_MATERIALS};
+use vd_terrain::substance::{LIFE_FORMS, LifeForm, MATERIALS, ROCK_MATERIALS};
 
 use crate::artifact_book::ArtifactCache;
 use crate::substance::{MATERIAL_STEP, NodeDraw};
@@ -82,6 +84,16 @@ impl Far<'_> {
                 *f = s(*v);
             }
         }
+        // ★ THE FOREST FLOOR (ruling B274): the cell's litters and moss by their laws in place of the forests' leaf-green kinds
+        // (`crate::substance::forest_floor_on`), the near texels' own rule.
+        let mut floor = [0.0; FLOOR_KINDS];
+        if self.plants && crate::substance::forest_floor_on() {
+            for (f, v) in floor.iter_mut().zip(&cell[FLOOR..FLOOR + FLOOR_KINDS]) {
+                *f = s(*v);
+            }
+            forms[LifeForm::Broadleaf as usize] = 0.0;
+            forms[LifeForm::Conifer as usize] = 0.0;
+        }
         let total: f64 = forms.iter().sum();
         // ★ THE CELL'S ROCK (S5): the mean of its land nodes' rock as the record's outcrop names it under each node's own
         // ground — the rock the near drawing reads pixel by pixel (its province's bare rock where the world holds no record).
@@ -101,6 +113,7 @@ impl Far<'_> {
             form: form as u8,
             soil_m: 0.0,
             recharge: 0.0,
+            floor,
         };
         let wl = w * land;
         if total <= 0.0 {
@@ -172,7 +185,8 @@ mod tests {
     }
 
     /// ★ A CELL'S DRAWS SUM TO ITS MEANS: a cell of half land and two life forms gives weights summing to its land share,
-    /// plant shares summing by form to the cell's, and its rock planes as the draws' rock; a cell with no land gives none.
+    /// plant shares summing by form to the cell's, its rock planes as the draws' rock and its forest floor's planes as their
+    /// floor (ruling B274), a forest's own leaf-green share in place of none; a cell with no land gives none.
     #[test]
     fn a_cells_draws_sum_to_its_means() {
         let far = Far {
@@ -183,7 +197,9 @@ mod tests {
         cell[LAND] = 128;
         cell[EXPOSURE] = 51;
         cell[PLANTS + 3] = 102;
-        cell[PLANTS + 5] = 51;
+        cell[PLANTS + 2] = 51;
+        cell[PLANTS + LifeForm::Conifer as usize] = 77;
+        cell[FLOOR + 1] = 102;
         cell[ROCK] = 191;
         cell[ROCK + 1] = 64;
         let mut out = Vec::new();
@@ -191,29 +207,31 @@ mod tests {
         assert_eq!(out.len(), 2);
         let weight: f64 = out.iter().map(|(w, _)| w).sum();
         assert!((weight - 128.0 / 255.0).abs() < 1e-12);
-        let (mut grass, mut forest) = (0.0, 0.0);
+        let (mut grass, mut tundra) = (0.0, 0.0);
         for (w, d) in &out {
             let Some(NodeDraw::Land {
                 plant,
                 form,
                 exposure,
                 rock,
+                floor,
                 ..
             }) = d
             else {
                 panic!("land draws only");
             };
             assert!((exposure - 0.2).abs() < 1e-12);
+            assert_eq!(*floor, [0.0, 102.0 / 255.0, 0.0]);
             assert!((rock[0] - 191.0 / 255.0).abs() < 1e-12);
             assert!((rock[1] - 64.0 / 255.0).abs() < 1e-12);
             match form {
                 3 => grass += w * plant,
-                5 => forest += w * plant,
-                _ => panic!("form {form}"),
+                2 => tundra += w * plant,
+                _ => panic!("form {form}: the conifers' green is drawn as their floor"),
             }
         }
         assert!((grass / weight - 0.4).abs() < 1e-12);
-        assert!((forest / weight - 0.2).abs() < 1e-12);
+        assert!((tundra / weight - 0.2).abs() < 1e-12);
         let mut none = Vec::new();
         far.cell_draws(&[0u8; vd_terrain::far_shares::PLANES], 1.0, &mut none);
         assert!(none.is_empty());

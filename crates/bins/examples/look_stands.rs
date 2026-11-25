@@ -69,10 +69,7 @@ fn main() {
         ("scrub", PLANTS + LifeForm::Scrub as usize),
         ("tundra", PLANTS + LifeForm::Tundra as usize),
         ("desert", PLANTS + LifeForm::Desert as usize),
-        (
-            "snow",
-            COVER + Material::Snow.index() - ROCK_MATERIALS,
-        ),
+        ("snow", COVER + Material::Snow.index() - ROCK_MATERIALS),
     ];
     let mut picked: Vec<u32> = Vec::new();
     for (name, plane) in classes {

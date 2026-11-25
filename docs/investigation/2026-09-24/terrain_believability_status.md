@@ -5143,4 +5143,13 @@ stands): the moss and the heather change a little; THE LITTERS DRAW NOTHING YET 
 the bench's floor switch (`substance.rs`: `plants` none by default, so `floor` nought), the floor's litter law (B230) owed.
 broadleaf2's capture was the night side (the star −21.5°). NEXT: the floor's litter law (Olson's steady state on the climate's
 litterfall and decay), then the snow's holding law (SnowSlide on the climate bucket's snow), then the moss under conifers.
+B274 BUILT (the owner: "Yes: floor everywhere now"): `CoverClimate::floor` (the floor's laws on a forest node: its kept trees,
+green share, AET = the row's rain less its runoff, the moss's light) drawn in place of the forests' leaf-green kinds near
+(`NodeDraw::Land::floor`) and far (the far shares' three FLOOR planes, version 4, 3.18 MB coded against 2.94); `VD_FOREST_FLOOR=0`
+the control at every rung. PAIRS (`floor_pairs.sh`, built30, green left / floor right in `pairs_g30far/floor_*.png`): on foot the
+conifers' floor olive-brown (needles and moss, the camouflage blotches gone), the broad-leaved floor a tan leaf carpet (15–28 levels
+from the green); at 60 km and orbit over m1032 0.15–0.27 levels (little forest there). FOUND: from 350 m over look_conifer1 THE
+FINE GROUND IS A FIELD OF GREY CONES (`conifer1_high_crop.png`; ~100–200 m tall, rock on every slope, both drawings alike — the
+shape, not the floor): the same pose read smooth olive hills before its fine tiles loaded (rough 880); cause not read (the 128 m
+law's slopes on this plateau, the rock envelope's teeth (B208/B209), or the 16 m level) — the owner's word owed on its order.
 

@@ -1131,6 +1131,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B273 (2026-11-24, "take all required textures from the NatureManufacture packs … super fast progression … don't run full set
     of tests … quality and ground rules should not be broken"): STEP 3 AT SPEED, the textures from the owner's NatureManufacture
     packs (gaps named to buy), targeted tests only, the laws and the look unbroken.
+    ★ B274 (2026-11-24, "Yes: floor everywhere now"): THE FOREST FLOOR BY ITS LAWS THE DEFAULT, near and far (the litters, the moss
+    under conifers in place of the leaf-green kinds); SL6 YES for its three far-shares planes; `VD_FOREST_FLOOR=0` the control.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
