@@ -17,10 +17,10 @@
 //!    `k = m/g` from Fraver et al. 2008's boreal *Picea abies* (0.60 %/yr, 0.111 cm/yr: k 0.054/cm, q 1.31 a 5 cm class) — a
 //!    NAMED calibration.
 //! 5. **The snags** by Fraver's mortality × standing share × standing time: 6.8 % of the live stems.
-//! 6. **The species** by LPJ-GUESS 3.0 `europe.ins`'s establishment limits on the node's plants' climate (the coldest and
-//!    warmest season, GDD5) and its water: the growing season's soil water share read as BIOME1's α (AET/PET; a named
-//!    difference: LPJ-GUESS's upper-layer share); in old growth the shade-tolerant establish under the rest and keep the
-//!    canopy (spruce, then fir, then pine).
+//! 6. **The mix** (B288): every species whose LPJ-GUESS 3.0 `europe.ins` limits the node's plants' climate (the coldest and
+//!    warmest season, GDD5) and its water pass (the growing season's soil water share read as BIOME1's α — a named difference:
+//!    LPJ-GUESS's upper-layer share) takes a share by Horn's replacement chain on LPJ-GUESS's establishment under the floor's
+//!    light and its mean life ([`mix`]); each tree draws its kind on the shares; spruce, fir, pine and beech.
 //! 7. **Reineke's density** as a READING (`SDI = Σ N·(D/25.4)^1.605` over the classes against spruce's 1 461, Vacchiano et al.
 //!    2013), never a target.
 //!
@@ -59,13 +59,15 @@ pub const REINEKE_EXP: f64 = 1.605;
 pub const REINEKE_REF_CM: f64 = 25.4;
 pub const SPRUCE_SDI_MAX: f64 = 1_461.0;
 
-/// The zones of Jucker et al. 2017's Appendix S4 the conifers read.
+/// The zones of Jucker et al. 2017's Appendix S4 the trees read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
     /// Palearctic boreal gymnosperms: α 1.430, β 0.649.
     Boreal,
     /// Palearctic temperate coniferous: α 0.974, β 0.748.
     Temperate,
+    /// Palearctic temperate mixed angiosperms (beech): α 0.694, β 0.730.
+    Broadleaf,
 }
 
 impl Zone {
@@ -75,11 +77,12 @@ impl Zone {
         match self {
             Zone::Boreal => (1.430, 0.649),
             Zone::Temperate => (0.974, 0.748),
+            Zone::Broadleaf => (0.694, 0.730),
         }
     }
 }
 
-/// The conifers the packs draw, by LPJ-GUESS 3.0's `europe.ins` species.
+/// The trees the packs draw, by LPJ-GUESS 3.0's `europe.ins` species.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Species {
     /// *Picea abies* (shade-tolerant, boreal), drawn by the packs' firs.
@@ -88,10 +91,14 @@ pub enum Species {
     Fir,
     /// *Pinus sylvestris* (intermediate, boreal).
     Pine,
+    /// *Fagus sylvatica* (shade-tolerant, temperate).
+    Beech,
 }
 
-/// A species' establishment limits (`europe.ins` 3.0): the coldest season's air °C (least and most), the warmest's least,
-/// GDD5's least, the drought word (the least water share it establishes at; LOWER is more tolerant), its zone.
+/// A species' laws (`europe.ins` 3.0, `forest_sources.md` §8.3, §9): its establishment limits — the coldest season's air °C
+/// (least and most), the warmest's least, GDD5's least, the drought word (the least water share it establishes at; LOWER is more
+/// tolerant) —, its zone, its shade group's establishment (`est_max` saplings m⁻² yr⁻¹, `α_r`, the floor's least light
+/// `parff_min` MJ m⁻² d⁻¹) and its longevity, years.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub tc_min: f64,
@@ -100,10 +107,18 @@ pub struct Limits {
     pub gdd5_min: f64,
     pub drought: f64,
     pub zone: Zone,
+    pub est_max: f64,
+    pub alpha_r: f64,
+    pub parff_min_mj: f64,
+    pub longevity_yr: f64,
 }
 
-/// The species' limits, in the old-growth order (the shade-tolerant first).
-pub const SPECIES: [(Species, Limits); 3] = [
+/// The shade groups (LPJ-GUESS 3.0 [S]): tolerant, intermediate.
+const TOLERANT: (f64, f64, f64) = (0.05, 3.0, 0.35);
+const INTERMEDIATE: (f64, f64, f64) = (0.15, 7.0, 2.0);
+
+/// The species' laws, in the old-growth order (the shade-tolerant first).
+pub const SPECIES: [(Species, Limits); 4] = [
     (
         Species::Spruce,
         Limits {
@@ -113,6 +128,10 @@ pub const SPECIES: [(Species, Limits); 3] = [
             gdd5_min: 600.0,
             drought: 0.43,
             zone: Zone::Boreal,
+            est_max: TOLERANT.0,
+            alpha_r: TOLERANT.1,
+            parff_min_mj: TOLERANT.2,
+            longevity_yr: 500.0,
         },
     ),
     (
@@ -124,6 +143,10 @@ pub const SPECIES: [(Species, Limits); 3] = [
             gdd5_min: 1_600.0,
             drought: 0.35,
             zone: Zone::Temperate,
+            est_max: TOLERANT.0,
+            alpha_r: TOLERANT.1,
+            parff_min_mj: TOLERANT.2,
+            longevity_yr: 350.0,
         },
     ),
     (
@@ -135,51 +158,120 @@ pub const SPECIES: [(Species, Limits); 3] = [
             gdd5_min: 500.0,
             drought: 0.25,
             zone: Zone::Boreal,
+            est_max: INTERMEDIATE.0,
+            alpha_r: INTERMEDIATE.1,
+            parff_min_mj: INTERMEDIATE.2,
+            longevity_yr: 350.0,
+        },
+    ),
+    (
+        Species::Beech,
+        Limits {
+            tc_min: -3.5,
+            tc_max: 6.0,
+            tw_min: 5.0,
+            gdd5_min: 1_500.0,
+            drought: 0.30,
+            zone: Zone::Broadleaf,
+            est_max: TOLERANT.0,
+            alpha_r: TOLERANT.1,
+            parff_min_mj: TOLERANT.2,
+            longevity_yr: 500.0,
         },
     ),
 ];
 
-/// BIOME1's kept-type bits of the conifers (the cover law's `kept_types` mask, `PLANT_TYPE_COUNT`'s order): the cool-temperate
-/// conifer, the boreal evergreen conifer, the boreal summergreen tree.
+/// The laws of a species.
+#[must_use]
+pub fn limits(species: Species) -> Limits {
+    SPECIES
+        .iter()
+        .find(|(s, _)| *s == species)
+        .map_or(SPECIES[0].1, |&(_, l)| l)
+}
+
+/// BIOME1's kept-type bits of the trees (the cover law's `kept_types` mask, `PLANT_TYPE_COUNT`'s order): the temperate
+/// summergreen tree, the cool-temperate conifer, the boreal evergreen conifer, the boreal summergreen tree.
+pub const TEMPERATE_SUMMERGREEN_BIT: u16 = 1 << 3;
 pub const COOL_TEMPERATE_CONIFER_BIT: u16 = 1 << 4;
 pub const BOREAL_EVERGREEN_BIT: u16 = 1 << 5;
 pub const BOREAL_SUMMERGREEN_BIT: u16 = 1 << 6;
 
-/// ★ THE CANOPY SPECIES of an old-growth conifer stand: the first of [`SPECIES`] whose LPJ-GUESS limits the node's plants'
-/// climate and water share pass; where none passes (LPJ-GUESS's limits are Europe's, the cover law's BIOME1 types the planet's
-/// own), the cover law's own kept conifer type — the boreal evergreen conifer drawn as spruce, the cool-temperate conifer as fir,
-/// the boreal summergreen tree (a larch, which the packs lack: a NAMED GAP) as spruce. `None` only with no conifer type kept.
+/// The most kinds a stand mixes.
+pub const MIX_MAX: usize = 4;
+
+/// ★ THE STAND'S MIX (rulings B286/B288; `forest_sources.md` §9): every species whose LPJ-GUESS limits the node's plants' climate
+/// and water share pass takes a share by Horn's replacement chain on LPJ-GUESS's own laws — its saplings a year under the floor's
+/// light share `floor` (`est_max·e^(α_r·(1 − 1/F))`, nought where the floor's light `floor·par_mj` is under its `parff_min`) times
+/// its mean life (`0.469·L`, LPJ-GUESS's background survival `1000^(−(a/L)³)`): `π_j = R_j·τ_j / Σ R_k·τ_k`. Where the shade
+/// gates every passing species out, the gate is left (a stand's gaps hold the light the mean floor lacks: a named interim).
+/// Where no species passes (Europe's limits, the planet's own climate), the cover law's own kept BIOME1 types — the boreal
+/// evergreen and summergreen trees drawn as spruce (the larch a NAMED GAP), the cool-temperate conifer as fir, the temperate
+/// summergreen tree as beech. Empty only with no tree type kept.
 #[must_use]
-pub fn canopy_species(
+pub fn mix(
     climate: &PlantClimate,
     water_share: Gf,
     kept: u16,
-) -> Option<(Species, Zone)> {
+    (floor, par_mj): (Gf, Gf),
+) -> Vec<(Species, Gf)> {
     let (tc, tw, gdd5, w) = (
         climate.tc_c.to_f64(),
         climate.tw_c.to_f64(),
         climate.gdd5.to_f64(),
         water_share.to_f64(),
     );
-    let by_limits = SPECIES
+    let passing: Vec<(Species, Limits)> = SPECIES
         .iter()
-        .find(|(_, l)| {
+        .filter(|(_, l)| {
             (tc >= l.tc_min)
                 & (tc <= l.tc_max)
                 & (tw >= l.tw_min)
                 & (gdd5 >= l.gdd5_min)
                 & (w >= l.drought)
         })
-        .map(|&(s, l)| (s, l.zone));
-    by_limits.or(if kept & BOREAL_EVERGREEN_BIT != 0 {
-        Some((Species::Spruce, Zone::Boreal))
-    } else if kept & COOL_TEMPERATE_CONIFER_BIT != 0 {
-        Some((Species::Fir, Zone::Temperate))
-    } else if kept & BOREAL_SUMMERGREEN_BIT != 0 {
-        Some((Species::Spruce, Zone::Boreal))
+        .copied()
+        .collect();
+    let passing = if passing.is_empty() {
+        let mut fallback = Vec::new();
+        if kept & (BOREAL_EVERGREEN_BIT | BOREAL_SUMMERGREEN_BIT) != 0 {
+            fallback.push(Species::Spruce);
+        }
+        if kept & COOL_TEMPERATE_CONIFER_BIT != 0 {
+            fallback.push(Species::Fir);
+        }
+        if kept & TEMPERATE_SUMMERGREEN_BIT != 0 {
+            fallback.push(Species::Beech);
+        }
+        fallback.into_iter().map(|s| (s, limits(s))).collect()
     } else {
-        None
-    })
+        passing
+    };
+    let f = floor.greater(Gf::from_f64(1e-3)).lesser(Gf::ONE);
+    let weight = |l: &Limits, gate: bool| {
+        if gate && (f * par_mj) < Gf::from_f64(l.parff_min_mj) {
+            return Gf::ZERO;
+        }
+        let r = Gf::from_f64(l.est_max) * (Gf::from_f64(l.alpha_r) * (Gf::ONE - Gf::ONE / f)).exp();
+        r * Gf::from_f64(0.469 * l.longevity_yr)
+    };
+    let gated: Vec<Gf> = passing.iter().map(|(_, l)| weight(l, true)).collect();
+    let weights: Vec<Gf> = if gated.iter().all(|w| *w <= Gf::ZERO) {
+        passing.iter().map(|(_, l)| weight(l, false)).collect()
+    } else {
+        gated
+    };
+    let total = weights.iter().fold(Gf::ZERO, |a, w| a + *w);
+    if total <= Gf::ZERO {
+        return Vec::new();
+    }
+    passing
+        .iter()
+        .zip(&weights)
+        .filter(|(_, w)| **w > Gf::ZERO)
+        .map(|((s, _), w)| (*s, *w / total))
+        .take(MIX_MAX)
+        .collect()
 }
 
 /// ★ KLEIN'S MEAN CANOPY HEIGHT, m, on the year's `P − PET` (mm/yr), the domain's edge past it; and whether it stood outside.
@@ -229,11 +321,15 @@ pub fn korf_stem_cm((a, b): (Gf, Gf), h_m: Gf) -> Gf {
     ((a - h_m.ln()) / b).powf(-Gf::ONE / c) - lam
 }
 
-/// ★ AN OLD-GROWTH CONIFER STAND (per hectare).
+/// ★ AN OLD-GROWTH STAND (per hectare).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
+    /// The largest share's species (the stand's structure reads its zone).
     pub species: Species,
     pub zone: Zone,
+    /// The stand's mix: its species and their shares (`count` of them).
+    pub mix: [(Species, Gf); MIX_MAX],
+    pub count: usize,
     /// The cover law's share the canopy closes.
     pub cover: Gf,
     /// The canopy's height, m, and whether `P − PET` stood outside Klein's domain.
@@ -269,27 +365,42 @@ pub fn p_minus_pet_mm(row: Row) -> Option<Gf> {
     pet_ratio(row).map(|r| p - r * p)
 }
 
-/// ★ THE STAND of a conifer node whose cover share is `cover`, plants' climate `climate` and BIOME1's kept types `kept`, water
-/// share `water_share` (BIOME1's α) and year's `P − PET` `p_minus_pet_mm`; `None` where no conifer type is kept or the share is
-/// nought.
+/// ★ THE STAND of a forest node whose cover share is `cover`, plants' climate `climate` and BIOME1's kept types `kept`, water
+/// share `water_share` (BIOME1's α), year's `P − PET` `p_minus_pet_mm` and growing season's daily sunlight `par_mj` (MJ m⁻² d⁻¹ of
+/// PAR over the canopy): its mix ([`mix`] under the floor's light share `1 − cover`), its structure by the largest share's zone;
+/// `None` where no tree type is kept or the share is nought.
 #[must_use]
 pub fn stand(
     cover: Gf,
     (climate, kept): (&PlantClimate, u16),
     water_share: Gf,
-    p_minus_pet_mm: Gf,
+    (p_minus_pet_mm, par_mj): (Gf, Gf),
 ) -> Option<Stand> {
     if cover <= Gf::ZERO {
         return None;
     }
-    let (species, zone) = canopy_species(climate, water_share, kept)?;
+    let shares = mix(climate, water_share, kept, (Gf::ONE - cover, par_mj));
+    let &(species, _) = shares
+        .iter()
+        .max_by(|a, b| a.1.to_f64().total_cmp(&b.1.to_f64()))?;
+    let zone = limits(species).zone;
+    let mut mixed = [(species, Gf::ZERO); MIX_MAX];
+    for (slot, &m) in mixed.iter_mut().zip(&shares) {
+        *slot = m;
+    }
     let (top_m, outside) = top_height_m(p_minus_pet_mm);
     if top_m <= Gf::from_f64(BREAST_M) {
         return None;
     }
     let top_stem_cm = stem_cm(top_m);
     let crown = crown_m(top_m, top_stem_cm, zone);
-    let r = crown / Gf::from_i64(2);
+    // Each tree's crown is its own species' (Jucker's zone row): the stand's mean crown area at a size is the mix's.
+    let mean_crown_area = |h: Gf, d: Gf| {
+        shares.iter().fold(Gf::ZERO, |a, &(s, w)| {
+            let cd = crown_m(h, d, limits(s).zone);
+            a + w * Gf::from_f64(std::f64::consts::PI) * cd * cd / Gf::from_i64(4)
+        })
+    };
     let pi = Gf::from_f64(std::f64::consts::PI);
     let c = cover.lesser(Gf::from_f64(1.0 - 1e-6));
     let curve = korf(top_stem_cm, top_m);
@@ -307,12 +418,9 @@ pub fn stand(
         classes.push((d, k * (k * (upper - d)).exp()));
         d += Gf::ONE;
     }
-    let crown_area = |d: Gf| {
-        let h = korf_height_m(curve, d).greater(Gf::from_f64(BREAST_M));
-        let cd = crown_m(h, d, zone);
-        pi * cd * cd / Gf::from_i64(4)
-    };
-    let per_canopy_tree = pi * r * r
+    let crown_area =
+        |d: Gf| mean_crown_area(korf_height_m(curve, d).greater(Gf::from_f64(BREAST_M)), d);
+    let per_canopy_tree = mean_crown_area(top_m, top_stem_cm)
         + classes
             .iter()
             .fold(Gf::ZERO, |a, &(d, share)| a + share * crown_area(d));
@@ -333,6 +441,8 @@ pub fn stand(
     Some(Stand {
         species,
         zone,
+        mix: mixed,
+        count: shares.len(),
         cover,
         top_m,
         outside,
@@ -431,15 +541,26 @@ pub fn tree_at(
         let curve = korf(stand.top_stem_cm, stand.top_m);
         (korf_height_m(curve, d).greater(Gf::from_f64(BREAST_M)), d)
     };
+    // The tree's kind: its own draw on the stand's mix.
+    let pick = draw(c.priority, 6);
+    let mut acc = Gf::ZERO;
+    let species = stand.mix[..stand.count]
+        .iter()
+        .find(|(_, w)| {
+            acc += *w;
+            pick < acc
+        })
+        .map_or(stand.species, |m| m.0);
+    let zone = limits(species).zone;
     Some(Tree {
         cell: c.cell,
         k: c.k,
         dir: c.dir,
-        species: stand.species,
-        zone: stand.zone,
+        species,
+        zone,
         height_m,
         stem_cm,
-        crown_m: crown_m(height_m, stem_cm, stand.zone),
+        crown_m: crown_m(height_m, stem_cm, zone),
         dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
         turn: draw(c.priority, 5),
     })
@@ -535,17 +656,47 @@ pub fn node_stand(
     let d = ctx.lattice.direction(node);
     let dir = unit_dir(d);
     let cover = plants.cover(dir, row, &g)?;
-    if cover.form != crate::substance::LifeForm::Conifer {
+    if !matches!(
+        cover.form,
+        crate::substance::LifeForm::Conifer | crate::substance::LifeForm::Broadleaf
+    ) {
         return None;
     }
     let (alpha, climate) = (g.alpha?, plants.climate(dir, row)?);
     let kept = crate::substance::kept_types(&climate, alpha).1;
-    stand(cover.share, (&climate, kept), alpha, p_minus_pet_mm(row)?)
+    stand(
+        cover.share,
+        (&climate, kept),
+        alpha,
+        (p_minus_pet_mm(row)?, growing_par_mj(plants, dir, row)),
+    )
+}
+
+/// The growing season's daily PAR over the canopy, MJ m⁻² d⁻¹: the record's seasons whose air passes 0 °C, their mean surface
+/// sunlight (W/m²) times PAR's share of it (0.5, a named reading) over a day.
+#[must_use]
+pub fn growing_par_mj(plants: &crate::substance::CoverClimate, dir: [Gf; 3], row: Row) -> Gf {
+    let (air, sun) = plants.seasons_at(dir, row);
+    let zero_c = Gf::from_f64(273.15);
+    let (mut n, mut sum) = (0i64, Gf::ZERO);
+    for (t, w) in air.iter().zip(&sun) {
+        if *t > zero_c {
+            n += 1;
+            sum += *w;
+        }
+    }
+    if n == 0 {
+        return Gf::ZERO;
+    }
+    sum / Gf::from_i64(n) * Gf::from_f64(0.5 * 86_400.0 / 1.0e6)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A growing season's daily PAR over the canopy, MJ m⁻² d⁻¹ (a mid-latitude summer's).
+    const PAR: Gf = Gf::from_f64(8.0);
 
     fn boreal() -> PlantClimate {
         PlantClimate {
@@ -592,7 +743,7 @@ mod tests {
             Gf::from_f64(0.8),
             (&boreal(), both),
             Gf::from_f64(0.8),
-            Gf::from_f64(700.0),
+            (Gf::from_f64(700.0), PAR),
         )
         .expect("a stand");
         assert_eq!(s.species, Species::Spruce);
@@ -608,7 +759,7 @@ mod tests {
             Gf::from_f64(0.5),
             (&boreal(), both),
             Gf::from_f64(0.3),
-            Gf::from_f64(-200.0),
+            (Gf::from_f64(-200.0), PAR),
         )
         .expect("pine");
         assert_eq!(dry.species, Species::Pine);
@@ -622,12 +773,20 @@ mod tests {
             Gf::from_f64(0.5),
             (&mild, COOL_TEMPERATE_CONIFER_BIT),
             Gf::from_f64(0.9),
-            Gf::ZERO,
+            (Gf::ZERO, PAR),
         )
         .expect("fir");
         assert_eq!((fir.species, fir.zone), (Species::Fir, Zone::Temperate));
-        assert!(stand(Gf::from_f64(0.5), (&mild, 0), Gf::from_f64(0.9), Gf::ZERO).is_none());
-        assert!(stand(Gf::ZERO, (&boreal(), both), Gf::ONE, Gf::ZERO).is_none());
+        assert!(
+            stand(
+                Gf::from_f64(0.5),
+                (&mild, 0),
+                Gf::from_f64(0.9),
+                (Gf::ZERO, PAR)
+            )
+            .is_none()
+        );
+        assert!(stand(Gf::ZERO, (&boreal(), both), Gf::ONE, (Gf::ZERO, PAR)).is_none());
     }
 
     fn a_stand() -> Stand {
@@ -635,7 +794,7 @@ mod tests {
             Gf::from_f64(0.8),
             (&boreal(), COOL_TEMPERATE_CONIFER_BIT | BOREAL_EVERGREEN_BIT),
             Gf::from_f64(0.8),
-            Gf::from_f64(700.0),
+            (Gf::from_f64(700.0), PAR),
         )
         .expect("a stand")
     }
@@ -732,6 +891,50 @@ mod tests {
                 &|_d| Gf::ZERO
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_mild_mountain_stand_mixes_its_shade_tolerant_kinds() {
+        // Spruce, fir, beech and pine all pass; under a closed canopy (the floor's light 0.2) the shade-tolerant three share the
+        // stand by their lives (500 / 350 / 500 years: 37 / 26 / 37 %), pine shaded out (forest_sources.md §9).
+        let c = PlantClimate {
+            tc_c: Gf::from_f64(-1.8),
+            tw_c: Gf::from_f64(16.0),
+            gdd0: Gf::from_f64(2_500.0),
+            gdd5: Gf::from_f64(1_700.0),
+            trees: true,
+        };
+        let m = mix(&c, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR));
+        let share = |s: Species| m.iter().find(|x| x.0 == s).map_or(0.0, |x| x.1.to_f64());
+        assert!((share(Species::Spruce) - 0.37).abs() < 0.01, "{m:?}");
+        assert!((share(Species::Fir) - 0.26).abs() < 0.01, "{m:?}");
+        assert!((share(Species::Beech) - 0.37).abs() < 0.01, "{m:?}");
+        assert!(share(Species::Pine) < 1e-3, "{m:?}");
+        // In the open pine (the light-demanding, three times the saplings) holds the largest share: 44 % beside the other
+        // three, by its establishment and its life.
+        let open = mix(&c, Gf::from_f64(0.8), 0, (Gf::from_f64(1.0), PAR));
+        let top = open
+            .iter()
+            .max_by(|a, b| a.1.to_f64().total_cmp(&b.1.to_f64()))
+            .map(|x| (x.0, x.1.to_f64()));
+        assert_eq!(top.map(|x| x.0), Some(Species::Pine), "{open:?}");
+        assert!((top.map_or(0.0, |x| x.1) - 0.4375).abs() < 1e-3, "{open:?}");
+        // A temperate broad-leaved node no European limit passes: the cover law's own type, beech.
+        let warm = PlantClimate {
+            tc_c: Gf::from_f64(8.0),
+            ..c
+        };
+        assert_eq!(
+            mix(
+                &warm,
+                Gf::ONE,
+                TEMPERATE_SUMMERGREEN_BIT,
+                (Gf::from_f64(0.2), PAR)
+            )
+            .first()
+            .map(|x| x.0),
+            Some(Species::Beech)
         );
     }
 }

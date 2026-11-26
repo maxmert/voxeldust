@@ -76,6 +76,8 @@ pub(crate) struct TryTree;
 struct Variant {
     name: String,
     dead: bool,
+    /// The law's kinds this variant draws (by its pack's name).
+    kinds: Vec<forest::Species>,
     levels: Vec<Handle<bevy::gltf::Gltf>>,
     parts: Vec<Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>>>,
     height_m: Option<f64>,
@@ -170,23 +172,21 @@ pub(crate) fn place_trees(
         for (e, ..) in state.placed.drain(..) {
             commands.entity(e).despawn();
         }
-        let living: Vec<usize> = (0..state.variants.len())
-            .filter(|&k| !state.variants[k].dead)
-            .collect();
-        let dead = (0..state.variants.len()).find(|&k| state.variants[k].dead);
         let mut counts = vec![0usize; state.variants.len()];
-        for (pos, rot, distance, height, is_dead) in spots {
-            // The variant nearest the law's height (the dead fir for a snag), scaled to it exactly.
-            let k = match (is_dead, dead) {
-                (true, Some(d)) => d,
-                _ => *living
-                    .iter()
-                    .min_by(|&&a, &&b| {
-                        let d =
-                            |k: usize| (state.variants[k].height_m.unwrap_or(1.0) - height).abs();
-                        d(a).total_cmp(&d(b))
-                    })
-                    .unwrap_or(&0),
+        for (pos, rot, distance, height, is_dead, species) in spots {
+            // The variant of the tree's own kind and life nearest its law height (none: a kind the packs lack, drawn as
+            // nothing — a named gap), scaled to it exactly.
+            let Some(k) = (0..state.variants.len())
+                .filter(|&k| {
+                    let v = &state.variants[k];
+                    v.dead == is_dead && v.kinds.contains(&species)
+                })
+                .min_by(|&a, &b| {
+                    let d = |k: usize| (state.variants[k].height_m.unwrap_or(1.0) - height).abs();
+                    d(a).total_cmp(&d(b))
+                })
+            else {
+                continue;
             };
             counts[k] += 1;
             let v = &state.variants[k];
@@ -230,6 +230,21 @@ pub(crate) fn place_trees(
     }
 }
 
+/// ★ THE KINDS A PACK'S VARIANT DRAWS (B288; `forest_sources.md` §9 item 10): the Mountain Trees pack's firs draw spruce and fir
+/// (the shade-tolerant conifers), the Mountain Environment pack's forest pines draw pine (its `forest_pine_10` the dead pine),
+/// the Forest pack's beeches draw beech; the dwarf pines wait for their height law (the krummholz's snowpack).
+fn kinds_of(variant: &str) -> Vec<forest::Species> {
+    if variant.starts_with("fir_") {
+        vec![forest::Species::Spruce, forest::Species::Fir]
+    } else if variant.starts_with("forest_pine_") {
+        vec![forest::Species::Pine]
+    } else if variant.starts_with("beech_") {
+        vec![forest::Species::Beech]
+    } else {
+        Vec::new()
+    }
+}
+
 /// The folder's variants: `<variant>_lod<k>.gltf` grouped by variant, its levels in order.
 fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
     let mut names: Vec<String> = std::fs::read_dir(dir)
@@ -254,7 +269,8 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
             }
             None => state.variants.push(Variant {
                 name: variant.to_owned(),
-                dead: variant.contains("dead"),
+                dead: variant.contains("dead") || variant == "forest_pine_10",
+                kinds: kinds_of(variant),
                 levels: vec![handle],
                 parts: vec![None],
                 height_m: None,
@@ -344,15 +360,15 @@ fn make_parts(
     }
 }
 
-/// The law's trees round the eye `eye` (the body's frame): each one's foot, turn, distance from the eye, height (m) and whether
-/// it stands dead.
+/// The law's trees round the eye `eye` (the body's frame): each one's foot, turn, distance from the eye, height (m), whether it
+/// stands dead and its kind.
 fn law_trees(
     body: &vd_terrain::BodyDefinition,
     cache: &vd_client::artifact_book::ArtifactCache,
     words: vd_terrain::substance::SubstanceWords,
     eye: DVec3,
     stands: &mut std::collections::BTreeMap<u32, Option<Stand>>,
-) -> Vec<(DVec3, DQuat, f64, f64, bool)> {
+) -> Vec<(DVec3, DQuat, f64, f64, bool, forest::Species)> {
     let Some(lattice) = body.macro_lattice() else {
         return Vec::new();
     };
@@ -424,7 +440,7 @@ fn law_trees(
             let angle = t.turn.to_f64() * std::f64::consts::TAU;
             let x = east * angle.cos() + north * angle.sin();
             let rot = DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up)));
-            Some((pos, rot, distance, t.height_m.to_f64(), t.dead))
+            Some((pos, rot, distance, t.height_m.to_f64(), t.dead, t.species))
         })
         .collect()
 }

@@ -5533,3 +5533,20 @@ and ~640 ms a frame the try's. The owner: **"Good, build the drawing (Recommende
 light through the canopy, the far forest folded into the ground, wind), pictures at each slice; **"Commit now"** — one local
 commit, no push.
 
+## B288 — DIFFERENT TYPES OF TREES (2026-11-26)
+
+The owner, during T1's start: **"And make sure we have different types of trees"**. T1 brings the kinds by law: the pine stands
+drawn with the packs' forest pines (Mountain Environment), the dwarf pines at and over the treeline (the shrub-pine limit), the
+broad-leaved forests (the cover law's Broadleaf form) with the Forest pack's beeches, and A MIX WITHIN A STAND — every species
+that establishes takes its share by LPJ-GUESS's establishment and shade-tolerance law (researched first, never one species a
+node); each kind imported one asset at a time (the import policy).
+
+## B289 — THE KINDS IN THE GAME; THE WARM FORESTS' TREES; COMMIT (2026-11-26)
+
+The mix built by law (`vd_terrain::forest::mix`: every species that passes LPJ-GUESS's limits takes `π_j = R_j·τ_j / Σ`; beech
+joined; broad-leaved nodes take stands) and drawn in the try by kind (`pairs_g30far/trees_kinds_sheet.png`: pure spruce in the cold
+stands, a spruce–fir–beech 37/26/37 % mountain stand). The home planet's census: 40.8 % of the forested land keeps only the
+warm-temperate and tropical broad-leaved types no pack held. The owner: **"I've bought Jungle - Tropical vegetation in unity assets
+store"** (its trees for the TROPICAL forests, imported one at a time once downloaded), **"Dry oak there (Recommended)"** (the Coast
+pack's dry oak draws the WARM-TEMPERATE broad-leaved forests, by an oak species' own laws), **"Commit now"** (one local commit).
+

@@ -1168,6 +1168,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B287 (2026-11-26, "Good, build the drawing" / "Commit now"): THE FOREST LAW'S LOOK GIVEN (T0's stand, T1a's placement,
     the pack's five firs at the law's heights); T1's DRAWING NEXT (our own batched pass, light through the canopy, the far fold,
     wind); one local commit.
+    ★ B288 (2026-11-26, "make sure we have different types of trees"): T1 BRINGS THE KINDS BY LAW — pines for the pine stands,
+    dwarf pines at the treeline, beeches for the broad-leaved forests, and a mix within a stand by LPJ-GUESS's establishment and
+    shade tolerance (researched first).
+    ★ B289 (2026-11-26, "Jungle - Tropical vegetation" bought / "Dry oak there" / "Commit now"): THE MIX IN THE GAME (spruce,
+    fir, pine, beech by LPJ-GUESS's establishment and shade); the TROPICAL forests from the jungle pack, the WARM-TEMPERATE from
+    the Coast pack's dry oak by an oak's own laws; one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

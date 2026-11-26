@@ -342,3 +342,116 @@ https://gogs.elic.ucl.ac.be/pbarriat/ecearth3/src/master/sources/lpjg. Oberprill
 treesearch/34645.pdf. Saniga 2013: beskydy.mendelu.cz (beskyd_2013006020127.pdf). Kucbel 2025: doi 10.2478/forj-2025-0002.
 Radu 2013: protmed.uoradea.ro (Anale 2013A silv/09). Lee 2021: silvafennica.fi/pdf/10612. Mehtätalo 2005: silvafennica.fi/pdf/395.
 Schmidt 2018: doi 10.1186/s40663-017-0125-8 (nw-fva.de PDF).
+
+## 9. The mix and the kinds (B288, 2026-11-26)
+
+For B288 ("make sure we have different types of trees"): how a stand's kinds share it, the beech, the pine, the dwarf pine. [S] read
+in this pass unless marked; [A] this pass's arithmetic (a Python copy of `forest::stand`, scratch only).
+
+### 9.1 How the models set the mix
+- **LPJ-GUESS 3.0** (`vegdynam.cpp`, `canexch.cpp`, `europe.ins`, `global.ins`, EC-Earth3's copy) [S]:
+  - A kind establishes only inside its limits (§8.3) AND where the growing season's mean floor PAR passes `parff_min`
+    (`par_grass_mean`: `fpar_grass·PAR` over leaf-on days ≥ 11 h). Saplings a year `est = est_max·patcharea·μ(F)·(kest_repr·
+    cmass_repr + kest_bg)·3/n_woody`, `μ(F) = e^(α_r(1 − 1/F))` (Fulton 1991), `F = anetps_ff/anetps_ff_max`; unstressed, the
+    floor's assimilation is the full-light rate × `fpar_grass`, so **F is the floor's light share** — the held `T = 1 − c` [A].
+  - Shade groups (`est_max` m⁻² yr⁻¹ / `parff_min` MJ m⁻² d⁻¹ / `α_r` / `greff_min` kgC m⁻² leaf yr⁻¹): tolerant 0.05 / 0.35 / 3 /
+    0.04 (spruce, fir, beech, BNE, TeBS, TeBE); intermediate 0.15 / 2.0 / 7 / 0.06 (Scots pine); intolerant 0.2 / 2.5 / 10 / 0.08
+    (birches, BINE, BNS, IBS, TeNE, BES).
+  - Mortality: background `3·ln 1000/L·(a/L)²` (0.1 % reach the longevity L; survival `1000^(−(a/L)³)`, mean life **0.469·L** [A]);
+    growth suppression `0.3/(1 + (greff/greff_min)⁵)`; crowding past Σ crown area 1. L: spruce, beech 500; fir, pine 350; birch 200;
+    BES 50 (`europe.ins`); BNE, BINE 500, TeBS 400, IBS, BNS 300 (`global.ins`).
+  - Disturbance: a generic patch-destroying one, `distinterval` 100 yr in both files — a calibration standing in for fire, wind
+    and insects, not a law on held fields.
+- **ForClim** (Bugmann 1994/1996, as Käber, Hartig & Bugmann 2024, GMD 17, 2727 restate it) [S]: a kind recruits where the floor
+  light `gAL0` passes `kLy = 0.025(L−1)` (L < 5) or `0.1L − 0.4` (L Ellenberg's light value of the young, 1–9); its complex
+  variant's flags are RAMPS (0.5 of light, 256 °C d of degree-days; eqs 3, 5) and each kind takes `EFc_s/ΣEFc` of the recruits
+  (eq B10). Ellenberg L beech 3, fir 3, spruce 5, Scots pine 7, larch 8 [M] → floor light 5 / 5 / 10 / 30 / 40 %; LPJ-GUESS's
+  `parff_min` over ~8.6 MJ m⁻² d⁻¹ of summer PAR gives 4 / 23 / 29 % [A]: the two models agree.
+- **A closed steady state** [A], on Horn 1975's replacement chain [M]: neither model has one (the mix emerges from growth,
+  suppression and patches), but Horn's chain closes it. A dead canopy tree is replaced by the advance regeneration under it, kind
+  j with chance `R_j/ΣR`, `R_j = est_max_j·e^(α_r,j(1 − 1/T))·[T·PAR ≥ parff_min_j]·[limits]`; the floor light is the stand's,
+  so every row of the chain is the same and the steady canopy share (semi-Markov, tenure τ = 0.469·L) is
+  **`π_j = R_j·τ_j / Σ_k R_k·τ_k`**. Left out: the gap's growth race and suppression — checked against the readings, never tuned.
+  - Tolerant kinds share `est_max` and `α_r`: only longevity differs — spruce/fir/beech 37/26/37 %, fir/beech 41/59, spruce/fir 59/41.
+  - Pine against spruce by T: 0 % at T ≤ 0.3, 0.5 % at 0.4, 4 % at 0.5, 13 % at 0.6, 27 % at 0.7, 44 % at 0.8, 68 % open; birch
+    (L 200) 0 / 0 / 0.1 / 1.5 / 7 / 22 / 62 %. The T0 census's share 0.8 (T 0.2) leaves pine only where spruce/fir FAIL (drought word,
+    Tc, GDD5) — as Fraver's unburnt old growth: spruce 94 %, birch 6 % of BA, no pine.
+  - With LPJ-GUESS's 100-yr patches the first cohort keeps `w_j·∫e^(−x)·1000^(−(100x/L)³)dx` (`w` its full-light `est_max` share):
+    pine 0.75 × 0.77 = 58 %, birch 0.8 × 0.59 = 47 % — burnt landscapes' pine; refused under B286's old growth until a fire law.
+- **Readings (natural old growth)** [S]:
+  - Dinaric (Motta et al. 2024, Front. For. Glob. Change 7, 1371144; Lom, Janj, Perućica, Biogradska; 1 210–1 520 m, 1 120–1 321 mm):
+    fir 47–60 % of BA, beech 20–38 %, others (spruce, maple) 3–30 %; 412–516 stems/ha > 7.5 cm; BA 45–67 m²/ha; the five tallest
+    47–56 m; snags > 50 cm 18–27/ha.
+  - Dobroč (W Carpathians, 720–1 000 m, 4.7 °C, 900–960 mm; Kucbel et al. 2025, 49.9 ha, > 8 cm): fir:beech:spruce by stems
+    38:33:26 (1978) → 20:65:12 (2015); Badín (5.5 °C) fir falling, beech rising — NOT steady (fir's decline, no ingrowth): a band.
+  - Uholka (January −2.7 °C): beech 97.3 % of BA, fir 0.5 % — `europe.ins`'s fir needs Tc ≥ −2: the limit agrees.
+  - Boreal pine (Lilja & Kuuluvainen 2005, Silva Fenn. 39, 407; 62–65°N, +1…+3 °C, 650 mm): near-natural pine 44–77 % of the volume,
+    spruce 10–46 %, deciduous 1–13 %; spruce rich under 25 cm (succession); 55–108 fire-scarred trees/ha — pine's lead is fire's.
+  - Closed form against them [A]: fir/beech 41/59 of the canopy places against Dinaric 47–60 / 20–38 % by BA (fir's bigger
+    stems weigh BA) and Dobroč's 38:33 by stems in 1978 — the right kinds, the shares inside the bands' spread; read on the maps.
+
+### 9.2 The broad-leaved old-growth stand (beech)
+- Height: Klein 2015 for every forest (§8.1). Old growth stands taller: the Dinaric five tallest 47–56 m, Uholka's tallest 43 m,
+  against Klein's mean 23.7 m and maximum 46.9 m at +600 mm [A] — the interim reads the mean (disturbed forests included).
+- Crown: Jucker 2017 Table S4 [S, the supplement's docx]: Palearctic temperate mixed ANGIOSPERM α 0.694, β 0.730, CV 23.4 % (boreal
+  angiosperm 0.467 / 0.839; the region's lineage-free row 0.708 / 0.753). At H 20 / 24 / 35 m (D 35.5 / 46.7 / 81.9 cm by
+  `H = 40·D^0.67`) the beech crown is 11.0 / 13.3 / 19.7 m against the conifers' 6.1–7.1 / 7.3–9.0 / 10.7–14.6; LPJ-GUESS's own
+  broad-leaved `CA = 250·D^1.6` gives 7.8 / 9.7 / 15.2 m [A]. Stem: `k_allom2` 40 (3.0; 60 in `global.ins` and 4.0), `k_allom3`
+  0.67; Näslund's k = 3 for beech (§8.5); no beech Korf set read (spruce's Norway set the stand-in).
+- Structure [S]:
+  - Uholka-Shyrokyi Luh (Commarmot et al. 2013, WSL inventory, 314 plots, ≥ 6 cm; 7.7 °C, July 17.9, 1 134 mm): 435 ± 12 live
+    stems/ha, BA 36.6 ± 0.8 m²/ha, 582 m³/ha; a rotated sigmoid in 4 cm classes; 10/ha ≥ 80 cm, the largest beech 140 cm; a dense
+    canopy with small gaps; 34 600 saplings/ha.
+  - Apennines (Alessandrini et al. 2011, FEM 262, 1950; ≥ 2.5 cm): Valle Cervara 818 stems/ha, BA 38, 545 m³, snags 27/ha, oldest
+    560 yr; Coppo del Principe 296, BA 44, 715 m³, snags 28/ha; the rotated sigmoid from ≥ 0.6–0.8 ha; "an average q-value …
+    could not be computed". Westphal et al. 2006 (FEM 223, 75) [2]: nine SE European virgin beech stands, the reverse J not universal.
+  - Reineke (QMD form) [A]: Uholka 653 (45 % of spruce's 1 461), Apennines 702–763, Dinaric mixed 787–1 094. Beech's own `SDI_max`
+    unread (Pretzsch & Biber 2005's slope −1.789 [2]; the TUM and Springer copies refused the fetch): a named gap.
+- Snags [S]: Uholka 29.6 standing dead/ha = 6.8 % of the live stems (Fraver's 6.8 %, §8.4, AGREES); 70 % broken (at 5.25 m on
+  mean), 18 % with whole crowns; 6 % of the stems dead to 60 cm, 12 % above; deadwood 163 m³/ha, 84 % lying.
+- The stand law with the beech crown [A]: at the broad-leaved form's census share 0.84 and a 26.1 m top: 98 canopy trees, 232
+  stems ≥ 5 cm, BA 23 m²/ha — 0.5–0.6 of Uholka; at a crown cover 0.95: 161 / 378 / 38 m²/ha, Uholka's band. The difference is the
+  crowns' own coverage `n_v` (design §3.2, today 1): `c_k = c/n_v` baked from the pack's beech before the beech's T1 renders.
+
+### 9.3 Pine stands and the dwarf pine
+- Natural Scots pine [S]: Vienansalo (Kuuluvainen et al. 2002, Silva Fenn. 36, 169; 65°N, +1 °C, 650 mm; 8 × 0.2 ha): 173 m³/ha
+  (120–218), 1 470 trunks/ha over 1.3 m (pine 315, spruce 664, deciduous 490); pine 60 % of the wood, mean DBH 17 cm, largest 59;
+  fires not stand-replacing (oldest pine 525 yr). Lilja & Kuuluvainen 2005: 151–333 m³/ha, 16–59 trees/ha > 40 cm. Against old
+  beech, fir and spruce (582–1 200 m³/ha): a third of the wood, a sparse layer of big pines over spruce and birch. Pine stands' BA
+  and canopy cover: not read (gap) — the law's openness is the node's own lower green share and the drought word.
+- The dwarf pine: `europe.ins`'s BES [S] — intolerant, `gdd5min_est` 200 (Hickler 300), `tcmax_est` −1, drought 0.25, longevity
+  50, `k_allom1` 20, `k_allom2` 5 (H = 5·D^0.67), `crownarea_max` 3 (a cap, refused). Its height [2]: EUNIS's subalpine *P. mugo*
+  scrub 0.5–3 m "depending on the wind exposure … and the height of winter snow cover"; the Tatras 0.3–2.5 m (Solár & Janiga 2013);
+  the mechanism Hadley & Smith 1986 (Ecology 67, 12): needles above the snow die (≥ 75 % unprotected), those under it live. No
+  height–growing-season or cover–elevation law found.
+- Recommended [A]: the dwarf pine's height = the winter's peak snowpack — the frozen seasons' precipitation the bucket holds until
+  the thaw (held, `substance`'s bucket) over a NAMED bulk density of seasonal snow (Sturm et al. 2010's classes, ~0.25–0.35 [M]):
+  300 mm of snow water ≈ 1 m; its cover the cover law's share; nought snowpack, prostrate mats (a reading).
+
+### 9.4 Recommended: the minimal lawful mix [A]
+1. **Candidates.** Every kind passing its LPJ-GUESS 3.0 limits on the node's Tc, Tw, GDD5 and water share (`europe.ins`: Pic_abi,
+   Abi_alb, Pin_syl, Fag_syl, BES); where none passes, the `global.ins` PFTs of the kept BIOME1 types (BNE/BINE on the boreal
+   evergreen's envelope, TeBS/IBS the temperate summergreen's, BNS, TeNE, TeBE) — every body the same pairs, one rule (replaces
+   T0's one-type fallback). Drawn: firs = Pic_abi/Abi_alb/BNE; forest pine = Pin_syl/BINE/TeNE; beech = Fag_syl/TeBS; dwarf pine =
+   BES. No pack: birch (IBS), larch (BNS), the evergreen broad-leaved (TeBE, tropical) — drawn as none until one (owner's choice).
+2. **Shares** `π_j = R_j(T)·τ_j / Σ R_k·τ_k` per node (§9.1): T the held floor light, the season's PAR from the climate record's
+   sunlight (PAR ≈ half the shortwave [M]); the four nodes' blend makes an edge a mixing (B233); ForClim's ramps if a band shows.
+3. **Each tree** draws its kind on π by its own hash (one more draw index), then its size on that kind's curve (its lineage's
+   Jucker row, LPJ-GUESS's stem, the snags 6.8 %: Uholka's and Fraver's).
+4. **The home planet then shows** (closed canopy, T 0.2): Tc ≤ −1.5, GDD5 ≥ 600, w ≥ 0.43 → spruce (firs drawn); w 0.25–0.43 or
+   GDD5 500–600 → open pine-only stands; Tc −2…−1.5, GDD5 ≥ 1 600 → spruce/fir/beech 37/26/37; Tc −1.5…2, GDD5 ≥ 1 600, w ≥ 0.35 →
+   fir/beech 41/59; Tc −3.5…6, GDD5 ≥ 1 500, w ≥ 0.30 alone → pure beech; over TREELIM's line, GDD5 ≥ 200, Tc ≤ −1 → the dwarf-pine
+   belt; T ≥ 0.5 (open dry or cold stands) adds pine to any conifer stand (4–68 %). The broad-leaved form holds 34–46 % of the land,
+   the conifer form 1.1 % — the beech and its mixes are most of the change; their kept-kind census is T1's first map.
+5. **Gaps.** Beech's `SDI_max` and m/g (Hülsmann 2016, Stillhard 2019 unread; Fraver's q the stand-in); the pine stand's BA and
+   cover; a krummholz height law; a disturbance law (the burnt share of pine and birch); Horn 1975, Ellenberg's L and Sturm 2010 at
+   source; LPJ-GUESS's `mtemp_min20` is the coldest MONTH's 20-yr mean, ours the record's coldest season (a named difference).
+
+**Sources (§9).** LPJ-GUESS 3.0 `vegdynam.cpp`, `canexch.cpp`, `parameters.cpp`, `global.ins`, `europe.ins`: gogs.elic.ucl.ac.be/
+pbarriat/ecearth3 (sources/lpjg). Käber, Hartig & Bugmann 2024: doi 10.5194/gmd-17-2727-2024. Motta et al. 2024: doi
+10.3389/ffgc.2024.1371144. Kucbel et al. 2025: doi 10.11118/978-80-7701-049-8-0124. Commarmot et al. 2013 (WSL): slf.ch …/hobi/
+Inventory_Report_2013.pdf. Alessandrini et al. 2011: parcoforestecasentinesi.it (2011_Alessandrini&al_ForEcoManage.pdf). Jucker 2017
+S4: Europe PMC PMC6849852 supplementary (GCB-23-177-s001.docx). Fraver 2008 (§8). Lilja & Kuuluvainen 2005: doi 10.14214/sf.377.
+Kuuluvainen et al. 2002: doi 10.14214/sf.556. [2]: Westphal et al. 2006 (doi 10.1016/j.foreco.2005.10.057); Hadley & Smith 1986;
+Solár & Janiga 2013 (MRD 33, 51); EUNIS F2.4 (as a search quotes it); Pretzsch & Biber 2005. [M]: Horn 1975 (Cody & Diamond eds,
+Ecology and Evolution of Communities, 196); Ellenberg's L (Leuschner & Ellenberg 2017); Sturm et al. 2010 (J. Hydromet. 11, 1380).

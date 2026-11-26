@@ -5402,4 +5402,39 @@ with the capture's own clearing `VD_TREES_CLEAR_M=6`, never the law's): ~12 500 
 young firs between), from 25 m a closed, mixed canopy at the law's ~18–19 m heights; the 400 m edge stays (the try draws no far
 fold). THE FOREST'S INTERIOR READS VERY DARK (the engine's sun shadow and no light through or between the needles — T1's material).
 THE COST: ~640 ms a frame at 37 000 parts (the engine's per-part path; T1's own pass is the cure).
+B287 → T1 BEGUN. THE COST'S MAIN CAUSE FOUND: the trees' textures held ONE level (Bevy's PNG loader makes no mips), so every far
+needle sampled the full 2 048–4 096 px image — the same forest at the 25 m pose: GPU ~436–472 ms (the one geometry pass and the
+forward path alike, `cost_trees4.sh`) → ~144–148 ms with a full mip chain (`ktx2_mips.py`: box mips in linear light, the needles'
+alpha-test COVERAGE kept at every level, Castaño 2010; uncompressed RGBA8 KTX2; `nm/trees/glb3`), the picture the same
+(`pairs_g30far/trees_mips.png`); the rest (~115 ms in the geometry pass) the foliage's overdraw — the own pass's depth-first cure.
+B288 (THE KINDS): the packs' pines converted (`tree_convert.py`, the generic converter reading each material from the pack,
+`nm_materials.py`: forest pines 16.4 / 21.9 / 24.8 / 27.1 m, the dead pine 24.1, dwarf pines 1.0 / 1.75 / 2.46 m) and the Forest
+pack's beeches (3.3 sapling / 9.9 / 15.2 / 21.1 / 22.9 / 22.3 m). THE MIX RESEARCHED (`forest_sources.md` §9): no published closed
+mix; derived from LPJ-GUESS's own establishment `est_max·e^(α_r(1−1/F))` under the floor's light F and its background survival
+(a mean life 0.469·L) by Horn's replacement chain `π_j = R_j·τ_j/ΣR_k·τ_k`; THE HOME PLANET'S FORESTS ARE MOSTLY BROAD-LEAVED
+(34–46 % of the land against the conifers' 1.1 %): beech, fir–beech and spruce–fir–beech mixes are most of the variety; Jucker S4's
+beech row α 0.694, β 0.730 (crowns 1.6–1.9× the conifers'); the beech stand reads sparse under today's crown cover (0.5–0.6 of
+Uholka's 435 stems/ha) until the crowns' own coverage is baked from the asset.
+THE MIX BUILT (`vd_terrain::forest`): beech joins (LPJ-GUESS's limits, Jucker's beech row as `Zone::Broadleaf`), each species
+with its shade group's establishment and its longevity; `mix` — every species that passes takes `π_j = R_j·τ_j / Σ R_k·τ_k`
+(saplings under the floor's light `1 − c`, gated by `parff_min` on the growing season's PAR; the mean life 0.469·L), else the
+cover law's kept BIOME1 types (boreal → spruce, cool-temperate conifer → fir, temperate summergreen → beech); the stand's
+crowns the mix's; each tree draws its kind; broad-leaved nodes take stands too. TESTS 5 (the mix: spruce/fir/beech 37/26/37 %
+under a closed canopy, pine shaded out; in the open pine the largest, 44 %). THE TRY BY KIND: the firs draw spruce and fir, the
+forest pines pine, the beeches beech; each kind's own dead tree its snags (beech none yet). THE TEXTURES: every tree texture a
+mip chain (`nm/trees/glb2`, KTX2, 1.5 GB). THE HOME PLANET'S CENSUS (`forest_t0/mix_census.txt`): the forest forms 18.4 % of the
+land; a stand on 51.1 % of it — the other 40.8 % keep only tree types THE PACKS LACK (the warm-temperate and tropical
+broad-leaved: drawn as nothing, a gap for the owner); of the trees 66.7 % spruce, 27.0 % beech, 5.5 % fir, 0.8 % pine; mixed
+stands 25.4 %; the conifer stands pure spruce (too cold for beech, too shaded for pine — as Fraver's 94 % spruce); the strongest
+mixed stands spruce–fir–beech 37/26/37 % near 70° S (`STAND` lines). THE DISK: 9.3 GB free during the advance — the worktree's
+unused `target/debug` (22 GB) deleted, and the home store's old fine versions pruned (`store_prune`: 36.5 → 8.6 GB, the fresh file
+read back equal, 134 964 rows; the backup deleted after the fresh store served a login).
+THE KINDS IN THE GAME (`pairs_g30far/trees_kinds_sheet.png`, `client-b288`, the mip-mapped library): the first conifer stand
+pure spruce at 25 m; the mixed spruce–fir–beech stand (node 8 362 028, ~70° S) at 25 m — the beeches' lighter crowns among the
+firs — and on foot (beech leaves overhead, a smooth beech trunk with its root flare among the fir trunks). A defect cured on the
+way: the beech's leaf texture `T_beech_atlas_BC v2` (a space, `%20` in the glTF) was left a PNG reference after the KTX2 pass and
+the beeches drew as bare trunks — renamed, the references patched, `ktx2_mips.py` now decodes URIs and writes names without
+spaces. THE PACKS' TREES INVENTORIED: firs, forest/dwarf/beach pines, beech, the Coast pack's dry oak (9), shrubs (grey willow,
+maple bush, hazel, sea buckthorn, beach rose); NONE for the tropical or warm evergreen broad-leaved forests (the 40.8 % gap) —
+THE OWNER BOUGHT "Jungle - Tropical vegetation" (Unity Asset Store, 2026-11-26), its download owed in Unity's Package Manager.
 

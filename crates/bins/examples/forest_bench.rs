@@ -44,6 +44,9 @@ struct Node {
     why: u8,
     /// The node's `P − PET`, mm.
     p_minus_pet: f64,
+    /// The node's index and its row's height over the sea's datum, m.
+    node: u32,
+    z_m: f64,
 }
 
 /// What a map pixel shows.
@@ -89,6 +92,7 @@ fn species_rgb(s: Species) -> [u8; 3] {
         Species::Spruce => [25, 110, 55],
         Species::Fir => [40, 150, 150],
         Species::Pine => [200, 150, 60],
+        Species::Beech => [120, 190, 60],
     }
 }
 
@@ -120,14 +124,21 @@ fn read_node(
         plants.climate(dir, row),
         forest::p_minus_pet_mm(row),
     ) {
-        (Some(c), Some(alpha), Some(climate), Some(x)) if c.form == LifeForm::Conifer => {
+        (Some(c), Some(alpha), Some(climate), Some(x))
+            if matches!(c.form, LifeForm::Conifer | LifeForm::Broadleaf) =>
+        {
             let kept = vd_terrain::substance::kept_types(&climate, alpha).1;
-            forest::stand(c.share, (&climate, kept), alpha, x)
+            forest::stand(
+                c.share,
+                (&climate, kept),
+                alpha,
+                (x, forest::growing_par_mj(plants, dir, row)),
+            )
         }
         _ => None,
     };
     let x = forest::p_minus_pet_mm(row);
-    let why = if form != LifeForm::Conifer || stand.is_some() {
+    let why = if !matches!(form, LifeForm::Conifer | LifeForm::Broadleaf) || stand.is_some() {
         0
     } else {
         match (g.alpha, plants.climate(dir, row), x) {
@@ -148,10 +159,12 @@ fn read_node(
     Some(Node {
         form,
         area,
-        unkept: form == LifeForm::Conifer && stand.is_none(),
+        unkept: matches!(form, LifeForm::Conifer | LifeForm::Broadleaf) && stand.is_none(),
         stand,
         why,
         p_minus_pet: x.map_or(f64::NAN, Gf::to_f64),
+        node,
+        z_m: f64::from(row.z_m),
     })
 }
 
@@ -298,7 +311,7 @@ fn main() {
     let land: f64 = nodes.iter().map(|n| n.area).sum();
     let conifer: f64 = nodes
         .iter()
-        .filter(|n| n.form == LifeForm::Conifer)
+        .filter(|n| matches!(n.form, LifeForm::Conifer | LifeForm::Broadleaf))
         .map(|n| n.area)
         .sum();
     let stands: Vec<(&Stand, f64)> = nodes
@@ -307,7 +320,7 @@ fn main() {
         .collect();
     let sa: f64 = stands.iter().map(|x| x.1).sum();
     println!(
-        "  the conifer form {:.2} % of the land; a stand on {:.1} % of it; none {:.1} %",
+        "  the forest forms (conifer and broad-leaved) {:.2} % of the land; a stand on {:.1} % of it; none {:.1} %",
         100.0 * conifer / land,
         100.0 * sa / conifer.max(1.0),
         100.0
@@ -341,14 +354,34 @@ fn main() {
                 .collect()
         ),
     );
-    for s in [Species::Spruce, Species::Fir, Species::Pine] {
+    for s in [Species::Spruce, Species::Fir, Species::Pine, Species::Beech] {
         let a: f64 = stands
             .iter()
             .filter(|x| x.0.species == s)
             .map(|x| x.1)
             .sum();
-        println!("    {s:?}: {:.1} % of the stands", 100.0 * a / sa.max(1.0));
+        // The kind's share of all the trees: the stands' mixes weighted by their stems and area.
+        let (mut t, mut all) = (0.0, 0.0);
+        for (st, area) in &stands {
+            let n = st.stems_ha.to_f64() * area;
+            all += n;
+            t += n * st.mix[..st.count]
+                .iter()
+                .filter(|m| m.0 == s)
+                .map(|m| m.1.to_f64())
+                .sum::<f64>();
+        }
+        println!(
+            "    {s:?}: the largest share on {:.1} % of the stands; {:.1} % of all the trees",
+            100.0 * a / sa.max(1.0),
+            100.0 * t / all.max(1.0)
+        );
     }
+    let mixed: f64 = stands.iter().filter(|x| x.0.count > 1).map(|x| x.1).sum();
+    println!(
+        "    stands of more than one kind: {:.1} %",
+        100.0 * mixed / sa.max(1.0)
+    );
     let q = |f: &dyn Fn(&Stand) -> f64| quantiles(stands.iter().map(|&(s, a)| (f(s), a)).collect());
     println!("  the cover share     {}", q(&|s| s.cover.to_f64()));
     println!("  the canopy's height {} m", q(&|s| s.top_m.to_f64()));
@@ -379,6 +412,56 @@ fn main() {
                 .sum::<f64>()
             / sa.max(1.0),
     );
+    // ---- THE STANDS TO LOOK AT: the most stemmed beech-led stands and the most mixed ones (a node whose four neighbours lead
+    // with the same kind, so the view holds it), with their unit direction and row height (`STAND kind node lat lon z dir`).
+    let lead = |n: &Node| n.stand.map(|s| s.species);
+    let mut listed = 0;
+    for (want, mixed_only) in [
+        (Species::Beech, false),
+        (Species::Spruce, true),
+        (Species::Beech, true),
+    ] {
+        let mut pick: Vec<&Node> = nodes
+            .iter()
+            .filter(|n| lead(n) == Some(want))
+            .filter(|n| !mixed_only || n.stand.is_some_and(|s| s.count >= 3))
+            .filter(|n| {
+                lattice
+                    .neighbours(n.node)
+                    .iter()
+                    .all(|&m| index[m as usize].is_some_and(|k| lead(&nodes[k]) == Some(want)))
+            })
+            .collect();
+        pick.sort_by(|a, b| {
+            let v = |n: &Node| {
+                n.stand
+                    .map_or(0.0, |s| s.stems_ha.to_f64() * s.cover.to_f64())
+            };
+            v(b).total_cmp(&v(a))
+        });
+        for n in pick.iter().take(3) {
+            let d = dir_of(&lattice, n.node).map(Gf::to_f64);
+            let s = n.stand.expect("a stand");
+            println!(
+                "STAND {:?}{} {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} mix {:?}",
+                want,
+                if mixed_only { "-mixed" } else { "" },
+                n.node,
+                d[2].asin().to_degrees(),
+                d[1].atan2(d[0]).to_degrees(),
+                n.z_m,
+                d[0],
+                d[1],
+                d[2],
+                s.mix[..s.count]
+                    .iter()
+                    .map(|m| (m.0, (m.1.to_f64() * 100.0).round()))
+                    .collect::<Vec<_>>()
+            );
+            listed += 1;
+        }
+    }
+    println!("  {listed} stands listed to look at");
     // ---- THE MAPS ----
     let maps = |cells: &[Vec<Cell>], prefix: &str| {
         let w = cells.first().map_or(0, Vec::len) as u32;
