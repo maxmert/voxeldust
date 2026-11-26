@@ -1162,6 +1162,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     plantation, a 400 m edge, ~2× the frame); THE FOREST DESIGNED BY LAW WITH REVIEWS before more code (stand density and sizes,
     species by climate, the far form the trees' own fold, batched drawing with wind); LICHEN's wet share min(1, P/PET), LiBry's
     tables read first.
+    ★ B286 (2026-11-26, the forest design's rulings): DENSITY "the most realistic" = a natural old-growth stand (the canopy
+    tiles the cover share, smaller trees beneath by the size law, Reineke a ceiling reading); OUR OWN BATCHED PASS; R-15's far
+    fold FROM THE SERVER FROM THE START; old growth now, snags now, the nearest size scaled exactly; T0 next.
+    ★ B287 (2026-11-26, "Good, build the drawing" / "Commit now"): THE FOREST LAW'S LOOK GIVEN (T0's stand, T1a's placement,
+    the pack's five firs at the law's heights); T1's DRAWING NEXT (our own batched pass, light through the canopy, the far fold,
+    wind); one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

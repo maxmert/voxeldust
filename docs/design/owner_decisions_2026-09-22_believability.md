@@ -5504,3 +5504,32 @@ owner chose:
    parameter tables (Porada 2013) read before anything is built.
 3. **"Commit now"** — one local commit, no push.
 
+## B286 — THE FOREST DESIGN'S RULINGS (2026-11-26)
+
+The forest design revision 2 (`docs/investigation/2026-11-25/forest_by_law_design.md`, two reviews answered). The owner:
+1. **Density: "What would be the most realistic please"** — THE MOST REALISTIC IS A NATURAL OLD-GROWTH STAND: the CANOPY trees'
+   crowns tile the cover law's share (the crown cover from the share over the variant's own coverage; Boolean λ; the far view the
+   exact fold), and SMALLER TREES OF EVERY SIZE stand beneath and in the gaps by the stand's size law; Reineke's maximum (spruce
+   1 461/ha, Vacchiano 2013) a CEILING READING the stand is checked against, never a target. T0 reads the totals against measured
+   natural stands before anything is drawn (the size law's growth term a named gap until read).
+2. **"Our own batched pass (Recommended)"** — one GPU instance buffer a piece, our own pass into the G-buffer, motion and shadows.
+3. **"Server from the start"** — R-15's far fold (occupancy, mean height, mean colour a coarse cell) computed by the planet's
+   shard and sent from the first build (R-15 approved 2026-09-07; its size stated when built).
+4. **"Accept all three (Recommended)"** — old growth everywhere for now (no fire law), snags now (`m·τ_s` ≈ 13.5 % of stems —
+   CORRECTED by the source read for T0: ~6.8 % of live stems, only 42 % of the dead standing, Fraver 2008),
+   the nearest pack size scaled to the law's height exactly; each judged in renders.
+T0 NEXT: `terrain::forest` in the generator crate with the byte gate, maps on three bodies, the papers read at source, the try's
+cost split into CPU and GPU.
+
+## B287 — THE FOREST LAW'S LOOK GIVEN; BUILD THE DRAWING; COMMIT (2026-11-26)
+
+T0 closed on the home planet (`vd_terrain::forest`'s stand: the canopy by Klein 2015, the crowns by Jucker 2017 S4, every crown
+tiling the cover share, Fraver 2008's old-growth curve beneath, the snags ~6.8 %, the species by LPJ-GUESS 3.0's limits and the
+cover law's own BIOME1 conifer type; basal area ~41 m²/ha and Reineke's reading ~0.5 inside natural old growth) and T1a's
+placement built (the trees' Matérn level at 2 m, a tree's stand drawn among its four nodes, its size by that stand's curve; the
+same trees on every host and tile, tested). In the game through the try (`pairs_g30far/trees_law_sheet.png`): the pack's five firs
+at the law's heights — a dense old-growth interior on foot, a closed mixed canopy from 25 m; the interior very dark, the 400 m edge
+and ~640 ms a frame the try's. The owner: **"Good, build the drawing (Recommended)"** — T1's drawing next (our own batched pass,
+light through the canopy, the far forest folded into the ground, wind), pictures at each slice; **"Commit now"** — one local
+commit, no push.
+

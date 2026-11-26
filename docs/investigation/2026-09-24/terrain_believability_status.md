@@ -5344,4 +5344,62 @@ within 400 m at each stand (the node's cover conifer); on foot a forest of trunk
 the floor; from 25 m a closed canopy — EVEN, ONE SPECIES, ONE SIZE (a plantation's look: the try's interims) — ENDING IN A HARD
 EDGE at 400 m where the ground's far canopy colour (brown-olive) stands: the far form must be the trees' own fold (B227). THE
 COST: the frame 102–126 ms without, 209–233 ms with (26 000 separate parts, no instancing of levels, no far form).
+B285 → THE FOREST DESIGN (`docs/investigation/2026-11-25/forest_by_law_design.md`, revision 2): the sources
+(`forest_sources.md`), two reviews (`forest_by_law_review_A_rules.md`: the server could not compute the client's ecotone path,
+the far fold inexact, V10's "No impostors" against the crossed plane; `forest_by_law_review_B_technical.md`: child entities
+re-propagate each frame, the ground under a tree morphs in the shader, the asset scale — REFUTED by the accessors, LOD0 19.63 m,
+the node's leftover 0.001 scale to remove) answered in revision 2: the trees one function in `vd-terrain` with a byte gate, a
+tree only with its 16 m tile, the crown cover from the cover share over the variant's baked nadir coverage (Boolean λ), the
+canopy term from baked per-variant tables folded linearly, the handover splitting density, R-15's fold beyond, per-piece
+instance buffers whose feet follow the ground's morph. LiBry's tables read (`lichen_sources.md` §6: `c̄` closed form checked;
+`x_Aspec` 0.3–240 m²/kg C, no `c0` published; LiBry has no η — our linear form is its light-limited branch; one named strategy
+to choose). The owner's six questions owed.
+B286 (the forest design's rulings) → T0 BEGUN. THE TRY'S COST SPLIT (`cost_trees.sh`, unpaced, the GPU's passes clocked, the
+walker's pose at the first conifer stand, alternated twice): the cost is the GPU's — the frame's GPU time ~32 → ~179 ms, the
+one geometry pass (prepass) ~21 → ~151 ms, the main pass ~1.6 → ~19 ms; the wall time follows the GPU. The cause read:
+~26 000 alpha-masked foliage parts at LOD0–3 by the try's own distances with 4 096² textures WITHOUT MIPS (Bevy's PNG loader
+makes one level) — the first cures the design names (§4.4: textures through `vd-surface-import`, coverage-keeping alpha mips;
+the pack's own switch points; the per-piece pass). THE ASSET: `fir_convert.py` fixed (needles alpha MASK, bark one-sided) and
+`gltf_unit_fix.py` drops the exporter's leftover 0.001 node scale (`nm/trees/glb2`).
+THE COST'S CAUSE MEASURED (`cost_trees2.sh`, `cost_trees3.sh`, each alternated twice, GPU ms): no trees ~32; the fixed asset
+at 2 048 px 165–183, at 512 px 161–169 (NOT the textures); every tree at LOD3 (~5.5 M against ~9 M triangles) ~154 (NOT the
+triangles); a 150 m reach (1 440 trees, a sixth) ~129 (NOT the count). THE COST IS THE FOLIAGE'S OVERDRAW NEAR THE EYE: the
+engine's one geometry pass shades every masked needle layer in full (a discard turns off the early depth test). The design's
+own pass (§4.1, B286 item 2) carries the standard cure: an alpha-tested DEPTH-ONLY pass for the foliage, then the G-buffer pass
+at depth EQUAL with no discard — the overdraw paid only in the cheap pass. THE SOURCES READ FOR T0 (`forest_sources.md` §8):
+Klein's `P − PET` in mm/yr with Hargreaves PET; Jucker S4's boreal crowns 6.1–7.1 m at 20 m; LPJ-GUESS's drought word lower =
+more tolerant; old growth 316–665 stems/ha (q ≈ 1.31 a 5 cm class, Fraver 2008 + Gove 2017), 34–59 % of Reineke's maximum;
+SNAGS CORRECTED to ~6.8 % of live stems (Fraver: 42 % of the dead stand). Folded into the design (revision 2.1, §7b).
+T0's LAW BUILT (`vd_terrain::forest`, under the float fence, 3 unit tests; the bench `examples/forest_bench.rs` on a
+copy-on-write clone of the home store taken with the cluster down, deleted after): Klein's mean canopy height on `P − PET`,
+LPJ-GUESS's stem, Jucker S4's crown, the Boolean canopy count from the cover share, Fraver's old-growth curve beneath, the snags,
+the species by LPJ-GUESS 3.0's European limits and — where they fail (Europe's limits, the planet's own climate) — the cover
+law's own BIOME1 conifer type (boreal evergreen → spruce, cool-temperate → fir, the larch a named gap). THE HOME PLANET
+(`scratchpad/forest_t0/home_census.txt`): the conifer form 1.13 % of the land; a stand on 63.6 % of it (the rest bare ground: the
+cover's share nought); spruce 74.6 %, fir 18.2 %, pine 7.2 % of the stands; the cover share 0.8 throughout; the canopy 17.6 / 18.5
+/ 20.2 m (p10 / median / p90), stem ~32 cm, crown ~6.3 m; canopy trees ~540/ha, stems ≥ 5 cm ~970/ha (ABOVE natural old growth's
+300–700: Klein's MEAN height counts disturbed stands, so the canopy reads young and small-crowned — a reading for the owner), basal
+area ~45 m²/ha (inside 30–55), Reineke's reading ~0.6 (the band's top), snags ~66/ha; no stand outside Klein's domain. The other
+two bodies' stores hold no generator-30 world (their solves parked, B269): T0 on the home planet only.
+THE STAND'S COVER CURED: the first form tiled the share with the CANOPY's crowns alone and added the trees beneath on top (their
+crowns counted twice); now EVERY CROWN TILES THE COVER (the Boolean union of the canopy's and the trees' beneath, each its own
+Jucker crown on its Korf height). THE HOME PLANET AGAIN: canopy trees 377 / 483 / 604 per ha, stems ≥ 5 cm 711 / 869 / 1 091,
+basal area 36.9 / 40.6 / 51.9 m²/ha, Reineke's reading 0.5 / 0.5 / 0.7, snags ~59/ha — basal area and Reineke inside natural old
+growth; the stem count over the 300–700 band only by its threshold (the measured stands count from 8–10 cm: ≥ 10 cm ~690 by the
+same curve, the band's upper edge). T0 CLOSES on the home planet; T1 next (the placement in `vd-terrain`, then the drawing).
+T1a — THE PLACEMENT IN THE GENERATOR (`vd_terrain::forest`): the trees' point level (the hashed Matérn II points at the 2 m
+rung, their own salt byte), each kept point a tree with its stand's chance (the weighted mean of the four nodes' stems over a
+kept point's area: the cell's `π·r²` over Matérn's `1 − e^(−4)` kept a cell), the tree taking ONE of the four stands by its own
+draw on their weights (a stand's edge a mixing over the nodes' spacing, never a line), its size by that stand's curve, dead by
+the snags' share, its turn its own draw; `nodes_around` (the four nodes round a cell, the artifact's own face walk) and
+`node_stand`. TESTS (4, release): the same trees twice, a rectangle split in two the same trees, the density the stand's within
+its noise, the canopy's share. THE ASSETS: the pack's five firs converted (`fir_01_plant` 5.5 m, `fir_02_small` 6.8, `fir_03_medium`
+11.7, `fir_06_forest` 19.6, `fir_08_dead_forest` 17.3; `nm/trees/glb2`, shared textures, 132 MB; an over-wide extraction's 782 MB
+removed again). THE TRY ON THE LAW (`try_trees`, `VD_TREES`): each tree the variant nearest its law height scaled to it exactly
+(B286 item 4), the dead as the dead fir. PICTURES (`pairs_g30far/trees_law_sheet.png`, the first try left, the law right; on foot
+with the capture's own clearing `VD_TREES_CLEAR_M=6`, never the law's): ~12 500 trees within 400 m at each stand (about 1 450 plant,
+2 500 small, 2 300 medium, 7 400 forest, 1 000 dead at the first) — on foot a dense, dark old-growth interior (trunks of every size,
+young firs between), from 25 m a closed, mixed canopy at the law's ~18–19 m heights; the 400 m edge stays (the try draws no far
+fold). THE FOREST'S INTERIOR READS VERY DARK (the engine's sun shadow and no light through or between the needles — T1's material).
+THE COST: ~640 ms a frame at 37 000 parts (the engine's per-part path; T1's own pass is the cure).
 

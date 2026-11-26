@@ -99,7 +99,7 @@ hydrated time is the owner's choice (§5).
 - **Tundra (Tier 2b).** ONE mat stays on unsaturated soil: vascular plants first (Cornelissen), cryptogams under `1 − f`. No law
   splits lichen from moss on the held fields: its controls (snow depth, grazing, fire) are not held.
 - **Constants and their calibration bodies.** `η` = 0.2–1.1 g/MJ (Palmqvist & Sundberg's five Swedish macrolichens);
-  `x_Aspec`, `k_turn`, `c0` from LiBry's ranges (Porada 2013, Tables B7–B13; to read before any build); `τ_veg` from Porada
+  `x_Aspec`, `k_turn`, `c0` from LiBry's ranges (Porada 2013, Tables B7–B13; READ AT SOURCE in §6); `τ_veg` from Porada
   2013 Table B3; `L` ~1 m (named); `d` ≈ 0.47 from Lange's *Lecanora* (net photosynthesis 16.7 % of the year over 35.6 % active) [A].
 - **Missing.** The rain-event frequency. Dew, fog and night humidity, which dominate dry places: the held land humidity is
   0.8 × the wetness. Snow drift. Grazing and fire. A lichen–moss split law.
@@ -107,12 +107,89 @@ hydrated time is the owner's choice (§5).
   regression: the paper must be bought, and it would read the derived humidity. (c) A rain-event law in the climate chain: a
   generator change.
 
+## 6. LiBry's parameters read at source (2026-11-25)
+
+Read whole: Porada et al. 2013 (its Appendix B holds every equation and Tables B1–B16; the journal lists no separate supplement).
+Beside it: Porada's thesis (MPI-BGC Tech. Rep. 32, 2014, ch. 3 = the 2014 GBC paper) and Porada, Ekici & Beer 2016 (TC 10) [S].
+
+**The cover equations [S].**
+- Ground area `A = min(A_baresoil, 1 − LAI/5.7)` (B6); thallus area `min(x_Aspec·s_B, A)` (B8); the cover `Φ_area` is that area (B9).
+- Biomass `s_B += (f_growth − f_loss)·Δt` (B66), `f_loss = τ_B·s_B` (B57). Growth is 0.75 (`p_ηgrowth`) of the sugar allocated; the
+  sugar is GPP less maintenance respiration (B52–B54, B58). Respiration `R_spec·s_B·Φ_act`, by Q10 (B51).
+- GPP = min(light-limited, CO₂-limited)·`Φ_act` (B47–B49). The electrons `J = min(SW↓·(1−x_α)·e^(−0.5(LAI+SAI))·p_PAR·p_quant·w_CCM,e·Φ_area,
+  J_max·s_B)` (B41): per AREA while the light limits, per BIOMASS once saturated.
+- Disturbance (§B2.3): fire or treefall sets the biomass "back to the initial value" every `τ_veg`; herbivory does the same on the
+  ground of savanna, grassland, desert and tundra. "If the averaging period is at least as long as one disturbance interval, the
+  mean value is correct"; the output is the last 100 yr of 2 000. TC 2016 §2.1 restates it: the cover is periodically set "back to a
+  small initial value … averaging over a whole disturbance cycle".
+
+**The closed form [A], checked.** Uncapped, the cover is `x_Aspec·s_B` and every flux scales with `s_B`: `c = c0·e^(rt)`, `r` the
+year-mean specific net growth. At `x_Aspec·s_B = A` only the AREA is capped (the biomass rises until the capped GPP pays respiration
+and turnover; for `r > 0` the cover stays `A`). With `t_f = ln(A/c0)/r`:
+- `t_f < τ`: `c̄/A = 1 − [ln(A/c0) − 1 + c0/A]/(rτ)`; otherwise `c̄ = c0·(e^(rτ) − 1)/(rτ)`. This is §5's form, rewritten.
+- `r ≤ 0`: LiBry keeps only strategies with a positive biomass (§2.2), so §5's "no lichen" is LiBry's own filter. The cover then
+  STEPS from `c0` to 0 along the `r = 0` contour. The edge follows a field (B233), but its height is `c0`, so a small `c0` hides it.
+- `c0` enters only through `ln(A/c0)`. LiBry's later dynamic scheme (TC 2016 eqs. 1–4) is `dA/dt = η_E·G·A(1−A) − D·A`, with
+  `η_E` 0.85 "selected to obtain a realistic global distribution" (A TUNED CONSTANT) and `D` 0.00083 a month (a 100-yr fire). Its
+  steady state `1 − 1/(η_E·rτ)` equals the reset form at `c0/A ≈ 0.13` [A].
+
+**The parameters [S]** (Porada 2013). Each strategy draws its parameters by a Latin hypercube (§B1). "exp" is log-uniform (B2), its
+limits ½ of the lowest and 2× the highest literature value; "lin" widens the literature range by its mean-to-extreme distance (B1).
+
+| Quantity | Value or range | Unit | Map, table |
+|---|---|---|---|
+| `x_Aspec` specific projected area | 0.3–240 (geometric mean 8.5; literature 0.6–120 [A]) | m² (kg C)⁻¹ | exp, B9, Fig. B2 |
+| `τ_B` turnover (`k_turn`) | NOT drawn: `τ_B = w_loss,R·x_Rref`, `w_loss,R` = 54 771 (kg C) s (mol CO₂)⁻¹ yr⁻¹ (B10), set by the geometric means of 0.03–1.5 yr⁻¹ and `x_Rref`; the strategies span 0.0055–8.2 [A] | yr⁻¹ | B56, Fig. B15 |
+| `x_Rref` respiration at 10 °C | 1×10⁻⁷–1.5×10⁻⁴ (Rubisco `= 3.6·x_Rref`, B38) | mol CO₂ (kg C)⁻¹ s⁻¹ | exp, B9 |
+| `x_Θmax` water capacity | 1–160 | kg H₂O (kg C)⁻¹ | exp, B9 |
+| `x_ΦΘ,sat`, `x_ΨH₂O` | 0.3–1; 5–25 | – | lin, B9 |
+| `x_VCmax`; `x_VOmax` | 0.6–26.8 (exp); 0.1–2.5 (lin) | s⁻¹ | B9 |
+| `x_Q10`; `x_Topt,PS`; `x_Ea,KC`; `x_Ea,KO` | 1–3; 278–313 K; 3×10⁴–1.3×10⁵; 5×10³–5.5×10⁴ J mol⁻¹ | | lin, B9 |
+| `x_α` albedo; `x_alloc`; place; CCM | 0–1; 0–1; canopy or ground, 50 %; with or without, 50 % | – | B9 |
+| `c0` initial biomass or cover | NOT GIVEN in any table ("the initial value"; TC 2016 "a small initial value") | | §B2.3 |
+| `τ_veg`, stems & ground | tropical rainforest 100, tropical dry 32, tropical needleleaf 100⋆, temperate broadleaf 100, temperate evergreen 100⋆, boreal 100, savanna 5 (fire), grassland/desert/tundra 15 (herbivory), Mediterranean 50; on leaves 1.4–6.0 | yr | B3–B5 |
+| Fixed | `p_PAR` 2.0699×10⁻⁶ mol J⁻¹, `p_quant` 0.5, `p_Ω` 18 K, `p_ηgrowth` 0.75 (B11); `w_CCM,e` 0.67, CO₂ diffusivity 0.14 → 5.7×10⁻⁴ mol m⁻² s⁻¹ as the thallus fills, shape 12 (B10, B19); no activity under > 0.1 m of snow (B8, §B4.5) | | |
+
+**How the result aggregates [S].** 3 000 strategies run 2 000 yr hourly on T42 (WATCH 1958–2001); only survivors count. "Average"
+gives every survivor equal weight (the lower bound, 0.34 Gt C/yr); "maximum" takes the fastest-growing one alone (the upper bound,
+3.3). The cover maps are the average. Cover read (§3.1, Fig. 6a): deserts ~10 % or lower, (sub)polar ~30 %, forests 40–65 % (canopy
+included). The ranges pool lichens AND bryophytes (Fig. B2 cites both); there is no lichen-only box.
+
+**Activity and light, checked against `Q_wet`.**
+- Water [S]. Uptake is `(rain + snowmelt)·φ_prec·Φ_area` (B59). Loss is `min(stored, E_pot)` by the thallus's own Penman–Monteith (B30,
+  B60); a negative `E_pot` is DEW or FOG, already counted (§B4.3). Runoff starts past `x_Θmax·s_B` (B17, B61). `Φ_act = min(1,
+  Φ_Θ/x_ΦΘ,sat)` (B21) scales GPP and respiration. The CO₂ diffusivity falls ~250× from dry to full (B19), so the yield peaks at a
+  middle saturation (Fig. B12).
+- [A] So `h_s = min(1, P_s/PET_s)` is LiBry's rain-only ceiling while no shower overflows the store (`x_Θmax/x_Aspec` ≈ 1.5 mm per m²
+  of thallus at the geometric means). Dew and fog add to it; runoff and partial activity take from it. LiBry's PET is the thallus's
+  own, not the climate's.
+- LiBry has no `η` [A from B11, B41, B47]. Its gross yield `(1−x_α)·p_PAR·p_quant·(C−Γ*)/(4C+8Γ*)` is at most 0.26·(1−x_α) mol C per MJ
+  of shortwave (3.1·(1−x_α) g C/MJ), of which 0.75 becomes biomass, before respiration. That is a GROSS ceiling; Palmqvist's 0.2–1.1 g
+  DM/MJ is a NET field yield.
+- ★ [A] The linear `x_Aspec·η·Q_wet` is only LiBry's light-limited branch. For the geometric-mean strategy `J_max·s_B` (at 15 °C:
+  2.8 × 4.0 s⁻¹ × 1.4×10⁻⁵ mol Rubisco per kg C ≈ 1.6×10⁻⁴ mol e⁻ (kg C)⁻¹ s⁻¹) binds above ~25–35 W/m² of shortwave. In daylight
+  its growth then goes by BIOMASS × active time, and `x_Aspec` enters only through the area cap and the water (a larger area dries
+  faster: the paper's Fig. 4). Our form has no such trade-off, so `x_Aspec` must be one NAMED value: LiBry's box maximum would fill
+  every rock.
+
+**Rock [S].** The 2013 model has no rock surface. Ground lichens live on CLM's "bare soil", "not occupied by herbaceous vegetation …
+highest in … deserts or mountain tops" (§B2.2); rock outcrops appear only in the introduction. The desert and tundra `τ_veg` of 15 yr
+is HERBIVORY by herds, "estimated by best guess due to lack of data" (Table B5); fire and treefall are "–" there. It does not apply
+to a rock face, so §5's `τ = L/E` stands. The thesis ch. 3 takes rock lichens' carbon as the ground's × the cell's rock-surface
+fraction, with six rock classes for phosphorus only: no cover of its own.
+
+**Still missing.** `c0` (the source code is "available on request"). A lichen-only or rock-only parameter box. A temperature limit:
+2013 has no freezing of the thallus, so "air over 0 °C" is ours. A margin-growth law for crustose colonies: LiBry's cover grows
+exponentially with its biomass. ONE strategy's choice: the box's geometric means, a named rock lichen, or LiBry's maximum run as an
+optimisation over the box with the water trade-off kept.
+
 ## Sources
 
 **[S].** New, Hulme & Jones 2000, J. Climate 13, 2217 (CEDA crupaper.pdf); New et al. 2002, Clim. Res. 21, 1. Sommer & Kaplan
 2017, GMDD gmd-2017-42. Pfeiffer, Spessa & Kaplan 2013, GMD 6, 643. Porada et al. 2013, Biogeosciences 10, 6989. Baldauf,
 Porada, Raggio, Maestre & Tietjen, bioRxiv 10.1101/2020.06.09.141564 (J. Ecol. 109, 1370). Walker et al. 2012, ERL 7, 015504.
-Jettestuen et al. 2010, PLoS ONE 5, e12820 (XML). `crates/terrain/src/seasons/chain.rs`.
+Jettestuen et al. 2010, PLoS ONE 5, e12820 (XML). `crates/terrain/src/seasons/chain.rs`. §6: Porada 2014, MPI-BGC Tech. Rep. 32
+(thesis); Porada, Ekici & Beer 2016, The Cryosphere 10, 2291; Porada et al. 2017, BG 14, 1593 (its §2 on the dynamic scheme).
 **[2].** Geng, Penning de Vries & Supit 1986, Agric. For. Meteorol. 36, 363. Richardson 1981. Friend 1998, Ecol. Model. 109,
 121. Sun, Solomon, Dai & Portmann 2006, J. Climate 19, 916. Raggio et al. 2017, Geoderma 306, 10. Lange 2003, Flora 198
 (Part II). Schroeter et al. 2011, Polar Biol. 34, 13. Colesie et al. 2016, AAAR 48, 449. Palmqvist & Sundberg 2000, Plant
@@ -129,4 +206,7 @@ https://doi.org/10.1016/0168-1923(86)90014-6 · https://www.image.ucar.edu/idag/
 https://doi.org/10.1046/j.1365-3040.2000.00529.x · https://doi.org/10.1007/s00300-010-0851-7 · https://doi.org/10.1657/AAAR0015-047 ·
 https://doi.org/10.1111/j.1365-2745.2001.00625.x · https://doi.org/10.1017/S0024282916000086 · https://doi.org/10.7557/2.20.2-3.1508 ·
 https://doi.org/10.1016/j.flora.2007.05.005 · https://doi.org/10.3390/d11030042 · https://nora.nerc.ac.uk/id/eprint/2361/ ·
-https://publications.aston.ac.uk/id/eprint/38468 · https://agris.fao.org/search/en/records/65df36636eef00c2cea2325a
+https://publications.aston.ac.uk/id/eprint/38468 · https://agris.fao.org/search/en/records/65df36636eef00c2cea2325a ·
+https://bg.copernicus.org/articles/10/6989/2013/bg-10-6989-2013.pdf ·
+https://db-thueringen.de/servlets/MCRFileNodeServlet/dbt_derivate_00037316/32_2014_TechnicalReport_Porada%20A.pdf ·
+https://tc.copernicus.org/articles/10/2291/2016/ · https://bg.copernicus.org/articles/14/1593/2017/

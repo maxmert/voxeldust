@@ -55,6 +55,7 @@ pub mod extract;
 pub mod far_shares;
 pub mod fine;
 pub mod flood;
+pub mod forest;
 pub mod gf;
 pub mod gpu;
 pub mod height;
