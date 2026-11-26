@@ -5550,3 +5550,10 @@ warm-temperate and tropical broad-leaved types no pack held. The owner: **"I've 
 store"** (its trees for the TROPICAL forests, imported one at a time once downloaded), **"Dry oak there (Recommended)"** (the Coast
 pack's dry oak draws the WARM-TEMPERATE broad-leaved forests, by an oak species' own laws), **"Commit now"** (one local commit).
 
+## B290 — THE WARM FORESTS' OAK KEPT FOR NOW; COMMIT (2026-11-26)
+
+Holm oak by law (`vd_terrain::forest::Species::HolmOak`, LPJ-GUESS 3.0's Que_ile; `forest_sources.md` §9.5) leads 38.4 % of the
+home planet's stands; drawn with the Coast pack's dry oak it reads from 30 m as thin, nearly leafless poles over the bare soil the
+floor law gives a low green share (`pairs_g30far/trees_low_sheet.jpg`, bottom row; the beech and pine stands above it). The owner:
+**"Keep the dry oak for now"** (a better evergreen oak model is a later look, registered) and **"Commit now"** (one local commit).
+

@@ -144,3 +144,23 @@ A1 (server can't compute) → §2.1 `terrain::forest` + byte gate. A2 (fold not 
 ±12 %, §3.5 no fire rule, §4.3 the pack's own switch points and MEASURED bands, H_ref gone (one fixed cell). A6 → §3.5 the star's
 hue, §4.4 snow, §5 notices, §6 three bodies. A7–A8 → §2.5. A9 → §4.3 the skyline inside R-15's fold. B1 → §4.1. B2 → §4.2.
 B3 → §5 (refuted, the scale fixed). B's SHOULDs → §4.3–§4.6, §5.
+
+## 9. T1's build plan (2026-11-26; B287 "Good, build the drawing", the owner's Q5 "our own batched pass")
+Bevy 0.20 lets a renderer put its own items into a binned phase with its own pipeline and draw command (`examples/
+shader_advanced/custom_phase_item.rs`: `BinnedRenderPhaseType::NonMesh`). The ground already writes the deferred G-buffer through
+the vendored `bevy_pbr`'s prepass (`prepass/io.wesl`'s `FragmentOutput`: normal, motion vector, the packed G-buffer and the
+lighting pass id; `deferred/functions.wesl`'s `deferred_output`). The trees join the SAME passes, so they are lit by the same
+deferred lighting (the air, the sky light, the clouds' shadows, the haze) with no forward copy of it.
+- **T1a — one pass, one kind.** A `TreeBatch` per drawn piece and variant LOD part: its instances (the piece-frame foot, turn,
+  scale, identity) in ONE storage buffer, the piece's placement (centre and facing, carried as the ground's pieces are) in ONE
+  uniform a frame. Items queued into `AlphaMask3dDeferred` (the needles' and leaves' cutout), `Opaque3dDeferred` (bark),
+  `Shadow` (every cascade's view) and, with `VD_DEFERRED=0`, `Opaque3d`/`AlphaMask3d`. The draw command: the prepass view bind
+  group (0, 1), the batch's group (2), the variant's material group (3: base colour, normal, the ORM KTX2), then ONE
+  `draw_indexed` with the instance count, the mesh's slice from Bevy's `MeshAllocator`. The shader imports the prepass IO and the
+  deferred output, alpha-masked by a hashed threshold stable in object space (§4.4), the motion vector from the piece's previous
+  placement. Renders at 2 m, 25 m, 300 m beside the try's entities (the same trees), and the frame split CPU/GPU.
+- **T1b — every kind, the LODs, the foot.** All variants (firs, pines, beeches, oaks); the pack's LOD0–3 by the screen heights
+  (§4.3) chosen per instance in a compute pass or per batch by distance band; the foot's morph and sink as the ground's vertex
+  (§4.2); the trees placed per 16 m tile by `forest::trees_in` on the builders' threads, never round the eye alone.
+- **T1c — the try retires.** `try_trees.rs`' entities go; the depth-only cost of the cutouts measured (§4.6).
+Costs and pictures at each sub-slice; T2 (the canopy term and R-15's far fold) after T1's look.

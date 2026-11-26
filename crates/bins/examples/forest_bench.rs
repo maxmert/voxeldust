@@ -93,6 +93,7 @@ fn species_rgb(s: Species) -> [u8; 3] {
         Species::Fir => [40, 150, 150],
         Species::Pine => [200, 150, 60],
         Species::Beech => [120, 190, 60],
+        Species::HolmOak => [150, 120, 40],
     }
 }
 
@@ -354,7 +355,13 @@ fn main() {
                 .collect()
         ),
     );
-    for s in [Species::Spruce, Species::Fir, Species::Pine, Species::Beech] {
+    for s in [
+        Species::Spruce,
+        Species::Fir,
+        Species::Pine,
+        Species::Beech,
+        Species::HolmOak,
+    ] {
         let a: f64 = stands
             .iter()
             .filter(|x| x.0.species == s)
@@ -415,15 +422,30 @@ fn main() {
     // ---- THE STANDS TO LOOK AT: the most stemmed beech-led stands and the most mixed ones (a node whose four neighbours lead
     // with the same kind, so the view holds it), with their unit direction and row height (`STAND kind node lat lon z dir`).
     let lead = |n: &Node| n.stand.map(|s| s.species);
+    // `VD_STAND_WINDOW="lat0 lat1 lon0 lon1"` lists only the stands inside that window (a view on the planet's day side).
+    let window: Option<[f64; 4]> = std::env::var("VD_STAND_WINDOW").ok().map(|w| {
+        let v: Vec<f64> = w
+            .split_whitespace()
+            .map(|x| x.parse().expect("VD_STAND_WINDOW: four numbers"))
+            .collect();
+        [v[0], v[1], v[2], v[3]]
+    });
+    let inside = |n: &Node| {
+        window.is_none_or(|[a0, a1, o0, o1]| {
+            let d = dir_of(&lattice, n.node).map(Gf::to_f64);
+            let (lat, lon) = (d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees());
+            (a0..=a1).contains(&lat) && (o0..=o1).contains(&lon)
+        })
+    };
     let mut listed = 0;
     for (want, mixed_only) in [
         (Species::Beech, false),
-        (Species::Spruce, true),
-        (Species::Beech, true),
+        (Species::HolmOak, false),
+        (Species::Pine, false),
     ] {
         let mut pick: Vec<&Node> = nodes
             .iter()
-            .filter(|n| lead(n) == Some(want))
+            .filter(|n| lead(n) == Some(want) && inside(n))
             .filter(|n| !mixed_only || n.stand.is_some_and(|s| s.count >= 3))
             .filter(|n| {
                 lattice

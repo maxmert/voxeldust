@@ -447,6 +447,29 @@ in this pass unless marked; [A] this pass's arithmetic (a Python copy of `forest
    cover; a krummholz height law; a disturbance law (the burnt share of pine and birch); Horn 1975, Ellenberg's L and Sturm 2010 at
    source; LPJ-GUESS's `mtemp_min20` is the coldest MONTH's 20-yr mean, ours the record's coldest season (a named difference).
 
+### 9.5 The warm-temperate broad-leaved forest: holm oak (B289) [S unless marked]
+LPJ-GUESS 3.0 `europe.ins` (the same file as §9.4) carries three oaks under `intermediate_shade_tolerant` (`est_max` 0.15,
+`parff_min` 2.0 MJ m⁻² d⁻¹, `alphar` 7.0, `greff_min` 0.06), `temperate_tree`, `broad_leaved`:
+
+| | Que_ile (holm oak) | Que_pub (downy oak) | Que_rob (pedunculate oak) |
+|---|---|---|---|
+| phenology | evergreen | summergreen | summergreen |
+| tcmin_surv / tcmin_est | 3 / 3 °C | −6 / −5 | −10 / −9 |
+| tcmax_est | 7 °C | 6 | 6 |
+| twmin_est | 5 °C | (none: −1 000) | 5 |
+| gdd5min_est | 1 800 | 1 900 | 1 100 |
+| drought_tolerance | 0.10 | 0.20 | 0.25 |
+| longevity | 350 yr | 500 | 500 |
+
+The game takes **holm oak** for BIOME1's warm-temperate evergreen tree (the cover law's `kept_types` bit 2) — the evergreen
+sclerophyll oak of the Mediterranean forests, the drawing the Coast pack's dry oak (owner's choice "Dry oak there"). Its crown
+the broad-leaved lineage's Jucker row (§7b; Mediterranean oaks' own row not read — a NAMED interim). Downy and pedunculate oak
+wait for a second oak model (no pack draws a summergreen oak). In the mix (§9.4 item 2) holm oak's drought word 0.10 lets it hold
+the dry warm ground where beech (0.30) cannot; under a closed canopy on wet ground beech's shade group outlives it (tested).
+**THE HOME PLANET** (`forest_t0/oak_census.txt`): the stands on 83.0 % of the forested land (51.1 % before: the warm-temperate type
+now drawn); holm oak leads 38.4 % of them (26.1 % of all trees), beech 32.0 %, spruce 29.2 %; of the 17.0 % without a stand,
+8.9 % keep no drawn type (the tropical types: the jungle pack's) and 8.1 % fail for a reason the census does not yet split.
+
 **Sources (§9).** LPJ-GUESS 3.0 `vegdynam.cpp`, `canexch.cpp`, `parameters.cpp`, `global.ins`, `europe.ins`: gogs.elic.ucl.ac.be/
 pbarriat/ecearth3 (sources/lpjg). Käber, Hartig & Bugmann 2024: doi 10.5194/gmd-17-2727-2024. Motta et al. 2024: doi
 10.3389/ffgc.2024.1371144. Kucbel et al. 2025: doi 10.11118/978-80-7701-049-8-0124. Commarmot et al. 2013 (WSL): slf.ch …/hobi/

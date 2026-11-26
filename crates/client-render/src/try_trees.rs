@@ -232,7 +232,8 @@ pub(crate) fn place_trees(
 
 /// ★ THE KINDS A PACK'S VARIANT DRAWS (B288; `forest_sources.md` §9 item 10): the Mountain Trees pack's firs draw spruce and fir
 /// (the shade-tolerant conifers), the Mountain Environment pack's forest pines draw pine (its `forest_pine_10` the dead pine),
-/// the Forest pack's beeches draw beech; the dwarf pines wait for their height law (the krummholz's snowpack).
+/// the Forest pack's beeches draw beech, the Coast pack's dry oaks the holm oak of the warm-temperate forests (B289); the dwarf
+/// pines wait for their height law (the krummholz's snowpack).
 fn kinds_of(variant: &str) -> Vec<forest::Species> {
     if variant.starts_with("fir_") {
         vec![forest::Species::Spruce, forest::Species::Fir]
@@ -240,6 +241,8 @@ fn kinds_of(variant: &str) -> Vec<forest::Species> {
         vec![forest::Species::Pine]
     } else if variant.starts_with("beech_") {
         vec![forest::Species::Beech]
+    } else if variant.starts_with("dry_oak_") {
+        vec![forest::Species::HolmOak]
     } else {
         Vec::new()
     }

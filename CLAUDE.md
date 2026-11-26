@@ -1174,6 +1174,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B289 (2026-11-26, "Jungle - Tropical vegetation" bought / "Dry oak there" / "Commit now"): THE MIX IN THE GAME (spruce,
     fir, pine, beech by LPJ-GUESS's establishment and shade); the TROPICAL forests from the jungle pack, the WARM-TEMPERATE from
     the Coast pack's dry oak by an oak's own laws; one local commit.
+    ★ B290 (2026-11-26, "Keep the dry oak for now" / "Commit now"): HOLM OAK BY LAW (LPJ-GUESS's Que_ile, 38.4 % of the stands)
+    DRAWN WITH THE COAST PACK'S DRY OAK for now (thin poles from 30 m; a better evergreen oak a later look); one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

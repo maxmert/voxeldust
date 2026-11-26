@@ -93,6 +93,8 @@ pub enum Species {
     Pine,
     /// *Fagus sylvatica* (shade-tolerant, temperate).
     Beech,
+    /// *Quercus ilex*, the holm oak (intermediate, warm-temperate evergreen; ruling B289).
+    HolmOak,
 }
 
 /// A species' laws (`europe.ins` 3.0, `forest_sources.md` §8.3, §9): its establishment limits — the coldest season's air °C
@@ -118,7 +120,7 @@ const TOLERANT: (f64, f64, f64) = (0.05, 3.0, 0.35);
 const INTERMEDIATE: (f64, f64, f64) = (0.15, 7.0, 2.0);
 
 /// The species' laws, in the old-growth order (the shade-tolerant first).
-pub const SPECIES: [(Species, Limits); 4] = [
+pub const SPECIES: [(Species, Limits); 5] = [
     (
         Species::Spruce,
         Limits {
@@ -179,6 +181,21 @@ pub const SPECIES: [(Species, Limits); 4] = [
             longevity_yr: 500.0,
         },
     ),
+    (
+        Species::HolmOak,
+        Limits {
+            tc_min: 3.0,
+            tc_max: 7.0,
+            tw_min: 5.0,
+            gdd5_min: 1_800.0,
+            drought: 0.10,
+            zone: Zone::Broadleaf,
+            est_max: INTERMEDIATE.0,
+            alpha_r: INTERMEDIATE.1,
+            parff_min_mj: INTERMEDIATE.2,
+            longevity_yr: 350.0,
+        },
+    ),
 ];
 
 /// The laws of a species.
@@ -190,8 +207,10 @@ pub fn limits(species: Species) -> Limits {
         .map_or(SPECIES[0].1, |&(_, l)| l)
 }
 
-/// BIOME1's kept-type bits of the trees (the cover law's `kept_types` mask, `PLANT_TYPE_COUNT`'s order): the temperate
-/// summergreen tree, the cool-temperate conifer, the boreal evergreen conifer, the boreal summergreen tree.
+/// BIOME1's kept-type bits of the trees (the cover law's `kept_types` mask, `PLANT_TYPE_COUNT`'s order): the warm-temperate
+/// evergreen tree, the temperate summergreen tree, the cool-temperate conifer, the boreal evergreen conifer, the boreal
+/// summergreen tree.
+pub const WARM_TEMPERATE_EVERGREEN_BIT: u16 = 1 << 2;
 pub const TEMPERATE_SUMMERGREEN_BIT: u16 = 1 << 3;
 pub const COOL_TEMPERATE_CONIFER_BIT: u16 = 1 << 4;
 pub const BOREAL_EVERGREEN_BIT: u16 = 1 << 5;
@@ -207,7 +226,8 @@ pub const MIX_MAX: usize = 4;
 /// gates every passing species out, the gate is left (a stand's gaps hold the light the mean floor lacks: a named interim).
 /// Where no species passes (Europe's limits, the planet's own climate), the cover law's own kept BIOME1 types — the boreal
 /// evergreen and summergreen trees drawn as spruce (the larch a NAMED GAP), the cool-temperate conifer as fir, the temperate
-/// summergreen tree as beech. Empty only with no tree type kept.
+/// summergreen tree as beech, the warm-temperate evergreen tree as holm oak (B289). Empty only with no tree type kept (the
+/// tropical types: the jungle pack's, owed).
 #[must_use]
 pub fn mix(
     climate: &PlantClimate,
@@ -243,6 +263,9 @@ pub fn mix(
         if kept & TEMPERATE_SUMMERGREEN_BIT != 0 {
             fallback.push(Species::Beech);
         }
+        if kept & WARM_TEMPERATE_EVERGREEN_BIT != 0 {
+            fallback.push(Species::HolmOak);
+        }
         fallback.into_iter().map(|s| (s, limits(s))).collect()
     } else {
         passing
@@ -265,12 +288,19 @@ pub fn mix(
     if total <= Gf::ZERO {
         return Vec::new();
     }
-    passing
+    // The stand keeps its MIX_MAX strongest kinds, their shares renormalised (the rest a few saplings no view tells apart).
+    let mut ranked: Vec<(Species, Gf)> = passing
         .iter()
         .zip(&weights)
         .filter(|(_, w)| **w > Gf::ZERO)
         .map(|((s, _), w)| (*s, *w / total))
-        .take(MIX_MAX)
+        .collect();
+    ranked.sort_by(|a, b| b.1.to_f64().total_cmp(&a.1.to_f64()).then(a.0.cmp(&b.0)));
+    ranked.truncate(MIX_MAX);
+    let kept_total = ranked.iter().fold(Gf::ZERO, |a, x| a + x.1);
+    ranked
+        .into_iter()
+        .map(|(s, w)| (s, w / kept_total))
         .collect()
 }
 
@@ -936,5 +966,46 @@ mod tests {
             .map(|x| x.0),
             Some(Species::Beech)
         );
+    }
+
+    #[test]
+    fn the_warm_temperate_forests_hold_holm_oak() {
+        // A mild coast (the coldest season 5 °C, GDD5 2 000): well watered under a closed canopy beech shades holm oak out;
+        // on dry ground (the water share 0.2: under beech's drought word 0.30, over holm oak's 0.10) holm oak holds it alone;
+        // past holm oak's own limit (8 °C) the cover law's warm-temperate evergreen type keeps it.
+        let mild = PlantClimate {
+            tc_c: Gf::from_f64(5.0),
+            tw_c: Gf::from_f64(22.0),
+            gdd0: Gf::from_f64(3_500.0),
+            gdd5: Gf::from_f64(2_000.0),
+            trees: true,
+        };
+        let wet = mix(&mild, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR));
+        assert_eq!(
+            wet.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![Species::Beech],
+            "{wet:?}"
+        );
+        let dry = mix(&mild, Gf::from_f64(0.2), 0, (Gf::from_f64(0.2), PAR));
+        assert_eq!(
+            dry.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![Species::HolmOak],
+            "{dry:?}"
+        );
+        let warm = PlantClimate {
+            tc_c: Gf::from_f64(8.0),
+            ..mild
+        };
+        let w = mix(
+            &warm,
+            Gf::from_f64(0.8),
+            WARM_TEMPERATE_EVERGREEN_BIT,
+            (Gf::from_f64(0.2), PAR),
+        );
+        assert_eq!(
+            w.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![Species::HolmOak]
+        );
+        assert!(mix(&warm, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR)).is_empty());
     }
 }

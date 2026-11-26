@@ -5437,4 +5437,17 @@ the beeches drew as bare trunks — renamed, the references patched, `ktx2_mips.
 spaces. THE PACKS' TREES INVENTORIED: firs, forest/dwarf/beach pines, beech, the Coast pack's dry oak (9), shrubs (grey willow,
 maple bush, hazel, sea buckthorn, beach rose); NONE for the tropical or warm evergreen broad-leaved forests (the 40.8 % gap) —
 THE OWNER BOUGHT "Jungle - Tropical vegetation" (Unity Asset Store, 2026-11-26), its download owed in Unity's Package Manager.
+THE WARM FORESTS' OAK (B289, `client-b289`): `vd_terrain::forest::Species::HolmOak` — LPJ-GUESS 3.0's Que_ile (Tc 3–7 °C, Tw ≥ 5,
+GDD5 ≥ 1 800, drought 0.10, the intermediate shade group, 350 yr; `forest_sources.md` §9.5) for BIOME1's warm-temperate
+evergreen tree; the mix keeps its four strongest kinds, renormalised; a test (beech holds the wet closed stand, holm oak the dry
+one, the kept type past holm oak's limit). The Coast pack's nine dry oaks (6.2–8.7 m, 6–12 k triangles) converted with their
+HDRP materials (`nm_materials.py` reads `_BaseColorMap`/`_NormalMap`/`_MaskMap` too; `tree_convert.py` treats "branches" as
+foliage), KTX2 with mips (`glb2/`, 1.9 GB). The census: stands on 83.0 % of the forested land (51.1 % before), holm oak leading
+38.4 %. The first oak captures fell on the planet's night side (67° N in polar night, 88.6° E past the terminator); the pine
+stand from 250 m showed no trees (the 400 m try reach under the frame) — `forest_bench` lists stands inside `VD_STAND_WINDOW`,
+the poses stand on the ground the first captures measured, 30 m over it.
+THE THREE STANDS FROM 30 m (`pairs_g30far/trees_low_sheet.jpg`, `client-b289`, poses on the measured ground): the mixed
+spruce–fir–beech stand a closed canopy; the pine plateau tall straight stems with snags; the holm oak coast thin, nearly leafless
+poles (the dry oak scaled from 6–9 m to the law's height) over the bare soil its low green share leaves — B290: kept for now, a
+better evergreen oak a later look (REGISTERED).
 
