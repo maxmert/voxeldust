@@ -2622,7 +2622,7 @@ impl Terrain {
                         table,
                         self.detail.arrays(),
                         (
-                            lattice.clone(),
+                            (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             air,
                             relief.clone(),
@@ -2713,7 +2713,7 @@ impl Terrain {
                         table,
                         self.detail.arrays(),
                         (
-                            lattice.clone(),
+                            (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
                             relief.clone(),
@@ -2786,7 +2786,7 @@ impl Terrain {
                         table,
                         self.detail.arrays(),
                         (
-                            lattice.clone(),
+                            (lattice.clone(), crate::detail::crown_buffer(&gpu.device)),
                             self.detail.layer_words(),
                             [Vec4::ZERO; vd_client::sky::HAZE_VEC4S],
                             relief.clone(),

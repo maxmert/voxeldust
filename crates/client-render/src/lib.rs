@@ -1402,6 +1402,11 @@ pub(crate) struct LadderFade {
     /// ★ THE CANOPY'S WORD (T2a, `vd_client::substance::pack`'s fifth): the crowns' cover and its broad-leaf share.
     #[texture(117, dimension = "2d_array")]
     material_e: Handle<Image>,
+    /// ★ THE CROWNS' TABLE AND TILES (T2f, `try_trees`): the eye's chart frame and each ring slot's tile; each tile's crowns.
+    #[storage(118, read_only, buffer)]
+    crown_table: Buffer,
+    #[texture(119, dimension = "2d_array")]
+    crown_tiles: Handle<Image>,
     /// ★ THE ROCK RECORD'S BANDS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts (f32 metres
     /// over the ladder radius) and its five bands' rocks (four words), read texel by texel.
     #[texture(115, dimension = "2d_array", sample_type = "float", filterable = false)]
@@ -1446,8 +1451,8 @@ impl LadderFade {
         cell_m: f64,
         table: Buffer,
         arrays: detail::DetailArrays,
-        (lattice, words, air, relief): (
-            Buffer,
+        ((lattice, crowns), words, air, relief): (
+            (Buffer, Buffer),
             detail::LayerWords,
             [Vec4; vd_client::sky::HAZE_VEC4S],
             Buffer,
@@ -1492,6 +1497,8 @@ impl LadderFade {
             material_c,
             material_d,
             material_e,
+            crown_table: crowns,
+            crown_tiles: detail::CROWN_TILES,
             structure_h,
             structure_k,
         }

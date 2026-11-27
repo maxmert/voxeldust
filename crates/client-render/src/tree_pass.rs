@@ -376,6 +376,8 @@ pub(crate) struct TreePassPlugin;
 
 impl Plugin for TreePassPlugin {
     fn build(&self, app: &mut App) {
+        // ★ THE CROWNS' UPLOADS (T2f, `crate::try_trees`): the main world's tiles' rasters and table, written by the render world.
+        app.init_resource::<crate::try_trees::CrownUploads>();
         embedded_asset!(app, "tree_pass.wesl");
         app.add_plugins(ExtractComponentPlugin::<TreeBatch>::default());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -384,6 +386,8 @@ impl Plugin for TreePassPlugin {
         render_app
             .init_resource::<SpecializedMeshPipelines<TreePipeline>>()
             .init_resource::<TreeShared>()
+            .init_resource::<crate::try_trees::RenderCrownUploads>()
+            .add_systems(ExtractSchedule, crate::try_trees::extract_crown_uploads)
             .add_render_command::<AlphaMask3dPrepass, DrawTree>()
             .add_render_command::<AlphaMask3dDeferred, DrawTree>()
             .add_render_command::<Shadow, DrawTree>()
@@ -395,6 +399,7 @@ impl Plugin for TreePassPlugin {
                 Render,
                 (
                     prepare_tree_batches.in_set(RenderSystems::PrepareResources),
+                    crate::try_trees::write_crown_uploads.in_set(RenderSystems::PrepareResources),
                     queue_trees.in_set(RenderSystems::Queue),
                 ),
             );

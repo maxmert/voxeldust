@@ -1203,6 +1203,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (the tiles, the cascades' slices, the switch points, the bark's phase) committed; T2 NEXT (the handover and the canopy term).
     ★ B299 (2026-11-27, "Crown pattern next"): T2a–T2d committed (the canopy word, the crowns' bake, the ground's canopy term,
     the density handover); NEXT the law's own placed crowns splatted into the ground past the trees, then the near/far tone.
+    ★ B300 (2026-11-27, "Commit; trees in window"): T2f committed (the law's own crowns past the meshes); NEXT the trees in the
+    window's default view for the owner's flight; the cost and the near/far tone tuned from it.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

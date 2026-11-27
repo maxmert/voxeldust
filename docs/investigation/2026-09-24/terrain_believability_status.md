@@ -5557,3 +5557,6 @@ T2a–T2d (2026-11-27, B298's T2): the canopy word, the crowns' bake from the pa
 the ground's canopy term past the trees and the density handover — the far forest drawn to the horizon, the trees' hard edge
 at 400 m gone, 7–8 ms of GPU saved at the stands; the sheet `pairs_g30far/t2_sheet.jpg`. Open: the far field's crown pattern,
 the near/far tone, the far fold's node law at the far rungs.
+T2f (2026-11-27, B299): the law's own crowns past the meshes — each tile's crowns rasterised (shells, keep draw, species), a
+view march through them in the ground's fragment (porous crowns, their spheres' light, the sun through them), the far forest
+reading as one forest with the near meshes from 132 m; +6.5 ms GPU at the woodland. The sheet `pairs_g30far/t2f_sheet.jpg`.

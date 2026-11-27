@@ -97,6 +97,27 @@ const MATERIAL_D: Handle<Image> = bevy::asset::uuid_handle!("5a2e8c47-9d1b-4f36-
 /// ★ THE FIFTH (T2a, the forest design §10): the crowns' cover and its broad-leaf share (linear, filtered).
 const MATERIAL_E: Handle<Image> = bevy::asset::uuid_handle!("c4e19a76-3b52-4d8f-a061-7e2d95b3f418");
 
+/// ★ THE CROWNS' TILES (T2f, the forest design §10): each trees' tile's crowns at its 2 m cells — cover, the top crown's
+/// surface over the ground, its tree's own keep draw, its kind — one layer a slot of `try_trees`' ring round the eye.
+pub(crate) const CROWN_TILES: Handle<Image> =
+    bevy::asset::uuid_handle!("e7b2c94d-1a38-4f6e-b5d0-92c4a7f83e15");
+
+/// ★ THE CROWNS' TABLE's buffer (T2f): the eye's chart frame and each slot's tile (`try_trees::crown_table_bytes`), made once
+/// for every ground material and the trees' writer alike.
+pub(crate) fn crown_buffer(device: &RenderDevice) -> Buffer {
+    static BUFFER: std::sync::OnceLock<Buffer> = std::sync::OnceLock::new();
+    BUFFER
+        .get_or_init(|| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some("vd crown table"),
+                size: crate::try_trees::CROWN_TABLE_BYTES,
+                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        })
+        .clone()
+}
+
 /// ★ THE ROCK RECORD'S BANDS' ARRAYS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts in metres
 /// over the ladder radius (f32), and its five bands' rocks packed in four words with the written mark (read texel by texel).
 const STRUCTURE_H: Handle<Image> =
@@ -434,6 +455,13 @@ pub(crate) fn create_detail_atlas(
         let _ = images.insert(&MATERIAL_C, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_D, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_E, array_image(MATERIAL_PAGE, pages));
+        let _ = images.insert(
+            &CROWN_TILES,
+            array_image(
+                crate::try_trees::CROWN_TILE_TEXELS,
+                crate::try_trees::CROWN_SLOTS,
+            ),
+        );
         // ★ The rock record's bands (S4a): exact words, never filtered.
         let _ = images.insert(
             &STRUCTURE_H,

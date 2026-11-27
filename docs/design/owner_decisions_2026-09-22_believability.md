@@ -5655,3 +5655,11 @@ even olive blanket from 132 m, darker than the near meshes (`pairs_g30far/t2_she
 (Recommended)"** — one local commit; THEN THE LAW'S OWN PLACED CROWNS SPLATTED into the ground past the trees (their crowns and
 gaps out to 1–2 km, §4.3), THEN the near and far tones matched.
 
+## B300 — THE LAW'S OWN CROWNS PAST THE MESHES; THE TREES INTO THE WINDOW (2026-11-27)
+
+T2f built: each tile's crowns rasterised on its worker (shells, keep draw, species), a view march through them in the ground's
+fragment (porous crowns by the bake's opacity, their spheres' light, the sun through them), the far forest one forest with the
+near meshes to ~1.5 km, then the canopy's mean (`pairs_g30far/t2f_sheet.jpg`; +6.5 ms GPU at the woodland). The owner:
+**"Commit; trees in window (Recommended)"** — one local commit; THEN THE TREES PART OF THE WINDOW'S DEFAULT VIEW (their folder
+found as the ground's textures are), the owner's own flight through the forests; the cost and the near/far tone tuned from it.
+

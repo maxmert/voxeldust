@@ -223,3 +223,18 @@ the cover they leave; `VD_CANOPY_TERM=0` the control): the woodland 132 m 40.0 �
 canopy 56.4 → 49.1 ms, the savanna on foot 45.6 → 37.3 ms; the closed core from 3 km dark under the haze (a canopy reflects
 ~a fifth of bare soil). OPEN: the crowns' pattern in the far field (the law's placed crowns splatted, §4.3), the tone between
 the meshes (the textures' own occlusion, no canopy's) and the term (the bake's sky light), the far fold's rung consistency.
+
+**T2f — THE LAW'S OWN CROWNS PAST THE MESHES (2026-11-27, B299 "Crown pattern next"):** the tiles out to 1.5 km (MEASURED: a
+256 m tile 250–450 ms for ~1 500 trees on one worker), each tile's crowns rasterised on its worker at the trees' 2 m cells
+(cover; the top crown's surface and its centre, so a crown is a shell between `2·centre − top` and `top`; its tree's keep
+draw in 64ths and its species group), uploaded to a ring of 16 × 16 slots, found by the ground through the face chart's
+local linear map round the eye (`crown_table`: under half a metre off over 2 km). The ground marches the view through the
+shells (16 steps by the march's length, a 4-step refinement), each crown stopping the ray by its kind's baked opacity at the
+point's own draw (the porous grain), shades a hit by its sphere's normal, its species' baked albedo and sky light and the
+leaves' share inside a crown (the bake's overhead E over a sphere's mean cosine), and the sun through porous crowns by a
+short march on the filtered shell; the pattern takes the share of the crown layer its march climbs (grazing rays keep the
+term's mean) and fades to the mean over its reach's last 15 %. A tree still drawn as a mesh is skipped by the same keep
+draw. The bake folded by species group too (fir, pine, beech, oak: the dry oak's brown, sparse crowns had pulled the
+broad-leaf mean to olive). `VD_CROWN_PATTERN=0` the mean alone. COST (GPU): the woodland 132 m 34.0 → 40.5 ms, the savanna
+40 m 40.0 → 44.8 ms. DEFECTS FOUND ON THE WAY: crowns as solid columns (a height field: cured by the shells), a march too
+short for grazing rays (cured by the climbed share), square crown shadows from nearest reads (the sun march filtered).

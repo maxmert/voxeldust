@@ -90,7 +90,7 @@ struct LadderFade {
 }
 
 // The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`).
-const CROWN_VEC4S: u32 = 41u;
+const CROWN_VEC4S: u32 = 121u;
 
 // The air's words (`vd_client::sky::HAZE_VEC4S`) and the steps the haze is integrated in (`vd_client::sky::HAZE_STEPS`).
 const HAZE_VEC4S: u32 = 7u;
@@ -624,6 +624,18 @@ const DETAIL_OWN_TEXELS: f32 = 64.0;
 // ★ (e) THE CANOPY'S WORD (T2a, the forest design §10; `vd_client::substance::pack`'s fifth): the crowns' cover of the texel's
 // ground and its broad-leaf share, linear, filtered between the texels as the colours are.
 @group(constants::MATERIAL_BIND_GROUP) @binding(117) var material_e: texture_2d_array<f32>;
+// ★ THE CROWNS' TABLE AND TILES (T2f, `try_trees::crown_table_bytes`, `crown_raster`): the eye's chart frame and each ring
+// slot's tile; each tile's crowns at its 2 m cells — (cover, the top crown's surface over the ground in 64 m, its tree's keep
+// draw in 64ths over its species group in the low two bits, its crown's centre over the ground in 64 m).
+struct CrownTable {
+    head: vec4<f32>,
+    jac_u: vec4<f32>,
+    jac_v: vec4<f32>,
+    origin: vec4<i32>,
+    slots: array<vec4<i32>, 256>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(118) var<storage, read> crown_table: CrownTable;
+@group(constants::MATERIAL_BIND_GROUP) @binding(119) var crown_tiles: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var structure_h: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(116) var structure_k: texture_2d_array<u32>;
 const MATERIAL_TEXELS: f32 = 18.0;
@@ -947,6 +959,242 @@ fn canopy_term(cw: vec2<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec
         }
     }
     return CanopyLight(albedo, clamp(dot(ambient, luma) / la, 0.0, 1.0), l, n, p_v);
+}
+
+// ★★ THE LAW'S OWN CROWNS PAST THE MESHES (T2f, B299 "Crown pattern next"; the forest design §4.3's crowns splatted): each
+// trees' tile's crowns rasterised on its worker (`try_trees::crown_raster`) and read here through the face chart's local
+// linear map round the eye. A view ray marched down through the crowns' surface finds the first crown or the ground; a crown
+// takes its kind's baked albedo, its own cap's normal and the leaves' share of the light inside a crown (the bake's overhead
+// E against a sphere's mean cosine 2/3), and the sun a march toward it lets through; the ground its own light under the same
+// march. A tree still drawn as a mesh (its own draw under the handover's keep share) is skipped.
+
+// The crown tiles' side in cells (`try_trees::CROWN_TILE_TEXELS`), the ring's side (`CROWN_RING`), the raster's top (m).
+const CROWN_TILE: f32 = 128.0;
+const CROWN_RING_SIDE: i32 = 16;
+const CROWN_TOP: f32 = 64.0;
+// The view march: its steps and its longest reach along the ground (m) — past it a grazing ray meets crowns it is not
+// marched to (the term's mean holds there).
+const CROWN_MARCH_STEPS: u32 = 16u;
+const CROWN_MARCH_M: f32 = 90.0;
+const CROWN_SUN_STEPS: u32 = 6u;
+const CROWN_SUN_M: f32 = 40.0;
+
+// The chart's cells of a drawn-world point `p` (from the eye), from the eye's tile's corner.
+fn crown_uv(p: vec3<f32>) -> vec2<f32> {
+    return crown_table.head.xy + vec2<f32>(dot(crown_table.jac_u.xyz, p), dot(crown_table.jac_v.xyz, p));
+}
+
+// The crowns at chart cells `uv`: (cover, top m, centre m) filtered, the nearest texel's keep draw (64ths) and species group;
+// `held` false where its tile is not here.
+struct CrownTexel {
+    v: vec3<f32>,
+    draw: u32,
+    group: u32,
+    held: bool,
+}
+fn crown_texel(uv: vec2<f32>) -> CrownTexel {
+    let t = floor(uv / CROWN_TILE);
+    let ti = crown_table.origin.y + i32(t.x);
+    let tj = crown_table.origin.z + i32(t.y);
+    let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
+                   + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
+    let s = crown_table.slots[slot];
+    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+        return CrownTexel(vec3<f32>(0.0), 0u, 0u, false);
+    }
+    let cell = uv - t * CROWN_TILE;
+    let v = textureSampleLevel(crown_tiles, detail_sampler, cell / CROWN_TILE, slot, 0.0);
+    let near = textureLoad(crown_tiles, vec2<i32>(clamp(floor(cell), vec2<f32>(0.0), vec2<f32>(CROWN_TILE - 1.0))),
+                           i32(slot), 0);
+    let word = u32(round(near.z * 255.0));
+    return CrownTexel(vec3<f32>(v.x, v.y * CROWN_TOP, v.w * CROWN_TOP), word >> 2u, word & 3u, true);
+}
+
+// The crown shell at `uv` where its tree is not a mesh at the keep share `keep`: (its base, its top, its cover, its group); a
+// cover of nought where none.
+fn crown_shell(uv: vec2<f32>, keep: f32) -> vec4<f32> {
+    let c = crown_texel(uv);
+    if !c.held || c.v.x < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    // The handover: the tree whose own draw stands under the share kept is a mesh (`try_trees::lod_of`, the same 64ths).
+    if (f32(c.draw) + 0.5) / 64.0 < keep {
+        return vec4<f32>(0.0);
+    }
+    let top = c.v.y;
+    let base = max(2.0 * c.v.z - top, 0.0);
+    return vec4<f32>(base, top, c.v.x, f32(c.group));
+}
+
+// [`crown_shell`] at the nearest texel alone (one read: the marches'; the hit's shading reads the filtered shell).
+fn crown_shell_near(uv: vec2<f32>, keep: f32) -> vec4<f32> {
+    let t = floor(uv / CROWN_TILE);
+    let ti = crown_table.origin.y + i32(t.x);
+    let tj = crown_table.origin.z + i32(t.y);
+    let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
+                   + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
+    let s = crown_table.slots[slot];
+    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+        return vec4<f32>(0.0);
+    }
+    let cell = uv - t * CROWN_TILE;
+    let v = textureLoad(crown_tiles, vec2<i32>(clamp(floor(cell), vec2<f32>(0.0), vec2<f32>(CROWN_TILE - 1.0))),
+                        i32(slot), 0);
+    let word = u32(round(v.z * 255.0));
+    if v.x < 0.5 || (f32(word >> 2u) + 0.5) / 64.0 < keep {
+        return vec4<f32>(0.0);
+    }
+    let top = v.y * CROWN_TOP;
+    return vec4<f32>(max(2.0 * v.w * CROWN_TOP - top, 0.0), top, v.x, f32(word & 3u));
+}
+
+// Whether a point at height `h` lies inside a crown's shell `c`.
+fn in_crown(c: vec4<f32>, h: f32) -> bool {
+    return c.z > 0.5 && h >= c.x && h <= c.y;
+}
+
+// Whether the sun reaches a point `h` metres over the ground at chart cells `uv` past the crowns (one) or not.
+fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f32 {
+    let mu_s = dot(up, s);
+    if mu_s <= 0.02 {
+        return 0.0;
+    }
+    let sh = s - up * mu_s;
+    let len = length(sh);
+    if len < 1.0e-4 {
+        return 1.0;
+    }
+    let duv = vec2<f32>(dot(crown_table.jac_u.xyz, sh), dot(crown_table.jac_v.xyz, sh)) / len;
+    // Each crown the ray enters passes the sun by its kind's open share (the bake's: one less its opaque share of the hull).
+    var lit = 1.0;
+    var inside = false;
+    for (var k = 1u; k <= CROWN_SUN_STEPS; k++) {
+        let along = CROWN_SUN_M * f32(k) / f32(CROWN_SUN_STEPS);
+        let ray_h = h + along * mu_s / len;
+        if ray_h > CROWN_TOP {
+            break;
+        }
+        // (The filtered shell: the nearest texel's would draw the crowns' shadows on the ground in 2 m squares.)
+        let c = crown_shell(uv + duv * along, keep);
+        let now = in_crown(c, ray_h);
+        if now && !inside {
+            lit *= 1.0 - clamp(crown_look(2u + u32(c.w + 0.5), vec2<f32>(0.0, 0.0)).w, 0.0, 1.0);
+        }
+        inside = now;
+    }
+    return lit;
+}
+
+struct CrownPattern {
+    light: CanopyLight,
+    // The share the pattern stands for: nought where its tile is not here, else the crown layer its march climbs through
+    // (a grazing ray marched its reach along the ground climbs only part of the crowns' height; the term's mean the rest).
+    held: f32,
+}
+
+// The crowns' height a march must climb through to stand whole (m; the tall canopy's tops).
+const CROWN_LAYER_M: f32 = 30.0;
+
+// A point's own draw in [0, 1) (the porous crowns' stable grain): a hash of its chart cells in quarter cells and its height
+// in half metres.
+fn crown_grain(uv: vec2<f32>, h: f32) -> f32 {
+    let q = vec3<u32>(vec3<i32>(vec3<f32>(floor(uv * 4.0), floor(h * 2.0))));
+    var x = ((q.x * 0x9E3779B1u) ^ (q.y * 0x85EBCA77u)) ^ (q.z * 0xC2B2AE3Du);
+    x = x ^ (x >> 15u);
+    x = x * 0x2C1B3C6Du;
+    x = x ^ (x >> 12u);
+    x = x * 0x297A2D39u;
+    x = x ^ (x >> 15u);
+    return f32(x >> 8u) / 16777216.0;
+}
+
+// The pixel's crowns or ground by the view march: `p` the ground point from the eye, the ground's own light `ground`, `occ`,
+// `lit`, `normal`, `up`, `star`, the share of trees kept as meshes there `keep`, the texel's crowns' cover `cover`.
+fn crown_pattern(p: vec3<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec3<f32>, up: vec3<f32>, star: vec4<f32>,
+                 keep: f32, cover: f32) -> CrownPattern {
+    let v = normalize(-p);
+    let mu_v = clamp(dot(up, v), 0.02, 1.0);
+    let vh = v - up * dot(up, v);
+    let vlen = max(length(vh), 1.0e-4);
+    let uv0 = crown_uv(p);
+    if !crown_texel(uv0).held {
+        return CrownPattern(CanopyLight(ground, occ, lit, normal, 1.0), 0.0);
+    }
+    let duv = vec2<f32>(dot(crown_table.jac_u.xyz, vh), dot(crown_table.jac_v.xyz, vh)) / vlen;
+    // From where the ray stands at the crowns' top (or the march's reach) down to the ground: a crown's shell the first.
+    let start = min(CROWN_TOP * vlen / mu_v, CROWN_MARCH_M);
+    let climbed = clamp(start * mu_v / vlen / CROWN_LAYER_M, 0.0, 1.0);
+    // A step about a cell along the ground, the march's steps at most.
+    let steps = u32(clamp(ceil(start / (1.5 * crown_table.head.w)), 4.0, f32(CROWN_MARCH_STEPS)));
+    var hit = -1.0;
+    var outside = start;
+    // A porous crown passed (its own draw over its kind's opacity) is not hit again until the ray leaves it.
+    var passing = false;
+    for (var k = 0u; k <= steps; k++) {
+        let along = start * (1.0 - f32(k) / f32(steps));
+        let shell = crown_shell_near(uv0 + duv * along, keep);
+        let inside = in_crown(shell, along * mu_v / vlen);
+        if inside && !passing {
+            // Refined between the last point outside and this one inside.
+            var a = outside;
+            var b = along;
+            for (var r = 0u; r < 4u; r++) {
+                let m = 0.5 * (a + b);
+                if in_crown(crown_shell_near(uv0 + duv * m, keep), m * mu_v / vlen) {
+                    b = m;
+                } else {
+                    a = m;
+                }
+            }
+            // ★ THE CROWN'S POROSITY (the bake's opaque share of its hull seen from above, its kind's): the ray stops on its
+            // leaves by its point's own draw, else passes through to what lies behind.
+            let kind = 2u + u32(shell.w + 0.5);
+            let opaque = clamp(crown_look(kind, vec2<f32>(0.0, 0.0)).w, 0.0, 1.0);
+            if crown_grain(uv0 + duv * b, b * mu_v / vlen) < opaque {
+                hit = b;
+                break;
+            }
+            passing = true;
+        } else if !inside {
+            passing = false;
+            outside = along;
+        }
+    }
+    let s = normalize(star.xyz);
+    let sun_up = star.w > 0.5;
+    if hit < 0.0 {
+        // The ground: its own light under the crowns' shade.
+        let sun = select(0.0, crown_sun(uv0, 0.0, up, s, keep), sun_up);
+        let open = pow(1.0 - clamp(cover, 0.0, 0.999), 0.5);
+        return CrownPattern(CanopyLight(ground, occ * open, lit * sun, normal, 1.0), climbed);
+    }
+    let uvh = uv0 + duv * hit;
+    let h = hit * mu_v / vlen;
+    let c = crown_shell(uvh, keep);
+    let kind = 2u + u32(c.w + 0.5);
+    // The crown's own sphere's normal: its top's slope gives the way out from its stem and the sphere's radius; the hit's
+    // height over the centre gives its rise.
+    let tx = crown_shell(uvh + vec2<f32>(1.0, 0.0), keep).y - crown_shell(uvh - vec2<f32>(1.0, 0.0), keep).y;
+    let ty = crown_shell(uvh + vec2<f32>(0.0, 1.0), keep).y - crown_shell(uvh - vec2<f32>(0.0, 1.0), keep).y;
+    var g = 0.5 * (tx * crown_table.jac_u.xyz + ty * crown_table.jac_v.xyz);
+    g = g - up * dot(up, g);
+    let top_n = normalize(up - g);
+    let centre = 0.5 * (c.x + c.y);
+    let rise_top = max(dot(top_n, up), 0.1);
+    let radius = max((c.y - centre) / rise_top, 0.5);
+    let rise = clamp((h - centre) / radius, -1.0, 1.0);
+    var out = -g;
+    if length(out) < 1.0e-4 {
+        out = vh / vlen;
+    }
+    let n = normalize(up * rise + normalize(out) * sqrt(max(1.0 - rise * rise, 0.0)));
+    let gv = crown_grid(degrees(acos(mu_v)));
+    let look = crown_look(kind, gv);
+    let sky = crown_sky(kind, gv);
+    // The leaves' own share of the light inside a crown: the bake's overhead E over a sphere's mean cosine seen from above.
+    let leaf = crown_e(kind, 0u, 0u, false) / (2.0 / 3.0);
+    let sun = select(0.0, crown_sun(uvh, h, up, s, keep), sun_up);
+    return CrownPattern(CanopyLight(look.rgb, sky, clamp(leaf, 0.0, 1.0) * sun, n, 0.0), climbed);
 }
 
 // ★ THE CANOPY AT A PIXEL (T2a): the crowns' cover and its broad-leaf share, filtered (nought where the slot holds no words).
@@ -2621,8 +2869,23 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         if dropped > 0.0 {
             let star_row = table.rows[2u * table.clock.w + 2u];
             let cover = 1.0 - pow(1.0 - clamp(shade.canopy.x, 0.0, 0.999), dropped);
-            let t = canopy_term(vec2<f32>(cover, shade.canopy.y), shade.paint, shade.occlusion, shade.lit, shade.normal,
+            var t = canopy_term(vec2<f32>(cover, shade.canopy.y), shade.paint, shade.occlusion, shade.lit, shade.normal,
                                 radial, normalize(-in.world_position.xyz), star_row);
+            // ★ THE LAW'S OWN CROWNS (T2f) inside the pattern's reach (the table's head z), fading to the mean over its
+            // last 15 % and wherever a tile is not here yet (`VD_CROWN_PATTERN=0`: the mean alone).
+            let d = length(in.world_position.xyz);
+            let reach = crown_table.head.z;
+            let near = 1.0 - smoothstep(0.85 * reach, reach, d);
+            if near > 0.0 && fade.crowns[0].w < 0.5 {
+                let cp = crown_pattern(in.world_position.xyz, shade.paint, shade.occlusion, shade.lit, shade.normal, radial,
+                                       star_row, 1.0 - dropped, shade.canopy.x);
+                let wp = near * cp.held;
+                t.paint = mix(t.paint, cp.light.paint, wp);
+                t.occlusion = mix(t.occlusion, cp.light.occlusion, wp);
+                t.lit = mix(t.lit, cp.light.lit, wp);
+                t.normal = normalize(mix(t.normal, cp.light.normal, wp));
+                t.ground_seen = mix(t.ground_seen, cp.light.ground_seen, wp);
+            }
             shade.paint = t.paint;
             shade.occlusion = t.occlusion;
             shade.lit = t.lit;
