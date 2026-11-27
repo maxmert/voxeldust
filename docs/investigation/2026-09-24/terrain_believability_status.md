@@ -5450,4 +5450,91 @@ THE THREE STANDS FROM 30 m (`pairs_g30far/trees_low_sheet.jpg`, `client-b289`, p
 spruce–fir–beech stand a closed canopy; the pine plateau tall straight stems with snags; the holm oak coast thin, nearly leafless
 poles (the dry oak scaled from 6–9 m to the law's height) over the bare soil its low green share leaves — B290: kept for now, a
 better evergreen oak a later look (REGISTERED).
+THE FOREST'S EDGE (the owner, 2026-11-26: "is the distribution believable? So we don't have a strait line where forest or
+vegetation starts? It should be very natural. We also will add more plants, rocks later"): TODAY each tree draws its stand from
+the four 8 km nodes round it by their bilinear weights, a node with no stand counting as none — so a forest thins linearly over
+~8 km in the nodes' squares, and the ground's floor is laid out by the same nodes (`crate::ecotone::Mode::Placed`, today's
+plants): no hard line, but no edge that follows the ground's height, slope or water either (B233). THE CURE BUILT (client-b291,
+behind the ground's own switch): `vd_client::ecotone::FOREST_CHANCE` — the per-cell law's (B241) share of the outcomes in which a
+cell is a forest, one more slot of each node's table — and `Field::forest_at`, read at a tree's own point between the 16 m (else
+128 m) cells' interpolated fields; `vd_terrain::forest::Edge::Cells` — the point's chance the stands' own stems (the mean over the
+nodes that hold one) times the cell's forest chance (a test: half-way to a forestless node, the nodes give half the stems, the
+cells the whole stand where the cell is forest, none where not). The trees take the cells exactly when the ground's plants do
+(`VD_BENCH_ECOTONE=sharp|spread`), so the floor and the trees are one field; later plants and rocks read the same field.
+Renders at two edge stands by the nodes and by the cells (`b291_run.sh`).
+THE EDGES RENDERED (B291–B292; poses in the far south's polar day, `home-planet-daylight` noted): at a spruce treeline (72.9° S,
+`pairs_g30far/edge_sheet.jpg`) the nodes draw an even carpet; the cells (`VD_BENCH_ECOTONE=spread`, its floor) draw forest
+patches on the hollows and slopes with meadow between and the litter under the trees — the owner: "I like both … patchy goes into
+a very concentrated forest". THEN MEASURED: inside the mixed beech stand the cells open the closed forest onto a grassy slope
+(`interior_stand_beech_8362028.png`); `spread-today-alpha` (today's extent) draws the carpet again — the patches are the soil's
+water, not the height; the ecotone bench's `planet` mode: BIOME1's α by each node's bucket moves 11.6 % of the soil-mantled land,
+the broad-leaved forest 17.0 → 6.4 % (conifer 0.76 → 0.38 %); its listed forest CORES near a margin (`STAND Core`, the row's
+height over the radius) read as open woodland under the cells at 75° S (`core_sheet.jpg`), and on that flat lowland the cells'
+mosaic shows the 16 m grid (straight bands and right angles: the soil plane's 16 m cells — the hillslope law's depth and the
+single-flow channels' river share — bilinear between cells and sharpened by the threshold; a B233 defect). B292: a canopy-cover
+law researched at source first (`docs/investigation/2026-11-26/canopy_cover_sources.md`, an agent), benched against these views.
+T1a — THE TREES' OWN BATCHED PASS BUILT (`crate::tree_pass`, `tree_pass.wesl`, under `VD_TREE_PASS=1`): one instanced draw per
+mesh part of a variant's level (the instances a second vertex buffer stepped per instance, the placement against the eye a
+uniform with last frame's), as Bevy 0.20's non-mesh phase items into the view's depth prepass (the cutout's discard and the
+motion), the G-buffer (depth EQUAL, no discard: the ground's measured +9.4 ms lesson) and every directional cascade; lit by the
+ground's deferred light. FIRST LOOK (`treepass_first.png`, the treeline at 150 m): the same trees, patches and shadows as the
+try's entities; two cures on the way — last frame's clip place by the UNJITTERED matrix (the ground's rule), the textures at the
+view's mip bias (the reconstruction's sharper level); one startup panic cured (the extraction plug-in requires the sync component
+itself). OPEN: wgpu warns the position lacks `@invariant` (the source has it; the WESL path drops it) — no speckle seen; the cost
+not yet measured; no culling (every batch in every cascade); the try's 1 km reach still a round edge.
+T1a's COST (the mixed beech stand 30 m over its ground, 400 m of trees, unpaced, the GPU clocked; `cost_t1a…f.sh`): no trees
+26 ms of GPU; the try's entities 75–78; the batched pass first 110 (no culling: every batch in every view and cascade) → 89
+(per 128 m tile, frustum-culled for every view and cascade; the foliage ONCE in the G-buffer with its discard — depth first,
+`VD_TREE_DEPTH_FIRST=1`, did not pay: its prepass alone 77 ms; one placement a frame, the looks' groups shared, the phases by
+difference) → 81 (tiles by the level: 16 / 32 / 64 / 128 m). Split: its view's trees ~14 ms, its shadows ~41 (without them
+40 ms); anisotropy 1 or 8 no change. The reading (`T1a: the trees' batches in each view`): the main view 874 of 3 093
+batches, the cascades 698 / 1 978 / 3 069 / 3 093 — the outer cascades hold the whole reach, as the engine's own casters do.
+OPEN (registered): each tree only in the cascades its shadow can reach (its bound swept along the star's direction against
+each cascade's slice), a coarser level for the far cascades, the CPU step (~150 ms against the entities' ~110 with 3 093
+batches: the extraction and the frustum tests each frame) — T1b, after the canopy law's bench (B292).
+THE CANOPY LAW BENCHED (B292–B294): step 1 — `vd_terrain::substance::ecotone::root_zone_mm` (Wang-Erlandsson et al. 2016: the
+dry season's largest deficit, Gumbel at the kinds' NAMED return periods 2 / 20 / 60 yr; a test) — the ecotone bench's planet
+census: the forest 17.8 % today → 6.7 % on the regolith's water → 9.7 % with the trees on their root zone. Step 2 — the client's
+`VD_BENCH_ECOTONE=canopy` (`vd_client::ecotone::Mode::Canopy`): each place's share Cai's green share at its own air under its rain
+plus the run-on of Quinn's multiple-flow upslope area (`runon_cells`, a 64-cell halo), times the years its air lets a tree stand;
+a stand on every node the air allows (`Field::water_stand`; the first form gated the stand on the root zone's α and left 94 % of
+the nodes round a treeline without one — the forest ended along the node grid); the trees re-tiled at each point's share
+(`ln(1 − c)/ln(1 − c̄)`, `forest::tree_at` no longer clamps a share past one); the ground's litter under the same share.
+RESULT (`canopy_sheet.jpg`, `eco_canopy/canopy_vs_today.jpg`): a flat 0.82–0.85 at the treeline, a wet grassland and the beech
+stand (the share at its light limit; the run-on changes nothing there) — closed forest on 51.3 % of the land, open woodland
+48.3 %, open land 0.43 %: Cai's share is the WHOLE green cover. B294: Walter's two layers researched (an agent,
+`docs/investigation/2026-11-26/two_layer_sources.md`), then benched. The bench's costs: a high view's canopy texels build a
+run-on plane per tile (a 3 km view ~15 min to settle) — a bench's price, not the game's.
+WALTER'S TWO LAYERS BENCHED (B294; the study `docs/investigation/2026-11-26/two_layer_sources.md`, an agent): the laws in
+`vd_terrain` — `substance::fapar_parts` (Cai's green with its water limit W and light limit L), `ecotone::green_parts_at`,
+`ecotone::deep_share` (the two-bucket cascade: the topsoil `0.15·min(z, 0.61 m)` — Jackson 1996's grass profile, NAMED — fills
+first, its excess feeds the deep layer `S_R − W₁`, the year stepped till it repeats; `φ₂ = E₂/(E₁ + E₂)`), `ecotone::tree_share`
+(`max(φ₂, (W − L)/(W − G·L))`: Walter's water term and the light's surplus, continuous); a test. THE PLANET (the ecotone bench's
+census, `forest_t0/eco_walter/walter_vs_today.jpg`): W/L under 1 on 60.9 % of the land, 1–1.8 on 27.3 %, over 1.8 on 11.8 %; the
+trees' canopy closed (≥ 0.68) 14.5 % (today's forest 17.8 %; B293's whole-green reading 51.3 %), open woodland 47.3 %, open
+38.2 %, the mean 0.278 — closed forest on the wet coasts, the islands and the eastern range, thinning inland into woodland,
+savanna and open interiors, no line. The client's canopy mode (client-b294) now reads Walter's split at each place (its topsoil
+from the 16 m capacity plane, its run-on, the node's root zone; the cascade cached by node, topsoil, water and air) and each
+node's stand at its own tree canopy; renders at the six poses (`b294b_run.sh`).
+THE TWO-LAYER RENDERS AND THE SEED SHADOWS (B294–B295): Walter's split at the six poses (`walter_sheet.jpg`): the treeline,
+the lowland core and the WETTEST grassland closed (0.70–0.85: they lie in the light-limited 12 % — the grassland was chosen by
+its highest α, the wrong pick for a grassland), a savanna at 62.9° S (the bench's `STAND Savanna`, canopy 0.161) sparse low
+trees at an EVEN density (0.161 at every point: on flat land neither the topsoil nor the run-on changes). No node passed the
+bench's "margin" rule (a node at 0.3–0.5 between a closed and an open neighbour): between 8 km nodes the canopy changes gently,
+the thickening a gradient over tens of km. B295: the clumping study (`docs/investigation/2026-11-26/clumping_sources.md`, an
+agent: Bullock et al. 2017's kernels by dispersal mode read at source) — BUILT in `vd_terrain::forest`: `seed_shadow_sigma_m`
+(wind-dispersed conifers `0.67·H`, beech 9.59 m, holm oak 4.19 m, NAMED; over √(2 ln 2)), `canopy_parent` (each canopy tree by
+its own draw, index 7, at the canopy trees' density there), `trees_in`'s `clump` (two passes: the parents over the rectangle and
+a margin of three of the widest shadows, bucketed by 16 cells; each tree's share times `Σ k_σ(d)/(κ·0.98889)`, cut at 3σ — mean
+one by Campbell's theorem; tests: the count kept within a quarter, the same trees across a split), `cluster_intensity` (the same
+field on a parents' level, a test of its mean). A fault cured on the way: the try's search square took a face's edge as 2·R·π/2,
+so it searched half its reach. Renders: the savanna without and with the clumping, the closed core with it (`b295_run.sh`).
+THE CANOPY ADOPTED (B296–B297): the young trees round their parents (`forest::tree_layered`: the canopy and the trees beneath on
+one draw; `trees_in`'s three passes); the close views (`clump_close_sheet.jpg`) — groups and glades; ADOPTED as the default:
+`vd_client::ecotone::canopy_on` (Walter's two layers for the plants, the floor and the trees' share beside the rock's placing of
+B256; `VD_CANOPY=0` the control), the trees clumped by default (`VD_TREE_CLUMP=0`). THE COST MEASURED (no trees, unpaced, the
+settle time / the GPU frame): the beech stand at 30 m 107 s / 25.4 ms with `VD_CANOPY=0`; the canopy as first built 322 s /
+26.6 ms; with Cai's green cached by node, air and water and the run-on on the 16 m ground alone 256 s; with each node's open
+form in place of the years'-spread tables 216 s / 24.9 ms; the lowland core from 3 km 102 s against 176 s. The frame unchanged,
+THE SETTLE TIME ~2× — OWED (next): fewer samples a texel on the far rungs (they fold the mean), the 16 m run-on planes' cost.
 

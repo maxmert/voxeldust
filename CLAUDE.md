@@ -1176,6 +1176,28 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     the Coast pack's dry oak by an oak's own laws; one local commit.
     ★ B290 (2026-11-26, "Keep the dry oak for now" / "Commit now"): HOLM OAK BY LAW (LPJ-GUESS's Que_ile, 38.4 % of the stands)
     DRAWN WITH THE COAST PACK'S DRY OAK for now (thin poles from 30 m; a better evergreen oak a later look); one local commit.
+    ★ B291 (2026-11-26, "is the distribution believable? … It should be very natural" → "I like both … some can be patchy, some
+    don't. But the one that don't can't start immediately from the line. So patchy goes into a very concentrated forest"): THE
+    FOREST'S EDGE BY EACH CELL'S OWN LAW (B241's field, the ground and the trees one field; later plants and rocks on it); both
+    densities in their places; a closed forest never begins at a line — patches at the margin thicken into it.
+    ★ B292 (2026-11-26, "Research a canopy-cover law"): the per-cell law thins the forests to a third (17.8 → 6.7 % of the land), gives
+    open woodland near margins and the 16 m grid on flat land — A CANOPY-COVER LAW (tree cover from rain and soil water, open land
+    → savanna → closed canopy, and its edges) RESEARCHED AT SOURCE FIRST, then benched against the same views; nothing default.
+    ★ B293 (2026-11-26, "Trees where water allows"): the canopy study's combination benched — each place's canopy share (Cai's green
+    share at its own air, its rain and the water it gathers), trees in grassland at that share (no fire: stated), the points re-tiled
+    at each place's share; the trees' root zone (Wang-Erlandsson 2016) 6.7 → 9.7 % forest; renders at edge, core, grassland.
+    ★ B294 (2026-11-26, "Split water trees/grass"): B293's canopy law read Cai's whole green share as crowns — closed forest on 51 %
+    of the land, open land 0.4 % — WALTER'S TWO LAYERS researched and benched: the grasses the topsoil's water, the trees the
+    deeper root zone (Jackson's profiles), each layer's cover from its own water.
+    ★ B295 (2026-11-26, "Add seed-dispersal clumping"): Walter's two layers give closed forest 14.5 % / woodland 47 % / open 38 % of the
+    land with no line, but an even density on flat land — THE TREES CLUMP BY THEIR SEED SHADOWS (a Thomas cluster process, Clark et
+    al. 1999), the mean density kept; researched for its constants, benched as a switch, renders before/after.
+    ★ B296 (2026-11-26, "Young trees round parents"): the seed shadows clump mildly (wind-seeded conifers), strongly (beech, oak), the
+    closed forests even — THE UNDERSTOREY AND SAPLINGS GATHERED ROUND THE CANOPY TREES by the juveniles' measured clustering
+    (Wiegand 2007, Barot 1999), the density kept; benched with renders.
+    ★ B297 (2026-11-27, "Adopt and commit"): WALTER'S TWO LAYERS THE DEFAULT for the plants, the floor and the trees' share
+    (`vd_client::ecotone::canopy_on`, the rock's placing of B256 kept; `VD_CANOPY=0` the control), the seed shadows and the young
+    trees round their parents the default (`VD_TREE_CLUMP=0`); one local commit; then T1's drawing.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

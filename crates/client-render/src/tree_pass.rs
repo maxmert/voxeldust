@@ -1,0 +1,914 @@
+//! ★ THE TREES' OWN BATCHED PASS (T1a; `docs/investigation/2026-11-25/forest_by_law_design.md` §9; the owner's Q5 "our own
+//! batched pass", B286, and "Good, build the drawing", B287).
+//!
+//! A [`TreeBatch`] is ONE mesh part of one variant's level of detail in one tile with every tree that draws it as an instance
+//! (its foot in the batch's frame, its scale, its turn), and the batch's frame placed against the eye each frame (the floating
+//! origin, as every ground piece; the frame's placement written ONCE a frame for all its batches). The batches join the
+//! engine's OWN passes as phase items with this module's pipelines and ONE instanced draw each (Bevy 0.20's
+//! `BinnedRenderPhaseType::NonMesh`, `examples/shader_advanced/custom_phase_item.rs`), culled by each view's and each
+//! cascade's frustum, the phases changed by difference:
+//! - the G-buffer (`Opaque3dDeferred` for the bark, `AlphaMask3dDeferred` for the foliage with its discard) — the foliage
+//!   DEPTH FIRST only under `VD_TREE_DEPTH_FIRST=1` (`AlphaMask3dPrepass`, then the G-buffer at EQUAL depth: measured not to
+//!   pay, [`depth_first`]);
+//! - every directional shadow cascade (`Shadow`): the depth with the cutout.
+//!
+//! So the trees are lit by the ground's deferred light. Under `VD_TREE_PASS=1` (`crate::try_trees`); the try's entities stay
+//! the default until the look and the cost are judged. MEASURED at the mixed beech stand 30 m over its ground (GPU, unpaced,
+//! 2026-11-26): no trees 26 ms; the entities 75–78; this pass 81 (its view's trees ~14, its shadows ~41: the outer cascades hold
+//! every batch of the 400 m reach — 698 / 1 978 / 3 069 / 3 093 of 3 093). No forward path (`VD_DEFERRED=0` draws no trees
+//! through this pass).
+
+use std::sync::Arc;
+
+use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
+use bevy::core_pipeline::deferred::{
+    AlphaMask3dDeferred, DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT,
+    Opaque3dDeferred,
+};
+use bevy::core_pipeline::prepass::{
+    AlphaMask3dPrepass, DeferredPrepass, MOTION_VECTOR_PREPASS_FORMAT, MotionVectorPrepass,
+    OpaqueNoLightmap3dBatchSetKey, OpaqueNoLightmap3dBinKey,
+};
+use bevy::ecs::query::QueryItem;
+use bevy::ecs::system::SystemParamItem;
+use bevy::ecs::system::lifetimeless::{Read, SRes};
+use bevy::mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout};
+use bevy::pbr::{
+    LightEntity, PrepassPipeline, SetPrepassViewBindGroup, SetPrepassViewEmptyBindGroup, Shadow,
+    ShadowBatchSetKey, ShadowBinKey,
+};
+use bevy::prelude::*;
+use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
+use bevy::render::mesh::allocator::{MeshAllocator, MeshSlabs};
+use bevy::render::mesh::{RenderMesh, RenderMeshBufferInfo};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_phase::{
+    AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
+    RenderCommand, RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewBinnedRenderPhases,
+};
+use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
+use bevy::render::render_resource::{
+    AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
+    Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, ColorTargetState, ColorWrites,
+    CompareFunction, DepthBiasState, DepthStencilState, Face, FilterMode, FragmentState,
+    MultisampleState, PipelineCache, PrimitiveState, RenderPipelineDescriptor, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderStages, SpecializedMeshPipeline,
+    SpecializedMeshPipelineError, SpecializedMeshPipelines, StencilState, TextureSampleType,
+    VertexAttribute, VertexFormat, VertexState, VertexStepMode,
+};
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use bevy::render::sync_world::MainEntity;
+use bevy::render::texture::GpuImage;
+use bevy::render::view::{ExtractedView, RetainedViewEntity};
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::shader::Shader;
+
+/// The switch: the trees through this pass (`1`), else the try's entities.
+pub(crate) const TREE_PASS_ENV: &str = "VD_TREE_PASS";
+
+/// ★ DEPTH FIRST (`VD_TREE_DEPTH_FIRST=1`): the foliage's cutout in the depth prepass, then the G-buffer at EQUAL depth. MEASURED
+/// at the mixed beech stand 30 m over the ground (2026-11-26): its prepass alone 77 ms of GPU against the entities' whole 68 ms
+/// — a second geometry pass does not pay for the foliage, so the default draws it ONCE, its discard in the G-buffer, as the
+/// engine's own alpha-masked materials do.
+fn depth_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_TREE_DEPTH_FIRST").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// Whether the trees are drawn by this pass ([`TREE_PASS_ENV`]).
+pub(crate) fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var(TREE_PASS_ENV).is_ok_and(|v| v.trim() == "1"))
+}
+
+/// One tree of a batch: its foot in the batch's frame and its scale (`w`), its turn (a unit quaternion, x y z w).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TreeInstance {
+    pub(crate) foot_scale: [f32; 4],
+    pub(crate) turn: [f32; 4],
+}
+
+/// A batch's look: the part's textures (the glTF's base colour, normal map, and the repacked occlusion–roughness–metallic
+/// map), whether its alpha cuts out (the leaves and the needles), whether both faces show.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TreeLook {
+    pub(crate) base: Handle<Image>,
+    pub(crate) normal: Option<Handle<Image>>,
+    pub(crate) orm: Option<Handle<Image>>,
+    pub(crate) cutout: bool,
+    pub(crate) double_sided: bool,
+}
+
+/// ★ A BATCH: one mesh part, its look, its trees, and its frame against the eye this frame.
+/// (Its render-world twin is synced by the extraction plug-in, which requires the sync component itself.)
+#[derive(Component, Clone)]
+pub(crate) struct TreeBatch {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) look: TreeLook,
+    pub(crate) instances: Arc<[TreeInstance]>,
+    /// The frame's origin against the eye (metres) and its rotation, the same for every batch of the frame `frame`.
+    pub(crate) origin: Vec3,
+    pub(crate) facing: Quat,
+    pub(crate) frame: u64,
+    /// The batch's bound in its own frame (every tree's foot ± its mesh's reach at its scale): the views' culling.
+    pub(crate) bounds: (Vec3, Vec3),
+}
+
+/// The render world's copy of a batch.
+#[derive(Component, Clone)]
+pub(crate) struct ExtractedTreeBatch {
+    mesh: AssetId<Mesh>,
+    base: AssetId<Image>,
+    normal: Option<AssetId<Image>>,
+    orm: Option<AssetId<Image>>,
+    cutout: bool,
+    double_sided: bool,
+    instances: Arc<[TreeInstance]>,
+    origin: Vec3,
+    facing: Quat,
+    frame: u64,
+    bounds: (Vec3, Vec3),
+}
+
+impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
+    type Target = ExtractedTreeBatch;
+}
+
+impl ExtractComponent<RenderApp> for TreeBatch {
+    type QueryData = &'static TreeBatch;
+    type QueryFilter = ();
+    type Out = ExtractedTreeBatch;
+
+    fn extract_component(batch: QueryItem<'_, '_, Self::QueryData>) -> Option<ExtractedTreeBatch> {
+        Some(ExtractedTreeBatch {
+            mesh: batch.mesh.id(),
+            base: batch.look.base.id(),
+            normal: batch.look.normal.as_ref().map(Handle::id),
+            orm: batch.look.orm.as_ref().map(Handle::id),
+            cutout: batch.look.cutout,
+            double_sided: batch.look.double_sided,
+            instances: Arc::clone(&batch.instances),
+            origin: batch.origin,
+            facing: batch.facing,
+            frame: batch.frame,
+            bounds: batch.bounds,
+        })
+    }
+}
+
+/// A batch's GPU state: its instances (its frame's placement and its look's group are shared, [`TreeShared`]).
+#[derive(Component)]
+pub(crate) struct TreeBatchGpu {
+    instances: Buffer,
+    count: u32,
+    /// The instances' slice the buffer holds (its identity: a new slice, a new buffer).
+    held: Arc<[TreeInstance]>,
+}
+
+/// The look's key: its three textures.
+type LookKey = (
+    AssetId<Image>,
+    Option<AssetId<Image>>,
+    Option<AssetId<Image>>,
+);
+
+/// ★ WHAT THE BATCHES SHARE: each frame's placement (written ONCE a frame, last frame's kept for the motion) and each look's
+/// bind group (made once its textures are on the GPU).
+#[derive(Resource, Default)]
+pub(crate) struct TreeShared {
+    frames: std::collections::BTreeMap<u64, (Buffer, BindGroup, (Vec3, Quat))>,
+    looks: std::collections::HashMap<LookKey, BindGroup>,
+}
+
+fn look_key(b: &ExtractedTreeBatch) -> LookKey {
+    (b.base, b.normal, b.orm)
+}
+
+/// The pass's pipelines' shared parts.
+#[derive(Resource)]
+pub(crate) struct TreePipeline {
+    view_motion: BindGroupLayoutDescriptor,
+    view_still: BindGroupLayoutDescriptor,
+    empty: BindGroupLayoutDescriptor,
+    batch_layout: BindGroupLayoutDescriptor,
+    look_layout: BindGroupLayoutDescriptor,
+    shader: Handle<Shader>,
+    sampler: Sampler,
+    /// Whether the device clips no depth itself (the directional cascades' unclipped depth).
+    depth_clip_control: bool,
+}
+
+/// Which of the engine's passes a pipeline draws in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum TreePassKind {
+    /// The view's depth prepass: depth, the motion, the cutout.
+    Depth,
+    /// The G-buffer: the surface words where the depth pass's depth is EQUAL (the cutout's second pass).
+    Gbuffer,
+    /// The G-buffer with its own depth (the opaque bark: no cutout, so no depth-first pass is worth its vertices).
+    GbufferDirect,
+    /// A directional shadow cascade: depth and the cutout.
+    Shadow,
+}
+
+/// A pipeline's key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct TreeKey {
+    kind: TreePassKind,
+    motion: bool,
+    cutout: bool,
+    double_sided: bool,
+    normal_map: bool,
+    orm: bool,
+    unclipped: bool,
+}
+
+/// The placement uniform's size: four `vec4<f32>`.
+const PLACEMENT_BYTES: u64 = 64;
+
+impl SpecializedMeshPipeline for TreePipeline {
+    type Key = TreeKey;
+
+    fn specialize(
+        &self,
+        key: TreeKey,
+        layout: &MeshVertexBufferLayoutRef,
+    ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
+        let mut defs: Vec<bevy::shader::ShaderDefVal> = Vec::new();
+        let mut attributes = vec![
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+        ];
+        if layout.0.contains(Mesh::ATTRIBUTE_TANGENT) {
+            attributes.push(Mesh::ATTRIBUTE_TANGENT.at_shader_location(3));
+            defs.push("TANGENTS".into());
+            if key.normal_map {
+                defs.push("NORMAL_MAP".into());
+            }
+        }
+        let vertex = layout.0.get_layout(&attributes)?;
+        let instance = VertexBufferLayout {
+            array_stride: std::mem::size_of::<TreeInstance>() as u64,
+            step_mode: VertexStepMode::Instance,
+            attributes: vec![
+                VertexAttribute {
+                    format: VertexFormat::Float32x4,
+                    offset: 0,
+                    shader_location: 5,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Float32x4,
+                    offset: 16,
+                    shader_location: 6,
+                },
+            ],
+        };
+        if key.motion {
+            defs.push("MOTION".into());
+        }
+        if key.cutout {
+            defs.push("CUTOUT".into());
+        }
+        if key.double_sided {
+            defs.push("DOUBLE_SIDED".into());
+        }
+        if key.orm {
+            defs.push("ORM".into());
+        }
+        let motion_target = || ColorTargetState {
+            format: MOTION_VECTOR_PREPASS_FORMAT,
+            blend: None,
+            write_mask: ColorWrites::ALL,
+        };
+        let plain = |format| ColorTargetState {
+            format,
+            blend: None,
+            write_mask: ColorWrites::ALL,
+        };
+        // The targets match each pass's attachments exactly: the depth prepass's [normal, motion, −, −] (none at all when
+        // no attachment is held), the G-buffer's [normal, motion, deferred, lighting pass], the cascade's none.
+        let (targets, write, compare) = match key.kind {
+            TreePassKind::Depth => {
+                defs.push("DEPTH_PASS".into());
+                let targets = if key.motion {
+                    vec![None, Some(motion_target()), None, None]
+                } else {
+                    Vec::new()
+                };
+                (targets, true, CompareFunction::GreaterEqual)
+            }
+            TreePassKind::Gbuffer | TreePassKind::GbufferDirect => {
+                defs.push("GBUFFER_PASS".into());
+                let direct = key.kind == TreePassKind::GbufferDirect;
+                if direct {
+                    defs.push("DIRECT".into());
+                }
+                (
+                    vec![
+                        None,
+                        key.motion.then(motion_target),
+                        Some(plain(DEFERRED_PREPASS_FORMAT)),
+                        Some(plain(DEFERRED_LIGHTING_PASS_ID_FORMAT)),
+                    ],
+                    direct,
+                    if direct {
+                        CompareFunction::GreaterEqual
+                    } else {
+                        CompareFunction::Equal
+                    },
+                )
+            }
+            TreePassKind::Shadow => {
+                defs.push("DEPTH_PASS".into());
+                (Vec::new(), true, CompareFunction::GreaterEqual)
+            }
+        };
+        let fragment_needed = !targets.is_empty() || key.cutout;
+        // (A cascade's or the depth prepass's cutout needs its fragment; the G-buffer always has one.)
+        Ok(RenderPipelineDescriptor {
+            label: Some(format!("vd_tree_pass_{:?}", key.kind).into()),
+            layout: vec![
+                if key.motion {
+                    self.view_motion.clone()
+                } else {
+                    self.view_still.clone()
+                },
+                self.empty.clone(),
+                self.batch_layout.clone(),
+                self.look_layout.clone(),
+            ],
+            vertex: VertexState {
+                shader: self.shader.clone(),
+                shader_defs: defs.clone(),
+                entry_point: Some("vertex".into()),
+                buffers: vec![vertex, instance],
+                constants: Default::default(),
+            },
+            fragment: fragment_needed.then(|| FragmentState {
+                shader: self.shader.clone(),
+                shader_defs: defs.clone(),
+                entry_point: Some("fragment".into()),
+                targets,
+                ..default()
+            }),
+            primitive: PrimitiveState {
+                cull_mode: (!key.double_sided).then_some(Face::Back),
+                unclipped_depth: key.unclipped,
+                ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: CORE_3D_DEPTH_FORMAT,
+                depth_write_enabled: Some(write),
+                depth_compare: Some(compare),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState::default(),
+            ..default()
+        })
+    }
+}
+
+/// The plug-in: the batches' extraction, the pipelines, the draws in the five phases.
+pub(crate) struct TreePassPlugin;
+
+impl Plugin for TreePassPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "tree_pass.wesl");
+        app.add_plugins(ExtractComponentPlugin::<TreeBatch>::default());
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .init_resource::<SpecializedMeshPipelines<TreePipeline>>()
+            .init_resource::<TreeShared>()
+            .add_render_command::<AlphaMask3dPrepass, DrawTree>()
+            .add_render_command::<Opaque3dDeferred, DrawTree>()
+            .add_render_command::<AlphaMask3dDeferred, DrawTree>()
+            .add_render_command::<Shadow, DrawTree>()
+            .add_systems(
+                RenderStartup,
+                init_tree_pipeline.after(bevy::pbr::init_prepass_pipeline),
+            )
+            .add_systems(
+                Render,
+                (
+                    prepare_tree_batches.in_set(RenderSystems::PrepareResources),
+                    queue_trees.in_set(RenderSystems::Queue),
+                ),
+            );
+    }
+}
+
+fn init_tree_pipeline(
+    mut commands: Commands,
+    prepass: Res<PrepassPipeline>,
+    device: Res<RenderDevice>,
+    assets: Res<AssetServer>,
+) {
+    let batch_layout = BindGroupLayoutDescriptor::new(
+        "vd_tree_batch_layout",
+        &BindGroupLayoutEntries::single(
+            ShaderStages::VERTEX,
+            uniform_buffer_sized(false, std::num::NonZeroU64::new(PLACEMENT_BYTES)),
+        ),
+    );
+    let look_layout = BindGroupLayoutDescriptor::new(
+        "vd_tree_look_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
+    let sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("vd_tree_sampler"),
+        address_mode_u: AddressMode::Repeat,
+        address_mode_v: AddressMode::Repeat,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: bevy::render::render_resource::MipmapFilterMode::Linear,
+        // The engine's own glTF sampler takes none; `VD_TREE_ANISO` a measurement's switch (1, 2, 4, 8, 16).
+        anisotropy_clamp: crate::terrain::env_or("VD_TREE_ANISO", 1u16),
+        ..default()
+    });
+    commands.insert_resource(TreePipeline {
+        view_motion: prepass.view_layout_motion_vectors.clone(),
+        view_still: prepass.view_layout_no_motion_vectors.clone(),
+        empty: prepass.empty_layout.clone(),
+        batch_layout,
+        look_layout,
+        shader: load_embedded_asset!(assets.as_ref(), "tree_pass.wesl"),
+        sampler,
+        depth_clip_control: device
+            .features()
+            .contains(bevy::render::render_resource::WgpuFeatures::DEPTH_CLIP_CONTROL),
+    });
+}
+
+/// Words as the GPU reads them (little-endian on every target the game ships).
+fn le_bytes(words: &[f32]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+}
+
+/// The instances' vertex buffer: each tree's eight words.
+fn instance_bytes(instances: &[TreeInstance]) -> Vec<u8> {
+    let words: Vec<f32> = instances
+        .iter()
+        .flat_map(|t| t.foot_scale.into_iter().chain(t.turn))
+        .collect();
+    le_bytes(&words)
+}
+
+/// The placement uniform's words: this frame's origin and facing, last frame's.
+fn placement_words(now: (Vec3, Quat), last: (Vec3, Quat)) -> [f32; 16] {
+    let (o, f) = now;
+    let (po, pf) = last;
+    [
+        o.x, o.y, o.z, 0.0, f.x, f.y, f.z, f.w, po.x, po.y, po.z, 0.0, pf.x, pf.y, pf.z, pf.w,
+    ]
+}
+
+/// ★ THE BATCHES' GPU STATE: the instances uploaded when they change; each frame's placement written once a frame (last
+/// frame's kept for the motion); each look's bind group once its textures are on the GPU.
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected
+fn prepare_tree_batches(
+    mut commands: Commands,
+    batches: Query<(Entity, &ExtractedTreeBatch, Option<&TreeBatchGpu>)>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    pipeline: Option<Res<TreePipeline>>,
+    cache: Res<PipelineCache>,
+    images: Res<RenderAssets<GpuImage>>,
+    fallback: Res<bevy::render::texture::FallbackImage>,
+    mut shared: ResMut<TreeShared>,
+) {
+    let Some(pipeline) = pipeline else {
+        return;
+    };
+    let mut seen_frames = std::collections::BTreeSet::new();
+    for (entity, batch, gpu) in &batches {
+        // The frame: once a frame, whichever batch names it first.
+        if seen_frames.insert(batch.frame) {
+            let now = (batch.origin, batch.facing);
+            match shared.frames.get_mut(&batch.frame) {
+                Some((buffer, _, last)) => {
+                    queue.write_buffer(buffer, 0, &le_bytes(&placement_words(now, *last)));
+                    *last = now;
+                }
+                None => {
+                    let buffer = device.create_buffer(&BufferDescriptor {
+                        label: Some("vd_tree_placement"),
+                        size: PLACEMENT_BYTES,
+                        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    queue.write_buffer(&buffer, 0, &le_bytes(&placement_words(now, now)));
+                    let group = device.create_bind_group(
+                        "vd_tree_frame_group",
+                        &cache.get_bind_group_layout(&pipeline.batch_layout),
+                        &BindGroupEntries::single(buffer.as_entire_binding()),
+                    );
+                    shared.frames.insert(batch.frame, (buffer, group, now));
+                }
+            }
+        }
+        // The look: once, when its textures are here.
+        let key = look_key(batch);
+        if !shared.looks.contains_key(&key)
+            && let Some(base) = images.get(batch.base)
+        {
+            let normal = batch
+                .normal
+                .and_then(|n| images.get(n))
+                .map_or(&fallback.d2.texture_view, |g| &g.texture_view);
+            let orm = batch
+                .orm
+                .and_then(|n| images.get(n))
+                .map_or(&fallback.d2.texture_view, |g| &g.texture_view);
+            let group = device.create_bind_group(
+                "vd_tree_look_group",
+                &cache.get_bind_group_layout(&pipeline.look_layout),
+                &BindGroupEntries::sequential((&base.texture_view, normal, orm, &pipeline.sampler)),
+            );
+            shared.looks.insert(key, group);
+        }
+        if gpu.is_some_and(|g| Arc::ptr_eq(&g.held, &batch.instances)) {
+            continue;
+        }
+        let instances = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("vd_tree_instances"),
+            contents: &instance_bytes(&batch.instances),
+            usage: BufferUsages::VERTEX,
+        });
+        commands.entity(entity).insert(TreeBatchGpu {
+            instances,
+            count: batch.instances.len() as u32,
+            held: Arc::clone(&batch.instances),
+        });
+    }
+    // Frames no batch names any more leave.
+    shared.frames.retain(|f, _| seen_frames.contains(f));
+}
+
+/// The draw functions of the four phases.
+#[derive(bevy::ecs::system::SystemParam)]
+struct TreeDraws<'w> {
+    depth_cutout: Res<'w, DrawFunctions<AlphaMask3dPrepass>>,
+    gbuffer_opaque: Res<'w, DrawFunctions<Opaque3dDeferred>>,
+    gbuffer_cutout: Res<'w, DrawFunctions<AlphaMask3dDeferred>>,
+    shadow: Res<'w, DrawFunctions<Shadow>>,
+}
+
+/// The four phases.
+#[derive(bevy::ecs::system::SystemParam)]
+struct TreePhases<'w> {
+    depth_cutout: ResMut<'w, ViewBinnedRenderPhases<AlphaMask3dPrepass>>,
+    gbuffer_opaque: ResMut<'w, ViewBinnedRenderPhases<Opaque3dDeferred>>,
+    gbuffer_cutout: ResMut<'w, ViewBinnedRenderPhases<AlphaMask3dDeferred>>,
+    shadow: ResMut<'w, ViewBinnedRenderPhases<Shadow>>,
+}
+
+/// The queue's frames (a reading's pace).
+static TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Which phase a batch stands in (for the queue's difference).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Slot {
+    DepthCutout,
+    GbufferOpaque,
+    GbufferCutout,
+    Shadow,
+}
+
+/// ★ THE QUEUE: each view's phases change BY DIFFERENCE — a batch that enters a view's frustum is added, one that leaves it
+/// removed, the rest untouched (MEASURED: 712 batches removed and added again in every phase of every view each frame cost more
+/// CPU than the draws saved). A batch whose look, frame or mesh is not on the GPU yet waits. The foliage once in the G-buffer
+/// with its discard, or depth first under `VD_TREE_DEPTH_FIRST=1`; the bark straight into the G-buffer; every directional
+/// cascade.
+#[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected
+fn queue_trees(
+    pipeline: Option<Res<TreePipeline>>,
+    mut pipelines: ResMut<SpecializedMeshPipelines<TreePipeline>>,
+    cache: Res<PipelineCache>,
+    meshes: Res<RenderAssets<RenderMesh>>,
+    batches: Query<(Entity, &MainEntity, &ExtractedTreeBatch), With<TreeBatchGpu>>,
+    views: Query<(
+        &ExtractedView,
+        Has<DeferredPrepass>,
+        Has<MotionVectorPrepass>,
+    )>,
+    lights: Query<(&LightEntity, &ExtractedView)>,
+    shared: Res<TreeShared>,
+    draws: TreeDraws,
+    mut phases: TreePhases,
+    mut placed: Local<std::collections::HashSet<(RetainedViewEntity, Slot, MainEntity)>>,
+) {
+    let Some(pipeline) = pipeline else {
+        return;
+    };
+    let depth_first = depth_first();
+    let draw_depth_cutout = draws.depth_cutout.read().id::<DrawTree>();
+    let draw_gbuffer_opaque = draws.gbuffer_opaque.read().id::<DrawTree>();
+    let draw_gbuffer_cutout = draws.gbuffer_cutout.read().id::<DrawTree>();
+    let draw_shadow = draws.shadow.read().id::<DrawTree>();
+    // Each view's frustum, once a frame.
+    let frustum_of = |view: &ExtractedView| {
+        let clip_from_world = view
+            .clip_from_world
+            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+        bevy::camera::primitives::Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
+            &clip_from_world,
+        ))
+    };
+    let view_frusta: Vec<_> = views.iter().map(|(v, ..)| frustum_of(v)).collect();
+    let light_frusta: Vec<_> = lights.iter().map(|(_, v)| frustum_of(v)).collect();
+    let mut now: std::collections::HashSet<(RetainedViewEntity, Slot, MainEntity)> =
+        std::collections::HashSet::with_capacity(placed.len());
+    let slabs = MeshSlabs::default();
+    for (entity, main, batch) in &batches {
+        if !shared.looks.contains_key(&look_key(batch)) || !shared.frames.contains_key(&batch.frame)
+        {
+            continue;
+        }
+        let Some(mesh) = meshes.get(batch.mesh) else {
+            continue;
+        };
+        let aabb = bevy::camera::primitives::Aabb::from_min_max(batch.bounds.0, batch.bounds.1);
+        let world_from_local =
+            bevy::math::Affine3A::from_rotation_translation(batch.facing, batch.origin);
+        let key = |kind, motion, unclipped| TreeKey {
+            kind,
+            motion,
+            cutout: batch.cutout,
+            double_sided: batch.double_sided,
+            normal_map: batch.normal.is_some(),
+            orm: batch.orm.is_some(),
+            unclipped,
+        };
+        let mut specialize = |k: TreeKey| {
+            pipelines
+                .specialize(&cache, &pipeline, k, &mesh.layout)
+                .ok()
+        };
+        let bin = OpaqueNoLightmap3dBinKey {
+            asset_id: batch.mesh.untyped(),
+        };
+        let set = |pipeline, draw_function| OpaqueNoLightmap3dBatchSetKey {
+            pipeline,
+            draw_function,
+            material_bind_group_index: None,
+            slabs: slabs.clone(),
+        };
+        for ((view, deferred, motion), frustum) in views.iter().zip(&view_frusta) {
+            if !deferred || !frustum.intersects_obb(&aabb, &world_from_local, true, true) {
+                continue;
+            }
+            let v = view.retained_view_entity;
+            if batch.cutout && depth_first {
+                let (Some(depth), Some(gbuffer)) = (
+                    specialize(key(TreePassKind::Depth, motion, false)),
+                    specialize(key(TreePassKind::Gbuffer, motion, false)),
+                ) else {
+                    continue;
+                };
+                now.insert((v, Slot::DepthCutout, *main));
+                now.insert((v, Slot::GbufferCutout, *main));
+                if !placed.contains(&(v, Slot::DepthCutout, *main))
+                    && let Some(p) = phases.depth_cutout.get_mut(&v)
+                {
+                    p.add(
+                        set(depth, draw_depth_cutout),
+                        bin.clone(),
+                        (entity, *main),
+                        InputUniformIndex::default(),
+                        BinnedRenderPhaseType::NonMesh,
+                    );
+                }
+                if !placed.contains(&(v, Slot::GbufferCutout, *main))
+                    && let Some(p) = phases.gbuffer_cutout.get_mut(&v)
+                {
+                    p.add(
+                        set(gbuffer, draw_gbuffer_cutout),
+                        bin.clone(),
+                        (entity, *main),
+                        InputUniformIndex::default(),
+                        BinnedRenderPhaseType::NonMesh,
+                    );
+                }
+                continue;
+            }
+            let Some(gbuffer) = specialize(key(TreePassKind::GbufferDirect, motion, false)) else {
+                continue;
+            };
+            let (slot, draw) = if batch.cutout {
+                (Slot::GbufferCutout, draw_gbuffer_cutout)
+            } else {
+                (Slot::GbufferOpaque, draw_gbuffer_opaque)
+            };
+            now.insert((v, slot, *main));
+            if placed.contains(&(v, slot, *main)) {
+                continue;
+            }
+            if batch.cutout {
+                if let Some(p) = phases.gbuffer_cutout.get_mut(&v) {
+                    p.add(
+                        set(gbuffer, draw),
+                        bin.clone(),
+                        (entity, *main),
+                        InputUniformIndex::default(),
+                        BinnedRenderPhaseType::NonMesh,
+                    );
+                }
+            } else if let Some(p) = phases.gbuffer_opaque.get_mut(&v) {
+                p.add(
+                    set(gbuffer, draw),
+                    bin.clone(),
+                    (entity, *main),
+                    InputUniformIndex::default(),
+                    BinnedRenderPhaseType::NonMesh,
+                );
+            }
+        }
+        // A cascade keeps the casters between the star and its box: no near or far plane. (`VD_TREE_SHADOWS=0`: none, a
+        // measurement's switch.)
+        let shadows = !std::env::var("VD_TREE_SHADOWS").is_ok_and(|v| v.trim() == "0");
+        for ((light, view), frustum) in lights.iter().zip(&light_frusta).filter(|_| shadows) {
+            if !matches!(light, LightEntity::Directional { .. })
+                || !frustum.intersects_obb(&aabb, &world_from_local, false, false)
+            {
+                continue;
+            }
+            let v = view.retained_view_entity;
+            let Some(shadow) = specialize(key(
+                TreePassKind::Shadow,
+                false,
+                pipeline.depth_clip_control,
+            )) else {
+                continue;
+            };
+            now.insert((v, Slot::Shadow, *main));
+            if placed.contains(&(v, Slot::Shadow, *main)) {
+                continue;
+            }
+            if let Some(p) = phases.shadow.get_mut(&v) {
+                p.add(
+                    ShadowBatchSetKey {
+                        pipeline: shadow,
+                        draw_function: draw_shadow,
+                        material_bind_group_index: None,
+                        slabs: slabs.clone(),
+                    },
+                    ShadowBinKey {
+                        asset_id: batch.mesh.untyped(),
+                    },
+                    (entity, *main),
+                    InputUniformIndex::default(),
+                    BinnedRenderPhaseType::NonMesh,
+                );
+            }
+        }
+    }
+    // A reading (every 240 frames): the views, the cascades and the batches each holds.
+    let mut ticks = TICKS.load(std::sync::atomic::Ordering::Relaxed);
+    ticks += 1;
+    TICKS.store(ticks, std::sync::atomic::Ordering::Relaxed);
+    if ticks % 240 == 0 {
+        let mut per: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for (v, slot, _) in &now {
+            *per.entry(format!("{slot:?}@{v:?}")).or_default() += 1;
+        }
+        tracing::info!(
+            batches = batches.iter().count(),
+            views = views.iter().count(),
+            light_views = lights.iter().count(),
+            ?per,
+            "T1a: the trees' batches in each view"
+        );
+    }
+    // What stood last frame and stands no more leaves its phase.
+    for &(v, slot, main) in placed.iter() {
+        if now.contains(&(v, slot, main)) {
+            continue;
+        }
+        match slot {
+            Slot::DepthCutout => {
+                if let Some(p) = phases.depth_cutout.get_mut(&v) {
+                    p.remove(main);
+                }
+            }
+            Slot::GbufferOpaque => {
+                if let Some(p) = phases.gbuffer_opaque.get_mut(&v) {
+                    p.remove(main);
+                }
+            }
+            Slot::GbufferCutout => {
+                if let Some(p) = phases.gbuffer_cutout.get_mut(&v) {
+                    p.remove(main);
+                }
+            }
+            Slot::Shadow => {
+                if let Some(p) = phases.shadow.get_mut(&v) {
+                    p.remove(main);
+                }
+            }
+        }
+    }
+    *placed = now;
+}
+
+/// The draw: the prepass's view groups, the batch's and the look's, ONE instanced draw of the mesh part.
+type DrawTree = (
+    SetItemPipeline,
+    SetPrepassViewBindGroup<0>,
+    SetPrepassViewEmptyBindGroup<1>,
+    SetTreeGroups,
+    DrawTreeBatch,
+);
+
+/// Sets the batch's placement (2) and its look (3).
+struct SetTreeGroups;
+
+impl<P: PhaseItem> RenderCommand<P> for SetTreeGroups {
+    type Param = SRes<TreeShared>;
+    type ViewQuery = ();
+    type ItemQuery = Read<ExtractedTreeBatch>;
+
+    fn render<'w>(
+        _item: &P,
+        _view: (),
+        batch: Option<&'w ExtractedTreeBatch>,
+        shared: SystemParamItem<'w, '_, Self::Param>,
+        pass: &mut TrackedRenderPass<'w>,
+    ) -> RenderCommandResult {
+        let shared = shared.into_inner();
+        let Some(batch) = batch else {
+            return RenderCommandResult::Skip;
+        };
+        let (Some((_, frame, _)), Some(look)) = (
+            shared.frames.get(&batch.frame),
+            shared.looks.get(&look_key(batch)),
+        ) else {
+            return RenderCommandResult::Skip;
+        };
+        pass.set_bind_group(2, frame, &[]);
+        pass.set_bind_group(3, look, &[]);
+        RenderCommandResult::Success
+    }
+}
+
+/// The batch's one instanced draw.
+struct DrawTreeBatch;
+
+impl<P: PhaseItem> RenderCommand<P> for DrawTreeBatch {
+    type Param = (SRes<RenderAssets<RenderMesh>>, SRes<MeshAllocator>);
+    type ViewQuery = ();
+    type ItemQuery = (Read<ExtractedTreeBatch>, Read<TreeBatchGpu>);
+
+    fn render<'w>(
+        _item: &P,
+        _view: (),
+        item: Option<(&'w ExtractedTreeBatch, &'w TreeBatchGpu)>,
+        (meshes, allocator): SystemParamItem<'w, '_, Self::Param>,
+        pass: &mut TrackedRenderPass<'w>,
+    ) -> RenderCommandResult {
+        let Some((batch, gpu)) = item else {
+            return RenderCommandResult::Skip;
+        };
+        let allocator = allocator.into_inner();
+        let Some(mesh) = meshes.into_inner().get(batch.mesh) else {
+            return RenderCommandResult::Skip;
+        };
+        let Some(vertices) = allocator.mesh_vertex_slice(&batch.mesh) else {
+            return RenderCommandResult::Skip;
+        };
+        pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+        pass.set_vertex_buffer(1, gpu.instances.slice(..));
+        match &mesh.buffer_info {
+            RenderMeshBufferInfo::Indexed {
+                index_format,
+                count,
+            } => {
+                let Some(indices) = allocator.mesh_index_slice(&batch.mesh) else {
+                    return RenderCommandResult::Skip;
+                };
+                pass.set_index_buffer(indices.buffer.slice(..), *index_format);
+                pass.draw_indexed(
+                    indices.range.start..(indices.range.start + count),
+                    vertices.range.start as i32,
+                    0..gpu.count,
+                );
+            }
+            RenderMeshBufferInfo::NonIndexed => {
+                pass.draw(vertices.range, 0..gpu.count);
+            }
+        }
+        RenderCommandResult::Success
+    }
+}

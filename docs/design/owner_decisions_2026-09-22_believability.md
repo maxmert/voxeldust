@@ -5557,3 +5557,80 @@ home planet's stands; drawn with the Coast pack's dry oak it reads from 30 m as 
 floor law gives a low green share (`pairs_g30far/trees_low_sheet.jpg`, bottom row; the beech and pine stands above it). The owner:
 **"Keep the dry oak for now"** (a better evergreen oak model is a later look, registered) and **"Commit now"** (one local commit).
 
+## B291 — THE FOREST'S EDGE: PATCHES THICKEN INTO THE FOREST, NEVER A LINE (2026-11-26)
+
+The owner asked: **"For trees laws, is the distribution is believable? So we don't have a strait line where forest or
+vegetation starts? It should be very natural. We also will add more plants, rocks later"**. Measured: today each tree draws its
+stand from the four 8 km nodes round it, so a forest is an even carpet thinning over ~8 km in the nodes' squares, the floor laid
+by the same nodes. Built: the per-cell law's forest chance (B241, `vd_client::ecotone::FOREST_CHANCE`, `Field::forest_at`) and
+`vd_terrain::forest::Edge::Cells` — the trees by the same field as the ground's plants. On the sheet
+(`pairs_g30far/edge_sheet.jpg`, a treeline at 72° S from 150 m and two edges from 4 km) the cells give forest patches on the
+hollows and slopes with meadow between, the litter under the trees. The owner: **"I like both, because it's simply a different
+dencity. So some can be patchy, some don't. But the one that don't can't start immediately from the line. So patchy goes into a
+very concentrated forest"** — BOTH densities are right in their places; a CLOSED forest never begins at a line: from the open
+land the forest comes as patches that thicken into the concentrated forest. The per-cell law is checked for that (patches at the
+margin, a closed forest inside), then made the default with the later plants and rocks on the same field.
+
+## B292 — A CANOPY-COVER LAW RESEARCHED FIRST (2026-11-26)
+
+Measured on B291's road (`pairs_g30far/core_sheet.jpg`): the per-cell law (B241) gives terrain-following patches on hills, but it
+reads each place's own soil water (the bucket's α) and so thins the planet's forests to about a third (green 17.8 → 6.7 % of the
+land at the nodes; `forest_t0/eco_planet/core_planet_forms_*.png`); near a margin it gives open woodland (the years' spread taken
+as the ground's share never closes the canopy there); on flat land its mosaic shows the 16 m grid (straight bands, right angles —
+a B233 defect); today's extent kept (`spread-today-alpha`) draws the carpet again. The owner: **"Research a canopy-cover law"** —
+the published laws for how tree cover grows with rain and soil water, from open land through savanna and woodland to a closed
+canopy, and how its edges are laid out, read at source first; then benched against these views; nothing default until then.
+
+## B293 — TREES WHERE THE WATER ALLOWS (2026-11-26)
+
+The canopy study (`docs/investigation/2026-11-26/canopy_cover_sources.md`, an agent, read at source): Earth's tree cover rises
+continuously with water (Sankaran et al. 2005: from ~100 mm to closure at 650 ± 134 mm), its forest/savanna split is FIRE's
+(Staver, Hirota, Scheffer, Abis), every edge a gradient-percolation hull (Gastner et al. 2009: dimension 7/4, width ∝
+|∇p|^(−4/7)), crowns joining at φ_c ≈ 0.68. Bench step 1 (the trees' root zone by the climate, Wang-Erlandsson et al. 2016,
+`vd_terrain::substance::ecotone::root_zone_mm`): the forest 6.7 → 9.7 % of the land (17.8 % today; `forest_t0/eco_root/
+forms_three.jpg`). The owner: **"Trees where water allows (Recommended)"** — bench the study's whole combination: each place's
+canopy share from its rain and the water it gathers (Cai's green share at the place's air), trees in grassland at that share
+(a world without fire — a STATED choice until a fire law), the layout from the points re-tiled at each place's share; renders at
+the edge, the core and a grassland, before and after.
+
+## B294 — THE WATER SPLIT BETWEEN TREES AND GRASS (2026-11-26)
+
+B293's bench (`pairs_g30far/canopy_sheet.jpg`, `forest_t0/eco_canopy/canopy_vs_today.jpg`; client-b293c): the canopy law as
+built — a stand wherever the air lets a tree stand, each place's share Cai's green share at its own air under its rain and
+run-on, times the years its air allows a tree — closes the canopy at 0.82–0.85 wherever water is ample (the treeline, the wet
+grassland, the beech stand alike: the share at its light limit, the run-on changing nothing), and over the planet gives closed
+forest on 51.3 % of the land, open woodland on 48.3 %, open land 0.43 % (mean canopy 0.634). Cause: Cai's share is the WHOLE
+green cover, trees and grass together (an upper envelope); read as crowns it gives the trees the grasses' water. The owner:
+**"Split water trees/grass (Recommended)"** — Walter's two-layer law researched at source and benched: the grasses drink the
+topsoil, the trees the deeper root zone (Jackson's root profiles), each layer's cover from its own water — grasslands where
+only the topsoil is wet, patches thickening into forest where the deep water holds.
+
+## B295 — THE TREES CLUMP BY THEIR SEED SHADOWS (2026-11-26)
+
+Walter's two layers benched (B294; `forest_t0/eco_walter/walter_vs_today.jpg`, `pairs_g30far/walter_sheet.jpg`): closed forest on
+14.5 % of the land, open woodland 47.3 %, open 38.2 %, thinning from the wet coasts inland with no line; close up the density
+follows each place's water, but on flat land it is EVEN (a savanna at 63° S: canopy 0.161 at every point). The owner: **"Add
+seed-dispersal clumping (Recommended)"** — a published seed-dispersal law (a Thomas cluster process on each kind's seed shadow,
+Clark et al. 1999) so the trees gather in clumps and groves at the same mean density; researched for its constants, benched as
+a switch; renders on the savanna and a woodland before and after.
+
+## B296 — THE YOUNG TREES GROW ROUND THEIR PARENTS (2026-11-26)
+
+The seed shadows built (B295; `vd_terrain::forest::trees_in`'s clump, `pairs_g30far/clump_sheet.jpg`): Bullock et al. 2017's
+kernels clump the wind-seeded pines and spruces only mildly (the savanna at 63° S, canopy 0.16: slightly more distinct groups and
+gaps), beech and oak strongly, and leave the closed forests even (the core at 75° S). The owner: **"Young trees round parents
+(Recommended)"** — the next lawful layer: the understorey and the saplings gathered round the drawn canopy trees by the
+juveniles' own measured clustering (Wiegand et al. 2007, Barot et al. 1999), the stand's density kept; groves at margins and in
+savannas; benched with renders.
+
+## B297 — THE CANOPY BY THE WATER AND THE CLUMPS ADOPTED; COMMIT (2026-11-27)
+
+The young trees round their parents built (B296; `vd_terrain::forest::trees_in`'s three passes — the hashed parents over two
+margins, the drawn canopy trees over one, the trees beneath by the drawn canopy trees' shadows — `tree_layered` one uniform draw
+for the canopy and the trees beneath). The close views (`pairs_g30far/clump_close_sheet.jpg`: the savanna from 40 m and on foot,
+a woodland of canopy 0.49 from 132 m): groups of trees with glades between in place of the even scatter, the mean density kept.
+The owner: **"Adopt and commit (Recommended)"** — Walter's two layers set the plants, the floor and the trees' share by default
+(`vd_client::ecotone::canopy_on`, beside the rock's placing of B256; `VD_CANOPY=0` the run's control), the seed shadows and the
+young trees round their parents by default (`VD_TREE_CLUMP=0` the control); one local commit; then the drawing (T1's shadow cost,
+the LODs, the far forest look).
+

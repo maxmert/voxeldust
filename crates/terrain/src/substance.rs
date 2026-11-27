@@ -929,14 +929,29 @@ pub fn fapar_max(
     p_pa: Gf,
     year_julian: Gf,
 ) -> Gf {
+    fapar_parts(t_k, d_pa, ppfd_mol_m2, rain_mol_m2, p_pa, year_julian).0
+}
+
+/// ★ [`fapar_max`]'s green share with its two limits beside it — `(G, W, L)`: the water's limit `W` and the light's `L`
+/// (B294: Walter's split reads which of them binds). `W` is infinite (a huge word) with no vapour deficit; all three nought
+/// with no light.
+#[must_use]
+pub fn fapar_parts(
+    t_k: Gf,
+    d_pa: Gf,
+    ppfd_mol_m2: Gf,
+    rain_mol_m2: Gf,
+    p_pa: Gf,
+    year_julian: Gf,
+) -> (Gf, Gf, Gf) {
     let (lue, chi, ca) = light_use(t_k, d_pa, p_pa);
     let a0 = lue * ppfd_mol_m2;
     if a0 <= Gf::ZERO {
-        return Gf::ZERO;
+        return (Gf::ZERO, Gf::ZERO, Gf::ZERO);
     }
     let light = Gf::ONE - Gf::from_f64(CAI_Z_MOL_M2_YR) * year_julian / (Gf::from_f64(CAI_K) * a0);
     if d_pa <= Gf::ZERO {
-        return light.greater(Gf::ZERO);
+        return (light.greater(Gf::ZERO), Gf::from_i64(1_000_000), light);
     }
     let water =
         Gf::from_f64(CAI_F0) * rain_mol_m2 * ca * (Gf::ONE - chi) / (Gf::from_f64(1.6) * d_pa * a0);
@@ -946,7 +961,11 @@ pub fn fapar_max(
         (light, water)
     };
     let k = Gf::from_f64(CAI_SMOOTH);
-    (lo - (Gf::ONE + (k * (lo - hi)).exp()).ln() / k).greater(Gf::ZERO)
+    (
+        (lo - (Gf::ONE + (k * (lo - hi)).exp()).ln() / k).greater(Gf::ZERO),
+        water,
+        light,
+    )
 }
 
 /// The cover of a node of plants' climate `c`, α `alpha`, green share `green` ([`fapar_max`]), its soil-mantled share

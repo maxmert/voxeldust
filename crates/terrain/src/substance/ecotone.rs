@@ -307,6 +307,87 @@ pub fn bucket_alpha(rain_mm: &[Gf], pet_mm: &[Gf], frozen: &[bool], w_max_mm: Gf
     aet * w_max_mm / demand
 }
 
+/// ★ THE TREES' ROOT ZONE BY THE CLIMATE (B292 bench; `docs/investigation/2026-11-26/canopy_cover_sources.md` §2.6, §4 A):
+/// "vegetation optimises its root zone storage capacity to bridge critical dry periods" (Wang-Erlandsson et al. 2016, read at
+/// source). The year's deficit `D(s+1) = max(0, D(s) + E_s − P_s)` over the seasons, twice round so a dry season that crosses
+/// the year's turn is whole; `S_R` its largest value; the L-year capacity by Gumbel, `S_R,L = S̄_R + σ_SR·(y_L − γ)/(π/√6)`,
+/// `y_L = −ln(−ln(1 − 1/L))` (the large-sample reduced mean and deviation, γ Euler's). The seasons' rain `P_s` the year's rain
+/// by the record's shares, the seasons' evaporation `E_s` the year's actual evaporation by the game's own runoff law spread by
+/// the potential's shares; the years' spread over the rain's lognormal strata at Conrad's deviation (the names
+/// [`conrad_relative_variability`], [`lognormal_sigma_of_mad`]). The return period `return_yr` is a NAMED Earth reading per
+/// kind ([`ROOT_RETURN_SUMMERGREEN_YR`], [`ROOT_RETURN_NEEDLELEAF_YR`], [`ROOT_RETURN_EVERGREEN_BROADLEAF_YR`]).
+///
+/// **Example.** A year of 500 mm of rain against 500 mm of demand, its rain all in one of two seasons and its demand even:
+/// the actual evaporation 354 mm, the dry season's deficit 177 mm — the root zone bridges it, where a 0.3 m regolith holds 45.
+#[must_use]
+pub fn root_zone_mm(
+    rain_mm_yr: Gf,
+    pet_mm_yr: Gf,
+    (rain_share, pet_share): (&[Gf], &[Gf]),
+    return_yr: Gf,
+) -> Gf {
+    let seasons = rain_share.len().min(pet_share.len());
+    if seasons == 0 || rain_mm_yr <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    let s = lognormal_sigma_of_mad(conrad_relative_variability(rain_mm_yr));
+    let strata = ROOT_RAIN_STRATA;
+    let mut sum = Gf::ZERO;
+    let mut sum2 = Gf::ZERO;
+    for j in 0..strata {
+        let z = normal_quantile((Gf::from_i64(j as i64) + Gf::HALF) / Gf::from_i64(strata as i64));
+        let p = rain_mm_yr * (-(s * s) / Gf::TWO + s * z).exp();
+        let aet = p - crate::climate::runoff_mm_yr(p, pet_mm_yr);
+        let (mut d, mut most) = (Gf::ZERO, Gf::ZERO);
+        for k in 0..2 * seasons {
+            let i = k % seasons;
+            d = (d + aet * pet_share[i] - p * rain_share[i]).greater(Gf::ZERO);
+            most = most.greater(d);
+        }
+        sum += most;
+        sum2 += most * most;
+    }
+    let n = Gf::from_i64(strata as i64);
+    let mean = sum / n;
+    let sd = (sum2 / n - mean * mean).greater(Gf::ZERO).sqrt();
+    let y = -(-(Gf::ONE - Gf::ONE / return_yr.greater(Gf::from_f64(1.0001))).ln()).ln();
+    let gamma = Gf::from_f64(EULER_GAMMA);
+    let spread = Gf::from_f64(std::f64::consts::PI) / Gf::from_f64(6.0).sqrt();
+    (mean + sd * (y - gamma) / spread).greater(Gf::ZERO)
+}
+
+/// The rain's strata for [`root_zone_mm`]'s years (equal shares of probability).
+const ROOT_RAIN_STRATA: usize = 9;
+/// Euler's constant: the Gumbel's large-sample reduced mean.
+const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+/// ★ THE ROOT ZONE'S RETURN PERIODS, NAMED Earth readings (Wang-Erlandsson et al. 2016, the best evaporation by land cover,
+/// satellite evaporation 2003–2013 on CRU/CHIRPS rain): ~2 years for the deciduous broad-leaved forests (and the grasses and
+/// shrubs); ~10–20 for the evergreen needle-leaved forests (20 taken: Gao et al. 2014's catchments by the same mass curve);
+/// ~60 for the evergreen broad-leaved, the deciduous needle-leaved and the mixed forests.
+pub const ROOT_RETURN_SUMMERGREEN_YR: f64 = 2.0;
+pub const ROOT_RETURN_NEEDLELEAF_YR: f64 = 20.0;
+pub const ROOT_RETURN_EVERGREEN_BROADLEAF_YR: f64 = 60.0;
+
+/// ★ EACH BIOME1 TREE TYPE'S ROOT-ZONE RETURN PERIOD (in `super::PLANT_TYPE_COUNT`'s order; `None` for the non-trees): the
+/// tropical evergreen and the warm-temperate evergreen broad-leaved 60, the tropical raingreen and the temperate summergreen 2,
+/// the cool-temperate and the boreal evergreen conifers 20, the boreal summergreen (the larch, deciduous needle-leaved) 60.
+pub const ROOT_RETURN_BY_TYPE: [Option<f64>; 14] = [
+    Some(ROOT_RETURN_EVERGREEN_BROADLEAF_YR),
+    Some(ROOT_RETURN_SUMMERGREEN_YR),
+    Some(ROOT_RETURN_EVERGREEN_BROADLEAF_YR),
+    Some(ROOT_RETURN_SUMMERGREEN_YR),
+    Some(ROOT_RETURN_NEEDLELEAF_YR),
+    Some(ROOT_RETURN_NEEDLELEAF_YR),
+    Some(ROOT_RETURN_EVERGREEN_BROADLEAF_YR),
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+    None,
+];
+
 /// ★ A PLACE'S α at annual air `t_k` standing `height_m` over the datum, under `rain_mm_yr` and its node's year of demand at
 /// the datum `pet_mm_yr`, over a bucket of `w_max_mm`: its seasons' rain by the record's shares, its seasons' demand by
 /// [`PetLaw::seasons`], a season frozen where its air is at or under 0 °C.
@@ -584,6 +665,117 @@ pub fn green_at(cover: &CoverClimate, place: &Place, t_k: Gf, rain_mm_yr: Gf, he
         p,
         cover.year_s / Gf::from_f64(crate::belts::SECONDS_PER_YEAR),
     )
+}
+
+/// ★ [`green_at`]'s share with Cai's two limits beside it, `(G, W, L)` (B294; [`super::fapar_parts`]).
+#[must_use]
+pub fn green_parts_at(
+    cover: &CoverClimate,
+    place: &Place,
+    t_k: Gf,
+    rain_mm_yr: Gf,
+    height_m: Gf,
+) -> (Gf, Gf, Gf) {
+    let season_s = cover.year_s / Gf::from_i64(cover.seasons as i64);
+    let zero_c = Gf::from_f64(273.15);
+    let (mut n, mut t_sum, mut d_sum, mut ppfd) = (0i64, Gf::ZERO, Gf::ZERO, Gf::ZERO);
+    for (a, w) in place.anomaly_k.iter().zip(&place.sun_w_m2) {
+        let t = t_k + *a;
+        if t > zero_c {
+            n += 1;
+            t_sum += t;
+            d_sum += saturation_vapour_pa(t) * (Gf::ONE - place.rh).greater(Gf::ZERO);
+            ppfd += season_s * Gf::from_f64(PPFD_MOL_J) * *w;
+        }
+    }
+    if n == 0 {
+        return (Gf::ZERO, Gf::ZERO, Gf::ZERO);
+    }
+    let p = cover.p_sea_pa * (-((height_m - cover.sea_m) / cover.scale_height_m)).exp();
+    super::fapar_parts(
+        t_sum / Gf::from_i64(n),
+        d_sum / Gf::from_i64(n),
+        ppfd,
+        rain_mm_yr * Gf::from_f64(WATER_MOL_KG),
+        p,
+        cover.year_s / Gf::from_f64(crate::belts::SECONDS_PER_YEAR),
+    )
+}
+
+/// ★ THE GRASSES' ROOTING DEPTH, a NAMED Earth calibration (Jackson et al. 1996: the temperate grassland's profile
+/// `Y = 1 − β^d`, β 0.952, holds 95 % of its roots in the top 0.61 m): the topsoil of Walter's two layers (B294).
+pub const GRASS_ROOT_M: f64 = 0.61;
+
+/// ★ WALTER'S TWO LAYERS — THE CASCADE (B294; `docs/investigation/2026-11-26/two_layer_sources.md` §3.2, MAPSS's top-down
+/// infiltration in the game's own stepping): each season's rain (and the released snow) enters the TOPSOIL (`w1_mm`), which
+/// evaporates `PET·min(1, θ₁/θ_c)` and passes its excess on; the DEEP layer (`w2_mm`, the trees' alone) takes that excess and
+/// evaporates `(PET − E₁)·min(1, θ₂/θ_c)`, its own excess draining; stepped until the year repeats. Returns the deep layer's
+/// share of the year's evaporation `φ₂ = E₂/(E₁ + E₂)` — nought with no deep layer or no evaporation.
+#[must_use]
+pub fn deep_share(rain_mm: &[Gf], pet_mm: &[Gf], frozen: &[bool], (w1_mm, w2_mm): (Gf, Gf)) -> Gf {
+    let seasons = rain_mm.len();
+    if seasons == 0 || w2_mm <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    let crit = Gf::from_f64(BUCKET_CRITICAL_FILL);
+    let steps = Gf::from_i64(BUCKET_STEPS as i64);
+    let w1 = w1_mm.greater(Gf::from_f64(1.0e-3));
+    let (mut t1, mut t2, mut snow) = (crit, crit, Gf::ZERO);
+    let (mut e1, mut e2) = (Gf::ZERO, Gf::ZERO);
+    for _ in 0..BUCKET_YEARS {
+        let (s1, s2) = (t1, t2);
+        (e1, e2) = (Gf::ZERO, Gf::ZERO);
+        for s in 0..seasons {
+            let (input, pet) = if frozen[s] {
+                snow += rain_mm[s];
+                (Gf::ZERO, Gf::ZERO)
+            } else {
+                let i = rain_mm[s] + snow;
+                snow = Gf::ZERO;
+                (i, pet_mm[s])
+            };
+            let (p, d) = (input / steps, pet / steps);
+            for _ in 0..BUCKET_STEPS {
+                // The topsoil: its fill in mm, its evaporation, its excess passing down.
+                let mut fill1 = t1 * w1 + p;
+                let ev1 = (d * (t1 / crit).lesser(Gf::ONE)).lesser(fill1);
+                fill1 -= ev1;
+                let pass = (fill1 - w1).greater(Gf::ZERO);
+                t1 = (fill1 - pass) / w1;
+                // The deep layer: the topsoil's excess in, the demand the topsoil left.
+                let mut fill2 = t2 * w2_mm + pass;
+                let ev2 = ((d - ev1).greater(Gf::ZERO) * (t2 / crit).lesser(Gf::ONE)).lesser(fill2);
+                fill2 -= ev2;
+                t2 = (fill2 / w2_mm).lesser(Gf::ONE);
+                e1 += ev1;
+                e2 += ev2;
+            }
+        }
+        if (t1 - s1).abs() < Gf::from_f64(BUCKET_REPEAT)
+            && (t2 - s2).abs() < Gf::from_f64(BUCKET_REPEAT)
+        {
+            break;
+        }
+    }
+    let total = e1 + e2;
+    if total <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    e2 / total
+}
+
+/// ★ WALTER'S SPLIT OF THE GREEN (B294; the two-layer study §3.3): the trees' share of Cai's green `G` — the larger of the
+/// deep layer's share of the water (`φ₂`, the water-limited regime: the grass takes the topsoil, the trees what passes below
+/// it) and the light's surplus `(W − L)/(W − G·L)` (the energy-limited regime: where the topsoil gives more than the open
+/// grass can use under its light, the trees overtop and take the rest) — the two meeting continuously, so no line forms.
+#[must_use]
+pub fn tree_share(green: Gf, (water, light): (Gf, Gf), deep: Gf) -> Gf {
+    let surplus = if water > light && water > green * light {
+        ((water - light) / (water - green * light)).clamp(Gf::ZERO, Gf::ONE)
+    } else {
+        Gf::ZERO
+    };
+    deep.clamp(Gf::ZERO, Gf::ONE).greater(surplus)
 }
 
 /// ★ THE OUTCOME AT A POINT of annual air `t_k`, the year's rain `rain_mm_yr` and demand `pet_mm_yr`, BIOME1's `alpha` and
@@ -1036,6 +1228,69 @@ pub fn expected(eval: &dyn Fn(Gf, Gf) -> Option<Point>, quad: &Quadrature) -> (S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn walters_layers_give_the_trees_what_passes_the_grass() {
+        // Rain in the cool season over a thin topsoil: water passes below it and the trees take a share; the same rain over
+        // the grass's full root depth: nothing passes. Rain with the demand: nothing passes either.
+        let g = Gf::from_f64;
+        let rain = [g(180.0), g(180.0), g(40.0), g(23.0)];
+        let pet = [g(50.0), g(60.0), g(190.0), g(200.0)];
+        let frozen = [false; 4];
+        let thin = deep_share(&rain, &pet, &frozen, (g(22.0), g(98.0))).to_f64();
+        let deep_soil = deep_share(&rain, &pet, &frozen, (g(91.5), g(30.0))).to_f64();
+        assert!(thin > 0.1, "{thin}");
+        assert!(deep_soil < thin, "{deep_soil} ≥ {thin}");
+        assert_eq!(
+            deep_share(&rain, &pet, &frozen, (g(22.0), Gf::ZERO)),
+            Gf::ZERO
+        );
+        // The split: water-limited, the trees hold the deep share; energy-limited, the light's surplus; continuous at W = L.
+        assert!((tree_share(g(0.5), (g(0.5), g(0.83)), g(0.2)).to_f64() - 0.2).abs() < 1e-9);
+        let wet = tree_share(g(0.8), (g(3.0), g(0.83)), g(0.0)).to_f64();
+        assert!(
+            (wet - (3.0 - 0.83) / (3.0 - 0.8 * 0.83)).abs() < 1e-9,
+            "{wet}"
+        );
+        assert!(tree_share(g(0.8), (g(0.83), g(0.83)), Gf::ZERO).to_f64() < 1e-9);
+    }
+
+    #[test]
+    fn the_root_zone_bridges_the_dry_season() {
+        // Rain all in one of two seasons, demand even: the dry season's deficit is half the year's evaporation, and the
+        // longer return period asks for more (the drier years' deficits).
+        let (p, e) = (Gf::from_i64(500), Gf::from_i64(500));
+        let rain = [Gf::ONE, Gf::ZERO];
+        let pet = [Gf::HALF, Gf::HALF];
+        let two = root_zone_mm(
+            p,
+            e,
+            (&rain, &pet),
+            Gf::from_f64(ROOT_RETURN_SUMMERGREEN_YR),
+        )
+        .to_f64();
+        let sixty = root_zone_mm(
+            p,
+            e,
+            (&rain, &pet),
+            Gf::from_f64(ROOT_RETURN_EVERGREEN_BROADLEAF_YR),
+        )
+        .to_f64();
+        let aet = 500.0 - crate::climate::runoff_mm_yr(p, e).to_f64();
+        assert!(
+            (two - aet / 2.0).abs() < 25.0,
+            "{two} against {}",
+            aet / 2.0
+        );
+        assert!(sixty > two, "{sixty} ≤ {two}");
+        // Rain where the demand is: no deficit.
+        let even = [Gf::HALF, Gf::HALF];
+        assert!(root_zone_mm(p, e, (&even, &pet), Gf::from_f64(60.0)).to_f64() < 1.0);
+        assert_eq!(
+            root_zone_mm(Gf::ZERO, e, (&rain, &pet), Gf::from_f64(2.0)),
+            Gf::ZERO
+        );
+    }
+
     use super::*;
     use crate::substance::{SaturationCurve, bucket_flows};
 

@@ -66,6 +66,12 @@ pub enum Mode {
     /// Today's classes — BIOME1 at each node's own row (its byte's height, today's α), no spread — read through this module
     /// so the floor switch can draw their forest floors: the per-node control of the floor's look.
     Node,
+    /// ★ THE CANOPY BY THE WATER (B292–B293 bench, `docs/investigation/2026-11-26/canopy_cover_sources.md` §4 B–C): each
+    /// place's canopy share is Cai's green share at its own air under its rain and the water it GATHERS (the run-on by the
+    /// multiple-flow upslope area), times the share of the years its air lets a tree stand; the trees stand on it wherever the
+    /// water allows (grass-dominated land too — a world without fire, STATED), each node's stand from the tree kinds that pass
+    /// on their own root zone ([`Field::water_stand`]); the ground's floor under the same share.
+    Canopy,
     /// ★ THE BLOTCHES' LAYOUT (DEFERRED's player-view defects (f), ruling B253; THE DEFAULT since B256): today's plants
     /// and each node's own bare-rock amount (its exposure, the node laws'), PLACED on its 16 m cells by the steady soil law's
     /// rank ([`Field::placed`]) in place of one flat share over the node.
@@ -83,6 +89,7 @@ pub fn mode() -> Mode {
             Ok("spread-today-alpha") => Mode::SpreadTodayAlpha,
             Ok("soil") => Mode::SoilOnly,
             Ok("node") => Mode::Node,
+            Ok("canopy") => Mode::Canopy,
             Ok("off") => Mode::Off,
             _ => Mode::Placed,
         },
@@ -138,8 +145,97 @@ pub fn floor_on() -> bool {
 /// A node's life-form shares of its plants (each form's expected green share of the ground).
 pub type Forms = [f64; KINDS];
 /// The shares a texel carries: each life form's living plants, then the forest floor's broad-leaf litter, needle litter and
-/// moss ([`floor_on`]; nought with the floor switch off).
-pub const KINDS: usize = LIFE_FORMS + 3;
+/// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`].
+pub const KINDS: usize = LIFE_FORMS + 4;
+
+/// ★ THE FOREST'S CHANCE (B291, the trees' edge): the share of the outcomes — the years' spread over the air and the rain — in
+/// which the cell is a forest (BIOME1's conifer or broad-leaved form), whatever its green share; the trees stand on it
+/// ([`Field::forest_at`]) so their edge is the ground's own, the floor's and the trees' one field. Read by no texel.
+pub const FOREST_CHANCE: usize = LIFE_FORMS + 3;
+
+/// ★ WHETHER THE GROUND DRAWS ITS PLANTS BY THE CELLS' OWN LAW (the variants `sharp`, `spread`, `spread-today-alpha`): the
+/// trees then stand by the same law ([`Field::forest_at`]); else by their nodes, as the ground.
+#[must_use]
+pub fn draws_cells() -> bool {
+    matches!(
+        mode(),
+        Mode::Sharp | Mode::Spread | Mode::SpreadTodayAlpha | Mode::Canopy
+    ) || canopy_on()
+}
+
+/// ★ THE CANOPY BY THE WATER IS THE DEFAULT (B293–B296, the owner: "Adopt and commit"): Walter's two layers set the trees' share
+/// of each place and the ground's plants and floor beside every other mode (the rock's placing, B256, kept); `VD_CANOPY=0` a
+/// run's control (today's node plants), `VD_BENCH_ECOTONE=canopy` the bench's own mode.
+#[must_use]
+pub fn canopy_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        mode() == Mode::Canopy
+            || (mode() != Mode::Off && !std::env::var("VD_CANOPY").is_ok_and(|v| v.trim() == "0"))
+    })
+}
+
+/// ★ WHETHER THE TREES AND THE GROUND STAND BY THE CANOPY'S WATER LAW ([`canopy_on`]).
+#[must_use]
+pub fn draws_canopy() -> bool {
+    canopy_on()
+}
+
+/// The run-on plane's halo (cells of its level round a tile): the inflow of up to this far uphill is counted.
+const RUNON_HALO: i64 = 64;
+
+/// ★ QUINN'S MULTIPLE-FLOW UPSLOPE AREA (Quinn et al. 1991; the gully snow's split, B282): each cell's count of the cells
+/// draining through it, itself included, over a `w × w` raster of heights (metres; NaN for none), each cell passing what it
+/// holds to its lower neighbours by `tan β · L` (L 0.5 across a side, 0.354 across a corner) — so no grid direction is
+/// favoured. Cells without a height pass nothing and receive nothing.
+#[must_use]
+pub fn runon_cells(h: &[f64], w: usize) -> Vec<f64> {
+    let n = h.len();
+    let mut order: Vec<usize> = (0..n).filter(|&i| h[i].is_finite()).collect();
+    order.sort_by(|&a, &b| h[b].total_cmp(&h[a]));
+    let mut area: Vec<f64> = h
+        .iter()
+        .map(|z| if z.is_finite() { 1.0 } else { 0.0 })
+        .collect();
+    const STEPS: [(i64, i64, f64, f64); 8] = [
+        (1, 0, 1.0, 0.5),
+        (-1, 0, 1.0, 0.5),
+        (0, 1, 1.0, 0.5),
+        (0, -1, 1.0, 0.5),
+        (1, 1, std::f64::consts::SQRT_2, 0.354),
+        (1, -1, std::f64::consts::SQRT_2, 0.354),
+        (-1, 1, std::f64::consts::SQRT_2, 0.354),
+        (-1, -1, std::f64::consts::SQRT_2, 0.354),
+    ];
+    let wi = w as i64;
+    for i in order {
+        let (x, y) = ((i % w) as i64, (i / w) as i64);
+        let mut weights = [(0usize, 0.0f64); 8];
+        let mut total = 0.0;
+        for (k, (dx, dy, d, l)) in STEPS.iter().enumerate() {
+            let (xx, yy) = (x + dx, y + dy);
+            if xx < 0 || yy < 0 || xx >= wi || yy >= wi {
+                continue;
+            }
+            let j = (yy * wi + xx) as usize;
+            let drop = h[i] - h[j];
+            if h[j].is_finite() && drop > 0.0 {
+                let wgt = drop / d * l;
+                weights[k] = (j, wgt);
+                total += wgt;
+            }
+        }
+        if total > 0.0 {
+            let give = area[i];
+            for (j, wgt) in weights {
+                if wgt > 0.0 {
+                    area[j] += give * wgt / total;
+                }
+            }
+        }
+    }
+    area
+}
 
 /// What the laws read on one ground of one realm.
 struct Laws {
@@ -367,6 +463,9 @@ fn shares(laws: &Laws, mode: Mode, node: &NodeIn, t_rows: &[f64], w_cols: &[f64]
                     };
                     let (form, kept) = kept_types(c, alpha);
                     let share = 1.0 / lnqs.len() as f64;
+                    if matches!(form, LifeForm::Broadleaf | LifeForm::Conifer) {
+                        out[FOREST_CHANCE] += share;
+                    }
                     if floor_on() && matches!(form, LifeForm::Broadleaf | LifeForm::Conifer) {
                         let year: f64 = demand.iter().map(|d| d.to_f64()).sum();
                         let aet =
@@ -427,6 +526,424 @@ pub struct Field<'a> {
     inputs: BTreeMap<u32, Option<(f64, f64)>>,
     /// The 16 m tiles' ranks this piece has read ([`Mode::Placed`]).
     ranks: BTreeMap<(i32, i32), Option<Arc<Rank>>>,
+    /// The tiles' run-on planes ([`Mode::Canopy`]: each cell's multiple-flow upslope cells), by level and tile.
+    runon: BTreeMap<(u8, i32, i32), Option<Arc<Vec<f32>>>>,
+    /// Each node's stand by the water ([`Field::water_stand`]).
+    stands: BTreeMap<u32, Option<vd_terrain::forest::Stand>>,
+    /// Each node's share of the years its air lets a tree stand, at the air rows read ([`Mode::Canopy`]).
+    colds: BTreeMap<(u32, i64), f64>,
+    /// Each node's deepest root zone of the tree kinds its air allows, mm (B294).
+    roots: BTreeMap<u32, f64>,
+    /// The deep layer's share of the water by node, topsoil, water and air (B294: the cascade, cached).
+    phis: std::collections::HashMap<(u32, i64, i64, i64), f64>,
+    /// Inside the canopy's own reading of a texel's other forms (no second canopy inside it).
+    canopy_inner: bool,
+    /// Cai's green and its limits by node, air and water (B297: read once a key, the texels' cost).
+    greens: std::collections::HashMap<(u32, i64, i64), (Gf, Gf, Gf)>,
+    /// Each node's open ground's form (B297).
+    opens: BTreeMap<u32, usize>,
+}
+
+/// ★ THE CANOPY BY THE WATER ([`Mode::Canopy`]; B292–B293 bench).
+impl Field<'_> {
+    /// The run-on plane of the tile `(tx, ty)` of `book` on `face`: each cell's multiple-flow upslope cells
+    /// ([`runon_cells`]) over the tile and a [`RUNON_HALO`] of cells round it from the tiles beside it where held.
+    fn runon_plane(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        tx: i32,
+        ty: i32,
+    ) -> Option<Arc<Vec<f32>>> {
+        let level = book.level().id();
+        if let Some(p) = self.runon.get(&(level, tx, ty)) {
+            return p.clone();
+        }
+        let side = book.side() as i64;
+        let w = side + 2 * RUNON_HALO;
+        let (x0, y0) = (
+            i64::from(tx) * side - RUNON_HALO,
+            i64::from(ty) * side - RUNON_HALO,
+        );
+        let n = i64::from(book.edge_cells());
+        let mut h = Vec::with_capacity((w * w) as usize);
+        let mut held = 0usize;
+        for y in 0..w {
+            for x in 0..w {
+                let (cx, cy) = (x0 + x, y0 + y);
+                let z = if cx < 0 || cy < 0 || cx >= n || cy >= n {
+                    None
+                } else {
+                    book.sample0(face, cx, cy)
+                };
+                if z.is_some()
+                    && (RUNON_HALO..RUNON_HALO + side).contains(&x)
+                    && (RUNON_HALO..RUNON_HALO + side).contains(&y)
+                {
+                    held += 1;
+                }
+                h.push(z.map_or(f64::NAN, |q| f64::from(q) / 4.0));
+            }
+        }
+        // (A tile partly held still routes: its missing cells pass and receive nothing — never a tile's edge drawn as no
+        // trees, MEASURED: the whole-tile demand drew a straight forest edge at the treeline.)
+        let plane = (held > 0).then(|| {
+            let area = runon_cells(&h, w as usize);
+            let mut out = Vec::with_capacity((side * side) as usize);
+            for y in 0..side {
+                for x in 0..side {
+                    out.push(area[((y + RUNON_HALO) * w + x + RUNON_HALO) as usize] as f32);
+                }
+            }
+            Arc::new(out)
+        });
+        self.runon.insert((level, tx, ty), plane.clone());
+        plane
+    }
+
+    /// The height (m over the sea) and the run-on cells at `(u, v)` of `book`'s cells on `face`, between the cells' centres
+    /// (the run-on's logarithm blended, so a channel's line is a ridge of the field, never a cell's square).
+    fn sample_runon(&mut self, book: &FineBook, face: Face, u: f64, v: f64) -> Option<(f64, f64)> {
+        let (fx, fy) = (u - 0.5, v - 0.5);
+        let (x, y) = (fx.floor() as i64, fy.floor() as i64);
+        let (ax, ay) = (fx - fx.floor(), fy - fy.floor());
+        let n = i64::from(book.edge_cells());
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let (mut z, mut ln_a) = (0.0, 0.0);
+        for (dx, dy, wt) in [
+            (0, 0, (1.0 - ax) * (1.0 - ay)),
+            (1, 0, ax * (1.0 - ay)),
+            (0, 1, (1.0 - ax) * ay),
+            (1, 1, ax * ay),
+        ] {
+            let (cx, cy) = (x + dx, y + dy);
+            if cx < 0 || cy < 0 || cx >= n || cy >= n {
+                return None;
+            }
+            let q = book.sample0(face, cx, cy)?;
+            let plane = self.runon_plane(book, face, (cx >> s) as i32, (cy >> s) as i32)?;
+            let a = f64::from(plane[(((cy & mask) << s) | (cx & mask)) as usize]).max(1.0);
+            z += wt * f64::from(q) / 4.0;
+            ln_a += wt * a.ln();
+        }
+        Some((z, ln_a.exp()))
+    }
+
+    /// The share of the years whose air at `t_k` lets a tree stand at node `node`'s place (any of BIOME1's tree types passing
+    /// its temperature limits — its water aside — over the years' spread of the air, Huybers & Curry's σ, nine strata).
+    fn cold_share(&mut self, node: u32, place: &Place, t_k: f64) -> f64 {
+        let key = (node, (t_k * 20.0).round() as i64);
+        if let Some(v) = self.colds.get(&key) {
+            return *v;
+        }
+        let sigma = eco::annual_sigma_k(place.a1_k).to_f64();
+        let strata = 9;
+        let mut pass = 0usize;
+        for j in 0..strata {
+            let z = eco::normal_quantile(Gf::from_f64((j as f64 + 0.5) / strata as f64)).to_f64();
+            let t = Gf::from_f64(t_k + sigma * z);
+            if let Some(c) = plant_climate(t, &place.anomaly_k, self.laws.year_days) {
+                let kept = kept_types(&c, Gf::ONE).1;
+                if (0..eco::ROOT_RETURN_BY_TYPE.len())
+                    .any(|k| kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
+                {
+                    pass += 1;
+                }
+            }
+        }
+        let v = pass as f64 / strata as f64;
+        self.colds.insert(key, v);
+        v
+    }
+
+    /// ★ A NODE'S STAND BY THE WATER (B293): every tree kind whose TEMPERATURE limits the node's own air passes (BIOME1 decides
+    /// the ground's form and the kinds, never whether a tree stands — the canopy study §4 B: in a grass-dominated biome the
+    /// trees stand at the cover the water allows), the stand law ([`vd_terrain::forest::stand`]) on the node's green share,
+    /// those kinds, the largest α their own root zones give ([`eco::root_zone_mm`] at their return periods: the mix's drought
+    /// rank) and its year's `P − PET`; `None` where the air lets no tree stand. MEASURED before: the root zone's α as a gate
+    /// left 94 % of the nodes round a treeline with no stand and the forest ended along the node grid.
+    pub fn water_stand(&mut self, node: u32) -> Option<vd_terrain::forest::Stand> {
+        if let Some(s) = self.stands.get(&node) {
+            return *s;
+        }
+        let made = (|| {
+            let input = self.node_in(node)?;
+            let row = vd_terrain::substance::Rows::row(&**self.artifact.tiles(), node)?;
+            let (sea_air, z) = self.node_air(node)?;
+            let t = Gf::from_f64(sea_air - self.laws.air.lapse_k_m.to_f64() * z);
+            let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+            let g = Gf::from_f64;
+            let rain: Vec<Gf> = input
+                .place
+                .rain_share
+                .iter()
+                .map(|r| *r * g(input.rain))
+                .collect();
+            let demand: Vec<Gf> = input
+                .place
+                .pet_share
+                .iter()
+                .map(|r| *r * g(input.pet))
+                .collect();
+            let frozen: Vec<bool> = input
+                .place
+                .anomaly_k
+                .iter()
+                .map(|a| t + *a <= g(273.15))
+                .collect();
+            // The kinds the air allows (BIOME1 at no want of water), the trees among them.
+            let air_kept = kept_types(&climate, Gf::ONE).1;
+            let trees: u16 = (0..eco::ROOT_RETURN_BY_TYPE.len())
+                .filter(|&k| air_kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
+                .fold(0, |b, k| b | (1 << k));
+            if trees == 0 {
+                return None;
+            }
+            let mut alpha = Gf::ZERO;
+            for l in [
+                eco::ROOT_RETURN_SUMMERGREEN_YR,
+                eco::ROOT_RETURN_NEEDLELEAF_YR,
+                eco::ROOT_RETURN_EVERGREEN_BROADLEAF_YR,
+            ] {
+                let cap = eco::root_zone_mm(
+                    g(input.rain),
+                    g(input.pet),
+                    (&input.place.rain_share, &input.place.pet_share),
+                    g(l),
+                );
+                let a = eco::bucket_alpha(&rain, &demand, &frozen, cap);
+                if (0..eco::ROOT_RETURN_BY_TYPE.len())
+                    .any(|k| trees & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k] == Some(l))
+                {
+                    alpha = alpha.greater(a);
+                }
+            }
+            // The stand's cover: the node's own tree canopy by Walter's split (its row's air, rain and the grass's full root
+            // depth); the points re-tile it at their own share.
+            let grass_cap = eco::capacity_mm(g(eco::GRASS_ROOT_M)).to_f64();
+            let (c_t, _) = self.walter(node, &input, t.to_f64(), (grass_cap, input.rain));
+            let dir = self.dir(node);
+            vd_terrain::forest::stand(
+                g(c_t.max(1.0e-3)),
+                (&climate, trees),
+                alpha,
+                (
+                    vd_terrain::forest::p_minus_pet_mm(row)?,
+                    vd_terrain::forest::growing_par_mj(&self.laws.cover, dir, row),
+                ),
+            )
+        })();
+        self.stands.insert(node, made);
+        made
+    }
+
+    /// ★ THE CANOPY SHARE AT A POINT (B293): `(cu, cv)` of `face` in rung-0 cells, its nodes `nodes` with their weights — on
+    /// the finest ground held there, its air at its height, its rain plus the run-on of its multiple-flow upslope area (each
+    /// upslope cell's runoff by the game's Turc–Pike law), Cai's green share under that water times the share of the years its
+    /// air lets a tree stand; the nodes' shares blended. `None` where no fine ground is held.
+    pub fn canopy_at(&mut self, face: Face, at: (f64, f64), nodes: &[(f64, u32)]) -> Option<f64> {
+        self.canopy_parts(face, at, nodes).map(|(c, _)| c)
+    }
+
+    /// [`Field::canopy_at`]'s share and, beside it, the open ground's green share (the grasses' and shrubs': the place's rain
+    /// alone, no run-on, no tree's air).
+    fn canopy_parts(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, f64)> {
+        let artifact = self.artifact;
+        let books: [Option<&FineBook>; 2] = [
+            artifact.finer().map(|b| &**b),
+            artifact.fine().map(|b| &**b),
+        ];
+        // The place's height, its run-on and its topsoil's capacity on the finest ground held; where none is held, the nodes'
+        // own rows, no run-on and the grass's full root depth (the canopy never stops at a held tile's edge).
+        // (The run-on on the 16 m ground alone: on the 128 m tiles a halo of 64 cells reaches 8 km a tile, and the far rungs
+        // fold the canopy's mean — B297's cost; there the place's own rain.)
+        let mut fine = None;
+        for (k, book) in books.into_iter().enumerate() {
+            let Some(book) = book else {
+                continue;
+            };
+            let cell = f64::from(1u32 << book.level().rung());
+            let (u, v) = (cu / cell, cv / cell);
+            let got = if k == 0 {
+                self.sample_runon(book, face, u, v)
+            } else {
+                self.sample(book, face, u, v).map(|(z, _, _)| (z, 1.0))
+            };
+            if let Some((z, upslope)) = got {
+                let cap = self.sample(book, face, u, v).map(|(_, c, _)| c);
+                fine = Some((z, upslope, cap));
+                break;
+            }
+        }
+        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+        let (z, upslope, cap) = match fine {
+            Some(v) => v,
+            None => {
+                let (mut z, mut w) = (0.0, 0.0);
+                for &(wt, n) in nodes {
+                    if let Some((_, zn)) = self.node_air(n) {
+                        z += wt * zn;
+                        w += wt;
+                    }
+                }
+                if w <= 0.0 {
+                    return None;
+                }
+                (z / w, 1.0, None)
+            }
+        };
+        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let (mut trees, mut open, mut weight) = (0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let (Some(input), Some((sea_air, _))) = (self.node_in(n), self.node_air(n)) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let runoff = vd_terrain::climate::runoff_mm_yr(
+                Gf::from_f64(input.rain),
+                Gf::from_f64(input.pet),
+            )
+            .to_f64();
+            let water = input.rain + runoff * (upslope - 1.0).max(0.0);
+            let (c_t, g_open) = self.walter(n, &input, t, (w1, water));
+            trees += w * c_t;
+            open += w * g_open;
+            weight += w;
+        }
+        (weight > 0.0).then(|| (trees / weight, open / weight))
+    }
+
+    /// A node's OPEN ground's form (B297): BIOME1 at its row's air and today's α (`min(1, P/PET)`), a forest form's open ground
+    /// read as grass; `None` for water or bare ground. Kept by node.
+    fn open_form(&mut self, node: u32) -> Option<usize> {
+        if let Some(f) = self.opens.get(&node) {
+            return Some(*f).filter(|f| *f != usize::MAX);
+        }
+        let f = (|| {
+            let input = self.node_in(node)?;
+            let (sea_air, z) = self.node_air(node)?;
+            let t = Gf::from_f64(sea_air - self.laws.air.lapse_k_m.to_f64() * z);
+            let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+            let alpha = if input.pet > 0.0 {
+                (input.rain / input.pet).min(1.0)
+            } else {
+                1.0
+            };
+            let form = kept_types(&climate, Gf::from_f64(alpha)).0;
+            match form {
+                LifeForm::Bare => None,
+                LifeForm::Broadleaf | LifeForm::Conifer => Some(LifeForm::Grass as usize),
+                f => Some(f as usize),
+            }
+        })();
+        self.opens.insert(node, f.unwrap_or(usize::MAX));
+        f
+    }
+
+    /// The node's deepest root zone of the tree kinds its air at `t_k` allows, mm (B294; [`eco::root_zone_mm`] at each kind's
+    /// return period), kept by node.
+    fn root_zone(&mut self, node: u32, input: &NodeIn, t_k: f64) -> f64 {
+        if let Some(r) = self.roots.get(&node) {
+            return *r;
+        }
+        let g = Gf::from_f64;
+        let kept = plant_climate(g(t_k), &input.place.anomaly_k, self.laws.year_days)
+            .map_or(0, |c| kept_types(&c, Gf::ONE).1);
+        let mut s_r = 0.0f64;
+        for k in 0..eco::ROOT_RETURN_BY_TYPE.len() {
+            if let Some(l) = eco::ROOT_RETURN_BY_TYPE[k].filter(|_| kept & (1 << k) != 0) {
+                s_r = s_r.max(
+                    eco::root_zone_mm(
+                        g(input.rain),
+                        g(input.pet),
+                        (&input.place.rain_share, &input.place.pet_share),
+                        g(l),
+                    )
+                    .to_f64(),
+                );
+            }
+        }
+        self.roots.insert(node, s_r);
+        s_r
+    }
+
+    /// ★ WALTER'S SPLIT AT A PLACE (B294; the two-layer study §3): node `node`'s climate at the place's air `t_k`, its topsoil
+    /// `w1` mm and its water `water` mm a year (rain and run-on) — Cai's green and its limits under that water, the cascade's
+    /// deep share over the node's root zone, the trees' share — returns the trees' canopy (times the years its air allows a
+    /// tree) and the open ground's green between the crowns.
+    fn walter(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        t_k: f64,
+        (w1, water): (f64, f64),
+    ) -> (f64, f64) {
+        let g = Gf::from_f64;
+        let gkey = (
+            node,
+            (t_k * 4.0).round() as i64,
+            (water.max(1.0).ln() * 20.0).round() as i64,
+        );
+        let (green, wl, ll) = match self.greens.get(&gkey) {
+            Some(v) => *v,
+            None => {
+                let height = self.laws.air.height_of_k(input.place.sea_air_k, g(t_k));
+                let v =
+                    eco::green_parts_at(&self.laws.cover, &input.place, g(t_k), g(water), height);
+                self.greens.insert(gkey, v);
+                v
+            }
+        };
+        let cold = self.cold_share(node, &input.place, t_k);
+        let s_r = self.root_zone(node, input, t_k);
+        let key = (
+            node,
+            (w1 / 2.0).round() as i64,
+            (water.max(1.0).ln() * 20.0).round() as i64,
+            (t_k * 4.0).round() as i64,
+        );
+        let phi = match self.phis.get(&key) {
+            Some(v) => *v,
+            None => {
+                let rain: Vec<Gf> = input
+                    .place
+                    .rain_share
+                    .iter()
+                    .map(|r| *r * g(water))
+                    .collect();
+                let demand: Vec<Gf> = input
+                    .place
+                    .pet_share
+                    .iter()
+                    .map(|r| *r * g(input.pet))
+                    .collect();
+                let frozen: Vec<bool> = input
+                    .place
+                    .anomaly_k
+                    .iter()
+                    .map(|a| g(t_k) + *a <= g(273.15))
+                    .collect();
+                let v = eco::deep_share(&rain, &demand, &frozen, (g(w1), g((s_r - w1).max(0.0))))
+                    .to_f64();
+                self.phis.insert(key, v);
+                v
+            }
+        };
+        let gr = green.to_f64().clamp(0.0, 1.0);
+        let c_t = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr * cold).clamp(0.0, 0.999);
+        let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
+        (c_t, g_open)
+    }
 }
 
 impl<'a> Field<'a> {
@@ -489,6 +1006,14 @@ impl<'a> Field<'a> {
             planes: BTreeMap::new(),
             inputs: BTreeMap::new(),
             ranks: BTreeMap::new(),
+            runon: BTreeMap::new(),
+            stands: BTreeMap::new(),
+            colds: BTreeMap::new(),
+            roots: BTreeMap::new(),
+            phis: std::collections::HashMap::new(),
+            canopy_inner: false,
+            greens: std::collections::HashMap::new(),
+            opens: BTreeMap::new(),
         })
     }
 
@@ -871,6 +1396,54 @@ impl<'a> Field<'a> {
         Some((share / total).clamp(0.0, 1.0))
     }
 
+    /// ★ THE FOREST'S CHANCE AT A POINT (B291): `(cu, cv)` of `face` in rung-0 cells, its nodes `nodes` (each with its blend's
+    /// weight), read on the finest ground held there (the 16 m tiles, else the 128 m) between the cells' interpolated fields —
+    /// so a forest's edge is the ground's own contour, never a node's square or a 16 m staircase; `None` where no fine
+    /// ground is held or no node answers. The soil switch keeps the forest off the bare cells.
+    pub fn forest_at(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<f64> {
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let mut tabled: Vec<(f64, Arc<NodeShares>)> = Vec::with_capacity(4);
+        let (mut sea_air, mut weight) = (0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            if let (Some(t), Some((air, _))) = (self.table(n), self.node_air(n)) {
+                sea_air += w * air;
+                weight += w;
+                tabled.push((w, t));
+            }
+        }
+        if weight <= 0.0 {
+            return None;
+        }
+        sea_air /= weight;
+        let artifact = self.artifact;
+        let books: [Option<&FineBook>; 2] = [
+            artifact.finer().map(|b| &**b),
+            artifact.fine().map(|b| &**b),
+        ];
+        for book in books.into_iter().flatten() {
+            let cell = f64::from(1u32 << book.level().rung());
+            let Some((z, cap, bare)) = self.sample(book, face, cu / cell, cv / cell) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let p: f64 = tabled
+                .iter()
+                .map(|(w, table)| w / weight * table.read(t, cap)[FOREST_CHANCE])
+                .sum();
+            let on_soil = if soil_on() { 1.0 - bare } else { 1.0 };
+            return Some((p * on_soil).clamp(0.0, 1.0));
+        }
+        None
+    }
+
     /// ★ A TEXEL'S PLANTS BY LIFE FORM: the texel centred on `(cu, cv)` of `face` in rung-0 cells, `span` wide, at `rung`,
     /// its land nodes `nodes` (each with its blend's weight and its soil, m); `None` where no node answers.
     pub fn texel(
@@ -881,6 +1454,45 @@ impl<'a> Field<'a> {
         span: f64,
         nodes: &[(f64, u32, f64)],
     ) -> Option<(Option<Forms>, Option<f64>)> {
+        // ★ THE CANOPY (B293): the texel's own forms by the years' spread, then the trees' share by the water law over its
+        // samples — the litter under the crowns, the open ground's plants on the rest at their own green share.
+        if canopy_on() && !self.canopy_inner {
+            let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
+            let k = 4;
+            let (mut c, mut g_open, mut held) = (0.0, 0.0, 0usize);
+            for b in 0..k {
+                for a in 0..k {
+                    let pu = cu + span * ((a as f64 + 0.5) / k as f64 - 0.5);
+                    let pv = cv + span * ((b as f64 + 0.5) / k as f64 - 0.5);
+                    if let Some((x, o)) = self.canopy_parts(face, (pu, pv), &nd) {
+                        c += x;
+                        g_open += o;
+                        held += 1;
+                    }
+                }
+            }
+            if held == 0 {
+                return None;
+            }
+            let (c, g_open) = (c / held as f64, g_open / held as f64);
+            let broad = nodes
+                .iter()
+                .find_map(|&(_, n, _)| self.water_stand(n))
+                .is_none_or(|s| s.zone == vd_terrain::forest::Zone::Broadleaf);
+            // The open ground's plants: each node's own open form (BIOME1 at its row's air and today's α; a forest form's open
+            // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
+            let mut forms = [0.0; KINDS];
+            let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
+            for &(w, n, _) in nodes {
+                if let Some(f) = self.open_form(n) {
+                    forms[f] += w / total * (1.0 - c) * g_open;
+                }
+            }
+            forms[LIFE_FORMS] = if broad { c } else { 0.0 };
+            forms[LIFE_FORMS + 1] = if broad { 0.0 } else { c };
+            forms[LIFE_FORMS + 2] = 0.0;
+            return Some((Some(forms), None));
+        }
         let soil = soil_on();
         let total: f64 = nodes.iter().map(|n| n.0).sum();
         if total <= 0.0 {

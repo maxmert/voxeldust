@@ -1220,6 +1220,7 @@ mod sky;
 // ★ THE STORM'S CLOUD BY ITS PUBLISHED COMPOSITE (WP3): Field & Wood 2007's cyclone cover, the clouds' storm table.
 mod storm_composite;
 pub mod terrain;
+mod tree_pass;
 mod try_assets;
 mod try_trees;
 
@@ -1814,6 +1815,8 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             // T2: the reconstruction (it acts only on a camera the switch marks), then the points pass.
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
+            // ★ T1a: the trees' own batched pass (`VD_TREE_PASS=1`).
+            tree_pass::TreePassPlugin,
             // (T3's forward prepass retired at Bevy 0.20: the engine's prepass draws the forward phases on a deferred camera.)
             // ★ The clouds' bench (ruling B131, slice C0), under `VD_CLOUDS=1`.
             clouds::CloudsPlugin,
@@ -3721,6 +3724,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
         .add_plugins((
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
+            tree_pass::TreePassPlugin,
             render_picture::RenderPicturePlugin,
             clouds::CloudsPlugin,
         ))

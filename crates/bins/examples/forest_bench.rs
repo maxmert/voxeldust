@@ -483,6 +483,46 @@ fn main() {
             listed += 1;
         }
     }
+    // ★ THE EDGES (B291): the most stemmed stands with at least two land neighbours that hold none — where a forest gives way
+    // to grass, scrub or tundra — inside the window.
+    let mut edges: Vec<&Node> = nodes
+        .iter()
+        .filter(|n| n.stand.is_some() && inside(n))
+        .filter(|n| {
+            lattice
+                .neighbours(n.node)
+                .iter()
+                .filter(|&&m| index[m as usize].is_some_and(|k| nodes[k].stand.is_none()))
+                .count()
+                >= 2
+        })
+        .collect();
+    edges.sort_by(|a, b| {
+        let v = |n: &Node| {
+            n.stand
+                .map_or(0.0, |s| s.stems_ha.to_f64() * s.cover.to_f64())
+        };
+        v(b).total_cmp(&v(a))
+    });
+    for n in edges.iter().take(3) {
+        let d = dir_of(&lattice, n.node).map(Gf::to_f64);
+        let s = n.stand.expect("a stand");
+        println!(
+            "STAND Edge {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} mix {:?}",
+            n.node,
+            d[2].asin().to_degrees(),
+            d[1].atan2(d[0]).to_degrees(),
+            n.z_m,
+            d[0],
+            d[1],
+            d[2],
+            s.mix[..s.count]
+                .iter()
+                .map(|m| (m.0, (m.1.to_f64() * 100.0).round()))
+                .collect::<Vec<_>>()
+        );
+        listed += 1;
+    }
     println!("  {listed} stands listed to look at");
     // ---- THE MAPS ----
     let maps = |cells: &[Vec<Cell>], prefix: &str| {

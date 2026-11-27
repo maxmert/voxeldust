@@ -43,6 +43,10 @@ const EYE_OVER_RADIUS_M: f64 = 30_000.0;
 const REPLACE_FRAMES: u64 = 240;
 /// The eye's move, metres, that places the trees again.
 const REPLACE_M: f64 = 25.0;
+/// ★ T1a: the batched pass's tile by the trees' level (metres in the batch's frame): a batch per tile so each view and each
+/// shadow cascade culls it — the near, finest trees in the smallest tiles (MEASURED at the mixed beech stand: 128 m tiles at
+/// every level cast 45 ms of shadows against the entities' ~20, each cascade drawing every tree of every tile it touched).
+const TILE_M: [f32; 4] = [16.0, 32.0, 64.0, 128.0];
 
 /// The try's cost bench: `VD_TREES_LOD=<k>` draws every tree at level `k`; `VD_TREES_REACH=<m>` the reach.
 fn forced_lod() -> Option<usize> {
@@ -91,6 +95,8 @@ pub(crate) struct TreeState {
     anchor: Option<(RealmId, DVec3)>,
     /// The placed parts: entity, foot, turn, scale.
     placed: Vec<(Entity, DVec3, DQuat, f32)>,
+    /// ★ T1a (`crate::tree_pass`, `VD_TREE_PASS=1`): the batches' entities, their trees' feet relative to the anchor.
+    batches: Vec<Entity>,
     /// Each node's stand, read once.
     stands: std::collections::BTreeMap<u32, Option<Stand>>,
     frames: u64,
@@ -111,6 +117,7 @@ pub(crate) fn place_trees(
     mut state: Local<TreeState>,
     mut commands: Commands,
     mut placed_tf: Query<&mut Transform, With<TryTree>>,
+    mut batches: Query<&mut crate::tree_pass::TreeBatch>,
 ) {
     let Some(dir) = trees_dir() else {
         return;
@@ -157,7 +164,7 @@ pub(crate) fn place_trees(
         if cache.wind().is_none() {
             return;
         }
-        let spots = law_trees(&body, cache, words, eye, &mut state.stands);
+        let spots = law_trees(realm, &body, cache, words, eye, &mut state.stands);
         let print = spots.iter().fold(spots.len() as u64, |h, (p, ..)| {
             h.rotate_left(5)
                 ^ (p.x.round() as i64 as u64)
@@ -172,6 +179,16 @@ pub(crate) fn place_trees(
         for (e, ..) in state.placed.drain(..) {
             commands.entity(e).despawn();
         }
+        for e in state.batches.drain(..) {
+            commands.entity(e).despawn();
+        }
+        let batched = crate::tree_pass::on();
+        // (128 m tile, variant, level, part) → its trees, the feet relative to the anchor (the eye where they were placed): a
+        // batch per tile so the views cull it.
+        let mut groups: std::collections::BTreeMap<
+            ([i32; 3], usize, usize, usize),
+            Vec<crate::tree_pass::TreeInstance>,
+        > = std::collections::BTreeMap::new();
         let mut counts = vec![0usize; state.variants.len()];
         for (pos, rot, distance, height, is_dead, species) in spots {
             // The variant of the tree's own kind and life nearest its law height (none: a kind the packs lack, drawn as
@@ -200,6 +217,23 @@ pub(crate) fn place_trees(
                         .unwrap_or(LOD_TO_M.len())
                 })
                 .min(last);
+            if batched {
+                let foot = (pos - eye).as_vec3();
+                let turn = rot.as_quat();
+                for i in 0..v.parts[lod].as_ref().map_or(0, Vec::len) {
+                    let tile = (foot / TILE_M[lod.min(TILE_M.len() - 1)])
+                        .floor()
+                        .as_ivec3()
+                        .to_array();
+                    groups.entry((tile, k, lod, i)).or_default().push(
+                        crate::tree_pass::TreeInstance {
+                            foot_scale: [foot.x, foot.y, foot.z, scale],
+                            turn: [turn.x, turn.y, turn.z, turn.w],
+                        },
+                    );
+                }
+                continue;
+            }
             for (mesh, material) in v.parts[lod].clone().unwrap_or_default() {
                 let e = commands
                     .spawn((
@@ -212,11 +246,74 @@ pub(crate) fn place_trees(
                 state.placed.push((e, pos, rot, scale));
             }
         }
+        for ((_, k, lod, i), instances) in groups {
+            let Some((mesh, material)) = state.variants[k].parts[lod]
+                .as_ref()
+                .and_then(|p| p.get(i))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(m) = materials.get(&material) else {
+                continue;
+            };
+            let Some(base) = m.base_color_texture.clone() else {
+                continue;
+            };
+            let look = crate::tree_pass::TreeLook {
+                base,
+                normal: m.normal_map_texture.clone(),
+                orm: m.metallic_roughness_texture.clone(),
+                cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
+                double_sided: m.double_sided,
+            };
+            // The bound: every foot ± the mesh's reach from its origin at the tree's scale.
+            let reach = match meshes
+                .get(&mesh)
+                .and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION))
+            {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p
+                    .iter()
+                    .map(|v| Vec3::from(*v).length())
+                    .fold(0.0, f32::max),
+                _ => 40.0,
+            };
+            let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+            for t in &instances {
+                let f = Vec3::new(t.foot_scale[0], t.foot_scale[1], t.foot_scale[2]);
+                let r = reach * t.foot_scale[3];
+                lo = lo.min(f - Vec3::splat(r));
+                hi = hi.max(f + Vec3::splat(r));
+            }
+            let e = commands
+                .spawn(crate::tree_pass::TreeBatch {
+                    mesh,
+                    look,
+                    instances: instances.into(),
+                    origin: Vec3::ZERO,
+                    facing: bevy::math::Quat::IDENTITY,
+                    frame: state.print,
+                    bounds: (lo, hi),
+                })
+                .id();
+            state.batches.push(e);
+        }
         tracing::info!(
+            batches = state.batches.len(),
             parts = state.placed.len(),
             per_variant = ?state.variants.iter().map(|v| v.name.as_str()).zip(counts).collect::<Vec<_>>(),
             "STEP 3b's TRY: the law's trees placed"
         );
+    }
+    // The batches' frame: the anchor against the eye this frame, the realm's facing.
+    if let Some((_, anchor)) = state.anchor {
+        let o = centre + facing * anchor;
+        for &e in &state.batches {
+            if let Ok(mut b) = batches.get_mut(e) {
+                b.origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
+                b.facing = facing.as_quat();
+            }
+        }
     }
     for &(e, pos, rot, scale) in &state.placed {
         if let Ok(mut tf) = placed_tf.get_mut(e) {
@@ -366,6 +463,7 @@ fn make_parts(
 /// The law's trees round the eye `eye` (the body's frame): each one's foot, turn, distance from the eye, height (m), whether it
 /// stands dead and its kind.
 fn law_trees(
+    realm: vd_core::pose::RealmId,
     body: &vd_terrain::BodyDefinition,
     cache: &vd_client::artifact_book::ArtifactCache,
     words: vd_terrain::substance::SubstanceWords,
@@ -392,7 +490,8 @@ fn law_trees(
     let (t, s) = vd_seed::bend::face_coords(face, d.to_array());
     let cell = |c: f64| ((vd_seed::bend::unbend(c) + 1.0) / 2.0 * f64::from(n_l)).floor() as i32;
     let (ci, cj) = (cell(t), cell(s));
-    let cell_m = 2.0 * radius * std::f64::consts::FRAC_PI_2 / f64::from(n_l);
+    // A face's edge is a quarter circle: a cell R·(π/2)/n on a side (the search square was twice too small before).
+    let cell_m = radius * std::f64::consts::FRAC_PI_2 / f64::from(n_l);
     let r = (reach_m() / cell_m).ceil() as i32;
     let tiles = cache.tiles();
     let ctx = vd_terrain::substance::Context {
@@ -401,24 +500,112 @@ fn law_trees(
         sea_m: cache.head.sea_m,
         words,
     };
+    // ★ THE EDGE (B291): with the ground's plants by the cells' own law (`VD_BENCH_ECOTONE=sharp|spread`), each tree stands
+    // by the same field's forest chance at its own point — the floor's and the trees' one edge; else by the nodes, as the
+    // ground today. ★ THE CANOPY (B293, `VD_BENCH_ECOTONE=canopy`): each node's stand by the water (on grass-dominated land
+    // too), each point's share the stand's stems RE-TILED at the point's own canopy share, `ln(1 − c(x)) / ln(1 − c̄)`.
+    let n0 = f64::from(body.ladder().cells_per_edge(0));
+    let canopy = vd_client::ecotone::draws_canopy();
+    let field = std::cell::RefCell::new(
+        vd_client::ecotone::draws_cells()
+            .then(|| vd_client::ecotone::Field::new(body, cache, realm, &lattice, words))
+            .flatten(),
+    );
+    let edge = if field.borrow().is_some() {
+        forest::Edge::Cells
+    } else {
+        forest::Edge::Nodes
+    };
+    // The canopy's reading: nodes with a stand / without, and the points' shares.
+    let tally = std::cell::RefCell::new((0usize, 0usize, Vec::<f64>::new()));
     let mut stands_at = |c: vd_terrain::fine::points::CellId| {
         let face = vd_seed::bend::Face::from_index(c.face).unwrap_or(face);
         forest::nodes_around(&lattice, face, forest::TREE_RUNG, (c.i, c.j)).map(|(n, w)| {
-            (
+            let stand = if canopy {
+                let s = field.borrow_mut().as_mut().and_then(|f| f.water_stand(n));
+                let mut t = tally.borrow_mut();
+                if s.is_some() {
+                    t.0 += 1;
+                } else {
+                    t.1 += 1;
+                }
+                s
+            } else {
                 *stands
                     .entry(n)
-                    .or_insert_with(|| forest::node_stand(&ctx, &plants, n)),
-                w,
-            )
+                    .or_insert_with(|| forest::node_stand(&ctx, &plants, n))
+            };
+            (stand, w)
         })
+    };
+    let mut local_at = |d: [Gf; 3]| {
+        let mut held = field.borrow_mut();
+        let Some(f) = held.as_mut() else {
+            return Gf::ONE;
+        };
+        let dir = d.map(Gf::to_f64);
+        let face = vd_seed::bend::face_of(dir);
+        let (t, s) = vd_seed::bend::face_coords(face, dir);
+        let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * n0;
+        let (cu, cv) = (at(t), at(s));
+        let nodes = forest::nodes_around(&lattice, face, 0, (cu.floor() as i32, cv.floor() as i32))
+            .map(|(n, w)| (w.to_f64(), n));
+        if !canopy {
+            return Gf::from_f64(f.forest_at(face, (cu, cv), &nodes).unwrap_or(0.0));
+        }
+        // The stands' own cover round the point (their stems tile it) and the point's canopy share.
+        let (mut cover, mut weight) = (0.0, 0.0);
+        for &(w, n) in &nodes {
+            if let Some(st) = f.water_stand(n) {
+                cover += w * st.cover.to_f64();
+                weight += w;
+            }
+        }
+        let Some(c) = f.canopy_at(face, (cu, cv), &nodes) else {
+            return Gf::ZERO;
+        };
+        {
+            let mut t = tally.borrow_mut();
+            if t.2.len() < 100_000 {
+                t.2.push(c);
+            }
+        }
+        if weight <= 0.0 {
+            return Gf::ZERO;
+        }
+        let c_bar = (cover / weight).clamp(1.0e-3, 0.999);
+        Gf::from_f64((1.0 - c.min(0.999)).ln() / (1.0 - c_bar).ln())
     };
     let trees = forest::trees_in(
         (&level, Gf::from_f64(radius)),
         face,
         (ci - r, ci + r, cj - r, cj + r),
         &mut stands_at,
-        &|_d| Gf::ONE,
+        (&mut local_at, edge),
+        // ★ THE SEED SHADOWS AND THE YOUNG TREES ROUND THEIR PARENTS (B295–B296, the default with the canopy law;
+        // `VD_TREE_CLUMP=0` a run's control): the trees gathered round their canopy parents, the mean kept.
+        canopy && !std::env::var("VD_TREE_CLUMP").is_ok_and(|v| v.trim() == "0"),
     );
+    if canopy {
+        let t = tally.borrow();
+        let mut c = t.2.clone();
+        c.sort_by(f64::total_cmp);
+        let q = |p: f64| {
+            c.get(((c.len().max(1) - 1) as f64 * p) as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        tracing::info!(
+            stands = t.0,
+            none = t.1,
+            points = c.len(),
+            c10 = q(0.1),
+            c50 = q(0.5),
+            c90 = q(0.9),
+            trees = trees.len(),
+            "B293: the canopy's stands and the points' shares"
+        );
+    }
     let sea = radius + f64::from(cache.head.sea_m);
     let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
     trees

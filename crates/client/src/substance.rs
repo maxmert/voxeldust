@@ -1236,15 +1236,35 @@ pub fn material_map_at(
                         _ => None,
                     })
                     .collect();
-                return f
-                    .placed(
-                        face,
-                        rung,
-                        (centre(x, tx), centre(y, ty)),
-                        MATERIAL_STEP * scale,
-                        &land,
-                    )
-                    .map(|b| (None, Some(b)));
+                let bare = f.placed(
+                    face,
+                    rung,
+                    (centre(x, tx), centre(y, ty)),
+                    MATERIAL_STEP * scale,
+                    &land,
+                );
+                // ★ THE CANOPY BY THE WATER (B296, the default): the plants and the floor by Walter's two layers beside the
+                // rock's placing.
+                let plants = crate::ecotone::canopy_on()
+                    .then(|| {
+                        let soils: Vec<(f64, u32, f64)> = four
+                            .iter()
+                            .filter_map(|&(w, n)| match draws.get(&n) {
+                                Some(NodeDraw::Land { soil_m, .. }) => Some((w, n, *soil_m)),
+                                _ => None,
+                            })
+                            .collect();
+                        f.texel(
+                            face,
+                            rung,
+                            (centre(x, tx), centre(y, ty)),
+                            MATERIAL_STEP * scale,
+                            &soils,
+                        )
+                        .and_then(|(p, _)| p)
+                    })
+                    .flatten();
+                return bare.map(|b| (plants, Some(b)));
             }
             let land: Vec<(f64, u32, f64)> = four
                 .iter()

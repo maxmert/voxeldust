@@ -2304,7 +2304,7 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
     // Per land node: (before form, after form, area, alpha before, alpha after); u8::MAX for water.
     let fixed_changed = std::sync::atomic::AtomicU64::new(0);
     let soil_area = std::sync::atomic::AtomicU64::new(0);
-    type NodeMove = (usize, u8, u8, f32, f32);
+    type NodeMove = (usize, u8, u8, f32, f32, u8, f32, f32, f32);
     let parts: Vec<Vec<NodeMove>> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..cores)
             .map(|t| {
@@ -2322,7 +2322,7 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
                         let dir = w.node_dir(node);
                         let (Some(alpha), Some(climate)) = (g.alpha, w.cover.climate(dir, row))
                         else {
-                            res.push((i, 0, 0, 0.0, 0.0));
+                            res.push((i, 0, 0, 0.0, 0.0, 0, f32::NAN, f32::NAN, f32::NAN));
                             continue;
                         };
                         let before = kept_types(&climate, alpha).0;
@@ -2343,11 +2343,122 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
                         // A node with no soil (bare rock, the weathered face, salt, ice) carries no cover: its form is
                         // moot under either α — marked apart (ROCK_NODE) and kept out of the land's census.
                         let Some(soil) = g.soil_m.filter(|d| *d > Gf::ZERO) else {
-                            res.push((i, ROCK_NODE, ROCK_NODE, alpha.to_f64() as f32, f32::NAN));
+                            res.push((
+                                i,
+                                ROCK_NODE,
+                                ROCK_NODE,
+                                alpha.to_f64() as f32,
+                                f32::NAN,
+                                ROCK_NODE,
+                                f32::NAN,
+                                f32::NAN,
+                                f32::NAN,
+                            ));
                             continue;
                         };
                         let a2 = eco::bucket_alpha(&rain, &demand, &frozen, eco::capacity_mm(soil));
                         let after = kept_types(&climate, a2).0;
+                        // ★ THE TREES' ROOT ZONE (B292 bench, the canopy study §4 A): a tree type stands where it passes
+                        // BIOME1's limits at the α of the root zone its own return period sizes; the grasses keep the
+                        // regolith's bucket (`after`).
+                        // ★ THE CANOPY BY THE WATER (B293): the node's green share (Cai, its own air and rain, no run-on)
+                        // times the share of the years its air lets a tree stand (nine strata of Huybers & Curry's σ).
+                        let canopy = {
+                            let height = w.air.height_of_k(place.sea_air_k, t);
+                            let green = eco::green_at(&w.cover, &place, t, p, height).to_f64();
+                            let sigma = eco::annual_sigma_k(place.a1_k).to_f64();
+                            let year_days = w.year_days;
+                            let pass = (0..9)
+                                .filter(|j| {
+                                    let z =
+                                        eco::normal_quantile(Gf::from_f64((*j as f64 + 0.5) / 9.0))
+                                            .to_f64();
+                                    vd_terrain::substance::plant_climate(
+                                        Gf::from_f64(t.to_f64() + sigma * z),
+                                        &place.anomaly_k,
+                                        year_days,
+                                    )
+                                    .is_some_and(|c| {
+                                        let k = kept_types(&c, Gf::ONE).1;
+                                        (0..eco::ROOT_RETURN_BY_TYPE.len()).any(|b| {
+                                            k & (1 << b) != 0
+                                                && eco::ROOT_RETURN_BY_TYPE[b].is_some()
+                                        })
+                                    })
+                                })
+                                .count();
+                            (green * pass as f64 / 9.0).clamp(0.0, 1.0)
+                        };
+                        let canopy_cold = if canopy > 0.0 {
+                            let height = w.air.height_of_k(place.sea_air_k, t);
+                            canopy
+                                / eco::green_at(&w.cover, &place, t, p, height)
+                                    .to_f64()
+                                    .max(1.0e-9)
+                        } else {
+                            0.0
+                        };
+                        // ★ WALTER'S TWO LAYERS (B294): the topsoil the grass's root depth in the node's regolith, the deep
+                        // layer the deepest root zone of the kinds the air allows less it; the deep layer's share of the water,
+                        // the trees' share of Cai's green by the split — (the trees' canopy, W/L).
+                        let walter = {
+                            let height = w.air.height_of_k(place.sea_air_k, t);
+                            let (gr, wl, ll) = eco::green_parts_at(&w.cover, &place, t, p, height);
+                            let year_days = w.year_days;
+                            let air_kept = vd_terrain::substance::plant_climate(
+                                t,
+                                &place.anomaly_k,
+                                year_days,
+                            )
+                            .map_or(0, |c| kept_types(&c, Gf::ONE).1);
+                            let mut s_r = Gf::ZERO;
+                            for k in 0..eco::ROOT_RETURN_BY_TYPE.len() {
+                                if let Some(l) =
+                                    eco::ROOT_RETURN_BY_TYPE[k].filter(|_| air_kept & (1 << k) != 0)
+                                {
+                                    s_r = s_r.greater(eco::root_zone_mm(
+                                        p,
+                                        pet,
+                                        (&place.rain_share, &place.pet_share),
+                                        Gf::from_f64(l),
+                                    ));
+                                }
+                            }
+                            let w1 = eco::capacity_mm(soil.lesser(Gf::from_f64(eco::GRASS_ROOT_M)));
+                            let w2 = (s_r - w1).greater(Gf::ZERO);
+                            let phi = eco::deep_share(&rain, &demand, &frozen, (w1, w2));
+                            let st = eco::tree_share(gr, (wl, ll), phi).to_f64();
+                            let ratio = if ll > Gf::ZERO {
+                                (wl / ll).to_f64()
+                            } else {
+                                f64::NAN
+                            };
+                            ((st * gr.to_f64() * canopy_cold).clamp(0.0, 1.0), ratio)
+                        };
+                        let mut root = after;
+                        for l in [
+                            eco::ROOT_RETURN_SUMMERGREEN_YR,
+                            eco::ROOT_RETURN_NEEDLELEAF_YR,
+                            eco::ROOT_RETURN_EVERGREEN_BROADLEAF_YR,
+                        ] {
+                            let cap = eco::root_zone_mm(
+                                p,
+                                pet,
+                                (&place.rain_share, &place.pet_share),
+                                Gf::from_f64(l),
+                            );
+                            let a = eco::bucket_alpha(&rain, &demand, &frozen, cap);
+                            let (form, kept) = kept_types(&climate, a);
+                            let tree = (0..eco::ROOT_RETURN_BY_TYPE.len()).any(|t| {
+                                kept & (1 << t) != 0
+                                    && eco::ROOT_RETURN_BY_TYPE[t] == Some(l)
+                                    && vd_terrain::substance::plant_type(t).is_some_and(|x| x.1)
+                            });
+                            if tree {
+                                root = form;
+                                break;
+                            }
+                        }
                         // A reading beside it: the same bucket at a fixed 150 mm (BIOME1's own water balance's capacity [M]),
                         // to split the change between α's definition and the node's soil.
                         let a3 = eco::bucket_alpha(&rain, &demand, &frozen, Gf::from_i64(150));
@@ -2368,6 +2479,10 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
                             after as u8,
                             alpha.to_f64() as f32,
                             a2.to_f64() as f32,
+                            root as u8,
+                            canopy as f32,
+                            walter.0 as f32,
+                            walter.1 as f32,
                         ));
                     }
                     res
@@ -2383,11 +2498,19 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
     let mut after = vec![u8::MAX; count];
     let mut alpha_b = vec![f32::NAN; count];
     let mut alpha_a = vec![f32::NAN; count];
-    for (i, b, a, x, y) in parts.into_iter().flatten() {
+    let mut rooted = vec![u8::MAX; count];
+    let mut canopy = vec![f32::NAN; count];
+    let mut walter = vec![f32::NAN; count];
+    let mut ratio = vec![f32::NAN; count];
+    for (i, b, a, x, y, r, c, wt, wr) in parts.into_iter().flatten() {
+        canopy[i] = c;
+        walter[i] = wt;
+        ratio[i] = wr;
         before[i] = b;
         after[i] = a;
         alpha_b[i] = x;
         alpha_a[i] = y;
+        rooted[i] = r;
     }
     println!("  the nodes read in {:.1} s", t0.elapsed().as_secs_f64());
     let mut land = 0.0f64;
@@ -2440,6 +2563,177 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
             100.0 * a / land
         );
     }
+    // ★ THE ROOT ZONE'S FORMS (B292): each form's share of the land with the trees on their root zone.
+    {
+        let mut by = [0.0f64; LIFE_FORMS];
+        for i in 0..count {
+            if before[i] == u8::MAX || before[i] == ROCK_NODE || rooted[i] == ROCK_NODE {
+                continue;
+            }
+            by[rooted[i] as usize] += w.lattice.area_m2(i as u32) as f64;
+        }
+        println!(
+            "  per form, its share of the land with the TREES ON THEIR ROOT ZONE (B292; before → regolith → root zone):"
+        );
+        for f in 0..LIFE_FORMS {
+            let b: f64 = matrix[f].iter().sum();
+            let a: f64 = (0..LIFE_FORMS).map(|g| matrix[g][f]).sum();
+            println!(
+                "    {:<14} {:6.2} % → {:6.2} % → {:6.2} %",
+                FORM_NAMES[f],
+                100.0 * b / land,
+                100.0 * a / land,
+                100.0 * by[f] / land
+            );
+        }
+    }
+    // ★ THE CANOPY'S SHARES OF THE LAND (B293): closed (≥ 0.68, the crowns' percolation φ_c), open woodland (0.1–0.68), open.
+    {
+        let (mut closed, mut wood, mut open, mut sum, mut area) =
+            (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        for i in 0..count {
+            let c = canopy[i];
+            if !c.is_finite() || before[i] == ROCK_NODE {
+                continue;
+            }
+            let a = w.lattice.area_m2(i as u32) as f64;
+            area += a;
+            sum += a * f64::from(c);
+            if c >= 0.68 {
+                closed += a;
+            } else if c >= 0.1 {
+                wood += a;
+            } else {
+                open += a;
+            }
+        }
+        println!(
+            "  THE CANOPY BY THE WATER (B293): closed (≥ 0.68) {:.2} % of the land, open woodland (0.1–0.68) {:.2} %, open {:.2} %; the mean canopy {:.3}",
+            100.0 * closed / area,
+            100.0 * wood / area,
+            100.0 * open / area,
+            sum / area
+        );
+    }
+    // ★ WALTER'S SPLIT (B294): the land by W/L, and the trees' canopy closed / open woodland / open.
+    {
+        let (mut wl1, mut wl2, mut wl3, mut closed, mut wood, mut open, mut sum, mut area) = (
+            0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64,
+        );
+        for i in 0..count {
+            let (c, r) = (walter[i], ratio[i]);
+            if !c.is_finite() || before[i] == ROCK_NODE {
+                continue;
+            }
+            let a = w.lattice.area_m2(i as u32) as f64;
+            area += a;
+            sum += a * f64::from(c);
+            if r < 1.0 {
+                wl1 += a;
+            } else if r < 1.8 {
+                wl2 += a;
+            } else {
+                wl3 += a;
+            }
+            if c >= 0.68 {
+                closed += a;
+            } else if c >= 0.1 {
+                wood += a;
+            } else {
+                open += a;
+            }
+        }
+        println!(
+            "  WALTER'S SPLIT (B294): the land with W/L under 1 {:.2} %, 1–1.8 {:.2} %, over 1.8 {:.2} %; the trees' canopy closed (≥ 0.68) {:.2} %, open woodland (0.1–0.68) {:.2} %, open {:.2} %; the mean {:.3}",
+            100.0 * wl1 / area,
+            100.0 * wl2 / area,
+            100.0 * wl3 / area,
+            100.0 * closed / area,
+            100.0 * wood / area,
+            100.0 * open / area,
+            sum / area
+        );
+    }
+    // ★ THE MARGIN AND THE SAVANNA BY WALTER'S SPLIT (B294): inside `VD_STAND_WINDOW` — a MARGIN node (its trees' canopy 0.3–0.5,
+    // a neighbour closed past 0.68 and one under 0.2: the woodland thickening into the forest across it) and a SAVANNA node (0.1–
+    // 0.25 with every neighbour 0.05–0.35), the steepest margins and the evenest savannas first; the forest_bench's `STAND` line.
+    if stride == 1 {
+        let window: Option<[f64; 4]> = std::env::var("VD_STAND_WINDOW").ok().map(|v| {
+            let x: Vec<f64> = v
+                .split_whitespace()
+                .map(|t| t.parse().expect("VD_STAND_WINDOW: four numbers"))
+                .collect();
+            [x[0], x[1], x[2], x[3]]
+        });
+        let at = |i: usize| walter.get(i).copied().filter(|c| c.is_finite());
+        let place = |i: usize| {
+            let d = w.node_dir(i as u32).map(Gf::to_f64);
+            (d, d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees())
+        };
+        let inside = |i: usize| {
+            let (_, lat, lon) = place(i);
+            window
+                .is_none_or(|[a0, a1, o0, o1]| (a0..=a1).contains(&lat) && (o0..=o1).contains(&lon))
+        };
+        let mut margins: Vec<(usize, f32)> = Vec::new();
+        let mut savannas: Vec<(usize, f32)> = Vec::new();
+        let mut woodlands: Vec<(usize, f32)> = Vec::new();
+        for i in 0..count {
+            let Some(c) = at(i) else { continue };
+            if before[i] == ROCK_NODE || !inside(i) {
+                continue;
+            }
+            let ns: Vec<f32> = w
+                .lattice
+                .neighbours(i as u32)
+                .iter()
+                .filter_map(|&m| at(m as usize))
+                .collect();
+            if ns.len() < 6 {
+                continue;
+            }
+            let (lo, hi) = ns
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+            if (0.3..=0.5).contains(&c) && hi >= 0.68 && lo <= 0.2 {
+                margins.push((i, hi - lo));
+            }
+            if (0.1..=0.25).contains(&c) && lo >= 0.05 && hi <= 0.35 {
+                savannas.push((i, hi - lo));
+            }
+            if (0.35..=0.5).contains(&c) && lo >= 0.25 && hi <= 0.6 {
+                woodlands.push((i, hi - lo));
+            }
+        }
+        margins.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        savannas.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        woodlands.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        println!(
+            "  WALTER'S MARGINS {} and SAVANNAS {} (in the window)",
+            margins.len(),
+            savannas.len()
+        );
+        for (kind, list) in [
+            ("Margin", &margins),
+            ("Savanna", &savannas),
+            ("Woodland", &woodlands),
+        ] {
+            for &(i, _) in list.iter().take(2) {
+                let (d, lat, lon) = place(i);
+                println!(
+                    "STAND {kind} {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} canopy {:.3}",
+                    i,
+                    lat,
+                    lon,
+                    f64::from(w.artifact.rows[i].z_m),
+                    d[0],
+                    d[1],
+                    d[2],
+                    walter[i]
+                );
+            }
+        }
+    }
     println!("  the largest moves (before → after, % of the land):");
     let mut moves: Vec<(f64, usize, usize)> = Vec::new();
     for b in 0..LIFE_FORMS {
@@ -2457,6 +2751,118 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
             FORM_NAMES[*a],
             100.0 * v / land
         );
+    }
+    // ★ THE FOREST'S CORES NEAR A MARGIN (B291: "patchy goes into a very concentrated forest"): a node that is a forest under
+    // BIOME1's own α with every neighbour one too, and at least three nodes of its second ring that are not — a closed core a
+    // node or two from where the forest breaks up; inside `VD_STAND_WINDOW="lat0 lat1 lon0 lon1"` when set; the forest_bench's
+    // `STAND` line (the poses read it).
+    if stride == 1 {
+        // (A cube corner's node lacks a neighbour: `u32::MAX` names none — never a forest, never grass.)
+        let forest = |i: usize| {
+            after
+                .get(i)
+                .is_some_and(|&f| f == LifeForm::Conifer as u8 || f == LifeForm::Broadleaf as u8)
+        };
+        let window: Option<[f64; 4]> = std::env::var("VD_STAND_WINDOW").ok().map(|v| {
+            let x: Vec<f64> = v
+                .split_whitespace()
+                .map(|t| t.parse().expect("VD_STAND_WINDOW: four numbers"))
+                .collect();
+            [x[0], x[1], x[2], x[3]]
+        });
+        let mut cores: Vec<(usize, u32)> = Vec::new();
+        for i in 0..count {
+            if !forest(i) {
+                continue;
+            }
+            let ring1 = w.lattice.neighbours(i as u32);
+            if !ring1.iter().all(|&m| forest(m as usize)) {
+                continue;
+            }
+            let mut ring2: BTreeSet<u32> = BTreeSet::new();
+            for &m in &ring1 {
+                for n in w.lattice.neighbours(m) {
+                    if n != i as u32 && !ring1.contains(&n) {
+                        ring2.insert(n);
+                    }
+                }
+            }
+            let open = ring2
+                .iter()
+                .filter(|&&n| {
+                    after.get(n as usize).is_some_and(|&f| f != u8::MAX) && !forest(n as usize)
+                })
+                .count() as u32;
+            if open < 3 {
+                continue;
+            }
+            let d = w.node_dir(i as u32).map(Gf::to_f64);
+            let (lat, lon) = (d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees());
+            if window.is_some_and(|[a0, a1, o0, o1]| {
+                !(a0..=a1).contains(&lat) || !(o0..=o1).contains(&lon)
+            }) {
+                continue;
+            }
+            cores.push((i, open));
+        }
+        cores.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        // ★ THE GRASSLANDS (B293: trees where the water allows): a node whose form today and all its neighbours' is grass,
+        // inside the window — the open land the canopy law may set trees on.
+        let grass = |i: usize| before.get(i).is_some_and(|&f| f == LifeForm::Grass as u8);
+        let mut grasses: Vec<usize> = (0..count)
+            .filter(|&i| {
+                grass(i)
+                    && w.lattice
+                        .neighbours(i as u32)
+                        .iter()
+                        .all(|&m| grass(m as usize))
+            })
+            .filter(|&i| {
+                let d = w.node_dir(i as u32).map(Gf::to_f64);
+                let (lat, lon) = (d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees());
+                window.is_none_or(|[a0, a1, o0, o1]| {
+                    (a0..=a1).contains(&lat) && (o0..=o1).contains(&lon)
+                })
+            })
+            .collect();
+        // The wettest first (the highest α today): the grassland nearest the forest's water.
+        grasses.sort_by(|&a, &b| alpha_b[b].total_cmp(&alpha_b[a]).then(a.cmp(&b)));
+        println!(
+            "  THE GRASSLANDS (today's form, every neighbour too): {}",
+            grasses.len()
+        );
+        for &i in grasses.iter().take(3) {
+            let d = w.node_dir(i as u32).map(Gf::to_f64);
+            println!(
+                "STAND Grass {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} alpha {:.3}",
+                i,
+                d[2].asin().to_degrees(),
+                d[1].atan2(d[0]).to_degrees(),
+                f64::from(w.artifact.rows[i].z_m),
+                d[0],
+                d[1],
+                d[2],
+                alpha_b[i]
+            );
+        }
+        println!(
+            "  THE FOREST'S CORES NEAR A MARGIN (by BIOME1's own α): {}",
+            cores.len()
+        );
+        for &(i, open) in cores.iter().take(3) {
+            let d = w.node_dir(i as u32).map(Gf::to_f64);
+            println!(
+                "STAND Core {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} open {open}",
+                i,
+                d[2].asin().to_degrees(),
+                d[1].atan2(d[0]).to_degrees(),
+                // The row's height over the body's radius: the poses' datum (the forest bench's `z`), not the sea's.
+                f64::from(w.artifact.rows[i].z_m),
+                d[0],
+                d[1],
+                d[2]
+            );
+        }
     }
     if stride > 1 {
         println!("  (every {stride}th node: a sample, no maps)");
@@ -2493,6 +2899,17 @@ fn planet(out: &Path, tag: &str, map_w: u32, cores: usize, stride: usize) {
     };
     paint("planet_forms_before", &|i| form_rgb(before[i] as usize));
     paint("planet_forms_after", &|i| form_rgb(after[i] as usize));
+    paint("planet_forms_root", &|i| form_rgb(rooted[i] as usize));
+    paint("planet_walter", &|i| {
+        let c = f64::from(walter[i]).clamp(0.0, 1.0);
+        let (open, closed) = ([205.0, 190.0, 140.0], [30.0, 80.0, 40.0]);
+        [0, 1, 2].map(|k| open[k] + (closed[k] - open[k]) * c)
+    });
+    paint("planet_canopy", &|i| {
+        let c = f64::from(canopy[i]).clamp(0.0, 1.0);
+        let (open, closed) = ([205.0, 190.0, 140.0], [30.0, 80.0, 40.0]);
+        [0, 1, 2].map(|k| open[k] + (closed[k] - open[k]) * c)
+    });
     paint("planet_forms_changed", &|i| {
         if before[i] == after[i] {
             let c = form_rgb(before[i] as usize);

@@ -532,22 +532,90 @@ fn unit_dir(d: [vd_recipe::Gi; 3]) -> [Gf; 3] {
     v.map(|x| x / len)
 }
 
+/// The parents' level's identity (its points the seed shadows' centres, B295).
+pub const PARENT_LEVEL_ID: u8 = 0x82;
+
+/// ★ THE SEED SHADOWS' INTENSITY AT A POINT (B295; a Thomas cluster process, Neyman–Scott with Gaussian offspring): the parents
+/// are the first candidate of each cell of the parents' level `parents` (`n_p` cells to a face edge, a cell about `cell_m` on a
+/// side on a body of `radius_m`), each kept by its own draw with chance `κ·A` (the parent density `kappa_m2` per square metre
+/// times the cell's area — at most one a cell: the level is chosen so `κ·A ≤ 1`); the intensity at the unit direction `dir`
+/// (in the parents' cell `(gi, gj)` of `face`) is `K = Σ_p exp(−d²/2σ²) / (2πσ²κ)` over the parents within four `σ` —
+/// its spatial mean ONE, so a stand's density is kept and only gathered into clumps of the seed shadow's scale `sigma_m`.
+#[must_use]
+pub fn cluster_intensity(
+    parents: &crate::fine::points::Level,
+    (radius_m, cell_m): (Gf, Gf),
+    (sigma_m, kappa_m2): (Gf, Gf),
+    (face, gi, gj): (vd_seed::bend::Face, i32, i32),
+    dir: [Gf; 3],
+) -> Gf {
+    if sigma_m <= Gf::ZERO || kappa_m2 <= Gf::ZERO {
+        return Gf::ONE;
+    }
+    let keep = (kappa_m2 * cell_m * cell_m).lesser(Gf::ONE);
+    let reach = ((Gf::from_i64(4) * sigma_m / cell_m).to_f64().ceil() as i32).max(1);
+    let n = parents.cells_per_edge() as i32;
+    let two_s2 = Gf::TWO * sigma_m * sigma_m;
+    let mut sum = Gf::ZERO;
+    for dj in -reach..=reach {
+        for di in -reach..=reach {
+            let Some(cell) = crate::fine::points::chart_cell(face, gi + di, gj + dj, n) else {
+                continue;
+            };
+            let p = parents.candidate(cell, 0);
+            if draw(p.priority, 9) >= keep {
+                continue;
+            }
+            let q = unit_dir(p.dir);
+            let d2 = ((dir[0] - q[0]) * (dir[0] - q[0])
+                + (dir[1] - q[1]) * (dir[1] - q[1])
+                + (dir[2] - q[2]) * (dir[2] - q[2]))
+                * radius_m
+                * radius_m;
+            sum += (-(d2 / two_s2)).exp();
+        }
+    }
+    sum / (Gf::from_f64(std::f64::consts::PI) * two_s2 * kappa_m2)
+}
+
+/// Where a forest's edge is decided ([`tree_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// By the nodes: a node with no stand counts as none in the blend, so a forest thins over the nodes' spacing.
+    Nodes,
+    /// ★ By the point's own cell (B291): the point's share is the cell's forest chance by the per-cell law (the ground's own
+    /// field: its height, its soil), the stems the blend of the nodes that hold a stand alone.
+    Cells,
+}
+
 /// ★ THE TREE AT A KEPT POINT, its stands `stands` the four nodes round it with their weights (the bilinear shares, summing to
-/// one; a node with no stand counts as none), `local` the point's own share of its stand's cover (the ground's: nought on bare
-/// rock, water or the river's ground), `cell_m2` the area a kept point stands for. The stand's stems a hectare (the weighted mean)
-/// times the cell's area is the point's chance; the tree takes ONE of the four stands by its own draw on the weights, so a
-/// stand's edge is a mixing over the nodes' spacing, never a line (B233); its size by that stand's steady curve.
+/// one), `local` the point's own share (the ground's: nought on bare rock, water or the river's ground; with [`Edge::Cells`]
+/// the cell's forest chance), `cell_m2` the area a kept point stands for. The stands' stems a hectare (the weighted mean —
+/// with [`Edge::Nodes`] a node with no stand counts as none, with [`Edge::Cells`] the mean over the nodes that hold one) times
+/// the cell's area and `local` is the point's chance; the tree takes ONE of the four stands by its own draw on the weights, so
+/// the stands mix over the nodes' spacing, never a line (B233); its size by that stand's steady curve.
 #[must_use]
 pub fn tree_at(
     c: &crate::fine::points::Candidate,
     stands: &[(Option<Stand>, Gf); 4],
-    local: Gf,
+    (local, edge): (Gf, Edge),
     cell_m2: Gf,
 ) -> Option<Tree> {
     let stems = stands.iter().fold(Gf::ZERO, |a, (s, w)| {
         a + s.map_or(Gf::ZERO, |s| s.stems_ha) * *w
     });
-    let chance = stems / Gf::from_i64(10_000) * cell_m2 * local.clamp(Gf::ZERO, Gf::ONE);
+    let held = stands
+        .iter()
+        .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
+    if held <= Gf::ZERO {
+        return None;
+    }
+    let mean_stems = match edge {
+        Edge::Nodes => stems,
+        Edge::Cells => stems / held,
+    };
+    // (A share past one — the canopy re-tiled denser than its node's stand, B293 — is the point's own; the draw saturates.)
+    let chance = mean_stems / Gf::from_i64(10_000) * cell_m2 * local.greater(Gf::ZERO);
     if draw(c.priority, 0) >= chance {
         return None;
     }
@@ -598,52 +666,396 @@ pub fn tree_at(
 
 /// ★ THE TREES OF A RECTANGLE of the trees' level (`face`, cells `i0..i1` × `j0..j1`): every kept point's tree by [`tree_at`],
 /// `stands_at` giving the four stands round a point's cell with their weights ([`nodes_around`]), `local_at` the point's own
-/// share. Every host,
-/// every tile, the same trees: the points are the level's (B83), the draws the candidate's own priority.
+/// share and `edge` how the edge is decided ([`tree_at`]); with `clump` (B295) each point's share times the seed shadows'
+/// intensity of the canopy trees round it ([`seed_shadow_sigma_m`]: a Thomas cluster process, its mean one by Campbell's
+/// theorem) — the parents read over a margin of three shadows round the rectangle, so a tile's trees are its neighbours' too.
+/// Every host, every tile, the same trees: the points are the level's (B83), the draws the candidate's own priority.
 #[must_use]
 pub fn trees_in(
     (level, radius_m): (&crate::fine::points::Level, Gf),
     face: vd_seed::bend::Face,
     (i0, i1, j0, j1): (i32, i32, i32, i32),
     stands_at: &mut dyn FnMut(crate::fine::points::CellId) -> [(Option<Stand>, Gf); 4],
-    local_at: &dyn Fn([Gf; 3]) -> Gf,
+    (local_at, edge): (&mut dyn FnMut([Gf; 3]) -> Gf, Edge),
+    clump: bool,
 ) -> Vec<Tree> {
     let mut cache: std::collections::BTreeMap<
         crate::fine::points::CellId,
         [crate::fine::points::Candidate; 4],
     > = std::collections::BTreeMap::new();
-    let mut out = Vec::new();
-    for j in j0..j1 {
-        for i in i0..i1 {
-            let Some(cell) =
-                crate::fine::points::chart_cell(face, i, j, level.cells_per_edge() as i32)
-            else {
-                continue;
-            };
-            let r2 = level.radius2(cell);
-            // The cell's area at 80 fraction bits is π·r²; in metres² on the body's unit sphere scaled by the caller below.
-            let candidates = level.candidates(cell);
-            for c in candidates {
-                let mut at = |q: crate::fine::points::CellId| {
-                    *cache.entry(q).or_insert_with(|| level.candidates(q))
-                };
-                if !level.kept_with(&c, &mut at) {
+    let n = level.cells_per_edge() as i32;
+    // Every kept point of a rectangle with its stands, its share and its area.
+    let mut gather = |(a0, a1, b0, b1): (i32, i32, i32, i32),
+                      skip: Option<(i32, i32, i32, i32)>,
+                      out: &mut Vec<Seen>| {
+        for j in b0..b1 {
+            for i in a0..a1 {
+                if skip
+                    .is_some_and(|(s0, s1, t0, t1)| (s0..s1).contains(&i) && (t0..t1).contains(&j))
+                {
                     continue;
                 }
-                let dir = unit_dir(c.dir);
-                // The area a kept point stands for: the cell's (π·r², r² its Matérn radius on the unit sphere, times the
-                // body's radius squared) over the points Matérn keeps a cell, `1 − e^(−4)` at four candidates.
-                // (r² at 80 fraction bits: a 2 m cell's is ~10¹¹ units there, so it is read whole, never shifted down.)
-                let unit_r2 = Gf::from_f64(r2 as f64) / Gf::from_f64(TWO_POW_80);
-                let area = Gf::from_f64(std::f64::consts::PI) * unit_r2 * radius_m * radius_m
-                    / (Gf::ONE - Gf::from_i64(-4).exp());
-                if let Some(t) = tree_at(&c, &stands_at(c.cell), local_at(dir), area) {
-                    out.push(t);
+                let Some(cell) = crate::fine::points::chart_cell(face, i, j, n) else {
+                    continue;
+                };
+                let r2 = level.radius2(cell);
+                for c in level.candidates(cell) {
+                    let mut at = |q: crate::fine::points::CellId| {
+                        *cache.entry(q).or_insert_with(|| level.candidates(q))
+                    };
+                    if !level.kept_with(&c, &mut at) {
+                        continue;
+                    }
+                    let dir = unit_dir(c.dir);
+                    // The area a kept point stands for: the cell's (π·r², r² its Matérn radius on the unit sphere, times
+                    // the body's radius squared) over the points Matérn keeps a cell, `1 − e^(−4)` at four candidates.
+                    // (r² at 80 fraction bits: a 2 m cell's is ~10¹¹ units there, so it is read whole, never shifted.)
+                    let unit_r2 = Gf::from_f64(r2 as f64) / Gf::from_f64(TWO_POW_80);
+                    let area = Gf::from_f64(std::f64::consts::PI) * unit_r2 * radius_m * radius_m
+                        / (Gf::ONE - Gf::from_i64(-4).exp());
+                    let stands = stands_at(c.cell);
+                    // The point's own share is read only where a stand stands round it (the per-cell law's cost).
+                    if stands.iter().all(|(s, _)| s.is_none()) {
+                        continue;
+                    }
+                    let local = local_at(dir);
+                    out.push(Seen {
+                        c,
+                        dir,
+                        area,
+                        stands,
+                        local,
+                    });
                 }
             }
         }
+    };
+    let mut inner = Vec::new();
+    gather((i0, i1, j0, j1), None, &mut inner);
+    if !clump {
+        return inner
+            .iter()
+            .filter_map(|s| tree_at(&s.c, &s.stands, (s.local, edge), s.area))
+            .collect();
     }
-    out
+    // THREE PASSES (B295–B296): the hashed parents over the rectangle and TWO margins of the widest shadow (the parents of the
+    // canopy trees beside it), the drawn canopy trees over the rectangle and ONE margin (the centres the young trees gather
+    // round), then the rectangle's trees.
+    let widest = inner
+        .iter()
+        .flat_map(|s| s.stands.iter().filter_map(|(st, _)| *st))
+        .map(|st| {
+            st.mix[..st.count]
+                .iter()
+                .map(|m| seed_shadow_sigma_m(m.0, st.top_m))
+                .fold(seed_shadow_sigma_m(st.species, st.top_m), Gf::greater)
+        })
+        .fold(Gf::ZERO, Gf::greater);
+    let cell_m = radius_m * Gf::from_f64(std::f64::consts::FRAC_PI_2) / Gf::from_i64(i64::from(n));
+    let margin = (Gf::from_f64(KERNEL_CUT_SIGMA) * widest / cell_m)
+        .to_f64()
+        .ceil() as i32;
+    let mut ring1 = Vec::new();
+    gather(
+        (i0 - margin, i1 + margin, j0 - margin, j1 + margin),
+        Some((i0, i1, j0, j1)),
+        &mut ring1,
+    );
+    let mut ring2 = Vec::new();
+    gather(
+        (
+            i0 - 2 * margin,
+            i1 + 2 * margin,
+            j0 - 2 * margin,
+            j1 + 2 * margin,
+        ),
+        Some((i0 - margin, i1 + margin, j0 - margin, j1 + margin)),
+        &mut ring2,
+    );
+    let mut parents = Shadows::default();
+    for s in inner.iter().chain(&ring1).chain(&ring2) {
+        if let Some(p) = canopy_parent(&s.c, &s.stands, (s.local, edge), s.area) {
+            parents.add(&s.c, p);
+        }
+    }
+    let reach = (Gf::from_f64(KERNEL_CUT_SIGMA) * widest
+        / (cell_m * Gf::from_i64(1 << SHADOW_BUCKET_BITS)))
+    .to_f64()
+    .ceil() as i32
+        + 1;
+    // The drawn canopy trees (the young trees' centres), each with the canopy trees' unclumped density at its place.
+    let mut canopies = Shadows::default();
+    for s in inner.iter().chain(&ring1) {
+        let k_c = parents.intensity(s, radius_m, reach);
+        if let Some(t) = tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, Gf::ZERO))
+            && let Some(kappa) = canopy_density(&s.stands, (s.local, edge))
+        {
+            canopies.add(
+                &s.c,
+                (s.dir, seed_shadow_sigma_m(t.species, t.height_m), kappa),
+            );
+        }
+    }
+    inner
+        .iter()
+        .filter_map(|s| {
+            let k_c = parents.intensity(s, radius_m, reach);
+            let k_b = canopies.intensity(s, radius_m, reach);
+            tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, k_b))
+        })
+        .collect()
+}
+
+/// A kept point read for [`trees_in`]: its candidate, direction, area, stands and own share.
+struct Seen {
+    c: crate::fine::points::Candidate,
+    dir: [Gf; 3],
+    area: Gf,
+    stands: [(Option<Stand>, Gf); 4],
+    local: Gf,
+}
+
+/// The shadows' buckets: 16 cells of the trees' level a side.
+const SHADOW_BUCKET_BITS: i32 = 4;
+
+/// Seed-shadow centres by bucket: each its direction, its shadow's scale and its layer's density there (per m²).
+#[derive(Default)]
+struct Shadows(std::collections::BTreeMap<(u8, i32, i32), Vec<([Gf; 3], Gf, Gf)>>);
+
+impl Shadows {
+    fn add(&mut self, c: &crate::fine::points::Candidate, centre: ([Gf; 3], Gf, Gf)) {
+        self.0
+            .entry((
+                c.cell.face,
+                c.cell.i >> SHADOW_BUCKET_BITS,
+                c.cell.j >> SHADOW_BUCKET_BITS,
+            ))
+            .or_default()
+            .push(centre);
+    }
+
+    /// The intensity at a point: `Σ k_σ(d)/(κ·m)` over the centres within three of their scales (`m` the cut Gaussian's mass).
+    fn intensity(&self, s: &Seen, radius_m: Gf, reach: i32) -> Gf {
+        let (bi, bj) = (
+            s.c.cell.i >> SHADOW_BUCKET_BITS,
+            s.c.cell.j >> SHADOW_BUCKET_BITS,
+        );
+        let mass = Gf::ONE - Gf::from_f64(-KERNEL_CUT_SIGMA * KERNEL_CUT_SIGMA / 2.0).exp();
+        let mut k = Gf::ZERO;
+        for dj in -reach..=reach {
+            for di in -reach..=reach {
+                let Some(list) = self.0.get(&(s.c.cell.face, bi + di, bj + dj)) else {
+                    continue;
+                };
+                for &(q, sigma, kappa) in list {
+                    let d2 = ((s.dir[0] - q[0]) * (s.dir[0] - q[0])
+                        + (s.dir[1] - q[1]) * (s.dir[1] - q[1])
+                        + (s.dir[2] - q[2]) * (s.dir[2] - q[2]))
+                        * radius_m
+                        * radius_m;
+                    let cut = Gf::from_f64(KERNEL_CUT_SIGMA) * sigma;
+                    if d2 > cut * cut {
+                        continue;
+                    }
+                    let two_s2 = Gf::TWO * sigma * sigma;
+                    k += (-(d2 / two_s2)).exp()
+                        / (Gf::from_f64(std::f64::consts::PI) * two_s2 * kappa * mass);
+                }
+            }
+        }
+        k
+    }
+}
+
+/// The canopy trees' unclumped density at a point (per m²): the stands' canopy trees a hectare (weighted as [`tree_at`] weighs
+/// the stems) times the point's own share.
+fn canopy_density(stands: &[(Option<Stand>, Gf); 4], (local, edge): (Gf, Edge)) -> Option<Gf> {
+    let held = stands
+        .iter()
+        .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
+    if held <= Gf::ZERO {
+        return None;
+    }
+    let canopy = stands.iter().fold(Gf::ZERO, |a, (s, w)| {
+        a + s.map_or(Gf::ZERO, |s| s.canopy_ha) * *w
+    });
+    let canopy = match edge {
+        Edge::Nodes => canopy,
+        Edge::Cells => canopy / held,
+    };
+    let kappa = canopy / Gf::from_i64(10_000) * local.greater(Gf::ZERO);
+    (kappa > Gf::ZERO).then_some(kappa)
+}
+
+/// ★ THE TREE AT A KEPT POINT BY LAYERS (B296): [`tree_at`]'s law with the canopy and the trees beneath drawn on ONE uniform
+/// draw — `[0, canopy)` a canopy tree at the canopy trees' density times `k_canopy` (the seed shadows round the hashed
+/// parents), `[canopy, canopy + beneath)` a tree beneath at the rest's density times `k_beneath` (the shadows round the drawn
+/// canopy trees: the young trees gathered round their parents) — so a canopy tree never waits on the trees beneath; the stand,
+/// the kind, the size, the snag and the turn by [`tree_at`]'s own draws.
+fn tree_layered(
+    c: &crate::fine::points::Candidate,
+    stands: &[(Option<Stand>, Gf); 4],
+    (local, edge): (Gf, Edge),
+    cell_m2: Gf,
+    (k_canopy, k_beneath): (Gf, Gf),
+) -> Option<Tree> {
+    let held = stands
+        .iter()
+        .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
+    if held <= Gf::ZERO {
+        return None;
+    }
+    let norm = match edge {
+        Edge::Nodes => Gf::ONE,
+        Edge::Cells => held,
+    };
+    let mean = |f: fn(&Stand) -> Gf| {
+        stands
+            .iter()
+            .fold(Gf::ZERO, |a, (s, w)| a + s.map_or(Gf::ZERO, |s| f(&s)) * *w)
+            / norm
+    };
+    let canopy_ha = mean(|s| s.canopy_ha);
+    let beneath_ha = (mean(|s| s.stems_ha) - canopy_ha).greater(Gf::ZERO);
+    let scale = cell_m2 * local.greater(Gf::ZERO) / Gf::from_i64(10_000);
+    let canopy_part = canopy_ha * scale * k_canopy.greater(Gf::ZERO);
+    let beneath_part = beneath_ha * scale * k_beneath.greater(Gf::ZERO);
+    let u = draw(c.priority, 0);
+    let canopy = if u < canopy_part {
+        true
+    } else if u < canopy_part + beneath_part {
+        false
+    } else {
+        return None;
+    };
+    // The stand: by the weights of the nodes that hold one, each by its layer's trees.
+    let layer = |s: &Stand| {
+        if canopy {
+            s.canopy_ha
+        } else {
+            (s.stems_ha - s.canopy_ha).greater(Gf::ZERO)
+        }
+    };
+    let total = stands.iter().fold(Gf::ZERO, |a, (s, w)| {
+        a + s.map_or(Gf::ZERO, |s| layer(&s)) * *w
+    });
+    let pick = draw(c.priority, 1) * total;
+    let mut acc = Gf::ZERO;
+    let stand = stands.iter().find_map(|(s, w)| {
+        let s = (*s)?;
+        acc += layer(&s) * *w;
+        (pick < acc).then_some(s)
+    })?;
+    let (height_m, stem_cm) = if canopy {
+        (stand.top_m, stand.top_stem_cm)
+    } else {
+        let k = Gf::from_f64(FRAVER_MORTALITY_YR / FRAVER_GROWTH_CM_YR);
+        let least = Gf::from_f64(LEAST_STEM_CM);
+        let span = Gf::ONE - (-(k * (stand.upper_stem_cm - least))).exp();
+        let d = least - (Gf::ONE - draw(c.priority, 3) * span).ln() / k;
+        let curve = korf(stand.top_stem_cm, stand.top_m);
+        (korf_height_m(curve, d).greater(Gf::from_f64(BREAST_M)), d)
+    };
+    let pick = draw(c.priority, 6);
+    let mut acc = Gf::ZERO;
+    let species = stand.mix[..stand.count]
+        .iter()
+        .find(|(_, w)| {
+            acc += *w;
+            pick < acc
+        })
+        .map_or(stand.species, |m| m.0);
+    let zone = limits(species).zone;
+    Some(Tree {
+        cell: c.cell,
+        k: c.k,
+        dir: c.dir,
+        species,
+        zone,
+        height_m,
+        stem_cm,
+        crown_m: crown_m(height_m, stem_cm, zone),
+        dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
+        turn: draw(c.priority, 5),
+    })
+}
+
+/// The seed shadow's Gaussian is cut at this many of its scales (its mass `1 − e^(−4.5)` = 0.98889 renormalised).
+pub const KERNEL_CUT_SIGMA: f64 = 3.0;
+/// ★ THE SEED SHADOWS' MEDIANS, NAMED Earth readings (Bullock et al. 2017, J. Ecol. 105: the kernels' medians by dispersal
+/// mode, read at source — `docs/investigation/2026-11-26/clumping_sources.md`): wind-dispersed trees `0.67·H` (their 5–15 m
+/// and 30–46 m classes 0.666 and 0.684; Thomson et al. 2011's height exponent 0.95), the beech's gravity-and-rodent class
+/// 9.59 m (seeds 195–950 mg), the holm oak's 4.19 m (seeds 2.4–18.8 g).
+pub const WIND_MEDIAN_PER_HEIGHT: f64 = 0.67;
+pub const BEECH_SHADOW_MEDIAN_M: f64 = 9.59;
+pub const HOLM_OAK_SHADOW_MEDIAN_M: f64 = 4.19;
+
+/// ★ A KIND'S SEED SHADOW SCALE `σ` (B295): its kernel's median by dispersal mode ([`WIND_MEDIAN_PER_HEIGHT`] times its height for
+/// the wind-dispersed conifers, the rodent classes' medians for beech and holm oak) over the Gaussian's median per scale
+/// `√(2 ln 2)` = 1.1774.
+#[must_use]
+pub fn seed_shadow_sigma_m(species: Species, height_m: Gf) -> Gf {
+    let median = match species {
+        Species::Spruce | Species::Fir | Species::Pine => {
+            Gf::from_f64(WIND_MEDIAN_PER_HEIGHT) * height_m
+        }
+        Species::Beech => Gf::from_f64(BEECH_SHADOW_MEDIAN_M),
+        Species::HolmOak => Gf::from_f64(HOLM_OAK_SHADOW_MEDIAN_M),
+    };
+    median / Gf::from_f64((2.0 * std::f64::consts::LN_2).sqrt())
+}
+
+/// ★ A KEPT POINT AS A PARENT (B295): a canopy tree by its own draw (index 7) at the canopy trees' density round it (the stands'
+/// canopy trees a hectare — their weighted mean as [`tree_at`] weighs the stems — times the point's own share), its kind by
+/// [`tree_at`]'s own draw on the mix (index 6) and its height the canopy's; returns its direction, its shadow's scale and the
+/// parents' density there (per m²).
+fn canopy_parent(
+    c: &crate::fine::points::Candidate,
+    stands: &[(Option<Stand>, Gf); 4],
+    (local, edge): (Gf, Edge),
+    cell_m2: Gf,
+) -> Option<([Gf; 3], Gf, Gf)> {
+    let held = stands
+        .iter()
+        .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
+    if held <= Gf::ZERO {
+        return None;
+    }
+    let canopy = stands.iter().fold(Gf::ZERO, |a, (s, w)| {
+        a + s.map_or(Gf::ZERO, |s| s.canopy_ha) * *w
+    });
+    let canopy = match edge {
+        Edge::Nodes => canopy,
+        Edge::Cells => canopy / held,
+    };
+    let kappa = canopy / Gf::from_i64(10_000) * local.greater(Gf::ZERO);
+    if kappa <= Gf::ZERO || draw(c.priority, 7) >= kappa * cell_m2 {
+        return None;
+    }
+    let pick = draw(c.priority, 1)
+        * stands.iter().fold(Gf::ZERO, |a, (s, w)| {
+            a + s.map_or(Gf::ZERO, |s| s.stems_ha) * *w
+        });
+    let mut acc = Gf::ZERO;
+    let stand = stands.iter().find_map(|(s, w)| {
+        let s = (*s)?;
+        acc += s.stems_ha * *w;
+        (pick < acc).then_some(s)
+    })?;
+    let pick = draw(c.priority, 6);
+    let mut acc = Gf::ZERO;
+    let species = stand.mix[..stand.count]
+        .iter()
+        .find(|(_, w)| {
+            acc += *w;
+            pick < acc
+        })
+        .map_or(stand.species, |m| m.0);
+    Some((
+        unit_dir(c.dir),
+        seed_shadow_sigma_m(species, stand.top_m),
+        kappa,
+    ))
 }
 
 /// ★ THE FOUR NODES ROUND A CELL `(i, j)` of `face` at `rung`, with their bilinear weights (the cell's centre among the four
@@ -851,7 +1263,7 @@ mod tests {
                 (None, Gf::ZERO),
             ]
         };
-        let local = |_d: [Gf; 3]| Gf::ONE;
+        let mut local = |_d: [Gf; 3]| Gf::ONE;
         let face = vd_seed::bend::Face::from_index(2).expect("a face");
         let (i0, j0) = (1_000_000, 2_000_000);
         let whole = trees_in(
@@ -859,7 +1271,8 @@ mod tests {
             face,
             (i0, i0 + 60, j0, j0 + 40),
             &mut stands,
-            &local,
+            (&mut local, Edge::Nodes),
+            false,
         );
         // Twice the same; split along i into two tiles, the same trees.
         assert_eq!(
@@ -869,7 +1282,8 @@ mod tests {
                 face,
                 (i0, i0 + 60, j0, j0 + 40),
                 &mut stands,
-                &local
+                (&mut local, Edge::Nodes),
+                false
             )
         );
         let mut halves = trees_in(
@@ -877,14 +1291,16 @@ mod tests {
             face,
             (i0, i0 + 25, j0, j0 + 40),
             &mut stands,
-            &local,
+            (&mut local, Edge::Nodes),
+            false,
         );
         halves.extend(trees_in(
             (&level, radius),
             face,
             (i0 + 25, i0 + 60, j0, j0 + 40),
             &mut stands,
-            &local,
+            (&mut local, Edge::Nodes),
+            false,
         ));
         let key = |t: &Tree| (t.cell, t.k);
         let mut a: Vec<_> = whole.iter().map(key).collect();
@@ -918,10 +1334,54 @@ mod tests {
                 face,
                 (i0, i0 + 20, j0, j0 + 20),
                 &mut stands,
-                &|_d| Gf::ZERO
+                (&mut |_d| Gf::ZERO, Edge::Nodes),
+                false
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn the_cells_edge_reads_the_point_not_the_nodes_blend() {
+        // A point half-way between a stand's node and a node with none: by the nodes the stems halve (the 8 km fade); by the
+        // cells the stand's own stems times the cell's forest chance — the whole stand where the cell is forest, none where
+        // it is not, half where the law gives half.
+        let (level, radius) = (level().0, level().1);
+        let s = a_stand();
+        let mut stands = |_c: crate::fine::points::CellId| {
+            [
+                (Some(s), Gf::from_f64(0.5)),
+                (None, Gf::from_f64(0.5)),
+                (None, Gf::ZERO),
+                (None, Gf::ZERO),
+            ]
+        };
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let (i0, j0) = (1_000_000, 2_000_000);
+        let mut count = |local: f64, edge: Edge| {
+            trees_in(
+                (&level, radius),
+                face,
+                (i0, i0 + 60, j0, j0 + 40),
+                &mut stands,
+                (&mut |_d| Gf::from_f64(local), edge),
+                false,
+            )
+            .len() as f64
+        };
+        let expect = s.stems_ha.to_f64() * 60.0 * 40.0 * 4.0 / 10_000.0;
+        let near = |got: f64, want: f64| (got - want).abs() < 4.0 * want.sqrt() + 0.05 * want;
+        let nodes = count(1.0, Edge::Nodes);
+        assert!(
+            near(nodes, expect / 2.0),
+            "{nodes} by the nodes against {}",
+            expect / 2.0
+        );
+        let cells = count(1.0, Edge::Cells);
+        assert!(near(cells, expect), "{cells} by the cells against {expect}");
+        let half = count(0.5, Edge::Cells);
+        assert!(near(half, expect / 2.0), "{half} at half a chance");
+        assert_eq!(count(0.0, Edge::Cells), 0.0);
     }
 
     #[test]
@@ -1007,5 +1467,114 @@ mod tests {
             vec![Species::HolmOak]
         );
         assert!(mix(&warm, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR)).is_empty());
+    }
+
+    #[test]
+    fn the_seed_shadows_keep_the_mean_and_gather_the_trees() {
+        // Parents one in ~400 m² on a 16 m level, shadows of σ 10 m: over a patch the intensity's mean is one and it varies
+        // (clumps and gaps); a vanishing σ or density leaves it one.
+        let radius = Gf::from_f64(6.0e6);
+        let n_p: u32 = 1 << 20;
+        // A face's edge is a quarter circle: a cell R·(π/2)/n on a side.
+        let cell = Gf::from_f64(6.0e6 * std::f64::consts::FRAC_PI_2 / f64::from(n_p));
+        let parents = crate::fine::points::Level::new(7, PARENT_LEVEL_ID, n_p).expect("a level");
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let trees = crate::fine::points::Level::new(7, TREE_LEVEL_ID, n_p * 8).expect("a level");
+        let (mut sum, mut sum2, mut k) = (0.0, 0.0, 0usize);
+        for j in 0..48 {
+            for i in 0..48 {
+                let c = crate::fine::points::chart_cell(
+                    face,
+                    8_000_000 + i * 3,
+                    8_000_000 + j * 3,
+                    (n_p * 8) as i32,
+                )
+                .expect("a cell");
+                let p = trees.candidate(c, 0);
+                let d = unit_dir(p.dir);
+                let v = cluster_intensity(
+                    &parents,
+                    (radius, cell),
+                    (Gf::from_f64(10.0), Gf::from_f64(1.0 / 400.0)),
+                    (face, (c.i / 8), (c.j / 8)),
+                    d,
+                )
+                .to_f64();
+                sum += v;
+                sum2 += v * v;
+                k += 1;
+            }
+        }
+        let mean = sum / k as f64;
+        let sd = (sum2 / k as f64 - mean * mean).sqrt();
+        assert!((mean - 1.0).abs() < 0.25, "mean {mean}");
+        assert!(sd > 0.3, "sd {sd}: no clumps");
+        let one = cluster_intensity(
+            &parents,
+            (radius, cell),
+            (Gf::ZERO, Gf::ONE),
+            (face, 1, 1),
+            [Gf::ONE, Gf::ZERO, Gf::ZERO],
+        );
+        assert_eq!(one, Gf::ONE);
+    }
+
+    #[test]
+    fn the_clumped_trees_keep_their_density_and_their_tiles() {
+        // A savanna-like stand at a fifth of its cover: clumped, the count stays near the even one, and a rectangle split in
+        // two gives the same trees (the parents read over the margin).
+        let (level, radius) = (level().0, level().1);
+        let s = a_stand();
+        let mut stands = |_c: crate::fine::points::CellId| {
+            [
+                (Some(s), Gf::ONE),
+                (None, Gf::ZERO),
+                (None, Gf::ZERO),
+                (None, Gf::ZERO),
+            ]
+        };
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let (i0, j0) = (1_000_000, 2_000_000);
+        let mut fifth = |_d: [Gf; 3]| Gf::from_f64(0.2);
+        let even = trees_in(
+            (&level, radius),
+            face,
+            (i0, i0 + 200, j0, j0 + 200),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            false,
+        );
+        let clumped = trees_in(
+            (&level, radius),
+            face,
+            (i0, i0 + 200, j0, j0 + 200),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        );
+        let (a, b) = (even.len() as f64, clumped.len() as f64);
+        assert!((b - a).abs() < 0.25 * a, "{b} clumped against {a} even");
+        let mut halves = trees_in(
+            (&level, radius),
+            face,
+            (i0, i0 + 90, j0, j0 + 200),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        );
+        halves.extend(trees_in(
+            (&level, radius),
+            face,
+            (i0 + 90, i0 + 200, j0, j0 + 200),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        ));
+        let key = |t: &Tree| (t.cell, t.k);
+        let mut x: Vec<_> = clumped.iter().map(key).collect();
+        let mut y: Vec<_> = halves.iter().map(key).collect();
+        x.sort();
+        y.sort();
+        assert_eq!(x, y);
     }
 }
