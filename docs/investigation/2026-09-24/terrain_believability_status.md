@@ -5553,3 +5553,7 @@ draws `Opaque3dDeferred` only round mesh items, so the pass's bark was never dra
 without trunks; their shadows stood) — the bark joins the alpha-mask phase. NOW (GPU / wall, unpaced): the savanna on foot
 45.6 / 76 ms, the beech canopy 30 m 58.0 / 78 ms, the woodland 132 m with a 1 km reach 84.0 / 147 ms; ~25 ms without trees.
 The sheet `pairs_g30far/t1_sheet.jpg`. NEXT: T2 (the density handover and the canopy term), §4.5's near-only foliage shadows.
+T2a–T2d (2026-11-27, B298's T2): the canopy word, the crowns' bake from the packs' meshes (Blender, `crowns.txt` beside them),
+the ground's canopy term past the trees and the density handover — the far forest drawn to the horizon, the trees' hard edge
+at 400 m gone, 7–8 ms of GPU saved at the stands; the sheet `pairs_g30far/t2_sheet.jpg`. Open: the far field's crown pattern,
+the near/far tone, the far fold's node law at the far rungs.

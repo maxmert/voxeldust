@@ -5647,3 +5647,11 @@ round mesh items). The sheet `pairs_g30far/t1_sheet.jpg`; the owner: **"Commit, 
 THEN T2: the density handover (each tree dropped by its own hash across a measured band while the canopy term draws the rest of
 the stand's cover) and the canopy term, with §4.5's near-only foliage shadows.
 
+## B299 — THE FAR FOREST'S FIRST LOOK; THE CROWNS' PATTERN NEXT (2026-11-27)
+
+T2a–T2d built (the canopy word, the crowns' bake from the packs' own meshes, the ground's canopy term, the density handover):
+the forest runs on to the horizon, the trees' hard edge at 400 m gone, 7–8 ms of GPU saved at the stands; the far canopy an
+even olive blanket from 132 m, darker than the near meshes (`pairs_g30far/t2_sheet.jpg`). The owner: **"Crown pattern next
+(Recommended)"** — one local commit; THEN THE LAW'S OWN PLACED CROWNS SPLATTED into the ground past the trees (their crowns and
+gaps out to 1–2 km, §4.3), THEN the near and far tones matched.
+

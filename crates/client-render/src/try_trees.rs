@@ -61,6 +61,94 @@ fn clear_m() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// ★ THE CROWNS' TABLE's size in `vec4`s (T2b–T2c, the forest design §10): a header, then each kind (broad-leaf, needle-leaf)
+/// and view zenith ([`CROWN_ZENITHS`]) four.
+pub(crate) const CROWN_VEC4S: usize = 41;
+/// The bake's view and sun zeniths, degrees (`crown_bake.py`).
+const CROWN_ZENITHS: [u32; 5] = [0, 30, 50, 65, 80];
+/// ★ THE DENSITY HANDOVER'S BAND (T2d, the forest design §4.3): the trees thin from this share of their reach to the reach,
+/// each kept while its own hash stands under [`keep_weight`], and the ground's canopy term draws the cover the dropped ones
+/// leave (`1 − (1 − c)^{1 − w}`), so the expected cover and colour run on through the band. A share named for the first
+/// look (a 25 m tree ~150 px tall at its start, ~60 px at its end at the reference view); the band MEASURED under B27 owed.
+const HANDOVER_FROM: f64 = 0.4;
+
+/// The share of the trees kept at `d` metres from the eye: one inside the band, nought past the reach, smoothly between (the
+/// shader's `1 − smoothstep(x, y, d)` of the crowns' header, the same curve).
+fn keep_weight(d: f64) -> f64 {
+    let (d0, d1) = (HANDOVER_FROM * reach_m(), reach_m());
+    let t = ((d - d0) / (d1 - d0)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// A tree's own draw in `[0, 1)` from its foot (stable: the same tree, the same draw, every tile and frame).
+fn tree_hash(pos: DVec3) -> f64 {
+    let q = |x: f64| (x * 8.0).round() as i64 as u64;
+    let mut h = q(pos.x).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17)
+        ^ q(pos.y).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ q(pos.z).wrapping_mul(0x1656_67B1_9E37_79F9).rotate_left(41);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    h ^= h >> 32;
+    (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// ★ THE CROWNS' TABLE for the ground's canopy term (`crowns.txt` beside the meshes, `crown_fold.py` of `crown_bake.py`'s
+/// readings): (0) the term's band in metres from the eye — it begins at x, is whole at y — and one in z where a table is
+/// held; then each kind and view zenith: (r, g, b, k_o) the crowns' mean albedo (linear) and their visible opaque area over the
+/// crown's hull from straight above, (sky, E(0°), E(30°), E(50°)), (E(65°), E(80°), E′(0°), E′(30°)), (E′(50°), E′(65°),
+/// E′(80°), 0) — E the visible crowns' mean direct light under a sun of that zenith behind the eye, E′ facing it, against a
+/// flat plane's under an overhead sun. All nought where no trees' folder or no table is named: no term.
+pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
+    static WORDS: std::sync::OnceLock<[bevy::prelude::Vec4; CROWN_VEC4S]> =
+        std::sync::OnceLock::new();
+    *WORDS.get_or_init(|| {
+        let mut w = [bevy::prelude::Vec4::ZERO; CROWN_VEC4S];
+        let Some(dir) = trees_dir() else {
+            return w;
+        };
+        let Ok(text) = std::fs::read_to_string(format!("{dir}/crowns.txt")) else {
+            return w;
+        };
+        let mut held = 0;
+        for line in text.lines() {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() != 17 {
+                continue;
+            }
+            let kind = match f[0] {
+                "broad" => 0usize,
+                "needle" => 1,
+                _ => continue,
+            };
+            let Some(view) = f[1]
+                .parse::<u32>()
+                .ok()
+                .and_then(|t| CROWN_ZENITHS.iter().position(|&z| z == t))
+            else {
+                continue;
+            };
+            let v: Vec<f32> = f[2..].iter().filter_map(|x| x.parse().ok()).collect();
+            if v.len() != 15 {
+                continue;
+            }
+            let base = 1 + (kind * CROWN_ZENITHS.len() + view) * 4;
+            w[base] = bevy::prelude::Vec4::new(v[0], v[1], v[2], v[3]);
+            w[base + 1] = bevy::prelude::Vec4::new(v[4], v[5], v[6], v[7]);
+            w[base + 2] = bevy::prelude::Vec4::new(v[8], v[9], v[10], v[11]);
+            w[base + 3] = bevy::prelude::Vec4::new(v[12], v[13], v[14], 0.0);
+            held += 1;
+        }
+        // (`VD_CANOPY_TERM=0`: no term, a run's control.)
+        let off = std::env::var("VD_CANOPY_TERM").is_ok_and(|v| v.trim() == "0");
+        if held == 2 * CROWN_ZENITHS.len() && !off {
+            let reach = reach_m();
+            w[0] = bevy::prelude::Vec4::new((HANDOVER_FROM * reach) as f32, reach as f32, 1.0, 0.0);
+        }
+        tracing::info!(held, header = ?w[0], "T2c: the crowns' table");
+        w
+    })
+}
+
 /// The reach drawn, metres.
 fn reach_m() -> f64 {
     std::env::var("VD_TREES_REACH")
@@ -683,6 +771,11 @@ fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, scale: f32) -> u8 {
     let levels = variant.parts.len();
     let distance = (pos - eye).length();
     if distance > reach_m() || (pos - eye.normalize() * pos.length()).length() < clear_m() {
+        return u8::MAX;
+    }
+    // ★ THE HANDOVER (T2d): past the band's start a tree is drawn while its own draw stands under the share kept there — the
+    // ground's canopy term draws the rest (only with the crowns' table held; without it every tree to the reach).
+    if crown_words()[0].z > 0.5 && tree_hash(pos) >= keep_weight(distance) {
         return u8::MAX;
     }
     let lod = forced_lod().unwrap_or_else(|| match &variant.switch {

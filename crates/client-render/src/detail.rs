@@ -94,6 +94,8 @@ const MATERIAL_B: Handle<Image> = bevy::asset::uuid_handle!("8d3f4b71-2e6a-4b90-
 const MATERIAL_C: Handle<Image> = bevy::asset::uuid_handle!("1f7c9e24-6b3d-4a58-8e01-c5d2b7a94f36");
 /// ★ THE FOURTH (ruling B217): each class's second kind and its split.
 const MATERIAL_D: Handle<Image> = bevy::asset::uuid_handle!("5a2e8c47-9d1b-4f36-b0e5-3c7a19d4e862");
+/// ★ THE FIFTH (T2a, the forest design §10): the crowns' cover and its broad-leaf share (linear, filtered).
+const MATERIAL_E: Handle<Image> = bevy::asset::uuid_handle!("c4e19a76-3b52-4d8f-a061-7e2d95b3f418");
 
 /// ★ THE ROCK RECORD'S BANDS' ARRAYS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts in metres
 /// over the ladder radius (f32), and its five bands' rocks packed in four words with the written mark (read texel by texel).
@@ -108,7 +110,7 @@ const STRUCTURE_K: Handle<Image> =
 pub(crate) struct DetailArrays {
     pub(crate) fine: Handle<Image>,
     pub(crate) own: Handle<Image>,
-    pub(crate) material: [Handle<Image>; 4],
+    pub(crate) material: [Handle<Image>; 5],
     pub(crate) structure: [Handle<Image>; 2],
 }
 
@@ -350,7 +352,7 @@ impl DetailAtlas {
         DetailArrays {
             fine: FINE_ARRAY,
             own: OWN_ARRAY,
-            material: [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D],
+            material: [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D, MATERIAL_E],
             structure: [STRUCTURE_H, STRUCTURE_K],
         }
     }
@@ -431,6 +433,7 @@ pub(crate) fn create_detail_atlas(
         let _ = images.insert(&MATERIAL_B, array_image_of(MATERIAL_PAGE, pages, srgb));
         let _ = images.insert(&MATERIAL_C, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_D, array_image(MATERIAL_PAGE, pages));
+        let _ = images.insert(&MATERIAL_E, array_image(MATERIAL_PAGE, pages));
         // ★ The rock record's bands (S4a): exact words, never filtered.
         let _ = images.insert(
             &STRUCTURE_H,
@@ -453,7 +456,7 @@ fn words_bytes(words: &[u32]) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
-    arrays: Option<[AssetId<Image>; 8]>,
+    arrays: Option<[AssetId<Image>; 9]>,
     words: Vec<(u64, Vec<u8>)>,
     lattice: Option<Buffer>,
 }
@@ -471,6 +474,7 @@ pub(crate) fn extract_detail_uploads(
             MATERIAL_B.id(),
             MATERIAL_C.id(),
             MATERIAL_D.id(),
+            MATERIAL_E.id(),
             STRUCTURE_H.id(),
             STRUCTURE_K.id(),
         ]);
@@ -545,6 +549,7 @@ pub(crate) fn write_detail_uploads(
         Some(mb),
         Some(mc),
         Some(md),
+        Some(me),
         Some(sh),
         Some(sk),
     ] = ids.map(|id| images.get(id))
@@ -559,6 +564,7 @@ pub(crate) fn write_detail_uploads(
         write_level(&queue, mb, slot, side, &map.material.b);
         write_level(&queue, mc, slot, side, &map.material.c);
         write_level(&queue, md, slot, side, &map.material.d);
+        write_level(&queue, me, slot, side, &map.material.e);
         // ★ The rock record's bands (S4a); a piece without them writes the unwritten mark (zeros), so a slot's earlier
         // piece's bands never show through.
         let n = (side * side) as usize;
@@ -773,7 +779,7 @@ mod tests {
         assert_eq!((arrays.fine, arrays.own), (FINE_ARRAY, OWN_ARRAY));
         assert_eq!(
             arrays.material,
-            [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D]
+            [MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D, MATERIAL_E]
         );
         assert_eq!(arrays.structure, [STRUCTURE_H, STRUCTURE_K]);
         let map = Arc::new(DetailMap {

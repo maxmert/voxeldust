@@ -488,6 +488,11 @@ pub struct TexelWords {
     /// ★ THE WET ROCK (B220 step two): the share of the texel's ground that is rock the swash wets — the shader darkens the
     /// rock there by Lekner & Dorf's law and smooths it by the water's gloss (`crate::wet::LEKNER_DORF`).
     pub rock_wet: f64,
+    /// ★ THE CANOPY (T2a, the forest design §10): the trees' crowns' cover of the texel's ground — under the canopy law (B297)
+    /// the forest floor's shares ARE the crowns' cover — and the broad-leaf share of it; the ground's shader draws the far
+    /// forest's canopy term from them.
+    pub canopy: f64,
+    pub broad: f64,
 }
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
@@ -507,6 +512,8 @@ pub const TODAY: TexelWords = TexelWords {
     form: 0,
     wet: 0.0,
     rock_wet: 0.0,
+    canopy: 0.0,
+    broad: 0.0,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -778,6 +785,13 @@ pub fn texel_words_plants(
         form: (0..7).fold(0usize, |b, k| if forms[k] > forms[b] { k } else { b }) as u8,
         wet,
         rock_wet: rock_wet.clamp(0.0, 1.0),
+        // The crowns' cover: the floor the texel draws (out of its soil-mantled ground, as the plants), whatever the wet
+        // ground's mosses take of the floor beneath; the broad-leaf litter's share of it.
+        canopy: (floor.iter().sum::<f64>() * to_plants / weight).clamp(0.0, 1.0),
+        broad: {
+            let f: f64 = floor.iter().sum();
+            if f > 1e-12 { floor[0] / f } else { 0.0 }
+        },
     }
 }
 
@@ -804,7 +818,7 @@ fn unorm(v: f64) -> u8 {
 /// rock's second kind and the split (ruling B217) — never the provinces of the per-pixel beds under the top bit (B220 step
 /// three's, retired by ruling B247: no bed at a fixed radius is drawn) — then the cover's second kind and the split.
 #[must_use]
-pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
+pub fn pack(w: &TexelWords) -> [[u8; 4]; 5] {
     let [cr, cg, cb] = w.cover.map(srgb_byte);
     let [rr, rg, rb] = w.rock.map(srgb_byte);
     [
@@ -825,6 +839,8 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 4] {
             w.cover_kind2.id(),
             unorm(w.cover_split),
         ],
+        // ★ THE FIFTH (T2a): the crowns' cover and its broad-leaf share (filtered between the texels as the colours are).
+        [unorm(w.canopy), unorm(w.broad), 0, 0],
     ]
 }
 
@@ -835,6 +851,8 @@ pub struct MaterialMap {
     pub b: Vec<[u8; 4]>,
     pub c: Vec<[u8; 4]>,
     pub d: Vec<[u8; 4]>,
+    /// ★ The fifth (T2a): the canopy's cover and its broad-leaf share.
+    pub e: Vec<[u8; 4]>,
     /// ★ BUILT BEFORE THE CLIMATE RECORD LANDED on a body that carries life (ruling B220): no plants yet; the piece is built
     /// again once the record is here (`crate::chunks::ChunkGeometry::dry`'s wait).
     pub awaits_climate: bool,
@@ -844,13 +862,14 @@ impl MaterialMap {
     /// Every texel today's paint (a piece with no nodes to read).
     #[must_use]
     pub fn today() -> MaterialMap {
-        let [a, b, c, d] = pack(&TODAY);
+        let [a, b, c, d, e] = pack(&TODAY);
         let n = MATERIAL_TEXELS * MATERIAL_TEXELS;
         MaterialMap {
             a: vec![a; n],
             b: vec![b; n],
             c: vec![c; n],
             d: vec![d; n],
+            e: vec![e; n],
             awaits_climate: false,
         }
     }
@@ -1145,6 +1164,7 @@ pub fn material_map_at(
         b: Vec::with_capacity(around.len()),
         c: Vec::with_capacity(around.len()),
         d: Vec::with_capacity(around.len()),
+        e: Vec::with_capacity(around.len()),
         // The sea's own test (`ArtifactCache::wind_held`): a head that announces no record has none to wait for, so a piece
         // is never built again for a record that will not come.
         awaits_climate: life && !a.wind_held(),
@@ -1282,7 +1302,7 @@ pub fn material_map_at(
             )
         });
         let (own_plants, own_bare) = own_plants.unwrap_or((None, None));
-        let [pa, pb, mut pc, pd] = pack(&texel_words_plants(
+        let [pa, pb, mut pc, pd, pe] = pack(&texel_words_plants(
             &near, wet, beach, warm, own_plants, own_bare,
         ));
         // ★ THE GULLY SNOW'S DEPTH (ruling B281) in the written byte's free bits over the life form: sixteen steps
@@ -1305,6 +1325,7 @@ pub fn material_map_at(
         map.b.push(pb);
         map.c.push(pc);
         map.d.push(pd);
+        map.e.push(pe);
     }
     map
 }
@@ -1719,7 +1740,7 @@ mod tests {
             123,
             "the law doc's sRGB byte for the rock face"
         );
-        let [a, b, c, d] = pack(&TODAY);
+        let [a, b, c, d, _] = pack(&TODAY);
         assert_eq!(
             d,
             [
@@ -1748,7 +1769,7 @@ mod tests {
             rock_wet: 0.5,
             ..TODAY
         };
-        let [_, gb, gc, _] = pack(&grown);
+        let [_, gb, gc, _, _] = pack(&grown);
         assert_eq!((gb[3], gc[3]), (128, 133));
         let today = MaterialMap::today();
         assert_eq!(today.a.len(), MATERIAL_TEXELS * MATERIAL_TEXELS);

@@ -116,7 +116,8 @@ impl DetailMap {
             + self.material.a.len()
             + self.material.b.len()
             + self.material.c.len()
-            + self.material.d.len())
+            + self.material.d.len()
+            + self.material.e.len())
     }
 }
 
@@ -715,7 +716,7 @@ mod tests {
         let material = crate::substance::MATERIAL_TEXELS * crate::substance::MATERIAL_TEXELS;
         assert_eq!(
             first.bytes(),
-            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS + 4 * material)
+            4 * (FINE_TEXELS * FINE_TEXELS + OWN_TEXELS * OWN_TEXELS + 5 * material)
         );
         // No artifact: today's paint on every material texel.
         assert_eq!(first.material, crate::substance::MaterialMap::today());

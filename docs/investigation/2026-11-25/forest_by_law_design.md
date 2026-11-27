@@ -189,3 +189,37 @@ Costs and pictures at each sub-slice; T2 (the canopy term and R-15's far fold) a
   hide the trunks.
 - STILL HEAVY: 41–88 ms GPU with trees against ~25 without — ~25 000 trees within 400 m, most at their last mesh (0.5–2.6 k
   triangles). The cure is T2's density handover to the canopy term (§4.3) and §4.5's near-only foliage shadows.
+
+## 10. T2's build plan (2026-11-27; B298 "Commit, then T2"; the three bands agreed: "Roger that, please proceed")
+The far forest is the GROUND'S OWN CANOPY TERM (§4.3), no impostor (V10). What the ground already holds: under the canopy law
+(B297) every texel's forest floor IS the crowns' cover — the broad-leaf litter, the needle litter and the moss shares sum to the
+texel's tree canopy `c` (`vd_client::ecotone`'s canopy branch), at every rung; nothing new crosses (SL6 untouched).
+- **T2a — THE CANOPY WORD.** A fifth material word a texel (client-only): `c`, the broad-leaf share of it, room for the crowns'
+  mean height; built with the other four (`vd_client::substance::pack`), uploaded beside them, read by the ground's shader.
+  First check: a bench paint of `c` at the stands, from the ground to 30 km.
+- **T2b — THE CROWNS' BAKE.** Each variant baked ONCE from its own asset (Blender, the pack's meshes and textures; an offline
+  tool beside `tree_convert.py`): its crown's coverage over view zenith (the opaque share of its silhouette's disc), its
+  leaves' mean albedo (linear, coverage-weighted) and its crown's sunlit share over sun zenith (a white crown under a sun, against
+  one lit everywhere) — a small table a variant (`crowns.txt` beside the meshes), folded by kind (broad-leaf, needle-leaf) by the
+  law's mix where the texel names only the kind.
+- **T2c — THE TERM.** In the ground's fragment: the crowns of cover `c` as a layer of independent crowns (Li–Strahler): the
+  ground seen `P_v = (1 − c)^{1/μ_v}`, the crowns seen `1 − P_v`; the crowns' albedo and their sunlit share from the table at
+  the view's and the sun's zenith; the ground under them sunlit by `(1 − c)^{1/μ_s}`. It writes the G-buffer's albedo (the mix),
+  its directional shadow factor (the sunlit shares) and its occlusion — so the deferred light lights it as it lights the ground.
+- **T2d — THE HANDOVER (§4.3).** Past `d₀` each tree is kept while its own hash stands under `w(d)`, falling to nothing at `d₁`;
+  the term draws the cover the dropped trees leave (`1 − (1 − c)^{1 − w}`): the expected cover and colour continuous through the
+  band. `d₀`, `d₁` by the trees' size in pixels, the band MEASURED under B27 (pairs of frames, no pop the eye sees).
+- **T2e — §4.5's SHADOWS.** The foliage casts only inside `d₀`; past it the term carries the shade.
+- Later: the skyline (the canopy's height on the far silhouette), R-15's server fold (what players fell), the wind (T3).
+Each slice with renders at the stands (on foot, 30 m, 132 m, 3 km, 30 km) and the GPU frame.
+
+**T2a–T2d BUILT (2026-11-27; GPU, unpaced):** the canopy word (a fifth material word: the crowns' cover and its broad-leaf
+share; the check paint `VD_SURFACE_PARTS_OFF=8388608`; at 60 km the far fold's node-sized blobs — the server's node law, not
+the canopy law: a rung consistency OWED); the crowns' bake (`crown_jobs.py`, `crown_bake.py` in Blender 5.2 with Cycles'
+persistent data, 28 variants in ~4 min; `crown_fold.py` → `crowns.txt`: broad-leaf albedo (0.148, 0.146, 0.048), needle-leaf
+(0.061, 0.090, 0.035), k_o 0.39–0.52 / 0.66–0.75, the hotspot in E); the term in the ground's fragment (no cost: 40.0 against
+40.3 ms at the woodland); the density handover (the trees kept by their own draws from 0.4 of the reach to the reach, the term
+the cover they leave; `VD_CANOPY_TERM=0` the control): the woodland 132 m 40.0 → 35.3 ms and no hard edge at 400 m, the beech
+canopy 56.4 → 49.1 ms, the savanna on foot 45.6 → 37.3 ms; the closed core from 3 km dark under the haze (a canopy reflects
+~a fifth of bare soil). OPEN: the crowns' pattern in the far field (the law's placed crowns splatted, §4.3), the tone between
+the meshes (the textures' own occlusion, no canopy's) and the term (the bake's sky light), the far fold's rung consistency.

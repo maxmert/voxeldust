@@ -1349,9 +1349,13 @@ pub(crate) struct LadderFade {
     #[uniform(100)]
     air: [Vec4; vd_client::sky::HAZE_VEC4S],
     /// ★ EACH MATERIAL'S SECOND SCAN (`vd_client::ground_lattice::variant_layers`, the kinds' order, −1: none; ruling B217):
-    /// shown in zones by its class's second-scale scan. Last in the uniform (the prepass reads a prefix of it).
+    /// shown in zones by its class's second-scale scan.
     #[uniform(100)]
     variants: [Vec4; detail::KIND_VEC4S],
+    /// ★ THE CROWNS' TABLE (T2c, `try_trees::crown_words`): the far forest's canopy term's band and the baked crowns. Last in
+    /// the uniform (the prepass reads a prefix of it).
+    #[uniform(100)]
+    crowns: [Vec4; try_trees::CROWN_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1395,6 +1399,9 @@ pub(crate) struct LadderFade {
     /// ★ EACH CLASS'S SECOND KIND AND ITS SPLIT (ruling B217, `vd_client::substance::pack`'s fourth), texel by texel.
     #[texture(114, dimension = "2d_array")]
     material_d: Handle<Image>,
+    /// ★ THE CANOPY'S WORD (T2a, `vd_client::substance::pack`'s fifth): the crowns' cover and its broad-leaf share.
+    #[texture(117, dimension = "2d_array")]
+    material_e: Handle<Image>,
     /// ★ THE ROCK RECORD'S BANDS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts (f32 metres
     /// over the ladder radius) and its five bands' rocks (four words), read texel by texel.
     #[texture(115, dimension = "2d_array", sample_type = "float", filterable = false)]
@@ -1446,7 +1453,7 @@ impl LadderFade {
             Buffer,
         ),
     ) -> LadderFade {
-        let [material_a, material_b, material_c, material_d] = arrays.material;
+        let [material_a, material_b, material_c, material_d, material_e] = arrays.material;
         let [structure_h, structure_k] = arrays.structure;
         LadderFade {
             relief,
@@ -1471,6 +1478,7 @@ impl LadderFade {
             kinds: words.kinds,
             macros: words.macros,
             variants: words.variants,
+            crowns: try_trees::crown_words(),
             air,
             table,
             detail_fine: arrays.fine,
@@ -1483,6 +1491,7 @@ impl LadderFade {
             material_b,
             material_c,
             material_d,
+            material_e,
             structure_h,
             structure_k,
         }
