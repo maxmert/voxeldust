@@ -238,3 +238,33 @@ draw. The bake folded by species group too (fir, pine, beech, oak: the dry oak's
 broad-leaf mean to olive). `VD_CROWN_PATTERN=0` the mean alone. COST (GPU): the woodland 132 m 34.0 → 40.5 ms, the savanna
 40 m 40.0 → 44.8 ms. DEFECTS FOUND ON THE WAY: crowns as solid columns (a height field: cured by the shells), a march too
 short for grazing rays (cured by the climbed share), square crown shadows from nearest reads (the sun march filtered).
+
+## 11. The far forest by the fold (2026-11-27; the owner on the descent: "Now just Color for far view is not good enough, as doesn't look believable" → "Fold the law's structure")
+
+**What the descent measured.** Each tree layer drawn alone over the same ground (`layer_means.py`): the meshes, the law's
+crowns (the pattern, T2f) and the canopy's mean (T2c) now agree to 0–17 % at the core stand from 150 m (they stood 1.27–1.33
+and 0.47–0.54 before the day's cures: the joint gap, the opaque equivalent, the law's crown width, the leaf-area opacity, the
+sphere-weighted mean). What still reads as a disc from 1 km is TEXTURE: past the pattern's 1.5 km the mean is one smooth colour,
+while a forest keeps its crowns' sunlit tops and shaded gaps visible for kilometres — at 3 km from a 150 m eye a 10 m crown is
+~8 pixels wide (grazing: a fraction of a pixel tall), and the eye reads it.
+
+**Why the law's own trees cannot simply reach farther.** MEASURED (the worker's split, the 400 m stand): a 256 m tile's
+trees take 684 ms on one core (≈2 900 trees; the points' own canopy shares 62 ms, the stands 12 ms — the rest the seed shadows'
+sums per point, the ground's height per tree and the raster); the core holds ~46 000 trees a km², so a 10 km reach is ~14 million
+trees and ~5 core-hours of placement — and a fast flight would outrun it. The pattern's 2 m raster ring (16 × 16 tiles, 4 km)
+is already its memory's sensible bound.
+
+**The fold, in three bands (one law, one mean):**
+1. **The law's own trees** (as today): the meshes near, the pattern's crowns to its reach.
+2. **The law's crowns by their distributions** past the pattern, to the horizon: evaluated per pixel in the ground's shader on a
+   hashed grid of the trees' level's cells — each cell a crown by the place's stems per hectare and canopy share (the canopy
+   word), its size by the stand's size curve, its species by the stand's mix, its clumping by the seed shadows' scale — drawn as
+   the pattern draws a crown (its sphere, the bake's light, its interior leaves); NOT the very trees of band 1 (their placement
+   cannot be had there) but the same law's statistics, so its mean is the mean's by construction. Its contrast fades by the
+   pixel's footprint along both axes (the grazing pixel's long axis takes several crowns), the mean alone where a crown falls
+   under the pixel. A band of a few hundred metres crossfades band 1 into band 2 where crowns are 1–2 pixels.
+3. **The mean** (the canopy term) as band 2's limit — orbit, and wherever band 2 is sub-pixel.
+
+**Costs.** Band 2 is GPU only (no data, no worker): a few hashed cells a pixel; budgeted against the pattern's ~4 ms.
+**The owner's word owed:** band 2 draws the law's crowns by their statistics, not the very trees of band 1 — B227's "the same
+view, only coarser" holds for every statistic, not for each tree's position past ~1.5 km.

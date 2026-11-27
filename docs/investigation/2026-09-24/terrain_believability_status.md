@@ -5560,3 +5560,62 @@ the near/far tone, the far fold's node law at the far rungs.
 T2f (2026-11-27, B299): the law's own crowns past the meshes — each tile's crowns rasterised (shells, keep draw, species), a
 view march through them in the ground's fragment (porous crowns, their spheres' light, the sun through them), the far forest
 reading as one forest with the near meshes from 132 m; +6.5 ms GPU at the woodland. The sheet `pairs_g30far/t2f_sheet.jpg`.
+B300's window: THE TREES BY DEFAULT — the trees' folder the asset library's own beside the ground's textures
+(`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb2`; `VD_TREES` another, `VD_TREES=off` none); checked at the woodland
+132 m with no `VD_TREES`: 28 variants, 132 tiles, 203 170 trees, 4 677 drawn as meshes, the crowns past them; GPU 42.6 ms.
+The window: `VD_BUILD=release VD_GROUND_LIBRARY=<assets>/built30 scripts/client.sh --window`.
+THE OWNER IN THE WINDOW (2026-11-27, two screenshots): three defects — (1) the far look gone (toward the sun the canopy's mean
+read near-black past 1.5 km: the bake's leaves opaque, a canopy against the sun showed only its shaded sides; and the
+pattern's short march showed sunlit ground the crowns nearer the eye would hide, so the two disagreed); (2) the near trees
+vanished while moving (a regrouped tile's new batches waited a frame for their instance buffers, inserted by command — the
+near tiles regroup every few metres); (3) the far crowns' shade weird (black, speckled by the leaves' grain, sharp, and
+without its crowns at grazing views). CURED: the batches' instance buffers in the pass's shared table made in the prepare
+stage (a batch drawn the frame it arrives); THE LEAVES TRANSLUCENT in the bake (PROSPECT-5's typical leaves, T/R 0.8 broad,
+0.45 needle — read from memory, a named calibration owed at source; a broad canopy edge-on against a 65° sun 0.018 → 0.12
+of a flat plane's light); the crowns nearer the eye than the march (the gap of the unmarched layer, Li & Strahler's, the
+mean's crowns in front); the pattern's crowns lit by the bake's E shaped by their spheres (the pattern's mean the term's); the
+far shade the crowns' mean transmission with a soft edge; THE CANOPY'S SKY OCCLUSION DROPPED (the meshes take none; with it
+the far canopy read far darker than the same trees near). The owner also asked for the forest from orbit and the descent's
+seam: the core's descent poses (orbit 400 km, 60, 15, 3, 1 km, 400, 150 m; the core's old 500 m and 200 m poses stood 2.3 km
+under the ground — the datum before the fix) captured on one forest.
+THE DESCENT (2026-11-27, the owner: "We should see canopies green from the orbit, and of course no circles when we are
+descended"), MEASURED layer by layer over the same ground (`layer_means.py`: each layer alone — the meshes, the crowns'
+pattern from the eye with `VD_TREES_REACH=1`, the canopy's mean with `VD_CROWN_PATTERN=0` too; the core stand 150 m and the
+woodland 132 m). FOUND AND CURED: (1) the canopy's plants dropped above the 16 m level's top rung, and a far texel's four nodes
+read only where held — from 15 km the forest beige with the held square's straight edge (`substance.rs`); (2) the mean read the
+broad-leaf mix where a stand names its species — the stand's species group rides the canopy word's third byte; (3) the forest
+floor under any canopy took the whole sky — its sky light now the crowns' gap at the diffuse light's mean zenith, at every
+distance; (4) THE MEAN'S CROWNS WERE SHADED BY √p_s, as if each stood half down the layer (the mean 0.47–0.54 of the meshes):
+now THE LAYER'S JOINT GAP (Nilson 1971, Kuusk 1991's hot spot; the view's first hit weighted by the sun's correlated path —
+0.70–0.90 of the meshes); (5) the pattern's march toward the star stopped 40 m along the ground (11 m up under a 15° star) —
+it now climbs past the ring's tallest top; (6) A MESH TOOK THE LAW'S HEIGHT ALONE and kept its pack's crown (a temperate beech
+1.6 times the law's width): each tree now drawn at the law's crown width as well (`crown_shapes.txt`, the variant bending its
+pack's shape least); (7) THE PATTERN KEPT ONE CROWN A 2 m CELL, so a ray through a porous crown met no lower one (~30 % floor
+against the meshes' 5–15 %): its crowns are now their opaque equivalents, solid spheres of radius r·√k (a Boolean field of
+them leaves Li & Strahler's (1−c)^{k/μ} at every view — MEASURED: the raster's cover 0.711 against the law's 0.713), the edge
+on the filtered shell; (8) THE LEAVES AT THEIR LAW COLOURS (the ground split design §4's crown scan rule; `leaf_law.py`: each
+foliage texture's green texels to `PLANT_LAW_COLOUR`'s broad-leaved forest or conifers, an atlas's bark kept; the dry oak's
+dried leaves the law's hue at their own luminance) in a NEW LIBRARY `nm/trees/glb3` (glb2 the control), the crowns' albedo
+baked again on them. NOW at the core 150 m (against the meshes): the pattern 1.00–1.17 (was 1.27–1.33), the mean 0.72–0.87
+(was 0.47–0.54). OPEN: the pattern's reach still reads as a disc at 1 km (texture against the mean's flat, and the mean ~20 %
+darker: in a closed canopy only the crowns' upper parts show, lit more than the bake's whole lone tree); FROM ORBIT THE LAND
+NEUTRAL GREY whatever the leaves (103/104/107 sRGB; the sea 57/72/104 — the air's veil from 400 km is strong, and under it the
+packs' porous crowns (k 0.69 beech, 0.20 dry oak; a real closed canopy ~0.9) show the tan litter through 17–30 % of the view,
+so the forest's own colour is olive, R ≥ G).
+B301 (2026-11-27, the owner's answers — the rulings file): THE CROWNS' OPACITY BY THE LEAF-AREA LAW `1 − (1 − c)^{1/c}` (the
+meshes' foliage thickened by an inner copy of their own foliage, turned by the golden angle, where the law asks more than the
+pack's crown holds: +10 ms GPU at the core 150 m; the pattern and the mean at the same opacity); THE HOLM OAK DRAWN BY THE
+BEECHES (no owned pack holds an evergreen oak; the dry oak no longer drawn); THE CROWN IMPOSTORS (`crown_impostor.py`: each
+living variant from above, its leaves at their law colours and its normals; the workers choose every tree's variant from the
+folder's tables — `try_trees::variant_table`, the meshes take the same choice — and a second raster carries each cell's place
+in its crown's impostor; the pattern's crowns take its colour, cover and up-facing; a hole shows the crown's inner leaves);
+the light the crowns' leaves pass to the floor (PROSPECT-5's T/R times the leaf albedo, ~8 % under a beech); THE SEEN FLOOR'S
+SKY the joint gap over the seen one at every layer (meshes, pattern, mean). THE OWNER: "just Color instead of canopy trees or
+some believable view is not good enough" and "No, the very trees only" — THE FAR RING built (the forest design §11): far
+tiles of 512 trees' cells (1 km) placed by the same law over the same points (`trees_in`), each kept as an 8 m raster of its
+trees' crown cover and mean top (`try_trees::far_raster`), a 16 × 16 ring to 8 km, the canopy's mean reading the very trees'
+local cover there in place of the law's smooth share. THE PLACEMENT'S COST MEASURED (`sample` on the tree workers): the points'
+gathering 69 % (Matérn's thinning, the candidates' exact integer directions — 2.5 times a near tile's area for the seed shadows'
+margins), the seed shadows' intensity 29 %; the bucket lists made once a bucket and the inner points' parents' intensity kept
+(the trees the same in all 132 tiles, measured) cut it ~11 %; the workers half the cores. OPEN: the placement shared across
+tiles (each point gathered once), the far ring's first look, the 1 km disc's texture past the pattern.

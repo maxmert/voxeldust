@@ -78,11 +78,13 @@ fn depth_first() -> bool {
     *ON.get_or_init(|| std::env::var("VD_TREE_DEPTH_FIRST").is_ok_and(|v| v.trim() == "1"))
 }
 
-/// One tree of a batch: its foot in the batch's frame and its scale (`w`), its turn (a unit quaternion, x y z w).
+/// One tree of a batch: its foot in the batch's frame and its scale (`w`), its turn (a unit quaternion, x y z w), its crown's
+/// width over its height's scale (`stretch.x`: the law's crown diameter, `try_trees::variant_of`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TreeInstance {
     pub(crate) foot_scale: [f32; 4],
     pub(crate) turn: [f32; 4],
+    pub(crate) stretch: [f32; 4],
 }
 
 /// A batch's look: the part's textures (the glTF's base colour, normal map, and the repacked occlusion–roughness–metallic
@@ -157,8 +159,10 @@ impl ExtractComponent<RenderApp> for TreeBatch {
     }
 }
 
-/// A batch's GPU state: its instances (its frame's placement and its look's group are shared, [`TreeShared`]).
-#[derive(Component)]
+/// A batch's GPU state: its instances (its frame's placement and its look's group are shared, [`TreeShared`]). Held in
+/// [`TreeShared::instances`] by the batch's render entity, made in the prepare stage, so a batch is drawn in the very frame it
+/// arrives (FOUND 2026-11-27 in the window: held as a component inserted by command, a regrouped tile's new batches waited a
+/// frame for it — while the eye moved the near tiles regrouped every few metres and their trees vanished).
 pub(crate) struct TreeBatchGpu {
     instances: Buffer,
     count: u32,
@@ -179,6 +183,8 @@ type LookKey = (
 pub(crate) struct TreeShared {
     frames: std::collections::BTreeMap<u64, (Buffer, BindGroup, (Vec3, Quat))>,
     looks: std::collections::HashMap<LookKey, BindGroup>,
+    /// Each batch's instances by its render entity.
+    instances: std::collections::HashMap<Entity, TreeBatchGpu>,
 }
 
 fn look_key(b: &ExtractedTreeBatch) -> LookKey {
@@ -262,6 +268,11 @@ impl SpecializedMeshPipeline for TreePipeline {
                     format: VertexFormat::Float32x4,
                     offset: 16,
                     shader_location: 6,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Float32x4,
+                    offset: 32,
+                    shader_location: 7,
                 },
             ],
         };
@@ -461,11 +472,11 @@ fn le_bytes(words: &[f32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 
-/// The instances' vertex buffer: each tree's eight words.
+/// The instances' vertex buffer: each tree's twelve words.
 fn instance_bytes(instances: &[TreeInstance]) -> Vec<u8> {
     let words: Vec<f32> = instances
         .iter()
-        .flat_map(|t| t.foot_scale.into_iter().chain(t.turn))
+        .flat_map(|t| t.foot_scale.into_iter().chain(t.turn).chain(t.stretch))
         .collect();
     le_bytes(&words)
 }
@@ -483,8 +494,7 @@ fn placement_words(now: (Vec3, Quat), last: (Vec3, Quat)) -> [f32; 16] {
 /// frame's kept for the motion); each look's bind group once its textures are on the GPU.
 #[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected
 fn prepare_tree_batches(
-    mut commands: Commands,
-    batches: Query<(Entity, &ExtractedTreeBatch, Option<&TreeBatchGpu>)>,
+    batches: Query<(Entity, &ExtractedTreeBatch)>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
     pipeline: Option<Res<TreePipeline>>,
@@ -497,7 +507,9 @@ fn prepare_tree_batches(
         return;
     };
     let mut seen_frames = std::collections::BTreeSet::new();
-    for (entity, batch, gpu) in &batches {
+    let mut seen_batches = std::collections::HashSet::new();
+    for (entity, batch) in &batches {
+        seen_batches.insert(entity);
         // The frame: once a frame, whichever batch names it first.
         if seen_frames.insert(batch.frame) {
             let now = (batch.origin, batch.facing);
@@ -543,7 +555,11 @@ fn prepare_tree_batches(
             );
             shared.looks.insert(key, group);
         }
-        if gpu.is_some_and(|g| Arc::ptr_eq(&g.held, &batch.instances)) {
+        if shared
+            .instances
+            .get(&entity)
+            .is_some_and(|g| Arc::ptr_eq(&g.held, &batch.instances))
+        {
             continue;
         }
         let instances = device.create_buffer_with_data(&BufferInitDescriptor {
@@ -551,14 +567,18 @@ fn prepare_tree_batches(
             contents: &instance_bytes(&batch.instances),
             usage: BufferUsages::VERTEX,
         });
-        commands.entity(entity).insert(TreeBatchGpu {
-            instances,
-            count: batch.instances.len() as u32,
-            held: Arc::clone(&batch.instances),
-        });
+        shared.instances.insert(
+            entity,
+            TreeBatchGpu {
+                instances,
+                count: batch.instances.len() as u32,
+                held: Arc::clone(&batch.instances),
+            },
+        );
     }
-    // Frames no batch names any more leave.
+    // Frames and batches no longer here leave.
     shared.frames.retain(|f, _| seen_frames.contains(f));
+    shared.instances.retain(|e, _| seen_batches.contains(e));
 }
 
 /// The draw functions of the four phases.
@@ -607,7 +627,7 @@ fn queue_trees(
     mut pipelines: ResMut<SpecializedMeshPipelines<TreePipeline>>,
     cache: Res<PipelineCache>,
     meshes: Res<RenderAssets<RenderMesh>>,
-    batches: Query<(Entity, &MainEntity, &ExtractedTreeBatch), With<TreeBatchGpu>>,
+    batches: Query<(Entity, &MainEntity, &ExtractedTreeBatch)>,
     views: Query<TreeView>,
     lights: Query<(Entity, &LightEntity, &ExtractedView)>,
     suns: Query<&bevy::pbr::ExtractedDirectionalLight>,
@@ -680,7 +700,9 @@ fn queue_trees(
         std::collections::HashSet::with_capacity(placed.len());
     let slabs = MeshSlabs::default();
     for (entity, main, batch) in &batches {
-        if !shared.looks.contains_key(&look_key(batch)) || !shared.frames.contains_key(&batch.frame)
+        if !shared.looks.contains_key(&look_key(batch))
+            || !shared.frames.contains_key(&batch.frame)
+            || !shared.instances.contains_key(&entity)
         {
             continue;
         }
@@ -935,18 +957,25 @@ impl<P: PhaseItem> RenderCommand<P> for SetTreeGroups {
 struct DrawTreeBatch;
 
 impl<P: PhaseItem> RenderCommand<P> for DrawTreeBatch {
-    type Param = (SRes<RenderAssets<RenderMesh>>, SRes<MeshAllocator>);
+    type Param = (
+        SRes<RenderAssets<RenderMesh>>,
+        SRes<MeshAllocator>,
+        SRes<TreeShared>,
+    );
     type ViewQuery = ();
-    type ItemQuery = (Read<ExtractedTreeBatch>, Read<TreeBatchGpu>);
+    type ItemQuery = Read<ExtractedTreeBatch>;
 
     fn render<'w>(
-        _item: &P,
+        item_ref: &P,
         _view: (),
-        item: Option<(&'w ExtractedTreeBatch, &'w TreeBatchGpu)>,
-        (meshes, allocator): SystemParamItem<'w, '_, Self::Param>,
+        item: Option<&'w ExtractedTreeBatch>,
+        (meshes, allocator, shared): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let Some((batch, gpu)) = item else {
+        let Some(batch) = item else {
+            return RenderCommandResult::Skip;
+        };
+        let Some(gpu) = shared.into_inner().instances.get(&item_ref.entity()) else {
             return RenderCommandResult::Skip;
         };
         let allocator = allocator.into_inner();

@@ -633,9 +633,42 @@ struct CrownTable {
     jac_v: vec4<f32>,
     origin: vec4<i32>,
     slots: array<vec4<i32>, 256>,
+    // ★ THE FAR RING (B301 item 4, `try_trees::far_raster`): the eye's far tile (face, ti, tj, one), the eye's near tile's
+    // corner within it (trees' cells), each far slot's tile (ti, tj, face, one where written).
+    far_origin: vec4<i32>,
+    far_off: vec4<f32>,
+    far_slots: array<vec4<i32>, 256>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(118) var<storage, read> crown_table: CrownTable;
 @group(constants::MATERIAL_BIND_GROUP) @binding(119) var crown_tiles: texture_2d_array<f32>;
+// ★ THE CROWNS' IMPOSTORS (B301 item 5): each crown tile's cells' place in their top crown's impostor (u, v, layer, held);
+// the impostors' premultiplied colours (coverage in a) and their normals (premultiplied, the up-facing share in a).
+@group(constants::MATERIAL_BIND_GROUP) @binding(120) var crown_impostor: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(121) var impostor_albedo: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(122) var impostor_normal: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(123) var far_tiles: texture_2d_array<f32>;
+// The far tiles' side in the trees' cells and in texels (`try_trees::FAR_TILE_CELLS`, `FAR_TEXELS`).
+const FAR_TILE_CELLS: f32 = 512.0;
+const FAR_TEXELS: f32 = 128.0;
+const FAR_RING_SIDE: i32 = 16;
+
+// ★ THE VERY TREES' COVER FAR (B301 item 4): at chart cells `uv` (the near chart's, from the eye's near tile's corner) the far
+// tile's texel — (the share the trees' crowns cover, their mean top m) filtered — and whether held (`z` one).
+fn far_cover_at(uv: vec2<f32>) -> vec3<f32> {
+    let g = uv + crown_table.far_off.xy;
+    let t = floor(g / FAR_TILE_CELLS);
+    let ti = crown_table.far_origin.y + i32(t.x);
+    let tj = crown_table.far_origin.z + i32(t.y);
+    let slot = u32(((ti % FAR_RING_SIDE) + FAR_RING_SIDE) % FAR_RING_SIDE * FAR_RING_SIDE
+                   + ((tj % FAR_RING_SIDE) + FAR_RING_SIDE) % FAR_RING_SIDE);
+    let s = crown_table.far_slots[slot];
+    if crown_table.far_origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.far_origin.x {
+        return vec3<f32>(0.0);
+    }
+    let local = (g - t * FAR_TILE_CELLS) / FAR_TILE_CELLS;
+    let v = textureSampleLevel(far_tiles, detail_sampler, local, slot, 0.0);
+    return vec3<f32>(v.x, v.y * CROWN_TOP, 1.0);
+}
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var structure_h: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(116) var structure_k: texture_2d_array<u32>;
 const MATERIAL_TEXELS: f32 = 18.0;
@@ -886,6 +919,87 @@ fn crown_direct(kind: u32, gv: vec2<f32>, gs: vec2<f32>, w0: f32) -> f32 {
     return e;
 }
 
+// ★ THE TERM'S CROWNS BY THEIR SPECIES (the canopy word's group code: one more than the group; nought, the broad-leaf and
+// needle-leaf mix by the broad share): the table's look, sky and direct light at a view (and sun) grid point.
+fn term_look(cw: vec3<f32>, g: vec2<f32>) -> vec4<f32> {
+    if cw.z >= 0.5 {
+        return crown_look(1u + u32(cw.z + 0.5), g);
+    }
+    return mix(crown_look(1u, g), crown_look(0u, g), clamp(cw.y, 0.0, 1.0));
+}
+fn term_sky(cw: vec3<f32>, g: vec2<f32>) -> f32 {
+    if cw.z >= 0.5 {
+        return crown_sky(1u + u32(cw.z + 0.5), g);
+    }
+    return mix(crown_sky(1u, g), crown_sky(0u, g), clamp(cw.y, 0.0, 1.0));
+}
+fn term_direct(cw: vec3<f32>, gv: vec2<f32>, gs: vec2<f32>, w0: f32) -> f32 {
+    if cw.z >= 0.5 {
+        return crown_direct(1u + u32(cw.z + 0.5), gv, gs, w0);
+    }
+    return mix(crown_direct(1u, gv, gs, w0), crown_direct(0u, gv, gs, w0), clamp(cw.y, 0.0, 1.0));
+}
+
+// ★ THE CROWN LAYER'S JOINT GAP (the descent's dark ring, MEASURED 2026-11-27: the mean 0.47–0.54 of the meshes and the
+// pattern over the same ground — it shaded every visible crown by `√p_s`, as if each stood halfway down the layer, where a
+// grazing eye meets only the layer's sunlit top): the layer of optical depths `tv` (to the eye) and `ts` (to the star),
+// the view's first hit at depth x (of the layer's) with density `tv·e^{−tv·x}`, the star reaching it along a path
+// correlated with the view's by Kuusk's hotspot (Kuusk 1991; Nilson 1971 without it): the joint transmission
+// `T(x) = exp(−(tv + ts)·x + √(tv·ts)·(l/Δ)·(1 − e^{−x·Δ/l}))`, Δ the two paths' parting per unit of depth, `l` the crowns'
+// width over the layer's depth — one for the pattern's spheres, the finer view this mean folds. Returns the sunlit share of
+// the whole pixel's crowns (`tv·∫₀¹T`, the seen crowns' sunlit part) and of its ground (`T(1)`, seen and sunlit).
+//
+// ★ AND EACH SEEN POINT'S OWN SPHERE (the descent's remaining ring, MEASURED 2026-11-27: the mean 0.72–0.86 of the meshes and
+// the pattern, which lights each hit by its sphere's normal): a seen point x down the layer stands at height `z = 1 − 2x` on
+// its crown's sphere, its normal leaning from the eye's side `v_h` toward the zenith, `n = √(1 − z²)·v_h + z·up`; the pattern's
+// shape `1 + 0.75·(n·s − (2/3)·v·s)` (the bake's E is the whole lone tree's, `(2/3)·v·s` its mean) weighs the sunlit share
+// — `shape.x = v_h·s`, `shape.y = up·s`, `shape.z = v·s`; with no star the shape is one.
+fn layer_sunlit(tv: f32, ts: f32, delta: f32, shape: vec3<f32>) -> vec2<f32> {
+    let h = sqrt(tv * ts);
+    var crowns = 0.0;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        let x = (f32(i) + 0.5) / 8.0;
+        let z = 1.0 - 2.0 * x;
+        let ns = sqrt(max(1.0 - z * z, 0.0)) * shape.x + z * shape.y;
+        let weigh = clamp(1.0 + 0.75 * (ns - (2.0 / 3.0) * shape.z), 0.25, 1.75);
+        crowns = crowns + layer_joint(tv, ts, h, delta, x) * weigh;
+    }
+    return vec2<f32>(tv * crowns / 8.0, layer_joint(tv, ts, h, delta, 1.0));
+}
+fn layer_joint(tv: f32, ts: f32, h: f32, delta: f32, x: f32) -> f32 {
+    var shared_path = h * x;
+    if delta > 1.0e-4 {
+        shared_path = h * (1.0 - exp(-x * delta)) / delta;
+    }
+    return exp(-(tv + ts) * x + shared_path);
+}
+
+// ★ THE CROWNS' OPACITY BY THE LEAF-AREA LAW (the owner, 2026-11-27, `try_trees::law_opacity`): the stand's leaf area
+// `−ln(1 − c)/k` (Cai et al.'s green share, Beer's k 0.5) held in its crowns gives a crown's opacity from above
+// `1 − (1 − c)^{1/c}`; the drawing reaches it within its foliage — at least the bake's own (never thinned), at most the foliage
+// twice (`try_trees::drawn_opacity`, the meshes' inner copy) — so the bake's opacities at every angle are scaled by it.
+fn crown_opacity_scale(cw: vec3<f32>, c_full: f32) -> f32 {
+    let k0 = max(term_look(cw, crown_grid(0.0)).w, 1.0e-3);
+    let c = clamp(c_full, 1.0e-4, 0.999);
+    let law = 1.0 - pow(1.0 - c, 1.0 / c);
+    return clamp(law, k0, 1.0 - (1.0 - k0) * (1.0 - k0)) / k0;
+}
+
+// ★ THE SKY A SEEN FLOOR TAKES under crowns `cw` (cover, broad share, species code) of full share `c_full` at the view's
+// cosine `mu_v`: the joint gap of the view and the diffuse light (its mean zenith 57.3°, a quarter turn off the view's
+// azimuth) over the view's own gap — the canopy term's ground, the pattern's floor and the meshes' floor alike (a floor seen
+// through a hole in a canopy sees only that hole's cone of sky).
+fn seen_floor_sky(cw: vec3<f32>, c_full: f32, mu_v: f32) -> f32 {
+    let gap = 1.0 - clamp(cw.x, 0.0, 0.999);
+    let depth = -log(gap);
+    let ks = crown_opacity_scale(cw, c_full);
+    let tv = depth * term_look(cw, crown_grid(degrees(acos(mu_v)))).w * ks / mu_v;
+    let td = depth * term_look(cw, crown_grid(57.3)).w * ks / 0.540;
+    let tan_v = sqrt(max(1.0 - mu_v * mu_v, 0.0)) / mu_v;
+    let joint = layer_joint(tv, td, sqrt(tv * td), sqrt(tan_v * tan_v + 2.43), 1.0);
+    return clamp(joint / max(exp(-tv), 1.0e-4), 0.0, 1.0);
+}
+
 struct CanopyLight {
     paint: vec3<f32>,
     occlusion: f32,
@@ -894,32 +1008,78 @@ struct CanopyLight {
     ground_seen: f32,
 }
 
+// The term's whole pixel and its crowns alone (the crowns a grazing ray meets nearer the eye than the pattern's march).
+struct CanopyTerm {
+    all: CanopyLight,
+    crowns: CanopyLight,
+    // The sky a SEEN floor takes (the joint gap of the view and the diffuse light over the view's gap): the pattern's seen
+    // floor takes it too, so the two agree.
+    seen_floor_sky: f32,
+}
+
+// Light `direct` and `ambient` (per unit of the star's and the sky's) on a surface of albedo `albedo`, written as the
+// G-buffer's directional factor and occlusion over the normal `n` (the factor clamped at one: where the light wants more
+// than the normal's cosine, the written normal leans to the star).
+fn as_gbuffer(albedo: vec3<f32>, direct: vec3<f32>, ambient: vec3<f32>, n0: vec3<f32>, up: vec3<f32>, s: vec3<f32>,
+              sun_up: bool, ground_seen: f32) -> CanopyLight {
+    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let la = max(dot(albedo, luma), 1.0e-6);
+    var n = n0;
+    let q = clamp(dot(direct, luma) / la, 0.0, 1.0);
+    let ns = dot(n, s);
+    var l = 0.0;
+    if sun_up {
+        if q <= ns {
+            l = q / max(ns, 1.0e-4);
+        } else {
+            var t = n - s * ns;
+            if length(t) < 1.0e-4 {
+                t = up - s * dot(up, s);
+            }
+            n = normalize(q * s + sqrt(max(1.0 - q * q, 0.0)) * normalize(t));
+            l = 1.0;
+        }
+    }
+    return CanopyLight(albedo, clamp(dot(ambient, luma) / la, 0.0, 1.0), l, n, ground_seen);
+}
+
 // The canopy term at a pixel: the texel's crowns `cw` (cover, broad-leaf share) over the ground's own albedo `ground`, sky
 // occlusion `occ`, direct share `lit` and normal `normal`; `up` the body's radial, `to_eye` the way to the eye, `star` the
 // band table's star row (its fourth word one where a star shines).
-fn canopy_term(cw: vec2<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec3<f32>, up: vec3<f32>,
-               to_eye: vec3<f32>, star: vec4<f32>) -> CanopyLight {
+fn canopy_term(cw: vec3<f32>, c_full: f32, ground: vec3<f32>, occ: f32, lit: f32, normal: vec3<f32>, up: vec3<f32>,
+               to_eye: vec3<f32>, star: vec4<f32>) -> CanopyTerm {
     let gap = 1.0 - clamp(cw.x, 0.0, 0.999);
     let b = clamp(cw.y, 0.0, 1.0);
     let mu_v = clamp(dot(up, to_eye), 0.02, 1.0);
     let gv = crown_grid(degrees(acos(mu_v)));
-    let look = mix(crown_look(1u, gv), crown_look(0u, gv), b);
+    // (The crowns' opacity the drawing holds: the leaf-area law's within its foliage, `crown_opacity_scale`.)
+    let ks = crown_opacity_scale(cw, c_full);
+    var look = term_look(cw, gv);
+    look.w = look.w * ks;
     let p_v = pow(gap, look.w / mu_v);
-    // The ground's sky: the gap at the diffuse light's mean zenith (57.3°, cos 0.540).
-    let gd = crown_grid(57.3);
-    let k_d = mix(crown_look(1u, gd).w, crown_look(0u, gd).w, b);
-    let o_g = pow(gap, k_d / 0.540);
-    let sky = mix(crown_sky(1u, gv), crown_sky(0u, gv), b);
-    var p_s = 0.0;
+    let sky = term_sky(cw, gv);
+    // ★ THE SEEN FLOOR'S SKY (the descent, 2026-11-27: the floor under every canopy dimmed by the AVERAGE floor's sky gap read
+    // black in the seen gaps — a floor the eye sees stands in a gap and sees more sky than the average): the layer's joint gap
+    // of the view and the diffuse light (its mean zenith 57.3°, cos 0.540, a quarter turn from the view's azimuth, the turn's
+    // mean), the seen floor's share of the pixel times its sky.
+    let depth = -log(gap);
+    let k_d = term_look(cw, crown_grid(57.3)).w * ks;
+    let tv = depth * look.w / mu_v;
+    let tan_v = sqrt(max(1.0 - mu_v * mu_v, 0.0)) / mu_v;
+    let floor_sky = layer_joint(tv, depth * k_d / 0.540, sqrt(tv * depth * k_d / 0.540), sqrt(tan_v * tan_v + 2.43), 1.0);
     var e = 0.0;
     var mu_s = 0.0;
+    var sunlit = vec2<f32>(0.0);
     let s = normalize(star.xyz);
     if star.w > 0.5 {
         mu_s = dot(up, s);
         if mu_s > 0.02 {
             let gs = crown_grid(degrees(acos(mu_s)));
-            let k_s = mix(crown_look(1u, gs).w, crown_look(0u, gs).w, b);
-            p_s = pow(gap, k_s / mu_s);
+            let k_s = term_look(cw, gs).w * ks;
+            let parting = length((to_eye - up * mu_v) / mu_v - (s - up * mu_s) / mu_s);
+            let v_side = normalize(to_eye - up * dot(up, to_eye) + up * 1.0e-6);
+            sunlit = layer_sunlit(depth * look.w / mu_v, depth * k_s / mu_s, parting,
+                                  vec3<f32>(dot(v_side, s), mu_s, dot(to_eye, s)));
             // The sun's azimuth from the eye's: behind the eye (one) to facing it (nought).
             let vh = to_eye - up * dot(up, to_eye);
             let sh = s - up * mu_s;
@@ -929,36 +1089,26 @@ fn canopy_term(cw: vec2<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec
             if lv > 1.0e-4 && ls > 1.0e-4 {
                 w0 = 0.5 * (1.0 + dot(vh / lv, sh / ls));
             }
-            e = mix(crown_direct(1u, gv, gs, w0), crown_direct(0u, gv, gs, w0), b);
+            e = term_direct(cw, gv, gs, w0);
         }
     }
     let crowns = look.rgb;
     let seen = 1.0 - p_v;
     let albedo = p_v * ground + seen * crowns;
     // (The ground's own share by its own cosine, so no crown leaves the ground's light as it was.)
+    let sun_up = star.w > 0.5 && (mu_s > 0.02 || dot(normal, s) > 0.0);
     let ground_cos = select(0.0, max(dot(normal, s), 0.0), star.w > 0.5);
-    let direct = p_v * ground * ground_cos * p_s * lit + seen * crowns * e * sqrt(p_s);
-    let ambient = p_v * ground * occ * o_g + seen * crowns * sky * sqrt(o_g);
-    let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let la = max(dot(albedo, luma), 1.0e-6);
-    var n = normalize(mix(normal, up, seen));
-    let q = clamp(dot(direct, luma) / la, 0.0, 1.0);
-    let ns = dot(n, s);
-    var l = 0.0;
-    if star.w > 0.5 && (mu_s > 0.02 || ground_cos > 0.0) {
-        if q <= ns {
-            l = q / max(ns, 1.0e-4);
-        } else {
-            // The normal leans to the star until its cosine is the light the crowns take (the factor whole).
-            var t = n - s * ns;
-            if length(t) < 1.0e-4 {
-                t = up - s * dot(up, s);
-            }
-            n = normalize(q * s + sqrt(max(1.0 - q * q, 0.0)) * normalize(t));
-            l = 1.0;
-        }
-    }
-    return CanopyLight(albedo, clamp(dot(ambient, luma) / la, 0.0, 1.0), l, n, p_v);
+    // The seen crowns' direct light: the bake's (their own leaves' shade) over the layer's sunlit share of them.
+    let crown_direct = crowns * e * (sunlit.x / max(seen, 1.0e-4));
+    // (The sky light takes no canopy's occlusion — neither the crowns' nor the ground's: the meshes nearer the eye take none,
+    // and the two are one view (B27; MEASURED 2026-11-27: with it the far canopy read far darker than the same trees drawn
+    // near). The direct light keeps the crowns' shade on each other and on the ground: the meshes cast theirs.)
+    let crown_ambient = crowns * sky;
+    let direct = ground * ground_cos * sunlit.y * lit + seen * crown_direct;
+    let ambient = ground * occ * floor_sky + seen * crown_ambient;
+    let all = as_gbuffer(albedo, direct, ambient, normalize(mix(normal, up, seen)), up, s, sun_up, p_v);
+    let only = as_gbuffer(crowns, crown_direct, crown_ambient, up, up, s, star.w > 0.5 && mu_s > 0.02, 0.0);
+    return CanopyTerm(all, only, clamp(floor_sky / max(p_v, 1.0e-4), 0.0, 1.0));
 }
 
 // ★★ THE LAW'S OWN CROWNS PAST THE MESHES (T2f, B299 "Crown pattern next"; the forest design §4.3's crowns splatted): each
@@ -970,18 +1120,43 @@ fn canopy_term(cw: vec2<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec
 
 // The crown tiles' side in cells (`try_trees::CROWN_TILE_TEXELS`), the ring's side (`CROWN_RING`), the raster's top (m).
 const CROWN_TILE: f32 = 128.0;
+// The impostors' side, texels (`try_trees::IMPOSTOR_SIDE`).
+const IMPOSTOR_SIDE: u32 = 128u;
 const CROWN_RING_SIDE: i32 = 16;
 const CROWN_TOP: f32 = 64.0;
 // The view march: its steps and its longest reach along the ground (m) — past it a grazing ray meets crowns it is not
 // marched to (the term's mean holds there).
 const CROWN_MARCH_STEPS: u32 = 16u;
 const CROWN_MARCH_M: f32 = 90.0;
-const CROWN_SUN_STEPS: u32 = 6u;
-const CROWN_SUN_M: f32 = 40.0;
+// The march toward the star: steps of at most a crown's radius at the smallest crowns' scale (m), at most this many.
+const CROWN_SUN_STEP_M: f32 = 4.0;
+const CROWN_SUN_STEPS: u32 = 32u;
 
 // The chart's cells of a drawn-world point `p` (from the eye), from the eye's tile's corner.
 fn crown_uv(p: vec3<f32>) -> vec2<f32> {
     return crown_table.head.xy + vec2<f32>(dot(crown_table.jac_u.xyz, p), dot(crown_table.jac_v.xyz, p));
+}
+
+// ★ A CROWN'S IMPOSTOR at chart cells `uv`: the impostor's coordinates there (filtered: linear within a crown), its layer and
+// whether held (the nearest texel's) — `w` nought where none.
+fn crown_impostor_at(uv: vec2<f32>) -> vec4<f32> {
+    let t = floor(uv / CROWN_TILE);
+    let ti = crown_table.origin.y + i32(t.x);
+    let tj = crown_table.origin.z + i32(t.y);
+    let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
+                   + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
+    let s = crown_table.slots[slot];
+    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+        return vec4<f32>(0.0);
+    }
+    let cell = uv - t * CROWN_TILE;
+    let near = textureLoad(crown_impostor, vec2<i32>(clamp(floor(cell), vec2<f32>(0.0), vec2<f32>(CROWN_TILE - 1.0))),
+                           i32(slot), 0);
+    if near.w < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let f = textureSampleLevel(crown_impostor, detail_sampler, cell / CROWN_TILE, slot, 0.0);
+    return vec4<f32>(f.x, f.y, near.z, 1.0);
 }
 
 // The crowns at chart cells `uv`: (cover, top m, centre m) filtered, the nearest texel's keep draw (64ths) and species group;
@@ -1065,20 +1240,37 @@ fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f
         return 1.0;
     }
     let duv = vec2<f32>(dot(crown_table.jac_u.xyz, sh), dot(crown_table.jac_v.xyz, sh)) / len;
+    // ★ THE MARCH CLIMBS PAST THE RING'S TALLEST CROWN (the woodland's floor, MEASURED 2026-11-27: a march of 40 m along the
+    // ground stopped 11 m up under a 15° star, so the pattern's floor stood sunlit where the meshes' crowns shade it — 1.6×
+    // the meshes' light): its reach along the ground the tallest top's rise over the star's slope, in steps of at most
+    // `CROWN_SUN_STEP_M`, at most `CROWN_SUN_STEPS` (a lower star's longest shadows then sampled coarser).
+    let top = max(crown_table.jac_u.w, h);
+    let reach = (top - h) * len / mu_s;
+    let steps = clamp(u32(ceil(reach / CROWN_SUN_STEP_M)), 1u, CROWN_SUN_STEPS);
     // Each crown the ray enters passes the sun by its kind's open share (the bake's: one less its opaque share of the hull).
     var lit = 1.0;
     var inside = false;
-    for (var k = 1u; k <= CROWN_SUN_STEPS; k++) {
-        let along = CROWN_SUN_M * f32(k) / f32(CROWN_SUN_STEPS);
+    for (var k = 1u; k <= steps; k++) {
+        let along = reach * f32(k) / f32(steps);
         let ray_h = h + along * mu_s / len;
-        if ray_h > CROWN_TOP {
+        if ray_h > top {
             break;
         }
         // (The filtered shell: the nearest texel's would draw the crowns' shadows on the ground in 2 m squares.)
         let c = crown_shell(uv + duv * along, keep);
         let now = in_crown(c, ray_h);
+        // A crown entered passes the sun by its kind's open share (the bake's), its edge by the filtered cover — the shade
+        // as soft as the meshes' cascades draw it at this distance (MEASURED in the window, 2026-11-27: the leaves' grain
+        // stopping the sun read from hundreds of metres as black speckle).
+        // (Each crown its opaque equivalent, `try_trees::crown_raster`: its holes are in its smaller radius, so the sun it
+        // passes is its leaves' own — the bake's leaf transmittance (PROSPECT-5's T/R: 0.8 broad, 0.45 needle) times the
+        // leaves' albedo, ~8 % of the sun under a beech, ~5 % under a fir; its edge by the filtered cover. MEASURED in the
+        // descent's renders, 2026-11-27: without it the gaps under the crowns read navy-black, lit by the sky alone.)
         if now && !inside {
-            lit *= 1.0 - clamp(crown_look(2u + u32(c.w + 0.5), vec2<f32>(0.0, 0.0)).w, 0.0, 1.0);
+            let kind = 2u + u32(c.w + 0.5);
+            let tau = select(0.45, 0.8, kind >= 4u);
+            let leaf = dot(crown_look(kind, vec2<f32>(0.0, 0.0)).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            lit *= 1.0 - smoothstep(0.5, 1.0, c.z) * (1.0 - tau * leaf);
         }
         inside = now;
     }
@@ -1095,23 +1287,11 @@ struct CrownPattern {
 // The crowns' height a march must climb through to stand whole (m; the tall canopy's tops).
 const CROWN_LAYER_M: f32 = 30.0;
 
-// A point's own draw in [0, 1) (the porous crowns' stable grain): a hash of its chart cells in quarter cells and its height
-// in half metres.
-fn crown_grain(uv: vec2<f32>, h: f32) -> f32 {
-    let q = vec3<u32>(vec3<i32>(vec3<f32>(floor(uv * 4.0), floor(h * 2.0))));
-    var x = ((q.x * 0x9E3779B1u) ^ (q.y * 0x85EBCA77u)) ^ (q.z * 0xC2B2AE3Du);
-    x = x ^ (x >> 15u);
-    x = x * 0x2C1B3C6Du;
-    x = x ^ (x >> 12u);
-    x = x * 0x297A2D39u;
-    x = x ^ (x >> 15u);
-    return f32(x >> 8u) / 16777216.0;
-}
 
 // The pixel's crowns or ground by the view march: `p` the ground point from the eye, the ground's own light `ground`, `occ`,
 // `lit`, `normal`, `up`, `star`, the share of trees kept as meshes there `keep`, the texel's crowns' cover `cover`.
 fn crown_pattern(p: vec3<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: vec3<f32>, up: vec3<f32>, star: vec4<f32>,
-                 keep: f32, cover: f32) -> CrownPattern {
+                 keep: f32, cover: f32, foot: f32) -> CrownPattern {
     let v = normalize(-p);
     let mu_v = clamp(dot(up, v), 0.02, 1.0);
     let vh = v - up * dot(up, v);
@@ -1128,45 +1308,43 @@ fn crown_pattern(p: vec3<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: ve
     let steps = u32(clamp(ceil(start / (1.5 * crown_table.head.w)), 4.0, f32(CROWN_MARCH_STEPS)));
     var hit = -1.0;
     var outside = start;
-    // A porous crown passed (its own draw over its kind's opacity) is not hit again until the ray leaves it.
-    var passing = false;
     for (var k = 0u; k <= steps; k++) {
         let along = start * (1.0 - f32(k) / f32(steps));
         let shell = crown_shell_near(uv0 + duv * along, keep);
         let inside = in_crown(shell, along * mu_v / vlen);
-        if inside && !passing {
+        if inside {
             // Refined between the last point outside and this one inside.
             var a = outside;
             var b = along;
+            // (The edge on the FILTERED shell — the cover's half level between the cells, no 2 m squares — and a coarse hit
+            // the filtered shell does not hold is passed by.)
+            if !in_crown(crown_shell(uv0 + duv * b, keep), b * mu_v / vlen) {
+                outside = along;
+                continue;
+            }
             for (var r = 0u; r < 4u; r++) {
                 let m = 0.5 * (a + b);
-                if in_crown(crown_shell_near(uv0 + duv * m, keep), m * mu_v / vlen) {
+                if in_crown(crown_shell(uv0 + duv * m, keep), m * mu_v / vlen) {
                     b = m;
                 } else {
                     a = m;
                 }
             }
-            // ★ THE CROWN'S POROSITY (the bake's opaque share of its hull seen from above, its kind's): the ray stops on its
-            // leaves by its point's own draw, else passes through to what lies behind.
-            let kind = 2u + u32(shell.w + 0.5);
-            let opaque = clamp(crown_look(kind, vec2<f32>(0.0, 0.0)).w, 0.0, 1.0);
-            if crown_grain(uv0 + duv * b, b * mu_v / vlen) < opaque {
-                hit = b;
-                break;
-            }
-            passing = true;
-        } else if !inside {
-            passing = false;
+            // ★ THE CROWNS ARE THEIR OPAQUE EQUIVALENTS (`try_trees::crown_raster`: each a solid sphere of radius `r·√k`, so the
+            // floor's gap is the law's at every view): the ray stops on the first it enters.
+            hit = b;
+            break;
+        } else {
             outside = along;
         }
     }
     let s = normalize(star.xyz);
     let sun_up = star.w > 0.5;
     if hit < 0.0 {
-        // The ground: its own light under the crowns' shade.
+        // The ground: its own light under the crowns' shade (its sky the near ground's: the meshes' ground takes no canopy's
+        // occlusion, and the two must meet).
         let sun = select(0.0, crown_sun(uv0, 0.0, up, s, keep), sun_up);
-        let open = pow(1.0 - clamp(cover, 0.0, 0.999), 0.5);
-        return CrownPattern(CanopyLight(ground, occ * open, lit * sun, normal, 1.0), climbed);
+        return CrownPattern(CanopyLight(ground, occ, lit * sun, normal, 1.0), climbed);
     }
     let uvh = uv0 + duv * hit;
     let h = hit * mu_v / vlen;
@@ -1191,21 +1369,72 @@ fn crown_pattern(p: vec3<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: ve
     let gv = crown_grid(degrees(acos(mu_v)));
     let look = crown_look(kind, gv);
     let sky = crown_sky(kind, gv);
-    // The leaves' own share of the light inside a crown: the bake's overhead E over a sphere's mean cosine seen from above.
-    let leaf = crown_e(kind, 0u, 0u, false) / (2.0 / 3.0);
+    // ★ THE CROWN'S LIGHT IS THE BAKE'S (its kind's E at this view and sun — its leaves' own shade, their translucency —
+    // the same the term's mean reads, so the pattern and the mean agree past its reach), SHAPED by its own sphere: its
+    // cosine to the star about the visible hemisphere's mean (`(2/3)·(v·s)` for a sphere seen along v).
+    var e = 0.0;
+    var shape = 1.0;
+    let mu_s = dot(up, s);
+    if sun_up && mu_s > 0.02 {
+        let gs = crown_grid(degrees(acos(mu_s)));
+        let shs = s - up * mu_s;
+        var w0 = 0.5;
+        if length(shs) > 1.0e-4 {
+            w0 = 0.5 * (1.0 + dot(vh / vlen, normalize(shs)));
+        }
+        e = crown_direct(kind, gv, gs, w0);
+        shape = clamp(1.0 + 0.75 * (dot(n, s) - (2.0 / 3.0) * dot(v, s)), 0.25, 1.75);
+    }
     let sun = select(0.0, crown_sun(uvh, h, up, s, keep), sun_up);
-    return CrownPattern(CanopyLight(look.rgb, sky, clamp(leaf, 0.0, 1.0) * sun, n, 0.0), climbed);
+    // ★ THE CROWN'S OWN LOOK (B301 item 5, its impostor baked from above by `crown_impostor.py`): its leaves' colours, where
+    // they cover and where they face up. Where the crown's leaves leave a hole the eye meets its inner leaves — lit by the sun
+    // through the outer ones (Beer through half the crown's opaque depth, `(1 − k)^{1/2}` of it) and by half its sky; the
+    // outer leaves lift so the crown's mean stays the bake's (`k·f + (1 − k)·inner = 1`, k its kind's opacity from above);
+    // each outer leaf takes the direct light by its own up-facing over the crown's mean. Read at the mip whose texel is the
+    // pixel's footprint, so far crowns take their means. Without an impostor, the bake's mean alone.
+    let k_own = clamp(crown_look(kind, vec2<f32>(0.0, 0.0)).w, 0.05, 0.99);
+    let inner_d = sqrt(1.0 - k_own);
+    let inner_a = 0.5;
+    var albedo = look.rgb;
+    var f_d = 1.0;
+    var f_a = 1.0;
+    let imp = crown_impostor_at(uvh);
+    // (The bench's switch 2097152: the pattern's crowns without their impostors' look — the bake's mean alone.)
+    if imp.w > 0.5 && (u32(fade.surface.z) & 2097152u) == 0u {
+        let layer = u32(imp.z + 0.5);
+        let span = max(2.0 * radius / sqrt(k_own), 0.5);
+        let lod = log2(max(foot * f32(IMPOSTOR_SIDE) / span, 1.0));
+        let a = textureSampleLevel(impostor_albedo, detail_sampler, imp.xy, layer, lod);
+        let nm = textureSampleLevel(impostor_normal, detail_sampler, imp.xy, layer, lod);
+        let cover_i = clamp(a.a, 0.0, 1.0);
+        if cover_i > 0.02 {
+            albedo = a.rgb / cover_i;
+        }
+        let up_share = clamp(nm.a * 2.0 / max(cover_i, 1.0e-3), 0.0, 2.0);
+        let outer_d = (1.0 - (1.0 - k_own) * inner_d) / k_own;
+        let outer_a = (1.0 - (1.0 - k_own) * inner_a) / k_own;
+        f_d = mix(inner_d, outer_d * up_share, cover_i);
+        f_a = mix(inner_a, outer_a, cover_i);
+    }
+    // (The bench's switch 16777216: the pattern's crowns without their spheres' shape — the bake's mean light.)
+    let shaped = select(shape, 1.0, (u32(fade.surface.z) & 16777216u) != 0u);
+    let light = as_gbuffer(albedo, albedo * e * shaped * sun * f_d, albedo * sky * f_a, n, up, s,
+                           sun_up && mu_s > 0.02, 0.0);
+    return CrownPattern(light, climbed);
 }
 
 // ★ THE CANOPY AT A PIXEL (T2a): the crowns' cover and its broad-leaf share, filtered (nought where the slot holds no words).
-fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec2<f32> {
+fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
     if textureLoad(material_c, t, i32(page), 0).a < 0.5 {
-        return vec2<f32>(0.0);
+        return vec3<f32>(0.0);
     }
     let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
-    return textureSampleLevel(material_e, detail_sampler, uv, page, 0.0).rg;
+    let f = textureSampleLevel(material_e, detail_sampler, uv, page, 0.0);
+    // The crowns' species group at the nearest texel (a code, never filtered): one more than the group, nought none.
+    let code = round(textureLoad(material_e, t, i32(page), 0).b * 255.0);
+    return vec3<f32>(f.r, f.g, code);
 }
 
 // ★ THE MATERIAL WORDS AT THE NEAREST TEXEL ALONE (the relief's, which reads one kind a class): the colours, the exposure
@@ -2437,8 +2666,8 @@ struct DetailShade {
     occlusion: f32,
     // ★ The share of the star's direct light the pixel's own textures let through (B187; one: all of it).
     lit: f32,
-    // ★ The crowns' cover and its broad-leaf share (T2a; the canopy term's input).
-    canopy: vec2<f32>,
+    // ★ The crowns' cover, its broad-leaf share and its species group's code (T2a; the canopy term's input).
+    canopy: vec3<f32>,
 }
 
 // `dp`, `dq`: the pixel's world derivatives, taken where every pixel of its quad still runs.
@@ -2866,25 +3095,57 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     if fade.crowns[0].z > 0.5 && shade.canopy.x > 0.001 {
         let dropped = smoothstep(fade.crowns[0].x, fade.crowns[0].y, length(in.world_position.xyz));
+        // (The meshes' floor seen between them takes the seen floor's sky too: the handover's two sides agree.)
+        if dropped <= 0.0 {
+            let mu_e = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
+            shade.occlusion = shade.occlusion * seen_floor_sky(shade.canopy, shade.canopy.x, mu_e);
+        }
         if dropped > 0.0 {
             let star_row = table.rows[2u * table.clock.w + 2u];
-            let cover = 1.0 - pow(1.0 - clamp(shade.canopy.x, 0.0, 0.999), dropped);
-            var t = canopy_term(vec2<f32>(cover, shade.canopy.y), shade.paint, shade.occlusion, shade.lit, shade.normal,
-                                radial, normalize(-in.world_position.xyz), star_row);
+            // ★ THE VERY TREES' OWN COVER where the far ring holds it (B301 item 4: the clumps and gaps the law's trees make,
+            // folded at 8 m, in place of the law's smooth share; its mean the law's), the law's share elsewhere.
+            var c_here = shade.canopy.x;
+            let fc = far_cover_at(crown_uv(in.world_position.xyz));
+            if fc.z > 0.5 && fade.crowns[0].w < 0.5 {
+                c_here = fc.x;
+            }
+            let cover = 1.0 - pow(1.0 - clamp(c_here, 0.0, 0.999), dropped);
+            let term = canopy_term(vec3<f32>(cover, shade.canopy.y, shade.canopy.z), shade.canopy.x, shade.paint,
+                                   shade.occlusion, shade.lit, shade.normal, radial, normalize(-in.world_position.xyz),
+                                   star_row);
+            var t = term.all;
             // ★ THE LAW'S OWN CROWNS (T2f) inside the pattern's reach (the table's head z), fading to the mean over its
             // last 15 % and wherever a tile is not here yet (`VD_CROWN_PATTERN=0`: the mean alone).
             let d = length(in.world_position.xyz);
             let reach = crown_table.head.z;
             let near = 1.0 - smoothstep(0.85 * reach, reach, d);
             if near > 0.0 && fade.crowns[0].w < 0.5 {
-                let cp = crown_pattern(in.world_position.xyz, shade.paint, shade.occlusion, shade.lit, shade.normal, radial,
-                                       star_row, 1.0 - dropped, shade.canopy.x);
-                let wp = near * cp.held;
-                t.paint = mix(t.paint, cp.light.paint, wp);
-                t.occlusion = mix(t.occlusion, cp.light.occlusion, wp);
-                t.lit = mix(t.lit, cp.light.lit, wp);
-                t.normal = normalize(mix(t.normal, cp.light.normal, wp));
-                t.ground_seen = mix(t.ground_seen, cp.light.ground_seen, wp);
+                // ★ THE SEEN FLOOR'S SKY (the dark ring past the disc, MEASURED 2026-11-27 from 1 km: the mean 14 % under the
+                // pattern beside it — the pattern's floor in a gap took the whole sky as open ground; a floor seen through a
+                // hole in a 20 m canopy sees only that hole's cone of it): the joint gap over the seen one, the mean's own.
+                let cp = crown_pattern(in.world_position.xyz, shade.paint, shade.occlusion * term.seen_floor_sky, shade.lit,
+                                       shade.normal, radial, star_row, 1.0 - dropped, shade.canopy.x,
+                                       max(length(dp), length(dq)));
+                // ★ THE CROWNS NEARER THE EYE THAN THE MARCH (a grazing ray climbs only `held` of the crown layer in its
+                // march): they stand in front of what the march found with the gap of the layer's rest — Li & Strahler's
+                // `(1 − c)^{k_o·(1 − climbed)/μ_v}` — and show the mean's crowns there.
+                let climbed = cp.held;
+                let mu_v = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
+                let gv = crown_grid(degrees(acos(mu_v)));
+                let k_v = term_look(shade.canopy, gv).w * crown_opacity_scale(shade.canopy, shade.canopy.x);
+                let clear = pow(1.0 - clamp(cover, 0.0, 0.999), k_v * (1.0 - climbed) / mu_v);
+                var front = cp.light;
+                front.paint = mix(term.crowns.paint, cp.light.paint, clear);
+                front.occlusion = mix(term.crowns.occlusion, cp.light.occlusion, clear);
+                front.lit = mix(term.crowns.lit, cp.light.lit, clear);
+                front.normal = normalize(mix(term.crowns.normal, cp.light.normal, clear));
+                front.ground_seen = cp.light.ground_seen * clear;
+                let wp = near * select(0.0, 1.0, climbed > 0.0);
+                t.paint = mix(t.paint, front.paint, wp);
+                t.occlusion = mix(t.occlusion, front.occlusion, wp);
+                t.lit = mix(t.lit, front.lit, wp);
+                t.normal = normalize(mix(t.normal, front.normal, wp));
+                t.ground_seen = mix(t.ground_seen, front.ground_seen, wp);
             }
             shade.paint = t.paint;
             shade.occlusion = t.occlusion;
@@ -2911,7 +3172,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     return shade;
     @if(!DETAIL_MAP)
-    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec2<f32>(0.0));
+    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec3<f32>(0.0));
 }
 
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.

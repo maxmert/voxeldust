@@ -102,6 +102,20 @@ const MATERIAL_E: Handle<Image> = bevy::asset::uuid_handle!("c4e19a76-3b52-4d8f-
 pub(crate) const CROWN_TILES: Handle<Image> =
     bevy::asset::uuid_handle!("e7b2c94d-1a38-4f6e-b5d0-92c4a7f83e15");
 
+/// ★ THE CROWNS' IMPOSTORS' RASTER (B301 item 5, `try_trees::crown_raster`): each crown tile's cells' place in their top
+/// crown's impostor (half floats), one layer a slot as the crowns' tiles; and the impostors' pictures (`try_trees::
+/// impostor_images`): their premultiplied colours and their normals, one layer a variant.
+pub(crate) const CROWN_IMPOSTOR: Handle<Image> =
+    bevy::asset::uuid_handle!("3b8f1d62-7c4e-4a95-9e20-d5a7c31b84f6");
+pub(crate) const IMPOSTOR_ALBEDO: Handle<Image> =
+    bevy::asset::uuid_handle!("91c4e7a3-58d2-4b0f-8a6e-2f13b9d7c540");
+pub(crate) const IMPOSTOR_NORMAL: Handle<Image> =
+    bevy::asset::uuid_handle!("d06a2b95-e4f1-4c37-b8d9-7a5e13f20c68");
+/// ★ THE FAR TILES' RASTERS (B301 item 4, `try_trees::far_raster`): each far tile's trees' crown cover and mean top at 8 m,
+/// one layer a slot of the far ring.
+pub(crate) const FAR_TILES: Handle<Image> =
+    bevy::asset::uuid_handle!("6e2c9b41-d837-4fa5-b260-19c4e7a3d5f8");
+
 /// ★ THE CROWNS' TABLE's buffer (T2f): the eye's chart frame and each slot's tile (`try_trees::crown_table_bytes`), made once
 /// for every ground material and the trees' writer alike.
 pub(crate) fn crown_buffer(device: &RenderDevice) -> Buffer {
@@ -462,6 +476,27 @@ pub(crate) fn create_detail_atlas(
                 crate::try_trees::CROWN_SLOTS,
             ),
         );
+        let _ = images.insert(
+            &CROWN_IMPOSTOR,
+            array_image_of(
+                crate::try_trees::CROWN_TILE_TEXELS,
+                crate::try_trees::CROWN_SLOTS,
+                TextureFormat::Rgba16Float,
+            ),
+        );
+        // The impostors' pictures (one blank layer without them, so the bindings always hold an array).
+        let (albedo, normal) = crate::try_trees::impostor_images().unwrap_or_else(|| {
+            (
+                array_image_of(4, 1, TextureFormat::Rgba8UnormSrgb),
+                array_image(4, 1),
+            )
+        });
+        let _ = images.insert(
+            &FAR_TILES,
+            array_image(crate::try_trees::FAR_TEXELS, crate::try_trees::FAR_SLOTS),
+        );
+        let _ = images.insert(&IMPOSTOR_ALBEDO, albedo);
+        let _ = images.insert(&IMPOSTOR_NORMAL, normal);
         // ★ The rock record's bands (S4a): exact words, never filtered.
         let _ = images.insert(
             &STRUCTURE_H,

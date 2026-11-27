@@ -1407,6 +1407,17 @@ pub(crate) struct LadderFade {
     crown_table: Buffer,
     #[texture(119, dimension = "2d_array")]
     crown_tiles: Handle<Image>,
+    /// ★ THE CROWNS' IMPOSTORS (B301 item 5): each crown tile's cells' place in their crown's impostor; the impostors' colours
+    /// and normals.
+    #[texture(120, dimension = "2d_array")]
+    crown_impostor: Handle<Image>,
+    #[texture(121, dimension = "2d_array")]
+    impostor_albedo: Handle<Image>,
+    #[texture(122, dimension = "2d_array")]
+    impostor_normal: Handle<Image>,
+    /// ★ THE FAR TILES (B301 item 4): each far tile's trees' crown cover and mean top at 8 m.
+    #[texture(123, dimension = "2d_array")]
+    far_tiles: Handle<Image>,
     /// ★ THE ROCK RECORD'S BANDS (S4a, `vd_client::outcrop::StructureMap`): each material texel's four contacts (f32 metres
     /// over the ladder radius) and its five bands' rocks (four words), read texel by texel.
     #[texture(115, dimension = "2d_array", sample_type = "float", filterable = false)]
@@ -1499,6 +1510,10 @@ impl LadderFade {
             material_e,
             crown_table: crowns,
             crown_tiles: detail::CROWN_TILES,
+            crown_impostor: detail::CROWN_IMPOSTOR,
+            impostor_albedo: detail::IMPOSTOR_ALBEDO,
+            impostor_normal: detail::IMPOSTOR_NORMAL,
+            far_tiles: detail::FAR_TILES,
             structure_h,
             structure_k,
         }

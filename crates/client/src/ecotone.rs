@@ -153,6 +153,17 @@ pub const KINDS: usize = LIFE_FORMS + 4;
 /// ([`Field::forest_at`]) so their edge is the ground's own, the floor's and the trees' one field. Read by no texel.
 pub const FOREST_CHANCE: usize = LIFE_FORMS + 3;
 
+/// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, holm oak 3.
+#[must_use]
+pub fn species_group(species: vd_terrain::forest::Species) -> u8 {
+    match species {
+        vd_terrain::forest::Species::Pine => 1,
+        vd_terrain::forest::Species::Beech => 2,
+        vd_terrain::forest::Species::HolmOak => 3,
+        _ => 0,
+    }
+}
+
 /// ★ WHETHER THE GROUND DRAWS ITS PLANTS BY THE CELLS' OWN LAW (the variants `sharp`, `spread`, `spread-today-alpha`): the
 /// trees then stand by the same law ([`Field::forest_at`]); else by their nodes, as the ground.
 #[must_use]
@@ -1534,10 +1545,8 @@ impl<'a> Field<'a> {
                 return None;
             }
             let (c, g_open) = (c / held as f64, g_open / held as f64);
-            let broad = nodes
-                .iter()
-                .find_map(|&(_, n, _)| self.water_stand(n))
-                .is_none_or(|s| s.zone == vd_terrain::forest::Zone::Broadleaf);
+            let stand = nodes.iter().find_map(|&(_, n, _)| self.water_stand(n));
+            let broad = stand.is_none_or(|s| s.zone == vd_terrain::forest::Zone::Broadleaf);
             // The open ground's plants: each node's own open form (BIOME1 at its row's air and today's α; a forest form's open
             // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
             let mut forms = [0.0; KINDS];
@@ -1550,6 +1559,9 @@ impl<'a> Field<'a> {
             forms[LIFE_FORMS] = if broad { c } else { 0.0 };
             forms[LIFE_FORMS + 1] = if broad { 0.0 } else { c };
             forms[LIFE_FORMS + 2] = 0.0;
+            // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
+            // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
+            forms[FOREST_CHANCE] = stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
             return Some((Some(forms), None));
         }
         let soil = soil_on();

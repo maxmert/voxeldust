@@ -48,6 +48,8 @@ struct Vertex {
     // The instance: its foot in the batch's frame and its scale (w), its turn (a unit quaternion).
     @location(5) foot_scale: vec4<f32>,
     @location(6) turn: vec4<f32>,
+    // The crown's width over the height's scale (x): the law's crown diameter, the mesh's own across (x, z) beside its up (y).
+    @location(7) stretch: vec4<f32>,
 }
 
 struct Varyings {
@@ -70,15 +72,17 @@ fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 @vertex
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
-    let local = turned(v.turn, v.position * v.foot_scale.w) + v.foot_scale.xyz;
+    let across = vec3<f32>(v.stretch.x, 1.0, v.stretch.x);
+    let local = turned(v.turn, v.position * across * v.foot_scale.w) + v.foot_scale.xyz;
     let world = placement.origin.xyz + turned(placement.facing, local);
     out.world_position = vec4<f32>(world, 1.0);
     out.clip = view.clip_from_world * out.world_position;
-    out.world_normal = turned(placement.facing, turned(v.turn, v.normal));
+    // (A normal under a stretch: the inverse transpose, one over each axis's scale.)
+    out.world_normal = turned(placement.facing, turned(v.turn, normalize(v.normal / across)));
     out.uv = v.uv;
     @if(TANGENTS)
     {
-        out.world_tangent = vec4<f32>(turned(placement.facing, turned(v.turn, v.tangent.xyz)), v.tangent.w);
+        out.world_tangent = vec4<f32>(turned(placement.facing, turned(v.turn, normalize(v.tangent.xyz * across))), v.tangent.w);
     }
     @if(!TANGENTS)
     {

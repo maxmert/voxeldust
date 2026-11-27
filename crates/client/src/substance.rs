@@ -493,6 +493,9 @@ pub struct TexelWords {
     /// forest's canopy term from them.
     pub canopy: f64,
     pub broad: f64,
+    /// The crowns' species group, one more than `crate::ecotone::species_group` (nought: none named; the broad-leaf share
+    /// stands).
+    pub group: u8,
 }
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
@@ -514,6 +517,7 @@ pub const TODAY: TexelWords = TexelWords {
     rock_wet: 0.0,
     canopy: 0.0,
     broad: 0.0,
+    group: 0,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -792,6 +796,9 @@ pub fn texel_words_plants(
             let f: f64 = floor.iter().sum();
             if f > 1e-12 { floor[0] / f } else { 0.0 }
         },
+        group: plants.map_or(0, |p| {
+            p[crate::ecotone::FOREST_CHANCE].round().clamp(0.0, 4.0) as u8
+        }),
     }
 }
 
@@ -840,7 +847,7 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 5] {
             unorm(w.cover_split),
         ],
         // ★ THE FIFTH (T2a): the crowns' cover and its broad-leaf share (filtered between the texels as the colours are).
-        [unorm(w.canopy), unorm(w.broad), 0, 0],
+        [unorm(w.canopy), unorm(w.broad), w.group, 0],
     ]
 }
 
@@ -1267,11 +1274,14 @@ pub fn material_map_at(
                 // rock's placing.
                 let plants = crate::ecotone::canopy_on()
                     .then(|| {
+                        // Every one of the four nodes (the law reads each one's row from the artifact and refuses the sea's):
+                        // a far texel's nodes are often not the piece's held ones, and the canopy must not stop where the
+                        // held square does.
                         let soils: Vec<(f64, u32, f64)> = four
                             .iter()
-                            .filter_map(|&(w, n)| match draws.get(&n) {
-                                Some(NodeDraw::Land { soil_m, .. }) => Some((w, n, *soil_m)),
-                                _ => None,
+                            .map(|&(w, n)| match draws.get(&n) {
+                                Some(NodeDraw::Land { soil_m, .. }) => (w, n, *soil_m),
+                                _ => (w, n, 0.0),
                             })
                             .collect();
                         f.texel(
@@ -1284,7 +1294,13 @@ pub fn material_map_at(
                         .and_then(|(p, _)| p)
                     })
                     .flatten();
-                return bare.map(|b| (plants, Some(b)));
+                // (The canopy's plants stand on every rung: the rock's placing reads the 16 m level alone and names nothing
+                // above its top rung — FOUND 2026-11-27 on the owner's descent: the canopy's plants were dropped there with
+                // it, and from 15 km the forest went beige.)
+                return match (plants, bare) {
+                    (None, None) => None,
+                    (plants, bare) => Some((plants, bare)),
+                };
             }
             let land: Vec<(f64, u32, f64)> = four
                 .iter()

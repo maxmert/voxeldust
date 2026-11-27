@@ -5663,3 +5663,23 @@ near meshes to ~1.5 km, then the canopy's mean (`pairs_g30far/t2f_sheet.jpg`; +6
 **"Commit; trees in window (Recommended)"** — one local commit; THEN THE TREES PART OF THE WINDOW'S DEFAULT VIEW (their folder
 found as the ground's textures are), the owner's own flight through the forests; the cost and the near/far tone tuned from it.
 
+
+## B301 — THE FOREST FROM ORBIT TO THE GROUND AS ONE VIEW; THE VERY TREES ONLY; CROWN IMPOSTORS; HOLM OAK BY BEECH (2026-11-27)
+
+The owner on the descent (orbit → 150 m): "We should see canopies green from the orbit, and of course no circles when we are
+descended"; then "Now just Color for far view is not good enough, as doesn't look believable". Measured layer by layer and cured
+(the forest design §11, the status file): the canopy's plants on every rung, the layer's joint gap (Nilson; Kuusk's hot spot),
+the meshes at the law's crown width, the pattern's crowns their opaque equivalents, the leaves at their law colours (`nm/trees/
+glb3`), the seen floor's sky by the joint gap, the mean's crowns by their spheres. The owner's answers:
+1. **"Fold the law's structure (Recommended)"** — the far forest carries the law's own structure at every distance.
+2. **"Opacity by leaf-area law (Recommended)"** — a crown's opacity from above `1 − (1 − c)^{1/c}` (Cai's green share held in the
+   crowns); the meshes' foliage thickened to it (an inner copy of their own foliage, turned by the golden angle), the pattern and
+   the mean at the same opacity (+10 ms GPU at the core stand 150 m).
+3. **The holm oak: "Can you check if we have it in our unity nature packs?"** — none of the owned packs holds an evergreen oak
+   (NatureManufacture: beech, black cherry, poplar, the dry oak; the Jungle pack: tropical trees, palms) — then **"Beech meshes
+   (Recommended)"**: the holm-oak stands drawn with the beeches until an evergreen oak is bought; the law still sizes each tree.
+4. **"No, the very trees only"** — past the pattern's reach the far band draws the law's VERY trees, never their statistics: the
+   placement made ~10 times faster first (0.68 s a 256 m tile today) and the real crowns extended farther; past them the smooth
+   mean stays.
+5. **"Bake crown impostors (Recommended)"** — each variant's crown seen from above (albedo, normals, opacity) baked from the
+   packs' meshes and mapped onto every crown the pattern draws (the raster carrying each crown's centre).

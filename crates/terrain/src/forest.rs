@@ -783,10 +783,19 @@ pub fn trees_in(
     .to_f64()
     .ceil() as i32
         + 1;
-    // The drawn canopy trees (the young trees' centres), each with the canopy trees' unclumped density at its place.
+    // The drawn canopy trees (the young trees' centres), each with the canopy trees' unclumped density at its place (the
+    // rectangle's own kept for its trees below).
     let mut canopies = Shadows::default();
-    for s in inner.iter().chain(&ring1) {
-        let k_c = parents.intensity(s, radius_m, reach);
+    let (mut near_p, mut near_c) = (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    );
+    let mut k_inner = Vec::with_capacity(inner.len());
+    for (n, s) in inner.iter().chain(&ring1).enumerate() {
+        let k_c = parents.intensity(s, radius_m, reach, &mut near_p);
+        if n < inner.len() {
+            k_inner.push(k_c);
+        }
         if let Some(t) = tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, Gf::ZERO))
             && let Some(kappa) = canopy_density(&s.stands, (s.local, edge))
         {
@@ -798,9 +807,9 @@ pub fn trees_in(
     }
     inner
         .iter()
-        .filter_map(|s| {
-            let k_c = parents.intensity(s, radius_m, reach);
-            let k_b = canopies.intensity(s, radius_m, reach);
+        .zip(k_inner)
+        .filter_map(|(s, k_c)| {
+            let k_b = canopies.intensity(s, radius_m, reach, &mut near_c);
             tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, k_b))
         })
         .collect()
@@ -837,38 +846,66 @@ impl Shadows {
             .push(centre);
     }
 
-    /// The intensity at a point: `Σ k_σ(d)/(κ·m)` over the centres within three of their scales (`m` the cut Gaussian's mass).
-    fn intensity(&self, s: &Seen, radius_m: Gf, reach: i32) -> Gf {
-        let (bi, bj) = (
-            s.c.cell.i >> SHADOW_BUCKET_BITS,
-            s.c.cell.j >> SHADOW_BUCKET_BITS,
-        );
+    /// A bucket's neighbourhood: every centre within `reach` buckets of `(face, bi, bj)`, in the order [`Shadows::intensity`]
+    /// sums them, each with its cut's square, its `2σ²` and its kernel's norm `π·2σ²·κ·m` (`m` the cut Gaussian's mass) —
+    /// made once a bucket (MEASURED 2026-11-27: a tile's 81 bucket lookups a point were ~4 µs of its ~12 µs; the sums stay the
+    /// same bytes, every product formed as before).
+    fn near(&self, (face, bi, bj): (u8, i32, i32), reach: i32) -> Near {
         let mass = Gf::ONE - Gf::from_f64(-KERNEL_CUT_SIGMA * KERNEL_CUT_SIGMA / 2.0).exp();
-        let mut k = Gf::ZERO;
+        let mut out = Vec::new();
         for dj in -reach..=reach {
             for di in -reach..=reach {
-                let Some(list) = self.0.get(&(s.c.cell.face, bi + di, bj + dj)) else {
+                let Some(list) = self.0.get(&(face, bi + di, bj + dj)) else {
                     continue;
                 };
                 for &(q, sigma, kappa) in list {
-                    let d2 = ((s.dir[0] - q[0]) * (s.dir[0] - q[0])
-                        + (s.dir[1] - q[1]) * (s.dir[1] - q[1])
-                        + (s.dir[2] - q[2]) * (s.dir[2] - q[2]))
-                        * radius_m
-                        * radius_m;
                     let cut = Gf::from_f64(KERNEL_CUT_SIGMA) * sigma;
-                    if d2 > cut * cut {
-                        continue;
-                    }
                     let two_s2 = Gf::TWO * sigma * sigma;
-                    k += (-(d2 / two_s2)).exp()
-                        / (Gf::from_f64(std::f64::consts::PI) * two_s2 * kappa * mass);
+                    out.push((
+                        q,
+                        cut * cut,
+                        two_s2,
+                        Gf::from_f64(std::f64::consts::PI) * two_s2 * kappa * mass,
+                    ));
                 }
             }
+        }
+        out
+    }
+
+    /// The intensity at a point: `Σ k_σ(d)/(κ·m)` over the centres within three of their scales (`m` the cut Gaussian's mass),
+    /// its bucket's neighbourhood kept in `cache` ([`Shadows::near`]).
+    fn intensity(
+        &self,
+        s: &Seen,
+        radius_m: Gf,
+        reach: i32,
+        cache: &mut std::collections::BTreeMap<(u8, i32, i32), Near>,
+    ) -> Gf {
+        let key = (
+            s.c.cell.face,
+            s.c.cell.i >> SHADOW_BUCKET_BITS,
+            s.c.cell.j >> SHADOW_BUCKET_BITS,
+        );
+        let near = cache.entry(key).or_insert_with(|| self.near(key, reach));
+        let mut k = Gf::ZERO;
+        for &(q, cut2, two_s2, norm) in near.iter() {
+            let d2 = ((s.dir[0] - q[0]) * (s.dir[0] - q[0])
+                + (s.dir[1] - q[1]) * (s.dir[1] - q[1])
+                + (s.dir[2] - q[2]) * (s.dir[2] - q[2]))
+                * radius_m
+                * radius_m;
+            if d2 > cut2 {
+                continue;
+            }
+            k += (-(d2 / two_s2)).exp() / norm;
         }
         k
     }
 }
+
+/// A bucket's centres within reach with their kernels' constants ([`Shadows::near`]).
+type Near = Vec<([Gf; 3], Gf, Gf, Gf)>;
 
 /// The canopy trees' unclumped density at a point (per m²): the stands' canopy trees a hectare (weighted as [`tree_at`] weighs
 /// the stems) times the point's own share.

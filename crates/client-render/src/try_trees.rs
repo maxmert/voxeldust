@@ -26,10 +26,22 @@ use vd_terrain::gf::Gf;
 /// The switch: the trees' folder.
 const TREES_ENV: &str = "VD_TREES";
 
-/// The trees' folder, when the switch names one.
+/// ★ THE TREES' FOLDER (B300, "trees in window"): the one `VD_TREES` names; else, by default, the asset library's own beside
+/// the ground's textures (`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb2`, where it holds the meshes) — the trees found
+/// as the ground's textures are; `VD_TREES=off` none.
 pub(crate) fn trees_dir() -> Option<&'static str> {
-    static DIR: std::sync::LazyLock<Option<String>> =
-        std::sync::LazyLock::new(|| std::env::var(TREES_ENV).ok());
+    static DIR: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        match std::env::var(TREES_ENV).ok().as_deref().map(str::trim) {
+            Some("off") => None,
+            Some(dir) => Some(dir.to_owned()),
+            None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb2");
+                dir.join("lods.txt")
+                    .is_file()
+                    .then(|| dir.to_string_lossy().into_owned())
+            }),
+        }
+    });
     DIR.as_deref()
 }
 
@@ -157,6 +169,48 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
     })
 }
 
+/// A species group's crowns' opaque share of their hull seen from above (the crowns' table, [`crown_words`]; one where the
+/// table is not held).
+fn opaque_share(group: u8) -> f64 {
+    let w = crown_words();
+    if w[0].z < 0.5 {
+        return 1.0;
+    }
+    let kind = 2 + usize::from(group);
+    f64::from(w[1 + kind * CROWN_ZENITHS.len() * 4].w).clamp(0.05, 1.0)
+}
+
+/// ★ THE CROWNS' OPACITY BY THE LEAF-AREA LAW (the owner, 2026-11-27: "Opacity by leaf-area law"; forests read grey from
+/// orbit, the packs' crowns ~30 % see-through): the canopy's share `c` is Cai et al.'s green share with Beer's `k = 0.5` held
+/// in the fit — the leaves cover `c` of the ground seen from above, so the stand's leaf area is `L = −ln(1 − c)/k`; held in its
+/// crowns (which cover `c`), a crown's own leaf area is `L/c`, and Beer's law gives its opacity seen from above
+/// `1 − e^{−k·L/c} = 1 − (1 − c)^{1/c}` (0.88 at c 0.83, 0.69 at c 0.3, `1 − 1/e` as c → 0).
+fn law_opacity(c: f64) -> f64 {
+    let c = c.clamp(1.0e-4, 0.999);
+    1.0 - (1.0 - c).powf(1.0 / c)
+}
+
+/// The crown opacity a tree's drawing reaches: the law's, within what its foliage holds — at least its own `k` (a pack's crown
+/// is never thinned) and at most its foliage twice (`1 − (1 − k)²`, [`inner_scale`]'s inner copy at full size).
+fn drawn_opacity(k: f64, c: f64) -> f64 {
+    if !c.is_finite() {
+        return k;
+    }
+    law_opacity(c).clamp(k, 1.0 - (1.0 - k) * (1.0 - k))
+}
+
+/// ★ THE FOLIAGE THICKENED TO THE LAW (the owner: "the near meshes' foliage thickened to match"): a crown of opacity `k` takes
+/// a second copy of its own foliage inside it, turned by the golden angle about its stem and drawn at `s` of its width — the
+/// copy fills the outer leaves' holes over the inner `s²` of the hull, `k + (1 − k)·k·s² = k_drawn` — nought where the law
+/// asks no more than the pack's crown holds.
+fn inner_scale(k: f64, c: f64) -> f64 {
+    let target = drawn_opacity(k, c);
+    if target <= k + 1.0e-3 {
+        return 0.0;
+    }
+    ((target - k) / ((1.0 - k) * k)).clamp(0.0, 1.0).sqrt()
+}
+
 /// The reach drawn, metres.
 fn reach_m() -> f64 {
     std::env::var("VD_TREES_REACH")
@@ -168,12 +222,10 @@ fn reach_m() -> f64 {
 /// One drawn part of a variant's level: its mesh and its material.
 type Part = (Handle<Mesh>, Handle<StandardMaterial>);
 
-/// One of the pack's variants: its name, whether it is the dead fir, its levels' glTFs and parts, its own height (metres).
+/// One of the pack's variants as the meshes draw it: its name, its levels' glTFs and parts, its own height (metres) — its kinds,
+/// life and crown in [`variant_table`], the workers' and the meshes' one choice.
 struct Variant {
     name: String,
-    dead: bool,
-    /// The law's kinds this variant draws (by its pack's name).
-    kinds: Vec<forest::Species>,
     levels: Vec<Handle<bevy::gltf::Gltf>>,
     parts: Vec<Option<Vec<Part>>>,
     height_m: Option<f64>,
@@ -208,6 +260,106 @@ fn switches(dir: &str) -> std::collections::BTreeMap<String, (f64, Vec<f64>)> {
             (!heights.is_empty()).then_some((name, (size, heights)))
         })
         .collect()
+}
+
+/// ★ THE VARIANTS AS THE WORKERS KNOW THEM (B301 item 5: a crown's impostor is the mesh it becomes): each variant's name, its
+/// law's kinds, whether it stands dead, its height and crown at its own size (`crown_shapes.txt`) and its impostor
+/// (`impostors/impostors.txt`: its layer in the impostors' arrays and its half width at its own size) — from the folder's
+/// tables alone, so a worker chooses each tree's variant exactly as the meshes draw it.
+#[derive(Clone, Debug)]
+pub(crate) struct VariantInfo {
+    pub(crate) name: String,
+    dead: bool,
+    kinds: Vec<forest::Species>,
+    height_m: f64,
+    crown_over_height: Option<f64>,
+    crown_opacity: Option<f64>,
+    impostor: Option<(u32, f64)>,
+}
+
+/// The trees' folder's variant table ([`VariantInfo`]), read once; empty without the tables.
+pub(crate) fn variant_table() -> &'static [VariantInfo] {
+    static TABLE: std::sync::OnceLock<Vec<VariantInfo>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let Some(dir) = trees_dir() else {
+            return Vec::new();
+        };
+        let impostors = impostor_list(dir);
+        let mut out: Vec<VariantInfo> = std::fs::read_to_string(format!("{dir}/crown_shapes.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                let (h, d) = (
+                    w.get(1)?.parse::<f64>().ok()?,
+                    w.get(2)?.parse::<f64>().ok()?,
+                );
+                let name = (*w.first()?).to_owned();
+                (h > 0.0 && d > 0.0).then(|| VariantInfo {
+                    dead: name.contains("dead") || name == "forest_pine_10",
+                    kinds: kinds_of(&name),
+                    height_m: h,
+                    crown_over_height: Some(d / h),
+                    crown_opacity: w.get(3).and_then(|k| k.parse().ok()),
+                    impostor: impostors
+                        .iter()
+                        .position(|(n, _)| *n == name)
+                        .map(|i| (i as u32, impostors[i].1)),
+                    name,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    })
+}
+
+/// The folder's impostors (`impostors/impostors.txt`: a line a variant — its name, its half width and height, metres at its
+/// own size), those whose two pictures are there, in the arrays' order.
+pub(crate) fn impostor_list(dir: &str) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> =
+        std::fs::read_to_string(format!("{dir}/impostors/impostors.txt"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                let name = (*w.first()?).to_owned();
+                let half: f64 = w.get(1)?.parse().ok()?;
+                let both = ["albedo", "normal"].iter().all(|k| {
+                    std::path::Path::new(&format!("{dir}/impostors/{name}_{k}.png")).exists()
+                });
+                (both && half > 0.0).then_some((name, half))
+            })
+            .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// ★ A TREE'S VARIANT (the workers' and the meshes' one choice, [`variant_table`]): the variant of its kind that bends its
+/// pack's shape least — the sum of its height's and crown width's scales' logarithms' sizes (the law's crown diameter drawn as
+/// the hull's circle's) — with its crown's width over its height's scale and its foliage's inner copy ([`inner_scale`]);
+/// a dead tree (no crown) by its height alone.
+fn choose(
+    table: &[VariantInfo],
+    (height, crown, canopy): (f64, f64, f64),
+    dead: bool,
+    species: forest::Species,
+) -> Option<(u16, f32, f32)> {
+    let stretch = |k: usize| match table[k].crown_over_height {
+        Some(r) if !dead && crown > 0.0 && height > 0.0 => (crown / height) / r,
+        _ => 1.0,
+    };
+    let bend = |k: usize| (height / table[k].height_m).ln().abs() + stretch(k).ln().abs();
+    let k = (0..table.len())
+        .filter(|&k| table[k].dead == dead && table[k].kinds.contains(&species))
+        .min_by(|&a, &b| bend(a).total_cmp(&bend(b)))?;
+    let inner = match table[k].crown_opacity {
+        Some(o) if !dead => inner_scale(o, canopy),
+        _ => 0.0,
+    };
+    Some((k as u16, stretch(k) as f32, inner as f32))
 }
 
 /// The trees.
@@ -282,17 +434,17 @@ pub(crate) fn place_trees(
 
 /// ★ THE KINDS A PACK'S VARIANT DRAWS (B288; `forest_sources.md` §9 item 10): the Mountain Trees pack's firs draw spruce and fir
 /// (the shade-tolerant conifers), the Mountain Environment pack's forest pines draw pine (its `forest_pine_10` the dead pine),
-/// the Forest pack's beeches draw beech, the Coast pack's dry oaks the holm oak of the warm-temperate forests (B289); the dwarf
-/// pines wait for their height law (the krummholz's snowpack).
+/// the Forest pack's beeches draw beech and, until an evergreen oak is bought, the holm oak of the warm-temperate forests (B301;
+/// the Coast pack's dry oak, B289, no longer drawn); the dwarf pines wait for their height law (the krummholz's snowpack).
 fn kinds_of(variant: &str) -> Vec<forest::Species> {
     if variant.starts_with("fir_") {
         vec![forest::Species::Spruce, forest::Species::Fir]
     } else if variant.starts_with("forest_pine_") {
         vec![forest::Species::Pine]
     } else if variant.starts_with("beech_") {
-        vec![forest::Species::Beech]
-    } else if variant.starts_with("dry_oak_") {
-        vec![forest::Species::HolmOak]
+        // ★ THE HOLM OAK BY THE BEECHES (B301 item 3: no owned pack holds an evergreen oak; the Coast pack's dry oak, its crown
+        // 80 % see-through, no longer drawn) until an evergreen oak is bought — the law still sizes each tree.
+        vec![forest::Species::Beech, forest::Species::HolmOak]
     } else {
         Vec::new()
     }
@@ -323,8 +475,6 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
             }
             None => state.variants.push(Variant {
                 name: variant.to_owned(),
-                dead: variant.contains("dead") || variant == "forest_pine_10",
-                kinds: kinds_of(variant),
                 levels: vec![handle],
                 parts: vec![None],
                 height_m: None,
@@ -430,6 +580,11 @@ pub(crate) struct Spot {
     pub(crate) species: forest::Species,
     /// The crown's diameter, m (Jucker's, the law's own).
     pub(crate) crown_m: f64,
+    /// ★ The canopy's share at its point (the canopy law's `c`; `NaN` where the law did not read one).
+    pub(crate) canopy: f64,
+    /// ★ Its variant in [`variant_table`] with its crown's width over its height's scale and its foliage's inner copy
+    /// ([`choose`]).
+    pub(crate) choice: Option<(u16, f32, f32)>,
 }
 
 /// The trees' level's cell `(face, i, j)` under the direction `d` and the level's cells along a face's edge.
@@ -449,6 +604,15 @@ fn tree_cell_m(body: &vd_terrain::BodyDefinition) -> f64 {
         / f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG))
 }
 
+thread_local! {
+    /// The last rectangle's mean canopy share over its points (the crowns' raster's reading against it).
+    static LAST_MEAN_C: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
+    /// (A reading: the last rectangle's time in the points' own shares and in the stands, nanoseconds, and the shares' calls.)
+    static LAST_SPLIT: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
+    /// (A reading: the last rectangle's stages, nanoseconds — its setup, the law's placement, the trees' ground and turn.)
+    static LAST_STAGES: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
+}
+
 /// ★ THE LAW'S TREES OF A RECTANGLE of the trees' level (`face`, cells `i0..i1` × `j0..j1`; [`forest::trees_in`]), each on
 /// the drawn ground over the sea; `None` while the climate record or the canopy's field is not here yet (a tile asks again).
 pub(crate) fn rect_trees(
@@ -463,6 +627,7 @@ pub(crate) fn rect_trees(
     stands: &mut std::collections::BTreeMap<u32, Option<Stand>>,
     log: bool,
 ) -> Option<Vec<Spot>> {
+    let set_up = std::time::Instant::now();
     let lattice = body.macro_lattice()?;
     let plants = cache
         .wind()
@@ -498,27 +663,35 @@ pub(crate) fn rect_trees(
     };
     // The canopy's reading: nodes with a stand / without, and the points' shares.
     let tally = std::cell::RefCell::new((0usize, 0usize, Vec::<f64>::new()));
+    // Each point's canopy share by its direction (its tree's crown opacity reads it, [`law_opacity`]).
+    let shares: std::cell::RefCell<std::collections::BTreeMap<[i64; 3], f64>> = Default::default();
+    let split = std::cell::Cell::new((0u64, 0u64, 0u64));
     let mut stands_at = |c: vd_terrain::fine::points::CellId| {
+        let started = std::time::Instant::now();
         let face = vd_seed::bend::Face::from_index(c.face).unwrap_or(face);
-        forest::nodes_around(&lattice, face, forest::TREE_RUNG, (c.i, c.j)).map(|(n, w)| {
-            let stand = if canopy {
-                let s = field.borrow_mut().as_mut().and_then(|f| f.water_stand(n));
-                let mut t = tally.borrow_mut();
-                if s.is_some() {
-                    t.0 += 1;
+        let out =
+            forest::nodes_around(&lattice, face, forest::TREE_RUNG, (c.i, c.j)).map(|(n, w)| {
+                let stand = if canopy {
+                    let s = field.borrow_mut().as_mut().and_then(|f| f.water_stand(n));
+                    let mut t = tally.borrow_mut();
+                    if s.is_some() {
+                        t.0 += 1;
+                    } else {
+                        t.1 += 1;
+                    }
+                    s
                 } else {
-                    t.1 += 1;
-                }
-                s
-            } else {
-                *stands
-                    .entry(n)
-                    .or_insert_with(|| forest::node_stand(&ctx, &plants, n))
-            };
-            (stand, w)
-        })
+                    *stands
+                        .entry(n)
+                        .or_insert_with(|| forest::node_stand(&ctx, &plants, n))
+                };
+                (stand, w)
+            });
+        let (a, b, n) = split.get();
+        split.set((a, b + started.elapsed().as_nanos() as u64, n));
+        out
     };
-    let mut local_at = |d: [Gf; 3]| {
+    let local_share = |d: [Gf; 3]| {
         let mut held = field.borrow_mut();
         let Some(f) = held.as_mut() else {
             return Gf::ONE;
@@ -544,6 +717,7 @@ pub(crate) fn rect_trees(
         let Some(c) = f.canopy_at(face, (cu, cv), &nodes) else {
             return Gf::ZERO;
         };
+        shares.borrow_mut().insert(dir_key(dir), c);
         {
             let mut t = tally.borrow_mut();
             if t.2.len() < 100_000 {
@@ -556,6 +730,15 @@ pub(crate) fn rect_trees(
         let c_bar = (cover / weight).clamp(1.0e-3, 0.999);
         Gf::from_f64((1.0 - c.min(0.999)).ln() / (1.0 - c_bar).ln())
     };
+    let mut local_at = |d: [Gf; 3]| {
+        let started = std::time::Instant::now();
+        let r = local_share(d);
+        let (a, b, n) = split.get();
+        split.set((a + started.elapsed().as_nanos() as u64, b, n + 1));
+        r
+    };
+    let placed = std::time::Instant::now();
+    let setup_ns = placed.duration_since(set_up).as_nanos() as u64;
     let trees = forest::trees_in(
         (&level, Gf::from_f64(radius)),
         face,
@@ -566,6 +749,15 @@ pub(crate) fn rect_trees(
         // `VD_TREE_CLUMP=0` a run's control): the trees gathered round their canopy parents, the mean kept.
         canopy && !std::env::var("VD_TREE_CLUMP").is_ok_and(|v| v.trim() == "0"),
     );
+    LAST_SPLIT.with(|m| m.set(split.get()));
+    let spotted = std::time::Instant::now();
+    let place_ns = spotted.duration_since(placed).as_nanos() as u64;
+    if canopy {
+        let t = tally.borrow();
+        if !t.2.is_empty() {
+            LAST_MEAN_C.with(|m| m.set(t.2.iter().sum::<f64>() / t.2.len() as f64));
+        }
+    }
     if canopy && log {
         let t = tally.borrow();
         let mut c = t.2.clone();
@@ -588,31 +780,47 @@ pub(crate) fn rect_trees(
     }
     let sea = radius + f64::from(cache.head.sea_m);
     let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
-    Some(
-        trees
-            .iter()
-            .filter_map(|t| {
-                let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
-                let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
-                if ground <= sea {
-                    return None;
-                }
-                let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
-                let north = up.cross(east);
-                let angle = t.turn.to_f64() * std::f64::consts::TAU;
-                let x = east * angle.cos() + north * angle.sin();
-                let rot = DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up)));
-                Some(Spot {
-                    pos: up * ground,
-                    turn: rot,
-                    height_m: t.height_m.to_f64(),
-                    dead: t.dead,
-                    species: t.species,
-                    crown_m: t.crown_m.to_f64(),
-                })
+    let table = variant_table();
+    let spots: Vec<Spot> = trees
+        .iter()
+        .filter_map(|t| {
+            let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
+            let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
+            if ground <= sea {
+                return None;
+            }
+            let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
+            let north = up.cross(east);
+            let angle = t.turn.to_f64() * std::f64::consts::TAU;
+            let x = east * angle.cos() + north * angle.sin();
+            let rot = DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up)));
+            Some(Spot {
+                pos: up * ground,
+                turn: rot,
+                height_m: t.height_m.to_f64(),
+                dead: t.dead,
+                species: t.species,
+                crown_m: t.crown_m.to_f64(),
+                canopy: shares
+                    .borrow()
+                    .get(&dir_key(up.to_array()))
+                    .copied()
+                    .unwrap_or(f64::NAN),
+                choice: None,
             })
-            .collect(),
-    )
+            .map(|mut s| {
+                s.choice = choose(table, (s.height_m, s.crown_m, s.canopy), s.dead, s.species);
+                s
+            })
+        })
+        .collect();
+    LAST_STAGES.with(|m| m.set((setup_ns, place_ns, spotted.elapsed().as_nanos() as u64)));
+    Some(spots)
+}
+
+/// A point's direction as a map key (its components to a billionth: the law's point and its tree's agree far finer).
+fn dir_key(d: [f64; 3]) -> [i64; 3] {
+    d.map(|x| (x * 1.0e9).round() as i64)
 }
 
 // ★ T1b — THE TREES' TILES (`docs/investigation/2026-11-25/forest_by_law_design.md` §9: "the trees placed per tile by
@@ -635,29 +843,58 @@ pub(crate) const CROWN_TILE_TEXELS: u32 = TREE_TILE_CELLS as u32;
 const CROWN_RING: i32 = 16;
 pub(crate) const CROWN_SLOTS: u32 = (CROWN_RING * CROWN_RING) as u32;
 /// The crowns' table's bytes: four `vec4` of head, then a `vec4<i32>` a slot.
-pub(crate) const CROWN_TABLE_BYTES: u64 = 16 * (4 + CROWN_SLOTS as u64);
-/// The crown surface's height range the raster holds, metres (a byte: a quarter metre).
-const CROWN_TOP_M: f64 = 64.0;
+pub(crate) const CROWN_TABLE_BYTES: u64 = 16 * (4 + CROWN_SLOTS as u64 + 2 + FAR_SLOTS as u64);
 
-/// ★ A TILE'S CROWNS (T2f): each 2 m cell of the tile `(face, ti, tj)` — (R) the crowns' cover (each crown a disc of its law
-/// diameter, its edge spread over a cell), (G) the highest crown's top surface over the ground there, (A) that crown's centre
-/// over the ground (each crown a sphere of its own radius under its top; its shell between `2·A − G` and `G`; `CROWN_TOP_M`
-/// the bytes' whole), (B) that tree's own keep draw in 64ths over its species group in the low two bits ([`crown_group`];
-/// read at the nearest texel). Dead trees bear no crown.
-fn crown_raster(
+/// ★ THE FAR TILES (B301 item 4, "the very trees only": the far forest the law's own trees, never their statistics): a far
+/// tile is `FAR_TILE_CELLS` of the trees' level a side (1 km on the home planet), its trees placed by the same law over the same
+/// points as the near tiles' (`forest::trees_in`; the seed shadows' margins cost ~1.3 times its area against a near tile's
+/// ~2.5), kept only as its crowns' raster at `FAR_TEXELS` a side (8 m): each texel the share its trees' crowns cover (their
+/// law discs at the trees' 2 m cells) and their mean top — the canopy's mean reads that local cover past the crowns' pattern,
+/// so the clumps and gaps the very trees make show to `FAR_REACH_M`, where a crown falls under a pixel.
+const FAR_TILE_CELLS: i32 = 512;
+pub(crate) const FAR_TEXELS: u32 = 128;
+const FAR_RING: i32 = 16;
+pub(crate) const FAR_SLOTS: u32 = (FAR_RING * FAR_RING) as u32;
+const FAR_REACH_M: f64 = 8_000.0;
+/// A far tile's mark on its face byte.
+const FAR_FLAG: u8 = 0x80;
+
+/// Whether a tile is a far one.
+fn is_far(t: TileId) -> bool {
+    t.0 & FAR_FLAG != 0
+}
+
+/// A tile's side in the trees' cells.
+fn tile_cells(t: TileId) -> i32 {
+    if is_far(t) {
+        FAR_TILE_CELLS
+    } else {
+        TREE_TILE_CELLS
+    }
+}
+
+/// A far tile's slot in the far ring.
+fn far_slot((_, ti, tj): TileId) -> u32 {
+    (ti.rem_euclid(FAR_RING) * FAR_RING + tj.rem_euclid(FAR_RING)) as u32
+}
+
+/// ★ A FAR TILE'S CROWNS (B301 item 4): each `FAR_TEXELS` texel of the far tile `(face, ti, tj)` — (R) the share its trees'
+/// law crowns cover (each crown a disc of its law diameter at the trees' cells, the union, averaged over the texel), (G) their
+/// mean top over the ground (`CROWN_TOP_M` the byte's whole), (B) nought, (A) one where held. Dead trees bear no crown.
+fn far_raster(
     trees: &[Spot],
     (face, ti, tj): (vd_seed::bend::Face, i32, i32),
     body: &vd_terrain::BodyDefinition,
 ) -> Vec<[u8; 4]> {
-    let side = CROWN_TILE_TEXELS as usize;
+    let side = FAR_TILE_CELLS as usize;
     let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
     let cell_m = tree_cell_m(body);
     let (u0, v0) = (
-        f64::from(ti * TREE_TILE_CELLS),
-        f64::from(tj * TREE_TILE_CELLS),
+        f64::from(ti * FAR_TILE_CELLS),
+        f64::from(tj * FAR_TILE_CELLS),
     );
-    let mut out = vec![[0u8; 4]; side * side];
-    let mut top = vec![-1.0f64; side * side];
+    let mut cover = vec![0.0f32; side * side];
+    let mut top = vec![0.0f32; side * side];
     for t in trees.iter().filter(|t| !t.dead) {
         let d = t.pos.normalize().to_array();
         if vd_seed::bend::face_of(d) != face {
@@ -666,10 +903,119 @@ fn crown_raster(
         let (a, b) = vd_seed::bend::face_coords(face, d);
         let u = (vd_seed::bend::unbend(a) + 1.0) / 2.0 * n_l - u0;
         let v = (vd_seed::bend::unbend(b) + 1.0) / 2.0 * n_l - v0;
-        let r_m = (t.crown_m / 2.0).max(0.5);
+        let r_c = (t.crown_m / 2.0).max(0.5) / cell_m;
+        let (x0, x1) = (
+            (u - r_c - 1.0).floor() as i64,
+            (u + r_c + 1.0).ceil() as i64,
+        );
+        let (y0, y1) = (
+            (v - r_c - 1.0).floor() as i64,
+            (v + r_c + 1.0).ceil() as i64,
+        );
+        for y in y0.max(0)..y1.min(side as i64) {
+            for x in x0.max(0)..x1.min(side as i64) {
+                let rho = ((x as f64 + 0.5 - u).powi(2) + (y as f64 + 0.5 - v).powi(2)).sqrt();
+                let c = (r_c + 0.5 - rho).clamp(0.0, 1.0) as f32;
+                if c <= 0.0 {
+                    continue;
+                }
+                let k = y as usize * side + x as usize;
+                cover[k] = cover[k].max(c);
+                top[k] = top[k].max(t.height_m as f32);
+            }
+        }
+    }
+    let per = side / FAR_TEXELS as usize;
+    let mut out = vec![[0u8; 4]; (FAR_TEXELS * FAR_TEXELS) as usize];
+    for (k, o) in out.iter_mut().enumerate() {
+        let (fx, fy) = (k % FAR_TEXELS as usize, k / FAR_TEXELS as usize);
+        let (mut c, mut h) = (0.0f32, 0.0f32);
+        for y in fy * per..(fy + 1) * per {
+            for x in fx * per..(fx + 1) * per {
+                c += cover[y * side + x];
+                h += top[y * side + x] * cover[y * side + x];
+            }
+        }
+        let share = c / (per * per) as f32;
+        let mean_top = if c > 0.0 { h / c } else { 0.0 };
+        *o = [
+            (share.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ((f64::from(mean_top) / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8,
+            0,
+            255,
+        ];
+    }
+    out
+}
+/// The crown surface's height range the raster holds, metres (a byte: a quarter metre).
+const CROWN_TOP_M: f64 = 64.0;
+
+/// ★ A TILE'S CROWNS (T2f): each 2 m cell of the tile `(face, ti, tj)` — (R) the crowns' cover (each crown a disc of its law
+/// diameter, its edge spread over a cell), (G) the highest crown's top surface over the ground there, (A) that crown's centre
+/// over the ground (each crown a sphere of its own radius under its top; its shell between `2·A − G` and `G`; `CROWN_TOP_M`
+/// the bytes' whole), (B) that tree's own keep draw in 64ths over its species group in the low two bits ([`crown_group`];
+/// read at the nearest texel). Dead trees bear no crown. ★ BESIDE IT, THE CROWNS' IMPOSTORS (B301 item 5): each cell's top
+/// crown's place in its variant's impostor — the impostor's coordinates at the cell's centre (R, G; linear within a crown, so
+/// the card's filter is exact inside it), its layer in the impostors' arrays (B), one where held (A) — half floats.
+fn crown_raster(
+    trees: &[Spot],
+    (face, ti, tj): (vd_seed::bend::Face, i32, i32),
+    body: &vd_terrain::BodyDefinition,
+) -> (Vec<[u8; 4]>, Vec<[u16; 4]>) {
+    let side = CROWN_TILE_TEXELS as usize;
+    let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
+    let cell_m = tree_cell_m(body);
+    let (u0, v0) = (
+        f64::from(ti * TREE_TILE_CELLS),
+        f64::from(tj * TREE_TILE_CELLS),
+    );
+    let mut out = vec![[0u8; 4]; side * side];
+    let mut imp = vec![[0u16; 4]; side * side];
+    let mut top = vec![-1.0f64; side * side];
+    let table = variant_table();
+    // A drawn-world point's chart cells within the tile.
+    let chart = |p: DVec3| {
+        let (a, b) = vd_seed::bend::face_coords(face, p.normalize().to_array());
+        (
+            (vd_seed::bend::unbend(a) + 1.0) / 2.0 * n_l - u0,
+            (vd_seed::bend::unbend(b) + 1.0) / 2.0 * n_l - v0,
+        )
+    };
+    for t in trees.iter().filter(|t| !t.dead) {
+        let d = t.pos.normalize().to_array();
+        if vd_seed::bend::face_of(d) != face {
+            continue;
+        }
+        let (a, b) = vd_seed::bend::face_coords(face, d);
+        let u = (vd_seed::bend::unbend(a) + 1.0) / 2.0 * n_l - u0;
+        let v = (vd_seed::bend::unbend(b) + 1.0) / 2.0 * n_l - v0;
+        // ★ THE CROWN AS ITS OPAQUE EQUIVALENT (the owner's descent, 2026-11-27: the raster holds each cell's highest crown
+        // alone, so a ray through a porous crown met no lower one and the pattern showed ~30 % floor where the meshes and the
+        // law show 5–15 %): a field of porous crowns of cover c and opacity k leaves the floor Li & Strahler's gap
+        // `(1 − c)^{k/μ}`; a field of OPAQUE spheres of radius `r·√k` (cover `1 − (1 − c)^k`) leaves exactly that at every view
+        // `μ` (a Boolean field of spheres: `exp(−λπr'²/μ)`) — so the pattern's crowns are those, solid, their tops the trees'.
+        let r_m = (t.crown_m / 2.0).max(0.5)
+            * drawn_opacity(opaque_share(crown_group(t.species)), t.canopy).sqrt();
         let r_c = r_m / cell_m;
         let word = (keep_draw(t.pos) << 2) | crown_group(t.species);
         let centre = (t.height_m - r_m).max(r_m * 0.5);
+        // Its impostor: the layer, and the map from a cell's offset to the impostor's coordinates — its mesh's own X and Z
+        // axes (its turn) in chart cells a metre, inverted, over the drawn half width (its own times its height's scale and
+        // its crown's stretch).
+        let impostor = t.choice.and_then(|(i, stretch, _)| {
+            let info = table.get(usize::from(i))?;
+            let (layer, half_own) = info.impostor?;
+            let half = half_own * (t.height_m / info.height_m) * f64::from(stretch);
+            let (xa, xb) = chart(t.pos + t.turn * DVec3::X);
+            let (za, zb) = chart(t.pos + t.turn * DVec3::Z);
+            let (m00, m10, m01, m11) = (xa - u, xb - v, za - u, zb - v);
+            let det = m00 * m11 - m01 * m10;
+            (det.abs() > 1.0e-12 && half > 0.0).then_some((
+                layer,
+                half,
+                [m11 / det, -m01 / det, -m10 / det, m00 / det],
+            ))
+        });
         let (x0, x1) = (
             (u - r_c - 1.0).floor() as i64,
             (u + r_c + 1.0).ceil() as i64,
@@ -694,12 +1040,184 @@ fn crown_raster(
                     out[k][1] = ((h / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8;
                     out[k][2] = word;
                     out[k][3] = ((centre / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    imp[k] = impostor.map_or([0; 4], |(layer, half, inv)| {
+                        let (du, dv) = (x as f64 + 0.5 - u, y as f64 + 0.5 - v);
+                        let (mx, mz) = (inv[0] * du + inv[1] * dv, inv[2] * du + inv[3] * dv);
+                        let at = |q: f64| f16_bits((0.5 + q / (2.0 * half)).clamp(0.0, 1.0) as f32);
+                        [at(mx), at(mz), f16_bits(layer as f32), f16_bits(1.0)]
+                    });
                 }
             }
         }
     }
-    out
+    (out, imp)
 }
+
+/// A half float's bits of `x` (round to nearest; zero, normal numbers and their overflow to infinity — the impostors' raster's
+/// coordinates in [0, 1] and small layer numbers).
+fn f16_bits(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    if exp <= 0 {
+        return sign;
+    }
+    if exp >= 31 {
+        return sign | 0x7c00;
+    }
+    let mant = b & 0x7f_ffff;
+    let mut h = (u32::from(sign) | ((exp as u32) << 10) | (mant >> 13)) as u16;
+    if mant & 0x1000 != 0 {
+        h += 1;
+    }
+    h
+}
+
+/// ★ THE CROWNS' IMPOSTOR PICTURES (B301 item 5; `impostors/` beside the meshes, baked from above by `crown_impostor.py`): one
+/// layer a variant in [`impostor_list`]'s order, with its mips — the base colours PREMULTIPLIED by their coverage in linear
+/// light (sRGB-stored; the card's filter then keeps a crown's colour at every mip: colour = rgb / a) and the coverage; the
+/// normals turned to the eye likewise premultiplied (`0.5 + 0.5·n·a`), their fourth word the leaf's up-facing over its crown's
+/// mean (halved, premultiplied: the direct light's share a texel takes, mean one over the crown). `None` without them.
+pub(crate) fn impostor_images() -> Option<(bevy::image::Image, bevy::image::Image)> {
+    let dir = trees_dir()?;
+    let list = impostor_list(dir);
+    if list.is_empty() {
+        return None;
+    }
+    let side = IMPOSTOR_SIDE as usize;
+    let levels = IMPOSTOR_SIDE.ilog2() as usize + 1;
+    let to_lin = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let to_srgb = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    let (mut albedo, mut normal) = (Vec::new(), Vec::new());
+    for (name, _) in &list {
+        let read = |kind: &str| -> Option<Vec<[f32; 4]>> {
+            let img = image::open(format!("{dir}/impostors/{name}_{kind}.png"))
+                .ok()?
+                .to_rgba8();
+            let img = image::imageops::resize(
+                &img,
+                side as u32,
+                side as u32,
+                image::imageops::FilterType::Triangle,
+            );
+            Some(
+                img.pixels()
+                    .map(|p| p.0.map(|v| f32::from(v) / 255.0))
+                    .collect(),
+            )
+        };
+        let (a, n) = (read("albedo")?, read("normal")?);
+        // The crown's mean up-facing (coverage-weighted).
+        let (mut up, mut w) = (0.0f32, 0.0f32);
+        for (pa, pn) in a.iter().zip(&n) {
+            up += pa[3] * (pn[2] * 2.0 - 1.0).max(0.0);
+            w += pa[3];
+        }
+        let mean_up = (up / w.max(1.0e-6)).max(1.0e-3);
+        // Level 0, premultiplied, in linear light.
+        let mut la: Vec<[f32; 4]> = a
+            .iter()
+            .map(|p| {
+                [
+                    to_lin(p[0]) * p[3],
+                    to_lin(p[1]) * p[3],
+                    to_lin(p[2]) * p[3],
+                    p[3],
+                ]
+            })
+            .collect();
+        let mut ln: Vec<[f32; 4]> = a
+            .iter()
+            .zip(&n)
+            .map(|(pa, pn)| {
+                let v = |c: f32| (c * 2.0 - 1.0) * pa[3];
+                let f = ((pn[2] * 2.0 - 1.0).max(0.0) / mean_up / 2.0).min(1.0) * pa[3];
+                [v(pn[0]), v(pn[1]), v(pn[2]), f]
+            })
+            .collect();
+        let mut s = side;
+        for level in 0..levels {
+            for p in &la {
+                albedo.extend(
+                    [to_srgb(p[0]), to_srgb(p[1]), to_srgb(p[2]), p[3]]
+                        .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8),
+                );
+            }
+            for p in &ln {
+                normal.extend(
+                    [0.5 + 0.5 * p[0], 0.5 + 0.5 * p[1], 0.5 + 0.5 * p[2], p[3]]
+                        .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8),
+                );
+            }
+            if level + 1 < levels {
+                let h = s / 2;
+                let down = |src: &[[f32; 4]]| -> Vec<[f32; 4]> {
+                    (0..h * h)
+                        .map(|k| {
+                            let (x, y) = (k % h, k / h);
+                            let mut q = [0.0f32; 4];
+                            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                                let p = src[(2 * y + dy) * s + 2 * x + dx];
+                                for c in 0..4 {
+                                    q[c] += p[c] / 4.0;
+                                }
+                            }
+                            q
+                        })
+                        .collect()
+                };
+                la = down(&la);
+                ln = down(&ln);
+                s = h;
+            }
+        }
+    }
+    let make = |data: Vec<u8>, format| {
+        let mut img = bevy::image::Image::new_uninit(
+            bevy::render::render_resource::Extent3d {
+                width: IMPOSTOR_SIDE,
+                height: IMPOSTOR_SIDE,
+                depth_or_array_layers: list.len() as u32,
+            },
+            bevy::render::render_resource::TextureDimension::D2,
+            format,
+            bevy::asset::RenderAssetUsages::RENDER_WORLD,
+        );
+        img.data = Some(data);
+        img.texture_descriptor.mip_level_count = levels as u32;
+        img.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+            dimension: Some(bevy::render::render_resource::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        img
+    };
+    Some((
+        make(
+            albedo,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        ),
+        make(
+            normal,
+            bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+        ),
+    ))
+}
+
+/// The impostors' side, texels.
+pub(crate) const IMPOSTOR_SIDE: u32 = 128;
 
 /// A tree's keep draw in 64ths (the handover's, [`tree_hash`]): the raster's and [`lod_of`]'s one number.
 fn keep_draw(pos: DVec3) -> u8 {
@@ -720,14 +1238,16 @@ fn crown_group(species: forest::Species) -> u8 {
 /// slot's tile, [`crown_table_bytes`]) — extracted each frame and written by the render world.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct CrownUploads {
-    pending: Vec<(u32, std::sync::Arc<Vec<[u8; 4]>>)>,
+    pending: Vec<(u32, Rasters)>,
+    far_pending: Vec<(u32, Rasters)>,
     table: Vec<u8>,
 }
 
 /// The render world's crown uploads: the rasters wait while the crown tiles' array is not prepared yet.
 #[derive(bevy::prelude::Resource, Default)]
 pub(crate) struct RenderCrownUploads {
-    pending: Vec<(u32, std::sync::Arc<Vec<[u8; 4]>>)>,
+    pending: Vec<(u32, Rasters)>,
+    far_pending: Vec<(u32, Rasters)>,
     table: Vec<u8>,
 }
 
@@ -738,6 +1258,7 @@ pub(crate) fn extract_crown_uploads(
 ) {
     if let Some(m) = main.as_ref() {
         render.pending.extend(m.pending.iter().cloned());
+        render.far_pending.extend(m.far_pending.iter().cloned());
         if !m.table.is_empty() {
             render.table.clone_from(&m.table);
         }
@@ -756,6 +1277,34 @@ pub(crate) fn write_crown_uploads(
     if !uploads.table.is_empty() {
         queue.write_buffer(&crate::detail::crown_buffer(&device), 0, &uploads.table);
     }
+    // ★ The far tiles' rasters into their far ring's slots (B301 item 4).
+    if let Some(far) = images.get(crate::detail::FAR_TILES.id()) {
+        for (slot, raster) in uploads.far_pending.drain(..) {
+            queue.write_texture(
+                bevy::render::render_resource::TexelCopyTextureInfo {
+                    texture: &far.texture,
+                    mip_level: 0,
+                    origin: bevy::render::render_resource::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: slot,
+                    },
+                    aspect: bevy::render::render_resource::TextureAspect::All,
+                },
+                raster.0.as_flattened(),
+                bevy::render::render_resource::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * FAR_TEXELS),
+                    rows_per_image: Some(FAR_TEXELS),
+                },
+                bevy::render::render_resource::Extent3d {
+                    width: FAR_TEXELS,
+                    height: FAR_TEXELS,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
     let Some(image) = images.get(crate::detail::CROWN_TILES.id()) else {
         return;
     };
@@ -772,7 +1321,7 @@ pub(crate) fn write_crown_uploads(
                 },
                 aspect: bevy::render::render_resource::TextureAspect::All,
             },
-            raster.as_flattened(),
+            raster.0.as_flattened(),
             bevy::render::render_resource::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(4 * side),
@@ -784,6 +1333,39 @@ pub(crate) fn write_crown_uploads(
                 depth_or_array_layers: 1,
             },
         );
+        // ★ Its impostors' raster beside it (B301 item 5).
+        if let Some(imp) = images.get(crate::detail::CROWN_IMPOSTOR.id())
+            && raster.1.len() == raster.0.len()
+        {
+            let bytes: Vec<u8> = raster
+                .1
+                .iter()
+                .flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes()))
+                .collect();
+            queue.write_texture(
+                bevy::render::render_resource::TexelCopyTextureInfo {
+                    texture: &imp.texture,
+                    mip_level: 0,
+                    origin: bevy::render::render_resource::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: slot,
+                    },
+                    aspect: bevy::render::render_resource::TextureAspect::All,
+                },
+                &bytes,
+                bevy::render::render_resource::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(8 * side),
+                    rows_per_image: Some(side),
+                },
+                bevy::render::render_resource::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
 }
 
@@ -799,7 +1381,10 @@ fn crown_slot((_, ti, tj): TileId) -> u32 {
 fn crown_table_bytes(
     body: &vd_terrain::BodyDefinition,
     (eye, facing): (DVec3, DQuat),
-    tiles: &std::collections::BTreeMap<TileId, TileState>,
+    (tiles, far_held): (
+        &std::collections::BTreeMap<TileId, TileState>,
+        &mut dyn Iterator<Item = &TileId>,
+    ),
 ) -> Vec<u8> {
     let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
     let face = vd_seed::bend::face_of(eye.normalize().to_array());
@@ -837,6 +1422,13 @@ fn crown_table_bytes(
             tree_cell_m(body) as f32,
         ],
     );
+    // (The chart's map's fourth words: the held rasters' tallest top (m), where the march toward the star may stop.)
+    ju[3] = tiles
+        .values()
+        .filter(|t| t.raster.is_some())
+        .map(|t| t.top_m)
+        .fold(0.0, f64::max)
+        .min(CROWN_TOP_M) as f32;
     f(&mut words, ju);
     f(&mut words, jv);
     i(&mut words, [i32::from(face.index()), ti, tj, 1]);
@@ -849,12 +1441,41 @@ fn crown_table_bytes(
     for s in slots {
         i(&mut words, s);
     }
+    // ★ THE FAR RING (B301 item 4): the eye's far tile, the near tile's corner within it (trees' cells), each far slot's tile.
+    let (fti, ftj) = (
+        ti.div_euclid(FAR_TILE_CELLS / TREE_TILE_CELLS),
+        tj.div_euclid(FAR_TILE_CELLS / TREE_TILE_CELLS),
+    );
+    i(&mut words, [i32::from(face.index()), fti, ftj, 1]);
+    f(
+        &mut words,
+        [
+            (ti * TREE_TILE_CELLS - fti * FAR_TILE_CELLS) as f32,
+            (tj * TREE_TILE_CELLS - ftj * FAR_TILE_CELLS) as f32,
+            0.0,
+            0.0,
+        ],
+    );
+    let mut far = vec![[0i32; 4]; FAR_SLOTS as usize];
+    for id in far_held {
+        if id.0 & !FAR_FLAG == face.index() {
+            far[far_slot(*id) as usize] = [id.1, id.2, i32::from(id.0 & !FAR_FLAG), 1];
+        }
+    }
+    for s in far {
+        i(&mut words, s);
+    }
     words
 }
-/// The trees' worker threads.
-const TREE_WORKERS: usize = 2;
-/// The tiles asked of the workers at once (the nearest first).
-const TILES_IN_FLIGHT: usize = 4;
+/// ★ The trees' worker threads (the owner: every calculation on all cores): half the machine's cores, at least two — the
+/// terrain's builders keep their own share (5 on this M4's 10, 7 on the owner's M4 Pro's 14).
+fn tree_workers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).max(2))
+}
+/// The tiles asked of the workers at once (the nearest first): two a worker.
+fn tiles_in_flight() -> usize {
+    2 * tree_workers()
+}
 /// The frames between two readings of the held tiles' inputs (a finer ground's arrival places a tile's trees again).
 const TILE_CHECK_FRAMES: u64 = 60;
 /// The frames before a tile whose inputs were not here is asked again.
@@ -878,12 +1499,10 @@ struct Job {
 
 /// A tile's trees made: the job's generation, the tile, the inputs' fingerprint it was made on, its trees (`None`: an input
 /// not here yet).
-type Made = (
-    u64,
-    TileId,
-    u64,
-    Option<(Vec<Spot>, std::sync::Arc<Vec<[u8; 4]>>)>,
-);
+type Made = (u64, TileId, u64, Option<(Vec<Spot>, Rasters)>);
+
+/// A tile's crown rasters ([`crown_raster`]): its crowns and its crowns' impostors.
+type Rasters = std::sync::Arc<(Vec<[u8; 4]>, Vec<[u16; 4]>)>;
 
 /// The trees' workers: the asked tiles and the made ones.
 struct Workers {
@@ -901,7 +1520,7 @@ fn workers() -> &'static Workers {
             wake: std::sync::Condvar::new(),
             made: std::sync::Mutex::new(Vec::new()),
         }));
-        for k in 0..TREE_WORKERS {
+        for k in 0..tree_workers() {
             let spawned = std::thread::Builder::new()
                 .name(format!("vd-trees-{k}"))
                 .spawn(move || {
@@ -922,29 +1541,55 @@ fn workers() -> &'static Workers {
                             }
                         };
                         let (face, ti, tj) = job.tile;
+                        let far = is_far(job.tile);
+                        let face = face & !FAR_FLAG;
+                        let side = tile_cells(job.tile);
                         let started = std::time::Instant::now();
                         let trees = vd_seed::bend::Face::from_index(face).and_then(|f| {
-                            let (i0, j0) = (ti * TREE_TILE_CELLS, tj * TREE_TILE_CELLS);
+                            let (i0, j0) = (ti * side, tj * side);
                             rect_trees(
                                 job.realm,
                                 (&job.body, &job.cache, job.words),
                                 f,
-                                (i0, i0 + TREE_TILE_CELLS, j0, j0 + TREE_TILE_CELLS),
+                                (i0, i0 + side, j0, j0 + side),
                                 &mut std::collections::BTreeMap::new(),
                                 false,
                             )
                         });
+                        // (A far tile keeps its crowns' raster alone, [`far_raster`].)
                         let made = trees.map(|t| {
-                            let raster = vd_seed::bend::Face::from_index(face)
-                                .map_or_else(Vec::new, |f| {
-                                    crown_raster(&t, (f, ti, tj), &job.body)
-                                });
-                            (t, std::sync::Arc::new(raster))
+                            let rasters = vd_seed::bend::Face::from_index(face).map_or_else(
+                                || (Vec::new(), Vec::new()),
+                                |f| {
+                                    if far {
+                                        (far_raster(&t, (f, ti, tj), &job.body), Vec::new())
+                                    } else {
+                                        crown_raster(&t, (f, ti, tj), &job.body)
+                                    }
+                                },
+                            );
+                            (
+                                if far { Vec::new() } else { t },
+                                std::sync::Arc::new(rasters),
+                            )
                         });
-                        tracing::debug!(
+                        // (A reading: the raster's crown cover against the law's mean canopy share over the tile's points.)
+                        let cover = made.as_ref().map_or(f64::NAN, |m| {
+                            m.1.0.iter().filter(|t| t[0] >= 128).count() as f64
+                                / m.1.0.len().max(1) as f64
+                        });
+                        tracing::info!(
                             tile = ?job.tile,
                             trees = made.as_ref().map_or(0, |m| m.0.len()),
                             ms = started.elapsed().as_millis() as u64,
+                            raster_cover = cover,
+                            law_c = LAST_MEAN_C.with(std::cell::Cell::get),
+                            setup_ms = LAST_STAGES.with(std::cell::Cell::get).0 / 1_000_000,
+                            place_ms = LAST_STAGES.with(std::cell::Cell::get).1 / 1_000_000,
+                            spots_ms = LAST_STAGES.with(std::cell::Cell::get).2 / 1_000_000,
+                            shares_ms = LAST_SPLIT.with(std::cell::Cell::get).0 / 1_000_000,
+                            stands_ms = LAST_SPLIT.with(std::cell::Cell::get).1 / 1_000_000,
+                            share_calls = LAST_SPLIT.with(std::cell::Cell::get).2,
                             "T1b: a tile's trees made"
                         );
                         w.made
@@ -994,7 +1639,8 @@ fn tile_sig(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
 /// One tile held: its trees, each one's drawn variant and scale, its anchor and frame, its trees' levels and its batches.
 struct TileState {
     trees: Vec<Spot>,
-    drawn: Vec<Option<(usize, f32)>>,
+    /// Each tree's variant, its height's scale, its crown's width over that and its foliage's inner copy ([`variant_of`]).
+    drawn: Vec<Option<(usize, f32, f32, f32)>>,
     sig: u64,
     anchor: DVec3,
     frame: u64,
@@ -1003,7 +1649,9 @@ struct TileState {
     grouped_at: Option<DVec3>,
     batches: Vec<Entity>,
     /// ★ Its crowns' raster (T2f), uploaded to its ring slot when made.
-    raster: Option<std::sync::Arc<Vec<[u8; 4]>>>,
+    raster: Option<Rasters>,
+    /// Its tallest living tree's top (m): the pattern's march toward the star climbs past the ring's tallest.
+    top_m: f64,
 }
 
 /// The trees' tiles of one realm.
@@ -1019,22 +1667,19 @@ pub(crate) struct Tiled {
     /// Each mesh's reach from its origin (the batches' bounds).
     reach: std::collections::BTreeMap<bevy::asset::AssetId<Mesh>, f32>,
     frames: u64,
+    /// ★ The far tiles held and the fingerprint each was made on (their rasters in the far ring, [`far_raster`]).
+    far: std::collections::BTreeMap<TileId, u64>,
 }
 
-/// The variant of a tree's kind and life nearest its law height, and its scale (`None`: a kind the packs lack — a named gap).
-fn variant_of(
-    variants: &[Variant],
-    height: f64,
-    dead: bool,
-    species: forest::Species,
-) -> Option<(usize, f32)> {
-    let k = (0..variants.len())
-        .filter(|&k| variants[k].dead == dead && variants[k].kinds.contains(&species))
-        .min_by(|&a, &b| {
-            let d = |k: usize| (variants[k].height_m.unwrap_or(1.0) - height).abs();
-            d(a).total_cmp(&d(b))
-        })?;
-    Some((k, (height / variants[k].height_m.unwrap_or(height)) as f32))
+/// ★ A TREE'S MESH: its variant as the workers chose it ([`choose`], [`Spot::choice`]) found among the loaded variants by name,
+/// its height's scale against that variant's own mesh, its crown's stretch and its foliage's inner copy (`None`: a kind the
+/// packs lack — a named gap — or a variant not loaded).
+fn variant_of(variants: &[Variant], t: &Spot) -> Option<(usize, f32, f32, f32)> {
+    let (i, stretch, inner) = t.choice?;
+    let name = &variant_table().get(usize::from(i))?.name;
+    let k = variants.iter().position(|v| v.name == *name)?;
+    let scale = (t.height_m / variants[k].height_m.unwrap_or(t.height_m)) as f32;
+    Some((k, scale, stretch, inner))
 }
 
 /// A tree's level of detail by its distance from the eye (`u8::MAX`: past the reach, or in the capture's clearing): by its
@@ -1089,6 +1734,7 @@ fn tiled_trees(
     let w = workers();
     // (Last frame's rasters were extracted at its end.)
     uploads.pending.clear();
+    uploads.far_pending.clear();
     let TreeState {
         variants, tiled, ..
     } = state;
@@ -1128,15 +1774,32 @@ fn tiled_trees(
             }
         }
     }
+    // ★ The far tiles past most of the pattern, to the far reach (B301 item 4), after every near one.
+    let (fci, fcj) = (ci.div_euclid(FAR_TILE_CELLS), cj.div_euclid(FAR_TILE_CELLS));
+    let fr = (FAR_REACH_M / cell_m / f64::from(FAR_TILE_CELLS)).ceil() as i32;
+    if crown_words()[0].z > 0.5 {
+        for tj in fcj - fr..=fcj + fr {
+            for ti in fci - fr..=fci + fr {
+                let (i0, j0) = (ti * FAR_TILE_CELLS, tj * FAR_TILE_CELLS);
+                let dx = (i0 - ci).max(ci - (i0 + FAR_TILE_CELLS)).max(0);
+                let dy = (j0 - cj).max(cj - (j0 + FAR_TILE_CELLS)).max(0);
+                let near = f64::from(dx).hypot(f64::from(dy)) * cell_m;
+                // (Every far tile within the reach, the eye's own too: the band where the pattern fades into the mean reads the
+                // very trees' cover — MEASURED 2026-11-27 from 1 km: without the near far tiles a dark ring stood there.)
+                if near <= FAR_REACH_M {
+                    wanted.push((pattern + near, (fi | FAR_FLAG, ti, tj)));
+                }
+            }
+        }
+    }
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let keep: std::collections::BTreeSet<TileId> = wanted.iter().map(|w| w.1).collect();
     // A tile's centre direction (its fingerprint's place).
-    let centre_dir = |(_, ti, tj): TileId| {
-        let at = |k: i32| {
-            (f64::from(k * TREE_TILE_CELLS) + f64::from(TREE_TILE_CELLS) / 2.0) / f64::from(n_l)
-                * 2.0
-                - 1.0
-        };
+    let centre_dir = |tile: TileId| {
+        let (_, ti, tj) = tile;
+        let side = tile_cells(tile);
+        let at =
+            |k: i32| (f64::from(k * side) + f64::from(side) / 2.0) / f64::from(n_l) * 2.0 - 1.0;
         DVec3::from_array(vd_seed::bend::direction(face, at(ti), at(tj)))
     };
     // What the workers made.
@@ -1155,7 +1818,16 @@ fn tiled_trees(
             tiled.retry.insert(tile, tiled.frames + TILE_RETRY_FRAMES);
             continue;
         };
-        if !raster.is_empty() {
+        if is_far(tile) {
+            if keep.contains(&tile) && !raster.0.is_empty() {
+                uploads
+                    .far_pending
+                    .push((far_slot(tile), std::sync::Arc::clone(&raster)));
+                tiled.far.insert(tile, sig);
+            }
+            continue;
+        }
+        if !raster.0.is_empty() {
             uploads
                 .pending
                 .push((crown_slot(tile), std::sync::Arc::clone(&raster)));
@@ -1163,11 +1835,13 @@ fn tiled_trees(
         if !keep.contains(&tile) {
             continue;
         }
-        let drawn = trees
-            .iter()
-            .map(|t| variant_of(variants, t.height_m, t.dead, t.species))
-            .collect();
+        let drawn = trees.iter().map(|t| variant_of(variants, t)).collect();
         let anchor = trees.first().map_or(DVec3::ZERO, |t| t.pos);
+        let top_m = trees
+            .iter()
+            .filter(|t| !t.dead)
+            .map(|t| t.height_m)
+            .fold(0.0, f64::max);
         let frame = (generation << 48)
             ^ (u64::from(tile.0) << 40)
             ^ ((tile.1 as u32 as u64) << 20)
@@ -1183,7 +1857,8 @@ fn tiled_trees(
                 frame,
                 grouped_at: None,
                 batches: Vec::new(),
-                raster: (!raster.is_empty()).then_some(raster),
+                raster: (!raster.0.is_empty()).then_some(raster),
+                top_m,
             },
         );
         // The old batches stay until the new ones are made below (no frame without the tile's trees).
@@ -1195,7 +1870,7 @@ fn tiled_trees(
     let check = tiled.frames.is_multiple_of(TILE_CHECK_FRAMES);
     let mut in_flight = tiled.asked.len();
     for &(_, tile) in &wanted {
-        if in_flight >= TILES_IN_FLIGHT {
+        if in_flight >= tiles_in_flight() {
             break;
         }
         if tiled.asked.contains_key(&tile)
@@ -1203,7 +1878,11 @@ fn tiled_trees(
         {
             continue;
         }
-        let held = tiled.tiles.get(&tile).map(|t| t.sig);
+        let held = if is_far(tile) {
+            tiled.far.get(&tile).copied()
+        } else {
+            tiled.tiles.get(&tile).map(|t| t.sig)
+        };
         if held.is_some() && !check {
             continue;
         }
@@ -1229,6 +1908,7 @@ fn tiled_trees(
         w.wake.notify_one();
     }
     // Tiles past the reach leave.
+    tiled.far.retain(|t, _| keep.contains(t));
     let gone: Vec<TileId> = tiled
         .tiles
         .keys()
@@ -1256,7 +1936,7 @@ fn tiled_trees(
             .iter()
             .zip(&tile.drawn)
             .map(|(t, d)| match d {
-                Some((k, scale)) => lod_of(t.pos, eye, &variants[*k], *scale),
+                Some((k, scale, _, _)) => lod_of(t.pos, eye, &variants[*k], *scale),
                 None => u8::MAX,
             })
             .collect();
@@ -1275,7 +1955,7 @@ fn tiled_trees(
             Vec<crate::tree_pass::TreeInstance>,
         > = std::collections::BTreeMap::new();
         for ((t, d), &lod) in tile.trees.iter().zip(&tile.drawn).zip(&tile.lods) {
-            let (Some((k, scale)), true) = (d, lod != u8::MAX) else {
+            let (Some((k, scale, stretch, inner)), true) = (d, lod != u8::MAX) else {
                 continue;
             };
             let lod = usize::from(lod);
@@ -1292,6 +1972,7 @@ fn tiled_trees(
                     .push(crate::tree_pass::TreeInstance {
                         foot_scale: [foot.x, foot.y, foot.z, *scale],
                         turn: [turn.x, turn.y, turn.z, turn.w],
+                        stretch: [*stretch, *inner, 0.0, 0.0],
                     });
             }
         }
@@ -1316,6 +1997,26 @@ fn tiled_trees(
                 cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
                 double_sided: m.double_sided,
             };
+            // ★ THE FOLIAGE'S INNER COPY ([`inner_scale`]): each tree whose crown the law asks denser draws its leaves or
+            // needles a second time inside, turned by the golden angle about its stem, at its inner width.
+            let mut instances = instances;
+            if look.cutout {
+                let golden =
+                    bevy::math::Quat::from_rotation_y(std::f32::consts::PI * (3.0 - 5.0f32.sqrt()));
+                let copies: Vec<_> = instances
+                    .iter()
+                    .filter(|t| t.stretch[1] > 0.05)
+                    .map(|t| {
+                        let q = bevy::math::Quat::from_array(t.turn) * golden;
+                        crate::tree_pass::TreeInstance {
+                            foot_scale: t.foot_scale,
+                            turn: q.to_array(),
+                            stretch: [t.stretch[0] * t.stretch[1], 0.0, 0.0, 0.0],
+                        }
+                    })
+                    .collect();
+                instances.extend(copies);
+            }
             // The bound: every foot ± the mesh's reach from its origin at the tree's scale.
             let r = *reach.entry(mesh.id()).or_insert_with(|| {
                 match meshes
@@ -1365,7 +2066,7 @@ fn tiled_trees(
             }
         }
     }
-    uploads.table = crown_table_bytes(body, (eye, facing), &tiled.tiles);
+    uploads.table = crown_table_bytes(body, (eye, facing), (&tiled.tiles, &mut tiled.far.keys()));
     if tiled.frames.is_multiple_of(240) {
         tracing::info!(
             tiles = tiled.tiles.len(),
