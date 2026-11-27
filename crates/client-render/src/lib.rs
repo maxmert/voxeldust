@@ -1815,7 +1815,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             // T2: the reconstruction (it acts only on a camera the switch marks), then the points pass.
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
-            // ★ T1a: the trees' own batched pass (`VD_TREE_PASS=1`).
+            // ★ T1: the trees' own batched pass (their only drawing, under `VD_TREES`).
             tree_pass::TreePassPlugin,
             // (T3's forward prepass retired at Bevy 0.20: the engine's prepass draws the forward phases on a deferred camera.)
             // ★ The clouds' bench (ruling B131, slice C0), under `VD_CLOUDS=1`.

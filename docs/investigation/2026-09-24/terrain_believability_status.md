@@ -5536,5 +5536,20 @@ B256; `VD_CANOPY=0` the control), the trees clumped by default (`VD_TREE_CLUMP=0
 settle time / the GPU frame): the beech stand at 30 m 107 s / 25.4 ms with `VD_CANOPY=0`; the canopy as first built 322 s /
 26.6 ms; with Cai's green cached by node, air and water and the run-on on the 16 m ground alone 256 s; with each node's open
 form in place of the years'-spread tables 216 s / 24.9 ms; the lowland core from 3 km 102 s against 176 s. The frame unchanged,
-THE SETTLE TIME ~2× — OWED (next): fewer samples a texel on the far rungs (they fold the mean), the 16 m run-on planes' cost.
-
+THE SETTLE TIME ~2× — then PROFILED (timers over the builders' threads, 2 M canopy texels): 674 s of thread time against 7.4 s
+for the rock's placing — the 16 m run-on planes 253 s (5 837 builds of 640² cells: each material job rebuilt its tiles' planes),
+the node's climate input 230 s (a `Place` built at each of 124 M reads), the cold share's misses 77 s, the cascade's 28 s. CURED
+(no law changed): the run-on planes in the shared store with the held mask of the 3 × 3 tiles their halo read (a neighbour's
+arrival builds one again; 64 kept, 1 MB each), each node's input kept, every quantised cache's value the law AT ITS BUCKET'S
+CENTRE (one value a place whatever reads it first; the cold share in 0.25 K buckets) — 674 → 150 s of thread time, 39 builds;
+THE SETTLE TIME the beech stand 132 s (control 107 s), the lowland core 106 s (control 102 s); the pictures unchanged by eye
+(`pairs_g30far/cut_b297q.jpg`).
+T1b–T1c (2026-11-27, the owner: "Roger that, please proceed" on the three bands — near meshes by the pack's own switches, a
+density handover in the middle, the canopy term in the ground's rungs far; the terrain's rungs kept): THE TILES (each tile's
+trees made once on two worker threads, batched in its own frame; the settle 350 → 165 s at the beech stand), THE CASCADES'
+SLICES (127.8 → 67.6 ms GPU, the pictures the same), THE PACK'S OWN SWITCH POINTS (`lods.txt` from the four packs' prefabs;
+69.4 → 60.1 ms), the try's entities RETIRED (the pass the only drawing), and A DEFECT SINCE T1a CURED: Bevy 0.20's deferred node
+draws `Opaque3dDeferred` only round mesh items, so the pass's bark was never drawn (the savanna's pines stood as crowns
+without trunks; their shadows stood) — the bark joins the alpha-mask phase. NOW (GPU / wall, unpaced): the savanna on foot
+45.6 / 76 ms, the beech canopy 30 m 58.0 / 78 ms, the woodland 132 m with a 1 km reach 84.0 / 147 ms; ~25 ms without trees.
+The sheet `pairs_g30far/t1_sheet.jpg`. NEXT: T2 (the density handover and the canopy term), §4.5's near-only foliage shadows.

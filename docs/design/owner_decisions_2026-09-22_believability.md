@@ -5634,3 +5634,16 @@ The owner: **"Adopt and commit (Recommended)"** — Walter's two layers set the 
 young trees round their parents by default (`VD_TREE_CLUMP=0` the control); one local commit; then the drawing (T1's shadow cost,
 the LODs, the far forest look).
 
+## B298 — T1 DONE; COMMIT; T2 NEXT (2026-11-27)
+
+The settle cost of B297 profiled and cut (the run-on planes shared, each node's input kept, the caches' values at their buckets'
+centres: the beech stand 216 → 132 s, the control 107 s). On the owner's question about levels of detail ("does it make sense …
+more aggressive division … different LODs for objects and vegetation, but keep old rungs for terrain?") the answer given: the
+terrain's rungs stay (they hand over by the pixel and cost a few ms), the objects take their own three bands — the packs' meshes
+near by their own switch points, a density handover in the middle, the canopy term in the ground's rungs far — and the owner:
+**"Roger that, please proceed"**. T1b–T1c built (the tiles on the workers, the cascades' slices, the packs' own switch points,
+the try's entities retired) and a defect since T1a cured (the bark never drawn: Bevy 0.20 draws the opaque deferred phase only
+round mesh items). The sheet `pairs_g30far/t1_sheet.jpg`; the owner: **"Commit, then T2 (Recommended)"** — one local commit;
+THEN T2: the density handover (each tree dropped by its own hash across a measured band while the canopy term draws the rest of
+the stand's cover) and the canopy term, with §4.5's near-only foliage shadows.
+

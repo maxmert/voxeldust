@@ -7,13 +7,19 @@
 //! engine's OWN passes as phase items with this module's pipelines and ONE instanced draw each (Bevy 0.20's
 //! `BinnedRenderPhaseType::NonMesh`, `examples/shader_advanced/custom_phase_item.rs`), culled by each view's and each
 //! cascade's frustum, the phases changed by difference:
-//! - the G-buffer (`Opaque3dDeferred` for the bark, `AlphaMask3dDeferred` for the foliage with its discard) — the foliage
+//! - the G-buffer (`AlphaMask3dDeferred` for the bark too — Bevy 0.20 draws `Opaque3dDeferred` only round mesh items — the
+//!   foliage with its discard, the bark without) — the foliage
 //!   DEPTH FIRST only under `VD_TREE_DEPTH_FIRST=1` (`AlphaMask3dPrepass`, then the G-buffer at EQUAL depth: measured not to
 //!   pay, [`depth_first`]);
-//! - every directional shadow cascade (`Shadow`): the depth with the cutout.
+//! - every directional shadow cascade (`Shadow`): the depth with the cutout — ONLY THE CASCADES WHOSE SLICE THE BATCH'S
+//!   SHADOW CAN REACH (T1b): a receiver at view depth `d` reads cascade `k` over `[(1 − overlap)·far_{k−1}, far_k]` (the
+//!   engine's own blend), so a batch whose depths, widened by its height over the sun's slope, miss that slice is not drawn
+//!   into it. MEASURED at the mixed beech stand 30 m over its ground (2026-11-27, the canopy law and the tiles; GPU,
+//!   unpaced): 127.8 → 67.6 ms, the wall frame 175 → 103 ms, the pictures the same (mean 0.87 levels, the capture's own
+//!   noise); `VD_TREE_SLICES=0` the control.
 //!
-//! So the trees are lit by the ground's deferred light. Under `VD_TREE_PASS=1` (`crate::try_trees`); the try's entities stay
-//! the default until the look and the cost are judged. MEASURED at the mixed beech stand 30 m over its ground (GPU, unpaced,
+//! So the trees are lit by the ground's deferred light. The trees' only drawing (`crate::try_trees`; T1c retired the try's
+//! entity a part). MEASURED at the mixed beech stand 30 m over its ground (GPU, unpaced,
 //! 2026-11-26): no trees 26 ms; the entities 75–78; this pass 81 (its view's trees ~14, its shadows ~41: the outer cascades hold
 //! every batch of the 400 m reach — 698 / 1 978 / 3 069 / 3 093 of 3 093). No forward path (`VD_DEFERRED=0` draws no trees
 //! through this pass).
@@ -24,7 +30,6 @@ use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::core_3d::CORE_3D_DEPTH_FORMAT;
 use bevy::core_pipeline::deferred::{
     AlphaMask3dDeferred, DEFERRED_LIGHTING_PASS_ID_FORMAT, DEFERRED_PREPASS_FORMAT,
-    Opaque3dDeferred,
 };
 use bevy::core_pipeline::prepass::{
     AlphaMask3dPrepass, DeferredPrepass, MOTION_VECTOR_PREPASS_FORMAT, MotionVectorPrepass,
@@ -64,9 +69,6 @@ use bevy::render::view::{ExtractedView, RetainedViewEntity};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 
-/// The switch: the trees through this pass (`1`), else the try's entities.
-pub(crate) const TREE_PASS_ENV: &str = "VD_TREE_PASS";
-
 /// ★ DEPTH FIRST (`VD_TREE_DEPTH_FIRST=1`): the foliage's cutout in the depth prepass, then the G-buffer at EQUAL depth. MEASURED
 /// at the mixed beech stand 30 m over the ground (2026-11-26): its prepass alone 77 ms of GPU against the entities' whole 68 ms
 /// — a second geometry pass does not pay for the foliage, so the default draws it ONCE, its discard in the G-buffer, as the
@@ -74,12 +76,6 @@ pub(crate) const TREE_PASS_ENV: &str = "VD_TREE_PASS";
 fn depth_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("VD_TREE_DEPTH_FIRST").is_ok_and(|v| v.trim() == "1"))
-}
-
-/// Whether the trees are drawn by this pass ([`TREE_PASS_ENV`]).
-pub(crate) fn on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var(TREE_PASS_ENV).is_ok_and(|v| v.trim() == "1"))
 }
 
 /// One tree of a batch: its foot in the batch's frame and its scale (`w`), its turn (a unit quaternion, x y z w).
@@ -113,6 +109,8 @@ pub(crate) struct TreeBatch {
     pub(crate) frame: u64,
     /// The batch's bound in its own frame (every tree's foot ± its mesh's reach at its scale): the views' culling.
     pub(crate) bounds: (Vec3, Vec3),
+    /// The ground's up at the batch in the view's axes (the sun's height there: how far its shadows reach).
+    pub(crate) up: Vec3,
 }
 
 /// The render world's copy of a batch.
@@ -129,6 +127,7 @@ pub(crate) struct ExtractedTreeBatch {
     facing: Quat,
     frame: u64,
     bounds: (Vec3, Vec3),
+    up: Vec3,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -153,6 +152,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             facing: batch.facing,
             frame: batch.frame,
             bounds: batch.bounds,
+            up: batch.up,
         })
     }
 }
@@ -385,7 +385,6 @@ impl Plugin for TreePassPlugin {
             .init_resource::<SpecializedMeshPipelines<TreePipeline>>()
             .init_resource::<TreeShared>()
             .add_render_command::<AlphaMask3dPrepass, DrawTree>()
-            .add_render_command::<Opaque3dDeferred, DrawTree>()
             .add_render_command::<AlphaMask3dDeferred, DrawTree>()
             .add_render_command::<Shadow, DrawTree>()
             .add_systems(
@@ -561,7 +560,6 @@ fn prepare_tree_batches(
 #[derive(bevy::ecs::system::SystemParam)]
 struct TreeDraws<'w> {
     depth_cutout: Res<'w, DrawFunctions<AlphaMask3dPrepass>>,
-    gbuffer_opaque: Res<'w, DrawFunctions<Opaque3dDeferred>>,
     gbuffer_cutout: Res<'w, DrawFunctions<AlphaMask3dDeferred>>,
     shadow: Res<'w, DrawFunctions<Shadow>>,
 }
@@ -570,7 +568,6 @@ struct TreeDraws<'w> {
 #[derive(bevy::ecs::system::SystemParam)]
 struct TreePhases<'w> {
     depth_cutout: ResMut<'w, ViewBinnedRenderPhases<AlphaMask3dPrepass>>,
-    gbuffer_opaque: ResMut<'w, ViewBinnedRenderPhases<Opaque3dDeferred>>,
     gbuffer_cutout: ResMut<'w, ViewBinnedRenderPhases<AlphaMask3dDeferred>>,
     shadow: ResMut<'w, ViewBinnedRenderPhases<Shadow>>,
 }
@@ -578,11 +575,18 @@ struct TreePhases<'w> {
 /// The queue's frames (a reading's pace).
 static TICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// A camera's view as the queue reads it: its view, whether it writes the G-buffer and the motion, its cascades' views.
+type TreeView = (
+    &'static ExtractedView,
+    Has<DeferredPrepass>,
+    Has<MotionVectorPrepass>,
+    Option<&'static bevy::pbr::ViewLightEntities>,
+);
+
 /// Which phase a batch stands in (for the queue's difference).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Slot {
     DepthCutout,
-    GbufferOpaque,
     GbufferCutout,
     Shadow,
 }
@@ -599,12 +603,9 @@ fn queue_trees(
     cache: Res<PipelineCache>,
     meshes: Res<RenderAssets<RenderMesh>>,
     batches: Query<(Entity, &MainEntity, &ExtractedTreeBatch), With<TreeBatchGpu>>,
-    views: Query<(
-        &ExtractedView,
-        Has<DeferredPrepass>,
-        Has<MotionVectorPrepass>,
-    )>,
-    lights: Query<(&LightEntity, &ExtractedView)>,
+    views: Query<TreeView>,
+    lights: Query<(Entity, &LightEntity, &ExtractedView)>,
+    suns: Query<&bevy::pbr::ExtractedDirectionalLight>,
     shared: Res<TreeShared>,
     draws: TreeDraws,
     mut phases: TreePhases,
@@ -615,7 +616,6 @@ fn queue_trees(
     };
     let depth_first = depth_first();
     let draw_depth_cutout = draws.depth_cutout.read().id::<DrawTree>();
-    let draw_gbuffer_opaque = draws.gbuffer_opaque.read().id::<DrawTree>();
     let draw_gbuffer_cutout = draws.gbuffer_cutout.read().id::<DrawTree>();
     let draw_shadow = draws.shadow.read().id::<DrawTree>();
     // Each view's frustum, once a frame.
@@ -628,7 +628,49 @@ fn queue_trees(
         ))
     };
     let view_frusta: Vec<_> = views.iter().map(|(v, ..)| frustum_of(v)).collect();
-    let light_frusta: Vec<_> = lights.iter().map(|(_, v)| frustum_of(v)).collect();
+    let light_frusta: Vec<_> = lights.iter().map(|(_, _, v)| frustum_of(v)).collect();
+    // ★ THE CASCADES' SLICES (T1b): each directional cascade's camera, the view depths its receivers read it over —
+    // `[(1 − overlap)·far_{k−1}, far_k]`, the engine's own blend — and the way to the sun. A batch is drawn into a cascade only
+    // where its depths, widened by its shadow's reach, meet that slice (MEASURED in T1a: the outer cascades drew every batch
+    // of the reach, ~41 of 81 ms).
+    let mut slices: std::collections::BTreeMap<Entity, (Mat4, f32, f32, Vec3)> =
+        std::collections::BTreeMap::new();
+    // (`VD_TREE_SLICES=0`: every cascade by its box alone, a measurement's control.)
+    let by_slice = !std::env::var("VD_TREE_SLICES").is_ok_and(|v| v.trim() == "0");
+    for (view, _, _, light_views) in views.iter().filter(|_| by_slice) {
+        let Some(light_views) = light_views else {
+            continue;
+        };
+        let view_from_world = view.world_from_view.to_matrix().inverse();
+        for &e in &light_views.lights {
+            let Ok((
+                _,
+                LightEntity::Directional {
+                    light_entity,
+                    cascade_index,
+                },
+                _,
+            )) = lights.get(e)
+            else {
+                continue;
+            };
+            let Ok(sun) = suns.get(*light_entity) else {
+                continue;
+            };
+            let config = &sun.cascade_shadow_config;
+            let Some(&far) = config.bounds.get(*cascade_index) else {
+                continue;
+            };
+            let near = cascade_index
+                .checked_sub(1)
+                .and_then(|k| config.bounds.get(k))
+                .map_or(0.0, |&b| (1.0 - config.overlap_proportion) * b);
+            slices.insert(
+                e,
+                (view_from_world, near, far, sun.transform.back().as_vec3()),
+            );
+        }
+    }
     let mut now: std::collections::HashSet<(RetainedViewEntity, Slot, MainEntity)> =
         std::collections::HashSet::with_capacity(placed.len());
     let slabs = MeshSlabs::default();
@@ -664,9 +706,9 @@ fn queue_trees(
             pipeline,
             draw_function,
             material_bind_group_index: None,
-            slabs: slabs.clone(),
+            slabs,
         };
-        for ((view, deferred, motion), frustum) in views.iter().zip(&view_frusta) {
+        for ((view, deferred, motion, _), frustum) in views.iter().zip(&view_frusta) {
             if !deferred || !frustum.intersects_obb(&aabb, &world_from_local, true, true) {
                 continue;
             }
@@ -707,28 +749,18 @@ fn queue_trees(
             let Some(gbuffer) = specialize(key(TreePassKind::GbufferDirect, motion, false)) else {
                 continue;
             };
-            let (slot, draw) = if batch.cutout {
-                (Slot::GbufferCutout, draw_gbuffer_cutout)
-            } else {
-                (Slot::GbufferOpaque, draw_gbuffer_opaque)
-            };
+            // ★ THE BARK IN THE ALPHA-MASK PHASE TOO (its pipeline has no discard): Bevy 0.20's deferred node draws the
+            // opaque phase only when it holds MESH items (`bevy_core_pipeline` `deferred/node.rs` 225–227: multidrawable,
+            // batchable, unbatchable — never non-mesh items alone), so a bark queued there was never drawn while its shadow
+            // was (FOUND 2026-11-27: the savanna's pines stood as crowns with no trunks since T1a).
+            let slot = Slot::GbufferCutout;
             now.insert((v, slot, *main));
             if placed.contains(&(v, slot, *main)) {
                 continue;
             }
-            if batch.cutout {
-                if let Some(p) = phases.gbuffer_cutout.get_mut(&v) {
-                    p.add(
-                        set(gbuffer, draw),
-                        bin.clone(),
-                        (entity, *main),
-                        InputUniformIndex::default(),
-                        BinnedRenderPhaseType::NonMesh,
-                    );
-                }
-            } else if let Some(p) = phases.gbuffer_opaque.get_mut(&v) {
+            if let Some(p) = phases.gbuffer_cutout.get_mut(&v) {
                 p.add(
-                    set(gbuffer, draw),
+                    set(gbuffer, draw_gbuffer_cutout),
                     bin.clone(),
                     (entity, *main),
                     InputUniformIndex::default(),
@@ -739,11 +771,47 @@ fn queue_trees(
         // A cascade keeps the casters between the star and its box: no near or far plane. (`VD_TREE_SHADOWS=0`: none, a
         // measurement's switch.)
         let shadows = !std::env::var("VD_TREE_SHADOWS").is_ok_and(|v| v.trim() == "0");
-        for ((light, view), frustum) in lights.iter().zip(&light_frusta).filter(|_| shadows) {
+        // The batch's corners in the view's axes and its height along the ground's up.
+        let corners: Vec<Vec3> = (0..8)
+            .map(|k| {
+                let (lo, hi) = batch.bounds;
+                world_from_local.transform_point3(Vec3::new(
+                    if k & 1 == 0 { lo.x } else { hi.x },
+                    if k & 2 == 0 { lo.y } else { hi.y },
+                    if k & 4 == 0 { lo.z } else { hi.z },
+                ))
+            })
+            .collect();
+        let height = corners
+            .iter()
+            .map(|c| (*c - batch.origin).dot(batch.up))
+            .fold(0.0f32, f32::max);
+        for ((light_view, light, view), frustum) in
+            lights.iter().zip(&light_frusta).filter(|_| shadows)
+        {
             if !matches!(light, LightEntity::Directional { .. })
                 || !frustum.intersects_obb(&aabb, &world_from_local, false, false)
             {
                 continue;
+            }
+            if let Some(&(view_from_world, near, far, to_sun)) = slices.get(&light_view) {
+                // The shadow's reach along the ground: the batch's height over the sun's slope (none culled under 3°).
+                let sine = to_sun.dot(batch.up);
+                let reach = if sine > 0.05 {
+                    height * (1.0 - sine * sine).sqrt() / sine
+                } else {
+                    f32::INFINITY
+                };
+                let (lo, hi) =
+                    corners
+                        .iter()
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), c| {
+                            let d = -view_from_world.transform_point3(*c).z;
+                            (lo.min(d), hi.max(d))
+                        });
+                if hi + reach < near || lo - reach > far {
+                    continue;
+                }
             }
             let v = view.retained_view_entity;
             let Some(shadow) = specialize(key(
@@ -763,7 +831,7 @@ fn queue_trees(
                         pipeline: shadow,
                         draw_function: draw_shadow,
                         material_bind_group_index: None,
-                        slabs: slabs.clone(),
+                        slabs,
                     },
                     ShadowBinKey {
                         asset_id: batch.mesh.untyped(),
@@ -779,7 +847,7 @@ fn queue_trees(
     let mut ticks = TICKS.load(std::sync::atomic::Ordering::Relaxed);
     ticks += 1;
     TICKS.store(ticks, std::sync::atomic::Ordering::Relaxed);
-    if ticks % 240 == 0 {
+    if ticks.is_multiple_of(240) {
         let mut per: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
         for (v, slot, _) in &now {
             *per.entry(format!("{slot:?}@{v:?}")).or_default() += 1;
@@ -800,11 +868,6 @@ fn queue_trees(
         match slot {
             Slot::DepthCutout => {
                 if let Some(p) = phases.depth_cutout.get_mut(&v) {
-                    p.remove(main);
-                }
-            }
-            Slot::GbufferOpaque => {
-                if let Some(p) = phases.gbuffer_opaque.get_mut(&v) {
                     p.remove(main);
                 }
             }

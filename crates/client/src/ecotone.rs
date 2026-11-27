@@ -309,7 +309,14 @@ struct Store {
     ranks: BTreeMap<TileKey, Arc<Rank>>,
     rank_order: VecDeque<TileKey>,
     thresholds: BTreeMap<TileKey, f32>,
+    /// The 16 m tiles' run-on planes (B297's cost: one build a tile, not one a job), each with the held mask of the 3 × 3
+    /// tiles its halo read (a neighbour arriving builds it again), held to [`KEPT_RUNON`].
+    runon: BTreeMap<(u8, TileKey), (u16, Plane)>,
+    runon_order: VecDeque<(u8, TileKey)>,
 }
+
+/// The run-on planes kept (a 16 m tile's plane is 512² cells, 1 MB).
+const KEPT_RUNON: usize = 64;
 
 /// The 16 m tiles' ranks kept (about 3 MB each).
 const KEPT_RANKS: usize = 32;
@@ -527,7 +534,7 @@ pub struct Field<'a> {
     /// The 16 m tiles' ranks this piece has read ([`Mode::Placed`]).
     ranks: BTreeMap<(i32, i32), Option<Arc<Rank>>>,
     /// The tiles' run-on planes ([`Mode::Canopy`]: each cell's multiple-flow upslope cells), by level and tile.
-    runon: BTreeMap<(u8, i32, i32), Option<Arc<Vec<f32>>>>,
+    runon: BTreeMap<(u8, i32, i32), Plane>,
     /// Each node's stand by the water ([`Field::water_stand`]).
     stands: BTreeMap<u32, Option<vd_terrain::forest::Stand>>,
     /// Each node's share of the years its air lets a tree stand, at the air rows read ([`Mode::Canopy`]).
@@ -535,13 +542,15 @@ pub struct Field<'a> {
     /// Each node's deepest root zone of the tree kinds its air allows, mm (B294).
     roots: BTreeMap<u32, f64>,
     /// The deep layer's share of the water by node, topsoil, water and air (B294: the cascade, cached).
-    phis: std::collections::HashMap<(u32, i64, i64, i64), f64>,
+    phis: BTreeMap<(u32, i64, i64, i64), f64>,
     /// Inside the canopy's own reading of a texel's other forms (no second canopy inside it).
     canopy_inner: bool,
     /// Cai's green and its limits by node, air and water (B297: read once a key, the texels' cost).
-    greens: std::collections::HashMap<(u32, i64, i64), (Gf, Gf, Gf)>,
+    greens: BTreeMap<(u32, i64, i64), (Gf, Gf, Gf)>,
     /// Each node's open ground's form (B297).
     opens: BTreeMap<u32, usize>,
+    /// Each node's climate input (B297's cost: a place built once a node, not once a sample).
+    nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
 }
 
 /// ★ THE CANOPY BY THE WATER ([`Mode::Canopy`]; B292–B293 bench).
@@ -560,12 +569,36 @@ impl Field<'_> {
             return p.clone();
         }
         let side = book.side() as i64;
+        let n = i64::from(book.edge_cells());
+        // The held mask of the 3 × 3 tiles the halo reads (a tile holds its level 0 whole or not at all).
+        let mut mask = 0u16;
+        for (k, (dx, dy)) in (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
+            .enumerate()
+        {
+            let (cx, cy) = (
+                (i64::from(tx) + dx) * side + side / 2,
+                (i64::from(ty) + dy) * side + side / 2,
+            );
+            if cx >= 0 && cy >= 0 && cx < n && cy < n && book.sample0(face, cx, cy).is_some() {
+                mask |= 1 << k;
+            }
+        }
+        let key = TileKey { face, tx, ty };
+        let kept = store()
+            .runon
+            .get(&(level, key))
+            .filter(|(m, _)| *m == mask)
+            .map(|(_, p)| p.clone());
+        if let Some(p) = kept {
+            self.runon.insert((level, tx, ty), p.clone());
+            return p;
+        }
         let w = side + 2 * RUNON_HALO;
         let (x0, y0) = (
             i64::from(tx) * side - RUNON_HALO,
             i64::from(ty) * side - RUNON_HALO,
         );
-        let n = i64::from(book.edge_cells());
         let mut h = Vec::with_capacity((w * w) as usize);
         let mut held = 0usize;
         for y in 0..w {
@@ -597,6 +630,20 @@ impl Field<'_> {
             }
             Arc::new(out)
         });
+        {
+            let mut s = store();
+            if s.runon
+                .insert((level, key), (mask, plane.clone()))
+                .is_none()
+            {
+                s.runon_order.push_back((level, key));
+            }
+            while s.runon_order.len() > KEPT_RUNON {
+                if let Some(old) = s.runon_order.pop_front() {
+                    s.runon.remove(&old);
+                }
+            }
+        }
         self.runon.insert((level, tx, ty), plane.clone());
         plane
     }
@@ -633,7 +680,10 @@ impl Field<'_> {
     /// The share of the years whose air at `t_k` lets a tree stand at node `node`'s place (any of BIOME1's tree types passing
     /// its temperature limits — its water aside — over the years' spread of the air, Huybers & Curry's σ, nine strata).
     fn cold_share(&mut self, node: u32, place: &Place, t_k: f64) -> f64 {
-        let key = (node, (t_k * 20.0).round() as i64);
+        // (The air in 0.25 K buckets, the law at the bucket's centre: B297's cost, one value a place.)
+        let tq = (t_k * 4.0).round() as i64;
+        let t_k = tq as f64 / 4.0;
+        let key = (node, tq);
         if let Some(v) = self.colds.get(&key) {
             return *v;
         }
@@ -805,7 +855,15 @@ impl Field<'_> {
             if w <= 0.0 {
                 continue;
             }
-            let (Some(input), Some((sea_air, _))) = (self.node_in(n), self.node_air(n)) else {
+            let input = match self.nodes_in.get(&n) {
+                Some(v) => v.clone(),
+                None => {
+                    let v = self.node_in(n).map(Arc::new);
+                    self.nodes_in.insert(n, v.clone());
+                    v
+                }
+            };
+            let (Some(input), Some((sea_air, _))) = (input, self.node_air(n)) else {
                 continue;
             };
             let t = sea_air - lapse * z;
@@ -889,11 +947,16 @@ impl Field<'_> {
         (w1, water): (f64, f64),
     ) -> (f64, f64) {
         let g = Gf::from_f64;
-        let gkey = (
-            node,
+        // Each cache's key a bucket, its value the law AT THE BUCKET'S CENTRE (the air 0.25 K, the water 5 % in its
+        // logarithm, the topsoil 2 mm): one value a place whatever reads it first.
+        let (tq, wq) = (
             (t_k * 4.0).round() as i64,
             (water.max(1.0).ln() * 20.0).round() as i64,
         );
+        let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp());
+        let w1q = (w1 / 2.0).round() as i64;
+        let w1 = w1q as f64 * 2.0;
+        let gkey = (node, tq, wq);
         let (green, wl, ll) = match self.greens.get(&gkey) {
             Some(v) => *v,
             None => {
@@ -906,12 +969,7 @@ impl Field<'_> {
         };
         let cold = self.cold_share(node, &input.place, t_k);
         let s_r = self.root_zone(node, input, t_k);
-        let key = (
-            node,
-            (w1 / 2.0).round() as i64,
-            (water.max(1.0).ln() * 20.0).round() as i64,
-            (t_k * 4.0).round() as i64,
-        );
+        let key = (node, w1q, wq, tq);
         let phi = match self.phis.get(&key) {
             Some(v) => *v,
             None => {
@@ -1010,10 +1068,11 @@ impl<'a> Field<'a> {
             stands: BTreeMap::new(),
             colds: BTreeMap::new(),
             roots: BTreeMap::new(),
-            phis: std::collections::HashMap::new(),
+            phis: BTreeMap::new(),
             canopy_inner: false,
-            greens: std::collections::HashMap::new(),
+            greens: BTreeMap::new(),
             opens: BTreeMap::new(),
+            nodes_in: BTreeMap::new(),
         })
     }
 

@@ -1198,6 +1198,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B297 (2026-11-27, "Adopt and commit"): WALTER'S TWO LAYERS THE DEFAULT for the plants, the floor and the trees' share
     (`vd_client::ecotone::canopy_on`, the rock's placing of B256 kept; `VD_CANOPY=0` the control), the seed shadows and the young
     trees round their parents the default (`VD_TREE_CLUMP=0`); one local commit; then T1's drawing.
+    ★ B298 (2026-11-27, "Roger that, please proceed" / "Commit, then T2"): THE TERRAIN'S RUNGS STAY; THE OBJECTS TAKE THREE BANDS
+    (the packs' meshes near by their own switch points, a density handover, the canopy term in the ground's rungs far); T1
+    (the tiles, the cascades' slices, the switch points, the bark's phase) committed; T2 NEXT (the handover and the canopy term).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -820,7 +820,10 @@ const SHADOW_BUCKET_BITS: i32 = 4;
 
 /// Seed-shadow centres by bucket: each its direction, its shadow's scale and its layer's density there (per m²).
 #[derive(Default)]
-struct Shadows(std::collections::BTreeMap<(u8, i32, i32), Vec<([Gf; 3], Gf, Gf)>>);
+struct Shadows(std::collections::BTreeMap<(u8, i32, i32), Vec<Shadow>>);
+
+/// One seed shadow's centre: its direction, its scale (m) and its layer's density there (per m²).
+type Shadow = ([Gf; 3], Gf, Gf);
 
 impl Shadows {
     fn add(&mut self, c: &crate::fine::points::Candidate, centre: ([Gf; 3], Gf, Gf)) {

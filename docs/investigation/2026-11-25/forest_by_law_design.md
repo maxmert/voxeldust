@@ -164,3 +164,28 @@ deferred lighting (the air, the sky light, the clouds' shadows, the haze) with n
   (§4.2); the trees placed per 16 m tile by `forest::trees_in` on the builders' threads, never round the eye alone.
 - **T1c — the try retires.** `try_trees.rs`' entities go; the depth-only cost of the cutouts measured (§4.6).
 Costs and pictures at each sub-slice; T2 (the canopy term and R-15's far fold) after T1's look.
+
+**T1b–T1c BUILT (2026-11-27; the mixed beech stand 30 m over its ground, GPU / wall frame, unpaced, the canopy law the default):**
+- THE TILES: the trees' level's cells in squares of 128 (~256 m), each tile's trees made ONCE on two worker threads by
+  `forest::trees_in` (its seed shadows' margins: every tile its neighbours' trees), kept while the 16 m and 128 m tiles held
+  round it stay the same (a fingerprint read every 60 frames), batched in the tile's own frame (the eye's move writes one
+  placement a tile; a tile regroups only when its trees change their level). The ground settled 350 → 165 s at the stand (the
+  placement off the main thread); the GPU frame unchanged (131 ms: the same 25 470 trees within the 400 m reach).
+- THE CASCADES' SLICES: a batch drawn into a shadow cascade only where its view depths, widened by its height over the sun's
+  slope, meet the depths whose receivers read that cascade (`[(1 − overlap)·far_{k−1}, far_k]`) — 127.8 → 67.6 ms GPU, 175 →
+  103 ms wall, the pictures the same (`VD_TREE_SLICES=0` the control).
+- THE PACK'S OWN SWITCH POINTS (§4.3): each prefab's LODGroup bound and screen heights (`lods.txt`, read from the four packs'
+  prefabs, the oaks' from their overrides), at the reference view's 45° field, the last mesh level past them (the crossed card
+  refused, V10) — 69.4 → 60.1 ms GPU at the stand, 45.1 → 41.0 on foot in the savanna; no gain from 132 m (every tree at its
+  last level either way). `VD_TREE_LOD_BIAS` a look's comparison.
+- THE FOOT: within the reach the ground is drawn at rungs 0–1 of the same 16 m field (rung 0 to ~470 m), so no foot morph is
+  owed; it returns with T2's handover.
+- T1c: the try's entity a part RETIRED; the pass is the trees' only drawing (`VD_TREE_PASS` gone).
+- ★ THE BARK WAS NEVER DRAWN BY THE PASS (FOUND 2026-11-27 at the savanna on foot: the pines stood as crowns with no trunks under
+  T1a and T1b alike, the entities' builds drew them whole; the trunks' shadows stood): Bevy 0.20's deferred node draws the
+  `Opaque3dDeferred` phase only when it holds MESH items (`bevy_core_pipeline` `deferred/node.rs` 225–227), never non-mesh
+  items alone, and nothing else in our frame is drawn there. The bark now joins `AlphaMask3dDeferred` (its pipeline without a
+  discard). Every pass reading above lacks the bark's G-buffer draw; T1a's fir look was judged from above, where the crowns
+  hide the trunks.
+- STILL HEAVY: 41–88 ms GPU with trees against ~25 without — ~25 000 trees within 400 m, most at their last mesh (0.5–2.6 k
+  triangles). The cure is T2's density handover to the canopy term (§4.3) and §4.5's near-only foliage shadows.

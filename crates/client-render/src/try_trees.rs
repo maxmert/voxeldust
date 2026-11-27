@@ -1,22 +1,22 @@
-//! ★ STEP 3b's TRY — THE OWNER'S FIRS PLACED BY THE FOREST LAW (rulings B284–B286; client-only, behind `VD_TREES`, off by
-//! default; nothing crosses, no host reads it). The look of T0's law before T1's drawing (the design
-//! `docs/investigation/2026-11-25/forest_by_law_design.md`).
+//! ★ STEP 3b's TREES — THE OWNER'S TREES PLACED BY THE FOREST LAW (rulings B284–B297; client-only, behind `VD_TREES`, off by
+//! default; nothing crosses, no host reads it), drawn by the trees' own batched pass (`crate::tree_pass`; T1, the design
+//! `docs/investigation/2026-11-25/forest_by_law_design.md` §9).
 //!
-//! `VD_TREES=<folder>`: the owner's NatureManufacture firs (the Mountain Trees pack, outside git) converted to glTF by Blender
-//! (`<variant>_lod<k>.gltf`: `fir_01_plant`, `fir_02_small`, `fir_03_medium`, `fir_06_forest`, `fir_08_dead_forest`; each the
-//! bark and needle primitives). Around the eye, the trees of `vd_terrain::forest::trees_in` — the hashed Matérn points at the
-//! 2 m rung, each kept with its stand's chance, its stand drawn among the four nodes round it, its size by the stand's
-//! old-growth curve, dead by the snags' share — each on the drawn ground (`vd_client::chunks::drawn_field_m` at rung 0),
-//! upright along the radial, turned by its own draw; drawn as the pack's variant nearest its height scaled to it exactly
-//! (B286 item 4; the dead as the dead fir), its level of detail by its distance ([`LOD_TO_M`]).
+//! `VD_TREES=<folder>`: the owner's NatureManufacture trees (outside git) converted to glTF by Blender (`<variant>_lod<k>.gltf`,
+//! each the bark and leaf or needle primitives; `lods.txt` each prefab's level switches). THE TILES (T1b): the trees' level's
+//! cells in squares of [`TREE_TILE_CELLS`], each tile's trees made ONCE on the trees' workers by `vd_terrain::forest::trees_in`
+//! — the hashed Matérn points at the 2 m rung, each kept with its stand's chance and its place's canopy share, clumped round
+//! its canopy parents, its size by the stand's old-growth curve, dead by the snags' share — each on the drawn ground
+//! (`vd_client::chunks::drawn_field_m` at rung 0: within the reach the ground is drawn at rungs 0–1 of the same 16 m field,
+//! so no foot morph is owed there), upright along the radial, turned by its own draw; drawn as the pack's variant nearest its
+//! height scaled to it exactly (B286 item 4; the dead as the dead fir or pine), its level of detail by the pack's own switch
+//! points ([`lod_of`]).
 //!
-//! The try's interims (T1 replaces them): the point's own ground share one on all land over the sea (the soil law's bare cells,
-//! the river's ground and the ecotone's 16 m cells owed), the engine's standard material and its entity per part (no instanced
-//! pass, no foot morph, no wind), no far fold past [`REACH_M`].
+//! Owed (T2–T4): the far handover to the canopy term past [`REACH_M`], the wind, the leaves' transmission.
 
 use bevy::prelude::{
-    AlphaMode, AssetServer, Assets, Commands, Component, Entity, Handle, Local, Mesh, Mesh3d,
-    MeshMaterial3d, Query, Res, ResMut, StandardMaterial, Transform, Vec3, With,
+    AlphaMode, AssetServer, Assets, Commands, Entity, Handle, Local, Mesh, Query, Res, ResMut,
+    StandardMaterial, Vec3,
 };
 use vd_core::glam::{DMat3, DQuat, DVec3};
 use vd_core::pose::RealmId;
@@ -35,14 +35,11 @@ pub(crate) fn trees_dir() -> Option<&'static str> {
 
 /// How far from the eye trees stand, metres.
 const REACH_M: f64 = 400.0;
-/// Each level of detail's outer distance, metres (the last reaches [`REACH_M`]).
+/// Each level of detail's outer distance, metres, for a variant whose pack gives no switch points (the last reaches
+/// [`REACH_M`]).
 const LOD_TO_M: [f64; 3] = [60.0, 150.0, 300.0];
 /// The eye's height over the body's radius under which trees are placed, metres.
 const EYE_OVER_RADIUS_M: f64 = 30_000.0;
-/// The frames between two placings while the eye stands (the climate record and the fine ground arrive after the first ones).
-const REPLACE_FRAMES: u64 = 240;
-/// The eye's move, metres, that places the trees again.
-const REPLACE_M: f64 = 25.0;
 /// ★ T1a: the batched pass's tile by the trees' level (metres in the batch's frame): a batch per tile so each view and each
 /// shadow cascade culls it — the near, finest trees in the smallest tiles (MEASURED at the mixed beech stand: 128 m tiles at
 /// every level cast 45 ms of shadows against the entities' ~20, each cascade drawing every tree of every tile it touched).
@@ -72,9 +69,8 @@ fn reach_m() -> f64 {
         .unwrap_or(REACH_M)
 }
 
-/// A placed tree's part.
-#[derive(Component)]
-pub(crate) struct TryTree;
+/// One drawn part of a variant's level: its mesh and its material.
+type Part = (Handle<Mesh>, Handle<StandardMaterial>);
 
 /// One of the pack's variants: its name, whether it is the dead fir, its levels' glTFs and parts, its own height (metres).
 struct Variant {
@@ -83,28 +79,51 @@ struct Variant {
     /// The law's kinds this variant draws (by its pack's name).
     kinds: Vec<forest::Species>,
     levels: Vec<Handle<bevy::gltf::Gltf>>,
-    parts: Vec<Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>)>>>,
+    parts: Vec<Option<Vec<Part>>>,
     height_m: Option<f64>,
+    /// ★ THE PACK'S OWN SWITCH POINTS (T1b; the design §4.3): its prefab's LODGroup bound (metres at the mesh's own scale) and
+    /// each level's screen-relative height (`lods.txt` beside the meshes); `None`: the try's distances ([`LOD_TO_M`]).
+    switch: Option<(f64, Vec<f64>)>,
 }
 
-/// The try's trees.
+/// ★ UNITY'S LOD BIAS on the pack's screen heights (`VD_TREE_LOD_BIAS`, a look's comparison; one as the pack authored them).
+fn lod_bias() -> f64 {
+    static B: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        std::env::var("VD_TREE_LOD_BIAS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|b: &f64| *b > 0.0)
+            .unwrap_or(1.0)
+    })
+}
+
+/// The folder's switch points (`lods.txt`: a line a variant — its name, its LODGroup bound in metres, its levels' screen
+/// heights, largest first).
+fn switches(dir: &str) -> std::collections::BTreeMap<String, (f64, Vec<f64>)> {
+    std::fs::read_to_string(format!("{dir}/lods.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split_whitespace();
+            let name = w.next()?.to_owned();
+            let size: f64 = w.next()?.parse().ok()?;
+            let heights: Vec<f64> = w.filter_map(|h| h.parse().ok()).collect();
+            (!heights.is_empty()).then_some((name, (size, heights)))
+        })
+        .collect()
+}
+
+/// The trees.
 #[derive(Default)]
 pub(crate) struct TreeState {
     variants: Vec<Variant>,
-    /// Where the trees were placed from: the realm and the eye in its frame.
-    anchor: Option<(RealmId, DVec3)>,
-    /// The placed parts: entity, foot, turn, scale.
-    placed: Vec<(Entity, DVec3, DQuat, f32)>,
-    /// ★ T1a (`crate::tree_pass`, `VD_TREE_PASS=1`): the batches' entities, their trees' feet relative to the anchor.
-    batches: Vec<Entity>,
-    /// Each node's stand, read once.
-    stands: std::collections::BTreeMap<u32, Option<Stand>>,
-    frames: u64,
-    print: u64,
+    /// ★ T1b: the trees' tiles, made on the workers and batched in their own frames.
+    tiled: Tiled,
 }
 
-/// ★ THE TREES (the try): load the variants, make their materials, place the law's trees round the eye on its realm's drawn
-/// ground, and carry every part with its realm's drawn centre and facing each frame.
+/// ★ THE TREES: load the variants, make their materials, ask the workers for the law's trees of the tiles round the eye, and
+/// batch and place each tile's trees in its own frame against the eye each frame.
 #[allow(clippy::too_many_arguments)] // a Bevy system: all params are injected resources/queries
 pub(crate) fn place_trees(
     terrain: Res<crate::terrain::Terrain>,
@@ -116,7 +135,6 @@ pub(crate) fn place_trees(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<TreeState>,
     mut commands: Commands,
-    mut placed_tf: Query<&mut Transform, With<TryTree>>,
     mut batches: Query<&mut crate::tree_pass::TreeBatch>,
 ) {
     let Some(dir) = trees_dir() else {
@@ -148,183 +166,20 @@ pub(crate) fn place_trees(
         return;
     };
     let eye = facing.inverse() * -centre;
-    state.frames += 1;
-    let moved = state
-        .anchor
-        .is_none_or(|(r, at)| r != realm || (at - eye).length() > REPLACE_M)
-        || state.frames.is_multiple_of(REPLACE_FRAMES);
-    if moved {
-        let (Some(body), Some(cache)) = (terrain.lane.body(realm), terrain.lane.artifact(realm))
-        else {
-            return;
-        };
-        let Some(words) = terrain.lane.parents().details().nodes().words(realm) else {
-            return;
-        };
-        if cache.wind().is_none() {
-            return;
-        }
-        let spots = law_trees(realm, &body, cache, words, eye, &mut state.stands);
-        let print = spots.iter().fold(spots.len() as u64, |h, (p, ..)| {
-            h.rotate_left(5)
-                ^ (p.x.round() as i64 as u64)
-                ^ (p.y.round() as i64 as u64).rotate_left(21)
-                ^ (p.z.round() as i64 as u64).rotate_left(42)
-        });
-        state.anchor = Some((realm, eye));
-        if print == state.print && !state.placed.is_empty() {
-            return;
-        }
-        state.print = print;
-        for (e, ..) in state.placed.drain(..) {
-            commands.entity(e).despawn();
-        }
-        for e in state.batches.drain(..) {
-            commands.entity(e).despawn();
-        }
-        let batched = crate::tree_pass::on();
-        // (128 m tile, variant, level, part) → its trees, the feet relative to the anchor (the eye where they were placed): a
-        // batch per tile so the views cull it.
-        let mut groups: std::collections::BTreeMap<
-            ([i32; 3], usize, usize, usize),
-            Vec<crate::tree_pass::TreeInstance>,
-        > = std::collections::BTreeMap::new();
-        let mut counts = vec![0usize; state.variants.len()];
-        for (pos, rot, distance, height, is_dead, species) in spots {
-            // The variant of the tree's own kind and life nearest its law height (none: a kind the packs lack, drawn as
-            // nothing — a named gap), scaled to it exactly.
-            let Some(k) = (0..state.variants.len())
-                .filter(|&k| {
-                    let v = &state.variants[k];
-                    v.dead == is_dead && v.kinds.contains(&species)
-                })
-                .min_by(|&a, &b| {
-                    let d = |k: usize| (state.variants[k].height_m.unwrap_or(1.0) - height).abs();
-                    d(a).total_cmp(&d(b))
-                })
-            else {
-                continue;
-            };
-            counts[k] += 1;
-            let v = &state.variants[k];
-            let scale = (height / v.height_m.unwrap_or(height)) as f32;
-            let last = v.parts.len() - 1;
-            let lod = forced_lod()
-                .unwrap_or_else(|| {
-                    LOD_TO_M
-                        .iter()
-                        .position(|&to| distance < to)
-                        .unwrap_or(LOD_TO_M.len())
-                })
-                .min(last);
-            if batched {
-                let foot = (pos - eye).as_vec3();
-                let turn = rot.as_quat();
-                for i in 0..v.parts[lod].as_ref().map_or(0, Vec::len) {
-                    let tile = (foot / TILE_M[lod.min(TILE_M.len() - 1)])
-                        .floor()
-                        .as_ivec3()
-                        .to_array();
-                    groups.entry((tile, k, lod, i)).or_default().push(
-                        crate::tree_pass::TreeInstance {
-                            foot_scale: [foot.x, foot.y, foot.z, scale],
-                            turn: [turn.x, turn.y, turn.z, turn.w],
-                        },
-                    );
-                }
-                continue;
-            }
-            for (mesh, material) in v.parts[lod].clone().unwrap_or_default() {
-                let e = commands
-                    .spawn((
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::IDENTITY,
-                        TryTree,
-                    ))
-                    .id();
-                state.placed.push((e, pos, rot, scale));
-            }
-        }
-        for ((_, k, lod, i), instances) in groups {
-            let Some((mesh, material)) = state.variants[k].parts[lod]
-                .as_ref()
-                .and_then(|p| p.get(i))
-                .cloned()
-            else {
-                continue;
-            };
-            let Some(m) = materials.get(&material) else {
-                continue;
-            };
-            let Some(base) = m.base_color_texture.clone() else {
-                continue;
-            };
-            let look = crate::tree_pass::TreeLook {
-                base,
-                normal: m.normal_map_texture.clone(),
-                orm: m.metallic_roughness_texture.clone(),
-                cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
-                double_sided: m.double_sided,
-            };
-            // The bound: every foot ± the mesh's reach from its origin at the tree's scale.
-            let reach = match meshes
-                .get(&mesh)
-                .and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION))
-            {
-                Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p
-                    .iter()
-                    .map(|v| Vec3::from(*v).length())
-                    .fold(0.0, f32::max),
-                _ => 40.0,
-            };
-            let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-            for t in &instances {
-                let f = Vec3::new(t.foot_scale[0], t.foot_scale[1], t.foot_scale[2]);
-                let r = reach * t.foot_scale[3];
-                lo = lo.min(f - Vec3::splat(r));
-                hi = hi.max(f + Vec3::splat(r));
-            }
-            let e = commands
-                .spawn(crate::tree_pass::TreeBatch {
-                    mesh,
-                    look,
-                    instances: instances.into(),
-                    origin: Vec3::ZERO,
-                    facing: bevy::math::Quat::IDENTITY,
-                    frame: state.print,
-                    bounds: (lo, hi),
-                })
-                .id();
-            state.batches.push(e);
-        }
-        tracing::info!(
-            batches = state.batches.len(),
-            parts = state.placed.len(),
-            per_variant = ?state.variants.iter().map(|v| v.name.as_str()).zip(counts).collect::<Vec<_>>(),
-            "STEP 3b's TRY: the law's trees placed"
-        );
-    }
-    // The batches' frame: the anchor against the eye this frame, the realm's facing.
-    if let Some((_, anchor)) = state.anchor {
-        let o = centre + facing * anchor;
-        for &e in &state.batches {
-            if let Ok(mut b) = batches.get_mut(e) {
-                b.origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
-                b.facing = facing.as_quat();
-            }
-        }
-    }
-    for &(e, pos, rot, scale) in &state.placed {
-        if let Ok(mut tf) = placed_tf.get_mut(e) {
-            let p = centre + facing * pos;
-            *tf = Transform {
-                translation: Vec3::new(p.x as f32, p.y as f32, p.z as f32),
-                rotation: (facing * rot).as_quat(),
-                scale: Vec3::splat(scale),
-            };
-        }
-    }
+    let (Some(body), Some(cache)) = (terrain.lane.body(realm), terrain.lane.artifact(realm)) else {
+        return;
+    };
+    let Some(words) = terrain.lane.parents().details().nodes().words(realm) else {
+        return;
+    };
+    tiled_trees(
+        (realm, body, cache, words),
+        (centre, facing, eye),
+        (&meshes, &materials),
+        &mut state,
+        &mut commands,
+        &mut batches,
+    );
 }
 
 /// ★ THE KINDS A PACK'S VARIANT DRAWS (B288; `forest_sources.md` §9 item 10): the Mountain Trees pack's firs draw spruce and fir
@@ -356,6 +211,7 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
         })
         .unwrap_or_default();
     names.sort();
+    let table = switches(dir);
     for name in names {
         let Some((variant, _)) = name.trim_end_matches(".gltf").rsplit_once("_lod") else {
             continue;
@@ -374,10 +230,16 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
                 levels: vec![handle],
                 parts: vec![None],
                 height_m: None,
+                switch: table.get(variant).cloned(),
             }),
         }
     }
-    tracing::info!(%dir, variants = state.variants.len(), "STEP 3b's TRY: the owner's firs placed by the forest law");
+    tracing::info!(
+        %dir,
+        variants = state.variants.len(),
+        switched = state.variants.iter().filter(|v| v.switch.is_some()).count(),
+        "STEP 3b's TRY: the owner's firs placed by the forest law"
+    );
 }
 
 /// Each level's parts once its glTF, mesh and materials are here; each variant's height from its first level's meshes.
@@ -460,39 +322,47 @@ fn make_parts(
     }
 }
 
-/// The law's trees round the eye `eye` (the body's frame): each one's foot, turn, distance from the eye, height (m), whether it
-/// stands dead and its kind.
-fn law_trees(
-    realm: vd_core::pose::RealmId,
-    body: &vd_terrain::BodyDefinition,
-    cache: &vd_client::artifact_book::ArtifactCache,
-    words: vd_terrain::substance::SubstanceWords,
-    eye: DVec3,
-    stands: &mut std::collections::BTreeMap<u32, Option<Stand>>,
-) -> Vec<(DVec3, DQuat, f64, f64, bool, forest::Species)> {
-    let Some(lattice) = body.macro_lattice() else {
-        return Vec::new();
-    };
-    let Some(plants) = cache
-        .wind()
-        .and_then(|w| vd_terrain::substance::CoverClimate::new(w, &words, cache.head.sea_m))
-    else {
-        return Vec::new();
-    };
-    let radius = body.radius_m();
+/// A placed tree: its foot (the body's frame), its turn, its height (m), whether it stands dead and its kind.
+pub(crate) type Spot = (DVec3, DQuat, f64, bool, forest::Species);
+
+/// The trees' level's cell `(face, i, j)` under the direction `d` and the level's cells along a face's edge.
+fn tree_cell(body: &vd_terrain::BodyDefinition, d: DVec3) -> (vd_seed::bend::Face, i32, i32, u32) {
     let n_l = body.ladder().cells_per_edge(forest::TREE_RUNG);
-    let Some(level) = vd_terrain::fine::points::Level::new(body.seed(), forest::TREE_LEVEL_ID, n_l)
-    else {
-        return Vec::new();
-    };
-    let d = eye.normalize();
+    let d = d.normalize();
     let face = vd_seed::bend::face_of(d.to_array());
     let (t, s) = vd_seed::bend::face_coords(face, d.to_array());
     let cell = |c: f64| ((vd_seed::bend::unbend(c) + 1.0) / 2.0 * f64::from(n_l)).floor() as i32;
-    let (ci, cj) = (cell(t), cell(s));
-    // A face's edge is a quarter circle: a cell R·(π/2)/n on a side (the search square was twice too small before).
-    let cell_m = radius * std::f64::consts::FRAC_PI_2 / f64::from(n_l);
-    let r = (reach_m() / cell_m).ceil() as i32;
+    (face, cell(t), cell(s), n_l)
+}
+
+/// A trees' level cell's side, metres (a face's edge is a quarter circle: R·(π/2)/n; the search square was twice too small
+/// before).
+fn tree_cell_m(body: &vd_terrain::BodyDefinition) -> f64 {
+    body.radius_m() * std::f64::consts::FRAC_PI_2
+        / f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG))
+}
+
+/// ★ THE LAW'S TREES OF A RECTANGLE of the trees' level (`face`, cells `i0..i1` × `j0..j1`; [`forest::trees_in`]), each on
+/// the drawn ground over the sea; `None` while the climate record or the canopy's field is not here yet (a tile asks again).
+pub(crate) fn rect_trees(
+    realm: vd_core::pose::RealmId,
+    (body, cache, words): (
+        &vd_terrain::BodyDefinition,
+        &vd_client::artifact_book::ArtifactCache,
+        vd_terrain::substance::SubstanceWords,
+    ),
+    face: vd_seed::bend::Face,
+    (i0, i1, j0, j1): (i32, i32, i32, i32),
+    stands: &mut std::collections::BTreeMap<u32, Option<Stand>>,
+    log: bool,
+) -> Option<Vec<Spot>> {
+    let lattice = body.macro_lattice()?;
+    let plants = cache
+        .wind()
+        .and_then(|w| vd_terrain::substance::CoverClimate::new(w, &words, cache.head.sea_m))?;
+    let radius = body.radius_m();
+    let n_l = body.ladder().cells_per_edge(forest::TREE_RUNG);
+    let level = vd_terrain::fine::points::Level::new(body.seed(), forest::TREE_LEVEL_ID, n_l)?;
     let tiles = cache.tiles();
     let ctx = vd_terrain::substance::Context {
         lattice: &lattice,
@@ -511,6 +381,9 @@ fn law_trees(
             .then(|| vd_client::ecotone::Field::new(body, cache, realm, &lattice, words))
             .flatten(),
     );
+    if vd_client::ecotone::draws_cells() && field.borrow().is_none() {
+        return None;
+    }
     let edge = if field.borrow().is_some() {
         forest::Edge::Cells
     } else {
@@ -579,14 +452,14 @@ fn law_trees(
     let trees = forest::trees_in(
         (&level, Gf::from_f64(radius)),
         face,
-        (ci - r, ci + r, cj - r, cj + r),
+        (i0, i1, j0, j1),
         &mut stands_at,
         (&mut local_at, edge),
         // ★ THE SEED SHADOWS AND THE YOUNG TREES ROUND THEIR PARENTS (B295–B296, the default with the canopy law;
         // `VD_TREE_CLUMP=0` a run's control): the trees gathered round their canopy parents, the mean kept.
         canopy && !std::env::var("VD_TREE_CLUMP").is_ok_and(|v| v.trim() == "0"),
     );
-    if canopy {
+    if canopy && log {
         let t = tally.borrow();
         let mut c = t.2.clone();
         c.sort_by(f64::total_cmp);
@@ -608,29 +481,524 @@ fn law_trees(
     }
     let sea = radius + f64::from(cache.head.sea_m);
     let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
-    trees
-        .iter()
-        .filter_map(|t| {
-            let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
-            let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
-            if ground <= sea {
-                return None;
+    Some(
+        trees
+            .iter()
+            .filter_map(|t| {
+                let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
+                let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
+                if ground <= sea {
+                    return None;
+                }
+                let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
+                let north = up.cross(east);
+                let angle = t.turn.to_f64() * std::f64::consts::TAU;
+                let x = east * angle.cos() + north * angle.sin();
+                let rot = DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up)));
+                Some((up * ground, rot, t.height_m.to_f64(), t.dead, t.species))
+            })
+            .collect(),
+    )
+}
+
+// ★ T1b — THE TREES' TILES (`docs/investigation/2026-11-25/forest_by_law_design.md` §9: "the trees placed per tile by
+// `forest::trees_in` on the builders' threads, never round the eye alone"). A tile is a square of the trees' level's cells;
+// its trees are made ONCE on the trees' workers (the law over the tile with its seed shadows' margins — every tile its
+// neighbours' trees, `forest::trees_in`), kept while the fine ground under it stays the same, and batched in the tile's own
+// frame (a tree's foot against the tile's anchor), so the eye's move writes one placement a tile a frame and regroups only
+// a near tile whose trees change their level of detail.
+
+/// A tile's side in the trees' level's cells (~256 m at 2 m cells: the seed shadows' margins read about twice its area).
+const TREE_TILE_CELLS: i32 = 128;
+/// The trees' worker threads.
+const TREE_WORKERS: usize = 2;
+/// The tiles asked of the workers at once (the nearest first).
+const TILES_IN_FLIGHT: usize = 4;
+/// The frames between two readings of the held tiles' inputs (a finer ground's arrival places a tile's trees again).
+const TILE_CHECK_FRAMES: u64 = 60;
+/// The frames before a tile whose inputs were not here is asked again.
+const TILE_RETRY_FRAMES: u64 = 120;
+/// The eye's move, metres, after which a tile's levels of detail are read again.
+const REGROUP_M: f64 = 4.0;
+
+/// A tile: its face and its index along the face's two axes.
+type TileId = (u8, i32, i32);
+
+/// A tile's trees asked of the workers.
+struct Job {
+    generation: u64,
+    realm: RealmId,
+    body: std::sync::Arc<vd_terrain::BodyDefinition>,
+    cache: std::sync::Arc<vd_client::artifact_book::ArtifactCache>,
+    words: vd_terrain::substance::SubstanceWords,
+    tile: TileId,
+    sig: u64,
+}
+
+/// A tile's trees made: the job's generation, the tile, the inputs' fingerprint it was made on, its trees (`None`: an input
+/// not here yet).
+type Made = (u64, TileId, u64, Option<Vec<Spot>>);
+
+/// The trees' workers: the asked tiles and the made ones.
+struct Workers {
+    jobs: std::sync::Mutex<std::collections::VecDeque<Job>>,
+    wake: std::sync::Condvar,
+    made: std::sync::Mutex<Vec<Made>>,
+}
+
+/// The workers, started at the first ask.
+fn workers() -> &'static Workers {
+    static W: std::sync::OnceLock<&'static Workers> = std::sync::OnceLock::new();
+    W.get_or_init(|| {
+        let w: &'static Workers = Box::leak(Box::new(Workers {
+            jobs: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            wake: std::sync::Condvar::new(),
+            made: std::sync::Mutex::new(Vec::new()),
+        }));
+        for k in 0..TREE_WORKERS {
+            let spawned = std::thread::Builder::new()
+                .name(format!("vd-trees-{k}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let mut q = w
+                                .jobs
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            loop {
+                                if let Some(j) = q.pop_front() {
+                                    break j;
+                                }
+                                q = w
+                                    .wake
+                                    .wait(q)
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            }
+                        };
+                        let (face, ti, tj) = job.tile;
+                        let trees = vd_seed::bend::Face::from_index(face).and_then(|f| {
+                            let (i0, j0) = (ti * TREE_TILE_CELLS, tj * TREE_TILE_CELLS);
+                            rect_trees(
+                                job.realm,
+                                (&job.body, &job.cache, job.words),
+                                f,
+                                (i0, i0 + TREE_TILE_CELLS, j0, j0 + TREE_TILE_CELLS),
+                                &mut std::collections::BTreeMap::new(),
+                                false,
+                            )
+                        });
+                        w.made
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push((job.generation, job.tile, job.sig, trees));
+                    }
+                });
+            if let Err(e) = spawned {
+                tracing::warn!(%e, "T1b: a trees' worker did not start");
             }
-            let pos = up * ground;
-            let distance = (pos - eye).length();
-            if distance > reach_m() {
-                return None;
+        }
+        w
+    })
+}
+
+/// ★ A TILE'S INPUTS' FINGERPRINT: the ground's digest, whether the climate record is here, and which 16 m and 128 m tiles are
+/// held round the tile's centre `d` (the 3 × 3 the run-on's halo and the drawn ground read) — a finer tile's arrival there
+/// changes it, and the tile's trees are made again.
+fn tile_sig(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
+    let mut h = cache.head.digest[0] ^ u64::from(cache.wind().is_some());
+    let d = d.normalize().to_array();
+    let face = vd_seed::bend::face_of(d);
+    let (t, s) = vd_seed::bend::face_coords(face, d);
+    for (k, book) in [cache.finer(), cache.fine()].into_iter().enumerate() {
+        let Some(book) = book else {
+            continue;
+        };
+        let n = i64::from(book.edge_cells());
+        let side = book.side() as i64;
+        let at = |c: f64| ((vd_seed::bend::unbend(c) + 1.0) / 2.0 * n as f64).floor() as i64;
+        let (tx, ty) = (at(t).div_euclid(side), at(s).div_euclid(side));
+        let mut b = 0;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (x, y) = ((tx + dx) * side + side / 2, (ty + dy) * side + side / 2);
+                if x >= 0 && y >= 0 && x < n && y < n && book.sample0(face, x, y).is_some() {
+                    h ^= 1 << (1 + b + 9 * k);
+                }
+                b += 1;
             }
-            let foot = eye.normalize() * ground;
-            if (pos - foot).length() < clear_m() {
-                return None;
+        }
+    }
+    h
+}
+
+/// One tile held: its trees, each one's drawn variant and scale, its anchor and frame, its trees' levels and its batches.
+struct TileState {
+    trees: Vec<Spot>,
+    drawn: Vec<Option<(usize, f32)>>,
+    sig: u64,
+    anchor: DVec3,
+    frame: u64,
+    /// Each tree's level of detail as last grouped (`u8::MAX`: not drawn).
+    lods: Vec<u8>,
+    grouped_at: Option<DVec3>,
+    batches: Vec<Entity>,
+}
+
+/// The trees' tiles of one realm.
+#[derive(Default)]
+pub(crate) struct Tiled {
+    realm: Option<RealmId>,
+    generation: u64,
+    tiles: std::collections::BTreeMap<TileId, TileState>,
+    /// The tiles asked and the fingerprint asked on.
+    asked: std::collections::BTreeMap<TileId, u64>,
+    /// The tiles whose inputs were not here, and the frame to ask again.
+    retry: std::collections::BTreeMap<TileId, u64>,
+    /// Each mesh's reach from its origin (the batches' bounds).
+    reach: std::collections::BTreeMap<bevy::asset::AssetId<Mesh>, f32>,
+    frames: u64,
+}
+
+/// The variant of a tree's kind and life nearest its law height, and its scale (`None`: a kind the packs lack — a named gap).
+fn variant_of(
+    variants: &[Variant],
+    height: f64,
+    dead: bool,
+    species: forest::Species,
+) -> Option<(usize, f32)> {
+    let k = (0..variants.len())
+        .filter(|&k| variants[k].dead == dead && variants[k].kinds.contains(&species))
+        .min_by(|&a, &b| {
+            let d = |k: usize| (variants[k].height_m.unwrap_or(1.0) - height).abs();
+            d(a).total_cmp(&d(b))
+        })?;
+    Some((k, (height / variants[k].height_m.unwrap_or(height)) as f32))
+}
+
+/// A tree's level of detail by its distance from the eye (`u8::MAX`: past the reach, or in the capture's clearing): by its
+/// variant's own switch points where the pack gives them — the first level whose screen height the tree's still meets,
+/// `size · scale · bias / (2·d·tan(fov/2))` at the reference view's field — the last mesh level past them (the pack's
+/// crossed card refused, V10: the far handover is T2's); else by the try's distances.
+fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, scale: f32) -> u8 {
+    let levels = variant.parts.len();
+    let distance = (pos - eye).length();
+    if distance > reach_m() || (pos - eye.normalize() * pos.length()).length() < clear_m() {
+        return u8::MAX;
+    }
+    let lod = forced_lod().unwrap_or_else(|| match &variant.switch {
+        Some((size, heights)) => {
+            let tan = (vd_core::geometry::REFERENCE_VIEW_FOV_Y_RAD * 0.5).tan();
+            let h = size * f64::from(scale) * lod_bias() / (2.0 * distance.max(0.1) * tan);
+            heights
+                .iter()
+                .position(|&t| h >= t)
+                .unwrap_or(heights.len())
+        }
+        None => LOD_TO_M
+            .iter()
+            .position(|&to| distance < to)
+            .unwrap_or(LOD_TO_M.len()),
+    });
+    lod.min(levels.saturating_sub(1)) as u8
+}
+
+/// ★ THE TILED TREES (T1b): ask the workers for the tiles round the eye, take what they made, regroup the tiles whose trees
+/// changed their level, place every tile's frame against the eye.
+fn tiled_trees(
+    (realm, body, cache, words): (
+        RealmId,
+        &std::sync::Arc<vd_terrain::BodyDefinition>,
+        &std::sync::Arc<vd_client::artifact_book::ArtifactCache>,
+        vd_terrain::substance::SubstanceWords,
+    ),
+    (centre, facing, eye): (DVec3, DQuat, DVec3),
+    (meshes, materials): (&Assets<Mesh>, &Assets<StandardMaterial>),
+    state: &mut TreeState,
+    commands: &mut Commands,
+    batches: &mut Query<&mut crate::tree_pass::TreeBatch>,
+) {
+    let w = workers();
+    let TreeState {
+        variants, tiled, ..
+    } = state;
+    if tiled.realm != Some(realm) {
+        for (_, t) in std::mem::take(&mut tiled.tiles) {
+            for e in t.batches {
+                commands.entity(e).despawn();
             }
-            let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
-            let north = up.cross(east);
-            let angle = t.turn.to_f64() * std::f64::consts::TAU;
-            let x = east * angle.cos() + north * angle.sin();
-            let rot = DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up)));
-            Some((pos, rot, distance, t.height_m.to_f64(), t.dead, t.species))
-        })
-        .collect()
+        }
+        tiled.asked.clear();
+        tiled.retry.clear();
+        tiled.realm = Some(realm);
+        tiled.generation += 1;
+        w.jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+    tiled.frames += 1;
+    let generation = tiled.generation;
+    // The tiles round the eye within the reach, nearest first.
+    let (face, ci, cj, n_l) = tree_cell(body, eye);
+    let cell_m = tree_cell_m(body);
+    let r = (reach_m() / cell_m).ceil() as i32;
+    let fi = face.index();
+    let mut wanted: Vec<(f64, TileId)> = Vec::new();
+    for tj in (cj - r).div_euclid(TREE_TILE_CELLS)..=(cj + r).div_euclid(TREE_TILE_CELLS) {
+        for ti in (ci - r).div_euclid(TREE_TILE_CELLS)..=(ci + r).div_euclid(TREE_TILE_CELLS) {
+            let (i0, j0) = (ti * TREE_TILE_CELLS, tj * TREE_TILE_CELLS);
+            let dx = (i0 - ci).max(ci - (i0 + TREE_TILE_CELLS)).max(0);
+            let dy = (j0 - cj).max(cj - (j0 + TREE_TILE_CELLS)).max(0);
+            let near = f64::from(dx).hypot(f64::from(dy)) * cell_m;
+            if near <= reach_m() {
+                wanted.push((near, (fi, ti, tj)));
+            }
+        }
+    }
+    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let keep: std::collections::BTreeSet<TileId> = wanted.iter().map(|w| w.1).collect();
+    // A tile's centre direction (its fingerprint's place).
+    let centre_dir = |(_, ti, tj): TileId| {
+        let at = |k: i32| {
+            (f64::from(k * TREE_TILE_CELLS) + f64::from(TREE_TILE_CELLS) / 2.0) / f64::from(n_l)
+                * 2.0
+                - 1.0
+        };
+        DVec3::from_array(vd_seed::bend::direction(face, at(ti), at(tj)))
+    };
+    // What the workers made.
+    let made: Vec<Made> = std::mem::take(
+        &mut *w
+            .made
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for (g, tile, sig, trees) in made {
+        if g != generation || tiled.asked.get(&tile) != Some(&sig) {
+            continue;
+        }
+        tiled.asked.remove(&tile);
+        let Some(trees) = trees else {
+            tiled.retry.insert(tile, tiled.frames + TILE_RETRY_FRAMES);
+            continue;
+        };
+        if !keep.contains(&tile) {
+            continue;
+        }
+        let drawn = trees
+            .iter()
+            .map(|&(_, _, h, dead, species)| variant_of(variants, h, dead, species))
+            .collect();
+        let anchor = trees.first().map_or(DVec3::ZERO, |t| t.0);
+        let frame = (generation << 48)
+            ^ (u64::from(tile.0) << 40)
+            ^ ((tile.1 as u32 as u64) << 20)
+            ^ (tile.2 as u32 as u64 & 0xF_FFFF);
+        let old = tiled.tiles.insert(
+            tile,
+            TileState {
+                lods: Vec::new(),
+                trees,
+                drawn,
+                sig,
+                anchor,
+                frame,
+                grouped_at: None,
+                batches: Vec::new(),
+            },
+        );
+        // The old batches stay until the new ones are made below (no frame without the tile's trees).
+        if let (Some(old), Some(new)) = (old, tiled.tiles.get_mut(&tile)) {
+            new.batches = old.batches;
+        }
+    }
+    // Ask for the missing tiles, and again for a held tile whose inputs changed (read every [`TILE_CHECK_FRAMES`]).
+    let check = tiled.frames.is_multiple_of(TILE_CHECK_FRAMES);
+    let mut in_flight = tiled.asked.len();
+    for &(_, tile) in &wanted {
+        if in_flight >= TILES_IN_FLIGHT {
+            break;
+        }
+        if tiled.asked.contains_key(&tile)
+            || tiled.retry.get(&tile).is_some_and(|&at| at > tiled.frames)
+        {
+            continue;
+        }
+        let held = tiled.tiles.get(&tile).map(|t| t.sig);
+        if held.is_some() && !check {
+            continue;
+        }
+        let sig = tile_sig(cache, centre_dir(tile));
+        if held == Some(sig) {
+            continue;
+        }
+        tiled.retry.remove(&tile);
+        tiled.asked.insert(tile, sig);
+        in_flight += 1;
+        w.jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(Job {
+                generation,
+                realm,
+                body: std::sync::Arc::clone(body),
+                cache: std::sync::Arc::clone(cache),
+                words,
+                tile,
+                sig,
+            });
+        w.wake.notify_one();
+    }
+    // Tiles past the reach leave.
+    let gone: Vec<TileId> = tiled
+        .tiles
+        .keys()
+        .filter(|t| !keep.contains(t))
+        .copied()
+        .collect();
+    for t in gone {
+        if let Some(t) = tiled.tiles.remove(&t) {
+            for e in t.batches {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    // Regroup a tile made anew, or one whose trees changed their level since the eye's last read of it.
+    let Tiled { tiles, reach, .. } = tiled;
+    for tile in tiles.values_mut() {
+        if tile
+            .grouped_at
+            .is_some_and(|at| (at - eye).length() < REGROUP_M)
+        {
+            continue;
+        }
+        let lods: Vec<u8> = tile
+            .trees
+            .iter()
+            .zip(&tile.drawn)
+            .map(|(t, d)| match d {
+                Some((k, scale)) => lod_of(t.0, eye, &variants[*k], *scale),
+                None => u8::MAX,
+            })
+            .collect();
+        let fresh = tile.grouped_at.is_none();
+        tile.grouped_at = Some(eye);
+        if !fresh && lods == tile.lods {
+            continue;
+        }
+        tile.lods = lods;
+        for e in tile.batches.drain(..) {
+            commands.entity(e).despawn();
+        }
+        // (sub-tile, variant, level, part) → its trees, the feet against the tile's anchor.
+        let mut groups: std::collections::BTreeMap<
+            ([i32; 3], usize, usize, usize),
+            Vec<crate::tree_pass::TreeInstance>,
+        > = std::collections::BTreeMap::new();
+        for ((t, d), &lod) in tile.trees.iter().zip(&tile.drawn).zip(&tile.lods) {
+            let (Some((k, scale)), true) = (d, lod != u8::MAX) else {
+                continue;
+            };
+            let lod = usize::from(lod);
+            let foot = (t.0 - tile.anchor).as_vec3();
+            let turn = t.1.as_quat();
+            let sub = (foot / TILE_M[lod.min(TILE_M.len() - 1)])
+                .floor()
+                .as_ivec3()
+                .to_array();
+            for i in 0..variants[*k].parts[lod].as_ref().map_or(0, Vec::len) {
+                groups
+                    .entry((sub, *k, lod, i))
+                    .or_default()
+                    .push(crate::tree_pass::TreeInstance {
+                        foot_scale: [foot.x, foot.y, foot.z, *scale],
+                        turn: [turn.x, turn.y, turn.z, turn.w],
+                    });
+            }
+        }
+        for ((_, k, lod, i), instances) in groups {
+            let Some((mesh, material)) = variants[k].parts[lod]
+                .as_ref()
+                .and_then(|p| p.get(i))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(m) = materials.get(&material) else {
+                continue;
+            };
+            let Some(base) = m.base_color_texture.clone() else {
+                continue;
+            };
+            let look = crate::tree_pass::TreeLook {
+                base,
+                normal: m.normal_map_texture.clone(),
+                orm: m.metallic_roughness_texture.clone(),
+                cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
+                double_sided: m.double_sided,
+            };
+            // The bound: every foot ± the mesh's reach from its origin at the tree's scale.
+            let r = *reach.entry(mesh.id()).or_insert_with(|| {
+                match meshes
+                    .get(&mesh)
+                    .and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION))
+                {
+                    Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) => p
+                        .iter()
+                        .map(|v| Vec3::from(*v).length())
+                        .fold(0.0, f32::max),
+                    _ => 40.0,
+                }
+            });
+            let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+            for t in &instances {
+                let f = Vec3::new(t.foot_scale[0], t.foot_scale[1], t.foot_scale[2]);
+                let reach = r * t.foot_scale[3];
+                lo = lo.min(f - Vec3::splat(reach));
+                hi = hi.max(f + Vec3::splat(reach));
+            }
+            let o = centre + facing * tile.anchor;
+            let e = commands
+                .spawn(crate::tree_pass::TreeBatch {
+                    mesh,
+                    look,
+                    instances: instances.into(),
+                    origin: Vec3::new(o.x as f32, o.y as f32, o.z as f32),
+                    facing: facing.as_quat(),
+                    frame: tile.frame,
+                    bounds: (lo, hi),
+                    up: (facing * tile.anchor.normalize()).as_vec3(),
+                })
+                .id();
+            tile.batches.push(e);
+        }
+    }
+    // Every tile's frame against the eye this frame.
+    for tile in tiles.values() {
+        let o = centre + facing * tile.anchor;
+        let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
+        let up = (facing * tile.anchor.normalize()).as_vec3();
+        for &e in &tile.batches {
+            if let Ok(mut b) = batches.get_mut(e) {
+                b.origin = origin;
+                b.facing = facing.as_quat();
+                b.up = up;
+            }
+        }
+    }
+    if tiled.frames.is_multiple_of(240) {
+        tracing::info!(
+            tiles = tiled.tiles.len(),
+            wanted = wanted.len(),
+            asked = tiled.asked.len(),
+            trees = tiled.tiles.values().map(|t| t.trees.len()).sum::<usize>(),
+            drawn = tiled
+                .tiles
+                .values()
+                .map(|t| t.lods.iter().filter(|&&l| l != u8::MAX).count())
+                .sum::<usize>(),
+            batches = tiled.tiles.values().map(|t| t.batches.len()).sum::<usize>(),
+            "T1b: the trees' tiles"
+        );
+    }
 }
