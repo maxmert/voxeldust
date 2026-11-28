@@ -1214,6 +1214,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     leaves"): THE FOREST FROM ORBIT BY ITS LAWS (olive measured: the sunlit litter in the gaps and the crowns' red); THE FAR RING
     SEAMLESS BY THE PIXEL (its levels, the clumps faded by the pixel's short side, 7–8 km by distance); THE MEASURED LEAVES (broad
     leaves by PROSPECT-5 at ANGERS' mean, conifers by measured Norway spruce needles, transmittance by band; amends B220 for them).
+    ★ B303 (2026-11-28, "Keep it, cure seams next"): THE LIGHT PASS APPLIES THE SURFACE'S OWN SUNLIT SHARE WITHOUT THE SHADOW MAPS
+    (the far forest lit by its own law from high up; the term's colour by its parts' light); NEXT the far ring's fill edge and the
+    pink node blocks (the canopy word nought), then the remaining olive.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

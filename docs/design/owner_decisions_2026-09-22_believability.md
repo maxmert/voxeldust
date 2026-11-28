@@ -5700,3 +5700,15 @@ read ~0.75 in Rec.709 (0.5–0.6 is MODIS's narrow bands). From 15 km the far ri
    with its transmittance BY BAND (amends B220's USGS splib07a means for these two life forms; the conifers' mean held glaucous
    blue spruce); the crowns, the leaf textures and the impostors baked again; renders before and after.
 
+## B303 — THE FAR FOREST LIT BY ITS OWN LAW; THE SEAMS IT SHOWS CURED NEXT (2026-11-28)
+
+The floor under the trunks (B302's next by law) found the light pass dropping the surface's own sunlit share whenever the sun's
+shadow maps are off (the eye past the shadows' reach: 15 km, orbit) — the far forest drew fully sunlit, ~2.7× too bright, and
+the canopy term's light popped in at the shadows' reach. Cured in the vendored light pass (the factor applies whether or not the
+maps are on) with the term's colour by its parts' light; the near views unchanged, the far forest darker (Earth's canopies'
+reflectance), the air's blue ruling it from high up. The owner: **"Keep it, cure seams next (Recommended)"** —
+1. THE CURE STAYS (the law, and no pop at the shadows' reach).
+2. NEXT THE TWO SEAMS IT SHOWS: the straight edge while the far ring fills (the very trees' cover under the law's share) and the
+   pink 8 km blocks (the canopy word nought in node squares); then the remaining olive (the litter's brightness between the
+   crowns, the bark in the crowns, the air's strength from high up).
+

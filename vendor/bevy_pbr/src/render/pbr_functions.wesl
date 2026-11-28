@@ -597,11 +597,15 @@ fn apply_pbr_lighting(
         @else   // LIGHTMAP
         let enable_diffuse = true;
 
-        var shadow: f32 = 1.0;
+        // VOXELDUST PATCH (the surface's own sunlit share, ruling B302): `directional_shadow_factor` is the share of the star's
+        // direct light the surface itself lets through (the ground's parallax self-shadow, B187; the far forest's canopy term,
+        // its crowns' and floor's sunlit shares) — no shadow map's word — so it applies whether or not the shadow maps are on
+        // (MEASURED 2026-11-28: with the eye past the shadows' reach the maps are off and the far forest drew fully sunlit; one
+        // for every other surface).
+        var shadow: f32 = in.directional_shadow_factor;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
-            shadow = shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
-            shadow *= in.directional_shadow_factor;
+            shadow *= shadows::fetch_directional_shadow(i, in.world_position, in.world_normal, view_z, in.frag_coord.xy);
         }
 
         @if(CONTACT_SHADOWS && DEPTH_PREPASS)

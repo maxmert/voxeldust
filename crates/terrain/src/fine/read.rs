@@ -610,6 +610,16 @@ impl FineBook {
         self.sample(face, 0, x, y).ok()
     }
 
+    /// ★ A LEVEL'S SAMPLE (B303: the plants' law reads the far copies where no finest level is held): the level-`k` sample
+    /// `(x, y)` of `face`'s chart in quarter metres over the sea; `None` where no held tile holds that level there.
+    #[must_use]
+    pub fn sample_at(&self, face: Face, k: u32, x: i64, y: i64) -> Option<i32> {
+        if k > self.geom.ts {
+            return None;
+        }
+        self.sample(face, k, x, y).ok()
+    }
+
     /// ★ THE FINEST LEVEL'S WATER (the beach lines: a beach begins at the sea's own cells): the level-0 sample `(x, y)` of
     /// `face`'s chart's water level in quarter metres over the sea ([`super::stitch::MISSING`] where no water holds it
     /// whole); `None` where the tile that holds it does not hold level 0 or its water.
@@ -645,7 +655,10 @@ impl FineBook {
         let (key, index) = self.locate(face, k, x, y);
         self.tiles
             .get(&key)
-            .and_then(|h| k.checked_sub(h.lo).map(|at| h.levels[at as usize][index]))
+            .and_then(|h| {
+                let level = h.levels.get(k.checked_sub(h.lo)? as usize)?;
+                level.get(index).copied()
+            })
             .ok_or(key)
     }
 

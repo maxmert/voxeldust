@@ -5669,4 +5669,36 @@ of gaps seen sunlit). NEXT BY LAW: the seen floor's sunlit share by the crowns' 
 shadowing — a crown 15–20 m up throws its shadow h·tan θs aside, so under a 30° sun most seen gaps lie in shade; the term's hot
 spot reads the crowns as reaching the ground). ALSO SEEN: pink straight-edged blocks on the far rungs from 400 km with the canopy
 term off too — a ground-material defect of the far fold, registered.
+B302 next by law (2026-11-28, "Go"): THE FLOOR UNDER THE TRUNKS — the canopy term's floor joint gap through the trunks' free
+height (Kuusk's shared path from `b = top/crown − 1` crown depths under the crowns, `layer_floor`; the stand's trunk space rides
+the canopy word's fourth byte, `vd_client::ecotone::trunk_space`); typical stands 18.4 m / 9.9 m → b ≈ 0.86 (the census).
+MEASURED BY PROBES (the check paint, temporary probes since removed): the byte reached the term and the term's direct share fell
+(the seen floor's sky 72 against 99), yet THE PICTURE DID NOT MOVE — FOUND: THE LIGHT PASS APPLIED THE SURFACE'S OWN SUNLIT SHARE
+(`directional_shadow_factor`) ONLY INSIDE ITS SHADOW-MAP BRANCH, and the sun's maps are off once the eye is past the shadows'
+reach (15 km, orbit): from high up the far forest drew fully sunlit whatever its law said, and the term's light popped in at the
+shadows' reach. CURED (`vendor/bevy_pbr`, PATCH.md: the factor applies whether or not the maps are on; one for every other
+surface) together with THE TERM'S COLOUR BY ITS PARTS' LIGHT (`as_gbuffer`: the pixel's colour its parts' under the star at the
+mixture's luminance — a floor in shade adds little of its litter). PAIRS at one hour (`pairs_nadir/lightpass_pairs.jpg`): 150 m,
+400 m, 1 km UNCHANGED (the maps on there); 15 km 99/104/105 → 67/80/98 (R/G 0.89 → 0.70), its own colour without the air 0.120/
+0.124/0.061 → 0.044/0.046/0.022 linear (R/G 0.97 → 0.95), 400 km 88/94/100 → 66/76/95 (R/G 0.87 → 0.74) — the far forest ~2.7×
+darker (its effective green reflectance ~0.07, Earth's canopies' reading), so from high up the air's blue rules it; its own hue
+still olive (the sunlit litter three times the crowns' brightness carries ~a quarter of its direct light; the beech crowns' bark).
+FOUND ON THE WAY: (1) a STRAIGHT EDGE while the far ring fills — the very trees' cover (~0.80, clumped crowns overlap) under the
+law's share (0.84, crowns at random) shows now the light counts: the two must agree in mean (a law for the clumped cover);
+(2) THE PINK 8 km BLOCKS are places where the canopy word is nought in node squares (the check paint), a canopy-word defect.
+B303 (2026-11-28, "Keep it, cure seams next"): THE SEAMS THE LIGHT SHOWED, measured by probes (the check paint; a probe of the
+material words, since removed). (1) THE STRAIGHT EDGE FROM 15 km WAS THE TERM'S NADIR LINE, not the ring's fill: the seen crowns'
+lean toward the eye's side took the side's UNIT vector, which flips across the nadir — now the side's length is the view's sine
+(the lean's mean nought straight down); the line gone, the hot spot's smooth gradient across the view stays (the canopy's own).
+(2) THE TERM'S FOLD OF THE VERY TREES (`try_trees::far_fold`): the held far tiles' mean cover over the law's mean share on their
+points (the law's share rides each far raster's blue byte) multiplies the law's share wherever no far texel is held — a tile
+landing changes only the texture, the ring's edge and the near crowns agree in mean. (3) A WATER NODE'S LAND: a lake or sea node's
+row refused every plant though the finer levels draw most of it as land — its land neighbours' mean rain and demand now
+(`ecotone::Field::node_in`), and no plant on the water the fine books hold (each place's DRY SHARE from the wet marks,
+`dry_share`). (4) THE PLANTS ON THE FAR COPIES: where no finest level is held the plants read the books' finest held coarser
+level (`coarse_height`, `FineBook::sample_at`; the book's level read now bounded — an unheld level answers none). (5) THE PINK
+8 km BLOCKS MEASURED: lawful bare ground — dry high plateaus at 3.1–3.6 km (rain 750–1 250 mm, demand 1.3–1.7 × rain), the
+plants' law grows nothing there — their staircase outline the 8 km world's level plateau (its margin on the node grid), kept by
+the solved ground at that scale: a terrain shape's matter (the macro world's plateau margins), not the forest's, registered.
+PAIRS (`pairs_nadir/seams_pairs.jpg`): the near views unchanged; 15 km R/G 0.70 → 0.71, 400 km 0.735 → 0.718.
 

@@ -145,13 +145,70 @@ pub fn floor_on() -> bool {
 /// A node's life-form shares of its plants (each form's expected green share of the ground).
 pub type Forms = [f64; KINDS];
 /// The shares a texel carries: each life form's living plants, then the forest floor's broad-leaf litter, needle litter and
-/// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`].
-pub const KINDS: usize = LIFE_FORMS + 4;
+/// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`], then [`TRUNK_SPACE`].
+pub const KINDS: usize = LIFE_FORMS + 5;
 
 /// ★ THE FOREST'S CHANCE (B291, the trees' edge): the share of the outcomes — the years' spread over the air and the rain — in
 /// which the cell is a forest (BIOME1's conifer or broad-leaved form), whatever its green share; the trees stand on it
 /// ([`Field::forest_at`]) so their edge is the ground's own, the floor's and the trees' one field. Read by no texel.
 pub const FOREST_CHANCE: usize = LIFE_FORMS + 3;
+
+/// ★ THE STAND'S TRUNK SPACE (B302, the forest from orbit) in the canopy mode's slot beside the species group: [`trunk_space`].
+pub const TRUNK_SPACE: usize = LIFE_FORMS + 4;
+
+/// ★ A STAND'S TRUNK SPACE OVER ITS CROWNS' DEPTH (B302): its canopy tree drawn as the pattern draws a crown — a sphere of its
+/// law diameter under its top (`vd_client_render::try_trees::crown_raster`) — so the floor stands `top/crown − 1` crown depths
+/// under the crowns; the canopy term's floor reads its joint gap through that height (the view's and the star's paths part
+/// over it). E.g. a 25 m beech with a 9 m crown: 1.8.
+#[must_use]
+pub fn trunk_space(stand: &vd_terrain::forest::Stand) -> f64 {
+    (stand.top_m.to_f64() / stand.crown_m.to_f64().max(0.5) - 1.0).max(0.0)
+}
+
+/// ★ A PLACE'S HEIGHT ON A BOOK'S FINEST HELD COARSER LEVEL (B303): at `(u, v)` in level-0 samples, the four samples of the
+/// first level `k` (one to eight) held round it, read between them (a level-`k` sample the mean of `2^k` level-0 samples a side,
+/// its centre `(i + ½)·2^k`); metres over the sea, `None` where no level holds them.
+fn coarse_height(book: &FineBook, face: Face, u: f64, v: f64) -> Option<f64> {
+    (1u32..=8).find_map(|k| {
+        let span = f64::from(1u32 << k);
+        let (fx, fy) = (u / span - 0.5, v / span - 0.5);
+        let (x, y) = (fx.floor() as i64, fy.floor() as i64);
+        let (ax, ay) = (fx - fx.floor(), fy - fy.floor());
+        let mut z = 0.0;
+        for (dx, dy, w) in [
+            (0, 0, (1.0 - ax) * (1.0 - ay)),
+            (1, 0, ax * (1.0 - ay)),
+            (0, 1, (1.0 - ax) * ay),
+            (1, 1, ax * ay),
+        ] {
+            z += w * f64::from(book.sample_at(face, k, x + dx, y + dy)?) / 4.0;
+        }
+        Some(z)
+    })
+}
+
+/// ★ A PLACE'S DRY SHARE on a fine book (B303): one less its four level-0 samples' wet marks (the water that holds a sample whole,
+/// a narrower river's share) read between them — the plants stand on the dry share alone; a sample with no water word is dry.
+fn dry_share(book: &FineBook, face: Face, u: f64, v: f64) -> f64 {
+    let (fx, fy) = (u - 0.5, v - 0.5);
+    let (x, y) = (fx.floor() as i64, fy.floor() as i64);
+    let (ax, ay) = (fx - fx.floor(), fy - fy.floor());
+    let full = f64::from(vd_terrain::fine::tile::WET_FULL);
+    let wet: f64 = [
+        (0, 0, (1.0 - ax) * (1.0 - ay)),
+        (1, 0, ax * (1.0 - ay)),
+        (0, 1, (1.0 - ax) * ay),
+        (1, 1, ax * ay),
+    ]
+    .iter()
+    .map(|&(dx, dy, w)| {
+        w * book
+            .wet0(face, x + dx, y + dy)
+            .map_or(0.0, |m| (f64::from(m) / full).clamp(0.0, 1.0))
+    })
+    .sum();
+    1.0 - wet
+}
 
 /// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, holm oak 3.
 #[must_use]
@@ -838,12 +895,23 @@ impl Field<'_> {
             };
             if let Some((z, upslope)) = got {
                 let cap = self.sample(book, face, u, v).map(|(_, c, _)| c);
-                fine = Some((z, upslope, cap));
+                fine = Some(((z, upslope, cap), dry_share(book, face, u, v)));
                 break;
             }
         }
+        // ★ THE FAR COPIES (B303, the pink blocks from orbit: where no finest level is held the plants read the nodes' rows, so
+        // a high plateau's bare ground stood in the 8 km nodes' squares): the books' finest held coarser level at the place,
+        // its height alone (no run-on, the grass's root depth), so the plants follow the solved ground's own outline.
+        if fine.is_none() {
+            fine = books.into_iter().flatten().find_map(|book| {
+                let cell = f64::from(1u32 << book.level().rung());
+                coarse_height(book, face, cu / cell, cv / cell).map(|z| ((z, 1.0, None), 1.0))
+            });
+        }
         let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
-        let (z, upslope, cap) = match fine {
+        // ★ The place's dry share (B303): no plant stands in the water the finer levels hold (lakes, rivers' channels).
+        let dry = fine.map_or(1.0, |f| f.1);
+        let (z, upslope, cap) = match fine.map(|f| f.0) {
             Some(v) => v,
             None => {
                 let (mut z, mut w) = (0.0, 0.0);
@@ -889,7 +957,7 @@ impl Field<'_> {
             open += w * g_open;
             weight += w;
         }
-        (weight > 0.0).then(|| (trees / weight, open / weight))
+        (weight > 0.0).then(|| (dry * trees / weight, dry * open / weight))
     }
 
     /// A node's OPEN ground's form (B297): BIOME1 at its row's air and today's α (`min(1, P/PET)`), a forest form's open ground
@@ -1091,14 +1159,41 @@ impl<'a> Field<'a> {
         vd_terrain::seasons::grid::unit(self.lattice.direction(node))
     }
 
-    /// A land node's inputs (`None` for water or a row not held).
+    /// A node's land inputs (`None` for a row not held, or a water node with no land beside it). ★ A WATER NODE'S LAND (B303, the
+    /// pink 8 km blocks from orbit: a lake or sea node's row refused every plant, yet the finer levels draw most of such a node as
+    /// land — its shore — so whole node squares stood as bare soil): its land neighbours' mean rain and demand, the air its own
+    /// place's; where the finer levels draw water, the water covers the plants.
     fn node_in(&self, node: u32) -> Option<NodeIn> {
-        let row = vd_terrain::substance::Rows::row(&**self.artifact.tiles(), node)?;
-        if vd_terrain::substance::is_sea(row) || vd_terrain::substance::is_lake(row) {
-            return None;
-        }
-        let rain = vd_terrain::substance::rain_mm_yr(row).to_f64();
-        let pet = vd_terrain::substance::pet_ratio(row).map_or(0.0, |x| x.to_f64() * rain);
+        let tiles = self.artifact.tiles();
+        let row = vd_terrain::substance::Rows::row(&**tiles, node)?;
+        let land = |r: vd_terrain::artifact::Row| {
+            !(vd_terrain::substance::is_sea(r) || vd_terrain::substance::is_lake(r))
+        };
+        let water = |r: vd_terrain::artifact::Row| {
+            let rain = vd_terrain::substance::rain_mm_yr(r).to_f64();
+            (
+                rain,
+                vd_terrain::substance::pet_ratio(r).map_or(0.0, |x| x.to_f64() * rain),
+            )
+        };
+        let (rain, pet) = if land(row) {
+            water(row)
+        } else {
+            let (mut rain, mut pet, mut n) = (0.0, 0.0, 0.0);
+            for m in self.lattice.neighbours(node) {
+                if let Some(r) = vd_terrain::substance::Rows::row(&**tiles, m).filter(|r| land(*r))
+                {
+                    let (a, b) = water(r);
+                    rain += a;
+                    pet += b;
+                    n += 1.0;
+                }
+            }
+            if n == 0.0 {
+                return None;
+            }
+            (rain / n, pet / n)
+        };
         let place = Place::at(
             &self.laws.cover,
             &self.laws.wet,
@@ -1562,6 +1657,7 @@ impl<'a> Field<'a> {
             // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
             // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
             forms[FOREST_CHANCE] = stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
+            forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
             return Some((Some(forms), None));
         }
         let soil = soil_on();

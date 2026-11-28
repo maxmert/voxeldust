@@ -505,7 +505,12 @@ pub struct TexelWords {
     /// The crowns' species group, one more than `crate::ecotone::species_group` (nought: none named; the broad-leaf share
     /// stands).
     pub group: u8,
+    /// ★ The stand's trunk space over its crowns' depth (B302, `crate::ecotone::trunk_space`; nought where none is named).
+    pub trunk: f64,
 }
+
+/// The canopy word's trunk byte's whole ([`TexelWords::trunk`]): a 40 m tree with an 8 m crown.
+pub const TRUNK_SPACE_MAX: f64 = 4.0;
 
 /// ★ TODAY'S PAINT as words: no node exposure, the weathered rock face by the slope and the moderate soil, each whole.
 pub const TODAY: TexelWords = TexelWords {
@@ -527,6 +532,7 @@ pub const TODAY: TexelWords = TexelWords {
     canopy: 0.0,
     broad: 0.0,
     group: 0,
+    trunk: 0.0,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -808,6 +814,7 @@ pub fn texel_words_plants(
         group: plants.map_or(0, |p| {
             p[crate::ecotone::FOREST_CHANCE].round().clamp(0.0, 4.0) as u8
         }),
+        trunk: plants.map_or(0.0, |p| p[crate::ecotone::TRUNK_SPACE].max(0.0)),
     }
 }
 
@@ -856,7 +863,12 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 5] {
             unorm(w.cover_split),
         ],
         // ★ THE FIFTH (T2a): the crowns' cover and its broad-leaf share (filtered between the texels as the colours are).
-        [unorm(w.canopy), unorm(w.broad), w.group, 0],
+        [
+            unorm(w.canopy),
+            unorm(w.broad),
+            w.group,
+            unorm(w.trunk / TRUNK_SPACE_MAX),
+        ],
     ]
 }
 

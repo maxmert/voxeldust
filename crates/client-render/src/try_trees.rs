@@ -983,6 +983,24 @@ fn far_raster(
     }
 }
 
+/// ★ THE TERM'S FOLD OF THE VERY TREES (B303, the far ring's fill edge: MEASURED 2026-11-28 — the very trees' crowns, clumped
+/// round their parents, cover ~5 % less of the ground than the law's share, which reads the crowns at random; with the far
+/// forest lit by its own law a tile still filling stood as a straight edge): the held far tiles' mean cover over the law's mean
+/// share on their points — the term multiplies the law's share by it wherever no far texel is held (a tile still coming, past the
+/// ring, under the near crowns), so the law's smooth share is the very trees' own mean (B227) and a tile landing changes only the
+/// texture. One where none is held.
+fn far_fold(held: &std::collections::BTreeMap<TileId, (f64, f64)>) -> f64 {
+    let (cover, law) = held
+        .values()
+        .filter(|(_, l)| *l > 0.05)
+        .fold((0.0, 0.0), |(c, l), (tc, tl)| (c + tc, l + tl));
+    if law > 0.0 {
+        (cover / law).clamp(0.5, 1.5)
+    } else {
+        1.0
+    }
+}
+
 /// The far tiles' mip levels (`FAR_TEXELS` down to one texel).
 pub(crate) const FAR_MIPS: u32 = FAR_TEXELS.trailing_zeros() + 1;
 /// The crown surface's height range the raster holds, metres (a byte: a quarter metre).
@@ -1433,6 +1451,7 @@ fn crown_table_bytes(
         &std::collections::BTreeMap<TileId, TileState>,
         &mut dyn Iterator<Item = &TileId>,
     ),
+    fold: f64,
 ) -> Vec<u8> {
     let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
     let face = vd_seed::bend::face_of(eye.normalize().to_array());
@@ -1500,7 +1519,7 @@ fn crown_table_bytes(
         [
             (ti * TREE_TILE_CELLS - fti * FAR_TILE_CELLS) as f32,
             (tj * TREE_TILE_CELLS - ftj * FAR_TILE_CELLS) as f32,
-            0.0,
+            fold as f32,
             0.0,
         ],
     );
@@ -1610,7 +1629,16 @@ fn workers() -> &'static Workers {
                                 || (Vec::new(), Vec::new()),
                                 |f| {
                                     if far {
-                                        (far_raster(&t, (f, ti, tj), &job.body), Vec::new())
+                                        // (The law's own mean share over the tile's points rides the blue byte: the
+                                        // very trees' cover against it is the term's fold, [`far_fold`].)
+                                        let law =
+                                            (LAST_MEAN_C.with(std::cell::Cell::get).clamp(0.0, 1.0)
+                                                * 255.0)
+                                                .round()
+                                                as u8;
+                                        let mut r = far_raster(&t, (f, ti, tj), &job.body);
+                                        r.iter_mut().for_each(|x| x[2] = law);
+                                        (r, Vec::new())
                                     } else {
                                         crown_raster(&t, (f, ti, tj), &job.body)
                                     }
@@ -1720,6 +1748,8 @@ pub(crate) struct Tiled {
     frames: u64,
     /// ★ The far tiles held and the fingerprint each was made on (their rasters in the far ring, [`far_raster`]).
     far: std::collections::BTreeMap<TileId, u64>,
+    /// ★ Each held far tile's very trees' mean cover and the law's mean share over its points ([`far_fold`]).
+    far_fold: std::collections::BTreeMap<TileId, (f64, f64)>,
 }
 
 /// ★ A TREE'S MESH: its variant as the workers chose it ([`choose`], [`Spot::choice`]) found among the loaded variants by name,
@@ -1881,6 +1911,11 @@ fn tiled_trees(
                     .far_pending
                     .push((far_slot(tile), std::sync::Arc::clone(&raster)));
                 tiled.far.insert(tile, sig);
+                let level0 = &raster.0[..raster.0.len().min((FAR_TEXELS * FAR_TEXELS) as usize)];
+                let n = level0.len().max(1) as f64;
+                let cover = level0.iter().map(|t| f64::from(t[0])).sum::<f64>() / (255.0 * n);
+                let law = level0.first().map_or(0.0, |t| f64::from(t[2]) / 255.0);
+                tiled.far_fold.insert(tile, (cover, law));
             }
             continue;
         }
@@ -1982,6 +2017,7 @@ fn tiled_trees(
     }
     // Tiles past the reach leave.
     tiled.far.retain(|t, _| keep.contains(t));
+    tiled.far_fold.retain(|t, _| keep.contains(t));
     let gone: Vec<TileId> = tiled
         .tiles
         .keys()
@@ -2139,7 +2175,12 @@ fn tiled_trees(
             }
         }
     }
-    uploads.table = crown_table_bytes(body, (eye, facing), (&tiled.tiles, &mut tiled.far.keys()));
+    uploads.table = crown_table_bytes(
+        body,
+        (eye, facing),
+        (&tiled.tiles, &mut tiled.far.keys()),
+        far_fold(&tiled.far_fold),
+    );
     if tiled.frames.is_multiple_of(240) {
         tracing::info!(
             tiles = tiled.tiles.len(),
