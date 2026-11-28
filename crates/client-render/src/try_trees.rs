@@ -832,15 +832,19 @@ fn dir_key(d: [f64; 3]) -> [i64; 3] {
 
 /// A tile's side in the trees' level's cells (~256 m at 2 m cells: the seed shadows' margins read about twice its area).
 const TREE_TILE_CELLS: i32 = 128;
+/// How far past the meshes' reach a tile keeps its trees, metres (a tile's side: the eye's move re-asks it before it is near).
+const LEAN_MARGIN_M: f64 = 256.0;
 
 /// ★ THE CROWNS' PATTERN'S REACH (T2f, B299 "Crown pattern next": the law's own crowns past the meshes out to 1–2 km), metres:
 /// the tiles out to it are made (MEASURED 2026-11-27: a 256 m tile 250–450 ms for ~1 500 trees on one worker — ~140 tiles,
 /// ~20 s on two) and their crowns rasterised; past it the term's mean alone (an 8 m crown ~5 px at the reference view).
-const PATTERN_REACH_M: f64 = 1_500.0;
+// ★ 2.5 km (the owner, 2026-11-27: "just Color instead of canopy trees … is not good enough"): the law's own crowns drawn
+// farther, the far ring's cover past them (a 24-tile ring holds the ~22 tiles a side it asks).
+const PATTERN_REACH_M: f64 = 2_500.0;
 /// A crown tile's side in texels: one a trees' cell.
 pub(crate) const CROWN_TILE_TEXELS: u32 = TREE_TILE_CELLS as u32;
-/// The crown tiles' ring round the eye, tiles a side (16 × 256 m: the pattern's reach both ways with room), and its slots.
-const CROWN_RING: i32 = 16;
+/// The crown tiles' ring round the eye, tiles a side (24 × 256 m: the pattern's reach both ways with room), and its slots.
+const CROWN_RING: i32 = 24;
 pub(crate) const CROWN_SLOTS: u32 = (CROWN_RING * CROWN_RING) as u32;
 /// The crowns' table's bytes: four `vec4` of head, then a `vec4<i32>` a slot.
 pub(crate) const CROWN_TABLE_BYTES: u64 = 16 * (4 + CROWN_SLOTS as u64 + 2 + FAR_SLOTS as u64);
@@ -1652,6 +1656,9 @@ struct TileState {
     raster: Option<Rasters>,
     /// Its tallest living tree's top (m): the pattern's march toward the star climbs past the ring's tallest.
     top_m: f64,
+    /// ★ Whether its trees were let go (made past the meshes' reach: its crowns' rasters alone kept — a tile's trees are
+    /// ~300 KB, a 24-tile ring's ~170 MB); asked again when the meshes' reach comes near it.
+    lean: bool,
 }
 
 /// The trees' tiles of one realm.
@@ -1794,6 +1801,12 @@ fn tiled_trees(
     }
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
     let keep: std::collections::BTreeSet<TileId> = wanted.iter().map(|w| w.1).collect();
+    // Each near tile's nearest distance from the eye (its trees kept only within the meshes' reach, [`TileState::lean`]).
+    let distance: std::collections::BTreeMap<TileId, f64> = wanted
+        .iter()
+        .filter(|w| !is_far(w.1))
+        .map(|w| (w.1, w.0))
+        .collect();
     // A tile's centre direction (its fingerprint's place).
     let centre_dir = |tile: TileId| {
         let (_, ti, tj) = tile;
@@ -1835,13 +1848,17 @@ fn tiled_trees(
         if !keep.contains(&tile) {
             continue;
         }
-        let drawn = trees.iter().map(|t| variant_of(variants, t)).collect();
         let anchor = trees.first().map_or(DVec3::ZERO, |t| t.pos);
         let top_m = trees
             .iter()
             .filter(|t| !t.dead)
             .map(|t| t.height_m)
             .fold(0.0, f64::max);
+        let lean = distance
+            .get(&tile)
+            .is_some_and(|&d| d > reach_m() + LEAN_MARGIN_M);
+        let trees = if lean { Vec::new() } else { trees };
+        let drawn = trees.iter().map(|t| variant_of(variants, t)).collect();
         let frame = (generation << 48)
             ^ (u64::from(tile.0) << 40)
             ^ ((tile.1 as u32 as u64) << 20)
@@ -1859,6 +1876,7 @@ fn tiled_trees(
                 batches: Vec::new(),
                 raster: (!raster.0.is_empty()).then_some(raster),
                 top_m,
+                lean,
             },
         );
         // The old batches stay until the new ones are made below (no frame without the tile's trees).
@@ -1878,11 +1896,22 @@ fn tiled_trees(
         {
             continue;
         }
+        // (A lean tile the meshes' reach comes near is asked again for its trees.)
         let held = if is_far(tile) {
             tiled.far.get(&tile).copied()
         } else {
-            tiled.tiles.get(&tile).map(|t| t.sig)
+            tiled
+                .tiles
+                .get(&tile)
+                .filter(|t| {
+                    !(t.lean
+                        && distance
+                            .get(&tile)
+                            .is_some_and(|&d| d <= reach_m() + LEAN_MARGIN_M / 2.0))
+                })
+                .map(|t| t.sig)
         };
+        let check = check || (!is_far(tile) && held.is_none() && tiled.tiles.contains_key(&tile));
         if held.is_some() && !check {
             continue;
         }

@@ -268,3 +268,22 @@ is already its memory's sensible bound.
 **Costs.** Band 2 is GPU only (no data, no worker): a few hashed cells a pixel; budgeted against the pattern's ~4 ms.
 **The owner's word owed:** band 2 draws the law's crowns by their statistics, not the very trees of band 1 — B227's "the same
 view, only coarser" holds for every statistic, not for each tree's position past ~1.5 km.
+
+**THE OWNER'S WORD (B301 item 4, "No, the very trees only"): band 2 REFUSED.** Past the pattern the far band draws the law's VERY
+trees, never their statistics. Built:
+- **The far ring** (`try_trees::far_raster`): far tiles of 512 trees' cells (1 km) placed by the same law over the same points,
+  each kept as an 8 m raster of its trees' crown cover and mean top, a 16 × 16 ring to 8 km; the canopy's mean reads the very
+  trees' local cover there in place of the law's smooth share. Every far tile within the ring is asked (a dark band near the eye
+  stood where the near ring left them unasked).
+- **The placement's exact speed-ups** (the same trees, measured tile by tile: counts and cover identical): the seed shadows'
+  sums precomputed per point (`Shadows::near`: the kernel's constants once, centres farther than its cut plus the cell
+  diagonal pruned), the inner points' parents' intensity kept, the candidates read through a lazy three-row window in place of
+  the map; a near tile 581 → 413 ms (−28 %), a far tile ~4.9 → ~3.9 s in the game (−21 %; 1.74 s alone,
+  a by-hand bench of `forest::trees_in` kept outside the repo). The rest is the seed shadows' intensity (~2/3) and the deterministic exponential: the exact floor
+  without moving a tree is near.
+- **The pattern's own crowns to 2.5 km** (`PATTERN_REACH_M` 1 500 → 2 500, the ring 16 → 24 tiles a side): +5 ms GPU at
+  400 m and 1 km (30.8 and 33.0 ms). A tile past the meshes' reach plus 256 m keeps its crowns' rasters only (its trees let go,
+  ~170 MB saved on the ring) and is asked again when the meshes' reach comes within half that margin.
+
+OPEN: the 8 km ring fills ~4 minutes after arrival (a fast flight outruns it); the green from orbit judged at a straight-down
+pose; the 150 m frame (~64 ms, the meshes' inner foliage).

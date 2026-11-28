@@ -679,7 +679,7 @@ pub fn trees_in(
     (local_at, edge): (&mut dyn FnMut([Gf; 3]) -> Gf, Edge),
     clump: bool,
 ) -> Vec<Tree> {
-    let mut cache: std::collections::BTreeMap<
+    let mut other: std::collections::BTreeMap<
         crate::fine::points::CellId,
         [crate::fine::points::Candidate; 4],
     > = std::collections::BTreeMap::new();
@@ -688,7 +688,9 @@ pub fn trees_in(
     let mut gather = |(a0, a1, b0, b1): (i32, i32, i32, i32),
                       skip: Option<(i32, i32, i32, i32)>,
                       out: &mut Vec<Seen>| {
+        let mut window = Window::new(face, (a0 - 1, a1 + 1));
         for j in b0..b1 {
+            window.advance(j);
             for i in a0..a1 {
                 if skip
                     .is_some_and(|(s0, s1, t0, t1)| (s0..s1).contains(&i) && (t0..t1).contains(&j))
@@ -698,11 +700,15 @@ pub fn trees_in(
                 let Some(cell) = crate::fine::points::chart_cell(face, i, j, n) else {
                     continue;
                 };
-                let r2 = level.radius2(cell);
-                for c in level.candidates(cell) {
-                    let mut at = |q: crate::fine::points::CellId| {
-                        *cache.entry(q).or_insert_with(|| level.candidates(q))
-                    };
+                let mut at = |q: crate::fine::points::CellId| {
+                    window
+                        .get(level, n, q)
+                        .unwrap_or_else(|| *other.entry(q).or_insert_with(|| level.candidates(q)))
+                };
+                let own = at(cell);
+                // (The cell's Matérn radius is its candidates' own: `candidates` reads it.)
+                let r2 = own[0].r2;
+                for c in own {
                     if !level.kept_with(&c, &mut at) {
                         continue;
                     }
@@ -792,7 +798,7 @@ pub fn trees_in(
     );
     let mut k_inner = Vec::with_capacity(inner.len());
     for (n, s) in inner.iter().chain(&ring1).enumerate() {
-        let k_c = parents.intensity(s, radius_m, reach, &mut near_p);
+        let k_c = parents.intensity(s, (radius_m, cell_m), reach, &mut near_p);
         if n < inner.len() {
             k_inner.push(k_c);
         }
@@ -809,10 +815,73 @@ pub fn trees_in(
         .iter()
         .zip(k_inner)
         .filter_map(|(s, k_c)| {
-            let k_b = canopies.intensity(s, radius_m, reach, &mut near_c);
+            let k_b = canopies.intensity(s, (radius_m, cell_m), reach, &mut near_c);
             tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, k_b))
         })
         .collect()
+}
+
+/// A cell's four candidates, `None` where no cell of the window's face stands there.
+type Cell4 = Option<[crate::fine::points::Candidate; 4]>;
+
+/// ★ THE CANDIDATES OF THREE ROWS ([`trees_in`]'s gather; MEASURED 2026-11-27 by sampling the tree workers: a far tile's
+/// cache of every cell's candidates in one map made Matérn's rule ~36 map lookups a cell, and each cell's own candidates and
+/// radius were drawn again beside it): Matérn's rule reads only a cell's eight neighbours, so the rows beside the gathered
+/// one suffice — each cell's candidates drawn once as its row enters, on the gather's own face (a neighbour across a face
+/// edge from the map). The same candidates in the same order, so the same trees.
+struct Window {
+    face: vd_seed::bend::Face,
+    cols: (i32, i32),
+    /// Each held row's cells: `None` not drawn yet (drawn when first asked — a margin's pass skips the rectangle's middle),
+    /// `Some(None)` no cell of this face there.
+    rows: std::collections::VecDeque<(i32, Vec<Option<Cell4>>)>,
+}
+
+impl Window {
+    fn new(face: vd_seed::bend::Face, cols: (i32, i32)) -> Self {
+        Self {
+            face,
+            cols,
+            rows: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// The rows `j − 1 ..= j + 1` held (their cells drawn when first asked), the older ones dropped.
+    fn advance(&mut self, j: i32) {
+        while self.rows.front().is_some_and(|r| r.0 < j - 1) {
+            self.rows.pop_front();
+        }
+        let mut next = self.rows.back().map_or(j - 1, |r| r.0 + 1);
+        while next <= j + 1 {
+            self.rows
+                .push_back((next, vec![None; (self.cols.1 - self.cols.0) as usize]));
+            next += 1;
+        }
+    }
+
+    /// A cell's candidates if the window holds it, drawn on first asking.
+    fn get(
+        &mut self,
+        level: &crate::fine::points::Level,
+        n: i32,
+        q: crate::fine::points::CellId,
+    ) -> Option<[crate::fine::points::Candidate; 4]> {
+        if q.face != self.face.index() || q.i < self.cols.0 || q.i >= self.cols.1 {
+            return None;
+        }
+        let first = self.rows.front()?.0;
+        let face = self.face;
+        let col = (q.i - self.cols.0) as usize;
+        let row = self.rows.get_mut(usize::try_from(q.j - first).ok()?)?;
+        if row.0 != q.j {
+            return None;
+        }
+        *row.1[col].get_or_insert_with(|| {
+            crate::fine::points::chart_cell(face, q.i, q.j, n)
+                .filter(|c| c.face == face.index() && c.i == q.i && c.j == q.j)
+                .map(|c| level.candidates(c))
+        })
+    }
 }
 
 /// A kept point read for [`trees_in`]: its candidate, direction, area, stands and own share.
@@ -850,7 +919,12 @@ impl Shadows {
     /// sums them, each with its cut's square, its `2σ²` and its kernel's norm `π·2σ²·κ·m` (`m` the cut Gaussian's mass) —
     /// made once a bucket (MEASURED 2026-11-27: a tile's 81 bucket lookups a point were ~4 µs of its ~12 µs; the sums stay the
     /// same bytes, every product formed as before).
-    fn near(&self, (face, bi, bj): (u8, i32, i32), reach: i32) -> Near {
+    fn near(
+        &self,
+        (face, bi, bj): (u8, i32, i32),
+        reach: i32,
+        (at, radius_m, diag_m): ([Gf; 3], Gf, Gf),
+    ) -> Near {
         let mass = Gf::ONE - Gf::from_f64(-KERNEL_CUT_SIGMA * KERNEL_CUT_SIGMA / 2.0).exp();
         let mut out = Vec::new();
         for dj in -reach..=reach {
@@ -860,6 +934,18 @@ impl Shadows {
                 };
                 for &(q, sigma, kappa) in list {
                     let cut = Gf::from_f64(KERNEL_CUT_SIGMA) * sigma;
+                    // (A centre farther from the asking point than its cut and the bucket's diagonal reaches no point of the
+                    // bucket — every one of them would skip it — so it is left out: the same sums. MEASURED 2026-11-27: a far
+                    // tile's lists spanned 9 × 9 buckets of the widest shadow, ~42 % of its placement.)
+                    let d2 = ((at[0] - q[0]) * (at[0] - q[0])
+                        + (at[1] - q[1]) * (at[1] - q[1])
+                        + (at[2] - q[2]) * (at[2] - q[2]))
+                        * radius_m
+                        * radius_m;
+                    let reach_m = cut + diag_m;
+                    if d2 > reach_m * reach_m {
+                        continue;
+                    }
                     let two_s2 = Gf::TWO * sigma * sigma;
                     out.push((
                         q,
@@ -878,7 +964,7 @@ impl Shadows {
     fn intensity(
         &self,
         s: &Seen,
-        radius_m: Gf,
+        (radius_m, cell_m): (Gf, Gf),
         reach: i32,
         cache: &mut std::collections::BTreeMap<(u8, i32, i32), Near>,
     ) -> Gf {
@@ -887,7 +973,13 @@ impl Shadows {
             s.c.cell.i >> SHADOW_BUCKET_BITS,
             s.c.cell.j >> SHADOW_BUCKET_BITS,
         );
-        let near = cache.entry(key).or_insert_with(|| self.near(key, reach));
+        // (The bucket's diagonal: its side of `2^SHADOW_BUCKET_BITS` cells, a cell at most `cell_m` times the bend's largest
+        // stretch — MEASURED over a face: 1.005 of the nominal, 0.707 the least — so a hundredth over bounds it.)
+        let diag_m = cell_m
+            * Gf::from_f64(f64::from(1 << SHADOW_BUCKET_BITS) * std::f64::consts::SQRT_2 * 1.01);
+        let near = cache
+            .entry(key)
+            .or_insert_with(|| self.near(key, reach, (s.dir, radius_m, diag_m)));
         let mut k = Gf::ZERO;
         for &(q, cut2, two_s2, norm) in near.iter() {
             let d2 = ((s.dir[0] - q[0]) * (s.dir[0] - q[0])

@@ -632,7 +632,7 @@ struct CrownTable {
     jac_u: vec4<f32>,
     jac_v: vec4<f32>,
     origin: vec4<i32>,
-    slots: array<vec4<i32>, 256>,
+    slots: array<vec4<i32>, 576>,
     // ★ THE FAR RING (B301 item 4, `try_trees::far_raster`): the eye's far tile (face, ti, tj, one), the eye's near tile's
     // corner within it (trees' cells), each far slot's tile (ti, tj, face, one where written).
     far_origin: vec4<i32>,
@@ -1122,7 +1122,7 @@ fn canopy_term(cw: vec3<f32>, c_full: f32, ground: vec3<f32>, occ: f32, lit: f32
 const CROWN_TILE: f32 = 128.0;
 // The impostors' side, texels (`try_trees::IMPOSTOR_SIDE`).
 const IMPOSTOR_SIDE: u32 = 128u;
-const CROWN_RING_SIDE: i32 = 16;
+const CROWN_RING_SIDE: i32 = 24;
 const CROWN_TOP: f32 = 64.0;
 // The view march: its steps and its longest reach along the ground (m) — past it a grazing ray meets crowns it is not
 // marched to (the term's mean holds there).

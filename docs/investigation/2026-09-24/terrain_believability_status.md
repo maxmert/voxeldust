@@ -5619,3 +5619,10 @@ gathering 69 % (Matérn's thinning, the candidates' exact integer directions —
 margins), the seed shadows' intensity 29 %; the bucket lists made once a bucket and the inner points' parents' intensity kept
 (the trees the same in all 132 tiles, measured) cut it ~11 %; the workers half the cores. OPEN: the placement shared across
 tiles (each point gathered once), the far ring's first look, the 1 km disc's texture past the pattern.
+B301 continued (2026-11-27/28, "Commit and proceed" after `5f31b776`): THE PLACEMENT'S EXACT SPEED-UPS (the same trees in every
+tile compared): the seed shadows' kernel constants once a point and their far centres pruned (`forest::Shadows::near`), the
+candidates through a lazy three-row window — a near tile 581 → 413 ms, a far tile ~4.9 → ~3.9 s in the game (1.74 s alone,
+a by-hand bench of `forest::trees_in` kept outside the repo); THE LAW'S OWN CROWNS TO 2.5 km (the ring 24 tiles a side, +5 ms GPU at 400 m and 1 km), tiles past the
+meshes' reach keeping their rasters alone (~170 MB saved); every far tile within 8 km asked (the dark band near the eye cured).
+The renders (`pairs_g30far/crowns25_sheet.jpg`): no flat colour and no ring at 150 m, 400 m, 1 km. OPEN: the far ring's ~4 min
+fill (a fast flight), the orbit's green at a straight-down pose, the 150 m frame (~64 ms).
