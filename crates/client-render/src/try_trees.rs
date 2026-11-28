@@ -422,8 +422,15 @@ pub(crate) fn place_trees(
     let Some(words) = terrain.lane.parents().details().nodes().words(realm) else {
         return;
     };
+    let rho = air_density(terrain.lane.charter(realm), body);
     tiled_trees(
-        (realm, body, cache, words),
+        (
+            realm,
+            body,
+            cache,
+            words,
+            (rho, terrain.lane.season_step(realm)),
+        ),
         (centre, facing, eye),
         (&meshes, &materials),
         &mut state,
@@ -581,6 +588,8 @@ pub(crate) struct Spot {
     pub(crate) species: forest::Species,
     /// The crown's diameter, m (Jucker's, the law's own).
     pub(crate) crown_m: f64,
+    /// ★ Its stem at breast height, cm (the law's; its sway's frequency and stiffness read it, [`sway_of`]).
+    pub(crate) stem_cm: f64,
     /// ★ The canopy's share at its point (the canopy law's `c`; `NaN` where the law did not read one).
     pub(crate) canopy: f64,
     /// ★ Its variant in [`variant_table`] with its crown's width over its height's scale and its foliage's inner copy
@@ -802,6 +811,7 @@ pub(crate) fn rect_trees(
                 dead: t.dead,
                 species: t.species,
                 crown_m: t.crown_m.to_f64(),
+                stem_cm: t.stem_cm.to_f64(),
                 canopy: shares
                     .borrow()
                     .get(&dir_key(up.to_array()))
@@ -980,6 +990,115 @@ fn far_raster(
             })
             .collect();
         n = half;
+    }
+}
+
+/// ★ THE SWAY'S LAWS (T3, B304; a read-only study of the sources, 2026-11-28 — `scratchpad/txt/`): a tree's first mode's
+/// frequency `f = 0.0766 + 3.1219·DBH/H²` Hz, DBH in cm and H in m (Moore & Maguire 2004, 602 trees of eight conifers — read
+/// through Shin et al. 2016's quotation; pines `0.0948 + 2.6552·DBH/H²`; checked by a cantilever's `≈ 417·d/H²` and Jonsson et
+/// al. 2007's spruce; broad-leaved trees the same form until their own law, Jackson et al. 2021's `f ∝ H^−½`, is read); its
+/// crown top's mean deflection under a wind `U` at its top `δ = ½ρ·C_d·A·U² · a²(3H − a)/(6·E·I) · T` — the crown's drag at its
+/// centre's height `a` on a cantilever stem `E·πD⁴/64`, `T` a paraboloid stem's taper over a uniform one (1.7, computed by the
+/// study), C_d 0.5 on the still crown (Rudnicki et al. 2004: 0.22–0.47 at 20 m/s), green wood's E 8 GPa — so `κ = δ/U²`, the
+/// crown's streamlining applied in the drawing (`tree_pass.wesl`, Mayhead 1973's `V = −0.72`).
+const SWAY_FREQ: (f64, f64) = (0.0766, 3.1219);
+const SWAY_FREQ_PINE: (f64, f64) = (0.0948, 2.6552);
+const GREEN_WOOD_E_PA: f64 = 8.0e9;
+const CROWN_DRAG: f64 = 0.5;
+const CROWN_FRONTAL: f64 = 0.6;
+const STEM_TAPER: f64 = 1.7;
+
+/// ★ A TREE'S SWAY (T3): its first mode's frequency (Hz), its top's deflection per square of the wind at its top (m per
+/// (m/s)²) in the body's air of density `rho` (kg/m³), its height (m), its phase (its own draw). A dead tree bears no crown.
+fn sway_of(t: &Spot, rho: f64) -> [f32; 4] {
+    let h = t.height_m.max(1.0);
+    let d = (t.stem_cm / 100.0).max(0.02);
+    let (f0, fa) = if t.species == forest::Species::Pine {
+        SWAY_FREQ_PINE
+    } else {
+        SWAY_FREQ
+    };
+    let f = f0 + fa * t.stem_cm.max(2.0) / (h * h);
+    let ei = GREEN_WOOD_E_PA * std::f64::consts::PI * d.powi(4) / 64.0;
+    let crown = if t.dead { 0.0 } else { t.crown_m };
+    let area = CROWN_FRONTAL * std::f64::consts::FRAC_PI_4 * crown * crown;
+    let a = (h - crown / 2.0).max(0.5 * h);
+    let kappa = 0.5 * rho * CROWN_DRAG * area * a * a * (3.0 * h - a) / (6.0 * ei) * STEM_TAPER;
+    let phase = (t.pos.x * 0.731 + t.pos.y * 0.317 + t.pos.z * 0.519).rem_euclid(1.0);
+    [f as f32, kappa as f32, h as f32, phase as f32]
+}
+
+/// ★ THE WIND AT THE CROWNS' TOPS (T3): the climate's wind at the tile's place (`vd_client::chunks::sea_wind_reader`, the year's
+/// mean; the sea's 10 m wind) taken up to a blending height over the sea's roughness and down to a canopy of height `h` by
+/// Raupach 1994's profile (displacement 0.75h, roughness 0.08h, `u*/U_h` 0.3 at λ one — read through Floors et al. 2021): about
+/// 0.48 of the 10 m wind over a 20 m forest; in the body's axes (the batch frame's), the canopy top's turbulence intensity
+/// (`σ_u/U_h` ≈ 1.8·0.3) in `w`.
+const SEA_Z0_M: f64 = 0.0002;
+const BLENDING_M: f64 = 60.0;
+const KARMAN: f64 = 0.41;
+const CANOPY_USTAR_RATIO: f64 = 0.3;
+const CANOPY_TURBULENCE: f64 = 0.55;
+fn crown_wind(
+    cache: &vd_client::artifact_book::ArtifactCache,
+    season: Option<i64>,
+    at: DVec3,
+    h: f64,
+) -> bevy::math::Vec4 {
+    let read = vd_client::chunks::sea_wind_reader(cache.wind().map(|w| &**w), season);
+    let (_, v) = read(at.normalize());
+    let h = h.clamp(2.0, 0.8 * BLENDING_M);
+    let up_to = (BLENDING_M / SEA_Z0_M).ln() / (10.0 / SEA_Z0_M).ln();
+    let down_to = KARMAN / ((BLENDING_M - 0.75 * h) / (0.08 * h)).ln() / CANOPY_USTAR_RATIO;
+    let mut v = v * (up_to * down_to);
+    // A bench's hold (`VD_TREE_WIND_MS`, never a default): the crowns' wind at that speed along the climate's direction (east
+    // round the spin axis where the climate has none) — the law shown at a windy place on a calm body.
+    if let Some(held) = tree_wind_held() {
+        let d = at.normalize();
+        let east = DVec3::Z.cross(d).normalize_or_zero();
+        v = v.try_normalize().unwrap_or(east) * held;
+    }
+    bevy::math::Vec4::new(v.x as f32, v.y as f32, v.z as f32, CANOPY_TURBULENCE as f32)
+}
+
+/// The bench's hold of the crowns' wind (`VD_TREE_WIND_MS`, m/s), read once.
+fn tree_wind_held() -> Option<f64> {
+    static HELD: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *HELD.get_or_init(|| {
+        std::env::var("VD_TREE_WIND_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+    })
+}
+
+/// A tile's wind at its crowns' tops at the season's step, read once a step.
+fn tile_wind(
+    tile: &mut TileState,
+    cache: &vd_client::artifact_book::ArtifactCache,
+    season: Option<i64>,
+) -> bevy::math::Vec4 {
+    match tile.wind {
+        Some((at, w)) if at == season => w,
+        _ => {
+            let w = crown_wind(cache, season, tile.anchor, tile.top_m);
+            tile.wind = Some((season, w));
+            w
+        }
+    }
+}
+
+/// ★ THE BODY'S AIR AT ITS SURFACE (T3): its density `p/(g·H)` (the isothermal column's weight over its scale height — the
+/// charter's own words, Earth's 1.23 kg/m³), nought for a body with no air.
+fn air_density(
+    charter: Option<&vd_core::look::BodyCharter>,
+    body: &vd_terrain::BodyDefinition,
+) -> f64 {
+    let Some(c) = charter else { return 0.0 };
+    match (c.p_surf_pa, c.scale_height_m) {
+        (Some(p), Some(h)) if h > 0 => {
+            f64::from(p) / (f64::from(body.facts().gravity_mm_s2) / 1000.0 * f64::from(h))
+        }
+        _ => 0.0,
     }
 }
 
@@ -1731,6 +1850,8 @@ struct TileState {
     /// ★ Whether its trees were let go (made past the meshes' reach: its crowns' rasters alone kept — a tile's trees are
     /// ~300 KB, a 24-tile ring's ~170 MB); asked again when the meshes' reach comes near it.
     lean: bool,
+    /// ★ The wind at its crowns' tops and the season's step it was read at ([`crown_wind`]; T3).
+    wind: Option<(Option<i64>, bevy::math::Vec4)>,
 }
 
 /// The trees' tiles of one realm.
@@ -1796,14 +1917,18 @@ fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, scale: f32) -> u8 {
     lod.min(levels.saturating_sub(1)) as u8
 }
 
+/// The body's air at its surface for the sway: its density (kg/m³) and the season's step its wind is read at.
+type TheAir = (f64, Option<i64>);
+
 /// ★ THE TILED TREES (T1b): ask the workers for the tiles round the eye, take what they made, regroup the tiles whose trees
 /// changed their level, place every tile's frame against the eye.
 fn tiled_trees(
-    (realm, body, cache, words): (
+    (realm, body, cache, words, (rho, season)): (
         RealmId,
         &std::sync::Arc<vd_terrain::BodyDefinition>,
         &std::sync::Arc<vd_client::artifact_book::ArtifactCache>,
         vd_terrain::substance::SubstanceWords,
+        TheAir,
     ),
     (centre, facing, eye): (DVec3, DQuat, DVec3),
     (meshes, materials): (&Assets<Mesh>, &Assets<StandardMaterial>),
@@ -1956,6 +2081,7 @@ fn tiled_trees(
                 raster: (!raster.0.is_empty()).then_some(raster),
                 top_m,
                 lean,
+                wind: None,
             },
         );
         // The old batches stay until the new ones are made below (no frame without the tile's trees).
@@ -2081,7 +2207,8 @@ fn tiled_trees(
                     .push(crate::tree_pass::TreeInstance {
                         foot_scale: [foot.x, foot.y, foot.z, *scale],
                         turn: [turn.x, turn.y, turn.z, turn.w],
-                        stretch: [*stretch, *inner, 0.0, 0.0],
+                        stretch: [*stretch, *inner, (t.crown_m / 2.0) as f32, 0.0],
+                        sway: sway_of(t, rho),
                     });
             }
         }
@@ -2120,7 +2247,14 @@ fn tiled_trees(
                         crate::tree_pass::TreeInstance {
                             foot_scale: t.foot_scale,
                             turn: q.to_array(),
-                            stretch: [t.stretch[0] * t.stretch[1], 0.0, 0.0, 0.0],
+                            stretch: [
+                                t.stretch[0] * t.stretch[1],
+                                0.0,
+                                t.stretch[2] * t.stretch[1],
+                                0.0,
+                            ],
+                            // (The inner copy is the same tree's foliage: it sways with it.)
+                            sway: t.sway,
                         }
                     })
                     .collect();
@@ -2157,21 +2291,24 @@ fn tiled_trees(
                     frame: tile.frame,
                     bounds: (lo, hi),
                     up: (facing * tile.anchor.normalize()).as_vec3(),
+                    wind: tile_wind(tile, cache, season),
                 })
                 .id();
             tile.batches.push(e);
         }
     }
-    // Every tile's frame against the eye this frame.
-    for tile in tiles.values() {
+    // Every tile's frame against the eye this frame (and its wind, read again when the season's step moves).
+    for tile in tiles.values_mut() {
         let o = centre + facing * tile.anchor;
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
         let up = (facing * tile.anchor.normalize()).as_vec3();
+        let wind = tile_wind(tile, cache, season);
         for &e in &tile.batches {
             if let Ok(mut b) = batches.get_mut(e) {
                 b.origin = origin;
                 b.facing = facing.as_quat();
                 b.up = up;
+                b.wind = wind;
             }
         }
     }
@@ -2193,7 +2330,60 @@ fn tiled_trees(
                 .map(|t| t.lods.iter().filter(|&&l| l != u8::MAX).count())
                 .sum::<usize>(),
             batches = tiled.tiles.values().map(|t| t.batches.len()).sum::<usize>(),
+            // ★ T3: the crowns' wind at the eye's nearest tile (m/s).
+            wind_ms = tiled
+                .tiles
+                .values()
+                .filter_map(|t| t.wind.map(|(_, w)| (t.anchor.distance(eye), w)))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map_or(f32::NAN, |(_, w)| w.truncate().length()),
             "T1b: the trees' tiles"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spot(
+        height_m: f64,
+        stem_cm: f64,
+        crown_m: f64,
+        dead: bool,
+        species: forest::Species,
+    ) -> Spot {
+        Spot {
+            pos: DVec3::new(1.0, 2.0, 3.0),
+            turn: DQuat::IDENTITY,
+            height_m,
+            dead,
+            species,
+            crown_m,
+            stem_cm,
+            canopy: f64::NAN,
+            choice: None,
+        }
+    }
+
+    /// ★ T3: a 20 m tree with a 40 cm stem sways at Moore & Maguire's 0.39 Hz (a pine at 0.36 Hz), its top deflects a
+    /// decimetre or so per 36 (m/s)² in Earth's air, and a dead tree's bare stem catches no wind.
+    #[test]
+    fn the_sway_follows_the_laws() {
+        let [f, kappa, h, phase] = sway_of(
+            &spot(20.0, 40.0, 4.0, false, forest::Species::Spruce),
+            1.225,
+        );
+        assert!((f - 0.389).abs() < 0.002, "{f}");
+        assert_eq!(h, 20.0);
+        assert!((0.0..1.0).contains(&phase));
+        assert!((0.02..0.3).contains(&(kappa * 36.0)), "{kappa}");
+        let [f_pine, ..] = sway_of(&spot(20.0, 40.0, 4.0, false, forest::Species::Pine), 1.225);
+        assert!((f_pine - 0.360).abs() < 0.002, "{f_pine}");
+        let [_, k_dead, ..] = sway_of(&spot(20.0, 40.0, 4.0, true, forest::Species::Spruce), 1.225);
+        assert_eq!(k_dead, 0.0);
+        let [_, k_vacuum, ..] =
+            sway_of(&spot(20.0, 40.0, 4.0, false, forest::Species::Spruce), 0.0);
+        assert_eq!(k_vacuum, 0.0);
     }
 }

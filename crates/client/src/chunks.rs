@@ -3131,7 +3131,7 @@ fn holds_season_winds(w: &vd_terrain::sea_wind::SeaWind) -> bool {
 /// holds each season's wind, each cell's wind is the season's (between the two seasons round the step,
 /// `crate::season::season_cell_wind`) and its speed that wind's own (the chain's season speed is its mean wind's). Nought,
 /// and no direction, with no wind.
-pub(crate) fn sea_wind_reader(
+pub fn sea_wind_reader(
     wind: Option<&vd_terrain::sea_wind::SeaWind>,
     season: Option<i64>,
 ) -> impl Fn(vd_core::glam::DVec3) -> (f64, vd_core::glam::DVec3) + '_ {

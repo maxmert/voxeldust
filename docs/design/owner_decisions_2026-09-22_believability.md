@@ -5712,3 +5712,26 @@ reflectance), the air's blue ruling it from high up. The owner: **"Keep it, cure
    pink 8 km blocks (the canopy word nought in node squares); then the remaining olive (the litter's brightness between the
    crowns, the bark in the crowns, the air's strength from high up).
 
+## B304 — THE FOREST'S WIND NEXT (2026-11-28)
+
+After B303's seams (the nadir line cured, the far ring's fold, a water node's land, the plants on the far copies; the pink 8 km
+blocks measured as lawful bare high plateau whose outline is the 8 km world's level plateau, registered), the owner: **"Commit, then
+forest wind (Recommended)"** — one local commit; NEXT the forest design's T3, THE WIND: each tree's first bending mode under the
+climate record's wind (Moore & Maguire 2004, read at source first), the leaves by the packs' own weights; then T4 (species and
+sizes, snags, saplings, snow on the crowns). The far forest's olive and the plateau margins stay registered.
+
+
+## B305 — THE WIND IN THE TREES; THE CARDS MOVE WITH THEIR BRANCH (2026-11-28)
+
+T3 built (client only, look only; the status file's B304 entry and the forest design §12): each tree's first bending mode by Moore
+& Maguire 2004 (`f = 0.0766 + 3.1219·DBH/H²`, pines their own), its crown's drag on a tapered cantilever with the crown's
+streamlining (Mayhead 1973), Davenport's response to the canopy's gusts, the season's climate wind taken to the crowns' tops by
+Raupach 1994's profile, the air's density from the charter; the packs' wind weights NOT read (each pack its own convention) — one
+rule for every tree. On the first clips (the crowns' wind held at 6 m/s at the sunlit 73° S edge, 25 m and 2 m; the law's own
+1.5 m/s there leaves the trees nearly still) the owner: **"The motion of the whole tree is ok, but leaves are too fast and bad"**
+— the foliage cards carried a single leaf's 6–8 Hz flutter (a card is a twig's cluster: the whole card shook) and the branches a
+phase hashed by 1.5 m cells (cards tore at a cell's edge). THE CURE: THE CARDS MOVE WITH THEIR BRANCH — one smooth phase a branch
+from its azimuth and height, at the stem's own frequency × 1.3 (Spatz et al. 2007's multiple resonance); a leaf's own flutter
+waits for foliage with a pivot per leaf. On the new clips the owner: **"Good, commit (Recommended)"** — one local commit; NEXT T4
+(species and sizes, snags, saplings, snow on the crowns). The cost: +1.0 ms at 2 m, +3.5 ms at 25 m; the near forest's own frame
+(~95–105 ms GPU at those stands, the prepass ~90 ms) registered.

@@ -305,3 +305,15 @@ texels under a pixel, read at the finest level alone, its edge the tiles' steps)
 cover's mean, the top by cover; `try_trees::FAR_MIPS`), the shader blends the two round the pixel's footprint, and the very
 trees' cover fades into the law's share between 6 and 7.5 km from the eye's ground point. OPEN: a faint disc remains from 15 km
 (the clumps' texture above the pixel inside, the law's smooth share outside).
+
+## 12. T3 the wind as built (2026-11-28; B304 "Commit, then forest wind")
+
+§4's wind is built with ONE change: the packs' `COLOR_1` weights are NOT read (each pack writes its own convention — the
+Mountain Trees firs nought on the bark and a grey on the foliage, the Mountain Environment pines their foliage in blue, the
+Forest pack's beeches a bark red rising with height, the dwarf pine white everywhere), so a branch bends as a cantilever from
+the stem (`(3ξ² − ξ³)/2`, ξ its distance from the stem's axis over the law's crown radius, carried in the instance), one phase a
+branch from its azimuth and height, at the stem's own frequency × 1.3 (Spatz et al. 2007) — one rule for every tree and every
+pack bought later. The foliage cards move with their branch: a single leaf's flutter (Tadrist et al. 2018, 6–8 Hz) drawn on a
+card shook the whole twig's cluster (the owner: "leaves are too fast and bad"); it waits for foliage with a pivot per leaf. The laws and their sources: `try_trees::sway_of`,
+`try_trees::crown_wind`, `tree_pass.wesl`'s `sway_at`; the status file's B304 entry. The sway is computed in the vertex stage
+of every pass the trees draw in (depth, G-buffer, the cascades), last frame's at last frame's clock for the motion vectors.

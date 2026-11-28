@@ -5702,3 +5702,31 @@ plants' law grows nothing there — their staircase outline the 8 km world's lev
 the solved ground at that scale: a terrain shape's matter (the macro world's plateau margins), not the forest's, registered.
 PAIRS (`pairs_nadir/seams_pairs.jpg`): the near views unchanged; 15 km R/G 0.70 → 0.71, 400 km 0.735 → 0.718.
 
+
+B304 (2026-11-28, "Commit, then forest wind"): T3 THE WIND IN THE TREES BUILT (client only, look only: no new data, no wire,
+SL10 untouched). THE LAWS, read at source by a read-only study (its tags kept: some through a quotation, marked in the code):
+each tree's first bending mode `f = 0.0766 + 3.1219·DBH/H²` Hz (Moore & Maguire 2004, eight conifers; pines `0.0948 +
+2.6552·DBH/H²`; checked by a cantilever's `≈ 417·d/H²` and Jonsson et al. 2007; broad-leaved trees the same until Jackson et
+al. 2021's `f ∝ H^−½` is read), its shape `(z/H)^1.5` (the cantilever's, within 0.03), its crown top's mean lean `½ρC_dAU²·
+a²(3H − a)/(6EI)` × a paraboloid stem's taper 1.7 (C_d 0.5, green wood 8 GPa, the crown's drag at its centre) with the crown's
+streamlining `(U/U₀)^−0.72` (Mayhead 1973), the canopy's gusts by Davenport's response (a slow lean following the eddies at
+`U_c/Λx` ≈ 0.15 Hz and the mode's ring, each of RMS `(2 + V)·I_u` of the mean, `I_u` 0.55 at the canopy top), the branches
+`∝ U^(11/6)` (Tadrist et al. 2018) tuned near the stem's own frequency (×1.3; Spatz et al. 2007's multiple resonance, a Douglas
+fir); the wind at the crowns' tops the
+climate record's (the season's, B156) taken from 10 m through a blending height to the canopy by Raupach 1994's profile
+(~0.48 × U₁₀ over a 20 m forest); the air's density `p/(g·H)` from the charter. ONE RULE FOR EVERY TREE: the packs write their
+wind weights each in their own convention (the firs' bark nought, the pines' foliage in blue, the beeches' bark red rising with
+height, the dwarf pine white), so no pack's weights are read — a branch bends as a cantilever from the stem `(3ξ² − ξ³)/2`
+(ξ its distance from the stem's axis over the crown's radius), one phase a branch from its azimuth and height (smooth). THE
+OWNER ON THE FIRST CLIPS: "The motion of the whole tree is ok, but leaves are too fast and bad" — the foliage cards had a single
+leaf's 6–8 Hz flutter (a card is a twig's cluster: the whole card shook, its corners on separate phases) and the branches a phase
+hashed by 1.5 m cells at ~1 Hz (cards tore at a cell's edge): now THE CARDS MOVE WITH THEIR BRANCH and a leaf's own flutter waits
+for foliage with a pivot per leaf. The clock: two wrapped clocks
+faded into each other (an `f32` of hours would step the flutter, a plain wrap jerk every tree). THE STANDS: the sunlit forest
+edge at 73° S (the far south's polar day; agent 590 and new keys 1591 at 25 m, 1592 at 2 m). MEASURED (each pixel's spread over
+a recording): the crowns' wind held at 6 m/s 5.3 levels at 25 m and 5.9 at 2 m against 0.28 and 0.10 in still air (the
+reconstruction's own shimmer); the floor's sunflecks move with the crowns. THE LAW'S OWN WIND at the stand 1.54 m/s at the
+crowns' tops (the home planet calm, B148): the trees nearly still (0.57 levels). THE COST (unpaced, the GPU's passes): +1.0 ms
+at 2 m (94.8 → 95.8 ms) and +3.5 ms at 25 m (102.2 → 105.6 ms) — the near forest's own frame (the prepass ~90 ms: the trees'
+depth and cascades) the registered cost, not the sway's. `VD_TREE_WIND_MS` (the crowns' wind held) and `VD_TREE_TIME_RATE`
+(the clock slowed for a recording) bench holds only. THE LOOK GIVEN on the cards-with-their-branch clips (B305: "Good, commit"); committed; NEXT T4.

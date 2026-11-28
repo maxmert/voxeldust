@@ -1217,6 +1217,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B303 (2026-11-28, "Keep it, cure seams next"): THE LIGHT PASS APPLIES THE SURFACE'S OWN SUNLIT SHARE WITHOUT THE SHADOW MAPS
     (the far forest lit by its own law from high up; the term's colour by its parts' light); NEXT the far ring's fill edge and the
     pink node blocks (the canopy word nought), then the remaining olive.
+    ★ B304 (2026-11-28, "Commit, then forest wind"): one local commit (`b8d5627e`); NEXT T3 THE WIND (each tree's first bending
+    mode under the climate's wind, Moore & Maguire 2004 at source; the leaves by the packs' weights), then T4.
+    ★ B305 (2026-11-28, "The motion of the whole tree is ok, but leaves are too fast and bad" → "Good, commit"): T3 THE WIND IN
+    THE TREES BUILT (Moore & Maguire's first mode, the crown's drag with streamlining, Davenport's gusts, the season's wind at the
+    crowns by Raupach's profile; no pack's wind weights read — one rule for every tree); THE CARDS MOVE WITH THEIR BRANCH (one
+    smooth phase a branch at the stem's frequency × 1.3, Spatz 2007; a leaf's flutter waits for a pivot per leaf); one local
+    commit; NEXT T4.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

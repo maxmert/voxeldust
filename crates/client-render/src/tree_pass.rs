@@ -79,12 +79,16 @@ fn depth_first() -> bool {
 }
 
 /// One tree of a batch: its foot in the batch's frame and its scale (`w`), its turn (a unit quaternion, x y z w), its crown's
-/// width over its height's scale (`stretch.x`: the law's crown diameter, `try_trees::variant_of`).
+/// width over its height's scale (`stretch.x`: the law's crown diameter, `try_trees::variant_of`) and ★ its crown's radius
+/// (`stretch.z`, m: its branches' reach, T3), and ★ its sway (T3, B304:
+/// `try_trees::sway_of`) — its first mode's frequency (Hz), its crown top's deflection per square of the wind at its top
+/// (m per (m/s)²), its height (m) and its phase (0–1).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TreeInstance {
     pub(crate) foot_scale: [f32; 4],
     pub(crate) turn: [f32; 4],
     pub(crate) stretch: [f32; 4],
+    pub(crate) sway: [f32; 4],
 }
 
 /// A batch's look: the part's textures (the glTF's base colour, normal map, and the repacked occlusion–roughness–metallic
@@ -113,6 +117,8 @@ pub(crate) struct TreeBatch {
     pub(crate) bounds: (Vec3, Vec3),
     /// The ground's up at the batch in the view's axes (the sun's height there: how far its shadows reach).
     pub(crate) up: Vec3,
+    /// ★ The wind at the crowns' tops in the frame's axes (m/s) and its turbulence's intensity (`w`; T3).
+    pub(crate) wind: Vec4,
 }
 
 /// The render world's copy of a batch.
@@ -130,6 +136,7 @@ pub(crate) struct ExtractedTreeBatch {
     frame: u64,
     bounds: (Vec3, Vec3),
     up: Vec3,
+    wind: Vec4,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -155,6 +162,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             frame: batch.frame,
             bounds: batch.bounds,
             up: batch.up,
+            wind: batch.wind,
         })
     }
 }
@@ -182,6 +190,8 @@ type LookKey = (
 #[derive(Resource, Default)]
 pub(crate) struct TreeShared {
     frames: std::collections::BTreeMap<u64, (Buffer, BindGroup, (Vec3, Quat))>,
+    /// The clock's last frame (seconds since the start; the sway's motion reads both).
+    clock: Option<(f64, f64)>,
     looks: std::collections::HashMap<LookKey, BindGroup>,
     /// Each batch's instances by its render entity.
     instances: std::collections::HashMap<Entity, TreeBatchGpu>,
@@ -230,8 +240,36 @@ pub(crate) struct TreeKey {
     unclipped: bool,
 }
 
-/// The placement uniform's size: four `vec4<f32>`.
-const PLACEMENT_BYTES: u64 = 64;
+/// The placement uniform's size: seven `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
+/// and their weights).
+const PLACEMENT_BYTES: u64 = 112;
+
+/// ★ THE SWAY'S CLOCKS (T3): the seconds since the start wrapped at this period, read twice half a period apart and faded into
+/// each other over [`SWAY_CLOCK_FADE_S`] round each one's wrap — a `f32` of hours of play would step the leaves' flutter, a
+/// plain wrap would jerk every tree at once.
+const SWAY_CLOCK_PERIOD_S: f64 = 2048.0;
+const SWAY_CLOCK_FADE_S: f64 = 128.0;
+
+/// A bench's hold of the sway's clock rate (`VD_TREE_TIME_RATE`, never a default; 1 otherwise): a capture of a few frames a
+/// second records the motion slowed and plays it back at the rate times its frames' — the leaves' flutter not aliased.
+fn sway_time_rate() -> f64 {
+    static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *RATE.get_or_init(|| {
+        std::env::var("VD_TREE_TIME_RATE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0)
+    })
+}
+
+/// The two clocks at `t` seconds and the first one's weight.
+fn sway_clocks(t: f64) -> (f32, f32, f32) {
+    let a = t.rem_euclid(SWAY_CLOCK_PERIOD_S);
+    let b = (t + SWAY_CLOCK_PERIOD_S / 2.0).rem_euclid(SWAY_CLOCK_PERIOD_S);
+    let w = (a.min(SWAY_CLOCK_PERIOD_S - a) / SWAY_CLOCK_FADE_S).clamp(0.0, 1.0);
+    (a as f32, b as f32, w as f32)
+}
 
 impl SpecializedMeshPipeline for TreePipeline {
     type Key = TreeKey;
@@ -273,6 +311,11 @@ impl SpecializedMeshPipeline for TreePipeline {
                     format: VertexFormat::Float32x4,
                     offset: 32,
                     shader_location: 7,
+                },
+                VertexAttribute {
+                    format: VertexFormat::Float32x4,
+                    offset: 48,
+                    shader_location: 8,
                 },
             ],
         };
@@ -476,17 +519,32 @@ fn le_bytes(words: &[f32]) -> Vec<u8> {
 fn instance_bytes(instances: &[TreeInstance]) -> Vec<u8> {
     let words: Vec<f32> = instances
         .iter()
-        .flat_map(|t| t.foot_scale.into_iter().chain(t.turn).chain(t.stretch))
+        .flat_map(|t| {
+            t.foot_scale
+                .into_iter()
+                .chain(t.turn)
+                .chain(t.stretch)
+                .chain(t.sway)
+        })
         .collect();
     le_bytes(&words)
 }
 
-/// The placement uniform's words: this frame's origin and facing, last frame's.
-fn placement_words(now: (Vec3, Quat), last: (Vec3, Quat)) -> [f32; 16] {
+/// The placement uniform's words: this frame's origin and facing, last frame's, ★ the wind at the crowns' tops in the frame's
+/// axes with its turbulence's intensity (T3), and the sway's clocks ([`sway_clocks`]) this frame and last frame.
+fn placement_words(
+    now: (Vec3, Quat),
+    last: (Vec3, Quat),
+    wind: Vec4,
+    clock: (f64, f64),
+) -> [f32; 28] {
     let (o, f) = now;
     let (po, pf) = last;
+    let (a, b, w) = sway_clocks(clock.0);
+    let (pa, pb, pw) = sway_clocks(clock.1);
     [
         o.x, o.y, o.z, 0.0, f.x, f.y, f.z, f.w, po.x, po.y, po.z, 0.0, pf.x, pf.y, pf.z, pf.w,
+        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, 0.0, 0.0,
     ]
 }
 
@@ -501,11 +559,23 @@ fn prepare_tree_batches(
     cache: Res<PipelineCache>,
     images: Res<RenderAssets<GpuImage>>,
     fallback: Res<bevy::render::texture::FallbackImage>,
+    time: Res<bevy::time::Time>,
     mut shared: ResMut<TreeShared>,
 ) {
     let Some(pipeline) = pipeline else {
         return;
     };
+    // ★ THE CLOCK (T3): this frame's seconds and last frame's, once a frame for every batch.
+    let t = time.elapsed_secs_f64() * sway_time_rate();
+    let last = match shared.clock {
+        Some((at, last)) if at == t => last,
+        Some((at, _)) => at,
+        None => t,
+    };
+    if shared.clock.is_none_or(|(at, _)| at != t) {
+        shared.clock = Some((t, last));
+    }
+    let clock = (t, last);
     let mut seen_frames = std::collections::BTreeSet::new();
     let mut seen_batches = std::collections::HashSet::new();
     for (entity, batch) in &batches {
@@ -515,7 +585,11 @@ fn prepare_tree_batches(
             let now = (batch.origin, batch.facing);
             match shared.frames.get_mut(&batch.frame) {
                 Some((buffer, _, last)) => {
-                    queue.write_buffer(buffer, 0, &le_bytes(&placement_words(now, *last)));
+                    queue.write_buffer(
+                        buffer,
+                        0,
+                        &le_bytes(&placement_words(now, *last, batch.wind, clock)),
+                    );
                     *last = now;
                 }
                 None => {
@@ -525,7 +599,11 @@ fn prepare_tree_batches(
                         usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     });
-                    queue.write_buffer(&buffer, 0, &le_bytes(&placement_words(now, now)));
+                    queue.write_buffer(
+                        &buffer,
+                        0,
+                        &le_bytes(&placement_words(now, now, batch.wind, clock)),
+                    );
                     let group = device.create_bind_group(
                         "vd_tree_frame_group",
                         &cache.get_bind_group_layout(&pipeline.batch_layout),
@@ -1007,5 +1085,25 @@ impl<P: PhaseItem> RenderCommand<P> for DrawTreeBatch {
             }
         }
         RenderCommandResult::Success
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sway's two clocks fade into each other where each wraps: the first weighs nothing at its wrap, where the second
+    /// stands half a period away from its own; and both stay continuous between frames.
+    #[test]
+    fn the_sway_clocks_wrap_unseen() {
+        let (a, b, w) = sway_clocks(SWAY_CLOCK_PERIOD_S * 3.0);
+        assert_eq!((a, w), (0.0, 0.0));
+        assert_eq!(b, (SWAY_CLOCK_PERIOD_S / 2.0) as f32);
+        let (_, _, w) = sway_clocks(SWAY_CLOCK_PERIOD_S * 3.0 + SWAY_CLOCK_PERIOD_S / 4.0);
+        assert_eq!(w, 1.0);
+        let (a0, b0, _) = sway_clocks(100.0);
+        let (a1, b1, _) = sway_clocks(100.0 + 1.0 / 60.0);
+        assert!((a1 - a0 - 1.0 / 60.0).abs() < 1e-4);
+        assert!((b1 - b0 - 1.0 / 60.0).abs() < 1e-4);
     }
 }
