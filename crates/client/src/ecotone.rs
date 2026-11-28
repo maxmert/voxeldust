@@ -1105,6 +1105,20 @@ impl Field<'_> {
         };
         let gr = green.to_f64().clamp(0.0, 1.0);
         let c_t = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr * cold).clamp(0.0, 0.999);
+        // (A bench's reading, `VD_DEBUG_CANOPY`: the first points' parts.)
+        if std::env::var("VD_DEBUG_CANOPY").is_ok() {
+            static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
+                eprintln!(
+                    "CANOPY node {node} t_k {t_k:.2} water {water:.0} rain {:.0} pet {:.0} w1 {w1:.0} s_r {s_r:.0} green {gr:.3} wl {:.3} ll {:.3} phi {phi:.3} cold {cold:.3} tree_share {:.3} c_t {c_t:.3}",
+                    input.rain,
+                    input.pet,
+                    wl.to_f64(),
+                    ll.to_f64(),
+                    eco::tree_share(green, (wl, ll), g(phi)).to_f64()
+                );
+            }
+        }
         let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
         (c_t, g_open)
     }
