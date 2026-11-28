@@ -1921,7 +1921,7 @@ fn setup_scene(
         FollowCam,
         // ★ STATED, NOT INHERITED (the move to Bevy 0.20, UP3 item 6): the tone curve and the dither Bevy 0.18's
         // `Camera3d` requires — the eye's rule (B27) copies this dither.
-        Tonemapping::TonyMcMapface,
+        tone_curve(),
         DebandDither::Enabled,
         // ★ STATED (the move to Bevy 0.20): linear blending into the main texture, 0.18's only kind; 0.20's absent
         // component means the same, its `Srgb` would give an LDR target gamma blending in a `Rgba8Unorm` texture.
@@ -3940,7 +3940,7 @@ fn setup_capture(
             // ★ STATED, NOT INHERITED (UP3 items 5–6): Bevy 0.18's default samples a pixel (the prepass bundle below
             // states its own, off, after it), and the tone curve and dither its `Camera3d` requires.
             Msaa::Sample4,
-            Tonemapping::TonyMcMapface,
+            tone_curve(),
             DebandDither::Enabled,
             // ★ STATED (the move to Bevy 0.20): linear blending, 0.18's only kind (the window camera's note).
             CompositingSpace::Linear,
@@ -4712,5 +4712,18 @@ mod frame_moment_tests {
             .expect("the hull's box is drawn")
             .translation;
         assert_eq!(placed, at_moment.as_vec3());
+    }
+}
+
+/// ★ THE TONE CURVE: TonyMcMapface (the window's and the capture's); `VD_TONEMAP=agx|aces|blender|reinhard|none` another, a
+/// bench's control for the look's comparisons (2026-11-28: the forest from orbit), never a mode anybody flies.
+fn tone_curve() -> Tonemapping {
+    match std::env::var("VD_TONEMAP").as_deref().map(str::trim) {
+        Ok("agx") => Tonemapping::AgX,
+        Ok("aces") => Tonemapping::AcesFitted,
+        Ok("blender") => Tonemapping::BlenderFilmic,
+        Ok("reinhard") => Tonemapping::ReinhardLuminance,
+        Ok("none") => Tonemapping::None,
+        _ => Tonemapping::TonyMcMapface,
     }
 }

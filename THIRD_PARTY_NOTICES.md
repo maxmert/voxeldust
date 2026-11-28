@@ -75,3 +75,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Norway spruce needle optical properties (the conifers' leaf colour, ruling B302)
+- Source: Lukeš, P. & Homolová, L., "Optical properties of Norway spruce needles", Mendeley Data, DOI 10.17632/vycrxc4vpz.1;
+  described in Hovi, A. et al. (2022), Silva Fennica 56(2):10683.
+- Licence: CC BY 4.0.
+- Used for: the conifers' law colour and their transmittance by band (`vd_client::substance::PLANT_LAW_COLOUR`,
+  `LEAF_TRANSMITTANCE`): the mean of 344 measured reflectance and transmittance spectra folded to linear Rec.709. No data file
+  is shipped; three numbers each are derived from it.

@@ -491,10 +491,10 @@ pub(crate) fn create_detail_atlas(
                 array_image(4, 1),
             )
         });
-        let _ = images.insert(
-            &FAR_TILES,
-            array_image(crate::try_trees::FAR_TEXELS, crate::try_trees::FAR_SLOTS),
-        );
+        // (The far tiles with their levels down to one texel: `try_trees::far_raster`'s chain.)
+        let mut far = array_image(crate::try_trees::FAR_TEXELS, crate::try_trees::FAR_SLOTS);
+        far.texture_descriptor.mip_level_count = crate::try_trees::FAR_MIPS;
+        let _ = images.insert(&FAR_TILES, far);
         let _ = images.insert(&IMPOSTOR_ALBEDO, albedo);
         let _ = images.insert(&IMPOSTOR_NORMAL, normal);
         // ★ The rock record's bands (S4a): exact words, never filtered.

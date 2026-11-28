@@ -5683,3 +5683,20 @@ glb3`), the seen floor's sky by the joint gap, the mean's crowns by their sphere
    mean stays.
 5. **"Bake crown impostors (Recommended)"** — each variant's crown seen from above (albedo, normals, opacity) baked from the
    packs' meshes and mapped onto every crown the pattern draws (the raster carrying each crown's centre).
+
+## B302 — THE FOREST FROM ORBIT BY LAW; THE FAR RING SEAMLESS BY THE PIXEL; THE MEASURED LEAVES (2026-11-28)
+
+Measured straight down from 400, 60 and 15 km (the status file): the land blue-grey; with the air off the forest olive-khaki
+(linear R/G 1.0) — the sunlit litter in the law's 16 % of gaps (this stand's canopy share 0.84, warm-temperate beech and holm
+oak) a third of its green and nearly half its red, the crowns at R/G 0.86; the tone curves change nothing; Earth's closed forests
+read ~0.75 in Rec.709 (0.5–0.6 is MODIS's narrow bands). From 15 km the far ring stood as a 16 km speckled square. The owner:
+1. **"Cure by law first (Recommended)"** — the forest's colour from orbit by its laws, never a look applied over them.
+2. **The far ring from high up: "I want a believable view but yet performant. Believable means that when I look there it looks
+   like real. But at the same time I don't want to have seams or build something only earth specific, as there will be a lot of
+   planets"** — built as one rule for every body: the far tiles carry their levels, the very trees' clumps fade into the law's
+   share as a pixel's short side grows from one far texel to three, and by ground distance at 7–8 km; no disc at normal contrast.
+3. **"Adopt measured leaves (Recommended)"** — the broad-leaved forest's leaves by PROSPECT-5 at the ANGERS dataset's mean (Feret
+   et al. 2008) and the conifers' by measured Norway spruce needles (Hovi et al. 2022, Lukeš & Homolová's data, CC BY 4.0), each
+   with its transmittance BY BAND (amends B220's USGS splib07a means for these two life forms; the conifers' mean held glaucous
+   blue spruce); the crowns, the leaf textures and the impostors baked again; renders before and after.
+

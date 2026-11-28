@@ -287,3 +287,21 @@ trees, never their statistics. Built:
 
 OPEN: the 8 km ring fills ~4 minutes after arrival (a fast flight outruns it); the green from orbit judged at a straight-down
 pose; the 150 m frame (~64 ms, the meshes' inner foliage).
+
+**The placement's second exact round (2026-11-28).** A point's seed-shadow sum decides only whether its one draw falls under
+its chance; so each 4-cell group of points takes a CEILING of the sum (each shadow's kernel at its distance to the group's
+centre less the group's radius, read at the floor of a step table, 10⁻⁹ and a millimetre over for the rounding), and a point's
+own sum is read only where its draw falls under its chance at that ceiling (`forest::Shadows::ceilings`); the trees beneath
+are read before the canopy's sum; Matérn's rule reads its neighbours lent in place (`points::CandidateSource`); a cell's area
+and stands once; the lattice corners shared by four cells. The same trees (five rectangles' digests equal to HEAD's); the
+bench 1.22–1.85×; in the game at the core 1 km near tiles 370 → 253 ms, far tiles 3.1 → 2.6 s, both rings in 139 s against
+183 s. What remains is the exact points themselves (four integer bends a cell and Matérn's chord test against 36 neighbours,
+about a third in the game) and each point's canopy share by the per-cell law (about a fifth); the "~10 times" of B301 item 4
+is not reachable while every tree keeps its place — the next lever is the placement on the GPU (the integer recipe's second
+target) or a cheaper point process (the trees would move once), both the owner's word.
+
+**The far ring's levels and fade (2026-11-28).** From 15 km straight down the ring stood as a 16 km square of speckle (its 8 m
+texels under a pixel, read at the finest level alone, its edge the tiles' steps): each far tile now carries its levels (the
+cover's mean, the top by cover; `try_trees::FAR_MIPS`), the shader blends the two round the pixel's footprint, and the very
+trees' cover fades into the law's share between 6 and 7.5 km from the eye's ground point. OPEN: a faint disc remains from 15 km
+(the clumps' texture above the pixel inside, the law's smooth share outside).

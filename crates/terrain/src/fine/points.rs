@@ -143,6 +143,24 @@ impl Level {
         )
     }
 
+    /// The direction of the cell-lattice point `(i, j)` of face `face` ([`Level::radius2`]'s corners), for a caller that
+    /// holds a row of them: a corner is shared by four cells.
+    #[must_use]
+    pub fn corner(&self, face: u8, i: i32, j: i32) -> [Gi; 3] {
+        direction(i32::from(face), i, j, self.inv_n)
+    }
+
+    /// The candidates of `cell` from its three corners ([`Level::corner`] at `(i, j)`, `(i + 1, j)` and `(i, j + 1)`):
+    /// [`Level::candidates`]'s own words.
+    #[must_use]
+    pub fn candidates_at_corners(
+        &self,
+        cell: CellId,
+        (c, ci, cj): ([Gi; 3], [Gi; 3], [Gi; 3]),
+    ) -> [Candidate; CANDIDATES as usize] {
+        self.candidates_in(cell, radius2_of(c, ci, cj))
+    }
+
     /// The direction of the cell-lattice point `(i, j)` of `face` (a cell's own corner the radius reads,
     /// [`Level::radius2`]).
     fn lattice_dir(&self, face: Face, i: i32, j: i32) -> [Gi; 3] {
@@ -210,12 +228,19 @@ impl Level {
         c: &Candidate,
         at: &mut impl FnMut(CellId) -> [Candidate; CANDIDATES as usize],
     ) -> bool {
+        self.kept_from(c, &mut Fresh(at, None))
+    }
+
+    /// [`Level::kept_with`]'s rule with each neighbour's candidates LENT by `at` (a cache's own words, never copied: the
+    /// forest's gather reads ~36 of them a point).
+    #[must_use]
+    pub fn kept_from(&self, c: &Candidate, at: &mut dyn CandidateSource) -> bool {
         for dj in -1..=1 {
             for di in -1..=1 {
                 let Some(cell) = self.neighbour(c.cell, di, dj) else {
                     continue;
                 };
-                for q in at(cell) {
+                for q in at.candidates_of(cell) {
                     // Only a higher-ranked candidate drops `c`, by ITS OWN cell's radius.
                     if q.rank() > c.rank() && q.chord2(c) < q.r2 {
                         return false;
@@ -234,6 +259,21 @@ impl Level {
             .into_iter()
             .filter(|c| self.kept_with(c, &mut fresh))
             .collect()
+    }
+}
+
+/// A lender of cells' candidates for Matérn's rule ([`Level::kept_from`]).
+pub trait CandidateSource {
+    /// The candidates of `cell`, the same words [`Level::candidates`] draws.
+    fn candidates_of(&mut self, cell: CellId) -> &[Candidate; CANDIDATES as usize];
+}
+
+/// A closure's candidates held for one lending ([`Level::kept_with`]).
+struct Fresh<'a, F>(&'a mut F, Option<[Candidate; CANDIDATES as usize]>);
+
+impl<F: FnMut(CellId) -> [Candidate; CANDIDATES as usize]> CandidateSource for Fresh<'_, F> {
+    fn candidates_of(&mut self, cell: CellId) -> &[Candidate; CANDIDATES as usize] {
+        self.1.insert((self.0)(cell))
     }
 }
 

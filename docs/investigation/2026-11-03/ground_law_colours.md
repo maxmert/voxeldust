@@ -177,3 +177,18 @@ checked here against row 13's three sands: [0.235, 0.198, 0.137], to the thousan
 - **Files.** splib07a's from the public mirror (§2; the official ScienceBase host still refuses an automated download), ECOSTRESS
   from `speclib.jpl.nasa.gov/ecospeclibdata/`, the CIE table from `files.cie.co.at/Publications-datasets/CIE_xyz_1931_2deg.csv`
   (MD5 17cca777db64b17170f06f67ce9d3ab7) — read as data, outside the repo.
+
+## B302 — the measured leaves (2026-11-28)
+The broad-leaved forest's and the conifers' living cover (`vd_client::substance::PLANT_LAW_COLOUR`, the manifest's
+`plant_broadleaf` and `plant_conifer` targets, the trees' leaf textures `leaf_law4.py`) move from splib07a's fresh leaves and
+needles to better-measured leaves, by the same fold (§1; `leaf_fold.py` in the session's scratch, copied to the archive):
+
+| Life form | Source | Linear Rec.709 R | T/R by band | R/G |
+|---|---|---|---|---|
+| broad-leaved forest | PROSPECT-5 (Jacquemoud & Baret 1990; Feret et al. 2008, RSE 112:3030, its coefficients and α 40°) at the ANGERS dataset's mean (Table 1: Cab 33.4 µg/cm², Car 8.7, Cw 0.0116 cm, Cm 0.0052 g/cm²; N 1.5, the table states none — R/G 0.678–0.694 over N 1.3–1.8) | 0.0752, 0.1101, 0.0371 | 1.10, 1.09, 0 (the blue fold negative under the signed matching functions) | 0.683 |
+| conifers | 344 measured Norway spruce needle spectra (Hovi et al. 2022; Lukeš & Homolová's data, CC BY 4.0), each folded, the folds averaged | 0.0956, 0.1347, 0.0582 | 0.32, 0.35, 0.086 | 0.710 |
+
+The splib07a means they replace: (0.073, 0.094, 0.051), R/G 0.78 (an oak's and two aspens' fresh leaves) and (0.107, 0.123, 0.070),
+R/G 0.87 (blue and Engelmann spruce, lodgepole and piñon pine — blue spruce's glaucous wax among them). The model was checked line
+by line against the `prosail` package's published source and its coefficient table is the package's own (not run, not shipped).
+

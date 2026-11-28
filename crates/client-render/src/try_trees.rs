@@ -27,7 +27,8 @@ use vd_terrain::gf::Gf;
 const TREES_ENV: &str = "VD_TREES";
 
 /// ★ THE TREES' FOLDER (B300, "trees in window"): the one `VD_TREES` names; else, by default, the asset library's own beside
-/// the ground's textures (`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb2`, where it holds the meshes) — the trees found
+/// the ground's textures (`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb4`, where it holds the meshes: the measured leaves
+/// of B302 item 3, their crowns and impostors baked on them; glb3 the law leaves before, glb2 the packs' own) — the trees found
 /// as the ground's textures are; `VD_TREES=off` none.
 pub(crate) fn trees_dir() -> Option<&'static str> {
     static DIR: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
@@ -35,7 +36,7 @@ pub(crate) fn trees_dir() -> Option<&'static str> {
             Some("off") => None,
             Some(dir) => Some(dir.to_owned()),
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb2");
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb4");
                 dir.join("lods.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())
@@ -930,27 +931,60 @@ fn far_raster(
         }
     }
     let per = side / FAR_TEXELS as usize;
-    let mut out = vec![[0u8; 4]; (FAR_TEXELS * FAR_TEXELS) as usize];
-    for (k, o) in out.iter_mut().enumerate() {
-        let (fx, fy) = (k % FAR_TEXELS as usize, k / FAR_TEXELS as usize);
-        let (mut c, mut h) = (0.0f32, 0.0f32);
-        for y in fy * per..(fy + 1) * per {
-            for x in fx * per..(fx + 1) * per {
-                c += cover[y * side + x];
-                h += top[y * side + x] * cover[y * side + x];
+    let texels = FAR_TEXELS as usize;
+    // Each texel's cover and its crowns' cover-weighted top, then each coarser level's from its four (the cover's mean, the top
+    // weighted by cover): the shader reads the level whose texel is the pixel's footprint (from 15 km a texel of 8 m is under a
+    // pixel — MEASURED 2026-11-28: read at the finest level alone the ring stood as a speckled square).
+    let mut level: Vec<(f32, f32)> = (0..texels * texels)
+        .map(|k| {
+            let (fx, fy) = (k % texels, k / texels);
+            let (mut c, mut h) = (0.0f32, 0.0f32);
+            for y in fy * per..(fy + 1) * per {
+                for x in fx * per..(fx + 1) * per {
+                    c += cover[y * side + x];
+                    h += top[y * side + x] * cover[y * side + x];
+                }
             }
+            (c / (per * per) as f32, h / (per * per) as f32)
+        })
+        .collect();
+    let mut out = Vec::with_capacity(texels * texels * 4 / 3 + 1);
+    let mut n = texels;
+    loop {
+        out.extend(level.iter().map(|&(share, weighted)| {
+            let mean_top = if share > 0.0 { weighted / share } else { 0.0 };
+            [
+                (share.clamp(0.0, 1.0) * 255.0).round() as u8,
+                ((f64::from(mean_top) / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8,
+                0,
+                255,
+            ]
+        }));
+        if n == 1 {
+            return out;
         }
-        let share = c / (per * per) as f32;
-        let mean_top = if c > 0.0 { h / c } else { 0.0 };
-        *o = [
-            (share.clamp(0.0, 1.0) * 255.0).round() as u8,
-            ((f64::from(mean_top) / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8,
-            0,
-            255,
-        ];
+        let half = n / 2;
+        level = (0..half * half)
+            .map(|k| {
+                let (x, y) = (2 * (k % half), 2 * (k / half));
+                let four = [
+                    y * n + x,
+                    y * n + x + 1,
+                    (y + 1) * n + x,
+                    (y + 1) * n + x + 1,
+                ];
+                let (c, h) = four
+                    .iter()
+                    .fold((0.0, 0.0), |(c, h), &i| (c + level[i].0, h + level[i].1));
+                (c / 4.0, h / 4.0)
+            })
+            .collect();
+        n = half;
     }
-    out
 }
+
+/// The far tiles' mip levels (`FAR_TEXELS` down to one texel).
+pub(crate) const FAR_MIPS: u32 = FAR_TEXELS.trailing_zeros() + 1;
 /// The crown surface's height range the raster holds, metres (a byte: a quarter metre).
 const CROWN_TOP_M: f64 = 64.0;
 
@@ -1284,29 +1318,39 @@ pub(crate) fn write_crown_uploads(
     // ★ The far tiles' rasters into their far ring's slots (B301 item 4).
     if let Some(far) = images.get(crate::detail::FAR_TILES.id()) {
         for (slot, raster) in uploads.far_pending.drain(..) {
-            queue.write_texture(
-                bevy::render::render_resource::TexelCopyTextureInfo {
-                    texture: &far.texture,
-                    mip_level: 0,
-                    origin: bevy::render::render_resource::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: slot,
+            // (Each level after the one before it: `far_raster`'s chain.)
+            let mut at = 0usize;
+            for mip in 0..FAR_MIPS {
+                let n = FAR_TEXELS >> mip;
+                let len = (n * n) as usize;
+                let Some(texels) = raster.0.get(at..at + len) else {
+                    break;
+                };
+                at += len;
+                queue.write_texture(
+                    bevy::render::render_resource::TexelCopyTextureInfo {
+                        texture: &far.texture,
+                        mip_level: mip,
+                        origin: bevy::render::render_resource::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: slot,
+                        },
+                        aspect: bevy::render::render_resource::TextureAspect::All,
                     },
-                    aspect: bevy::render::render_resource::TextureAspect::All,
-                },
-                raster.0.as_flattened(),
-                bevy::render::render_resource::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * FAR_TEXELS),
-                    rows_per_image: Some(FAR_TEXELS),
-                },
-                bevy::render::render_resource::Extent3d {
-                    width: FAR_TEXELS,
-                    height: FAR_TEXELS,
-                    depth_or_array_layers: 1,
-                },
-            );
+                    texels.as_flattened(),
+                    bevy::render::render_resource::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * n),
+                        rows_per_image: Some(n),
+                    },
+                    bevy::render::render_resource::Extent3d {
+                        width: n,
+                        height: n,
+                        depth_or_array_layers: 1,
+                    },
+                );
+            }
         }
     }
     let Some(image) = images.get(crate::detail::CROWN_TILES.id()) else {

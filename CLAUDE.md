@@ -1210,6 +1210,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     thickened by an inner copy); THE VERY TREES ONLY ("No, the very trees only": the placement ~10× faster, the real crowns
     farther, the mean past them — never statistical crowns); CROWN IMPOSTORS baked from the packs onto every crown; THE HOLM OAK
     DRAWN BY BEECH (no owned pack holds an evergreen oak).
+    ★ B302 (2026-11-28, "Cure by law first" / "believable but yet performant … no seams … not earth specific" / "Adopt measured
+    leaves"): THE FOREST FROM ORBIT BY ITS LAWS (olive measured: the sunlit litter in the gaps and the crowns' red); THE FAR RING
+    SEAMLESS BY THE PIXEL (its levels, the clumps faded by the pixel's short side, 7–8 km by distance); THE MEASURED LEAVES (broad
+    leaves by PROSPECT-5 at ANGERS' mean, conifers by measured Norway spruce needles, transmittance by band; amends B220 for them).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

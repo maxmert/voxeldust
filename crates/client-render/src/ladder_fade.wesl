@@ -654,7 +654,21 @@ const FAR_RING_SIDE: i32 = 16;
 
 // ★ THE VERY TREES' COVER FAR (B301 item 4): at chart cells `uv` (the near chart's, from the eye's near tile's corner) the far
 // tile's texel — (the share the trees' crowns cover, their mean top m) filtered — and whether held (`z` one).
-fn far_cover_at(uv: vec2<f32>) -> vec3<f32> {
+// A far texel's side in the trees' cells (`FAR_TILE_CELLS / FAR_TEXELS`) and the far tiles' last level (`try_trees::FAR_MIPS`).
+const FAR_TEXEL_CELLS: f32 = 4.0;
+const FAR_LAST_MIP: f32 = 7.0;
+// ★ THE VERY TREES' COVER FADES INTO THE LAW'S SHARE over these ground distances from the eye, the trees' cells (7–8 km at
+// 2 m cells): the ring holds every tile within 8 km, so its tile-stepped edge never shows (MEASURED 2026-11-28 from 15 km
+// straight down: the ring a square of 16 km).
+const FAR_FADE_CELLS: vec2<f32> = vec2<f32>(3500.0, 4000.0);
+// ★ AND BY THE PIXEL (the owner, 2026-11-28: "believable … performant … no seams … not Earth specific"): the clumps' texture
+// the ring adds to the law's share shows while the pixel's short side is under one far texel and is gone at three — where a
+// pixel spans several clumps the eye reads their mean, so from high up the ring and the law past it are one view (MEASURED from
+// 15 km straight down: a faint disc stood where the texture ended). The short side, so a grazing look keeps its texture.
+const FAR_TEXTURE_TEXELS: vec2<f32> = vec2<f32>(1.0, 3.0);
+// The far ring's cover at chart cells `uv` for a pixel whose footprint is `foot` cells: the two levels round the footprint's
+// texel blended (a texel under a pixel takes its level's mean, never a speckle).
+fn far_cover_at(uv: vec2<f32>, foot: f32) -> vec3<f32> {
     let g = uv + crown_table.far_off.xy;
     let t = floor(g / FAR_TILE_CELLS);
     let ti = crown_table.far_origin.y + i32(t.x);
@@ -666,7 +680,10 @@ fn far_cover_at(uv: vec2<f32>) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     let local = (g - t * FAR_TILE_CELLS) / FAR_TILE_CELLS;
-    let v = textureSampleLevel(far_tiles, detail_sampler, local, slot, 0.0);
+    let lod = clamp(log2(max(foot / FAR_TEXEL_CELLS, 1.0)), 0.0, FAR_LAST_MIP);
+    let lo = floor(lod);
+    let v = mix(textureSampleLevel(far_tiles, detail_sampler, local, slot, lo),
+                textureSampleLevel(far_tiles, detail_sampler, local, slot, min(lo + 1.0, FAR_LAST_MIP)), lod - lo);
     return vec3<f32>(v.x, v.y * CROWN_TOP, 1.0);
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var structure_h: texture_2d_array<f32>;
@@ -1263,14 +1280,14 @@ fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f
         // as soft as the meshes' cascades draw it at this distance (MEASURED in the window, 2026-11-27: the leaves' grain
         // stopping the sun read from hundreds of metres as black speckle).
         // (Each crown its opaque equivalent, `try_trees::crown_raster`: its holes are in its smaller radius, so the sun it
-        // passes is its leaves' own — the bake's leaf transmittance (PROSPECT-5's T/R: 0.8 broad, 0.45 needle) times the
-        // leaves' albedo, ~8 % of the sun under a beech, ~5 % under a fir; its edge by the filtered cover. MEASURED in the
-        // descent's renders, 2026-11-27: without it the gaps under the crowns read navy-black, lit by the sky alone.)
+        // passes is its leaves' own — their transmittance by band (B302 item 3, `vd_client::substance::LEAF_TRANSMITTANCE`: the
+        // broad leaf's PROSPECT-5, the measured spruce needles') times the leaves' colour, its luminance; its edge by the filtered
+        // cover. MEASURED in the descent's renders, 2026-11-27: without it the gaps under the crowns read navy-black.)
         if now && !inside {
             let kind = 2u + u32(c.w + 0.5);
-            let tau = select(0.45, 0.8, kind >= 4u);
-            let leaf = dot(crown_look(kind, vec2<f32>(0.0, 0.0)).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-            lit *= 1.0 - smoothstep(0.5, 1.0, c.z) * (1.0 - tau * leaf);
+            let tau = select(vec3<f32>(0.32, 0.35, 0.086), vec3<f32>(1.10, 1.09, 0.0), kind >= 4u);
+            let leaf = dot(tau * crown_look(kind, vec2<f32>(0.0, 0.0)).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            lit *= 1.0 - smoothstep(0.5, 1.0, c.z) * (1.0 - leaf);
         }
         inside = now;
     }
@@ -3105,9 +3122,16 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             // ★ THE VERY TREES' OWN COVER where the far ring holds it (B301 item 4: the clumps and gaps the law's trees make,
             // folded at 8 m, in place of the law's smooth share; its mean the law's), the law's share elsewhere.
             var c_here = shade.canopy.x;
-            let fc = far_cover_at(crown_uv(in.world_position.xyz));
+            let rel = vec2<f32>(dot(crown_table.jac_u.xyz, in.world_position.xyz),
+                                dot(crown_table.jac_v.xyz, in.world_position.xyz));
+            let cells_m = length(crown_table.jac_u.xyz);
+            let foot_cells = max(length(dp), length(dq)) * cells_m;
+            let short_texels = min(length(dp), length(dq)) * cells_m / FAR_TEXEL_CELLS;
+            let fc = far_cover_at(crown_table.head.xy + rel, foot_cells);
             if fc.z > 0.5 && fade.crowns[0].w < 0.5 {
-                c_here = fc.x;
+                let w = (1.0 - smoothstep(FAR_FADE_CELLS.x, FAR_FADE_CELLS.y, length(rel)))
+                    * (1.0 - smoothstep(FAR_TEXTURE_TEXELS.x, FAR_TEXTURE_TEXELS.y, short_texels));
+                c_here = mix(shade.canopy.x, fc.x, w);
             }
             let cover = 1.0 - pow(1.0 - clamp(c_here, 0.0, 0.999), dropped);
             let term = canopy_term(vec3<f32>(cover, shade.canopy.y, shade.canopy.z), shade.canopy.x, shade.paint,

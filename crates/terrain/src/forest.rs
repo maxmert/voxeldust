@@ -684,6 +684,8 @@ pub fn trees_in(
         [crate::fine::points::Candidate; 4],
     > = std::collections::BTreeMap::new();
     let n = level.cells_per_edge() as i32;
+    // The points Matérn keeps a cell, `1 − e^(−4)` at four candidates.
+    let kept_share = Gf::ONE - Gf::from_i64(-4).exp();
     // Every kept point of a rectangle with its stands, its share and its area.
     let mut gather = |(a0, a1, b0, b1): (i32, i32, i32, i32),
                       skip: Option<(i32, i32, i32, i32)>,
@@ -700,30 +702,37 @@ pub fn trees_in(
                 let Some(cell) = crate::fine::points::chart_cell(face, i, j, n) else {
                     continue;
                 };
-                let mut at = |q: crate::fine::points::CellId| {
-                    window
-                        .get(level, n, q)
-                        .unwrap_or_else(|| *other.entry(q).or_insert_with(|| level.candidates(q)))
+                let mut lend = Lend {
+                    window: &mut window,
+                    other: &mut other,
+                    level,
+                    n,
                 };
-                let own = at(cell);
-                // (The cell's Matérn radius is its candidates' own: `candidates` reads it.)
+                let own = *crate::fine::points::CandidateSource::candidates_of(&mut lend, cell);
+                // (The cell's Matérn radius is its candidates' own: `candidates` reads it.) The cell's area and stands are
+                // read once, at its first kept point.
                 let r2 = own[0].r2;
+                let mut at_cell = None;
                 for c in own {
-                    if !level.kept_with(&c, &mut at) {
+                    if !level.kept_from(&c, &mut lend) {
                         continue;
                     }
-                    let dir = unit_dir(c.dir);
-                    // The area a kept point stands for: the cell's (π·r², r² its Matérn radius on the unit sphere, times
-                    // the body's radius squared) over the points Matérn keeps a cell, `1 − e^(−4)` at four candidates.
-                    // (r² at 80 fraction bits: a 2 m cell's is ~10¹¹ units there, so it is read whole, never shifted.)
-                    let unit_r2 = Gf::from_f64(r2 as f64) / Gf::from_f64(TWO_POW_80);
-                    let area = Gf::from_f64(std::f64::consts::PI) * unit_r2 * radius_m * radius_m
-                        / (Gf::ONE - Gf::from_i64(-4).exp());
-                    let stands = stands_at(c.cell);
+                    let &mut (area, stands) = at_cell.get_or_insert_with(|| {
+                        // The area a kept point stands for: the cell's (π·r², r² its Matérn radius on the unit sphere,
+                        // times the body's radius squared) over the points Matérn keeps a cell. (r² at 80 fraction bits: a
+                        // 2 m cell's is ~10¹¹ units there, so it is read whole, never shifted.)
+                        let unit_r2 = Gf::from_f64(r2 as f64) / Gf::from_f64(TWO_POW_80);
+                        (
+                            Gf::from_f64(std::f64::consts::PI) * unit_r2 * radius_m * radius_m
+                                / kept_share,
+                            stands_at(c.cell),
+                        )
+                    });
                     // The point's own share is read only where a stand stands round it (the per-cell law's cost).
                     if stands.iter().all(|(s, _)| s.is_none()) {
                         continue;
                     }
+                    let dir = unit_dir(c.dir);
                     let local = local_at(dir);
                     out.push(Seen {
                         c,
@@ -790,19 +799,28 @@ pub fn trees_in(
     .ceil() as i32
         + 1;
     // The drawn canopy trees (the young trees' centres), each with the canopy trees' unclumped density at its place (the
-    // rectangle's own kept for its trees below).
-    let mut canopies = Shadows::default();
+    // rectangle's own kept for its trees below). ★ A point's intensity is summed only where its draw falls under its layer's
+    // chance at its group's CEILING ([`Shadows::ceilings`]): above it no intensity the shadows give could make it a tree.
     let (mut near_p, mut near_c) = (
         std::collections::BTreeMap::new(),
         std::collections::BTreeMap::new(),
     );
+    let first: Vec<&Seen> = inner.iter().chain(&ring1).collect();
+    let ceil_p = parents.ceilings(&first, (radius_m, cell_m), reach, &mut near_p);
+    let mut canopies = Shadows::default();
     let mut k_inner = Vec::with_capacity(inner.len());
-    for (n, s) in inner.iter().chain(&ring1).enumerate() {
-        let k_c = parents.intensity(s, (radius_m, cell_m), reach, &mut near_p);
+    for (n, s) in first.iter().enumerate() {
+        let coefs = layer_coefs(&s.stands, (s.local, edge), s.area);
+        let u = draw(s.c.priority, 0);
+        let k_c = coefs
+            .filter(|&(c_c, _)| u < c_c * ceil_p[n])
+            .map(|_| parents.intensity(s, (radius_m, cell_m), reach, &mut near_p));
         if n < inner.len() {
             k_inner.push(k_c);
         }
-        if let Some(t) = tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, Gf::ZERO))
+        if let (Some((c_c, _)), Some(k)) = (coefs, k_c)
+            && u < c_c * k.greater(Gf::ZERO)
+            && let Some(t) = layered_tree(&s.c, &s.stands, true)
             && let Some(kappa) = canopy_density(&s.stands, (s.local, edge))
         {
             canopies.add(
@@ -811,12 +829,52 @@ pub fn trees_in(
             );
         }
     }
+    let ceil_c = canopies.ceilings(
+        &inner.iter().collect::<Vec<_>>(),
+        (radius_m, cell_m),
+        reach,
+        &mut near_c,
+    );
     inner
         .iter()
         .zip(k_inner)
-        .filter_map(|(s, k_c)| {
+        .zip(ceil_p.iter().zip(&ceil_c))
+        .filter_map(|((s, k_c), (&top_p, &top_q))| {
+            let (c_c, c_b) = layer_coefs(&s.stands, (s.local, edge), s.area)?;
+            let (top_c, top_b) = (c_c * top_p, c_b * top_q);
+            let u = draw(s.c.priority, 0);
+            if u >= top_c + top_b {
+                return None;
+            }
+            let mut k_c = k_c;
+            if u < top_c {
+                // (A canopy tree is possible: its sum was read above.)
+                let canopy = c_c * k_c.unwrap_or(Gf::ZERO).greater(Gf::ZERO);
+                if u < canopy {
+                    return layered_tree(&s.c, &s.stands, true);
+                }
+                if u >= canopy + top_b {
+                    return None;
+                }
+            }
+            // No canopy tree (the draw at or over the canopy's chance): a tree beneath by its own sum, the canopy's chance
+            // read only where the two together decide it.
             let k_b = canopies.intensity(s, (radius_m, cell_m), reach, &mut near_c);
-            tree_layered(&s.c, &s.stands, (s.local, edge), s.area, (k_c, k_b))
+            let beneath = c_b * k_b.greater(Gf::ZERO);
+            if u < beneath {
+                return layered_tree(&s.c, &s.stands, false);
+            }
+            if u >= top_c + beneath {
+                return None;
+            }
+            let k = *k_c.get_or_insert_with(|| {
+                parents.intensity(s, (radius_m, cell_m), reach, &mut near_p)
+            });
+            if u < c_c * k.greater(Gf::ZERO) + beneath {
+                layered_tree(&s.c, &s.stands, false)
+            } else {
+                None
+            }
         })
         .collect()
 }
@@ -835,6 +893,9 @@ struct Window {
     /// Each held row's cells: `None` not drawn yet (drawn when first asked — a margin's pass skips the rectangle's middle),
     /// `Some(None)` no cell of this face there.
     rows: std::collections::VecDeque<(i32, Vec<Option<Cell4>>)>,
+    /// Each held lattice row's corners (`cols.0 ..= cols.1`: a cell reads three, each shared by four cells), drawn when first
+    /// asked.
+    corners: std::collections::VecDeque<(i32, Vec<Option<[vd_recipe::Gi; 3]>>)>,
 }
 
 impl Window {
@@ -843,6 +904,7 @@ impl Window {
             face,
             cols,
             rows: std::collections::VecDeque::new(),
+            corners: std::collections::VecDeque::new(),
         }
     }
 
@@ -857,6 +919,24 @@ impl Window {
                 .push_back((next, vec![None; (self.cols.1 - self.cols.0) as usize]));
             next += 1;
         }
+        // (The corners of rows `j − 1 ..= j + 1`: lattice rows `j − 1 ..= j + 2`.)
+        while self.corners.front().is_some_and(|r| r.0 < j - 1) {
+            self.corners.pop_front();
+        }
+        let mut next = self.corners.back().map_or(j - 1, |r| r.0 + 1);
+        while next <= j + 2 {
+            self.corners
+                .push_back((next, vec![None; (self.cols.1 - self.cols.0 + 1) as usize]));
+            next += 1;
+        }
+    }
+
+    /// The lattice point `(i, j)` of the window's face (held: `i` in `cols.0 ..= cols.1`, `j` among the held rows).
+    fn corner(&mut self, level: &crate::fine::points::Level, i: i32, j: i32) -> [vd_recipe::Gi; 3] {
+        let face = self.face.index();
+        let first = self.corners.front().map_or(j, |r| r.0);
+        let row = &mut self.corners[(j - first) as usize];
+        *row.1[(i - self.cols.0) as usize].get_or_insert_with(|| level.corner(face, i, j))
     }
 
     /// A cell's candidates if the window holds it, drawn on first asking.
@@ -865,22 +945,56 @@ impl Window {
         level: &crate::fine::points::Level,
         n: i32,
         q: crate::fine::points::CellId,
-    ) -> Option<[crate::fine::points::Candidate; 4]> {
+    ) -> Option<&[crate::fine::points::Candidate; 4]> {
         if q.face != self.face.index() || q.i < self.cols.0 || q.i >= self.cols.1 {
             return None;
         }
         let first = self.rows.front()?.0;
         let face = self.face;
         let col = (q.i - self.cols.0) as usize;
-        let row = self.rows.get_mut(usize::try_from(q.j - first).ok()?)?;
-        if row.0 != q.j {
+        let at = usize::try_from(q.j - first).ok()?;
+        if self.rows.get(at)?.0 != q.j {
             return None;
         }
-        *row.1[col].get_or_insert_with(|| {
-            crate::fine::points::chart_cell(face, q.i, q.j, n)
+        if self.rows[at].1[col].is_none() {
+            let drawn = crate::fine::points::chart_cell(face, q.i, q.j, n)
                 .filter(|c| c.face == face.index() && c.i == q.i && c.j == q.j)
-                .map(|c| level.candidates(c))
-        })
+                .map(|c| {
+                    let corners = (
+                        self.corner(level, q.i, q.j),
+                        self.corner(level, q.i + 1, q.j),
+                        self.corner(level, q.i, q.j + 1),
+                    );
+                    level.candidates_at_corners(c, corners)
+                });
+            self.rows[at].1[col] = Some(drawn);
+        }
+        self.rows[at].1[col].as_ref().and_then(Option::as_ref)
+    }
+}
+
+/// The gather's lender of candidates (Matérn's rule reads them in place): the window's rows, else the map of the cells past
+/// them (a neighbour across a face edge), each drawn once.
+struct Lend<'a> {
+    window: &'a mut Window,
+    other: &'a mut std::collections::BTreeMap<
+        crate::fine::points::CellId,
+        [crate::fine::points::Candidate; 4],
+    >,
+    level: &'a crate::fine::points::Level,
+    n: i32,
+}
+
+impl crate::fine::points::CandidateSource for Lend<'_> {
+    fn candidates_of(
+        &mut self,
+        q: crate::fine::points::CellId,
+    ) -> &[crate::fine::points::Candidate; 4] {
+        let level = self.level;
+        if self.window.get(level, self.n, q).is_some() {
+            return self.window.get(level, self.n, q).expect("held just above");
+        }
+        self.other.entry(q).or_insert_with(|| level.candidates(q))
     }
 }
 
@@ -895,6 +1009,16 @@ struct Seen {
 
 /// The shadows' buckets: 16 cells of the trees' level a side.
 const SHADOW_BUCKET_BITS: i32 = 4;
+/// A ceiling's group ([`Shadows::ceilings`]): 4 cells of the trees' level a side (a bucket holds 16 of them).
+const CEILING_GROUP_BITS: i32 = 2;
+
+/// The kernel's ceiling's steps a unit of `t²/2σ²` ([`Shadows::ceilings`]: over the kernel by at most `e^(1/32)`, 3 %).
+const CEILING_STEPS: i64 = 32;
+
+/// A point's ceiling group: its face and its cell's indices over [`CEILING_GROUP_BITS`].
+fn group_of(c: &crate::fine::points::CellId) -> (u8, i32, i32) {
+    (c.face, c.i >> CEILING_GROUP_BITS, c.j >> CEILING_GROUP_BITS)
+}
 
 /// Seed-shadow centres by bucket: each its direction, its shadow's scale and its layer's density there (per m²).
 #[derive(Default)]
@@ -994,6 +1118,91 @@ impl Shadows {
         }
         k
     }
+
+    /// ★ THE CEILING OF THE INTENSITY OVER EACH GROUP of `points`, one for each point in their order (2026-11-28; the owner:
+    /// "the placement made ~10 times faster" with "the very trees only", B301 item 4 — MEASURED: the shadows' sums ~2/3 of a
+    /// far tile's placement, and a point's sum decides only whether its one draw falls under its chance): a group is
+    /// `2^CEILING_GROUP_BITS` cells a side inside one bucket, its centre the normalised mean of its points' directions and
+    /// `ρ` their farthest distance from it; each centre `q` of the bucket's neighbourhood ([`Shadows::near`], the lists the
+    /// sums read) adds its kernel at `t = max(0, |q − centre| − ρ)` — no point of the group is nearer it (the triangle's
+    /// law) — read at the floor of `t²/2σ²` in [`CEILING_STEPS`]ths (the kernel falls, so the floor's value is over it). A
+    /// millimetre on `ρ` and `10⁻⁹` of the sum over it hold the rounding (the sums' error ~`10⁻¹⁵`): a point whose draw
+    /// stands at or over its chance at the ceiling is no tree whatever its sum — the same trees, fewer sums.
+    fn ceilings(
+        &self,
+        points: &[&Seen],
+        (radius_m, cell_m): (Gf, Gf),
+        reach: i32,
+        cache: &mut std::collections::BTreeMap<(u8, i32, i32), Near>,
+    ) -> Vec<Gf> {
+        let d2_m = |a: [Gf; 3], b: [Gf; 3]| {
+            ((a[0] - b[0]) * (a[0] - b[0])
+                + (a[1] - b[1]) * (a[1] - b[1])
+                + (a[2] - b[2]) * (a[2] - b[2]))
+                * radius_m
+                * radius_m
+        };
+        // The kernel's ceiling at each step of `x = t²/2σ²` to the cut's `x` (4.5): `e^(−k/STEPS)`.
+        let top_x =
+            (KERNEL_CUT_SIGMA * KERNEL_CUT_SIGMA / 2.0) as i64 * CEILING_STEPS + CEILING_STEPS;
+        let steps: Vec<Gf> = (0..=top_x)
+            .map(|k| (-(Gf::from_i64(k) / Gf::from_i64(CEILING_STEPS))).exp_fine())
+            .collect();
+        let diag_m = cell_m
+            * Gf::from_f64(f64::from(1 << SHADOW_BUCKET_BITS) * std::f64::consts::SQRT_2 * 1.01);
+        let (slack_m, over) = (Gf::from_f64(1e-3), Gf::from_f64(1.0 + 1e-9));
+        let down = SHADOW_BUCKET_BITS - CEILING_GROUP_BITS;
+        let mut order: Vec<((u8, i32, i32), u32)> = points
+            .iter()
+            .zip(0u32..)
+            .map(|(s, n)| (group_of(&s.c.cell), n))
+            .collect();
+        order.sort_unstable();
+        let mut out = vec![Gf::ZERO; points.len()];
+        for run in order.chunk_by(|a, b| a.0 == b.0) {
+            let key = run[0].0;
+            let at = |n: u32| points[n as usize];
+            // The group's centre and its points' farthest distance from it.
+            let mut sum = [Gf::ZERO; 3];
+            for &(_, n) in run {
+                for (x, d) in sum.iter_mut().zip(at(n).dir) {
+                    *x += d;
+                }
+            }
+            let len = (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]).sqrt();
+            let centre = sum.map(|x| x / len);
+            let rho = run
+                .iter()
+                .fold(Gf::ZERO, |r, &(_, n)| r.greater(d2_m(centre, at(n).dir)))
+                .sqrt()
+                + slack_m;
+            let bucket = (key.0, key.1 >> down, key.2 >> down);
+            let first = at(run[0].1).dir;
+            let near = cache
+                .entry(bucket)
+                .or_insert_with(|| self.near(bucket, reach, (first, radius_m, diag_m)));
+            let mut top = Gf::ZERO;
+            for &(q, cut2, two_s2, norm) in near.iter() {
+                // (A centre past the cut and ρ from the centre reaches no point of the group: its square read first.)
+                let d2 = d2_m(centre, q);
+                let far = cut2.sqrt() + rho;
+                if d2 > far * far {
+                    continue;
+                }
+                let t = (d2.sqrt() - rho).greater(Gf::ZERO);
+                let x = t * t / two_s2;
+                let k = (x * Gf::from_i64(CEILING_STEPS))
+                    .to_i64_floor()
+                    .clamp(0, top_x) as usize;
+                top += steps[k] / norm;
+            }
+            let ceiling = top * over + Gf::from_f64(1e-12);
+            for &(_, n) in run {
+                out[n as usize] = ceiling;
+            }
+        }
+        out
+    }
 }
 
 /// A bucket's centres within reach with their kernels' constants ([`Shadows::near`]).
@@ -1020,17 +1229,16 @@ fn canopy_density(stands: &[(Option<Stand>, Gf); 4], (local, edge): (Gf, Edge)) 
 }
 
 /// ★ THE TREE AT A KEPT POINT BY LAYERS (B296): [`tree_at`]'s law with the canopy and the trees beneath drawn on ONE uniform
-/// draw — `[0, canopy)` a canopy tree at the canopy trees' density times `k_canopy` (the seed shadows round the hashed
-/// parents), `[canopy, canopy + beneath)` a tree beneath at the rest's density times `k_beneath` (the shadows round the drawn
-/// canopy trees: the young trees gathered round their parents) — so a canopy tree never waits on the trees beneath; the stand,
-/// the kind, the size, the snag and the turn by [`tree_at`]'s own draws.
-fn tree_layered(
-    c: &crate::fine::points::Candidate,
+/// draw `u = draw(priority, 0)` — under `canopy = c_c·k_canopy` a canopy tree (the seed shadows round the hashed parents),
+/// under `canopy + c_b·k_beneath` a tree beneath (the shadows round the drawn canopy trees: the young trees gathered round
+/// their parents), `(c_c, c_b)` the layers' coefficients ([`layer_coefs`]) — so a canopy tree never waits on the trees
+/// beneath. This is the coefficients' half: each layer's trees a hectare (weighted as [`tree_at`] weighs the stems) times the
+/// point's area and own share; `None` where no node round the point holds a stand.
+fn layer_coefs(
     stands: &[(Option<Stand>, Gf); 4],
     (local, edge): (Gf, Edge),
     cell_m2: Gf,
-    (k_canopy, k_beneath): (Gf, Gf),
-) -> Option<Tree> {
+) -> Option<(Gf, Gf)> {
     let held = stands
         .iter()
         .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
@@ -1050,16 +1258,16 @@ fn tree_layered(
     let canopy_ha = mean(|s| s.canopy_ha);
     let beneath_ha = (mean(|s| s.stems_ha) - canopy_ha).greater(Gf::ZERO);
     let scale = cell_m2 * local.greater(Gf::ZERO) / Gf::from_i64(10_000);
-    let canopy_part = canopy_ha * scale * k_canopy.greater(Gf::ZERO);
-    let beneath_part = beneath_ha * scale * k_beneath.greater(Gf::ZERO);
-    let u = draw(c.priority, 0);
-    let canopy = if u < canopy_part {
-        true
-    } else if u < canopy_part + beneath_part {
-        false
-    } else {
-        return None;
-    };
+    Some((canopy_ha * scale, beneath_ha * scale))
+}
+
+/// The layered tree once its layer is known ([`layer_coefs`]): the stand, the kind, the size, the snag and the turn by
+/// [`tree_at`]'s own draws.
+fn layered_tree(
+    c: &crate::fine::points::Candidate,
+    stands: &[(Option<Stand>, Gf); 4],
+    canopy: bool,
+) -> Option<Tree> {
     // The stand: by the weights of the nodes that hold one, each by its layer's trees.
     let layer = |s: &Stand| {
         if canopy {

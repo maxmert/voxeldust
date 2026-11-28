@@ -76,15 +76,24 @@ pub const LAW_COLOUR: [[f64; 3]; MATERIALS] = [
 /// fresh leaves (an oak's, two aspens'), the conifers the mean of needles (blue and Engelmann spruce, lodgepole and piñon pine),
 /// the tundra the mean of six lichens (splib07a holds no moss), the desert's shrubs the mean of sagebrush, blackbrush and
 /// rabbitbrush — in `LifeForm::ALL`'s order, the manifest's targets (a test holds them equal); the bare form carries none.
+/// ★ THE MEASURED LEAVES (ruling B302 item 3, amends B220 for two forms): the broad-leaved forest's leaf by PROSPECT-5 (Feret et
+/// al. 2008) at the ANGERS dataset's mean (Cab 33.4, Car 8.7, Cw 0.0116, Cm 0.0052, N 1.5), the conifers' by 344 measured Norway
+/// spruce needles (Hovi et al. 2022; Lukeš & Homolová's data, CC BY 4.0) — the same fold (`leaf_fold.py`); their transmittance by
+/// band is [`LEAF_TRANSMITTANCE`].
 pub const PLANT_LAW_COLOUR: [[f64; 3]; LIFE_FORMS] = [
     [0.0, 0.0, 0.0],
     [0.156, 0.159, 0.090],
     [0.218, 0.179, 0.072],
     [0.060, 0.081, 0.028],
     [0.090, 0.100, 0.047],
-    [0.073, 0.094, 0.051],
-    [0.107, 0.123, 0.070],
+    [0.0752, 0.1101, 0.0371],
+    [0.0956, 0.1347, 0.0582],
 ];
+
+/// ★ THE LEAVES' TRANSMITTANCE OVER THEIR REFLECTANCE BY BAND (ruling B302 item 3; linear Rec.709 folds of the same spectra as
+/// [`PLANT_LAW_COLOUR`]): the broad leaf's PROSPECT-5 at ANGERS' mean (1.10, 1.09; its blue fold negative under the signed matching
+/// functions, nought), the measured spruce needles' (0.32, 0.35, 0.086) — the crowns' bake and the light a crown passes read them.
+pub const LEAF_TRANSMITTANCE: [[f64; 3]; 2] = [[1.10, 1.09, 0.0], [0.32, 0.35, 0.086]];
 
 /// ★ THE PLANTS' RUN CONTROL (ruling B220): `VD_PLANTS=0` draws the ground with no plants — a bench's control for the
 /// pictures' "before" (never the product's).

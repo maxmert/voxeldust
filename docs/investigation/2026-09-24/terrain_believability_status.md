@@ -5626,3 +5626,47 @@ a by-hand bench of `forest::trees_in` kept outside the repo); THE LAW'S OWN CROW
 meshes' reach keeping their rasters alone (~170 MB saved); every far tile within 8 km asked (the dark band near the eye cured).
 The renders (`pairs_g30far/crowns25_sheet.jpg`): no flat colour and no ring at 150 m, 400 m, 1 km. OPEN: the far ring's ~4 min
 fill (a fast flight), the orbit's green at a straight-down pose, the 150 m frame (~64 ms).
+B301 continued (2026-11-28, "Commit and proceed" after `ac86fce0`): THE PLACEMENT'S SECOND EXACT ROUND (the same trees: five
+rectangles' digests equal to HEAD's — a closed boreal far tile, a savanna near tile, a beech/holm-oak mix, a patchy mix): the seed
+shadows' sums only where a point's draw falls under its chance at its 4-cell group's CEILING (`forest::Shadows::ceilings`: each
+shadow's kernel at its distance to the group's centre less the group's radius, a step table over it, 10⁻⁹ and a millimetre for the
+rounding), the trees beneath read before the canopy's sum, Matérn's rule reading its neighbours lent in place
+(`points::CandidateSource`, `Level::kept_from`; `kept_with` the same rule through it), a cell's area and stands once, the lattice
+corners shared by four cells (`Level::corner`, `candidates_at_corners`) — the bench 1.22–1.85× (a boreal far tile 1.61 → 0.87 s);
+IN THE GAME at the core 1 km: near tiles 370 → 253 ms, far tiles 3.1 → 2.7 s, the rings filled in 139 s against 183 s. THE FAR
+RING'S LEVELS (`try_trees::FAR_MIPS`: the cover's mean, the top by cover; the shader the two levels round the footprint) AND ITS
+FADE into the law's share at 6–7.5 km from the eye's ground point (MEASURED from 15 km straight down: the ring stood as a 16 km
+speckled square of tile steps; now a faint disc). THE ORBIT STRAIGHT DOWN (`nadir_poses.py`, accounts 1655–1657): the land grey at
+400, 60 and 15 km (95/99/106 sRGB at 400 km; the canopy term off 117/109/112) — the crowns' bake from above R/G 0.86 against the
+leaves' 0.78 (the bake's light white, bark in the mean), the litter between, the air's veil and the tone curve. DECOMPOSED BY
+RENDERS (`pairs_nadir/orbit_decomp.jpg`; `VD_SKY=0` the air off, `VD_TONEMAP` a bench's control): THE FOREST'S OWN COLOUR IS
+OLIVE-KHAKI before any air (15 km 100/99/75, 400 km 93/93/79 sRGB: linear R/G 1.0 — the sunlit litter in the law's 16 % of gaps,
+three times the crowns' brightness under a 68° star, and the crowns' bake at 0.86), the air turns it blue-grey (R/G 0.93, B/G
+1.07), the tone curves change nothing (AgX 117/120/122, none 103/107/111). Earth's forests read R/G ~0.5–0.6 from orbit. ALSO
+SEEN from 400 km: the far fold's node-sized pink blocks with straight edges (T2a's registered rung consistency, a B233 defect).
+THE OWNER: "Cure by law first"; on the disc: "a believable view but yet performant … no seams … not Earth specific" — THE DISC
+CURED by the pixel (the clumps' texture faded while the pixel's short side goes from one far texel to three; the radial fade at
+7–8 km): no disc at normal contrast from 15 km, the grazing views at 150 m and 1 km keep their texture. THE COLOUR SPLIT (the
+floor alone with the air off, R/G 1.33): the forest's own colour is the sunlit litter at 0.23 of its brightness (44 % of the
+red, 33 % of the green — the law's 16 % of gaps at this stand's canopy share 0.84, a warm-temperate beech and holm oak forest)
+and the crowns at R/G 0.86. THE TARGET CORRECTED (a read-only study of the sources, `scratchpad/tools/p5.py`): Earth's forests'
+0.5–0.6 is MODIS's narrow bands; in Rec.709 a closed forest reads ~0.75 ± 0.05 (Zhang et al. 2006's Bartlett forest, modelled);
+per-band leaf transmittance (PROSPECT-5, Feret et al. 2008: red T/R 0.6–0.9, blue ~0) and the recollision law (Smolander &
+Stenberg 2005, `p = 0.88[1 − e^(−0.7·LAI^0.75)]`) lower the crowns' R/G only to ~0.71–0.75; the leaf colours themselves read
+redder than PROSPECT's (broad 0.78 against 0.64–0.68; the conifers 0.87 against measured Norway spruce needles' 0.71 — the mean
+holds glaucous blue spruce). OPEN: the crowns' bake with per-band transmittance and many bounces (the multiple scattering by the
+renderer's own physics), the leaf spectra's source; the node blocks.
+B302 item 3 BUILT (2026-11-28, "Adopt measured leaves"): the broad leaf (0.0752, 0.1101, 0.0371) by PROSPECT-5 at ANGERS' mean, the
+conifers (0.0956, 0.1347, 0.0582) by 344 measured spruce needles, their transmittance by band (`vd_client::substance::
+LEAF_TRANSMITTANCE`; the crowns' light in the shader by band; `ground_law_colours.md` B302); a NEW TREES LIBRARY `nm/trees/glb4`
+(the window's default now; glb3 the law leaves before): the leaves (`leaf_law4.py`), the crowns' bake with a translucent closure
+by band (`crown_tau4.py`, `crown_fold4.py`; its opaque shares kept from glb3 — the bake's hulls caught stray pixels), the
+impostors; a NEW GROUND LIBRARY `built31` (built30 with the four plant layers at the new targets). The crowns from above: R/G
+broad 0.864 → 0.787, needle 0.874 → 0.744, fir 0.854 → 0.714, pine 0.857 → 0.720. PAIRS at one hour (`pairs_nadir/
+leaves_pairs.jpg`, linear R/G at the centre): 150 m 0.86 → 0.79, 400 m 0.87 → 0.81, 1 km 0.87 → 0.82, 15 km 0.92 → 0.89, 15 km
+without the air 1.02 → 0.97, 400 km 0.91 → 0.88 — greener near, little from orbit: THE FLOOR STILL CARRIES THE RED (the law's 16 %
+of gaps seen sunlit). NEXT BY LAW: the seen floor's sunlit share by the crowns' height over the floor (Li & Strahler's mutual
+shadowing — a crown 15–20 m up throws its shadow h·tan θs aside, so under a 30° sun most seen gaps lie in shade; the term's hot
+spot reads the crowns as reaching the ground). ALSO SEEN: pink straight-edged blocks on the far rungs from 400 km with the canopy
+term off too — a ground-material defect of the far fold, registered.
+
