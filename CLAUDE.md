@@ -1224,6 +1224,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     crowns by Raupach's profile; no pack's wind weights read — one rule for every tree); THE CARDS MOVE WITH THEIR BRANCH (one
     smooth phase a branch at the stem's frequency × 1.3, Spatz 2007; a leaf's flutter waits for a pivot per leaf); one local
     commit; NEXT T4.
+    ★ B306 (2026-11-28, "Commit, then far crowns' tone"): THE TROPICAL FOREST DRAWN — LPJ-GUESS `global.ins`' TrBE/TrIBE as the
+    law's `TropicalEvergreen`/`TropicalPioneer` (≥ 15.5 °C), the owner's Jungle pack's thirteen trees (`nm/trees/glb5` the
+    default), the trees on the dry share of the finest water held; one local commit; NEXT the far crowns' tone, then T4's rest.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -5730,3 +5730,26 @@ crowns' tops (the home planet calm, B148): the trees nearly still (0.57 levels).
 at 2 m (94.8 → 95.8 ms) and +3.5 ms at 25 m (102.2 → 105.6 ms) — the near forest's own frame (the prepass ~90 ms: the trees'
 depth and cascades) the registered cost, not the sway's. `VD_TREE_WIND_MS` (the crowns' wind held) and `VD_TREE_TIME_RATE`
 (the clock slowed for a recording) bench holds only. THE LOOK GIVEN on the cards-with-their-branch clips (B305: "Good, commit"); committed; NEXT T4.
+
+B305 continued (2026-11-28): T4 BEGUN WITH THE TROPICAL FOREST (the census's 17 % of the forested land drawn as nothing).
+THE LAW (`forest_sources.md` §10, read at source): LPJ-GUESS `global.ins`' TrBE as `Species::TropicalEvergreen` and TrIBE as
+`Species::TropicalPioneer` — the coldest season ≥ 15.5 °C their one gate, the tolerant and (new) intolerant shade groups, 500
+and 200 years; Jucker's tropical row (Indo-Malaya, a named calibration); Bullock's vertebrate seed shadow (40.01 m); TrBR a
+NAMED GAP; `europe.ins`' allometry kept (nearer Feldpausch 2012's tropical stems than `global.ins`'). The home planet's census:
+TrBE leads 8.5 % of the stands, TrIBE none (the canopies closed: cover median 0.8 — the pioneers' 2.5 MJ floor gate shuts them
+out, as LPJ-GUESS's shade groups say). THE PACK (the owner's SeedMesh "Jungle – Tropical Vegetation", the Unity Asset Store
+EULA, outside git): thirteen broad-leaved trees (five jungle trees with their climbing Monstera, two tall, four medium, two
+small) converted at the pack's Unity import scale (`seedmesh_inventory.py`: each FBX's slots to its Unity materials by its
+.meta; `seedmesh_materials.py`; `seedmesh_convert.py` joining each level's tree and climbers); the palms wait for a law; the
+leaves to the measured broad-leaf law colour (`leaf_law5.py`: linear 0.174/0.260/0.013 → 0.076/0.111/0.037); the crowns'
+bake and impostors on the converted geometry (`crown_tau5.py`, `crown_impostor5.py`); LIBRARY `nm/trees/glb5` = glb4 + these.
+TWO FINDINGS on the way: (1) THE BENCH AND THE GAME READ A NODE'S AIR TWO WAYS — the bench the solved row's temperature, the
+game the record's sea-level air less the lapse (0.4–0.7 K colder at the tested tropical coasts) — at a gate (15.5 °C) the two
+disagree: registered. (2) THE TREES STOOD ONLY OVER THE SEA'S DATUM — a dry tropical coast plain 4 m under it (no water drawn)
+stood treeless: the trees now stand on the dry share of the finest water held, as the plants do (`ecotone::dry_at`), the datum
+only where no water word is held. (3) THE BARK'S BASE COLOUR FROM ITS OWN FAMILY: the SeedMesh materials' base-colour slot names
+a file the pack lacks, and `_MainTex` was a stale orange — the base is now the "basecolor" sibling of the material's own normal
+map (the jungle trunks grey-brown; the tall and medium trees keep the orange their material names). THE LOOK (`shots/
+trop4_pair.png`, `north_sheet.png`): the stand 3° N from 120 m and 45 m at 1.5–4.5 km — the jungle trees over an open woodland
+(the near tiles' law canopy share 7–9 %), the far crowns faint and their shadows dark (B298/B299's near/far tone). The levels
+table's rows from the pack's own LOD groups (`seedmesh_lods.py`). B306: committed; NEXT the far crowns' tone, then T4's rest.

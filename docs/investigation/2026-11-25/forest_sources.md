@@ -478,3 +478,41 @@ S4: Europe PMC PMC6849852 supplementary (GCB-23-177-s001.docx). Fraver 2008 (§8
 Kuuluvainen et al. 2002: doi 10.14214/sf.556. [2]: Westphal et al. 2006 (doi 10.1016/j.foreco.2005.10.057); Hadley & Smith 1986;
 Solár & Janiga 2013 (MRD 33, 51); EUNIS F2.4 (as a search quotes it); Pretzsch & Biber 2005. [M]: Horn 1975 (Cody & Diamond eds,
 Ecology and Evolution of Communities, 196); Ellenberg's L (Leuschner & Ellenberg 2017); Sturm et al. 2010 (J. Hydromet. 11, 1380).
+
+## 10. The tropical trees (T4, B305, 2026-11-28)
+
+Read at source by a read-only study (the tags: [S] in the file itself, [A] arithmetic on [S], [2nd] through another source).
+
+**The file.** LPJ-GUESS's `global.ins` from the EC-Earth branch (the same copy §8.3 read `europe.ins` from; its header "3.0", the
+tree's readme "4.0", svn branches/EC-Earth r9652, 2021-05-21) [S], with `growth.cpp`, `vegdynam.cpp`, `canexch.cpp`,
+`parameters.cpp`, `guess.h` read beside it [S]; every tropical value equal to Smith et al. 2014 (Biogeosciences 11:2027) Tables
+B1–B2 [S]. The official 4.1.1 release (MPL-2.0, a source archive) was NOT read — 4.1 retuned some groups; whether the tropical
+ones moved is unverified.
+
+**The tropical tree types** (`tree` → `broadleaved` → shade group → `evergreen` → `tropical`, then each block) [S]:
+
+| | TrBE | TrIBE | TrBR |
+|---|---|---|---|
+| shade group | tolerant | intolerant | intolerant |
+| phenology | evergreen | evergreen | raingreen |
+| tcmin_est / tcmin_surv, °C | 15.5 / 15.5 | 15.5 / 15.5 | 15.5 / 15.5 |
+| tcmax_est, twmin_est, gdd5min_est | none | none | none |
+| est_max m⁻² yr⁻¹, alphar, parff_min MJ m⁻² d⁻¹ | 0.05, 3, 0.35 | 0.2, 10, 2.5 | 0.2, 10, 2.5 |
+| longevity, yr | 500 | 200 | 400 |
+| leaflong, yr | 2 | 2 | 0.5 |
+| k_allom1/2/3, k_rp, k_latosa, crownarea_max | 250/60/0.67, 1.6, 6000, 50 m² | same | same |
+
+`drought_tolerance` 0.0001 and `ifdroughtlimitedestab 0`: the global file gates no establishment by drought; the raingreen tree's
+drought is its phenology (`phen = 0` while `wscal < wscal_min` 0.35, `growth.cpp`) [S].
+
+**Taken into the game** (`vd_terrain::forest`): TrBE as `Species::TropicalEvergreen`, TrIBE as `Species::TropicalPioneer` — the
+coldest season ≥ 15.5 °C their one gate, their shade groups and longevities as read; their crowns Jucker et al. 2017's Table S4
+Indo-Malaya tropical-forest angiosperm row (α 0.486, β 0.802 [S], a NAMED calibration: a body has no Earth realm); their seed
+shadow Bullock et al. 2017's vertebrate-dispersed trees (40.01 m, §8 of `clumping_sources.md`). NOT taken: TrBR (a NAMED GAP —
+the mix reads no water criterion, and with TrIBE's shade group and 400 years it would take every intolerant share); `global.ins`'
+allometry (`k_allom2` 60: at 35 m a 45 cm stem against Feldpausch et al. 2012's pantropical Weibull `H = 50.874(1 −
+e^(−0.0420·D^0.784))` [S], 70 cm; the game's `europe.ins` 40 gives 82 cm, the nearer — every kind keeps it).
+
+**Readings for later** [S]: Feldpausch et al. 2011's `ln H = 1.2229 + 0.5320 ln D` and its climate form; Feldpausch 2012's regional
+Weibulls; Chave et al. 2014's eq. 6a [2nd, through the BIOMASS package]; Jucker S4's other tropical rows (Afrotropic 0.428/0.821,
+Neotropic 0.591/0.781, Palearctic tropical 0.540/0.791).

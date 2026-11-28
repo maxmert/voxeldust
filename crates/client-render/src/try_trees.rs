@@ -27,8 +27,9 @@ use vd_terrain::gf::Gf;
 const TREES_ENV: &str = "VD_TREES";
 
 /// ★ THE TREES' FOLDER (B300, "trees in window"): the one `VD_TREES` names; else, by default, the asset library's own beside
-/// the ground's textures (`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb4`, where it holds the meshes: the measured leaves
-/// of B302 item 3, their crowns and impostors baked on them; glb3 the law leaves before, glb2 the packs' own) — the trees found
+/// the ground's textures (`VD_GROUND_LIBRARY`'s folder's sibling `nm/trees/glb5`, where it holds the meshes: glb4's (the measured
+/// leaves of B302 item 3, their crowns and impostors baked on them) and ★ the Jungle pack's thirteen tropical trees (T4, B305);
+/// glb3 the law leaves before, glb2 the packs' own) — the trees found
 /// as the ground's textures are; `VD_TREES=off` none.
 pub(crate) fn trees_dir() -> Option<&'static str> {
     static DIR: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
@@ -36,7 +37,7 @@ pub(crate) fn trees_dir() -> Option<&'static str> {
             Some("off") => None,
             Some(dir) => Some(dir.to_owned()),
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb4");
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb5");
                 dir.join("lods.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())
@@ -449,6 +450,17 @@ fn kinds_of(variant: &str) -> Vec<forest::Species> {
         vec![forest::Species::Spruce, forest::Species::Fir]
     } else if variant.starts_with("forest_pine_") {
         vec![forest::Species::Pine]
+    } else if variant.starts_with("jungle_tree_") || variant.starts_with("tall_tree_") {
+        // ★ T4 (B305): the Jungle pack's canopy trees draw the shade-tolerant tropical evergreen, its medium trees both
+        // tropical kinds, its small trees the pioneers.
+        vec![forest::Species::TropicalEvergreen]
+    } else if variant.starts_with("medium_tree_") {
+        vec![
+            forest::Species::TropicalEvergreen,
+            forest::Species::TropicalPioneer,
+        ]
+    } else if variant.starts_with("stree_") {
+        vec![forest::Species::TropicalPioneer]
     } else if variant.starts_with("beech_") {
         // ★ THE HOLM OAK BY THE BEECHES (B301 item 3: no owned pack holds an evergreen oak; the Coast pack's dry oak, its crown
         // 80 % see-through, no longer drawn) until an evergreen oak is bought — the law still sizes each tree.
@@ -789,6 +801,7 @@ pub(crate) fn rect_trees(
         );
     }
     let sea = radius + f64::from(cache.head.sea_m);
+    let cells_rung0 = body.ladder().cells_per_edge(0);
     let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
     let table = variant_table();
     let spots: Vec<Spot> = trees
@@ -796,8 +809,14 @@ pub(crate) fn rect_trees(
         .filter_map(|t| {
             let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
             let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
-            if ground <= sea {
-                return None;
+            // ★ ON DRY GROUND BY THE WATER THE GAME DRAWS (T4, B305): where the finest water word is held, a tree stands on the
+            // place's dry share as the plants do (a dry lowland under the sea's datum keeps its trees — MEASURED: a tropical
+            // coast plain 4 m under the datum, no water drawn, stood treeless); where none is held, the sea's datum.
+            match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
+                Some(dry) if dry < 0.5 => return None,
+                Some(_) => {}
+                None if ground <= sea => return None,
+                None => {}
             }
             let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
             let north = up.cross(east);
@@ -1399,14 +1418,10 @@ fn keep_draw(pos: DVec3) -> u8 {
     (tree_hash(pos) * 64.0).floor().min(63.0) as u8
 }
 
-/// A species' group in the crowns' table (the pattern's): fir and spruce 0, pine 1, beech 2, holm oak 3.
+/// A species' group in the crowns' table (the pattern's): fir and spruce 0, pine 1, beech 2, the broad-leaved evergreens 3 (holm
+/// oak and, T4, the tropical trees — the raster word holds two bits).
 fn crown_group(species: forest::Species) -> u8 {
-    match species {
-        forest::Species::Pine => 1,
-        forest::Species::Beech => 2,
-        forest::Species::HolmOak => 3,
-        _ => 0,
-    }
+    vd_client::ecotone::species_group(species)
 }
 
 /// ★ THE CROWNS' UPLOADS (T2f): the frame's new tiles' rasters by slot, and the crowns' table (the eye's chart frame and each
@@ -2330,6 +2345,12 @@ fn tiled_trees(
                 .map(|t| t.lods.iter().filter(|&&l| l != u8::MAX).count())
                 .sum::<usize>(),
             batches = tiled.tiles.values().map(|t| t.batches.len()).sum::<usize>(),
+            // ★ T4: the tiles' trees by kind (spruce, fir, pine, beech, holm oak, tropical evergreen, tropical pioneer).
+            kinds = ?forest::SPECIES.map(|(k, _)| tiled
+                .tiles
+                .values()
+                .map(|t| t.trees.iter().filter(|x| x.species == k).count())
+                .sum::<usize>()),
             // ★ T3: the crowns' wind at the eye's nearest tile (m/s).
             wind_ms = tiled
                 .tiles

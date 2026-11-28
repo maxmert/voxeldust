@@ -47,6 +47,8 @@ struct Node {
     /// The node's index and its row's height over the sea's datum, m.
     node: u32,
     z_m: f64,
+    /// ★ T4: the node's coldest season, °C (the row's own temperature; the tropical trees' gate is 15.5 °C).
+    tc_c: f64,
 }
 
 /// What a map pixel shows.
@@ -94,6 +96,8 @@ fn species_rgb(s: Species) -> [u8; 3] {
         Species::Pine => [200, 150, 60],
         Species::Beech => [120, 190, 60],
         Species::HolmOak => [150, 120, 40],
+        Species::TropicalEvergreen => [20, 90, 30],
+        Species::TropicalPioneer => [140, 200, 90],
     }
 }
 
@@ -166,6 +170,9 @@ fn read_node(
         p_minus_pet: x.map_or(f64::NAN, Gf::to_f64),
         node,
         z_m: f64::from(row.z_m),
+        tc_c: plants
+            .climate(dir, row)
+            .map_or(f64::NAN, |c| c.tc_c.to_f64()),
     })
 }
 
@@ -361,6 +368,8 @@ fn main() {
         Species::Pine,
         Species::Beech,
         Species::HolmOak,
+        Species::TropicalEvergreen,
+        Species::TropicalPioneer,
     ] {
         let a: f64 = stands
             .iter()
@@ -430,18 +439,34 @@ fn main() {
             .collect();
         [v[0], v[1], v[2], v[3]]
     });
+    // `VD_STAND_MAX_Z` (m): only the stands whose row stands at most this high over the body's sea (T4: a lowland tropical
+    // stand, clear of the gate's edge).
+    let sea = f64::from(artifact.sea_m);
+    // `VD_STAND_MIN_TC` (°C): only the stands whose coldest season is at least this warm (T4: clear of the tropical gate).
+    let min_tc: f64 = std::env::var("VD_STAND_MIN_TC")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(f64::NEG_INFINITY);
+    let max_z: f64 = std::env::var("VD_STAND_MAX_Z")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(f64::INFINITY);
     let inside = |n: &Node| {
-        window.is_none_or(|[a0, a1, o0, o1]| {
-            let d = dir_of(&lattice, n.node).map(Gf::to_f64);
-            let (lat, lon) = (d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees());
-            (a0..=a1).contains(&lat) && (o0..=o1).contains(&lon)
-        })
+        n.z_m - sea <= max_z
+            && n.tc_c >= min_tc
+            && window.is_none_or(|[a0, a1, o0, o1]| {
+                let d = dir_of(&lattice, n.node).map(Gf::to_f64);
+                let (lat, lon) = (d[2].asin().to_degrees(), d[1].atan2(d[0]).to_degrees());
+                (a0..=a1).contains(&lat) && (o0..=o1).contains(&lon)
+            })
     };
     let mut listed = 0;
     for (want, mixed_only) in [
         (Species::Beech, false),
         (Species::HolmOak, false),
         (Species::Pine, false),
+        (Species::TropicalEvergreen, false),
+        (Species::TropicalPioneer, false),
     ] {
         let mut pick: Vec<&Node> = nodes
             .iter()
@@ -465,13 +490,14 @@ fn main() {
             let d = dir_of(&lattice, n.node).map(Gf::to_f64);
             let s = n.stand.expect("a stand");
             println!(
-                "STAND {:?}{} {} lat {:.3} lon {:.3} z {:.0} dir {:.9} {:.9} {:.9} mix {:?}",
+                "STAND {:?}{} {} lat {:.3} lon {:.3} z {:.0} tc {:.2} dir {:.9} {:.9} {:.9} mix {:?}",
                 want,
                 if mixed_only { "-mixed" } else { "" },
                 n.node,
                 d[2].asin().to_degrees(),
                 d[1].atan2(d[0]).to_degrees(),
                 n.z_m,
+                n.tc_c,
                 d[0],
                 d[1],
                 d[2],

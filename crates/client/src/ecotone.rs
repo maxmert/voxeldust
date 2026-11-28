@@ -210,14 +210,41 @@ fn dry_share(book: &FineBook, face: Face, u: f64, v: f64) -> f64 {
     1.0 - wet
 }
 
-/// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, holm oak 3.
+/// ★ A PLACE'S DRY SHARE ON THE FINEST WATER HELD (T4, B305; the plants' own [`dry_share`]): at the unit direction `dir` on a
+/// body of `cells` rung-0 cells along a face's edge, the finest book whose water word is held there; `None` where no book
+/// holds one (the caller keeps its own rule there). The trees stand on it as the plants do: a dry place under the sea's datum
+/// that no water holds (an inland pocket, a delta's back swamp) keeps its trees.
+#[must_use]
+pub fn dry_at(
+    artifact: &crate::artifact_book::ArtifactCache,
+    dir: [f64; 3],
+    cells: u32,
+) -> Option<f64> {
+    let face = vd_seed::bend::face_of(dir);
+    let (t, s) = vd_seed::bend::face_coords(face, dir);
+    let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * f64::from(cells);
+    let (cu, cv) = (at(t), at(s));
+    [artifact.finer(), artifact.fine()]
+        .into_iter()
+        .flatten()
+        .find_map(|book| {
+            let cell = f64::from(1u32 << book.level().rung());
+            let (u, v) = (cu / cell, cv / cell);
+            book.wet0(face, u.floor() as i64, v.floor() as i64)
+                .map(|_| dry_share(book, face, u, v))
+        })
+}
+
+/// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, the
+/// broad-leaved evergreens 3 (holm oak and, T4, the tropical trees: the raster word holds two bits).
 #[must_use]
 pub fn species_group(species: vd_terrain::forest::Species) -> u8 {
+    use vd_terrain::forest::Species;
     match species {
-        vd_terrain::forest::Species::Pine => 1,
-        vd_terrain::forest::Species::Beech => 2,
-        vd_terrain::forest::Species::HolmOak => 3,
-        _ => 0,
+        Species::Spruce | Species::Fir => 0,
+        Species::Pine => 1,
+        Species::Beech => 2,
+        Species::HolmOak | Species::TropicalEvergreen | Species::TropicalPioneer => 3,
     }
 }
 
@@ -1641,7 +1668,7 @@ impl<'a> Field<'a> {
             }
             let (c, g_open) = (c / held as f64, g_open / held as f64);
             let stand = nodes.iter().find_map(|&(_, n, _)| self.water_stand(n));
-            let broad = stand.is_none_or(|s| s.zone == vd_terrain::forest::Zone::Broadleaf);
+            let broad = stand.is_none_or(|s| s.zone.broad_leaved());
             // The open ground's plants: each node's own open form (BIOME1 at its row's air and today's α; a forest form's open
             // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
             let mut forms = [0.0; KINDS];

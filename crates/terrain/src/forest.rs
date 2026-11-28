@@ -68,6 +68,10 @@ pub enum Zone {
     Temperate,
     /// Palearctic temperate mixed angiosperms (beech): α 0.694, β 0.730.
     Broadleaf,
+    /// ★ Tropical forests' angiosperms (T4, B305): Jucker's Table S4 Indo-Malaya row, α 0.486, β 0.802 — a NAMED calibration
+    /// (a body has no Earth realm; the middle of the four tropical rows' crowns: at D 50 cm and 30.2 m 10.7 m against the
+    /// Neotropic's 9.7 and the Afrotropic's 10.9).
+    Tropical,
 }
 
 impl Zone {
@@ -78,11 +82,18 @@ impl Zone {
             Zone::Boreal => (1.430, 0.649),
             Zone::Temperate => (0.974, 0.748),
             Zone::Broadleaf => (0.694, 0.730),
+            Zone::Tropical => (0.486, 0.802),
         }
+    }
+
+    /// Whether the zone's trees are broad-leaved.
+    #[must_use]
+    pub fn broad_leaved(self) -> bool {
+        matches!(self, Zone::Broadleaf | Zone::Tropical)
     }
 }
 
-/// The trees the packs draw, by LPJ-GUESS 3.0's `europe.ins` species.
+/// The trees the packs draw, by LPJ-GUESS 3.0's `europe.ins` species and (T4) `global.ins`' tropical tree types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Species {
     /// *Picea abies* (shade-tolerant, boreal), drawn by the packs' firs.
@@ -95,6 +106,10 @@ pub enum Species {
     Beech,
     /// *Quercus ilex*, the holm oak (intermediate, warm-temperate evergreen; ruling B289).
     HolmOak,
+    /// ★ LPJ-GUESS's TrBE, the tropical broad-leaved evergreen tree (shade-tolerant: the closed forest; T4, B305).
+    TropicalEvergreen,
+    /// ★ LPJ-GUESS's TrIBE, the tropical shade-INTOLERANT broad-leaved evergreen tree (the gaps' and the pioneers'; T4, B305).
+    TropicalPioneer,
 }
 
 /// A species' laws (`europe.ins` 3.0, `forest_sources.md` §8.3, §9): its establishment limits — the coldest season's air °C
@@ -115,12 +130,22 @@ pub struct Limits {
     pub longevity_yr: f64,
 }
 
-/// The shade groups (LPJ-GUESS 3.0 [S]): tolerant, intermediate.
+/// The shade groups (LPJ-GUESS 3.0 [S]): tolerant, intermediate, and (`global.ins` [S], T4) intolerant.
 const TOLERANT: (f64, f64, f64) = (0.05, 3.0, 0.35);
 const INTERMEDIATE: (f64, f64, f64) = (0.15, 7.0, 2.0);
+const INTOLERANT: (f64, f64, f64) = (0.2, 10.0, 2.5);
 
 /// The species' laws, in the old-growth order (the shade-tolerant first).
-pub const SPECIES: [(Species, Limits); 5] = [
+///
+/// ★ THE TROPICAL TREES (T4, B305; `forest_sources.md` §10): LPJ-GUESS's `global.ins` (the EC-Earth branch's copy, its tropical
+/// values equal to Smith et al. 2014's Tables B1–B2 [S]) — the `tropical` group's one climate gate, the coldest month at least
+/// 15.5 °C (`tcmin_est`; no warmest-month, GDD5 or upper limit), the shade groups' establishment, the longevities (TrBE 500,
+/// TrIBE 200 years); no drought gate (`global.ins` sets `ifdroughtlimitedestab 0` and `drought_tolerance` 0.0001: where the
+/// tropical trees stand is the cover law's own water). TrBR, the raingreen tree, is a NAMED GAP: its drought is its phenology
+/// (the leaves dropped below 35 % of the water demand), which the mix cannot read — with TrIBE's shade group and 400 years it
+/// would take every intolerant share. Their stems read the same LPJ allometry (`europe.ins`' `k_allom2` 40 — at 35 m 82 cm
+/// against Feldpausch et al. 2012's pantropical 70 cm; `global.ins`' 60 would give 45 cm), their crowns [`Zone::Tropical`].
+pub const SPECIES: [(Species, Limits); 7] = [
     (
         Species::Spruce,
         Limits {
@@ -194,6 +219,36 @@ pub const SPECIES: [(Species, Limits); 5] = [
             alpha_r: INTERMEDIATE.1,
             parff_min_mj: INTERMEDIATE.2,
             longevity_yr: 350.0,
+        },
+    ),
+    (
+        Species::TropicalEvergreen,
+        Limits {
+            tc_min: 15.5,
+            tc_max: f64::INFINITY,
+            tw_min: f64::NEG_INFINITY,
+            gdd5_min: 0.0,
+            drought: 0.0,
+            zone: Zone::Tropical,
+            est_max: TOLERANT.0,
+            alpha_r: TOLERANT.1,
+            parff_min_mj: TOLERANT.2,
+            longevity_yr: 500.0,
+        },
+    ),
+    (
+        Species::TropicalPioneer,
+        Limits {
+            tc_min: 15.5,
+            tc_max: f64::INFINITY,
+            tw_min: f64::NEG_INFINITY,
+            gdd5_min: 0.0,
+            drought: 0.0,
+            zone: Zone::Tropical,
+            est_max: INTOLERANT.0,
+            alpha_r: INTOLERANT.1,
+            parff_min_mj: INTOLERANT.2,
+            longevity_yr: 200.0,
         },
     ),
 ];
@@ -1325,10 +1380,12 @@ pub const KERNEL_CUT_SIGMA: f64 = 3.0;
 /// ★ THE SEED SHADOWS' MEDIANS, NAMED Earth readings (Bullock et al. 2017, J. Ecol. 105: the kernels' medians by dispersal
 /// mode, read at source — `docs/investigation/2026-11-26/clumping_sources.md`): wind-dispersed trees `0.67·H` (their 5–15 m
 /// and 30–46 m classes 0.666 and 0.684; Thomson et al. 2011's height exponent 0.95), the beech's gravity-and-rodent class
-/// 9.59 m (seeds 195–950 mg), the holm oak's 4.19 m (seeds 2.4–18.8 g).
+/// 9.59 m (seeds 195–950 mg), the holm oak's 4.19 m (seeds 2.4–18.8 g); ★ the tropical trees' (T4) the vertebrate-dispersed
+/// trees' 40.01 m (Bullock's ExP, n 39; `clumping_sources.md`'s planned row).
 pub const WIND_MEDIAN_PER_HEIGHT: f64 = 0.67;
 pub const BEECH_SHADOW_MEDIAN_M: f64 = 9.59;
 pub const HOLM_OAK_SHADOW_MEDIAN_M: f64 = 4.19;
+pub const VERTEBRATE_SHADOW_MEDIAN_M: f64 = 40.01;
 
 /// ★ A KIND'S SEED SHADOW SCALE `σ` (B295): its kernel's median by dispersal mode ([`WIND_MEDIAN_PER_HEIGHT`] times its height for
 /// the wind-dispersed conifers, the rodent classes' medians for beech and holm oak) over the Gaussian's median per scale
@@ -1341,6 +1398,9 @@ pub fn seed_shadow_sigma_m(species: Species, height_m: Gf) -> Gf {
         }
         Species::Beech => Gf::from_f64(BEECH_SHADOW_MEDIAN_M),
         Species::HolmOak => Gf::from_f64(HOLM_OAK_SHADOW_MEDIAN_M),
+        Species::TropicalEvergreen | Species::TropicalPioneer => {
+            Gf::from_f64(VERTEBRATE_SHADOW_MEDIAN_M)
+        }
     };
     median / Gf::from_f64((2.0 * std::f64::consts::LN_2).sqrt())
 }
@@ -1807,6 +1867,37 @@ mod tests {
             vec![Species::HolmOak]
         );
         assert!(mix(&warm, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR)).is_empty());
+    }
+
+    #[test]
+    fn the_tropical_forests_hold_their_two_kinds() {
+        // ★ T4 (B305): a coldest season of 22 °C passes only `global.ins`' tropical gate; under a closed canopy the floor's light
+        // (0.2 × 8 MJ) is under the pioneers' 2.5 MJ and the shade-tolerant evergreen holds the stand alone; in an open stand
+        // both establish, the evergreen (500 years) ahead of the pioneer (200); dry ground gates neither (no drought word).
+        let tropic = PlantClimate {
+            tc_c: Gf::from_f64(22.0),
+            tw_c: Gf::from_f64(27.0),
+            gdd0: Gf::from_f64(9_000.0),
+            gdd5: Gf::from_f64(7_000.0),
+            trees: true,
+        };
+        let closed = mix(&tropic, Gf::from_f64(0.9), 0, (Gf::from_f64(0.2), PAR));
+        assert_eq!(
+            closed.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![Species::TropicalEvergreen],
+            "{closed:?}"
+        );
+        let open = mix(&tropic, Gf::from_f64(0.05), 0, (Gf::from_f64(0.9), PAR));
+        assert_eq!(
+            open.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![Species::TropicalEvergreen, Species::TropicalPioneer],
+            "{open:?}"
+        );
+        let evergreen = open[0].1.to_f64();
+        assert!((0.5..0.65).contains(&evergreen), "{evergreen}");
+        assert!(limits(Species::TropicalPioneer).zone.broad_leaved());
+        let sigma = seed_shadow_sigma_m(Species::TropicalPioneer, Gf::from_f64(30.0)).to_f64();
+        assert!((sigma - 33.98).abs() < 0.01, "{sigma}");
     }
 
     #[test]

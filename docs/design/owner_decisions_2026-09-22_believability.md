@@ -5735,3 +5735,16 @@ from its azimuth and height, at the stem's own frequency × 1.3 (Spatz et al. 20
 waits for foliage with a pivot per leaf. On the new clips the owner: **"Good, commit (Recommended)"** — one local commit; NEXT T4
 (species and sizes, snags, saplings, snow on the crowns). The cost: +1.0 ms at 2 m, +3.5 ms at 25 m; the near forest's own frame
 (~95–105 ms GPU at those stands, the prepass ~90 ms) registered.
+
+## B306 — THE TROPICAL FOREST DRAWN; NEXT THE FAR CROWNS' TONE (2026-11-28)
+
+T4 begun with the forest the census drew as nothing (the tropical stands): LPJ-GUESS `global.ins`' TrBE and TrIBE read at source
+(`forest_sources.md` §10) as the law's `TropicalEvergreen` and `TropicalPioneer` (the coldest season ≥ 15.5 °C their one gate; the
+tolerant and intolerant shade groups; Jucker's tropical row; Bullock's vertebrate seed shadow; TrBR a named gap), drawn with the
+owner's SeedMesh Jungle pack (thirteen broad-leaved trees at their Unity import scale, the leaves at the measured law colour, the
+crowns' bake and impostors on the converted geometry — `nm/trees/glb5` the default library). On the way: the trees stand on the
+dry share of the finest water held (as the plants), the sea's datum only where none is held — a dry tropical plain 4 m under the
+datum had stood bare; the bark's base colour from its own texture family (the jungle trunks had drawn salmon-pink). The home
+planet's tropics are cool (16–17 °C coldest season) and the trees' water small: an open woodland by law. On the pictures the owner:
+**"Commit, then far crowns' tone (Recommended)"** — one local commit; NEXT the law's far crowns read as lit crowns like the meshes
+(today faint, their shadows dark: B298/B299's registered near/far tone), then the rest of T4.

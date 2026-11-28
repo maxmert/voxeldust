@@ -317,3 +317,13 @@ pack bought later. The foliage cards move with their branch: a single leaf's flu
 card shook the whole twig's cluster (the owner: "leaves are too fast and bad"); it waits for foliage with a pivot per leaf. The laws and their sources: `try_trees::sway_of`,
 `try_trees::crown_wind`, `tree_pass.wesl`'s `sway_at`; the status file's B304 entry. The sway is computed in the vertex stage
 of every pass the trees draw in (depth, G-buffer, the cascades), last frame's at last frame's clock for the motion vectors.
+
+## 13. T4's tropical forest (2026-11-28; B305–B306)
+
+The tropical kinds by LPJ-GUESS `global.ins` (`forest_sources.md` §10): TrBE (`TropicalEvergreen`, tolerant, 500 yr) and TrIBE
+(`TropicalPioneer`, intolerant, 200 yr), the coldest season ≥ 15.5 °C their one gate; TrBR a named gap. Drawn by the owner's
+SeedMesh Jungle pack: the jungle and tall trees the evergreen, the medium trees both, the small trees the pioneer (`kinds_of`);
+the crowns' group 3 (the broad-leaved evergreens, with holm oak — the raster word holds two bits). The import: each FBX's slots
+mapped to their Unity materials by its `.meta`, each level's tree and climbing plants joined, the Unity import scale kept,
+the leaves to the measured law colour, the bake and impostors on the converted geometry (`nm/trees/glb5`).
+
