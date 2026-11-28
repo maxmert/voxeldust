@@ -1227,6 +1227,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B306 (2026-11-28, "Commit, then far crowns' tone"): THE TROPICAL FOREST DRAWN — LPJ-GUESS `global.ins`' TrBE/TrIBE as the
     law's `TropicalEvergreen`/`TropicalPioneer` (≥ 15.5 °C), the owner's Jungle pack's thirteen trees (`nm/trees/glb5` the
     default), the trees on the dry share of the finest water held; one local commit; NEXT the far crowns' tone, then T4's rest.
+    ★ B307 (2026-11-28, "Accept, tropical stems next"): THE HOME PLANET'S TROPICS ARE SAVANNA BY ITS CLIMATE (527 mm rain against 901
+    demand; the wettest tropical stands −336 mm: the trees' deep water nil, 6–9 % canopy); NEXT the tropical stand structure (the
+    trees beneath by published tropical mortality and growth in place of Fraver's boreal), then the far crowns' tone, then T4's rest.
+    ★ B308 (2026-11-28, "Adopt, commit, far crowns next"): THE TROPICAL STEMS BY THE SAVANNA WOODLANDS' DEMOGRAPHY (`Zone::demography`:
+    2.0 %/yr ÷ 0.17 cm/yr, k 0.118 — miombo's stems and basal area met); one local commit; NEXT the far crowns' tone, then T4's rest.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

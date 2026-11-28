@@ -5748,3 +5748,24 @@ datum had stood bare; the bark's base colour from its own texture family (the ju
 planet's tropics are cool (16–17 °C coldest season) and the trees' water small: an open woodland by law. On the pictures the owner:
 **"Commit, then far crowns' tone (Recommended)"** — one local commit; NEXT the law's far crowns read as lit crowns like the meshes
 (today faint, their shadows dark: B298/B299's registered near/far tone), then the rest of T4.
+
+## B307 — THE TROPICS ARE SAVANNA BY THE CLIMATE; THE TROPICAL STEMS NEXT (2026-11-28)
+
+The owner on the tropical woodland: **"Isn't the tropical forest way more concentrated, and it's way more of them?"** — MEASURED
+(the canopy law's parts at the plain, `VD_DEBUG_CANOPY`): rain 527 mm a year against a demand of 901 mm, the green share 0.79 but
+the trees' deep root zone dry (Walter's split: the topsoil takes it all), the trees' share 5–17 %; the wettest tropical stands in
+the sun's window lack 336 mm a year (6–7 % canopy over their tiles; the denser patches where water gathers). A savanna by the
+climate's own law; a rainforest needs ~1 800 mm and more — on a wetter body the same law closes the canopy. One law still
+Earth-boreal: the trees beneath each canopy tree follow Fraver's boreal spruce (mortality 0.6 %/yr, growth 0.111 cm/yr). The owner:
+**"Accept, tropical stems next (Recommended)"** — the savanna stands; NEXT the tropical stand structure researched at source and
+benched (published tropical plot mortality and growth), then the far crowns' tone, then T4's rest.
+
+## B308 — THE TROPICAL STEMS BY THE SAVANNA WOODLANDS' DEMOGRAPHY; NEXT THE FAR CROWNS' TONE (2026-11-28)
+
+The tropical stand structure read at source (`forest_sources.md` §11): the law's steady curve `k = m/g` is the published
+demographic equilibrium (Kohyama 2003, Muller-Landau et al. 2006 — the exponential best supported at open dry sites); the tropical
+zone takes the savanna woodlands' mortality 2.0 %/yr (Salimo et al. 2025) over growth 0.17 cm/yr (Libanda 2021): k 0.118/cm
+against Fraver's boreal 0.054 — at 70 % cover 190 stems/ha ≥ 10 cm and 8.8 m²/ha against miombo's 204 and 8.7; the renders 1 943
+→ 2 812 and 4 427 → 6 136 trees at the two tropical views. The closed wet forest's Weibull, the pioneers' gap recruitment and a
+tropical snag time named gaps. The owner: **"Adopt, commit, far crowns next (Recommended)"** — one local commit; NEXT the far
+crowns' tone (faint crowns over dark shadows past the meshes), then T4's rest.

@@ -479,10 +479,16 @@ fn main() {
                     .all(|&m| index[m as usize].is_some_and(|k| lead(&nodes[k]) == Some(want)))
             })
             .collect();
+        // `VD_STAND_SORT=wet` (T4): the wettest first (the year's `P − PET`), else the most stemmed.
+        let wet = std::env::var("VD_STAND_SORT").is_ok_and(|v| v.trim() == "wet");
         pick.sort_by(|a, b| {
             let v = |n: &Node| {
-                n.stand
-                    .map_or(0.0, |s| s.stems_ha.to_f64() * s.cover.to_f64())
+                if wet {
+                    n.p_minus_pet
+                } else {
+                    n.stand
+                        .map_or(0.0, |s| s.stems_ha.to_f64() * s.cover.to_f64())
+                }
             };
             v(b).total_cmp(&v(a))
         });
@@ -490,7 +496,7 @@ fn main() {
             let d = dir_of(&lattice, n.node).map(Gf::to_f64);
             let s = n.stand.expect("a stand");
             println!(
-                "STAND {:?}{} {} lat {:.3} lon {:.3} z {:.0} tc {:.2} dir {:.9} {:.9} {:.9} mix {:?}",
+                "STAND {:?}{} {} lat {:.3} lon {:.3} z {:.0} tc {:.2} pmp {:.0} stems {:.0} canopy {:.0} dir {:.9} {:.9} {:.9} mix {:?}",
                 want,
                 if mixed_only { "-mixed" } else { "" },
                 n.node,
@@ -498,6 +504,9 @@ fn main() {
                 d[1].atan2(d[0]).to_degrees(),
                 n.z_m,
                 n.tc_c,
+                n.p_minus_pet,
+                s.stems_ha.to_f64(),
+                s.canopy_ha.to_f64(),
                 d[0],
                 d[1],
                 d[2],

@@ -5753,3 +5753,12 @@ map (the jungle trunks grey-brown; the tall and medium trees keep the orange the
 trop4_pair.png`, `north_sheet.png`): the stand 3° N from 120 m and 45 m at 1.5–4.5 km — the jungle trees over an open woodland
 (the near tiles' law canopy share 7–9 %), the far crowns faint and their shadows dark (B298/B299's near/far tone). The levels
 table's rows from the pack's own LOD groups (`seedmesh_lods.py`). B306: committed; NEXT the far crowns' tone, then T4's rest.
+
+B307–B308 (2026-11-28): THE TROPICS' DENSITY ("Isn't the tropical forest way more concentrated?"). MEASURED (`VD_DEBUG_CANOPY`, the
+canopy law's parts at the plain): rain 527 mm a year against a demand of 901 mm — Walter's topsoil takes it all, the trees' deep
+root zone dry, their share 5–17 %; the wettest tropical stands in the sun's window −336 mm (6–7 % canopy) — A SAVANNA BY THE
+CLIMATE'S OWN LAW (B307, accepted). THE STEMS BENEATH (B308): the tropical zone's steady curve the savanna woodlands' demography
+(`forest::Zone::demography`, `forest_sources.md` §11): k 0.118/cm (Fraver's boreal 0.054); a dry tropical stand at 70 % cover 190
+stems/ha ≥ 10 cm, 8.8 m²/ha (miombo 204, 8.7); the renders (`shots/stems_pairs.png`) 1 943 → 2 812 and 4 427 → 6 136 trees.
+Named gaps: the wet forest's Weibull, the pioneers' gap recruitment, a tropical snag time. Committed; NEXT the far crowns' tone.
+

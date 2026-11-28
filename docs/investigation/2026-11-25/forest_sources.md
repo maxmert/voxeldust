@@ -516,3 +516,29 @@ e^(−0.0420·D^0.784))` [S], 70 cm; the game's `europe.ins` 40 gives 82 cm, the
 **Readings for later** [S]: Feldpausch et al. 2011's `ln H = 1.2229 + 0.5320 ln D` and its climate form; Feldpausch 2012's regional
 Weibulls; Chave et al. 2014's eq. 6a [2nd, through the BIOMASS package]; Jucker S4's other tropical rows (Afrotropic 0.428/0.821,
 Neotropic 0.591/0.781, Palearctic tropical 0.540/0.791).
+
+## 11. The tropical stems beneath the canopy (B307, 2026-11-28)
+
+Read at source by a read-only study (tags as §8; its text extractions in the session scratchpad's `papers/`). Three of the brief's
+citations were corrected on the way: Coomes et al. 2003 is Ecol. Lett. 6:980; the Muller-Landau et al. 2006 size-distribution paper
+is Ecol. Lett. 9:589 (its companion 9:575 holds growth and mortality by size); Lewis et al. 2004 PTB 359:421 is the 50 South
+American plots (the census-interval paper J. Ecol. 92:929).
+
+**The law's form is published for the tropics.** The steady old-growth curve (§8.4, Gove) is Muller-Landau et al. 2006b eq. 1 after
+Kohyama et al. 2003 — `p(D) = 1/(K·g(D))·exp(−∫ m/g dD)` [S]; constant g and m give the negative exponential with `k = m/g` [S]
+(also Coomes 2003); `g = r·D^c` with constant m gives a Weibull (shape 1 − c) [S]. Tested on 14 plots (473 ha, > 2 million trees):
+in closed forests the Weibull was "the most reliable predictor"; the predicted exponential was best only at Mudumalai, an open dry
+site; growth rises with D "in all closed canopy forests … but not in the two relatively open canopy sites" [S].
+
+**Readings** (the full tables in the study's report): wet Amazon mortality 1.5–2.0 %/yr ≥ 10 cm (Lewis 2004 [S], Phillips 2004
+[S]), 581 stems/ha ≥ 10 cm, 28 m²/ha; CTFS plots 4 900–9 000 stems/ha ≥ 1 cm (Lutz et al. 2018 [S]); dry forest BA 17–40 m²/ha
+(Murphy & Lugo 1986 [S]), Chamela 1 385 stems/ha ≥ 5 cm, 15.9 m²/ha [S-abs]; miombo 204 stems/ha ≥ 10 cm (Godlee [S]), SEOSAW BA
+8.7 m²/ha (Libanda 2021 [S]).
+
+**Taken into the game** (`vd_terrain::forest::Zone::demography`): the tropical zone's steady curve the savanna woodlands' — mortality
+2.0 %/yr (Salimo et al. 2025, Niassa miombo, medium–high fire frequency, ≥ 5 cm [S]) over diameter growth 0.17 cm/yr (Libanda 2021,
+38 276 stems, 223 southern African woodland plots [S]): k 0.118/cm (Fraver's boreal 0.054). CHECKED: a dry tropical stand at cover
+0.7 gives 190 stems/ha ≥ 10 cm and 8.8 m²/ha against miombo's 204 and SEOSAW's 8.7. NAMED GAPS: the closed wet forest's Weibull
+(`g = r·D^c`, c 0.67–0.78 at BCI [S]) — this body holds no wet tropical stand; the pioneers' small-stem shortfall (recruitment in
+gaps, Wright et al. 2003 [S-abs]; no published constant for it); a tropical snag's standing time (none found: the snags keep
+Fraver's dead share of the live stems).

@@ -52,6 +52,10 @@ pub const FRAVER_GROWTH_CM_YR: f64 = 0.111;
 /// Fraver et al. 2008's snags: the share of the dead that stands, and the standing time, years (51 snags / 1.9 a year).
 pub const FRAVER_STANDING_SHARE: f64 = 0.42;
 pub const FRAVER_STANDING_YR: f64 = 51.0 / 1.9;
+/// ★ The tropical savanna woodlands' mortality a year (Salimo et al. 2025) and diameter growth, cm a year (Libanda 2021): see
+/// [`Zone::demography`].
+pub const TROPICAL_WOODLAND_MORTALITY_YR: f64 = 0.020;
+pub const TROPICAL_WOODLAND_GROWTH_CM_YR: f64 = 0.17;
 /// The least stem counted, cm.
 pub const LEAST_STEM_CM: f64 = 5.0;
 /// Reineke's exponent and his reference stem, cm; Norway spruce's maximum (Vacchiano et al. 2013), stems/ha.
@@ -90,6 +94,34 @@ impl Zone {
     #[must_use]
     pub fn broad_leaved(self) -> bool {
         matches!(self, Zone::Broadleaf | Zone::Tropical)
+    }
+
+    /// ★ THE ZONE'S STEADY DEMOGRAPHY (B307): its stems' mortality a year and diameter growth, cm a year — the steady curve's
+    /// `k = m/g` beneath the canopy. The boreal, temperate and broad-leaved zones Fraver et al. 2008's boreal *Picea abies*
+    /// (0.60 %/yr, 0.111 cm/yr: k 0.054/cm, a named calibration as before); ★ the tropical zone the savanna woodlands' (the
+    /// home planet's tropics: open, dry — the constant-k form best supported where growth hardly changes with size, Muller-Landau
+    /// et al. 2006): mortality 2.0 %/yr (Salimo et al. 2025, Niassa miombo, medium–high fire frequency, stems ≥ 5 cm [S]) and
+    /// growth 0.17 cm/yr (Libanda 2021, 38 276 stems in 223 southern African woodland plots [S]) — k 0.118/cm, NAMED
+    /// calibrations (`forest_sources.md` §11). A closed wet tropical forest's Weibull form (growth rising with size, ML 2006's
+    /// D3) is a named gap: this body has none.
+    #[must_use]
+    pub fn demography(self) -> (f64, f64) {
+        match self {
+            Zone::Boreal | Zone::Temperate | Zone::Broadleaf => {
+                (FRAVER_MORTALITY_YR, FRAVER_GROWTH_CM_YR)
+            }
+            Zone::Tropical => (
+                TROPICAL_WOODLAND_MORTALITY_YR,
+                TROPICAL_WOODLAND_GROWTH_CM_YR,
+            ),
+        }
+    }
+
+    /// The steady curve's `k = m/g`, per cm.
+    #[must_use]
+    pub fn k_per_cm(self) -> Gf {
+        let (m, g) = self.demography();
+        Gf::from_f64(m / g)
     }
 }
 
@@ -490,7 +522,7 @@ pub fn stand(
     let c = cover.lesser(Gf::from_f64(1.0 - 1e-6));
     let curve = korf(top_stem_cm, top_m);
     let upper = korf_stem_cm(curve, top_m * Gf::from_f64(UPPER_LAYER_SHARE)).lesser(top_stem_cm);
-    let k = Gf::from_f64(FRAVER_MORTALITY_YR / FRAVER_GROWTH_CM_YR);
+    let k = zone.k_per_cm();
     // ★ EVERY CROWN TILES THE COVER (the canopy's and the trees' beneath, each its own Jucker crown on its Korf height): the
     // Boolean union of all crowns is the cover share, so the canopy count is the share's `−ln(1 − c)` over the stand's crown
     // area per canopy tree. 1 cm classes beneath, from the least stem counted to the upper layer's least.
@@ -521,6 +553,8 @@ pub fn stand(
         basal += n * area(d);
         sdi += n * reineke(d);
     }
+    // (The snags: Fraver's dead share of the live stems for every zone — no tropical snag's standing time is published, and the
+    // tropical mortality with the boreal standing time would stand a fifth of the stems dead: a NAMED interim.)
     let snags =
         stems * Gf::from_f64(FRAVER_MORTALITY_YR * FRAVER_STANDING_SHARE * FRAVER_STANDING_YR);
     Some(Stand {
@@ -687,7 +721,7 @@ pub fn tree_at(
     let (height_m, stem_cm) = if canopy {
         (stand.top_m, stand.top_stem_cm)
     } else {
-        let k = Gf::from_f64(FRAVER_MORTALITY_YR / FRAVER_GROWTH_CM_YR);
+        let k = stand.zone.k_per_cm();
         let least = Gf::from_f64(LEAST_STEM_CM);
         let span = Gf::ONE - (-(k * (stand.upper_stem_cm - least))).exp();
         let d = least - (Gf::ONE - draw(c.priority, 3) * span).ln() / k;
@@ -1344,7 +1378,7 @@ fn layered_tree(
     let (height_m, stem_cm) = if canopy {
         (stand.top_m, stand.top_stem_cm)
     } else {
-        let k = Gf::from_f64(FRAVER_MORTALITY_YR / FRAVER_GROWTH_CM_YR);
+        let k = stand.zone.k_per_cm();
         let least = Gf::from_f64(LEAST_STEM_CM);
         let span = Gf::ONE - (-(k * (stand.upper_stem_cm - least))).exp();
         let d = least - (Gf::ONE - draw(c.priority, 3) * span).ln() / k;
@@ -1867,6 +1901,52 @@ mod tests {
             vec![Species::HolmOak]
         );
         assert!(mix(&warm, Gf::from_f64(0.8), 0, (Gf::from_f64(0.2), PAR)).is_empty());
+    }
+
+    #[test]
+    fn the_tropical_stands_carry_the_woodlands_stems() {
+        // ★ B307: a dry tropical stand (the home planet's: P − PET −336 mm) beneath its canopy follows the savanna woodlands'
+        // k = 2.0 %/yr ÷ 0.17 cm/yr (0.118/cm, against the boreal 0.054): more small stems per canopy tree; the boreal stands
+        // keep Fraver's.
+        let tropic = PlantClimate {
+            tc_c: Gf::from_f64(17.0),
+            tw_c: Gf::from_f64(24.0),
+            gdd0: Gf::from_f64(7_000.0),
+            gdd5: Gf::from_f64(5_200.0),
+            trees: true,
+        };
+        assert!((Zone::Tropical.k_per_cm().to_f64() - 0.1176).abs() < 1e-3);
+        assert!((Zone::Boreal.k_per_cm().to_f64() - 0.0541).abs() < 1e-3);
+        for cover in [0.1, 0.4, 0.7] {
+            let s = stand(
+                Gf::from_f64(cover),
+                (&tropic, 0),
+                Gf::from_f64(0.3),
+                (Gf::from_f64(-336.0), PAR),
+            )
+            .expect("a tropical stand");
+            let k = s.zone.k_per_cm();
+            let upper = s.upper_stem_cm;
+            let beneath = s.stems_ha - s.canopy_ha;
+            // The stems ≥ 10 cm: the canopy and the curve's share over 10 cm.
+            let five = Gf::from_f64(5.0);
+            let tail = (-(k * (upper - five))).exp();
+            let over_10 =
+                (s.canopy_ha + beneath * ((-(k * five)).exp() - tail) / (Gf::ONE - tail)).to_f64();
+            let upper = upper.to_f64();
+            eprintln!(
+                "TROPICAL cover {cover} top {:.1} m stem {:.0} cm crown {:.1} m canopy {:.0}/ha stems>=5 {:.0}/ha >=10 {:.0}/ha BA {:.1} m2/ha D_c {:.1}",
+                s.top_m.to_f64(),
+                s.top_stem_cm.to_f64(),
+                s.crown_m.to_f64(),
+                s.canopy_ha.to_f64(),
+                s.stems_ha.to_f64(),
+                over_10,
+                s.basal_m2_ha.to_f64(),
+                upper
+            );
+            assert_eq!(s.zone, Zone::Tropical);
+        }
     }
 
     #[test]
