@@ -1232,6 +1232,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     trees beneath by published tropical mortality and growth in place of Fraver's boreal), then the far crowns' tone, then T4's rest.
     ★ B308 (2026-11-28, "Adopt, commit, far crowns next"): THE TROPICAL STEMS BY THE SAVANNA WOODLANDS' DEMOGRAPHY (`Zone::demography`:
     2.0 %/yr ÷ 0.17 cm/yr, k 0.118 — miombo's stems and basal area met); one local commit; NEXT the far crowns' tone, then T4's rest.
+    ★ B309 (2026-11-29, "Far crowns still bad … no trunk … no leaves" → "Real trees farther only" → "Adopt, 3 px cull, commit"): THE
+    TREES WHOSE CROWNS STAND ALONE (`(1 − c)⁴`, the Boolean crown field) DRAWN AS THEMSELVES TO THE PATTERN'S REACH (2.5 km), the pattern
+    for merged crowns only; the far shadows walked through the crown layer cell by cell; savanna GPU ~40 → 59 ms; NEXT T4's rest.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

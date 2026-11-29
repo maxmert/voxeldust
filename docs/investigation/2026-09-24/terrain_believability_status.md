@@ -5762,3 +5762,17 @@ CLIMATE'S OWN LAW (B307, accepted). THE STEMS BENEATH (B308): the tropical zone'
 stems/ha ≥ 10 cm, 8.8 m²/ha (miombo 204, 8.7); the renders (`shots/stems_pairs.png`) 1 943 → 2 812 and 4 427 → 6 136 trees.
 Named gaps: the wet forest's Weibull, the pioneers' gap recruitment, a tropical snag time. Committed; NEXT the far crowns' tone.
 
+B309 (2026-11-29): THE FAR TREES. (1) THE FAR SHADOWS (`ladder_fade.wesl::crown_sun`): stamped copies at a low star — the march from
+the ground in 4 m steps (longer than a savanna's 1.5–2 m opaque crowns), the crowns' heights filtered against the empty cells'
+zeros (an edge cell's column at half height; now premultiplied by cover in `try_trees::crown_raster` and divided back), sampling
+stepping over small crowns (a quarter-cell march cured it at +8.5 ms): now the crown layer alone (`jac_v.w` the ring's lowest base),
+walked cell by cell (an empty cell one read, a crowned cell sampled by the ray's crossing), each crown shading once (its cells'
+word); closed forest ±0, savanna ~+5–7 ms. (2) THE OWNER ("no trunk … no leaves … works only when the forest is very dense" → "Real
+trees farther only"): the trees whose crowns stand alone in the Boolean field (`try_trees::isolated_share`, `(1 − c)⁴`) drawn as
+themselves to `PATTERN_REACH_M` (faded with the pattern), never written into the pattern; trees under 3 px the canopy term's; far
+trees one batch a tile (33 442 → 6 204 batches); a lean tile keeps only its standing-alone trees (1.96 M → 192 k held at the conifer
+edge). MEASURED (unpaced, this M4): the savanna view GPU ~40 → 59 ms (21 884 trees drawn), the conifer edge ~110–117 ms as before.
+REGISTERED: the far crowns' bodies still draw as the raster's columns (slabs) when the pattern draws near; the canopy term's mean
+still counts the standing-alone trees' cover past the near band (≤ ~5–7 % darkening on open stands); the standing-alone trees cast
+shadows only within the cascades' reach. Committed; NEXT T4's rest.
+

@@ -1169,9 +1169,9 @@ const CROWN_TOP: f32 = 64.0;
 // marched to (the term's mean holds there).
 const CROWN_MARCH_STEPS: u32 = 16u;
 const CROWN_MARCH_M: f32 = 90.0;
-// The march toward the star: steps of at most a crown's radius at the smallest crowns' scale (m), at most this many.
-const CROWN_SUN_STEP_M: f32 = 4.0;
-const CROWN_SUN_STEPS: u32 = 32u;
+// The walk toward the star: through the crown layer alone (the ring's lowest crown base to its tallest top), cell by cell
+// (B308: steps of 4 m from the ground cut a savanna's 1.5 m crowns' shadows into stamped copies), at most this many cells.
+const CROWN_SUN_CELLS: u32 = 96u;
 
 // The chart's cells of a drawn-world point `p` (from the eye), from the eye's tile's corner.
 fn crown_uv(p: vec3<f32>) -> vec2<f32> {
@@ -1223,7 +1223,9 @@ fn crown_texel(uv: vec2<f32>) -> CrownTexel {
     let near = textureLoad(crown_tiles, vec2<i32>(clamp(floor(cell), vec2<f32>(0.0), vec2<f32>(CROWN_TILE - 1.0))),
                            i32(slot), 0);
     let word = u32(round(near.z * 255.0));
-    return CrownTexel(vec3<f32>(v.x, v.y * CROWN_TOP, v.w * CROWN_TOP), word >> 2u, word & 3u, true);
+    // (The heights premultiplied by the cell's cover, `try_trees::crown_raster`: the filtered ones over the filtered cover.)
+    let per = CROWN_TOP / max(v.x, 1.0e-3);
+    return CrownTexel(vec3<f32>(v.x, v.y * per, v.w * per), word >> 2u, word & 3u, true);
 }
 
 // The crown shell at `uv` where its tree is not a mesh at the keep share `keep`: (its base, its top, its cover, its group); a
@@ -1260,8 +1262,9 @@ fn crown_shell_near(uv: vec2<f32>, keep: f32) -> vec4<f32> {
     if v.x < 0.5 || (f32(word >> 2u) + 0.5) / 64.0 < keep {
         return vec4<f32>(0.0);
     }
-    let top = v.y * CROWN_TOP;
-    return vec4<f32>(max(2.0 * v.w * CROWN_TOP - top, 0.0), top, v.x, f32(word & 3u));
+    let per = CROWN_TOP / max(v.x, 1.0e-3);
+    let top = v.y * per;
+    return vec4<f32>(max(2.0 * v.w * per - top, 0.0), top, v.x, f32(word & 3u));
 }
 
 // Whether a point at height `h` lies inside a crown's shell `c`.
@@ -1283,40 +1286,102 @@ fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f
     let duv = vec2<f32>(dot(crown_table.jac_u.xyz, sh), dot(crown_table.jac_v.xyz, sh)) / len;
     // ★ THE MARCH CLIMBS PAST THE RING'S TALLEST CROWN (the woodland's floor, MEASURED 2026-11-27: a march of 40 m along the
     // ground stopped 11 m up under a 15° star, so the pattern's floor stood sunlit where the meshes' crowns shade it — 1.6×
-    // the meshes' light): its reach along the ground the tallest top's rise over the star's slope, in steps of at most
-    // `CROWN_SUN_STEP_M`, at most `CROWN_SUN_STEPS` (a lower star's longest shadows then sampled coarser).
+    // the meshes' light): its reach along the ground the tallest top's rise over the star's slope.
     let top = max(crown_table.jac_u.w, h);
     let reach = (top - h) * len / mu_s;
-    let steps = clamp(u32(ceil(reach / CROWN_SUN_STEP_M)), 1u, CROWN_SUN_STEPS);
-    // Each crown the ray enters passes the sun by its kind's open share (the bake's: one less its opaque share of the hull).
+    // ★ THROUGH THE CROWN LAYER ALONE, CELL BY CELL (B308): from where the ray reaches the ring's lowest crown base, the ray
+    // walks the raster's cells (a 2-D DDA) and each cell's column is tested against the heights the ray spans INSIDE it —
+    // sampled in steps, a savanna's small opaque crowns (1.5–2 m) fell between the samples and their shadows read as combs (a
+    // quarter-cell step cured it at +8.5 ms on the savanna's view; the walk costs a cell step's).
+    let start = max(crown_table.jac_v.w - h, 0.0) * len / mu_s;
+    let span = max(reach - start, 0.0);
+    let rise = mu_s / len;
+    let p0 = uv + duv * start;
+    var cell = floor(p0);
+    let step_c = vec2<f32>(select(-1.0, 1.0, duv.x >= 0.0), select(-1.0, 1.0, duv.y >= 0.0));
+    let inv = vec2<f32>(1.0 / max(abs(duv.x), 1.0e-6), 1.0 / max(abs(duv.y), 1.0e-6));
+    // Metres along the ray to the next cell edge on each axis, and between edges.
+    var t_next = vec2<f32>(
+        select(p0.x - cell.x, cell.x + 1.0 - p0.x, duv.x >= 0.0) * inv.x,
+        select(p0.y - cell.y, cell.y + 1.0 - p0.y, duv.y >= 0.0) * inv.y,
+    );
+    var t = 0.0;
     var lit = 1.0;
-    var inside = false;
-    for (var k = 1u; k <= steps; k++) {
-        let along = reach * f32(k) / f32(steps);
-        let ray_h = h + along * mu_s / len;
-        if ray_h > top {
+    // ★ EACH CROWN SHADES ONCE: its identity its cells' word (its keep draw and group, `try_trees::crown_raster`: two
+    // neighbours share one 1 time in 256); a crown shades when the ray enters another than the last.
+    var last_id = 0xffffffffu;
+    // (From the point itself — a crown's own surface, over the lowest base — its own cell is no shade.)
+    var skip = start <= 0.0;
+    for (var n = 0u; n < CROWN_SUN_CELLS; n++) {
+        let t_out = min(min(t_next.x, t_next.y), span);
+        // ★ An empty cell (its nearest texel holds no crown) is passed with one read; a cell that holds one is sampled four
+        // times along the ray's crossing (each its crown filtered there, the heights the ray spans in its quarter): the
+        // quarter-cell march's picture where crowns stand, a cell walk's cost where they do not.
+        if !skip && crown_cell_held(cell + vec2<f32>(0.5)) {
+            if h + (start + t) * rise > top {
+                break;
+            }
+            // (Samples by the crossing's length in cells — a quarter cell each, one to four: a corner's short crossing needs one.)
+            let quarters = u32(clamp(ceil((t_out - t) * length(duv) * 4.0), 1.0, 4.0));
+            for (var q = 0u; q < quarters; q++) {
+                let a = t + (t_out - t) * f32(q) / f32(quarters);
+                let b = t + (t_out - t) * f32(q + 1u) / f32(quarters);
+                let lo = h + (start + a) * rise;
+                let hi = h + (start + b) * rise;
+                let ct = crown_texel(p0 + duv * (0.5 * (a + b)));
+                if !(ct.held && ct.v.x >= 0.5 && (f32(ct.draw) + 0.5) / 64.0 >= keep) {
+                    continue;
+                }
+                let c = vec3<f32>(max(2.0 * ct.v.z - ct.v.y, 0.0), ct.v.y, ct.v.x);
+                let id = ct.draw * 4u + ct.group;
+                // A crown entered passes the sun by its kind's open share (the bake's), its edge by its filtered cover.
+                // (Each crown its opaque equivalent, `try_trees::crown_raster`: its holes are in its smaller radius, so the
+                // sun it passes is its leaves' own — their transmittance by band (B302 item 3,
+                // `vd_client::substance::LEAF_TRANSMITTANCE`) times the leaves' colour, its luminance. MEASURED in the descent's
+                // renders, 2026-11-27: without it the gaps under the crowns read navy-black.)
+                if hi >= c.x && lo <= c.y && id != last_id {
+                    last_id = id;
+                    let kind = 2u + (id & 3u);
+                    let tau = select(vec3<f32>(0.32, 0.35, 0.086), vec3<f32>(1.10, 1.09, 0.0), kind >= 4u);
+                    let leaf = dot(tau * crown_look(kind, vec2<f32>(0.0, 0.0)).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    lit *= 1.0 - smoothstep(0.5, 1.0, c.z) * (1.0 - leaf);
+                }
+            }
+        }
+        skip = false;
+        // (Past a hundredth of the light nothing more shows.)
+        if t_out >= span || lit < 0.01 {
             break;
         }
-        // (The filtered shell: the nearest texel's would draw the crowns' shadows on the ground in 2 m squares.)
-        let c = crown_shell(uv + duv * along, keep);
-        let now = in_crown(c, ray_h);
-        // A crown entered passes the sun by its kind's open share (the bake's), its edge by the filtered cover — the shade
-        // as soft as the meshes' cascades draw it at this distance (MEASURED in the window, 2026-11-27: the leaves' grain
-        // stopping the sun read from hundreds of metres as black speckle).
-        // (Each crown its opaque equivalent, `try_trees::crown_raster`: its holes are in its smaller radius, so the sun it
-        // passes is its leaves' own — their transmittance by band (B302 item 3, `vd_client::substance::LEAF_TRANSMITTANCE`: the
-        // broad leaf's PROSPECT-5, the measured spruce needles') times the leaves' colour, its luminance; its edge by the filtered
-        // cover. MEASURED in the descent's renders, 2026-11-27: without it the gaps under the crowns read navy-black.)
-        if now && !inside {
-            let kind = 2u + u32(c.w + 0.5);
-            let tau = select(vec3<f32>(0.32, 0.35, 0.086), vec3<f32>(1.10, 1.09, 0.0), kind >= 4u);
-            let leaf = dot(tau * crown_look(kind, vec2<f32>(0.0, 0.0)).rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-            lit *= 1.0 - smoothstep(0.5, 1.0, c.z) * (1.0 - leaf);
+        t = t_out;
+        if t_next.x < t_next.y {
+            cell.x += step_c.x;
+            t_next.x += inv.x;
+        } else {
+            cell.y += step_c.y;
+            t_next.y += inv.y;
         }
-        inside = now;
     }
     return lit;
 }
+
+// Whether a raster cell at chart cells `uv` holds a crown, by its nearest texel (or a neighbour's filtered edge: one read).
+fn crown_cell_held(uv: vec2<f32>) -> bool {
+    let t = floor(uv / CROWN_TILE);
+    let ti = crown_table.origin.y + i32(t.x);
+    let tj = crown_table.origin.z + i32(t.y);
+    let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
+                   + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
+    let sl = crown_table.slots[slot];
+    if crown_table.origin.w != 1 || sl.w != 1 || sl.x != ti || sl.y != tj || sl.z != crown_table.origin.x {
+        return false;
+    }
+    let cell = uv - t * CROWN_TILE;
+    let v = textureLoad(crown_tiles, vec2<i32>(clamp(floor(cell), vec2<f32>(0.0), vec2<f32>(CROWN_TILE - 1.0))),
+                        i32(slot), 0);
+    return v.x > 0.0;
+}
+
 
 struct CrownPattern {
     light: CanopyLight,

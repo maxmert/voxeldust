@@ -58,6 +58,8 @@ const EYE_OVER_RADIUS_M: f64 = 30_000.0;
 /// shadow cascade culls it — the near, finest trees in the smallest tiles (MEASURED at the mixed beech stand: 128 m tiles at
 /// every level cast 45 ms of shadows against the entities' ~20, each cascade drawing every tree of every tile it touched).
 const TILE_M: [f32; 4] = [16.0, 32.0, 64.0, 128.0];
+/// Past this distance from the eye a tree joins its tile's one batch (metres).
+const FAR_BATCH_M: f64 = 600.0;
 
 /// The try's cost bench: `VD_TREES_LOD=<k>` draws every tree at level `k`; `VD_TREES_REACH=<m>` the reach.
 fn forced_lod() -> Option<usize> {
@@ -96,6 +98,37 @@ fn keep_weight(d: f64) -> f64 {
     let t = ((d - d0) / (d1 - d0)).clamp(0.0, 1.0);
     1.0 - t * t * (3.0 - 2.0 * t)
 }
+
+/// ★ THE CROWNS THAT STAND ALONE (B309, the owner on the far crowns: "if those are single trees, it's immediately visible that
+/// there is no trunk, and that there are no leaves. That approach works only when the forest is very dense"): in the Boolean
+/// field of crowns the cover law tiles (each crown overlapping another `4λπr²` times on average), a crown overlaps none with
+/// the probability `(1 − c)⁴`, `c` its stand's canopy share — those trees are drawn as themselves out to the pattern's reach
+/// (the owner: "Real trees farther only"), the pattern keeping the crowns that merge (a 7 % savanna 75 % alone, a 70 % canopy
+/// under 1 %). A point the law gave no share counts as open.
+fn isolated_share(canopy: f64) -> f64 {
+    let c = if canopy.is_finite() {
+        canopy.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (1.0 - c).powi(4)
+}
+
+/// Whether a tree is drawn as itself out to the pattern's reach: its own draw under its stand's share standing alone.
+fn stands_alone(t: &Spot) -> bool {
+    (f64::from(keep_draw(t.pos)) + 0.5) / 64.0 < isolated_share(t.canopy)
+}
+
+/// The pattern's own fade to the canopy term's mean over its reach's last 15 % (the shader's `near`), the standing-alone
+/// trees' too.
+fn pattern_fade(d: f64) -> f64 {
+    let (d0, d1) = (0.85 * PATTERN_REACH_M, PATTERN_REACH_M);
+    let t = ((d - d0) / (d1 - d0)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// The least tree drawn as a mesh, pixels of the reference view's rows (B309, the owner: "Adopt, 3 px cull").
+const LEAST_TREE_PX: f64 = 3.0;
 
 /// A tree's own draw in `[0, 1)` from its foot (stable: the same tree, the same draw, every tile and frame).
 fn tree_hash(pos: DVec3) -> f64 {
@@ -1166,6 +1199,7 @@ fn crown_raster(
     let mut out = vec![[0u8; 4]; side * side];
     let mut imp = vec![[0u16; 4]; side * side];
     let mut top = vec![-1.0f64; side * side];
+    let mut mid = vec![0.0f64; side * side];
     let table = variant_table();
     // A drawn-world point's chart cells within the tile.
     let chart = |p: DVec3| {
@@ -1188,8 +1222,11 @@ fn crown_raster(
         // law show 5–15 %): a field of porous crowns of cover c and opacity k leaves the floor Li & Strahler's gap
         // `(1 − c)^{k/μ}`; a field of OPAQUE spheres of radius `r·√k` (cover `1 − (1 − c)^k`) leaves exactly that at every view
         // `μ` (a Boolean field of spheres: `exp(−λπr'²/μ)`) — so the pattern's crowns are those, solid, their tops the trees'.
-        let r_m = (t.crown_m / 2.0).max(0.5)
-            * drawn_opacity(opaque_share(crown_group(t.species)), t.canopy).sqrt();
+        // (A tree standing alone is drawn as itself to the pattern's reach: never one of the pattern's crowns.)
+        if stands_alone(t) {
+            continue;
+        }
+        let r_m = opaque_radius_m(t);
         let r_c = r_m / cell_m;
         let word = (keep_draw(t.pos) << 2) | crown_group(t.species);
         let centre = (t.height_m - r_m).max(r_m * 0.5);
@@ -1231,9 +1268,8 @@ fn crown_raster(
                 out[k][0] = out[k][0].max((cover * 255.0).round() as u8);
                 if h > top[k] {
                     top[k] = h;
-                    out[k][1] = ((h / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    mid[k] = centre;
                     out[k][2] = word;
-                    out[k][3] = ((centre / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8;
                     imp[k] = impostor.map_or([0; 4], |(layer, half, inv)| {
                         let (du, dv) = (x as f64 + 0.5 - u, y as f64 + 0.5 - v);
                         let (mx, mz) = (inv[0] * du + inv[1] * dv, inv[2] * du + inv[3] * dv);
@@ -1244,7 +1280,23 @@ fn crown_raster(
             }
         }
     }
+    // ★ THE HEIGHTS PREMULTIPLIED BY THE CELL'S COVER (B308): the shader filters the cells and divides by the filtered cover, so a
+    // crown's edge keeps its own heights — filtered raw against the empty cells' zeros an edge cell's column sank to half its
+    // height, and the pattern's crowns drew as stacked slabs and their shadows as combs.
+    for (k, cell) in out.iter_mut().enumerate() {
+        if top[k] >= 0.0 {
+            let c = f64::from(cell[0]) / 255.0;
+            cell[1] = ((top[k] / CROWN_TOP_M).clamp(0.0, 1.0) * c * 255.0).round() as u8;
+            cell[3] = ((mid[k] / CROWN_TOP_M).clamp(0.0, 1.0) * c * 255.0).round() as u8;
+        }
+    }
     (out, imp)
+}
+
+/// A crown's opaque equivalent's radius, m ([`crown_raster`]): its crown's radius times the square root of its drawn opacity.
+fn opaque_radius_m(t: &Spot) -> f64 {
+    (t.crown_m / 2.0).max(0.5)
+        * drawn_opacity(opaque_share(crown_group(t.species)), t.canopy).sqrt()
 }
 
 /// A half float's bits of `x` (round to nearest; zero, normal numbers and their overflow to infinity — the impostors' raster's
@@ -1631,6 +1683,13 @@ fn crown_table_bytes(
         .fold(0.0, f64::max)
         .min(CROWN_TOP_M) as f32;
     f(&mut words, ju);
+    // ★ (The fourth word of the other: the held rasters' lowest crown base (m), where the march toward the star starts.)
+    jv[3] = tiles
+        .values()
+        .filter(|t| t.raster.is_some())
+        .map(|t| t.base_m)
+        .fold(f64::INFINITY, f64::min)
+        .clamp(0.0, CROWN_TOP_M) as f32;
     f(&mut words, jv);
     i(&mut words, [i32::from(face.index()), ti, tj, 1]);
     let mut slots = vec![[0i32; 4]; CROWN_SLOTS as usize];
@@ -1862,6 +1921,8 @@ struct TileState {
     raster: Option<Rasters>,
     /// Its tallest living tree's top (m): the pattern's march toward the star climbs past the ring's tallest.
     top_m: f64,
+    /// ★ Its lowest living crown's base (m: its opaque equivalent's, [`crown_raster`]'s sphere): the march starts there.
+    base_m: f64,
     /// ★ Whether its trees were let go (made past the meshes' reach: its crowns' rasters alone kept — a tile's trees are
     /// ~300 KB, a 24-tile ring's ~170 MB); asked again when the meshes' reach comes near it.
     lean: bool,
@@ -1903,21 +1964,34 @@ fn variant_of(variants: &[Variant], t: &Spot) -> Option<(usize, f32, f32, f32)> 
 /// variant's own switch points where the pack gives them — the first level whose screen height the tree's still meets,
 /// `size · scale · bias / (2·d·tan(fov/2))` at the reference view's field — the last mesh level past them (the pack's
 /// crossed card refused, V10: the far handover is T2's); else by the try's distances.
-fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, scale: f32) -> u8 {
+fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, (scale, canopy): (f32, f64)) -> u8 {
     let levels = variant.parts.len();
     let distance = (pos - eye).length();
-    if distance > reach_m() || (pos - eye.normalize() * pos.length()).length() < clear_m() {
+    let alone = isolated_share(canopy) * pattern_fade(distance);
+    if (distance > reach_m() && alone <= 0.0)
+        || (pos - eye.normalize() * pos.length()).length() < clear_m()
+    {
         return u8::MAX;
     }
-    // ★ THE HANDOVER (T2d): past the band's start a tree is drawn while its own draw stands under the share kept there — the
-    // ground's canopy term draws the rest (only with the crowns' table held; without it every tree to the reach).
-    if crown_words()[0].z > 0.5 && (f64::from(keep_draw(pos)) + 0.5) / 64.0 >= keep_weight(distance)
+    // ★ THE HANDOVER (T2d; B309): past the band's start a tree is drawn while its own draw stands under the share kept there —
+    // the near band's, or ★ its stand's share of crowns STANDING ALONE out to the pattern's reach ([`stands_alone`]); the
+    // ground's canopy term and the law's crown pattern draw the rest (only with the crowns' table held; without it every tree
+    // to the reach).
+    let draw = (f64::from(keep_draw(pos)) + 0.5) / 64.0;
+    if crown_words()[0].z > 0.5 && draw >= keep_weight(distance).max(alone) {
+        return u8::MAX;
+    }
+    let tan = (vd_core::geometry::REFERENCE_VIEW_FOV_Y_RAD * 0.5).tan();
+    // ★ A TREE UNDER THREE PIXELS of the reference view is the canopy term's (B309: a standing-alone tree drawn to the pattern's
+    // reach, its mesh past its last few pixels is cost alone — MEASURED: 3 px against 1.5 px the same picture, 4 ms less).
+    if let Some((size, _)) = &variant.switch
+        && size * f64::from(scale) / (2.0 * distance.max(0.1) * tan)
+            < LEAST_TREE_PX / vd_core::geometry::REFERENCE_VIEW_ROWS_PX
     {
         return u8::MAX;
     }
     let lod = forced_lod().unwrap_or_else(|| match &variant.switch {
         Some((size, heights)) => {
-            let tan = (vd_core::geometry::REFERENCE_VIEW_FOV_Y_RAD * 0.5).tan();
             let h = size * f64::from(scale) * lod_bias() / (2.0 * distance.max(0.1) * tan);
             heights
                 .iter()
@@ -2073,10 +2147,29 @@ fn tiled_trees(
             .filter(|t| !t.dead)
             .map(|t| t.height_m)
             .fold(0.0, f64::max);
+        let base_m = trees
+            .iter()
+            .filter(|t| !t.dead)
+            .map(|t| t.height_m - 2.0 * opaque_radius_m(t))
+            .fold(f64::INFINITY, f64::min)
+            .max(0.0);
         let lean = distance
             .get(&tile)
             .is_some_and(|&d| d > reach_m() + LEAN_MARGIN_M);
-        let trees = if lean { Vec::new() } else { trees };
+        // ★ (A lean tile keeps its standing-alone trees: drawn as themselves to the pattern's reach, a closed forest's few — B309:
+        // keeping every tree to the pattern's reach held 1.96 million at the conifer edge.)
+        let trees = if lean {
+            if distance
+                .get(&tile)
+                .is_some_and(|&d| d <= PATTERN_REACH_M + LEAN_MARGIN_M)
+            {
+                trees.into_iter().filter(stands_alone).collect()
+            } else {
+                Vec::new()
+            }
+        } else {
+            trees
+        };
         let drawn = trees.iter().map(|t| variant_of(variants, t)).collect();
         let frame = (generation << 48)
             ^ (u64::from(tile.0) << 40)
@@ -2095,6 +2188,7 @@ fn tiled_trees(
                 batches: Vec::new(),
                 raster: (!raster.0.is_empty()).then_some(raster),
                 top_m,
+                base_m,
                 lean,
                 wind: None,
             },
@@ -2186,7 +2280,7 @@ fn tiled_trees(
             .iter()
             .zip(&tile.drawn)
             .map(|(t, d)| match d {
-                Some((k, scale, _, _)) => lod_of(t.pos, eye, &variants[*k], *scale),
+                Some((k, scale, _, _)) => lod_of(t.pos, eye, &variants[*k], (*scale, t.canopy)),
                 None => u8::MAX,
             })
             .collect();
@@ -2211,10 +2305,16 @@ fn tiled_trees(
             let lod = usize::from(lod);
             let foot = (t.pos - tile.anchor).as_vec3();
             let turn = t.turn.as_quat();
-            let sub = (foot / TILE_M[lod.min(TILE_M.len() - 1)])
-                .floor()
-                .as_ivec3()
-                .to_array();
+            // ★ A FAR TREE IN ITS TILE'S ONE BATCH (B309: the standing-alone trees to the pattern's reach made 33 442 batches for
+            // 28 770 trees, the CPU's frame 234 ms): past `FAR_BATCH_M` the views' culling gains nothing from the sub-tiles.
+            let sub = if (t.pos - eye).length() > FAR_BATCH_M {
+                [i32::MAX; 3]
+            } else {
+                (foot / TILE_M[lod.min(TILE_M.len() - 1)])
+                    .floor()
+                    .as_ivec3()
+                    .to_array()
+            };
             for i in 0..variants[*k].parts[lod].as_ref().map_or(0, Vec::len) {
                 groups
                     .entry((sub, *k, lod, i))

@@ -5769,3 +5769,18 @@ against Fraver's boreal 0.054 — at 70 % cover 190 stems/ha ≥ 10 cm and 8.8 m
 → 2 812 and 4 427 → 6 136 trees at the two tropical views. The closed wet forest's Weibull, the pioneers' gap recruitment and a
 tropical snag time named gaps. The owner: **"Adopt, commit, far crowns next (Recommended)"** — one local commit; NEXT the far
 crowns' tone (faint crowns over dark shadows past the meshes), then T4's rest.
+
+## B309 — THE FAR TREES AS THEMSELVES WHERE THEY STAND ALONE; THE FAR SHADOWS WALKED (2026-11-29)
+
+The far crowns' shadows (the law's crown pattern past the meshes) were stamped copies: the march toward the star started at the
+ground in 4 m steps, the crowns' heights sank at their filtered edges, and sampling stepped over a savanna's 1.5–2 m opaque crowns.
+CURED: the march through the crown layer alone (the ring's lowest base to its tallest top), cell by cell (a 2-D walk; an empty cell
+one read, a crowned cell sampled by the ray's crossing), each crown shading once (its cells' word), the heights premultiplied by
+cover — nothing on a closed forest, ~+5–7 ms on the open savanna. On the pictures the owner: **"Far crowns still bad. The problem is
+that if those are single trees, it's immediately visible that there is no trunk, and that there are no leaves. That approach works
+only when the forest is very dense"** → **"Real trees farther only"** (no billboards). BUILT: in the Boolean crown field the cover
+law tiles, a crown overlaps none with the probability `(1 − c)⁴` (a 7 % savanna 75 %, a 70 % canopy under 1 %) — those trees are
+drawn as themselves to the pattern's reach (2.5 km, faded with the pattern over its last 15 %), the pattern keeping the merged
+crowns; a tree under 3 px of the reference view the canopy term's; far trees batched by their tile; a lean tile keeps only its
+standing-alone trees. The savanna view's GPU ~40 → 59 ms, a closed forest about unchanged. The owner: **"Adopt, 3 px cull, commit
+(Recommended)"** — one local commit; NEXT the rest of T4 (snow on the crowns, saplings and dwarf pines, beech snags).
