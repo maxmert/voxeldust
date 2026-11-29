@@ -5883,3 +5883,25 @@ the far ground turn golden together.
 
 **Ruling** (the owner: **"Commit, then the wind (Recommended)"**): one local commit; NEXT the grass's wind — travelling gusts by
 alfalfa's measured numbers (B311) — then the flicker gate (hashed alpha) and more measured sun heights for the fold.
+
+## B316 — THE GRASS'S WIND: THE HONAMI (2026-11-29)
+
+**Context.** B315 committed (`0dd06ea4`). THE HONAMI BUILT (the grass design §3.7, G2): ONE GUST FIELD for the grass, carried
+downwind — a 3D value noise in the body's axes (no chart, no tile's edge), its DRIFT the integral of `c = 1.4 U_h` along the wind
+under the eye (Dupont et al. 2010 [S]; f64, continuous through any change of the wind; the wind followed over three of the grass's
+periods), read at two octave bands round the cell `λ/3.24` (`λ = c/f₀`; the noise's premultiplied spectrum MEASURED to peak at
+3.24 cells, its RMS 0.400, `gust_noise_measure.py`), each tile's place in the field taken modulo the hash's period in f64; a place
+sees the gusts pass at the grass's own frequency, THE ONE CALIBRATION BODY ALFALFA (B311: f₀ 1.05 Hz, Py et al. 2006 [S]; the
+cereals' 1.37 Hz interim retired); the clump's lean `κ·u²·(u/U₀)^V·(1 + (2 + V)·I_u·G)` (Davenport's linear gust factor, the
+trees' rule) with the field `G` at its foot; THE BEND TURNS THE BLADES (normal and tangent by the mode's slope `1.5·top·√(z/H)/H`:
+the gusts seen as the leaves' light passing); THE GRASS'S OWN WIND (FAO-56 Box 4 [S, read 2026-11-29]: `d = ⅔h`, `z_om = 0.123h`,
+neutral; `σ_u/U_h` = 1.8·κ/ln((h − d)/z_om) = 0.74), in place of the trees' canopy profile at a 2 m crown. Read at source: Dupont's
+"0.1 m at about 10 m s⁻¹" is a strong gust's instantaneous wind at the stem top (U_h 3.9 m/s), Py's under ~9 m/s at the top — so
+the lean law stands and the planet's calm savanna (~0.4 m/s at the grass tops) barely stirs, by the law. MEASURED: +3.6 ms GPU at
+the savanna walker (+4.8, +2.5 over two pairs, ±1.6), all in the geometry pass. A bench's hold `VD_GRASS_WIND_MS` (the grass tops'
+wind). The clips: walker and walker facing the sun (before | after), 20 m, the natural wind, at 4 m/s held (Dupont's Case 4).
+REGISTERED: each client's own drift (two screens' gusts differ; look only); the noise's lattice axes are the body's; the
+linearised gust (the quadratic's mean `1 + I_u²` and its sweeps' peaks left out, as the trees').
+
+**Ruling** (the owner: **"Adopt, commit, flicker next (Recommended)"**): the honami the default; one local commit; NEXT the flicker
+gate (hashed alpha on the blades, B27), then more measured sun heights for the far grass's fold.

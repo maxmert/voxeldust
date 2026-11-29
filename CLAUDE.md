@@ -1254,6 +1254,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B315 (2026-11-29, "Commit, then the wind"): THE GRASS'S SEASONS BY LAW (LPJ-GUESS's warmth and soil-water phenology at each
     place; out of season the measured dry grass, USGS GDS480 + NPV over GDS91, on the clumps and the far ground alike); one local
     commit; NEXT the grass's travelling gusts (alfalfa), then the flicker gate and more sun heights for the fold.
+    ★ B316 (2026-11-29, "Adopt, commit, flicker next"): THE HONAMI — one gust field carried downwind by its f64 drift at 1.4 U_h
+    (Dupont 2010), passing at alfalfa's 1.05 Hz (Py 2006), two octave bands round λ/3.24 (the noise measured), the bend turning
+    the blades' light; the grass's own wind by FAO-56 (d ⅔h, z_om 0.123h); +3.6 ms GPU; one local commit; NEXT the flicker gate.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

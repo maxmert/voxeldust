@@ -125,6 +125,10 @@ pub(crate) struct TreeBatch {
     /// ★ The season (B315, `try_trees::season_place`): the place among the record's seasons and their count (nought: none) —
     /// the grass's green or straw.
     pub(crate) season: bevy::math::Vec2,
+    /// ★ THE HONAMI'S GUST FIELD (G2, `try_grass::gust_words`): its two bands' places for the frame's origin and their cells
+    /// per metre, the drift's speed (m/s, the frame's axes) with the upper band's weight, the lower band's index and the field's
+    /// scale to one RMS (nought: no gust field — the trees).
+    pub(crate) gust: [Vec4; 4],
 }
 
 /// The render world's copy of a batch.
@@ -145,6 +149,7 @@ pub(crate) struct ExtractedTreeBatch {
     up: Vec3,
     wind: Vec4,
     season: bevy::math::Vec2,
+    gust: [Vec4; 4],
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -173,6 +178,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             up: batch.up,
             wind: batch.wind,
             season: batch.season,
+            gust: batch.gust,
         })
     }
 }
@@ -253,7 +259,7 @@ pub(crate) struct TreeKey {
 
 /// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
 /// and their weights, ★ the way to the star and one where it shines — the grass's light through its blades, B313).
-const PLACEMENT_BYTES: u64 = 128;
+const PLACEMENT_BYTES: u64 = 192;
 
 /// ★ THE SWAY'S CLOCKS (T3): the seconds since the start wrapped at this period, read twice half a period apart and faded into
 /// each other over [`SWAY_CLOCK_FADE_S`] round each one's wrap — a `f32` of hours of play would step the leaves' flutter, a
@@ -263,7 +269,7 @@ const SWAY_CLOCK_FADE_S: f64 = 128.0;
 
 /// A bench's hold of the sway's clock rate (`VD_TREE_TIME_RATE`, never a default; 1 otherwise): a capture of a few frames a
 /// second records the motion slowed and plays it back at the rate times its frames' — the leaves' flutter not aliased.
-fn sway_time_rate() -> f64 {
+pub(crate) fn sway_time_rate() -> f64 {
     static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *RATE.get_or_init(|| {
         std::env::var("VD_TREE_TIME_RATE")
@@ -554,15 +560,64 @@ fn placement_words(
     clock: (f64, f64),
     sun: Vec4,
     season: bevy::math::Vec2,
-) -> [f32; 32] {
+    gust: [Vec4; 4],
+) -> [f32; 48] {
     let (o, f) = now;
     let (po, pf) = last;
     let (a, b, w) = sway_clocks(clock.0);
     let (pa, pb, pw) = sway_clocks(clock.1);
+    // (The gust field's drift since last frame, metres: its speed times the clocks' step — the motion's own reading.)
+    let step = (clock.0 - clock.1) as f32;
+    let [ga, gb, gv, gs] = gust;
     [
-        o.x, o.y, o.z, 0.0, f.x, f.y, f.z, f.w, po.x, po.y, po.z, 0.0, pf.x, pf.y, pf.z, pf.w,
-        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, season.x, season.y, sun.x, sun.y,
-        sun.z, sun.w,
+        o.x,
+        o.y,
+        o.z,
+        0.0,
+        f.x,
+        f.y,
+        f.z,
+        f.w,
+        po.x,
+        po.y,
+        po.z,
+        0.0,
+        pf.x,
+        pf.y,
+        pf.z,
+        pf.w,
+        wind.x,
+        wind.y,
+        wind.z,
+        wind.w,
+        a,
+        b,
+        pa,
+        pb,
+        w,
+        pw,
+        season.x,
+        season.y,
+        sun.x,
+        sun.y,
+        sun.z,
+        sun.w,
+        ga.x,
+        ga.y,
+        ga.z,
+        ga.w,
+        gb.x,
+        gb.y,
+        gb.z,
+        gb.w,
+        gv.x * step,
+        gv.y * step,
+        gv.z * step,
+        gv.w,
+        gs.x,
+        gs.y,
+        gs.z,
+        gs.w,
     ]
 }
 
@@ -620,6 +675,7 @@ fn prepare_tree_batches(
                             clock,
                             sun,
                             batch.season,
+                            batch.gust,
                         )),
                     );
                     *last = now;
@@ -641,6 +697,7 @@ fn prepare_tree_batches(
                             clock,
                             sun,
                             batch.season,
+                            batch.gust,
                         )),
                     );
                     let group = device.create_bind_group(

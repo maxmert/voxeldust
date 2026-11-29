@@ -5808,4 +5808,9 @@ cached by node and 0.25 K), its bits in the sixth word's last bytes and on each 
 the drawn sky into the crowns' table (`far_off.w`) and the trees' pass uniform (`clock_w.zw`); the straw by the measured dry grass
 over the lawn (3.81 / 1.91 / 2.44, `straw_fold.py`). REGISTERED: the far fold's shares carry no seasons (green all year there, a NAMED
 INTERIM); the straw's own transmittance (the leaf's kept); the green texel share of the far blades a library mean (0.525).
+B316 (2026-11-29): THE HONAMI — `try_grass::Gust` (the drift ∫ 1.4·U_h along the wind under the eye, f64; two bands round λ/3.24,
+the noise's measured peak; each tile's place modulo 2¹⁶ cells), `tree_pass.wesl`'s `honami` (value noise with its exact gradient,
+the last frame's field by the gradient for the motion) and `grass_tilt` (the blades' normals by the bend); `grass_wind` by FAO-56;
+f₀ alfalfa's 1.05 Hz. +3.6 ms GPU at the savanna walker. REGISTERED: each client's own drift; the body's lattice axes; the linear
+gust factor (as the trees').
 

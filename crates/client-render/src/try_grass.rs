@@ -24,7 +24,7 @@ use vd_core::pose::RealmId;
 use vd_terrain::forest;
 use vd_terrain::substance::LifeForm;
 
-use crate::try_trees::{Variant, crown_wind, load, make_parts, tile_sig};
+use crate::try_trees::{Variant, load, make_parts, tile_sig};
 
 /// The switch: the grass library's folder (glTFs, their KTX2 textures and `grass.txt`).
 const GRASS_ENV: &str = "VD_GRASS";
@@ -91,15 +91,131 @@ pub(crate) fn lai_of(green: f64) -> f64 {
     -2.0 * (1.0 - green.clamp(0.0, 0.999)).ln()
 }
 
-/// ★ A GRASS'S FIRST MODE, Hz: Susko et al. 2019 (Plant Methods 15:55), the cereals' measured mean (wheat 1.07–1.64, barley
-/// 1.08–1.54, oats 1.03–1.62) — a NAMED INTERIM (no wild grass is measured; the design's Q3).
-const GRASS_F0_HZ: f64 = 1.37;
+/// ★ A GRASS'S FIRST MODE, Hz — THE WIND'S ONE CALIBRATION BODY, ALFALFA (the owner, B311: "Alfalfa"; the grass design §3.7, Q3):
+/// Py, de Langre & Moulia 2006 (JFM 568:425 [S]: f₀ 1.05 Hz, 0.8–1.5, at h 0.69 m) and Dupont et al. 2010 (JFM 652:5 [S]: the
+/// canopy's waving at 1.05 Hz at every wind, no lock-in). No wild grass is measured (Susko et al. 2019's cereals 1.37 Hz beside).
+const GRASS_F0_HZ: f64 = 1.05;
+/// ★ THE HONAMI'S PHASE SPEED over the canopy top's wind (Dupont et al. 2010 [S]: 1.4 U_h over alfalfa at U_h 1.0–3.9 m/s; 2.0 at
+/// the lowest wind) — the gusts' pattern carried downwind at it, its wavelength `λ = c/f₀` (Py 2006's honami at f ≈ f₀).
+const HONAMI_C_OVER_UH: f64 = 1.4;
+/// ★ THE GRASS'S OWN WIND PROFILE (the grass design §3.7; FAO-56, Allen et al. 1998, Box 4 [S, read 2026-11-29]: "for a wide range
+/// of crops" the zero plane displacement `d = 2/3 h` and the momentum roughness `z_om = 0.123 h`, neutral air): the blending height's
+/// wind taken down the log law to the grass's top, `U_h = U_bl·ln((h − d)/z_om)/ln((z_bl − d)/z_om)` — about a fifth of the 10 m
+/// wind over half-metre grass.
+const FAO_D_OVER_H: f64 = 2.0 / 3.0;
+const FAO_Z0_OVER_H: f64 = 0.123;
+/// The canopy top's `σ_u/u*` (the trees' rule, `try_trees`'s `CANOPY_TURBULENCE` = 1.8 × 0.3; Raupach et al. 1996): the grass's
+/// turbulence intensity `σ_u/U_h` = 1.8·κ/ln((h − d)/z_om) by its own profile (0.74).
+const SIGMA_U_OVER_USTAR: f64 = 1.8;
+/// ★ THE GUST FIELD'S NOISE (MEASURED, `gust_noise_measure.py`): 3D value noise (lattice values uniform in [−1, 1], quintic
+/// interpolation) read along random lines — its RMS 0.400, and its premultiplied spectrum `f·S(f)` (the octave carrying the most
+/// motion) peaks at a wavelength of 3.24 cells: a band's cell is the honami's wavelength over it.
+const GUST_RMS: f64 = 0.400;
+const GUST_PEAK_CELLS: f64 = 3.241;
+/// The finest band's cell (m) and the field's period in cells (the hash's, 2¹⁶: 4 km at the finest band, unseen past the grass).
+const GUST_FINEST_M: f64 = 1.0 / 16.0;
+const GUST_PERIOD_CELLS: f64 = 65_536.0;
+/// The gust field follows the wind under the eye over three of the grass's own periods (a numerical follow: a season's step or a
+/// walk into another wind never jumps the pattern).
+const GUST_FOLLOW_PERIODS: f64 = 3.0;
 /// ★ A GRASS CANOPY'S MEASURED LEAN: Dupont et al. 2010 (JFM 652:5): a 0.69 m alfalfa canopy's top deflected ~0.1 m at ~10 m/s —
 /// the lean over height at that wind.
 const GRASS_LEAN_OVER_H_AT_10: f64 = 0.1 / 0.69;
 /// The trees' shader's streamlining (`tree_pass.wesl`'s `STREAM_U0`, `STREAM_V`): the lean's law reads it.
 const STREAM_U0: f64 = 4.0;
 const STREAM_V: f64 = -0.72;
+
+/// ★ THE GRASS'S WIND at its top (the profile above) at `at` for grass `h` metres tall, in the body's axes, with its turbulence
+/// intensity in `w` (the trees' pass's wind word). A bench's hold, `VD_GRASS_WIND_MS` (never a default): the grass tops' wind
+/// at that speed along the climate's direction (east round the spin axis where it has none).
+fn grass_wind(
+    cache: &vd_client::artifact_book::ArtifactCache,
+    season: Option<i64>,
+    at: DVec3,
+    h: f64,
+) -> bevy::math::Vec4 {
+    let (down, i_u) = grass_profile(h);
+    let mut v = crate::try_trees::blending_wind(cache, season, at) * down;
+    if let Some(held) = grass_wind_held() {
+        let east = DVec3::Z.cross(at.normalize()).normalize_or_zero();
+        v = v.try_normalize().unwrap_or(east) * held;
+    }
+    bevy::math::Vec4::new(v.x as f32, v.y as f32, v.z as f32, i_u as f32)
+}
+
+/// The grass profile's two numbers for grass `h` metres tall: its top's wind over the blending height's, and its turbulence
+/// intensity `σ_u/U_h`.
+fn grass_profile(h: f64) -> (f64, f64) {
+    let h = h.max(0.05);
+    let (d, z0) = (FAO_D_OVER_H * h, FAO_Z0_OVER_H * h);
+    let top = ((h - d) / z0).ln();
+    (
+        top / ((crate::try_trees::BLENDING_M - d) / z0).ln(),
+        SIGMA_U_OVER_USTAR * crate::try_trees::KARMAN / top,
+    )
+}
+
+/// The bench's hold of the grass tops' wind (`VD_GRASS_WIND_MS`, m/s), read once.
+fn grass_wind_held() -> Option<f64> {
+    static HELD: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *HELD.get_or_init(|| {
+        std::env::var("VD_GRASS_WIND_MS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|v: &f64| v.is_finite() && *v >= 0.0)
+    })
+}
+
+/// ★ THE HONAMI'S FIELD THIS FRAME (G2): the gusts carried downwind at `c = 1.4 U_h` by their DRIFT (the speed's integral, f64 —
+/// continuous through any change of the wind), read at two octave bands round the cell `λ/3.24` (`λ = c/f₀`) and mixed by the
+/// upper one's weight. `(drift, speed)` in the body's axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gust {
+    drift: DVec3,
+    speed: DVec3,
+    band: u32,
+    upper: f64,
+}
+
+impl Gust {
+    /// The bands' cells (m) for the wavelength `lambda_m`: the lower band's index and the upper one's weight.
+    fn bands(lambda_m: f64) -> (u32, f64) {
+        let x = (lambda_m / GUST_PEAK_CELLS / GUST_FINEST_M).max(1.0).log2();
+        (x.floor() as u32, x.fract())
+    }
+
+    /// A band's cell, metres.
+    fn cell_m(band: u32) -> f64 {
+        GUST_FINEST_M * f64::from(1u32 << band.min(24))
+    }
+
+    /// A tile's words for the trees' pass (`TreeBatch::gust`): each band's place for the tile's `anchor` (its cells modulo the
+    /// period, the f64 part done here) with its cells per metre; the speed with the upper weight; the band and the scale.
+    fn words(&self, anchor: DVec3) -> [bevy::math::Vec4; 4] {
+        use bevy::math::Vec4;
+        let place = |band: u32| {
+            let l = Self::cell_m(band);
+            let a = (anchor - self.drift) / l;
+            Vec4::new(
+                a.x.rem_euclid(GUST_PERIOD_CELLS) as f32,
+                a.y.rem_euclid(GUST_PERIOD_CELLS) as f32,
+                a.z.rem_euclid(GUST_PERIOD_CELLS) as f32,
+                (1.0 / l) as f32,
+            )
+        };
+        [
+            place(self.band),
+            place(self.band + 1),
+            Vec4::new(
+                self.speed.x as f32,
+                self.speed.y as f32,
+                self.speed.z as f32,
+                self.upper as f32,
+            ),
+            Vec4::new(self.band as f32, (1.0 / GUST_RMS) as f32, 0.0, 0.0),
+        ]
+    }
+}
 
 /// A clump's sway words for the trees' shader (`[f₀, κ, h, phase]`): its lean `κ·u²·(u/U₀)^V` meets Dupont's at 10 m/s.
 fn grass_sway(h: f64, phase: f64) -> [f32; 4] {
@@ -587,6 +703,8 @@ struct TileState {
     /// The instances its batches hold (a reading).
     batched: usize,
     wind: Option<(Option<i64>, bevy::math::Vec4)>,
+    /// Its clumps' mean height (m; its grass wind's).
+    h_mean: f64,
 }
 
 /// The grass's state: its variants, their table, its tiles.
@@ -602,6 +720,10 @@ pub(crate) struct GrassState {
     frames: u64,
     /// The tallest grass's 3 px distance among the tiles made (the wanted ring's radius follows it).
     far_m: f64,
+    /// ★ The honami's field (G2): its drift and speed, and the clock it was last stepped at.
+    gust: Option<(Gust, f64)>,
+    /// The wind the field follows (the grass tops' under the eye, followed over [`GUST_FOLLOW_PERIODS`]).
+    followed: Option<DVec3>,
 }
 
 /// The tile holding the direction `d` and the tiles' count along a face's edge.
@@ -643,6 +765,7 @@ pub(crate) fn place_grass(
     mut state: Local<GrassState>,
     mut commands: Commands,
     mut batches: Query<&mut crate::tree_pass::TreeBatch>,
+    time: Res<bevy::time::Time>,
 ) {
     let Some(dir) = grass_dir() else {
         return;
@@ -816,6 +939,11 @@ pub(crate) fn place_grass(
             state.far_m = state.far_m.max(PX_PER_H_OVER_D * top / LAST_PX);
         }
         let anchor = tile_centre(body, tile).unwrap_or(DVec3::Z) * ground;
+        let h_mean = if clumps.is_empty() {
+            0.5
+        } else {
+            clumps.iter().map(|c| f64::from(c.height_m)).sum::<f64>() / clumps.len() as f64
+        };
         let frame = (1u64 << 63)
             ^ (state.generation << 48)
             ^ (u64::from(tile.0) << 40)
@@ -834,6 +962,7 @@ pub(crate) fn place_grass(
                 batches: Vec::new(),
                 batched: 0,
                 wind: None,
+                h_mean,
             },
         ) {
             for e in old.batches {
@@ -855,6 +984,46 @@ pub(crate) fn place_grass(
             }
         }
     }
+    // ★ THE HONAMI'S FIELD STEPPED (G2): the grass tops' wind under the eye (the nearest tile's grass), followed over three of
+    // its periods; the drift advanced by `c = 1.4 U_h` along it over the clock's step (the trees' sway clock); the bands round
+    // `λ = c/f₀`.
+    let t_now = time.elapsed_secs_f64() * crate::tree_pass::sway_time_rate();
+    let gust = state
+        .tiles
+        .values()
+        .min_by(|a, b| {
+            (a.anchor - eye)
+                .length()
+                .total_cmp(&(b.anchor - eye).length())
+        })
+        .map(|near| {
+            let w = grass_wind(cache, season, eye, near.h_mean);
+            DVec3::new(f64::from(w.x), f64::from(w.y), f64::from(w.z))
+        })
+        .map(|target| {
+            let (mut g, last) = state.gust.unwrap_or((
+                Gust {
+                    drift: DVec3::ZERO,
+                    speed: DVec3::ZERO,
+                    band: 0,
+                    upper: 0.0,
+                },
+                t_now,
+            ));
+            let dt = (t_now - last).max(0.0);
+            let followed = match state.followed {
+                Some(f) => {
+                    f + (target - f) * (1.0 - (-dt * GRASS_F0_HZ / GUST_FOLLOW_PERIODS).exp())
+                }
+                None => target,
+            };
+            state.followed = Some(followed);
+            g.drift += g.speed * dt;
+            g.speed = followed * HONAMI_C_OVER_UH;
+            (g.band, g.upper) = Gust::bands(g.speed.length() / GRASS_F0_HZ);
+            state.gust = Some((g, t_now));
+            g
+        });
     // ★ Each made tile's batches, ONCE: every clump in each of its variant's levels, its keep and its level tested on the GPU
     // each frame (`tree_pass.wesl`'s `grass_drawn`) — no regroup as the eye moves, so no ring and no step.
     let variants = &state.variants;
@@ -960,7 +1129,7 @@ pub(crate) fn place_grass(
             let wind = match tile.wind {
                 Some((at, w)) if at == season => w,
                 _ => {
-                    let w = crown_wind(cache, season, tile.anchor, 1.0);
+                    let w = grass_wind(cache, season, tile.anchor, tile.h_mean);
                     tile.wind = Some((season, w));
                     w
                 }
@@ -977,13 +1146,15 @@ pub(crate) fn place_grass(
                     up: (facing * tile.anchor.normalize()).as_vec3(),
                     wind,
                     season: season_now,
+                    gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
                 })
                 .id();
             tile.batches.push(e);
         }
     }
-    // Every tile's frame against the eye this frame (and the season the grass reads).
+    // Every tile's frame against the eye this frame (and the season the grass reads, and its gusts' place).
     for tile in state.tiles.values() {
+        let gust_words = gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor));
         let o = centre + facing * tile.anchor;
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
         let up = (facing * tile.anchor.normalize()).as_vec3();
@@ -993,6 +1164,7 @@ pub(crate) fn place_grass(
                 b.facing = facing.as_quat();
                 b.up = up;
                 b.season = season_now;
+                b.gust = gust_words;
             }
         }
     }
@@ -1032,6 +1204,62 @@ mod tests {
 
     /// ★ THE BAND IS ONE CURVE: the clumps' keep (`tree_pass.wesl`), the ground's fold (`ladder_fade.wesl`) and the workers'
     /// rank cut read the same numbers.
+    #[test]
+    fn the_grass_wind_follows_its_profile() {
+        // Half-metre grass: its top's wind 0.145 of the blending height's, its turbulence intensity 0.74.
+        let (down, i_u) = grass_profile(0.5);
+        assert!((down - 0.997 / ((60.0 - 1.0 / 3.0) / 0.0615f64).ln()).abs() < 1e-3);
+        assert!((i_u - 0.740).abs() < 1e-3);
+        // Taller grass stands higher in the wind.
+        assert!(grass_profile(1.0).0 > down);
+    }
+
+    #[test]
+    fn the_honami_is_one_field() {
+        // The bands round the wavelength's cell: λ 2 m → a cell of 0.617 m, 9.87 finest cells — band 3, upper weight 0.30.
+        let (band, upper) = Gust::bands(2.0);
+        assert_eq!(band, 3);
+        assert!((upper - 0.303).abs() < 0.01);
+        // At an octave's edge the upper band of the one side is the lower band of the other, at full weight.
+        let edge = GUST_PEAK_CELLS * GUST_FINEST_M * 8.0;
+        let (below, w_below) = Gust::bands(edge * (1.0 - 1e-9));
+        let (at, w_at) = Gust::bands(edge);
+        assert_eq!((below + 1, at), (3, 3));
+        assert!(w_below > 0.999 && w_at < 1e-6);
+        assert_eq!(Gust::bands(0.0), (0, 0.0));
+        // A point read from two tiles' anchors a planet's radius out lands on the same cell of the field (no tile's edge).
+        let g = Gust {
+            drift: DVec3::new(1234.567, -89.25, 4021.5),
+            speed: DVec3::new(1.0, 0.5, 0.0),
+            band: 2,
+            upper: 0.4,
+        };
+        let a = DVec3::new(6.37e6, 1.2e5, -3.3e5);
+        let b = a + DVec3::new(-3.0, 31.0, 7.5);
+        let p = DVec3::new(0.4, 12.0, 3.3);
+        let (wa, wb) = (g.words(a), g.words(b));
+        for band in 0..2 {
+            let at = |w: &[bevy::math::Vec4; 4], foot: DVec3| {
+                let v = w[band];
+                [
+                    f64::from(v.x) + foot.x * f64::from(v.w),
+                    f64::from(v.y) + foot.y * f64::from(v.w),
+                    f64::from(v.z) + foot.z * f64::from(v.w),
+                ]
+            };
+            let (qa, qb) = (at(&wa, p), at(&wb, a + p - b));
+            for k in 0..3 {
+                let d = (qa[k] - qb[k]).rem_euclid(GUST_PERIOD_CELLS);
+                assert!(
+                    d.min(GUST_PERIOD_CELLS - d) < 0.02,
+                    "band {band} axis {k}: {d}"
+                );
+            }
+        }
+        assert_eq!(wa[3].x, 2.0);
+        assert!((f64::from(wa[3].y) - 2.5).abs() < 1e-6);
+    }
+
     #[test]
     fn the_band_is_one_curve() {
         let read = |src: &str, name: &str| -> f64 {

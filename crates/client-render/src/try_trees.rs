@@ -1086,8 +1086,8 @@ fn sway_of(t: &Spot, rho: f64) -> [f32; 4] {
 /// 0.48 of the 10 m wind over a 20 m forest; in the body's axes (the batch frame's), the canopy top's turbulence intensity
 /// (`σ_u/U_h` ≈ 1.8·0.3) in `w`.
 const SEA_Z0_M: f64 = 0.0002;
-const BLENDING_M: f64 = 60.0;
-const KARMAN: f64 = 0.41;
+pub(crate) const BLENDING_M: f64 = 60.0;
+pub(crate) const KARMAN: f64 = 0.41;
 const CANOPY_USTAR_RATIO: f64 = 0.3;
 const CANOPY_TURBULENCE: f64 = 0.55;
 pub(crate) fn crown_wind(
@@ -1096,12 +1096,9 @@ pub(crate) fn crown_wind(
     at: DVec3,
     h: f64,
 ) -> bevy::math::Vec4 {
-    let read = vd_client::chunks::sea_wind_reader(cache.wind().map(|w| &**w), season);
-    let (_, v) = read(at.normalize());
     let h = h.clamp(2.0, 0.8 * BLENDING_M);
-    let up_to = (BLENDING_M / SEA_Z0_M).ln() / (10.0 / SEA_Z0_M).ln();
     let down_to = KARMAN / ((BLENDING_M - 0.75 * h) / (0.08 * h)).ln() / CANOPY_USTAR_RATIO;
-    let mut v = v * (up_to * down_to);
+    let mut v = blending_wind(cache, season, at) * down_to;
     // A bench's hold (`VD_TREE_WIND_MS`, never a default): the crowns' wind at that speed along the climate's direction (east
     // round the spin axis where the climate has none) — the law shown at a windy place on a calm body.
     if let Some(held) = tree_wind_held() {
@@ -1110,6 +1107,18 @@ pub(crate) fn crown_wind(
         v = v.try_normalize().unwrap_or(east) * held;
     }
     bevy::math::Vec4::new(v.x as f32, v.y as f32, v.z as f32, CANOPY_TURBULENCE as f32)
+}
+
+/// The climate's wind at `at` (the sea's 10 m wind, the year's mean or the season's) taken up to the blending height over the
+/// sea's roughness, in the body's axes — where every canopy's own profile starts.
+pub(crate) fn blending_wind(
+    cache: &vd_client::artifact_book::ArtifactCache,
+    season: Option<i64>,
+    at: DVec3,
+) -> DVec3 {
+    let read = vd_client::chunks::sea_wind_reader(cache.wind().map(|w| &**w), season);
+    let (_, v) = read(at.normalize());
+    v * ((BLENDING_M / SEA_Z0_M).ln() / (10.0 / SEA_Z0_M).ln())
 }
 
 /// The bench's hold of the crowns' wind (`VD_TREE_WIND_MS`, m/s), read once.
@@ -2442,6 +2451,7 @@ fn tiled_trees(
                     up: (facing * tile.anchor.normalize()).as_vec3(),
                     wind: tile_wind(tile, cache, season),
                     season: bevy::math::Vec2::ZERO,
+                    gust: [bevy::prelude::Vec4::ZERO; 4],
                 })
                 .id();
             tile.batches.push(e);
