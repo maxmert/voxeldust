@@ -5867,3 +5867,19 @@ fold their sward by its own share; the sward matte over its seen blades (the gro
 beside the clumps' 82–92; now 88). The far grass within a few levels of the clumps at every view; GPU +16 ms at the walker's view.
 The owner: **"Commit, then season colours (Recommended)"** — one local commit; NEXT the green/straw season by law on both the clumps
 and the far grass, then the wind's travelling gusts (alfalfa), then the flicker gate and more measured sun heights.
+
+## B315 — THE GRASS'S SEASONS BY LAW; THE WIND NEXT (2026-11-29)
+
+**Context.** B314 committed (`b1f748f9`). THE SEASON BUILT: `vd_terrain::substance::ecotone::grass_green_seasons` — LPJ-GUESS 3.0's
+grass phenology read at source (`grass_sources.md` §4): a season is green once its warmth passes 100 degree-days over 5 °C since
+the last colder season and while the topsoil's Manabe bucket meets the demand (`wscal = min(1, 5 mm d⁻¹·θ/PET_day) ≥ 0.35`), each
+place at its own air (the finest ground's height, the nodes' lapse) — its bits in the ground's sixth word and on each clump; the
+season read off the drawn sky (`try_trees::season_place`, the crowns' table and the trees' pass uniform); out of season the
+blades' green texels (the law tool's soft weight) take THE MEASURED DRY GRASS — `straw_fold.py`: USGS splib07a's Grass_Golden_Dry
+GDS480 and the meadow's dry grass NPV CA01-TACA-1 over Lawn_Grass GDS91, folded as the law colours (the fold reproduces the lawn's
+0.060, 0.081, 0.028), the ratio 3.81 / 1.91 / 2.44 by band — the far grass's blades the same at the library's green texel share
+(0.525). The savanna stand green in 15 of its 16 seasons; held at its dry season (`VD_GRASS_SEASON`, a bench's hold) the clumps and
+the far ground turn golden together.
+
+**Ruling** (the owner: **"Commit, then the wind (Recommended)"**): one local commit; NEXT the grass's wind — travelling gusts by
+alfalfa's measured numbers (B311) — then the flicker gate (hashed alpha) and more measured sun heights for the fold.

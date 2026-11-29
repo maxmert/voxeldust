@@ -122,6 +122,9 @@ pub(crate) struct TreeBatch {
     pub(crate) up: Vec3,
     /// ★ The wind at the crowns' tops in the frame's axes (m/s) and its turbulence's intensity (`w`; T3).
     pub(crate) wind: Vec4,
+    /// ★ The season (B315, `try_trees::season_place`): the place among the record's seasons and their count (nought: none) —
+    /// the grass's green or straw.
+    pub(crate) season: bevy::math::Vec2,
 }
 
 /// The render world's copy of a batch.
@@ -141,6 +144,7 @@ pub(crate) struct ExtractedTreeBatch {
     bounds: (Vec3, Vec3),
     up: Vec3,
     wind: Vec4,
+    season: bevy::math::Vec2,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -168,6 +172,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             bounds: batch.bounds,
             up: batch.up,
             wind: batch.wind,
+            season: batch.season,
         })
     }
 }
@@ -548,6 +553,7 @@ fn placement_words(
     wind: Vec4,
     clock: (f64, f64),
     sun: Vec4,
+    season: bevy::math::Vec2,
 ) -> [f32; 32] {
     let (o, f) = now;
     let (po, pf) = last;
@@ -555,7 +561,8 @@ fn placement_words(
     let (pa, pb, pw) = sway_clocks(clock.1);
     [
         o.x, o.y, o.z, 0.0, f.x, f.y, f.z, f.w, po.x, po.y, po.z, 0.0, pf.x, pf.y, pf.z, pf.w,
-        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, 0.0, 0.0, sun.x, sun.y, sun.z, sun.w,
+        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, season.x, season.y, sun.x, sun.y,
+        sun.z, sun.w,
     ]
 }
 
@@ -606,7 +613,14 @@ fn prepare_tree_batches(
                     queue.write_buffer(
                         buffer,
                         0,
-                        &le_bytes(&placement_words(now, *last, batch.wind, clock, sun)),
+                        &le_bytes(&placement_words(
+                            now,
+                            *last,
+                            batch.wind,
+                            clock,
+                            sun,
+                            batch.season,
+                        )),
                     );
                     *last = now;
                 }
@@ -620,7 +634,14 @@ fn prepare_tree_batches(
                     queue.write_buffer(
                         &buffer,
                         0,
-                        &le_bytes(&placement_words(now, now, batch.wind, clock, sun)),
+                        &le_bytes(&placement_words(
+                            now,
+                            now,
+                            batch.wind,
+                            clock,
+                            sun,
+                            batch.season,
+                        )),
                     );
                     let group = device.create_bind_group(
                         "vd_tree_frame_group",

@@ -334,6 +334,8 @@ struct Clump {
     height_m: f32,
     /// Its level switch's dither (0–1).
     dither: f32,
+    /// ★ Its green seasons (B315: bit `s` the record's season `s`, the law at its nearest lattice point).
+    seasons: u16,
 }
 
 /// A tile: its face and its index along the face's two axes, in [`TILE_CELLS`] cells.
@@ -369,6 +371,7 @@ fn tile_clumps(
     // The open ground on the tile's lattice: the sward's cover share and its green.
     let m = (TILE_CELLS / LATTICE_CELLS + 1) as usize;
     let mut sward = vec![(0.0f64, 0.0f64); m * m];
+    let mut green = vec![u16::MAX; m * m];
     for b in 0..m {
         for a in 0..m {
             let (cu, cv) = (
@@ -381,6 +384,9 @@ fn tile_clumps(
                     .map(|&(n, w)| (w.to_f64(), n))
                     .collect();
             let (c, g, shares) = field.open_at(face_id, (cu, cv), &nodes)?;
+            green[b * m + a] = field
+                .grass_seasons(face_id, (cu, cv), &nodes)
+                .map_or(u16::MAX, |x| x as u16);
             sward[b * m + a] = (
                 ((1.0 - c) * shares[LifeForm::Grass as usize]).clamp(0.0, 1.0),
                 g.clamp(0.0, 0.999),
@@ -470,6 +476,11 @@ fn tile_clumps(
                     keep: rank as f32,
                     height_m: h as f32,
                     dither: r(6) as f32,
+                    seasons: {
+                        let near =
+                            |x: f64| ((x / f64::from(LATTICE_CELLS)).round() as usize).min(m - 1);
+                        green[near(f64::from(j) + r(2)) * m + near(f64::from(i) + r(1))]
+                    },
                 });
             }
         }
@@ -697,6 +708,9 @@ pub(crate) fn place_grass(
         return;
     };
     let season = terrain.lane.season_step(realm);
+    // ★ The season the grass reads (B315): its place among the record's seasons and their count.
+    let season_now = crate::try_trees::season_place(cache, season)
+        .map_or(bevy::math::Vec2::ZERO, |(p, n)| bevy::math::Vec2::new(p, n));
     let state = &mut *state;
     if state.realm != Some(realm) {
         for t in state.tiles.values() {
@@ -887,9 +901,11 @@ pub(crate) fn place_grass(
                         .push(crate::tree_pass::TreeInstance {
                             foot_scale: [foot.x, foot.y, foot.z, c.scale],
                             turn: [turn.x, turn.y, turn.z, turn.w],
+                            // (y: the green seasons' bits in the whole part, the level's dither in the fraction — a float
+                            // holds 16 bits whole and 1/256 of a fraction.)
                             stretch: [
                                 1.0,
-                                c.dither,
+                                f32::from(c.seasons) + c.dither.min(0.996),
                                 (info.reach_m * f64::from(c.scale)) as f32,
                                 word,
                             ],
@@ -960,12 +976,13 @@ pub(crate) fn place_grass(
                     bounds: (lo, hi),
                     up: (facing * tile.anchor.normalize()).as_vec3(),
                     wind,
+                    season: season_now,
                 })
                 .id();
             tile.batches.push(e);
         }
     }
-    // Every tile's frame against the eye this frame.
+    // Every tile's frame against the eye this frame (and the season the grass reads).
     for tile in state.tiles.values() {
         let o = centre + facing * tile.anchor;
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
@@ -975,6 +992,7 @@ pub(crate) fn place_grass(
                 b.origin = origin;
                 b.facing = facing.as_quat();
                 b.up = up;
+                b.season = season_now;
             }
         }
     }
@@ -986,6 +1004,14 @@ pub(crate) fn place_grass(
             clumps = state.tiles.values().map(|t| t.clumps.len()).sum::<usize>(),
             batches = state.tiles.values().map(|t| t.batches.len()).sum::<usize>(),
             instances = state.tiles.values().map(|t| t.batched).sum::<usize>(),
+            // ★ B315: the nearest clump's green seasons and the season read.
+            seasons_mask = state
+                .tiles
+                .values()
+                .flat_map(|t| t.clumps.iter())
+                .min_by(|a, b| (a.pos - eye).length().total_cmp(&(b.pos - eye).length()))
+                .map_or(0, |c| c.seasons),
+            season = season_now.x,
             over_m = over,
             "G0: the grass's tiles"
         );
@@ -1043,6 +1069,15 @@ mod tests {
                 .unwrap_or(0)
         };
         assert_eq!(read_u("GRASS_VEC4S"), GRASS_VEC4S);
+        // (The straw's ratio is one number in both shaders.)
+        let ratio = |src: &str| {
+            src.lines()
+                .find(|l| l.starts_with("const GRASS_DRY_OVER_GREEN"))
+                .map(str::to_owned)
+                .unwrap_or_default()
+        };
+        assert_eq!(ratio(include_str!("tree_pass.wesl")), ratio(ground));
+        assert!(!ratio(ground).is_empty());
         assert_eq!(read_u("GRASS_FOLD_BASE"), FOLD_BASE);
     }
 

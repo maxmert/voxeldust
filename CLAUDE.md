@@ -1251,6 +1251,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     CLUMPS' FOLD AS THE GAME DRAWS THEM (the drawn ratio, clumps over term alone, by view zenith and the sun's side and height);
     measured at the savanna (sun behind 1.4–2.0, facing 0.3–0.5), the sward matte, the far rungs folded — "Commit, then season
     colours": one local commit; NEXT the green/straw season by law, then the wind's travelling gusts, then the flicker gate.
+    ★ B315 (2026-11-29, "Commit, then the wind"): THE GRASS'S SEASONS BY LAW (LPJ-GUESS's warmth and soil-water phenology at each
+    place; out of season the measured dry grass, USGS GDS480 + NPV over GDS91, on the clumps and the far ground alike); one local
+    commit; NEXT the grass's travelling gusts (alfalfa), then the flicker gate and more sun heights for the fold.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

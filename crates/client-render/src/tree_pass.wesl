@@ -73,6 +73,8 @@ struct Varyings {
     @location(3) world_tangent: vec4<f32>,
     // Last frame's clip place (x, y, w), for the motion.
     @location(4) previous_clip: vec3<f32>,
+    // ★ The grass's green share at the season (B315; one for every other plant).
+    @location(5) @interpolate(flat) green: f32,
 }
 
 // `v` turned by the unit quaternion `q`.
@@ -172,6 +174,9 @@ const GRASS_LEVEL_PX: f32 = 12.0;
 // The broad leaf's transmittance over its reflectance by band (`vd_client::substance::LEAF_TRANSMITTANCE`'s first row; a test
 // holds them equal): the grass blades' light through them (B313).
 const GRASS_LEAF_TRANSMITTANCE: vec3<f32> = vec3<f32>(1.10, 1.09, 0.0);
+// The dry grass's colour over the green lawn's, by band (B315, `straw_fold.py`: the mean of USGS splib07a's Grass_Golden_Dry
+// GDS480 and the meadow's dry grass NPV CA01-TACA-1 over Lawn_Grass GDS91, each folded as the law colours).
+const GRASS_DRY_OVER_GREEN: vec3<f32> = vec3<f32>(3.8108, 1.9082, 2.4357);
 
 @if(GRASS)
 fn grass_drawn(d: f32, stretch: vec4<f32>, h: f32) -> bool {
@@ -185,16 +190,33 @@ fn grass_drawn(d: f32, stretch: vec4<f32>, h: f32) -> bool {
     if level >= 2.0 {
         return true;
     }
-    let switch_d = GRASS_PX_PER_H_OVER_D * h / GRASS_LEVEL_PX * (1.0 + 0.2 * (stretch.y - 0.5));
+    let switch_d = GRASS_PX_PER_H_OVER_D * h / GRASS_LEVEL_PX * (1.0 + 0.2 * (fract(stretch.y) - 0.5));
     return (level < 0.5) == (d < switch_d);
+}
+
+// ★ THE GRASS'S GREEN SHARE AT THE SEASON (B315): its green seasons' bits (the instance's `stretch.y` whole part) at the place
+// among the record's `n` seasons (`placement.clock_w.z`, `.w`), linear between the two seasons' centres round it; one with no
+// season held.
+fn grass_green_at(bits: u32, place: f32, n: f32) -> f32 {
+    if n < 0.5 {
+        return 1.0;
+    }
+    let count = u32(n + 0.5);
+    let first = u32(floor(place)) % count;
+    let next = (first + 1u) % count;
+    let a = select(0.0, 1.0, ((bits >> first) & 1u) == 1u);
+    let b = select(0.0, 1.0, ((bits >> next) & 1u) == 1u);
+    return mix(a, b, fract(place));
 }
 
 @vertex
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
+    out.green = 1.0;
     @if(GRASS)
     {
         let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
+        out.green = grass_green_at(u32(floor(v.stretch.y)), placement.clock_w.z, placement.clock_w.w);
         if !grass_drawn(length(foot), v.stretch, v.sway.z) {
             out.clip = vec4<f32>(0.0);
             out.world_position = vec4<f32>(0.0);
@@ -341,6 +363,16 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     // colour at the blade's own luminance and the shading normal leaned to the star by its share, so the engine's own light and
     // shadow map give it. (The sky's passed light is not drawn: registered.)
     var albedo = base.rgb;
+    // ★ THE STRAW (B315): out of its green seasons a blade's green texels (the law tool's soft weight on (G − R)/(G + R)) take
+    // the measured dry grass's colour — USGS splib07a's dry grasses (Grass_Golden_Dry GDS480, the meadow's NPV CA01-TACA-1) over
+    // the green lawn GDS91, folded as the law colours: the leaf's colour times that ratio by band.
+    @if(GRASS)
+    {
+        let greenness = (base.g - base.r) / max(base.g + base.r, 1.0e-6);
+        let ramp = clamp((greenness + 0.05) / 0.10, 0.0, 1.0);
+        let leafy = ramp * ramp * (3.0 - 2.0 * ramp);
+        albedo = mix(base.rgb, base.rgb * GRASS_DRY_OVER_GREEN, leafy * (1.0 - in.green));
+    }
     @if(GRASS)
     {
         if placement.sun.w > 0.5 {
@@ -348,8 +380,8 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
             let ns = dot(mapped, s);
             if ns < 0.0 {
                 let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
-                let passed = base.rgb * GRASS_LEAF_TRANSMITTANCE * (-ns);
-                let la = max(dot(base.rgb, luma), 1.0e-6);
+                let passed = albedo * GRASS_LEAF_TRANSMITTANCE * (-ns);
+                let la = max(dot(albedo, luma), 1.0e-6);
                 let lp = dot(passed, luma);
                 if lp > 1.0e-6 {
                     let q = clamp(lp / la, 0.0, 1.0);

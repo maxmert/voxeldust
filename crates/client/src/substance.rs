@@ -513,6 +513,9 @@ pub struct TexelWords {
     /// grass to the clumps near the eye and folds them back by the view's gap far.
     pub grass: f64,
     pub grass_green: f64,
+    /// ★ The grass's green seasons (B315, `crate::ecotone::GRASS_SEASONS`: bit `s` the record's season `s`); every season where
+    /// the texel's plants carry none (the far fold's shares: a NAMED INTERIM, green all year until they carry the seasons).
+    pub grass_seasons: u16,
 }
 
 /// The canopy word's trunk byte's whole ([`TexelWords::trunk`]): a 40 m tree with an 8 m crown.
@@ -541,6 +544,7 @@ pub const TODAY: TexelWords = TexelWords {
     trunk: 0.0,
     grass: 0.0,
     grass_green: 0.0,
+    grass_seasons: 0,
 };
 
 /// The mean law colour of a composition (each kind `k`'s colour `colour(k)`) and its strongest kind (ties to the lower)
@@ -835,6 +839,12 @@ pub fn texel_words_plants(
         // (A far texel's plants are the far fold's shares, which hold no open green: there the sward's own share stands for it — the
         // term's sward then `1 − (1 − q)^1 = q`, within a few hundredths of the near rule's `1 − (1 − g)^(q/g)` — a NAMED INTERIM
         // until the far shares carry the open green, so the grass folds at every rung, B227.)
+        grass_seasons: match plants {
+            Some(p) if p[crate::ecotone::OPEN_GREEN] > 0.0 => {
+                p[crate::ecotone::GRASS_SEASONS] as u16
+            }
+            _ => u16::MAX,
+        },
         grass_green: {
             let open = plants.map_or(0.0, |p| p[crate::ecotone::OPEN_GREEN].clamp(0.0, 1.0));
             if open > 0.0 {
@@ -905,7 +915,13 @@ pub fn pack(w: &TexelWords) -> [[u8; 4]; 6] {
         ],
         // ★ THE SIXTH (the grass design §5): the grass's share of the cover and the open ground's green (filtered between the
         // texels as the colours are); one where written.
-        [unorm(w.grass), unorm(w.grass_green), 0, 255],
+        // (★ B315: the green seasons' bits in the two last bytes, read at the nearest texel.)
+        [
+            unorm(w.grass),
+            unorm(w.grass_green),
+            (w.grass_seasons & 0xFF) as u8,
+            (w.grass_seasons >> 8) as u8,
+        ],
     ]
 }
 

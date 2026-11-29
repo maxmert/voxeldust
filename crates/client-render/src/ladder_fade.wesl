@@ -1574,6 +1574,33 @@ const GRASS_LAST_PX: f32 = 12.0;
 const GRASS_BAND_FROM: f32 = 0.5;
 // The grass's law colour (`vd_client::substance::PLANT_LAW_COLOUR`'s grass: USGS splib07a Lawn_Grass GDS91), linear.
 const GRASS_LAW_COLOUR: vec3<f32> = vec3<f32>(0.060, 0.081, 0.028);
+// ★ THE STRAW (B315; `tree_pass.wesl`'s same constant): the dry grass's colour over the green lawn's by band.
+const GRASS_DRY_OVER_GREEN: vec3<f32> = vec3<f32>(3.8108, 1.9082, 2.4357);
+// The share of the clumps' seen colour their green texels hold (the law tool's soft weight over the library's six textures,
+// `grass_law2.py`: 0.42, 0.58, 0.38, 0.59, 0.90, 0.28 — their mean), the part that turns to straw out of season.
+const GRASS_LEAFY_SHARE: f32 = 0.525;
+
+// The grass's green seasons' bits at the nearest texel (the sixth word's two last bytes).
+fn grass_bits(corner: vec2<f32>, spot: vec2<f32>, page: u32) -> u32 {
+    let s = (spot + 0.5) / MATERIAL_STEP + 1.0;
+    let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+    let f = textureLoad(material_f, t, i32(page), 0);
+    return u32(round(f.b * 255.0)) + 256u * u32(round(f.a * 255.0));
+}
+
+// The green share at the season (as `tree_pass.wesl`'s `grass_green_at`): the bits at the place among `n` seasons, linear
+// between the two centres round it; one with no season.
+fn grass_green_at(bits: u32, place: f32, n: f32) -> f32 {
+    if n < 0.5 {
+        return 1.0;
+    }
+    let count = u32(n + 0.5);
+    let first = u32(floor(place)) % count;
+    let next = (first + 1u) % count;
+    let a = select(0.0, 1.0, ((bits >> first) & 1u) == 1u);
+    let b = select(0.0, 1.0, ((bits >> next) & 1u) == 1u);
+    return mix(a, b, fract(place));
+}
 
 // ★ THE GRASS'S FOLD (the grass design §2.4, B227, B311 "no strict line … also for the far view"): the cover's mean colour with
 // its grass share drawn as the clumps leave it — the sward (the grass's footprint `q/g` of the cover, Cai's green `g` within it,
@@ -3404,7 +3431,16 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                     }
                 }
                 let base = shade.paint;
-                let blades = look.albedo * look.cover;
+                // ★ THE SEASON (B315): the crowns' table's season word (its seasons × 1000 plus the place) and the texel's green
+                // seasons; out of them the blades' green part turns to the measured straw.
+                var green_now = 1.0;
+                let sw = crown_table.far_off.w;
+                if sw > 0.5 {
+                    let n_seasons = floor(sw / 1000.0);
+                    green_now = grass_green_at(grass_bits(corner, place.xy, page), sw - 1000.0 * n_seasons, n_seasons);
+                }
+                let straw = 1.0 + GRASS_LEAFY_SHARE * (GRASS_DRY_OVER_GREEN - 1.0) * (1.0 - green_now);
+                let blades = look.albedo * straw * look.cover;
                 let albedo_mix = base * (1.0 - a_px) + a_px * (blades + base * (1.0 - look.cover));
                 let ground_cos = select(0.0, max(dot(shade.normal, s), 0.0), star_row.w > 0.5);
                 let direct = (base * (1.0 - a_px) * ground_cos + a_px * (blades * e.x + base * e.y)) * shade.lit;

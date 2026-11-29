@@ -1638,6 +1638,7 @@ fn crown_table_bytes(
         &mut dyn Iterator<Item = &TileId>,
     ),
     fold: f64,
+    season_word: f32,
 ) -> Vec<u8> {
     let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
     let face = vd_seed::bend::face_of(eye.normalize().to_array());
@@ -1713,7 +1714,8 @@ fn crown_table_bytes(
             (ti * TREE_TILE_CELLS - fti * FAR_TILE_CELLS) as f32,
             (tj * TREE_TILE_CELLS - ftj * FAR_TILE_CELLS) as f32,
             fold as f32,
-            0.0,
+            // ★ (B315: the season the ground's grass reads — its record's seasons × 1000 plus the place among them.)
+            season_word,
         ],
     );
     let mut far = vec![[0i32; 4]; FAR_SLOTS as usize];
@@ -2004,6 +2006,37 @@ fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, (scale, canopy): (f32, f64)
             .unwrap_or(LOD_TO_M.len()),
     });
     lod.min(levels.saturating_sub(1)) as u8
+}
+
+/// ★ THE SEASON AS THE GRASS READS IT (B315): the record's seasons `n` and the place among their centres (`season_step`'s steps
+/// over [`vd_client::season::SEASON_STEPS`], wrapped into `[0, n)`), as `(place, n)`; `None` before a record or a step.
+pub(crate) fn season_place(
+    cache: &vd_client::artifact_book::ArtifactCache,
+    step: Option<i64>,
+) -> Option<(f32, f32)> {
+    let n = cache.wind()?.seasons;
+    // (A bench's hold, `VD_GRASS_SEASON=<place among the seasons>`: the grass at that season whatever the sky's — two pictures
+    // of one place in two seasons; never a default.)
+    static HELD: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    let held = *HELD.get_or_init(|| {
+        std::env::var("VD_GRASS_SEASON")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|v: &f64| v.is_finite())
+    });
+    let step = match held {
+        Some(p) => Some((p * vd_client::season::SEASON_STEPS) as i64),
+        None => step,
+    }?;
+    (n > 0).then(|| {
+        let place = (step as f64 / vd_client::season::SEASON_STEPS).rem_euclid(f64::from(n));
+        (place as f32, f32::from(n as u16))
+    })
+}
+
+/// The season's word in the crowns' table (its seasons × 1000 plus the place; nought: no season).
+fn season_word(cache: &vd_client::artifact_book::ArtifactCache, step: Option<i64>) -> f32 {
+    season_place(cache, step).map_or(0.0, |(p, n)| n * 1000.0 + p)
 }
 
 /// The body's air at its surface for the sway: its density (kg/m³) and the season's step its wind is read at.
@@ -2408,6 +2441,7 @@ fn tiled_trees(
                     bounds: (lo, hi),
                     up: (facing * tile.anchor.normalize()).as_vec3(),
                     wind: tile_wind(tile, cache, season),
+                    season: bevy::math::Vec2::ZERO,
                 })
                 .id();
             tile.batches.push(e);
@@ -2433,6 +2467,7 @@ fn tiled_trees(
         (eye, facing),
         (&tiled.tiles, &mut tiled.far.keys()),
         far_fold(&tiled.far_fold),
+        season_word(cache, season),
     );
     if tiled.frames.is_multiple_of(240) {
         tracing::info!(

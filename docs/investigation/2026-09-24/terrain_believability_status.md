@@ -5802,4 +5802,10 @@ sward matte over its seen blades. The far grass within a few levels of the clump
 +16 ms at the walker's view. REGISTERED: the fold at one stand and one sun height (held at every height); the sky's light through
 the blades; the blue of the transmitted sun in the term; the far shares' open green. NEXT (B314's "Commit, then season colours"):
 the green/straw season by law, the honami, the flicker gate (hashed alpha).
+B315 (2026-11-29): THE GRASS'S SEASONS — `ecotone::grass_green_seasons` (LPJ-GUESS 3.0's grass phenology [S]: GDD5 ramp 100 since the
+last cold season, the raingreen water scalar 0.35 on the topsoil bucket, emax 5 mm/d) at each place's own air (`Field::grass_seasons`,
+cached by node and 0.25 K), its bits in the sixth word's last bytes and on each clump (`stretch.y`'s whole part); the season read off
+the drawn sky into the crowns' table (`far_off.w`) and the trees' pass uniform (`clock_w.zw`); the straw by the measured dry grass
+over the lawn (3.81 / 1.91 / 2.44, `straw_fold.py`). REGISTERED: the far fold's shares carry no seasons (green all year there, a NAMED
+INTERIM); the straw's own transmittance (the leaf's kept); the green texel share of the far blades a library mean (0.525).
 

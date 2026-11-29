@@ -307,6 +307,118 @@ pub fn bucket_alpha(rain_mm: &[Gf], pet_mm: &[Gf], frozen: &[bool], w_max_mm: Gf
     aet * w_max_mm / demand
 }
 
+/// ★ THE GRASS'S GREEN SEASONS (B315; the grass design §3.5, `grass_sources.md` §4): LPJ-GUESS 3.0's grass phenology [S]
+/// (`growth.cpp`, `canexch.cpp`, `global.ins`) at the record's seasons — a grass is green in a season whose warmth has passed
+/// [`GRASS_GDD_RAMP`] degree-days over [`GRASS_GDD_BASE_K`] since the last season colder than it (summergreen: `min(1,
+/// GDD5/100)`, the sum reset under 5 °C), and whose soil can meet the demand (raingreen: dormant while `wscal =
+/// min(1, emax·θ/PET_day)` is under [`GRASS_WSCAL_MIN`], `emax` [`GRASS_EMAX_MM_DAY`]), `θ` the season's mean fill of the
+/// topsoil's Manabe bucket (the stepping of [`bucket_alpha`]). The place's air `t_k` with each season's anomaly, its year's
+/// `rain_mm_yr` and `pet_mm_yr` spread by the record's shares, its topsoil `w_max_mm`, a season's `season_days`. Bit `s` set where
+/// season `s` is green (the record's first 32 seasons). Nought with no thawed season or no bucket where the rain is the limit.
+///
+/// **Example.** A year at 15 °C with every season's rain twice its demand over a 90 mm topsoil: every season green. The same
+/// year with its rain in half the seasons: the bucket empties through the dry half and those seasons fall dormant.
+#[must_use]
+pub fn grass_green_seasons(
+    place: &Place,
+    t_k: Gf,
+    (rain_mm_yr, pet_mm_yr): (Gf, Gf),
+    w_max_mm: Gf,
+    season_days: Gf,
+) -> u32 {
+    let seasons = place
+        .anomaly_k
+        .len()
+        .min(place.rain_share.len())
+        .min(place.pet_share.len())
+        .min(32);
+    if seasons == 0 || season_days <= Gf::ZERO {
+        return 0;
+    }
+    let base = Gf::from_f64(GRASS_GDD_BASE_K);
+    let freeze = Gf::from_f64(273.15);
+    let temp: Vec<Gf> = (0..seasons).map(|s| t_k + place.anomaly_k[s]).collect();
+    let rain: Vec<Gf> = (0..seasons)
+        .map(|s| place.rain_share[s] * rain_mm_yr)
+        .collect();
+    let pet: Vec<Gf> = (0..seasons)
+        .map(|s| place.pet_share[s] * pet_mm_yr)
+        .collect();
+    let frozen: Vec<bool> = temp.iter().map(|t| *t <= freeze).collect();
+    // The topsoil's mean fill each season (Manabe's bucket, `bucket_alpha`'s stepping, settled over the years).
+    let mut fill = vec![Gf::ZERO; seasons];
+    if w_max_mm > Gf::ZERO {
+        let crit = Gf::from_f64(BUCKET_CRITICAL_FILL);
+        let steps = Gf::from_i64(BUCKET_STEPS as i64);
+        let mut theta = crit;
+        let mut snow = Gf::ZERO;
+        for _ in 0..BUCKET_YEARS {
+            let start = theta;
+            for s in 0..seasons {
+                let (input, demand) = if frozen[s] {
+                    snow += rain[s];
+                    (Gf::ZERO, Gf::ZERO)
+                } else {
+                    let i = rain[s] + snow;
+                    snow = Gf::ZERO;
+                    (i, pet[s])
+                };
+                let (p, e) = (input / steps / w_max_mm, demand / steps / w_max_mm);
+                let mut mean = Gf::ZERO;
+                for _ in 0..BUCKET_STEPS {
+                    let wet = theta + p - e;
+                    theta = if wet >= crit {
+                        wet.lesser(Gf::ONE)
+                    } else {
+                        (theta + p) / (Gf::ONE + e / crit)
+                    };
+                    mean += theta;
+                }
+                fill[s] = mean / steps;
+            }
+            if (theta - start).abs() < Gf::from_f64(BUCKET_REPEAT) {
+                break;
+            }
+        }
+    }
+    // The warmth since the last cold season, twice round the year so a warm spell across its turn is whole.
+    let mut gdd = Gf::ZERO;
+    let mut mask = 0u32;
+    let ramp = Gf::from_f64(GRASS_GDD_RAMP);
+    let emax = Gf::from_f64(GRASS_EMAX_MM_DAY);
+    let wmin = Gf::from_f64(GRASS_WSCAL_MIN);
+    for k in 0..2 * seasons {
+        let s = k % seasons;
+        if temp[s] < base {
+            gdd = Gf::ZERO;
+            continue;
+        }
+        gdd += season_days * (temp[s] - base);
+        if k < seasons {
+            continue;
+        }
+        let warm = gdd.lesser(ramp) / ramp >= Gf::HALF;
+        let demand_day = pet[s] / season_days;
+        let wscal = if demand_day > Gf::ZERO {
+            (emax * fill[s] / demand_day).lesser(Gf::ONE)
+        } else {
+            Gf::ONE
+        };
+        if warm && wscal >= wmin {
+            mask |= 1 << s;
+        }
+    }
+    mask
+}
+
+/// ★ LPJ-GUESS 3.0's grass phenology [S] (`global.ins`, `growth.cpp`, `canexch.cpp`): the summergreen warmth's base (5 °C),
+/// its ramp (`min(1, GDD5/100)`), the raingreen's water scalar under which a grass goes dormant, and the soil's largest
+/// supply a day (`emax` 5 mm d⁻¹) — NAMED Earth model calibrations.
+pub const GRASS_GDD_BASE_K: f64 = 278.15;
+pub const GRASS_GDD_RAMP: f64 = 100.0;
+pub const GRASS_WSCAL_MIN: f64 = 0.35;
+pub const GRASS_EMAX_MM_DAY: f64 = 5.0;
+
 /// ★ THE TREES' ROOT ZONE BY THE CLIMATE (B292 bench; `docs/investigation/2026-11-26/canopy_cover_sources.md` §2.6, §4 A):
 /// "vegetation optimises its root zone storage capacity to bridge critical dry periods" (Wang-Erlandsson et al. 2016, read at
 /// source). The year's deficit `D(s+1) = max(0, D(s) + E_s − P_s)` over the seasons, twice round so a dry season that crosses
@@ -1814,5 +1926,43 @@ mod tests {
         close(cell_depth_m(&cell(20.0, 7.5), g(4.5e9)), gathered, 1e-9);
         close(capacity_mm(g(1.0)), 150.0, 1e-9);
         assert_eq!(capacity_mm(g(-1.0)), Gf::ZERO);
+    }
+
+    /// ★ B315: a warm year whose every season's rain is twice its demand keeps its grass green all year; with its rain in half
+    /// the seasons the topsoil empties through the dry half and those seasons fall dormant; a year colder than the warmth's base
+    /// holds none green.
+    #[test]
+    fn the_grass_greens_by_its_warmth_and_its_water() {
+        let n = 16;
+        let place = |rain: Vec<Gf>| Place {
+            sea_air_k: g(288.15),
+            anomaly_k: vec![Gf::ZERO; n],
+            sun_w_m2: vec![g(200.0); n],
+            rh: g(0.6),
+            rain_share: rain,
+            pet_share: vec![g(1.0 / 16.0); n],
+            a1_k: Gf::ZERO,
+        };
+        let even = place(vec![g(1.0 / 16.0); n]);
+        let days = g(365.25 / 16.0);
+        assert_eq!(
+            grass_green_seasons(&even, g(288.15), (g(1000.0), g(500.0)), g(90.0), days),
+            0xFFFF
+        );
+        let half: Vec<Gf> = (0..n)
+            .map(|s| if s < 8 { g(1.0 / 8.0) } else { Gf::ZERO })
+            .collect();
+        let mask =
+            grass_green_seasons(&place(half), g(288.15), (g(500.0), g(900.0)), g(90.0), days);
+        assert_eq!(mask & 0xFF, 0xFF, "{mask:#06x}");
+        assert!(mask & 0xF000 == 0, "{mask:#06x}");
+        assert_eq!(
+            grass_green_seasons(&even, g(276.15), (g(1000.0), g(500.0)), g(90.0), days),
+            0
+        );
+        assert_eq!(
+            grass_green_seasons(&even, g(288.15), (g(1000.0), g(500.0)), g(90.0), Gf::ZERO),
+            0
+        );
     }
 }

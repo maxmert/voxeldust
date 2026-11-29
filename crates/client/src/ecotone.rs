@@ -146,12 +146,16 @@ pub fn floor_on() -> bool {
 pub type Forms = [f64; KINDS];
 /// The shares a texel carries: each life form's living plants, then the forest floor's broad-leaf litter, needle litter and
 /// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`], then [`TRUNK_SPACE`].
-pub const KINDS: usize = LIFE_FORMS + 6;
+pub const KINDS: usize = LIFE_FORMS + 7;
 
 /// ★ THE OPEN GROUND'S GREEN (the grass design §5, B311): Cai's green share between the crowns (Walter's open layer, `g_open`),
 /// in the canopy mode's last slot — the grass clumps' height and density and the ground's grass fold read it. Read by no
 /// other texel word.
 pub const OPEN_GREEN: usize = LIFE_FORMS + 5;
+
+/// ★ THE GRASS'S GREEN SEASONS (B315, [`vd_terrain::substance::ecotone::grass_green_seasons`] at the texel's own air): the
+/// seasons' bits as a whole number in the canopy mode's slot after the open green; read by the grass's word only.
+pub const GRASS_SEASONS: usize = LIFE_FORMS + 6;
 
 /// ★ THE FOREST'S CHANCE (B291, the trees' edge): the share of the outcomes — the years' spread over the air and the rain — in
 /// which the cell is a forest (BIOME1's conifer or broad-leaved form), whatever its green share; the trees stand on it
@@ -649,6 +653,8 @@ pub struct Field<'a> {
     greens: BTreeMap<(u32, i64, i64), (Gf, Gf, Gf)>,
     /// Each node's open ground's form (B297).
     opens: BTreeMap<u32, usize>,
+    /// ★ Each node's grass green seasons by its air's bucket (B315: 0.25 K, as [`Field::walter`]'s).
+    grass_seasons: BTreeMap<(u32, i64), u32>,
     /// Each node's climate input (B297's cost: a place built once a node, not once a sample).
     nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
 }
@@ -916,6 +922,72 @@ impl Field<'_> {
             }
         }
         Some((c, g, shares))
+    }
+
+    /// ★ THE GRASS'S GREEN SEASONS AT A POINT (B315): `(cu, cv)` of `face` in rung-0 cells, its nodes with their weights — each
+    /// node's [`vd_terrain::substance::ecotone::grass_green_seasons`] at the point's own air (the finest ground held's height,
+    /// the lapse from the node's datum air), its row's year of rain and demand and the grasses' topsoil; a season green where
+    /// the nodes holding it outweigh the rest. `None` where no node answers.
+    pub fn grass_seasons(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<u32> {
+        let artifact = self.artifact;
+        let books: [Option<&FineBook>; 2] = [
+            artifact.finer().map(|b| &**b),
+            artifact.fine().map(|b| &**b),
+        ];
+        let mut z = None;
+        for book in books.into_iter().flatten() {
+            let cell = f64::from(1u32 << book.level().rung());
+            if let Some((h, _, _)) = self.sample(book, face, cu / cell, cv / cell) {
+                z = Some(h);
+                break;
+            }
+        }
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let w_grass = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M));
+        let mut votes = [0.0f64; 32];
+        let mut total = 0.0;
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let (Some(input), Some((sea_air, zn))) = (self.node_in(n), self.node_air(n)) else {
+                continue;
+            };
+            let t = sea_air - lapse * z.unwrap_or(zn);
+            let key = (n, (t * 4.0).round() as i64);
+            let mask = match self.grass_seasons.get(&key) {
+                Some(m) => *m,
+                None => {
+                    let seasons = input.place.anomaly_k.len().max(1);
+                    let m = eco::grass_green_seasons(
+                        &input.place,
+                        Gf::from_f64(key.1 as f64 / 4.0),
+                        (Gf::from_f64(input.rain), Gf::from_f64(input.pet)),
+                        w_grass,
+                        self.laws.year_days / Gf::from_i64(seasons as i64),
+                    );
+                    self.grass_seasons.insert(key, m);
+                    m
+                }
+            };
+            for (s, v) in votes.iter_mut().enumerate() {
+                if mask & (1 << s) != 0 {
+                    *v += w;
+                }
+            }
+            total += w;
+        }
+        (total > 0.0).then(|| {
+            votes.iter().enumerate().fold(
+                0u32,
+                |m, (s, v)| if *v >= 0.5 * total { m | (1 << s) } else { m },
+            )
+        })
     }
 
     /// [`Field::canopy_at`]'s share and, beside it, the open ground's green share (the grasses' and shrubs': the place's rain
@@ -1219,6 +1291,7 @@ impl<'a> Field<'a> {
             canopy_inner: false,
             greens: BTreeMap::new(),
             opens: BTreeMap::new(),
+            grass_seasons: BTreeMap::new(),
             nodes_in: BTreeMap::new(),
         })
     }
@@ -1727,6 +1800,9 @@ impl<'a> Field<'a> {
             forms[FOREST_CHANCE] = stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
             forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
             forms[OPEN_GREEN] = g_open;
+            forms[GRASS_SEASONS] = self
+                .grass_seasons(face, (cu, cv), &nd)
+                .map_or(0.0, f64::from);
             return Some((Some(forms), None));
         }
         let soil = soil_on();
