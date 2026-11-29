@@ -1222,6 +1222,7 @@ mod storm_composite;
 pub mod terrain;
 mod tree_pass;
 mod try_assets;
+mod try_grass;
 mod try_trees;
 
 struct StarSkyShaderPlugin;
@@ -1356,6 +1357,9 @@ pub(crate) struct LadderFade {
     /// the uniform (the prepass reads a prefix of it).
     #[uniform(100)]
     crowns: [Vec4; try_trees::CROWN_VEC4S],
+    /// ★ THE GRASS TERM'S TABLE (B312, `try_grass::grass_words`): the clumps' sward baked by view and sun. After the crowns.
+    #[uniform(100)]
+    grass: [Vec4; try_grass::GRASS_VEC4S],
     /// ★ THE WHITECAPS (slice S4, ruling B128): a sea sheet's material whose wind passes the whitecaps' onset draws them
     /// (the `SEA_FOAM` define); any other draws none and pays nothing for them. A pipeline key, not a uniform.
     foam: bool,
@@ -1402,6 +1406,9 @@ pub(crate) struct LadderFade {
     /// ★ THE CANOPY'S WORD (T2a, `vd_client::substance::pack`'s fifth): the crowns' cover and its broad-leaf share.
     #[texture(117, dimension = "2d_array")]
     material_e: Handle<Image>,
+    /// ★ THE GRASS'S WORD (the grass design §5, `vd_client::substance::pack`'s sixth): the grass's share and the open green.
+    #[texture(124, dimension = "2d_array")]
+    material_f: Handle<Image>,
     /// ★ THE CROWNS' TABLE AND TILES (T2f, `try_trees`): the eye's chart frame and each ring slot's tile; each tile's crowns.
     #[storage(118, read_only, buffer)]
     crown_table: Buffer,
@@ -1469,7 +1476,14 @@ impl LadderFade {
             Buffer,
         ),
     ) -> LadderFade {
-        let [material_a, material_b, material_c, material_d, material_e] = arrays.material;
+        let [
+            material_a,
+            material_b,
+            material_c,
+            material_d,
+            material_e,
+            material_f,
+        ] = arrays.material;
         let [structure_h, structure_k] = arrays.structure;
         LadderFade {
             relief,
@@ -1483,7 +1497,16 @@ impl LadderFade {
                 f32::from(row),
                 0.0,
             ),
-            splat: Vec4::new(cell_m as f32, 0.0, 0.0, 0.0),
+            splat: Vec4::new(
+                cell_m as f32,
+                0.0,
+                if try_grass::grass_dir().is_some() {
+                    1.0
+                } else {
+                    0.0
+                },
+                0.0,
+            ),
             surface: Vec4::new(
                 ground_materials::surface_bench_reads() as f32,
                 0.0,
@@ -1495,6 +1518,7 @@ impl LadderFade {
             macros: words.macros,
             variants: words.variants,
             crowns: try_trees::crown_words(),
+            grass: try_grass::grass_words(),
             air,
             table,
             detail_fine: arrays.fine,
@@ -1508,6 +1532,7 @@ impl LadderFade {
             material_c,
             material_d,
             material_e,
+            material_f,
             crown_table: crowns,
             crown_tiles: detail::CROWN_TILES,
             crown_impostor: detail::CROWN_IMPOSTOR,
@@ -1879,6 +1904,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                         terrain::place_chunks,
                         try_assets::place_mountains,
                         try_trees::place_trees,
+                        try_grass::place_grass,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
@@ -3803,6 +3829,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                         terrain::place_chunks,
                         try_assets::place_mountains,
                         try_trees::place_trees,
+                        try_grass::place_grass,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )

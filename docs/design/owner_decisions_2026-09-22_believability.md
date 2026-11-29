@@ -5784,3 +5784,86 @@ drawn as themselves to the pattern's reach (2.5 km, faded with the pattern over 
 crowns; a tree under 3 px of the reference view the canopy term's; far trees batched by their tile; a lean tile keeps only its
 standing-alone trees. The savanna view's GPU ~40 → 59 ms, a closed forest about unchanged. The owner: **"Adopt, 3 px cull, commit
 (Recommended)"** — one local commit; NEXT the rest of T4 (snow on the crowns, saplings and dwarf pines, beech snags).
+
+## B310 — T4's REST REGISTERED; STEP 3 MOVES TO GRASS AND VEGETATION (2026-11-29)
+
+T4's remaining items each need something first: snow on the crowns needs the seasonal lying snow (the weather step's WP5; the
+perennial snow line stands above the treeline by definition); the dwarf pines have their law (`europe.ins`' BES shrub, read in
+`forest_sources.md` §8.3: Tc ≤ −1 °C, GDD5 ≥ 200, `k_allom2` 5, 3 m² crowns) but need a shrub layer above where trees stop; the
+saplings under 5 cm need LPJ-GUESS's establishment and survival read at source; a dead beech for its snags is missing from the
+owner's packs. The owner: **"Move on to grass and vegetation"** — the four registered (D-TERRAIN, the status file); STEP 3's last
+part NEXT: grass and the other ground vegetation by law (B178 Q6 "grass as art clumps"; B234 flowers out until a law).
+
+## B311 — THE GRASS: QUALITY FIRST, TAKE WHAT IS USEFUL; CARDS TOO; TO 3 PX (2026-11-29)
+
+**Context.** The grass design (`docs/investigation/2026-11-29/grass_by_law_design.md`, revision 2 after a review of 7 blocking
+findings) and a first try on the savanna (the law's ~12 clumps m⁻² of 0.6 m grass; a hard line at the reach, the near darker than
+the far, the far bare). The study of `bevy_grass` 0.20.6's source: it draws only its own generated blades (no mesh clumps, no alpha
+test), its far colour a measured ×0.5, its wind a 0–1 knob.
+
+**Ruling.** (1) The owner: **"Only if it will be useful, we can take parts or full port if we need. We need to have a fully
+believable view and experience. Also for the far view. In the close view it also should be very believable. In real nature
+different types of grass and vegetation are blended, and there is no strict line from where it starts"** — THE MACHINERY BY
+USEFULNESS (amends B178 Q6's "ported"): bevy_grass's useful pieces (the fixed rank, the per-clump level dither, the bend's previous
+step) in our own pass, a full port only if needed; THE KINDS BLENDED (every grass kind the law allows mixed by each clump's own
+draw, never one kind a place) and NO STRICT LINE (every grass edge the fields' own fade, near and far). (2) **"Cards too"**: the
+packs' `_cross` and single-card grasses drawn with the 3-D clumps (V10 does not cover them). (3) **"To 3 px, as the trees"**: the
+clumps to their 3 px distance (~145 m for 0.5 m grass), the grass term beyond. (4) The wind's calibration, herbs under the trees and
+the tropical grass: **"Discuss one by one"**.
+One by one: **the wind — "Alfalfa"** (Py et al. 2006 and Dupont et al. 2010 at source: f₀ 1.05 Hz at 0.69 m, modal mass 4.6 g,
+stiffness 0.17 N/m, the honami's phase speed 1.4 U_h, 2.0 U_h at the lowest wind; one calibration body); **under the trees —
+"Research a light law first"** (a published law of the understorey's grass and herb cover by the light the crowns pass, benched
+with renders at a forest edge before anything is drawn under the crowns); **the tropical grass — "Find and buy one now"** (a
+savanna or tall tussock grass searched in the stores, the options shown before the purchase).
+The store search (no game asset names a savanna species; the candidates shown with their previews: Fab's €9 dry tussocks, a 2017
+photogrammetry pack, an Unreal-only photogrammetry savanna at €174, Maxtree's 20 named species at $114–175, twelve of them C4
+grasses), then the owner: **"It's too expensive. Can we start with something cheaper and then switch to that when we have the great
+technological base?"** — THE TECHNICAL BASE FIRST WITH THE OWNED PACKS (Meadow, Mountain; their cards too), the named species bought
+later onto the same base (Maxtree's C3/C4 species the candidate: the law would choose each species by climate).
+
+## B312 — THE GRASS'S FOLD WORKS; CLUMPS TO 12 PX; THE BAKE NEXT (2026-11-29)
+
+**Context.** The grass base after the review: each clump's keep and level tested on the GPU every frame against one curve, the
+clumps cut per clump by their fixed rank on the CPU, the ground's sixth material word (the grass's share and the open green,
+client-built, nothing crosses) and THE FOLD — the ground draws `q/g·(1 − (1 − g)^((1 − k)/μ))` of the sward, so the clumps hand
+over to it with no line. The pictures at the savanna stand (walker's eye): the hard line gone. MEASURED (GPU, this M4; no grass
+47.6 ms): clumps to 3 px +53 ms (2.95 M clumps to 316 m: the law gives 1.1 m grass at ~16 clumps m⁻² there), 6 px +31 ms (0.94 M),
+12 px +14 ms (0.23 M). The clumps read darker than the ground's far grass (a tone step).
+
+**Ruling** (the owner: **"12 px now, bake next (Recommended)"**): the clumps to their 12 px distance (amends B311's "to 3 px");
+NEXT the grass term's bake — the far grass's colour and gap by view and sun from the clumps' own look, as the trees' crowns are
+baked — so no tone step shows; the GPU compute culling only if a later reach needs it.
+
+## B313 — THE GRASS'S TONE: TRANSLUCENT BLADES BY LAW, THEN THE BAKE IN OUR OWN ENGINE (2026-11-29)
+
+**Context.** B312's bake built (`grass_bake.py`: the library's clumps as a sward at the law, Cycles direct light only, the seen
+blades' colour and cover, their sky and direct light by view and sun, the seen soil's; the ground's grass term reads it as the trees'
+canopy term reads the crowns' bake). The far grass turned olive but read ~10 % brighter and warmer than the clumps it continues —
+Cycles lights the thin cards more than the engine draws them; the engine's shadow map is not the cause (grass shadows off: +2
+levels).
+
+**Ruling** (the owner: **"Both"**): (1) THE BLADES TRANSLUCENT BY LAW — the leaves' measured transmittance over their reflectance
+by band (B302's PROSPECT-5 at ANGERS' mean, `vd_client::substance::LEAF_TRANSMITTANCE`) in the clumps' shading, the light through a
+blade that real grass has and the clumps lack; then (2) THE BAKE IN OUR OWN ENGINE — the clumps' look measured as the game draws
+them, so the far grass is exactly the near clumps' fold (B227).
+
+## B314 — THE FAR GRASS MEASURED IN THE GAME (2026-11-29)
+
+**Context.** B313 built: the blades pass the measured leaf's light (the grass a lively yellow-green under a low sun); the bake by
+the engine's own shading rules (Lambert and the leaf's transmittance for the sun, the sky by the blade's normal and the art's
+occlusion, Cycles for coverage and the sun's shadows); the term's sward spread over the whole cover at the clumps' own leaf area.
+MEASURED: the far grass still ~25 % darker and browner than the clumps the engine draws (the bake reads the textures' dry blades and
+seed heads at full detail, the engine shows the clumps greener at 10–80 m).
+
+**Ruling** (the owner: **"Measure in the game (Recommended)"**): THE FAR GRASS IS THE CLUMPS' FOLD AS THE GAME DRAWS THEM — the ratio of
+the clumps' drawn colour to the term's, read in the game where the clumps stand whole (the same pose rendered with them and with the
+term alone), by view zenith and the sun's side and height, written into the term's table; a measurement of the drawn picture
+(B227), never a knob.
+MEASURED and BUILT (`grass_fold.txt` beside the bake, `measure_fold.py`): nine poses at the savanna stand (1.7 m to straight down,
+the sun behind and facing), each with the clumps and with the term alone, the star 23–24° up — the clumps over the term 1.4–2.0 in
+red and green with the sun behind, 0.3–0.5 facing it (the bake overstated the light through the blades against the sun); the term's
+paint multiplied by the ratio at the view's zenith and the sun's side; the far rungs' texels (the far fold's shares, no open green)
+fold their sward by its own share; the sward matte over its seen blades (the ground's sheen into the sun had stood at 116 levels
+beside the clumps' 82–92; now 88). The far grass within a few levels of the clumps at every view; GPU +16 ms at the walker's view.
+The owner: **"Commit, then season colours (Recommended)"** — one local commit; NEXT the green/straw season by law on both the clumps
+and the far grass, then the wind's travelling gusts (alfalfa), then the flicker gate and more measured sun heights.

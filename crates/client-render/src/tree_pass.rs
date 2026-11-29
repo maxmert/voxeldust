@@ -100,6 +100,9 @@ pub(crate) struct TreeLook {
     pub(crate) orm: Option<Handle<Image>>,
     pub(crate) cutout: bool,
     pub(crate) double_sided: bool,
+    /// ★ THE GRASS (`try_grass`, the grass design §4): each instance's keep and level tested in the vertex stage every frame
+    /// against the band's curve (its rank and level in `stretch.w`, its level dither in `stretch.y`, its height in `sway.z`).
+    pub(crate) grass: bool,
 }
 
 /// ★ A BATCH: one mesh part, its look, its trees, and its frame against the eye this frame.
@@ -130,6 +133,7 @@ pub(crate) struct ExtractedTreeBatch {
     orm: Option<AssetId<Image>>,
     cutout: bool,
     double_sided: bool,
+    grass: bool,
     instances: Arc<[TreeInstance]>,
     origin: Vec3,
     facing: Quat,
@@ -156,6 +160,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             orm: batch.look.orm.as_ref().map(Handle::id),
             cutout: batch.look.cutout,
             double_sided: batch.look.double_sided,
+            grass: batch.look.grass,
             instances: Arc::clone(&batch.instances),
             origin: batch.origin,
             facing: batch.facing,
@@ -238,11 +243,12 @@ pub(crate) struct TreeKey {
     normal_map: bool,
     orm: bool,
     unclipped: bool,
+    grass: bool,
 }
 
-/// The placement uniform's size: seven `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
-/// and their weights).
-const PLACEMENT_BYTES: u64 = 112;
+/// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
+/// and their weights, ★ the way to the star and one where it shines — the grass's light through its blades, B313).
+const PLACEMENT_BYTES: u64 = 128;
 
 /// ★ THE SWAY'S CLOCKS (T3): the seconds since the start wrapped at this period, read twice half a period apart and faded into
 /// each other over [`SWAY_CLOCK_FADE_S`] round each one's wrap — a `f32` of hours of play would step the leaves' flutter, a
@@ -327,6 +333,9 @@ impl SpecializedMeshPipeline for TreePipeline {
         }
         if key.double_sided {
             defs.push("DOUBLE_SIDED".into());
+        }
+        if key.grass {
+            defs.push("GRASS".into());
         }
         if key.orm {
             defs.push("ORM".into());
@@ -469,7 +478,8 @@ fn init_tree_pipeline(
     let batch_layout = BindGroupLayoutDescriptor::new(
         "vd_tree_batch_layout",
         &BindGroupLayoutEntries::single(
-            ShaderStages::VERTEX,
+            // (The fragment reads the way to the star: the grass's light through its blades, B313.)
+            ShaderStages::VERTEX_FRAGMENT,
             uniform_buffer_sized(false, std::num::NonZeroU64::new(PLACEMENT_BYTES)),
         ),
     );
@@ -537,14 +547,15 @@ fn placement_words(
     last: (Vec3, Quat),
     wind: Vec4,
     clock: (f64, f64),
-) -> [f32; 28] {
+    sun: Vec4,
+) -> [f32; 32] {
     let (o, f) = now;
     let (po, pf) = last;
     let (a, b, w) = sway_clocks(clock.0);
     let (pa, pb, pw) = sway_clocks(clock.1);
     [
         o.x, o.y, o.z, 0.0, f.x, f.y, f.z, f.w, po.x, po.y, po.z, 0.0, pf.x, pf.y, pf.z, pf.w,
-        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, 0.0, 0.0,
+        wind.x, wind.y, wind.z, wind.w, a, b, pa, pb, w, pw, 0.0, 0.0, sun.x, sun.y, sun.z, sun.w,
     ]
 }
 
@@ -561,10 +572,17 @@ fn prepare_tree_batches(
     fallback: Res<bevy::render::texture::FallbackImage>,
     time: Res<bevy::time::Time>,
     mut shared: ResMut<TreeShared>,
+    suns: Query<&bevy::pbr::ExtractedDirectionalLight>,
 ) {
     let Some(pipeline) = pipeline else {
         return;
     };
+    // ★ THE WAY TO THE STAR (B313: the grass's light through its blades) — the brightest directional light's, one where it shines.
+    let sun = suns
+        .iter()
+        .max_by(|a, b| a.illuminance.total_cmp(&b.illuminance))
+        .filter(|l| l.illuminance > 0.0)
+        .map_or(Vec4::ZERO, |l| l.transform.back().as_vec3().extend(1.0));
     // ★ THE CLOCK (T3): this frame's seconds and last frame's, once a frame for every batch.
     let t = time.elapsed_secs_f64() * sway_time_rate();
     let last = match shared.clock {
@@ -588,7 +606,7 @@ fn prepare_tree_batches(
                     queue.write_buffer(
                         buffer,
                         0,
-                        &le_bytes(&placement_words(now, *last, batch.wind, clock)),
+                        &le_bytes(&placement_words(now, *last, batch.wind, clock, sun)),
                     );
                     *last = now;
                 }
@@ -602,7 +620,7 @@ fn prepare_tree_batches(
                     queue.write_buffer(
                         &buffer,
                         0,
-                        &le_bytes(&placement_words(now, now, batch.wind, clock)),
+                        &le_bytes(&placement_words(now, now, batch.wind, clock, sun)),
                     );
                     let group = device.create_bind_group(
                         "vd_tree_frame_group",
@@ -798,6 +816,7 @@ fn queue_trees(
             normal_map: batch.normal.is_some(),
             orm: batch.orm.is_some(),
             unclipped,
+            grass: batch.grass,
         };
         let mut specialize = |k: TreeKey| {
             pipelines
@@ -897,6 +916,15 @@ fn queue_trees(
             if !matches!(light, LightEntity::Directional { .. })
                 || !frustum.intersects_obb(&aabb, &world_from_local, false, false)
             {
+                continue;
+            }
+            // ★ THE GRASS CASTS INTO THE NEAREST CASCADE ONLY (bevy_grass's `Near`; the grass design §4): its shadows under a
+            // metre fall within that cascade's texels; past it the ground's own fold carries the sward's shading.
+            if batch.grass
+                && (matches!(light, LightEntity::Directional { cascade_index, .. } if *cascade_index > 0)
+                    || std::env::var("VD_GRASS_SHADOWS").is_ok_and(|v| v.trim() == "0"))
+            {
+                // (`VD_GRASS_SHADOWS=0`: the grass casts none — a measurement of its shadow map's share of its tone.)
                 continue;
             }
             if let Some(&(view_from_world, near, far, to_sun)) = slices.get(&light_view) {

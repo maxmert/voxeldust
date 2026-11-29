@@ -30,6 +30,8 @@ struct Placement {
     clock: vec4<f32>,
     // The first clock's weight this frame (x) and last frame (y).
     clock_w: vec4<f32>,
+    // ★ The way to the star (xyz, the view's axes) and one where it shines (w; B313, the grass's light through its blades).
+    sun: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> placement: Placement;
@@ -158,15 +160,62 @@ fn sway_faded(rel: vec3<f32>, up: vec3<f32>, ax: vec3<f32>, sway: vec4<f32>, wt:
     return d;
 }
 
+// ★ THE GRASS'S BAND (`try_grass`, the grass design §2.4 and §4; B311 "to 3 px, as the trees"): a clump `h` metres tall is
+// `GRASS_PX_PER_H_OVER_D·h/d` pixels at the reference view (720 rows, 45°); it is kept with the chance `1 − smoothstep(d₀, d₁)`,
+// d₁ its 12 px distance (B312: "12 px now, bake next"; amends B311's 3 px), d₀ = `GRASS_BAND_FROM`·d₁ (a NAMED INTERIM, measured under B27), by its fixed rank; its own level drawn
+// on its side of its level switch (`GRASS_LEVEL_PX` pixels, a NAMED INTERIM until the pack's own switch points are read), each
+// clump's switch dithered over a fifth of it. The same functions as `try_grass::grass_keep` and the ground's handover.
+const GRASS_PX_PER_H_OVER_D: f32 = 869.1;
+const GRASS_LAST_PX: f32 = 12.0;
+const GRASS_BAND_FROM: f32 = 0.5;
+const GRASS_LEVEL_PX: f32 = 12.0;
+// The broad leaf's transmittance over its reflectance by band (`vd_client::substance::LEAF_TRANSMITTANCE`'s first row; a test
+// holds them equal): the grass blades' light through them (B313).
+const GRASS_LEAF_TRANSMITTANCE: vec3<f32> = vec3<f32>(1.10, 1.09, 0.0);
+
+@if(GRASS)
+fn grass_drawn(d: f32, stretch: vec4<f32>, h: f32) -> bool {
+    let level = floor(stretch.w * 0.5);
+    let rank = stretch.w - 2.0 * level;
+    let d1 = GRASS_PX_PER_H_OVER_D * h / GRASS_LAST_PX;
+    let keep = 1.0 - smoothstep(GRASS_BAND_FROM * d1, d1, d);
+    if rank >= keep {
+        return false;
+    }
+    if level >= 2.0 {
+        return true;
+    }
+    let switch_d = GRASS_PX_PER_H_OVER_D * h / GRASS_LEVEL_PX * (1.0 + 0.2 * (stretch.y - 0.5));
+    return (level < 0.5) == (d < switch_d);
+}
+
 @vertex
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
+    @if(GRASS)
+    {
+        let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
+        if !grass_drawn(length(foot), v.stretch, v.sway.z) {
+            out.clip = vec4<f32>(0.0);
+            out.world_position = vec4<f32>(0.0);
+            out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+            out.uv = vec2<f32>(0.0);
+            out.world_tangent = vec4<f32>(0.0);
+            out.previous_clip = vec3<f32>(0.0, 0.0, 1.0);
+            return out;
+        }
+    }
     let across = vec3<f32>(v.stretch.x, 1.0, v.stretch.x);
     let rel_rest = turned(v.turn, v.position * across * v.foot_scale.w);
     let up_tree = turned(v.turn, vec3<f32>(0.0, 1.0, 0.0));
     let ax_tree = turned(v.turn, vec3<f32>(1.0, 0.0, 0.0));
     // The branch's bend by its reach from the stem (a cantilever's shape).
-    let reach = length(rel_rest - up_tree * dot(rel_rest, up_tree)) / max(v.stretch.z, 0.5);
+    // (The grass's blades bend from their root: their weight is the mode's own, one at every height.)
+    var reach = length(rel_rest - up_tree * dot(rel_rest, up_tree)) / max(v.stretch.z, 0.5);
+    @if(GRASS)
+    {
+        reach = 0.0;
+    }
     let xi = clamp(reach, 0.0, 1.0);
     let weights = 0.5 * xi * xi * (3.0 - xi);
     let local = rel_rest
@@ -286,6 +335,35 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
         let tn = textureSampleBias(normal_texture, look_sampler, in.uv, view.mip_bias).xyz * 2.0 - 1.0;
         mapped = normalize(t * tn.x + b * tn.y + n * tn.z);
     }
+    // ★ THE LIGHT THROUGH A BLADE (B313; the measured leaves' transmittance over their reflectance by band, B302's PROSPECT-5 at
+    // ANGERS' mean, `vd_client::substance::LEAF_TRANSMITTANCE`): a blade the star lights from behind passes `T = R·τ` of its
+    // light — written as the G-buffer holds one colour and one direct share (the canopy term's `as_gbuffer`): the passed light's
+    // colour at the blade's own luminance and the shading normal leaned to the star by its share, so the engine's own light and
+    // shadow map give it. (The sky's passed light is not drawn: registered.)
+    var albedo = base.rgb;
+    @if(GRASS)
+    {
+        if placement.sun.w > 0.5 {
+            let s = normalize(placement.sun.xyz);
+            let ns = dot(mapped, s);
+            if ns < 0.0 {
+                let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
+                let passed = base.rgb * GRASS_LEAF_TRANSMITTANCE * (-ns);
+                let la = max(dot(base.rgb, luma), 1.0e-6);
+                let lp = dot(passed, luma);
+                if lp > 1.0e-6 {
+                    let q = clamp(lp / la, 0.0, 1.0);
+                    var t = mapped - s * ns;
+                    if length(t) < 1.0e-4 {
+                        t = n - s * dot(n, s);
+                    }
+                    mapped = normalize(q * s + sqrt(max(1.0 - q * q, 0.0)) * normalize(t));
+                    albedo = passed * (la / lp);
+                }
+            }
+        }
+    }
+    pbr.material.base_color = vec4<f32>(albedo, 1.0);
     pbr.world_normal = n;
     pbr.N = mapped;
     pbr.world_position = in.world_position;

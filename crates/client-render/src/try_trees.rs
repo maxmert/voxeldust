@@ -53,7 +53,7 @@ const REACH_M: f64 = 400.0;
 /// [`REACH_M`]).
 const LOD_TO_M: [f64; 3] = [60.0, 150.0, 300.0];
 /// The eye's height over the body's radius under which trees are placed, metres.
-const EYE_OVER_RADIUS_M: f64 = 30_000.0;
+pub(crate) const EYE_OVER_RADIUS_M: f64 = 30_000.0;
 /// ★ T1a: the batched pass's tile by the trees' level (metres in the batch's frame): a batch per tile so each view and each
 /// shadow cascade culls it — the near, finest trees in the smallest tiles (MEASURED at the mixed beech stand: 128 m tiles at
 /// every level cast 45 ms of shadows against the entities' ~20, each cascade drawing every tree of every tile it touched).
@@ -255,15 +255,15 @@ fn reach_m() -> f64 {
 }
 
 /// One drawn part of a variant's level: its mesh and its material.
-type Part = (Handle<Mesh>, Handle<StandardMaterial>);
+pub(crate) type Part = (Handle<Mesh>, Handle<StandardMaterial>);
 
 /// One of the pack's variants as the meshes draw it: its name, its levels' glTFs and parts, its own height (metres) — its kinds,
 /// life and crown in [`variant_table`], the workers' and the meshes' one choice.
-struct Variant {
-    name: String,
+pub(crate) struct Variant {
+    pub(crate) name: String,
     levels: Vec<Handle<bevy::gltf::Gltf>>,
-    parts: Vec<Option<Vec<Part>>>,
-    height_m: Option<f64>,
+    pub(crate) parts: Vec<Option<Vec<Part>>>,
+    pub(crate) height_m: Option<f64>,
     /// ★ THE PACK'S OWN SWITCH POINTS (T1b; the design §4.3): its prefab's LODGroup bound (metres at the mesh's own scale) and
     /// each level's screen-relative height (`lods.txt` beside the meshes); `None`: the try's distances ([`LOD_TO_M`]).
     switch: Option<(f64, Vec<f64>)>,
@@ -425,12 +425,12 @@ pub(crate) fn place_trees(
         return;
     };
     if state.variants.is_empty() {
-        load(dir, &asset_server, &mut state);
+        load(dir, &asset_server, &mut state.variants);
     }
     make_parts(
         (&gltfs, &gltf_meshes, &gltf_materials, &meshes),
         &mut materials,
-        &mut state,
+        &mut state.variants,
     );
     if state.variants.is_empty()
         || state
@@ -504,7 +504,7 @@ fn kinds_of(variant: &str) -> Vec<forest::Species> {
 }
 
 /// The folder's variants: `<variant>_lod<k>.gltf` grouped by variant, its levels in order.
-fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
+pub(crate) fn load(dir: &str, asset_server: &AssetServer, variants: &mut Vec<Variant>) {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .map(|e| {
             e.filter_map(Result::ok)
@@ -521,12 +521,12 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
         };
         let path = format!("{dir}/{name}");
         let handle = asset_server.load_builder().override_unapproved().load(path);
-        match state.variants.iter_mut().find(|v| v.name == variant) {
+        match variants.iter_mut().find(|v| v.name == variant) {
             Some(v) => {
                 v.levels.push(handle);
                 v.parts.push(None);
             }
-            None => state.variants.push(Variant {
+            None => variants.push(Variant {
                 name: variant.to_owned(),
                 levels: vec![handle],
                 parts: vec![None],
@@ -537,14 +537,14 @@ fn load(dir: &str, asset_server: &AssetServer, state: &mut TreeState) {
     }
     tracing::info!(
         %dir,
-        variants = state.variants.len(),
-        switched = state.variants.iter().filter(|v| v.switch.is_some()).count(),
-        "STEP 3b's TRY: the owner's firs placed by the forest law"
+        variants = variants.len(),
+        switched = variants.iter().filter(|v| v.switch.is_some()).count(),
+        "STEP 3b's TRY: the owner's plants placed by their laws"
     );
 }
 
 /// Each level's parts once its glTF, mesh and materials are here; each variant's height from its first level's meshes.
-fn make_parts(
+pub(crate) fn make_parts(
     (gltfs, gltf_meshes, gltf_materials, meshes): (
         &Assets<bevy::gltf::Gltf>,
         &Assets<bevy::gltf::GltfMesh>,
@@ -552,9 +552,9 @@ fn make_parts(
         &Assets<Mesh>,
     ),
     materials: &mut Assets<StandardMaterial>,
-    state: &mut TreeState,
+    variants: &mut [Variant],
 ) {
-    for v in &mut state.variants {
+    for v in variants.iter_mut() {
         for k in 0..v.levels.len() {
             if v.parts[k].is_some() {
                 continue;
@@ -1090,7 +1090,7 @@ const BLENDING_M: f64 = 60.0;
 const KARMAN: f64 = 0.41;
 const CANOPY_USTAR_RATIO: f64 = 0.3;
 const CANOPY_TURBULENCE: f64 = 0.55;
-fn crown_wind(
+pub(crate) fn crown_wind(
     cache: &vd_client::artifact_book::ArtifactCache,
     season: Option<i64>,
     at: DVec3,
@@ -1141,7 +1141,7 @@ fn tile_wind(
 
 /// ★ THE BODY'S AIR AT ITS SURFACE (T3): its density `p/(g·H)` (the isothermal column's weight over its scale height — the
 /// charter's own words, Earth's 1.23 kg/m³), nought for a body with no air.
-fn air_density(
+pub(crate) fn air_density(
     charter: Option<&vd_core::look::BodyCharter>,
     body: &vd_terrain::BodyDefinition,
 ) -> f64 {
@@ -1878,7 +1878,7 @@ fn workers() -> &'static Workers {
 /// ★ A TILE'S INPUTS' FINGERPRINT: the ground's digest, whether the climate record is here, and which 16 m and 128 m tiles are
 /// held round the tile's centre `d` (the 3 × 3 the run-on's halo and the drawn ground read) — a finer tile's arrival there
 /// changes it, and the tile's trees are made again.
-fn tile_sig(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
+pub(crate) fn tile_sig(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
     let mut h = cache.head.digest[0] ^ u64::from(cache.wind().is_some());
     let d = d.normalize().to_array();
     let face = vd_seed::bend::face_of(d);
@@ -2347,6 +2347,7 @@ fn tiled_trees(
                 orm: m.metallic_roughness_texture.clone(),
                 cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
                 double_sided: m.double_sided,
+                grass: false,
             };
             // ★ THE FOLIAGE'S INNER COPY ([`inner_scale`]): each tree whose crown the law asks denser draws its leaves or
             // needles a second time inside, turned by the golden angle about its stem, at its inner width.

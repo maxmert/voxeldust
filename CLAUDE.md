@@ -1235,6 +1235,22 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B309 (2026-11-29, "Far crowns still bad … no trunk … no leaves" → "Real trees farther only" → "Adopt, 3 px cull, commit"): THE
     TREES WHOSE CROWNS STAND ALONE (`(1 − c)⁴`, the Boolean crown field) DRAWN AS THEMSELVES TO THE PATTERN'S REACH (2.5 km), the pattern
     for merged crowns only; the far shadows walked through the crown layer cell by cell; savanna GPU ~40 → 59 ms; NEXT T4's rest.
+    ★ B310 (2026-11-29, "Move on to grass and vegetation"): T4's REST REGISTERED (snow on the crowns waits for WP5's lying snow; the
+    dwarf pines' shrub layer; the saplings' law; a dead beech asset); STEP 3's last part NEXT — grass and ground vegetation by law.
+    ★ B311 (2026-11-29, the grass design rev 2 and bevy_grass's study: "Only if it will be useful … fully believable … also for the
+    far view … different types of grass and vegetation are blended, and there is no strict line"; "Cards too"; "To 3 px"): THE
+    MACHINERY BY USEFULNESS (bevy_grass's pieces in our pass, amends B178 Q6), THE KINDS BLENDED, NO STRICT LINE; the cards drawn;
+    the clumps to 3 px; the wind ALFALFA (Py 2006, Dupont 2010), herbs under trees AFTER A LIGHT LAW IS RESEARCHED; the savanna
+    grass's purchase "too expensive" — THE TECHNICAL BASE FIRST WITH THE OWNED PACKS, named species (Maxtree's C3/C4) bought later.
+    ★ B312 (2026-11-29, "12 px now, bake next"): THE GRASS'S FOLD WORKS (the clumps' keep and level on the GPU per frame, the ground's
+    sixth material word, the fold `q/g·(1 − (1 − g)^((1 − k)/μ))`: no line); CLUMPS TO 12 PX (+14 ms at the savanna; 3 px +53, 6 px
+    +31; amends B311); NEXT THE GRASS TERM'S BAKE (the far grass's tone by view and sun from the clumps' own look).
+    ★ B313 (2026-11-29, "Both"): the Cycles bake left the far grass ~10 % brighter than the clumps — THE BLADES TRANSLUCENT BY LAW
+    (B302's measured leaf transmittance) THEN THE BAKE IN OUR OWN ENGINE (the far grass the clumps' fold as drawn, B227).
+    ★ B314 (2026-11-29, "Measure in the game"): the engine-rule bake left the far grass ~25 % darker and browner — THE FAR GRASS THE
+    CLUMPS' FOLD AS THE GAME DRAWS THEM (the drawn ratio, clumps over term alone, by view zenith and the sun's side and height);
+    measured at the savanna (sun behind 1.4–2.0, facing 0.3–0.5), the sward matte, the far rungs folded — "Commit, then season
+    colours": one local commit; NEXT the green/straw season by law, then the wind's travelling gusts, then the flicker gate.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

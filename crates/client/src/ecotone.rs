@@ -146,7 +146,12 @@ pub fn floor_on() -> bool {
 pub type Forms = [f64; KINDS];
 /// The shares a texel carries: each life form's living plants, then the forest floor's broad-leaf litter, needle litter and
 /// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`], then [`TRUNK_SPACE`].
-pub const KINDS: usize = LIFE_FORMS + 5;
+pub const KINDS: usize = LIFE_FORMS + 6;
+
+/// ★ THE OPEN GROUND'S GREEN (the grass design §5, B311): Cai's green share between the crowns (Walter's open layer, `g_open`),
+/// in the canopy mode's last slot — the grass clumps' height and density and the ground's grass fold read it. Read by no
+/// other texel word.
+pub const OPEN_GREEN: usize = LIFE_FORMS + 5;
 
 /// ★ THE FOREST'S CHANCE (B291, the trees' edge): the share of the outcomes — the years' spread over the air and the rain — in
 /// which the cell is a forest (BIOME1's conifer or broad-leaved form), whatever its green share; the trees stand on it
@@ -889,6 +894,28 @@ impl Field<'_> {
     /// air lets a tree stand; the nodes' shares blended. `None` where no fine ground is held.
     pub fn canopy_at(&mut self, face: Face, at: (f64, f64), nodes: &[(f64, u32)]) -> Option<f64> {
         self.canopy_parts(face, at, nodes).map(|(c, _)| c)
+    }
+
+    /// ★ THE OPEN GROUND'S PLANTS AT A POINT (the grass design §3.1, `docs/investigation/2026-11-29/grass_by_law_design.md`):
+    /// `(cu, cv)` of `face` in rung-0 cells, its nodes `nodes` with their weights — the trees' canopy `c`, the open ground's green
+    /// between the crowns `g` (both on the place's dry share) and each life form's share of the open plants (the nodes' own open
+    /// forms by their weights), as [`Field::texel`] draws them: the form `f` covers `(1 − c)·g·share[f]` of the ground. `None`
+    /// where no fine ground or node answers.
+    pub fn open_at(
+        &mut self,
+        face: Face,
+        at: (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, f64, [f64; LIFE_FORMS])> {
+        let (c, g) = self.canopy_parts(face, at, nodes)?;
+        let mut shares = [0.0; LIFE_FORMS];
+        let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
+        for &(w, n) in nodes {
+            if let Some(f) = self.open_form(n) {
+                shares[f] += w / total;
+            }
+        }
+        Some((c, g, shares))
     }
 
     /// [`Field::canopy_at`]'s share and, beside it, the open ground's green share (the grasses' and shrubs': the place's rain
@@ -1699,6 +1726,7 @@ impl<'a> Field<'a> {
             // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
             forms[FOREST_CHANCE] = stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
             forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
+            forms[OPEN_GREEN] = g_open;
             return Some((Some(forms), None));
         }
         let soil = soil_on();

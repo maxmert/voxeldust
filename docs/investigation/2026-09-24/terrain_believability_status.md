@@ -5776,3 +5776,30 @@ REGISTERED: the far crowns' bodies still draw as the raster's columns (slabs) wh
 still counts the standing-alone trees' cover past the near band (≤ ~5–7 % darkening on open stands); the standing-alone trees cast
 shadows only within the cascades' reach. Committed; NEXT T4's rest.
 
+B310–B313 (2026-11-29): STEP 3's GRASS. T4's rest registered (B310: snow on crowns → WP5, the dwarf pines' shrub layer, the
+saplings' law, a dead beech asset). THE DESIGN `docs/investigation/2026-11-29/grass_by_law_design.md` (revision 2 after
+`grass_by_law_review.md`'s 7 blocking findings; sources `grass_sources.md`, incl. §7 the understorey's light-compensation law) and
+the study of `bevy_grass` 0.20.6 (its own Bézier blades only, no mesh clumps, no alpha test). THE OWNER: the machinery by
+usefulness, the kinds blended, no strict line, the cards drawn, the wind ALFALFA, herbs under trees after the light law, the savanna
+grass's purchase too expensive — the owned packs first (B311); clumps to 12 px (B312); translucent blades and a bake in our own
+engine (B313). BUILT (bench, `VD_GRASS=<library>`; library `voxeldust-assets/nm/grass/glb2`: 48 Meadow/Mountain variants, the
+blades at B302's measured leaf colour, each variant's one-sided leaf area and nadir cover baked from its mesh and cut-out):
+`client_render::try_grass` — the open ground's law per point (`ecotone::Field::open_at`), Poisson clumps placing the leaf area
+`L = −2 ln(1 − g)` (Cai's own k), JULES's height `0.5·L^(2/3)`, each clump's keep and level tested ON THE GPU every frame against
+one curve (`tree_pass.wesl` `grass_drawn`, the rank and level dither per instance; batched once per 32 m tile, cut per clump by rank
+with a 6 m margin), shadows into the nearest cascade only; THE GROUND'S SIXTH MATERIAL WORD (`substance::pack`: the grass's share
+of the cover and the open green, client-built) and THE FOLD (`ladder_fade.wesl` `grass_fold` and THE GRASS TERM: the sward the
+clumps leave, `g_t = 1 − (1 − g)^(1 − k)`, drawn by the bake's seen blades and soil by view and sun, the canopy term's pattern);
+the blades' light through them (`tree_pass.wesl`, `GRASS_LEAF_TRANSMITTANCE`, the passed light written by the canopy term's
+G-buffer trick). MEASURED (savanna stand, walker's eye, this M4; no grass 47.6 ms GPU): clumps to 3 px +53 ms (2.95 M clumps),
+6 px +31 ms, 12 px +14 ms; the hard line cured; the translucent blades a lively yellow-green under a low sun. OPEN: the far grass's
+tone against the clumps (the bake now by the engine's own shading rules, `grass_bake.py`), the season colours, the honami,
+hashed alpha and B27's gate, the tundra shrubs.
+B314 (2026-11-29): THE FAR GRASS MEASURED IN THE GAME — the term's table carries the drawn ratio of the clumps to the term
+(`grass_fold.txt`, `measure_fold.py`: nine savanna poses with the clumps and with the term alone, the star 23–24° up; sun behind
+1.4–2.0, facing 0.3–0.5); the far rungs fold their sward by its own share (no open green in the far shares: a NAMED INTERIM); the
+sward matte over its seen blades. The far grass within a few levels of the clumps at every view (walker, 20 m, facing the sun); GPU
++16 ms at the walker's view. REGISTERED: the fold at one stand and one sun height (held at every height); the sky's light through
+the blades; the blue of the transmitted sun in the term; the far shares' open green. NEXT (B314's "Commit, then season colours"):
+the green/straw season by law, the honami, the flicker gate (hashed alpha).
+

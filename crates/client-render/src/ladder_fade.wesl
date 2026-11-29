@@ -70,7 +70,8 @@ enable clip_distances;
 struct LadderFade {
     // The rung's sink in metres (x), step 5; (z) this material's row of the band table.
     sink: vec4<f32>,
-    // The rung's cell in metres (x): a splat's width (D8-8's measurement); (y) a caster's sink.
+    // The rung's cell in metres (x): a splat's width (D8-8's measurement); (y) a caster's sink; (z) one where the grass's
+    // clumps are drawn and the ground folds them (`try_grass`, the grass design §2.4).
     splat: vec4<f32>,
     // ★ The ground materials' words (`ground_materials`): (x) the cost bench's reads a pixel, (y) their weight (nought).
     surface: vec4<f32>,
@@ -87,10 +88,16 @@ struct LadderFade {
     variants: array<vec4<f32>, MATERIAL_KIND_VEC4S>,
     // ★ The crowns' table (T2c, `try_trees::crown_words`; the far forest's canopy term). Last: the prepass reads a prefix.
     crowns: array<vec4<f32>, CROWN_VEC4S>,
+    // ★ The grass term's table (B312, `try_grass::grass_words`; the clumps' sward baked by view and sun).
+    grass: array<vec4<f32>, GRASS_VEC4S>,
 }
 
 // The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`).
 const CROWN_VEC4S: u32 = 121u;
+// The grass term's table's `vec4`s (`try_grass::GRASS_VEC4S`).
+const GRASS_VEC4S: u32 = 152u;
+// Where the fold measured in the game begins in the table (`try_grass::FOLD_BASE`).
+const GRASS_FOLD_BASE: u32 = 142u;
 
 // The air's words (`vd_client::sky::HAZE_VEC4S`) and the steps the haze is integrated in (`vd_client::sky::HAZE_STEPS`).
 const HAZE_VEC4S: u32 = 7u;
@@ -624,6 +631,9 @@ const DETAIL_OWN_TEXELS: f32 = 64.0;
 // ★ (e) THE CANOPY'S WORD (T2a, the forest design §10; `vd_client::substance::pack`'s fifth): the crowns' cover of the texel's
 // ground and its broad-leaf share, linear, filtered between the texels as the colours are.
 @group(constants::MATERIAL_BIND_GROUP) @binding(117) var material_e: texture_2d_array<f32>;
+// ★ (f) THE GRASS'S WORD (the grass design §5; `vd_client::substance::pack`'s sixth): the grass's share of the cover as the
+// ground draws it and the open ground's green between the crowns, linear, filtered between the texels as the colours are.
+@group(constants::MATERIAL_BIND_GROUP) @binding(124) var material_f: texture_2d_array<f32>;
 // ★ THE CROWNS' TABLE AND TILES (T2f, `try_trees::crown_table_bytes`, `crown_raster`): the eye's chart frame and each ring
 // slot's tile; each tile's crowns at its 2 m cells — (cover, the top crown's surface over the ground in 64 m, its tree's keep
 // draw in 64ths over its species group in the low two bits, its crown's centre over the ground in 64 m).
@@ -1544,6 +1554,151 @@ fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec4<f32> {
     // The crowns' species group at the nearest texel (a code, never filtered): one more than the group, nought none.
     let code = round(textureLoad(material_e, t, i32(page), 0).b * 255.0);
     return vec4<f32>(f.r, f.g, code, f.a * TRUNK_SPACE_MAX);
+}
+
+// ★ THE GRASS'S WORD at a fragment (the share of the cover, the open green), filtered; nought where the slot holds no words.
+fn grass_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec2<f32> {
+    let s = (place + 0.5) / MATERIAL_STEP + 1.0;
+    let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+    if textureLoad(material_c, t, i32(page), 0).a < 0.5 {
+        return vec2<f32>(0.0);
+    }
+    let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
+    return textureSampleLevel(material_f, detail_sampler, uv, page, 0.0).rg;
+}
+
+// ★ THE GRASS'S BAND — the same numbers as `tree_pass.wesl`'s and `try_grass`'s (a test holds them equal): a clump `h` tall is
+// `GRASS_PX_PER_H_OVER_D·h/d` pixels at the reference view; kept with the chance `1 − smoothstep(d₀, d₁)` to its 12 px distance (B312).
+const GRASS_PX_PER_H_OVER_D: f32 = 869.1;
+const GRASS_LAST_PX: f32 = 12.0;
+const GRASS_BAND_FROM: f32 = 0.5;
+// The grass's law colour (`vd_client::substance::PLANT_LAW_COLOUR`'s grass: USGS splib07a Lawn_Grass GDS91), linear.
+const GRASS_LAW_COLOUR: vec3<f32> = vec3<f32>(0.060, 0.081, 0.028);
+
+// ★ THE GRASS'S FOLD (the grass design §2.4, B227, B311 "no strict line … also for the far view"): the cover's mean colour with
+// its grass share drawn as the clumps leave it — the sward (the grass's footprint `q/g` of the cover, Cai's green `g` within it,
+// its leaf area `L = −2·ln(1 − g)` at his `k` ½) seen through the view's gap `(1 − g)^(1/μ)` and the clumps kept with the
+// chance `k(d)` by the Boolean law: the texture draws `q/g·(1 − (1 − g)^((1 − k)/μ))`, so near the eye (k one) the ground
+// under the clumps shows its soil, past their 3 px distance (k nought) the whole sward at the view's angle — at a grazing
+// view nearly its whole footprint, from above its nadir share. The rest of the cover keeps its own colour.
+fn grass_fold(cover: vec3<f32>, word: vec2<f32>, d: f32, mu: f32) -> vec3<f32> {
+    let q = clamp(word.x, 0.0, 1.0);
+    let g = clamp(word.y, 0.0, 0.999);
+    if q < 1.0e-3 || g < 1.0e-3 {
+        return cover;
+    }
+    // ★ With the grass term's bake held (B312), the cover keeps its non-grass colour: the term draws the sward the clumps leave.
+    if fade.grass[0].x > 0.5 {
+        return max((cover - q * GRASS_LAW_COLOUR) / max(1.0 - q, 1.0e-3), vec3<f32>(0.0));
+    }
+    let h = 0.5 * pow(-2.0 * log(1.0 - g), 2.0 / 3.0);
+    let d1 = GRASS_PX_PER_H_OVER_D * h / GRASS_LAST_PX;
+    let k = 1.0 - smoothstep(GRASS_BAND_FROM * d1, d1, d);
+    let footprint = min(q / g, 1.0);
+    let drawn = footprint * (1.0 - pow(1.0 - g, (1.0 - k) / max(mu, 0.02)));
+    let rest = max((cover - q * GRASS_LAW_COLOUR) / max(1.0 - q, 1.0e-3), vec3<f32>(0.0));
+    return max(cover + (drawn - q) * (GRASS_LAW_COLOUR - rest), vec3<f32>(0.0));
+}
+
+// ★ THE GRASS TERM'S TABLE (B312, `try_grass::grass_words`): a green's (index `gi`, −1 the open ground) and view index's seven.
+fn grass_slot(gi: i32, vi: u32, slot: u32) -> vec4<f32> {
+    if gi < 0 {
+        // The open ground: no blades; the soil sees the whole sky and the sun at its own cosine (filled in by the caller).
+        return vec4<f32>(0.0);
+    }
+    return fade.grass[2u + (u32(gi) * 5u + min(vi, 4u)) * 7u + slot];
+}
+// A value `k` of a green and view's seven (each slot four values).
+fn grass_value(gi: i32, vi: u32, k: u32) -> f32 {
+    let v = grass_slot(gi, vi, k / 4u);
+    return pick4f(v, k % 4u);
+}
+
+// The sward at a green `g_t` (the texture's share of it) and view grid point `gv`: the seen blades' colour and cover, their sky
+// and the seen soil's sky.
+struct GrassLook {
+    albedo: vec3<f32>,
+    cover: f32,
+    sky: f32,
+    soil_sky: f32,
+}
+fn grass_green_grid(g: f32) -> vec3<f32> {
+    // (index below, index above, weight): −1 the open ground at nought green.
+    let gs = fade.grass[1];
+    if g <= gs.x {
+        return vec3<f32>(-1.0, 0.0, g / gs.x);
+    }
+    if g <= gs.y {
+        return vec3<f32>(0.0, 1.0, (g - gs.x) / (gs.y - gs.x));
+    }
+    if g <= gs.z {
+        return vec3<f32>(1.0, 2.0, (g - gs.y) / (gs.z - gs.y));
+    }
+    return vec3<f32>(2.0, 3.0, clamp((g - gs.z) / (gs.w - gs.z), 0.0, 1.0));
+}
+fn grass_look_at(gi: i32, vi: u32) -> GrassLook {
+    if gi < 0 {
+        return GrassLook(fade.grass[2u + vi * 7u].rgb, 0.0, 0.0, 1.0);
+    }
+    let a = grass_slot(gi, vi, 0u);
+    let b = grass_slot(gi, vi, 1u);
+    return GrassLook(a.rgb, a.w, b.x, b.y);
+}
+fn grass_look(g: f32, gv: vec2<f32>) -> GrassLook {
+    let gg = grass_green_grid(g);
+    let v0 = u32(gv.x);
+    var out = GrassLook(vec3<f32>(0.0), 0.0, 0.0, 0.0);
+    for (var a = 0u; a < 2u; a++) {
+        for (var b = 0u; b < 2u; b++) {
+            let wg = select(1.0 - gg.z, gg.z, a == 1u);
+            let wv = select(1.0 - gv.y, gv.y, b == 1u);
+            let l = grass_look_at(i32(select(gg.x, gg.y, a == 1u)), v0 + b);
+            let w = wg * wv;
+            // (The blades' colour weighted by their cover, so the open ground's row adds none.)
+            out.albedo += w * l.albedo * l.cover;
+            out.cover += w * l.cover;
+            out.sky += w * l.sky * l.cover;
+            out.soil_sky += w * l.soil_sky;
+        }
+    }
+    out.albedo = out.albedo / max(out.cover, 1.0e-4);
+    out.sky = out.sky / max(out.cover, 1.0e-4);
+    return out;
+}
+// The blades' and the seen soil's direct light at a green, view and sun grid, `w0` the weight of the sun behind the eye.
+fn grass_sun(g: f32, gv: vec2<f32>, gs: vec2<f32>, w0: f32, mu_s: f32) -> vec2<f32> {
+    let gg = grass_green_grid(g);
+    let v0 = u32(gv.x);
+    let s0 = u32(gs.x);
+    var e = 0.0;
+    var soil = 0.0;
+    var cover = 0.0;
+    for (var a = 0u; a < 2u; a++) {
+        let gi = i32(select(gg.x, gg.y, a == 1u));
+        let wg = select(1.0 - gg.z, gg.z, a == 1u);
+        for (var b = 0u; b < 2u; b++) {
+            let wv = select(1.0 - gv.y, gv.y, b == 1u);
+            for (var c = 0u; c < 2u; c++) {
+                let ws = select(1.0 - gs.y, gs.y, c == 1u);
+                let si = min(s0 + c, 4u);
+                let w = wg * wv * ws;
+                if gi < 0 {
+                    // The open ground: its own cosine.
+                    soil += w * mu_s;
+                    continue;
+                }
+                let cv = grass_slot(gi, v0 + b, 0u).w;
+                let eb = grass_value(gi, v0 + b, 6u + si);
+                let ef = grass_value(gi, v0 + b, 11u + si);
+                let sb = grass_value(gi, v0 + b, 16u + si);
+                let sf = grass_value(gi, v0 + b, 21u + si);
+                e += w * cv * mix(ef, eb, w0);
+                cover += w * cv;
+                soil += w * mix(sf, sb, w0);
+            }
+        }
+    }
+    return vec2<f32>(e / max(cover, 1.0e-4), soil);
 }
 
 // ★ THE MATERIAL WORDS AT THE NEAREST TEXEL ALONE (the relief's, which reads one kind a class): the colours, the exposure
@@ -3005,7 +3160,14 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     let over_ladder = pixel_over_ladder(in.world_position.xyz);
     @if(DETAIL_MAP)
-    let words = material_words(corner, place.xy, page, over_ladder);
+    var words = material_words(corner, place.xy, page, over_ladder);
+    // ★ THE GRASS'S FOLD ([`grass_fold`]; the bench's `VD_GRASS` draws the clumps — without it the ground keeps today's).
+    @if(DETAIL_MAP)
+    if fade.splat.z > 0.5 {
+        let to_eye = view.world_position.xyz - in.world_position.xyz;
+        words.cover = grass_fold(words.cover, grass_word(corner, place.xy, page), length(to_eye),
+                                 abs(dot(normalize(to_eye), n)));
+    }
     // ★ THE SNOW OVER THE FACET'S OWN LINE (ruling B279, [`snow_line_at`]): the pixel's height over the line its latitude
     // and its facing put it at, the snow thinning to nought at it through the partial band ([`snow_held_share`]); no line
     // drawn, no snow.
@@ -3197,6 +3359,81 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             let hh = clamp(10.0 * place.w, -0.5, 0.5);
             shade.paint = vec3<f32>(0.5 + hh, 0.5 - abs(hh), 0.5 - hh);
             shade.textured = 0.0;
+        }
+    }
+    // ★ THE GRASS TERM (B312, the grass design §2.4; the trees' canopy term's pattern): the sward the clumps leave —
+    // `g_t = 1 − (1 − g)^(1 − k)` of the open green, its footprint `q/g` of the cover — drawn by the bake of the clumps' own sward
+    // (the seen blades' colour and cover at the view's zenith, their sky and direct light by the sun's zenith and side, the soil
+    // seen through them), so the far grass is the clumps' own look and the band hands over with no tone step.
+    @if(DETAIL_MAP)
+    if fade.splat.z > 0.5 && fade.grass[0].x > 0.5 {
+        let gw = grass_word(corner, place.xy, page);
+        let q = clamp(gw.x, 0.0, 1.0);
+        let g = clamp(gw.y, 0.0, 0.999);
+        if q > 1.0e-3 && g > 1.0e-3 {
+            let h = 0.5 * pow(-2.0 * log(1.0 - g), 2.0 / 3.0);
+            let d1 = GRASS_PX_PER_H_OVER_D * h / GRASS_LAST_PX;
+            // (The bench's term-only switch, the table's head y: no clumps, the term whole.)
+            let k = select(1.0 - smoothstep(GRASS_BAND_FROM * d1, d1, length(in.world_position.xyz)), 0.0,
+                           fade.grass[0].y > 0.5);
+            // ★ THE CLUMPS' OWN SWARD: they carry the leaf area `(q/g)·L` spread over the whole cover (the Poisson clumps stand
+            // everywhere at that density, `try_grass`), not `L` on a footprint — so the term's sward covers the whole cover at
+            // the green that leaf area gives, `1 − (1 − g)^(q/g)`, less the clumps' kept share: `1 − (1 − g)^((q/g)·(1 − k))`.
+            // (A footprint drew bare soil beside the sward at a grazing view, where the clumps hide every gap: a red step.)
+            let g_t = 1.0 - pow(1.0 - g, min(q / g, 1.0) * (1.0 - k));
+            let a_px = clamp(1.0 - rock - snow, 0.0, 1.0);
+            if g_t > 1.0e-3 && a_px > 1.0e-3 {
+                let to_eye = normalize(-in.world_position.xyz);
+                let mu_v = clamp(dot(radial, to_eye), 0.02, 1.0);
+                let gv = crown_grid(degrees(acos(mu_v)));
+                let look = grass_look(g_t, gv);
+                let star_row = table.rows[2u * table.clock.w + 2u];
+                let s = normalize(star_row.xyz);
+                var mu_s = 0.0;
+                var e = vec2<f32>(0.0);
+                if star_row.w > 0.5 {
+                    mu_s = dot(radial, s);
+                    if mu_s > 0.02 {
+                        let vh = to_eye - radial * mu_v;
+                        let sh = s - radial * mu_s;
+                        var w0 = 0.5;
+                        if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
+                            w0 = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
+                        }
+                        e = grass_sun(g_t, gv, crown_grid(degrees(acos(mu_s))), w0, mu_s);
+                    }
+                }
+                let base = shade.paint;
+                let blades = look.albedo * look.cover;
+                let albedo_mix = base * (1.0 - a_px) + a_px * (blades + base * (1.0 - look.cover));
+                let ground_cos = select(0.0, max(dot(shade.normal, s), 0.0), star_row.w > 0.5);
+                let direct = (base * (1.0 - a_px) * ground_cos + a_px * (blades * e.x + base * e.y)) * shade.lit;
+                let ambient = (base * (1.0 - a_px) + a_px * (blades * look.sky + base * look.soil_sky)) * shade.occlusion;
+                let sun_up = star_row.w > 0.5 && (mu_s > 0.02 || dot(shade.normal, s) > 0.0);
+                let cl = as_gbuffer(albedo_mix, direct, ambient, shade.normal, radial, s, sun_up, 1.0);
+                // ★ THE FOLD MEASURED IN THE GAME (B314): the clumps' drawn colour over the term's at the view's zenith and the
+                // sun's side — the far grass the near clumps' own tone as the game draws them.
+                var w_behind = 0.5;
+                if star_row.w > 0.5 {
+                    let vh = to_eye - radial * mu_v;
+                    let sh = s - radial * dot(radial, s);
+                    if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
+                        w_behind = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
+                    }
+                }
+                let iv = u32(gv.x);
+                let f0 = mix(fade.grass[GRASS_FOLD_BASE + 5u + iv], fade.grass[GRASS_FOLD_BASE + iv], w_behind);
+                let f1 = mix(fade.grass[GRASS_FOLD_BASE + 5u + min(iv + 1u, 4u)],
+                             fade.grass[GRASS_FOLD_BASE + min(iv + 1u, 4u)], w_behind);
+                let fold = mix(f0.rgb, f1.rgb, gv.y);
+                shade.paint = cl.paint * fold;
+                // The blades are matte (as the crowns are): their seen share of the pixel takes the roughest surface — the
+                // ground's own sheen at a grazing view into the star stays only where its soil shows.
+                shade.rough = mix(shade.rough, 1.0, a_px * look.cover);
+                shade.occlusion = cl.occlusion;
+                shade.lit = cl.lit;
+                shade.normal = cl.normal;
+            }
         }
     }
     // ★ THE FAR FOREST'S CANOPY TERM (T2c–T2d): past the band's start (the crowns' table's header x) the trees thin by their
