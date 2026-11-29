@@ -5905,3 +5905,36 @@ linearised gust (the quadratic's mean `1 + I_u²` and its sweeps' peaks left out
 
 **Ruling** (the owner: **"Adopt, commit, flicker next (Recommended)"**): the honami the default; one local commit; NEXT the flicker
 gate (hashed alpha on the blades, B27), then more measured sun heights for the far grass's fold.
+
+## B317 — THE GRASS'S FLICKER MEASURED; TODAY'S CUT KEPT (2026-11-29)
+
+**Context.** B316 committed (`95c4cb6c`). THE FLICKER GATE on the grass (B27; the review's B6): the savanna walker's still stand
+(the eye still, the grass and trees' wind held at nought), 142 consecutive frames read a pixel's step a frame (`still_flicker.py`,
+G-FLICKER's measure) and by the eye's rule with the identity mapping (`examples/still_eye.rs`, new). MEASURED (the near grass, rows
+under half the picture): TODAY'S 0.5 CUT on the coverage-keeping mips 99.30 % of the steps within one level, 99.71 % within two,
+p99.9 5 levels, 0.50 % of the pixels past two levels in a tenth of the frames (20 m up: 99.62 / 99.88 %; the trees' crowns in the same
+frames 99.53 / 99.84 %); WYMAN & McGUIRE 2017's HASHED ALPHA (plain box-filtered alpha mips, `glb3`) WORSE, 98.98 / 99.58 % (20 m:
+99.29 / 99.72 %) — the reconstruction's jitter carries a still pixel across the pixel-sized hash cells; THE SAME HASH TURNED EACH
+FRAME far worse, 95.28 / 96.78 % (the rectification refuses the history); THE GRASS'S SHADOWS no part (99.33 / 99.72 % without
+them); the pass reads its textures at the PLAIN MIP (the reconstruction's −1.58 bias never reaches it: bias nought reads the same);
+ONE MIP COARSER steadies them, 99.57 / 99.82 %, 0.33 %, at the price of softer blades. The specks are isolated pixels on thin blades
+and pale flower heads (80 % of the eye rule's seen patches under three pixels), the reconstruction's own on cut-out foliage. A 1:1
+still clip of today's against the coarser mip shown.
+
+**Ruling** (the owner: **"Keep today's, move on (Recommended)"**): TODAY'S CUT STAYS (the sharper blades); the residual specks
+REGISTERED as the reconstruction's own on cut-out foliage; the hashed alpha and the bias benches removed (their patches archived);
+`examples/still_eye.rs` kept as the still stand's eye tool; NEXT more measured sun heights for the far grass's fold.
+
+## B318 — THE FAR GRASS'S FOLD HOLDS AT A LOW SUN; THE SHRUBS NEXT (2026-11-30)
+
+**Context.** B314's fold (the clumps' drawn colour over the grass term's, by view zenith and the sun's side) was measured at one
+stand under a 23–24° star. A SECOND SUN HEIGHT MEASURED: a savanna stand at 10–13° (node 5233974, lat 3.3°, lon −112.0°; found by
+`sun_stand_search`, its ground read by a probe), B314's nine poses (`poses_grass4.txt`, 1762–1770), each captured with the clumps and
+with the term alone (`measure_fold2.py`, clumps whole nearer than 30 m): with the 24° table applied the clumps over the term read
+0.91–1.06 (behind the sun 0.91 straight down, 0.99–1.06 elsewhere; facing it 0.97–1.02) — THE TABLE HOLDS AT A LOW SUN; no sun-height
+axis is warranted by it. The high-sun side (~36–40°) UNMEASURED: its candidate from the 18 November world file stood in the sea on
+the moved world (the probe), and the current world is read only with the cluster down (registered).
+
+**Ruling** (the owner: **"Commit, then the shrubs (Recommended)"**): one local commit (B317, `examples/still_eye.rs`, this reading);
+NEXT the rest of Step 3's ground vegetation — the tundra and alpine shrubs and the dwarf pines at the treeline by law (CAVM, G3),
+then the herbs under trees once the light law's constant is chosen.

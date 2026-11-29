@@ -162,6 +162,11 @@ required-features = ["dev-control"]
 name = "pop_legs"
 required-features = ["dev-control"]
 
+# THE EYE'S RULE AT A STILL STAND (ruling B27; the grass's flicker gate): a still recording's steps read with the identity mapping.
+[[example]]
+name = "still_eye"
+required-features = ["dev-control"]
+
 # The star census on one kept pair (G-STARS): reads the harness's census.
 [[example]]
 name = "stars_probe"

@@ -5813,4 +5813,13 @@ the noise's measured peak; each tile's place modulo 2¹⁶ cells), `tree_pass.we
 the last frame's field by the gradient for the motion) and `grass_tilt` (the blades' normals by the bend); `grass_wind` by FAO-56;
 f₀ alfalfa's 1.05 Hz. +3.6 ms GPU at the savanna walker. REGISTERED: each client's own drift; the body's lattice axes; the linear
 gust factor (as the trees').
+B317 (2026-11-29): THE GRASS'S FLICKER GATE RUN (B27) — still stand, wind nought, 142 frames: today's cut 99.30 / 99.71 % within one /
+two levels (walker), 99.62 / 99.88 % (20 m); hashed alpha 98.98 / 99.58 %; turned 95.28 / 96.78 %; no grass shadows 99.33 / 99.72 %;
+one mip coarser 99.57 / 99.82 % (softer). TODAY'S KEPT; REGISTERED: the isolated specks (the reconstruction's own on cut-out foliage;
+the trees' crowns 99.53 / 99.84 %); the trees' pass reads its textures at the plain mip (the reconstruction's −1.58 bias not applied
+there — a reading, not changed). `examples/still_eye.rs` (the eye's rule at a still stand, the identity mapping).
+B318 (2026-11-30): THE FOLD AT A SECOND SUN — the 10–13° savanna stand (node 5233974, lat 3.3°, lon −112.0°; poses 1762–1770): the
+clumps over the term with the 24° table 0.91–1.06 (behind straight down 0.91; the rest within ±6 %) — the table holds; REGISTERED: the
+high sun (36–40°) unmeasured (the old world file's stand is sea now; the current world read with the cluster down). NEXT G3: the
+tundra and alpine shrubs, the dwarf pines at the treeline.
 

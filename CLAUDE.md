@@ -1257,6 +1257,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B316 (2026-11-29, "Adopt, commit, flicker next"): THE HONAMI — one gust field carried downwind by its f64 drift at 1.4 U_h
     (Dupont 2010), passing at alfalfa's 1.05 Hz (Py 2006), two octave bands round λ/3.24 (the noise measured), the bend turning
     the blades' light; the grass's own wind by FAO-56 (d ⅔h, z_om 0.123h); +3.6 ms GPU; one local commit; NEXT the flicker gate.
+    ★ B317 (2026-11-29, "Keep today's, move on"): THE GRASS'S STILL FLICKER MEASURED — today's 0.5 cut 99.30 % within a level a
+    frame; hashed alpha worse (98.98 %), turned each frame far worse (95.3 %), shadows no part, one mip coarser 99.57 % but softer;
+    TODAY'S CUT KEPT, the specks registered as the reconstruction's own; `examples/still_eye.rs`; NEXT the fold's sun heights.
+    ★ B318 (2026-11-30, "Commit, then the shrubs"): THE FAR GRASS'S FOLD HOLDS AT A LOW SUN (a 10–13° savanna stand reads 0.91–1.06
+    of the clumps with the 24° table applied; no sun-height axis; the high sun unmeasured, registered); one local commit; NEXT the
+    tundra and alpine shrubs and the dwarf pines by law (CAVM, G3), then the herbs under trees.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
