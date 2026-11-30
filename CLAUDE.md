@@ -1263,6 +1263,16 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B318 (2026-11-30, "Commit, then the shrubs"): THE FAR GRASS'S FOLD HOLDS AT A LOW SUN (a 10–13° savanna stand reads 0.91–1.06
     of the clumps with the 24° table applied; no sun-height axis; the high sun unmeasured, registered); one local commit; NEXT the
     tundra and alpine shrubs and the dwarf pines by law (CAVM, G3), then the herbs under trees.
+    ★ B319 (2026-11-30, four answers): THE SHRUBS ABOVE THE TREELINE — WHERE by BIOME4's tundra rule at each cell's air, WHICH by its
+    GDD0 classes; THE CANOPY LAW'S WOODY COVER CONTINUES as shrubs (no line); CAVM's heights + the snow bound (interim); willows on wet
+    ground, dwarf pines on the drained; the shrubs under 40 cm as meshes — searched and priced, bought on the owner's word.
+    ★ B320 (2026-11-30, "Research where the bound applies"): the law drew almost no shrub on the home planet (tropical alpine with no
+    snowpack; thin snow under mild winters capping them at 0.10–0.17 m) — researched first.
+    ★ B321 (2026-11-30, "Frozen-season test" / "Yes, the páramo zonation" / "Fix the far band, keep the law's cover"): THE SNOW BOUND
+    ONLY WHERE A SEASON FREEZES (Scott 1993's 27 % snow water); WHERE NONE FREEZES THE PÁRAMO'S ZONATION by the mean annual air (a
+    named Andean calibration); the shrubs in the ground's canopy share.
+    ★ B322 (2026-11-30, "Adopt, commit, then the fold"): THE SHRUBS' OWN BAND (meshes thinned to their 3 px, the ground's term the
+    rest in their own crown kind; out of the rasters and far tiles); glb6 the default library; one local commit; NEXT their fold.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

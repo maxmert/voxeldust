@@ -38,7 +38,8 @@ use vd_terrain::soil::RIVER_WHOLE;
 use vd_terrain::solve::SolveWords;
 use vd_terrain::substance::ecotone::{self as eco, CellAir, PetLaw, Place};
 use vd_terrain::substance::{
-    CoverClimate, LIFE_FORMS, LifeForm, SubstanceWords, WetClimate, kept_types, plant_climate,
+    CoverClimate, LIFE_FORMS, LifeForm, PlantClimate, SubstanceWords, WetClimate, kept_types,
+    plant_climate,
 };
 
 use crate::artifact_book::ArtifactCache;
@@ -245,14 +246,16 @@ pub fn dry_at(
 }
 
 /// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, the
-/// broad-leaved evergreens 3 (holm oak and, T4, the tropical trees: the raster word holds two bits).
+/// broad-leaved evergreens 3 (holm oak and, T4, the tropical trees: the raster word holds two bits); ★ the shrubs (B319) with
+/// their own leaves' group.
 #[must_use]
 pub fn species_group(species: vd_terrain::forest::Species) -> u8 {
     use vd_terrain::forest::Species;
     match species {
         Species::Spruce | Species::Fir => 0,
-        Species::Pine => 1,
-        Species::Beech => 2,
+        // (★ B319: the dwarf pines with the pines, the summergreen willows with the beeches.)
+        Species::Pine | Species::DwarfPine => 1,
+        Species::Beech | Species::Willow => 2,
         Species::HolmOak | Species::TropicalEvergreen | Species::TropicalPioneer => 3,
     }
 }
@@ -653,6 +656,9 @@ pub struct Field<'a> {
     greens: BTreeMap<(u32, i64, i64), (Gf, Gf, Gf)>,
     /// Each node's open ground's form (B297).
     opens: BTreeMap<u32, usize>,
+    /// ★ Each node's shrub stand (B319), and its shrub law by its air's bucket.
+    shrub_stands: BTreeMap<u32, Option<vd_terrain::forest::Stand>>,
+    shrub_laws: BTreeMap<(u32, i64), Option<(PlantClimate, Gf)>>,
     /// ★ Each node's grass green seasons by its air's bucket (B315: 0.25 K, as [`Field::walter`]'s).
     grass_seasons: BTreeMap<(u32, i64), u32>,
     /// Each node's climate input (B297's cost: a place built once a node, not once a sample).
@@ -878,7 +884,7 @@ impl Field<'_> {
             // The stand's cover: the node's own tree canopy by Walter's split (its row's air, rain and the grass's full root
             // depth); the points re-tile it at their own share.
             let grass_cap = eco::capacity_mm(g(eco::GRASS_ROOT_M)).to_f64();
-            let (c_t, _) = self.walter(node, &input, t.to_f64(), (grass_cap, input.rain));
+            let (c_t, _, _, _) = self.walter(node, &input, t.to_f64(), (grass_cap, input.rain));
             let dir = self.dir(node);
             vd_terrain::forest::stand(
                 g(c_t.max(1.0e-3)),
@@ -998,6 +1004,177 @@ impl Field<'_> {
         (cu, cv): (f64, f64),
         nodes: &[(f64, u32)],
     ) -> Option<(f64, f64)> {
+        let (z, upslope, cap, dry) = self.point_ground(face, (cu, cv), nodes)?;
+        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let (mut trees, mut open, mut weight) = (0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(n) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let water = point_water(&input, upslope);
+            let (c_t, g_open, _, _) = self.walter(n, &input, t, (w1, water));
+            trees += w * c_t;
+            open += w * g_open;
+            weight += w;
+        }
+        (weight > 0.0).then(|| (dry * trees / weight, dry * open / weight))
+    }
+
+    /// A node's input (kept) and its datum air, K.
+    fn node_input(&mut self, n: u32) -> Option<(Arc<NodeIn>, f64)> {
+        let input = match self.nodes_in.get(&n) {
+            Some(v) => v.clone(),
+            None => {
+                let v = self.node_in(n).map(Arc::new);
+                self.nodes_in.insert(n, v.clone());
+                v
+            }
+        }?;
+        let (sea_air, _) = self.node_air(n)?;
+        Some((input, sea_air))
+    }
+
+    /// ★ THE SHRUBS AT A POINT (ruling B319): `(cu, cv)` of `face` in rung-0 cells, its nodes with their weights — on the finest
+    /// ground held, at its own air, each node's woody share past the years its air lets a tree stand (the canopy law continues
+    /// past the treeline) where BIOME4's rule lets a shrub stand there ([`vd_terrain::substance::shrub::shrub_form`]: the shrub
+    /// tundra; the dwarf and prostrate forms wait for their meshes), whether the place is WET (its water — its rain and
+    /// run-on — passes its demand: the willows' ground, B319 Q3) and its shrubs' height there (the shrub law at its own air,
+    /// m), the nodes blended. `None` where no ground or node answers.
+    pub fn shrub_at(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, bool, f64)> {
+        let (z, upslope, cap, dry) = self.point_ground(face, (cu, cv), nodes)?;
+        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let (mut shrubs, mut wet, mut weight, mut height, mut held) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(n) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let water = point_water(&input, upslope);
+            if let Some((_, h)) = self.shrub_law(n, &input, t) {
+                let (_, _, woody, cold) = self.walter(n, &input, t, (w1, water));
+                shrubs += w * woody * (1.0 - cold);
+                height += w * h.to_f64();
+                held += w;
+            }
+            if water >= input.pet {
+                wet += w;
+            }
+            weight += w;
+        }
+        (weight > 0.0).then(|| {
+            (
+                dry * shrubs / weight,
+                wet >= 0.5 * weight,
+                if held > 0.0 { height / held } else { 0.0 },
+            )
+        })
+    }
+
+    /// ★ A NODE'S SHRUB STAND (B319; [`vd_terrain::forest::shrub_stand`]): its ALPINE BELT — the law read up the node's relief
+    /// from its row's air, in [`SHRUB_BELT_STEP_M`] steps to [`SHRUB_BELT_REACH_M`] over it, at the first air where BIOME4's rule
+    /// names the shrub tundra and the woody share past the years a tree stands is held (a forest node's summits keep their
+    /// shrubs) — its cover that share, its shrubs' height the shrub law's, the evergreen kind; each placed shrub's own point then
+    /// sets its share, height and kind ([`Field::shrub_at`]). Kept by node.
+    pub fn shrub_stand(&mut self, node: u32) -> Option<vd_terrain::forest::Stand> {
+        if let Some(s) = self.shrub_stands.get(&node) {
+            return *s;
+        }
+        let made = (|| {
+            let (input, sea_air) = self.node_input(node)?;
+            let (_, z) = self.node_air(node)?;
+            let lapse = self.laws.air.lapse_k_m.to_f64();
+            let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+            (0..=(SHRUB_BELT_REACH_M / SHRUB_BELT_STEP_M) as i64).find_map(|k| {
+                let t = sea_air - lapse * (z + k as f64 * SHRUB_BELT_STEP_M);
+                let (climate, height) = self.shrub_law(node, &input, t)?;
+                let (_, _, woody, cold) = self.walter(node, &input, t, (grass_cap, input.rain));
+                vd_terrain::forest::shrub_stand(
+                    Gf::from_f64(woody * (1.0 - cold)),
+                    height,
+                    &climate,
+                    Gf::ZERO,
+                )
+            })
+        })();
+        self.shrub_stands.insert(node, made);
+        made
+    }
+
+    /// The shrub law at a node's climate at the air `t_k` (kept by node and 0.25 K): BIOME4's shrub tundra and the shrubs'
+    /// height (CAVM's under the snow; [`vd_terrain::substance::shrub`]), with the plants' climate; `None` where no shrub
+    /// tundra stands.
+    fn shrub_law(&mut self, node: u32, input: &NodeIn, t_k: f64) -> Option<(PlantClimate, Gf)> {
+        use vd_terrain::substance::shrub;
+        let key = (node, (t_k * 4.0).round() as i64);
+        if let Some(v) = self.shrub_laws.get(&key) {
+            return *v;
+        }
+        let t = Gf::from_f64(key.1 as f64 / 4.0);
+        let v = (|| {
+            let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+            let cold = self.cold_share(node, &input.place, t.to_f64());
+            let got = shrub::shrubs_of(
+                &climate,
+                (t, &input.place.anomaly_k),
+                (Gf::from_f64(input.rain), &input.place.rain_share),
+                self.laws.year_days,
+                Gf::from_f64(cold),
+            );
+            // (A bench's reading, `VD_DEBUG_SHRUB`: the first reads' parts.)
+            if std::env::var("VD_DEBUG_SHRUB").is_ok() {
+                static SEEN: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
+                    eprintln!(
+                        "SHRUB node {node} t_c {:.1} gdd0 {:.0} gdd5 {:.0} tw {:.1} tc {:.1} freezes {} snow_mm {:.0} cold {cold:.2} got {:?}",
+                        t.to_f64() - 273.15,
+                        climate.gdd0.to_f64(),
+                        climate.gdd5.to_f64(),
+                        climate.tw_c.to_f64(),
+                        climate.tc_c.to_f64(),
+                        shrub::freezes(t, &input.place.anomaly_k),
+                        shrub::snowpack_mm(
+                            t,
+                            &input.place.anomaly_k,
+                            (Gf::from_f64(input.rain), &input.place.rain_share)
+                        )
+                        .to_f64(),
+                        got.map(|(f, h)| (f, h.to_f64()))
+                    );
+                }
+            }
+            // (The meshes stand the low and tall shrubs; the dwarf and prostrate forms wait for their own.)
+            let (form, height) = got?;
+            (form == shrub::ShrubForm::Shrub).then_some((climate, height))
+        })();
+        self.shrub_laws.insert(key, v);
+        v
+    }
+
+    /// ★ A POINT'S GROUND (the canopy's and the shrubs' one reading): `(cu, cv)` of `face` in rung-0 cells — its height, its
+    /// run-on factor, its topsoil's capacity (where held) and its dry share; `None` where no ground or node answers.
+    fn point_ground(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, f64, Option<f64>, f64)> {
         let artifact = self.artifact;
         let books: [Option<&FineBook>; 2] = [
             artifact.finer().map(|b| &**b),
@@ -1034,7 +1211,6 @@ impl Field<'_> {
                 coarse_height(book, face, cu / cell, cv / cell).map(|z| ((z, 1.0, None), 1.0))
             });
         }
-        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
         // ★ The place's dry share (B303): no plant stands in the water the finer levels hold (lakes, rivers' channels).
         let dry = fine.map_or(1.0, |f| f.1);
         let (z, upslope, cap) = match fine.map(|f| f.0) {
@@ -1053,37 +1229,7 @@ impl Field<'_> {
                 (z / w, 1.0, None)
             }
         };
-        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
-        let lapse = self.laws.air.lapse_k_m.to_f64();
-        let (mut trees, mut open, mut weight) = (0.0, 0.0, 0.0);
-        for &(w, n) in nodes {
-            if w <= 0.0 {
-                continue;
-            }
-            let input = match self.nodes_in.get(&n) {
-                Some(v) => v.clone(),
-                None => {
-                    let v = self.node_in(n).map(Arc::new);
-                    self.nodes_in.insert(n, v.clone());
-                    v
-                }
-            };
-            let (Some(input), Some((sea_air, _))) = (input, self.node_air(n)) else {
-                continue;
-            };
-            let t = sea_air - lapse * z;
-            let runoff = vd_terrain::climate::runoff_mm_yr(
-                Gf::from_f64(input.rain),
-                Gf::from_f64(input.pet),
-            )
-            .to_f64();
-            let water = input.rain + runoff * (upslope - 1.0).max(0.0);
-            let (c_t, g_open) = self.walter(n, &input, t, (w1, water));
-            trees += w * c_t;
-            open += w * g_open;
-            weight += w;
-        }
-        (weight > 0.0).then(|| (dry * trees / weight, dry * open / weight))
+        Some((z, upslope, cap, dry))
     }
 
     /// A node's OPEN ground's form (B297): BIOME1 at its row's air and today's α (`min(1, P/PET)`), a forest form's open ground
@@ -1143,14 +1289,15 @@ impl Field<'_> {
     /// ★ WALTER'S SPLIT AT A PLACE (B294; the two-layer study §3): node `node`'s climate at the place's air `t_k`, its topsoil
     /// `w1` mm and its water `water` mm a year (rain and run-on) — Cai's green and its limits under that water, the cascade's
     /// deep share over the node's root zone, the trees' share — returns the trees' canopy (times the years its air allows a
-    /// tree) and the open ground's green between the crowns.
+    /// tree), the open ground's green between the crowns, ★ the woody share before the years' (B319: past the treeline the
+    /// shrubs' — the canopy law continues) and the share of the years the air lets a tree stand.
     fn walter(
         &mut self,
         node: u32,
         input: &NodeIn,
         t_k: f64,
         (w1, water): (f64, f64),
-    ) -> (f64, f64) {
+    ) -> (f64, f64, f64, f64) {
         let g = Gf::from_f64;
         // Each cache's key a bucket, its value the law AT THE BUCKET'S CENTRE (the air 0.25 K, the water 5 % in its
         // logarithm, the topsoil 2 mm): one value a place whatever reads it first.
@@ -1203,7 +1350,8 @@ impl Field<'_> {
             }
         };
         let gr = green.to_f64().clamp(0.0, 1.0);
-        let c_t = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr * cold).clamp(0.0, 0.999);
+        let woody = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr).clamp(0.0, 0.999);
+        let c_t = (woody * cold).clamp(0.0, 0.999);
         // (A bench's reading, `VD_DEBUG_CANOPY`: the first points' parts.)
         if std::env::var("VD_DEBUG_CANOPY").is_ok() {
             static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1219,8 +1367,25 @@ impl Field<'_> {
             }
         }
         let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
-        (c_t, g_open)
+        (c_t, g_open, woody, cold)
     }
+}
+
+/// ★ The canopy word's code of a shrub texel (B321): past the trees' four groups' codes (1–4) — the crowns' table's shrub kind.
+pub const SHRUB_CODE: f64 = 5.0;
+
+/// ★ A node's alpine belt is sought up its relief in steps of this many metres (B319: a forest node's summits) …
+pub const SHRUB_BELT_STEP_M: f64 = 100.0;
+/// … to this height over its row (the relief an 8 km node holds — its mountains' 2–3 km).
+pub const SHRUB_BELT_REACH_M: f64 = 3_000.0;
+
+/// A place's water a year, mm: its node's rain and the run-on of its upslope area `upslope` (in its own cells; each upslope
+/// cell's runoff by the game's Turc–Pike law).
+fn point_water(input: &NodeIn, upslope: f64) -> f64 {
+    let runoff =
+        vd_terrain::climate::runoff_mm_yr(Gf::from_f64(input.rain), Gf::from_f64(input.pet))
+            .to_f64();
+    input.rain + runoff * (upslope - 1.0).max(0.0)
 }
 
 impl<'a> Field<'a> {
@@ -1291,6 +1456,8 @@ impl<'a> Field<'a> {
             canopy_inner: false,
             greens: BTreeMap::new(),
             opens: BTreeMap::new(),
+            shrub_stands: BTreeMap::new(),
+            shrub_laws: BTreeMap::new(),
             grass_seasons: BTreeMap::new(),
             nodes_in: BTreeMap::new(),
         })
@@ -1766,6 +1933,9 @@ impl<'a> Field<'a> {
             let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
             let k = 4;
             let (mut c, mut g_open, mut held) = (0.0, 0.0, 0usize);
+            // ★ THE SHRUBS IN THE GROUND'S CANOPY (B321: past their meshes the crowns' pattern and the far term read the woody
+            // share, so the shrubs above the treeline are the ground's canopy as the trees are — no line where their meshes end).
+            let (mut shrubs, mut wet, mut shrub_h) = (0.0, 0usize, 0.0);
             for b in 0..k {
                 for a in 0..k {
                     let pu = cu + span * ((a as f64 + 0.5) / k as f64 - 0.5);
@@ -1774,15 +1944,40 @@ impl<'a> Field<'a> {
                         c += x;
                         g_open += o;
                         held += 1;
+                        if let Some((sh, w, h)) = self.shrub_at(face, (pu, pv), &nd) {
+                            shrubs += sh;
+                            shrub_h += sh * h;
+                            wet += usize::from(w && sh > 0.0);
+                        }
                     }
                 }
             }
             if held == 0 {
                 return None;
             }
-            let (c, g_open) = (c / held as f64, g_open / held as f64);
+            let (c_trees, g_open) = (c / held as f64, g_open / held as f64);
+            let c_shrubs = shrubs / held as f64;
+            let c = (c_trees + c_shrubs).min(0.999);
             let stand = nodes.iter().find_map(|&(_, n, _)| self.water_stand(n));
-            let broad = stand.is_none_or(|s| s.zone.broad_leaved());
+            // Where no tree stand holds, the shrubs' own: the willows' where the wet ground holds most of them, else the pines'.
+            let shrub_stand = if stand.is_none() && c_shrubs > 0.0 {
+                nodes
+                    .iter()
+                    .find_map(|&(_, n, _)| self.shrub_stand(n))
+                    .map(|mut s| {
+                        if 2 * wet >= held {
+                            s.species = vd_terrain::forest::Species::Willow;
+                        }
+                        s
+                    })
+            } else {
+                None
+            };
+            let stand = stand.or(shrub_stand);
+            let broad = match shrub_stand {
+                Some(s) => s.species == vd_terrain::forest::Species::Willow,
+                None => stand.is_none_or(|s| s.zone.broad_leaved()),
+            };
             // The open ground's plants: each node's own open form (BIOME1 at its row's air and today's α; a forest form's open
             // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
             let mut forms = [0.0; KINDS];
@@ -1797,8 +1992,17 @@ impl<'a> Field<'a> {
             forms[LIFE_FORMS + 2] = 0.0;
             // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
             // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
-            forms[FOREST_CHANCE] = stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
-            forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
+            // ★ A SHRUB TEXEL (B321: the shrubs outweigh the trees): the code past the trees' groups (the crowns' table's own
+            // shrub kind, `try_trees::CROWN_KINDS`) and its shrubs' mean height in the trunk slot (the ground's term draws them over
+            // their own band, `ladder_fade.wesl`).
+            if c_shrubs > c_trees {
+                forms[FOREST_CHANCE] = SHRUB_CODE;
+                forms[TRUNK_SPACE] = shrub_h / shrubs.max(1.0e-12);
+            } else {
+                forms[FOREST_CHANCE] =
+                    stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
+                forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
+            }
             forms[OPEN_GREEN] = g_open;
             forms[GRASS_SEASONS] = self
                 .grass_seasons(face, (cu, cv), &nd)

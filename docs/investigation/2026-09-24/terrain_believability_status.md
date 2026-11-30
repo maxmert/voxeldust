@@ -5822,4 +5822,13 @@ B318 (2026-11-30): THE FOLD AT A SECOND SUN — the 10–13° savanna stand (nod
 clumps over the term with the 24° table 0.91–1.06 (behind straight down 0.91; the rest within ±6 %) — the table holds; REGISTERED: the
 high sun (36–40°) unmeasured (the old world file's stand is sea now; the current world read with the cluster down). NEXT G3: the
 tundra and alpine shrubs, the dwarf pines at the treeline.
+B319–B322 (2026-11-30): THE SHRUBS ABOVE THE TREELINE (`docs/investigation/2026-11-30/shrubs_by_law_design.md`, `shrub_sources.md`):
+`vd_terrain::substance::shrub` (BIOME4's tundra rule and GDD0 forms, CAVM's heights by the SWI, the snowpack by the seasons, the snow
+bound where a season freezes at Scott's 27 %, the páramo's zonation where none freezes — `shrubs_of`), `vd_terrain::forest`
+(`Species::DwarfPine`/`Willow`, `Zone::Shrub`, `shrub_stand`, the 1 m shrub point level), the client's ecotone (the woody share past
+the years a tree stands; each node's alpine belt; each point's share, height and kind — willows where the place's water passes its
+demand), the trees' tiles' shrub pass (near tiles in reach only), THE SHRUBS' OWN BAND (meshes to their 3 px; the ground's term in
+the shrub crown kind; no raster), glb6 the trees' library. The home planet's 4 800 m plateau: páramo willows 0.67–0.73 m; on foot
+37.5 ms. NEXT: the shrubs' fold; their patchiness. REGISTERED: the small shrubs' meshes (the owner's Megascans download); the
+páramo cover the canopy law's; no shrub placing pattern at source.
 

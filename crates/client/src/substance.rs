@@ -824,7 +824,9 @@ pub fn texel_words_plants(
             if f > 1e-12 { floor[0] / f } else { 0.0 }
         },
         group: plants.map_or(0, |p| {
-            p[crate::ecotone::FOREST_CHANCE].round().clamp(0.0, 4.0) as u8
+            p[crate::ecotone::FOREST_CHANCE]
+                .round()
+                .clamp(0.0, crate::ecotone::SHRUB_CODE) as u8
         }),
         trunk: plants.map_or(0.0, |p| p[crate::ecotone::TRUNK_SPACE].max(0.0)),
         grass: {

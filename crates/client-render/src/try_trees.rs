@@ -37,7 +37,8 @@ pub(crate) fn trees_dir() -> Option<&'static str> {
             Some("off") => None,
             Some(dir) => Some(dir.to_owned()),
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb5");
+                // (★ B322: glb6 — glb5 with the grey willows and the crowns' table's shrub kind.)
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/trees/glb6");
                 dir.join("lods.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())
@@ -82,7 +83,7 @@ fn clear_m() -> f64 {
 /// ([`CROWN_ZENITHS`]) four.
 pub(crate) const CROWN_VEC4S: usize = 1 + CROWN_KINDS.len() * 5 * 4;
 /// The crowns' table's kinds, in its order.
-const CROWN_KINDS: [&str; 6] = ["broad", "needle", "fir", "pine", "beech", "oak"];
+const CROWN_KINDS: [&str; 7] = ["broad", "needle", "fir", "pine", "beech", "oak", "shrub"];
 /// The bake's view and sun zeniths, degrees (`crown_bake.py`).
 const CROWN_ZENITHS: [u32; 5] = [0, 30, 50, 65, 80];
 /// ★ THE DENSITY HANDOVER'S BAND (T2d, the forest design §4.3): the trees thin from this share of their reach to the reach,
@@ -115,6 +116,27 @@ fn isolated_share(canopy: f64) -> f64 {
 }
 
 /// Whether a tree is drawn as itself out to the pattern's reach: its own draw under its stand's share standing alone.
+/// ★ Whether a kind is a shrub (B319): its own band, no pattern's crown.
+pub(crate) fn is_shrub(species: forest::Species) -> bool {
+    matches!(
+        species,
+        forest::Species::DwarfPine | forest::Species::Willow
+    )
+}
+
+/// ★ THE SHRUBS' BAND (B321): a shrub `h` metres tall is drawn whole to [`HANDOVER_FROM`] of its three-pixel distance and
+/// thinned by its own draw to nought there — the ground's term drawing the cover the dropped ones leave over the same band
+/// (`ladder_fade.wesl`'s `shrub_band`, the same curve, read from the canopy word's shrub height).
+pub(crate) fn shrub_keep(d: f64, h: f64) -> f64 {
+    let d1 = SHRUB_PX_PER_H_OVER_D * h / LEAST_TREE_PX;
+    let d0 = HANDOVER_FROM * d1;
+    let t = ((d - d0) / (d1 - d0).max(1.0e-6)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// The reference view's pixels a metre of height spans at a metre's distance (its rows over twice the half field's tangent).
+pub(crate) const SHRUB_PX_PER_H_OVER_D: f64 = 869.1;
+
 fn stands_alone(t: &Spot) -> bool {
     (f64::from(keep_draw(t.pos)) + 0.5) / 64.0 < isolated_share(t.canopy)
 }
@@ -477,12 +499,18 @@ pub(crate) fn place_trees(
 /// ★ THE KINDS A PACK'S VARIANT DRAWS (B288; `forest_sources.md` §9 item 10): the Mountain Trees pack's firs draw spruce and fir
 /// (the shade-tolerant conifers), the Mountain Environment pack's forest pines draw pine (its `forest_pine_10` the dead pine),
 /// the Forest pack's beeches draw beech and, until an evergreen oak is bought, the holm oak of the warm-temperate forests (B301;
-/// the Coast pack's dry oak, B289, no longer drawn); the dwarf pines wait for their height law (the krummholz's snowpack).
+/// the Coast pack's dry oak, B289, no longer drawn); ★ the shrubs above the treeline (B319): the Mountain pack's dwarf pines and
+/// the Meadow pack's grey willows.
 fn kinds_of(variant: &str) -> Vec<forest::Species> {
     if variant.starts_with("fir_") {
         vec![forest::Species::Spruce, forest::Species::Fir]
     } else if variant.starts_with("forest_pine_") {
         vec![forest::Species::Pine]
+    } else if variant.starts_with("dwarf_pine_") {
+        // ★ B319: the shrubs above the treeline — the dwarf pines the drained ground's, the grey willows the wet's.
+        vec![forest::Species::DwarfPine]
+    } else if variant.starts_with("grey_willow_") {
+        vec![forest::Species::Willow]
     } else if variant.starts_with("jungle_tree_") || variant.starts_with("tall_tree_") {
         // ★ T4 (B305): the Jungle pack's canopy trees draw the shade-tolerant tropical evergreen, its medium trees both
         // tropical kinds, its small trees the pioneers.
@@ -680,7 +708,7 @@ pub(crate) fn rect_trees(
     face: vd_seed::bend::Face,
     (i0, i1, j0, j1): (i32, i32, i32, i32),
     stands: &mut std::collections::BTreeMap<u32, Option<Stand>>,
-    log: bool,
+    (log, with_shrubs): (bool, bool),
 ) -> Option<Vec<Spot>> {
     let set_up = std::time::Instant::now();
     let lattice = body.macro_lattice()?;
@@ -794,7 +822,7 @@ pub(crate) fn rect_trees(
     };
     let placed = std::time::Instant::now();
     let setup_ns = placed.duration_since(set_up).as_nanos() as u64;
-    let trees = forest::trees_in(
+    let mut trees = forest::trees_in(
         (&level, Gf::from_f64(radius)),
         face,
         (i0, i1, j0, j1),
@@ -805,6 +833,19 @@ pub(crate) fn rect_trees(
         canopy && !std::env::var("VD_TREE_CLUMP").is_ok_and(|v| v.trim() == "0"),
     );
     LAST_SPLIT.with(|m| m.set(split.get()));
+    // ★ THE SHRUBS ABOVE THE TREELINE (ruling B319): the canopy law's woody share past the years a tree stands, where BIOME4's
+    // shrub tundra stands — on the shrubs' own points (one candidate a metre), each node's alpine-belt stand re-tiled at the
+    // point's own shrub share; each placed shrub's height the shrub law's at its own air and its kind its own ground's (the
+    // willows on the wet). Unclumped (no placing law for shrubs found at source).
+    if with_shrubs && canopy && field.borrow().is_some() {
+        trees.extend(rect_shrubs(
+            (body, &lattice, radius, n0),
+            &field,
+            face,
+            (i0, i1, j0, j1),
+            edge,
+        ));
+    }
     let spotted = std::time::Instant::now();
     let place_ns = spotted.duration_since(placed).as_nanos() as u64;
     if canopy {
@@ -879,6 +920,96 @@ pub(crate) fn rect_trees(
         .collect();
     LAST_STAGES.with(|m| m.set((setup_ns, place_ns, spotted.elapsed().as_nanos() as u64)));
     Some(spots)
+}
+
+/// ★ THE SHRUBS OF A RECTANGLE of the trees' level (ruling B319; [`rect_trees`]'s shrub pass): the shrubs' points over the same
+/// ground, [`forest::trees_in`] with each node's shrub stand ([`vd_client::ecotone::Field::shrub_stand`]) and each point's own
+/// shrub share ([`vd_client::ecotone::Field::shrub_at`]), then each shrub's height and kind its own point's.
+fn rect_shrubs(
+    (body, lattice, radius, n0): (
+        &vd_terrain::BodyDefinition,
+        &vd_terrain::macro_lattice::MacroLattice,
+        f64,
+        f64,
+    ),
+    field: &std::cell::RefCell<Option<vd_client::ecotone::Field<'_>>>,
+    face: vd_seed::bend::Face,
+    (i0, i1, j0, j1): (i32, i32, i32, i32),
+    edge: forest::Edge,
+) -> Vec<forest::Tree> {
+    let Some(level) = vd_terrain::fine::points::Level::new(
+        body.seed(),
+        forest::SHRUB_LEVEL_ID,
+        body.ladder().cells_per_edge(forest::SHRUB_RUNG),
+    ) else {
+        return Vec::new();
+    };
+    let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
+    // Each point's own reading (its wet ground and its shrubs' height), by its direction.
+    let own: std::cell::RefCell<std::collections::BTreeMap<[i64; 3], (bool, f64)>> =
+        Default::default();
+    let mut stands_at = |c: vd_terrain::fine::points::CellId| {
+        let face = vd_seed::bend::Face::from_index(c.face).unwrap_or(face);
+        forest::nodes_around(lattice, face, forest::SHRUB_RUNG, (c.i, c.j)).map(|(n, w)| {
+            (
+                field.borrow_mut().as_mut().and_then(|f| f.shrub_stand(n)),
+                w,
+            )
+        })
+    };
+    let mut local_at = |d: [Gf; 3]| {
+        let mut held = field.borrow_mut();
+        let Some(f) = held.as_mut() else {
+            return Gf::ZERO;
+        };
+        let dir = d.map(Gf::to_f64);
+        let face = vd_seed::bend::face_of(dir);
+        let (t, s) = vd_seed::bend::face_coords(face, dir);
+        let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * n0;
+        let (cu, cv) = (at(t), at(s));
+        let nodes = forest::nodes_around(lattice, face, 0, (cu.floor() as i32, cv.floor() as i32))
+            .map(|(n, w)| (w.to_f64(), n));
+        let (mut cover, mut weight) = (0.0, 0.0);
+        for &(w, n) in &nodes {
+            if let Some(st) = f.shrub_stand(n) {
+                cover += w * st.cover.to_f64();
+                weight += w;
+            }
+        }
+        let Some((c, wet, h)) = f.shrub_at(face, (cu, cv), &nodes) else {
+            return Gf::ZERO;
+        };
+        own.borrow_mut().insert(dir_key(dir), (wet, h));
+        if weight <= 0.0 || c <= 0.0 {
+            return Gf::ZERO;
+        }
+        let c_bar = (cover / weight).clamp(1.0e-3, 0.999);
+        Gf::from_f64((1.0 - c.min(0.999)).ln() / (1.0 - c_bar).ln())
+    };
+    let mut shrubs = forest::trees_in(
+        (&level, Gf::from_f64(radius)),
+        face,
+        (i0 * k, i1 * k, j0 * k, j1 * k),
+        &mut stands_at,
+        (&mut local_at, edge),
+        false,
+    );
+    let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+    let own = own.borrow();
+    shrubs.retain_mut(|t| {
+        let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
+        let Some(&(wet, h)) = own.get(&dir_key(up.to_array())) else {
+            return false;
+        };
+        t.species = if wet {
+            forest::Species::Willow
+        } else {
+            forest::Species::DwarfPine
+        };
+        t.height_m = Gf::from_f64(h);
+        h > 0.0
+    });
+    shrubs
 }
 
 /// A point's direction as a map key (its components to a billionth: the law's point and its tree's agree far finer).
@@ -1766,6 +1897,8 @@ struct Job {
     words: vd_terrain::substance::SubstanceWords,
     tile: TileId,
     sig: u64,
+    /// ★ Whether the tile places its shrubs (B321: a near tile within the meshes' reach — the shrubs' crowns are no pattern's).
+    shrubs: bool,
 }
 
 /// A tile's trees made: the job's generation, the tile, the inputs' fingerprint it was made on, its trees (`None`: an input
@@ -1824,7 +1957,7 @@ fn workers() -> &'static Workers {
                                 f,
                                 (i0, i0 + side, j0, j0 + side),
                                 &mut std::collections::BTreeMap::new(),
-                                false,
+                                (false, job.shrubs),
                             )
                         });
                         // (A far tile keeps its crowns' raster alone, [`far_raster`].)
@@ -1844,7 +1977,13 @@ fn workers() -> &'static Workers {
                                         r.iter_mut().for_each(|x| x[2] = law);
                                         (r, Vec::new())
                                     } else {
-                                        crown_raster(&t, (f, ti, tj), &job.body)
+                                        // (★ B321: the shrubs are no pattern's crowns — the ground's term carries them.)
+                                        let crowns: Vec<Spot> = t
+                                            .iter()
+                                            .filter(|s| !is_shrub(s.species))
+                                            .cloned()
+                                            .collect();
+                                        crown_raster(&crowns, (f, ti, tj), &job.body)
                                     }
                                 },
                             );
@@ -1975,11 +2114,17 @@ fn variant_of(variants: &[Variant], t: &Spot) -> Option<(usize, f32, f32, f32)> 
 /// variant's own switch points where the pack gives them — the first level whose screen height the tree's still meets,
 /// `size · scale · bias / (2·d·tan(fov/2))` at the reference view's field — the last mesh level past them (the pack's
 /// crossed card refused, V10: the far handover is T2's); else by the try's distances.
-fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, (scale, canopy): (f32, f64)) -> u8 {
+fn lod_of(
+    pos: DVec3,
+    eye: DVec3,
+    variant: &Variant,
+    (scale, canopy): (f32, f64),
+    shrub_h: Option<f64>,
+) -> u8 {
     let levels = variant.parts.len();
     let distance = (pos - eye).length();
     let alone = isolated_share(canopy) * pattern_fade(distance);
-    if (distance > reach_m() && alone <= 0.0)
+    if (shrub_h.is_none() && distance > reach_m() && alone <= 0.0)
         || (pos - eye.normalize() * pos.length()).length() < clear_m()
     {
         return u8::MAX;
@@ -1989,7 +2134,12 @@ fn lod_of(pos: DVec3, eye: DVec3, variant: &Variant, (scale, canopy): (f32, f64)
     // ground's canopy term and the law's crown pattern draw the rest (only with the crowns' table held; without it every tree
     // to the reach).
     let draw = (f64::from(keep_draw(pos)) + 0.5) / 64.0;
-    if crown_words()[0].z > 0.5 && draw >= keep_weight(distance).max(alone) {
+    if let Some(h) = shrub_h {
+        // ★ B321: a shrub by its own band (no tree's reach, no standing alone).
+        if crown_words()[0].z > 0.5 && draw >= shrub_keep(distance, h) {
+            return u8::MAX;
+        }
+    } else if crown_words()[0].z > 0.5 && draw >= keep_weight(distance).max(alone) {
         return u8::MAX;
     }
     let tan = (vd_core::geometry::REFERENCE_VIEW_FOV_Y_RAD * 0.5).tan();
@@ -2205,7 +2355,10 @@ fn tiled_trees(
                 .get(&tile)
                 .is_some_and(|&d| d <= PATTERN_REACH_M + LEAN_MARGIN_M)
             {
-                trees.into_iter().filter(stands_alone).collect()
+                trees
+                    .into_iter()
+                    .filter(|t| stands_alone(t) && !is_shrub(t.species))
+                    .collect()
             } else {
                 Vec::new()
             }
@@ -2289,6 +2442,10 @@ fn tiled_trees(
                 words,
                 tile,
                 sig,
+                shrubs: !is_far(tile)
+                    && distance
+                        .get(&tile)
+                        .is_some_and(|&d| d <= reach_m() + LEAN_MARGIN_M),
             });
         w.wake.notify_one();
     }
@@ -2322,7 +2479,13 @@ fn tiled_trees(
             .iter()
             .zip(&tile.drawn)
             .map(|(t, d)| match d {
-                Some((k, scale, _, _)) => lod_of(t.pos, eye, &variants[*k], (*scale, t.canopy)),
+                Some((k, scale, _, _)) => lod_of(
+                    t.pos,
+                    eye,
+                    &variants[*k],
+                    (*scale, t.canopy),
+                    is_shrub(t.species).then_some(t.height_m),
+                ),
                 None => u8::MAX,
             })
             .collect();
@@ -2512,6 +2675,44 @@ fn tiled_trees(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shrubs_band_is_one_curve() {
+        let ground = include_str!("ladder_fade.wesl");
+        let read = |name: &str| -> f64 {
+            ground
+                .lines()
+                .find(|l| l.starts_with(&format!("const {name}: ")))
+                .and_then(|l| l.split('=').nth(1))
+                .map(|v| {
+                    v.trim()
+                        .trim_end_matches(';')
+                        .trim_end_matches('u')
+                        .parse()
+                        .unwrap_or(f64::NAN)
+                })
+                .unwrap_or(f64::NAN)
+        };
+        assert_eq!(read("SHRUB_PX_PER_H_OVER_D"), SHRUB_PX_PER_H_OVER_D);
+        assert_eq!(read("SHRUB_LAST_PX"), LEAST_TREE_PX);
+        assert_eq!(read("SHRUB_HANDOVER_FROM"), HANDOVER_FROM);
+        assert_eq!(read("CROWN_VEC4S") as usize, CROWN_VEC4S);
+        // The shrub kind sits where the canopy word's shrub code names it (the shader reads kind `1 + code`).
+        assert_eq!(
+            CROWN_KINDS.iter().position(|k| *k == "shrub"),
+            Some(1 + vd_client::ecotone::SHRUB_CODE as usize)
+        );
+        // Whole to the band's start, nought at its three pixels, smooth between.
+        let d1 = SHRUB_PX_PER_H_OVER_D * 0.7 / LEAST_TREE_PX;
+        assert_eq!(shrub_keep(0.3 * d1, 0.7), 1.0);
+        assert_eq!(shrub_keep(d1, 0.7), 0.0);
+        assert!((shrub_keep(0.7 * d1, 0.7) - 0.5).abs() < 1e-9);
+        assert!(
+            is_shrub(forest::Species::Willow)
+                && is_shrub(forest::Species::DwarfPine)
+                && !is_shrub(forest::Species::Pine)
+        );
+    }
 
     fn spot(
         height_m: f64,

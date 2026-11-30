@@ -93,7 +93,7 @@ struct LadderFade {
 }
 
 // The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`).
-const CROWN_VEC4S: u32 = 121u;
+const CROWN_VEC4S: u32 = 141u;
 // The grass term's table's `vec4`s (`try_grass::GRASS_VEC4S`).
 const GRASS_VEC4S: u32 = 152u;
 // Where the fold measured in the game begins in the table (`try_grass::FOLD_BASE`).
@@ -1543,6 +1543,11 @@ fn crown_pattern(p: vec3<f32>, ground: vec3<f32>, occ: f32, lit: f32, normal: ve
 // stand's trunk space over its crowns' depth (`vd_client::substance::TRUNK_SPACE_MAX` the byte's whole); nought where the slot
 // holds no words.
 const TRUNK_SPACE_MAX: f32 = 4.0;
+// ★ THE SHRUBS' BAND (B321) — the same numbers as `try_trees::shrub_keep`'s (a test holds them equal): a shrub `h` tall is
+// `SHRUB_PX_PER_H_OVER_D·h/d` pixels at the reference view, drawn to its three-pixel distance, thinned from its handover's share.
+const SHRUB_PX_PER_H_OVER_D: f32 = 869.1;
+const SHRUB_LAST_PX: f32 = 3.0;
+const SHRUB_HANDOVER_FROM: f32 = 0.4;
 fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec4<f32> {
     let s = (place + 0.5) / MATERIAL_STEP + 1.0;
     let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(floor(s), vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
@@ -3477,11 +3482,20 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // the dropped ones leave, `1 − (1 − c)^{1 − w}` — whole past the reach (`VD_CANOPY_TERM=0`: the header's z nought, none).
     @if(DETAIL_MAP)
     if fade.crowns[0].z > 0.5 && shade.canopy.x > 0.001 {
-        let dropped = smoothstep(fade.crowns[0].x, fade.crowns[0].y, length(in.world_position.xyz));
+        // ★ THE SHRUBS' OWN BAND (B321): a shrub texel (the code past the trees' groups) carries its shrubs' height in the trunk
+        // slot — their meshes thin over [`SHRUB_HANDOVER_FROM`, 1] of its three-pixel distance (`try_trees::shrub_keep`, the same
+        // curve) and the term draws what they leave; no crowns' pattern and no far ring (their crowns are no pattern's).
+        let shrub = shade.canopy.z > 4.5;
+        let trunk = select(shade.canopy.w, 0.0, shrub);
+        var dropped = smoothstep(fade.crowns[0].x, fade.crowns[0].y, length(in.world_position.xyz));
+        if shrub {
+            let d1 = SHRUB_PX_PER_H_OVER_D * shade.canopy.w / SHRUB_LAST_PX;
+            dropped = smoothstep(SHRUB_HANDOVER_FROM * d1, d1, length(in.world_position.xyz));
+        }
         // (The meshes' floor seen between them takes the seen floor's sky too: the handover's two sides agree.)
         if dropped <= 0.0 {
             let mu_e = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
-            shade.occlusion = shade.occlusion * seen_floor_sky(shade.canopy.xyz, shade.canopy.x, mu_e, shade.canopy.w);
+            shade.occlusion = shade.occlusion * seen_floor_sky(shade.canopy.xyz, shade.canopy.x, mu_e, trunk);
         }
         if dropped > 0.0 {
             let star_row = table.rows[2u * table.clock.w + 2u];
@@ -3496,7 +3510,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             let foot_cells = max(length(dp), length(dq)) * cells_m;
             let short_texels = min(length(dp), length(dq)) * cells_m / FAR_TEXEL_CELLS;
             let fc = far_cover_at(crown_table.head.xy + rel, foot_cells);
-            if fc.z > 0.5 && fade.crowns[0].w < 0.5 {
+            if fc.z > 0.5 && fade.crowns[0].w < 0.5 && !shrub {
                 let w = (1.0 - smoothstep(FAR_FADE_CELLS.x, FAR_FADE_CELLS.y, length(rel)))
                     * (1.0 - smoothstep(FAR_TEXTURE_TEXELS.x, FAR_TEXTURE_TEXELS.y, short_texels));
                 c_here = mix(c_here, fc.x, w);
@@ -3504,14 +3518,14 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             let cover = 1.0 - pow(1.0 - clamp(c_here, 0.0, 0.999), dropped);
             let term = canopy_term(vec3<f32>(cover, shade.canopy.y, shade.canopy.z), shade.canopy.x, shade.paint,
                                    shade.occlusion, shade.lit, shade.normal, radial, normalize(-in.world_position.xyz),
-                                   star_row, shade.canopy.w);
+                                   star_row, trunk);
             var t = term.all;
             // ★ THE LAW'S OWN CROWNS (T2f) inside the pattern's reach (the table's head z), fading to the mean over its
             // last 15 % and wherever a tile is not here yet (`VD_CROWN_PATTERN=0`: the mean alone).
             let d = length(in.world_position.xyz);
             let reach = crown_table.head.z;
             let near = 1.0 - smoothstep(0.85 * reach, reach, d);
-            if near > 0.0 && fade.crowns[0].w < 0.5 {
+            if near > 0.0 && fade.crowns[0].w < 0.5 && !shrub {
                 // ★ THE SEEN FLOOR'S SKY (the dark ring past the disc, MEASURED 2026-11-27 from 1 km: the mean 14 % under the
                 // pattern beside it — the pattern's floor in a gap took the whole sky as open ground; a floor seen through a
                 // hole in a 20 m canopy sees only that hole's cone of it): the joint gap over the seen one, the mean's own.

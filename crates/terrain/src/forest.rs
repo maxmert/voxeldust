@@ -76,6 +76,9 @@ pub enum Zone {
     /// (a body has no Earth realm; the middle of the four tropical rows' crowns: at D 50 cm and 30.2 m 10.7 m against the
     /// Neotropic's 9.7 and the Afrotropic's 10.9).
     Tropical,
+    /// ★ THE SHRUBS above the treeline (ruling B319): no stem allometry — each shrub's crown is its stand's
+    /// ([`shrub_stand`], LPJ-GUESS's largest crown area), never Jucker's.
+    Shrub,
 }
 
 impl Zone {
@@ -87,6 +90,8 @@ impl Zone {
             Zone::Temperate => (0.974, 0.748),
             Zone::Broadleaf => (0.694, 0.730),
             Zone::Tropical => (0.486, 0.802),
+            // (Never read: a shrub's crown is its stand's.)
+            Zone::Shrub => (1.430, 0.649),
         }
     }
 
@@ -107,7 +112,7 @@ impl Zone {
     #[must_use]
     pub fn demography(self) -> (f64, f64) {
         match self {
-            Zone::Boreal | Zone::Temperate | Zone::Broadleaf => {
+            Zone::Boreal | Zone::Temperate | Zone::Broadleaf | Zone::Shrub => {
                 (FRAVER_MORTALITY_YR, FRAVER_GROWTH_CM_YR)
             }
             Zone::Tropical => (
@@ -142,6 +147,12 @@ pub enum Species {
     TropicalEvergreen,
     /// ★ LPJ-GUESS's TrIBE, the tropical shade-INTOLERANT broad-leaved evergreen tree (the gaps' and the pioneers'; T4, B305).
     TropicalPioneer,
+    /// ★ THE EVERGREEN SHRUB above the treeline (ruling B319; LPJ-GUESS's arctic evergreen shrub types, Zhang et al. 2013 Table
+    /// S2): the drained ground's, drawn by the Mountain pack's dwarf pines (*Pinus mugo*'s krummholz).
+    DwarfPine,
+    /// ★ THE SUMMERGREEN SHRUB above the treeline (B319; LPJ-GUESS's arctic summergreen shrub types): the wet ground's, drawn by
+    /// the Meadow pack's grey willows.
+    Willow,
 }
 
 /// A species' laws (`europe.ins` 3.0, `forest_sources.md` §8.3, §9): its establishment limits — the coldest season's air °C
@@ -285,9 +296,29 @@ pub const SPECIES: [(Species, Limits); 7] = [
     ),
 ];
 
+/// ★ THE SHRUBS' LAWS (ruling B319; Zhang et al. 2013, ERL 8:034023, Tables S2a/b — LPJ-GUESS's arctic types after Wolf et al.
+/// 2008 and Miller & Smith 2012 [S]): the coldest month the shrubs survive (−32.5 °C), the low shrubs' least GDD5 to establish
+/// (100), the low shrubs' least floor light (1 000 kJ m⁻² d⁻¹ = 1.0 MJ; the tall ones' 2.0); the rest NOT READ at source and never
+/// read — the shrubs never enter the trees' mix ([`mix`] reads [`SPECIES`] alone): their stand is [`shrub_stand`]'s.
+pub const SHRUB_LIMITS: Limits = Limits {
+    tc_min: -32.5,
+    tc_max: f64::NAN,
+    tw_min: f64::NAN,
+    gdd5_min: 100.0,
+    drought: f64::NAN,
+    zone: Zone::Shrub,
+    est_max: f64::NAN,
+    alpha_r: f64::NAN,
+    parff_min_mj: 1.0,
+    longevity_yr: f64::NAN,
+};
+
 /// The laws of a species.
 #[must_use]
 pub fn limits(species: Species) -> Limits {
+    if matches!(species, Species::DwarfPine | Species::Willow) {
+        return SHRUB_LIMITS;
+    }
     SPECIES
         .iter()
         .find(|(s, _)| *s == species)
@@ -576,6 +607,66 @@ pub fn stand(
     })
 }
 
+/// ★ THE SHRUBS' POINT LEVEL (B319): the hashed points at the 1 m rung under their own salt — one candidate a square metre, the
+/// shrubs' crowns 1–4 m² (the trees' 2 m rung would cap their cover).
+pub const SHRUB_RUNG: u8 = 0;
+/// The shrubs' level byte in the points' hash (apart from the trees' and every fine level's).
+pub const SHRUB_LEVEL_ID: u8 = 0x82;
+
+/// ★ LPJ-GUESS's LARGEST CROWN AREAS of the arctic shrubs, m² (Zhang et al. 2013 Table S2 [S]): the tall shrubs' 4, the low ones' 1.
+pub const TALL_SHRUB_CROWN_M2: f64 = 4.0;
+pub const LOW_SHRUB_CROWN_M2: f64 = 1.0;
+/// LPJ-GUESS's tall summergreen shrub's least GDD5 to establish and least GDD0 to reproduce (Zhang et al. 2013 Table S2 [S]).
+pub const TALL_SHRUB_GDD5: f64 = 200.0;
+pub const TALL_SHRUB_GDD0: f64 = 600.0;
+
+/// ★ A SHRUB STAND above the treeline (ruling B319): `cover` the woody share the canopy law gives there (Walter's woody layer past
+/// the treeline), its shrubs `height_m` tall (the shrub law's, [`crate::substance::shrub::shrub_height_m`]), their crowns the
+/// largest area LPJ-GUESS lets the place's shrubs reach (tall where its climate passes [`TALL_SHRUB_GDD5`] and
+/// [`TALL_SHRUB_GDD0`], else low), `willow` the summergreen willows' share (the wet ground's, ruling B319 Q3). The crowns tile the
+/// cover as the trees' do (the Boolean union: `−ln(1 − c)` over a crown's area); every shrub a canopy shrub, none dead. `None`
+/// where the cover or the height is nought.
+#[must_use]
+pub fn shrub_stand(cover: Gf, height_m: Gf, climate: &PlantClimate, willow: Gf) -> Option<Stand> {
+    if cover <= Gf::ZERO || height_m <= Gf::ZERO {
+        return None;
+    }
+    let tall = climate.gdd5.to_f64() >= TALL_SHRUB_GDD5 && climate.gdd0.to_f64() >= TALL_SHRUB_GDD0;
+    let area = if tall {
+        TALL_SHRUB_CROWN_M2
+    } else {
+        LOW_SHRUB_CROWN_M2
+    };
+    let crown = Gf::from_f64(4.0 * area / std::f64::consts::PI).sqrt();
+    let c = cover.lesser(Gf::from_f64(1.0 - 1e-6));
+    let canopy_ha = -(Gf::ONE - c).ln() / Gf::from_f64(area) * Gf::from_i64(10_000);
+    let w = willow.greater(Gf::ZERO).lesser(Gf::ONE);
+    let mut mix = [(Species::DwarfPine, Gf::ZERO); MIX_MAX];
+    mix[0] = (Species::Willow, w);
+    mix[1] = (Species::DwarfPine, Gf::ONE - w);
+    Some(Stand {
+        species: if w.to_f64() >= 0.5 {
+            Species::Willow
+        } else {
+            Species::DwarfPine
+        },
+        zone: Zone::Shrub,
+        mix,
+        count: 2,
+        cover,
+        top_m: height_m,
+        outside: false,
+        top_stem_cm: Gf::ZERO,
+        crown_m: crown,
+        canopy_ha,
+        upper_stem_cm: Gf::ZERO,
+        stems_ha: canopy_ha,
+        basal_m2_ha: Gf::ZERO,
+        sdi: Gf::ZERO,
+        snags_ha: Gf::ZERO,
+    })
+}
+
 // ---- THE TREES' PLACES (T1a) ----------------------------------------------------------------------------------------------
 
 /// ★ THE TREES' POINT LEVEL: the hashed Matérn II points (`crate::fine::points`, B83) at the 2 m rung, under their own salt byte
@@ -747,7 +838,12 @@ pub fn tree_at(
         zone,
         height_m,
         stem_cm,
-        crown_m: crown_m(height_m, stem_cm, zone),
+        // (A shrub's crown is its stand's, B319.)
+        crown_m: if zone == Zone::Shrub {
+            stand.crown_m
+        } else {
+            crown_m(height_m, stem_cm, zone)
+        },
         dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
         turn: draw(c.priority, 5),
     })
@@ -1403,7 +1499,12 @@ fn layered_tree(
         zone,
         height_m,
         stem_cm,
-        crown_m: crown_m(height_m, stem_cm, zone),
+        // (A shrub's crown is its stand's, B319.)
+        crown_m: if zone == Zone::Shrub {
+            stand.crown_m
+        } else {
+            crown_m(height_m, stem_cm, zone)
+        },
         dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
         turn: draw(c.priority, 5),
     })
@@ -1435,6 +1536,8 @@ pub fn seed_shadow_sigma_m(species: Species, height_m: Gf) -> Gf {
         Species::TropicalEvergreen | Species::TropicalPioneer => {
             Gf::from_f64(VERTEBRATE_SHADOW_MEDIAN_M)
         }
+        // (The shrubs' winged and plumed seeds: the wind class — never read today, the shrubs placed unclumped.)
+        Species::DwarfPine | Species::Willow => Gf::from_f64(WIND_MEDIAN_PER_HEIGHT) * height_m,
     };
     median / Gf::from_f64((2.0 * std::f64::consts::LN_2).sqrt())
 }
@@ -1570,6 +1673,54 @@ pub fn growing_par_mj(plants: &crate::substance::CoverClimate, dir: [Gf; 3], row
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shrub_stand_tiles_its_cover() {
+        let climate = |gdd5: f64, gdd0: f64| PlantClimate {
+            tc_c: Gf::from_f64(-12.0),
+            tw_c: Gf::from_f64(10.0),
+            gdd0: Gf::from_f64(gdd0),
+            gdd5: Gf::from_f64(gdd5),
+            trees: false,
+        };
+        // Tall shrubs (GDD5 250, GDD0 900): 4 m² crowns, 2.26 m across; their Boolean union is the cover.
+        let tall = shrub_stand(
+            Gf::from_f64(0.4),
+            Gf::from_f64(1.2),
+            &climate(250.0, 900.0),
+            Gf::from_f64(0.25),
+        )
+        .expect("a stand");
+        assert!((tall.crown_m.to_f64() - (16.0 / std::f64::consts::PI).sqrt()).abs() < 1e-9);
+        let covered = 1.0 - (-tall.canopy_ha.to_f64() * TALL_SHRUB_CROWN_M2 / 10_000.0).exp();
+        assert!((covered - 0.4).abs() < 1e-9, "{covered}");
+        assert_eq!(
+            (tall.zone, tall.species, tall.stems_ha),
+            (Zone::Shrub, Species::DwarfPine, tall.canopy_ha)
+        );
+        assert_eq!(
+            tall.mix[..2]
+                .iter()
+                .map(|m| (m.0, m.1.to_f64()))
+                .collect::<Vec<_>>(),
+            vec![(Species::Willow, 0.25), (Species::DwarfPine, 0.75)]
+        );
+        // Low shrubs (GDD5 150): 1 m² crowns; the wet ground's willows the stand's kind.
+        let low = shrub_stand(
+            Gf::from_f64(0.4),
+            Gf::from_f64(0.5),
+            &climate(150.0, 900.0),
+            Gf::ONE,
+        )
+        .expect("a stand");
+        assert!((low.crown_m.to_f64() - (4.0 / std::f64::consts::PI).sqrt()).abs() < 1e-9);
+        assert_eq!(low.species, Species::Willow);
+        assert_eq!(limits(Species::Willow).zone, Zone::Shrub);
+        assert!(!Zone::Shrub.broad_leaved());
+        // No cover or no height, no stand.
+        assert!(shrub_stand(Gf::ZERO, Gf::ONE, &climate(250.0, 900.0), Gf::ZERO).is_none());
+        assert!(shrub_stand(Gf::ONE, Gf::ZERO, &climate(250.0, 900.0), Gf::ZERO).is_none());
+    }
 
     /// A growing season's daily PAR over the canopy, MJ m⁻² d⁻¹ (a mid-latitude summer's).
     const PAR: Gf = Gf::from_f64(8.0);

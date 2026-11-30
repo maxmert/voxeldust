@@ -5938,3 +5938,69 @@ the moved world (the probe), and the current world is read only with the cluster
 **Ruling** (the owner: **"Commit, then the shrubs (Recommended)"**): one local commit (B317, `examples/still_eye.rs`, this reading);
 NEXT the rest of Step 3's ground vegetation — the tundra and alpine shrubs and the dwarf pines at the treeline by law (CAVM, G3),
 then the herbs under trees once the light law's constant is chosen.
+
+## B319 — THE SHRUBS ABOVE THE TREELINE BY LAW (2026-11-30)
+
+**Context.** B318's next: the shrub law researched at source (`docs/investigation/2026-11-30/shrub_sources.md`: CAVM's subzones,
+Walker et al. 2005; BIOME4's tundra rule; LPJ-GUESS's arctic shrub types; Pinus mugo; Sturm's and Hadley & Smith's snow; NOT FOUND
+a shrub-cover law, a krummholz height law, a fitted snow-height law, a placement pattern) and designed
+(`shrubs_by_law_design.md`): WHERE by BIOME4's rule at each cell's own air (GDD0 ≥ 50, warmest month < 15 °C, snowpack ≥ 15 mm),
+WHICH FORM by its GDD0 classes (prostrate < 200, dwarf 200–500, shrub ≥ 500) and LPJ-GUESS's tall/low split; the Mountain pack's
+twelve dwarf pines imported (`nm/shrubs/glb1`, 0.85–2.6 m, the Asset Store EULA, the notices read). The home planet's tundra is
+alpine (the look stands at 4 800 and 5 507 m on tropical mountains).
+
+**Ruling** (four answers): Q1 THE CANOPY LAW CONTINUES (Walter's woody cover past the treeline, the woody plant a shrub: no line);
+Q2 CAVM'S HEIGHTS + THE SNOW BOUND (a named interim); Q3 WILLOWS ON WET GROUND, DWARF PINES ON THE DRAINED; Q4 THE SHRUBS UNDER 40 cm
+AS MESHES — "Find and buy small shrubs": searched and priced first, bought on the owner's word.
+
+## B320 — THE SHRUB LAW BUILT; WHERE THE SNOW BOUND APPLIES RESEARCHED FIRST (2026-11-30)
+
+**Context.** B319's law BUILT (uncommitted): `vd_terrain::substance::shrub` (BIOME4's tundra rule, its GDD0 forms; CAVM's heights by
+the summer warmth index; the snowpack by the seasons; the snow bound), `vd_terrain::forest` (`Species::DwarfPine`, `Species::Willow`,
+`Zone::Shrub`, `shrub_stand` — LPJ-GUESS's crown areas, the Boolean tiling; the shrubs' own 1 m point level), the client's ecotone
+(the woody share past the years a tree stands; each node's alpine belt sought up its relief; each point's share, height and kind by
+its own air and water) and the trees' tiles' shrub pass. MEASURED (`VD_DEBUG_SHRUB`): THE HOME PLANET DRAWS ALMOST NO SHRUB — its
+tropical alpine plateau (~4 800 m, seasons +0.6 to +7 °C) holds no winter snowpack, so BIOME4 names the cushion-forb tundra (no
+shrub, by its rule); where snow lies it is thin (58–102 mm of water) under mild winters (coldest season −0.5 to −1 °C), and the snow
+bound caps every shrub at 0.10–0.17 m (the conifer look stands' belts: GDD0 2 260–2 470, SWI 74–81).
+
+**Ruling** (the owner: **"Research where the bound applies (Recommended)"**): find at source when shoots above the snow die (winter
+desiccation, frost below hardiness, wind; a climatic threshold) and bound only there; research the TROPICAL ALPINE (páramo) shrub belt
+BIOME4 leaves out; bench, then renders.
+
+## B321 — WHERE THE SNOW BOUND APPLIES; THE PÁRAMO'S SHRUBS; THE FAR BAND NEXT (2026-11-30)
+
+**Context.** B320's research (`shrub_sources.md` §6): the bound's sites are long, cold, windy winters (frost drought, blowing ice;
+Hadley & Smith 1986, Wooldridge et al. 1996, Scott et al. 1993, Delapierre et al. 2024), no temperature threshold published; the
+snowpack's water 25–29 % of its depth (Scott); tropical treelines hold no snow season, gentle winds, the cold at the ground; BIOME4
+has no tropical alpine class; the páramo's zonation by the mean annual air (Morales et al. 2007 via Hofstede et al. 2014).
+
+**Rulings** (the owner: "Frozen-season test (Recommended)"; "Yes, the páramo zonation (Recommended)"): THE SNOW BOUND ONLY WHERE A
+SEASON FREEZES (and BIOME4's snowpack lies), its depth at Scott's measured 27 % (`substance::shrub::SNOW_WATER_SHARE`); WHERE NONE
+FREEZES THE PÁRAMO'S ZONATION (`PARAMO_TOPS`: 0.05 / 0.30 / 1.0 / 2.0 m at 0 / 3 / 6 / 9 °C of mean annual air, linear between, to
+the treeline's 2 m with the trees' share; a NAMED Andean calibration), under BIOME4's warmest-month bound (`shrubs_of`). BUILT: the
+home planet's 4 800 m plateau (4.6–4.9 °C) stands páramo willows 0.67–0.73 m (its run-on water passes its demand); the shrubs join
+the ground's canopy share (no line where their meshes end). FOUND: from 300 m the crowns' pattern band draws the willows' see-through
+crowns (opaque share 0.11–0.29) far thinner than their law cover — brown near, dark far; the frame on foot 43 → 74 ms.
+
+**Ruling** (the owner: "Fix the far band, keep the law's cover (Recommended)"): the crowns' pattern and the far term carry the shrubs
+at their law cover consistently (their crowns by their own opacity); the cover stays the canopy law's (B319 Q1); the cost measured;
+renders again.
+
+## B322 — THE SHRUBS' OWN BAND; ADOPTED (2026-11-30)
+
+**Context.** B321's far band FIXED: THE SHRUBS' OWN BAND — each shrub's mesh thinned by its own draw from 0.4 of its three-pixel
+distance to it (`try_trees::shrub_keep`), the ground's canopy term drawing the cover the dropped ones leave over the same band (a
+shrub texel: the canopy word's code 5 and its shrubs' height in the trunk slot, `vd_client::ecotone::SHRUB_CODE`;
+`ladder_fade.wesl`'s shrub band, a test holding the curve one), in THE SHRUBS' OWN CROWN KIND (`crowns.txt`'s seventh, `shrub`,
+folded from the willows' bake: opaque share 0.19 from above to 0.40 at 80°); the shrubs out of the crowns' rasters, the far ring and
+the far tiles (each job states whether its tile is within the meshes' reach). The willows' library: `nm/trees/glb6` = glb5 + the
+Meadow pack's four grey willows (their leaves at the broad-leaf law colour; their FBX's stray scale animation removed; crowns,
+impostors and switches baked). MEASURED (the 4 800 m plateau): from 300 m one even shrubland, no band, no discs; on foot no line; the
+frame 37.5 ms on foot (74 before the band, 43 without shrubs), 31.5 ms from 300 m; the tiles' plants 7.5 M → 0.72 M.
+
+**Ruling** (the owner: **"Adopt, commit, then the fold (Recommended)"**): glb6 the trees' default library, the shrubs on by default;
+one local commit; NEXT the shrubs' measured fold (the meshes' tone matched into the ground, as the grass's B314) and their far
+patchiness. REGISTERED: the small shrubs (< 0.4 m: the dwarf and prostrate forms) wait for the owner's Megascans download (Dwarf
+Birch, Bilberry); the páramo cover is the canopy law's (B319 Q1) where its sources say scattered; the shrubs unclumped and unswayed
+by their own law (the trees' sway applies).

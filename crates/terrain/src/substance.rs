@@ -49,6 +49,7 @@ use crate::strata::{DEFAULT_PROVINCE, Province, Stratum};
 
 pub mod ecotone;
 pub mod floor;
+pub mod shrub;
 
 // ---- THE LAWS' CONSTANTS ----------------------------------------------------------------------------------------------
 
