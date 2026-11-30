@@ -6004,3 +6004,16 @@ one local commit; NEXT the shrubs' measured fold (the meshes' tone matched into 
 patchiness. REGISTERED: the small shrubs (< 0.4 m: the dwarf and prostrate forms) wait for the owner's Megascans download (Dwarf
 Birch, Bilberry); the páramo cover is the canopy law's (B319 Q1) where its sources say scattered; the shrubs unclumped and unswayed
 by their own law (the trees' sway applies).
+
+## B323 — THE SHRUBS' FOLD MEASURED IN THE GAME; THE HERBS UNDER THE TREES NEXT (2026-11-30)
+
+**Context.** B322 committed (`a63f3819`). THE SHRUBS' FOLD (as the grass's B314): the plateau's nine poses (`poses_grass5.txt`,
+1772–1780, round the ground stand) captured with the shrubs' meshes and with the ground's term alone (`VD_SHRUB_TERM_ONLY=1`: the
+crowns' head's z two, no shrub meshes, the term whole at every distance); `measure_fold2.py` (the shrubs whole nearer than 60 m): the
+meshes over the term 1.93–2.41 straight down, 0.46–0.99 at grazing views (the term half as bright from above and too green at a
+graze) — the ratio by the sun's side and view zenith in `glb6/shrub_fold.txt`, read into the crowns' table's tail
+(`try_trees::SHRUB_FOLD_BASE`) and multiplying the shrub term (`ladder_fade.wesl`). A library without the shrubs' kind takes the
+broad-leaf mean's rows (the trees' term never waits on it). The renders: on foot the green horizon band gone; from 300 m olive-brown.
+
+**Ruling** (the owner: **"Commit, then herbs under trees (Recommended)"**): one local commit; NEXT the forest floor's herbs and grass by
+the light the crowns pass (the researched compensation law, `grass_sources.md` §7; its constant chosen with the owner first).

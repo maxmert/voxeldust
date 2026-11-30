@@ -1273,6 +1273,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     named Andean calibration); the shrubs in the ground's canopy share.
     ★ B322 (2026-11-30, "Adopt, commit, then the fold"): THE SHRUBS' OWN BAND (meshes thinned to their 3 px, the ground's term the
     rest in their own crown kind; out of the rasters and far tiles); glb6 the default library; one local commit; NEXT their fold.
+    ★ B323 (2026-11-30, "Commit, then herbs under trees"): THE SHRUBS' FOLD MEASURED IN THE GAME (meshes over the term 1.9–2.4 from
+    above, 0.5–1.0 at a graze; `glb6/shrub_fold.txt` on the shrub term); one local commit; NEXT the herbs under the trees.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -93,7 +93,9 @@ struct LadderFade {
 }
 
 // The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`).
-const CROWN_VEC4S: u32 = 141u;
+const CROWN_VEC4S: u32 = 151u;
+// ★ Where the shrubs' fold begins in the crowns' table (`try_trees::SHRUB_FOLD_BASE`).
+const SHRUB_FOLD_BASE: u32 = 141u;
 // The grass term's table's `vec4`s (`try_grass::GRASS_VEC4S`).
 const GRASS_VEC4S: u32 = 152u;
 // Where the fold measured in the game begins in the table (`try_grass::FOLD_BASE`).
@@ -3491,6 +3493,10 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         if shrub {
             let d1 = SHRUB_PX_PER_H_OVER_D * shade.canopy.w / SHRUB_LAST_PX;
             dropped = smoothstep(SHRUB_HANDOVER_FROM * d1, d1, length(in.world_position.xyz));
+            // (The bench's `VD_SHRUB_TERM_ONLY=1`, the head's z two: the term whole at every distance.)
+            if fade.crowns[0].z > 1.5 {
+                dropped = 1.0;
+            }
         }
         // (The meshes' floor seen between them takes the seen floor's sky too: the handover's two sides agree.)
         if dropped <= 0.0 {
@@ -3520,6 +3526,25 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                                    shade.occlusion, shade.lit, shade.normal, radial, normalize(-in.world_position.xyz),
                                    star_row, trunk);
             var t = term.all;
+            // ★ THE SHRUBS' FOLD MEASURED IN THE GAME (B322's next, as the grass's B314): the shrubs' meshes' drawn colour over
+            // the term's at the view's zenith and the sun's side — the far shrubs the near meshes' own tone as the game draws them.
+            if shrub && star_row.w > 0.5 {
+                let to_eye = normalize(-in.world_position.xyz);
+                let mu_e = clamp(dot(radial, to_eye), 0.02, 1.0);
+                let s = normalize(star_row.xyz);
+                var w_behind = 0.5;
+                let vh = to_eye - radial * mu_e;
+                let sh = s - radial * dot(radial, s);
+                if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
+                    w_behind = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
+                }
+                let gz = crown_grid(degrees(acos(mu_e)));
+                let iz = u32(gz.x);
+                let f0 = mix(fade.crowns[SHRUB_FOLD_BASE + 5u + iz], fade.crowns[SHRUB_FOLD_BASE + iz], w_behind);
+                let f1 = mix(fade.crowns[SHRUB_FOLD_BASE + 5u + min(iz + 1u, 4u)],
+                             fade.crowns[SHRUB_FOLD_BASE + min(iz + 1u, 4u)], w_behind);
+                t.paint = t.paint * mix(f0.rgb, f1.rgb, gz.y);
+            }
             // ★ THE LAW'S OWN CROWNS (T2f) inside the pattern's reach (the table's head z), fading to the mean over its
             // last 15 % and wherever a tile is not here yet (`VD_CROWN_PATTERN=0`: the mean alone).
             let d = length(in.world_position.xyz);

@@ -81,7 +81,11 @@ fn clear_m() -> f64 {
 /// ★ THE CROWNS' TABLE's size in `vec4`s (T2b–T2f, the forest design §10): a header, then each kind — broad-leaf, needle-leaf
 /// (the term's mean), then the species groups fir, pine, beech, oak (the law's own crowns, [`crown_group`]) — and view zenith
 /// ([`CROWN_ZENITHS`]) four.
-pub(crate) const CROWN_VEC4S: usize = 1 + CROWN_KINDS.len() * 5 * 4;
+pub(crate) const CROWN_VEC4S: usize = SHRUB_FOLD_BASE + 2 * 5;
+/// ★ Where the shrubs' fold begins in the crowns' table (B322's next: `shrub_fold.txt` beside the meshes — the shrubs' meshes'
+/// drawn colour over the ground's shrub term's, MEASURED in the game, by the sun's side (behind the eye, then facing it) and the
+/// view zenith's grid point; one where none is measured).
+pub(crate) const SHRUB_FOLD_BASE: usize = 1 + CROWN_KINDS.len() * 5 * 4;
 /// The crowns' table's kinds, in its order.
 const CROWN_KINDS: [&str; 7] = ["broad", "needle", "fir", "pine", "beech", "oak", "shrub"];
 /// The bake's view and sun zeniths, degrees (`crown_bake.py`).
@@ -116,6 +120,12 @@ fn isolated_share(canopy: f64) -> f64 {
 }
 
 /// Whether a tree is drawn as itself out to the pattern's reach: its own draw under its stand's share standing alone.
+/// The bench's `VD_SHRUB_TERM_ONLY=1` (B322): the shrubs by the ground's term alone (no meshes), read once.
+pub(crate) fn shrub_term_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_SHRUB_TERM_ONLY").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// ★ Whether a kind is a shrub (B319): its own band, no pattern's crown.
 pub(crate) fn is_shrub(species: forest::Species) -> bool {
     matches!(
@@ -208,16 +218,61 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
             w[base + 3] = bevy::prelude::Vec4::new(v[12], v[13], v[14], 0.0);
             held += 1;
         }
+        // ★ THE SHRUBS' FOLD (B322's next): `fold <behind|facing> <zenith> r g b`, one where a reading is missing.
+        for side in 0..2 {
+            for v in 0..CROWN_ZENITHS.len() {
+                w[SHRUB_FOLD_BASE + side * CROWN_ZENITHS.len() + v] =
+                    bevy::prelude::Vec4::new(1.0, 1.0, 1.0, 0.0);
+            }
+        }
+        for line in std::fs::read_to_string(format!("{dir}/shrub_fold.txt"))
+            .unwrap_or_default()
+            .lines()
+        {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f.len() < 6 || f[0] != "fold" {
+                continue;
+            }
+            let side = match f[1] {
+                "behind" => 0,
+                "facing" => 1,
+                _ => continue,
+            };
+            let Some(v) = f[2]
+                .parse::<u32>()
+                .ok()
+                .and_then(|t| CROWN_ZENITHS.iter().position(|&z| z == t))
+            else {
+                continue;
+            };
+            let num = |t: &str| t.parse::<f32>().unwrap_or(1.0);
+            w[SHRUB_FOLD_BASE + side * CROWN_ZENITHS.len() + v] =
+                bevy::prelude::Vec4::new(num(f[3]), num(f[4]), num(f[5]), 1.0);
+        }
+        // (A library without the shrubs' kind, B322: their rows the broad-leaf mean's — the trees' term never waits on it.)
+        let shrub = CROWN_KINDS.len() - 1;
+        let shrub_rows = (0..CROWN_ZENITHS.len())
+            .all(|v| w[1 + (shrub * CROWN_ZENITHS.len() + v) * 4] != bevy::prelude::Vec4::ZERO);
+        if !shrub_rows {
+            for v in 0..CROWN_ZENITHS.len() {
+                for r in 0..4 {
+                    w[1 + (shrub * CROWN_ZENITHS.len() + v) * 4 + r] = w[1 + v * 4 + r];
+                }
+            }
+        }
+        let held = held + if shrub_rows { 0 } else { CROWN_ZENITHS.len() };
         // (`VD_CANOPY_TERM=0`: no term, a run's control.)
         let off = std::env::var("VD_CANOPY_TERM").is_ok_and(|v| v.trim() == "0");
         if held == CROWN_KINDS.len() * CROWN_ZENITHS.len() && !off {
             let reach = reach_m();
             // (w: one where the law's own crowns are not read, `VD_CROWN_PATTERN=0`, the term's mean alone.)
             let mean_only = std::env::var("VD_CROWN_PATTERN").is_ok_and(|v| v.trim() == "0");
+            // (z: one, the term on; ★ two under the bench's `VD_SHRUB_TERM_ONLY=1` — no shrub meshes, the shrubs drawn by the
+            // term whole at every distance: its tone against the meshes', a measurement, B322.)
             w[0] = bevy::prelude::Vec4::new(
                 (HANDOVER_FROM * reach) as f32,
                 reach as f32,
-                1.0,
+                if shrub_term_only() { 2.0 } else { 1.0 },
                 f32::from(u8::from(mean_only)),
             );
         }
@@ -837,7 +892,7 @@ pub(crate) fn rect_trees(
     // shrub tundra stands — on the shrubs' own points (one candidate a metre), each node's alpine-belt stand re-tiled at the
     // point's own shrub share; each placed shrub's height the shrub law's at its own air and its kind its own ground's (the
     // willows on the wet). Unclumped (no placing law for shrubs found at source).
-    if with_shrubs && canopy && field.borrow().is_some() {
+    if with_shrubs && !shrub_term_only() && canopy && field.borrow().is_some() {
         trees.extend(rect_shrubs(
             (body, &lattice, radius, n0),
             &field,
@@ -2697,6 +2752,7 @@ mod tests {
         assert_eq!(read("SHRUB_LAST_PX"), LEAST_TREE_PX);
         assert_eq!(read("SHRUB_HANDOVER_FROM"), HANDOVER_FROM);
         assert_eq!(read("CROWN_VEC4S") as usize, CROWN_VEC4S);
+        assert_eq!(read("SHRUB_FOLD_BASE") as usize, SHRUB_FOLD_BASE);
         // The shrub kind sits where the canopy word's shrub code names it (the shader reads kind `1 + code`).
         assert_eq!(
             CROWN_KINDS.iter().position(|k| *k == "shrub"),

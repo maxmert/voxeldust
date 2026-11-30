@@ -5831,4 +5831,7 @@ demand), the trees' tiles' shrub pass (near tiles in reach only), THE SHRUBS' OW
 the shrub crown kind; no raster), glb6 the trees' library. The home planet's 4 800 m plateau: páramo willows 0.67–0.73 m; on foot
 37.5 ms. NEXT: the shrubs' fold; their patchiness. REGISTERED: the small shrubs' meshes (the owner's Megascans download); the
 páramo cover the canopy law's; no shrub placing pattern at source.
+B323 (2026-11-30): THE SHRUBS' FOLD — measured on the plateau (nine poses, meshes against `VD_SHRUB_TERM_ONLY=1`): 1.93–2.41 from above,
+0.46–0.99 at grazing views; `glb6/shrub_fold.txt` into the crowns' table's tail, multiplying the shrub term. NEXT: the herbs under the
+trees (the light law's constant first).
 
