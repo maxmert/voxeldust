@@ -6017,3 +6017,52 @@ broad-leaf mean's rows (the trees' term never waits on it). The renders: on foot
 
 **Ruling** (the owner: **"Commit, then herbs under trees (Recommended)"**): one local commit; NEXT the forest floor's herbs and grass by
 the light the crowns pass (the researched compensation law, `grass_sources.md` §7; its constant chosen with the owner first).
+
+## B324 — THE HERBS UNDER THE TREES: BOTH CONSTANTS BENCHED; GRASS CLUMPS AND THE FOREST PACK'S FERNS (2026-11-30)
+
+**Context.** The researched form (`docs/investigation/2026-11-29/grass_sources.md` §7): the floor's herbs take what the crowns leave
+of the place's light limit, `L_h = max(0, (L − f)/(1 − f))` (trees and herbs absorb at most `L` together, no line, a kink where the
+crowns' transmittance reaches `T_c`), the drawn herb share `smoothmin_K(W_h, L_h)` with Walter's topsoil water. One constant open:
+the light `T_c` where the herbs give out.
+
+**Ruling** (the owner: **"Bench both at a forest edge (Recommended)"**; **"Grass clumps + Forest pack ferns (Recommended)"**):
+(1) BOTH CONSTANTS RENDERED at a forest edge — Cai's own optimality (`T_c = 1 − L`, the place's own season) and LPJ-GUESS's daily
+floor-light threshold (`parff_min` 1.0 MJ PAR m⁻² d⁻¹ over the day's PAR) — with Lieffers & Stadt's and Ellenberg's numbers as
+readings; the owner chooses from the pictures. (2) The grass clumps continue under the crowns at the light law's share; the owner's
+Forest pack's ferns (imported one by one, the licence read) for the forest herbs.
+
+## B325 — LPJ-GUESS's FLOOR LIGHT FOR THE HERBS UNDER THE CROWNS; THE FERNS AS THE SHADE GUILD (2026-11-30)
+
+**Context.** B324's bench (`docs/investigation/2026-11-29/grass_sources.md` §7, `docs/investigation/2026-11-30/herb_guilds.md`):
+- THE LAW (`vd_terrain::substance::ecotone::herb_floor`): the herbs' share of the whole floor, under the crowns and between them,
+  `smoothmin₁₀(W_h, max(0, 1 − T_c/T))` with `T = 1 − f` under the woody layer's green `f` (the trees', and past the treeline the
+  shrubs' where their law stands them) and `W_h = (W − f)/(1 − f)` (Walter's split); the litter `c·(1 − h)`.
+- THE TWO CONSTANTS: Cai's own `T_c = 1 − L` (0.15–0.19 at the edge's conifers, 0.32 in a short boreal season) and LPJ-GUESS 4.0's
+  grass `parff_min` as photons, 4.6 mol m⁻² d⁻¹ — the threshold weighted by each season's own light (`lpj_floor_light`:
+  `Σ min(PPFD_s, need) / Σ PPFD_s`; the first, unweighted mean let one dim season dominate and was corrected), 0.094–0.106 there.
+- THE SHADE GUILD (no published grass/fern split; our own form on the compensation law, the research's Law A with its point 3,
+  `grass_of_herbs`): the grass takes the floor's light first, to its own Ellenberg-L6 limit 20 % (*Avenella flexuosa*,
+  *Calamagrostis arundinacea*; ForClim's `0.1·L − 0.4`, a NAMED Central-European calibration); the ferns the rest of the herb layer.
+  The Forest pack's four ferns (0.27–0.50 m, the Asset Store EULA; the Unity Companion License covers only the pack's wind shaders)
+  at the measured leaf colour (B302), `nm/grass/glb4` = glb2 + their rows tagged `fern`.
+- THE RENDERS on foot (beech stand, conifer edge; today / Cai / LPJ-GUESS): today bare litter; Cai ferns in the shade, open litter
+  between; LPJ-GUESS a fuller floor of ferns and grass. At the edge's 30–36 % light the herbs cover ~0.5 (Cai) and 0.68–0.74
+  (LPJ-GUESS) of the floor; from 25–30 m over the crowns no change.
+
+**Ruling** (the owner: **"The last one 3d column is way more believable, let's go for it"**): LPJ-GUESS's floor light THE DEFAULT
+(`vd_client::ecotone::herb_light`; `VD_HERB_LIGHT=cai` the bench's other constant, `VD_HERB_LIGHT=off` today's control); the ferns
+drawn as the herb layer's shade guild with the grass clumps (still the grass design's bench switch, `VD_GRASS`). REGISTERED: the ferns'
+own heights (no fern height law), their water need (Ellenberg F 6–7: no published map to a soil-water share), ferns at a few per cent
+in open wet land, the ferns in the far ground's grass term, the ferns on the grass's seasons; the cost re-measured.
+
+## B326 — THE GRASS AND THE FERNS DRAWN BY DEFAULT; COMMIT; THE ROCKS BY LAW NEXT (2026-11-30)
+
+**Context.** B325 built: LPJ-GUESS's floor light the default — the default's picture the bench column's (2.45 levels mean apart, two
+runs of one setting 2.13), 12.5 levels from today's; THE COST at the conifer edge with the grass drawn, unpaced on the GPU clock,
+two captures each: 126.3 ms against 114.9 ms (+11.4 ms; the depth prepass carries the edge's whole cost, ~114 ms). The grass clumps
+(and so the ferns) were still the grass design's bench switch (`VD_GRASS`): the window's default view drew no grass meshes.
+
+**Ruling** (the owner: **"Commit, then rocks by law (Recommended)"**; **"Default on (Recommended)"**): (1) THE GRASS AND THE FERNS
+DRAWN BY DEFAULT (`try_grass::grass_dir`: `nm/grass/glb4` beside the ground library, as the trees' glb6; `VD_GRASS=off` a run's
+control); (2) one local commit; (3) NEXT STEP 3's ROCKS — boulders, scree and talus placed by law on the ground (where the soil law
+leaves rock, under cliffs, in channels): the sources researched first, then a bench with on-foot renders.

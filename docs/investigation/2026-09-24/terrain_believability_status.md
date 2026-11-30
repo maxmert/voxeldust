@@ -5835,3 +5835,12 @@ B323 (2026-11-30): THE SHRUBS' FOLD — measured on the plateau (nine poses, mes
 0.46–0.99 at grazing views; `glb6/shrub_fold.txt` into the crowns' table's tail, multiplying the shrub term. NEXT: the herbs under the
 trees (the light law's constant first).
 
+B324–B325 (2026-11-30): THE HERBS UNDER THE TREES — `vd_terrain::substance::ecotone::{herb_floor, lpj_floor_light, grass_of_herbs}`
+(the floor's herbs by the light the woody layer passes; LPJ-GUESS's 4.6 mol a day weighted by the seasons' light; the grass to
+Ellenberg L6's 20 %, the ferns the rest), the client's ecotone (each point's herbs and grass under its trees' or shrubs' green; the
+texel's floor the herbs whole, the litter `c·(1 − h)`), the grass pass's shade guild (`fern` rows; `nm/grass/glb4`). LPJ-GUESS's the
+default (`VD_HERB_LIGHT=off|cai`). On foot at the edge 30–36 % light: herbs 0.68–0.74 of the floor. REGISTERED: the ferns' heights,
+water and far term; the grass clumps still a bench switch (`VD_GRASS`).
+B326 (2026-11-30): THE GRASS AND THE FERNS DRAWN BY DEFAULT (`nm/grass/glb4` beside the ground library; `VD_GRASS=off`); the herbs'
+cost at the conifer edge +11.4 ms GPU (126.3 against 114.9 ms). NEXT: Step 3's rocks by law (sources first).
+

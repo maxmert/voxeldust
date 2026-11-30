@@ -1692,7 +1692,10 @@ mod tests {
         )
         .expect("a stand");
         assert!((tall.crown_m.to_f64() - (16.0 / std::f64::consts::PI).sqrt()).abs() < 1e-9);
-        let covered = 1.0 - (-tall.canopy_ha.to_f64() * TALL_SHRUB_CROWN_M2 / 10_000.0).exp();
+        let covered = 1.0
+            - (Gf::from_f64(-tall.canopy_ha.to_f64() * TALL_SHRUB_CROWN_M2 / 10_000.0))
+                .exp()
+                .to_f64();
         assert!((covered - 0.4).abs() < 1e-9, "{covered}");
         assert_eq!(
             (tall.zone, tall.species, tall.stems_ha),

@@ -282,6 +282,29 @@ pub fn canopy_on() -> bool {
     })
 }
 
+/// ★ THE FLOOR LIGHT WHERE THE HERBS GIVE OUT (B324, the owner: "Bench both at a forest edge"): Cai's own optimality at the
+/// place (`T_c = 1 − L`) or LPJ-GUESS's daily floor-light minimum ([`eco::lpj_floor_light`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HerbLight {
+    Cai,
+    Lpj,
+}
+
+/// ★ THE HERBS UNDER THE CROWNS BY THE LIGHT THEY PASS — LPJ-GUESS's FLOOR LIGHT THE DEFAULT (B325, the owner on the forest
+/// edge's renders: "The last one … is way more believable, let's go for it"): read once; `VD_HERB_LIGHT=cai` the bench's other
+/// constant, `VD_HERB_LIGHT=off` a run's control (today's before B325: no herb under the crowns).
+#[must_use]
+pub fn herb_light() -> Option<HerbLight> {
+    static ON: OnceLock<Option<HerbLight>> = OnceLock::new();
+    *ON.get_or_init(
+        || match std::env::var("VD_HERB_LIGHT").as_deref().map(str::trim) {
+            Ok("cai") => Some(HerbLight::Cai),
+            Ok("off") => None,
+            _ => Some(HerbLight::Lpj),
+        },
+    )
+}
+
 /// ★ WHETHER THE TREES AND THE GROUND STAND BY THE CANOPY'S WATER LAW ([`canopy_on`]).
 #[must_use]
 pub fn draws_canopy() -> bool {
@@ -905,21 +928,35 @@ impl Field<'_> {
     /// upslope cell's runoff by the game's Turc–Pike law), Cai's green share under that water times the share of the years its
     /// air lets a tree stand; the nodes' shares blended. `None` where no fine ground is held.
     pub fn canopy_at(&mut self, face: Face, at: (f64, f64), nodes: &[(f64, u32)]) -> Option<f64> {
-        self.canopy_parts(face, at, nodes).map(|(c, _)| c)
+        self.canopy_parts(face, at, nodes).map(|(c, _, _, _)| c)
     }
 
     /// ★ THE OPEN GROUND'S PLANTS AT A POINT (the grass design §3.1, `docs/investigation/2026-11-29/grass_by_law_design.md`):
     /// `(cu, cv)` of `face` in rung-0 cells, its nodes `nodes` with their weights — the trees' canopy `c`, the open ground's green
     /// between the crowns `g` (both on the place's dry share) and each life form's share of the open plants (the nodes' own open
-    /// forms by their weights), as [`Field::texel`] draws them: the form `f` covers `(1 − c)·g·share[f]` of the ground. `None`
-    /// where no fine ground or node answers.
+    /// forms by their weights), as [`Field::texel`] draws them: the form `f` covers `(1 − c)·g·share[f]` of the ground — and
+    /// ★ the shade herbs' (the ferns') fraction of that sward (B324's split under the bench's [`herb_light`]; nought without
+    /// it). `None` where no fine ground or node answers.
     pub fn open_at(
         &mut self,
         face: Face,
         at: (f64, f64),
         nodes: &[(f64, u32)],
-    ) -> Option<(f64, f64, [f64; LIFE_FORMS])> {
-        let (c, g) = self.canopy_parts(face, at, nodes)?;
+    ) -> Option<(f64, f64, [f64; LIFE_FORMS], f64)> {
+        let (c, g, herbs, grass) = self.canopy_parts(face, at, nodes)?;
+        // ★ The shade herbs' fraction of the herb layer (B324's split, the ferns'): nought without the bench's light law.
+        let ferns = if herbs > 1.0e-6 {
+            ((herbs - grass) / herbs).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // (★ B324: under the bench's light law the herbs stand on the whole floor at their own share — no ground is the
+        // crowns' alone.)
+        let (c, g) = if herb_light().is_some() {
+            (0.0, herbs)
+        } else {
+            (c, g)
+        };
         let mut shares = [0.0; LIFE_FORMS];
         let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
         for &(w, n) in nodes {
@@ -927,7 +964,7 @@ impl Field<'_> {
                 shares[f] += w / total;
             }
         }
-        Some((c, g, shares))
+        Some((c, g, shares, ferns))
     }
 
     /// ★ THE GRASS'S GREEN SEASONS AT A POINT (B315): `(cu, cv)` of `face` in rung-0 cells, its nodes with their weights — each
@@ -1003,12 +1040,12 @@ impl Field<'_> {
         face: Face,
         (cu, cv): (f64, f64),
         nodes: &[(f64, u32)],
-    ) -> Option<(f64, f64)> {
+    ) -> Option<(f64, f64, f64, f64)> {
         let (z, upslope, cap, dry) = self.point_ground(face, (cu, cv), nodes)?;
         let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
         let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
         let lapse = self.laws.air.lapse_k_m.to_f64();
-        let (mut trees, mut open, mut weight) = (0.0, 0.0, 0.0);
+        let (mut trees, mut open, mut herbs, mut grass, mut weight) = (0.0, 0.0, 0.0, 0.0, 0.0);
         for &(w, n) in nodes {
             if w <= 0.0 {
                 continue;
@@ -1018,12 +1055,38 @@ impl Field<'_> {
             };
             let t = sea_air - lapse * z;
             let water = point_water(&input, upslope);
-            let (c_t, g_open, _, _) = self.walter(n, &input, t, (w1, water));
+            let (c_t, g_open, woody, _) = self.walter(n, &input, t, (w1, water));
             trees += w * c_t;
             open += w * g_open;
+            // ★ The herbs' floor (B324): under the woody layer — the trees, and past the treeline the shrubs where their law
+            // stands them (the woody share whole) — by the light it passes; without the bench's law the open green between the
+            // crowns (today's: no herb under them).
+            // ★ …and the grass's part of them by its own floor light (B324's split): the shade herbs (the ferns) the rest.
+            let (h, gr) = match herb_light() {
+                Some(law) => {
+                    let shade = if self.shrub_law(n, &input, t).is_some() {
+                        woody
+                    } else {
+                        c_t
+                    };
+                    let h = self.herb(n, &input, t, water, shade, law);
+                    let gr = eco::grass_of_herbs(Gf::from_f64(h), Gf::from_f64(shade)).to_f64();
+                    (h, gr)
+                }
+                None => (g_open, g_open),
+            };
+            herbs += w * h;
+            grass += w * gr;
             weight += w;
         }
-        (weight > 0.0).then(|| (dry * trees / weight, dry * open / weight))
+        (weight > 0.0).then(|| {
+            (
+                dry * trees / weight,
+                dry * open / weight,
+                dry * herbs / weight,
+                dry * grass / weight,
+            )
+        })
     }
 
     /// A node's input (kept) and its datum air, K.
@@ -1291,6 +1354,58 @@ impl Field<'_> {
     /// deep share over the node's root zone, the trees' share — returns the trees' canopy (times the years its air allows a
     /// tree), the open ground's green between the crowns, ★ the woody share before the years' (B319: past the treeline the
     /// shrubs' — the canopy law continues) and the share of the years the air lets a tree stand.
+    /// Cai's green with its two limits at a node's place, at the air `t_k` under `water` mm a year (`(G, W, L)`,
+    /// [`eco::green_parts_at`]) — kept by the bucket (0.25 K, 5 % of the water in its logarithm), the law at its centre.
+    fn green_parts(&mut self, node: u32, input: &NodeIn, t_k: f64, water: f64) -> (Gf, Gf, Gf) {
+        let (tq, wq) = (
+            (t_k * 4.0).round() as i64,
+            (water.max(1.0).ln() * 20.0).round() as i64,
+        );
+        let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp());
+        if let Some(v) = self.greens.get(&(node, tq, wq)) {
+            return *v;
+        }
+        let g = Gf::from_f64;
+        let height = self.laws.air.height_of_k(input.place.sea_air_k, g(t_k));
+        let v = eco::green_parts_at(&self.laws.cover, &input.place, g(t_k), g(water), height);
+        self.greens.insert((node, tq, wq), v);
+        v
+    }
+
+    /// ★ THE HERBS' SHARE OF THE FLOOR at a node's place (B324, [`eco::herb_floor`]): under its woody layer's green `shade`
+    /// (the trees' and the shrubs' past them), at the air `t_k` under `water`, by the light the woody layer passes — the herbs
+    /// give out at the floor light `T_c` of the bench's [`herb_light`] (Cai's `1 − L`, or LPJ-GUESS's daily minimum).
+    fn herb(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        t_k: f64,
+        water: f64,
+        shade: f64,
+        law: HerbLight,
+    ) -> f64 {
+        let (_, wl, ll) = self.green_parts(node, input, t_k, water);
+        let t_c = match law {
+            HerbLight::Cai => Gf::ONE - ll,
+            HerbLight::Lpj => eco::lpj_floor_light(&input.place, Gf::from_f64(t_k)),
+        };
+        let h = eco::herb_floor(wl, Gf::from_f64(shade.clamp(0.0, 0.999)), t_c).to_f64();
+        // (A bench's reading, `VD_DEBUG_HERB`: the first points' both constants, the shade and the herbs.)
+        if std::env::var("VD_DEBUG_HERB").is_ok() {
+            static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
+                eprintln!(
+                    "HERB node {node} t_k {t_k:.2} cai_tc {:.3} lpj_tc {:.3} water {:.3} shade {shade:.3} herbs {h:.3} grass {:.3}",
+                    1.0 - ll.to_f64(),
+                    eco::lpj_floor_light(&input.place, Gf::from_f64(t_k)).to_f64(),
+                    wl.to_f64().min(9.99),
+                    eco::grass_of_herbs(Gf::from_f64(h), Gf::from_f64(shade)).to_f64()
+                );
+            }
+        }
+        h
+    }
+
     fn walter(
         &mut self,
         node: u32,
@@ -1305,20 +1420,10 @@ impl Field<'_> {
             (t_k * 4.0).round() as i64,
             (water.max(1.0).ln() * 20.0).round() as i64,
         );
+        let (green, wl, ll) = self.green_parts(node, input, t_k, water);
         let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp());
         let w1q = (w1 / 2.0).round() as i64;
         let w1 = w1q as f64 * 2.0;
-        let gkey = (node, tq, wq);
-        let (green, wl, ll) = match self.greens.get(&gkey) {
-            Some(v) => *v,
-            None => {
-                let height = self.laws.air.height_of_k(input.place.sea_air_k, g(t_k));
-                let v =
-                    eco::green_parts_at(&self.laws.cover, &input.place, g(t_k), g(water), height);
-                self.greens.insert(gkey, v);
-                v
-            }
-        };
         let cold = self.cold_share(node, &input.place, t_k);
         let s_r = self.root_zone(node, input, t_k);
         let key = (node, w1q, wq, tq);
@@ -1932,7 +2037,7 @@ impl<'a> Field<'a> {
         if canopy_on() && !self.canopy_inner {
             let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
             let k = 4;
-            let (mut c, mut g_open, mut held) = (0.0, 0.0, 0usize);
+            let (mut c, mut g_open, mut herbs, mut held) = (0.0, 0.0, 0.0, 0usize);
             // ★ THE SHRUBS IN THE GROUND'S CANOPY (B321: past their meshes the crowns' pattern and the far term read the woody
             // share, so the shrubs above the treeline are the ground's canopy as the trees are — no line where their meshes end).
             let (mut shrubs, mut wet, mut shrub_h) = (0.0, 0usize, 0.0);
@@ -1940,9 +2045,10 @@ impl<'a> Field<'a> {
                 for a in 0..k {
                     let pu = cu + span * ((a as f64 + 0.5) / k as f64 - 0.5);
                     let pv = cv + span * ((b as f64 + 0.5) / k as f64 - 0.5);
-                    if let Some((x, o)) = self.canopy_parts(face, (pu, pv), &nd) {
+                    if let Some((x, o, hb, _)) = self.canopy_parts(face, (pu, pv), &nd) {
                         c += x;
                         g_open += o;
+                        herbs += hb;
                         held += 1;
                         if let Some((sh, w, h)) = self.shrub_at(face, (pu, pv), &nd) {
                             shrubs += sh;
@@ -1955,7 +2061,8 @@ impl<'a> Field<'a> {
             if held == 0 {
                 return None;
             }
-            let (c_trees, g_open) = (c / held as f64, g_open / held as f64);
+            let (c_trees, g_open, herbs) =
+                (c / held as f64, g_open / held as f64, herbs / held as f64);
             let c_shrubs = shrubs / held as f64;
             let c = (c_trees + c_shrubs).min(0.999);
             let stand = nodes.iter().find_map(|&(_, n, _)| self.water_stand(n));
@@ -1982,13 +2089,21 @@ impl<'a> Field<'a> {
             // ground its grass) at the open green between the crowns — no years'-spread table (B297's cost).
             let mut forms = [0.0; KINDS];
             let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
+            // ★ THE HERBS UNDER THE CROWNS (B324, the bench's [`herb_light`]): the herbs on the whole floor at their light law's
+            // share, the litter under the crowns where they leave it; without it today's — the open green between the crowns,
+            // the litter the crowns' whole cover.
+            let (sward, litter, sward_green) = if herb_light().is_some() {
+                (herbs, c * (1.0 - herbs), herbs)
+            } else {
+                ((1.0 - c) * g_open, c, g_open)
+            };
             for &(w, n, _) in nodes {
                 if let Some(f) = self.open_form(n) {
-                    forms[f] += w / total * (1.0 - c) * g_open;
+                    forms[f] += w / total * sward;
                 }
             }
-            forms[LIFE_FORMS] = if broad { c } else { 0.0 };
-            forms[LIFE_FORMS + 1] = if broad { 0.0 } else { c };
+            forms[LIFE_FORMS] = if broad { litter } else { 0.0 };
+            forms[LIFE_FORMS + 1] = if broad { 0.0 } else { litter };
             forms[LIFE_FORMS + 2] = 0.0;
             // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
             // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
@@ -2003,7 +2118,7 @@ impl<'a> Field<'a> {
                     stand.map_or(0.0, |s| f64::from(species_group(s.species)) + 1.0);
                 forms[TRUNK_SPACE] = stand.map_or(0.0, |s| trunk_space(&s));
             }
-            forms[OPEN_GREEN] = g_open;
+            forms[OPEN_GREEN] = sward_green;
             forms[GRASS_SEASONS] = self
                 .grass_seasons(face, (cu, cv), &nd)
                 .map_or(0.0, f64::from);

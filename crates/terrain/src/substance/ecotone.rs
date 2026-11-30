@@ -814,6 +814,72 @@ pub fn green_parts_at(
     )
 }
 
+/// ★ THE HERBS UNDER THE CROWNS BY THE LIGHT THE CROWNS PASS (B324; `docs/investigation/2026-11-29/grass_sources.md` §7: the
+/// light-compensation form, Monsi & Saeki 1953 — the lowest leaves stand where their light reaches compensation): the floor's
+/// herbs take what the trees leave of the light they can use. With the trees' green share `trees` (their absorbed share, `f`)
+/// the floor receives `T = 1 − f`; the herbs give out where it falls to `t_c`, so their light limit as a share of the floor is
+/// `L_h = max(0, 1 − T_c/T)`; their water limit `W_h = (W − f)/(1 − f)` (Walter's split: the water's green less the trees'
+/// share, B294); the drawn herb share of the whole floor — under the crowns and between them — `smoothmin_K(W_h, L_h)` (Cai's
+/// `K`). With Cai's own constant (`t_c = 1 − L`) the trees and the herbs absorb at most `L` together, `f + (1 − f)·L_h = L`: a
+/// canopy at its light limit leaves no herbs, and no line forms (a kink where `T` reaches `t_c`).
+#[must_use]
+pub fn herb_floor(water: Gf, trees: Gf, t_c: Gf) -> Gf {
+    let open = (Gf::ONE - trees).greater(Gf::from_f64(1.0e-3));
+    let w_h = ((water - trees) / open).greater(Gf::ZERO);
+    let l_h = (Gf::ONE - t_c / open).greater(Gf::ZERO);
+    let (lo, hi) = if w_h < l_h { (w_h, l_h) } else { (l_h, w_h) };
+    let k = Gf::from_f64(super::CAI_SMOOTH);
+    (lo - (Gf::ONE + (k * (lo - hi)).exp()).ln() / k)
+        .greater(Gf::ZERO)
+        .lesser(Gf::ONE)
+}
+
+/// ★ THE GRASS'S OWN FLOOR LIGHT (B324's split; `docs/investigation/2026-11-30/herb_guilds.md` §0–§2): Ellenberg's light value
+/// of the light-demanding forest-floor grasses the clumps stand for — L6, *Avenella flexuosa* and *Calamagrostis arundinacea*
+/// (Ellenberg & Leuschner 2010) — read as its own lower bound of relative light, "rarely < 20 %" (ForClim's `0.1·L − 0.4` for
+/// L ≥ 5, Bugmann 1994): a NAMED Central-European calibration (summer relative light under full leaf).
+pub const GRASS_FLOOR_LIGHT: f64 = 0.20;
+
+/// ★ THE HERB LAYER'S TWO GUILDS (B324; our own form on Monsi & Saeki's compensation, `herb_guilds.md` Law A with its point 3):
+/// the light-demanding GRASS takes the floor's light first, down to its own [`GRASS_FLOOR_LIGHT`]; the SHADE HERBS (the ferns,
+/// Ellenberg L3–4) the rest of the herb layer `herbs` ([`herb_floor`]) down to its limit. Under the woody layer's green `shade`
+/// the floor light is `T = 1 − shade`; the grass's share of the floor `min(herbs, max(0, 1 − T_g/T))` — where water limits the
+/// herb layer the grass takes it first — and the shade herbs' `herbs` less it. Returns the grass's share.
+#[must_use]
+pub fn grass_of_herbs(herbs: Gf, shade: Gf) -> Gf {
+    let light = (Gf::ONE - shade).greater(Gf::from_f64(1.0e-3));
+    (Gf::ONE - Gf::from_f64(GRASS_FLOOR_LIGHT) / light)
+        .greater(Gf::ZERO)
+        .lesser(herbs.greater(Gf::ZERO))
+}
+
+/// ★ LPJ-GUESS's GRASS FLOOR-LIGHT MINIMUM (4.0 cohort mode, `canexch.cpp`: `fpar_min = min(parff_min/PAR_day, 1)`; `global.ins`
+/// v4.0's grass `parff_min` 1.0 × 10⁶ J PAR m⁻² d⁻¹, no calibration body stated) as photons through LPJ-GUESS's own factor
+/// (`CQ` 4.6 × 10⁻⁶ mol J⁻¹): 4.6 mol m⁻² of PAR quanta a day of 86 400 s — a flux, so it reads the same on every body.
+pub const LPJ_GRASS_PARFF_MIN_J: f64 = 1.0e6;
+pub const LPJ_CQ_MOL_J: f64 = 4.6e-6;
+pub const LPJ_DAY_S: f64 = 86_400.0;
+
+/// ★ THE FLOOR LIGHT WHERE THE HERBS GIVE OUT by LPJ-GUESS's daily minimum (B324's second constant): LPJ-GUESS takes each day's
+/// `fpar_min = min(1, need/PAR)` off THAT DAY's light, so over the growing seasons (the air over 0 °C, as Cai's light sum) the
+/// herbs' year gives out where the light they would lose equals the light they get — the light-weighted mean,
+/// `Σ min(PPFD_s, need) / Σ PPFD_s` (a dim season weighs by its own light, never as a whole season); the need
+/// [`LPJ_GRASS_PARFF_MIN_J`]'s photon flux, each season's the sunlight's ([`PPFD_MOL_J`]); one where no season grows.
+#[must_use]
+pub fn lpj_floor_light(place: &Place, t_k: Gf) -> Gf {
+    let need = Gf::from_f64(LPJ_GRASS_PARFF_MIN_J * LPJ_CQ_MOL_J / LPJ_DAY_S);
+    let zero_c = Gf::from_f64(273.15);
+    let (mut lost, mut sum) = (Gf::ZERO, Gf::ZERO);
+    for (a, w) in place.anomaly_k.iter().zip(&place.sun_w_m2) {
+        if t_k + *a > zero_c {
+            let flux = Gf::from_f64(PPFD_MOL_J) * *w;
+            lost += flux.lesser(need);
+            sum += flux;
+        }
+    }
+    if sum <= Gf::ZERO { Gf::ONE } else { lost / sum }
+}
+
 /// ★ THE GRASSES' ROOTING DEPTH, a NAMED Earth calibration (Jackson et al. 1996: the temperate grassland's profile
 /// `Y = 1 − β^d`, β 0.952, holds 95 % of its roots in the top 0.61 m): the topsoil of Walter's two layers (B294).
 pub const GRASS_ROOT_M: f64 = 0.61;
@@ -1340,6 +1406,65 @@ pub fn expected(eval: &dyn Fn(Gf, Gf) -> Option<Point>, quad: &Quadrature) -> (S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_herbs_take_the_light_the_crowns_leave() {
+        let g = Gf::from_f64;
+        // Cai's own constant: trees and herbs absorb at most L together; a canopy at its light limit leaves no herbs.
+        let (l, f) = (0.83, 0.5);
+        let h = herb_floor(g(1.0e6), g(f), g(1.0 - l)).to_f64();
+        assert!((h - (l - f) / (1.0 - f)).abs() < 1e-6, "{h}");
+        assert!((f + (1.0 - f) * h - l).abs() < 1e-6);
+        assert_eq!(herb_floor(g(1.0e6), g(0.9), g(1.0 - l)), Gf::ZERO);
+        // The water limit binds where it is the lower; the smooth minimum sits under both.
+        let dry = herb_floor(g(0.6), g(0.2), g(0.1)).to_f64();
+        assert!(dry < 0.5 + 1e-9 && dry > 0.4, "{dry}");
+        // No crowns: the herbs' light limit is the open land's.
+        assert!((herb_floor(g(1.0e6), Gf::ZERO, g(0.1)).to_f64() - 0.9).abs() < 1e-6);
+        // LPJ-GUESS's minimum: 4.6 mol a day — 26.1 W/m² of shortwave at Zhu's photon factor; a season at 200 W/m² needs 0.13
+        // of it, a frozen season does not count, a dim one weighs by its own light.
+        let place = |sun: Vec<Gf>, anomaly: Vec<Gf>| Place {
+            sea_air_k: g(288.0),
+            anomaly_k: anomaly,
+            sun_w_m2: sun,
+            rh: g(0.5),
+            rain_share: vec![g(0.5); 2],
+            pet_share: vec![g(0.5); 2],
+            a1_k: g(10.0),
+        };
+        let need = LPJ_GRASS_PARFF_MIN_J * LPJ_CQ_MOL_J / LPJ_DAY_S / PPFD_MOL_J;
+        let warm = lpj_floor_light(
+            &place(vec![g(200.0), g(100.0)], vec![g(5.0), g(-30.0)]),
+            g(288.0),
+        );
+        assert!(
+            (warm.to_f64() - need / 200.0).abs() < 1e-9,
+            "{}",
+            warm.to_f64()
+        );
+        let dim = lpj_floor_light(&place(vec![g(10.0), g(200.0)], vec![Gf::ZERO; 2]), g(288.0));
+        assert!(
+            (dim.to_f64() - (10.0 + need) / 210.0).abs() < 1e-9,
+            "{}",
+            dim.to_f64()
+        );
+        assert_eq!(
+            lpj_floor_light(&place(vec![g(200.0); 2], vec![Gf::ZERO; 2]), g(250.0)),
+            Gf::ONE
+        );
+    }
+
+    #[test]
+    fn the_grass_takes_the_light_first_and_the_ferns_the_shade() {
+        let g = Gf::from_f64;
+        // Full light: the grass to its own limit, the ferns the rest of the herb layer; water-limited, the grass takes it all.
+        assert!((grass_of_herbs(g(0.85), Gf::ZERO).to_f64() - 0.80).abs() < 1e-9);
+        assert!((grass_of_herbs(g(0.40), Gf::ZERO).to_f64() - 0.40).abs() < 1e-9);
+        // Under crowns passing 30 %: the grass a third of the floor; under 15 % none — the herb layer all ferns.
+        assert!((grass_of_herbs(g(0.6), g(0.7)).to_f64() - 1.0 / 3.0).abs() < 1e-9);
+        assert_eq!(grass_of_herbs(g(0.2), g(0.85)), Gf::ZERO);
+        assert_eq!(grass_of_herbs(Gf::ZERO, Gf::ZERO), Gf::ZERO);
+    }
+
     #[test]
     fn walters_layers_give_the_trees_what_passes_the_grass() {
         // Rain in the cool season over a thin topsoil: water passes below it and the trees take a share; the same rain over

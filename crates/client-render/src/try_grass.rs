@@ -1,6 +1,9 @@
 //! ★ THE GRASS BY LAW — G0's BENCH (the grass design, `docs/investigation/2026-11-29/grass_by_law_design.md`; ruling B310):
 //! the owner's Meadow and Mountain grasses placed round the eye by the open ground's own law and drawn by the trees' batched
-//! pass (one pipeline, the same light, shadows and wind). Behind `VD_GRASS=<library folder>` — a bench's switch, nothing default.
+//! pass (one pipeline, the same light, shadows and wind). ★ Drawn by default from `nm/grass/glb4` beside the ground library (B326);
+//! `VD_GRASS=<library folder>` another library, `VD_GRASS=off` a run's control.
+//! ★ The herb layer's shade guild (B324–B325): the library's `fern` rows (`nm/grass/glb4`: the Forest pack's ferns) drawn on the
+//! ferns' share of the sward (`vd_terrain::substance::ecotone::grass_of_herbs`), at their own heights.
 //!
 //! - WHERE and HOW MUCH (§3.1–3.2): each 16 m tile's open ground read from the ecotone field at a 4 m lattice
 //!   ([`vd_client::ecotone::Field::open_at`]: the trees' canopy `c`, the open ground's green `g`, the open forms' shares); the
@@ -29,13 +32,21 @@ use crate::try_trees::{Variant, load, make_parts, tile_sig};
 /// The switch: the grass library's folder (glTFs, their KTX2 textures and `grass.txt`).
 const GRASS_ENV: &str = "VD_GRASS";
 
-/// The grass library's folder, `None` with the switch off.
+/// The grass library's folder, `None` with the switch off (or no ground library to stand beside).
 pub(crate) fn grass_dir() -> Option<&'static str> {
     static DIR: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
-        std::env::var(GRASS_ENV)
-            .ok()
-            .map(|d| d.trim().to_owned())
-            .filter(|d| !d.is_empty() && d != "off")
+        match std::env::var(GRASS_ENV).ok().as_deref().map(str::trim) {
+            Some("off" | "") => None,
+            Some(dir) => Some(dir.to_owned()),
+            // ★ THE GRASS AND THE FERNS DRAWN BY DEFAULT (B326, the owner: "Default on"): glb4 beside the ground library, as the
+            // trees' glb6 (`try_trees::trees_dir`); `VD_GRASS=off` a run's control.
+            None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/grass/glb4");
+                dir.join("grass.txt")
+                    .is_file()
+                    .then(|| dir.to_string_lossy().into_owned())
+            }),
+        }
     });
     DIR.as_deref()
 }
@@ -357,15 +368,18 @@ fn term_only() -> bool {
     std::env::var("VD_GRASS_TERM_ONLY").is_ok_and(|v| v.trim() == "1")
 }
 
-/// One variant of the library: its own height, its one-sided leaf area (`grass.txt`) and its foot's reach, metres.
+/// One variant of the library: its own height, its one-sided leaf area (`grass.txt`) and its foot's reach, metres — ★ and
+/// whether it is a SHADE HERB (a fern, B324: the table's sixth word `fern`), drawn only for the herb layer's shade guild.
 #[derive(Clone, Copy, Debug)]
 struct Info {
     height_m: f64,
     leaf_m2: f64,
     reach_m: f64,
+    fern: bool,
 }
 
-/// The library's table (`grass.txt`: a line a variant — name, height m, nadir cover m², reach m, leaf area m²).
+/// The library's table (`grass.txt`: a line a variant — name, height m, nadir cover m², reach m, leaf area m², and `fern` for a
+/// shade herb).
 fn table(dir: &str) -> std::collections::BTreeMap<String, Info> {
     std::fs::read_to_string(format!("{dir}/grass.txt"))
         .unwrap_or_default()
@@ -377,6 +391,7 @@ fn table(dir: &str) -> std::collections::BTreeMap<String, Info> {
                 height_m: num(1)?,
                 reach_m: num(3)?,
                 leaf_m2: num(4)?,
+                fern: w.get(5) == Some(&"fern"),
             };
             let name = (*w.first()?).to_owned();
             (info.height_m > 0.0 && info.leaf_m2 > 0.0).then_some((name, info))
@@ -384,9 +399,10 @@ fn table(dir: &str) -> std::collections::BTreeMap<String, Info> {
         .collect()
 }
 
-/// The variants eligible for a law height `h`: own heights within one octave round it (√2 either side), else the nearest.
+/// The grass variants eligible for a law height `h`: own heights within one octave round it (√2 either side), else the nearest
+/// (the shade herbs never).
 fn eligible(infos: &[Info], h: f64) -> Vec<usize> {
-    let rowed = || (0..infos.len()).filter(|&k| infos[k].leaf_m2.is_finite());
+    let rowed = || (0..infos.len()).filter(|&k| infos[k].leaf_m2.is_finite() && !infos[k].fern);
     let near: Vec<usize> = rowed()
         .filter(|&k| (infos[k].height_m / h).ln().abs() <= std::f64::consts::LN_2 / 2.0)
         .collect();
@@ -486,7 +502,7 @@ fn tile_clumps(
     };
     // The open ground on the tile's lattice: the sward's cover share and its green.
     let m = (TILE_CELLS / LATTICE_CELLS + 1) as usize;
-    let mut sward = vec![(0.0f64, 0.0f64); m * m];
+    let mut sward = vec![(0.0f64, 0.0f64, 0.0f64); m * m];
     let mut green = vec![u16::MAX; m * m];
     for b in 0..m {
         for a in 0..m {
@@ -499,13 +515,14 @@ fn tile_clumps(
                     .iter()
                     .map(|&(n, w)| (w.to_f64(), n))
                     .collect();
-            let (c, g, shares) = field.open_at(face_id, (cu, cv), &nodes)?;
+            let (c, g, shares, ferns) = field.open_at(face_id, (cu, cv), &nodes)?;
             green[b * m + a] = field
                 .grass_seasons(face_id, (cu, cv), &nodes)
                 .map_or(u16::MAX, |x| x as u16);
             sward[b * m + a] = (
                 ((1.0 - c) * shares[LifeForm::Grass as usize]).clamp(0.0, 1.0),
                 g.clamp(0.0, 0.999),
+                ferns,
             );
         }
     }
@@ -517,34 +534,34 @@ fn tile_clumps(
         );
         let (tx, ty) = (fx - ax as f64, fy - ay as f64);
         let at = |a: usize, b: usize| sward[b * m + a];
-        let lerp =
-            |p: (f64, f64), q: (f64, f64), t: f64| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+        let lerp = |p: (f64, f64, f64), q: (f64, f64, f64), t: f64| {
+            (
+                p.0 + (q.0 - p.0) * t,
+                p.1 + (q.1 - p.1) * t,
+                p.2 + (q.2 - p.2) * t,
+            )
+        };
         lerp(
             lerp(at(ax, ay), at(ax + 1, ay), tx),
             lerp(at(ax, ay + 1), at(ax + 1, ay + 1), tx),
             ty,
         )
     };
+    // ★ The shade herbs' variants (B324: the table's `fern` rows).
+    let shade_herbs: Vec<usize> = (0..infos.len())
+        .filter(|&k| infos[k].fern && infos[k].leaf_m2.is_finite())
+        .collect();
     let mut out = Vec::new();
     let mut complete = true;
     let eye_r = eye.length();
     for j in 0..TILE_CELLS {
         for i in 0..TILE_CELLS {
-            let (share, g) = read(f64::from(i) + 0.5, f64::from(j) + 0.5);
+            let (share, g, ferns) = read(f64::from(i) + 0.5, f64::from(j) + 0.5);
             if share <= 1.0e-3 || g <= 1.0e-3 {
                 continue;
             }
             let lai = lai_of(g);
             let h = jules_height_m(lai);
-            let pick = eligible(infos, h);
-            if pick.is_empty() {
-                continue;
-            }
-            let mean_leaf = pick
-                .iter()
-                .map(|&k| infos[k].leaf_m2 * (h / infos[k].height_m).powi(2))
-                .sum::<f64>()
-                / pick.len() as f64;
             let (cu, cv) = (f64::from(i0 + i), f64::from(j0 + j));
             let corners = [dir_at(cu, cv), dir_at(cu + 1.0, cv), dir_at(cu, cv + 1.0)];
             let area = ((corners[1] - corners[0]) * radius)
@@ -555,49 +572,80 @@ fn tile_clumps(
                 (i0 + i) as u32 as u64,
                 (j0 + j) as u32 as u64,
             ];
-            let n = poisson(
-                area * share * lai / mean_leaf.max(1.0e-6),
-                unit(mix([words[0], words[1], words[2], 0])),
-            );
-            for k in 1..=n {
-                let r = |s: u64| unit(mix([words[0], words[1], words[2], u64::from(k) * 8 + s]));
-                let up = dir_at(cu + r(1), cv + r(2));
-                // ★ THE RANK CUT: a clump whose keep cannot pass its rank within the margin's travel is not stored.
-                let rank = r(5);
-                if rank >= grass_keep(((up * eye_r - eye).length() - RANK_MARGIN_M).max(0.0), h) {
-                    complete = false;
-                    continue;
-                }
-                let Some(ground) =
-                    vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)
-                else {
-                    continue;
+            // ★ THE HERB LAYER'S TWO GUILDS (B324's split): the grass at the law's height on its share of the sward, the shade
+            // herbs (the ferns) at their own heights (a NAMED interim: no fern height law) on the rest — each its own draws (the
+            // grass's exactly today's where no fern stands).
+            for fern in [false, true] {
+                let (kind_share, pick) = if fern {
+                    (share * ferns, shade_herbs.clone())
+                } else {
+                    (share * (1.0 - ferns), eligible(infos, h))
                 };
-                match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
-                    Some(dry) if dry < 0.5 => continue,
-                    Some(_) => {}
-                    None if ground <= sea => continue,
-                    None => {}
+                if kind_share <= 1.0e-4 || pick.is_empty() {
+                    continue;
                 }
-                let v = pick[((r(3) * pick.len() as f64) as usize).min(pick.len() - 1)];
-                let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
-                let north = up.cross(east);
-                let angle = r(4) * std::f64::consts::TAU;
-                let x = east * angle.cos() + north * angle.sin();
-                out.push(Clump {
-                    pos: up * ground,
-                    turn: DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up))),
-                    variant: v as u16,
-                    scale: (h / infos[v].height_m) as f32,
-                    keep: rank as f32,
-                    height_m: h as f32,
-                    dither: r(6) as f32,
-                    seasons: {
-                        let near =
-                            |x: f64| ((x / f64::from(LATTICE_CELLS)).round() as usize).min(m - 1);
-                        green[near(f64::from(j) + r(2)) * m + near(f64::from(i) + r(1))]
-                    },
-                });
+                let size = |v: usize| if fern { infos[v].height_m } else { h };
+                let mean_leaf = pick
+                    .iter()
+                    .map(|&k| infos[k].leaf_m2 * (size(k) / infos[k].height_m).powi(2))
+                    .sum::<f64>()
+                    / pick.len() as f64;
+                let salt = u64::from(fern) << 40;
+                let n = poisson(
+                    area * kind_share * lai / mean_leaf.max(1.0e-6),
+                    unit(mix([words[0], words[1], words[2], salt])),
+                );
+                for k in 1..=n {
+                    let r = |s: u64| {
+                        unit(mix([
+                            words[0],
+                            words[1],
+                            words[2],
+                            salt + u64::from(k) * 8 + s,
+                        ]))
+                    };
+                    let up = dir_at(cu + r(1), cv + r(2));
+                    let v = pick[((r(3) * pick.len() as f64) as usize).min(pick.len() - 1)];
+                    let hv = size(v);
+                    // ★ THE RANK CUT: a clump whose keep cannot pass its rank within the margin's travel is not stored.
+                    let rank = r(5);
+                    if rank
+                        >= grass_keep(((up * eye_r - eye).length() - RANK_MARGIN_M).max(0.0), hv)
+                    {
+                        complete = false;
+                        continue;
+                    }
+                    let Some(ground) =
+                        vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)
+                    else {
+                        continue;
+                    };
+                    match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
+                        Some(dry) if dry < 0.5 => continue,
+                        Some(_) => {}
+                        None if ground <= sea => continue,
+                        None => {}
+                    }
+                    let east = DVec3::Z.cross(up).try_normalize().unwrap_or(DVec3::X);
+                    let north = up.cross(east);
+                    let angle = r(4) * std::f64::consts::TAU;
+                    let x = east * angle.cos() + north * angle.sin();
+                    out.push(Clump {
+                        pos: up * ground,
+                        turn: DQuat::from_mat3(&DMat3::from_cols(x, up, x.cross(up))),
+                        variant: v as u16,
+                        scale: (hv / infos[v].height_m) as f32,
+                        keep: rank as f32,
+                        height_m: hv as f32,
+                        dither: r(6) as f32,
+                        seasons: {
+                            let near = |x: f64| {
+                                ((x / f64::from(LATTICE_CELLS)).round() as usize).min(m - 1)
+                            };
+                            green[near(f64::from(j) + r(2)) * m + near(f64::from(i) + r(1))]
+                        },
+                    });
+                }
             }
         }
     }
@@ -800,6 +848,7 @@ pub(crate) fn place_grass(
                     height_m: v.height_m.unwrap_or(1.0),
                     leaf_m2: f64::INFINITY,
                     reach_m: 1.0,
+                    fern: false,
                 })
             })
             .collect();
@@ -1342,11 +1391,20 @@ mod tests {
                 height_m: 0.3,
                 leaf_m2: 0.1,
                 reach_m: 0.3,
+                fern: false,
             },
             Info {
                 height_m: 1.5,
                 leaf_m2: 0.3,
                 reach_m: 0.5,
+                fern: false,
+            },
+            // ★ A shade herb of the grass's own height is never the grass's pick (B324).
+            Info {
+                height_m: 0.35,
+                leaf_m2: 0.2,
+                reach_m: 0.4,
+                fern: true,
             },
         ];
         assert_eq!(eligible(&infos, 0.35), vec![0]);

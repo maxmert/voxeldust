@@ -1275,6 +1275,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     rest in their own crown kind; out of the rasters and far tiles); glb6 the default library; one local commit; NEXT their fold.
     ★ B323 (2026-11-30, "Commit, then herbs under trees"): THE SHRUBS' FOLD MEASURED IN THE GAME (meshes over the term 1.9–2.4 from
     above, 0.5–1.0 at a graze; `glb6/shrub_fold.txt` on the shrub term); one local commit; NEXT the herbs under the trees.
+    ★ B324 (2026-11-30, "Bench both at a forest edge" / "Grass clumps + Forest pack ferns"): the herbs under the crowns by the light
+    they pass (`herb_floor`: the floor's herbs to their `T_c`, the litter where they leave it), Cai's and LPJ-GUESS's constants rendered.
+    ★ B325 (2026-11-30, "The last one … is way more believable, let's go for it"): LPJ-GUESS's FLOOR LIGHT THE DEFAULT (4.6 mol of
+    photons a day, weighted by each season's light; `VD_HERB_LIGHT=off|cai`); THE FERNS THE SHADE GUILD (the grass to Ellenberg L6's
+    20 %, the ferns the rest; `nm/grass/glb4`).
+    ★ B326 (2026-11-30, "Commit, then rocks by law" / "Default on"): THE GRASS AND THE FERNS DRAWN BY DEFAULT (glb4 beside the ground
+    library; `VD_GRASS=off`); one local commit; NEXT STEP 3's ROCKS by law (boulders, scree, talus; sources first, then a bench).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
