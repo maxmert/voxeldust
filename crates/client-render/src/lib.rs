@@ -1223,6 +1223,7 @@ pub mod terrain;
 mod tree_pass;
 mod try_assets;
 mod try_grass;
+mod try_rocks;
 mod try_trees;
 
 struct StarSkyShaderPlugin;
@@ -1905,6 +1906,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
                         try_assets::place_mountains,
                         try_trees::place_trees,
                         try_grass::place_grass,
+                        try_rocks::place_rocks,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )
@@ -3830,6 +3832,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
                         try_assets::place_mountains,
                         try_trees::place_trees,
                         try_grass::place_grass,
+                        try_rocks::place_rocks,
                         terrain::read_season,
                         clouds::publish_cloud_frame,
                     )

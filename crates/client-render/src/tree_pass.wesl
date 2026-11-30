@@ -291,6 +291,30 @@ const GRASS_LEAF_TRANSMITTANCE: vec3<f32> = vec3<f32>(1.10, 1.09, 0.0);
 // GDS480 and the meadow's dry grass NPV CA01-TACA-1 over Lawn_Grass GDS91, each folded as the law colours).
 const GRASS_DRY_OVER_GREEN: vec3<f32> = vec3<f32>(3.8108, 1.9082, 2.4357);
 
+// ★ THE ROCKS' BAND (`try_rocks::rock_keep`, B327; the same numbers, a test holds them equal): a clast `D` metres across is
+// `ROCK_PX_PER_D_OVER_D·D/d` pixels; kept with the chance `1 − smoothstep(d₀, d₁)`, d₁ its 3 px distance (B298's objects),
+// d₀ = `ROCK_BAND_FROM`·d₁ (the trees' handover share), by its fixed rank; its level by `ROCK_LEVEL_PX` (a NAMED INTERIM).
+const ROCK_PX_PER_D_OVER_D: f32 = 869.1;
+const ROCK_LAST_PX: f32 = 3.0;
+const ROCK_BAND_FROM: f32 = 0.4;
+const ROCK_LEVEL_PX: f32 = 24.0;
+
+@if(ROCKS)
+fn rock_drawn(d: f32, stretch: vec4<f32>, size: f32) -> bool {
+    let level = floor(stretch.w * 0.5);
+    let rank = stretch.w - 2.0 * level;
+    let d1 = ROCK_PX_PER_D_OVER_D * size / ROCK_LAST_PX;
+    let keep = 1.0 - smoothstep(ROCK_BAND_FROM * d1, d1, d);
+    if rank >= keep {
+        return false;
+    }
+    if level >= 2.0 {
+        return true;
+    }
+    let switch_d = ROCK_PX_PER_D_OVER_D * size / ROCK_LEVEL_PX * (1.0 + 0.2 * (fract(stretch.y) - 0.5));
+    return (level < 0.5) == (d < switch_d);
+}
+
 @if(GRASS)
 fn grass_drawn(d: f32, stretch: vec4<f32>, h: f32) -> bool {
     let level = floor(stretch.w * 0.5);
@@ -326,6 +350,19 @@ fn grass_green_at(bits: u32, place: f32, n: f32) -> f32 {
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
     out.green = 1.0;
+    @if(ROCKS)
+    {
+        let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
+        if !rock_drawn(length(foot), v.stretch, v.sway.z) {
+            out.clip = vec4<f32>(0.0);
+            out.world_position = vec4<f32>(0.0);
+            out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+            out.uv = vec2<f32>(0.0);
+            out.world_tangent = vec4<f32>(0.0);
+            out.previous_clip = vec3<f32>(0.0, 0.0, 1.0);
+            return out;
+        }
+    }
     @if(GRASS)
     {
         let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);

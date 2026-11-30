@@ -1282,6 +1282,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     20 %, the ferns the rest; `nm/grass/glb4`).
     ★ B326 (2026-11-30, "Commit, then rocks by law" / "Default on"): THE GRASS AND THE FERNS DRAWN BY DEFAULT (glb4 beside the ground
     library; `VD_GRASS=off`); one local commit; NEXT STEP 3's ROCKS by law (boulders, scree, talus; sources first, then a bench).
+    ★ B327 (2026-11-30, "Bench both side by side" / "Verdian's, nearest kind"): THE ROCKS WHERE ROCK IS benched now (the bare share's
+    joint blocks, the talus by Jaboyedoff's runout, the channels' lag by Lamb's competence; none on soil); THE BREAKDOWN LAW researched
+    beside, benched beside it; the sizes Verdian's Weibull at each kind's measured spacing (nearest kind, marked).
+    ★ B328 (2026-11-30, "Keep this, colours + channels"): THE ROCKS WHERE ROCK IS THE DEFAULT (`nm/rocks/glb1`; `VD_ROCKS=off`); the
+    shrubs' rows (the owner's "growing in rows?") CURED as a Poisson field (`forest::shrubs_in`); NEXT the rocks' law colours and the
+    channels' boulders; the supply–breakdown form registered.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

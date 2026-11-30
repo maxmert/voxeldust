@@ -1882,6 +1882,55 @@ impl<'a> Field<'a> {
         Some(t)
     }
 
+    /// ★ ONE 16 m CELL'S BARE ROCK (the rocks' bench, B327): the cell `(x, y)` of `face`'s finest held level, under the nodes
+    /// `nodes` about it (each with its blend's weight and its exposure) — [`Field::placed`]'s rule at one cell: bare by its
+    /// hillslope's share where its potential stands under a node's threshold (a node whose threshold is not known its own
+    /// exposure), the nodes blended by their weights; a river cell or one with no soil word never bare. `None` where no held
+    /// tile holds the cell.
+    pub fn bare_cell(
+        &mut self,
+        face: Face,
+        (x, y): (i64, i64),
+        nodes: &[(f64, u32, f64)],
+    ) -> Option<f64> {
+        let artifact = self.artifact;
+        let book: &FineBook = artifact.finer()?;
+        let total: f64 = nodes.iter().map(|n| n.0).sum();
+        let n = i64::from(book.edge_cells());
+        if total <= 0.0 || x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let r = self.rank(book, face, (x >> s) as i32, (y >> s) as i32)?;
+        let c = (((y & mask) << s) | (x & mask)) as usize;
+        let (p, h) = (r.potential[c], r.hill[c]);
+        if p.is_nan() {
+            return Some(0.0);
+        }
+        let mut share = 0.0;
+        for &(w, node, e) in nodes {
+            share += w * match self.node_threshold(book, face, node, e) {
+                Some(t) if p < t => f64::from(h),
+                Some(_) => 0.0,
+                None => e,
+            };
+        }
+        Some((share / total).clamp(0.0, 1.0))
+    }
+
+    /// The finest held level's book (the rocks' bench reads its heights).
+    #[must_use]
+    pub fn book(&self) -> Option<&FineBook> {
+        self.artifact.finer().map(|b| &**b)
+    }
+
+    /// The field's macro lattice.
+    #[must_use]
+    pub fn lattice(&self) -> &MacroLattice {
+        self.lattice
+    }
+
     /// ★ A TEXEL'S PLACED BARE ROCK ([`Mode::Placed`]): the texel centred on `(cu, cv)` of `face` in rung-0 cells, `span`
     /// wide, at `rung`, its land nodes `nodes` (each with its blend's weight and its exposure). The texel's 16 m cells are
     /// sampled as the soil switch samples them (4–8 points a side, each the four cells about it, bilinear); under each

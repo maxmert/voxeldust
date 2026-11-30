@@ -611,7 +611,7 @@ pub fn stand(
 /// shrubs' crowns 1–4 m² (the trees' 2 m rung would cap their cover).
 pub const SHRUB_RUNG: u8 = 0;
 /// The shrubs' level byte in the points' hash (apart from the trees' and every fine level's).
-pub const SHRUB_LEVEL_ID: u8 = 0x82;
+pub const SHRUB_LEVEL_ID: u8 = 0x83;
 
 /// ★ LPJ-GUESS's LARGEST CROWN AREAS of the arctic shrubs, m² (Zhang et al. 2013 Table S2 [S]): the tall shrubs' 4, the low ones' 1.
 pub const TALL_SHRUB_CROWN_M2: f64 = 4.0;
@@ -692,6 +692,67 @@ pub struct Tree {
     pub crown_m: Gf,
     pub dead: bool,
     pub turn: Gf,
+}
+
+/// The draw a shrub candidate is kept on ([`shrubs_in`]), apart from [`tree_at`]'s own draws.
+const SHRUB_KEEP_DRAW: u64 = 7;
+
+/// ★ THE SHRUBS' PLACES (B319; the rows the owner saw, 2026-11-30: "Is it me or the grass growing in rows?"): every candidate of
+/// each shrub cell kept on ITS OWN DRAW at the stand's chance — a Poisson field (no placing law for shrubs was found at source,
+/// B319), never Matérn's hard core. The trees' points thin Matérn's set to a few in a cell, so their pattern reads random; the
+/// shrubs at their law's density took nearly every point of it, and that near-regular set seen at a slant read as rows (and
+/// held the cover under the law's). Each cell's stand and share are read once, at its first candidate (`local_at`, the cell);
+/// a kept candidate becomes a shrub by [`tree_at`] on its stand.
+#[must_use]
+pub fn shrubs_in(
+    (level, radius_m): (&crate::fine::points::Level, Gf),
+    face: vd_seed::bend::Face,
+    (i0, i1, j0, j1): (i32, i32, i32, i32),
+    stands_at: &mut dyn FnMut(crate::fine::points::CellId) -> [(Option<Stand>, Gf); 4],
+    (local_at, edge): (
+        &mut dyn FnMut(crate::fine::points::CellId, [Gf; 3]) -> Gf,
+        Edge,
+    ),
+) -> Vec<Tree> {
+    let n = level.cells_per_edge() as i32;
+    let mut out = Vec::new();
+    for j in j0..j1 {
+        for i in i0..i1 {
+            let Some(cell) = crate::fine::points::chart_cell(face, i, j, n) else {
+                continue;
+            };
+            let stands = stands_at(cell);
+            let held = stands
+                .iter()
+                .fold(Gf::ZERO, |a, (s, w)| if s.is_some() { a + *w } else { a });
+            if held <= Gf::ZERO {
+                continue;
+            }
+            let stems = stands.iter().fold(Gf::ZERO, |a, (s, w)| {
+                a + s.map_or(Gf::ZERO, |s| s.stems_ha) * *w
+            });
+            let mean_stems = match edge {
+                Edge::Nodes => stems,
+                Edge::Cells => stems / held,
+            };
+            let cands = level.candidates(cell);
+            // The cell's area (its Matérn radius is `cell/√π`: π·r² the cell) on the body.
+            let unit_r2 = Gf::from_f64(cands[0].r2 as f64) / Gf::from_f64(TWO_POW_80);
+            let area = Gf::from_f64(std::f64::consts::PI) * unit_r2 * radius_m * radius_m;
+            let local = local_at(cell, unit_dir(cands[0].dir)).greater(Gf::ZERO);
+            let chance = mean_stems / Gf::from_i64(10_000) * area * local
+                / Gf::from_i64(i64::from(crate::fine::points::CANDIDATES));
+            for c in cands {
+                if draw(c.priority, SHRUB_KEEP_DRAW) >= chance {
+                    continue;
+                }
+                if let Some(t) = tree_at(&c, &stands, (Gf::from_i64(1_000_000), edge), area) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The `n`-th unit draw (in `[0, 1)`) of a candidate's priority — SplitMix64's finaliser over the priority and the draw's index.

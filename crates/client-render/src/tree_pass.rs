@@ -103,6 +103,9 @@ pub(crate) struct TreeLook {
     /// ★ THE GRASS (`try_grass`, the grass design §4): each instance's keep and level tested in the vertex stage every frame
     /// against the band's curve (its rank and level in `stretch.w`, its level dither in `stretch.y`, its height in `sway.z`).
     pub(crate) grass: bool,
+    /// ★ THE ROCKS (`try_rocks`, B327): each instance's keep and level tested in the vertex stage as the grass's, by the rocks'
+    /// own band (to their 3 px, their size in `sway.z`); no wind.
+    pub(crate) rock: bool,
 }
 
 /// ★ A BATCH: one mesh part, its look, its trees, and its frame against the eye this frame.
@@ -141,6 +144,7 @@ pub(crate) struct ExtractedTreeBatch {
     cutout: bool,
     double_sided: bool,
     grass: bool,
+    rock: bool,
     instances: Arc<[TreeInstance]>,
     origin: Vec3,
     facing: Quat,
@@ -170,6 +174,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             cutout: batch.look.cutout,
             double_sided: batch.look.double_sided,
             grass: batch.look.grass,
+            rock: batch.look.rock,
             instances: Arc::clone(&batch.instances),
             origin: batch.origin,
             facing: batch.facing,
@@ -255,6 +260,7 @@ pub(crate) struct TreeKey {
     orm: bool,
     unclipped: bool,
     grass: bool,
+    rock: bool,
 }
 
 /// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
@@ -347,6 +353,9 @@ impl SpecializedMeshPipeline for TreePipeline {
         }
         if key.grass {
             defs.push("GRASS".into());
+        }
+        if key.rock {
+            defs.push("ROCKS".into());
         }
         if key.orm {
             defs.push("ORM".into());
@@ -895,6 +904,7 @@ fn queue_trees(
             orm: batch.orm.is_some(),
             unclipped,
             grass: batch.grass,
+            rock: batch.rock,
         };
         let mut specialize = |k: TreeKey| {
             pipelines

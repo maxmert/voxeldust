@@ -6066,3 +6066,30 @@ two captures each: 126.3 ms against 114.9 ms (+11.4 ms; the depth prepass carrie
 DRAWN BY DEFAULT (`try_grass::grass_dir`: `nm/grass/glb4` beside the ground library, as the trees' glb6; `VD_GRASS=off` a run's
 control); (2) one local commit; (3) NEXT STEP 3's ROCKS — boulders, scree and talus placed by law on the ground (where the soil law
 leaves rock, under cliffs, in channels): the sources researched first, then a bench with on-foot renders.
+
+## B327 — THE ROCKS: WHERE ROCK IS, BENCHED NOW; THE BREAKDOWN LAW RESEARCHED BESIDE; VERDIAN'S SPACINGS (2026-11-30)
+
+**Context.** B326 committed (`f8a22365`). The rocks' sources (`docs/investigation/2026-11-30/rock_sources.md`, design
+`rocks_by_law_design.md`): THE SIZE by law (Verdian et al. 2021: Weibull at the joint spacing, the median b-axis 1.42 × the
+spacing, the spread the spacing's; 15 California pairs), THE TALUS's runout (Jaboyedoff 2011: 34° ± 1.6° in tan; none past Evans &
+Hungr's 27.5°), THE CHANNELS' lag (Lamb et al. 2008, `τ*_c = 0.15·S^0.25`), placement Boolean; THE AMOUNT has NO law (a supply–
+breakdown balance; no Earth boulder breakdown rate found). The Mountain pack's 30 rocks imported (`nm/rocks/glb1`, 0.1–6 m).
+
+**Ruling** (the owner: **"Bench both side by side"**; **"Verdian's, nearest kind (Recommended)"**): (1) THE ROCK-WHERE-ROCK-IS FORM
+benched now — the bare-rock share's own joint blocks, the talus below the bare steep ground, the steep channels' boulders, none on
+the soil mantle; (2) THE BREAKDOWN LAW researched beside and benched beside it when found, for the owner's look; (3) the joint
+spacing per rock kind Verdian's measured readings (a NAMED California calibration), a kind without one at the nearest measured kind,
+marked.
+
+## B328 — THE ROCKS WHERE ROCK IS THE DEFAULT; THE SHRUBS' ROWS CURED; LAW COLOURS AND CHANNELS NEXT (2026-11-30)
+
+**Context.** B327's first form benched (`docs/investigation/2026-11-30/rocks_by_law_design.md` §6): granite block fields on the soil
+law's bare ground and talus below the steep rock, sized by Verdian's law, placed at random, to their 3 px; +19–28 ms on foot. The
+second form's sources (`rock_breakdown_sources.md`): a supply–loss balance (Toy & Osterkamp 1999, one Colorado site), boulder wear
+against soil (Lodes et al. 2023), the derived equilibrium `Λ* = φ_c/r` — the regolith's coarse share `φ_c` without a calibrated law.
+THE OWNER'S QUESTION ("Is it me or the grass growing in rows?"): the rows were the B319 shrubs on the trees' Matérn points — CURED
+(`forest::shrubs_in`: each cell's candidates kept on their own draws, a Poisson field; the shrubs' level its own byte).
+
+**Ruling** (the owner: **"Keep this, colours + channels (Recommended)"**): THE ROCKS WHERE ROCK IS THE DEFAULT (`nm/rocks/glb1` beside
+the ground library; `VD_ROCKS=off` the control); one local commit with the shrubs' cure; NEXT each kind's blocks at its law colour
+and the channels' boulders by Lamb et al. 2008's competence; the supply–breakdown form REGISTERED until the coarse share's law.

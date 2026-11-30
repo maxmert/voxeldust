@@ -1000,9 +1000,8 @@ fn rect_shrubs(
         return Vec::new();
     };
     let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
-    // Each point's own reading (its wet ground and its shrubs' height), by its direction.
-    let own: std::cell::RefCell<std::collections::BTreeMap<[i64; 3], (bool, f64)>> =
-        Default::default();
+    // Each cell's own reading (its wet ground and its shrubs' height), by the cell.
+    let own: std::cell::RefCell<ShrubCells> = Default::default();
     let mut stands_at = |c: vd_terrain::fine::points::CellId| {
         let face = vd_seed::bend::Face::from_index(c.face).unwrap_or(face);
         forest::nodes_around(lattice, face, forest::SHRUB_RUNG, (c.i, c.j)).map(|(n, w)| {
@@ -1012,7 +1011,7 @@ fn rect_shrubs(
             )
         })
     };
-    let mut local_at = |d: [Gf; 3]| {
+    let mut local_at = |cell: vd_terrain::fine::points::CellId, d: [Gf; 3]| {
         let mut held = field.borrow_mut();
         let Some(f) = held.as_mut() else {
             return Gf::ZERO;
@@ -1034,26 +1033,24 @@ fn rect_shrubs(
         let Some((c, wet, h)) = f.shrub_at(face, (cu, cv), &nodes) else {
             return Gf::ZERO;
         };
-        own.borrow_mut().insert(dir_key(dir), (wet, h));
+        own.borrow_mut()
+            .insert((cell.face, cell.i, cell.j), (wet, h));
         if weight <= 0.0 || c <= 0.0 {
             return Gf::ZERO;
         }
         let c_bar = (cover / weight).clamp(1.0e-3, 0.999);
         Gf::from_f64((1.0 - c.min(0.999)).ln() / (1.0 - c_bar).ln())
     };
-    let mut shrubs = forest::trees_in(
+    let mut shrubs = forest::shrubs_in(
         (&level, Gf::from_f64(radius)),
         face,
         (i0 * k, i1 * k, j0 * k, j1 * k),
         &mut stands_at,
         (&mut local_at, edge),
-        false,
     );
-    let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
     let own = own.borrow();
     shrubs.retain_mut(|t| {
-        let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
-        let Some(&(wet, h)) = own.get(&dir_key(up.to_array())) else {
+        let Some(&(wet, h)) = own.get(&(t.cell.face, t.cell.i, t.cell.j)) else {
             return false;
         };
         t.species = if wet {
@@ -1066,6 +1063,9 @@ fn rect_shrubs(
     });
     shrubs
 }
+
+/// Each shrub cell's own reading (its wet ground and its shrubs' height), by the cell's face and place.
+type ShrubCells = std::collections::BTreeMap<(u8, i32, i32), (bool, f64)>;
 
 /// A point's direction as a map key (its components to a billionth: the law's point and its tree's agree far finer).
 fn dir_key(d: [f64; 3]) -> [i64; 3] {
@@ -2608,6 +2608,7 @@ fn tiled_trees(
                 cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
                 double_sided: m.double_sided,
                 grass: false,
+                rock: false,
             };
             // ★ THE FOLIAGE'S INNER COPY ([`inner_scale`]): each tree whose crown the law asks denser draws its leaves or
             // needles a second time inside, turned by the golden angle about its stem, at its inner width.

@@ -5843,4 +5843,14 @@ default (`VD_HERB_LIGHT=off|cai`). On foot at the edge 30–36 % light: herbs 0.
 water and far term; the grass clumps still a bench switch (`VD_GRASS`).
 B326 (2026-11-30): THE GRASS AND THE FERNS DRAWN BY DEFAULT (`nm/grass/glb4` beside the ground library; `VD_GRASS=off`); the herbs'
 cost at the conifer edge +11.4 ms GPU (126.3 against 114.9 ms). NEXT: Step 3's rocks by law (sources first).
+2026-11-30 (the owner: "Is it me or the grass growing in rows?"): THE ROWS WERE THE SHRUBS — placed on the trees' Matérn points (one a
+metre, kept apart), which the shrubs at their law's density took nearly whole, so the near-regular set read as rows from a slant (and
+held the cover under the law's); ruled out the grass meshes, the ground's scans, the relief, the levels and the canopy term by renders.
+CURED: `forest::shrubs_in` keeps each cell's four candidates on their own draws at the stand's chance (a Poisson field: no placing law for
+shrubs was found, B319); the shrubs' level its own byte (0x83, it shared the parents' 0x82).
+B327–B328 (2026-11-30): THE ROCKS WHERE ROCK IS (`vd_client::rocks`, `try_rocks`; sources `rock_sources.md`, `rock_breakdown_sources.md`;
+design `rocks_by_law_design.md`): Verdian's clasts per kind (each kind's province's bare rock), the soil law's bare cells as their joint
+blocks, the talus traced below the steep rock by Jaboyedoff's energy line, the surface's top layer; the Mountain pack's 30 rocks;
+THE DEFAULT (`VD_ROCKS=off`). +19–28 ms on foot. NEXT: the law colours, the channels' boulders. REGISTERED: the supply–breakdown form
+(the coarse share's law), the far band past 300 m, the soil mantle's clasts.
 
