@@ -47,6 +47,9 @@ const CLOUD_SHADOW_SAME_LIGHT: f32 = 0.99999;
 
 const LAYER_BASE: u32 = 0;
 const LAYER_CLEARCOAT: u32 = 1;
+// VOXELDUST PATCH (the water's coat, slice V4): the clearcoat's normal reflectance — the game's one coat is water,
+// `((n − 1)/(n + 1))²` at n = 1.333 (`vd_client::narrow_river::WATER_COAT_F0`); Filament's 0.04 is a lacquer's.
+const WATER_COAT_F0: f32 = 0.020373;
 
 /// Input to a lighting function for a single layer (either the base layer or the
 /// clearcoat layer).
@@ -453,7 +456,9 @@ fn specular_clearcoat(
     // Calculate visibility.
     let Vc = V_Kelemen(LdotH);
     // Calculate the Fresnel term.
-    let Fc = F_Schlick(0.04, 1.0, LdotH) * clearcoat_strength;
+    // VOXELDUST PATCH (the water's coat, slice V4): the game's one coat is water, its normal reflectance `((n − 1)/(n + 1))²` at
+    // n = 1.333 (Filament's 0.04 is a lacquer's).
+    let Fc = F_Schlick(WATER_COAT_F0, 1.0, LdotH) * clearcoat_strength;
     // Calculate the specular light.
     let Frc = (specular_intensity * Dc * Vc) * Fc;
     return vec2(Fc, Frc);
@@ -1149,8 +1154,8 @@ fn rect_light(
     );
     let spec_cc = ltc_integrate_quad(clearcoat_N, V, P, Minv_cc, corners);
 
-    // Clearcoat has F0=0.04
-    let spec_weight_cc = 0.04 * tc2.x + (1.0 - 0.04) * tc2.y;
+    // VOXELDUST PATCH (the water's coat, slice V4): the coat's normal reflectance is water's (`WATER_COAT_F0`).
+    let spec_weight_cc = WATER_COAT_F0 * tc2.x + (1.0 - WATER_COAT_F0) * tc2.y;
     let Fc = clearcoat_strength * spec_weight_cc;
     let inv_Fc = 1.0 - Fc;
 

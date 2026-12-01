@@ -36,14 +36,17 @@ fn deferred_gbuffer_from_pbr_input(in: PbrInput) -> vec4<u32> {
         in.frag_coord.z));
     // VOXELDUST PATCH (the textures' own shadow, ruling B187): the byte upstream gives the clearcoat carries the pixel's
     // `directional_shadow_factor` — the share of the star's direct light its own surface lets through (the ground's
-    // parallax self-shadow) — so the one geometry pass lights it as the forward path does. The game draws no clearcoat.
+    // parallax self-shadow) — so the one geometry pass lights it as the forward path does. The game's one clearcoat, the water's
+    // coat, rides the emissive word and the metallic byte instead (below).
+    // VOXELDUST PATCH (the water's coat, slice V4): a coated pixel's metallic byte carries the coat's perceptual roughness.
+    let coated = in.material.clearcoat > 0.0;
     @if(!WEBGL2)
     var props = deferred_types::pack_unorm4x8_(vec4(
         reflectance, // could be fewer bits
-        in.material.metallic, // could be fewer bits
+        select(in.material.metallic, in.material.clearcoat_perceptual_roughness, coated),
         diffuse_occlusion, // is this worth including?
         saturate(in.directional_shadow_factor)));
-    let flags = deferred_types::deferred_flags_from_mesh_material_flags(in.flags, in.material.flags);
+    var flags = deferred_types::deferred_flags_from_mesh_material_flags(in.flags, in.material.flags);
     let octahedral_normal = octahedral_encode(normalize(in.N));
     var base_color_srgb = vec3(0.0);
     var emissive = in.material.emissive.rgb;
@@ -70,9 +73,22 @@ fn deferred_gbuffer_from_pbr_input(in: PbrInput) -> vec4<u32> {
     );
     emissive += in.lightmap_light * diffuse_color * view.exposure;
 
+    // VOXELDUST PATCH (the water's coat, slice V4; `vd_client::narrow_river`): a surface with a clearcoat — the game's one coat,
+    // the water a narrower river lays over its share of the ground — carries the coat's normal (its own, the water's level
+    // surface, oct24 as the base normal) and strength (8 bits) in the emissive word and its perceptual roughness in the
+    // metallic byte, its flag set; it draws no emission and no metal (the ground has neither). Upstream's deferred path drew
+    // no clearcoat.
+    var emissive_word = rgb9e5::vec3_to_rgb9e5_(emissive);
+    if coated {
+        emissive_word = deferred_types::pack_24bit_normal_and_flags(
+            octahedral_encode(normalize(in.clearcoat_N)),
+            u32(saturate(in.material.clearcoat) * 255.0 + 0.5),
+        );
+        flags |= deferred_types::DEFERRED_FLAGS_WATER_COAT_BIT;
+    }
     let deferred = vec4(
         deferred_types::pack_unorm4x8_(vec4(base_color_srgb, in.material.perceptual_roughness)),
-        rgb9e5::vec3_to_rgb9e5_(emissive),
+        emissive_word,
         props,
         deferred_types::pack_24bit_normal_and_flags(octahedral_normal, flags),
     );
@@ -90,7 +106,11 @@ fn pbr_input_from_deferred_gbuffer(frag_coord: vec4<f32>, gbuffer: vec4<u32>) ->
 
     let base_rough = deferred_types::unpack_unorm4x8_(gbuffer.r);
     pbr.material.perceptual_roughness = base_rough.a;
-    let emissive = rgb9e5::rgb9e5_to_vec3_(gbuffer.g);
+    // VOXELDUST PATCH (the water's coat, slice V4): the emissive word holds the coat's normal and strength where its flag is set
+    // (its roughness the metallic byte, below).
+    let coated = (flags & deferred_types::DEFERRED_FLAGS_WATER_COAT_BIT) != 0u;
+    pbr.material.clearcoat = select(0.0, f32(deferred_types::unpack_flags(gbuffer.g)) / 255.0, coated);
+    let emissive = select(rgb9e5::rgb9e5_to_vec3_(gbuffer.g), vec3(0.0), coated);
     if ((pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u) {
         pbr.material.base_color = vec4(emissive, 1.0);
         pbr.material.emissive = vec4(vec3(0.0), 0.0);
@@ -110,7 +130,9 @@ fn pbr_input_from_deferred_gbuffer(frag_coord: vec4<f32>, gbuffer: vec4<u32>) ->
     pbr.material.reflectance = vec3(props.r);
     pbr.directional_shadow_factor = props.a;
     }
-    pbr.material.metallic = props.g;
+    // VOXELDUST PATCH (the water's coat, slice V4): a coated pixel's metallic byte is the coat's roughness; it has no metal.
+    pbr.material.metallic = select(props.g, 0.0, coated);
+    pbr.material.clearcoat_perceptual_roughness = select(0.0, props.g, coated);
     pbr.diffuse_occlusion = vec3(props.b);
     let octahedral_normal = deferred_types::unpack_24bit_normal(gbuffer.a);
     let N = octahedral_decode(octahedral_normal);
@@ -129,7 +151,8 @@ fn pbr_input_from_deferred_gbuffer(frag_coord: vec4<f32>, gbuffer: vec4<u32>) ->
     pbr.world_position = world_position;
     pbr.N = N;
     pbr.V = V;
-    pbr.clearcoat_N = N;
+    // VOXELDUST PATCH (the water's coat, slice V4): a coat's own normal.
+    pbr.clearcoat_N = select(N, octahedral_decode(deferred_types::unpack_24bit_normal(gbuffer.g)), coated);
     pbr.is_orthographic = is_orthographic;
 
     return pbr;

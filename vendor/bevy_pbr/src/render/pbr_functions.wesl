@@ -829,7 +829,8 @@ fn apply_pbr_lighting(
     //
     // <https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md#emission>
     @if(STANDARD_MATERIAL_CLEARCOAT) {
-    let clearcoat_fresnel = lighting::F_Schlick(0.04, 1.0, clearcoat_NdotV);
+    // VOXELDUST PATCH (the water's coat, slice V4): the coat's normal reflectance is water's.
+    let clearcoat_fresnel = lighting::F_Schlick(lighting::WATER_COAT_F0, 1.0, clearcoat_NdotV);
     emissive_light = emissive_light * (1.0 - clearcoat * clearcoat_fresnel);
     }
 

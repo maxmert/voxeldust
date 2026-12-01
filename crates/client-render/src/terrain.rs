@@ -6421,12 +6421,26 @@ pub(crate) fn place_chunks(
             table.words.set_frame(centre, facing);
             // ★ THE LADDER HEAD (S4a, S4d): the eye's height over the body's ladder radius this frame (the render space's
             // origin is the eye, so the body's centre lies `centre` from it).
+            // ★ AND THE EYE'S ROW'S RIVER WORDS (slice V4, `vd_client::narrow_river`): the wind under the eye (the narrower
+            // rivers' coat's roughness) and a narrower river's depth at a full share on this body's gravity.
             if let Some(body) = lane.body(*realm) {
+                let eye_planet = facing.inverse() * (-centre);
+                let wind = lane
+                    .artifact(*realm)
+                    .and_then(|a| a.wind().map(AsRef::as_ref));
+                let (wind_m_s, _) = vd_client::chunks::sea_wind_at(
+                    wind,
+                    lane.season_step(*realm),
+                    eye_planet.normalize_or_zero(),
+                );
+                let g_m_s2 = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
                 table
                     .words
                     .set_ladder_head(vec![vd_client::substance::ladder_head_row(
                         centre.length(),
                         body.ladder().radius_m(),
+                        wind_m_s,
+                        vd_client::narrow_river::full_share_depth_m(g_m_s2),
                     )]);
             }
             if let Some(to_light) = to_light {

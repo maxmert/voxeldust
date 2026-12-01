@@ -12431,7 +12431,8 @@ generation alone), so a body solves once per generation on a machine, not once p
     - 🟨 SLICE W2's OWN INTERIMS AND OWED ITEMS (2026-10-18; rulings B105, B114): (1) THE FAR LAKES — at rung 13 and up a
       lake is not drawn (the pyramid's water words exist on the client, `PyramidField::water_m`; the sheet does not read
       them yet), so a lake vanishes beyond about 7 500 km — a W16 seam to close with the far map; (2) THE NARROWER RIVERS'
-      TINT is deep water's own colour by the share (no depth, no floor through it, no glint); (3) THE 16 m LEVEL'S OUTLETS
+      TINT is deep water's own colour by the share (no depth, no floor through it, no glint) — ★ CURED BY SLICE V4 (2026-12-01,
+      D-TERRAIN-24): the depth by Leopold & Maddock, the bed through it, the water's coat; (3) THE 16 m LEVEL'S OUTLETS
       under a lake are not B105 Q1 (b)'s (the 16 m setup keeps its rim exits and the sea's points; a lake's 16 m floor is
       the law's detail on the 128 m lake floor); (4) THE GATES OWED — G-DIVIDE (contacts), G-SEAM-WATER (wet/dry across a
       cut), G-FACE, G-FAR-EXACT, G-SLIDE, G-SWAP, G-ARRIVE-WATER, G-POND-FLICKER, G-RIVER-RUNG (the one-volume revision
@@ -13824,6 +13825,28 @@ water's visibility; `digest::surface_column_top_floor`, `ChunkGeometry::floor`),
   the water — measured only by the captures' frame (no clean timing, B74).
 - 🟥 HR5: `ocean_optics`, `under_water` and the floor's path carry unit tests (run); the coverage gate not run (B74).
 WHEN: the adaptation and the sediment now (B333); the rest with the weather step (turbid water by its rivers) or the owner's word.
+
+### D-TERRAIN-24 🟨 THE NARROWER RIVERS (slice V4) — built, what is owed (rulings B105 Q3, B331, B336; 2026-12-01)
+
+`docs/investigation/2026-12-01/water_volume_slices.md` §11. BUILT: a river narrower than the finest level's cell (a share of the
+ground, the detail map's fourth byte) draws as water by the sea's laws — its mean depth by Leopold & Maddock at the width its share
+states (`vd_client::narrow_river`; the eye's row carries the depth at a full share), its bed (the ground's paint) seen through it
+(`ladder_fade.wesl`'s `river_paint`), and THE WATER'S COAT: the vendored deferred G-buffer carries a clearcoat for the first time
+(`vendor/bevy_pbr` PATCH.md "THE WATER'S COAT": its normal and strength in the emissive word, its roughness in the metallic byte,
+a flag bit; the coat's normal reflectance water's, 0.0204), so the river's share reflects the sun and the sky through the light
+pass, shadowed as the ground. INTERIMS AND OWED:
+- 🟨 THE BED UNDER THE RIVER WET BY LEKNER & DORF (the sea sand's interim (a): Zhang & Voss's lower bound, no submerged reading).
+- 🟨 THE SHARE READ AS A SHARE OF THE 16 m CELL everywhere: where only the 128 m level holds the place, or a coarser rung reads a
+  cell's mean share, the depth is shallower than the river's (the bed shows more); the level that answered is not in the texel.
+- 🟨 THE COAT'S ROUGHNESS READS THE WIND UNDER THE EYE (Cox & Munk's clean surface), one value over the view, as the waves'
+  spread does; no fetch or bank shelter, no flow's own roughness (a steep stream's broken water).
+- 🟨 THE COAT'S NORMAL THE LEVEL SURFACE (the radial): the river's own downstream slope (≤ a few degrees on most rivers) not
+  carried.
+- 🟨 A TINT, NEVER A LINE: the river's place inside its cell is not on the client (the carve's links are the shard's), so a
+  narrower river is a soft band of its share — the coat and the tint spread over the band, never a sharp water's edge.
+- 🟨 A PIECE WITHOUT A DETAIL MAP (no slot leased yet) draws the tint without the coat; the forward path (`VD_DEFERRED=0`, a
+  control) compiles the coat only where the engine's clearcoat define is on (not for the ground today).
+- 🟥 HR5 / the gates: unit tests for the law (`narrow_river`) run; the coverage gate not run (B74).
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

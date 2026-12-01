@@ -63,6 +63,30 @@ pub(crate) fn mountains_dir() -> Option<&'static str> {
     DIR.as_deref()
 }
 
+/// ★ THE IO THREADS' STACK, bytes (2026-12-01; MEASURED): the engine's glTF loader waits inside a task scope on its IO thread
+/// (`GltfLoader::load_gltf` → `TaskPool::scope` → `block_on`), and while it waits that thread's executor runs the next queued
+/// load inline — another glTF, which waits the same way — so every model queued at once nests one more loader on one stack.
+/// A view that first asks for many plant and rock models (the far ridge over the gully, 1.2 km up; a savanna from 270 m)
+/// overflowed the default 2 MiB and aborted the client (`IO Task Pool (2)` in the crash report, both before and after slice
+/// V4); with 64 MiB the same view loads whole. Virtual memory only: a stack's pages are committed as they are touched.
+pub(crate) const IO_THREAD_STACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// ★ THE IO POOL MADE BEFORE THE ENGINE'S (`bevy_app`'s `TaskPoolPlugin` takes a pool that exists, `IoTaskPool::get_or_init`):
+/// the engine's own thread rule (a quarter of the cores, at least one, at most four; its `TaskPoolOptions` default) with
+/// [`IO_THREAD_STACK_BYTES`] of stack. Called before the app is built.
+pub(crate) fn io_pool() {
+    let total = bevy::tasks::available_parallelism().max(1);
+    let quarter = total as f64 * 0.25;
+    let threads = (quarter.round() as usize).min(total).clamp(1, 4);
+    bevy::tasks::IoTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::default()
+            .num_threads(threads)
+            .thread_name("IO Task Pool".to_string())
+            .stack_size(IO_THREAD_STACK_BYTES)
+            .build()
+    });
+}
+
 /// The asset plugin: the engine's default, but with the try's meshes' own loads let through from outside the assets'
 /// folder (`Deny`: only a load that overrides it) while the switch names a folder.
 pub(crate) fn asset_plugin() -> bevy::asset::AssetPlugin {

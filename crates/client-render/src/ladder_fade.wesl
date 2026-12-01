@@ -2958,10 +2958,38 @@ fn sea_motion(p: vec3<f32>, wind: vec3<f32>, depth: f32, dist: f32) -> WaveMotio
     return WaveMotion(hold * (lift.x * n + shift_now), hold * (lift.y * n + shift_last));
 }
 
-// Deep water's own colour (the medium's law with no floor showing, as the sheet draws it far from a shore): what a
-// narrower river's share paints.
-fn water_body() -> vec3<f32> {
-    return WATER_UP * WATER_DEEP_SHARE * WATER_BACKSCATTER / WATER_ABSORB;
+// ★ THE EYE'S ROW (`vd_client::substance::ladder_head_row`, the band table's row the pole row's last word names): the eye's
+// height over the ladder radius, the wind's speed under the eye (m/s), a narrower river's depth at its full share (metres;
+// `vd_client::narrow_river`) and one where the row is written; all nought where the realm states no body.
+fn eye_row() -> vec4<f32> {
+    let at = u32(max(table.pole.w, 0.0));
+    let row = table.rows[at];
+    return select(vec4<f32>(0.0), row, at != 0u && row.w > 0.5);
+}
+
+// ★ A NARROWER RIVER'S TINT (slice V4, ruling B331; `vd_client::narrow_river`): the share `s` of the place its water covers
+// (its width over the finest level's cell), and the water there by the sea's own law (the water's colour above): its bed — the
+// ground's paint beneath, wet through by Lekner & Dorf's law ([`wet_albedo`]; the sea sand's own interim: Zhang & Voss 2006 put
+// a submerged sand between its wet and dry albedo, the wet one the lower bound) — seen through its depth, the irradiance reflectance `R = R∞ (1 − e^(−2KH)) + A e^(−2KH)` (Maritorena,
+// Morel & Gentili 1994) along the sun's ray bent into the water, passed up through the surface (Austin's factor). The depth is
+// Leopold & Maddock's mean depth at the width `s` states, `H = H₁ s^0.8` (the river's `d ∝ Q^0.4`, `w ∝ Q^0.5`; `H₁` the depth
+// at a full share, the eye's row). The light the surface reflects is the water's coat ([`river_coat_roughness`]).
+fn river_paint(floor: vec3<f32>, share: f32, radial: vec3<f32>) -> vec3<f32> {
+    let depth = eye_row().z * pow(max(share, 0.0), 0.8);
+    let sun = table.rows[2u * table.clock.w + 2u];
+    let cos_sun = select(1.0, max(dot(radial, sun.xyz), 0.0), sun.w > 0.5);
+    let mu = sqrt(1.0 - (1.0 - cos_sun * cos_sun) / (WATER_INDEX * WATER_INDEX));
+    let through = exp(-2.0 * (WATER_ABSORB + WATER_BACKSCATTER) / mu * depth);
+    let deep = WATER_DEEP_SHARE * WATER_BACKSCATTER / WATER_ABSORB;
+    return mix(floor, WATER_UP * mix(deep, wet_albedo(floor), through), share);
+}
+
+// ★ THE WATER'S COAT OVER A NARROWER RIVER (slice V4; `vendor/bevy_pbr`'s water coat): the river's surface reflects the sun and
+// the sky as the sea's does where no wave is drawn — Cox & Munk's (1954) clean surface, `σ² = 0.003 + 5.12·10⁻³ U`, GGX's `α`
+// the RMS slope `√σ²` and the engine's perceptual roughness `√α`, at the wind under the eye (the waves' spread is read there
+// too); its normal the water's level surface (the radial), its strength the river's share.
+fn river_coat_roughness() -> f32 {
+    return sqrt(sqrt(COX_MUNK_FLOOR + COX_MUNK_RATE * max(eye_row().y, 0.0)));
 }
 
 // ★ THE SHADE AND THE PAINT FROM A PIECE'S DETAIL MAP (ruling B124) at a fragment: both levels sampled at the fragment's
@@ -2983,6 +3011,8 @@ struct DetailShade {
     // ★ The crowns' cover, its broad-leaf share, its species group's code (T2a; the canopy term's input) and the stand's trunk
     // space over its crowns' depth (B302).
     canopy: vec4<f32>,
+    // ★ The narrower river's share of the pixel (slice V4): its water coat's strength ([`river_coat_roughness`]).
+    river: f32,
 }
 
 // `dp`, `dq`: the pixel's world derivatives, taken where every pixel of its quad still runs.
@@ -3252,7 +3282,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
     @if(DETAIL_MAP)
-    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0, 1.0, canopy_word(corner, place.xy, page));
+    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0, 1.0, canopy_word(corner, place.xy, page), 0.0);
     // The bench's switch 128: the textured ground on for four seconds and off for four, by the band table's clock (1 024
     // ticks a second, `vd_client::arrival::CLOCK_TICKS_PER_S`) — the price read inside one login (the same pieces, view).
     @if(DETAIL_MAP)
@@ -3603,7 +3633,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         }
     }
     @if(DETAIL_MAP)
-    shade.paint = mix(shade.paint, water_body(), texel.w);
+    shade.paint = river_paint(shade.paint, texel.w, radial);
+    @if(DETAIL_MAP)
+    shade.river = texel.w;
     // The bench's switch 8388608 (T2a's check): the canopy's word painted — green its cover, red the broad-leaf share of it, blue
     // the stand's trunk space (B302, its byte's whole at one).
     @if(DETAIL_MAP)
@@ -3620,7 +3652,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     return shade;
     @if(!DETAIL_MAP)
-    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec4<f32>(0.0));
+    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec4<f32>(0.0), 0.0);
 }
 
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
@@ -3822,7 +3854,7 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     @if(GROUND_SURFACE && !DETAIL_MAP)
     let river = mix(vertex.surface.w, vertex.surface.z, w);
     @if(GROUND_SURFACE && !DETAIL_MAP)
-    out.color = vec4<f32>(mix(ground, water_body(), river), 1.0);
+    out.color = vec4<f32>(river_paint(ground, river, radial), 1.0);
     // ★ THE SEA FLOOR'S SEDIMENT (rulings B333–B335, `vd_client::sea_floor`): under the water the floor is the sea's own — its
     // bare rock by the slope (as the ground's), the rest the sediment the laws lay there: the water vertex's surface word holds
     // its mud and its carbonate share in the place of the narrower river's (the sand the rest), on every rung, so the floor seen
@@ -4130,6 +4162,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // it here, the one geometry pass through the G-buffer's patched byte (`vendor/bevy_pbr`, PATCH.md).
     @if(DETAIL_MAP)
     pbr_input.directional_shadow_factor = pbr_input.directional_shadow_factor * detail.lit;
+    // ★ A NARROWER RIVER'S WATER COAT (slice V4, [`river_coat_roughness`]): over the river's share of the pixel the water's own
+    // surface reflects (its normal level, its roughness the clean surface's at the wind), and the ground's own reflection
+    // keeps the rest of the pixel (its normal reflectance by `1 − s`).
+    @if(DETAIL_MAP)
+    if detail.river > 0.0 {
+        pbr_input.material.clearcoat = detail.river;
+        pbr_input.material.clearcoat_perceptual_roughness = river_coat_roughness();
+        pbr_input.clearcoat_N = normalize(in.world_position.xyz - table.centre.xyz);
+        pbr_input.material.reflectance = pbr_input.material.reflectance * sqrt(1.0 - detail.river);
+    }
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
     // slope of the rest (√σ²), the engine's perceptual roughness √α.
     @if(WATER_SURFACE)

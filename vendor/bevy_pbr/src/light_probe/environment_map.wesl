@@ -4,7 +4,7 @@ import package::render::mesh_view_bindings::light_probes;
 import package::render::mesh_view_types::{
     LIGHT_PROBE_FLAG_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE, LIGHT_PROBE_FLAG_PARALLAX_CORRECT
 };
-import package::render::pbr_lighting::{F_Schlick_vec, LightingInput, LayerLightingInput, LAYER_BASE, LAYER_CLEARCOAT};
+import package::render::pbr_lighting::{F_Schlick_vec, LightingInput, LayerLightingInput, LAYER_BASE, LAYER_CLEARCOAT, WATER_COAT_F0};
 import package::render::clustered_forward::ClusterableObjectIndexRanges;
 import bevy_render::maths::quat_rotate;
 
@@ -295,8 +295,9 @@ fn environment_map_light_clearcoat(
     let clearcoat_strength = (*input).clearcoat_strength;
 
     // Calculate the Fresnel term `Fc` for the clearcoat layer.
-    // 0.04 is a hardcoded value for F0 from the Filament spec.
-    let clearcoat_F0 = vec3<f32>(0.04);
+    // VOXELDUST PATCH (the water's coat, slice V4): the game's one coat is water (`pbr_lighting::WATER_COAT_F0`), never
+    // Filament's lacquer 0.04.
+    let clearcoat_F0 = vec3<f32>(WATER_COAT_F0);
     let Fc = F_Schlick_vec(clearcoat_F0, 1.0, clearcoat_NdotV) * clearcoat_strength;
     let inv_Fc = 1.0 - Fc;
 

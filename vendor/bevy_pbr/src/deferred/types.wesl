@@ -7,6 +7,9 @@ import package::render::{
 const DEFERRED_FLAGS_UNLIT_BIT: u32                 = 1u << 0u;
 const DEFERRED_FLAGS_FOG_ENABLED_BIT: u32           = 1u << 1u;
 const DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT: u32  = 1u << 2u;
+// VOXELDUST PATCH (the water's coat, slice V4): the pixel carries a water coat — its emissive word the coat's normal (oct24)
+// and strength (8 bits), its metallic byte the coat's perceptual roughness (`deferred::functions`); no emission, no metal.
+const DEFERRED_FLAGS_WATER_COAT_BIT: u32            = 1u << 3u;
 
 fn deferred_flags_from_mesh_material_flags(mesh_flags: u32, mat_flags: u32) -> u32 {
     var flags = 0u;

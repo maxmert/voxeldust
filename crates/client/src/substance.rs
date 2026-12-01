@@ -128,16 +128,28 @@ pub fn forest_floor_on() -> bool {
 /// ★ THE LADDER HEAD's rows in a realm's band table (`vd_client_render`'s, after the wave block): one.
 pub const LADDER_HEAD_ROWS: usize = 1;
 
-/// ★ THE LADDER HEAD (S4a; S4d kept it when the bed table it rode in retired): the band table's row the shader reads each
-/// pixel's height over the LADDER RADIUS from (`ladder_fade.wesl`'s `pixel_over_ladder`: the rock record's contacts stand
-/// over it) — the eye's height over that radius, exact on the CPU, and a one that says the row is written. The shader adds
-/// the pixel's own height over the eye's, so no planet-scale number crosses into `f32`.
+/// ★ THE LADDER HEAD (S4a; S4d kept it when the bed table it rode in retired) — THE EYE'S ROW: the band table's row the shader
+/// reads each pixel's height over the LADDER RADIUS from (`ladder_fade.wesl`'s `pixel_over_ladder`: the rock record's contacts
+/// stand over it) — the eye's height over that radius, exact on the CPU (the shader adds the pixel's own height over the eye's,
+/// so no planet-scale number crosses into `f32`) — then (slice V4, `crate::narrow_river`) the wind's speed under the eye (m/s:
+/// the narrower rivers' coat's roughness) and a narrower river's depth at a full share (metres), and a one that says the row
+/// is written.
 ///
 /// **Example.** The eye 6 347 900 m from the home planet's centre, its ladder radius 6 347 000 m: the row reads 900 m, and a
 /// pixel 30 m under the eye stands 870 m over the ladder radius.
 #[must_use]
-pub fn ladder_head_row(eye_r_m: f64, ladder_r_m: f64) -> [f32; 4] {
-    [(eye_r_m - ladder_r_m) as f32, 0.0, 0.0, 1.0]
+pub fn ladder_head_row(
+    eye_r_m: f64,
+    ladder_r_m: f64,
+    wind_m_s: f64,
+    river_depth_m: f64,
+) -> [f32; 4] {
+    [
+        (eye_r_m - ladder_r_m) as f32,
+        wind_m_s as f32,
+        river_depth_m as f32,
+        1.0,
+    ]
 }
 
 /// ★ A GROUND KIND (ruling B220): a material, or the ground under a life form's plants, or (ruling B221) the mud — its byte
@@ -1618,12 +1630,13 @@ mod tests {
         assert_eq!(pack(&TODAY)[3][0], Material::WeatheredRockFace as u8);
     }
 
-    /// ★ THE LADDER HEAD (S4a, S4d): the eye's height over the ladder radius, and the one that says the row is written.
+    /// ★ THE LADDER HEAD (S4a, S4d): the eye's height over the ladder radius, the wind under it and a narrower river's depth at a
+    /// full share (slice V4), and the one that says the row is written.
     #[test]
     fn the_ladder_head_states_the_eye_over_the_ladder_radius() {
         assert_eq!(
-            ladder_head_row(6_347_900.0, 6_347_000.0),
-            [900.0, 0.0, 0.0, 1.0]
+            ladder_head_row(6_347_900.0, 6_347_000.0, 4.5, 1.25),
+            [900.0, 4.5, 1.25, 1.0]
         );
         assert_eq!(LADDER_HEAD_ROWS, 1);
     }

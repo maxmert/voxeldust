@@ -5894,4 +5894,17 @@ after the kinds in the ground's uniform (haze, variants, crowns, grass) was read
 (the gully from 25 m, MEASURED: 77 % of pixels past 8 levels). Now nine in both; the gully matches the build before the sea floor.
 And the sheet's deep test now reads the sea floor's law itself (the shader's floor under the water), its thresholds measured anew
 for the Case 1 water: sand ~64 m, mud ~40 m, rock ~74 m, carbonate ~93 m.
+V4 (2026-12-01, B336's next step): THE NARROWER RIVERS BUILT (the slice plan §11; DEFERRED D-TERRAIN-24) — a river narrower than
+the 16 m cell draws its share as water by the sea's laws: its mean depth by Leopold & Maddock at the width its share states
+(`vd_client::narrow_river`, the eye's row), its bed (the ground's paint) seen through it (`river_paint`), and THE WATER'S COAT (the
+vendored deferred G-buffer's first clearcoat: the coat's level normal and strength in the emissive word, its Cox & Munk roughness at
+the eye's wind in the metallic byte; water's normal reflectance 0.0204 for every coat). FOUND ON THE WAY, BEFORE V4 AND CURED: the
+client ABORTED ("IO Task Pool (2) has overflowed its stack") on views that first ask for many plant and rock models (a savanna from
+270 m, the ridge over the gully from 1.2 km; 3 of 3 runs of the build before V4 at one stand): the engine's glTF loader waits inside a
+task scope and its IO thread runs the next queued load inline, one nested loader per queued model (the crash report's frames); the
+client now makes the IO pool itself with 64 MiB stacks (`try_assets::io_pool`, the engine's thread rule) — the same views load whole
+on the first try. `examples/water_probe.rs` fed a tile's levels in directory order (finer records refused, every tile "not held") —
+now coarsest first, and `VD_PROBE_RIVERS=n` lists the strongest narrower rivers' cells.
+B337 (2026-12-01): V4 KEPT AS THE FAR FORM (the renders: `v4_sheet`, the savanna's river) and committed with the IO stack cure; NEXT
+PROPER RIVERS — a design with reviews (the network to the client, the river's surface and current by law, R.A.M 3's textures).
 

@@ -30,6 +30,7 @@ pub mod input;
 pub mod interp;
 pub mod ladder_view;
 pub mod motion;
+pub mod narrow_river;
 pub mod net;
 pub mod ocean_optics;
 pub mod outcrop;

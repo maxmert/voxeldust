@@ -177,3 +177,42 @@ today's soil. THE LIBRARY `built32`: the six new layers (sea sand on `damp_beach
 
 **The home planet:** the coast 105 km from newland2 shoals ~2 m a kilometre (16.8 m at 5 km, 11 m at 8 km, 8 m at 10 km from
 `sc0`); the seasons' average waves (2–3 m/s) put the mud line at about a metre — the floor is mud nearly to the waterline.
+
+## 11. V4 — the narrower rivers: the build (ruling B336, 2026-12-01)
+
+**Where V4 stood:** a river at least a cell wide is the water map's (the carve at its bank, slice W2) and so the top's (V1, V2). A
+narrower one is a SHARE of the ground — its width over the cell (`vd_terrain::fine::carve`, the detail map's fourth byte) — and drew
+as deep water's own colour by that share: no depth, no bed through it, no glint (W2 interim (2)). The river's place inside its cell
+is the shard's (the carve's links), so on the client a narrower river stays a soft band of its share (B233: no cell edge drawn).
+
+**The law** (`vd_client::narrow_river`; `ladder_fade.wesl`'s `river_paint`, `river_coat_roughness`):
+- **Its depth** — Leopold & Maddock 1953, the very law the solve cuts its channels by: `w = 3.9·√Q·(g/g⊕)`, mean depth
+  `d = 0.4·Q^0.4·(g⊕/g)`, so the width a share states (`s` × the 16 m cell) states its depth, `d = H₁·s^0.8` (`H₁` 1.24 m on the
+  home planet; the eye's row carries it).
+- **Its bed through it** — the sea's own law (B109, Maritorena, Morel & Gentili 1994) on the ground's paint under it, WET THROUGH
+  by Lekner & Dorf's law (the sea sand's interim: Zhang & Voss 2006's lower bound): the share draws
+  `WATER_UP · (R∞ (1 − e^(−2KH)) + A_wet e^(−2KH))` along the sun's refracted ray — a 4 m stream (0.41 m) keeps ~80 % of its
+  bed's red, so the gravel shows, darker and faintly cyan; Case 1's water (the sea's, B332). MEASURED on the dry bed first (the
+  savanna's 15.7 m river from the side): the river all but vanished into its banks — the wet bed is the law that was missing.
+- **Its surface — THE WATER'S COAT**: over the river's share the water reflects the sun and the sky, through the engine's clearcoat
+  lobe. The one geometry pass (T3) had no clearcoat in its G-buffer; the vendored patch (`vendor/bevy_pbr` PATCH.md "THE WATER'S
+  COAT") carries it: a flag bit, the coat's own normal (the water's level surface, the radial; oct24) and strength (8 bits) in the
+  emissive word, its perceptual roughness in the metallic byte (the ground has no metal and no emission); every clearcoat's normal
+  reflectance is water's, 0.0204 (Filament's 0.04 is a lacquer's). The coat's roughness is Cox & Munk's clean surface at the wind
+  under the eye (`σ² = 0.003 + 5.12·10⁻³ U`, GGX's `α = √σ²`), as the waves' spread reads it there; the ground's own reflection
+  keeps the rest of the pixel (its normal reflectance × `1 − s`). The light pass's sun term is shadowed as the ground's (the
+  terrain's maps, the clouds' shadow); the sky's reflection is the environment map's.
+
+**The cost:** the deferred light pass compiled its clearcoat layer for every pixel already (upstream's define, always on there);
+the fragment adds one power and one exponential where a river's share stands.
+
+**The renders** (the savanna's river, 15.7 m wide and 1.2 m deep by the law, the star 56° up; `examples/water_probe.rs` found it,
+`VD_PROBE_RIVERS`): today's tint drew a dark purple band from every side; with V4 the river is the sun's silver glint from the
+air, the sky's silver at a grazing view, and its bed through the water near the eye. A narrower stream in a closed forest (the
+gully's 6 m one) stays under the crowns. FOUND ON THE WAY: the client's IO threads overflowed their stack on views that first load
+many plant and rock models (the engine's glTF loader nests one load per queued model) — cured before V4 by 64 MiB stacks
+(`try_assets::io_pool`).
+
+**The interims** (DEFERRED D-TERRAIN-24): the share read as a share of the 16 m cell everywhere (the 128 m level's and a coarser
+rung's mean shares give a shallower river); the coat's roughness the eye's wind (one value over the view; no bank shelter or flow
+roughness); the coat's normal level (no downstream slope); a piece with no detail map draws the tint without the coat.

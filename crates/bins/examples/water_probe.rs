@@ -175,6 +175,8 @@ fn main() {
     let (mut standing, mut shared, mut dry, mut runs, mut missing) =
         (0usize, 0usize, 0usize, 0usize, 0usize);
     let sea = f64::from(artifact.sea_m);
+    // The strongest narrower rivers' cells: (share, i, j).
+    let mut strongest: Vec<(i32, i32, i32)> = Vec::new();
     for y in 0..w {
         let mut prev = false;
         for x in 0..w {
@@ -196,6 +198,7 @@ fn main() {
                     true
                 }
                 FineWater::Held { wet, .. } if wet > 0 => {
+                    strongest.push((wet, i, j));
                     let a = (wet.clamp(0, 255)) as u16;
                     img[k..k + 3].copy_from_slice(&[
                         ((u16::from(grey) * (255 - a) + 0 * a) / 255) as u8,
@@ -225,6 +228,43 @@ fn main() {
          along rows, {shared} river-share cells, {dry} dry, {missing} not held",
         2.0 * half_km
     );
+    // ★ THE STRONGEST NARROWER RIVERS' CELLS (`VD_PROBE_RIVERS=n`, slice V4's stands): each one's direction on the body, its
+    // share, its height over the sea and its place on the map. A pose's radius is read from a capture's stamp (`surface_m`):
+    // MEASURED (2026-12-01) this height over the bare body's ladder radius stood 1 095 m over the drawn ground at the gully.
+    let shown: usize = std::env::var("VD_PROBE_RIVERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    strongest.sort_by(|a, b| b.0.cmp(&a.0));
+    for &(wet, i, j) in strongest.iter().take(shown) {
+        let key = vd_terrain::chunk::ChunkKey {
+            face,
+            rung,
+            x: 0,
+            y: 0,
+            z: 0,
+        };
+        let site = vd_terrain::lattice::Site {
+            face: face.index(),
+            i,
+            j,
+        };
+        let one = (1u64 << 40) as f64;
+        let d = vd_terrain::lattice::site_dir(&body, key, site).map(|c| c.raw() as f64 / one);
+        let z = vd_terrain::artifact::sample_z(&lattice, &*field, face, rung, i, j).map(|z| {
+            z.raw() as f64
+                / (vd_terrain::units::STEPS_PER_M << vd_terrain::units::LENGTH_BITS) as f64
+        });
+        println!(
+            "RIVER share {wet} dir {:?},{:?},{:?} over_sea_m {:?} map_px ({}, {})",
+            d[0],
+            d[1],
+            d[2],
+            z.map(|z| z - sea),
+            (i - (ci - half)) / step,
+            (j - (cj - half)) / step
+        );
+    }
     image::RgbImage::from_raw(w as u32, w as u32, img)
         .expect("a whole map")
         .save(format!("{out}.png"))
@@ -239,14 +279,21 @@ fn feed(
     want: &[(u8, i32, i32)],
 ) -> usize {
     let mut fed = 0;
-    for (name, path) in records {
-        let w: Vec<i64> = name["fine-".len()..name.len() - ".rec".len()]
-            .split('-')
-            .filter_map(|v| v.parse().ok())
-            .collect();
-        if w.len() != 5 || !want.contains(&(w[1] as u8, w[2] as i32, w[3] as i32)) {
-            continue;
-        }
+    // ★ A TILE'S LEVELS COARSEST FIRST (as the player's cache replays them, `disk_cache::read_planned`): each record's levels
+    // must join the levels already held, so a finer record fed first is refused.
+    let mut wanted: Vec<(Vec<i64>, &std::path::PathBuf)> = records
+        .iter()
+        .filter_map(|(name, path)| {
+            let w: Vec<i64> = name["fine-".len()..name.len() - ".rec".len()]
+                .split('-')
+                .filter_map(|v| v.parse().ok())
+                .collect();
+            (w.len() == 5 && want.contains(&(w[1] as u8, w[2] as i32, w[3] as i32)))
+                .then_some((w, path))
+        })
+        .collect();
+    wanted.sort_by(|a, b| (a.0[..4]).cmp(&b.0[..4]).then(b.0[4].cmp(&a.0[4])));
+    for (w, path) in wanted {
         rx.accept(BulkMsg::FineTilePart {
             realm,
             level: w[0] as u8,

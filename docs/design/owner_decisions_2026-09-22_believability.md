@@ -6218,3 +6218,23 @@ never built) and a per-piece recomputation of the water's optics.
 **Ruling** (the owner: **"Keep, commit, then V4 (Recommended)"**): the sea floor kept; one local commit; THE LIBRARY `built32` THE
 WINDOW'S (`VD_GROUND_LIBRARY=<assets>/built32`: the six sea floor layers beside `built31`'s); NEXT V4 — the narrower rivers (their
 depth, the floor through them and their glint in the tint they draw today).
+
+## B337 — V4 KEPT AS THE FAR FORM; PROPER RIVERS DESIGNED NEXT (2026-12-01)
+
+**Context.** V4 built (the slice plan §11): a river narrower than the 16 m cell draws its share as water by the sea's laws — its
+depth by Leopold & Maddock, its bed wet through and seen through it, THE WATER'S COAT (the vendored deferred G-buffer's first
+clearcoat) reflecting the sun and the sky; the savanna's 15.7 m river from the air a silver ribbon in the glint, the sky's silver at
+a grazing view, its bed near the eye; still a soft band (the river's line inside its cell is the shard's). Found and cured on the
+way, before V4: the client aborted on views that first load many plant and rock models (the engine's glTF loader nests one load
+per queued model on its IO thread; `try_assets::io_pool`, 64 MiB stacks). The owner: *"Are rivers just Color now? We will need to
+implement proper rivers - with the currents and streams, proper shaders, depth, shores, etc. not sure if we can reuse the unity
+textures and shaders for rivers - we have a river in one of the scenes in our archive"*. Read: the archive's Coast pack holds
+NatureManufacture's River Auto Material 3 textures (flow and cascade normal maps, foam masks, noise, caustics, waterfall maps);
+the Forest, Mountain and Coast packs its "Water River Offset (Vertex Color Flow)" shaders (Unity code, flow along the river mesh's
+UVs, cascades by the surface's angle, foam and colours by artist falloff knobs); the Forest pack an R.A.M trial river.
+
+**Ruling** (the owner: **"Commit V4, then design rivers (Recommended)"**): ONE LOCAL COMMIT of V4 (it stays as the far, sub-pixel
+form of a river) and the crash cure; THEN PROPER RIVERS DESIGNED with reviews before any build — the river network to the client
+(an SL6 ask with its measured size), the river's own surface along its channel at its water level with THE CURRENT BY LAW,
+R.A.M's textures as the look (imported one by one, B273), its shader's techniques ported into our drawing with laws in place of its
+knobs (cascades, foam, shores by law), joined to the wide rivers' surface and the sea; the owner's rulings before the build.

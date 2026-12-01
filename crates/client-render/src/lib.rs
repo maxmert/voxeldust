@@ -1762,6 +1762,7 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
         tracing::info!(?measure, "the window's measurement switches are set");
     }
     let render_measure = measure::RenderMeasure::from_env_window();
+    try_assets::io_pool();
     App::new()
         .insert_resource(measure)
         .insert_resource(measure.winit_settings())
@@ -3686,6 +3687,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
         .captures
         .expect("Capture mode requires a capture channel");
     let render_measure = measure::RenderMeasure::from_env();
+    try_assets::io_pool();
     App::new()
         .insert_resource(render_measure.clear_color(CLEAR_SRGB))
         .insert_resource(Net {
