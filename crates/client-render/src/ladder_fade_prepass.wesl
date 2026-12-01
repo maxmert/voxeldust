@@ -102,7 +102,7 @@ const KIND_SOIL: u32 = 7u;
 const SOIL_CRITICAL_SLOPE: f32 = 1.25;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
-const MATERIAL_KIND_VEC4S: u32 = 8u;
+const MATERIAL_KIND_VEC4S: u32 = 9u;
 const CURVE_VEC4S: u32 = 7u;
 const RELIEF_VEC4S: u32 = 8u;
 // A layer's heights' distribution after every layer's relief (`detail::CDF_VEC4S`; ruling B217): 65 shares a mip, 13 mips.

@@ -5888,4 +5888,10 @@ worked out once (they were recomputed per piece and per column), and the floor's
 seasons.
 B336 (2026-12-01): THE SEA FLOOR KEPT; the window's library `built32` (`VD_BUILD=release VD_GROUND_LIBRARY=<assets>/built32
 scripts/client.sh --window`). NEXT: V4, the narrower rivers.
+B336 (2026-12-01, after the commit `aad8fe25`): A DEFECT IN IT FOUND AND CURED — the three sea floor kinds made 35 kinds, nine `vec4`s,
+while both ground shaders still stated eight (`MATERIAL_KIND_VEC4S`, held equal by `detail.rs`'s test, which was not run): every word
+after the kinds in the ground's uniform (haze, variants, crowns, grass) was read shifted — on land an orange ground and darkened snow
+(the gully from 25 m, MEASURED: 77 % of pixels past 8 levels). Now nine in both; the gully matches the build before the sea floor.
+And the sheet's deep test now reads the sea floor's law itself (the shader's floor under the water), its thresholds measured anew
+for the Case 1 water: sand ~64 m, mud ~40 m, rock ~74 m, carbonate ~93 m.
 

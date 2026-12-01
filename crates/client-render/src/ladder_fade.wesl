@@ -118,9 +118,9 @@ const CDF_POINTS: u32 = 65u;
 // One display level of light from a normal's spread (`vd_client::ground_lattice::SLOPE_ONE_LEVEL`).
 const SLOPE_ONE_LEVEL: f32 = 0.008921104;
 
-// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the six kinds the
-// wet ground and the shores add, four a `vec4`).
-const MATERIAL_KIND_VEC4S: u32 = 8u;
+// The `vec4`s of the kinds' layers (`detail::KIND_VEC4S`: seventeen materials, seven life forms' plants and the eleven kinds
+// the wet ground, the shores, the forest floor and the sea floor add, four a `vec4`).
+const MATERIAL_KIND_VEC4S: u32 = 9u;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> fade: LadderFade;
 

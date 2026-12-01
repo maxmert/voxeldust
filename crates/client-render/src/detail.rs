@@ -668,7 +668,7 @@ mod tests {
         assert_eq!(FINE_PAGE, 1024);
         assert_eq!(OWN_PAGE, 512);
         assert_eq!(MATERIAL_PAGE, 144);
-        assert_eq!(KIND_VEC4S, 8);
+        assert_eq!(KIND_VEC4S, 9);
     }
 
     /// ★ THE RELIEF'S BLOCK IS ONE (R2): `ladder_fade_prepass.wesl` (the shadow pass) holds the relief's shared block word

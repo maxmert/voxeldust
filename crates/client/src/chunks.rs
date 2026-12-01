@@ -2473,6 +2473,20 @@ fn geometry_on(
     let ground_thinnable = (key.rung > 0) & !ground_triangles.is_empty();
     let thinnable = ground_thinnable | !sea.triangles.is_empty();
     let thinned = thin & thinnable;
+    // ★ THE SEA FLOOR'S LAWS over the piece (rulings B333–B335, `crate::sea_floor::law_at`): its seasons' average waves, its
+    // coldest season, the photic depth — read by the sheet's deep test and the floor's words below.
+    let sea_law = if floor_only || sea.vertices.is_empty() {
+        None
+    } else {
+        let len =
+            (origin_m[0] * origin_m[0] + origin_m[1] * origin_m[1] + origin_m[2] * origin_m[2])
+                .sqrt();
+        let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+        artifact
+            .and_then(ArtifactCache::wind)
+            .filter(|_| len > 0.0)
+            .and_then(|r| crate::sea_floor::law_at(r, origin_m.map(|c| c / len), g))
+    };
     // ★ THE SEA SHEET THINNED OVER THE DEEP SEA (the speed step, part ten): `thin_sheet`.
     if thinned & !sea.triangles.is_empty() {
         thin_sheet(
@@ -2480,7 +2494,7 @@ fn geometry_on(
             &sheet_of,
             &mesh.vertices,
             body,
-            (key.rung, words.snow),
+            (key.rung, sea_law.as_ref()),
         );
     }
     let ground_triangles = if thin & ground_thinnable {
@@ -2505,25 +2519,16 @@ fn geometry_on(
         ground_triangles
     };
     // ★ THE SEA FLOOR'S SEDIMENT (rulings B333–B335, `crate::sea_floor`): each water vertex's floor word holds its mud and its
-    // carbonate share in the place of the narrower river's, by the floor's laws over the piece (its seasons' average waves, its
-    // coldest season) at the vertex's own depth; the shader draws the floor's albedo from them. Written AFTER the sheet's thinning
-    // (`thin_sheet` reads the river's share there for its deep test): MEASURED before, the mud read as a river's share thinned
-    // the whole sheet as deep water and the waves' height rode a far coarser mesh.
-    if !floor_only && !sea.vertices.is_empty() {
-        let len =
-            (origin_m[0] * origin_m[0] + origin_m[1] * origin_m[1] + origin_m[2] * origin_m[2])
-                .sqrt();
-        let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
-        let law = artifact
-            .and_then(ArtifactCache::wind)
-            .filter(|_| len > 0.0)
-            .and_then(|r| crate::sea_floor::law_at(r, origin_m.map(|c| c / len), g));
-        if let Some(law) = law {
-            for (word, depth) in sea.floor_surface.iter_mut().zip(&sea.depth_m) {
-                let shares = law.at(f64::from(depth[0]), 0.0);
-                word[2] = (shares.mud * 255.0).round() as u8;
-                word[3] = (shares.carbonate * 255.0).round() as u8;
-            }
+    // carbonate share in the place of the narrower river's, by the floor's laws over the piece at the vertex's own depth (nought
+    // shares, the sand, where no law holds); the shader draws the floor's albedo from them. Written AFTER the sheet's thinning,
+    // whose deep test reads the same law itself.
+    if !floor_only {
+        for (word, depth) in sea.floor_surface.iter_mut().zip(&sea.depth_m) {
+            let shares = sea_law.map_or_else(crate::sea_floor::FloorShares::default, |law| {
+                law.at(f64::from(depth[0]), 0.0)
+            });
+            word[2] = (shares.mud * 255.0).round() as u8;
+            word[3] = (shares.carbonate * 255.0).round() as u8;
         }
     }
     let mut geometry = ChunkGeometry {
@@ -2609,7 +2614,12 @@ pub const SEA_TINT_LIMIT: f64 = 5e-4;
 /// deeper than the waves its wind raises reach (the shallow water's law, TMA, leaves a band's energy whole from `k·d = 4`;
 /// the bands with energy, from half the peak's wavenumber `k_p = 0.731 g / U²` — Pierson & Moskowitz's `0.855 g/U` — up,
 /// are whole from `d = 8/k_p`).
-fn sheet_vertex_deep(sea: &SeaSheet, i: usize, g_m_s2: f64, snow: Option<[f32; 4]>) -> bool {
+fn sheet_vertex_deep(
+    sea: &SeaSheet,
+    i: usize,
+    g_m_s2: f64,
+    law: Option<&crate::sea_floor::SeaFloorLaw>,
+) -> bool {
     let depth = f64::from(sea.depth_m[i][0].min(sea.depth_m[i][1]));
     let wind = sea.wind[i];
     let speed2 = f64::from(wind[0] * wind[0] + wind[1] * wind[1] + wind[2] * wind[2]);
@@ -2617,31 +2627,21 @@ fn sheet_vertex_deep(sea: &SeaSheet, i: usize, g_m_s2: f64, snow: Option<[f32; 4
         return false;
     }
     let s = sea.floor_surface[i].map(|w| f64::from(w) / 255.0);
-    // The latitude's sine: the radial's part along the body's spin axis.
-    let sin_lat = f64::from(sea.radials[i][vd_terrain::surface::POLE_AXIS]);
-    // The shader's `snow_over`: the line `x + y·s² + z·|s|` metres over the ladder radius, where `w` is one.
-    let over = |height: f64| {
-        snow.is_some_and(|l| {
-            let line = f64::from(l[0])
-                + f64::from(l[1]) * sin_lat * sin_lat
-                + f64::from(l[2]) * sin_lat.abs();
-            (l[3] > 0.5) & (height >= line)
-        })
-    };
-    let height = f64::from(sea.floor_height_m[i]);
-    // Both ends of the hand-over: whole (`w` one, the own words) and at its far edge (`w` nought, the target's).
+    // ★ THE SEA FLOOR (rulings B333–B335): the shader's floor under the water — the rock by the slope, the rest the sediment the
+    // floor's law lays at each end's own depth (the sand where no law holds, the words' nought shares).
+    let sediment =
+        |d: f64| law.map_or_else(crate::sea_floor::sea_sand_colour, |l| l.sediment_colour(d));
+    // Both ends of the hand-over: whole (`w` one, the own words and depth) and at its far edge (`w` nought, the target's).
     [
-        (s[0], s[2], height),
-        (s[1], s[3], height + f64::from(sea.morph_m[i])),
+        (s[0], f64::from(sea.depth_m[i][0])),
+        (s[1], f64::from(sea.depth_m[i][1])),
     ]
     .into_iter()
-    .all(|(rock, river, h)| {
-        let snowy = (1.0 - rock) * f64::from(u8::from(over(h)));
+    .all(|(rock, d)| {
+        let floor = sediment(d);
         (0..3).all(|c| {
             let deep = WATER_DEEP_SHARE * WATER_BACKSCATTER[c] / WATER_ABSORB[c];
-            let ground =
-                PAINT_ROCK[c] * rock + PAINT_SNOW[c] * snowy + PAINT_SOIL[c] * (1.0 - rock - snowy);
-            let paint = ground * (1.0 - river) + WATER_UP * deep * river;
+            let paint = PAINT_ROCK[c] * rock + floor[c] * (1.0 - rock);
             let through = (-2.0 * (WATER_ABSORB[c] + WATER_BACKSCATTER[c]) * depth).exp();
             WATER_UP * through * (paint - deep).abs() < SEA_TINT_LIMIT
         })
@@ -2661,12 +2661,12 @@ fn thin_sheet(
     sheet_of: &[u32],
     quanta: &[[i16; 3]],
     body: &BodyDefinition,
-    (rung, snow): (u8, Option<[f32; 4]>),
+    (rung, law): (u8, Option<&crate::sea_floor::SeaFloorLaw>),
 ) {
     let n = sea.vertices.len();
     let g_m_s2 = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
     let deep: Vec<bool> = (0..n)
-        .map(|i| sheet_vertex_deep(sea, i, g_m_s2, snow))
+        .map(|i| sheet_vertex_deep(sea, i, g_m_s2, law))
         .collect();
     // Each sheet vertex's ground vertex: its seam is the ground's.
     let mut seam = vec![false; n];
@@ -5697,7 +5697,7 @@ mod tests {
     /// 285 m — and never where the waves still feel the floor.
     #[test]
     fn the_floor_tints_the_sea_by_the_shaders_law() {
-        let one = |depth: f32, rock: u8, snow: Option<[f32; 4]>, wind: f32| {
+        let one = |depth: f32, rock: u8, law: Option<&crate::sea_floor::SeaFloorLaw>, wind: f32| {
             let sheet = SeaSheet {
                 vertices: vec![[0.0; 3]],
                 radials: vec![[0.0, 0.0, 1.0]],
@@ -5710,20 +5710,35 @@ mod tests {
                 quarters: vec![0],
                 ..SeaSheet::default()
             };
-            sheet_vertex_deep(&sheet, 0, 9.81, snow)
+            sheet_vertex_deep(&sheet, 0, 9.81, law)
         };
-        let snowy = Some([-1.0e6, 0.0, 0.0, 1.0]);
+        // ★ The sea's Case 1 water and the sea floor's sediment (rulings B332–B335): the floor's tint passes under a third of a
+        // level at ~64 m over the sea sand (no law: the sand), ~40 m over mud, ~74 m over rock, ~93 m over carbonate sand.
+        let mud = crate::sea_floor::SeaFloorLaw {
+            mud_line_m: 1.0,
+            warm: false,
+            photic_m: 100.0,
+        };
+        let warm = crate::sea_floor::SeaFloorLaw {
+            warm: true,
+            photic_m: 1_000.0,
+            ..mud
+        };
         assert!(
-            !one(90.0, 0, None, 5.0) & one(105.0, 0, None, 5.0),
-            "soil: about 98 m"
+            !one(60.0, 0, None, 5.0) & one(68.0, 0, None, 5.0),
+            "sand: about 64 m"
         );
         assert!(
-            !one(175.0, 255, None, 5.0) & one(190.0, 255, None, 5.0),
-            "rock: about 183 m"
+            !one(37.0, 0, Some(&mud), 5.0) & one(44.0, 0, Some(&mud), 5.0),
+            "mud: about 40 m"
         );
         assert!(
-            !one(280.0, 0, snowy, 5.0) & one(292.0, 0, snowy, 5.0),
-            "snow: about 285 m"
+            !one(71.0, 255, None, 5.0) & one(78.0, 255, None, 5.0),
+            "rock: about 74 m"
+        );
+        assert!(
+            !one(89.0, 0, Some(&warm), 5.0) & one(97.0, 0, Some(&warm), 5.0),
+            "carbonate: about 93 m"
         );
         assert!(
             !one(1_000.0, 0, None, 40.0),
