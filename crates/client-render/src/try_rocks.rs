@@ -256,7 +256,8 @@ fn tile_clasts(
                     g
                 }
             };
-            let (lam, kind, (sx, sy)) = region.at(fx - rx as f64 * r, fy - ry as f64 * r);
+            let (lam, kind, (sx, sy), (river, dc)) =
+                region.at(fx - rx as f64 * r, fy - ry as f64 * r);
             // (A bench's check of the drawing alone, `VD_ROCKS_LAMBDA=<Λ>`: that intensity on every cell, never a default.)
             let lam = lambda_held().unwrap_or(lam);
             if lam <= 1.0e-4 {
@@ -279,13 +280,21 @@ fn tile_clasts(
             // ★ THE SURFACE SHOWS ITS TOP LAYER: the clasts seen on a cover `c = 1 − e^(−Λ)` are the ones whose plan areas fill
             // it, `c/E[A]` a square metre — `Λ/E[A]` where the cover is thin, one closed layer where a deposit is deep (a talus
             // a hundred clasts thick shows one layer of them, not a hundred).
-            let n = poisson(
-                area * (1.0 - (-lam).exp()) * clasts.above(floor) / clasts.mean_area_m2(),
+            // ★ A CHANNEL KEEPS ONLY WHAT ITS FLOW CANNOT MOVE (B329, Lamb et al. 2008): the cell's channel share draws its clasts
+            // past its competence, the rest of the cell its hillslope's past the least drawn.
+            let cover = area * (1.0 - (-lam).exp()) / clasts.mean_area_m2();
+            let in_channel = floor.max(dc);
+            let n_hill = poisson(
+                cover * (1.0 - river) * clasts.above(floor),
                 unit(mix([words[0], words[1], words[2], 0])),
             );
-            for k in 1..=n {
+            let n_channel = poisson(
+                cover * river * clasts.above(in_channel),
+                unit(mix([words[0], words[1], words[2], 1 << 40])),
+            );
+            for k in 1..=n_hill + n_channel {
                 let rr = |s: u64| unit(mix([words[0], words[1], words[2], u64::from(k) * 8 + s]));
-                let size = clasts.sample_above(floor, rr(3));
+                let size = clasts.sample_above(if k > n_hill { in_channel } else { floor }, rr(3));
                 let up = dir_at(cu + rr(1), cv + rr(2));
                 let rank = rr(5);
                 if rank >= rock_keep(((up * eye_r - eye).length() - RANK_MARGIN_M).max(0.0), size) {

@@ -6109,3 +6109,18 @@ clast tinted by its kind's law colour over its mesh's own mean (`rocks.txt`'s me
 
 **Ruling** (the owner: **"Commit, then channels (Recommended)"**): one local commit; NEXT the channels' boulders by Lamb et al.
 2008's competence (each channel cell's bankfull depth by Leopold & Maddock from its upslope water), benched with renders.
+
+## B330 — THE CHANNELS' BOULDERS BUILT; THE ROCK STEP CLOSES; STEP 4 NEXT (2026-12-01)
+
+**Context.** B329 committed (`deecb57c`). THE CHANNELS (`vd_client::rocks`): each 16 m cell's channel share (its river's ground, the soil
+law's split) keeps only the clasts its flow cannot move — Lamb et al. 2008's `τ*_c = 0.15·S^0.25` on the bed's shear at Leopold &
+Maddock 1953's depth `0.4·Q^0.4` m (the game's own hydraulic geometry, scaled by the body's gravity) at the cell's mean discharge (its
+run-on times its node's runoff); past 22° a channel is colluvial (Prancevic et al. 2014) and keeps them all. MEASURED at the gully
+stands: 1 150–1 370 cells a region hold some river (at most a third of a cell: narrow streams), 96–98 % of them colluvial; the rest
+move clasts of 0.01–0.2 m (the mean flow's depth) — no visible change there; the lag shows on gentler valley floors. REGISTERED: the
+channel's place inside its cell (the clasts of the channel share stand over the whole cell), bankfull against mean flow.
+
+**Ruling** (the owner: **"Commit, then Step 4 (Recommended)"**): one local commit; STEP 3 CLOSES as far as it goes without the owner
+(the small shrubs wait for the owner's Megascans download, the flowers for plant models, the rocks' far band and the supply–breakdown
+form registered); NEXT THE PLAN'S STEP 4 — the rest of the terrain base, beginning with THE WATER'S OWN VOLUME (B99 step 4, with the
+waves' height, B129).

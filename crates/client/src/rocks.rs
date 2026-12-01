@@ -15,8 +15,12 @@
 //!   — one layer of its own blocks, a NAMED INTERIM until the breakdown law.
 //! - **THE SURFACE**: a cover `c = 1 − e^(−Λ)` shows the clasts that fill it, `c/E[A]` a square metre (one closed layer
 //!   where a deposit is deep: its buried clasts are not seen) — `try_rocks`.
-//! - **NOT YET**: the channels' lag (Lamb et al. 2008's competence), the outcrop rule's per-point rock (each cell takes its
-//!   nearest node's strongest rock), the rocks' law colours, the soil mantle's clasts.
+//! - ★ **THE CHANNELS** (B329): a cell's channel share (its river's ground) keeps only the clasts its flow cannot move (Lamb et al. 2008: `D > τ_b/((ρ_s −
+//!   ρ)·g·τ*_c)`, `τ*_c = 0.15·S^0.25`; the bed's shear `ρ·g·h·S` at Leopold & Maddock 1953's depth `0.4·Q^0.4` m — the game's own
+//!   hydraulic geometry, `vd_terrain::river` — at the cell's mean discharge, its run-on times its node's runoff); past 22° a
+//!   channel is colluvial (Prancevic et al. 2014) and keeps them all. Its clasts are the talus that reaches it.
+//! - **NOT YET**: the outcrop rule's per-point rock (each cell takes its nearest node's strongest rock), the soil mantle's
+//!   clasts.
 
 use std::collections::BTreeMap;
 use std::f64::consts::{LN_2, LN_10, PI};
@@ -52,6 +56,34 @@ pub const SPACINGS: [(f64, f64); ROCK_MATERIALS] = [
 pub const ENERGY_LINE_DEG: f64 = 34.0;
 pub const ENERGY_LINE_SD_DEG: f64 = 1.6;
 pub const SHADOW_DEG: f64 = 27.5;
+
+/// ★ LAMB, DIETRICH & VENDITTI 2008 (JGR 113): the critical Shields stress rises with the bed's slope, `τ*_c = 0.15·S^0.25`
+/// (flume and field compilation), and a clast stays where the bed's shear cannot move it.
+pub const LAMB_SHIELDS: f64 = 0.15;
+pub const LAMB_SLOPE_EXP: f64 = 0.25;
+/// The clasts' submerged density over the water's, `ρ_s/ρ − 1` (quartz-feldspar rock, 2 650 kg/m³: a NAMED calibration).
+pub const SUBMERGED_DENSITY: f64 = 1.65;
+/// ★ PAST 22° A CHANNEL BED FAILS AS A DEBRIS FLOW before its grains move (Prancevic, Lamb & Fuller 2014): colluvial, every clast
+/// kept.
+pub const COLLUVIAL_DEG: f64 = 22.0;
+/// ★ LEOPOLD & MADDOCK 1953's depth `d = 0.4·Q^0.4` m at Earth's gravity (the game's own hydraulic geometry, `vd_terrain::river`),
+/// the depth falling as `1/g` on another body.
+pub const LM_DEPTH_COEFF: f64 = 0.4;
+pub const LM_DEPTH_EXP: f64 = 0.4;
+pub const EARTH_G_M_S2: f64 = 9.807;
+/// The Julian year, s (the climate's rain law's).
+const YEAR_S: f64 = 31_557_600.0;
+
+/// ★ THE LEAST CLAST A CHANNEL KEEPS, m (Lamb et al. 2008): at the bed's slope `slope` (rise over run) under a mean discharge
+/// `q_m3_s` on a body of gravity `g`; nought past the colluvial slope (all kept) or with no flow.
+#[must_use]
+pub fn competence_m(q_m3_s: f64, slope: f64, g: f64) -> f64 {
+    if q_m3_s <= 0.0 || slope <= 0.0 || slope >= COLLUVIAL_DEG.to_radians().tan() || g <= 0.0 {
+        return 0.0;
+    }
+    let depth = LM_DEPTH_COEFF * q_m3_s.powf(LM_DEPTH_EXP) * EARTH_G_M_S2 / g;
+    depth * slope / (SUBMERGED_DENSITY * LAMB_SHIELDS * slope.powf(LAMB_SLOPE_EXP))
+}
 
 /// ★ A KIND's CLASTS: the Weibull `P(b > D) = exp(−(D/λ)^k)` its spacing's median and spread give (`k = π/(√6·σ_ln)`, the
 /// spread of `ln D` for a Weibull; `λ` from the median).
@@ -170,6 +202,9 @@ const TRACE_SUB: usize = 2;
 pub struct Region {
     pub lam: Vec<f32>,
     pub kind: Vec<u8>,
+    /// ★ Each cell's channel share (its river's ground, the soil law's split) and the least clast its channel keeps, m (B329).
+    pub river: Vec<f32>,
+    pub dc: Vec<f32>,
     pub z_m: Vec<f32>,
     pub cell_m: f64,
     /// The talus's share of the region's intensity (a bench's reading).
@@ -180,7 +215,7 @@ impl Region {
     /// The intensity, the kind and the ground's slope (metres a metre along the face's x and y) at `(fx, fy)` in the region's
     /// cells (a cell's centre at `i + ½`), between the cells' centres.
     #[must_use]
-    pub fn at(&self, fx: f64, fy: f64) -> (f64, u8, (f64, f64)) {
+    pub fn at(&self, fx: f64, fy: f64) -> (f64, u8, (f64, f64), (f64, f64)) {
         let r = REGION_CELLS as usize;
         let (u, v) = (fx - 0.5, fy - 0.5);
         let (i, j) = (
@@ -204,7 +239,15 @@ impl Region {
         let (ci, cj) = (near(u) + 1, near(v) + 1);
         let sx = (z(ci + 1, cj) - z(ci - 1, cj)) / (2.0 * self.cell_m);
         let sy = (z(ci, cj + 1) - z(ci, cj - 1)) / (2.0 * self.cell_m);
-        (lam, kind, (sx, sy))
+        (
+            lam,
+            kind,
+            (sx, sy),
+            (
+                f64::from(self.river[near(v) * r + near(u)]),
+                f64::from(self.dc[near(v) * r + near(u)]),
+            ),
+        )
     }
 }
 
@@ -330,6 +373,7 @@ fn make_region(
     };
     let mut bare = vec![0.0f64; (w * w) as usize];
     let mut kind = vec![1u8; (r * r) as usize];
+    let mut core_node = vec![u32::MAX; (r * r) as usize];
     for y in 0..w {
         for x in 0..w {
             let i = (y * w + x) as usize;
@@ -338,12 +382,12 @@ fn make_region(
             }
             let (gx, gy) = (x0 + x, y0 + y);
             let mut held: Vec<(f64, u32, f64)> = Vec::with_capacity(4);
-            let mut strongest = (0.0, 1u8);
+            let mut strongest = (0.0, 1u8, u32::MAX);
             for (nd, wt) in arounds[i] {
                 if let Some((e, k)) = node_of(nd) {
                     held.push((wt, nd, e));
                     if wt > strongest.0 {
-                        strongest = (wt, k);
+                        strongest = (wt, k, nd);
                     }
                 }
             }
@@ -351,6 +395,7 @@ fn make_region(
             let (cxr, cyr) = (x - m, y - m);
             if (0..r).contains(&cxr) && (0..r).contains(&cyr) {
                 kind[(cyr * r + cxr) as usize] = strongest.1;
+                core_node[(cyr * r + cxr) as usize] = strongest.2;
             }
         }
     }
@@ -456,6 +501,45 @@ fn make_region(
             }
         }
     }
+    // ★ THE CHANNELS' COMPETENCE (B329): each channel cell's mean discharge (its run-on times its node's runoff), its depth and
+    // the least clast its flow leaves.
+    let g = f64::from(body.facts().gravity_mm_s2) / 1000.0;
+    let mut runoffs: BTreeMap<u32, Option<f64>> = BTreeMap::new();
+    let mut dc = vec![0.0f32; (r * r) as usize];
+    let mut rivers = vec![0.0f32; (r * r) as usize];
+    let (mut channel_cells, mut colluvial_cells) = (0usize, 0usize);
+    let (mut wet_cells, mut most_river, mut most_upslope) = (0usize, 0.0f64, 0.0f64);
+    for cyr in 0..r {
+        for cxr in 0..r {
+            let k = (cyr * r + cxr) as usize;
+            let (x, y) = (cxr + m, cyr + m);
+            let Some((river, upslope)) = field.river_cell(face, (x0 + x, y0 + y)) else {
+                continue;
+            };
+            wet_cells += usize::from(river > 0.05);
+            most_river = most_river.max(river);
+            most_upslope = most_upslope.max(upslope);
+            if river <= 0.0 || core_node[k] == u32::MAX {
+                continue;
+            }
+            rivers[k] = river as f32;
+            let nd = core_node[k];
+            let runoff = *runoffs
+                .entry(nd)
+                .or_insert_with(|| field.node_runoff_mm(nd));
+            let Some(runoff) = runoff else {
+                continue;
+            };
+            let i = (y * w + x) as usize;
+            let sx = (z[i + 1] - z[i - 1]) / (2.0 * cell_m);
+            let sy = (z[i + w as usize] - z[i - w as usize]) / (2.0 * cell_m);
+            let q = runoff / 1000.0 * upslope * cell_m * cell_m / YEAR_S;
+            let slope = (sx * sx + sy * sy).sqrt();
+            channel_cells += 1;
+            colluvial_cells += usize::from(slope >= COLLUVIAL_DEG.to_radians().tan());
+            dc[k] = competence_m(q, slope, g) as f32;
+        }
+    }
     let total: f64 = lam.iter().sum();
     // (A bench's reading: the region's place, its mean intensity, its rock-covered share and its kinds.)
     if std::env::var("VD_DEBUG_ROCK_REGIONS").is_ok() {
@@ -467,6 +551,23 @@ fn make_region(
         }
         let covered = lam.iter().filter(|&&l| l > 0.05).count() as f64 / lam.len() as f64;
         let c = dir(cx, cy);
+        let mut chan: Vec<f32> = dc.iter().copied().filter(|&d| d > 0.0).collect();
+        chan.sort_by(f32::total_cmp);
+        eprintln!(
+            "ROCKCHANNELS {} {} {} river>0.05 {} most river {:.3} most run-on {:.0} channel cells {} colluvial {} moving {} dc p50 {:.3} p90 {:.3} max {:.3}",
+            face.index(),
+            rx,
+            ry,
+            wet_cells,
+            most_river,
+            most_upslope,
+            channel_cells,
+            colluvial_cells,
+            chan.len(),
+            chan.get(chan.len() / 2).copied().unwrap_or(0.0),
+            chan.get(chan.len() * 9 / 10).copied().unwrap_or(0.0),
+            chan.last().copied().unwrap_or(0.0)
+        );
         eprintln!(
             "ROCKREGION {} {} {} {:.9} {:.9} {:.9} mean {:.3} covered {:.3} talus {:.3} kinds {:?}",
             face.index(),
@@ -491,6 +592,8 @@ fn make_region(
     Some(Region {
         lam: lam.iter().map(|&v| v as f32).collect(),
         kind,
+        river: rivers,
+        dc,
         z_m: z_ring,
         cell_m,
         talus: if total > 0.0 { talus / total } else { 0.0 },
@@ -529,5 +632,21 @@ mod tests {
         assert!(stopped_by(1.0) < 1.0e-6);
         assert!(stopped_by(0.6) > 0.9 && stopped_by(0.6) < 1.0);
         assert!((normal_cdf(0.0) - 0.5).abs() < 1e-9 && (normal_cdf(1.96) - 0.975).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_channel_keeps_what_its_flow_cannot_move() {
+        // 10 m³/s on a 5 % bed at Earth's gravity: depth 0.4·10^0.4 = 1.005 m, D_c = d·S^0.75/(1.65·0.15) = 0.4 m.
+        let d = competence_m(10.0, 0.05, EARTH_G_M_S2);
+        assert!(
+            (d - 1.0048 * 0.05f64.powf(0.75) / (1.65 * 0.15)).abs() < 1e-3,
+            "{d}"
+        );
+        // A stronger flow moves bigger clasts; a colluvial bed (past 22°) and a dry one keep them all.
+        assert!(competence_m(100.0, 0.05, EARTH_G_M_S2) > d);
+        assert_eq!(competence_m(10.0, 0.5, EARTH_G_M_S2), 0.0);
+        assert_eq!(competence_m(0.0, 0.05, EARTH_G_M_S2), 0.0);
+        // A low-gravity body's rivers run deeper: the same flow moves bigger clasts.
+        assert!(competence_m(10.0, 0.05, 1.62) > d);
     }
 }

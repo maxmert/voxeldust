@@ -1291,6 +1291,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B329 (2026-12-01, "Commit, then channels"): THE ROWS' REAL CAUSE — the objects stood on the ground read's per-cell staircase
     (`drawn_field_m`, one height a rung-0 cell); NOW every tree, shrub, grass clump and rock on `drawn_between_m` (the cells blended as
     the mesh draws them); the rocks at their kinds' law colours; NEXT the channels' boulders.
+    ★ B330 (2026-12-01, "Commit, then Step 4"): THE CHANNELS' BOULDERS BUILT (Lamb's competence on each cell's channel share; steep
+    channels colluvial, keep all); STEP 3 CLOSES; NEXT STEP 4 — the water's own volume (B99 step 4, with the waves' height).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

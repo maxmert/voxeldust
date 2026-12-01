@@ -53,3 +53,8 @@ from the ground's own fields (B233: no lattice line).
 - Ruling (the owner: "Keep this, colours + channels (Recommended)"): THE ROCKS WHERE ROCK IS THE DEFAULT (`VD_ROCKS=off` the control);
   NEXT the blocks at each kind's law colour and the channels' boulders by Lamb's competence; THE SECOND FORM (supply against breakdown,
   `rock_breakdown_sources.md`) REGISTERED until the regolith's coarse share has a calibrated law.
+
+## 7. The channels and the close (B329–B330)
+- B329: every object on the ground between its cells (`drawn_between_m`); the rocks at their kinds' law colours.
+- B330: the channels' boulders (Lamb's competence on each cell's channel share); the rock step closes; Step 4 next.
+

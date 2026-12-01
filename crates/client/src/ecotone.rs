@@ -1919,6 +1919,34 @@ impl<'a> Field<'a> {
         Some((share / total).clamp(0.0, 1.0))
     }
 
+    /// ★ ONE 16 m CELL'S RIVER (the rocks' channels, B329): the river's ground share of the cell `(x, y)` of `face`'s finest held
+    /// level (one less its hillslope share, the soil law's split, B228) and its run-on — its multiple-flow upslope cells, itself
+    /// counted. `None` where no held tile holds it.
+    pub fn river_cell(&mut self, face: Face, (x, y): (i64, i64)) -> Option<(f64, f64)> {
+        let artifact = self.artifact;
+        let book: &FineBook = artifact.finer()?;
+        let n = i64::from(book.edge_cells());
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let r = self.rank(book, face, (x >> s) as i32, (y >> s) as i32)?;
+        let c = (((y & mask) << s) | (x & mask)) as usize;
+        let river = (1.0 - f64::from(r.hill[c])).clamp(0.0, 1.0);
+        let (_, upslope) = self.sample_runon(book, face, x as f64 + 0.5, y as f64 + 0.5)?;
+        Some((river, upslope))
+    }
+
+    /// ★ A NODE'S RUNOFF, mm a year (the game's Turc–Pike law on its row's rain and demand; the rocks' channels, B329).
+    pub fn node_runoff_mm(&mut self, n: u32) -> Option<f64> {
+        let (input, _) = self.node_input(n)?;
+        Some(
+            vd_terrain::climate::runoff_mm_yr(Gf::from_f64(input.rain), Gf::from_f64(input.pet))
+                .to_f64(),
+        )
+    }
+
     /// The finest held level's book (the rocks' bench reads its heights).
     #[must_use]
     pub fn book(&self) -> Option<&FineBook> {

@@ -5857,4 +5857,8 @@ B329 (2026-12-01): THE ROWS' REAL CAUSE — every object stood on `drawn_field_m
 cell on a 42° slope), so from a slant each row of cells gathered its objects into a band; NOW `vd_client::chunks::drawn_between_m`
 (the four cells blended as the mesh draws them) for the trees, shrubs, grass and rocks. The rocks at their kinds' law colours (the
 instance tint, `rocks.txt`'s texture means). NEXT: the channels' boulders (Lamb et al. 2008).
+B330 (2026-12-01): THE CHANNELS' BOULDERS (`vd_client::rocks::competence_m`: Lamb et al. 2008 on Leopold & Maddock's depth at each cell's
+mean discharge; past 22° colluvial) — each cell's channel share draws its clasts past its competence. At the gully: 96–98 % of channel
+cells colluvial. STEP 3 CLOSES (registered: the small shrubs' meshes, the flowers, the rocks' far band, the supply–breakdown form, the
+channel's place in its cell). NEXT: STEP 4 — the water's own volume.
 
