@@ -31,6 +31,11 @@ pub fn beam_attenuation() -> [f64; 3] {
 /// level, `t = ln(1/level) / min(c)`.
 #[must_use]
 pub fn visibility_m() -> f64 {
+    static VISIBILITY: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *VISIBILITY.get_or_init(visibility_of_sea)
+}
+
+fn visibility_of_sea() -> f64 {
     let c = beam_attenuation();
     let clearest = if c[0] < c[1] { c[0] } else { c[1] };
     let clearest = if c[2] < clearest { c[2] } else { clearest };

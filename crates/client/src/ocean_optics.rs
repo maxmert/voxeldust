@@ -115,10 +115,11 @@ pub fn case1(chl: f64) -> Iops {
     iops
 }
 
-/// The sea's water as the game draws it: Case 1 at [`CHL_EARTH_MEDIAN`].
+/// The sea's water as the game draws it: Case 1 at [`CHL_EARTH_MEDIAN`] — worked out once (its phase's quadrature is the cost).
 #[must_use]
 pub fn sea() -> Iops {
-    case1(CHL_EARTH_MEDIAN)
+    static SEA: std::sync::OnceLock<Iops> = std::sync::OnceLock::new();
+    *SEA.get_or_init(|| case1(CHL_EARTH_MEDIAN))
 }
 
 /// Fournier & Forand's phase function at the angle `psi` for the index `n` and the Junge slope `mu`, per steradian.

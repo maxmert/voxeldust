@@ -13799,7 +13799,16 @@ water's visibility; `digest::surface_column_top_floor`, `ChunkGeometry::floor`),
 - 🟩 THE EYE'S ADAPTATION (B333–B335): BUILT and on by default (`vd_client::eye_adaptation`, the slice plan §8). OWED from it:
   the rods' minutes-long dark adaptation (Pattanaik et al. 2000; its combination with Crumey's curve unpublished); B27's flight legs
   read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71).
-- 🟥 THE SEA FLOOR'S SEDIMENT (B333): the floor under the water wears the land's soil and rock; marine sediment by law. NEXT.
+- 🟨 THE SEA FLOOR'S SEDIMENT (B333–B335): BUILT (`vd_client::sea_floor`; the slice plan §9–§10): George & Hill's mud line at the
+  seasons' average waves, carbonate by the 18 °C winter and the photic zone, rock past repose; the floor's albedo from above (the
+  water vertex's word) and the kinds from below (`SeaSand`, `SeaMud`, `SeaCarbonate`; library `built32`). INTERIMS: (a) the
+  terrigenous sand under water by Lekner & Dorf's wet law (Zhang & Voss 2006: natural sands submerged lie between wet and dry —
+  the lower bound, no submerged measurement of our sand); (b) carbonate's photic zone a STATED RULE (Bosscher & Schlager's `I_k`
+  read only as a range); (c) the sea sand pale only — the beach's source rule (basalt coasts dark, limestone carbonate) not carried
+  under the water; (d) the sheet's deep test (`thin_sheet`) reads the old soil paint for the floor (conservative: thins less);
+  (e) lakes take the sea's law and its seasons' waves (their own fetch-limited waves owed); (f) the far texels (the far shares)
+  carry no sea floor kind; (g) the scans' ripples run one way (the waves' direction owed); (h) mud belts at river mouths, relict
+  sand, deep-sea oozes and clay (the slice plan §9's study C2) registered.
 - 🟨 THE CHLOROPHYLL a NAMED EARTH CALIBRATION (0.2 mg m⁻³, Dierssen 2010) everywhere: no coastal, upwelling or lake water of its
   own until a law of the sea's productivity; a lake is the sea's water.
 - 🟨 THE FORWARD PEAK'S BLUR NOT DRAWN (δ-Eddington): the floor stands sharper at range than the contrast law's ~26 m.

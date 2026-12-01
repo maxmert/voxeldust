@@ -2504,6 +2504,12 @@ const WATER_DEEP_SHARE: f32 = 0.33;
 const ROCK_ALBEDO: vec3<f32> = vec3<f32>(0.198, 0.171, 0.142);
 const SOIL_ALBEDO: vec3<f32> = vec3<f32>(0.225, 0.138, 0.075);
 const SNOW_ALBEDO: vec3<f32> = vec3<f32>(0.949, 0.979, 0.981);
+// ★ THE SEA FLOOR'S SEDIMENTS (rulings B333–B335, `vd_client::sea_floor`, a test holds them equal): the terrigenous sand under
+// the water (the land's sand under Lekner & Dorf's wet law), shelf mud (Werdell & Roesler 2003), the carbonate sand (the in-water
+// Bahamas ooid and Maritorena et al.'s coral sand).
+const SEA_SAND_ALBEDO: vec3<f32> = vec3<f32>(0.146982, 0.124751, 0.090114);
+const SEA_MUD_ALBEDO: vec3<f32> = vec3<f32>(0.053, 0.050, 0.047);
+const SEA_CARBONATE_ALBEDO: vec3<f32> = vec3<f32>(0.609, 0.519, 0.383);
 
 // ★ LEKNER & DORF 1988'S WET ALBEDO (`vd_client::wet::LEKNER_DORF`: water over a mineral of index 2 — water's normal
 // reflectance, the share of the film's light its top sends back down, the facets' absorption ratio): a surface wet through.
@@ -3817,6 +3823,18 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     let river = mix(vertex.surface.w, vertex.surface.z, w);
     @if(GROUND_SURFACE && !DETAIL_MAP)
     out.color = vec4<f32>(mix(ground, water_body(), river), 1.0);
+    // ★ THE SEA FLOOR'S SEDIMENT (rulings B333–B335, `vd_client::sea_floor`): under the water the floor is the sea's own — its
+    // bare rock by the slope (as the ground's), the rest the sediment the laws lay there: the water vertex's surface word holds
+    // its mud and its carbonate share in the place of the narrower river's (the sand the rest), on every rung, so the floor seen
+    // through the water from above is the floor seen from under it.
+    @if(WATER_SURFACE)
+    let sea_sand = 1.0 - vertex.surface.z - vertex.surface.w;
+    @if(WATER_SURFACE)
+    out.color = vec4<f32>(
+        ROCK_ALBEDO * rock + (1.0 - rock) * (SEA_SAND_ALBEDO * sea_sand + SEA_MUD_ALBEDO * vertex.surface.z
+            + SEA_CARBONATE_ALBEDO * vertex.surface.w),
+        1.0,
+    );
     // ★ THE WATER'S COLOUR BY THE MEDIUM'S LAW (ruling B109): the floor's paint (above) seen through the water's depth —
     // the irradiance reflectance under the surface of water `H` deep over a floor of albedo `A` (Maritorena, Morel &
     // Gentili 1994), `R = R∞ (1 − e^(−2KH)) + A e^(−2KH)`, with the diffuse attenuation `K = (a + b_b) / μ` along the sun's

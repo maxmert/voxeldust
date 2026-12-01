@@ -2504,6 +2504,28 @@ fn geometry_on(
     } else {
         ground_triangles
     };
+    // ★ THE SEA FLOOR'S SEDIMENT (rulings B333–B335, `crate::sea_floor`): each water vertex's floor word holds its mud and its
+    // carbonate share in the place of the narrower river's, by the floor's laws over the piece (its seasons' average waves, its
+    // coldest season) at the vertex's own depth; the shader draws the floor's albedo from them. Written AFTER the sheet's thinning
+    // (`thin_sheet` reads the river's share there for its deep test): MEASURED before, the mud read as a river's share thinned
+    // the whole sheet as deep water and the waves' height rode a far coarser mesh.
+    if !floor_only && !sea.vertices.is_empty() {
+        let len =
+            (origin_m[0] * origin_m[0] + origin_m[1] * origin_m[1] + origin_m[2] * origin_m[2])
+                .sqrt();
+        let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+        let law = artifact
+            .and_then(ArtifactCache::wind)
+            .filter(|_| len > 0.0)
+            .and_then(|r| crate::sea_floor::law_at(r, origin_m.map(|c| c / len), g));
+        if let Some(law) = law {
+            for (word, depth) in sea.floor_surface.iter_mut().zip(&sea.depth_m) {
+                let shares = law.at(f64::from(depth[0]), 0.0);
+                word[2] = (shares.mud * 255.0).round() as u8;
+                word[3] = (shares.carbonate * 255.0).round() as u8;
+            }
+        }
+    }
     let mut geometry = ChunkGeometry {
         key,
         origin_m,

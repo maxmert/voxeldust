@@ -159,3 +159,21 @@ changes; the frozen references re-freeze only on the owner's look (B71).
 - **Submerged sand**: Zhang & Voss 2006 (Applied Optics 45:8753, read at source): most natural sands submerged lie between their wet
   and dry albedo; carbonate ooid sand is 16 % brighter submerged than dry; neither Lekner & Dorf nor Twomey et al. alone predicts
   it.
+
+## 10. The sea floor's sediment: the build (ruling B335)
+
+**The law** (`vd_client::sea_floor`): the mud line by George & Hill 2008 at the seasons' average waves (`average_waves` over the
+climate record's seasons at the piece's centre, `crate::wet::sea_waves`), the bed stress by linear theory and van Rijn's friction, the
+63 µm grain's threshold by Soulsby & Whitehouse; carbonate where the coldest season reaches 18 °C and the floor lies in the photic
+zone (1 % of the light, Gordon's K on the Case 1 optics, ~100 m; a STATED RULE in place of Bosscher & Schlager's, whose `I_k` is read
+only as a range); bare rock past repose (`TAN_REPOSE`).
+
+**Both paths, one law:** (1) FROM ABOVE every water vertex's floor word holds its mud and carbonate shares in the narrower river's
+two bytes (`chunks::geometry_on`), the water's shader draws the floor's albedo from them (`SEA_*_ALBEDO`, the depth law's `A`);
+(2) FROM BELOW each texel samples its points under the water (`WetField::sea_floor`) and the composition takes their share as the sea
+floor's kinds (`GroundKind::SeaSand`, `SeaMud`, `SeaCarbonate`; `substance::texel_words_plants`) — an all-water texel no longer
+today's soil. THE LIBRARY `built32`: the six new layers (sea sand on `damp_beach_sand_02` and `Ground059`, sea mud on
+`brown_mud_02`/`brown_mud_03`, sea carbonate on `Ground060`/`coast_sand_03`), each normalised to its law colour.
+
+**The home planet:** the coast 105 km from newland2 shoals ~2 m a kilometre (16.8 m at 5 km, 11 m at 8 km, 8 m at 10 km from
+`sc0`); the seasons' average waves (2–3 m/s) put the mud line at about a metre — the floor is mud nearly to the waterline.

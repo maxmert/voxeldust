@@ -584,6 +584,61 @@ impl<'a> WetField<'a> {
     }
 }
 
+impl WetField<'_> {
+    /// ★ A TEXEL'S SEA FLOOR (rulings B333–B335, `crate::sea_floor`): the share of the square centred on `(u, v)` (16 m cells)
+    /// with side `span` whose ground stands under the water, and that share's sediment by the floor's laws `law` at each point's
+    /// own depth and slope, on the beach's grid; a texel with no point under the water has none.
+    pub fn sea_floor(
+        &mut self,
+        (u, v): (f64, f64),
+        span: f64,
+        law: &crate::sea_floor::SeaFloorLaw,
+    ) -> SeaTexel {
+        let points = (span.ceil() as usize).clamp(4, 16);
+        let (mut held, mut under) = (0usize, 0usize);
+        let mut floor = crate::sea_floor::FloorShares::default();
+        for b in 0..points {
+            for a in 0..points {
+                let pu = u + span * ((a as f64 + 0.5) / points as f64 - 0.5);
+                let pv = v + span * ((b as f64 + 0.5) / points as f64 - 0.5);
+                let Some((h, tan)) = self.height_at(pu, pv) else {
+                    continue;
+                };
+                held += 1;
+                if h >= 0.0 {
+                    continue;
+                }
+                under += 1;
+                let s = law.at(-h, tan);
+                floor.rock += s.rock;
+                floor.carbonate += s.carbonate;
+                floor.sand += s.sand;
+                floor.mud += s.mud;
+            }
+        }
+        if under == 0 {
+            return SeaTexel::default();
+        }
+        let n = under as f64;
+        SeaTexel {
+            share: under as f64 / held as f64,
+            floor: crate::sea_floor::FloorShares {
+                rock: floor.rock / n,
+                carbonate: floor.carbonate / n,
+                sand: floor.sand / n,
+                mud: floor.mud / n,
+            },
+        }
+    }
+}
+
+/// ★ A TEXEL'S SEA FLOOR ([`WetField::sea_floor`]): the share of its ground under the water and that ground's sediment.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeaTexel {
+    pub share: f64,
+    pub floor: crate::sea_floor::FloorShares,
+}
+
 /// ★ THE SEA'S DISTANCE FROM A POINT, in cells: the nearest square of a cell `is_sea` holds within `reach` cells of the
 /// point `(u, v)` (a cell `i` spans `[i, i + 1)`); `None` with none in reach.
 pub fn sea_distance(

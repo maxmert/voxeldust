@@ -6206,3 +6206,15 @@ next picture gate on the owner's word (B71). THE SEA FLOOR'S SEDIMENT NOW: four 
 it, carbonate sand where the coldest season stays over 18 °C and light reaches the floor, bare rock past repose), on the floor seen
 from below and in the water's colour from above; measured colours (shelf mud 5 %, the in-water carbonate sands; terrigenous sand
 under water by the game's wet law, Zhang & Voss's lower bound, registered); renders before and after.
+
+## B336 — THE SEA FLOOR KEPT; V4 NEXT (2026-12-01)
+
+**Context.** The sea floor's sediment built (`vd_client::sea_floor`; the slice plan §10; `sf_sheet`, captured back to back): on the
+home planet's calm seas George & Hill's mud line about 1 m down — mud nearly to the shore; from above the shallow water bluer and
+darker over the mud than the teal over the land's soil; from 1.5 m under a little darker (the dark, low-contrast mud shows little
+through 6–9 m of water). Cured on the way: a worker panic (an all-water texel overran the province rocks' array; 2 577 near pieces
+never built) and a per-piece recomputation of the water's optics.
+
+**Ruling** (the owner: **"Keep, commit, then V4 (Recommended)"**): the sea floor kept; one local commit; THE LIBRARY `built32` THE
+WINDOW'S (`VD_GROUND_LIBRARY=<assets>/built32`: the six sea floor layers beside `built31`'s); NEXT V4 — the narrower rivers (their
+depth, the floor through them and their glint in the tint they draw today).

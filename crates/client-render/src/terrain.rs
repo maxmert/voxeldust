@@ -6808,6 +6808,19 @@ mod worker_tests {
         assert_eq!(in_sky("WATER_SCATTER_D"), c::WATER_SCATTER_D);
         assert_eq!(in_sky("WATER_PHASE_G"), c::WATER_PHASE_G);
         assert_eq!(in_sky("WATER_GORDON"), numbers("WATER_GORDON"));
+        // ★ THE SEA FLOOR'S SEDIMENTS (rulings B333–B335): the floor's albedo from above, as the kinds' law colours.
+        assert_eq!(
+            numbers("SEA_SAND_ALBEDO"),
+            vd_client::substance::SEA_SAND_LAW_COLOUR
+        );
+        assert_eq!(
+            numbers("SEA_MUD_ALBEDO"),
+            vd_client::sea_floor::SEA_MUD_LAW_COLOUR
+        );
+        assert_eq!(
+            numbers("SEA_CARBONATE_ALBEDO"),
+            vd_client::sea_floor::SEA_CARBONATE_LAW_COLOUR
+        );
     }
 
     fn job(body: &Arc<vd_terrain::BodyDefinition>, x: i32, priority: u32) -> ChunkJob {

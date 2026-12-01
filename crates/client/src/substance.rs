@@ -160,6 +160,11 @@ pub enum GroundKind {
     LitterBroadleaf,
     /// The fallen needles of a conifers' floor (ruling B232; placed by no law yet).
     LitterNeedle,
+    /// ★ THE SEA FLOOR'S SEDIMENTS (rulings B333–B335, `crate::sea_floor`): the terrigenous sand over the mud line, the mud
+    /// under it, the carbonate sand of a warm sea's photic floor.
+    SeaSand,
+    SeaMud,
+    SeaCarbonate,
 }
 
 impl GroundKind {
@@ -177,6 +182,9 @@ impl GroundKind {
             GroundKind::Shingle => crate::ground_lattice::SHINGLE_KIND as u8,
             GroundKind::LitterBroadleaf => crate::ground_lattice::LITTER_BROADLEAF_KIND as u8,
             GroundKind::LitterNeedle => crate::ground_lattice::LITTER_NEEDLE_KIND as u8,
+            GroundKind::SeaSand => crate::ground_lattice::SEA_SAND_KIND as u8,
+            GroundKind::SeaMud => crate::ground_lattice::SEA_MUD_KIND as u8,
+            GroundKind::SeaCarbonate => crate::ground_lattice::SEA_CARBONATE_KIND as u8,
         }
     }
 
@@ -194,6 +202,9 @@ impl GroundKind {
             GroundKind::Shingle => SHINGLE_LAW_COLOUR,
             GroundKind::LitterBroadleaf => LITTER_BROADLEAF_LAW_COLOUR,
             GroundKind::LitterNeedle => LITTER_NEEDLE_LAW_COLOUR,
+            GroundKind::SeaSand => SEA_SAND_LAW_COLOUR,
+            GroundKind::SeaMud => crate::sea_floor::SEA_MUD_LAW_COLOUR,
+            GroundKind::SeaCarbonate => crate::sea_floor::SEA_CARBONATE_LAW_COLOUR,
         }
     }
 }
@@ -232,6 +243,10 @@ pub const SAND_CARBONATE_LAW_COLOUR: [f64; 3] = LAW_COLOUR[Material::Limestone a
 /// ★ THE DARK SAND'S LAW COLOUR: basaltic black sand — one sample, SSHADE `SPECTRUM_LM_20220422_LM17` (Mandon & Beck 2018,
 /// the Vík beach, dry), folded as the law colours are (§1c). A NAMED Earth calibration; a finer basalt sand reads brighter.
 pub const SAND_DARK_LAW_COLOUR: [f64; 3] = [0.040, 0.038, 0.038];
+
+/// ★ THE SEA SAND'S LAW COLOUR (rulings B333–B335): the land's sand under Lekner & Dorf's wet law (`crate::sea_floor::
+/// sea_sand_colour`, a test holds them equal) — Zhang & Voss 2006's lower bound for a natural sand under the water.
+pub const SEA_SAND_LAW_COLOUR: [f64; 3] = [0.146982, 0.124751, 0.090114];
 
 /// ★ THE SHINGLE'S LAW COLOUR: a pebble is its source rock (no shingle spectrum exists, §1d), so the mixed rocks' — the
 /// weathered rock face's law colour; each place's own rock owed.
@@ -590,7 +605,7 @@ fn second(comp: &[f64], best: usize) -> (usize, f64) {
 
 /// The kinds after the plants in their order (`crate::ground_lattice::EXTRA_WORDS`'): the mud, the wet swash sand, the
 /// wet ground's plants, the carbonate, the dark sand, the shingle and the two litters.
-const EXTRA_KINDS: [GroundKind; 8] = [
+const EXTRA_KINDS: [GroundKind; 11] = [
     GroundKind::Mud,
     GroundKind::SandWet,
     GroundKind::PlantWet,
@@ -599,6 +614,9 @@ const EXTRA_KINDS: [GroundKind; 8] = [
     GroundKind::Shingle,
     GroundKind::LitterBroadleaf,
     GroundKind::LitterNeedle,
+    GroundKind::SeaSand,
+    GroundKind::SeaMud,
+    GroundKind::SeaCarbonate,
 ];
 
 /// The cover's kinds in their order: the soils (the materials past the rocks), then each life form's plants, then the
@@ -649,7 +667,14 @@ pub fn texel_words_shore(
     shore: crate::wet::Beach,
     warm: bool,
 ) -> TexelWords {
-    texel_words_plants(around, wet, shore, warm, None, None)
+    texel_words_plants(
+        around,
+        wet,
+        (shore, crate::wet::SeaTexel::default()),
+        warm,
+        None,
+        None,
+    )
 }
 
 /// ★ [`texel_words_shore`] WITH THE TEXEL'S OWN PLANTS (the ecotone bench's switch, `crate::ecotone`): each life form's
@@ -658,7 +683,7 @@ pub fn texel_words_shore(
 pub fn texel_words_plants(
     around: &[(f64, Option<NodeDraw>)],
     wet: f64,
-    shore: crate::wet::Beach,
+    (shore, sea): (crate::wet::Beach, crate::wet::SeaTexel),
     warm: bool,
     plants: Option<crate::ecotone::Forms>,
     bare: Option<f64>,
@@ -728,6 +753,35 @@ pub fn texel_words_plants(
         }
         exposure = b.clamp(0.0, 1.0) * weight;
     }
+    // ★ A TEXEL WHOLLY OVER THE SEA FLOOR (rulings B333–B335): no land node, its ground the sea's own — today's words (the
+    // weathered face its rock: no province names it) with the floor's sediment as its cover and its bare rock as its exposure.
+    // (MEASURED before: the weathered face written into the province rocks' array overran it, and every all-water texel's
+    // worker panicked — 2 577 pieces never built.)
+    if weight <= 0.0 && sea.share > 0.0 {
+        let f = sea.floor;
+        let mut comp = [0.0; COVER_KINDS];
+        comp[extra_index(GroundKind::SeaSand)] = f.sand;
+        comp[extra_index(GroundKind::SeaMud)] = f.mud;
+        comp[extra_index(GroundKind::SeaCarbonate)] = f.carbonate;
+        let Some((cover, best, cover_share)) =
+            mean_and_strongest(&comp, |k| cover_kind(k).law_colour())
+        else {
+            return TexelWords {
+                exposure: f.rock,
+                ..TODAY
+            };
+        };
+        let (next, cover_split) = second(&comp, best);
+        return TexelWords {
+            cover,
+            exposure: f.rock,
+            cover_share,
+            cover_kind: cover_kind(best),
+            cover_kind2: cover_kind(next),
+            cover_split,
+            ..TODAY
+        };
+    }
     // No land node: no rock composition either (a land node's province rocks sum to its weight).
     let Some((rock_colour, rock_kind, rock_share)) = mean_and_strongest(&rock, |k| LAW_COLOUR[k])
     else {
@@ -764,7 +818,10 @@ pub fn texel_words_plants(
             GroundKind::SandWet
             | GroundKind::SandCarbonate
             | GroundKind::SandDark
-            | GroundKind::Shingle => 0.0,
+            | GroundKind::Shingle
+            | GroundKind::SeaSand
+            | GroundKind::SeaMud
+            | GroundKind::SeaCarbonate => 0.0,
         };
     }
     // ★ THE BEACH (the beach lines): its sand (dry and wet swash) and its shingle out of the whole cover, the sand by its
@@ -790,6 +847,23 @@ pub fn texel_words_plants(
         comp[extra_index(GroundKind::SandCarbonate)] += sand * carbonate;
         comp[extra_index(GroundKind::SandDark)] += sand * dark;
         comp[extra_index(GroundKind::Shingle)] += shingle * scale * total;
+    }
+    // ★ THE SEA FLOOR (rulings B333–B335, `crate::sea_floor`): the texel's ground under the water is the sea's sediment — its
+    // share of the texel out of the whole, the rest (the land's and the beach's, over the water) keeping its proportions; the
+    // floor's bare rock joins the texel's exposure.
+    if sea.share > 0.0 {
+        let held: f64 = comp.iter().sum();
+        let total = if held > 1e-12 { held } else { weight };
+        let keep = (1.0 - sea.share).max(0.0);
+        for c in comp.iter_mut() {
+            *c *= keep;
+        }
+        let f = sea.floor;
+        let sediment = sea.share * total;
+        comp[extra_index(GroundKind::SeaSand)] += sediment * f.sand;
+        comp[extra_index(GroundKind::SeaMud)] += sediment * f.mud;
+        comp[extra_index(GroundKind::SeaCarbonate)] += sediment * f.carbonate;
+        exposure = exposure * keep + sea.share * f.rock * weight;
     }
     let (cover_colour, cover_best, cover_share) =
         mean_and_strongest(&comp, |k| cover_kind(k).law_colour()).unwrap_or((
@@ -1245,6 +1319,24 @@ pub fn material_map_at(
         }
         _ => None,
     };
+    // ★ THE SEA FLOOR'S LAWS over the piece (rulings B333–B335, `crate::sea_floor::law_at`): its seasons' average waves, its
+    // coldest season, the photic depth.
+    let sea_law = match (&wet_field, a.wind()) {
+        (Some(_), Some(record)) => {
+            let n0 = f64::from(body.ladder().cells_per_edge(0));
+            let at = |c: i32| {
+                (edge * f64::from(c) + edge / 2.0) * f64::from(1u32 << rung) / n0 * 2.0 - 1.0
+            };
+            let d = vd_seed::bend::direction(face, at(x), at(y));
+            let dir = vd_core::glam::DVec3::new(d[0], d[1], d[2]).normalize();
+            crate::sea_floor::law_at(
+                record,
+                dir.to_array(),
+                f64::from(body.facts().gravity_mm_s2) / 1_000.0,
+            )
+        }
+        _ => None,
+    };
     let mut map = MaterialMap {
         a: Vec::with_capacity(around.len()),
         b: Vec::with_capacity(around.len()),
@@ -1317,16 +1409,27 @@ pub fn material_map_at(
                 vd_terrain::substance::is_sea(r) || i32::from(r.z_m) - i32::from(a.head.sea_m) < 60
             })
         });
-        let (beach, warm) = match (&mut wet_field, &shore) {
+        let (beach, warm, sea) = match (&mut wet_field, &shore) {
             (Some(f), Some((sh, warm))) if low => {
                 let (tx, ty) = (k % MATERIAL_TEXELS, k / MATERIAL_TEXELS);
                 let centre = |c: i32, t: usize| {
                     (edge * f64::from(c) + MATERIAL_STEP * (t as f64 - 0.5)) * to_cells
                 };
-                let b = f.beach((centre(x, tx), centre(y, ty)), MATERIAL_STEP * to_cells, sh);
-                (b, *warm)
+                let at = (centre(x, tx), centre(y, ty));
+                let b = f.beach(at, MATERIAL_STEP * to_cells, sh);
+                // ★ ITS SEA FLOOR (rulings B333–B335): the share under the water and its sediment by the floor's laws.
+                let sea = sea_law
+                    .as_ref()
+                    .map_or_else(crate::wet::SeaTexel::default, |law| {
+                        f.sea_floor(at, MATERIAL_STEP * to_cells, law)
+                    });
+                (b, *warm, sea)
             }
-            _ => (crate::wet::Beach::default(), false),
+            _ => (
+                crate::wet::Beach::default(),
+                false,
+                crate::wet::SeaTexel::default(),
+            ),
         };
         // ★ THE ECOTONE BENCH'S SWITCH (`crate::ecotone`; off: `None`, today's words): the texel's own plants.
         let own_plants = ecotone.as_mut().and_then(|f| {
@@ -1399,7 +1502,12 @@ pub fn material_map_at(
         });
         let (own_plants, own_bare) = own_plants.unwrap_or((None, None));
         let [pa, pb, mut pc, pd, pe, pf] = pack(&texel_words_plants(
-            &near, wet, beach, warm, own_plants, own_bare,
+            &near,
+            wet,
+            (beach, sea),
+            warm,
+            own_plants,
+            own_bare,
         ));
         // ★ THE GULLY SNOW'S DEPTH (ruling B281) in the written byte's free bits over the life form: sixteen steps
         // (`crate::snow_deposit::depth_level`); the drawing keeps it where it passes the melt at the pixel's own height.
@@ -1755,6 +1863,67 @@ mod tests {
         {
             assert!((c - l).abs() < 1e-12);
         }
+        // ★ THE SEA FLOOR (rulings B333–B335): a texel wholly over the sea floor takes the floor's sediment as its cover and its
+        // bare rock as its exposure (today's rock words); half under the water beside a rocky node, the floor's mud takes half
+        // the cover and the floor's rock half its share of the exposure.
+        let all_mud = crate::wet::SeaTexel {
+            share: 1.0,
+            floor: crate::sea_floor::FloorShares {
+                rock: 0.25,
+                mud: 0.75,
+                ..Default::default()
+            },
+        };
+        let w = texel_words_plants(
+            &[(1.0, Some(NodeDraw::Water))],
+            0.0,
+            (crate::wet::Beach::default(), all_mud),
+            false,
+            None,
+            None,
+        );
+        assert_eq!((w.cover_kind, w.cover_split), (GroundKind::SeaMud, 1.0));
+        for (c, l) in w.cover.iter().zip(crate::sea_floor::SEA_MUD_LAW_COLOUR) {
+            assert!((c - l).abs() < 1e-12);
+        }
+        assert_eq!((w.exposure, w.rock_kind), (0.25, TODAY.rock_kind));
+        let rocky_only = crate::wet::SeaTexel {
+            share: 1.0,
+            floor: crate::sea_floor::FloorShares {
+                rock: 1.0,
+                ..Default::default()
+            },
+        };
+        let w = texel_words_plants(
+            &[],
+            0.0,
+            (crate::wet::Beach::default(), rocky_only),
+            false,
+            None,
+            None,
+        );
+        assert_eq!((w.cover, w.exposure), (TODAY.cover, 1.0));
+        let half = crate::wet::SeaTexel {
+            share: 0.5,
+            ..all_mud
+        };
+        let w = texel_words_plants(
+            &[(1.0, Some(rocky))],
+            0.0,
+            (crate::wet::Beach::default(), half),
+            false,
+            None,
+            None,
+        );
+        assert!(
+            (w.exposure - (0.8 * 0.5 + 0.5 * 0.25)).abs() < 1e-12,
+            "{}",
+            w.exposure
+        );
+        assert!(
+            w.cover_kind == GroundKind::SeaMud || w.cover_kind2 == GroundKind::SeaMud,
+            "{w:?}"
+        );
         // ★ THE MUD (ruling B221) AND THE WET GROUND'S MOSSES: a texel a quarter wet over a young soil beside the grassland
         // node — the quarter of the soil the plants leave is mud, a quarter of the plants the mosses, the mean colour the four
         // law colours' by their shares.

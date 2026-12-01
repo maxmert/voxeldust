@@ -40,6 +40,7 @@ pub mod relief;
 pub mod render_clock;
 pub mod render_snapshot;
 pub mod rocks;
+pub mod sea_floor;
 pub mod season;
 pub mod sky;
 pub mod skyline;

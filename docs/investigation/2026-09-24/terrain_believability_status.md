@@ -5877,4 +5877,15 @@ luminance drawn at `d₀·C∞(L_da)/C∞(L_a)` on Crumey's eye law, the camera 
 `eye_meter.wesl`, Bevy's gpu_readback, the camera's pre-exposure, the histories carried across each step; `VD_EYE_ADAPT=0` off).
 Under the water clear blue; daylight within ±0.5 stop. NEXT: the sea floor's sediment (George & Hill's mud line at the average
 significant wave height; the measured colours; the slice plan §9).
+B335 (2026-12-01): THE SEA FLOOR'S SEDIMENT BUILT (`vd_client::sea_floor`; the slice plan §10): George & Hill's mud line at the
+seasons' average waves, carbonate by the 18 °C winter and the photic zone, rock past repose; from above the water vertex's word
+(the floor's albedo), from below the kinds `SeaSand`/`SeaMud`/`SeaCarbonate` (library `built32`). TWO DEFECTS FOUND IN ITS FIRST
+RENDERS, CURED: (1) an all-water texel wrote the weathered face into the province rocks' array (index past its end) — every such
+texel's worker panicked and 2 577 near pieces never built, so the near sea drew a coarse rung's water (smooth waves, no glint); now
+today's words with the sea's cover; (2) the sediment bytes written before the sheet's thinning read as a river's share in its deep
+test — now written after it. AND THE COST: the Case 1 water's phase quadrature, the photic depth and the water's visibility are
+worked out once (they were recomputed per piece and per column), and the floor's law reads the climate's cells once for all the
+seasons.
+B336 (2026-12-01): THE SEA FLOOR KEPT; the window's library `built32` (`VD_BUILD=release VD_GROUND_LIBRARY=<assets>/built32
+scripts/client.sh --window`). NEXT: V4, the narrower rivers.
 

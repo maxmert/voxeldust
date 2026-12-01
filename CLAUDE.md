@@ -1306,6 +1306,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     GEORGE & HILL's MUD LINE (read at source, else the 12-hour wind), the submerged sand's colour researched first; adaptation first.
     ★ B335 (2026-12-01, "Keep on, commit" / "Proceed"): THE EYE'S ADAPTATION ON BY DEFAULT (`VD_EYE_ADAPT=0` off); committed with V3
     and the Case 1 water; THE SEA FLOOR'S SEDIMENT NOW (sand over George & Hill's mean-wave mud line, mud under, carbonate, rock).
+    ★ B336 (2026-12-01, "Keep, commit, then V4"): THE SEA FLOOR KEPT (`vd_client::sea_floor`; the window's library `built32`);
+    NEXT V4 — the narrower rivers' depth, floor and glint.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

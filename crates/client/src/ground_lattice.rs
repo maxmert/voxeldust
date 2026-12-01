@@ -190,7 +190,7 @@ pub const KINDS: usize = MUD_KIND + EXTRA_WORDS.len();
 /// holds), the carbonate sand (shell and limestone grains), the dark sand (basalt's grains), the shingle (a beach of
 /// pebbles), and (ruling B232) the forest floor's two litters, the broad leaves' and the needles' — each its layers' kind
 /// word.
-pub const EXTRA_WORDS: [&str; 8] = [
+pub const EXTRA_WORDS: [&str; 11] = [
     MUD_WORD,
     SAND_WET_WORD,
     "plant_wet",
@@ -199,6 +199,9 @@ pub const EXTRA_WORDS: [&str; 8] = [
     "shingle",
     "litter_broadleaf",
     "litter_needle",
+    "sea_sand",
+    "sea_mud",
+    "sea_carbonate",
 ];
 
 /// ★ THE MUD'S KIND (ruling B221): the soil a season's water table stands in, after the plants.
@@ -227,6 +230,11 @@ pub const LITTER_BROADLEAF_KIND: usize = MUD_KIND + 6;
 /// ★ THE NEEDLE LITTER'S KIND (ruling B232): the fallen needles of a conifers' floor; placed by no law yet, as the
 /// broad-leaf litter.
 pub const LITTER_NEEDLE_KIND: usize = MUD_KIND + 7;
+/// ★ THE SEA FLOOR'S KINDS (rulings B333–B335, `crate::sea_floor`): the terrigenous sand over the mud line, the mud under it, a
+/// warm sea's carbonate sand.
+pub const SEA_SAND_KIND: usize = MUD_KIND + 8;
+pub const SEA_MUD_KIND: usize = MUD_KIND + 9;
+pub const SEA_CARBONATE_KIND: usize = MUD_KIND + 10;
 
 /// The kind id of a life form's plants (after the materials).
 #[must_use]
@@ -390,9 +398,12 @@ mod tests {
         assert_eq!(kind_word(SHINGLE_KIND), "shingle");
         assert_eq!(kind_word(LITTER_BROADLEAF_KIND), "litter_broadleaf");
         assert_eq!(kind_word(LITTER_NEEDLE_KIND), "litter_needle");
+        assert_eq!(kind_word(SEA_SAND_KIND), "sea_sand");
+        assert_eq!(kind_word(SEA_MUD_KIND), "sea_mud");
+        assert_eq!(kind_word(SEA_CARBONATE_KIND), "sea_carbonate");
         // Past the last kind, the last's word.
-        assert_eq!(kind_word(KINDS + 3), "litter_needle");
-        assert_eq!(KINDS, 32);
+        assert_eq!(kind_word(KINDS + 3), "sea_carbonate");
+        assert_eq!(KINDS, 35);
         assert_eq!(macro_layers(&[layer("macro_soil")])[MUD_KIND], Some(0));
         let layers = [
             layer("plant_grass"),
