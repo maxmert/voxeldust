@@ -6124,3 +6124,85 @@ channel's place inside its cell (the clasts of the channel share stand over the 
 (the small shrubs wait for the owner's Megascans download, the flowers for plant models, the rocks' far band and the supply–breakdown
 form registered); NEXT THE PLAN'S STEP 4 — the rest of the terrain base, beginning with THE WATER'S OWN VOLUME (B99 step 4, with the
 waves' height, B129).
+
+## B331 — THE WATER'S OWN VOLUME: V1 → V2 → V3 → V4 (2026-12-01)
+
+**Context.** B330 committed (`b4b106f5`); Step 4 begins with the water's own volume (`docs/investigation/2026-12-01/water_volume_slices.md`):
+the fill's facts built (the water maps W1–W2, the lakes at their spill, the drowned basins and deltas, the far wet share), the sea
+drawn on the ground's lattice (S1–S4); missing: the water's own surface (the waves cannot rise), its inside, the streams narrower
+than a 16 m cell.
+
+**Ruling** (the owner: **"V1 → V2 → V3 → V4 (Recommended)"**): V1 THE WATER'S OWN SURFACE NEAR THE EYE (a water grid at the water's
+level from the water maps, finer than the ground's lattice, handing over to today's far sheet by one fade rule — W18 amended near the
+eye only), V2 THE WAVES' HEIGHT on it (S5, B128), V3 BEING IN THE WATER (the depth law from an eye under the surface, Snell's window),
+V4 THE RIVERS AT EVERY LEVEL BY ONE LAW (B105 Q3); V5 the water's cells on the game track. Renders before and after each slice.
+
+*Correction (2026-12-01, the same day, not the owner's words):* the question's premise was wrong — V1 (the TOP, `vd_client::top`,
+on since B158) and V2 (the waves' height, slice S5, on with the top since B158) were already built. By the ruled order the work
+goes on with what remains: V3 being in the water, then the crest light (B128 item 1, V3's in-scatter through a thin crest), then V4's
+narrower rivers (depth, floor and glint in their tint); the owner told.
+
+
+## B332 — V3 BUILT; THE SEA'S PARTICLES BY LAW (2026-12-01)
+
+**Context.** V3 built (`docs/investigation/2026-12-01/water_volume_slices.md` §6): V3a THE FLOOR UNDER THE WATER (rung 0's columns
+over water ask the ground within the water's own visibility, ~393 m; a rung-0 piece with water builds its floor companion — the
+box's ground, kept to its wet triangles; `digest::surface_column_top_floor`, `ChunkGeometry::floor`, `vd_client::under_water`);
+V3b THE MEDIUM in the vendored sky pass (`AtmosphereSettings::water_depth_m`, `render_sky.wesl`'s `water_view`); V3c THE SURFACE
+FROM BELOW in the water's forward fragment (Snell's window from the air's environment map, the sun by Walter et al. 2007's rough
+transmission, the deep water's own light past the critical angle). RENDERS at a sea 27 m deep (`sc0`, 105 km from newland2):
+the grey sunlit ceiling and the pale air gone; Snell's window with the refracted sun, its edge bent by the waves; looking level or
+down a flat dark navy, the floor invisible — drawn (it shows with `VD_UNDER_WATER=0`), but pure water (B109) scatters too little:
+the view across it is dim and a floor 40 m along the ray loses its red and green. FOUND: the capture's eye stands 1.6 m over the
+pose (the avatar's eye height), so the "waterline" pose stood over the water (redone later).
+
+**Ruling** (the owner: **"Sea particles by law (Recommended)"**): THE SEA'S PARTICLES BY THE CASE 1 OCEAN OPTICS (Morel & Maritorena
+2001: absorption and scattering from chlorophyll), researched at source and benched; the chlorophyll a NAMED EARTH CALIBRATION
+(the oceans' median) until a productivity law; ONE WATER FOR BOTH SIDES — the sea from above changes too (amends B109's pure
+water), pairs from above and below shown before it is kept.
+
+## B333 — CASE 1 KEPT; THE EYE'S ADAPTATION AND THE SEA FLOOR'S SEDIMENT BY LAW (2026-12-01)
+
+**Context.** B332 built (`vd_client::ocean_optics`, the slice plan §7): Case 1 ocean water at the oceans' median chlorophyll (0.2 mg
+m⁻³, Dierssen 2010) in both shaders and the Rust constants; the pairs (`c1_sheet`): under the surface blue-green, 26–32 m
+visibility, the green twice as bright; from above a darker slate blue (blue reflectance 3.5 % against pure water's 6.5 %). Still
+dark under the surface and the 27 m floor unseen: (1) the camera keeps its daylight exposure (a white face square to the sun
+renders white), while the whole scene under the surface is ~10–20× darker and an eye adapts in seconds; (2) the sea floor is
+painted with the land's soil (dark brown, ~8 % in blue), never marine sediment.
+
+**Ruling** (the owner: **"Keep Case 1 (Recommended)"**, **"Both, by law (Recommended)"**): CASE 1 KEPT (amends B109's water for both
+sides); THE EYE'S ADAPTATION BY A PUBLISHED LAW (the camera's exposure follows the light the eye sees; researched first) AND THE SEA
+FLOOR'S SEDIMENT BY LAW (what the sea lays down where, its measured colour); renders before and after.
+
+## B334 — THE EYE ADAPTS TO THE WHOLE VIEW; THE SEA FLOOR BY THE MUD LINE (2026-12-01)
+
+**Context.** Two read-only studies (`docs/investigation/2026-12-01/eye_adaptation_sources.md`, `sea_floor_sources.md`,
+`sea_floor_science_notes.md`): THE EYE — Ward 1994 / Ferwerda 1996 threshold mapping on the game's own eye law (`vd_client::eye_law`,
+Crumey 2014's fit of Blackwell 1946, the B27 gates' and the stars' law), `d(L_a) = d₀·C∞(L_da)/C∞(L_a)`, d₀ the camera meter's
+12.5·0.65/78 (today's fixed exposure is "sunny 16", so daylight moves ±0.3 stop), the time by Durand & Dorsey's light adaptation
+(~0.1–0.4 s); Bevy's own AutoExposure cannot carry it (a post-exposure on a 16-bit picture loses night light, coarse bins, fixed
+speeds) — our own pass, the camera's pre-exposure, the temporal histories rescaled. THE SEA FLOOR — George & Hill 2008's mud line (the
+waves' bed stress at the 63 µm grain's threshold), Hallermeier's closure, carbonate by the 18 °C winter (Reijmer 2021) and the light
+(Bosscher & Schlager), bare rock past repose; measured colours (in-water carbonate sand: Bahamas ooid + Maritorena 1994's coral sand;
+shelf mud 5 %, Werdell & Roesler 2003); the home planet's shelves mud nearly to the shore by these laws.
+
+**Ruling** (every recommendation): (1) THE EYE ADAPTS TO THE WHOLE VIEW (the log-average luminance of everything in view); (2) NIGHT BY
+THE GAME'S ONE EYE LAW (Crumey/Blackwell: full moon 2.2, starlight 4.8 stops under the day picture); (3) THE MUD LINE BY GEORGE &
+HILL READ AT SOURCE, else the wind exceeded 12 hours a year; (4) THE SUBMERGED SAND'S COLOUR RESEARCHED FIRST (Zhang & Voss 2006 and
+others), carbonate and mud from their measured sources. By default (stated to the owner): the camera meter's calibration (d₀ 0.104,
+today's daylight kept) and the rods' minutes-long dark adaptation later. ORDER: the eye's adaptation first, then the sea floor.
+
+## B335 — THE EYE'S ADAPTATION ON BY DEFAULT, COMMITTED; THE SEA FLOOR NEXT (2026-12-01)
+
+**Context.** B334 built (`vd_client::eye_adaptation`, `vd_client_render::eye_adaptation`, `eye_meter.wesl`; the slice plan §8): under
+the water the view from near-black navy to clear blue (+1.5 to +2 stops on the sea stand), Snell's window unchanged; in daylight the
+gully on foot +0.1 stop, the snowy gully from 25 m −0.15, 3 km up −0.05, the sea from 4.6 m +0.5 (`ea_water_sheet`, `ea_day_sheet`).
+The sea floor's sources read (§9): George & Hill's mud line by THE AVERAGE significant wave height (their own statistic); Zhang & Voss
+2006: submerged natural sand between its wet and dry albedo.
+
+**Ruling** (the owner: **"Keep on, commit (Recommended)"**, **"Proceed (Recommended)"**): THE EYE'S ADAPTATION ON BY DEFAULT
+(`VD_EYE_ADAPT=0` a run's control); one local commit of V3, the Case 1 water and the adaptation; the frozen references re-freeze at the
+next picture gate on the owner's word (B71). THE SEA FLOOR'S SEDIMENT NOW: four kinds (terrigenous sand over the mud line, mud under
+it, carbonate sand where the coldest season stays over 18 °C and light reaches the floor, bare rock past repose), on the floor seen
+from below and in the water's colour from above; measured colours (shelf mud 5 %, the in-water carbonate sands; terrigenous sand
+under water by the game's wet law, Zhang & Voss's lower bound, registered); renders before and after.

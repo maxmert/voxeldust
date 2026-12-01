@@ -1680,6 +1680,18 @@ fn top_span(
     if !wet {
         return None;
     }
+    // ★ THE FLOOR UNDER THE WATER (ruling B331's V3a): a column of the rungs within the water's own visibility of the eye
+    // asks the ground under its water too, wherever that ground stands within the visibility — the floor an eye under the
+    // water sees, which the top itself never draws.
+    if col.rung <= crate::under_water::floor_rung(body.ladder().rungs) {
+        return vd_terrain::digest::surface_column_top_floor(
+            body,
+            field,
+            (col.face, col.rung, col.x, col.y),
+            &levels,
+            crate::under_water::visibility_reach(),
+        );
+    }
     vd_terrain::digest::surface_column_top(body, field, (col.face, col.rung, col.x, col.y), &levels)
 }
 

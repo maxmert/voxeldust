@@ -5861,4 +5861,20 @@ B330 (2026-12-01): THE CHANNELS' BOULDERS (`vd_client::rocks::competence_m`: Lam
 mean discharge; past 22° colluvial) — each cell's channel share draws its clasts past its competence. At the gully: 96–98 % of channel
 cells colluvial. STEP 3 CLOSES (registered: the small shrubs' meshes, the flowers, the rocks' far band, the supply–breakdown form, the
 channel's place in its cell). NEXT: STEP 4 — the water's own volume.
+B331–B333 (2026-12-01): STEP 4's WATER. B331's slice plan (`docs/investigation/2026-12-01/water_volume_slices.md`) CORRECTED the
+same day: V1 (the top) and V2 (the waves' height, S5) were already built and on (B158). V3 BUILT — the floor under the water (rung 0's
+columns over water ask the ground within the water's visibility, `digest::surface_column_top_floor`; a rung-0 piece with water
+builds its floor companion, `ChunkGeometry::floor`, drawn as the piece's child), the medium for an eye under the surface (the
+vendored sky pass, `AtmosphereSettings::water_depth_m` from the eye's depth in f64, `water_view`; `VD_UNDER_WATER=0` off), the
+surface from below (Snell's window from the environment map, the sun by Walter et al. 2007, the deep water's light past the critical
+angle, `ladder_fade.wesl`'s `water_from_below`). Renders at a sea 27 m deep (`sc0`): the grey ceiling and pale air gone, Snell's
+window right, but a dark navy under pure water. B332: THE SEA'S CASE 1 WATER (`vd_client::ocean_optics`: Bricaud, Loisel & Morel,
+Morel et al. 2002, Fournier–Forand at the backscatter fraction, δ-Eddington; chlorophyll 0.2 mg m⁻³, Dierssen 2010, a named Earth
+calibration) in both shaders — visibility 26–32 m, blue-green under the surface, a darker slate blue from above. B333: Case 1 kept;
+NEXT the eye's adaptation (the camera's exposure by a published law) and the sea floor's sediment by law (both researched first).
+B334–B335 (2026-12-01): THE EYE'S ADAPTATION BUILT AND ON BY DEFAULT (`vd_client::eye_adaptation`: the whole view's log-average
+luminance drawn at `d₀·C∞(L_da)/C∞(L_a)` on Crumey's eye law, the camera meter's d₀, Durand & Dorsey's time; the meter pass
+`eye_meter.wesl`, Bevy's gpu_readback, the camera's pre-exposure, the histories carried across each step; `VD_EYE_ADAPT=0` off).
+Under the water clear blue; daylight within ±0.5 stop. NEXT: the sea floor's sediment (George & Hill's mud line at the average
+significant wave height; the measured colours; the slice plan §9).
 

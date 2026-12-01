@@ -214,6 +214,9 @@ struct ReconstructionUniform {
     reactive_threshold: f32,
     reactive_value: f32,
     upsample_weight_min: f32,
+    /// ★ THE EXPOSURE'S STEP (ruling B334, `eye_adaptation.rs`): this frame's camera exposure over the history's, by which
+    /// the history (drawn at last frame's exposure) is carried into this frame's picture; one at a reset.
+    exposure_step: f32,
 }
 
 /// ★ ONE VIEW'S STATE across frames (the render world keeps a camera's entity): the jitter's clock,
@@ -229,6 +232,8 @@ struct ViewState {
     tool_resets: u64,
     uniform: UniformBuffer<ReconstructionUniform>,
     rebuilt: Option<(Buffer, UVec2)>,
+    /// The camera's exposure the history was drawn at (ruling B334).
+    exposure: f32,
 }
 
 impl ViewState {
@@ -242,6 +247,7 @@ impl ViewState {
             tool_resets: 0,
             uniform: UniformBuffer::default(),
             rebuilt: None,
+            exposure: 0.0,
         }
     }
 }
@@ -387,7 +393,13 @@ fn jitter_views(
             reactive_threshold: settings.reactive_threshold as f32,
             reactive_value: settings.reactive_value as f32,
             upsample_weight_min: settings.upsample_weight_min as f32,
+            exposure_step: if cause.is_none() && st.exposure > 0.0 {
+                camera.exposure / st.exposure
+            } else {
+                1.0
+            },
         });
+        st.exposure = camera.exposure;
         st.uniform.write_buffer(&device, &queue);
         st.has_history = true;
         st.history_size = display;

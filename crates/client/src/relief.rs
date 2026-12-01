@@ -618,6 +618,7 @@ mod tests {
             dry: false,
             far: false,
             thinned: false,
+            floor: None,
         }
     }
 

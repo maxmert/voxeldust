@@ -12,6 +12,9 @@ struct Resolve {
     temporal_alpha: f32,
     // ★ THE CHECKERBOARD (ruling B271): the texel of every 2 × 2 block marched this frame (0–3), 4 with every texel marched.
     phase: u32,
+    // ★ THE EXPOSURE'S STEP (ruling B334): this frame's camera exposure over the history's; the light carried, the
+    // transmittance kept.
+    exposure_step: f32,
 }
 
 @group(0) @binding(0) var current_tex: texture_2d<f32>;
@@ -123,7 +126,8 @@ fn resolve_clouds(@builtin(global_invocation_id) id: vec3<u32>) {
         textureStore(resolved, id.xy, current);
         return;
     }
-    let history = textureSampleLevel(history_tex, history_sampler, last_uv, 0.0);
+    let held = textureSampleLevel(history_tex, history_sampler, last_uv, 0.0);
+    let history = vec4<f32>(held.rgb * resolve.exposure_step, held.a);
     let clipped = variance_clipping(coord, size, current, history);
     textureStore(resolved, id.xy, select(clipped, mix(clipped, current, resolve.temporal_alpha), marched));
 }

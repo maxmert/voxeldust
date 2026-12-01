@@ -417,6 +417,12 @@ pub struct AtmosphereSettings {
     /// upstream; false under the temporal path, where the points pass draws the disc after the reconstruction, at the
     /// display size (the temporal path design §7.7).
     pub sun_disk_on_sky: bool,
+
+    /// VOXELDUST PATCH (being in the water, ruling B331's V3b): the eye's depth under the water over its column, metres
+    /// (positive under the surface), stated by the game in f64 and sent as a small number; `None` where no water stands over
+    /// the eye's column (or it stands far over it). A pixel whose ray starts under the water takes the water's medium in
+    /// place of the air's over its path inside the water.
+    pub water_depth_m: Option<f32>,
 }
 
 impl Default for AtmosphereSettings {
@@ -435,6 +441,7 @@ impl Default for AtmosphereSettings {
             sky_max_samples: 16,
             rendering_method: AtmosphereMode::LookupTexture,
             sun_disk_on_sky: true,
+            water_depth_m: None,
         }
     }
 }
@@ -456,6 +463,10 @@ pub struct GpuAtmosphereSettings {
     pub rendering_method: u32,
     /// VOXELDUST PATCH (the points pass): `AtmosphereSettings::sun_disk_on_sky`, one or nought.
     pub sun_disk_on_sky: u32,
+    /// VOXELDUST PATCH (V3b): one where `AtmosphereSettings::water_depth_m` states a water over the eye's column.
+    pub water_on: u32,
+    /// VOXELDUST PATCH (V3b): the eye's depth under that water, metres (nought without one).
+    pub water_depth_m: f32,
 }
 
 impl Default for GpuAtmosphereSettings {
@@ -480,6 +491,8 @@ impl From<AtmosphereSettings> for GpuAtmosphereSettings {
             sky_max_samples: s.sky_max_samples,
             rendering_method: s.rendering_method as u32,
             sun_disk_on_sky: u32::from(s.sun_disk_on_sky),
+            water_on: u32::from(s.water_depth_m.is_some()),
+            water_depth_m: s.water_depth_m.unwrap_or(0.0),
         }
     }
 }

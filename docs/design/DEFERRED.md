@@ -13790,6 +13790,32 @@ Mahadevan's √(Rh) is an arc's LENGTH, not its radius; Brune's 34° ± 24° con
   the first land — the owner's look decides; HR5.
 
 
+### D-TERRAIN-23 🟨 BEING IN THE WATER (V3) AND THE SEA'S OWN WATER — built, what is owed (rulings B331–B333, 2026-12-01)
+
+`docs/investigation/2026-12-01/water_volume_slices.md` §5–§7. BUILT: the floor under the water near the eye (rung 0, within the
+water's visibility; `digest::surface_column_top_floor`, `ChunkGeometry::floor`), the medium in the vendored sky pass
+(`AtmosphereSettings::water_depth_m`, `render_sky.wesl`'s `water_view`; `VD_UNDER_WATER=0` off), the surface from below
+(`ladder_fade.wesl`'s `water_from_below`), the sea's Case 1 water (`vd_client::ocean_optics`). INTERIMS AND OWED:
+- 🟩 THE EYE'S ADAPTATION (B333–B335): BUILT and on by default (`vd_client::eye_adaptation`, the slice plan §8). OWED from it:
+  the rods' minutes-long dark adaptation (Pattanaik et al. 2000; its combination with Crumey's curve unpublished); B27's flight legs
+  read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71).
+- 🟥 THE SEA FLOOR'S SEDIMENT (B333): the floor under the water wears the land's soil and rock; marine sediment by law. NEXT.
+- 🟨 THE CHLOROPHYLL a NAMED EARTH CALIBRATION (0.2 mg m⁻³, Dierssen 2010) everywhere: no coastal, upwelling or lake water of its
+  own until a law of the sea's productivity; a lake is the sea's water.
+- 🟨 THE FORWARD PEAK'S BLUR NOT DRAWN (δ-Eddington): the floor stands sharper at range than the contrast law's ~26 m.
+- 🟨 THE DIFFUSE LIGHT'S SOURCE ISOTROPIC under the surface; the planar surface in the sky pass (a rising ray with no drawn surface
+  ends on a flat window, the waves only in the drawn surface's own fragment).
+- 🟨 NOT DRAWN THROUGH THE WINDOW: objects over the water (the shore, a hull) — the underside draws the sky alone; caustics; the
+  waves' shadows on the floor; the sun disc of the points pass where no surface is drawn.
+- 🟥 THE WATERLINE (V3d): the eye's depth is read from the flat level (no waves), and a pixel's start is tested against the flat
+  level: a camera AT the surface draws the waves' undersides above the level through the air's haze, not a split along the waves.
+  The cure: the waves' height at the eye on the CPU (no CPU height exists, only the GPU's rows) and the per-pixel test against the
+  waves at the near plane. MEASURED (2026-12-01, `wl0`/`wl1`, the camera 0 and 5 cm under the level).
+- 🟨 THE FLOOR COMPANION'S COST: every rung-0 piece with water builds its ground twice (the top and the floor), the eye over or under
+  the water — measured only by the captures' frame (no clean timing, B74).
+- 🟥 HR5: `ocean_optics`, `under_water` and the floor's path carry unit tests (run); the coverage gate not run (B74).
+WHEN: the adaptation and the sediment now (B333); the rest with the weather step (turbid water by its rivers) or the owner's word.
+
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 
 The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 3, §8 the order). Built so far — STEP (1),

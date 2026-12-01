@@ -1027,6 +1027,8 @@ struct ResolveUniform {
     temporal_alpha: f32,
     /// ★ The checkerboard's texel of every 2 × 2 block marched this frame (0–3; ruling B271), 4 with no checkerboard.
     phase: u32,
+    /// ★ THE EXPOSURE'S STEP (ruling B334, `eye_adaptation.rs`): this frame's camera exposure over the history's.
+    exposure_step: f32,
 }
 
 /// takram's `temporalAlpha`: the share of this frame's march in the resolve's blend.
@@ -2654,7 +2656,7 @@ impl CloudCover {
 #[derive(Resource, Default)]
 struct CloudsViews {
     uniforms: std::collections::BTreeMap<Entity, UniformBuffer<CloudsUniform>>,
-    resolves: std::collections::BTreeMap<Entity, (UniformBuffer<ResolveUniform>, UVec2, u32)>,
+    resolves: std::collections::BTreeMap<Entity, (UniformBuffer<ResolveUniform>, UVec2, u32, f32)>,
     shadow_maps: std::collections::BTreeMap<Entity, ShadowMap>,
     /// ★ THE DRIFT'S STATEMENT this frame (ruling B153), one for every view.
     drift: UniformBuffer<CloudsDrift>,
@@ -3053,10 +3055,10 @@ fn prepare_clouds(
         });
         uniform.write_buffer(&device, &queue);
         // ★ A HISTORY only after a resolve at this size, with last frame's camera and the planet's step both known.
-        let (resolve, last_size, resolved_frames) = state
+        let (resolve, last_size, resolved_frames, last_exposure) = state
             .resolves
             .entry(entity)
-            .or_insert_with(|| (UniformBuffer::default(), UVec2::ZERO, 0));
+            .or_insert_with(|| (UniformBuffer::default(), UVec2::ZERO, 0, 0.0));
         let continues = *last_size == size
             && *resolved_frames > 0
             && previous.is_some()
@@ -3073,9 +3075,15 @@ fn prepare_clouds(
                 TEMPORAL_ALPHA
             },
             phase: if *CLOUDS_CHECKER { count % 4 } else { 4 },
+            exposure_step: if continues && *last_exposure > 0.0 {
+                camera.exposure / *last_exposure
+            } else {
+                1.0
+            },
         });
         resolve.write_buffer(&device, &queue);
         *last_size = size;
+        *last_exposure = camera.exposure;
         *resolved_frames = if continues { *resolved_frames + 1 } else { 1 };
         let composite = composites.specialize(&cache, &pipeline, view.target_format);
         once(&PREPARED, || {
@@ -3889,7 +3897,7 @@ fn clouds_pass(
     let Some(resolve_uniform) = state
         .resolves
         .get(&view_entity)
-        .and_then(|(u, _, _)| u.binding())
+        .and_then(|(u, _, _, _)| u.binding())
     else {
         return;
     };

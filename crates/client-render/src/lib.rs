@@ -1197,6 +1197,7 @@ struct RenderEye {
 mod canaries;
 mod clouds;
 mod detail;
+mod eye_adaptation;
 pub mod gpu_check;
 mod gpu_clock;
 mod ground_materials;
@@ -1872,6 +1873,8 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             // T2: the reconstruction (it acts only on a camera the switch marks), then the points pass.
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
+            // ★ THE EYE'S ADAPTATION (ruling B334): the meter after the reconstruction, the camera's exposure by the law.
+            eye_adaptation::EyeAdaptationPlugin,
             // ★ T1: the trees' own batched pass (their only drawing, under `VD_TREES`).
             tree_pass::TreePassPlugin,
             // (T3's forward prepass retired at Bevy 0.20: the engine's prepass draws the forward phases on a deferred camera.)
@@ -3783,6 +3786,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
         .add_plugins((
             reconstruction::ReconstructionPlugin,
             points::PointsPlugin,
+            eye_adaptation::EyeAdaptationPlugin,
             tree_pass::TreePassPlugin,
             render_picture::RenderPicturePlugin,
             clouds::CloudsPlugin,

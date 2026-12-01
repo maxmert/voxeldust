@@ -56,6 +56,10 @@ import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 @if(!PREPASS_PIPELINE) import bevy_pbr::render::pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing};
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::render::mesh_view_bindings as debug_views;
+// ★ THE SURFACE FROM BELOW (ruling B331's V3c): the view's lights, air, and environment map, read by the water's own fragment.
+@if(!PREPASS_PIPELINE && WATER_SURFACE) import bevy_pbr::render::mesh_view_bindings as under_views;
+@if(!PREPASS_PIPELINE && WATER_SURFACE && ATMOSPHERE) import bevy_pbr::atmosphere::bruneton_functions as under_bruneton;
+@if(!PREPASS_PIPELINE && WATER_SURFACE) import bevy_render::maths::quat_rotate;
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::atmosphere::functions::{calculate_visible_sun_ratio, clamp_to_surface, below_transmittance};
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::atmosphere::cloud_shadow::cloud_shadow_optical_depth;
 @if(!PREPASS_PIPELINE && TERRAIN_DEBUG) import bevy_pbr::atmosphere::bruneton_functions::transmittance_lut_r_mu_to_uv;
@@ -2478,10 +2482,16 @@ struct FadeVertex {
     @location(15) wind: vec3<f32>,
 }
 
-// ★ THE WATER'S OWN OPTICS (ruling B109), at the sRGB primaries' dominant wavelengths 612, 549 and 464 nm: pure water's
-// absorption (Pope & Fry 1997), per metre, and its backscattering, half of Morel's (1974) b_w = 0.00288 (λ/500)^-4.32.
-const WATER_ABSORB: vec3<f32> = vec3<f32>(0.2644, 0.0565, 0.0101);
-const WATER_BACKSCATTER: vec3<f32> = vec3<f32>(0.000601, 0.000962, 0.001989);
+// ★ THE WATER'S OWN OPTICS (ruling B109's law; ruling B332's water), at the sRGB primaries' dominant wavelengths 612, 549 and
+// 464 nm: THE SEA'S CASE 1 WATER at the oceans' median chlorophyll (`vd_client::ocean_optics`: pure water's absorption and
+// scattering with the phytoplankton's, the yellow substance's and the particles' by their published laws), per metre — its
+// absorption and backscattering; its δ-Eddington scattering `b (1 − g²)` and asymmetry `g/(1 + g)` (the view and the light
+// under the surface, V3c); Gordon's (1989) factor of the diffuse attenuation.
+const WATER_ABSORB: vec3<f32> = vec3<f32>(0.266997, 0.0604328, 0.0289423);
+const WATER_BACKSCATTER: vec3<f32> = vec3<f32>(0.00162501, 0.00203659, 0.00304433);
+const WATER_SCATTER_D: vec3<f32> = vec3<f32>(0.010947, 0.0127476, 0.0164477);
+const WATER_PHASE_G: vec3<f32> = vec3<f32>(0.487669, 0.486319, 0.482035);
+const WATER_GORDON: f32 = 1.0395;
 // Water's refractive index: the sun's ray bends into the water by Snell's law.
 const WATER_INDEX: f32 = 1.333;
 // Austin (1974): the surface passes (1 - 0.043) / n² of the light that rises to it under the water up into the air.
@@ -3895,6 +3905,179 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     return ground_output(out);
 }
 
+// ★ THE SURFACE FROM BELOW (ruling B331's V3c; `docs/investigation/2026-12-01/water_volume_slices.md` §6): a water fragment
+// seen from under its surface draws the light passing DOWN through it, never a lit surface — inside Snell's window the sky's
+// radiance along the refracted ray (the air's environment map) times Fresnel's transmittance and n² (the radiance gathered into
+// the cone); the sun by Walter, Marschner, Li & Torrance's (2007) rough dielectric transmission at the waves' unresolved slope
+// variance; the reflected share (all of it past the critical angle, 48.6°) the deep water's own light along the reflected ray —
+// the single scattering of the sun's refracted beam and of the sky's light to infinite depth (the sky pass's own law,
+// `render_sky.wesl`'s `water_inscatter`), the δ-scaled phase per channel.
+const UNDER_PI: f32 = 3.14159265;
+
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_fresnel_t(cos_i: f32, n1: f32, n2: f32) -> f32 {
+    let eta = n1 / n2;
+    let sin_t2 = eta * eta * max(1.0 - cos_i * cos_i, 0.0);
+    if sin_t2 >= 1.0 {
+        return 0.0;
+    }
+    let cos_t = sqrt(1.0 - sin_t2);
+    let rs = (n1 * cos_i - n2 * cos_t) / (n1 * cos_i + n2 * cos_t);
+    let rp = (n1 * cos_t - n2 * cos_i) / (n1 * cos_t + n2 * cos_i);
+    return 1.0 - 0.5 * (rs * rs + rp * rp);
+}
+
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_phase(cos_theta: f32) -> vec3<f32> {
+    let g = WATER_PHASE_G;
+    let d = 1.0 + g * g - 2.0 * g * cos_theta;
+    return (1.0 - g * g) / (4.0 * UNDER_PI * d * sqrt(d));
+}
+
+// The environment map along `dir` at a perceptual roughness, as the engine reads it (its turn, its left-handed cube), with its
+// intensity; nought where the view holds none.
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_sky(dir: vec3<f32>, perceptual_roughness: f32, diffuse: bool) -> vec3<f32> {
+    let probes = under_views::light_probes;
+    if probes.view_cubemap_index < 0 {
+        return vec3<f32>(0.0);
+    }
+    var d = quat_rotate(probes.view_rotation, dir);
+    d.z = -d.z;
+    let level = perceptual_roughness * f32(probes.smallest_specular_mip_level_for_view);
+    var sampled = vec3<f32>(0.0);
+    @if(ENVIRONMENT_MAP && !MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+    if diffuse {
+        sampled = textureSampleLevel(under_views::diffuse_environment_map, under_views::environment_map_sampler, d, 0.0).rgb;
+    } else {
+        sampled = textureSampleLevel(under_views::specular_environment_map, under_views::environment_map_sampler, d, level).rgb;
+    }
+    @if(ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+    if diffuse {
+        sampled = textureSampleLevel(
+            under_views::diffuse_environment_maps[probes.view_cubemap_index],
+            under_views::environment_map_sampler,
+            d,
+            0.0,
+        ).rgb;
+    } else {
+        sampled = textureSampleLevel(
+            under_views::specular_environment_maps[probes.view_cubemap_index],
+            under_views::environment_map_sampler,
+            d,
+            level,
+        ).rgb;
+    }
+    return sampled * probes.intensity_for_view;
+}
+
+// The sun's irradiance across its beam at the point `p` (render space): its light's colour through the air's transmittance.
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_sun(p: vec3<f32>, to_sun: vec3<f32>) -> vec3<f32> {
+    var e = under_views::lights.directional_lights[0].color.rgb;
+    @if(ATMOSPHERE)
+    let air = under_views::atmosphere;
+    @if(ATMOSPHERE)
+    let p_as = (air.world_to_atmosphere * vec4<f32>(p, 1.0)).xyz;
+    @if(ATMOSPHERE)
+    let uv = under_bruneton::transmittance_lut_r_mu_to_uv(air, max(length(p_as), air.inner_radius), dot(to_sun, normalize(p_as)));
+    @if(ATMOSPHERE)
+    e = e * textureSampleLevel(
+        under_views::atmosphere_transmittance_texture,
+        under_views::atmosphere_transmittance_sampler,
+        uv,
+        0.0,
+    ).rgb;
+    return e;
+}
+
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_ggx(cos_h: f32, alpha: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let d = cos_h * cos_h * (a2 - 1.0) + 1.0;
+    return a2 / (UNDER_PI * d * d);
+}
+
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn under_smith(cos_v: f32, alpha: f32) -> f32 {
+    let c = abs(cos_v);
+    return 2.0 * c / (c + sqrt(alpha * alpha + (1.0 - alpha * alpha) * c * c));
+}
+
+// The surface at `p` (render space, the waves' normal `wave_n` and their unresolved slope variance) seen from under it: its
+// light toward the eye times the view's exposure, and one in `w`; nought in `w` where the eye stands over it.
+@if(!PREPASS_PIPELINE && WATER_SURFACE)
+fn water_from_below(p: vec3<f32>, wave_n: vec3<f32>, variance: f32) -> vec4<f32> {
+    let up = normalize(p - table.centre.xyz);
+    let to_eye = view.world_position.xyz - p;
+    if dot(to_eye, up) >= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let v = normalize(to_eye);
+    // The waves' normal on the water's side, and the eye's ray rising to the surface.
+    let n_w = -wave_n;
+    let ray = -v;
+    let cos_i = max(dot(v, n_w), 1.0e-4);
+    let pass_out = under_fresnel_t(cos_i, WATER_INDEX, 1.0);
+    let alpha = max(sqrt(variance), 1.0e-3);
+    var light = vec3<f32>(0.0);
+    if pass_out > 0.0 {
+        light += pass_out * WATER_INDEX * WATER_INDEX * under_sky(refract(ray, n_w, WATER_INDEX), sqrt(alpha), false);
+    }
+    // The sun through the surface (Walter et al. 2007, eq. 21): the eye's direction `v` in the water (η 1.333), the sun's `o` in
+    // the air (η 1), the half vector of transmission −(η_i v + η_o o), the waves' normal on the air's side.
+    let to_sun = under_views::lights.directional_lights[0].direction_to_light;
+    let sun_up = dot(to_sun, up);
+    let e_sun = select(vec3<f32>(0.0), under_sun(p, to_sun), (under_views::lights.n_directional_lights > 0u) & (sun_up > 0.0));
+    let o = to_sun;
+    let h = normalize(-(WATER_INDEX * v + o));
+    let cos_h = dot(h, wave_n);
+    let i_h = dot(v, h);
+    let o_h = dot(o, h);
+    let i_n = abs(dot(v, wave_n));
+    let o_n = dot(o, wave_n);
+    if (cos_h > 0.0) & (o_n > 0.0) & (i_h < 0.0) & (o_h > 0.0) {
+        let denom = WATER_INDEX * i_h + o_h;
+        let f_t = abs(i_h) * o_h / max(i_n * o_n, 1.0e-6)
+            * under_fresnel_t(abs(i_h), WATER_INDEX, 1.0)
+            * under_smith(i_n, alpha) * under_smith(o_n, alpha) * under_ggx(cos_h, alpha)
+            / max(denom * denom, 1.0e-6);
+        light += f_t * e_sun * o_n;
+    }
+    // The deep water's own light along the reflected ray (the single scattering of the sun's beam and the sky's light to
+    // infinite depth: `∫_0^∞ e^{−c s (1 − r_up/μ)} ds = 1 / (c (1 − r_up/μ))`).
+    let r = reflect(ray, n_w);
+    let r_up = dot(r, up);
+    let b = WATER_SCATTER_D;
+    let c = WATER_ABSORB + b;
+    let cos_c = sqrt(1.0 - 1.0 / (WATER_INDEX * WATER_INDEX));
+    let mu_sky = (2.0 / 3.0) * (1.0 - cos_c * cos_c * cos_c) / (1.0 - cos_c * cos_c);
+    // The sky's irradiance on the level (the diffuse map holds it over π), passed into the water at a uniform sky's mean
+    // transmittance (four rings, cosine-weighted).
+    var pass_in_sky = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let mu = (f32(k) + 0.5) / 4.0;
+        pass_in_sky += under_fresnel_t(mu, 1.0, WATER_INDEX) * mu;
+    }
+    pass_in_sky = pass_in_sky / 2.0;
+    let e_sky = UNDER_PI * under_sky(up, 1.0, true) * pass_in_sky;
+    // The diffuse light falls by Gordon's `K`, an isotropic source of its scalar irradiance; the sun's direct beam by the
+    // δ-scaled phase, its own diffuse part the downwelling light less the beam (the sky pass's `water_inscatter`, to infinity).
+    let k_part = WATER_GORDON * (WATER_ABSORB + WATER_BACKSCATTER);
+    let diffuse = b / (4.0 * UNDER_PI * mu_sky);
+    var deep = diffuse * e_sky / (c - k_part / mu_sky * r_up);
+    if sun_up > 0.0 {
+        let mu_w = sqrt(1.0 - (1.0 - sun_up * sun_up) / (WATER_INDEX * WATER_INDEX));
+        let beam = refract(-to_sun, up, 1.0 / WATER_INDEX);
+        let e_w = e_sun * under_fresnel_t(sun_up, 1.0, WATER_INDEX) * sun_up / mu_w;
+        let direct = 1.0 / (c * (1.0 - r_up / mu_w));
+        deep += b * under_phase(dot(beam, -r)) * e_w * direct;
+        deep += diffuse * e_w * mu_w * (1.0 / (c - k_part / mu_w * r_up) - direct);
+    }
+    light += (1.0 - pass_out) * deep;
+    return vec4<f32>(light * view.exposure, 1.0);
+}
+
 // THE FAR EDGE: the rung ends where it has become the coarser one — cut by the vertex stage's clip distance
 // (`ground_output`), on the morphed vertices' distances interpolated across each triangle: a chord's sagitta nearer
 // than the sphere, a fraction of a pixel at a rung's far edge, where its cells are a pixel or two — harmless, because
@@ -4004,6 +4187,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = apply_pbr_lighting(pbr_input);
     @if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    // ★ THE SURFACE FROM BELOW (ruling B331's V3c): an eye under the water sees the light passing down through it.
+    @if(!PREPASS_PIPELINE && WATER_SURFACE)
+    let below = water_from_below(in.world_position.xyz, pbr_input.N, sea.variance);
+    @if(!PREPASS_PIPELINE && WATER_SURFACE)
+    if below.w > 0.5 {
+        out.color = vec4<f32>(below.rgb, 1.0);
+    }
     // The lit colour (the forward path), in dim hues the tone map keeps: not a number green (cyan on a piece with no
     // detail map), black red (magenta with no detail map) — so a piece still black after both is blackened past the
     // ground's own pass.

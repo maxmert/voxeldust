@@ -2123,6 +2123,11 @@ pub struct Terrain {
     /// The universe's second at this frame's instant (the clock every client shares; no bench's hold).
     pub(crate) universe_seconds: Option<f64>,
     pub(crate) sun_disk: Option<f32>,
+    /// ★ THE EYE'S DEPTH UNDER THE WATER OVER ITS COLUMN (ruling B331's V3b), metres, positive under the surface: the one
+    /// water reader's level at rung 0 (`vd_client::chunks::WaterReader`) less the eye's radius, in f64; `None` where no
+    /// water stands over the eye's column or the eye stands higher over it than [`WATER_EYE_ABOVE_M`]. The sky pass takes
+    /// the water in place of the air on every pixel whose ray starts under it.
+    pub(crate) eye_water_depth_m: Option<f64>,
     pub(crate) sky_realm: Option<RealmId>,
     /// ★ THE SEASON (rulings B155, B157): the sky body's season angle this frame (`read_season`), and its reader.
     pub(crate) season: Option<f64>,
@@ -2310,6 +2315,7 @@ impl Terrain {
             system_row: None,
             universe_seconds: None,
             sun_disk: None,
+            eye_water_depth_m: None,
             sky_realm: None,
             season: None,
             season_reader: vd_client::season::SeasonReader::default(),
@@ -2937,6 +2943,10 @@ fn packed_indices(
     }
 }
 
+/// ★ HOW HIGH OVER ITS WATER AN EYE STILL STATES ITS DEPTH (V3b), metres: the camera's near plane (a tenth of a metre)
+/// with a wave's height to spare — over it no pixel's ray can start under the water.
+pub(crate) const WATER_EYE_ABOVE_M: f64 = 10.0;
+
 /// ★ THE SEA SHEET'S MESH (slice S1; the old sheet's, ruling W18): the ground's own vertex form with no surface — a
 /// position, a normal (the radial: still water faces up), its morph metre, its morph normal (the radial again) — so the
 /// ground's fade shader draws it with the ground's bands, sink and ramp, in the material's own colour.
@@ -3051,6 +3061,7 @@ fn geometry_part(
         coarse: geometry.coarse,
         bounds: geometry.bounds,
         thinned: geometry.thinned,
+        floor: None,
         // A part of a chunk carries no sea: the whole chunk's sheet rides its own child.
         sea: vd_client::chunks::SeaSheet::default(),
         dry: geometry.dry,
@@ -3351,12 +3362,8 @@ type LightQuery<'w, 's> = Query<
 >;
 
 /// The picture's camera transform, read for the nose (the stamp's star angles and the ruler's ray).
-/// The key light and the follow camera's exposure, as one system parameter (the terrain system
-/// holds the engine's limit of sixteen).
-type KeyLightQueries<'w, 's> = (
-    Query<'w, 's, Entity, With<super::KeyLight>>,
-    Query<'w, 's, &'static bevy::camera::Exposure, With<super::FollowCam>>,
-);
+/// The key light, as one system parameter (the terrain system holds the engine's limit of sixteen).
+type KeyLightQueries<'w, 's> = (Query<'w, 's, Entity, With<super::KeyLight>>,);
 
 type CameraQuery<'w, 's> = Query<
     'w,
@@ -3479,7 +3486,7 @@ pub(crate) fn sync_terrain(
     cam: CameraQuery,
     boxes: Res<super::RealmBoxEntities>,
     mut visibility: Query<&mut Visibility>,
-    (key_light, exposure): KeyLightQueries,
+    (key_light,): KeyLightQueries,
     diagnostics: Res<bevy::diagnostic::DiagnosticsStore>,
     gpu: BandGpu,
 ) {
@@ -4801,7 +4808,10 @@ pub(crate) fn sync_terrain(
         // ★ A CHUNK WITH NO TRIANGLE IS HELD, NOT DRAWN (ruling B89): no mesh asset and no entity (`Drawn::entity`). A chunk
         // whose whole ground lies under deep water draws its sea alone: an entity with no ground mesh, its sheet's parent.
         let mesh = (ground_drawn > 0).then(|| meshes.add(built));
-        let empty = mesh.is_none() & !sea_drawn;
+        // ★ THE FLOOR UNDER THE WATER (ruling B331's V3a, `ChunkGeometry::floor`): a piece of rung 0 over water draws the
+        // ground under its water too, with the ground's own material; a piece wholly under the water's top holds it alone.
+        let floor_drawn = !splat & !ablate & ready.geometry.floor.is_some();
+        let empty = mesh.is_none() & !sea_drawn & !floor_drawn;
         let part_material = material.clone();
         if terrain.config.covered {
             let g = &ready.geometry;
@@ -4990,6 +5000,34 @@ pub(crate) fn sync_terrain(
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
                     commands.entity(entity).add_child(sheet);
+                }
+                // ★ THE FLOOR (V3a) rides as the chunk's child too, with the chunk's own material: under the opaque top it
+                // draws nothing from above; an eye under the water sees it.
+                if let (true, Some(floor)) = (floor_drawn, ready.geometry.floor.as_deref()) {
+                    let floor_mesh = mesh_of(
+                        floor,
+                        flat,
+                        exact_normal_rung,
+                        false,
+                        floor.triangles.len(),
+                        detail_slot,
+                    );
+                    let under = commands
+                        .spawn((
+                            Mesh3d(meshes.add(floor_mesh)),
+                            MeshMaterial3d(material.clone()),
+                            Transform::default(),
+                            bevy::light::NotShadowCaster,
+                            moved_bounds(floor, 0.0),
+                            bevy::mesh::MeshTag::new(stamp),
+                        ))
+                        .id();
+                    if no_cull {
+                        commands
+                            .entity(under)
+                            .insert(bevy::camera::visibility::NoFrustumCulling);
+                    }
+                    commands.entity(entity).add_child(under);
                 }
                 // The other parts of a split chunk ride on it as children: placed with it, despawned with it.
                 if ablate {
@@ -5276,10 +5314,10 @@ pub(crate) fn sync_terrain(
                     }
                 }
                 None => {
-                    let lux = exposure
-                        .iter()
-                        .next()
-                        .map_or_else(|| sun_lux(&bevy::camera::Exposure::default()), sun_lux);
+                    // ★ AT THE REFERENCE EXPOSURE (ruling B334): the camera's own exposure follows the eye's adaptation
+                    // (`eye_adaptation.rs`), so the star's illuminance is the engine's default exposure's — the picture's
+                    // unit — never the adapted one.
+                    let lux = sun_lux(&bevy::camera::Exposure::default());
                     // THE SHADOW (M8-L): the sun casts one, over the two nearest rings.
                     let reach_m = reference_switch_m(terrain.config.shadow_reach_rung) as f32;
                     // The map's width is an engine resource; set with the sun.
@@ -5391,6 +5429,14 @@ pub(crate) fn sync_terrain(
         // relief the artifact replaced.
         let artifact = terrain.lane.artifact(*realm).cloned();
         let artifact_key = artifact.as_deref().map(|a| (a.head, a.epoch));
+        // ★ THE EYE'S DEPTH UNDER ITS WATER (V3b): the level the drawing stands the water at over the eye's column.
+        let eye_len = DVec3::from_array(eye_body).length();
+        terrain.eye_water_depth_m = artifact
+            .as_deref()
+            .and_then(|a| vd_client::chunks::WaterReader::new(body, a, 0))
+            .and_then(|reader| reader.level_r((DVec3::from_array(eye_body) / eye_len).to_array()))
+            .map(|level| level - eye_len)
+            .filter(|depth| *depth > -WATER_EYE_ABOVE_M);
         if let Some(ground) = eye_surface(body, artifact.as_deref(), eye_body) {
             let rungs = body.ladder().rungs;
             let (reach, rung_min, rung_max) = terrain.ladders.get(realm).map_or((0.0, 0, 0), |l| {
@@ -6737,6 +6783,31 @@ mod worker_tests {
         assert_eq!(numbers("WATER_BACKSCATTER"), c::WATER_BACKSCATTER);
         assert_eq!(numbers("WATER_UP"), [c::WATER_UP]);
         assert_eq!(numbers("WATER_DEEP_SHARE"), [c::WATER_DEEP_SHARE]);
+        // ★ BEING IN THE WATER (ruling B331's V3b, V3c): the sky pass's copy of the water's optics (the vendored
+        // `render_sky.wesl`) and the surface-from-below's phase stand equal to the ground's.
+        let sky = include_str!("../../../vendor/bevy_pbr/src/atmosphere/render_sky.wesl");
+        let in_sky = |name: &str| -> Vec<f64> {
+            let line = sky
+                .lines()
+                .find(|l| l.starts_with(&format!("const {name}:")))
+                .unwrap_or_else(|| panic!("the sky pass states {name}"));
+            let value = line.split('=').nth(1).expect("a value");
+            let inner = value.split_once('(').map_or(value, |(_, rest)| rest);
+            inner
+                .trim_end_matches([';', ')', ' '])
+                .split(',')
+                .map(|x| x.trim().parse::<f64>().expect("a number"))
+                .collect()
+        };
+        assert_eq!(in_sky("WATER_ABSORB"), c::WATER_ABSORB);
+        assert_eq!(in_sky("WATER_BACKSCATTER"), c::WATER_BACKSCATTER);
+        assert_eq!(in_sky("WATER_INDEX"), numbers("WATER_INDEX"));
+        // ★ THE SEA'S CASE 1 WATER (ruling B332): the δ-scaled scattering and asymmetry, and Gordon's factor, in both.
+        assert_eq!(numbers("WATER_SCATTER_D"), c::WATER_SCATTER_D);
+        assert_eq!(numbers("WATER_PHASE_G"), c::WATER_PHASE_G);
+        assert_eq!(in_sky("WATER_SCATTER_D"), c::WATER_SCATTER_D);
+        assert_eq!(in_sky("WATER_PHASE_G"), c::WATER_PHASE_G);
+        assert_eq!(in_sky("WATER_GORDON"), numbers("WATER_GORDON"));
     }
 
     fn job(body: &Arc<vd_terrain::BodyDefinition>, x: i32, priority: u32) -> ChunkJob {

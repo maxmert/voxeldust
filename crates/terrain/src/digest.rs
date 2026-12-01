@@ -377,12 +377,74 @@ pub fn surface_column_top(
     surface_column_over(body, field, (face, rung, x, y), levels)
 }
 
+/// ★ THE COLUMN'S TOP AND THE FLOOR UNDER ITS WATER WITHIN `reach` (ruling B331's V3a, being in the water): the span of
+/// [`surface_column_top`] joined with the span of the ground under each sample's water wherever that ground stands within
+/// `reach` (a length in gap steps at [`LENGTH_BITS`]: the water's own visibility) under the water's level — the floor an eye
+/// under the water can see. A sample whose ground lies deeper reads its water's level (no floor asked), a dry sample its
+/// ground. `None` where the field holds no row for the column.
+///
+/// **Example.** A rung-0 column over a sea 27 m deep with a visibility of 396 m: the top's span holds the sea's surface, the
+/// floor's the ground 27 m under it; over a sea 2 km deep the floor's span is the top's own.
+#[must_use]
+pub fn surface_column_top_floor(
+    body: &BodyDefinition,
+    field: &dyn crate::artifact::ZField,
+    (face, rung, x, y): (Face, u8, i32, i32),
+    levels: &[Gi; COLUMN_SAMPLES],
+    reach: Gi,
+) -> Option<ColumnSpan> {
+    let (ground, bound) = column_ground(body, field, (face, rung, x, y))?;
+    let top = top_of_column(body, rung, &ground, bound, levels);
+    let mut heights = [Gi::ZERO; COLUMN_SAMPLES];
+    let mut bounds = [bound; COLUMN_SAMPLES];
+    let mut at = 0;
+    while at < COLUMN_SAMPLES {
+        // The floor within the reach under its water, else the water's level itself.
+        let deep = (levels[at] > ground[at]) & (levels[at] - ground[at] > reach);
+        heights[at] = if deep { levels[at] } else { ground[at] };
+        if deep {
+            bounds[at] = Gi::ZERO;
+        }
+        at += 1;
+    }
+    let floor = span_of(body, rung, &heights, &bounds);
+    Some(ColumnSpan {
+        lo: top.lo.min(floor.lo),
+        hi: top.hi.max(floor.hi),
+        sampled_low_m: if floor.sampled_low_m < top.sampled_low_m {
+            floor.sampled_low_m
+        } else {
+            top.sampled_low_m
+        },
+        sampled_high_m: if floor.sampled_high_m > top.sampled_high_m {
+            floor.sampled_high_m
+        } else {
+            top.sampled_high_m
+        },
+        peak_m: if floor.peak_m > top.peak_m {
+            floor.peak_m
+        } else {
+            top.peak_m
+        },
+    })
+}
+
 fn surface_column_over(
     body: &BodyDefinition,
     field: &dyn crate::artifact::ZField,
     (face, rung, x, y): (Face, u8, i32, i32),
     levels: &[Gi; COLUMN_SAMPLES],
 ) -> Option<ColumnSpan> {
+    let (ground, bound) = column_ground(body, field, (face, rung, x, y))?;
+    Some(top_of_column(body, rung, &ground, bound, levels))
+}
+
+/// A column's ground at its sample grid, and the ground's bound (the rung's column bound and the field's own step).
+fn column_ground(
+    body: &BodyDefinition,
+    field: &dyn crate::artifact::ZField,
+    (face, rung, x, y): (Face, u8, i32, i32),
+) -> Option<([Gi; COLUMN_SAMPLES], Gi)> {
     let lattice = body.macro_lattice()?.coarser(field.level())?;
     let edge = crate::chunk::CHUNK_EDGE as i32;
     let key = ChunkKey {
@@ -415,11 +477,20 @@ fn surface_column_over(
         }
         i += 1;
     }
-    // ★ THE BOUND IS THE GROUND'S (the water's own surface, step T4): a sample whose water stands over its ground is the
-    // water's level, exact, and asks no margin; a dry sample keeps the ground's bound, its field's own step read on the
-    // ground alone. MEASURED before (2026-10-25, the sea stand on the top): the ground's margin under a flat sea asked
-    // 2 865 more pieces that held no surface (958 → 3 823 empty).
-    let bound = column_bound(body, rung) + field_step(&ground);
+    Some((ground, column_bound(body, rung) + field_step(&ground)))
+}
+
+/// ★ THE BOUND IS THE GROUND'S (the water's own surface, step T4): a sample whose water stands over its ground is the
+/// water's level, exact, and asks no margin; a dry sample keeps the ground's bound, its field's own step read on the
+/// ground alone. MEASURED before (2026-10-25, the sea stand on the top): the ground's margin under a flat sea asked
+/// 2 865 more pieces that held no surface (958 → 3 823 empty).
+fn top_of_column(
+    body: &BodyDefinition,
+    rung: u8,
+    ground: &[Gi; COLUMN_SAMPLES],
+    bound: Gi,
+    levels: &[Gi; COLUMN_SAMPLES],
+) -> ColumnSpan {
     let mut heights = [Gi::ZERO; COLUMN_SAMPLES];
     let mut bounds = [bound; COLUMN_SAMPLES];
     let mut at = 0;
@@ -430,7 +501,7 @@ fn surface_column_over(
         }
         at += 1;
     }
-    Some(span_of(body, rung, &heights, &bounds))
+    span_of(body, rung, &heights, &bounds)
 }
 
 /// The field's own step: the widest height difference between two neighbouring samples of the
@@ -985,6 +1056,32 @@ mod tests {
                 assert!(
                     top.sampled_low_m >= metres_of_q28(columns.highest),
                     "{top:?}"
+                );
+                // ★ THE FLOOR UNDER THE WATER (ruling B331's V3a): within a reach as deep as the water the span joins the
+                // ground's own to the top's; with no reach it is the top's alone (every floor deeper than nought).
+                let floor = surface_column_top_floor(
+                    &moon,
+                    field,
+                    place,
+                    &[level; COLUMN_SAMPLES],
+                    level - columns.lowest,
+                )
+                .expect("a span");
+                assert_eq!(
+                    (floor.lo, floor.hi),
+                    (span.lo.min(top.lo), span.hi.max(top.hi)),
+                    "{floor:?} joins {span:?} and {top:?}"
+                );
+                assert!(floor.sampled_low_m <= top.sampled_low_m);
+                assert_eq!(
+                    surface_column_top_floor(
+                        &moon,
+                        field,
+                        place,
+                        &[level; COLUMN_SAMPLES],
+                        Gi::ZERO
+                    ),
+                    Some(top)
                 );
             }
         }

@@ -475,6 +475,14 @@ pub(crate) fn sync_sky(
             // The same body's air: only the table's reach moves with the eye (its centre moved above).
             Some(mut settings) if same_body => {
                 settings.aerial_view_lut_max_distance = lut_far_m;
+                // ★ BEING IN THE WATER (ruling B331's V3b): the eye's depth under its water, as the terrain read it.
+                let water = terrain
+                    .eye_water_depth_m
+                    .filter(|_| vd_client::under_water::medium_on())
+                    .map(|d| d as f32);
+                if settings.water_depth_m != water {
+                    settings.water_depth_m = water;
+                }
             }
             _ => {
                 commands.entity(cam).insert((

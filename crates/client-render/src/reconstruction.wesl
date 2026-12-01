@@ -67,6 +67,8 @@ struct Params {
     reactive_value: f32,
     // A frame's earned weight under this counts as none (`ReconstructionSettings::upsample_weight_min`).
     upsample_weight_min: f32,
+    // ★ THE EXPOSURE'S STEP (ruling B334): this frame's camera exposure over the history's.
+    exposure_step: f32,
 }
 
 @group(0) @binding(0) var colour_tex: texture_2d<f32>;
@@ -490,7 +492,10 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
 
     // ★ THE HISTORY, RECTIFIED into the box of the new samples (the mean ± the settings' deviations, cut to the
     // samples' own range, in YCoCg); the reactive value shrinks the box.
-    let history = history_at(history_uv);
+    // ★ CARRIED ACROSS THE EXPOSURE'S STEP (ruling B334, the eye's adaptation): the history was drawn at last frame's
+    // exposure, so its light is scaled by the step, through the reversible tone weight.
+    let held = history_at(history_uv);
+    let history = vec4<f32>(tonemap(reverse_tonemap(held.rgb) * params.exposure_step), held.a);
     let extent = deviation * params.box_deviations * (1.0 - reactive);
     let clipped = from_ycocg(rectify(to_ycocg(history.rgb), mean, extent, ylo, yhi));
 

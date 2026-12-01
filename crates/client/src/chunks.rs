@@ -202,6 +202,10 @@ pub struct ChunkGeometry {
     /// ★ THINNED, or nothing to thin (ruling B127, `crate::thin`): a piece built without it waits for the builders' idle
     /// time to be built again thinned.
     pub thinned: bool,
+    /// ★ THE FLOOR UNDER THE WATER (ruling B331's V3a, `crate::under_water`): on a piece of the rungs within the water's own
+    /// visibility whose box holds water, the box's own GROUND (no top) with every ground word, kept to the triangles with a
+    /// vertex under the water — the floor an eye under the water sees, which the top never draws. `None` elsewhere.
+    pub floor: Option<Box<ChunkGeometry>>,
 }
 
 /// ★ THE SEA'S SHEET OF A CHUNK (rulings B105 Q10, B106; slice S1 of `docs/investigation/2026-10-17/sea_look_design.md`):
@@ -2124,10 +2128,52 @@ pub fn geometry_from_thin(
     // ★ THE WATER'S OWN SURFACE (`crate::top`, on by default, `VD_WATER_TOP=0` off): the box's top under its columns'
     // water, where any holds water — the ground where dry, the water's level where wet, one vertex at the waterline.
     let top = crate::top::top_of(body, artifact, ground);
-    let samples = top.as_ref().map_or(ground, |t| &t.top);
+    let mut geometry = geometry_on(
+        body,
+        (artifact, realm, key),
+        (ground, top.as_ref()),
+        parents,
+        (thin, words),
+        false,
+    )?;
+    // ★ THE FLOOR UNDER THE WATER (ruling B331's V3a): a piece of the rungs within the water's own visibility whose box holds
+    // water builds the box's ground too, kept to its wet triangles.
+    if top.is_some() && key.rung <= crate::under_water::floor_rung(body.ladder().rungs) {
+        geometry.floor = geometry_on(
+            body,
+            (artifact, realm, key),
+            (ground, None),
+            parents,
+            (thin, words),
+            true,
+        )
+        .filter(|f| !f.triangles.is_empty())
+        .map(Box::new);
+    }
+    Some(geometry)
+}
+
+/// [`geometry_from_thin`]'s piece on its box: on the top where `top` holds one (its parent mesh deposited for its finer
+/// pieces), else on the ground; `floor_only` keeps only the ground's triangles with a vertex under the water (the old sheet's
+/// own sides) and no sheet — the piece's floor ([`ChunkGeometry::floor`]).
+#[allow(
+    clippy::too_many_lines,
+    reason = "the piece's one build, its stages in their order"
+)]
+fn geometry_on(
+    body: &BodyDefinition,
+    (artifact, realm, key): (Option<&ArtifactCache>, RealmId, ChunkKey),
+    (ground, top): (&vd_terrain::lattice::SampleBox, Option<&crate::top::TopBox>),
+    parents: &ParentCache,
+    (thin, words): (bool, SheetWords),
+    floor_only: bool,
+) -> Option<ChunkGeometry> {
+    let samples = top.map_or(ground, |t| &t.top);
     // ★ AND ITS FINER PIECES' PARENT MESH, made from the same box ([`ParentCache::deposit`]).
-    deposit_parent(body, artifact, realm, key, samples, parents);
-    let (mesh, shares) = match &top {
+    if !floor_only {
+        deposit_parent(body, artifact, realm, key, samples, parents);
+    }
+    let (mesh, shares) = match top {
         // ★ THE SHARE ON EACH COLUMN'S OWN SIDE (ruling B158, `crate::top::TopBox::share`).
         Some(t) => vd_terrain::extract::extract_top(&t.top, &t.share),
         None => (extract(samples), Vec::new()),
@@ -2367,7 +2413,7 @@ pub fn geometry_from_thin(
     };
     // ★ THE SEA AGAIN (rulings B105 Q10, B106; slice S1): its sheet on the ground's own triangles, and the sea floor no
     // ray can reach under it left out of the drawn ground (B22 drew every ground triangle; the dry sea floor showed).
-    let (mut sea, ground_triangles, dry, sheet_of) = match (top.is_some(), artifact) {
+    let (sea, ground_triangles, dry, sheet_of) = match (top.is_some(), artifact) {
         // ★ ON THE TOP (`crate::top`): the ground's triangles where a vertex is dry, the water's sheet on the top's own
         // vertices for every other (wet or on the waterline at all three).
         (true, Some(artifact)) => {
@@ -2395,6 +2441,22 @@ pub fn geometry_from_thin(
             (origin_m, words.season),
             own_water.as_deref(),
         ),
+    };
+    // ★ THE FLOOR (V3a): the ground's triangles with a vertex the old sheet stands water over, and no sheet.
+    let (mut sea, ground_triangles, sheet_of) = if floor_only {
+        let wet = |g: u32| {
+            sheet_of
+                .get(g as usize)
+                .and_then(|&i| sea.depth_m.get(i as usize))
+                .is_some_and(|d| d[0] > 0.0)
+        };
+        let kept: Vec<[u32; 3]> = ground_triangles
+            .into_iter()
+            .filter(|t| t.iter().any(|&g| wet(g)))
+            .collect();
+        (SeaSheet::default(), kept, vec![u32::MAX; vertices.len()])
+    } else {
+        (sea, ground_triangles, sheet_of)
     };
     // ★ THE FLAT GROUND THINNED (ruling B127, `crate::thin`): the drawn triangles over flat ground re-fanned within a
     // sixteenth of a cell of the extracted surface and of its morph — every seam, quarter line, coast, sea floor and change
@@ -2471,8 +2533,10 @@ pub fn geometry_from_thin(
         dry,
         far: false,
         thinned: !thinnable | thinned,
+        floor: None,
     };
-    if thin & ground_thinnable {
+    // ★ The floor (V3a) keeps only its wet triangles' vertices.
+    if (thin & ground_thinnable) | floor_only {
         geometry.drop_unused_vertices();
     }
     geometry.sea.bounds = sea_bounds(&geometry.sea, geometry.sink_m, geometry.stand_in_sink_m);
@@ -2502,8 +2566,14 @@ pub fn geometry_from_thin(
 pub const PAINT_ROCK: [f64; 3] = [0.198, 0.171, 0.142];
 pub const PAINT_SOIL: [f64; 3] = [0.225, 0.138, 0.075];
 pub const PAINT_SNOW: [f64; 3] = [0.949, 0.979, 0.981];
-pub const WATER_ABSORB: [f64; 3] = [0.2644, 0.0565, 0.0101];
-pub const WATER_BACKSCATTER: [f64; 3] = [0.000601, 0.000962, 0.001989];
+/// ★ THE SEA'S OWN WATER (ruling B332, amends B109's pure water): Case 1 ocean water at the oceans' median chlorophyll
+/// ([`crate::ocean_optics::sea`]; its test holds these equal to the law): the absorption and the backscattering, per metre.
+pub const WATER_ABSORB: [f64; 3] = [0.266997, 0.0604328, 0.0289423];
+pub const WATER_BACKSCATTER: [f64; 3] = [0.00162501, 0.00203659, 0.00304433];
+/// ★ ITS δ-EDDINGTON SCATTERING `b (1 − g²)` and ASYMMETRY `g/(1 + g)` (ruling B332; Joseph, Wiscombe & Weinman 1976): the
+/// view through it and the light it scatters toward an eye under it (`render_sky.wesl`, `ladder_fade.wesl`).
+pub const WATER_SCATTER_D: [f64; 3] = [0.010947, 0.0127476, 0.0164477];
+pub const WATER_PHASE_G: [f64; 3] = [0.487669, 0.486319, 0.482035];
 pub const WATER_UP: f64 = 0.5386;
 pub const WATER_DEEP_SHARE: f64 = 0.33;
 /// ★ HOW FAR THE FLOOR MAY TINT A SHEET VERTEX that draws as the deep sea, in linear albedo: 5 × 10⁻⁴, a third of an 8-bit
@@ -7674,6 +7744,7 @@ mod tests {
             dry: false,
             far: false,
             thinned: true,
+            floor: None,
         };
         assert_eq!(wide.upload_bytes(), 70_000 * UPLOAD_VERTEX_BYTES + 12);
         wide.vertices.truncate(3);
@@ -7900,6 +7971,7 @@ mod tests {
             dry: false,
             far: false,
             thinned: true,
+            floor: None,
         };
         assert_eq!(empty.measure_bounds(), ([0.0; 3], [0.0; 3]));
         assert!(empty.morph_targets().is_empty());
@@ -8098,6 +8170,7 @@ mod tests {
                 dry: false,
                 far: false,
                 thinned: true,
+                floor: None,
             };
             add_skirts(&mut g, 5.0, 2.0);
             g
@@ -8165,6 +8238,7 @@ mod tests {
             dry: false,
             far: false,
             thinned: true,
+            floor: None,
         };
         add_skirts(&mut g, 5.0, 2.0);
         assert!(g.vertices.len() > 4);

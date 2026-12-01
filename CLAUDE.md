@@ -1293,6 +1293,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     the mesh draws them); the rocks at their kinds' law colours; NEXT the channels' boulders.
     ★ B330 (2026-12-01, "Commit, then Step 4"): THE CHANNELS' BOULDERS BUILT (Lamb's competence on each cell's channel share; steep
     channels colluvial, keep all); STEP 3 CLOSES; NEXT STEP 4 — the water's own volume (B99 step 4, with the waves' height).
+    ★ B331 (2026-12-01, "V1 → V2 → V3 → V4"): THE WATER'S OWN VOLUME by slices — V1 its own surface near the eye (W18 amended there),
+    V2 the waves' height, V3 being in the water, V4 the rivers at every level; V5 on the game track (`water_volume_slices.md`).
+    CORRECTED: V1 (the top) and V2 (S5) were already built (on since B158) — V3 next, then the crest light, then V4's narrow rivers.
+    ★ B332 (2026-12-01, "Sea particles by law"): V3 BUILT (the floor under the water near the eye, the medium in the sky pass, Snell's
+    window); pure water too dark under it — THE SEA'S PARTICLES BY CASE 1 OCEAN OPTICS (Morel & Maritorena 2001, chlorophyll a named
+    Earth calibration), one water for both sides (amends B109), researched and benched, pairs from above and below first.
+    ★ B333 (2026-12-01, "Keep Case 1" / "Both, by law"): CASE 1 KEPT; THE EYE'S ADAPTATION (the camera's exposure by a published law)
+    AND THE SEA FLOOR'S SEDIMENT BY LAW, researched first, renders before and after.
+    ★ B334 (2026-12-01, every recommendation): THE EYE ADAPTS TO THE WHOLE VIEW (Ward/Ferwerda threshold mapping on the game's eye law,
+    Crumey/Blackwell; the camera meter's d₀ keeps daylight; our own pass, pre-exposure); NIGHT BY THAT ONE LAW; THE SEA FLOOR BY
+    GEORGE & HILL's MUD LINE (read at source, else the 12-hour wind), the submerged sand's colour researched first; adaptation first.
+    ★ B335 (2026-12-01, "Keep on, commit" / "Proceed"): THE EYE'S ADAPTATION ON BY DEFAULT (`VD_EYE_ADAPT=0` off); committed with V3
+    and the Case 1 water; THE SEA FLOOR'S SEDIMENT NOW (sand over George & Hill's mean-wave mud line, mud under, carbonate, rock).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

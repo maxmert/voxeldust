@@ -32,6 +32,10 @@ struct AtmosphereSettings {
     // VOXELDUST PATCH (the points pass): one where the sky pass adds the sun's disc on sky pixels; nought where the points
     // pass draws it after the reconstruction.
     sun_disk_on_sky: u32,
+    // VOXELDUST PATCH (being in the water, ruling B331's V3b): one where a water stands over the eye's column, and the eye's
+    // depth under it, metres (positive under the surface).
+    water_on: u32,
+    water_depth_m: f32,
 }
 
 /// "Atmosphere space" uses local up for the zenith so the horizon-detail
