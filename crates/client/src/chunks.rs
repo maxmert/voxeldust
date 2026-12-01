@@ -4763,6 +4763,46 @@ pub fn drawn_field_m(
         })
 }
 
+/// ★ THE DRAWN GROUND BETWEEN ITS CELLS (2026-12-01, the owner: "Is it me or the grass growing in rows?"): [`drawn_field_m`]
+/// answers one height a rung-0 cell (the fine level's curve at the cell), a staircase the drawn mesh does not have — the mesh
+/// runs between the cells' heights. A plant or a rock stood on the staircase floats or sinks by up to half a cell's rise
+/// against the ground seen (half a metre on a 42° slope), and seen at a slant each row of cells gathers its objects into one
+/// band: rows. This reads the four cells round `dir` at their centres and blends them by the place between them, as the
+/// mesh draws it; `None` where any of the four is not drawn.
+#[must_use]
+pub fn drawn_between_m(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    dir: [f64; 3],
+) -> Option<f64> {
+    let face = vd_seed::bend::face_of(dir);
+    let (t, s) = vd_seed::bend::face_coords(face, dir);
+    let n0 = f64::from(body.ladder().cells_per_edge(0));
+    let (cu, cv) = (
+        (vd_seed::bend::unbend(t) + 1.0) / 2.0 * n0 - 0.5,
+        (vd_seed::bend::unbend(s) + 1.0) / 2.0 * n0 - 0.5,
+    );
+    let (i, j) = (
+        cu.floor().clamp(0.0, n0 - 2.0),
+        cv.floor().clamp(0.0, n0 - 2.0),
+    );
+    let (a, b) = ((cu - i).clamp(0.0, 1.0), (cv - j).clamp(0.0, 1.0));
+    let at = |di: f64, dj: f64| {
+        let d = vd_seed::bend::direction(
+            face,
+            (i + di + 0.5) / n0 * 2.0 - 1.0,
+            (j + dj + 0.5) / n0 * 2.0 - 1.0,
+        );
+        drawn_field_m(body, artifact, d, 0)
+    };
+    Some(
+        at(0.0, 0.0)? * (1.0 - a) * (1.0 - b)
+            + at(1.0, 0.0)? * a * (1.0 - b)
+            + at(0.0, 1.0)? * (1.0 - a) * b
+            + at(1.0, 1.0)? * a * b,
+    )
+}
+
 #[must_use]
 pub fn eye_surface(
     body: &BodyDefinition,
@@ -8129,6 +8169,33 @@ mod tests {
         add_skirts(&mut g, 5.0, 2.0);
         assert!(g.vertices.len() > 4);
         assert!(g.vertices[4..].iter().all(|v| (v[0] + 5.0).abs() < 1e-3));
+    }
+
+    #[test]
+    fn the_ground_between_its_cells_is_the_cells_blended() {
+        // The plants stand on the ground the mesh draws: at a cell's centre its own height, between two centres the blend.
+        let (moon, [_, _, whole]) = moon_caches();
+        let d = vd_seed::bend::normalize(MOON_DIR);
+        let face = vd_seed::bend::face_of(d);
+        let (t, s) = vd_seed::bend::face_coords(face, d);
+        let n0 = f64::from(moon.ladder().cells_per_edge(0));
+        let at = |cu: f64, cv: f64| {
+            vd_seed::bend::direction(face, cu / n0 * 2.0 - 1.0, cv / n0 * 2.0 - 1.0)
+        };
+        let (i, j) = (
+            ((vd_seed::bend::unbend(t) + 1.0) / 2.0 * n0).floor(),
+            ((vd_seed::bend::unbend(s) + 1.0) / 2.0 * n0).floor(),
+        );
+        let centre = at(i + 0.5, j + 0.5);
+        let own = drawn_field_m(&moon, Some(&whole), centre, 0).expect("drawn");
+        let blended = drawn_between_m(&moon, Some(&whole), centre).expect("drawn");
+        assert!((blended - own).abs() < 1e-3, "{blended} against {own}");
+        let next = drawn_field_m(&moon, Some(&whole), at(i + 1.5, j + 0.5), 0).expect("drawn");
+        let mid = drawn_between_m(&moon, Some(&whole), at(i + 1.0, j + 0.5)).expect("drawn");
+        assert!(
+            (mid - (own + next) / 2.0).abs() < 1e-3,
+            "{mid} against {own} and {next}"
+        );
     }
 
     #[test]

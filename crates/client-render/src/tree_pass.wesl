@@ -82,6 +82,8 @@ struct Varyings {
     @location(4) previous_clip: vec3<f32>,
     // ★ The grass's green share at the season (B315; one for every other plant).
     @location(5) @interpolate(flat) green: f32,
+    // ★ A rock's tint (B328): its kind's law colour over its mesh's own mean (one for every plant).
+    @location(6) @interpolate(flat) tint: vec3<f32>,
 }
 
 // `v` turned by the unit quaternion `q`.
@@ -350,8 +352,10 @@ fn grass_green_at(bits: u32, place: f32, n: f32) -> f32 {
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
     out.green = 1.0;
+    out.tint = vec3<f32>(1.0);
     @if(ROCKS)
     {
+        out.tint = vec3<f32>(v.sway.x, v.sway.y, v.sway.w);
         let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
         if !rock_drawn(length(foot), v.stretch, v.sway.z) {
             out.clip = vec4<f32>(0.0);
@@ -526,7 +530,7 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
         orm = textureSampleBias(orm_texture, look_sampler, in.uv, view.mip_bias);
     }
     var pbr = pbr_input_new();
-    pbr.material.base_color = vec4<f32>(base.rgb, 1.0);
+    pbr.material.base_color = vec4<f32>(base.rgb * in.tint, 1.0);
     pbr.material.perceptual_roughness = orm.g;
     pbr.material.metallic = orm.b;
     pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
@@ -551,7 +555,7 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     // light — written as the G-buffer holds one colour and one direct share (the canopy term's `as_gbuffer`): the passed light's
     // colour at the blade's own luminance and the shading normal leaned to the star by its share, so the engine's own light and
     // shadow map give it. (The sky's passed light is not drawn: registered.)
-    var albedo = base.rgb;
+    var albedo = base.rgb * in.tint;
     // ★ THE STRAW (B315): out of its green seasons a blade's green texels (the law tool's soft weight on (G − R)/(G + R)) take
     // the measured dry grass's colour — USGS splib07a's dry grasses (Grass_Golden_Dry GDS480, the meadow's NPV CA01-TACA-1) over
     // the green lawn GDS91, folded as the law colours: the leaf's colour times that ratio by band.

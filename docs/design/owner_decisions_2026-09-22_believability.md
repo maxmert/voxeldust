@@ -6093,3 +6093,19 @@ THE OWNER'S QUESTION ("Is it me or the grass growing in rows?"): the rows were t
 **Ruling** (the owner: **"Keep this, colours + channels (Recommended)"**): THE ROCKS WHERE ROCK IS THE DEFAULT (`nm/rocks/glb1` beside
 the ground library; `VD_ROCKS=off` the control); one local commit with the shrubs' cure; NEXT each kind's blocks at its law colour
 and the channels' boulders by Lamb et al. 2008's competence; the supply–breakdown form REGISTERED until the coarse share's law.
+
+## B329 — THE OBJECTS ON THE GROUND BETWEEN ITS CELLS (THE ROWS' REAL CAUSE); THE ROCKS' LAW COLOURS; THE CHANNELS NEXT (2026-12-01)
+
+**Context.** The owner: *"But I still see the bushes are growing in rows on latest screenshots. Can we fix that after the rocks?"* B328's
+shrub cure (a Poisson field) was right but not the cause: the drawn shrubs' places were random (logged and tested at every scale),
+and projected through the camera they formed rows only WITH THEIR HEIGHTS — on a locally smoothed ground none. CAUSE: the game's
+ground read (`vd_client::chunks::drawn_field_m`) answers one height a rung-0 cell (the fine level's curve AT the cell), a staircase the
+drawn mesh does not have; on the gully's 42° slope a cell rises ~1 m, so every object floated or sank by up to half a metre against the
+ground seen, and from a slant each row of cells gathered its objects into one band. Ruled out on the way by renders: the grass
+meshes, the ground's scans, the relief, the levels of detail, the canopy term, the thinning band, the crowns' stretch, the
+reconstruction. CURED: `vd_client::chunks::drawn_between_m` — the four cells round a place at their centres, blended by the place
+between them as the mesh draws it — for the trees, the shrubs, the grass and the rocks (a test). THE ROCKS' LAW COLOURS: each
+clast tinted by its kind's law colour over its mesh's own mean (`rocks.txt`'s means, the trees' pass's flat tint).
+
+**Ruling** (the owner: **"Commit, then channels (Recommended)"**): one local commit; NEXT the channels' boulders by Lamb et al.
+2008's competence (each channel cell's bankfull depth by Leopold & Maddock from its upslope water), benched with renders.

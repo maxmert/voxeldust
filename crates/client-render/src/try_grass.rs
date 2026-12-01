@@ -616,7 +616,7 @@ fn tile_clumps(
                         continue;
                     }
                     let Some(ground) =
-                        vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)
+                        vd_client::chunks::drawn_between_m(body, Some(cache), up.to_array())
                     else {
                         continue;
                     };

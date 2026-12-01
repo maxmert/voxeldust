@@ -89,12 +89,14 @@ pub(crate) fn rock_keep(d: f64, size: f64) -> f64 {
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// One variant: its b-axis, its own height and its bottom (`rocks.txt`), metres.
+/// One variant: its b-axis, its own height and its bottom (`rocks.txt`), metres, ★ and its texture's mean albedo in linear light
+/// (B328: the instance's tint is its kind's law colour over it; one where none is measured).
 #[derive(Clone, Copy, Debug)]
 struct Info {
     b_m: f64,
     height_m: f64,
     bottom_m: f64,
+    mean: [f64; 3],
 }
 
 fn table(dir: &str) -> std::collections::BTreeMap<String, Info> {
@@ -108,6 +110,7 @@ fn table(dir: &str) -> std::collections::BTreeMap<String, Info> {
                 b_m: num(1)?,
                 height_m: num(2)?,
                 bottom_m: num(3)?,
+                mean: [num(4), num(5), num(6)].map(|m| m.filter(|v| *v > 0.0).unwrap_or(f64::NAN)),
             };
             let name = (*w.first()?).to_owned();
             (info.b_m > 0.0).then_some((name, info))
@@ -178,6 +181,8 @@ struct Clast {
     keep: f32,
     size_m: f32,
     dither: f32,
+    /// ★ Its tint (B328): its kind's law colour over its mesh's mean.
+    tint: [f32; 3],
 }
 
 type TileId = (u8, i32, i32);
@@ -288,7 +293,7 @@ fn tile_clasts(
                     continue;
                 }
                 let Some(ground) =
-                    vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)
+                    vd_client::chunks::drawn_between_m(body, Some(cache), up.to_array())
                 else {
                     continue;
                 };
@@ -317,6 +322,17 @@ fn tile_clasts(
                     keep: rank as f32,
                     size_m: size as f32,
                     dither: rr(7) as f32,
+                    tint: {
+                        let law = vd_client::substance::LAW_COLOUR[usize::from(kind)];
+                        let m = infos[v].mean;
+                        [0, 1, 2].map(|c| {
+                            if m[c].is_finite() {
+                                (law[c] / m[c]) as f32
+                            } else {
+                                1.0
+                            }
+                        })
+                    },
                 });
             }
         }
@@ -684,7 +700,7 @@ pub(crate) fn place_rocks(
                             foot_scale: [foot.x, foot.y, foot.z, c.scale],
                             turn: [turn.x, turn.y, turn.z, turn.w],
                             stretch: [1.0, c.dither.min(0.996), 0.0, word],
-                            sway: [0.0, 0.0, c.size_m, 0.0],
+                            sway: [c.tint[0], c.tint[1], c.size_m, c.tint[2]],
                         });
                 }
             }
@@ -824,11 +840,13 @@ mod tests {
                 b_m: 0.2,
                 height_m: 0.1,
                 bottom_m: 0.0,
+                mean: [f64::NAN; 3],
             },
             Info {
                 b_m: 1.0,
                 height_m: 0.6,
                 bottom_m: -0.3,
+                mean: [f64::NAN; 3],
             },
         ];
         assert_eq!(eligible(&infos, 0.22), vec![0]);

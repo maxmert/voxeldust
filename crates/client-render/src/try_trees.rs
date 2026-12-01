@@ -937,7 +937,7 @@ pub(crate) fn rect_trees(
         .iter()
         .filter_map(|t| {
             let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
-            let ground = vd_client::chunks::drawn_field_m(body, Some(cache), up.to_array(), 0)?;
+            let ground = vd_client::chunks::drawn_between_m(body, Some(cache), up.to_array())?;
             // ★ ON DRY GROUND BY THE WATER THE GAME DRAWS (T4, B305): where the finest water word is held, a tree stands on the
             // place's dry share as the plants do (a dry lowland under the sea's datum keeps its trees — MEASURED: a tropical
             // coast plain 4 m under the datum, no water drawn, stood treeless); where none is held, the sea's datum.

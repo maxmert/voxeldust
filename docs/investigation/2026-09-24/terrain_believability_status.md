@@ -5853,4 +5853,8 @@ design `rocks_by_law_design.md`): Verdian's clasts per kind (each kind's provinc
 blocks, the talus traced below the steep rock by Jaboyedoff's energy line, the surface's top layer; the Mountain pack's 30 rocks;
 THE DEFAULT (`VD_ROCKS=off`). +19–28 ms on foot. NEXT: the law colours, the channels' boulders. REGISTERED: the supply–breakdown form
 (the coarse share's law), the far band past 300 m, the soil mantle's clasts.
+B329 (2026-12-01): THE ROWS' REAL CAUSE — every object stood on `drawn_field_m`'s per-cell staircase (one height a 1.2 m cell; ~1 m a
+cell on a 42° slope), so from a slant each row of cells gathered its objects into a band; NOW `vd_client::chunks::drawn_between_m`
+(the four cells blended as the mesh draws them) for the trees, shrubs, grass and rocks. The rocks at their kinds' law colours (the
+instance tint, `rocks.txt`'s texture means). NEXT: the channels' boulders (Lamb et al. 2008).
 
