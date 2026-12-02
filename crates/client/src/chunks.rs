@@ -2292,11 +2292,14 @@ fn geometry_on(
                     let wet = coarser_water.as_deref().is_some_and(|f| {
                         let (face, a, b) =
                             vd_terrain::height::rung0_cell_of(body, [dir.x, dir.y, dir.z]);
-                        matches!(
-                            f.fine_water(face, coarser, 0, a, b),
-                            vd_terrain::fine::read::FineWater::Held { level, .. }
-                                if level != vd_terrain::fine::stitch::MISSING
-                        )
+                        match f.fine_water(face, coarser, 0, a, b) {
+                            vd_terrain::fine::read::FineWater::Held { level, .. } => {
+                                level != vd_terrain::fine::stitch::MISSING
+                            }
+                            // ★ R2: a narrower river the coarser column resolves holds its water too.
+                            vd_terrain::fine::read::FineWater::River { .. } => true,
+                            _ => false,
+                        }
                     });
                     nearest_parent_hit(&parent_meshes, at_seam, key, *v, dir, len)
                         .filter(|(h, _)| wet & (*h < len))
@@ -2927,6 +2930,10 @@ impl<'a> WaterReader<'a> {
         if let Some(vd_terrain::fine::read::FineWater::Held { level, .. }) = fine {
             return (level != vd_terrain::fine::stitch::MISSING)
                 .then(|| self.sea_r + f64::from(level) / 4.0);
+        }
+        // ★ R2: a narrower river the column resolves, at its own level (steps over the sea).
+        if let Some(vd_terrain::fine::read::FineWater::River { level_steps }) = fine {
+            return Some(self.sea_r + level_steps as f64 / vd_seed::ladder::STEPS_PER_M as f64);
         }
         let node = node_under(&self.lattice, dir);
         match vd_terrain::artifact::coast_side(self.mask, node) {

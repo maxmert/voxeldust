@@ -11,6 +11,7 @@
 //! share of the cores, stores them, and ships them; every client reads the same integer heights from the same bytes.
 
 pub mod carve;
+pub mod channel;
 pub mod coder;
 pub mod delaunay;
 pub mod far;

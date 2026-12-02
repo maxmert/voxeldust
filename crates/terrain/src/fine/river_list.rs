@@ -155,6 +155,90 @@ pub fn of_channels(
         .collect()
 }
 
+/// A step reaches this many cells at most, so the ring of cells past a tile's square a crossing can start in.
+pub const FINISH_RING: i64 = STEP_REACH as i64;
+
+/// ★ THE FINISHED TILE'S LIST (B341 step 2; the rivers' design §3): from the nine raw solves' lists (`raws`, beside the slots of the
+/// finish's block) and each cell's raster ([`super::finish::square_picks`] with [`FINISH_RING`]), the links whose point stands in
+/// the tile's square in a cell its own raster holds; and where a river reaches a point — inside the square, from it or from the
+/// ring past it — that its own raster continues but the point's raster lists no channel from (two solves' trees differing at the
+/// cut), the river's own raster's links on to where they meet a channel of the raster under them (or leave the square): THE
+/// CONNECTOR, solve links only, so every river that crosses a cut goes on. `key` the tile, `n` the level's cells along a face's
+/// edge. In the points' order.
+#[must_use]
+pub fn finish(
+    raws: [Option<&[ListLink]>; 9],
+    picks: &super::stitch::Field,
+    key: super::l1::TileKey,
+    side: i64,
+    n: i32,
+) -> Vec<ListLink> {
+    use std::collections::BTreeMap;
+    let (x0, y0) = (i64::from(key.tx) * side, i64::from(key.ty) * side);
+    let place = |p: ListPoint| -> Option<(i64, i64)> {
+        let cell = super::points::CellId {
+            face: p.face,
+            i: p.i,
+            j: p.j,
+        };
+        super::points::chart_of(key.face, cell, n).map(|(x, y)| (i64::from(x), i64::from(y)))
+    };
+    let inside = |(x, y): (i64, i64)| (x >= x0) & (y >= y0) & (x < x0 + side) & (y < y0 + side);
+    let pick = |p: ListPoint| -> Option<(usize, bool)> {
+        let at = place(p)?;
+        let k = picks.at(at.0, at.1);
+        (k != super::stitch::MISSING).then_some((k as usize, inside(at)))
+    };
+    let by_from: Vec<BTreeMap<ListPoint, &ListLink>> = raws
+        .iter()
+        .map(|r| r.map_or_else(BTreeMap::new, |v| v.iter().map(|l| (l.from, l)).collect()))
+        .collect();
+    let mut out: BTreeMap<ListPoint, ListLink> = BTreeMap::new();
+    let mut crossings: Vec<(usize, ListPoint)> = Vec::new();
+    for (k, raw) in by_from.iter().enumerate() {
+        for (&from, &l) in raw {
+            let Some((owner, own)) = pick(from) else {
+                continue;
+            };
+            if owner != k {
+                continue;
+            }
+            if own {
+                out.insert(from, *l);
+            }
+            // A river going on in its own raster into a point the point's raster lists no channel from.
+            if let Some((m, true)) = pick(l.to)
+                && m != k
+                && raw.contains_key(&l.to)
+                && !by_from[m].contains_key(&l.to)
+            {
+                crossings.push((k, l.to));
+            }
+        }
+    }
+    // THE CONNECTORS: each crossing's own raster's links on until a channel of the raster under them, or out of the square.
+    for (k, start) in crossings {
+        let mut at = start;
+        for _ in 0..by_from[k].len() {
+            let Some(&l) = by_from[k].get(&at) else {
+                break;
+            };
+            let Some((m, true)) = pick(at) else {
+                break;
+            };
+            if m != k && by_from[m].contains_key(&at) {
+                break;
+            }
+            if out.contains_key(&at) {
+                break;
+            }
+            out.insert(at, *l);
+            at = l.to;
+        }
+    }
+    out.into_values().collect()
+}
+
 /// The links in chain order: each chain its head and its links in order down its receivers.
 fn chains(links: &[ListLink]) -> Vec<(ListPoint, Vec<usize>)> {
     use std::collections::{BTreeMap, BTreeSet};

@@ -6315,3 +6315,19 @@ on; **"Threshold law, 8 Pa named (Recommended)"** — THE FINE BEDS BY DUNNE & J
 calibration (their value for every fine river), benched on the same stands; **"Accept this size (Recommended)"** — THE RIVER LIST AS
 MEASURED (about 30–45 KB a 16 m tile; B338 Q3's SL6 yes stands on it); **"Commit now (Recommended)"** — one local commit, no push.
 
+## B343 — PARKER WITH THE BACKWATER HOLD; THE FILLED PLAINS AT THEIR TRANSPORT SLOPE (2026-12-02; amends B342 item 2)
+
+**Context.** B342's bench (`rivers_design.md` §13.3): Dunne & Jerolmack's threshold channel at 8 Pa turned 7 640 of the savanna's 8 400
+16 m links into slots narrower than three depths (depths to 34 m; its depth is the slope's alone, and most streams carry less than its
+data's 0.2 m³/s); Parker's bed-limited channel with the BACKWATER HOLD (the research's pass 5: no law sets a backwater channel from its
+local slope; every published model keeps the last normal-flow reach's channel) gives the savanna's widest 34 m and 1.5 m deep; the
+mountain gully the same under every variant. The 128 m trunk (3 955 m³/s) stays 4.6 km wide: it crosses the 8 km world's DEAD-FLAT
+FILLED PLAIN — three nodes of an old lake the deposit filled exactly to its spill and three dry nodes at the same height, 48 km level
+(B114's registered "deposit's one-node lines in filled flats"); upstream the same river falls at 1–6·10⁻⁴.
+
+**Ruling** (the owner, two answers): **"Drop it, Parker + hold (Recommended)"** — THE CHANNEL IS PARKER'S BED-LIMITED ONE everywhere
+(beds finer than sand marked extrapolated) WITH THE BACKWATER HOLD; the threshold channel stays bench code until a bank's mud has a law;
+**"Bench the transport slope (Recommended)"** — THE 8 km DEPOSIT LAID AT ITS RIVERS' TRANSPORT SLOPE (Paola, Heller & Angevine 1992;
+Parker's graded alluvial slope), researched at source and benched in a copy of the 8 km solve with pictures; it joins the rivers' world
+move as a generator change if it passes (every first solve again, then the advance).
+

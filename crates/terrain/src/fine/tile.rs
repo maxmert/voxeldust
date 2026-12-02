@@ -284,7 +284,9 @@ pub fn range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
 #[must_use]
 pub fn range_label(bytes: &[u8]) -> Option<(u8, u8)> {
     match bytes {
-        [form, lo, count, ..] if (*form == RANGE_FORM) | (*form == WATER_RANGE_FORM) => {
+        [form, lo, count, ..]
+            if matches!(*form, RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM) =>
+        {
             Some((*lo, *count))
         }
         _ => None,
@@ -321,6 +323,14 @@ pub fn decode_range(bytes: &[u8], level: FineLevel) -> Option<(u32, u32, Vec<Vec
 pub const WATER_TILE_FORM: u8 = 3;
 pub const WATER_RANGE_FORM: u8 = 4;
 pub const WATER_RAW_FORM: u8 = 2;
+/// ★ THE RECORDS WITH THE RIVER LIST (rulings B338 Q3, B342; [`super::river_list`]): a finished record of [`RIVER_TILE_FORM`] is a
+/// [`WATER_TILE_FORM`] record with the tile's list after its last level (four bytes of length, then the list); a levels' record of
+/// [`RIVER_RANGE_FORM`] a [`WATER_RANGE_FORM`] one cut from it, the list after its levels only when they start at level 0 (the list
+/// belongs to the finest level: the far copies never carry it); a raw record of [`RIVER_RAW_FORM`] a [`WATER_RAW_FORM`] one with its
+/// solve's own list. A solve without a list keeps the older forms, byte for byte.
+pub const RIVER_TILE_FORM: u8 = 5;
+pub const RIVER_RANGE_FORM: u8 = 6;
+pub const RIVER_RAW_FORM: u8 = 3;
 /// A cell wholly under water (a standing water or a carved river); a smaller share is a narrower river's tint.
 pub const WET_FULL: i32 = 255;
 
@@ -400,6 +410,70 @@ pub fn encode_raw_water(field: &Field, level: &[i32], wet: &[i32], shift: u32) -
     Some(out)
 }
 
+/// ★ A RAW RECORD WITH ITS SOLVE'S RIVER LIST ([`RIVER_RAW_FORM`]): [`encode_raw_water`]'s planes, then the list's length and bytes;
+/// an empty list keeps [`WATER_RAW_FORM`] (the record [`encode_raw_water`] writes, byte for byte).
+#[must_use]
+pub fn encode_raw_rivers(
+    field: &Field,
+    level: &[i32],
+    wet: &[i32],
+    shift: u32,
+    links: &[super::river_list::ListLink],
+) -> Option<Vec<u8>> {
+    let mut out = encode_raw_water(field, level, wet, shift)?;
+    if !links.is_empty() {
+        out[0] = RIVER_RAW_FORM;
+        push_list(&mut out, links)?;
+    }
+    Some(out)
+}
+
+/// The list's length (four bytes, little end first) and bytes after a record's planes.
+fn push_list(out: &mut Vec<u8>, links: &[super::river_list::ListLink]) -> Option<()> {
+    let list = super::river_list::encode(links)?;
+    out.extend_from_slice(&(list.len() as u32).to_le_bytes());
+    out.extend_from_slice(&list);
+    Some(())
+}
+
+/// Past `count` length-prefixed codes at the front of `rest` (each code's bytes skipped, not decoded).
+fn skip_codes(mut rest: &[u8], count: usize) -> Option<&[u8]> {
+    for _ in 0..count {
+        let (len, tail) = rest.split_first_chunk::<4>()?;
+        rest = tail.get(u32::from_le_bytes(*len) as usize..)?;
+    }
+    Some(rest)
+}
+
+/// The list after a record's planes ([`push_list`]).
+fn pop_list(rest: &[u8]) -> Option<Vec<super::river_list::ListLink>> {
+    let (len, tail) = rest.split_first_chunk::<4>()?;
+    super::river_list::decode(tail.get(..u32::from_le_bytes(*len) as usize)?)
+}
+
+/// ★ A FINISHED OR LEVELS' RECORD'S RIVER LIST: a finished record's ([`RIVER_TILE_FORM`]) or a levels' record's that starts at level
+/// 0 ([`RIVER_RANGE_FORM`]); an empty list for the older forms and a range past level 0; `None` where the bytes end early or the list
+/// does not decode. (A raw record's forms are numbered apart: [`decode_raw_river_list`].)
+#[must_use]
+pub fn decode_river_list(bytes: &[u8]) -> Option<Vec<super::river_list::ListLink>> {
+    match bytes {
+        [RIVER_TILE_FORM, count, _, rest @ ..] | [RIVER_RANGE_FORM, 0, count, _, rest @ ..] => {
+            pop_list(skip_codes(rest, 3 * usize::from(*count))?)
+        }
+        _ => Some(Vec::new()),
+    }
+}
+
+/// ★ A RAW RECORD'S RIVER LIST ([`RIVER_RAW_FORM`]; an empty list for [`WATER_RAW_FORM`]); `None` where the bytes end early or the
+/// list does not decode.
+#[must_use]
+pub fn decode_raw_river_list(bytes: &[u8]) -> Option<Vec<super::river_list::ListLink>> {
+    match bytes {
+        [RIVER_RAW_FORM, _, rest @ ..] => pop_list(skip_codes(rest, 3)?),
+        _ => Some(Vec::new()),
+    }
+}
+
 /// A raw record with its water back: the heights (a cell no face holds missing), the level (missing where the share is
 /// not full) and the share, each a field on the level's global cells. `None` as [`decode_raw`].
 #[must_use]
@@ -408,7 +482,7 @@ pub fn decode_raw_water(bytes: &[u8], key: TileKey, geom: LevelGeom) -> Option<[
         return None;
     };
     let mut rest = rest;
-    if (*form != WATER_RAW_FORM) | (u32::from(*shift) != geom.shift) {
+    if !matches!(*form, WATER_RAW_FORM | RIVER_RAW_FORM) | (u32::from(*shift) != geom.shift) {
         return None;
     }
     let side = (geom.side() + 2 * geom.margin) as usize;
@@ -609,6 +683,22 @@ pub fn encode_water_levels(levels: &WaterLevels, ts: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// ★ THE FINISHED RECORD WITH ITS RIVER LIST ([`RIVER_TILE_FORM`]): [`encode_water_levels`]'s record, then the tile's list; an empty
+/// list keeps [`WATER_TILE_FORM`] byte for byte.
+#[must_use]
+pub fn encode_water_levels_rivers(
+    levels: &WaterLevels,
+    ts: u32,
+    links: &[super::river_list::ListLink],
+) -> Option<Vec<u8>> {
+    let mut out = encode_water_levels(levels, ts)?;
+    if !links.is_empty() {
+        out[0] = RIVER_TILE_FORM;
+        push_list(&mut out, links)?;
+    }
+    Some(out)
+}
+
 /// The levels `lo .. lo + count` of a water record's planes from `rest` (a tile `side` cells wide).
 fn decode_water_codes(
     mut rest: &[u8],
@@ -645,7 +735,7 @@ pub fn decode_water_levels(bytes: &[u8], level: FineLevel) -> Option<(u32, Water
         return None;
     };
     let means = level.mean_levels();
-    if (*form != WATER_TILE_FORM)
+    if !matches!(*form, WATER_TILE_FORM | RIVER_TILE_FORM)
         | (u32::from(*count) != means + 1)
         | (u32::from(*ts) < means)
         | (*ts > 16)
@@ -667,10 +757,16 @@ pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
         return None;
     };
     let mut rest = rest;
-    if (*form != WATER_TILE_FORM) | (lo >= hi) | (hi > u32::from(*count)) {
+    let rivers = *form == RIVER_TILE_FORM;
+    if !(rivers | (*form == WATER_TILE_FORM)) | (lo >= hi) | (hi > u32::from(*count)) {
         return None;
     }
-    let mut out = vec![WATER_RANGE_FORM, lo as u8, (hi - lo) as u8, *ts];
+    let range_form = if rivers {
+        RIVER_RANGE_FORM
+    } else {
+        WATER_RANGE_FORM
+    };
+    let mut out = vec![range_form, lo as u8, (hi - lo) as u8, *ts];
     for k in 0..hi {
         for _ in 0..3 {
             let (len, tail) = rest.split_first_chunk::<4>()?;
@@ -682,6 +778,13 @@ pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
             }
             rest = &tail[n..];
         }
+    }
+    // The list rides with level 0 (the far copies never carry it): copied as it stands after the record's last level.
+    if rivers & (lo == 0) {
+        let tail = skip_codes(rest, 3 * (usize::from(*count) - hi as usize))?;
+        let (len, list) = tail.split_first_chunk::<4>()?;
+        out.extend_from_slice(len);
+        out.extend_from_slice(list.get(..u32::from_le_bytes(*len) as usize)?);
     }
     Some(out)
 }
@@ -696,11 +799,12 @@ pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
         return None;
     };
     let (first, end) = (u32::from(*first), u32::from(*first) + u32::from(*count));
-    if (*form != WATER_RANGE_FORM) | (lo >= hi) | (lo < first) | (hi > end) {
+    let rivers = *form == RIVER_RANGE_FORM;
+    if !(rivers | (*form == WATER_RANGE_FORM)) | (lo >= hi) | (lo < first) | (hi > end) {
         return None;
     }
     let mut rest = rest;
-    let mut out = vec![WATER_RANGE_FORM, lo as u8, (hi - lo) as u8, *ts];
+    let mut out = vec![*form, lo as u8, (hi - lo) as u8, *ts];
     for k in first..hi {
         for _ in 0..3 {
             let (len, tail) = rest.split_first_chunk::<4>()?;
@@ -713,6 +817,13 @@ pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
             rest = &tail[n..];
         }
     }
+    // The list after a range that starts at level 0, kept where the cut starts there too.
+    if rivers & (first == 0) & (lo == 0) {
+        let tail = skip_codes(rest, 3 * (end - hi) as usize)?;
+        let (len, list) = tail.split_first_chunk::<4>()?;
+        out.extend_from_slice(len);
+        out.extend_from_slice(list.get(..u32::from_le_bytes(*len) as usize)?);
+    }
     Some(out)
 }
 
@@ -724,7 +835,7 @@ pub fn decode_water_range(bytes: &[u8], level: FineLevel) -> Option<(u32, u32, W
         return None;
     };
     let (lo, count, ts) = (u32::from(*lo), u32::from(*count), u32::from(*ts));
-    if (*form != WATER_RANGE_FORM)
+    if !matches!(*form, WATER_RANGE_FORM | RIVER_RANGE_FORM)
         | (count == 0)
         | (lo + count > level.mean_levels() + 1)
         | (ts < level.mean_levels())
@@ -871,6 +982,130 @@ mod tests {
         assert_eq!(part.wet[..], read.wet[3..]);
         assert_eq!(water_range_record(&bytes, 4, 4), None);
         assert_eq!(decode_water_range(&bytes, L1), None);
+    }
+
+    /// ★ A RAW RECORD KEEPS ITS SOLVE'S LIST (B341 step 2): the planes decode as the older raw form's, the list after them; an empty
+    /// list keeps the older raw form byte for byte, and its list reads empty.
+    #[test]
+    fn a_raw_record_keeps_its_solves_list() {
+        use super::super::river_list::{ListLink, ListPoint};
+        let geom = l1_geom(2, 1 << 10);
+        let key = TileKey {
+            face: Face::PosX,
+            tx: 3,
+            ty: 5,
+        };
+        let side = (geom.side() + 2 * geom.margin) as usize;
+        let field = raw_field(
+            key,
+            geom,
+            side,
+            (0..side * side).map(|c| (c % 11) as i32).collect(),
+        );
+        let level = vec![MISSING; side * side];
+        let wet = vec![0; side * side];
+        let p = |i: i32| ListPoint {
+            face: 0,
+            i,
+            j: 7,
+            k: 1,
+        };
+        let links = vec![ListLink {
+            from: p(9),
+            to: p(10),
+            width: 30,
+            depth: 10,
+            thalweg_cm: -40,
+            stage: 5,
+            speed: 60,
+            d50: 150,
+            state: 0,
+        }];
+        let plain = encode_raw_water(&field, &level, &wet, geom.shift).expect("codes");
+        assert_eq!(
+            encode_raw_rivers(&field, &level, &wet, geom.shift, &[]),
+            Some(plain.clone())
+        );
+        let record = encode_raw_rivers(&field, &level, &wet, geom.shift, &links).expect("codes");
+        assert_eq!(record[0], RIVER_RAW_FORM);
+        assert_eq!(
+            decode_raw_water(&record, key, geom),
+            decode_raw_water(&plain, key, geom)
+        );
+        assert_eq!(decode_raw_river_list(&record), Some(links));
+        assert_eq!(decode_raw_river_list(&plain), Some(Vec::new()));
+    }
+
+    /// ★ THE RIVER LIST RIDES WITH LEVEL 0 (B341 step 2): a finished record with a list is the older record with the list after its
+    /// levels; a range from level 0 carries it (cut from the record or from a range from level 0), a range past level 0 never; the
+    /// planes decode as before; an empty list keeps the older form byte for byte.
+    #[test]
+    fn the_river_list_rides_with_level_zero() {
+        use super::super::river_list::{ListLink, ListPoint};
+        let n = L1.mean_levels();
+        let side = 32usize;
+        let plane = |k: u32, f: &dyn Fn(usize) -> i32| -> Vec<i32> {
+            (0..(side >> k) * (side >> k)).map(f).collect()
+        };
+        let levels = WaterLevels {
+            heights: (0..=n)
+                .map(|k| plane(k, &|c| 100 + (c % 5) as i32))
+                .collect(),
+            level: (0..=n).map(|k| plane(k, &|_| MISSING)).collect(),
+            wet: (0..=n).map(|k| plane(k, &|_| 0)).collect(),
+        };
+        let p = |i: i32, j: i32| ListPoint {
+            face: 1,
+            i,
+            j,
+            k: 2,
+        };
+        let links = vec![ListLink {
+            from: p(3, 4),
+            to: p(4, 4),
+            width: 40,
+            depth: 20,
+            thalweg_cm: 9_000,
+            stage: 12,
+            speed: 100,
+            d50: 200,
+            state: 1,
+        }];
+        let plain = encode_water_levels(&levels, 5).expect("codes");
+        assert_eq!(
+            encode_water_levels_rivers(&levels, 5, &[]),
+            Some(plain.clone())
+        );
+        let record = encode_water_levels_rivers(&levels, 5, &links).expect("codes");
+        assert_eq!(record[0], RIVER_TILE_FORM);
+        assert_eq!(
+            decode_water_levels(&record, L1),
+            decode_water_levels(&plain, L1)
+        );
+        assert_eq!(decode_river_list(&record), Some(links.clone()));
+        assert_eq!(decode_river_list(&plain), Some(Vec::new()));
+        // A range from level 0 carries the list, one past it does not; a cut from level 0 of a level-0 range keeps it.
+        let whole = water_range_record(&record, 0, n + 1).expect("a range");
+        assert_eq!(
+            (whole[0], range_label(&whole)),
+            (RIVER_RANGE_FORM, Some((0, (n + 1) as u8)))
+        );
+        assert_eq!(decode_river_list(&whole), Some(links.clone()));
+        let near = water_range_record(&record, 0, 2).expect("a range");
+        assert_eq!(decode_river_list(&near), Some(links.clone()));
+        assert_eq!(water_range_cut(&whole, 0, 2), Some(near.clone()));
+        let far = water_range_record(&record, 2, n + 1).expect("a range");
+        assert_eq!(decode_river_list(&far), Some(Vec::new()));
+        assert_eq!(water_range_cut(&whole, 2, n + 1), Some(far.clone()));
+        assert_eq!(
+            decode_water_range(&near, L1).map(|(t, l, w)| (t, l, w.heights)),
+            Some((5, 0, levels.heights[..2].to_vec()))
+        );
+        // The plain record's ranges keep the older form.
+        assert_eq!(
+            water_range_record(&plain, 0, 2).map(|r| r[0]),
+            Some(WATER_RANGE_FORM)
+        );
     }
 
     /// ★ THE FAR COPIES CUT AGAIN (B215 step 2): a range record's own levels cut again are the finished record's cut, byte

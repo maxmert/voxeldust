@@ -699,13 +699,15 @@ type FinePartsKey = (RealmId, FineLevel, TileKey);
 /// A parked tile: its face, its column and row in tiles, and its rows' bytes.
 type ParkedTile = (u8, u32, u32, Vec<u8>);
 
-/// A parked fine tile: its fine level, its key, its side's shift, its first level and its decoded levels from it.
+/// A parked fine tile: its fine level, its key, its side's shift, its first level, its decoded levels from it and its river
+/// list (B341 step 2, R1; empty where its record carries none).
 type ParkedFine = (
     FineLevel,
     TileKey,
     u32,
     u32,
     vd_terrain::fine::tile::WaterLevels,
+    Vec<vd_terrain::fine::river_list::ListLink>,
 );
 
 /// Whether every part of a record assembling is here.
@@ -900,8 +902,10 @@ impl ArtifactReceiver {
             let landed = self.accept_tile(realm, face, tx, ty, &rows);
             self.count(landed);
         }
-        for (level, key, ts, lo, levels) in self.fine_parked.remove(&realm).unwrap_or_default() {
-            if self.hold_fine(realm, level, key, ts, lo, levels) {
+        for (level, key, ts, lo, levels, rivers) in
+            self.fine_parked.remove(&realm).unwrap_or_default()
+        {
+            if self.hold_fine(realm, level, key, ts, lo, levels, rivers) {
                 self.counters.fine_tiles += 1;
             } else {
                 self.counters.shape += 1;
@@ -1434,7 +1438,11 @@ impl ArtifactReceiver {
                 FineLevel::L2 => c.finer(),
             })
             .and_then(|b| b.held_from(key));
-        if let [vd_terrain::fine::tile::WATER_RANGE_FORM, lo, ..] = record[..]
+        if let [
+            vd_terrain::fine::tile::WATER_RANGE_FORM | vd_terrain::fine::tile::RIVER_RANGE_FORM,
+            lo,
+            ..,
+        ] = record[..]
             && held.is_some_and(|h| h <= u32::from(lo))
         {
             return ArtifactIngest::Duplicate;
@@ -1443,16 +1451,20 @@ impl ArtifactReceiver {
         else {
             return ArtifactIngest::Shape;
         };
+        // ★ R1 (B341 step 2): the tile's river list, carried by a range from level 0.
+        let Some(rivers) = vd_terrain::fine::tile::decode_river_list(&record) else {
+            return ArtifactIngest::Shape;
+        };
         if !self.book.realms.contains_key(&realm) {
             let parked = self.fine_parked.entry(realm).or_default();
             if parked.len() >= PARKED_TILES_MAX {
                 parked.remove(0);
                 self.counters.parked_dropped += 1;
             }
-            parked.push((level, key, ts, lo, levels));
+            parked.push((level, key, ts, lo, levels, rivers));
             return ArtifactIngest::FineParked;
         }
-        if self.hold_fine(realm, level, key, ts, lo, levels) {
+        if self.hold_fine(realm, level, key, ts, lo, levels, rivers) {
             ArtifactIngest::FineTile
         } else {
             ArtifactIngest::Shape
@@ -1462,7 +1474,11 @@ impl ArtifactReceiver {
     /// One fine tile's levels from `lo` into its realm's book of its fine level, the book made with the head's own numbers
     /// on the first tile; `false` where the tile's side is not the book's, its levels are not the side's, or they do not
     /// join the levels held. A 128 m tile is stated as held (`ClientControlMsg::FineHeld` names 128 m tiles; the 16 m
-    /// tiles' statement is owed a wire step, SL6).
+    /// tiles' statement is owed a wire step, SL6). The tile's river list (B341 step 2, R1) is held beside its finest level.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one tile's realm, level, key, side, first level, levels and river list"
+    )]
     fn hold_fine(
         &mut self,
         realm: RealmId,
@@ -1471,11 +1487,20 @@ impl ArtifactReceiver {
         ts: u32,
         lo: u32,
         levels: vd_terrain::fine::tile::WaterLevels,
+        rivers: Vec<vd_terrain::fine::river_list::ListLink>,
     ) -> bool {
         let Some(cache) = Arc::make_mut(&mut self.book).realms.get_mut(&realm) else {
             return false;
         };
-        let fresh = || FineBook::with_side(level, cache.head.edge, ts, cache.head.sea_m);
+        // ★ R2: a book resolves a held river list's points by the body's own rule (the realm names the body's seed).
+        let fresh = || {
+            FineBook::with_side(level, cache.head.edge, ts, cache.head.sea_m).map(|mut b| {
+                if let RealmId::Planet(seed) = realm {
+                    b.set_points_seed(seed);
+                }
+                b
+            })
+        };
         let slot = match level {
             FineLevel::L1 => &mut cache.fine,
             FineLevel::L2 => &mut cache.finer,
@@ -1489,6 +1514,9 @@ impl ArtifactReceiver {
                 if !book.insert_water_from(key, lo, levels) {
                     return false;
                 }
+                if !rivers.is_empty() {
+                    book.insert_rivers(key, rivers);
+                }
                 book.held_from(key)
             }
             Some(_) => return false,
@@ -1498,6 +1526,9 @@ impl ArtifactReceiver {
                 };
                 if !book.insert_water_from(key, lo, levels) {
                     return false;
+                }
+                if !rivers.is_empty() {
+                    book.insert_rivers(key, rivers);
                 }
                 let held = book.held_from(key);
                 *slot = Some(Arc::new(book));
@@ -1704,6 +1735,70 @@ mod tests {
         );
         assert_eq!(held.fine().map(|b| b.len()), Some(2));
         assert_eq!(after.fine().map(|b| b.len()), Some(3));
+    }
+
+    /// ★ A TILE'S RIVER LIST IS HELD BESIDE ITS LEVELS (B341 step 2, R1): a range from level 0 of the river form lands its list in
+    /// the book with the tile; the older form's tile holds none.
+    #[test]
+    fn a_tiles_river_list_is_held_beside_its_levels() {
+        use vd_terrain::fine::river_list::{ListLink, ListPoint};
+        let realm = RealmId::Planet(42);
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(stated_head(realm, 0)), ArtifactIngest::Head);
+        let msg = |tx: u32, bytes: Vec<u8>| BulkMsg::FineTilePart {
+            realm,
+            level: 1,
+            face: 2,
+            tx,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        let means = vd_terrain::fine::read::MEAN_LEVELS;
+        let heights: Vec<Vec<i32>> = (0..=means)
+            .map(|k| vec![100; (32usize >> k) * (32usize >> k)])
+            .collect();
+        let water = vd_terrain::fine::tile::WaterLevels {
+            level: heights
+                .iter()
+                .map(|l| vec![vd_terrain::fine::stitch::MISSING; l.len()])
+                .collect(),
+            wet: heights.iter().map(|l| vec![0; l.len()]).collect(),
+            heights,
+        };
+        let p = |i: i32| ListPoint {
+            face: 2,
+            i,
+            j: 3,
+            k: 0,
+        };
+        let links = vec![ListLink {
+            from: p(4),
+            to: p(5),
+            width: 50,
+            depth: 20,
+            thalweg_cm: 2_000,
+            stage: 10,
+            speed: 120,
+            d50: 300,
+            state: 0,
+        }];
+        let whole =
+            vd_terrain::fine::tile::encode_water_levels_rivers(&water, 5, &links).expect("codes");
+        let range =
+            vd_terrain::fine::tile::water_range_record(&whole, 0, means + 1).expect("a range");
+        assert_eq!(rx.accept(msg(0, range)), ArtifactIngest::FineTile);
+        assert_eq!(rx.accept(msg(1, fine_record(5))), ArtifactIngest::FineTile);
+        let cache = rx.book().get(realm).cloned().expect("a cache");
+        let book = cache.fine().expect("a book");
+        let key = |tx: i32| TileKey {
+            face: vd_seed::bend::Face::from_index(2).expect("a face"),
+            tx,
+            ty: 0,
+        };
+        assert_eq!(book.rivers(key(0)), Some(links.as_slice()));
+        assert_eq!(book.rivers(key(1)), None);
     }
 
     /// The field a pick hands a build on the fine ground, or none while it waits or stands on the rough ground.

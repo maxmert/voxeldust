@@ -1330,6 +1330,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     measured, never floored); THE BACKWATER REACHES (delta tops, a trunk before its lake) RESEARCHED AT SOURCE, THEN BENCHED; THE FINE
     BEDS BY DUNNE & JEROLMACK 2020's THRESHOLD CHANNEL where the bank is stronger than the bed, the bank 8 Pa a NAMED Earth calibration;
     THE RIVER LIST'S HONEST SIZE ACCEPTED (30–45 KB a 16 m tile, +7–21 %; SL6 as measured); one local commit.
+    ★ B343 (2026-12-02, two "(Recommended)"): the threshold law BENCHED AND DROPPED (91 % of the savanna's links slots: its depth the
+    slope's alone, most streams under its data) — PARKER'S BED-LIMITED CHANNEL + THE BACKWATER HOLD (a reach beside standing water keeps
+    its upstream reach's channel; a rim river's own reach the coarser level's link); the last absurd trunk sits on the 8 km world's
+    DEAD-FLAT FILLED PLAINS (B114's registered deposit defect) — THE DEPOSIT AT ITS RIVERS' TRANSPORT SLOPE (Paola 1992; Parker)
+    RESEARCHED AND BENCHED in a copy of the 8 km solve with pictures, joining the rivers' world move as a generator change if it passes.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

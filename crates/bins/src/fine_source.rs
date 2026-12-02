@@ -45,8 +45,8 @@ use vd_terrain::fine::level::{FineLevel, LevelGeom};
 use vd_terrain::fine::read::FineBook;
 use vd_terrain::fine::stitch::Field;
 use vd_terrain::fine::tile::{
-    WaterLevels, decode_raw_water, decode_water_levels, encode_raw_water, encode_water_levels,
-    finish_water, input_word_of, raw_field, water_planes, water_range_cut, water_range_record,
+    WaterLevels, decode_raw_water, decode_water_levels, finish_water, input_word_of, raw_field,
+    water_planes, water_range_cut, water_range_record,
 };
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
@@ -58,8 +58,19 @@ pub const LEVEL_L1: u8 = 1;
 pub type LKey = (FineLevel, TileKey);
 
 /// ★ A RAW TILE WITH ITS WATER (slice W2): the raster's heights, its water's level and its wet share, each a field on
-/// the level's global cells.
-pub type RawTile = [Field; 3];
+/// the level's global cells (indexed 0, 1, 2) — and ★ its solve's RIVER LIST (B341 step 2; empty for a solve without one), which
+/// the finish joins into the finished tile's list.
+pub struct RawTile {
+    pub planes: [Field; 3],
+    pub links: Vec<vd_terrain::fine::river_list::ListLink>,
+}
+
+impl std::ops::Index<usize> for RawTile {
+    type Output = Field;
+    fn index(&self, plane: usize) -> &Field {
+        &self.planes[plane]
+    }
+}
 
 /// ★ THE OUTLET RULE THE GAME'S FINE TILES ARE SOLVED UNDER (slice W2; rulings B105 Q1 (b), B114, B118, B122): THE DELTAS —
 /// the 128 m tiles are solved as the drowned basin (every lake's basin land that drains along the lake's own tree to its
@@ -206,16 +217,29 @@ impl Ctx {
 fn raw_of(
     key: TileKey,
     geom: LevelGeom,
-    (side, quarters, water, share): (usize, Vec<i32>, Vec<i32>, Vec<u8>),
+    (side, quarters, water, share, links): (
+        usize,
+        Vec<i32>,
+        Vec<i32>,
+        Vec<u8>,
+        Vec<vd_terrain::fine::river_list::ListLink>,
+    ),
 ) -> (RawTile, Option<Vec<u8>>) {
     let (level, wet) = water_planes(&water, &share);
-    let raw = [
+    let planes = [
         raw_field(key, geom, side, quarters),
         raw_field(key, geom, side, level),
         raw_field(key, geom, side, wet),
     ];
-    let record = encode_raw_water(&raw[0], &raw[1].v, &raw[2].v, geom.shift);
-    (raw, record)
+    // A solve without a river list keeps the older record byte for byte (`encode_raw_rivers`).
+    let record = vd_terrain::fine::tile::encode_raw_rivers(
+        &planes[0],
+        &planes[1].v,
+        &planes[2].v,
+        geom.shift,
+        &links,
+    );
+    (RawTile { planes, links }, record)
 }
 
 /// ★ A FINISHED 128 m TILE'S FAR ROWS (ruling B116 part 2): its nodes under or beside a lake, folded from its levels
@@ -329,8 +353,11 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             match solve_game(ctx, key, &none) {
                 Some(t) => {
                     let spills = t.spills.clone();
-                    let (raw, record) =
-                        raw_of(key, geom, (t.side, t.quarters, t.water, t.river_share));
+                    let (raw, record) = raw_of(
+                        key,
+                        geom,
+                        (t.side, t.quarters, t.water, t.river_share, t.links),
+                    );
                     Answer::Plain(key, Some(Arc::new(raw)), record, spills)
                 }
                 None => Answer::Plain(key, None, None, Vec::new()),
@@ -342,7 +369,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             let raster = match (level, book) {
                 (FineLevel::L1, _) => solve_game(ctx, key, &levels).map(|t| {
                     checked = Some((Arc::clone(&levels), t.spills));
-                    (t.side, t.quarters, t.water, t.river_share)
+                    (t.side, t.quarters, t.water, t.river_share, t.links)
                 }),
                 (FineLevel::L2, Some(book)) => match ctx.rivers.as_ref() {
                     // ★ THE RIVERS' BENCH (B341): the 16 m channels by the rivers' laws, the seasons from the climate record.
@@ -382,7 +409,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                         GAME_RULE,
                     ),
                 }
-                .map(|t| (t.side, t.quarters, t.water, t.river_share)),
+                .map(|t| (t.side, t.quarters, t.water, t.river_share, t.links)),
                 (FineLevel::L2, None) => None,
             };
             match raster.map(|r| raw_of(key, geom, r)) {
@@ -392,7 +419,12 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
         }
         Job::LoadRaw(lk @ (level, key), bytes) => Answer::Raw(
             lk,
-            decode_raw_water(&bytes, key, ctx.geom(level)).map(Arc::new),
+            decode_raw_water(&bytes, key, ctx.geom(level)).and_then(|planes| {
+                Some(Arc::new(RawTile {
+                    planes,
+                    links: vd_terrain::fine::tile::decode_raw_river_list(&bytes)?,
+                }))
+            }),
             None,
             None,
         ),
@@ -404,8 +436,26 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                 std::array::from_fn(|k| block[k].as_ref().map(|(_, f)| &f[p]))
             };
             let levels = finish_water(slots, plane(1), plane(2), geom);
+            // ★ THE FINISHED TILE'S RIVER LIST (B341 step 2): the nine raw lists joined by each cell's raster; none where no raw
+            // solve has one (the record then the older form, byte for byte).
+            let links = if block.iter().flatten().any(|(_, f)| !f.links.is_empty()) {
+                vd_terrain::fine::finish::square_picks(
+                    slots,
+                    geom,
+                    vd_terrain::fine::river_list::FINISH_RING,
+                )
+                .map(|picks| {
+                    let raws: [Option<&[vd_terrain::fine::river_list::ListLink]>; 9] =
+                        std::array::from_fn(|k| block[k].as_ref().map(|(_, f)| f.links.as_slice()));
+                    vd_terrain::fine::river_list::finish(raws, &picks, lk.1, geom.side(), geom.n)
+                })
+                .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let out = levels.and_then(|levels| {
-                encode_water_levels(&levels, geom.ts).map(|record| (record, levels))
+                vd_terrain::fine::tile::encode_water_levels_rivers(&levels, geom.ts, &links)
+                    .map(|record| (record, levels))
             });
             let far = far_rows_of(ctx, lk, out.as_ref().map(|(_, l)| l));
             Answer::Finished(lk, out, true, far)
@@ -624,8 +674,11 @@ impl FineWork {
             LevelGeom::of(FineLevel::L1, &body, &lattice)?,
             LevelGeom::of(FineLevel::L2, &body, &lattice)?,
         ];
-        let book = FineBook::new(FineLevel::L1, &body, &lattice, artifact.sea_m)?;
-        let finer = FineBook::new(FineLevel::L2, &body, &lattice, artifact.sea_m)?;
+        let mut book = FineBook::new(FineLevel::L1, &body, &lattice, artifact.sea_m)?;
+        let mut finer = FineBook::new(FineLevel::L2, &body, &lattice, artifact.sea_m)?;
+        // ★ R2: the books resolve a held river list's points by the body's own rule (the channels every read cuts).
+        book.set_points_seed(body.seed());
+        finer.set_points_seed(body.seed());
         if !vd_terrain::fine::read::applies(artifact.sea_m) {
             return None;
         }
@@ -1502,9 +1555,15 @@ impl FineTiles for FineWork {
                                 wrote = true;
                             }
                             Self::far_fold(state, key, far);
+                            // ★ R1: the shard's ground book holds the tile's river list beside its levels (B341 step 2).
+                            let rivers = vd_terrain::fine::tile::decode_river_list(&record)
+                                .filter(|l| !l.is_empty());
                             state.finished.insert(key, Arc::new(record));
-                            Arc::make_mut(&mut state.books[slot(key.0)])
-                                .insert_water_from(key.1, 0, levels);
+                            let book = Arc::make_mut(&mut state.books[slot(key.0)]);
+                            book.insert_water_from(key.1, 0, levels);
+                            if let Some(rivers) = rivers {
+                                book.insert_rivers(key.1, rivers);
+                            }
                             state.book_changed.insert(key);
                         }
                         None => {

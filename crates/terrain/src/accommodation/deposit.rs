@@ -129,6 +129,8 @@ struct DepositStep {
     v_m_yr: Gf,
     /// The laid rock's load over the basement's, on land (`ρs/ρc`).
     air_load: Gf,
+    /// ★ B343's bench: a lake's rest goes on down its receivers as the dry chain's supply ([`crate::solve::Accommodation::lake_pass`]).
+    lake_pass: bool,
 }
 
 /// A 128-bit volume as a fenced number (the conversion IEEE-754 fixes: round to nearest).
@@ -150,6 +152,42 @@ fn round_half_away(x: Gf) -> i32 {
         t
     };
     r.to_i64_floor() as i32
+}
+
+/// A lake node (B343's bench): under its flood level, not the connected ocean.
+fn lake(c: &DepositCell) -> bool {
+    !c.ocean & (c.pit > 0)
+}
+
+/// ★ THE REST A LAKE NODE PASSES ON (B343's bench): the rock reaching it (`inflow`, sixteenths·m²; none where less than none)
+/// less its room — its pit over its area, the room the game's walk fills (`MacroSolve`'s `room_dz`).
+fn lake_rest(inflow: i128, cell: &DepositCell, orig: &DepositCell) -> i128 {
+    let inflow = inflow.max(0);
+    let room = i128::from(cell.pit) * i128::from(orig.area);
+    inflow - inflow.min(room)
+}
+
+/// A node's rock handed on to its receiver: into the dry chain's supply (`next`), or — under B343's bench — into a lake
+/// node's inflow (`lake_in`, none where less than none); nothing past the group or into the sea.
+fn pass_down(
+    cells: &[DepositCell],
+    skip: usize,
+    lake_pass: bool,
+    k: usize,
+    out: i128,
+    next: &mut [i128],
+    lake_in: &mut [i128],
+) {
+    let r = cells[k].receiver;
+    if (r == NO_NODE) || ((r as usize) < skip) {
+        return;
+    }
+    let r = r as usize;
+    if cells[r].dry() {
+        next[r] += out;
+    } else if lake_pass && lake(&cells[r]) {
+        lake_in[r] += out.max(0);
+    }
 }
 
 /// One core's trees swept with the deposit.
@@ -309,17 +347,23 @@ fn deposit_group(
             }
         }
         // The rock's way down the dry chains, leaves first: each dry node passes on what reached it and what it cut, less
-        // what it laid; at a chain's end (a lake, the sea, a read-only root) the rest is the walk's.
+        // what it laid; at a chain's end (a lake, the sea, a read-only root) the rest is the walk's. ★ Under B343's bench a
+        // lake node keeps what its room holds (its pit over its area, the walk's own room) and passes the rest on down its
+        // receivers: past the lake it reaches the dry chain below as its supply.
         let mut next = vec![0i128; len];
+        let mut lake_in = vec![0i128; len];
         for k in (skip..len).rev() {
-            if settled[tree[k] as usize] || !cells[k].dry() {
+            if settled[tree[k] as usize] {
                 continue;
             }
-            let out = next[k] + i128::from(orig[k].z - cells[k].z) * i128::from(orig[k].area);
-            let r = cells[k].receiver;
-            if (r != NO_NODE) && (r as usize >= skip) && cells[r as usize].dry() {
-                next[r as usize] += out;
-            }
+            let out = if cells[k].dry() {
+                next[k] + i128::from(orig[k].z - cells[k].z) * i128::from(orig[k].area)
+            } else if law.lake_pass && lake(&cells[k]) {
+                lake_rest(lake_in[k], &cells[k], &orig[k])
+            } else {
+                continue;
+            };
+            pass_down(&cells, skip, law.lake_pass, k, out, &mut next, &mut lake_in);
         }
         // A tree settles when the rock reaching each of its nodes is the rock its heights were solved with (Yuan et al.'s
         // fixed point, exact in the integers); a tree no rock moves through settles at its first iteration.
@@ -352,6 +396,7 @@ fn deposit_group(
     // The exits: each dry chain's end hands its rock to the walk as whole sixteenths over its area, the rest carried to the
     // node's next sweep. Recomputed once on the settled cells.
     let mut flux = vec![0i128; len];
+    let mut lake_flux = vec![0i128; len];
     let mut carries = Vec::new();
     for k in (skip..len).rev() {
         let (o, c) = (orig[k], cells[k]);
@@ -369,6 +414,26 @@ fn deposit_group(
                 readings.laid -= dz;
             }
         }
+        // ★ B343's bench: a lake node hands the walk what its room holds (the walk fills it from this node) and passes the
+        // rest on as the sweep did; where the rest finds no dry chain below (the sea, a root), the walk takes it here too.
+        if law.lake_pass && lake(&c) {
+            let rest = lake_rest(lake_flux[k], &c, &o);
+            let keep = lake_flux[k].max(0) - rest;
+            let r = c.receiver;
+            let onward = (r != NO_NODE)
+                && (r as usize >= skip)
+                && (cells[r as usize].dry() || lake(&cells[r as usize]));
+            if onward {
+                pass_down(&cells, skip, true, k, rest, &mut flux, &mut lake_flux);
+            }
+            let total = keep + if onward { 0 } else { rest } + carry[list[k] as usize];
+            let area = i128::from(o.area);
+            let whole = total / area;
+            cells[k].cut = u32::try_from(whole).unwrap_or(u32::MAX);
+            readings.exits += total;
+            carries.push((list[k], total - whole * area));
+            continue;
+        }
         if !c.dry() {
             continue;
         }
@@ -376,6 +441,12 @@ fn deposit_group(
         let r = c.receiver;
         if (r != NO_NODE) && (r as usize >= skip) && cells[r as usize].dry() {
             flux[r as usize] += out;
+            continue;
+        }
+        if law.lake_pass && (r != NO_NODE) && (r as usize >= skip) && lake(&cells[r as usize]) {
+            // The chain's rock and its end's carried remainder go into the lake; the end keeps no carry.
+            lake_flux[r as usize] += out.max(0) + carry[list[k] as usize];
+            carries.push((list[k], 0));
             continue;
         }
         let total = out.max(0) + carry[list[k] as usize];
@@ -414,6 +485,7 @@ pub fn sweep_depositing(
     frac: &mut [Gf],
     readings: &mut DepositReadings,
     mouths: Option<&mut MouthsBook>,
+    lake_pass: bool,
 ) -> SweepReport {
     let mut report = SweepReport::default();
     let law = DepositStep {
@@ -425,6 +497,7 @@ pub fn sweep_depositing(
         v_m_yr: Gf::from_f64(DEPOSIT_V_M_YR),
         air_load: Gf::from_f64(SEDIMENT_DENSITY_KGM3)
             / Gf::from_f64(CONTINENTAL_CRUST_DENSITY_KGM3),
+        lake_pass,
     };
     state.cut_now.iter_mut().for_each(|c| *c = 0);
     if let Some(b) = basins {

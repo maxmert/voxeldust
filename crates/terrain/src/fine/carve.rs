@@ -29,6 +29,11 @@ pub const RIVERS_RUNOFF: u32 = 1;
 /// ★ The channels by the rivers' laws ([`channels_by_law`]: Parker's channel with Lamb & Venditti's bed at the seasons' formative
 /// flow, the water at the mean flow's surface), where the solve is given the river laws (`fine::l2::solve_l2_rivers`).
 pub const RIVERS_HYDRAULICS: u32 = 2;
+/// ★ The bench's variant (B342, dropped by B343): the bank-limited threshold channel where the bed is weaker than a cohesive bank
+/// (`hydraulics::channel_and_bed_banks`); the law is Parker's bed-limited channel (`hydraulics::channel_and_bed`).
+pub const RIVERS_THRESHOLD: u32 = 4;
+/// ★ The bench's control (B342): no backwater hold (each reach its own normal-flow channel to the mouth).
+pub const RIVERS_NO_BACKWATER: u32 = 8;
 
 /// Set the rivers' bench switches ([`RIVERS_BENCH`]).
 pub fn set_rivers_bench(bits: u32) {
@@ -161,6 +166,7 @@ pub fn channels_by_law(
     h: &[Gf],
     area: &[f64],
     control: &dyn Fn(usize) -> Option<f64>,
+    inflow_slope: &[f64],
     gravity_mm_s2: u32,
     cell_m: Gf,
 ) -> Channels {
@@ -178,7 +184,32 @@ pub fn channels_by_law(
     let mut reach: Vec<Option<(Reach, f64)>> = vec![None; n];
     let mut widest = Gf::ZERO;
     let slopes = super::hydraulics::reach_slopes(tree, h, q_bf);
-    for p in 0..n {
+    let bench = rivers_bench();
+    let law = if bench & RIVERS_THRESHOLD != 0 {
+        super::hydraulics::channel_and_bed_banks
+    } else {
+        channel_and_bed
+    };
+    // ★ THE STANDING WATER EACH POINT'S RIVER REACHES (downstream first): the level of the first point under its control.
+    let mut reaches_water: Vec<Option<f64>> = vec![None; n];
+    for &p in &tree.order {
+        let p = p as usize;
+        let r = tree.recv[p];
+        if r == NONE {
+            continue;
+        }
+        let r = r as usize;
+        reaches_water[p] = match control(r) {
+            Some(level) if h[r].to_f64() <= level => Some(level),
+            _ => reaches_water[r],
+        };
+    }
+    // Each point's largest donor with a channel (upstream first, so a donor is settled before its receiver).
+    let mut main: Vec<u32> = vec![NONE; n];
+    // Each point's donors' formative flow (what reaches it from inside the domain), so a rim river's share is the rest.
+    let mut donors_q: Vec<f64> = vec![0.0; n];
+    for &p in tree.order.iter().rev() {
+        let p = p as usize;
         let r = tree.recv[p];
         if r == NONE || area[p] < super::l1::CHANNEL_HEAD_AREA_M2 || q_bf[p] <= 0.0 {
             continue;
@@ -191,9 +222,30 @@ pub fn channels_by_law(
         if link <= 0.0 || slope <= 0.0 || submerged {
             continue;
         }
-        let Some((channel, bed)) = channel_and_bed(q_bf[p], slope, g) else {
+        let Some((mut channel, mut bed)) = law(q_bf[p], slope, g) else {
             continue;
         };
+        // ★ THE BACKWATER HOLD (B342; Lamb et al. 2012, Nittrouer et al. 2012, Chatanantavet et al. 2012, the sources' pass 5): where
+        // the normal-flow bed would lie under the standing water the river reaches, the reach is in that water's backwater — no law sets
+        // a channel from its local slope there; the river keeps its last normal-flow reach's channel and bed (the largest donor's,
+        // itself held where it is in backwater too) and its water is the backwater's surface (gradually varied flow from the control).
+        let in_backwater = reaches_water[p]
+            .is_some_and(|level| h[p].to_f64() - PARABOLA_PEAK * channel.depth_m < level);
+        if in_backwater && bench & RIVERS_NO_BACKWATER == 0 {
+            // The upstream reach: the largest donor inside the domain, or — where a river entering at the rim brings more — that
+            // river's own reach outside (its link's slope, the coarser level's).
+            let donor = (main[p] != NONE).then(|| reach[main[p] as usize]).flatten();
+            let entering = q_bf[p] - donors_q[p];
+            let rim = (inflow_slope.get(p).copied().unwrap_or(0.0) > 0.0
+                && donor.is_none_or(|_| entering > q_bf[main[p] as usize]))
+            .then(|| law(q_bf[p], inflow_slope[p], g))
+            .flatten();
+            if let Some(up) = rim {
+                (channel, bed) = up;
+            } else if let Some((up, _)) = donor {
+                (channel, bed) = (up.channel, up.bed);
+            }
+        }
         let w = Gf::from_f64(channel.width_m);
         width[p] = w;
         let peak = Gf::from_f64(PARABOLA_PEAK * channel.depth_m);
@@ -213,6 +265,10 @@ pub fn channels_by_law(
             },
             slope,
         ));
+        if main[r as usize] == NONE || q_bf[p] > q_bf[main[r as usize] as usize] {
+            main[r as usize] = p as u32;
+        }
+        donors_q[r as usize] += q_bf[p];
     }
     // The water's surface up the tree (downstream first): from its receiver's surface, a mouth at its own normal stage.
     let mut walked = vec![false; n];

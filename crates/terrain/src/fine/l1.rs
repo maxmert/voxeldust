@@ -128,6 +128,9 @@ pub struct Domain {
     pub runoff: Vec<Gf>,
     /// Each point's own rain (metres a body year): the rivers' laws read a rim river's drainage area as its water's under it.
     pub rain: Vec<Gf>,
+    /// ★ EACH RIM INFLOW'S OWN REACH SLOPE (the backwater hold, B342): where an 8 km river enters the domain, its link's drop over
+    /// its length (the rows'); nought elsewhere — the river's last normal-flow reach upstream of the domain.
+    pub inflow_slope: Vec<f64>,
     pub outlet: Vec<bool>,
     /// The 8 km rivers that leave the domain: each exit's point, its node (an index into `nodes`) and the receiver
     /// outside (a global index) — [`exits_at_bed`] reads them.
@@ -800,6 +803,7 @@ pub fn domain_nodes(
         rain.push(r);
     }
     let mut outlet: Vec<bool> = base.iter().map(|&b| b <= Gf::ZERO).collect();
+    let mut inflow_slope = vec![0.0f64; n];
     // The macro rivers that cross the rim.
     let nearest = |node_local: u32, target: &Dir| -> Option<usize> {
         let mut best: Option<(i128, usize)> = None;
@@ -853,6 +857,14 @@ pub fn domain_nodes(
                 let inflow = Gf::from_i64(decode_class(q, 2) as i64) / Gf::from_i64(1_000);
                 water[p] += inflow;
                 runoff[p] += inflow;
+                // The entering river's own reach: its link's drop over its length (the larger where two enter at one point).
+                let len = chord2_m(&lattice.direction(o), &lattice.direction(k), r_m).sqrt();
+                if len > Gf::ZERO {
+                    let drop = ((z_of(o) - node_z[li]) / len).to_f64();
+                    if drop > inflow_slope[p] {
+                        inflow_slope[p] = drop;
+                    }
+                }
             }
         }
     }
@@ -907,6 +919,7 @@ pub fn domain_nodes(
         water,
         runoff,
         rain,
+        inflow_slope,
         outlet,
         exits,
         beds,
@@ -3068,13 +3081,20 @@ fn solve_l1_inner(
                 let flows = super::hydraulics::seasonal_flows(&t, &fine.runoff, &node_of, laws);
                 let area =
                     super::hydraulics::drainage_area(&t, &fine.geom.area, &fine.water, &fine.rain);
-                // A mouth's control: the lake its receiver lies under (its level), or the sea (at nought on these heights).
+                // Each point's standing water: the lake its 8 km node lies under (its level) — a delta's top built over the
+                // lake's old floor too, which stands in that lake's backwater —, or the sea (at nought on these heights).
                 let under = lake_points(&fine, &waters, &h);
                 let control = |p: usize| {
-                    under[p].map(Gf::to_f64).or_else(|| {
-                        (h[p] <= Gf::ZERO && waters.sea(fine.nodes[fine.pnode[p] as usize]))
-                            .then_some(0.0)
-                    })
+                    let node = fine.nodes[fine.pnode[p] as usize];
+                    under[p]
+                        .or_else(|| {
+                            waters
+                                .under_lake(node)
+                                .then(|| waters.level_m(node))
+                                .flatten()
+                        })
+                        .map(Gf::to_f64)
+                        .or_else(|| (waters.sea(node) | (h[p] <= Gf::ZERO)).then_some(0.0))
                 };
                 super::carve::channels_by_law(
                     &t,
@@ -3083,6 +3103,7 @@ fn solve_l1_inner(
                     &h,
                     &area,
                     &control,
+                    &fine.inflow_slope,
                     body.facts().gravity_mm_s2,
                     cell_m,
                 )

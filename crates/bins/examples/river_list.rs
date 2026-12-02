@@ -158,13 +158,17 @@ fn main() {
     let store = vd_bins::open_realm_store(&env, RealmId::Planet(body.seed()))
         .expect("the store opens")
         .expect("VD_REALM_STORE names the home planet's store file");
-    let artifact = vd_bins::artifact_store::read_artifact(
-        &store,
-        vd_terrain::artifact_world_tag(UNIVERSE),
-        &lattice,
-    )
-    .expect("the stored rows agree with their head")
-    .expect("an artifact is stored");
+    // `VD_WORLD_ART=PATH`: the 8 km world from a file (a bench's solve, `substance_bench game-solve`) in place of the store's.
+    let artifact = match std::env::var("VD_WORLD_ART") {
+        Ok(path) => vd_bins::artifact_file::read(&path).expect("the world file reads"),
+        Err(_) => vd_bins::artifact_store::read_artifact(
+            &store,
+            vd_terrain::artifact_world_tag(UNIVERSE),
+            &lattice,
+        )
+        .expect("the stored rows agree with their head")
+        .expect("an artifact is stored"),
+    };
     let stand: u32 = if first.contains(',') {
         let v: Vec<f64> = first
             .split(',')
@@ -303,6 +307,29 @@ fn main() {
             vd_terrain::fine::carve::RIVERS_RUNOFF | vd_terrain::fine::carve::RIVERS_HYDRAULICS,
         ));
     }
+    // ★ `--variants` (B342–B343): the law's controls — the dropped threshold channel, and each without the backwater hold.
+    let law_bits =
+        vd_terrain::fine::carve::RIVERS_RUNOFF | vd_terrain::fine::carve::RIVERS_HYDRAULICS;
+    let variants: Vec<(&str, u32)> = vec![
+        ("law", law_bits),
+        (
+            "law-threshold",
+            law_bits | vd_terrain::fine::carve::RIVERS_THRESHOLD,
+        ),
+        (
+            "law-nohold",
+            law_bits | vd_terrain::fine::carve::RIVERS_NO_BACKWATER,
+        ),
+        (
+            "law-threshold-nohold",
+            law_bits
+                | vd_terrain::fine::carve::RIVERS_THRESHOLD
+                | vd_terrain::fine::carve::RIVERS_NO_BACKWATER,
+        ),
+    ];
+    if args.iter().any(|a| a == "--variants") {
+        passes.extend(variants.iter().skip(1).copied());
+    }
     let record_seasons = match (wet.as_ref(), record.as_ref()) {
         (Some(w), Some(r)) => Some(vd_terrain::fine::hydraulics::RecordSeasons {
             wet: w,
@@ -319,6 +346,121 @@ fn main() {
             seasons: s,
             year_s: vd_bins::solve_words_of(&charter).year_s as f64,
         });
+    // ★ `--profile` (B342): the 8 km river through the stand — from the largest discharge among the stand's node and its neighbours two
+    // rings out, down its receivers: each node's row, discharge, drop and slope (the macro solve's own river profile).
+    if args.iter().any(|a| a == "--profile") {
+        use vd_terrain::artifact::{RECEIVER_NONE, RECEIVER_SLOT_MASK};
+        use vd_terrain::fine::l1::decode_class;
+        let receiver = |node: u32| {
+            let f = artifact.rows[node as usize].receiver_facies;
+            (f & RECEIVER_NONE == 0)
+                .then(|| lattice.neighbours(node)[(f & RECEIVER_SLOT_MASK) as usize])
+        };
+        let mut ring: BTreeSet<u32> = BTreeSet::from([stand]);
+        for _ in 0..2 {
+            let next: Vec<u32> = ring
+                .iter()
+                .flat_map(|&n| lattice.neighbours(n))
+                .filter(|&m| m != vd_terrain::macro_lattice::NO_NODE)
+                .collect();
+            ring.extend(next);
+        }
+        let start = *ring
+            .iter()
+            .max_by_key(|&&n| (artifact.rows[n as usize].discharge_log, n))
+            .expect("a node");
+        let r_m = body.radius_m();
+        let one = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+        let pos = |n: u32| lattice.direction(n).map(|c| c.raw() as f64 / one * r_m);
+        let mut at = start;
+        println!(
+            "THE 8 km RIVER from node {start}: z (m over the sea) / discharge (m³/s, the rows' class) / drop / slope"
+        );
+        for _ in 0..24 {
+            let row = artifact.rows[at as usize];
+            let Some(r) = receiver(at).filter(|&r| r != vd_terrain::macro_lattice::NO_NODE) else {
+                println!("  {at}: z {} — no receiver", row.z_m);
+                break;
+            };
+            let (a, b) = (pos(at), pos(r));
+            let len =
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+            let drop = f64::from(row.z_m) - f64::from(artifact.rows[r as usize].z_m);
+            println!(
+                "  {at}: z {} q {:.0} drop {drop:.0} m over {:.1} km, slope {:.2e}{}",
+                row.z_m,
+                decode_class(row.discharge_log, 2) as f64 / 1_000.0,
+                len / 1_000.0,
+                drop / len,
+                if i32::from(row.z_m) <= 0 {
+                    " (at or under the sea)"
+                } else {
+                    ""
+                }
+            );
+            println!(
+                "      water {} ({}), facies {:#04x}",
+                row.water_m,
+                if row.water_m == vd_terrain::artifact::DRY_M {
+                    "dry"
+                } else if row.water_m > row.z_m {
+                    "under standing water"
+                } else {
+                    "a word at or under the ground"
+                },
+                row.receiver_facies
+            );
+            at = r;
+        }
+    }
+    // ★ `--flats` (B343's bench): planet-wide, the large rivers' dead-flat links — a node among the land's largest 1 % of discharge
+    // whose receiver stands at its own height — split by the node's water word (dry, a lake filled to its level, under water).
+    if args.iter().any(|a| a == "--flats") {
+        use vd_terrain::artifact::{DRY_M, RECEIVER_NONE, RECEIVER_SLOT_MASK};
+        let sea = artifact.sea_m;
+        let land: Vec<u32> = (0..artifact.rows.len() as u32)
+            .filter(|&n| artifact.rows[n as usize].z_m > sea)
+            .collect();
+        let mut q: Vec<u8> = land
+            .iter()
+            .map(|&n| artifact.rows[n as usize].discharge_log)
+            .collect();
+        q.sort_unstable();
+        let big = q.get(q.len() * 99 / 100).copied().unwrap_or(u8::MAX);
+        let (mut links, mut flat_dry, mut flat_filled, mut flat_wet) =
+            (0usize, 0usize, 0usize, 0usize);
+        for &n in &land {
+            let row = artifact.rows[n as usize];
+            if row.discharge_log < big || row.receiver_facies & RECEIVER_NONE != 0 {
+                continue;
+            }
+            let r = lattice.neighbours(n)[(row.receiver_facies & RECEIVER_SLOT_MASK) as usize];
+            if r == vd_terrain::macro_lattice::NO_NODE {
+                continue;
+            }
+            links += 1;
+            if artifact.rows[r as usize].z_m == row.z_m {
+                if row.water_m == DRY_M {
+                    flat_dry += 1;
+                } else if row.water_m <= row.z_m {
+                    flat_filled += 1;
+                } else {
+                    flat_wet += 1;
+                }
+            }
+        }
+        let mean = land
+            .iter()
+            .map(|&n| f64::from(artifact.rows[n as usize].z_m - sea))
+            .sum::<f64>()
+            / land.len().max(1) as f64;
+        println!(
+            "THE LARGE RIVERS' FLATS: {links} links among the land's largest 1 % of discharge; dead flat: {flat_dry} dry, {flat_filled} \
+             a lake filled to its level, {flat_wet} under water; land nodes {} ({:.1} %), mean land height {mean:.0} m",
+            land.len(),
+            100.0 * land.len() as f64 / artifact.rows.len() as f64
+        );
+    }
     // ★ `--l1` (B341): the stand's 128 m tile solved as the game solves it (the bedrock view, the world's fill, the deltas; no lake's
     // fine level) and again under the rivers' laws (`fine::l1::solve_l1_rivers`): its water and heights side by side.
     if let (true, Some(laws)) = (args.iter().any(|a| a == "--l1"), river_laws.as_ref()) {
@@ -383,43 +525,70 @@ fn main() {
             ),
         };
         let t_today = at.elapsed().as_secs();
-        let at = std::time::Instant::now();
-        let law = vd_terrain::fine::l1::solve_l1_rivers(
-            &body,
-            &lattice,
-            rock,
-            key,
-            OutletRule::Deltas,
-            &levels,
-            alluvial.as_ref(),
-            laws,
-        );
-        let t_law = at.elapsed().as_secs();
-        if let (Some(a), Some(b)) = (today.as_ref(), law.as_ref()) {
-            report("today", a, t_today);
-            report("law", b, t_law);
-            let diffs: Vec<f64> = a
-                .quarters
-                .iter()
-                .zip(&b.quarters)
-                .filter(|(x, y)| **x != i32::MIN && **y != i32::MIN)
-                .map(|(x, y)| f64::from(y - x) / 4.0)
-                .collect();
-            let moved = diffs.iter().filter(|d| d.abs() >= 0.25).count();
-            let lowest = diffs.iter().copied().fold(0.0f64, f64::min);
-            let highest = diffs.iter().copied().fold(0.0f64, f64::max);
-            println!(
-                "  128 m heights, law less today: {moved} of {} cells moved, {lowest:.1} to {highest:.1} m",
-                diffs.len()
-            );
+        let l1_variants: Vec<(&str, u32)> = if args.iter().any(|a| a == "--variants") {
+            variants.clone()
         } else {
-            println!(
-                "  128 m tile {key:?}: today solved {}, law solved {}",
-                today.is_some(),
-                law.is_some()
+            variants[..1].to_vec()
+        };
+        for &(vname, vbits) in &l1_variants {
+            vd_terrain::fine::carve::set_rivers_bench(vbits);
+            let at = std::time::Instant::now();
+            let law = vd_terrain::fine::l1::solve_l1_rivers(
+                &body,
+                &lattice,
+                rock,
+                key,
+                OutletRule::Deltas,
+                &levels,
+                alluvial.as_ref(),
+                laws,
             );
+            let t_law = at.elapsed().as_secs();
+            if let Some(b) = law.as_ref() {
+                let mut w: Vec<f64> = b.links.iter().map(|l| l.width_m()).collect();
+                w.sort_by(f64::total_cmp);
+                let slots = b
+                    .links
+                    .iter()
+                    .filter(|l| l.width_m() < 3.0 * l.depth_m())
+                    .count();
+                let wide = b.links.iter().filter(|l| l.width_m() >= 128.0).count();
+                println!(
+                    "  128 m [{vname}]: {} links, width q50/q99/max {:.2}/{:.1}/{:.1} m, {wide} at least a cell wide, {slots} narrower than 3 depths",
+                    b.links.len(),
+                    w.get(w.len() / 2).copied().unwrap_or(0.0),
+                    w.get(w.len() * 99 / 100).copied().unwrap_or(0.0),
+                    w.last().copied().unwrap_or(0.0)
+                );
+            }
+            if let (Some(a), Some(b)) = (today.as_ref(), law.as_ref()) {
+                report("today", a, t_today);
+                report(vname, b, t_law);
+                let diffs: Vec<f64> = a
+                    .quarters
+                    .iter()
+                    .zip(&b.quarters)
+                    .filter(|(x, y)| **x != i32::MIN && **y != i32::MIN)
+                    .map(|(x, y)| f64::from(y - x) / 4.0)
+                    .collect();
+                let moved = diffs.iter().filter(|d| d.abs() >= 0.25).count();
+                let lowest = diffs.iter().copied().fold(0.0f64, f64::min);
+                let highest = diffs.iter().copied().fold(0.0f64, f64::max);
+                println!(
+                    "  128 m heights, law less today: {moved} of {} cells moved, {lowest:.1} to {highest:.1} m",
+                    diffs.len()
+                );
+            } else {
+                println!(
+                    "  128 m tile {key:?}: today solved {}, law solved {}",
+                    today.is_some(),
+                    law.is_some()
+                );
+            }
         }
     }
+    // ★ THE NEIGHBOURS' AGREEMENT (B341 step 2's crossings): each tile's law links kept, the first two compared where both hold them.
+    let mut law_lists: Vec<(TileKey, Vec<vd_terrain::fine::river_list::ListLink>)> = Vec::new();
     for key in keys {
         for &(name, bits) in &passes {
             vd_terrain::fine::carve::set_rivers_bench(bits);
@@ -439,6 +608,9 @@ fn main() {
                 Some(&mut bench),
                 river_laws.as_ref(),
             );
+            if let (Some(t), "law") = (tile.as_ref(), name) {
+                law_lists.push((key, t.links.clone()));
+            }
             // The tile's water: cells a carved river or a water holds whole, and the narrower rivers' shares.
             if let Some(t) = tile.as_ref() {
                 let full = t
@@ -519,6 +691,36 @@ fn main() {
                             "  the stored finished 16 m record: {} B; the list would add {:.1} %",
                             bytes.len(),
                             100.0 * mine.len() as f64 / bytes.len() as f64
+                        );
+                    }
+                    // The channels' sizes: quantiles of width and depth, and the share narrower than three depths (no self-formed
+                    // channel, Lapôtre et al. 2019).
+                    {
+                        let mut w: Vec<f64> = own.iter().map(|l| l.width_m()).collect();
+                        let mut d: Vec<f64> = own.iter().map(|l| l.depth_m()).collect();
+                        w.sort_by(f64::total_cmp);
+                        d.sort_by(f64::total_cmp);
+                        let at = |v: &[f64], f: f64| {
+                            v.get(((v.len() as f64 - 1.0) * f) as usize)
+                                .copied()
+                                .unwrap_or(0.0)
+                        };
+                        let slots = own
+                            .iter()
+                            .filter(|l| l.width_m() < 3.0 * l.depth_m())
+                            .count();
+                        println!(
+                            "  sizes: width q10/50/90/max {:.2}/{:.2}/{:.2}/{:.1} m, depth {:.2}/{:.2}/{:.2}/{:.1} m; narrower than 3 depths {} of {}",
+                            at(&w, 0.1),
+                            at(&w, 0.5),
+                            at(&w, 0.9),
+                            at(&w, 1.0),
+                            at(&d, 0.1),
+                            at(&d, 0.5),
+                            at(&d, 0.9),
+                            at(&d, 1.0),
+                            slots,
+                            own.len()
                         );
                     }
                     let states = [0u8, 1, 2].map(|st| own.iter().filter(|l| l.state == st).count());
@@ -934,6 +1136,255 @@ fn main() {
                 );
             }
         }
+    }
+    // ★ `--finish` (B341 step 2): the first tile's 3 × 3 block solved by law, its finished list joined from the nine raw lists by each
+    // cell's raster (`fine::river_list::finish`), and every river that ends inside the square without its own raster ending it counted.
+    if let (true, Some(laws), Some(&key)) = (
+        args.iter().any(|a| a == "--finish"),
+        river_laws.as_ref(),
+        law_lists.first().map(|(k, _)| k),
+    ) {
+        use vd_terrain::fine::river_list::{FINISH_RING, ListPoint, finish};
+        vd_terrain::fine::carve::set_rivers_bench(
+            vd_terrain::fine::carve::RIVERS_RUNOFF | vd_terrain::fine::carve::RIVERS_HYDRAULICS,
+        );
+        let geom = vd_terrain::fine::level::LevelGeom::of(FineLevel::L2, &body, &lattice)
+            .expect("the level applies");
+        let keys9 = vd_terrain::fine::finish::block_keys(key, geom);
+        let at = std::time::Instant::now();
+        let solved: Vec<
+            Option<(
+                TileKey,
+                vd_terrain::fine::stitch::Field,
+                Vec<vd_terrain::fine::river_list::ListLink>,
+            )>,
+        > = std::thread::scope(|sc| {
+            let jobs: Vec<_> = keys9
+                .iter()
+                .map(|k| {
+                    let (body, lattice, artifact, l1, beds) =
+                        (&body, &lattice, &artifact, &l1, &beds);
+                    sc.spawn(move || {
+                        let k = (*k)?;
+                        let t = vd_terrain::fine::l2::solve_l2_rivers(
+                            body,
+                            lattice,
+                            artifact,
+                            l1,
+                            k,
+                            OutletRule::Deltas,
+                            Some(beds),
+                            None,
+                            Some(laws),
+                        )?;
+                        Some((
+                            k,
+                            vd_terrain::fine::tile::raw_field(k, geom, t.side, t.quarters),
+                            t.links,
+                        ))
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|j| j.join().expect("a solve"))
+                .collect()
+        });
+        println!(
+            "THE FINISHED LIST of {key:?}: the block solved in {} s",
+            at.elapsed().as_secs()
+        );
+        let block: [Option<(TileKey, &vd_terrain::fine::stitch::Field)>; 9] =
+            std::array::from_fn(|k| solved[k].as_ref().map(|(k, f, _)| (*k, f)));
+        let raws: [Option<&[vd_terrain::fine::river_list::ListLink]>; 9] =
+            std::array::from_fn(|k| solved[k].as_ref().map(|(_, _, l)| l.as_slice()));
+        if let Some(picks) = vd_terrain::fine::finish::square_picks(block, geom, FINISH_RING) {
+            let list = finish(raws, &picks, key, geom.side(), geom.n);
+            let side = geom.side();
+            let (x0, y0) = (i64::from(key.tx) * side, i64::from(key.ty) * side);
+            let own_of = |p: ListPoint| {
+                (p.face == key.face.index())
+                    & (i64::from(p.i) >= x0)
+                    & (i64::from(p.j) >= y0)
+                    & (i64::from(p.i) < x0 + side)
+                    & (i64::from(p.j) < y0 + side)
+            };
+            let froms: BTreeSet<ListPoint> = list.iter().map(|l| l.from).collect();
+            // A river ending inside the square: its `to` in the square with no link from it, though some raster continues there.
+            let continued_somewhere = |p: &ListPoint| {
+                raws.iter()
+                    .flatten()
+                    .any(|r| r.iter().any(|l| l.from == *p))
+            };
+            let ends: Vec<&vd_terrain::fine::river_list::ListLink> = list
+                .iter()
+                .filter(|l| own_of(l.to) && !froms.contains(&l.to))
+                .collect();
+            let breaks = ends.iter().filter(|l| continued_somewhere(&l.to)).count();
+            let centre_own = raws[4].map_or(0, |r| r.iter().filter(|l| own_of(l.from)).count());
+            let bytes = vd_terrain::fine::river_list::encode(&list).expect("codes");
+            println!(
+                "  {} links (the centre's own solve {centre_own}); {} end inside the square, {breaks} of them where a raster goes on; {} B",
+                list.len(),
+                ends.len(),
+                bytes.len()
+            );
+        } else {
+            println!("  the block does not finish");
+        }
+    }
+    // ★ `--seam` (G-RIVER-SEAM, B341 step 2): the first tile and its four edge neighbours finished from their 5 × 5 block of raw solves
+    // (same face only), and every river that leaves a finished tile's square counted where the neighbour's finished list goes on from
+    // its point, and where it does not though some raw solve does (a seam).
+    if let (true, Some(laws), Some(&key)) = (
+        args.iter().any(|a| a == "--seam"),
+        river_laws.as_ref(),
+        law_lists.first().map(|(k, _)| k),
+    ) {
+        use vd_terrain::fine::river_list::{FINISH_RING, ListLink, ListPoint, finish};
+        vd_terrain::fine::carve::set_rivers_bench(
+            vd_terrain::fine::carve::RIVERS_RUNOFF | vd_terrain::fine::carve::RIVERS_HYDRAULICS,
+        );
+        let geom = vd_terrain::fine::level::LevelGeom::of(FineLevel::L2, &body, &lattice)
+            .expect("the level applies");
+        let at = |dx: i32, dy: i32| TileKey {
+            face: key.face,
+            tx: key.tx + dx,
+            ty: key.ty + dy,
+        };
+        let ring: Vec<(i32, i32)> = (-2..=2)
+            .flat_map(|dy| (-2..=2).map(move |dx| (dx, dy)))
+            .collect();
+        let started = std::time::Instant::now();
+        // Ten solves at a time (each holds a domain of some 600 000 points).
+        let mut raws: BTreeMap<(i32, i32), (vd_terrain::fine::stitch::Field, Vec<ListLink>)> =
+            BTreeMap::new();
+        for batch in ring.chunks(10) {
+            let done: Vec<_> = std::thread::scope(|sc| {
+                let jobs: Vec<_> = batch
+                    .iter()
+                    .map(|&(dx, dy)| {
+                        let (body, lattice, artifact, l1, beds) =
+                            (&body, &lattice, &artifact, &l1, &beds);
+                        let k = at(dx, dy);
+                        sc.spawn(move || {
+                            let t = vd_terrain::fine::l2::solve_l2_rivers(
+                                body,
+                                lattice,
+                                artifact,
+                                l1,
+                                k,
+                                OutletRule::Deltas,
+                                Some(beds),
+                                None,
+                                Some(laws),
+                            )?;
+                            Some((
+                                (dx, dy),
+                                (
+                                    vd_terrain::fine::tile::raw_field(k, geom, t.side, t.quarters),
+                                    t.links,
+                                ),
+                            ))
+                        })
+                    })
+                    .collect();
+                jobs.into_iter()
+                    .filter_map(|j| j.join().expect("a solve"))
+                    .collect()
+            });
+            raws.extend(done);
+        }
+        println!(
+            "G-RIVER-SEAM around {key:?}: {} raw solves in {} s",
+            raws.len(),
+            started.elapsed().as_secs()
+        );
+        let finished = |(cx, cy): (i32, i32)| -> Option<Vec<ListLink>> {
+            let mut block: [Option<(TileKey, &vd_terrain::fine::stitch::Field)>; 9] = [None; 9];
+            let mut lists: [Option<&[ListLink]>; 9] = [None; 9];
+            for (slot, (dx, dy)) in (-1..=1)
+                .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
+                .enumerate()
+            {
+                let (f, l) = raws.get(&(cx + dx, cy + dy))?;
+                block[slot] = Some((at(cx + dx, cy + dy), f));
+                lists[slot] = Some(l.as_slice());
+            }
+            let picks = vd_terrain::fine::finish::square_picks(block, geom, FINISH_RING)?;
+            Some(finish(lists, &picks, at(cx, cy), geom.side(), geom.n))
+        };
+        let side = geom.side();
+        let square_of = |p: ListPoint| -> Option<(i32, i32)> {
+            (p.face == key.face.index()).then(|| {
+                (
+                    (i64::from(p.i).div_euclid(side) - i64::from(key.tx)) as i32,
+                    (i64::from(p.j).div_euclid(side) - i64::from(key.ty)) as i32,
+                )
+            })
+        };
+        let tiles: Vec<(i32, i32)> = vec![(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let lists: BTreeMap<(i32, i32), Vec<ListLink>> = tiles
+            .iter()
+            .filter_map(|&t| finished(t).map(|l| (t, l)))
+            .collect();
+        let froms: BTreeMap<(i32, i32), BTreeSet<ListPoint>> = lists
+            .iter()
+            .map(|(t, l)| (*t, l.iter().map(|x| x.from).collect()))
+            .collect();
+        let any_raw: BTreeSet<ListPoint> = raws
+            .values()
+            .flat_map(|(_, l)| l.iter().map(|x| x.from))
+            .collect();
+        let (mut crossing, mut going_on, mut seams) = (0usize, 0usize, 0usize);
+        for l in lists.get(&(0, 0)).into_iter().flatten() {
+            let Some(t) = square_of(l.to).filter(|t| *t != (0, 0)) else {
+                continue;
+            };
+            let Some(theirs) = froms.get(&t) else {
+                continue;
+            };
+            crossing += 1;
+            if theirs.contains(&l.to) {
+                going_on += 1;
+            } else if any_raw.contains(&l.to) {
+                seams += 1;
+            }
+        }
+        println!(
+            "  {} finished tiles; the centre's rivers leaving into a finished neighbour: {crossing}, going on there {going_on}, \
+             stopping where a raw solve goes on (seams) {seams}",
+            lists.len()
+        );
+    }
+    if let [(ka, a), (kb, b), ..] = law_lists.as_slice() {
+        use vd_terrain::fine::river_list::ListPoint;
+        let by_from =
+            |v: &[vd_terrain::fine::river_list::ListLink]| -> BTreeMap<ListPoint, ListPoint> {
+                v.iter().map(|l| (l.from, l.to)).collect()
+            };
+        let (ma, mb) = (by_from(a), by_from(b));
+        // The points both solves' channels pass through, and where each solve's channel points have no channel in the other's.
+        let both = ma.keys().filter(|p| mb.contains_key(p)).count();
+        let same = ma.iter().filter(|(p, t)| mb.get(p) == Some(t)).count();
+        // The band each solve's own channels stand in that the other's domain covers: the cells either solve lists a point of.
+        let cells = |m: &BTreeMap<ListPoint, ListPoint>| -> BTreeSet<(u8, i32, i32)> {
+            m.keys().map(|p| (p.face, p.i, p.j)).collect()
+        };
+        let (ca, cb) = (cells(&ma), cells(&mb));
+        let overlap: BTreeSet<_> = ca.intersection(&cb).copied().collect();
+        let a_in = ma
+            .keys()
+            .filter(|p| overlap.contains(&(p.face, p.i, p.j)))
+            .count();
+        let b_in = mb
+            .keys()
+            .filter(|p| overlap.contains(&(p.face, p.i, p.j)))
+            .count();
+        println!(
+            "THE NEIGHBOURS' AGREEMENT {ka:?} / {kb:?}: {both} channel points in both lists, {same} with the same receiver ({:.1} %); \
+             in the cells both list: {a_in} points of the first, {b_in} of the second",
+            100.0 * same as f64 / both.max(1) as f64
+        );
     }
 }
 

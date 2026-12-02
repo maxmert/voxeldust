@@ -469,6 +469,7 @@ pub fn solve_l2_rivers(
                 &h,
                 &area,
                 &control,
+                &d.s.inflow_slope,
                 body.facts().gravity_mm_s2,
                 cell_m,
             )

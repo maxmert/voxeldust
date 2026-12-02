@@ -3308,6 +3308,10 @@ pub struct Accommodation {
     /// ★ B238's G4 and G5 too (`crate::land::PlateLaw::Shaped`, read with `edges`): each edge bent between its triple
     /// junctions, the ridge–transform staircase where it opens, the trench arc where it closes.
     pub shaped: bool,
+    /// ★ THE LAKE PASSES ITS REST ON (ruling B343's bench, read with `deposit`; `crate::accommodation::deposit`): the rock a
+    /// lake has no room for goes on down its receivers as the dry chain's supply below it, so a plain past a lake or a full
+    /// basin grades by the rivers' deposit law (B114's dead-flat filled plains). Off in [`Accommodation::GENERATOR_30`].
+    pub lake_pass: bool,
 }
 
 impl Accommodation {
@@ -3324,6 +3328,7 @@ impl Accommodation {
         column: false,
         edges: false,
         shaped: false,
+        lake_pass: false,
     };
     /// Every one: GENERATOR 30's solve (the world move).
     pub const GENERATOR_30: Accommodation = Accommodation {
@@ -3338,6 +3343,7 @@ impl Accommodation {
         column: true,
         edges: true,
         shaped: true,
+        lake_pass: false,
     };
 }
 
@@ -3617,6 +3623,7 @@ pub fn solve_full_with_on(
                     &mut deposit_frac,
                     &mut deposit_readings,
                     shelf.as_mut().map(|s| &mut s.book),
+                    laws.lake_pass,
                 )
             } else {
                 state.sweep_grouped(dt, Some(&active), basins.as_ref(), &groups)

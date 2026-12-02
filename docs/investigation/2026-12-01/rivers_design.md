@@ -374,3 +374,80 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   two wide, draws nothing — neither V4's tint (it reads only the narrower shares) nor the sheet (it cannot show water one or two 16 m cells
   wide). R2's kernel and the top's reading of the list are the cure, as planned.
 
+### 13.3 B342–B343's bench, and step 2 built (2026-12-02)
+
+- **THE THRESHOLD CHANNEL BENCHED AND DROPPED (B343):** Dunne & Jerolmack's bank-limited channel at 8 Pa (`hydraulics::channel_and_bed_banks`,
+  the bench's `carve::RIVERS_THRESHOLD`): the savanna's 16 m tile 7 640 of 8 400 links narrower than three depths (median width under a
+  centimetre, depths to 34 m — its depth is the slope's alone, and most streams carry less than its data's 0.2 m³/s); the gully
+  unchanged (gravel, bed-limited). THE LAW: Parker's bed-limited channel (`hydraulics::channel_and_bed`).
+- **THE BACKWATER HOLD (B343; the sources' pass 5):** where a reach's normal-flow bed would lie under the standing water its river reaches
+  (`carve::channels_by_law`: the water each point's tree reaches, a delta's top over a lake's old floor counted in that lake), the river
+  keeps its last normal-flow reach's channel and bed — the largest donor's, or, where a river entering at the rim brings more, its own
+  reach outside (the coarser level's link: `Domain::inflow_slope`, `Setup::inflow_slope`). The savanna's 16 m widest 51 → 34 m, 1.5 m deep.
+- **THE 128 m TRUNK'S CAUSE MEASURED:** 3 955 m³/s, 4.6 km wide, on the 8 km world's DEAD-FLAT FILLED PLAIN (three nodes of a lake the
+  deposit filled exactly to its spill, `water_m = z_m`, and three dry nodes at the same height: 48 km level; upstream the river falls at
+  1–6·10⁻⁴; `river_list --profile`) — B114's registered defect; B343 benches the deposit at its rivers' transport slope.
+- **STEP 2 BUILT:** each solve's list (`L1Tile::links`, `L2Tile::links`); THE RAW RECORD keeps it (`tile::RIVER_RAW_FORM`,
+  `encode_raw_rivers`, `decode_raw_river_list`; the shard's `RawTile` carries it); THE FINISH JOINS THE NINE LISTS by each cell's raster
+  (`finish::square_picks`, `river_list::finish`: a cell's links from the raster that draws it; where a river reaches a point the point's
+  raster lists no channel from, its own raster's links on to where they meet one — MEASURED on the savanna's and the gully's 3 × 3 blocks:
+  no river ends inside the square where a raster goes on; 45 and 32 KB); THE FINISHED RECORD (`tile::RIVER_TILE_FORM`) and a range from
+  level 0 (`RIVER_RANGE_FORM`) carry it after their levels, the far copies never (`water_range_record`, `water_range_cut`, `range_label`,
+  `decode_river_list`); a solve without a list keeps the older forms byte for byte; the client's accept knows the range form; PROTO_MINOR
+  46, the floor 46. TWO NEIGHBOURS' SOLVES AGREE on 99.1 % of their shared channel links in the mountains, 73.8 % on the flat savanna
+  (`river_list --tiles 2 --law`). OWED: G-RIVER-SEAM across finished tiles (5 × 5 raw solves), the client's and the shard's books hold the
+  list (R1).
+
+### 13.4 B343's transport-slope bench: the mechanism and the control (2026-12-02)
+
+- **THE CAUSE IS THE SUPPLY, NOT A MISSING LAW** (a read-only trace of `solve.rs` and `accommodation/deposit.rs`): the rivers' deposit
+  (Davy & Lague in Hergarten's form, B224) grades dry ground by the rock `W` reaching each node — but `W` is summed only along unbroken
+  DRY chains: a lake node (any pit) ends the chain and the game's walk takes the rest, which fills lake room only and crosses the dry
+  nodes below laying nothing; a full closed body passes its rest over its saddle the same way. So a dry reach past a lake or a full
+  basin gets `W = 0`, and a level reach with no supply is an exact fixed point of the law (`x₀′ = x₀`): it never grades. The lake's level
+  following its outlet (B47) and the walk filling to that level make the dead-flat runs.
+- **THE CONTROL (the stored generator-30 world, `river_list --flats`):** of the 29 631 links on the land's largest 1 % of discharge,
+  11 463 are DEAD FLAT (39 %): 8 663 dry, 2 050 a lake filled to its level, 750 under water; land 32.1 %, mean land height 405 m.
+- **THE CANDIDATE (`Accommodation::lake_pass`, off in GENERATOR_30; `substance_bench game-solve PLANET OUT CORES shaped lakepass`):** in the
+  deposit's sweep a lake node keeps what its room holds (its pit over its area — the walk's own room, handed to the walk at that node)
+  and passes the rest on down its receivers; past the lake it is the dry chain's supply `W`, laid or carried by the same law. The rock is
+  kept exactly (the same rule in the sweep's iterations and in its exits; a chain end's carried remainder goes into the lake with its
+  rock). The full closed bodies' rest over their saddles (`pass_on`) is NOT yet passed this way (the trace's item 2, one sweep late) — the
+  first bench measures the lakes' part alone.
+
+## 14. R2's channel kernel — the build's design (2026-12-02; the design §4 (a), rulings B338, B341)
+
+- **WHERE:** `vd_terrain::fine::channel` — one integer kernel (F7: the recipe's `Gi`, `isqrt`, `recip_pow2`; no float) read by
+  `FineBook::z` and `FineBook::z_block` on both hosts, so every reader (the chunks and their morph targets, the detail map,
+  `drawn_between_m`, the shard's ground and contact) reads one surface. A tile with no river list reads today's ground byte for byte.
+- **THE LINE:** each list point resolved ONCE when the list is held (`FineBook::insert_rivers` with the body's points rule
+  `points::Level`: the candidate's own sub-cell place, the exact direction both solves used) into fixed-point chart places in its tile's
+  face chart; each link drawn as a centripetal-free uniform Catmull–Rom span through its donor (the widest), its two points and its
+  receiver's receiver, cut into sub-spans; the link's facts linear along it. No 16 m chord (B76, B233). A link across a face's edge keeps
+  its chord (registered).
+- **THE CUT:** relative to the drawn surface — the channel lowers the ground by `L(x) = P·(1 − x²/h²)` across its half width `h`
+  (`P` the parabola's peak, 1.5 × the bankfull mean depth, the solve's own section); its banks are the parabola's sides. Relative,
+  so the channel follows the drawn ground and never floats over it or sinks a step where the finish's blend moved the ground.
+- **THE FOLD AT EVERY RUNG (W16, B227):** a column drawn at rung `k` reads `L`'s mean across its cell `c = 2^k` m perpendicular to the
+  line, in closed form (`(P/c)·[x − x³/(3h²)]` between the window's ends) — at the finest it is `L` itself, past the channel's width the
+  section's area over the cell; a coarser rung is the finer ones' mean, so a rung's swap shows no step.
+- **THE WATER:** at a place the line's water stands at the drawn ground less `P` plus the mean flow's stage — wet where that passes the
+  cut ground, the wetted half width `h·√(stage/P)`; the top (V1) reads it per column for every river (R2's second half).
+- **THE INDEX:** each held list's sub-spans by the level's cell (the square and a ring), built at holding; a column reads the spans of
+  its cell only.
+
+### 14.1 R2's first half built (2026-12-02)
+
+- `fine::channel::ChannelTile` (the line, the cut and its fold, the water; tests: the cut 0.6 m on a 6 m creek's line, its 64 m fold the
+  section's area over the cell, the water at the mean flow's stage). A channel at least the level's cell wide stays the raster's.
+- `FineBook::set_points_seed` (both hosts state the body's seed: the shard's `fine_source`, the client's `artifact_book` from the realm),
+  `FineBook::insert_rivers` builds the tile's channels; `FineBook::z` and `z_block` cut them (`CHANNEL_RING` 2 cells past a square:
+  a column reads its own tile's channels and its neighbours'); a block reads what its columns read to the bit with channels held
+  (`read::tests::the_channels_cut_every_read_alike`).
+- THE WATER: `FineWater::River { level_steps }` — `FineBook::shore_water` and its block answer, where no whole water holds the column,
+  a channel whose water is at least as wide as the column (`ChannelTile::water_for`): its exact level where its water reaches, a dry
+  share on its bank (no tint: the sheet draws the river); a narrower river stays the share's tint (V4, the far form). The client's water
+  reader (`chunks.rs`' `level_r_from`) and the coarser column's wet test read it.
+- OWED: the rills under a metre in the near-eye relief (`vd_client::relief::base_map` reads the rung-0 mesh, which holds the kernel's 1 m
+  fold; the finer cut owed there); renders at the four stands; the current (R3).
+

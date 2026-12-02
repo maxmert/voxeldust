@@ -362,3 +362,310 @@ Bias: mostly USGS gauges on stable single-thread reaches; wetlands, floodouts an
   https://lamb.caltech.edu/documents/19716/Ma_et_al_2019.pdf
 - Lamb et al. 2012 (backwater): https://lamb.caltech.edu/documents/19617/Lamb_et_al_JGR_2012.pdf (not read; secondary statements)
 - Wilkerson & Parker 2011: https://ascelibrary.com/doi/10.1061/%28ASCE%29HY.1943-7900.0000352 (abstract only)
+
+## Pass 5 — the backwater zone and the delta top's slope (B342; read at source by a research agent, 2026-12-02)
+
+The full notes, each item marked read at source [V], secondary [S] or inferred [I], kept here whole (the scratch copy is temporary).
+
+
+Research notes, 2026-12-02. Read-only. Marks: **[V]** read at source (full text, or the abstract where that is what is said);
+**[S]** secondary (a citing paper, an abstract summary, a conference abstract); **[I]** my own inference or algebra.
+Equations that sat in images (Parker's e-book slides) are rebuilt by algebra and marked [I]. Where the rebuilt algebra matches
+the source's own words, that is noted.
+
+---
+
+### 0. The short answer
+
+1. **No published law gives a backwater-zone channel's width and depth from the local bed slope.** The theory papers
+   (Lamb et al. 2012; Chatanantavet et al. 2012; Chadwick et al. 2019, 2020; Ganti et al. 2016) all **hold the channel width
+   constant** through the backwater zone (taken from data or prescribed). The water surface comes from gradually varied
+   flow (GVF) over that channel. [V]
+2. **The field data:** below a river's normal-flow reach, the bankfull **cross-sectional area stays about constant**. The
+   **width stays the same or narrows** (Mississippi: the depth-averaged width is roughly constant from 80 to 400 km;
+   Trinity: −44 % over its first 28 km of backwater). The **depth grows** (Trinity ×1.95) because the bed falls below the
+   receiving water's level. Bars shrink, lateral migration almost stops, and the cross-sections become narrower and more
+   symmetrical. **Widening happens only** in the tidal funnel of tide-dominated mouths, or past bifurcations and plume
+   spreading. [V]/[S]
+3. **What sets the geometry there.** Lamb et al. 2012 find that the lower Mississippi is **near bankfull at the discharge
+   where the flow is uniform all the way to the mouth** (normal depth ≈ depth at the mouth). That discharge is the
+   M1→M2 transition, Q ≈ 3×10⁴ m³/s, with a recurrence of about 2 years. In their words, "the river channel morphology may
+   be adjusted to a discharge where the flow is uniform and sediment can bypass the lower river" [V]. So **at the formative
+   flow, the friction slope in the backwater zone is about the slope of the graded reach upstream, not the local bed
+   slope** [I]. The bed is not in equilibrium with that slope: it lies below the receiving water level over the last
+   ≈ H/S of the river. Both Nittrouer et al. 2012 and Smith, Mason & Mohrig 2020 put the start of the backwater zone
+   **where the channel bed drops below the receiving water's level** [V].
+4. **The length:** L_b = H/S (Paola & Mohrig 1996) is a scale, not a precise length. Lamb et al. 2012 give the exact
+   form, Bresse's (1860) solution: at low Froude number the backwater reaches **≈ h_s/S** (h_s = the depth at the mouth),
+   and a flood's drawdown reaches **at most 0.5·h_n/S** [V]. Samuels 1989 gives L ≈ 0.7·D/S [S].
+5. **The slope a river builds on its delta top** (its formative slope where the ground is flatter): the **transport
+   slope**. Assume constant formative Shields number, normal flow, and constant friction, after Paola et al. 1992. Then
+   `S = R·Q_t / (α·Cz·τ*_form·Q)` for sand (Engelund–Hansen), where Q_t is the bed-material load at bankfull. Gravity
+   cancels in S. The slope doubles with Q_t and halves with Q, as Parker's e-book states in words [V words, I algebra].
+   The variable-Shields form, with bank grain size, is Dong et al. 2019 eq. 19c [V]:
+   `S ∝ Q^−0.75 Q_t^0.75 D_bed^0.68 D_bank^0.14`.
+
+---
+
+### 1. Channel geometry in the backwater zone
+
+### 1.1 Lamb, Nittrouer, Mohrig & Shaw 2012 [V]
+*Backwater and river plume controls on scour upstream of river mouths: Implications for fluvio-deltaic morphodynamics.*
+J. Geophys. Res. 117, F01002, doi:10.1029/2011JF002079. (Corrected 12 Oct 2015.)
+
+- **GVF equation (their eq. 1).** `dh/dx = (S_b − C_f·F²)/(1 − F²)`, with `F = (Q²B/(gA³))^{1/2}`, B the top width, A the
+  area, and w = A/h the depth-averaged width. **Normal depth:** `h_n = (C_f·Q²·B/(g·S_b·w³))^{1/3}`. Gravity is explicit.
+- **The mouth control.** The plume is a homopycnal jet with spreading angle θ; `dw/dx = 2·tanθ` for x < 0. Measured θ is
+  5–13°. The results are insensitive to the angle above about 1°: the plume holds the mouth's water near sea level, and
+  the Mississippi's stage at the mouth rises less than 1 m in floods against more than 10 m upstream.
+- **Sediment.** Engelund–Hansen, `Q_s = w·(RgD₅₀³)^{1/2}·(0.05/C_f)·τ*^{5/2}`.
+- **Mississippi channel data.** USACE cross-sections from 1974–75, every 250–400 m:
+  - Averages over the lower 500 km: S_b = 4.5×10⁻⁵, **depth-averaged width w = 533 m**, **top width B = 945 m**,
+    C_f = 2×10⁻³ (Wright & Parker 2004). The depth-averaged width at Head of Passes is 520 m.
+  - **Width trend (Fig. 11, §4.2 ¶36):** "Although the channel top width decreases in the downstream direction between
+    river kilometer 500 and 200, the top width increases in the downstream direction in the lower 200 km … the
+    depth-averaged width is relatively constant within 80 < x < 400 km and increases in the downstream direction within
+    0 < x < 80 km." Downstream narrowing "cannot explain scour near the river mouth".
+  - **Bed shape:** over the lower ~200 km the bed goes from downstream-sloping to horizontal, and becomes adverse near
+    x = 35 km. "Normal flow is not defined for flat or adversely sloping beds."
+- **The flow regime switch.** M1 (backwater, hs > hn) at low flow decelerates the flow and deposits. M2 (drawdown,
+  hn > hs) at high flow accelerates it and scours. **The transition (eq. 4): `F_nf² = S_b / C_f`**, for a rectangular
+  channel with hs ≈ hnf (the no-flow depth at the mouth).
+- **Bankfull is near uniform flow (§5.4).** "the channel is near bankfull at Q = 3×10⁴ m³/s", which is also the
+  dominant discharge (Biedenharn & Thorne 1994) and has a recurrence of about 2 years. At that discharge the model
+  predicts the M1→M2 transition, i.e. uniform flow to the mouth. "These results suggest that the river channel
+  morphology may be adjusted to a discharge where the flow is uniform and sediment can bypass the lower river."
+- **The characteristic-discharge idea** "is unclear if it holds in the backwater zone". The persistent backwater zone
+  exists because of the variable discharges. Under a single discharge, the models "evolve to normal flow conditions
+  everywhere" (citing Parker's online e-book).
+- **Planform (§5.4 ¶46).** Sinuosity is lower in the lowest ~300 km. Migration exceeded 120 m/yr above x = 500 km
+  (1877–1924) and fell below 10 m/yr in the lower 300 km (Hudson & Kesel 2000). Bars are degraded.
+
+### 1.2 Nittrouer, Shaw, Lamb & Mohrig 2012 [V]
+*Spatial and temporal trends for water-flow velocity and bed-material sediment transport in the lower Mississippi River.*
+GSA Bulletin 124(3/4): 400–414, doi:10.1130/B30497.1.
+
+- **Backwater length:** `L_b = H·S⁻¹` (Paola & Mohrig 1996), with H the characteristic flow depth and S the
+  water-surface slope. The Mississippi has H = 10–30 m and S ≤ 10⁻⁵. Teshio River: L_b = 20 km (H = 6 m, S = 3×10⁻⁴).
+- **Where backwater starts:** "backwater flow begins near RK 650 (coincidently where the channel-bed elevation begins to
+  fall below sea level)".
+- **GVF equation (eq. 7):** `dH/dx = (S − C_f·Fr²)/(1 − Fr²)`, with τ_b = ρ·C_f·U². C_f is fitted to the stage profiles:
+  0.0045 at Q = 38,400 m³/s and 0.007 at 11,750 m³/s.
+- **Cross-sectional area.** At low flow (10–15×10³ m³/s) it grows downstream, from ~10,000 m² above RK 400 to 16,500 m²
+  at Head of Passes. At high flow (> 35×10³) it *shrinks* downstream, from 25,000 m² at RK 800 to 16,500 m² at Head of
+  Passes. The high/low area ratio is 2–3× above RK 400 and goes to 1 below RK 200.
+- **Depth:** above RK 650 the depth roughly doubles from low to high flow. Below RK 150 it rises only ~10 %.
+- **Width (Fig. 8B):** "Width also varies as a function of water discharge, with the magnitude decreasing downstream
+  through the backwater reach". At high flow, "the cross-sectional area decreases downstream, because the channel width
+  decreases and the water-surface elevation does not increase commensurately".
+- **Velocity:** at 7,500 m³/s, 1.07 m/s at RK 550 falls to 0.49 m/s at Head of Passes. At 40,000 m³/s, 2.14 m/s at
+  RK 350 rises to 2.44 m/s at Head of Passes.
+- **Bed:** Exner predicts aggradation from RK 600 to 150 and erosion below RK 150. In the last 165 km, up to 40 % of the
+  bed is relict substrate.
+- **Lateral migration:** ~38 m/yr above RK 700, ~62 m/yr at RK 450–700, under 1 m/yr below RK 300 (Hudson & Kesel 2000).
+  Width is kept by bar accretion balancing bank erosion; without bar growth, migration stops.
+
+### 1.3 Smith, Mason & Mohrig 2020 — the lower Trinity River, Texas (micro-tidal)
+*Reach-scale changes in channel geometry and dynamics due to the coastal backwater effect: the lower Trinity River,
+Texas.* Earth Surf. Process. Landforms 45(3): 565–573, doi:10.1002/esp.4754 (online 2019).
+
+- **The abstract [V]:** the backwater zone begins "where the median channel bottom elevation drops below sea level". It
+  has "smaller point bars, narrower and more symmetrical cross-sectional channel geometry, lower channel migration rates,
+  and little to no bend deformation or cutoffs".
+- **Mohrig, Smith & Mason, AGU FM 2015 EP53D-01 [S, abstract read through a summarising fetch]:** over the 50 river km
+  below that point, the vegetated channel width drops 44 % and the depth rises 1.95×, so width/depth drops 66 %.
+  All of the change happens in the first 28 km. Lateral migration slows ~75 %.
+- **AGU FM 2015 EP31C-1024 poster [S]** (Trinity against the macro-tidal Chehalis):
+  - Trinity: bankfull width falls, depth rises, **bankfull area nearly constant**, bankfull Q constant at ~900 m³/s.
+  - Chehalis: width and depth both rise, and Q_bf grows from ~800 to 10,000 m³/s because of the tidal prism.
+- **Fernandes, Smith & Mason (EarthArXiv preprint) [V, table]:** L_b ≈ 50 km and mean backwater width 70 m for the
+  Trinity; L_b ≈ 700 km and mean backwater width 900 m for the lower Mississippi.
+
+### 1.4 Other observations
+- **Gugliotta & Saito 2019** [S, from the JpGU abstract summary]. *Matching trends in channel width, sinuosity, and depth
+  along the fluvial to marine transition zone of tide-dominated river deltas.* Earth-Sci. Rev. 191: 93–113.
+  - Five tide-dominated deltas show an **upstream, fluvially controlled tract** with roughly constant width, fairly high
+    sinuosity and depth **increasing seaward**.
+  - The **seaward tract** widens seaward (the tidal funnel), has low sinuosity, and grows shallower seaward.
+- **Wahbi & Blum 2023.** *Downstream morphological and sedimentary transformations in modern continental-scale rivers.*
+  The Sedimentary Record 21(1), doi:10.2110/001c.90009 [V].
+  - Rivers: Mississippi, Irrawaddy, Niger, Paraná, Indus. **L_B ≈ 600 RK for the Mississippi and 300–400 RK for the
+    others.**
+  - **Gradients:** normal reaches are < 1×10⁻⁴, ~2.3× the upper backwater and ~3.4× the lower backwater. The lower
+    backwater runs 2×10⁻⁵ (Irrawaddy, Paraná) to 5×10⁻⁵ (Niger).
+  - Belt width over channel width falls from ~22 (sinuous normal reaches) to 4.40 in the upper backwater and 1.26 in the
+    lower. The transformation happens over the upper ~60 % of L_B.
+  - They place the transition partly by "the downstream narrowing of the low-flow channel".
+- **Fernandes, Törnqvist, Straub & Mohrig 2016.** *Connecting the backwater hydraulics of coastal rivers to fluvio-deltaic
+  sedimentology and stratigraphy.* Geology 44(12): 979–982, doi:10.1130/G37965.1 [V abstract]. Channel-belt width for the
+  Mississippi and Rhine collapses onto one curve when distance is scaled by L_b and width by the mean channel width.
+- **Dong et al. 2019, Selenga delta (Lake Baikal)** [V]. Distributary orders 1–5 are in normal flow; the downstream
+  reaches are in backwater.
+  - Bed grain fines from coarse gravel to mud over ~35 km.
+  - Slope, Q_bf, B and H all fall with bifurcation order; S falls ~10×.
+  - "sand-bed deltas with multiple distributary channels maintain smaller bankfull Shields numbers".
+  - Dunne & Jerolmack 2020 chose their Selenga channels "outside of the range of the backwater effect" [V]: **the
+    threshold-channel law was calibrated outside backwater.**
+- **Prasojo, Hoey, Owen & Williams 2022** [S, not read]. *Down-delta hydraulic geometry and its application to the rock
+  record.* Sedimentology 70(2): 362–380. 3,823 distributary widths from 66 deltas against the trunk's bankfull Q.
+  A possible check for distributary widths.
+
+### 1.5 What sets bankfull geometry there — synthesis [I unless marked]
+- **(a) The bankfull area is carried down from the normal reach.** Q_bf is constant (Trinity [S]), and at bankfull the
+  flow is near uniform (Lamb 2012 [V]). U and A therefore change little. The Mississippi's high-flow area falls 25,000 →
+  16,500 m² [V] because it is a drawdown (M2) at Q above bankfull.
+- **(b) The depth grows because the bed is cut below the receiving level.** Low flows deposit in the upper backwater zone
+  and floods scour within ~0.5·h_n/S of the mouth [V Lamb, Chatanantavet]. The bed is not graded to the local water
+  surface.
+- **(c) The width is held or narrowed.** Bar growth, which balances bank retreat, almost stops (Nittrouer 2012 [V]). The
+  banks become muddy, with sand/mud ratios falling from 0.65 to 0.07 (Wahbi & Blum [V]).
+  - No published law gives the narrowing.
+  - The data span 0 % (Mississippi depth-averaged width; Gugliotta's upstream tract) to −44 % (Trinity, one river).
+  - **The lawful default is the published models' own: the width of the last normal-flow reach, held.** Trinity's
+    narrowing could be a named calibration, but it rests on one micro-tidal river.
+
+---
+
+### 2. The backwater length and a criterion for "in backwater"
+
+### 2.1 Forms of the length
+| Form | Source | Mark |
+|---|---|---|
+| `L_b = H/S` (H the characteristic or bankfull depth, S the water-surface or bed slope) | Paola & Mohrig 1996, *Palaeohydraulics revisited*, Basin Res. 8(3): 243–254, doi:10.1046/j.1365-2117.1996.00253.x; derived from scaling the momentum equation (Paola 2000) | [S] via Nittrouer 2012, Ganti 2016, Chadwick 2019 [V] |
+| **Bresse (1860)**, wide rectangular channel with Chézy friction: `L·S_b/h_n = V_L − V_s + (1 − F²)[Z(V_L) − Z(V_s)]`, with `V = h/h_n`, `V_s = h_s/h_n`, `Z(V) = (1/6)·ln[(V²+V+1)/(V−1)²] − (1/√3)·arctan[√3/(2V+1)]`; L is where the depth is within 5 % of h_n (V_L = 0.95 as printed) | Lamb et al. 2012 eqs. 5–6 | [V] as printed; check the signs against Chow 1959 before coding |
+| **Low-F limits (F < 0.1):** backwater `L ≈ h_s/S_b` when h_s/h_n ≫ 1; **maximum drawdown `L·S_b/h_n = 0.5`**; L → 0 as h_s/h_n → 1; "hn/Sb … does not characterize well the backwater length, but it does approximate twice the drawdown length" | Lamb et al. 2012 §5.2 | [V] |
+| `L = 0.7·D/S`, D the bankfull depth, read as the length a downstream disturbance affects | Samuels 1989, Proc. ICE Part 2, 87: 571–582 | [S] (practitioners' notes; original not read) |
+| Linearised decay: `η ∝ exp(−x/λ)` with **`λ = h_n(1 − F²)/(3S)` (Chézy)** or **`0.3·h_n(1 − F²)/S` (Manning)**; a perturbation falls to 10 % at 0.77 or **0.69·h_n/S**, which matches Samuels' 0.7 | algebra on Lamb's eq. 1 | [I] |
+
+**Gravity:** it is explicit in h_n, F and the GVF equation. L_b = H/S itself has no g; it enters through H.
+
+### 2.2 Published criteria for a reach being in backwater
+- **Depth deviation:** a reach is in backwater where the GVF depth differs from the normal depth by more than 5 %
+  (Lamb 2012) [V].
+- **Bed below the receiving level:** backwater starts where the bed (median, or the 40th-percentile elevation) drops
+  below the receiving water level. Used by Nittrouer 2012 (Mississippi RK 650), Smith et al. 2020 (Trinity) and Wahbi &
+  Blum 2023 ("the location where the mean depth of the channel descends below sea level") [V].
+  - [I] This is the same thing as `x < L_b`. A bed graded at slope S_n, under a bankfull depth H_n that meets the level at
+    the mouth, lies below the level for exactly `x < H_n/S_n`.
+  - **It is the ground-only test the game can use** without first knowing the backwater channel.
+- **Distance ratios** (avulsion and morphology markers, not hydraulic definitions):
+  - Avulsion nodes: L_A ≈ 0.5–2·L_b (Chadwick et al. 2020 PNAS [V]); ~0.45–0.5·L_b in experiments (Ganti et al. 2016
+    Sci. Adv. [V]); X_min ≈ 0.5–1.2·L_b in models (Chatanantavet et al. 2012 GRL 39 L01402 [V]).
+  - The avulsion exclusion zone is x < 0.5·L_b, where flood scour acts (Chatanantavet 2012 [V]).
+  - Morphological change takes place over the upper ~60 % of L_B (Wahbi & Blum [V]).
+  - Huanghe: L_b = 21–54 km (H_bf 2–5 m, S = 8.8×10⁻⁵ to 1.0×10⁻⁴); the avulsions fall inside it (Ganti et al. 2014
+    GRL [V]).
+
+---
+
+### 3. The slope a river builds on its delta top or alluvial plain
+
+**The finding [V]:**
+- On a delta the topset stands at the **normal-flow transport slope** set by the water and sediment supply. Chadwick
+  2019: the initial bed is "a uniform downstream slope set to the transport slope for normal flow". Chadwick 2020: the
+  river "adjusts to maintain a transport slope as the river mouth … prograde[s]" (Paola 2000).
+- With one discharge and no progradation, a backwater zone aggrades until it is in normal flow and bypass (Lamb 2012
+  citing Parker's e-book).
+- A prograding delta at constant sea level forces the topset to aggrade (Muto & Swenson 2006, via Lamb 2012) [S].
+
+### 3.1 Constant formative Shields number (Paola, Heller & Angevine 1992; Parker e-book ch. 24)
+- **Source [V words]:** Parker's e-book (*1D Sediment Transport Morphodynamics …*, ch. 24 "Approximate formulation for
+  slope and bankfull geometry of rivers"; ch. 3 and ch. 25 slides).
+  - "Paola et al. (1992) were the first to propose the assumption of constant bankfull Shields number". Three relations:
+    quasi-normal bankfull flow, a bed-material transport law, and a specified τ*_form.
+  - "Slope: doubling the water discharge halves the slope; doubling the bed material load doubles the slope. Width:
+    doubling the bed material load doubles the width; doubling the water discharge without changing the bed material
+    load does not change width … Depth: doubling the water discharge doubles the depth; doubling the bed material load
+    halves the depth."
+  - **τ*_form ≈ 1.86 for sand-bed rivers** (ch. 25; "loosely about 1.9" in ch. 3). **0.0487 for gravel**, with Parker's
+    1979 transport law (ch. 24).
+- **The algebra [I]** (constant Cz = U/u* = C_f^{−1/2}; normal flow; `q_t* = φ(τ*_form)`):
+  - `B = Q_t / (φ·√(RgD)·D)`
+  - `H = τ*·R·D / S`
+  - `U = Cz·√(gRDτ*)`
+  - **`S = Cz·τ*^{3/2}·R·Q_t / (φ·Q)`**
+- **Sand (Engelund–Hansen, φ = α·Cz²·τ*^{5/2}, α = 0.05):**
+  - **`S = R·Q_t / (α·Cz·τ*_form·Q) = R·C_f^{1/2}·Q_t / (0.05·τ*_form·Q)`**.
+  - **g cancels** in S. B ∝ g^{−1/2}. H has no g.
+  - This matches the e-book's stated proportionalities, and Dong et al. 2019 eq. 19c with m = n_R = 0.
+- **Gravel (Parker 1979, `q* = 11.2·τ*^{1.5}·(1 − 0.03/τ*)^{4.5}` at τ* = 0.0487):** φ ≈ 1.62×10⁻³, so S ≈ 109·Q_t/Q
+  at Cz = 10 and R = 1.65 [I].
+- **The diffusion form [I]:** high-stage Meyer-Peter–Müller (`q* = 8τ*^{3/2}`) plus Chézy gives
+  `q_t = (8·C_f^{1/2}/R)·q_w·S`, the linear diffusivity of the Paola et al. 1992 family. The exact printed form was not
+  read.
+- **Check [I]:** Mississippi, Q_bf = 3×10⁴ m³/s, an assumed bankfull sand load Q_t ≈ 1 m³/s (mean sand flux
+  8.65×10⁶ m³/yr ≈ 0.27 m³/s [V, Nittrouer 2012], concentrated in floods), C_f = 0.0045 so Cz = 14.9, τ* ≈ 2.7:
+  S ≈ 2.5×10⁻⁵ against the measured 4.5×10⁻⁵.
+
+### 3.2 Variable Shields number with bank grain size — Dong et al. 2019 [V]
+*Roles of bank material in setting bankfull hydraulic geometry as informed by the Selenga River delta, Russia.*
+Water Resour. Res. 55: 827–846, doi:10.1029/2017WR021985.
+
+- **Shields relation (14a):**
+  `τ*_bf = 932.9·S^{0.517±0.036}·D*_bed^{−0.907±0.028}·D*_bank^{−0.184±0.073}`, with `D* = D·(Rg/ν²)^{1/3}`.
+- **Resistance (16):** `Cz = 2.53·S^{−0.19}`.
+- **Transport (17):** Engelund–Hansen, `q_t = 0.05·Cz²·√(RgD)·D·τ*^{2.5}`.
+- **Slope (19c, read through the PDF's sign glyphs and checked against its exponents):**
+  **`S = [R·(Q_tbf/Q_bf) / (α_EH·a_R·b·D*_bed^{n1}·D*_bank^{n2})]^{1/(1+m−n_R)}`**, which gives
+  **`S ∝ Q_bf^−0.75·Q_tbf^0.75·D_bed^0.68·D_bank^0.14` (20c)**.
+  The companion relations: `B ∝ Q^0.69·Q_t^0.31·D_bed^0.14·D_bank^0.33`, `H ∝ Q^0.36·Q_t^−0.36·…`.
+- **Gravity:** explicit, through D*.
+- **Data:** n = 204 (Selenga, UK gravel rivers, the middle Fly, Siret, Llano). S from 2×10⁻⁵ to 2.2×10⁻²; D_bed
+  0.03–176 mm; D_bank 0.005–6.2 mm; H_bf 0.62–16.1 m. Regression fit (major-axis); R² = 0.93 for τ*_bf.
+- **Caution:** this is the same variable-Shields family as Li et al. 2015, which the project's bench refuted (B340). Test it
+  on the bench before trusting it in extrapolation.
+
+### 3.3 The threshold-limited channel's own transport slope [I]
+The game's fine-bed law (Dunne & Jerolmack 2020, Sci. Adv. 6: eabc1505) [V] reads `W = Q·S/(C_f·g^{1/2}·(1.2τc/(ρg))^{3/2})`
+and `H = 1.2τc/(ρgS)`. Their **C_f is the dimensionless Chézy U/u***: 8.69 for gravel, 11.12 for fine beds. Fine beds
+take τc = 8 Pa (sand–clay banks).
+
+- The bed at this shear carries Engelund–Hansen load at **`τ*_bf = 1.2·τc_bank/(ρ·R·g·D_bed)`**.
+- Then **`S_t = R·Q_t/(0.05·Cz·τ*_bf·Q) = ρ·R²·g·D_bed·Q_t / (0.06·Cz·τc_bank·Q)`**. Gravity is explicit.
+- **Check:** D = 0.2 mm, τc = 8 Pa, Cz = 11.12, Q_t/Q = 3×10⁻⁵ give τ* = 2.97, S = 3.0×10⁻⁵, H = 33 m, U = 1.09 m/s and,
+  at Q = 3×10⁴, W ≈ 840 m. That is close to the Mississippi's 20–30 m and 533–945 m.
+- **Warning:** under this law **H depends only on τc and S**. A 90 m³/s river at the same S is just as deep, ~2.5 m wide.
+  So the small river's slope must come from its own Q_t/Q, which is larger for small steep catchments; H = 3 m needs
+  S ≈ 3.3×10⁻⁴. **The closure needs a bankfull bed-material flux Q_t per reach.**
+
+### 3.4 Use in the chain [I]
+- **Where a reach is in backwater** (bed below the receiving level, i.e. x < H_n/S_n):
+  - Do not feed its ground slope to a normal-flow law.
+  - Take the formative slope from the **transport slope** (3.1–3.3) if Q_t is known. Otherwise take the **friction slope
+    of the last upstream reach outside the backwater zone**, which Lamb 2012 shows the bankfull flow keeps nearly to the
+    mouth.
+  - Take that reach's **width, held**, and its bankfull area. Put the bed at `z_level + S_f·x − H_bf`.
+  - Then solve GVF over that channel for the other discharges. That gives M1 at low flow and M2 at floods; the drawdown
+    is ≤ 0.5·h_n/S.
+- **Possible ground defect.** Real lower-backwater gradients are 2–5×10⁻⁵, only ~3× below the normal reach (Wahbi &
+  Blum). A ground at ≤ 1×10⁻⁵ over a large river's L_b may be the macro solve's deposit flattening the delta top, not a
+  real backwater. Worth measuring.
+
+---
+
+### 4. Check data
+
+| River | L_b | S | H | W | Q_bf | Source |
+|---|---|---|---|---|---|---|
+| Lower Mississippi | starts ~RK 650 (bed < sea level); ~500–600 km at low flow; up to 700 km | 4.5×10⁻⁵ (lower 500 km); the bed is flat to adverse in the lower 200/35 km | 10–30 m (H40 to ~50 m) | depth-averaged 533 m, top 945 m (mean, lower 500 km); 520 m at Head of Passes; 900 m mean in backwater | ≈3×10⁴ m³/s (2-yr) | Lamb 2012, Nittrouer 2012 [V]; Fernandes preprint [V] |
+| Lower Mississippi — drawdown | ≤ ~200 km in historical floods (340 km for 1927) | — | — | — | 3.5×10⁴ → ~150 km | Lamb 2012 [V] |
+| Lower Trinity, TX | ~50 km | — | depth ×1.95 over the first 28 km | 70 m mean; −44 % | ~900 m³/s, constant | Smith et al. 2020 [V abstract]; AGU 2015 [S] |
+| Huanghe (Lijin) | 21–54 km | 8.8×10⁻⁵ to 1.0×10⁻⁴ | 2–5 m | — | — | Ganti et al. 2014 [V] |
+| Teshio, Japan | 20 km | 3×10⁻⁴ | 6 m | — | — | Nittrouer 2012 [V] |
+| Irrawaddy, Niger, Paraná, Indus | 300–400 RK | lower backwater 2–5×10⁻⁵; normal reach < 1×10⁻⁴ | — | belt/channel width 4.40 upper, 1.26 lower | — | Wahbi & Blum 2023 [V] |
+| Selenga delta | normal flow in orders 1–5 | falls ~10× down-delta | H_bf 0.62–16.1 m (whole dataset) | width falls with order | — | Dong et al. 2019 [V] |
+
+**Not found at source in this pass:**
+- Lower-Mekong, Rhine and Yellow River width/depth series along their backwater zones. Gugliotta & Saito's ESR paper
+  holds the Mekong and Changjiang series; Fernandes 2016 holds the Rhine belt widths.
+- Wright & Parker 2005: J. Hydraul. Res. 43(6) 613–620 and 621–631 [S]. A generic large sand-bed river to the sea:
+  downstream fining under progradation, sea-level rise and subsidence. Not a backwater-width source.
+- Parker 1978 Part I (the sand–silt river): its ε is not confirmed. The **1.2 = 1 + ε, ε ≈ 0.2** form is Part II, the
+  gravel river.
+
+### 5. Flags
+- Every backwater model reviewed holds the width; **the width's behaviour has no law**.
+- Lamb's "bankfull ≈ uniform-flow discharge" is shown for one river (the Mississippi).
+- The Trinity numbers are from conference abstracts. The ESPL paper's own numbers were not read; it is paywalled.
+- The sign of Bresse's printed form needs checking before it is coded.
+- Dong 2019 is a regression; the C_f in Dunne & Jerolmack is a Chézy number, not Parker's C_f.

@@ -13862,7 +13862,22 @@ OWED:
 - 🟨 THE BED UNCAPPED BY ITS SUPPLY: Lamb & Venditti's bed from the flow alone (the supply's blocks on bare rock, Verdian 2021, and
   Sternberg's fining owed); every law past its data on the steepest links (slopes over ~10 %: B330's debris channels).
 - 🟨 THE MOUTHS at their own normal stage (the sea's and the lakes' levels owed as controls); the solver ~1–2 s a 16 m tile.
-- 🟥 NOT YET BUILT: the 128 m level's channels by law, the river list (SL6 yes), the world move, R1–R3.
+- 🟨 BEDS FINER THAN SAND by Parker's sand relation, EXTRAPOLATED (B343: Dunne & Jerolmack's threshold channel benched and dropped —
+  slots; it stays bench code, `hydraulics::channel_and_bed_banks`, until a bank's mud has a law).
+- 🟨 THE BACKWATER HOLD (B343): a reach beside standing water keeps its last normal-flow reach's channel — no law sets it there (the
+  sources' pass 5); a tributary joining in backwater adds no width.
+- 🟥 THE 8 km WORLD'S DEAD-FLAT FILLED PLAINS (B114's registered deposit defect) give a trunk no slope (the savanna's 3 955 m³/s 4.6 km
+  wide at 128 m) — B343 benches the deposit at its rivers' transport slope; a generator change joining the rivers' world move.
+- 🟨 BUILT behind the switches: both levels' channels by law (`l1::solve_l1_rivers` on the bench, `l2::solve_l2_rivers` in the shard),
+  the river list in the raw and finished records (PROTO_MINOR 46), the finish's join, R1 (`FineBook::rivers` on both hosts).
+- 🟨 G-RIVER-SEAM MEASURED on the bench (`river_list --seam`): the savanna 22 of 23 rivers leaving the centre tile go on (1 seam on flat
+  ground), the gully 21 of 21; a gate in the suite owed.
+- 🟨 R2's KERNEL BUILT (`fine::channel`, both hosts' books; the rivers' design §14): the narrower channels cut in every read and folded at
+  every rung, their water `FineWater::River` at its own level. OWED: the rills under a metre in the near-eye relief (`vd_client::relief`'s
+  base map reads the rung-0 mesh's 1 m fold), a link across a face's edge keeps a near chord, a tributary in backwater adds no width.
+- 🟨 B343's LAKE PASS (`Accommodation::lake_pass`, off in GENERATOR_30): the bench's solve owed its readings and pictures; the full closed
+  bodies' rest over their saddles not yet passed as supply.
+- 🟥 NOT YET BUILT: the world move, R3.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

@@ -186,6 +186,9 @@ pub(crate) struct Setup {
     /// ★ THE RUNOFF THROUGH EACH POINT'S AREA, the coarser rivers entering at the rim as `water`'s (the rivers' bench, B338 R0):
     /// the water a channel carries; empty where the coarser read holds none.
     pub runoff: Vec<Gf>,
+    /// ★ EACH RIM INFLOW'S OWN REACH SLOPE (the backwater hold, B342): where a coarser river enters, its link's drop over its length;
+    /// nought elsewhere.
+    pub inflow_slope: Vec<f64>,
     pub cell_of: Vec<u32>,
     pub wstart: Vec<u32>,
     pub wcell: Vec<u32>,
@@ -352,6 +355,7 @@ pub(crate) fn setup(
         Some((x, y, lo))
     };
     let mut exits = 0usize;
+    let mut inflow_slope = vec![0.0f64; np];
     for ci in 0..c.h.len() {
         let r = c.recv[ci];
         if r == NONE || c.outlet[ci] {
@@ -380,6 +384,20 @@ pub(crate) fn setup(
             exits += 1;
         } else if !outlet[p] {
             water[p] += c.q[ci];
+            let len = {
+                let d = [
+                    c.pos[ci][0] - c.pos[r][0],
+                    c.pos[ci][1] - c.pos[r][1],
+                    c.pos[ci][2] - c.pos[r][2],
+                ];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            };
+            if len > Gf::ZERO {
+                let drop = ((c.h[ci] - c.h[r]) / len).to_f64();
+                if drop > inflow_slope[p] {
+                    inflow_slope[p] = drop;
+                }
+            }
             if let Some((_, q_runoff)) = c.runoff {
                 runoff[p] += q_runoff[ci];
             }
@@ -414,6 +432,7 @@ pub(crate) fn setup(
         rain: rains,
         water,
         runoff,
+        inflow_slope,
         cell_of,
         wstart,
         wcell,

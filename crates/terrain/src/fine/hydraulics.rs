@@ -526,7 +526,58 @@ pub fn bed_of_shear(u_star_m_s: f64, g_m_s2: f64) -> Option<Bed> {
     })
 }
 
-/// ★ THE CHANNEL AND ITS BED TOGETHER (rulings B339–B340): the bankfull channel of the formative discharge at the reach's slope with
+/// ★ THE BANK'S CRITICAL STRESS (Pa; ruling B342): Dunne & Jerolmack 2020's one value for every fine-grained river's cohesive bank
+/// (their laboratory's sand–kaolinite mixtures 6–9 Pa; the field's 3–10 Pa; the Mullica's measured bank toe 4.5 Pa) — a NAMED Earth
+/// calibration (no law gives a bank's mud share in this world yet); a material stress, so the same on every body.
+pub const BANK_CRITICAL_STRESS_PA: f64 = 8.0;
+/// The threshold channel's excess over its lining's critical stress (Parker 1978's `1 + ε`, ε 0.2; Dunne & Jerolmack 2020).
+pub const THRESHOLD_EXCESS: f64 = 1.2;
+/// The fine-grained rivers' dimensionless Chézy `U/u*` (Dunne & Jerolmack 2020's mean over their fine rivers, D50 < 1 cm), named.
+pub const FINE_CHEZY: f64 = 11.12;
+/// Water's density (kg/m³).
+pub const WATER_DENSITY: f64 = 1_000.0;
+
+/// The critical stress (Pa) of a bed of median `d` (Shields: `τ*c·(ρs − ρ)·g·d`, Brownlie's `τ*c`).
+#[must_use]
+pub fn bed_critical_stress_pa(d: f64, g_m_s2: f64) -> f64 {
+    critical_shields(d, g_m_s2) * SUBMERGED_DENSITY * WATER_DENSITY * g_m_s2 * d
+}
+
+/// ★ THE THRESHOLD-LIMITED CHANNEL (Dunne & Jerolmack 2020, Sci. Adv. 6:eabc1505; Phillips et al. 2022 Box 2; ruling B342): a channel
+/// lined by a material of critical stress `tau_c` (Pa) holds its bankfull shear at [`THRESHOLD_EXCESS`] × it — the depth
+/// `H = 1.2τc/(ρgS)`, the mean speed `U = C·√(1.2τc/ρ)` ([`FINE_CHEZY`]), the width `W = Q/(UH)`. Gravity explicit.
+#[must_use]
+pub fn threshold_channel(q_bf_m3_s: f64, slope: f64, g_m_s2: f64, tau_c: f64) -> Bankfull {
+    let tau = THRESHOLD_EXCESS * tau_c;
+    let depth = tau / (WATER_DENSITY * g_m_s2 * slope);
+    let speed = FINE_CHEZY * g(tau / WATER_DENSITY).sqrt().to_f64();
+    Bankfull {
+        width_m: q_bf_m3_s / (speed * depth),
+        depth_m: depth,
+        extrapolated: false,
+    }
+}
+
+/// ★ THE BANK-LIMITED VARIANT (B342's bench; DROPPED by B343 — 91 % of the savanna's links slots narrower than three depths): the
+/// bed-limited channel ([`channel_and_bed`]); where that bed is weaker than a cohesive bank ([`BANK_CRITICAL_STRESS_PA`] over its
+/// Shields stress) the threshold channel at the bank's stress ([`threshold_channel`]), its bed Lamb & Venditti's at that shear (Dunne &
+/// Jerolmack 2020). `None` for no flow or no slope.
+#[must_use]
+pub fn channel_and_bed_banks(q_bf_m3_s: f64, slope: f64, g_m_s2: f64) -> Option<(Bankfull, Bed)> {
+    let (channel, bed) = channel_and_bed(q_bf_m3_s, slope, g_m_s2)?;
+    if bed_critical_stress_pa(bed.d50_m, g_m_s2) >= BANK_CRITICAL_STRESS_PA {
+        return Some((channel, bed));
+    }
+    let u_star = g(THRESHOLD_EXCESS * BANK_CRITICAL_STRESS_PA / WATER_DENSITY)
+        .sqrt()
+        .to_f64();
+    Some((
+        threshold_channel(q_bf_m3_s, slope, g_m_s2, BANK_CRITICAL_STRESS_PA),
+        bed_of_shear(u_star, g_m_s2)?,
+    ))
+}
+
+/// ★ THE CHANNEL AND ITS BED (rulings B339–B343): the bed-limited bankfull channel of the formative discharge at the reach's slope with
 /// the bed its bankfull shear gives ([`bed_of_shear`]), iterated to agree (the gravel form's depth needs no grain; the sand form's
 /// does). `None` for no flow or no slope.
 #[must_use]
@@ -790,5 +841,19 @@ mod tests {
         let a = 2.0 / 3.0 * ss.wetted_m * ss.thalweg_m;
         assert!((a * ss.mean_m_s - 0.2).abs() < 0.002, "{ss:?}");
         assert!(mean_stage(0.2, 0.0, channel, gravel, EARTH).is_none());
+    }
+
+    #[test]
+    fn the_threshold_channel_reads_the_mullica() {
+        // Dunne & Jerolmack 2020's Mullica River: Q_bf 4.5 m³/s, S 0.0008, the bank toe's measured 4.5 Pa; observed W ≈ 5 m, H ≈ 1.2 m.
+        let c = threshold_channel(4.5, 0.0008, 9.81, 4.5);
+        assert!((c.depth_m - 0.688).abs() < 0.01, "{c:?}");
+        assert!((c.width_m - 8.0).abs() < 0.2, "{c:?}");
+        // A weaker body: the same flow on the same slope cuts deeper and narrower in proportion to gravity's fall.
+        let low = threshold_channel(4.5, 0.0008, 1.62, 4.5);
+        assert!(
+            low.depth_m > c.depth_m && low.width_m < c.width_m,
+            "{low:?}"
+        );
     }
 }

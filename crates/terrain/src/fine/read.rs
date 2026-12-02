@@ -58,6 +58,10 @@ pub enum FineZ {
     Outside,
 }
 
+/// ★ THE CELLS PAST A TILE'S SQUARE ITS CHANNELS' INDEX COVERS (R2): a channel near its tile's edge cuts the next tile's columns
+/// too (half a 64 m river's width within two 16 m cells).
+pub const CHANNEL_RING: i64 = 2;
+
 /// ★ THE BOOK of the finished tiles of ONE level a host holds, and the one read over them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FineBook {
@@ -68,6 +72,11 @@ pub struct FineBook {
     /// Each held tile's levels, shared by pointer: a book handed on (a copy-on-write cache, a field a builder holds)
     /// never copies a tile's heights.
     tiles: BTreeMap<TileKey, Arc<HeldLevels>>,
+    /// ★ THE LEVEL'S POINTS' RULE (R2, the channel kernel): the body's seed at the level's rung, once a host states it
+    /// ([`FineBook::set_points_seed`]) — a held river list resolves its points by it into the tile's channels.
+    points: Option<super::points::Level>,
+    /// Whether any tile the book has held came with channels (a book without reads no channel at all).
+    carved: bool,
 }
 
 /// ★ A HELD TILE'S LEVELS (ruling B86 item 3, far copies first): from its finest held level `lo` to the coarsest, the
@@ -81,6 +90,11 @@ pub struct HeldLevels {
     /// sea, [`super::stitch::MISSING`] where no water holds it whole) and wet share (0 ..= [`super::tile::WET_FULL`]);
     /// `None` for a tile held without its water (a record of the older form).
     pub water: Option<HeldWater>,
+    /// ★ THE TILE'S RIVER LIST (B341 step 2, R1; [`super::river_list`]), held with its finest level: `None` where none came (a far
+    /// tile's copies, a record of an older form, a tile with no channel).
+    pub rivers: Option<Arc<Vec<super::river_list::ListLink>>>,
+    /// ★ THE TILE'S CHANNELS (R2, [`super::channel`]): its list's sub-spans and their index, the cut every read takes.
+    pub channels: Option<Arc<super::channel::ChannelTile>>,
 }
 
 /// A held tile's water planes ([`HeldLevels::water`]).
@@ -101,6 +115,9 @@ pub enum FineWater {
     Missing(TileKey),
     /// The level does not serve the place.
     Outside,
+    /// ★ A NARROWER RIVER'S WATER the column resolves (R2, [`super::channel`]): its level in steps over the sea (the cut ground's
+    /// height plus the water's depth there) — finer than the water map's quarter metres, which a creek's centimetres would lose.
+    River { level_steps: i64 },
 }
 
 /// ★ WHERE THE 128 m LEVEL APPLIES (the way-in design §3.6, a law and never a flag on a body): where the macro solve's
@@ -137,7 +154,14 @@ impl FineBook {
             sea: Gi::new(i64::from(sea_m) * STEPS_PER_M) << LENGTH_BITS,
             geom,
             tiles: BTreeMap::new(),
+            points: None,
+            carved: false,
         })
+    }
+
+    /// ★ STATES THE BODY'S SEED (R2): the level's points' rule a held river list resolves by ([`FineBook::insert_rivers`]).
+    pub fn set_points_seed(&mut self, seed: u64) {
+        self.points = super::points::Level::new(seed, self.geom.level.rung(), self.geom.n as u32);
     }
 
     /// The book's level.
@@ -264,15 +288,170 @@ impl FineBook {
             }
             None => (levels, water),
         };
+        let rivers = held.and_then(|h| h.rivers.clone());
+        let channels = held.and_then(|h| h.channels.clone());
         self.tiles.insert(
             key,
             Arc::new(HeldLevels {
                 lo,
                 levels: merged,
                 water,
+                rivers,
+                channels,
             }),
         );
         true
+    }
+
+    /// ★ HOLDS THE TILE'S RIVER LIST (B341 step 2, R1): beside the tile's levels, which must hold its finest (the list rides with
+    /// level 0). `false` (and nothing changed) where the tile is not held down to level 0.
+    pub fn insert_rivers(&mut self, key: TileKey, links: Vec<super::river_list::ListLink>) -> bool {
+        let (geom, points) = (self.geom, self.points);
+        let Some(held) = self.tiles.get_mut(&key).filter(|h| h.lo == 0) else {
+            return false;
+        };
+        // ★ R2: the channels, where the host stated the body's seed.
+        let channels = points.and_then(|level| {
+            super::channel::ChannelTile::build(
+                &links,
+                &level,
+                key,
+                geom.side(),
+                CHANNEL_RING,
+                f64::from(1u32 << geom.level.rung()),
+            )
+        });
+        let held = Arc::make_mut(held);
+        held.rivers = Some(Arc::new(links));
+        self.carved |= channels.is_some();
+        held.channels = channels.map(Arc::new);
+        true
+    }
+
+    /// ★ THE CHANNELS' CUT UNDER A COLUMN (R2, [`super::channel::ChannelTile::cut`]): the column `(i, j)` of `cell_rung` on `face`
+    /// drawn at `draw_rung` — its centre in the level's sub-cell places, its width its draw rung's cell — read from its own tile's
+    /// channels and those of the neighbours whose ring reaches it; in the heights' word (nought where no tile holds channels).
+    fn channel_cut(&self, face: Face, draw_rung: u8, cell_rung: u8, i: i32, j: i32) -> Gi {
+        let Some(level) = self.points.filter(|_| self.carved) else {
+            return Gi::ZERO;
+        };
+        let (rung, sub) = (i32::from(self.geom.level.rung()), level.sub_bits() as i32);
+        // The column's centre and its width, sub-cell units of the level's cells.
+        let centre = |v: i32| {
+            let shift = sub + i32::from(cell_rung) - rung - 1;
+            if shift >= 0 {
+                (2 * i64::from(v) + 1) << shift
+            } else {
+                (2 * i64::from(v) + 1) >> (-shift)
+            }
+        };
+        let width_shift = i32::from(draw_rung) + sub - rung;
+        let width = if width_shift >= 0 {
+            1i64 << width_shift
+        } else {
+            1
+        };
+        let q = [centre(i), centre(j)];
+        let (side, s) = (self.geom.side(), level.sub_bits());
+        let (cx, cy) = (q[0] >> s, q[1] >> s);
+        let (tx, ty) = (cx.div_euclid(side), cy.div_euclid(side));
+        let near = |c: i64, t: i64| -> [i64; 3] {
+            let local = c - t * side;
+            [
+                t - i64::from(local < CHANNEL_RING),
+                t,
+                t + i64::from(local >= side - CHANNEL_RING),
+            ]
+        };
+        let (xs, ys) = (near(cx, tx), near(cy, ty));
+        let mut cut = 0i64;
+        for &y in &ys {
+            for &x in &xs {
+                let key = TileKey {
+                    face,
+                    tx: x as i32,
+                    ty: y as i32,
+                };
+                if let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) {
+                    cut = cut.max(ch.cut(q, width));
+                }
+            }
+        }
+        Gi::new(cut) << LENGTH_BITS
+    }
+
+    /// ★ THE RIVER A COLUMN RESOLVES (R2, [`super::channel::ChannelTile::water_for`]) over its own tile's channels and its
+    /// neighbours' whose ring reaches it: the deepest water, else a bank, else none.
+    fn channel_water(
+        &self,
+        face: Face,
+        draw_rung: u8,
+        cell_rung: u8,
+        i: i32,
+        j: i32,
+    ) -> super::channel::ChannelWater {
+        use super::channel::ChannelWater;
+        let Some(level) = self.points.filter(|_| self.carved) else {
+            return ChannelWater::None;
+        };
+        let (q, width) = self.column_place(&level, draw_rung, cell_rung, i, j);
+        let (side, s) = (self.geom.side(), level.sub_bits());
+        let (cx, cy) = (q[0] >> s, q[1] >> s);
+        let mut out = ChannelWater::None;
+        for y in cy.div_euclid(side) - 1..=cy.div_euclid(side) + 1 {
+            for x in cx.div_euclid(side) - 1..=cx.div_euclid(side) + 1 {
+                let key = TileKey {
+                    face,
+                    tx: x as i32,
+                    ty: y as i32,
+                };
+                let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) else {
+                    continue;
+                };
+                out = match (out, ch.water_for(q, width)) {
+                    (ChannelWater::Wet(a), ChannelWater::Wet(b)) => ChannelWater::Wet(a.max(b)),
+                    (_, ChannelWater::Wet(b)) => ChannelWater::Wet(b),
+                    (ChannelWater::None, other) => other,
+                    (kept, _) => kept,
+                };
+            }
+        }
+        out
+    }
+
+    /// A column's centre in the level's sub-cell places and its width (its draw rung's cell), sub-cell units.
+    fn column_place(
+        &self,
+        level: &super::points::Level,
+        draw_rung: u8,
+        cell_rung: u8,
+        i: i32,
+        j: i32,
+    ) -> ([i64; 2], i64) {
+        let (rung, sub) = (i32::from(self.geom.level.rung()), level.sub_bits() as i32);
+        let centre = |v: i32| {
+            let shift = sub + i32::from(cell_rung) - rung - 1;
+            if shift >= 0 {
+                (2 * i64::from(v) + 1) << shift
+            } else {
+                (2 * i64::from(v) + 1) >> (-shift)
+            }
+        };
+        let width_shift = i32::from(draw_rung) + sub - rung;
+        (
+            [centre(i), centre(j)],
+            if width_shift >= 0 {
+                1i64 << width_shift
+            } else {
+                1
+            },
+        )
+    }
+
+    /// The tile's river list, where it is held ([`FineBook::insert_rivers`]).
+    #[must_use]
+    pub fn rivers(&self, key: TileKey) -> Option<&[super::river_list::ListLink]> {
+        self.tiles.get(&key)?.rivers.as_deref().map(Vec::as_slice)
     }
 
     /// ★ THE WATER AT THE SAMPLE NEAREST the centre of the cell `(i, j)` of `cell_rung` on `face`, for a read at
@@ -300,7 +479,42 @@ impl FineBook {
         i: i32,
         j: i32,
     ) -> FineWater {
-        self.water_read(face, draw_rung, cell_rung, (i, j), true)
+        let w = self.water_read(face, draw_rung, cell_rung, (i, j), true);
+        self.with_rivers(w, face, draw_rung, cell_rung, i, j)
+    }
+
+    /// ★ THE NARROWER RIVERS A DRAWN COLUMN RESOLVES (R2): where no whole water holds the column, a channel whose water is at least
+    /// as wide as the column answers [`FineWater::River`] where its water reaches and a dry share on its bank (the sheet draws the
+    /// river there, so no tint); elsewhere the water map's answer stands (a narrower river the far form's tint).
+    fn with_rivers(
+        &self,
+        w: FineWater,
+        face: Face,
+        draw_rung: u8,
+        cell_rung: u8,
+        i: i32,
+        j: i32,
+    ) -> FineWater {
+        if !self.carved
+            || !matches!(w, FineWater::Held { level, .. } if level == super::stitch::MISSING)
+        {
+            return w;
+        }
+        match self.channel_water(face, draw_rung, cell_rung, i, j) {
+            super::channel::ChannelWater::Wet(depth) => {
+                match self.z(face, draw_rung, cell_rung, i, j) {
+                    FineZ::Held(z) => FineWater::River {
+                        level_steps: ((z - self.sea).raw() >> LENGTH_BITS) + depth,
+                    },
+                    _ => w,
+                }
+            }
+            super::channel::ChannelWater::Bank => FineWater::Held {
+                level: super::stitch::MISSING,
+                wet: 0,
+            },
+            super::channel::ChannelWater::None => w,
+        }
     }
 
     /// [`Self::water`] (`around` false) and [`Self::shore_water`] (`around` true).
@@ -428,7 +642,10 @@ impl FineBook {
                         Gi::new(i64::from(q) * QUARTER_STEPS) << LENGTH_BITS;
                 }
             }
-            return FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea);
+            return FineZ::Held(
+                catmull_rom_16(&words, ta, tb) + self.sea
+                    - self.channel_cut(face, draw_rung, cell_rung, i, j),
+            );
         }
         for row in 0..4i64 {
             for col in 0..4i64 {
@@ -441,7 +658,10 @@ impl FineBook {
                 }
             }
         }
-        FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea)
+        FineZ::Held(
+            catmull_rom_16(&words, ta, tb) + self.sea
+                - self.channel_cut(face, draw_rung, cell_rung, i, j),
+        )
     }
 
     /// ★ A BLOCK OF THE READ (the speed work, 2026-10-23): [`Self::z`] of the columns `(i0 + a, j0 + b)` of `rung` on
@@ -514,11 +734,18 @@ impl FineBook {
             }
         }
         let mut out = Vec::with_capacity(w * h);
-        for &(y, wb) in &ys {
+        // ★ R2: the channels' cut where any tile the book holds has channels (a column as [`Self::z`] reads it).
+        let carved = self.carved;
+        for (b, &(y, wb)) in ys.iter().enumerate() {
             let r = (y - 1 - y_lo) as usize;
             for a in 0..w {
                 let col = &sums[a * rows + r..a * rows + r + 4];
-                out.push(catmull_rom_4(&[col[0], col[1], col[2], col[3]], &wb) + self.sea);
+                let z = catmull_rom_4(&[col[0], col[1], col[2], col[3]], &wb) + self.sea;
+                out.push(if carved {
+                    z - self.channel_cut(face, rung, rung, i0 + a as i32, j0 + b as i32)
+                } else {
+                    z
+                });
             }
         }
         Some(out)
@@ -597,6 +824,14 @@ impl FineBook {
                     level: top,
                     wet: blend_wet(wets, tx, ty),
                 });
+            }
+        }
+        // ★ R2: the narrower rivers each column resolves, as [`Self::shore_water`] reads them.
+        if self.carved {
+            for (b, row) in out.chunks_mut(w).enumerate() {
+                for (a, v) in row.iter_mut().enumerate() {
+                    *v = self.with_rivers(*v, face, rung, rung, i0 + a as i32, j0 + b as i32);
+                }
             }
         }
         Some(out)
@@ -1105,6 +1340,93 @@ mod tests {
         assert_eq!(book.z_block(face, 7, (0, 0), (4, 4)), None);
         assert_eq!(book.z_block(face, 13, (0, 0), (4, 4)), None);
         assert_eq!(book.z_block(face, 7, (3 * 512, 4 * 512), (0, 4)), None);
+    }
+
+    /// ★ THE CHANNELS CUT EVERY READ ALIKE (R2, G-RIVER-SAME on one host): with a river list held and the body's seed stated, a
+    /// block of columns reads what each column reads to the bit, at the finest rung, at the level's own and at a coarser one; a
+    /// column on the river is cut, one far from it is not; a book without the seed reads today's ground.
+    #[test]
+    fn the_channels_cut_every_read_alike() {
+        use crate::fine::river_list::{LENGTH_UNIT_M, ListLink, ListPoint, class_of};
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let face = Face::from_index(0).expect("a face");
+        let flat = || -> Vec<Vec<i32>> {
+            (0..=MEAN_LEVELS)
+                .map(|k| vec![400; (512usize >> k) * (512usize >> k)])
+                .collect()
+        };
+        let mut plain = FineBook::new(FineLevel::L1, &body, &lattice, -40).expect("a book");
+        let mut book = plain.clone();
+        book.set_points_seed(body.seed());
+        for ty in 3..=5 {
+            for tx in 2..=4 {
+                assert!(plain.insert(TileKey { face, tx, ty }, flat()));
+                assert!(book.insert(TileKey { face, tx, ty }, flat()));
+            }
+        }
+        // A river 40 m wide and 1 m deep at bankfull along row 4·512 + 200 of the middle tile, a link a cell.
+        let j = 4 * 512 + 200;
+        let links: Vec<ListLink> = (3 * 512 - 1..4 * 512 + 1)
+            .map(|i| ListLink {
+                from: ListPoint {
+                    face: 0,
+                    i,
+                    j,
+                    k: 0,
+                },
+                to: ListPoint {
+                    face: 0,
+                    i: i + 1,
+                    j,
+                    k: 0,
+                },
+                width: class_of(40.0, LENGTH_UNIT_M),
+                depth: class_of(1.0, LENGTH_UNIT_M),
+                thalweg_cm: 0,
+                stage: class_of(0.4, LENGTH_UNIT_M),
+                speed: 300,
+                d50: 400,
+                state: 0,
+            })
+            .collect();
+        let middle = TileKey { face, tx: 3, ty: 4 };
+        assert!(book.insert_rivers(middle, links.clone()));
+        assert!(plain.insert_rivers(middle, links));
+        let read = |b: &FineBook, rung: u8, i: i32, j: i32| match b.z(face, rung, rung, i, j) {
+            FineZ::Held(z) => z,
+            other => panic!("held: {other:?}"),
+        };
+        for (rung, first, size) in [
+            (3u8, ((3 * 512 + 100) << 4, (j - 3) << 4), (40, 96)),
+            (7, (3 * 512 + 100, j - 6), (20, 12)),
+            (9, (3 * 128 + 20, (j >> 2) - 3), (8, 6)),
+        ] {
+            let alone: Vec<Gi> = (0..size.1 as i32)
+                .flat_map(|b| (0..size.0 as i32).map(move |a| (a, b)))
+                .map(|(a, b)| read(&book, rung, first.0 + a, first.1 + b))
+                .collect();
+            assert_eq!(
+                book.z_block(face, rung, first, size),
+                Some(alone),
+                "rung {rung}"
+            );
+        }
+        // The river's own cells at 8 m columns: some column across the river is cut by most of its 1.5 m peak; 200 m away none.
+        let deepest = ((j << 4) - 16..(j << 4) + 32)
+            .map(|jj| {
+                read(&plain, 3, (3 * 512 + 200) << 4, jj) - read(&book, 3, (3 * 512 + 200) << 4, jj)
+            })
+            .max()
+            .expect("columns");
+        assert!(
+            deepest > Gi::new(STEPS_PER_M) << LENGTH_BITS,
+            "the river's cut"
+        );
+        assert_eq!(
+            read(&book, 3, (3 * 512 + 200) << 4, (j + 25) << 4),
+            read(&plain, 3, (3 * 512 + 200) << 4, (j + 25) << 4)
+        );
     }
 
     /// ★ A BLOCK OF THE SHORE'S READ IS EVERY COLUMN'S OWN (the speed work, 2026-10-23): over tiles whose water mixes

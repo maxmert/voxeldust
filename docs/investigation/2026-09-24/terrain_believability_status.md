@@ -5929,4 +5929,9 @@ slope measured over the reach (a 10⁻⁵ floor removed), no channel under stand
 LIST's form (`fine::river_list`, chains of cells and candidate indices, sizes in sixteenths of an octave) emitted by both solves, its
 honest size 32–44 KB a 16 m tile (+7–21 %) ACCEPTED (B342). OWED before the move: the backwater reaches' law (researched, then benched),
 the fine beds by Dunne & Jerolmack's threshold channel (8 Pa named), the list in the raw and finished records, the crossings.
+B343 (2026-12-02): Parker's channel with the BACKWATER HOLD (the threshold law benched and dropped); the 8 km world's dead-flat runs
+measured (39 % of the large rivers' links) and their cause found (a lake or a full basin starves the dry chain below of rock); the
+cure `Accommodation::lake_pass` coded behind its off switch, its solve owed (stopped for memory); THE LIST IN THE RECORDS (PROTO_MINOR
+46), R1 on both hosts, R2's CHANNEL KERNEL (`fine::channel`: the narrower channels cut and folded at every rung, their water
+`FineWater::River`); the first renders owed.
 

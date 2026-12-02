@@ -539,5 +539,37 @@ pub fn finished_square_planes(
     Some((heights, drawn))
 }
 
+/// ★ EACH CELL'S RASTER (the river list's finish, B341 step 2): over the tile's square and `ring` cells past it, the slot (0–8 of
+/// `block`) whose raster dominates the cell's height under the same cuts ([`super::stitch::draw_pick`] of nine planes, slot `k`'s
+/// all `k`); a cell past the ring or no raster holds, [`MISSING`]. `None` as [`finished_square`].
+#[must_use]
+pub fn square_picks(
+    block: [Option<(TileKey, &Field)>; 9],
+    geom: LevelGeom,
+    ring: i64,
+) -> Option<Field> {
+    let p = prepare(block, geom)?;
+    let consts: Vec<Field> = p
+        .here
+        .iter()
+        .enumerate()
+        .map(|(k, f)| Field {
+            gx0: f.gx0,
+            gy0: f.gy0,
+            w: f.w,
+            h: f.h,
+            v: vec![k as i32; f.w * f.h],
+        })
+        .collect();
+    let refs: [&Field; 9] = std::array::from_fn(|k| &consts[k]);
+    let rect = [
+        p.square[0] - ring,
+        p.square[1] - ring,
+        p.square[0] + p.side + ring,
+        p.square[1] + p.side + ring,
+    ];
+    Some(draw_pick(p.refs(), refs, &p.cuts, p.square, rect, p.meets))
+}
+
 #[cfg(test)]
 mod tests;
