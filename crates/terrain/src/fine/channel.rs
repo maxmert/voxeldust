@@ -11,20 +11,27 @@
 //! **Which channels.** Those narrower than the level's cell: a channel at least a cell wide is carved into the solve's own raster
 //! with its water in the tile's water map (`super::carve`), so the kernel never cuts it twice.
 //!
-//! **The cut.** Relative to the drawn surface: across its half width `h` the channel lowers the ground by `L(x) = P·(1 − x²/h²)`, `P`
-//! the parabola's peak ([`super::hydraulics::PARABOLA_PEAK`] × the bankfull mean depth — the solve's own section); the parabola's
-//! sides are the banks. Relative, so the channel follows the drawn ground and never floats over it.
+//! **The section's datum (ruling B344).** A river's section is level across its line: at each station (the column's foot on the line)
+//! its datum is the LOWER of its two banks' drawn ground (the ground at `±h` across the line, read by the host's [`Ground`]) — its
+//! bankfull top, so its water never stands over a bank. Where a bank's ground is not held the datum is the column's own ground (the
+//! relative form). MEASURED before (2026-12-02): the datum was each column's own ground, so on a floor sloping across the line the
+//! water tilted with it (~1 m across the gully's 4 m creek).
 //!
-//! **The fold.** A column drawn at a rung whose cell is `c` wide reads `L`'s mean across `c` perpendicular to the line, in closed form
-//! — `(P/c)·[u − u³/(3h²)]` between the window's ends: `L` itself at the finest, the section's area over the cell past the channel's
-//! width (W16, B227: a coarser rung is the finer ones' mean, so a swap shows no step).
+//! **The cut.** Under the datum the bed is the parabola `datum − P·(1 − x²/h²)` across the half width `h`, `P` the parabola's peak
+//! ([`super::hydraulics::PARABOLA_PEAK`] × the bankfull mean depth — the solve's own section); a column whose drawn ground `D` stands
+//! `δ = D − datum` over the datum is cut by `max(0, δ + P·(1 − x²/h²))` — the uphill bank cut into the slope, nothing filled.
 //!
-//! **The water.** The line's water stands at the drawn ground less `P` plus the mean flow's stage `S`: over the cut ground by
-//! `S − P·x²/h²`, wet across the wetted half width `h·√(S/P)`.
+//! **The fold.** A column drawn at a rung whose cell is `c` wide reads that cut's mean across `c` perpendicular to the line, in closed
+//! form — `[(δ + P)·u − P·u³/(3h²)] / c` between the window's ends where the integrand is positive: the cut itself at the finest, the
+//! section's area over the cell past the channel's width (W16, B227: a coarser rung is the finer ones' mean, so a swap shows no step).
 //!
-//! **Example.** A savanna creek 6 m wide and 0.4 m deep at bankfull (`P` 0.6 m) whose mean flow stands 0.15 m: at its line a walker's
-//! column (1 m) is cut 0.59 m and holds 0.15 m of water; 2 m aside, 0.27 m and dry; a 16 m column over it reads the section's area,
-//! 2.4 m², over 16 m — 0.15 m.
+//! **The water.** It stands level across the section at `datum − P + S`, `S` the mean flow's stage: wet where that passes the cut
+//! ground, across the wetted half width `h·√(S/P)` on a level floor.
+//!
+//! **Example.** A savanna creek 6 m wide and 0.4 m deep at bankfull (`P` 0.6 m) whose mean flow stands 0.15 m, on level ground: at
+//! its line a walker's column (1 m) is cut 0.59 m and holds 0.15 m of water; 2 m aside, 0.27 m and dry; a 16 m column over it reads
+//! the section's area, 2.4 m², over 16 m — 0.15 m. On a floor rising 0.5 m across it the water stands at the lower bank less 0.45 m
+//! everywhere across, and the upper bank is cut 0.5 m deeper.
 #![allow(
     clippy::integer_division,
     reason = "the section's mean is an exact integer quotient of 128-bit integers, one answer on every host"
@@ -54,6 +61,8 @@ struct Span {
     half_w: [i64; 2],
     peak: [i64; 2],
     stage: [i64; 2],
+    /// The link's index in its tile's list (R3, B346: the water's surface reads its river's facts).
+    link: u32,
 }
 
 /// ★ A HELD TILE'S CHANNELS: its rivers' sub-spans and their index by the level's cell over the tile's square and a ring past it.
@@ -117,10 +126,43 @@ fn catmull(p: [[i64; 2]; 4], s: i64) -> [i64; 2] {
     [curve(0), curve(1)]
 }
 
+/// ★ THE DRAWN GROUND A HOST READS FOR A SECTION'S BANKS: at a place of the tile's face chart (sub-cell units), steps over the sea,
+/// the channels uncut; `None` where its tiles are not held.
+pub type Ground<'a> = &'a dyn Fn([i64; 2]) -> Option<i64>;
+
+/// One sub-span near a place: the place's distance from its line and the facts at its foot (sub-cell units and steps), the foot,
+/// and the offset to a bank across the line (the half width along the line's normal).
+#[derive(Clone, Copy, Debug)]
+struct Near {
+    x: i64,
+    h: i64,
+    p: i64,
+    st: i64,
+    foot: [i64; 2],
+    off: [i64; 2],
+    link: u32,
+}
+
+impl Near {
+    /// The section's datum at this station: the lower bank's drawn ground, or `own` (the column's) where a bank is not held.
+    fn datum(&self, own: i64, ground: Ground<'_>) -> i64 {
+        let bank = |sign: i64| {
+            ground([
+                self.foot[0] + sign * self.off[0],
+                self.foot[1] + sign * self.off[1],
+            ])
+        };
+        match (bank(1), bank(-1)) {
+            (Some(a), Some(b)) => a.min(b),
+            _ => own,
+        }
+    }
+}
+
 /// A column's river ([`ChannelTile::water_for`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChannelWater {
-    /// Water over the cut ground, steps deep.
+    /// The water's level, steps over the sea (level across its section).
     Wet(i64),
     /// Inside a channel the column resolves, dry (its bank).
     Bank,
@@ -152,7 +194,7 @@ impl ChannelTile {
             }
         }
         let mut spans = Vec::new();
-        for l in links {
+        for (index, l) in links.iter().enumerate() {
             // A channel at least a cell wide is the solve's own raster's (its carve and its water map): never cut twice.
             if l.width_m() >= cell_m {
                 continue;
@@ -196,6 +238,7 @@ impl ChannelTile {
                     half_w: [mix(fa.0, fb.0, k), mix(fa.0, fb.0, k + 1)],
                     peak: [mix(fa.1, fb.1, k), mix(fa.1, fb.1, k + 1)],
                     stage: [mix(fa.2, fb.2, k), mix(fa.2, fb.2, k + 1)],
+                    link: index as u32,
                 });
             }
         }
@@ -243,6 +286,12 @@ impl ChannelTile {
         self.sub_bits
     }
 
+    /// Whether any sub-span's index lists the cell holding `q` (sub-cell units): a column off every listed cell reads no channel.
+    #[must_use]
+    pub fn reaches(&self, q: [i64; 2]) -> bool {
+        !self.spans_at(q).is_empty()
+    }
+
     /// The sub-spans the index lists for the cell holding `q` (sub-cell units), or none where the cell is past the index.
     fn spans_at(&self, q: [i64; 2]) -> &[u32] {
         let (cx, cy) = (
@@ -256,8 +305,9 @@ impl ChannelTile {
         &self.ids[self.start[c] as usize..self.start[c + 1] as usize]
     }
 
-    /// Each listed sub-span's distance from `q` (sub-cell units) and its facts there (half width, peak, stage).
-    fn near(&self, q: [i64; 2]) -> impl Iterator<Item = (i64, i64, i64, i64)> + '_ {
+    /// Each listed sub-span's distance from `q` (sub-cell units), its facts there (half width, peak, stage), its foot and its bank's
+    /// offset.
+    fn near(&self, q: [i64; 2]) -> impl Iterator<Item = Near> + '_ {
         self.spans_at(q).iter().map(move |&id| {
             let sp = &self.spans[id as usize];
             let (dx, dy) = (sp.b[0] - sp.a[0], sp.b[1] - sp.a[1]);
@@ -275,22 +325,38 @@ impl ChannelTile {
             ];
             let d2 = (q[0] - foot[0]).pow(2) + (q[1] - foot[1]).pow(2);
             let mix = |v: [i64; 2]| v[0] + (((v[1] - v[0]) * t) >> T_BITS);
-            (
-                vd_recipe::root::isqrt(d2 as u64) as i64,
-                mix(sp.half_w),
-                mix(sp.peak),
-                mix(sp.stage),
-            )
+            let h = mix(sp.half_w);
+            // The bank's offset: the half width along the line's normal (the sub-span's own direction turned a right angle).
+            let len = vd_recipe::root::isqrt((dx * dx + dy * dy) as u64) as i64;
+            let off = if len > 0 {
+                [
+                    (i128::from(-dy) * i128::from(h) / i128::from(len)) as i64,
+                    (i128::from(dx) * i128::from(h) / i128::from(len)) as i64,
+                ]
+            } else {
+                [h, 0]
+            };
+            Near {
+                x: vd_recipe::root::isqrt(d2 as u64) as i64,
+                h,
+                p: mix(sp.peak),
+                st: mix(sp.stage),
+                foot,
+                off,
+                link: sp.link,
+            }
         })
     }
 
-    /// ★ THE CUT AT `q` (sub-cell units) FOR A COLUMN `c` UNITS WIDE: the deepest of the sections reaching it, each its mean across
-    /// the column perpendicular to its line, in steps (nought off every channel).
+    /// ★ THE CUT AT `q` (sub-cell units) FOR A COLUMN `c` UNITS WIDE whose drawn ground stands `own` steps over the sea: the deepest
+    /// of the sections reaching it, each its mean across the column perpendicular to its line under the section's datum, in steps
+    /// (nought off every channel).
     #[must_use]
-    pub fn cut(&self, q: [i64; 2], c: i64) -> i64 {
+    pub fn cut(&self, q: [i64; 2], c: i64, own: i64, ground: Ground<'_>) -> i64 {
         let c = c.max(1);
         self.near(q)
-            .map(|(x, h, p, _)| {
+            .map(|n| {
+                let (x, h, p) = (n.x, n.h, n.p);
                 if (h <= 0) | (p <= 0) {
                     return 0;
                 }
@@ -298,27 +364,68 @@ impl ChannelTile {
                 if lo >= hi {
                     return 0;
                 }
-                let (lo, hi, h2) = (
-                    i128::from(lo),
-                    i128::from(hi),
-                    i128::from(h) * i128::from(h),
-                );
-                // The integral of P·(1 − u²/h²) over [lo, hi], over c: P·((hi − lo)·3h² − (hi³ − lo³)) / (3h²·c).
-                let num = i128::from(p) * ((hi - lo) * 3 * h2 - (hi * hi * hi - lo * lo * lo));
+                // The column over the datum, and where the integrand δ + P·(1 − u²/h²) is positive: |u| < h·√((δ + P)/P).
+                let top = i128::from(own - n.datum(own, ground)) + i128::from(p);
+                if top <= 0 {
+                    return 0;
+                }
+                let h2 = i128::from(h) * i128::from(h);
+                let reach = if top >= i128::from(p) {
+                    i128::from(h)
+                } else {
+                    i128::from(vd_recipe::root::isqrt((h2 * top / i128::from(p)) as u64))
+                };
+                let (a, b) = (i128::from(lo).max(-reach), i128::from(hi).min(reach));
+                if a >= b {
+                    return 0;
+                }
+                // The integral of (δ + P) − P·u²/h² over [a, b], over c: ((δ + P)·(b − a)·3h² − P·(b³ − a³)) / (3h²·c).
+                let num = top * (b - a) * 3 * h2 - i128::from(p) * (b * b * b - a * a * a);
                 (num / (3 * h2 * i128::from(c))) as i64
             })
             .max()
             .unwrap_or(0)
     }
 
-    /// ★ THE RIVER AT `q` FOR A COLUMN `c` UNITS WIDE (R2's water): the channels whose water is at least as wide as the column
-    /// (`2h·√(S/P)` ≥ `c`; a narrower one is the far form's tint) — [`ChannelWater::Wet`] with the deepest water over the cut ground
-    /// where one's water reaches `q`, [`ChannelWater::Bank`] where `q` is inside such a channel but dry, [`ChannelWater::None`]
-    /// elsewhere.
+    /// ★ THE RIVER AT `q` FOR A COLUMN `c` UNITS WIDE whose drawn ground stands `own` steps over the sea (R2's water): the channels
+    /// whose water is at least as wide as the column (`2h·√(S/P)` ≥ `c`; a narrower one is the far form's tint) —
+    /// [`ChannelWater::Wet`] with the level (steps over the sea, level across the section: `datum − P + S`) of the deepest water over
+    /// the cut ground where one's water reaches `q`, [`ChannelWater::Bank`] where `q` is inside such a channel but dry,
+    /// [`ChannelWater::None`] elsewhere.
     #[must_use]
-    pub fn water_for(&self, q: [i64; 2], c: i64) -> ChannelWater {
+    pub fn water_for(&self, q: [i64; 2], c: i64, own: i64, ground: Ground<'_>) -> ChannelWater {
+        self.water_and_link(q, c, own, ground).0
+    }
+
+    /// ★ THE RIVER WHOSE WATER HOLDS `q` (R3, ruling B346): [`Self::water_for`]'s deepest water's link (its index in the tile's
+    /// list) with its depth over the cut ground (steps), `None` where no water reaches.
+    #[must_use]
+    pub fn wet_link(
+        &self,
+        q: [i64; 2],
+        c: i64,
+        own: i64,
+        ground: Ground<'_>,
+    ) -> Option<(u32, i64)> {
+        match self.water_and_link(q, c, own, ground) {
+            (ChannelWater::Wet(_), Some(link), depth) => Some((link, depth)),
+            _ => None,
+        }
+    }
+
+    /// The water at `q` with its deepest link and depth.
+    fn water_and_link(
+        &self,
+        q: [i64; 2],
+        c: i64,
+        own: i64,
+        ground: Ground<'_>,
+    ) -> (ChannelWater, Option<u32>, i64) {
         let mut out = ChannelWater::None;
-        for (x, h, p, st) in self.near(q) {
+        let mut deepest = 0i64;
+        let mut link = None;
+        for n in self.near(q) {
+            let (x, h, p, st) = (n.x, n.h, n.p, n.st);
             if (h <= 0) | (p <= 0) | (st <= 0) | (x >= h) {
                 continue;
             }
@@ -327,29 +434,23 @@ impl ChannelTile {
             if 4 * h2 * i128::from(st) < c2 * i128::from(p) {
                 continue;
             }
-            let depth = st - (i128::from(p) * i128::from(x) * i128::from(x) / h2) as i64;
+            // The level, and the cut ground under it at `q`: min(own, datum − P + P·x²/h²).
+            let datum = n.datum(own, ground);
+            let level = datum - p + st;
+            let bed = datum - p + (i128::from(p) * i128::from(x) * i128::from(x) / h2) as i64;
+            let depth = level - own.min(bed);
             out = match out {
-                ChannelWater::Wet(d) if d >= depth => ChannelWater::Wet(d),
-                _ if depth > 0 => ChannelWater::Wet(depth),
-                ChannelWater::Wet(d) => ChannelWater::Wet(d),
+                ChannelWater::Wet(_) if deepest >= depth => out,
+                _ if depth > 0 => {
+                    deepest = depth;
+                    link = Some(n.link);
+                    ChannelWater::Wet(level)
+                }
+                ChannelWater::Wet(_) => out,
                 _ => ChannelWater::Bank,
             };
         }
-        out
-    }
-
-    /// ★ THE WATER AT `q` (sub-cell units): the deepest of the lines' water over the cut ground there (`S − P·x²/h²`, steps), or
-    /// `None` where no line's water reaches.
-    #[must_use]
-    pub fn water(&self, q: [i64; 2]) -> Option<i64> {
-        self.near(q)
-            .filter(|&(x, h, _, _)| x < h)
-            .map(|(x, h, p, s)| {
-                let h2 = i128::from(h) * i128::from(h);
-                s - (i128::from(p) * i128::from(x) * i128::from(x) / h2) as i64
-            })
-            .filter(|&w| w > 0)
-            .max()
+        (out, link, deepest)
     }
 }
 
@@ -410,27 +511,80 @@ mod tests {
                 (mid.a[1] + mid.b[1]) / 2 + units(dy_m),
             ]
         };
-        // A metre-wide column on the line: about the peak, 0.6 m (76.8 steps); 40 m aside, nought.
-        let on = tile.cut(at(0.0), units(1.0));
+        // On level ground (nought everywhere): a metre-wide column on the line is cut about the peak, 0.6 m (76.8 steps); 40 m
+        // aside, nought.
+        let level_ground = |_: [i64; 2]| Some(0i64);
+        let on = tile.cut(at(0.0), units(1.0), 0, &level_ground);
         assert!((70..=77).contains(&on), "the cut on the line: {on} steps");
-        assert_eq!(tile.cut(at(40.0), units(1.0)), 0);
+        assert_eq!(tile.cut(at(40.0), units(1.0), 0, &level_ground), 0);
         // A 64 m column over the line reads the section's area over its width: 2/3 · 6 m · 0.6 m = 2.4 m² over 64 m, 0.0375 m
         // (4.8 steps).
-        let wide = tile.cut(at(0.0), units(64.0));
+        let wide = tile.cut(at(0.0), units(64.0), 0, &level_ground);
         assert!((4..=5).contains(&wide), "the folded cut: {wide} steps");
-        // The water on the line stands its mean flow's 0.15 m (19.2 steps); 2.5 m aside it is under the cut ground
-        // (0.15 − 0.6·(2.5/3)² < 0).
-        let w = tile.water(at(0.0)).expect("water on the line");
-        assert!((18..=20).contains(&w), "the water's depth: {w} steps");
-        assert_eq!(tile.water(at(2.5)), None);
-        // The river for a column: a metre-wide column on the line is wet, 2.5 m aside on its dry bank; a 16 m column is wider than
-        // the water (2·3 m·√(0.15/0.6) = 3 m), the far form's.
+        // The water stands at the datum less the peak plus the mean flow's 0.15 m: −0.45 m (−57.6 steps), 19.2 steps over the cut
+        // ground on the line; 2.5 m aside it is under the cut ground (0.15 − 0.6·(2.5/3)² < 0): a dry bank. A 16 m column is wider
+        // than the water (2·3 m·√(0.15/0.6) = 3 m), the far form's.
+        let wet = |dy: f64, c: f64| tile.water_for(at(dy), units(c), 0, &level_ground);
+        assert!(matches!(wet(0.0, 1.0), ChannelWater::Wet(l) if (-59..=-56).contains(&l)));
+        assert_eq!(wet(2.5, 1.0), ChannelWater::Bank);
+        assert_eq!(wet(0.0, 16.0), ChannelWater::None);
+        assert_eq!(wet(40.0, 1.0), ChannelWater::None);
+        // ★ A FLOOR RISING ACROSS THE LINE (0.25 a metre north, the gully's): the datum is the lower (south) bank, 3 m aside —
+        // −0.75 m — so the water stands level at −0.75 − 0.6 + 0.15 = −1.2 m (−153.6 steps) on the line and 1 m either side;
+        // the north columns are cut deeper (into the slope), the south ones less.
+        let line_y = at(0.0)[1];
+        let rising = move |q: [i64; 2]| {
+            Some(((q[1] - line_y) as f64 * unit_m * 0.25 * STEPS_PER_M as f64) as i64)
+        };
+        // Places across the line at ONE station: along the sub-span's normal from its midpoint, so every one's foot is that
+        // midpoint. (The test's points stand at their cells' own sub-cell places, so its line runs a little askew in the chart: a
+        // step along y would also step along the river, whose datum then follows the floor's rise along its course.)
+        let (ex, ey) = ((mid.b[0] - mid.a[0]) as f64, (mid.b[1] - mid.a[1]) as f64);
+        let norm = (ex * ex + ey * ey).sqrt();
+        let across = |d_m: f64| {
+            [
+                (mid.a[0] + mid.b[0]) / 2 + (-ey / norm * d_m / unit_m).round() as i64,
+                (mid.a[1] + mid.b[1]) / 2 + (ex / norm * d_m / unit_m).round() as i64,
+            ]
+        };
+        let own = |q: [i64; 2]| rising(q).expect("held");
+        let levels: Vec<i64> = [-1.0, 0.0, 1.0]
+            .iter()
+            .map(|&d| {
+                let q = across(d);
+                match tile.water_for(q, units(1.0), own(q), &rising) {
+                    ChannelWater::Wet(l) => l,
+                    other => panic!("water {d} m aside: {other:?}"),
+                }
+            })
+            .collect();
         assert!(
-            matches!(tile.water_for(at(0.0), units(1.0)), ChannelWater::Wet(d) if (18..=20).contains(&d))
+            levels.iter().all(|l| (-170..=-137).contains(l)),
+            "the levels: {levels:?}"
         );
-        assert_eq!(tile.water_for(at(2.5), units(1.0)), ChannelWater::Bank);
-        assert_eq!(tile.water_for(at(0.0), units(16.0)), ChannelWater::None);
-        assert_eq!(tile.water_for(at(40.0), units(1.0)), ChannelWater::None);
+        // Level across its section (the old relative form tilted ~64 steps across these 2 m).
+        assert!(
+            levels.iter().max().expect("three") - levels.iter().min().expect("three") <= 1,
+            "level across its section: {levels:?}"
+        );
+        let (a, b) = (across(1.0), across(-1.0));
+        let (high_q, low_q) = if own(a) > own(b) { (a, b) } else { (b, a) };
+        let (high, low) = (
+            tile.cut(high_q, units(1.0), own(high_q), &rising),
+            tile.cut(low_q, units(1.0), own(low_q), &rising),
+        );
+        assert!(
+            high > low,
+            "the slope's side cut deeper: {high} against {low}"
+        );
+        // The cut ground under the water on both sides: the bed level across (the parabola under one datum).
+        assert!(((own(high_q) - high) - (own(low_q) - low)).abs() <= 2);
+        // A bank not held: the column's own ground is the datum (the relative form), as on level ground.
+        let none = |_: [i64; 2]| None;
+        assert_eq!(
+            tile.cut(at(0.0), units(1.0), 500, &none),
+            tile.cut(at(0.0), units(1.0), 0, &level_ground)
+        );
     }
 
     #[test]
@@ -444,7 +598,11 @@ mod tests {
         assert_eq!(ChannelTile::build(&[], &lv, key, 32, 3, 16.0), None);
         let tile = ChannelTile::build(&straight(&lv, 100, 100, 104), &lv, key, 32, 3, 16.0)
             .expect("channels");
-        assert_eq!(tile.cut([0, 0], 128), 0);
-        assert_eq!(tile.water([i64::MAX >> 8, 0]), None);
+        let level_ground = |_: [i64; 2]| Some(0i64);
+        assert_eq!(tile.cut([0, 0], 128, 0, &level_ground), 0);
+        assert_eq!(
+            tile.water_for([i64::MAX >> 8, 0], 1, 0, &level_ground),
+            ChannelWater::None
+        );
     }
 }

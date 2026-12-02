@@ -331,10 +331,19 @@ impl FineBook {
     /// ★ THE CHANNELS' CUT UNDER A COLUMN (R2, [`super::channel::ChannelTile::cut`]): the column `(i, j)` of `cell_rung` on `face`
     /// drawn at `draw_rung` — its centre in the level's sub-cell places, its width its draw rung's cell — read from its own tile's
     /// channels and those of the neighbours whose ring reaches it; in the heights' word (nought where no tile holds channels).
-    fn channel_cut(&self, face: Face, draw_rung: u8, cell_rung: u8, i: i32, j: i32) -> Gi {
+    fn channel_cut(
+        &self,
+        face: Face,
+        draw_rung: u8,
+        cell_rung: u8,
+        (i, j): (i32, i32),
+        own: Gi,
+    ) -> Gi {
         let Some(level) = self.points.filter(|_| self.carved) else {
             return Gi::ZERO;
         };
+        let own = self.steps_over_sea(own);
+        let ground = |q: [i64; 2]| self.ground_steps(face, &level, q);
         let (rung, sub) = (i32::from(self.geom.level.rung()), level.sub_bits() as i32);
         // The column's centre and its width, sub-cell units of the level's cells.
         let centre = |v: i32| {
@@ -373,7 +382,7 @@ impl FineBook {
                     ty: y as i32,
                 };
                 if let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) {
-                    cut = cut.max(ch.cut(q, width));
+                    cut = cut.max(ch.cut(q, width, own, &ground));
                 }
             }
         }
@@ -397,7 +406,62 @@ impl FineBook {
         let (q, width) = self.column_place(&level, draw_rung, cell_rung, i, j);
         let (side, s) = (self.geom.side(), level.sub_bits());
         let (cx, cy) = (q[0] >> s, q[1] >> s);
+        // The tiles whose channels list the column's cell: none (most columns), no channel and no further read.
+        let near: Vec<&super::channel::ChannelTile> = (cy.div_euclid(side) - 1
+            ..=cy.div_euclid(side) + 1)
+            .flat_map(|y| (cx.div_euclid(side) - 1..=cx.div_euclid(side) + 1).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let key = TileKey {
+                    face,
+                    tx: x as i32,
+                    ty: y as i32,
+                };
+                self.tiles.get(&key).and_then(|h| h.channels.as_deref())
+            })
+            .filter(|ch| ch.reaches(q))
+            .collect();
+        if near.is_empty() {
+            return ChannelWater::None;
+        }
+        let FineZ::Held(own) = self.z_raw(face, draw_rung, cell_rung, i, j) else {
+            return ChannelWater::None;
+        };
+        let own = self.steps_over_sea(own);
+        let ground = |q: [i64; 2]| self.ground_steps(face, &level, q);
         let mut out = ChannelWater::None;
+        for ch in near {
+            out = match (out, ch.water_for(q, width, own, &ground)) {
+                (ChannelWater::Wet(a), ChannelWater::Wet(b)) => ChannelWater::Wet(a.max(b)),
+                (_, ChannelWater::Wet(b)) => ChannelWater::Wet(b),
+                (ChannelWater::None, other) => other,
+                (kept, _) => kept,
+            };
+        }
+        out
+    }
+
+    /// ★ THE RIVER WHOSE WATER HOLDS A COLUMN (R3, ruling B346): the tile and the link (its index in that tile's list,
+    /// [`Self::rivers`]) of the deepest narrower river's water the column `(i, j)` of `cell_rung` drawn at `draw_rung` resolves, and
+    /// that water's depth over the cut ground (steps) — `None` where none does.
+    #[must_use]
+    pub fn river_link(
+        &self,
+        face: Face,
+        draw_rung: u8,
+        cell_rung: u8,
+        i: i32,
+        j: i32,
+    ) -> Option<(TileKey, u32, i64)> {
+        let level = self.points.filter(|_| self.carved)?;
+        let (q, width) = self.column_place(&level, draw_rung, cell_rung, i, j);
+        let (side, s) = (self.geom.side(), level.sub_bits());
+        let (cx, cy) = (q[0] >> s, q[1] >> s);
+        let FineZ::Held(own) = self.z_raw(face, draw_rung, cell_rung, i, j) else {
+            return None;
+        };
+        let own = self.steps_over_sea(own);
+        let ground = |q: [i64; 2]| self.ground_steps(face, &level, q);
+        let mut best: Option<(TileKey, u32, i64)> = None;
         for y in cy.div_euclid(side) - 1..=cy.div_euclid(side) + 1 {
             for x in cx.div_euclid(side) - 1..=cx.div_euclid(side) + 1 {
                 let key = TileKey {
@@ -408,15 +472,45 @@ impl FineBook {
                 let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) else {
                     continue;
                 };
-                out = match (out, ch.water_for(q, width)) {
-                    (ChannelWater::Wet(a), ChannelWater::Wet(b)) => ChannelWater::Wet(a.max(b)),
-                    (_, ChannelWater::Wet(b)) => ChannelWater::Wet(b),
-                    (ChannelWater::None, other) => other,
-                    (kept, _) => kept,
-                };
+                if !ch.reaches(q) {
+                    continue;
+                }
+                if let Some((link, depth)) = ch.wet_link(q, width, own, &ground)
+                    && best.is_none_or(|b| depth > b.2)
+                {
+                    best = Some((key, link, depth));
+                }
             }
         }
-        out
+        best
+    }
+
+    /// The points' rule the book's river lists resolve by (the body's seed at the level's rung; [`Self::set_points_seed`]).
+    #[must_use]
+    pub fn points_level(&self) -> Option<super::points::Level> {
+        self.points
+    }
+
+    /// A height (the reads' word, over the radius) as whole steps over the sea.
+    fn steps_over_sea(&self, z: Gi) -> i64 {
+        (z - self.sea).raw() >> LENGTH_BITS
+    }
+
+    /// ★ THE DRAWN GROUND AT A PLACE OF THE LEVEL'S CHART (sub-cell units), the channels uncut, steps over the sea — the finest
+    /// column holding the place ([`Self::z_raw`] at rung 0), `None` where its tiles are not held (B344: a section's banks).
+    fn ground_steps(&self, face: Face, level: &super::points::Level, q: [i64; 2]) -> Option<i64> {
+        let shift = level.sub_bits() as i32 - i32::from(self.geom.level.rung());
+        let cell = |v: i64| -> i32 {
+            if shift >= 0 {
+                (v >> shift) as i32
+            } else {
+                (v << -shift) as i32
+            }
+        };
+        match self.z_raw(face, 0, 0, cell(q[0]), cell(q[1])) {
+            FineZ::Held(z) => Some(self.steps_over_sea(z)),
+            _ => None,
+        }
     }
 
     /// A column's centre in the level's sub-cell places and its width (its draw rung's cell), sub-cell units.
@@ -501,14 +595,8 @@ impl FineBook {
             return w;
         }
         match self.channel_water(face, draw_rung, cell_rung, i, j) {
-            super::channel::ChannelWater::Wet(depth) => {
-                match self.z(face, draw_rung, cell_rung, i, j) {
-                    FineZ::Held(z) => FineWater::River {
-                        level_steps: ((z - self.sea).raw() >> LENGTH_BITS) + depth,
-                    },
-                    _ => w,
-                }
-            }
+            // ★ B344: the level across the section (its lower bank's datum less the peak plus the stage), steps over the sea.
+            super::channel::ChannelWater::Wet(level_steps) => FineWater::River { level_steps },
             super::channel::ChannelWater::Bank => FineWater::Held {
                 level: super::stitch::MISSING,
                 wet: 0,
@@ -613,6 +701,16 @@ impl FineBook {
     /// `face` (a column passes its own rung twice; a float direction passes rung 0's cell).
     #[must_use]
     pub fn z(&self, face: Face, draw_rung: u8, cell_rung: u8, i: i32, j: i32) -> FineZ {
+        match self.z_raw(face, draw_rung, cell_rung, i, j) {
+            FineZ::Held(z) if self.carved => {
+                FineZ::Held(z - self.channel_cut(face, draw_rung, cell_rung, (i, j), z))
+            }
+            other => other,
+        }
+    }
+
+    /// [`Self::z`] with no channel cut: the drawn ground the channels are cut into (their banks' datum reads it).
+    fn z_raw(&self, face: Face, draw_rung: u8, cell_rung: u8, i: i32, j: i32) -> FineZ {
         let level = self.geom.level;
         if draw_rung > level.top_rung() {
             return FineZ::Outside;
@@ -642,10 +740,7 @@ impl FineBook {
                         Gi::new(i64::from(q) * QUARTER_STEPS) << LENGTH_BITS;
                 }
             }
-            return FineZ::Held(
-                catmull_rom_16(&words, ta, tb) + self.sea
-                    - self.channel_cut(face, draw_rung, cell_rung, i, j),
-            );
+            return FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea);
         }
         for row in 0..4i64 {
             for col in 0..4i64 {
@@ -658,10 +753,7 @@ impl FineBook {
                 }
             }
         }
-        FineZ::Held(
-            catmull_rom_16(&words, ta, tb) + self.sea
-                - self.channel_cut(face, draw_rung, cell_rung, i, j),
-        )
+        FineZ::Held(catmull_rom_16(&words, ta, tb) + self.sea)
     }
 
     /// ★ A BLOCK OF THE READ (the speed work, 2026-10-23): [`Self::z`] of the columns `(i0 + a, j0 + b)` of `rung` on
@@ -742,7 +834,7 @@ impl FineBook {
                 let col = &sums[a * rows + r..a * rows + r + 4];
                 let z = catmull_rom_4(&[col[0], col[1], col[2], col[3]], &wb) + self.sea;
                 out.push(if carved {
-                    z - self.channel_cut(face, rung, rung, i0 + a as i32, j0 + b as i32)
+                    z - self.channel_cut(face, rung, rung, (i0 + a as i32, j0 + b as i32), z)
                 } else {
                     z
                 });
@@ -1074,12 +1166,16 @@ impl ZField for FineField {
     }
     /// ★ THE FINEST LEVEL'S WATER (slice W2): the 16 m book's where it serves the rung and holds the place, else the 128 m
     /// book's — the same level the ground's read takes, so the water and the ground it lies on come from one tile.
+    /// ★ A NARROWER RIVER'S OWN WATER PASSES TOO (R2, 2026-12-02): the 16 m book answers [`FineWater::River`] where its channels
+    /// resolve the column, and only that book holds the river lists — MEASURED before, the read kept the 16 m answer only when
+    /// it was `Held`, so every creek's water fell to the 128 m book's dry answer and the client's sheet drew none of them.
     fn fine_water(&self, face: Face, draw_rung: u8, cell_rung: u8, i: i32, j: i32) -> FineWater {
         if let Some(f) = self
             .finer
             .as_ref()
             .filter(|f| draw_rung <= f.level().top_rung())
-            && let held @ FineWater::Held { .. } = f.shore_water(face, draw_rung, cell_rung, i, j)
+            && let held @ (FineWater::Held { .. } | FineWater::River { .. }) =
+                f.shore_water(face, draw_rung, cell_rung, i, j)
         {
             return held;
         }
@@ -1427,6 +1523,80 @@ mod tests {
             read(&book, 3, (3 * 512 + 200) << 4, (j + 25) << 4),
             read(&plain, 3, (3 * 512 + 200) << 4, (j + 25) << 4)
         );
+    }
+
+    /// ★ A FIELD PASSES A NARROWER RIVER'S WATER FROM ITS FINER BOOK (R2, 2026-12-02): over dry tiles, the finer book holding a
+    /// 40 m river's list answers its water at 8 m columns across it, and the field reads that answer — not the coarser book's
+    /// dry one (the creeks the client never drew).
+    #[test]
+    fn a_field_passes_a_narrower_rivers_water() {
+        use crate::fine::river_list::{LENGTH_UNIT_M, ListLink, ListPoint, class_of};
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let face = Face::from_index(0).expect("a face");
+        let dry = || super::super::tile::WaterLevels {
+            heights: (0..=MEAN_LEVELS)
+                .map(|k| vec![400; (512usize >> k) * (512usize >> k)])
+                .collect(),
+            level: (0..=MEAN_LEVELS)
+                .map(|k| vec![super::super::stitch::MISSING; (512usize >> k) * (512usize >> k)])
+                .collect(),
+            wet: (0..=MEAN_LEVELS)
+                .map(|k| vec![0; (512usize >> k) * (512usize >> k)])
+                .collect(),
+        };
+        let mut coarse = FineBook::new(FineLevel::L1, &body, &lattice, -40).expect("a book");
+        coarse.set_points_seed(body.seed());
+        let mut finer = coarse.clone();
+        for ty in 3..=5 {
+            for tx in 2..=4 {
+                assert!(coarse.insert_water_from(TileKey { face, tx, ty }, 0, dry()));
+                assert!(finer.insert_water_from(TileKey { face, tx, ty }, 0, dry()));
+            }
+        }
+        let j = 4 * 512 + 200;
+        let links: Vec<ListLink> = (3 * 512 - 1..4 * 512 + 1)
+            .map(|i| ListLink {
+                from: ListPoint {
+                    face: 0,
+                    i,
+                    j,
+                    k: 0,
+                },
+                to: ListPoint {
+                    face: 0,
+                    i: i + 1,
+                    j,
+                    k: 0,
+                },
+                width: class_of(40.0, LENGTH_UNIT_M),
+                depth: class_of(1.0, LENGTH_UNIT_M),
+                thalweg_cm: 0,
+                stage: class_of(0.4, LENGTH_UNIT_M),
+                speed: 300,
+                d50: 400,
+                state: 0,
+            })
+            .collect();
+        assert!(finer.insert_rivers(TileKey { face, tx: 3, ty: 4 }, links));
+        let i = (3 * 512 + 200) << 4;
+        let rivers: Vec<(i32, FineWater)> = ((j << 4) - 16..(j << 4) + 32)
+            .map(|jj| (jj, finer.shore_water(face, 3, 3, i, jj)))
+            .filter(|(_, w)| matches!(w, FineWater::River { .. }))
+            .collect();
+        assert!(
+            !rivers.is_empty(),
+            "the finer book answers the river's water"
+        );
+        let field = FineField {
+            inner: Arc::new(test_field::OneFineRead(FineZ::Outside)),
+            book: Arc::new(coarse.clone()),
+            finer: Some(Arc::new(finer)),
+        };
+        for (jj, w) in rivers {
+            assert_eq!(field.fine_water(face, 3, 3, i, jj), w, "column {jj}");
+            assert_ne!(coarse.shore_water(face, 3, 3, i, jj), w);
+        }
     }
 
     /// ★ A BLOCK OF THE SHORE'S READ IS EVERY COLUMN'S OWN (the speed work, 2026-10-23): over tiles whose water mixes

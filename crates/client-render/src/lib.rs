@@ -614,6 +614,13 @@ const SEA_HEIGHT_SHADER_DEF: &str = "SEA_HEIGHT";
 pub(crate) const ATTRIBUTE_WIND: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderWind", 0x5741_001C, VertexFormat::Float32x3);
 const WIND_SHADER_LOCATION: u32 = 15;
+/// ★ THE RIVER UNDER EACH SEA POINT (R3, ruling B346; `vd_client::chunks::SeaSheet::river`): its flow along the point's east and
+/// north, its stationary waves' wavenumber and one on a river's own water — shader location 18, and the `RIVER_CURRENT` define
+/// that draws the rivers' stationary waves (`ladder_fade.wesl`'s `river_waves`).
+pub(crate) const ATTRIBUTE_RIVER: MeshVertexAttribute =
+    MeshVertexAttribute::new("LadderRiver", 0x5741_0024, VertexFormat::Float32x4);
+const RIVER_SHADER_LOCATION: u32 = 18;
+const RIVER_SHADER_DEF: &str = "RIVER_CURRENT";
 /// ★ THE QUARTER OF A GROUND VERTEX in its chunk's footprint (the speed work, 2026-10-22; `vd_client::chunks::vertex_quarter`):
 /// `x` the half along the face's first axis, `y` along its second (nought or one, as bytes) — shader location 16, and the
 /// `QUARTERS` define with it. The vertex stage holds the vertex at its own height while its chunk's tag says the finer
@@ -925,6 +932,14 @@ fn ground_vertex_layout(
         if layout.0.contains(ATTRIBUTE_WATER) {
             attributes.push(ATTRIBUTE_WATER.at_shader_location(WATER_SHADER_LOCATION));
             attributes.push(ATTRIBUTE_WIND.at_shader_location(WIND_SHADER_LOCATION));
+            // ★ R3 (B346): a sheet carrying its rivers' words draws their stationary waves.
+            if layout.0.contains(ATTRIBUTE_RIVER) {
+                attributes.push(ATTRIBUTE_RIVER.at_shader_location(RIVER_SHADER_LOCATION));
+                descriptor.vertex.shader_defs.push(RIVER_SHADER_DEF.into());
+                if let Some(fragment) = descriptor.fragment.as_mut() {
+                    fragment.shader_defs.push(RIVER_SHADER_DEF.into());
+                }
+            }
             descriptor.vertex.shader_defs.push(WATER_SHADER_DEF.into());
             descriptor.vertex.shader_defs.push("VERTEX_TANGENTS".into());
             if let Some(fragment) = descriptor.fragment.as_mut() {

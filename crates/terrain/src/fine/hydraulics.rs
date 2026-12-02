@@ -710,8 +710,136 @@ pub fn surface_up(down_surface_m: f64, down: Reach, up: Reach, slope: f64, g_m_s
     up.thalweg_m + normal
 }
 
+/// ★ WATER'S SURFACE TENSION, N/m (20 °C; a material's constant, NAMED): the stationary waves' capillary term (B346).
+pub const WATER_SURFACE_TENSION_N_M: f64 = 0.0728;
+/// ★ THE STATIONARY WAVES' STEEPNESS `k0·σ` (ruling B346; `rivers_sources.md` pass 6): their height has NO law (Dolcetti et al.
+/// 2016: "A clear empirical relationship that describes the dependence of σ from the flow characteristics could not be found") —
+/// the gravel flume's 0.0175 (Horoshenkov et al. 2013's 16 runs, D50 4.4 mm, read with Nichols et al. 2016; ×/÷ 1.19), a NAMED
+/// calibration; the sphere flume's 0.043 (Dolcetti & García Nava 2019) an upper reading.
+pub const STATIONARY_STEEPNESS: f64 = 0.0175;
+
+/// ★ THE SURFACE'S SPEED of a mean flow (the log law's depth average, as [`section`] reads it): `U + u*/κ`, `u* = √(g·h·S)` over the
+/// section's mean depth `h`, where the water stands at least [`LOG_LAW_LEAST_SUBMERGENCE`] D84 deep; shallower, `U` (stated).
+#[must_use]
+pub fn surface_speed_m_s(
+    mean_m_s: f64,
+    mean_depth_m: f64,
+    slope: f64,
+    d84_m: f64,
+    g_m_s2: f64,
+) -> f64 {
+    if mean_depth_m >= LOG_LAW_LEAST_SUBMERGENCE * d84_m && slope > 0.0 {
+        mean_m_s + g(g_m_s2 * mean_depth_m * slope).sqrt().to_f64() / VON_KARMAN
+    } else {
+        mean_m_s
+    }
+}
+
+/// `tanh(x)` for `x ≥ 0` under the fence (`(1 − e^{−2x})/(1 + e^{−2x})`, the recipe's exponential).
+fn tanh_fenced(x: f64) -> f64 {
+    let e = g(-2.0 * x).exp_fine().to_f64();
+    (1.0 - e) / (1.0 + e)
+}
+
+/// ★ THE STATIONARY WAVES' WAVENUMBER (ruling B346; Dolcetti, Hortobágyi, Perks, Tait & Dervilis 2022, WRR 58, eq. 8, read at
+/// source): the gravity–capillary wave that stands still on a sheared current over a bed, `k0·d = [m + (1/F²)(1 + B)/B]·tanh(k0·d)`,
+/// `B = ρg/(k²γ)`, `F = U0/√(g·d)`, the shear `m = 2(1 − α)` (`α` the mean speed over the surface's), `U0` the surface speed, `d`
+/// the depth — the smallest root (the gravity branch). `None` where none stands: under `c_min = (4gγ/ρ)^¼` (0.23 m/s on Earth: the
+/// surface's patterns are then only the turbulence's, about a depth across, Dolcetti 2016) or at a supercritical surface (`F ≥ 1`:
+/// no wave with its crest across the flow, Muraro et al. 2021 eq. 4).
+///
+/// **Example.** The mountain gully's stream, 0.33 m deep at its thalweg (0.22 m the section's mean) at 1.07 m/s over gravel, its
+/// surface ~1.4 m/s: a stationary wave ~1 m long (the research's 0.90–1.12 m).
+#[must_use]
+pub fn stationary_wavenumber(
+    depth_m: f64,
+    surface_m_s: f64,
+    shear: f64,
+    g_m_s2: f64,
+    gamma_n_m: f64,
+) -> Option<f64> {
+    if (depth_m <= 0.0) | (surface_m_s <= 0.0) | (g_m_s2 <= 0.0) {
+        return None;
+    }
+    let u2 = surface_m_s * surface_m_s;
+    if u2 >= g_m_s2 * depth_m {
+        return None;
+    }
+    // f(k) = k·d − [m + g·d/U0² + d·k²·γ/(ρ·U0²)]·tanh(k·d): negative near nought (subcritical), and positive somewhere only
+    // past c_min. The first sign change on a geometric scan, then bisection.
+    let f = |k: f64| {
+        k * depth_m
+            - (shear + g_m_s2 * depth_m / u2 + depth_m * k * k * gamma_n_m / (WATER_DENSITY * u2))
+                * tanh_fenced(k * depth_m)
+    };
+    let (mut lo, mut k) = (1.0e-3 / depth_m, 1.0e-3 / depth_m);
+    let mut hi = None;
+    for _ in 0..400 {
+        k *= 1.05;
+        if f(k) > 0.0 {
+            hi = Some(k);
+            break;
+        }
+        lo = k;
+        if k > 1.0e5 {
+            break;
+        }
+    }
+    let mut hi = hi?;
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if f(mid) > 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// ★ B346: the stationary waves by Dolcetti 2022 eq. 8 — the gully's stream (gravel, fast) carries ~1 m waves; the savanna's slow
+    /// creek and a supercritical sheet none; the deep limit within a part in a hundred of Teixeira's `λ0 = 2πd·F²/(1 + mF²)`.
+    #[test]
+    fn a_fast_stream_carries_stationary_waves_and_a_slow_creek_none() {
+        let g = 9.81;
+        let d = 2.0 / 3.0 * 0.33;
+        // (0.22 m over a D84 of 94 mm is under four grains: the log law does not hold, the surface the mean; over finer gravel
+        // it runs faster.)
+        let u0 = surface_speed_m_s(1.07, d, 0.02, 2.35 * 0.04, g);
+        assert!((u0 - 1.07).abs() < 1.0e-12);
+        assert!(surface_speed_m_s(1.07, d, 0.02, 2.35 * 0.015, g) > 1.2);
+        let m = 2.0 * (1.0 - 1.07 / u0);
+        let k = stationary_wavenumber(d, u0, m, g, WATER_SURFACE_TENSION_N_M).expect("waves");
+        let lambda = std::f64::consts::TAU / k;
+        assert!(
+            (0.6..=1.4).contains(&lambda),
+            "the gully's wavelength {lambda} m"
+        );
+        // The savanna's creek: 0.2 m/s under c_min (0.23 m/s).
+        assert_eq!(
+            stationary_wavenumber(0.13, 0.2, 0.0, g, WATER_SURFACE_TENSION_N_M),
+            None
+        );
+        // Supercritical: none.
+        assert_eq!(
+            stationary_wavenumber(0.05, 1.0, 0.0, g, WATER_SURFACE_TENSION_N_M),
+            None
+        );
+        // Deep and gravity-led (no capillarity): λ0 = 2πd·F²/(1 + mF²), Teixeira 2019 (the paper's eq. 9).
+        let (dd, uu, mm) = (2.0, 2.0, 0.34);
+        let kk = stationary_wavenumber(dd, uu, mm, g, 0.0).expect("deep waves");
+        let f2 = uu * uu / (g * dd);
+        let want = std::f64::consts::TAU * dd * f2 / (1.0 + mm * f2);
+        assert!(
+            (std::f64::consts::TAU / kk / want - 1.0).abs() < 0.01,
+            "{} against {want}",
+            std::f64::consts::TAU / kk
+        );
+    }
+
     use super::*;
 
     const EARTH: f64 = 9.807;

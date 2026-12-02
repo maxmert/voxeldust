@@ -2480,6 +2480,10 @@ struct FadeVertex {
     // ★ THE WIND OVER THE POINT (slice S3): a vector in the planet's frame along the sea's plane, m/s.
     @if(WATER_SURFACE)
     @location(15) wind: vec3<f32>,
+    // ★ THE RIVER UNDER THE POINT (R3, ruling B346): its flow along the point's east and north, its stationary waves'
+    // wavenumber (rad/m) and one on a river's own water.
+    @if(RIVER_CURRENT)
+    @location(18) river: vec4<f32>,
 }
 
 // ★ THE WATER'S OWN OPTICS (ruling B109's law; ruling B332's water), at the sRGB primaries' dominant wavelengths 612, 549 and
@@ -2967,13 +2971,111 @@ fn eye_row() -> vec4<f32> {
     return select(vec4<f32>(0.0), row, at != 0u && row.w > 0.5);
 }
 
+// ★ THE RIVERS' STATIONARY WAVES (R3, ruling B346; `vd_client::waves::RIVER_ROWS`, `vd_terrain::fine::hydraulics`): on a
+// river's own water (`river`: its flow along the point's east and north, its wavenumber k0 and one, interpolated across the
+// sheet's triangles — the bank's points carry nought, so the waves fade to the bank), the waves that stand still on its current
+// over its bed (Dolcetti et al. 2022 eq. 8, k0 from the CPU), in the directions about upstream by Dolcetti & García Nava 2019's
+// spread exp{b[cos(θ − π) − 1]}, their RMS height the named gravel steepness over k0 (no law gives it). Each direction of the
+// block's (fixed on the planet, the eye's offset along it in periods) carries the two harmonics of the period about k0 over its
+// part in the plane, their weights' squares summing to one (the variance kept, no step along a river); the pixel shows each by
+// the footprint's filter, the rest is its glint's variance. Returns the slopes' gradient (render space) and that variance.
+fn river_waves(p: vec3<f32>, river: vec4<f32>, foot: f32) -> vec4<f32> {
+    let presence = river.w;
+    if presence < 0.01 || river.z <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let k0 = river.z / presence;
+    let base = 2u * table.clock.w + 3u;
+    let head = table.rows[base];
+    if head.x < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let bands = u32(head.z);
+    let samples = u32(head.w);
+    let lists = base + 1u + 2u * bands;
+    let weights = lists + bands * WAVE_DIRECTIONS;
+    let profiles = weights + 2u * bands * WAVE_DIRECTIONS / WAVE_WALK;
+    // After the waves' motion rows (its header and each band's two profiles).
+    let at = profiles + bands * samples / 2u + 1u + bands * samples;
+    let rhead = table.rows[at];
+    let period = rhead.x;
+    let count = u32(rhead.y);
+    if period <= 0.0 || count == 0u {
+        return vec4<f32>(0.0);
+    }
+    let spread = rhead.z;
+    let r = normalize(p - table.centre.xyz);
+    let east = normalize(cross(table.pole.xyz, r));
+    let north = cross(r, east);
+    let along = river.xy / presence;
+    let downstream = normalize(east * along.x + north * along.y);
+    var total = 0.0;
+    for (var j = 0u; j < count; j++) {
+        let d = table.rows[at + 1u + 2u * j].xyz;
+        let t = d - dot(d, r) * r;
+        let len = length(t);
+        if len < 0.5 {
+            continue;
+        }
+        total += exp(spread * (dot(t / len, -downstream) - 1.0));
+    }
+    if total <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let tau = 6.2831853;
+    let sigma = rhead.w / k0;
+    var grad = vec3<f32>(0.0);
+    var hidden = 0.0;
+    for (var j = 0u; j < count; j++) {
+        let row = table.rows[at + 1u + 2u * j];
+        let d = row.xyz;
+        let t = d - dot(d, r) * r;
+        let len = length(t);
+        if len < 0.5 {
+            continue;
+        }
+        let w = exp(spread * (dot(t / len, -downstream) - 1.0)) / total;
+        if w < 1.0e-3 {
+            continue;
+        }
+        let a = sigma * sqrt(2.0 * w) * presence;
+        let psi = table.rows[at + 2u + 2u * j].x;
+        let nf = k0 * period / (tau * len);
+        let n0 = floor(nf);
+        let part = nf - n0;
+        let s = dot(d, p);
+        for (var h = 0u; h < 2u; h++) {
+            let n = n0 + f32(h);
+            if n < 1.0 {
+                continue;
+            }
+            let amp = a * select(sqrt(1.0 - part), sqrt(part), h == 1u);
+            let kn = tau * n / period;
+            let kappa = kn * len;
+            let phase = kn * s + tau * fract(n * row.w) + psi;
+            let keep = exp(-(kappa * foot) * (kappa * foot) / 24.0);
+            grad += -amp * kn * sin(phase) * keep * t;
+            hidden += 0.5 * amp * amp * kappa * kappa * (1.0 - keep * keep);
+        }
+    }
+    return vec4<f32>(grad, hidden);
+}
+
+// ★ THE WIND UNDER THE EYE (ruling B344; `vd_client::substance::ladder_wind_row`, the ladder head's second row): its vector in
+// this frame's render space (m/s); nought where the row is not written.
+fn eye_wind() -> vec3<f32> {
+    let at = u32(max(table.pole.w, 0.0));
+    let row = table.rows[at + 1u];
+    return select(vec3<f32>(0.0), row.xyz, at != 0u && row.w > 0.5);
+}
+
 // ★ A NARROWER RIVER'S TINT (slice V4, ruling B331; `vd_client::narrow_river`): the share `s` of the place its water covers
 // (its width over the finest level's cell), and the water there by the sea's own law (the water's colour above): its bed — the
 // ground's paint beneath, wet through by Lekner & Dorf's law ([`wet_albedo`]; the sea sand's own interim: Zhang & Voss 2006 put
 // a submerged sand between its wet and dry albedo, the wet one the lower bound) — seen through its depth, the irradiance reflectance `R = R∞ (1 − e^(−2KH)) + A e^(−2KH)` (Maritorena,
 // Morel & Gentili 1994) along the sun's ray bent into the water, passed up through the surface (Austin's factor). The depth is
 // Leopold & Maddock's mean depth at the width `s` states, `H = H₁ s^0.8` (the river's `d ∝ Q^0.4`, `w ∝ Q^0.5`; `H₁` the depth
-// at a full share, the eye's row). The light the surface reflects is the water's coat ([`river_coat_roughness`]).
+// at a full share, the eye's row). The light the surface reflects is the water's coat ([`sea_waves`], ruling B344).
 fn river_paint(floor: vec3<f32>, share: f32, radial: vec3<f32>) -> vec3<f32> {
     let depth = eye_row().z * pow(max(share, 0.0), 0.8);
     let sun = table.rows[2u * table.clock.w + 2u];
@@ -2984,13 +3086,6 @@ fn river_paint(floor: vec3<f32>, share: f32, radial: vec3<f32>) -> vec3<f32> {
     return mix(floor, WATER_UP * mix(deep, wet_albedo(floor), through), share);
 }
 
-// ★ THE WATER'S COAT OVER A NARROWER RIVER (slice V4; `vendor/bevy_pbr`'s water coat): the river's surface reflects the sun and
-// the sky as the sea's does where no wave is drawn — Cox & Munk's (1954) clean surface, `σ² = 0.003 + 5.12·10⁻³ U`, GGX's `α`
-// the RMS slope `√σ²` and the engine's perceptual roughness `√α`, at the wind under the eye (the waves' spread is read there
-// too); its normal the water's level surface (the radial), its strength the river's share.
-fn river_coat_roughness() -> f32 {
-    return sqrt(sqrt(COX_MUNK_FLOOR + COX_MUNK_RATE * max(eye_row().y, 0.0)));
-}
 
 // ★ THE SHADE AND THE PAINT FROM A PIECE'S DETAIL MAP (ruling B124) at a fragment: both levels sampled at the fragment's
 // place — the fine level's texel of the finer rung's column `a' = 2u + ½` is `a' + 2` (`vd_client::detail::FINE_FIRST`),
@@ -3011,7 +3106,7 @@ struct DetailShade {
     // ★ The crowns' cover, its broad-leaf share, its species group's code (T2a; the canopy term's input) and the stand's trunk
     // space over its crowns' depth (B302).
     canopy: vec4<f32>,
-    // ★ The narrower river's share of the pixel (slice V4): its water coat's strength ([`river_coat_roughness`]).
+    // ★ The narrower river's share of the pixel (slice V4): its water coat's strength ([`sea_waves`], ruling B344).
     river: f32,
 }
 
@@ -3705,6 +3800,14 @@ struct GroundOutput {
     @location(8) color: vec4<f32>,
     @if(PREPASS_PIPELINE && VISIBILITY_RANGE_DITHER)
     @location(9) @interpolate(flat) visibility_range_dither: i32,
+    // ★ THE RIVER UNDER THE POINT (R3, ruling B346), handed to the fragment stage beside the engine's own.
+    @if(RIVER_CURRENT && !PREPASS_PIPELINE)
+    @location(8) river: vec4<f32>,
+}
+
+// ★ THE RIVER'S WORD AS THE FRAGMENT STAGE TAKES IT (R3): the vertex stage's location 8 on a sheet that carries its rivers.
+struct RiverIn {
+    @location(8) river: vec4<f32>,
 }
 
 // The engine's output with the far edge: the clip distance is the band's far edge less the vertex's distance from the
@@ -3952,7 +4055,10 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     out.previous_world_position = vec4<f32>(out.previous_world_position.xyz - step_turn(out.world_normal * give), 1.0);
     @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex.instance_index;
-    return ground_output(out);
+    var handed = ground_output(out);
+    @if(RIVER_CURRENT && !PREPASS_PIPELINE)
+    handed.river = vertex.river;
+    return handed;
 }
 
 // ★ THE SURFACE FROM BELOW (ruling B331's V3c; `docs/investigation/2026-12-01/water_volume_slices.md` §6): a water fragment
@@ -4132,14 +4238,30 @@ fn water_from_below(p: vec3<f32>, wave_n: vec3<f32>, variance: f32) -> vec4<f32>
 // (`ground_output`), on the morphed vertices' distances interpolated across each triangle: a chord's sagitta nearer
 // than the sphere, a fraction of a pixel at a rung's far edge, where its cells are a pixel or two — harmless, because
 // the coarser rung is never cut on its near side and stands there.
+// ★ THE FRAGMENT'S ENTRIES (R3, ruling B346): a sheet carrying its rivers' words takes the river's word beside the engine's
+// output; every other piece reads none. One body for both.
+@if(RIVER_CURRENT && !PREPASS_PIPELINE)
+@fragment
+fn fragment(in: VertexOutput, r: RiverIn, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    return fragment_with(in, is_front, r.river);
+}
+
+@if(!RIVER_CURRENT || PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    return fragment_with(in, is_front, vec4<f32>(0.0));
+}
+
+fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> FragmentOutput {
     // The pixel's footprint on the sea, metres (before any discard: a derivative wants every pixel of its quad).
     @if(WATER_SURFACE)
     let water_foot = max(length(dpdx(in.world_position.xyz)), length(dpdy(in.world_position.xyz)));
     // The cost bench's derivatives (taken here, where every pixel of the quad still runs).
     let bench_dp = dpdx(in.world_position.xyz);
     let bench_dq = dpdy(in.world_position.xyz);
+    // The pixel's footprint on the ground, metres (a narrower river's waves' filter, B344).
+    @if(DETAIL_MAP)
+    let ground_foot = max(length(bench_dp), length(bench_dq));
     // ★ THE DETAIL MAP SHADES AND PAINTS (ruling B124); the geometric normal stays the mesh's, for the shadow's bias. Shaded
     // BEFORE the engine's surface words are made, so the textured ground's work does not hold them all in registers (a
     // tile-based GPU runs fewer pixels at once the more each holds).
@@ -4162,14 +4284,25 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // it here, the one geometry pass through the G-buffer's patched byte (`vendor/bevy_pbr`, PATCH.md).
     @if(DETAIL_MAP)
     pbr_input.directional_shadow_factor = pbr_input.directional_shadow_factor * detail.lit;
-    // ★ A NARROWER RIVER'S WATER COAT (slice V4, [`river_coat_roughness`]): over the river's share of the pixel the water's own
+    // ★ A NARROWER RIVER'S WATER COAT (slice V4, [`sea_waves`], ruling B344): over the river's share of the pixel the water's own
     // surface reflects (its normal level, its roughness the clean surface's at the wind), and the ground's own reflection
     // keeps the rest of the pixel (its normal reflectance by `1 − s`).
+    // ★ ITS WAVES (ruling B344): the surface the sea's spectrum draws under the eye's wind over the river's own depth, by the
+    // pixel's own filter — the waves and the glint the top draws on a wider river ([`sea_waves`]: its normal, and GGX's α the
+    // rest's RMS slope), so a river keeps one look as it narrows past the column; Cox & Munk's clean surface where no wave is
+    // drawn (no foam: the ground carries no `SEA_FOAM`). MEASURED before (2026-12-02): the coat's normal the level radial, a
+    // 9 m stream from 71 m drew as a flat grey band beside the 30 m river's ripples and glint.
     @if(DETAIL_MAP)
     if detail.river > 0.0 {
+        let river_sea = sea_waves(
+            in.world_position.xyz,
+            eye_wind(),
+            eye_row().z * pow(detail.river, 0.8),
+            ground_foot,
+        );
         pbr_input.material.clearcoat = detail.river;
-        pbr_input.material.clearcoat_perceptual_roughness = river_coat_roughness();
-        pbr_input.clearcoat_N = normalize(in.world_position.xyz - table.centre.xyz);
+        pbr_input.material.clearcoat_perceptual_roughness = sqrt(sqrt(river_sea.variance));
+        pbr_input.clearcoat_N = river_sea.normal;
         pbr_input.material.reflectance = pbr_input.material.reflectance * sqrt(1.0 - detail.river);
     }
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS
@@ -4178,10 +4311,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let level = in.world_position.xyz - normalize(in.world_position.xyz - table.centre.xyz) * in.world_tangent.w;
     @if(WATER_SURFACE)
     let sea = sea_waves(level, in.world_tangent.xyz, in.color.a, water_foot);
+    // ★ THE RIVER'S STATIONARY WAVES (R3, ruling B346; [`river_waves`]): on a narrower river's own water its current's waves'
+    // slopes join the wind's, and what the pixel cannot show joins the glint's variance.
     @if(WATER_SURFACE)
-    pbr_input.N = sea.normal;
+    let current = river_waves(level, river, water_foot);
     @if(WATER_SURFACE)
-    pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.variance));
+    pbr_input.N = normalize(sea.normal - current.xyz);
+    @if(WATER_SURFACE)
+    pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.variance + current.w));
     // ★ THE WHITECAPS (slice S4, ruling B128): the pixel's share covered by fresh foam diffuses the light at the foam's own
     // reflectance and scatters it at every angle (the foam's surface the roughest), over the water's own colour.
     @if(WATER_SURFACE)

@@ -135,9 +135,11 @@ pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
         vd_terrain::fine::refine::HILLSLOPE_GAME => word,
         bits => vd_seed::digest::fnv1a_u64(word, 0x000B_2530_C4EE_0000_u64 | u64::from(bits)),
     };
+    // ★ The rivers' bench re-keyed when its tiles' records took their river list (B343; 2026-12-02 MEASURED: the savanna's law
+    // tiles, solved before the list, were read back list-less under the old word — no creek drawn there).
     match rivers_bench() {
         0 => word,
-        bits => vd_seed::digest::fnv1a_u64(word, 0x000B_3410_A1E5_0000_u64 | u64::from(bits)),
+        bits => vd_seed::digest::fnv1a_u64(word, 0x000B_3431_A1E5_0000_u64 | u64::from(bits)),
     }
 }
 

@@ -125,8 +125,9 @@ pub fn forest_floor_on() -> bool {
 // Where the world holds its rock record (S2, generator 30) the record draws each pixel's own rock (S4a); the bed table and
 // the shader's bed path, unreached since B247, are retired (S4d, 2026-11-23).
 
-/// ★ THE LADDER HEAD's rows in a realm's band table (`vd_client_render`'s, after the wave block): one.
-pub const LADDER_HEAD_ROWS: usize = 1;
+/// ★ THE LADDER HEAD's rows in a realm's band table (`vd_client_render`'s, after the wave block): the eye's row
+/// ([`ladder_head_row`]) and the wind under the eye ([`ladder_wind_row`], ruling B344).
+pub const LADDER_HEAD_ROWS: usize = 2;
 
 /// ★ THE LADDER HEAD (S4a; S4d kept it when the bed table it rode in retired) — THE EYE'S ROW: the band table's row the shader
 /// reads each pixel's height over the LADDER RADIUS from (`ladder_fade.wesl`'s `pixel_over_ladder`: the rock record's contacts
@@ -148,6 +149,19 @@ pub fn ladder_head_row(
         (eye_r_m - ladder_r_m) as f32,
         wind_m_s as f32,
         river_depth_m as f32,
+        1.0,
+    ]
+}
+
+/// ★ THE WIND UNDER THE EYE (ruling B344; the ladder head's second row): its vector in this frame's render space (m/s, along the
+/// sea's plane: `crate::chunks::sea_wind_at`'s), and a one that says the row is written — the narrower rivers' surface reads
+/// the waves the sea's spectrum draws under it (`ladder_fade.wesl`'s `sea_waves`), as the top draws a wider river's.
+#[must_use]
+pub fn ladder_wind_row(wind_render: [f64; 3]) -> [f32; 4] {
+    [
+        wind_render[0] as f32,
+        wind_render[1] as f32,
+        wind_render[2] as f32,
         1.0,
     ]
 }
@@ -1638,7 +1652,8 @@ mod tests {
             ladder_head_row(6_347_900.0, 6_347_000.0, 4.5, 1.25),
             [900.0, 4.5, 1.25, 1.0]
         );
-        assert_eq!(LADDER_HEAD_ROWS, 1);
+        assert_eq!(LADDER_HEAD_ROWS, 2);
+        assert_eq!(ladder_wind_row([3.0, -4.0, 0.5]), [3.0, -4.0, 0.5, 1.0]);
     }
 
     /// ★ THE SECOND KIND (ruling B217): the next strongest and the strongest's share of the two; one kind answers itself and

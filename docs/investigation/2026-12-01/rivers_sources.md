@@ -669,3 +669,145 @@ take τc = 8 Pa (sand–clay banks).
 - The Trinity numbers are from conference abstracts. The ESPL paper's own numbers were not read; it is paywalled.
 - The sign of Bresse's printed form needs checking before it is coded.
 - Dong 2019 is a regression; the C_f in Dunne & Jerolmack is a Chézy number, not Parker's C_f.
+
+---
+
+## Pass 6 — R3: a river's free surface from its hydraulics (research pass 6, 2026-12-02)
+
+Tags: **[V]** read at source (the PDF's own text); **[S]** abstract or citing paper only; **[M]** standard result, not re-read; **[I]** my own computation or inference.
+Scratch: the extracted texts are in `scratchpad/txt/`, and the computations are in `scratchpad/scripts/lab_fits.py` and `rivers.py` (absolute: `/private/tmp/claude-501/-Users-maxim-Projects-my-voxeldust/71a9bcde-3db1-4ec9-ad52-99e13678e9e1/scratchpad/`).
+
+### 0. Bottom line
+- **The pattern has a law.** Its scale and motion follow linear gravity-capillary wave theory on a sheared current, with g and γ explicit. This was checked in flumes and in two gravel rivers. When the surface speed U0 exceeds c_min = (4gγ/ρ)^¼ (0.231 m/s on Earth), **stationary waves** dominate. These waves are fixed to the bed, at wavenumber k0. Below c_min, only non-dispersive patterns remain; they are carried at about U0 and are about one depth across.
+- **The amplitude σ has no law.** The authors say so verbatim (Dolcetti 2016). The usable form is a **named flume calibration**: the steepness k0σ. In the gravel flume it is 0.0175, scattering by a factor of 1.19 either way. In the sphere flume it is 0.043, scattering by 1.38. The two beds differ by a factor of 2.5.
+- **Taylor's frozen turbulence does not hold at the surface.** Only the turbulence-forced part (and foam) moves with the current. A flow map applied to the whole pattern would be physically wrong.
+- The savanna creek (a) and the plain channel (c) are below c_min. Their surface is flat to within about 0.1 mm, so the wind's ripples (today's rule) are their surface. The gully (b) and the savanna river (d) carry stationary waves. Their wavelengths are about 0.9–1.1 m for (b) and 0.2–0.9 m for (d).
+
+### 1. Sources
+
+**Dolcetti, Hortobágyi, Perks, Tait & Dervilis 2022**, WRR 58, e2022WR032829 (CC-BY) **[V]**. I checked eq. 8's layout algebraically from eq. 6 at ω = 0, θ = π, because the PDF text is garbled there.
+- (3) the advected patterns: ω ≈ Ω_A = **k·U0**.
+- (4) the intrinsic frequency: Ω_i = √(gk·(1+B)/B·tanh kd), where **B = ρg/(k²γ)**.
+- (5) the linear shear profile: U(z) = (m z/d + q)U0, with q = 1 − m. Its depth mean is (1 − m/2)U0, so **m = 2(1 − α)**.
+- (6) the waves on the sheared current: **ω = [1−β]Ω_A ± √([βΩ_A]² + Ω_i²)**.
+- (7) **β = (m/2)·tanh(kd)/(kd)**.
+- (8) the stationary wave: **k0 d = [m + (1/F²)(1+B)/B]·tanh(k0 d)**, with F = U0/√(gd).
+- (9) the deep limit (Teixeira 2019): **λ0/d = 2πF²/(1 + mF²)**.
+- Field data: the River Sheaf (9.25 m wide, S ≈ 0.011, coarse gravel, 0.29–5.14 m³/s, width/depth 19–132) and the River Calder (5 m wide, S ≈ 0.013, width/depth 7–26). The observed wavelength matched λ0 ("a characteristic wavelength λ0 that matched the theoretical wavelength of stationary waves"). The paper used α = 0.83, i.e. m = 0.34.
+
+**Dolcetti, Horoshenkov, Krynkin & Tait 2016**, Phys. Fluids 28, 105105 **[V]**.
+- (9) Lighthill's form: **k0·I₋½₋ₙ(k0H)/I½₋ₙ(k0H) = (g + γk0²/ρ)/U0²**, for the power profile U = U0(z/H)ⁿ.
+- (8) **c_s = √(g/k + γk/ρ)**, whose minimum is c_min ≈ 0.23 m/s.
+- The flume: 25.4 mm spheres; H 40–101 mm, S 0.001–0.006, U0 0.19–0.60 m/s, F 0.30–0.68, Re 8×10³–5.9×10⁴, H/d 1.6–4.0, σ 0.05–2.03 mm.
+- Verbatim: "A clear empirical relationship that describes the dependence of σ from the flow characteristics could not be found."
+- With U0 above c_min, the correlation oscillates with a period of about 2π/k0. The frequency spectra decay roughly like ω̂⁻⁵ (ω̂ = ω/k0U0). The decay is slower at higher F, i.e. a rougher surface.
+- ⚠ σ is each probe's variance in time, with the trend removed per 10 s segment. A pattern that does not change in time is therefore excluded from σ.
+
+**Dolcetti & García Nava 2019a**, JHR 57(2):211–226, the accepted manuscript **[V]**. Same flume.
+- (11) the spread of directions: **exp{b[cos(θ−π)−1]}**, with b = 1.0–1.9 (mean 1.4, ±20 %).
+- (17) **G0 = c0(k0)/U0 = [I₋½₋ₙ(k0d)/I½₋ₙ(k0d)·tanh k0d]^½**.
+- (18) the radial waves at |k0|: **Ω(k0,θ) = k0[U0G0cosθ + c0(k0)]**. This is 0 at θ = π (against the flow).
+- (19) the waves along the flow: Ω ≈ kₓU0 + kc0(k).
+- (20) the non-dispersive patterns: **Ω0 = kₓU0**.
+- Table 1: **k0σ = 0.030–0.081**.
+
+**Horoshenkov, Nichols, Tait & Maximov 2013**, JGR-ES 118:1864–1876 (CC-BY) **[V]**.
+- The flume: gravel with D50 4.4 mm; 16 runs; S 0.001–0.004, D 40–100 mm, D/ks 1.51–8.46, σ 0.11–0.97 mm.
+- (4) **W(ρ) = exp(−ρ²/σw²)·cos(2πρ/L0)**, with L0 0.07–0.30 m.
+- σ "depends almost linearly with the depth-averaged velocity and flow depth". No equation was fitted.
+- ⚠ Nichols 2016 lists different velocities for the same runs: 0.26–0.74 m/s against 0.17–0.57 m/s. This is unresolved.
+
+**Nichols, Tait, Horoshenkov & Shepherd 2016**, JHR 54(5):516–526 **[V]**.
+- (8)/(9) the oscillon: **f ≈ (1/2π)√(g/((1.5N+1)σ))**, with **N ≈ 28 fitted**.
+- f0 = Us/L0.
+- The bursting period: **f_B = Us/(D·N_B)**, with N_B 2.25 (1.5–3.0; Nezu & Nakagawa).
+- Data: D/D50 9–23, F 0.31–0.75, Re 1.7–6.7×10⁴.
+- [I] My test on the sphere flume, putting L0 = λ0 into eq. 9: the measured σ is 1.5–3.8 times the prediction. N = 28 does not carry over to that bed.
+
+**Muraro, Dolcetti, Nichols, Tait & Horoshenkov 2021**, JHR 59(1):1–20 (CC-BY), a review **[V]**.
+- (1) Brocchini & Peregrine's numbers: **F_BP = q/(2gL)^½, We_BP = ρq²L/(2T)**. Their thresholds 0.155 and 0.5 correspond to bulk **F = 2.92** and **ρU²D/T = 177.8**, with q = 0.075U and L = D.
+- (4) the stationary wave: c_i(k) = −U0cosθ. It exists only when U0 > 0.23 m/s. The wave with its crest across the flow needs **c_min < U0 < √(gD)**.
+- (14) a feature followed at the surface speed: **η(x=U0t,t) = A cos[k0U0(t−t0)]**.
+- Taylor's hypothesis fails at the surface (Savelsberg 2006).
+- "no clear relation between the standard deviation of the surface depth and the Froude number". Higher F gives a rougher surface. Region 3 (most rivers) is "almost unchartered" by laboratory data.
+- Boils of the first kind form behind bedforms.
+
+**Berhanu & Falcon 2026**, arXiv:2605.13654, a preprint **[V]**. A jet-stirred tank with **no mean flow**; σU 0.65–11 cm/s, L ≈ 8 cm.
+- (1) **ση ≈ K·σU**, with K = 0.02 s.
+- (2) **ω = √(gk + γk³/ρ) ± kσU**.
+- (3) Sη(k) ∝ k^−2.5 for λ of 1–10 cm.
+- (8) the passive hydrostatic response η ≈ p/(ρg), with the transfer function k²S_P/ρ²|ω² − gk − γk³/ρ + 2iωδ|².
+
+**Yokojima & Nakayama 2002**, JSCE 712:57–72 **[S, abstract]**. A DNS at Re_τ 180 and subcritical F: the "amplitude of the free-surface fluctuation increases as the square of the Froude number".
+
+**Kennedy 1960**, Caltech PhD thesis **[S]**. Stationary waves have **λ = 2πV²/g** and break at a height of **0.142λ**.
+
+The linear bed-forcing amplitude **a/b = 1/[cosh kh − (g/kU²)·sinh kh]**, which resonates at the stationary condition (the basis of Kennedy 1963), is **[M]**.
+
+**Second-hand or unreachable:**
+- Savelsberg & van de Water 2009, JFM 619 **[S]**: the gradient spectrum goes as k⁻⁶. Berhanu calls it the elevation exponent; the two disagree.
+- Smolentsev & Miraghaie 2005 **[S]**: supercritical flow; σ rises with F; cells move a few percent faster than U.
+- Noss et al. 2020, JHR 58(3):471 **[S]**: roughness is linear in u* in flume and stream. No equation was reachable (paywall or captcha).
+- Legleiter et al. 2017, JGR-ES 122:1715 **[S]**: Horoshenkov's model scaled up to a river was "too wide and smooth" and underestimated the slopes.
+
+**Renderers (Q4):**
+- Vlachos 2010 [V, earlier pass]: a technique, with no code.
+- *Waterways* (Godot 3, **MIT**; Godot-4 .NET port, MIT) [S]: bakes flow and foam maps from the river's curve.
+- Proland's river plugin (Yu et al. 2009) [S]: dual GPLv3/commercial, so it is outside B106's MIT/Apache rule.
+- Crest: MIT [S, earlier pass].
+
+All of these give only the advection along the current.
+
+### 2. The four rivers (Earth: g 9.81, γ 0.0728 N/m, ρ 998) [I]
+
+The settings behind the numbers:
+- α (the surface speed over the mean) is 0.80–0.90 for sand and silt.
+- For the gully, α comes from the log law on Ferguson's VPE, with D84 = 2·D50. This gives U/u* 5.1–7.3, u* 0.15–0.21 m/s, an implied S 0.007–0.015 and α 0.68–0.75. I also used the reading α = 0.85.
+- For sand, U/u* is 10–20; for the savanna river it is 15.
+
+| | (a) creek | (b) gully | (c) plain | (d) savanna river |
+|---|---|---|---|---|
+| H; U | 0.20 m; 0.17 m/s | 0.33; 1.07 | 0.03–0.06; 0.05–0.10 | 1.5; 0.5–1.0 |
+| Bulk F; U0 (m/s) | 0.12; 0.19–0.21 | 0.60; 1.26–1.58 | 0.09–0.13; 0.06–0.12 | 0.13–0.26; 0.56–1.18 |
+| U0 vs c_min 0.231 | below | above | below | above |
+| Brocchini–Peregrine region | 0 (We 79) | 3 (We 5 180) | 0 (We 1–8; Re_BP 110–450, at the viscous line) | 3 (We 5 100–20 600) |
+| λ0 = 2π/k0, eq. 8 | none | **0.90–1.12 m** (k0H 1.9–2.3; irrotational 1.06–2.13 m) | none | **0.20–0.22 m** (U 0.5) to **0.78–0.86 m** (U 1.0) |
+| σ: steepness 0.0175 (0.043) | — | 2.5–3.1 mm (6.2–7.7) | — | 0.5–0.6 mm (1.3–1.5) to 2.2–2.4 mm (5.3–5.9) |
+| σ: 2.9·u*²/g, gravel flume | 0.02–0.09 mm | 6.3–12.9 mm | ≤ 0.03 mm | 0.33–1.3 mm |
+| Slope rms of the k0 band | — | 0.0175–0.043 (1.0–2.5°) | — | same |
+| Motion | advected patterns ~H across, at U0 | stationary waves; radial waves at wavenumber k0 at 8 rad/s (θ = 90°) and 15–16 rad/s (θ = 0); a floating particle sees U0/λ0 ≈ 1.4 Hz; boils every 0.3–0.8 s | mirror-flat | stationary waves; boils every 2–8 s (N_B·H/U0), ~H across |
+| Breaking bound (height ≤ 0.142λ) | — | σ ≤ 45–56 mm | — | σ ≤ 10–43 mm |
+| Inside the data? | U0 like Dolcetti's run 1 (0.19 m/s, σ 0.05 mm), but 5× deeper and on sand | F and H/D84 (2.75–5.5) inside; H 3× deeper; **Re 3.5×10⁵ outside** (lab ≤ 6.7×10⁴); region 3 uncharted | **outside** (Re 1.5–6×10³; very shallow) | **far outside**: H/D50 3 000–5 000, F under the lab's 0.3, Re ~10⁶; only λ0 has field support (gravel) |
+
+### 3. Recommendation
+
+1. **THE PATTERN'S SCALE (law):** k0 by Dolcetti 2022 eq. 8. It uses m = 2(1 − α) from the game's own α, and B from the body's liquid γ and ρ, with g explicit.
+   - Stationary waves need c_min(g) = (4gγ/ρ)^¼ < U0.
+   - The wave with its crest across the flow needs F0 < 1.
+   - On another body: c_min ∝ g^¼ and λ0 ∝ U0²/g.
+2. **THE MOTION (law), three families:**
+   - (i) The stationary waves, θ = π: **ω = 0**. Their phase is fixed to the bed and is never advected.
+   - (ii) The radial waves at |k| = k0, spread by exp{b[cos(θ−π)−1]} with **b = 1.4** (Dolcetti & García Nava's flume, a named calibration). Their frequencies follow eq. 18.
+   - (iii) The turbulence-forced patterns, **ω = k·U0**, about H across. Only these, and the foam, move with the current.
+   - Below c_min, only family (iii) exists.
+
+   Each family maps onto `sea_waves`' bands and its pixel filter exp(−(k·foot)²/12). The direction set follows the local current, as the eye's wind does today.
+3. **THE AMPLITUDE (a named calibration, not a law):** σ = s/k0, so the slope variance of the k0 band is s².
+   - **s = 0.0175**: the gravel flume of Horoshenkov 2013 and Nichols 2016 (natural gravel, D/D50 9–23, F 0.31–0.75).
+   - 0.043 (the sphere bed) is an upper reading.
+   - I prefer the steepness to 2.9·u*²/g for three reasons: it scatters less within each bed, it is tied to the pattern itself, and it stays under the 0.142λ breaking bound.
+   - Below c_min, σ is too small to see (≤ 0.1 mm). The wind's ripples (today's rule) draw the surface there.
+4. **THE GLINT:** use the drawn k0 band plus its hidden variance, then today's unresolved wind variance (Cox & Munk). The turbulence's own short-wave tail in rivers has no law, so register it.
+   - Do not import the tank's k^−2.5 spectrum. [I] By my estimate it would give a slope rms up to about 35σ.
+5. **ADVECTION (renderer):** a Vlachos-style two-phase flow map, or Waterways' MIT bake as the reference, used for family (iii) and the foam only.
+   - [I] Along the line, exact advection is possible as F(τ(s) − t), with τ(s) = ∫ds/U0. This leaves only the cross-section shear to be reset by the two-phase period.
+6. **BOILS** (for the savanna river (d) and the gully (b)): period N_B·H/U0 with N_B 2.25 (1.5–3.0), about H across [S via Nichols]. A design reading only.
+
+### 4. Open questions
+1. No predictive σ law exists. The beds differ by a factor of 2.5, the bed dependence is unknown, and region 3 (the gully and the savanna river) is uncharted at their Reynolds numbers.
+2. A fixed probe's σ excludes the pattern that does not change in time. The real spatial roughness is therefore underestimated by an unknown amount.
+3. The slope variance of short and capillary waves in rivers is unmeasured.
+4. Sand rivers (dune forcing and boils) have no surface data.
+5. Horoshenkov 2013 and Nichols 2016 disagree on the velocities for the same runs.
+6. Each body's liquid needs its own γ and ρ.
+7. Wakes behind boulders follow the same stationary law: c_i(k) = U0|cosθ| [M]. Their amplitude has no law beyond the 0.142λ breaking bound.

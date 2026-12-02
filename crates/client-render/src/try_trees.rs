@@ -941,6 +941,10 @@ pub(crate) fn rect_trees(
             // ★ ON DRY GROUND BY THE WATER THE GAME DRAWS (T4, B305): where the finest water word is held, a tree stands on the
             // place's dry share as the plants do (a dry lowland under the sea's datum keeps its trees — MEASURED: a tropical
             // coast plain 4 m under the datum, no water drawn, stood treeless); where none is held, the sea's datum.
+            // ★ B344: never in a river's own water (a narrower river is only a share of its cell's wet mark).
+            if vd_client::ecotone::in_river(cache, up.to_array(), cells_rung0) {
+                return None;
+            }
             match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
                 Some(dry) if dry < 0.5 => return None,
                 Some(_) => {}

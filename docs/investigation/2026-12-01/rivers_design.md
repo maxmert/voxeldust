@@ -415,6 +415,39 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   rock). The full closed bodies' rest over their saddles (`pass_on`) is NOT yet passed this way (the trace's item 2, one sweep late) — the
   first bench measures the lakes' part alone.
 
+- **THE LAKE PASS MEASURED — NEUTRAL (2026-12-02; `fp/lakepass`, 7 885 s on 10 cores, the column's mismatches 0 / 0):** land 32.1 →
+  30.5 %, the sea 2 839 → 2 851 m (the passed rock reaches it), the mean land 405 → 416 m. The rows hold whole metres, so a one-link flat
+  is mostly a gentle grade; `river_list --flats` now reads the RUNS down the large rivers (a run's length, what ends it). Control →
+  lake pass: dead-flat links 11 845 → 11 480 (−3 %); runs over 10 links 310 → 289; ended at their base level (the sea or standing
+  water: topsets) 515 → 524, by a graded fall (≤ 4 m over 4 links) 1 238 → 1 427, by a step over 20 m 40 → 38; reaches with no drop
+  over 8 links 5 225 / 25 503 → 4 550 / 26 445 (20.5 → 17.2 %). The long runs sit mostly a few metres over the sea (deltas' and coastal
+  plains' tops) or on filled lakes, ending in a graded fall — lawfully flat at 8 km; the stairs are few in both worlds. The savanna's
+  trunk did grade (1 m every 8–11 km, no level run) but the planet's count barely moves: THE LAKES' SUPPLY IS NOT THE FLATS' CAUSE AT
+  LARGE. The candidate is not adopted unless the owner rules otherwise; the full closed bodies' pass (item 2) unbenched.
+
+- **WHERE THE LARGE FLATS ARE (`river_list --flats`, each flat run's LEVEL REGION — every land node joined to it at its own height):**
+  control: 621 regions hold a FILLED LAKE's word (a lake the walk filled exactly to its spill) over 50 227 nodes (~81 a region), 1 259 are
+  dry throughout over 8 213 nodes (~6.5: mostly a gentle grade under a metre a link); the lake pass: 679 over 36 122 and 1 428 over
+  8 015. THE LARGE FLATS ARE OVERFILLED LAKES: each routing finds the thin room the sag, the foredeep and the rebound made, the sweep
+  holds those nodes as lake (no cut, no law), and the walk fills them LEVEL to the spill — every pass. The law's own transport slope
+  with any supply is far steeper: `K_lp·Q·Sⁿ·(1 + V/R) = V·Qs/Q` gives the savanna's trunk (4.4·10¹⁰ m³/yr) 4·10⁻⁴–9·10⁻⁴ for an
+  old catchment's 0.01–0.05 mm/yr — so the flats are no answer of the law; they are the walk's level fill.
+- **THE SECOND CANDIDATE (`Accommodation::lake_overfill`, read with `lake_pass`; `substance_bench game-solve … shaped overfill`):** a lake
+  node more rock reaches than its room holds (its pit over its area, the inflow read at the sweep's last iteration) is FILLED TO ITS
+  LEVEL in the sweep (laid under the lake's water: its load at `(ρs − ρw)/ρc`, its rock the lake's laid record) and is DRY GROUND for the
+  deposit law with the rest as its supply — so it grades above the spill at its rivers' transport slope, the plain of an overfilled
+  basin and a delta's top prograding into the lake's open water below; a lake with room keeps all its rock (a lake traps what reaches
+  it). The rock kept by the dry chain's own arithmetic (the fill is the node's laid rock).
+
+- **THE OVERFILL MEASURED — WORSE (2026-12-02; `fp/overfill`, 7 964 s on 10 cores, the column's mismatches 0 / 0):** land 32.3 %, the
+  sea 2 851 m, the mean land 409 m. Control → lake pass → overfill: flat links 11 845 → 11 480 → 12 804; runs over 10 links 310 → 289 →
+  326; steps over 20 m 40 → 38 → 35; the filled lakes' level regions 621 / 50 227 nodes → 679 / 36 122 → 664 / 45 875. The savanna's
+  trunk runs level again and crosses pits (a 14 m hollow on its line). THE SWEEP'S OWN SUPPLY IS NOT WHAT FILLS THE LAKES LEVEL: the
+  walk (`MacroSolve::deposit_basins_grouped`) fills every lake from the chains' exits AND from the full closed bodies' rest over their
+  saddles (the trace's item 2) — always to one level, and the next routing finds the next pass's thin room there again. A lawful cure
+  is the walk's own fill (a full lake's surface graded by the law, the rest over the saddle the chain's supply), a larger change to the
+  game's walk than either candidate; neither candidate adopted.
+
 ## 14. R2's channel kernel — the build's design (2026-12-02; the design §4 (a), rulings B338, B341)
 
 - **WHERE:** `vd_terrain::fine::channel` — one integer kernel (F7: the recipe's `Gi`, `isqrt`, `recip_pow2`; no float) read by
@@ -450,4 +483,84 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   reader (`chunks.rs`' `level_r_from`) and the coarser column's wet test read it.
 - OWED: the rills under a metre in the near-eye relief (`vd_client::relief::base_map` reads the rung-0 mesh, which holds the kernel's 1 m
   fold; the finer cut owed there); renders at the four stands; the current (R3).
+
+### 14.2 The first renders (2026-12-02; the owner: "Good, more stands next")
+
+- The savanna's two stands (`sv_glint`, `sv_side`, ~100 m up) on the bench cluster (`VD_BENCH_RIVERS=law`: the 16 m tiles by law with
+  their lists; the 128 m level today's): the river is WATER — ripples and glint, ~30 m wide between sand banks, the trees standing back —
+  where today it is the share's grey-blue tint. NEXT: the plain, the mountain gully and a walker beside a creek (`r2_poses.py`'s stands:
+  the savanna's 4 m creek and its 9 m stream, the plain's 10 m channel, the gully's 7 m stream from the bank and from 60 m).
+- MEASURED for those stands (`river_list --pick`): the savanna's creek 4.1 m wide, 0.20 m deep, 0.17 m/s; the gully's stream 7.2 m,
+  0.33 m, 1.07 m/s; the PLAIN's channels 3–10 m wide and 3–6 CENTIMETRES deep (a silt bed: Parker's sand form extrapolated past its data —
+  the registered fine-bed interim, B343).
+- THE SECOND ROUND STOPPED (2026-12-02): the harness reaped the capture for low memory (this Mac: 24 GB; the cluster's shard solving
+  the plain's tiles beside the client) after two stands, both unusable — the walker 9.6 m UNDER the drawn ground, the stream's stand
+  over closed forest. THE CAUSE IS THE POSES: they stood on the list's thalweg, the law's own solve's ground, while the drawn 16 m
+  ground (B96's form) stands ~13 m over it at the savanna's creek. `examples/stand_ground.rs` reads the drawn ground (the stored tiles
+  under the shard's own words, the channels cut) and `r2_stands.py` sets each stand on it; the gully's 16 m tiles are not yet solved
+  in the store (its reading falls to the 128 m ground, 105 m over the thalweg), so its stands need one capture to solve them first.
+- THE CREEKS' WATER NEVER REACHED THE CLIENT (found on the five stands' renders, 2026-12-02 — none showed its stream): the field's
+  one-column water read (`FineField::fine_water`, the read the client's sheet and its share take per vertex) kept the 16 m book's
+  answer only when it was a whole water's (`Held`), so a narrower river's `River` answer fell to the 128 m book's — which holds no
+  river list — and read dry; the block read passed it. Only the savanna's 30 m river (the raster's whole water) was drawn. CURED: the
+  read keeps a `River` answer too (`read::tests::a_field_passes_a_narrower_rivers_water`); the five stands again with it. The ground's
+  cut was always read (`fine_z` keeps the 16 m `Held` height).
+- MEASURED after the cure (`stand_ground` across each stand's line): the PLAIN's channel holds its water ~5 m wide on an 8 cm cut
+  (drawn: a winding grey-blue channel through the trees), the GULLY's ~5 m; the SAVANNA's creek none — 2 of its 9 tiles carry a
+  list: the bench's law tiles there were solved before the list joined the records and were read back under the same word (a bench's
+  stale key; the world move's versions re-key the game's own). The rivers' bench salt re-keyed (`lowland_fill::salt`).
+- A KERNEL FLAW FOUND (owed): the channel's water stands at EACH COLUMN's drawn ground less the peak plus the stage, so on a floor that
+  slopes across the channel the surface tilts with it — the gully's creek ~1 m across its 4 m (1 481.96 → 1 483.02 m under a level
+  answer of 189 718 → 189 831 steps). A river's surface is level across its section: the water (and the bed's datum) belongs to the
+  line's own station — the drawn ground on the centreline, read once per sub-span at holding — with the bank cut into the slope.
+
+
+### 14.3 B344's three cures (2026-12-02; the owner: "Fix all three first")
+
+- **THE SECTION LEVEL ACROSS (the kernel, both hosts):** a section's datum is the LOWER of its two banks' drawn ground (`ChannelTile`'s
+  `Near::datum`: the ground at `±h` along the line's normal from the column's foot, read by the host's `Ground` —
+  `FineBook::ground_steps`, the finest column's uncut read); the bed the parabola under it, a column standing `δ` over it cut by
+  `max(0, δ + P·(1 − x²/h²))` (folded in closed form over its width), the water level at `datum − P + S` across the whole section
+  (`ChannelWater::Wet` now the level). A bank not held: the column's own ground (today's relative form). `FineBook::z` = the uncut
+  read (`z_raw`) less the cut; the water's read looks at the channel index before reading the column's ground. Tests: the level within
+  a step across a station on a floor rising 0.25, the bed level across, the uphill side cut deeper, the relative form where a bank is
+  missing.
+- **THE PLANTS OUT OF A RIVER'S WATER (the client):** `ecotone::in_river` — the finest book's `River` answer at the place's rung-0
+  column; the grass and ferns, the trees and shrubs, and a hillslope's rocks never stand in it; a channel's boulders stay in its bed
+  (Lamb's competence, B330).
+- **THE NARROW WATER'S LOOK (the client):** the ladder head's second row carries the wind under the eye in render space
+  (`substance::ladder_wind_row`, `LADDER_HEAD_ROWS` 2); over a narrower river's share the ground's coat takes `sea_waves`' normal and
+  its unresolved variance (the eye's wind, the river's own depth, the pixel's footprint) — the waves and the glint the top draws on a
+  wider river, so a river keeps one look as it narrows past the column; Cox & Munk's clean surface where no wave is drawn; no foam.
+- RENDERED (2026-12-02, the seven stands; the gully again once its tiles were warm): the SAVANNA WALKER's creek now shows — a winding
+  water channel between sand banks, the grass out of it; the GULLY WALKER's creek level among the boulders under the firs. The narrow
+  water's look UNCHANGED from 42–71 m (the plain's channel, the savanna's 9 m stream: a flat grey band) — the pictures' diff nought: at
+  those views the streams are the SHEET's own water (`FineWater::River`, wide enough for their columns), not the tint the wave normal
+  went into; their water is 0.2–0.4 m deep, so the spectrum's shallow factor (TMA) leaves it calm, and its bed shows grey through it.
+  A creek's surface is the current's (its turbulence's ripples by the flow's speed and depth), not the wind's — R3's law.
+
+## 15. R3 — the river's surface by its current (ruling B346; `rivers_sources.md` pass 6)
+
+- **THE LAW:** over its surface speed's `c_min = (4gγ/ρ)^¼` (0.23 m/s on Earth) a river's surface is dominated by STATIONARY WAVES fixed to
+  its bed, at the wavenumber of Dolcetti et al. 2022's eq. 8 (`hydraulics::stationary_wavenumber`: `k0d = [m + (1/F²)(1 + B)/B]·tanh(k0d)`,
+  `B = ρg/(k²γ)`, `F = U0/√(gd)`, `m = 2(1 − U/U0)`; none under c_min or at a supercritical surface), in the directions about upstream by
+  Dolcetti & García Nava 2019's spread (`b` 1.4); their RMS height the gravel flume's steepness `k0σ = 0.0175` (`STATIONARY_STEEPNESS`,
+  NAMED: no law exists). A slow creek is flat by law (the savanna's 0.17 m/s, the plain's channels).
+- **ITS FACTS (the client, `chunks::river_word`):** the narrower river whose water holds a sheet point (`FineBook::river_link`: the kernel's
+  sub-spans keep their link), its flow direction (its two points' places), its mean speed and stage (the section's mean depth 2/3 of the
+  thalweg's), its surface speed by the log law over its reach's slope (its thalweg's drop to its receiver's) and the bed's D84
+  (`hydraulics::surface_speed_m_s`), the body's gravity, water's surface tension (`WATER_SURFACE_TENSION_N_M`, named) → `k0`; the sheet's
+  `river` word (flow east/north, k0, one), the mesh's `ATTRIBUTE_RIVER` (location 18, define `RIVER_CURRENT`).
+- **FIXED TO THE BED, NO SEAM (the waves' block, `waves::RIVER_ROWS`):** 160 fixed 3D directions (a turned Fibonacci sphere, seeded phases);
+  each frame hands over the 32 nearest the sea's plane at the eye with the eye's place along each modulo a 256 m period, in f64 — a wave is a
+  harmonic `2πn/P` of that period, so one offset serves every harmonic; a pixel takes the two harmonics about its `k0` over the direction's
+  part in its plane, their weights' squares summing to one (no step along a river, the variance kept).
+- **THE DRAWING (`ladder_fade.wesl`'s `river_waves`):** the pattern's slopes by the pixel's footprint filter (the sea's), the rest in the
+  glint's variance, joined to the wind's waves (`sea_waves`) on the river's own water; the bank's points carry nought, so the waves fade to
+  the bank. OWED: the radial waves' motion (Ω = k0[U0G0cosθ + c0], they need the clock per pixel), the turbulence's advected patterns, the
+  short waves' own variance (unmeasured in rivers: the wind's Cox & Munk stands in), each body's own liquid (γ, ρ).
+- RENDERED (2026-12-02, the gully walker): NO VISIBLE CHANGE — at the named steepness the waves' slopes are ~1° over ~0.7 m. No paper
+  measures the stationary waves' height in space (Dolcetti 2022 measures their wavelength; the flumes' σ is each probe's variance in time,
+  a pattern standing still detrended out) — the height an open question, registered (B347: the waves kept as built). The calm water's
+  grey look is its reflection of the sky alone (no banks, no trees): the reflection priced next.
 

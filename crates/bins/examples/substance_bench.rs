@@ -915,7 +915,15 @@ fn beds(planet: u64, art: &str, out: &Path, tag: &str, map_w: u32) {
 /// world to `OUT_DIR/world.art` (the artifact as the shard makes it), the stratigraphic column to `OUT_DIR/column.bin` (the
 /// column's own file, which the alluvial fill and S2's record read). ★ B260: `edges` adds B238's plate boundaries by law
 /// (`Accommodation::edges`), the bench's candidate.
-fn game_solve(planet: u64, out: &Path, cores: usize, edges: bool, shaped: bool, lake_pass: bool) {
+fn game_solve(
+    planet: u64,
+    out: &Path,
+    cores: usize,
+    edges: bool,
+    shaped: bool,
+    lake_pass: bool,
+    lake_overfill: bool,
+) {
     use vd_terrain::artifact::Artifact;
     use vd_terrain::solve::{Accommodation, Schedule, solve_full_with_on};
     std::fs::create_dir_all(out).expect("the output folder");
@@ -926,6 +934,7 @@ fn game_solve(planet: u64, out: &Path, cores: usize, edges: bool, shaped: bool, 
         edges,
         shaped,
         lake_pass,
+        lake_overfill,
         ..Accommodation::GENERATOR_30
     };
     eprintln!(
@@ -1659,9 +1668,12 @@ fn main() {
                     panic!("game-solve's fourth word is `edges`, `shaped` or nothing, not {other}")
                 }
             };
-            // ★ B343: `lakepass` as the fifth word adds the bench's lake pass (a lake's rest the dry chain's supply below it).
-            let lake_pass = args.get(5).map(String::as_str) == Some("lakepass");
-            game_solve(planet, out, cores, edges, shaped, lake_pass);
+            // ★ B343: `lakepass` as the fifth word adds the bench's lake pass (a lake's rest the dry chain's supply below it);
+            // `overfill` adds its second candidate too (an overfilled lake filled to its level and graded by the law).
+            let fifth = args.get(5).map(String::as_str);
+            let lake_overfill = fifth == Some("overfill");
+            let lake_pass = lake_overfill || fifth == Some("lakepass");
+            game_solve(planet, out, cores, edges, shaped, lake_pass, lake_overfill);
         }
         Some("gate") => {
             let planet: u64 = args.get(1).expect("PLANET").parse().expect("a planet seed");

@@ -236,6 +236,10 @@ pub struct SeaSheet {
     /// planet's frame, m/s, along the sea's plane (east and north), at the length of the year's mean speed — the waves
     /// read its direction and its speed.
     pub wind: Vec<[f32; 3]>,
+    /// ★ THE RIVER UNDER EACH POINT (R3, ruling B346; [`river_word`]): its flow's direction along the point's east and north (a
+    /// unit pair), its stationary waves' wavenumber `k0` (rad/m; nought where none stands), and one on a river's own water —
+    /// all nought on the sea, a lake or a wider river's raster.
+    pub river: Vec<[f32; 4]>,
     /// The box of every point, its morph target and its sunk places (the ground's own rule).
     pub bounds: ([f32; 3], [f32; 3]),
     /// ★ THE FLOOR UNDER DEEP WATER (ruling W18): how many of the chunk's ground triangles, at the END of its list,
@@ -3133,6 +3137,7 @@ fn sea_sheet_with(
         }
     }
     let mut sheet = SeaSheet::default();
+    let mut rivers: RiverFacts = BTreeMap::new();
     let mut index: Vec<u32> = vec![u32::MAX; dirs.len()];
     for t in triangles {
         let Some(level) = tri_level(t) else {
@@ -3171,6 +3176,14 @@ fn sea_sheet_with(
                 let (speed, vector) = wind(d);
                 sheet.slope_var.push(cox_munk_slope_var(speed));
                 sheet.wind.push(vector.as_vec3().to_array());
+                // ★ R3 (B346): a narrower river's own water carries its current's word.
+                let river = matches!(
+                    own_water.and_then(|w| w.get(g)),
+                    Some(vd_terrain::fine::read::FineWater::River { .. })
+                )
+                .then(|| river_word(artifact, body, key.rung, d, &mut rivers))
+                .flatten();
+                sheet.river.push(river.unwrap_or([0.0; 4]));
                 sheet.share.push(u8::MAX);
             }
             ids[k] = index[g];
@@ -3192,6 +3205,70 @@ fn sea_sheet_with(
     // Each ground vertex's sheet vertex (`u32::MAX` for none): the ground vertices the sheet stands on, its coasts and the
     // floor under it, the thinning leaves (B127).
     (sheet, ground, false, index)
+}
+
+/// A sheet's rivers' facts by their tile and link: each link's flow direction (the planet's frame) and its stationary waves'
+/// wavenumber (rad/m, nought for none) — read once a sheet.
+type RiverFacts = BTreeMap<(vd_terrain::fine::l1::TileKey, u32), Option<(DVec3, f64)>>;
+
+/// ★ A RIVER'S SURFACE WORD AT A WATER POINT (R3, ruling B346): the narrower river whose water holds the point's column
+/// (`FineBook::river_link` on the finest book, at the chunk's `rung`), its link's flow direction (its two points' places by the
+/// body's points rule) along the point's east and north, and its stationary waves' wavenumber by Dolcetti et al. 2022's eq. 8
+/// (`vd_terrain::fine::hydraulics::stationary_wavenumber`) on its own facts — the mean flow's speed and stage (the section's mean
+/// depth two thirds of the thalweg's), the surface's speed by the log law over the reach's slope (its thalweg's drop to its
+/// receiver's) and the bed's D84, the body's gravity, water's surface tension; and one. `None` where the column holds no river.
+fn river_word(
+    artifact: &ArtifactCache,
+    body: &BodyDefinition,
+    rung: u8,
+    d: DVec3,
+    facts: &mut RiverFacts,
+) -> Option<[f32; 4]> {
+    use vd_terrain::fine::hydraulics as h;
+    let book = artifact.finer()?;
+    let (face, i, j) = vd_terrain::height::rung0_cell_of(body, [d.x, d.y, d.z]);
+    let (key, link, _) = book.river_link(face, rung, 0, i, j)?;
+    let fact = *facts.entry((key, link)).or_insert_with(|| {
+        let level = book.points_level()?;
+        let links = book.rivers(key)?;
+        let l = links.get(link as usize)?;
+        let one = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+        let place = |p: vd_terrain::fine::river_list::ListPoint| {
+            let c = level.candidate(
+                vd_terrain::fine::points::CellId {
+                    face: p.face,
+                    i: p.i,
+                    j: p.j,
+                },
+                p.k,
+            );
+            DVec3::from_array(c.dir.map(|x| x.raw() as f64 / one)).normalize_or_zero()
+        };
+        let (a, b) = (place(l.from), place(l.to));
+        let length_m = (b - a).length() * body.radius_m();
+        let flow = (b - a).normalize_or_zero();
+        let unit = vd_terrain::fine::river_list::LENGTH_UNIT_M;
+        let slope = links
+            .iter()
+            .find(|n| n.from == l.to)
+            .filter(|_| length_m > 0.0)
+            .map_or(0.0, |n| {
+                (f64::from(l.thalweg_cm - n.thalweg_cm) * unit / length_m).max(0.0)
+            });
+        let g_m_s2 = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+        let (u, depth) = (l.speed_m_s(), 2.0 / 3.0 * l.stage_m());
+        let u0 = h::surface_speed_m_s(u, depth, slope, h::D84_OVER_D50 * l.d50_m(), g_m_s2);
+        let shear = if u0 > 0.0 { 2.0 * (1.0 - u / u0) } else { 0.0 };
+        let k0 = h::stationary_wavenumber(depth, u0, shear, g_m_s2, h::WATER_SURFACE_TENSION_N_M)
+            .unwrap_or(0.0);
+        Some((flow, k0))
+    });
+    let (flow, k0) = fact?;
+    let up = d.normalize_or_zero();
+    let east = DVec3::Z.cross(up).normalize_or_zero();
+    let north = up.cross(east);
+    let along = vd_core::glam::DVec2::new(flow.dot(east), flow.dot(north)).normalize_or_zero();
+    Some([along.x as f32, along.y as f32, k0 as f32, 1.0])
 }
 
 /// ★ COX & MUNK (1954): THE SEA SURFACE'S SLOPE VARIANCE under a wind of `speed_mps` (their clean-surface fit,
@@ -3281,6 +3358,7 @@ impl SeaSheet {
         keep_mapped(&mut self.floor_height_m, &map);
         keep_mapped(&mut self.slope_var, &map);
         keep_mapped(&mut self.wind, &map);
+        keep_mapped(&mut self.river, &map);
         keep_mapped(&mut self.quarters, &map);
         keep_mapped(&mut self.share, &map);
         keep_mapped(&mut self.ground_of, &map);
@@ -5594,6 +5672,7 @@ mod tests {
                 sheet.floor_height_m.push(-depth(i, j));
                 sheet.slope_var.push(cox_munk_slope_var(5.0));
                 sheet.wind.push([5.0, 0.0, 0.0]);
+                sheet.river.push([0.0; 4]);
                 sheet.quarters.push(0);
                 quanta.push([
                     (i as f64 * span) as i16,

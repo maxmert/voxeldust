@@ -169,7 +169,14 @@ fn main() {
         .expect("the stored rows agree with their head")
         .expect("an artifact is stored"),
     };
-    let stand: u32 = if first.contains(',') {
+    // `FACE:I:J` names a node by its face's index and its place on the face.
+    let stand: u32 = if let [f, i, j] = first.split(':').collect::<Vec<_>>()[..] {
+        lattice.index(
+            vd_seed::bend::Face::from_index(f.parse().expect("a face")).expect("a face"),
+            i.parse().expect("i"),
+            j.parse().expect("j"),
+        )
+    } else if first.contains(',') {
         let v: Vec<f64> = first
             .split(',')
             .map(|c| c.trim().parse().expect("a number"))
@@ -456,9 +463,168 @@ fn main() {
             / land.len().max(1) as f64;
         println!(
             "THE LARGE RIVERS' FLATS: {links} links among the land's largest 1 % of discharge; dead flat: {flat_dry} dry, {flat_filled} \
-             a lake filled to its level, {flat_wet} under water; land nodes {} ({:.1} %), mean land height {mean:.0} m",
+             a lake filled to its level, {flat_wet} under water; land nodes {} ({:.1} %), mean land height {mean:.0} m, the sea at {sea} m",
             land.len(),
             100.0 * land.len() as f64 / artifact.rows.len() as f64
+        );
+        // The rows hold whole metres, so one flat link may be a graded slope under a metre a node: the RUNS tell the two apart. From
+        // each large river's node not under standing water, the drop over the next 8 links (~70–90 km): nought is a reach flatter
+        // than ~1.2e-5 over its whole length (the deposit's fixed point), 1–2 m a gentle grade.
+        let next = |n: u32| {
+            let f = artifact.rows[n as usize].receiver_facies;
+            (f & RECEIVER_NONE == 0)
+                .then(|| lattice.neighbours(n)[(f & RECEIVER_SLOT_MASK) as usize])
+                .filter(|&r| r != vd_terrain::macro_lattice::NO_NODE)
+        };
+        let wet = |n: u32| {
+            let r = artifact.rows[n as usize];
+            r.z_m <= sea || (r.water_m != DRY_M && r.water_m > r.z_m)
+        };
+        let large = |n: u32| {
+            let r = artifact.rows[n as usize];
+            r.z_m > sea && r.discharge_log >= big && !wet(n)
+        };
+        // A run's inner node: a large river's node whose donor among the large rivers stands at its own height.
+        let mut inner: BTreeSet<u32> = BTreeSet::new();
+        for &m in &land {
+            if let (true, Some(r)) = (large(m), next(m))
+                && large(r)
+                && artifact.rows[r as usize].z_m == artifact.rows[m as usize].z_m
+            {
+                inner.insert(r);
+            }
+        }
+        // Each flat run down a large river: its length in links, the share of it under a filled lake's word, and what ends it —
+        // its base level (the sea or standing water: a topset), a graded fall (≤ 4 m over the next 4 links), a steepening (5–20 m)
+        // or a step (over 20 m: a stair).
+        let (mut runs, mut by_len, mut by_end) = (0usize, [0usize; 4], [0usize; 4]);
+        let (mut run_links, mut filled_links) = (0usize, 0usize);
+        let mut long_shown = 0;
+        for &n in &land {
+            if !large(n) || inner.contains(&n) {
+                continue;
+            }
+            let Some(r0) = next(n) else { continue };
+            if !large(r0) || artifact.rows[r0 as usize].z_m != artifact.rows[n as usize].z_m {
+                continue;
+            }
+            let z = artifact.rows[n as usize].z_m;
+            let (mut e, mut len) = (n, 0usize);
+            while let Some(r) = next(e) {
+                if wet(r) || artifact.rows[r as usize].z_m != z || len >= 4_000 {
+                    break;
+                }
+                let w = artifact.rows[r as usize].water_m;
+                if w != DRY_M && w <= artifact.rows[r as usize].z_m {
+                    filled_links += 1;
+                }
+                e = r;
+                len += 1;
+            }
+            runs += 1;
+            run_links += len;
+            by_len[match len {
+                0..=2 => 0,
+                3..=5 => 1,
+                6..=10 => 2,
+                _ => 3,
+            }] += 1;
+            let mut x = e;
+            let mut end = 1;
+            let mut fell = 0;
+            for _ in 0..4 {
+                match next(x) {
+                    Some(r) if !wet(r) => {
+                        x = r;
+                    }
+                    Some(_) => {
+                        end = 0;
+                        break;
+                    }
+                    None => break,
+                }
+            }
+            if end == 1 {
+                fell = i32::from(z) - i32::from(artifact.rows[x as usize].z_m);
+                end = match fell {
+                    ..=4 => 1,
+                    5..=20 => 2,
+                    _ => 3,
+                };
+            }
+            by_end[end] += 1;
+            if len > 10 && long_shown < 3 {
+                long_shown += 1;
+                println!(
+                    "  a long flat run from node {n}: {len} links at {} m over the sea, then {}",
+                    z - sea,
+                    if end == 0 {
+                        "its base".to_string()
+                    } else {
+                        format!("{fell} m over the next 4 links")
+                    }
+                );
+            }
+        }
+        // Each dry flat run's LEVEL REGION (every land node joined to it by a receiver link at its own height): does it hold a
+        // filled lake's word (a lake the walk filled to its spill) or standing water (a closed body's) — the two rock paths the
+        // deposit's dry chain never receives — or is it dry throughout?
+        let mut donors: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for &m in &land {
+            if let Some(r) = next(m) {
+                donors.entry(r).or_default().push(m);
+            }
+        }
+        let (mut seen, mut regions) = (BTreeSet::new(), [0usize; 3]);
+        let mut region_nodes = [0usize; 3];
+        for &n in &land {
+            if !large(n) || inner.contains(&n) || seen.contains(&n) {
+                continue;
+            }
+            let Some(r0) = next(n) else { continue };
+            let z = artifact.rows[n as usize].z_m;
+            if !large(r0) || artifact.rows[r0 as usize].z_m != z {
+                continue;
+            }
+            let (mut stack, mut filled, mut standing, mut size) = (vec![n], false, false, 0usize);
+            seen.insert(n);
+            while let Some(x) = stack.pop() {
+                size += 1;
+                let row = artifact.rows[x as usize];
+                if row.water_m != DRY_M {
+                    if row.water_m > row.z_m {
+                        standing = true;
+                    } else {
+                        filled = true;
+                    }
+                }
+                let ups = donors.get(&x).map(Vec::as_slice).unwrap_or(&[]);
+                for &y in ups.iter().chain(next(x).iter()) {
+                    if artifact.rows[y as usize].z_m == z && size < 200_000 && seen.insert(y) {
+                        stack.push(y);
+                    }
+                }
+            }
+            let k = if standing {
+                2
+            } else if filled {
+                1
+            } else {
+                0
+            };
+            regions[k] += 1;
+            region_nodes[k] += size;
+        }
+        println!(
+            "  the flat runs' level regions: dry throughout {} ({} nodes), holding a filled lake's word {} ({} nodes), holding standing \
+             water {} ({} nodes)",
+            regions[0], region_nodes[0], regions[1], region_nodes[1], regions[2], region_nodes[2]
+        );
+        println!(
+            "  THE FLAT RUNS down the large rivers: {runs} runs over {run_links} links ({filled_links} under a filled lake's word); by \
+             length 1–2 links {}, 3–5 {}, 6–10 {}, over 10 {}; ended by their base level {}, a graded fall {}, a steepening {}, a \
+             step over 20 m {}",
+            by_len[0], by_len[1], by_len[2], by_len[3], by_end[0], by_end[1], by_end[2], by_end[3]
         );
     }
     // ★ `--l1` (B341): the stand's 128 m tile solved as the game solves it (the bedrock view, the world's fill, the deltas; no lake's
@@ -652,6 +818,51 @@ fn main() {
                         Some(own.len()),
                         "the list decodes"
                     );
+                    // ★ `--pick W0 W1` (R2's stands): the first links in the tile's own square whose width lies in [W0, W1) metres, their
+                    // points' exact directions (the level's candidate places), the thalweg over the sea and the channel — to place an eye.
+                    if let Some(i) = args.iter().position(|a| a == "--pick") {
+                        let w0: f64 = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(2.0);
+                        let w1: f64 = args.get(i + 2).and_then(|v| v.parse().ok()).unwrap_or(8.0);
+                        let n = body.ladder().cells_per_edge(4);
+                        let level = vd_terrain::fine::points::Level::new(body.seed(), 4, n)
+                            .expect("the level");
+                        let one = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+                        let dir = |p: vd_terrain::fine::river_list::ListPoint| {
+                            let c = level.candidate(
+                                vd_terrain::fine::points::CellId {
+                                    face: p.face,
+                                    i: p.i,
+                                    j: p.j,
+                                },
+                                p.k,
+                            );
+                            let v = c.dir.map(|g| g.raw() as f64 / one);
+                            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                            v.map(|x| x / len)
+                        };
+                        let mut picked = 0;
+                        for l in own
+                            .iter()
+                            .filter(|l| (w0..w1).contains(&l.width_m()))
+                            .step_by(97)
+                        {
+                            let (a, b) = (dir(l.from), dir(l.to));
+                            println!(
+                                "  PICK width {:.1} m depth {:.2} m stage {:.2} m speed {:.2} m/s thalweg {:.2} m over the sea; from {:?} to {:?}",
+                                l.width_m(),
+                                l.depth_m(),
+                                l.stage_m(),
+                                l.speed_m_s(),
+                                f64::from(l.thalweg_cm) / 100.0,
+                                a,
+                                b
+                            );
+                            picked += 1;
+                            if picked >= 5 {
+                                break;
+                            }
+                        }
+                    }
                     // Each fact's share: the list coded with that fact zeroed, against the whole.
                     let zeroed = |f: &dyn Fn(&mut vd_terrain::fine::river_list::ListLink)| {
                         let v: Vec<_> = own

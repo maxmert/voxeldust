@@ -3312,6 +3312,12 @@ pub struct Accommodation {
     /// lake has no room for goes on down its receivers as the dry chain's supply below it, so a plain past a lake or a full
     /// basin grades by the rivers' deposit law (B114's dead-flat filled plains). Off in [`Accommodation::GENERATOR_30`].
     pub lake_pass: bool,
+    /// ★ AN OVERFILLED LAKE GRADES (B343's second bench candidate, read with `lake_pass`): a lake node the rock reaching it
+    /// overfills — more than its room (its pit over its area) — is filled to its level in the sweep and is dry ground for the
+    /// rivers' deposit law with the rest as its supply, so a delta's top and an overfilled basin's plain stand at their rivers'
+    /// transport slope (Paola 1992) above the spill, never level at it. A lake with room keeps all its rock. Off in
+    /// [`Accommodation::GENERATOR_30`].
+    pub lake_overfill: bool,
 }
 
 impl Accommodation {
@@ -3329,6 +3335,7 @@ impl Accommodation {
         edges: false,
         shaped: false,
         lake_pass: false,
+        lake_overfill: false,
     };
     /// Every one: GENERATOR 30's solve (the world move).
     pub const GENERATOR_30: Accommodation = Accommodation {
@@ -3344,6 +3351,7 @@ impl Accommodation {
         edges: true,
         shaped: true,
         lake_pass: false,
+        lake_overfill: false,
     };
 }
 
@@ -3624,6 +3632,7 @@ pub fn solve_full_with_on(
                     &mut deposit_readings,
                     shelf.as_mut().map(|s| &mut s.book),
                     laws.lake_pass,
+                    laws.lake_overfill,
                 )
             } else {
                 state.sweep_grouped(dt, Some(&active), basins.as_ref(), &groups)

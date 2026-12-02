@@ -245,6 +245,26 @@ pub fn dry_at(
         })
 }
 
+/// ★ IN A RIVER'S OWN WATER (ruling B344): whether the finest book's channels hold water at the rung-0 column under the unit
+/// direction `dir` (on a body of `cells` rung-0 cells along a face's edge) — the water the sheet draws there. A narrower river is
+/// only a share of its 16 m cell in the water map, so [`dry_at`] reads its cell mostly dry (MEASURED 2026-12-02: the savanna's
+/// 3 m creek a quarter of its cell, the grass standing in it and hiding it from a walker): a plant or a hillslope rock never stands
+/// in it.
+#[must_use]
+pub fn in_river(artifact: &crate::artifact_book::ArtifactCache, dir: [f64; 3], cells: u32) -> bool {
+    let Some(book) = artifact.finer() else {
+        return false;
+    };
+    let face = vd_seed::bend::face_of(dir);
+    let (t, s) = vd_seed::bend::face_coords(face, dir);
+    let i = vd_seed::ladder::index_of(vd_seed::bend::unbend(t), cells);
+    let j = vd_seed::ladder::index_of(vd_seed::bend::unbend(s), cells);
+    matches!(
+        book.shore_water(face, 0, 0, i, j),
+        vd_terrain::fine::read::FineWater::River { .. }
+    )
+}
+
 /// A species' group in the crowns' table (`vd_client_render::try_trees`' order): fir and spruce 0, pine 1, beech 2, the
 /// broad-leaved evergreens 3 (holm oak and, T4, the tropical trees: the raster word holds two bits); ★ the shrubs (B319) with
 /// their own leaves' group.

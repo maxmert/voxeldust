@@ -2947,6 +2947,13 @@ fn packed_indices(
 /// with a wave's height to spare — over it no pixel's ray can start under the water.
 pub(crate) const WATER_EYE_ABOVE_M: f64 = 10.0;
 
+/// Each sea point's river word, nought where the sheet carries none (a sheet built before its rivers' words, or a test's).
+fn river_words(sea: &vd_client::chunks::SeaSheet) -> Vec<[f32; 4]> {
+    (0..sea.vertices.len())
+        .map(|i| sea.river.get(i).copied().unwrap_or([0.0; 4]))
+        .collect()
+}
+
 /// ★ THE SEA SHEET'S MESH (slice S1; the old sheet's, ruling W18): the ground's own vertex form with no surface — a
 /// position, a normal (the radial: still water faces up), its morph metre, its morph normal (the radial again) — so the
 /// ground's fade shader draws it with the ground's bands, sink and ramp, in the material's own colour.
@@ -2989,6 +2996,8 @@ fn sea_mesh_of(sea: &vd_client::chunks::SeaSheet) -> Mesh {
             .collect::<Vec<[f32; 4]>>(),
     )
     .with_inserted_attribute(super::ATTRIBUTE_WIND, sea.wind.clone())
+    // ★ R3 (B346): each point's river word (nought off a river's own water).
+    .with_inserted_attribute(super::ATTRIBUTE_RIVER, river_words(sea))
     .with_inserted_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&sea.quarters))
     .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
@@ -6428,20 +6437,23 @@ pub(crate) fn place_chunks(
                 let wind = lane
                     .artifact(*realm)
                     .and_then(|a| a.wind().map(AsRef::as_ref));
-                let (wind_m_s, _) = vd_client::chunks::sea_wind_at(
+                let (wind_m_s, wind_vec) = vd_client::chunks::sea_wind_at(
                     wind,
                     lane.season_step(*realm),
                     eye_planet.normalize_or_zero(),
                 );
+                // ★ B344: the wind's vector in this frame's render space, the narrower rivers' waves'.
+                let wind_render = facing * wind_vec;
                 let g_m_s2 = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
-                table
-                    .words
-                    .set_ladder_head(vec![vd_client::substance::ladder_head_row(
+                table.words.set_ladder_head(vec![
+                    vd_client::substance::ladder_head_row(
                         centre.length(),
                         body.ladder().radius_m(),
                         wind_m_s,
                         vd_client::narrow_river::full_share_depth_m(g_m_s2),
-                    )]);
+                    ),
+                    vd_client::substance::ladder_wind_row(wind_render.to_array()),
+                ]);
             }
             if let Some(to_light) = to_light {
                 table.words.set_sun(to_light);

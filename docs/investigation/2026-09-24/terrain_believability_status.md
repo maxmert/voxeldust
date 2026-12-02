@@ -5934,4 +5934,23 @@ measured (39 % of the large rivers' links) and their cause found (a lake or a fu
 cure `Accommodation::lake_pass` coded behind its off switch, its solve owed (stopped for memory); THE LIST IN THE RECORDS (PROTO_MINOR
 46), R1 on both hosts, R2's CHANNEL KERNEL (`fine::channel`: the narrower channels cut and folded at every rung, their water
 `FineWater::River`); the first renders owed.
+B343 continued (2026-12-02): R2's FIRST RENDERS at the savanna (the river drawn as water, ~30 m between sand banks; the owner: "Good,
+more stands next"); THE LAKE PASS SOLVED (2 h 11 min alone on 10 cores) AND NEUTRAL — the large rivers' flat links −3 %, the long
+runs 310 → 289, the steps 40 → 38 (`river_list --flats` reads the runs: most long ones are topsets a few metres over the sea or filled
+lakes ending in a graded fall); the savanna's trunk graded but the planet barely moved; not adopted without the owner's word (the
+rivers' design §13.4). THE OVERFILL (an overfilled lake filled to its level, then graded by the law) SOLVED AND WORSE (flat links
++8 %, the long runs 326): the level fills are the walk's (its fill from the chains and the full bodies' saddles), not the sweep's;
+neither candidate adopted, the owner's word owed. The plain, gully and walker stands rendering (`stand_ground`: stands on the drawn
+ground; the list's thalweg is the law's own solve's ground, ~13 m under it at the savanna).
+R2's STANDS RENDERED (2026-12-02): A DEFECT CURED — the field's one-column water read dropped a narrower river's `River` answer, so no
+creek had ever been drawn (`FineField::fine_water`; a test); the bench's law tiles re-keyed (the savanna's were solved before the list).
+Now the plain's channel, the savanna's 9 m stream and 30 m river, and the gully's creek hold their water. FOUND, owed: the grass grows in
+the creeks (the plants' placement reads no `River` water: the walker's creek hidden), a narrow stream draws as a flat grey band (no
+ripple or glint at its size), the water tilts across a floor that slopes across the channel (the kernel reads each column's own ground).
+B344 (2026-12-02): the 8 km flats REGISTERED (today's world stays; the walk's own fill a later generator item); R2's THREE CURES BUILT
+(the section level across from its lower bank, the plants out of a river's water, the narrow water's waves; the rivers' design §14.3);
+the seven stands rendered (the walker's creek shows; the gully's level among its boulders; the narrow water calm and grey — the
+sheet's own shallow water). B345–B347: R3's STATIONARY WAVES BUILT (Dolcetti 2022 eq. 8 from each river's facts, fixed to the bed through
+the waves' block; slow creeks flat by law) and KEPT — faint at the only calibration (no spatial height measured); NEXT the calm water's
+reflection of the banks and trees priced.
 

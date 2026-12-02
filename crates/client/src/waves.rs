@@ -32,7 +32,26 @@ pub const BLOCK_ROWS: usize = 1
     + BANDS * DIRECTIONS
     + 2 * BANDS * DIRECTIONS / WALK
     + BANDS * SAMPLES / 2
-    + MOTION_ROWS;
+    + MOTION_ROWS
+    + RIVER_ROWS;
+/// ★ THE RIVERS' STATIONARY WAVES (R3, ruling B346; `vd_terrain::fine::hydraulics::stationary_wavenumber`): a river's water draws
+/// the waves that stand still on its current over its bed (Dolcetti et al. 2022 eq. 8), at its own wavenumber `k0`, in the
+/// directions about its upstream by Dolcetti & García Nava 2019's spread `exp{b[cos(θ − π) − 1]}`, their height the named gravel
+/// steepness. FIXED TO THE BED with no chart and no seam: each wave is a harmonic `k_n = 2πn/P` of [`RIVER_PERIOD_M`] along one of
+/// [`RIVER_FIXED`] fixed 3D directions (the planet's frame, turned once from the seed), so ONE offset a direction — the eye's place
+/// along it modulo the period, in f64 — serves every harmonic; a pixel blends the two harmonics about its `k0`, the variance kept.
+pub const RIVER_PERIOD_M: f64 = 256.0;
+/// The rivers' fixed directions (a Fibonacci sphere turned once).
+pub const RIVER_FIXED: usize = 160;
+/// The directions a frame hands the shader: those nearest the sea's plane at the eye, the nearest first, padded.
+pub const RIVER_DIRECTIONS: usize = 32;
+/// A direction is handed over while its part along the eye's radial stays under this share (its part in the plane over 0.97).
+pub const RIVER_PLANE: f64 = 0.25;
+/// Dolcetti & García Nava 2019's spread's `b` (their eq. 11; 1.0–1.9 measured, the mean 1.4).
+pub const RIVER_SPREAD: f64 = 1.4;
+/// The rivers' rows: the header (the period, the directions handed over, the spread, the steepness), then two rows a direction:
+/// its render-space vector with the eye's offset along it in periods, and its seeded phase.
+pub const RIVER_ROWS: usize = 1 + 2 * RIVER_DIRECTIONS;
 /// ★ THE WAVES' MOTION ROWS (slice S5; rulings B128, B129): one header (the vertex's footprint per metre of its distance,
 /// nought where no height is drawn), then each band's profile of the height `Σ a cos(k s + ψ)` and of the water's motion
 /// along the direction `Σ a sin(k s + ψ)` two samples a row, at this frame's second and then at the frame before's.
@@ -104,6 +123,8 @@ struct Band {
 pub struct WaveBands {
     g_m_s2: f64,
     bands: Vec<Band>,
+    /// ★ The rivers' fixed directions (the planet's frame) and their seeded phases (R3, [`RIVER_FIXED`]).
+    river: Vec<(DVec3, f64)>,
     /// The last call's second and motion rows (its bands' height and motion profiles), the frame before's for the next
     /// call.
     last_motion: Option<(f64, Vec<[f32; 4]>)>,
@@ -145,11 +166,66 @@ impl WaveBands {
                 }
             })
             .collect();
+        let mut rng = vd_seed::rng::SplitMix64::new(vd_seed::rng::child_seed(
+            seed,
+            WAVE_SALT,
+            BANDS as u64 + 1,
+        ));
+        let turn = uniform_turn(rng.next_f64(), rng.next_f64(), rng.next_f64());
+        let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+        let river = (0..RIVER_FIXED)
+            .map(|i| {
+                let z = 1.0 - (2 * i + 1) as f64 / RIVER_FIXED as f64;
+                let r = (1.0 - z * z).sqrt();
+                let a = golden * i as f64;
+                (
+                    turn * DVec3::new(r * a.cos(), r * a.sin(), z),
+                    rng.next_f64() * std::f64::consts::TAU,
+                )
+            })
+            .collect();
         WaveBands {
             g_m_s2,
             bands,
+            river,
             last_motion: None,
         }
+    }
+
+    /// ★ THE RIVERS' ROWS (R3, [`RIVER_ROWS`]): the header, then for each fixed direction nearest the sea's plane at the eye (the
+    /// eye's radial `up`) its vector turned into render space (`facing`) with the eye's place along it modulo [`RIVER_PERIOD_M`]
+    /// in periods (f64, so the waves stand still on the planet as the eye moves), and its seeded phase.
+    fn river_rows(&self, facing: DQuat, eye_planet: DVec3) -> Vec<[f32; 4]> {
+        let up = eye_planet.normalize_or_zero();
+        let mut near: Vec<&(DVec3, f64)> = self
+            .river
+            .iter()
+            .filter(|(d, _)| d.dot(up).abs() < RIVER_PLANE)
+            .collect();
+        near.sort_by(|a, b| a.0.dot(up).abs().total_cmp(&b.0.dot(up).abs()));
+        near.truncate(RIVER_DIRECTIONS);
+        let mut rows = Vec::with_capacity(RIVER_ROWS);
+        rows.push([
+            RIVER_PERIOD_M as f32,
+            near.len() as f32,
+            RIVER_SPREAD as f32,
+            vd_terrain::fine::hydraulics::STATIONARY_STEEPNESS as f32,
+        ]);
+        for k in 0..RIVER_DIRECTIONS {
+            match near.get(k) {
+                Some(&&(d, psi)) => {
+                    let r = facing * d;
+                    let offset = eye_planet.dot(d).rem_euclid(RIVER_PERIOD_M) / RIVER_PERIOD_M;
+                    rows.push([r.x as f32, r.y as f32, r.z as f32, offset as f32]);
+                    rows.push([psi as f32, 0.0, 0.0, 0.0]);
+                }
+                None => {
+                    rows.push([0.0; 4]);
+                    rows.push([0.0; 4]);
+                }
+            }
+        }
+        rows
     }
 
     /// ★ THE WAVE BLOCK's rows for the frame (the band table's, after the sun's row): the header (one, g, the bands,
@@ -309,6 +385,7 @@ impl WaveBands {
                 rows.resize(rows.len() + MOTION_ROWS, [0.0; 4]);
             }
         }
+        rows.extend(self.river_rows(facing, eye_planet));
         rows
     }
 
@@ -978,7 +1055,7 @@ mod tests {
         let weights = lists + BANDS * DIRECTIONS;
         let profiles = weights + 2 * BANDS * DIRECTIONS / WALK;
         let motion = profiles + BANDS * SAMPLES / 2;
-        assert_eq!(motion, BLOCK_ROWS - MOTION_ROWS);
+        assert_eq!(motion, BLOCK_ROWS - MOTION_ROWS - RIVER_ROWS);
         let samples = SAMPLES as u32;
         let fract = |x: f32| x - x.floor();
         let lists_of: Vec<Vec<(DVec3, f64)>> = (0..BANDS)
@@ -1255,14 +1332,60 @@ mod tests {
     /// `Σ a sin(k s + ψ)` (the half floats' own error) — at this call's second, then at the last call's (this call's own
     /// on the first); without a footprint, nought.
     #[test]
+    /// ★ THE RIVERS' ROWS (R3, B346): the header, the directions nearest the sea's plane at the eye (each in it within
+    /// [`RIVER_PLANE`]) turned into render space, and the eye's offset along each in periods — moving the eye by a whole period
+    /// along a direction leaves its offset, so its waves stand still on the planet.
+    fn the_rivers_rows_hand_over_the_directions_in_the_plane_with_their_offsets() {
+        let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
+        let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
+        let up = eye.normalize();
+        let rows = waves.block_rows(DQuat::IDENTITY, eye, 100.0, DVec3::ZERO, None);
+        let river = &rows[BLOCK_ROWS - RIVER_ROWS..];
+        assert_eq!(river[0][0], RIVER_PERIOD_M as f32);
+        let count = river[0][1] as usize;
+        assert!(
+            count >= 20 && count <= RIVER_DIRECTIONS,
+            "{count} directions"
+        );
+        for k in 0..count {
+            let r = river[1 + 2 * k];
+            let d = DVec3::new(f64::from(r[0]), f64::from(r[1]), f64::from(r[2]));
+            assert!(d.dot(up).abs() < RIVER_PLANE + 1e-6);
+            assert!((0.0..1.0).contains(&r[3]));
+        }
+        // The eye a whole period along the first direction: the same offset there.
+        let first = river[1];
+        let d = DVec3::new(
+            f64::from(first[0]),
+            f64::from(first[1]),
+            f64::from(first[2]),
+        )
+        .normalize();
+        let moved = waves.block_rows(
+            DQuat::IDENTITY,
+            eye + d * RIVER_PERIOD_M,
+            100.0,
+            DVec3::ZERO,
+            None,
+        );
+        let again = &moved[BLOCK_ROWS - RIVER_ROWS..];
+        assert_eq!(again[1][0], first[0]);
+        assert!((again[1][3] - first[3]).abs() < 1e-4);
+    }
+
+    #[test]
     fn the_motion_rows_hold_the_height_and_the_motion_now_and_the_frame_before() {
         let mut waves = WaveBands::new(4_030_111_653_607_004_909, 9.81);
         let eye = DVec3::new(-5.9e6, -1.42e6, -1.78e6);
         let wind = DVec3::Z.cross(eye.normalize()).normalize() * 6.0;
-        let motion = BLOCK_ROWS - MOTION_ROWS;
+        let motion = BLOCK_ROWS - MOTION_ROWS - RIVER_ROWS;
         let off = waves.block_rows(DQuat::IDENTITY, eye, 100.0, wind, None);
         assert_eq!(off.len(), BLOCK_ROWS);
-        assert!(off[motion..].iter().all(|r| *r == [0.0; 4]));
+        assert!(
+            off[motion..BLOCK_ROWS - RIVER_ROWS]
+                .iter()
+                .all(|r| *r == [0.0; 4])
+        );
         let view = Some(MotionView {
             foot_per_m: 0.002,
             least_per_m: 1e-4,
@@ -1273,9 +1396,9 @@ mod tests {
         assert_eq!(first[motion], [0.002, 1e-4, 0.0, 0.0]);
         assert_eq!(second[motion], [0.002, 1e-4, 0.25, 0.0]);
         let half = BANDS * SAMPLES / 2;
-        let (now, before) = (motion + 1, motion + 1 + half);
-        assert_eq!(first[now..before], first[before..]);
-        assert_eq!(second[before..], first[now..before]);
+        let (now, before, end) = (motion + 1, motion + 1 + half, BLOCK_ROWS - RIVER_ROWS);
+        assert_eq!(first[now..before], first[before..end]);
+        assert_eq!(second[before..end], first[now..before]);
         let tau = std::f64::consts::TAU;
         for b in [0, 4, BANDS - 1] {
             let band = &waves.bands[b];
@@ -1310,7 +1433,7 @@ mod tests {
         // Off again: the frame before forgotten, so the next footprint's first call stands its own rows twice.
         let _ = waves.block_rows(DQuat::IDENTITY, eye, 101.0, wind, None);
         let again = waves.block_rows(DQuat::IDENTITY, eye, 102.0, wind, view);
-        assert_eq!(again[now..before], again[before..]);
+        assert_eq!(again[now..before], again[before..end]);
     }
 
     /// Sample `n` of band `b`'s profile in the block `rows` whose profiles start at `profiles`, as the shader reads it:

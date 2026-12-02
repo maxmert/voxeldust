@@ -306,6 +306,12 @@ fn tile_clasts(
                 else {
                     continue;
                 };
+                // ★ B344: a hillslope's rock never stands in a river's own water; a channel's boulders are the river's own
+                // (Lamb's competence, B330) and stay in its bed.
+                if (k <= n_hill) && vd_client::ecotone::in_river(cache, up.to_array(), cells_rung0)
+                {
+                    continue;
+                }
                 match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
                     Some(dry) if dry < 0.5 => continue,
                     Some(_) => {}

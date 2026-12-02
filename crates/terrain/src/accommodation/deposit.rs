@@ -70,6 +70,8 @@ struct DepositCell {
     /// The node's height over its whole sixteenths, carried from sweep to sweep: a deposit under a sixteenth a sweep is
     /// otherwise rounded away every sweep (measured on the wet moon, 2026-11-11: nothing laid net over 1 600 sweeps).
     frac: Gf,
+    /// ★ B343's overfill: the room this sweep filled at a lake node the rock overfilled, sixteenths (the lake's laid rock).
+    filled: u32,
 }
 
 impl DepositCell {
@@ -131,6 +133,11 @@ struct DepositStep {
     air_load: Gf,
     /// ★ B343's bench: a lake's rest goes on down its receivers as the dry chain's supply ([`crate::solve::Accommodation::lake_pass`]).
     lake_pass: bool,
+    /// ★ B343's second candidate: an overfilled lake node is filled to its level and graded by the law
+    /// ([`crate::solve::Accommodation::lake_overfill`]).
+    lake_overfill: bool,
+    /// The rock laid under fresh water over the basement's load (`(ρs − ρw)/ρc`): a filled room's load.
+    lake_load: Gf,
 }
 
 /// A 128-bit volume as a fenced number (the conversion IEEE-754 fixes: round to nearest).
@@ -230,6 +237,7 @@ fn deposit_group(
                 cut: st.cut_now[i],
                 area: st.area[i].max(1),
                 frac: frac[i],
+                filled: 0,
             }
         })
         .collect();
@@ -261,6 +269,9 @@ fn deposit_group(
     // The rock two iterations back: an integer fixed point may cycle between two states (each rounds the other's rock),
     // which is read as settled and counted.
     let mut w_back = vec![-1i128; len];
+    // ★ B343's overfill: the rock that reached each lake node at the last iteration and the one before (its room decides it).
+    let mut lake_w = vec![0i128; len];
+    let mut lake_back = vec![-1i128; len];
     let mut report = SweepReport::default();
     let mut readings = DepositReadings::default();
     let steps = Gf::from_i32(Z_STEPS_PER_M);
@@ -291,12 +302,25 @@ fn deposit_group(
             let base = cells[r as usize].base(st.sea_z);
             let cell = &mut cells[k];
             // The game's lake rule (B46 item 2).
+            let mut supply = w_in[k];
             if cell.pit > 0 {
                 let level = base.max(cell.z);
                 cell.z_flood = level;
                 cell.pit = (i64::from(level) - i64::from(cell.z)) as u32;
                 if cell.pit > 0 {
-                    continue;
+                    // ★ B343's overfill: more rock reached the node than its room holds — the room is filled to the level
+                    // (laid under the lake's water) and the node is dry ground for the law with the rest as its supply.
+                    let room = i128::from(cell.pit) * i128::from(cell.area);
+                    let inflow = w_in[k] + lake_w[k];
+                    if !(law.lake_overfill && (inflow > room)) {
+                        continue;
+                    }
+                    let dz = cell.pit as i32;
+                    cell.z = level;
+                    cell.pit = 0;
+                    cell.filled = dz as u32;
+                    cell.pending += round_half_away(Gf::from_i32(-dz) * law.lake_load);
+                    supply = inflow - room;
                 }
             }
             if cell.active == 0 {
@@ -314,7 +338,7 @@ fn deposit_group(
                 let v = law.v_m_yr * share;
                 let a = Gf::from_i64(cell.area as i64);
                 let denom = q + v * a;
-                let w_m3 = gf_of_i128(w_in[k]) / steps;
+                let w_m3 = gf_of_i128(supply) / steps;
                 (
                     Gf::from_i32(cell.z - base) / steps + v * w_m3 / denom,
                     c * (q + v * up_area[k]) / denom,
@@ -381,6 +405,16 @@ fn deposit_group(
             }
             w_back[k] = w_in[k];
             w_in[k] = next[k];
+            if law.lake_overfill {
+                if lake_in[k] != lake_back[k] {
+                    cycling[t] = false;
+                }
+                if lake_in[k] != lake_w[k] {
+                    changed[t] = true;
+                }
+                lake_back[k] = lake_w[k];
+                lake_w[k] = lake_in[k];
+            }
         }
         for t in 0..trees as usize {
             if settled[t] {
@@ -486,6 +520,7 @@ pub fn sweep_depositing(
     readings: &mut DepositReadings,
     mouths: Option<&mut MouthsBook>,
     lake_pass: bool,
+    lake_overfill: bool,
 ) -> SweepReport {
     let mut report = SweepReport::default();
     let law = DepositStep {
@@ -497,7 +532,10 @@ pub fn sweep_depositing(
         v_m_yr: Gf::from_f64(DEPOSIT_V_M_YR),
         air_load: Gf::from_f64(SEDIMENT_DENSITY_KGM3)
             / Gf::from_f64(CONTINENTAL_CRUST_DENSITY_KGM3),
-        lake_pass,
+        lake_pass: lake_pass | lake_overfill,
+        lake_overfill,
+        lake_load: (Gf::from_f64(SEDIMENT_DENSITY_KGM3) - Gf::from_f64(FRESH_WATER_DENSITY_KGM3))
+            / Gf::from_f64(CONTINENTAL_CRUST_DENSITY_KGM3),
     };
     state.cut_now.iter_mut().for_each(|c| *c = 0);
     if let Some(b) = basins {
@@ -573,6 +611,7 @@ pub fn sweep_depositing(
             *f = c.frac;
         }
     }
+    let filled: Vec<u32> = (0..n).map(|i| cell(i).map_or(0, |c| c.filled)).collect();
     drop(swept);
     state.z = z;
     state.z_flood = z_flood;
@@ -584,7 +623,8 @@ pub fn sweep_depositing(
     state.laid = laid
         .iter()
         .zip(&state.cut_now)
-        .map(|(&l, &c)| l.saturating_sub(c))
+        .zip(&filled)
+        .map(|((&l, &c), &f)| l.saturating_sub(c).saturating_add(f))
         .collect();
     let before = state.z.clone();
     let deposit = match basins {
@@ -723,6 +763,7 @@ mod tests {
             cut: 0,
             area: 1,
             frac: Gf::ZERO,
+            filled: 0,
         };
         assert_eq!(c.base(500), 100);
         assert!(c.dry());

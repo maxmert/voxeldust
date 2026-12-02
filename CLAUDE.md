@@ -1335,6 +1335,20 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     its upstream reach's channel; a rim river's own reach the coarser level's link); the last absurd trunk sits on the 8 km world's
     DEAD-FLAT FILLED PLAINS (B114's registered deposit defect) — THE DEPOSIT AT ITS RIVERS' TRANSPORT SLOPE (Paola 1992; Parker)
     RESEARCHED AND BENCHED in a copy of the 8 km solve with pictures, joining the rivers' world move as a generator change if it passes.
+    ★ B344 (2026-12-02, "Register, go on" / "Fix all three first"): B343's two 8 km candidates benched and NOT adopted (the lake pass −3 %,
+    the overfill +8 % flat links; the level runs are the WALK's lake fill) — TODAY'S 8 km WORLD STAYS, the flats a registered interim, the
+    walk's own fill a later generator item; R2's renders (the creeks' water never drawn: CURED) found three defects — THE PLANTS OUT OF A
+    RIVER'S WATER, THE NARROW WATER'S LOOK, THE SURFACE LEVEL ACROSS ITS SECTION — cured before the world move, the stands again.
+    ★ B345 (2026-12-02, "R3's current surface first"): B344's cures rendered (the walker's creek shows, the gully's creek level); the narrow
+    water calm and grey (the sheet's own shallow water, the wind's spectrum) — THE RIVER'S SURFACE BY ITS CURRENT (R3: the free surface of
+    shallow turbulent flow by the flow's speed, depth and bed, from the river list's facts) researched at source and built, the stands
+    again, THEN the world move.
+    ★ B346 (2026-12-02, "Waves now, reflections priced"): R3's research (`rivers_sources.md` pass 6) — slow shallow water flat by law (under
+    c_min 0.23 m/s), faster water's STANDING WAVES by Dolcetti 2022 eq. 8 (g, γ explicit), their height a named gravel-flume steepness
+    (k0σ 0.0175; no law exists) — BUILT for the river water, the stands rendered; the calm water's reflection of banks and trees PRICED.
+    ★ B347 (2026-12-02, "Keep waves, price reflections" / "Commit now"): R3's stationary waves KEPT as built (Dolcetti 2022 eq. 8, fixed to
+    the bed; at the gravel steepness 0.0175 they do not show — no paper measures their height in space, registered); NEXT the calm water's
+    reflection of the banks and trees PRICED (cost and pairs); one local commit, no push.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

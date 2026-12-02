@@ -6331,3 +6331,56 @@ FILLED PLAIN — three nodes of an old lake the deposit filled exactly to its sp
 Parker's graded alluvial slope), researched at source and benched in a copy of the 8 km solve with pictures; it joins the rivers' world
 move as a generator change if it passes (every first solve again, then the advance).
 
+
+## B344 — THE 8 km FLATS REGISTERED; R2's THREE DEFECTS CURED BEFORE THE WORLD MOVE (2026-12-02; closes B343 item 2)
+
+**The facts put to the owner** (the rivers' design §13.4, §14.2): B343's transport-slope bench ran two candidates, each a home-planet
+solve alone (~2 h 12 min): THE LAKE PASS (a lake's rest the dry chain's supply below it) — flat links on the large rivers 11 845 →
+11 480 (−3 %), runs over 10 links 310 → 289; THE OVERFILL (an overfilled lake filled to its level, then graded by the law) — 12 804
+(+8 %), 326. The level runs are the WALK's (`MacroSolve::deposit_basins_grouped` fills every lake from the chains' exits and the full
+bodies' saddles to one level, and the next routing finds the next pass's thin room there again), not the sweep's; the law's own transport
+slope with any supply is 4·10⁻⁴–9·10⁻⁴ for the savanna's trunk. R2's five stands rendered: the field's one-column water read dropped a
+narrower river's answer (CURED: no creek had been drawn), the bench's law tiles re-keyed; three defects found — the grass and plants grow
+in the creeks (the walker's creek hidden), a narrow stream draws as a flat grey band, the water tilts across a floor sloping across the
+channel (~1 m across the gully's 4 m creek).
+
+**Ruling** (the owner, two answers): **"Register, go on (Recommended)"** — TODAY'S 8 km WORLD STAYS; its dead-flat runs a registered
+interim (B114), the walk's own fill (a full lake's surface graded by the law, the rest over a saddle the chain's supply) a later
+generator item; neither candidate adopted (both stay bench switches, off). **"Fix all three first (Recommended)"** — R2's THREE DEFECTS
+CURED BEFORE THE WORLD MOVE: the plants kept out of a river's water, the narrow water's look, the surface level across its section from
+the line's own station; the same stands rendered again; then the world move.
+
+## B345 — R3's CURRENT-DRIVEN SURFACE BEFORE THE WORLD MOVE (2026-12-02)
+
+**The facts put to the owner** (the rivers' design §14.3): B344's cures rendered — the savanna walker's creek now shows (the grass out of
+its water), the gully's creek level among its boulders; the narrow water's look unchanged from 42–71 m: those streams are the sheet's own
+water, 0.2–0.4 m deep, so the wind's spectrum (its shallow-water factor) leaves them calm and grey, the bed showing through. A creek's
+ripples are its current's (turbulence by the flow's speed and depth), R3's surface law.
+
+**Ruling** (the owner): **"R3's current surface first (Recommended)"** — THE RIVER'S SURFACE BY ITS CURRENT, researched at source (the
+free surface of shallow turbulent open-channel flow: its roughness and its waves by the flow's speed, depth and bed), built for the
+sheet's river water from the river list's own facts (speed, depth, grain), the same stands rendered; THEN the world move.
+
+## B346 — R3's STANDING WAVES BY LAW; THE CALM WATER'S REFLECTIONS PRICED (2026-12-02)
+
+**The facts put to the owner** (`rivers_sources.md` pass 6): a river's surface pattern has a law with g explicit — over its surface
+speed's c_min = (4gγ/ρ)^¼ (0.23 m/s on Earth) the STATIONARY WAVES dominate, fixed to the bed at k0 by Dolcetti et al. 2022 eq. 8
+(`k0d = [m + (1/F²)(1+B)/B]·tanh(k0d)`, `B = ρg/(k²γ)`, `m = 2(1 − α)`), with radial waves of the same wavenumber about them
+(Dolcetti & García Nava 2019); under it no current ripple forms — the savanna's creek (0.17 m/s) and the plain's channels are flat by
+law. Their HEIGHT HAS NO LAW (Dolcetti 2016 verbatim) — the gravel flume's steepness k0σ = 0.0175 (Horoshenkov 2013; Nichols 2016) a
+named calibration, the sphere flume's 0.043 an upper reading. Calm water mirrors its surroundings, and today reflects the sky alone.
+
+**Ruling** (the owner): **"Waves now, reflections priced (Recommended)"** — THE STANDING WAVES BUILT for the river water (the wavelength
+by eq. 8, the height by the named gravel steepness 0.0175, fixed to the bed, the directions about the current), the stands rendered;
+THE BANKS' AND TREES' REFLECTION IN CALM WATER (screen-space reflections) PRICED — its cost and a pair before any decision.
+
+## B347 — R3's WAVES KEPT; THE CALM WATER'S REFLECTIONS PRICED NEXT; ONE LOCAL COMMIT (2026-12-02)
+
+**The facts put to the owner** (the rivers' design §15): R3's stationary waves built and running (Dolcetti 2022's eq. 8 from each river's
+own facts, fixed to the bed through the waves' block, no seam); at the gully walker the picture unchanged — at the only calibration (the
+gravel flume's steepness 0.0175) their slopes are ~1° over ~0.7 m, and no paper measures their height in space (the flumes' σ is each
+probe's variance in time, a pattern standing still detrended out). The harness reaped the render round for memory at the savanna's stands.
+
+**Ruling** (the owner, two answers): **"Keep waves, price reflections (Recommended)"** — THE WAVES STAY AS BUILT (lawful, faint; their
+height a registered open question); NEXT B346's second half — THE BANKS' AND TREES' REFLECTION IN CALM WATER PRICED (the cost and pairs on the
+savanna's stands, the cluster on six solve cores); **"Commit now (Recommended)"** — one local commit of the session's work, no push.

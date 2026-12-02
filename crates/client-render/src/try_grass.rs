@@ -620,6 +620,10 @@ fn tile_clumps(
                     else {
                         continue;
                     };
+                    // ★ B344: never in a river's own water (a narrower river is only a share of its cell's wet mark).
+                    if vd_client::ecotone::in_river(cache, up.to_array(), cells_rung0) {
+                        continue;
+                    }
                     match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
                         Some(dry) if dry < 0.5 => continue,
                         Some(_) => {}
