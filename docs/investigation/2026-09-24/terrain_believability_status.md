@@ -5907,4 +5907,26 @@ on the first try. `examples/water_probe.rs` fed a tile's levels in directory ord
 now coarsest first, and `VD_PROBE_RIVERS=n` lists the strongest narrower rivers' cells.
 B337 (2026-12-01): V4 KEPT AS THE FAR FORM (the renders: `v4_sheet`, the savanna's river) and committed with the IO stack cure; NEXT
 PROPER RIVERS — a design with reviews (the network to the client, the river's surface and current by law, R.A.M 3's textures).
+B337's design (2026-12-01, documents only): `docs/investigation/2026-12-01/rivers_design.md` (revision 1) and its sources
+(`rivers_sources.md`). MEASURED for its SL6 ask (`examples/river_list.rs`, the game's 16 m solve, four tiles): every carve channel
+down to the 0.22 m head 5–8 KB a tile (1.3–1.8 % of the tile's record), ≥ 1 m 1.4–4.2 KB. FOUND: the hydraulic geometry's own
+current is slope-blind (`U = 0.64·Q^0.1`) — Ferguson's resistance law is the lawful closure (the owner's question Q2). Two reviews
+running; then the owner's six questions.
+B338 (2026-12-01): THE RIVERS' DESIGN REVISION 2 RULED — R0's bench of every hydraulic law first (renders at a savanna, a plain, a
+mountain and a gully), then both fine levels move once with the river list (SL6 yes, size from R0); the channel kernel on both hosts,
+streams under 2 m drawn with their depth near the eye; our ripples, R.A.M's foam only. NEXT: R0 — the sources read at source, the
+runoff discharge first.
+B339–B340 (2026-12-01/02): R0 BENCHING — the runoff discharge (`fine::carve::RIVERS_RUNOFF`, a bench switch; off byte for byte), the
+formative discharge from the seasons (B221's bucket on the climate record; wettest/mean 7.5 savanna, 2 mountains), the game's width
+coefficients found unsourced (Leopold & Maddock state none), Li 2015 refuted, PARKER 2007 RULED (sand relations by bed). NEXT: the
+grain law, the stage and current, gradually varied flow, perennial water.
+R0 (2026-12-02): the rivers' laws benched as one chain (`fine::hydraulics`, `examples/river_list.rs`; the design §11–§12): sand-bed
+savanna creeks 0.16–2.2 m wide at 0.13–0.29 m/s, flowing in the wet seasons; silt-bed plain channels; gravel mountain streams 0.2–0.6
+m/s, perennial. In-game pictures need the build.
+B341–B342 (2026-12-02): THE BUILD BEGUN (the design §13.1–§13.2) — the game's 16 m entry by law (`fine::l2::solve_l2_rivers`) behind the
+shard's `VD_BENCH_RIVERS=runoff|law` (the 16 m word salted), the 128 m level by law on the bench (`fine::l1::solve_l1_rivers`); the
+slope measured over the reach (a 10⁻⁵ floor removed), no channel under standing water, each mouth's water from its control; THE RIVER
+LIST's form (`fine::river_list`, chains of cells and candidate indices, sizes in sixteenths of an octave) emitted by both solves, its
+honest size 32–44 KB a 16 m tile (+7–21 %) ACCEPTED (B342). OWED before the move: the backwater reaches' law (researched, then benched),
+the fine beds by Dunne & Jerolmack's threshold channel (8 Pa named), the list in the raw and finished records, the crossings.
 

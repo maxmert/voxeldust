@@ -64,6 +64,8 @@ pub struct ArtifactBoot {
     world_tag: u64,
     /// The digest of the words this body is solved from (ruling B141), written beside a world that lands.
     words: u64,
+    /// ★ THE WORDS' OWN (the rivers' laws, B341): the node law's words and the body's year, for the fine solves' seasons.
+    solve_words: SolveWords,
     artifact: Option<Arc<Artifact>>,
     /// ★ THE SEA'S WIND (ruling B109), once computed or read; `None` while owed or where the world has none.
     wind: Option<Arc<SeaWind>>,
@@ -183,6 +185,7 @@ impl ArtifactBoot {
                     return Ok(ArtifactBoot {
                         world_tag,
                         words: digest,
+                        solve_words: *words,
                         artifact: Some(artifact),
                         wind,
                         rows,
@@ -215,6 +218,7 @@ impl ArtifactBoot {
         Ok(ArtifactBoot {
             world_tag,
             words: digest,
+            solve_words: *words,
             artifact: None,
             wind: None,
             rows: None,
@@ -286,6 +290,12 @@ impl ArtifactBoot {
     #[must_use]
     pub fn wind(&self) -> Option<&Arc<SeaWind>> {
         self.wind.as_ref()
+    }
+
+    /// The words this body is solved from (the rivers' laws read the node law's words and the year, B341).
+    #[must_use]
+    pub fn solve_words(&self) -> SolveWords {
+        self.solve_words
     }
 
     /// The artifact, once it is here.

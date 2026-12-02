@@ -20,6 +20,27 @@ use crate::gf::Gf;
 use crate::river::{channel_depth_mm, channel_width_mm};
 use vd_recipe::bend::DIR_BITS;
 
+/// ★ THE RIVERS' BENCH SWITCHES (ruling B338's R0, `docs/investigation/2026-12-01/rivers_design.md`): set once by a bench host
+/// (the shard under `VD_BENCH_RIVERS`) before any fine solve. Never the product's: nought, every tile is today's.
+static RIVERS_BENCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// ★ The water a channel carries is the RUNOFF (the rows' Turc–Pike runoff read over each point's area, the 8 km rivers entering
+/// at the rim), never the rain the erosion reads (B51).
+pub const RIVERS_RUNOFF: u32 = 1;
+/// ★ The channels by the rivers' laws ([`channels_by_law`]: Parker's channel with Lamb & Venditti's bed at the seasons' formative
+/// flow, the water at the mean flow's surface), where the solve is given the river laws (`fine::l2::solve_l2_rivers`).
+pub const RIVERS_HYDRAULICS: u32 = 2;
+
+/// Set the rivers' bench switches ([`RIVERS_BENCH`]).
+pub fn set_rivers_bench(bits: u32) {
+    RIVERS_BENCH.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The rivers' bench switches ([`RIVERS_BENCH`]; nought the game's).
+#[must_use]
+pub fn rivers_bench() -> u32 {
+    RIVERS_BENCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The parabolic section's greatest depth over its mean depth (a parabola's mean is two thirds of its greatest).
 const PARABOLA_PEAK: f64 = 1.5;
 
@@ -34,6 +55,24 @@ pub struct Channels {
     pub depth_max: Vec<Gf>,
     pub near: Vec<bool>,
     pub ring: usize,
+    /// ★ THE WATER'S SURFACE AT EACH CHANNEL POINT (B341, the rivers' laws: the mean flow's stage by gradually varied flow), metres
+    /// on the level's heights; empty for today's carve, whose water stands at the bank's top.
+    pub surface: Vec<Gf>,
+    /// ★ EACH CHANNEL POINT'S RIVER (B341, the river list's facts): `None` off the channels, and everywhere for today's carve.
+    pub law: Vec<Option<LawLink>>,
+}
+
+/// ★ A CHANNEL POINT'S RIVER BY THE RIVERS' LAWS (B338–B341): its bankfull channel, its thalweg and the mean flow's surface (metres
+/// on the level's heights), the mean flow's mean speed, the bed's median grain and the flow's state through the year.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LawLink {
+    pub width_m: f64,
+    pub depth_m: f64,
+    pub thalweg_m: f64,
+    pub surface_m: f64,
+    pub speed_m_s: f64,
+    pub d50_m: f64,
+    pub state: super::hydraulics::FlowState,
 }
 
 /// ★ THE LEVEL'S CHANNELS on the drainage `tree` with each point's discharge `q_m3_yr` (cubic metres a year of the
@@ -97,6 +136,155 @@ pub fn channels(
         depth_max,
         near,
         ring,
+        surface: Vec::new(),
+        law: Vec::new(),
+    }
+}
+
+/// ★ THE LEVEL'S CHANNELS BY THE RIVERS' LAWS (rulings B338–B341; `super::hydraulics`): each point past the channel head
+/// ([`super::l1::CHANNEL_HEAD_AREA_M2`] of drainage area) gets Parker's bankfull channel with Lamb & Venditti's bed at its
+/// formative discharge `q_bf` (m³/s) and its link's slope; a channel at least a cell wide is carved (its parabola's greatest depth
+/// [`PARABOLA_PEAK`] × the bankfull mean); every channel point's water stands at the mean flow `q_mean`'s surface, walked up the
+/// tree from each mouth by gradually varied flow from its CONTROL — the standing water its receiver lies under (`control`: the sea's
+/// or a lake's level, metres on the heights' datum), the backwater raising the mouth's water to that level; a mouth with none (a rim
+/// exit) at its own normal stage; no channel stands under a standing water. `h` the level's heights (the bank's top), `area` each
+/// point's drainage area (m²).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the channels read the tree, the graph, the flows, the heights, the areas, the gravity and the cell"
+)]
+#[must_use]
+pub fn channels_by_law(
+    tree: &Tree,
+    graph: &Graph,
+    flows: &super::hydraulics::Flows,
+    h: &[Gf],
+    area: &[f64],
+    control: &dyn Fn(usize) -> Option<f64>,
+    gravity_mm_s2: u32,
+    cell_m: Gf,
+) -> Channels {
+    use super::hydraulics::{Reach, channel_and_bed, flow_state, mean_stage, section, surface_up};
+    let (q_bf, q_mean) = (&flows.peak, &flows.mean);
+    let n = h.len();
+    let g = f64::from(gravity_mm_s2) / 1_000.0;
+    let (mut on, mut width, mut half_w, mut depth_max) = (
+        vec![false; n],
+        vec![Gf::ZERO; n],
+        vec![Gf::ZERO; n],
+        vec![Gf::ZERO; n],
+    );
+    let mut surface = h.to_vec();
+    let mut reach: Vec<Option<(Reach, f64)>> = vec![None; n];
+    let mut widest = Gf::ZERO;
+    let slopes = super::hydraulics::reach_slopes(tree, h, q_bf);
+    for p in 0..n {
+        let r = tree.recv[p];
+        if r == NONE || area[p] < super::l1::CHANNEL_HEAD_AREA_M2 || q_bf[p] <= 0.0 {
+            continue;
+        }
+        let link = tree.link[p].to_f64();
+        let slope = slopes[p];
+        // A river ends where it enters standing water: a point under the sea's or a lake's level is that water's floor (the
+        // drowned basin's tree runs on under it), never a channel.
+        let submerged = control(p).is_some_and(|level| h[p].to_f64() <= level);
+        if link <= 0.0 || slope <= 0.0 || submerged {
+            continue;
+        }
+        let Some((channel, bed)) = channel_and_bed(q_bf[p], slope, g) else {
+            continue;
+        };
+        let w = Gf::from_f64(channel.width_m);
+        width[p] = w;
+        let peak = Gf::from_f64(PARABOLA_PEAK * channel.depth_m);
+        if w >= cell_m {
+            on[p] = true;
+            half_w[p] = w * Gf::HALF;
+            depth_max[p] = peak;
+            widest = widest.greater(w);
+        }
+        reach[p] = Some((
+            Reach {
+                thalweg_m: (h[p] - peak).to_f64(),
+                q_m3_s: q_mean[p],
+                channel,
+                bed,
+                link_m: link,
+            },
+            slope,
+        ));
+    }
+    // The water's surface up the tree (downstream first): from its receiver's surface, a mouth at its own normal stage.
+    let mut walked = vec![false; n];
+    for &p in &tree.order {
+        let p = p as usize;
+        let Some((up, slope)) = reach[p] else {
+            continue;
+        };
+        let r = tree.recv[p] as usize;
+        let ws = match reach.get(r).copied().flatten() {
+            Some((down, _)) if walked[r] => surface_up(surface[r].to_f64(), down, up, slope, g),
+            _ => {
+                let normal = up.thalweg_m
+                    + mean_stage(up.q_m3_s, slope, up.channel, up.bed, g)
+                        .map_or(0.0, |s| s.thalweg_m);
+                // The backwater of the standing water the mouth enters (its level over the normal stage), else the normal stage.
+                match (tree.recv[p] != NONE).then(|| control(r)).flatten() {
+                    Some(level) if level > normal => level,
+                    _ => normal,
+                }
+            }
+        };
+        surface[p] = Gf::from_f64(ws).lesser(h[p]);
+        walked[p] = true;
+    }
+    // Each channel point's river: its water's depth over the thalweg carries the mean flow at the section's mean speed.
+    let law: Vec<Option<LawLink>> = (0..n)
+        .map(|p| {
+            let (r, slope) = reach[p]?;
+            let surface_m = surface[p].to_f64();
+            let (_, area) = section(r.channel, surface_m - r.thalweg_m);
+            Some(LawLink {
+                width_m: r.channel.width_m,
+                depth_m: r.channel.depth_m,
+                thalweg_m: r.thalweg_m,
+                surface_m,
+                speed_m_s: if area > 0.0 { q_mean[p] / area } else { 0.0 },
+                d50_m: r.bed.d50_m,
+                state: flow_state(
+                    q_bf[p],
+                    flows.least[p],
+                    flows.soil_m[p],
+                    cell_m.to_f64(),
+                    slope,
+                ),
+            })
+        })
+        .collect();
+    let ring = (widest * Gf::HALF / cell_m).to_i64_floor().max(0) as usize + 2;
+    let mut near = on.clone();
+    let mut front: Vec<u32> = (0..n as u32).filter(|&p| on[p as usize]).collect();
+    for _ in 0..ring {
+        let mut next = Vec::new();
+        for &p in &front {
+            for &m in graph.neighbours(p as usize) {
+                if !near[m as usize] {
+                    near[m as usize] = true;
+                    next.push(m);
+                }
+            }
+        }
+        front = next;
+    }
+    Channels {
+        on,
+        width,
+        half_w,
+        depth_max,
+        near,
+        ring,
+        surface,
+        law,
     }
 }
 
@@ -192,8 +380,14 @@ pub fn carve_cell(
         let ratio = s / ch.half_w[p];
         let bank = h[p] + (h[r] - h[p]) * t;
         let bed = bank - ch.depth_max[p] * (Gf::ONE - ratio * ratio);
+        // The water: the bank's top (today's), or the mean flow's surface where the rivers' laws state one (B341).
+        let water = if ch.surface.is_empty() {
+            bank
+        } else {
+            ch.surface[p] + (ch.surface[r] - ch.surface[p]) * t
+        };
         if best.is_none_or(|(k, _, _)| ratio < k) {
-            best = Some((ratio, bank, bed));
+            best = Some((ratio, water, bed));
         }
     }
     match best {

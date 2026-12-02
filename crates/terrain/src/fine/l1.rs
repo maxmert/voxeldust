@@ -97,6 +97,8 @@ pub fn cells_per_node_shift(
 pub struct Domain {
     pub dirs: Vec<Dir>,
     pub cells: Vec<CellId>,
+    /// Each point's candidate index in its cell (the river list names a point by its cell and this, B341).
+    pub ks: Vec<u8>,
     pub graph: Graph,
     pub geom: Geometry,
     /// Each point's node, as its index into `nodes`.
@@ -120,6 +122,12 @@ pub struct Domain {
     pub wval: Vec<Gf>,
     pub base: Vec<Gf>,
     pub water: Vec<Gf>,
+    /// ★ THE RUNOFF THROUGH EACH POINT'S OWN AREA (the rivers' design, B338 R0; `crate::substance::runoff_of_row`, the rows'
+    /// Turc–Pike runoff read as the rain is, m³ a body year), the 8 km rivers entering at the rim as `water`'s: the water a
+    /// channel carries, where the erosion's `water` is the rain (B51). Read by the rivers' bench alone until ruled.
+    pub runoff: Vec<Gf>,
+    /// Each point's own rain (metres a body year): the rivers' laws read a rim river's drainage area as its water's under it.
+    pub rain: Vec<Gf>,
     pub outlet: Vec<bool>,
     /// The 8 km rivers that leave the domain: each exit's point, its node (an index into `nodes`) and the receiver
     /// outside (a global index) — [`exits_at_bed`] reads them.
@@ -693,6 +701,7 @@ pub fn domain_nodes(
     );
     let dirs: Vec<Dir> = pts.iter().map(|p| p.dir).collect();
     let cells: Vec<CellId> = pts.iter().map(|p| p.cell).collect();
+    let ks: Vec<u8> = pts.iter().map(|p| p.k).collect();
     let graph = triangulate(&dirs)?;
     let geom = geometry(&dirs, &graph, r_m);
     let n = dirs.len();
@@ -773,13 +782,22 @@ pub fn domain_nodes(
             / Gf::from_i64(1_000)
     };
     let ref_rain: Vec<Gf> = refs.iter().map(|&m| rain_m(m)).collect();
+    let ref_runoff: Vec<Gf> = refs
+        .iter()
+        .map(|&m| crate::substance::runoff_of_row(artifact.rows[m as usize]) / Gf::from_i64(1_000))
+        .collect();
     let mut water = Vec::with_capacity(n);
+    let mut runoff = Vec::with_capacity(n);
+    let mut rain = Vec::with_capacity(n);
     for p in 0..n {
-        let mut r = Gf::ZERO;
+        let (mut r, mut o) = (Gf::ZERO, Gf::ZERO);
         for t in wstart[p] as usize..wstart[p + 1] as usize {
             r += wval[t] * ref_rain[wnode[t] as usize];
+            o += wval[t] * ref_runoff[wnode[t] as usize];
         }
         water.push(r * geom.area[p]);
+        runoff.push(o * geom.area[p]);
+        rain.push(r);
     }
     let mut outlet: Vec<bool> = base.iter().map(|&b| b <= Gf::ZERO).collect();
     // The macro rivers that cross the rim.
@@ -832,7 +850,9 @@ pub fn domain_nodes(
                 && !outlet[p]
             {
                 let q = artifact.rows[o as usize].discharge_log;
-                water[p] += Gf::from_i64(decode_class(q, 2) as i64) / Gf::from_i64(1_000);
+                let inflow = Gf::from_i64(decode_class(q, 2) as i64) / Gf::from_i64(1_000);
+                water[p] += inflow;
+                runoff[p] += inflow;
             }
         }
     }
@@ -869,6 +889,7 @@ pub fn domain_nodes(
     Some(Domain {
         dirs,
         cells,
+        ks,
         graph,
         geom,
         pnode,
@@ -884,6 +905,8 @@ pub fn domain_nodes(
         wval,
         base,
         water,
+        runoff,
+        rain,
         outlet,
         exits,
         beds,
@@ -1747,6 +1770,7 @@ fn delta_fans(
     lattice: &MacroLattice,
     gravity_mm_s2: u32,
     h: &mut [Gf],
+    rivers: Option<&super::hydraulics::RiverLaws<'_>>,
 ) -> Vec<u64> {
     use std::cmp::Reverse;
     let n = d.dirs.len();
@@ -1792,8 +1816,31 @@ fn delta_fans(
             ((h[donor as usize] - h[x]) / t.link[donor as usize]).greater(Gf::ZERO)
         }
     };
+    // ★ THE RIVERS' LAWS (B338–B341), where given: each mouth's channel and bed by Parker and Lamb & Venditti at its seasons'
+    // formative flow of the runoff — its width decides a river, its bankfull depth the top's stage, its bed's grain the front.
+    let law_q = rivers.map(|laws| {
+        let node_of = |p: usize| Some(d.nodes[d.pnode[p] as usize]);
+        super::hydraulics::seasonal_flows(&t, &d.runoff, &node_of, laws).peak
+    });
+    let g_f64 = f64::from(gravity_mm_s2) / 1_000.0;
+    let channel_at = |x: usize, slope: Gf| {
+        let q_bf = law_q.as_ref().map_or(0.0, |q| q[x]);
+        let s = slope.to_f64();
+        if s > 0.0 {
+            super::hydraulics::channel_and_bed(q_bf, s, g_f64)
+        } else {
+            None
+        }
+    };
+    let law_tan = |c: Option<(super::hydraulics::Bankfull, super::hydraulics::Bed)>| match c {
+        Some((_, bed)) if bed.d50_m < MUD_LIMIT_M => Gf::from_f64(TAN_MUD_FRONT),
+        _ => Gf::from_f64(TAN_REPOSE),
+    };
     let tan_of_mouth = |x: usize| -> Gf {
         let slope = slope_of_mouth(x);
+        if law_q.is_some() {
+            return law_tan(channel_at(x, slope));
+        }
         let depth = Gf::from_i64(crate::river::channel_depth_mm(
             class_of(q[x]),
             gravity_mm_s2,
@@ -1855,6 +1902,10 @@ fn delta_fans(
     // shoreface band at the lake's main river's. Never a flat at the level itself (MEASURED 2026-10-20 at the old lake: a
     // top at the level turned whole 128 m blocks of plain into sheets of water by a centimetre's rounding).
     let stage_of = |x: usize| -> Gf {
+        if law_q.is_some() {
+            return channel_at(x, slope_of_mouth(x))
+                .map_or(Gf::ZERO, |(c, _)| Gf::from_f64(c.depth_m));
+        }
         Gf::from_i64(crate::river::channel_depth_mm(
             class_of(q[x]),
             gravity_mm_s2,
@@ -1864,6 +1915,9 @@ fn delta_fans(
         let (Some(&x), Some(&grade)) = (main_river.get(&lk), grade_of.get(&lk)) else {
             return Gf::from_f64(TAN_REPOSE);
         };
+        if law_q.is_some() {
+            return law_tan(channel_at(x, grade));
+        }
         let depth = Gf::from_i64(crate::river::channel_depth_mm(
             class_of(q[x]),
             gravity_mm_s2,
@@ -1886,11 +1940,15 @@ fn delta_fans(
         if share <= Gf::ZERO {
             continue;
         }
-        let wide = Gf::from_i64(crate::river::channel_width_mm(
-            class_of(q[x]),
-            gravity_mm_s2,
-        )) / thousand
-            >= cell_m;
+        let wide = if law_q.is_some() {
+            channel_at(x, slope_of_mouth(x)).is_some_and(|(c, _)| Gf::from_f64(c.width_m) >= cell_m)
+        } else {
+            Gf::from_i64(crate::river::channel_width_mm(
+                class_of(q[x]),
+                gravity_mm_s2,
+            )) / thousand
+                >= cell_m
+        };
         if wide {
             river_mouths += 1;
             // A river entering at the domain's rim, or on a flat last link, reads its lake's grain.
@@ -2387,6 +2445,8 @@ pub struct L1Tile {
     pub river: Vec<i32>,
     /// Each raster cell's share of the narrower rivers through it, in 255ths ([`super::carve::Carve::share`]).
     pub river_share: Vec<u8>,
+    /// ★ THE SOLVE'S RIVER LIST (B341 step 2): every channel link of the domain by the rivers' laws; empty for today's carve.
+    pub links: Vec<super::river_list::ListLink>,
     /// ★ THE WATER MAP of the raster under [`OutletRule::StandingWater`] ([`super::water::raster_water`]): each cell's
     /// water level in quarter metres over the sea, [`super::water::DRY`] where none (every cell under
     /// [`OutletRule::Today`]).
@@ -2436,7 +2496,7 @@ pub fn solve_l1_levels(
     levels: &BTreeMap<u32, i32>,
 ) -> Option<L1Tile> {
     solve_l1_inner(
-        body, lattice, artifact, key, rule, levels, None, None, None, None, None,
+        body, lattice, artifact, key, rule, levels, None, None, None, None, None, None,
     )
 }
 
@@ -2462,6 +2522,7 @@ pub fn solve_l1_creep(
         None,
         None,
         Some(creep),
+        None,
     )
 }
 
@@ -2489,6 +2550,7 @@ pub fn solve_l1_levels_transient(
         Some(form),
         None,
         None,
+        None,
     )
 }
 
@@ -2514,6 +2576,7 @@ pub fn solve_l1_transient(
         Some(form),
         None,
         None,
+        None,
     )
 }
 
@@ -2536,6 +2599,7 @@ pub fn solve_l1_form(
         &BTreeMap::new(),
         None,
         Some(form),
+        None,
         None,
         None,
         None,
@@ -2569,6 +2633,7 @@ pub fn solve_l1_glacial(
         rule,
         &BTreeMap::new(),
         Some(nodes),
+        None,
         None,
         None,
         None,
@@ -2628,6 +2693,41 @@ pub fn solve_l1_fill(
         None,
         Some(fill),
         None,
+        None,
+    )
+}
+
+/// ★ [`solve_l1_fill`] (or [`solve_l1_levels`] with no fill) GIVEN THE RIVERS' LAWS (rulings B338–B341): the carve's channels by
+/// [`super::carve::channels_by_law`] and the deltas' rivers by Parker's channel and Lamb & Venditti's bed, at the seasons' flows of
+/// the runoff. Read by the bench until the world move moves the level (its word is the game's).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the 128 m solve's own inputs, the fill and the rivers' laws"
+)]
+#[must_use]
+pub fn solve_l1_rivers(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    bedrock: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    levels: &BTreeMap<u32, i32>,
+    fill: Option<&AlluvialFill<'_>>,
+    rivers: &super::hydraulics::RiverLaws<'_>,
+) -> Option<L1Tile> {
+    solve_l1_inner(
+        body,
+        lattice,
+        bedrock,
+        key,
+        rule,
+        levels,
+        None,
+        None,
+        None,
+        fill,
+        None,
+        Some(rivers),
     )
 }
 
@@ -2822,6 +2922,7 @@ fn solve_l1_inner(
     transient: Option<&TransientForm<'_>>,
     fill: Option<&AlluvialFill<'_>>,
     creep: Option<Creep>,
+    rivers: Option<&super::hydraulics::RiverLaws<'_>>,
 ) -> Option<L1Tile> {
     let waters = Waters::new(lattice, artifact, levels);
     // The solve's view: the same waters, or under [`OutletRule::Drowned`] every lake's basin as land.
@@ -2949,6 +3050,7 @@ fn solve_l1_inner(
             lattice,
             body.facts().gravity_mm_s2,
             &mut h,
+            rivers,
         )
     } else {
         Vec::new()
@@ -2956,10 +3058,40 @@ fn solve_l1_inner(
     // THE RIVER CARVE (the bench's rule only until the world move): the channels of the settled drainage.
     let carve = wet_rule.then(|| {
         let (t, _) = network(&fine, &h);
-        let q = super::tree::accumulate(&t, &fine.water);
         // The rung's cell: rung 0 is one metre, each rung twice the one under it.
         let cell_m = Gf::from_i64(1i64 << L1_RUNG);
-        let ch = super::carve::channels(&t, &fine.graph, &q, body.facts().gravity_mm_s2, cell_m);
+        let ch = match rivers {
+            // ★ THE RIVERS' LAWS (B338–B341), given only where the level moves (the bench until the world move: the 128 m word
+            // is never salted, `bins::lowland_fill::salt`): the seasons' flows of the runoff, the channels and their water.
+            Some(laws) => {
+                let node_of = |p: usize| Some(fine.nodes[fine.pnode[p] as usize]);
+                let flows = super::hydraulics::seasonal_flows(&t, &fine.runoff, &node_of, laws);
+                let area =
+                    super::hydraulics::drainage_area(&t, &fine.geom.area, &fine.water, &fine.rain);
+                // A mouth's control: the lake its receiver lies under (its level), or the sea (at nought on these heights).
+                let under = lake_points(&fine, &waters, &h);
+                let control = |p: usize| {
+                    under[p].map(Gf::to_f64).or_else(|| {
+                        (h[p] <= Gf::ZERO && waters.sea(fine.nodes[fine.pnode[p] as usize]))
+                            .then_some(0.0)
+                    })
+                };
+                super::carve::channels_by_law(
+                    &t,
+                    &fine.graph,
+                    &flows,
+                    &h,
+                    &area,
+                    &control,
+                    body.facts().gravity_mm_s2,
+                    cell_m,
+                )
+            }
+            None => {
+                let q = super::tree::accumulate(&t, &fine.water);
+                super::carve::channels(&t, &fine.graph, &q, body.facts().gravity_mm_s2, cell_m)
+            }
+        };
         (t, ch, cell_m)
     });
     let r_m = Gf::from_f64(body.radius_m());
@@ -3049,6 +3181,9 @@ fn solve_l1_inner(
     } else {
         (vec![super::water::DRY; side * side], Vec::new())
     };
+    let links = carve.as_ref().map_or_else(Vec::new, |(t, ch, _)| {
+        super::river_list::of_channels(&ch.law, &t.recv, &fine.cells, &fine.ks)
+    });
     Some(L1Tile {
         side,
         water,
@@ -3059,6 +3194,7 @@ fn solve_l1_inner(
         passes,
         river,
         river_share: share,
+        links,
     })
 }
 

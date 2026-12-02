@@ -87,6 +87,33 @@ pub fn hillslope_bench() -> u32 {
     })
 }
 
+/// ★ THE RIVERS' BENCH (rulings B338–B341, `docs/investigation/2026-12-01/rivers_design.md`): unset — the game's; `runoff` — the
+/// 16 m channels carry the runoff; `law` — the 16 m channels by the rivers' laws (the runoff, the seasons' formative and mean flows
+/// from the climate record, Parker's channel with Lamb & Venditti's bed, the water at the mean flow's surface). The 128 m level
+/// keeps today's until the world move (its word is never salted).
+pub const RIVERS_ENV: &str = "VD_BENCH_RIVERS";
+
+/// ★ The rivers' bench bits from [`RIVERS_ENV`], set into the generator (`fine::carve::set_rivers_bench`) once a process.
+pub fn rivers_bench() -> u32 {
+    use vd_terrain::fine::carve::{RIVERS_HYDRAULICS, RIVERS_RUNOFF, set_rivers_bench};
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let bits = match std::env::var(RIVERS_ENV).as_deref().map(str::trim) {
+            Ok("runoff") => RIVERS_RUNOFF,
+            Ok("law") => RIVERS_RUNOFF | RIVERS_HYDRAULICS,
+            _ => 0,
+        };
+        set_rivers_bench(bits);
+        if bits != 0 {
+            tracing::info!(
+                bits,
+                "THE RIVERS' BENCH: the 16 m level's channels set off the game's"
+            );
+        }
+        bits
+    })
+}
+
 /// ★ A STORED TILE'S WORD UNDER THE BENCHES (as B214's try keys its own, `crate::asset_forms::salt`): the plain word with
 /// neither bench (the hillslope switch at the game's), so the game's tiles and a bench's never share a key in the realm's
 /// store. The fill changes both levels (the 16 m level reads the 128 m ground); the hillslope switch only the 16 m level
@@ -104,9 +131,13 @@ pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
     } else {
         word
     };
-    match hillslope_bench() {
+    let word = match hillslope_bench() {
         vd_terrain::fine::refine::HILLSLOPE_GAME => word,
         bits => vd_seed::digest::fnv1a_u64(word, 0x000B_2530_C4EE_0000_u64 | u64::from(bits)),
+    };
+    match rivers_bench() {
+        0 => word,
+        bits => vd_seed::digest::fnv1a_u64(word, 0x000B_3410_A1E5_0000_u64 | u64::from(bits)),
     }
 }
 

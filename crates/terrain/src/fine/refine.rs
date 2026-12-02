@@ -157,6 +157,9 @@ pub(crate) struct Coarse<'a> {
     pub q: &'a [Gf],
     pub rate: &'a [Gf],
     pub rain: &'a [Gf],
+    /// ★ THE RUNOFF (the rivers' bench, B338 R0): each coarser point's runoff over its area and the runoff its links carry —
+    /// read as the rain and the water are; `None` where the coarser record holds none (the 4 m bench's).
+    pub runoff: Option<(&'a [Gf], &'a [Gf])>,
     pub pos: &'a [[Gf; 3]],
     /// The coarser points' chart rectangle at the coarser rung: `(x0, y0, side)`.
     pub rect: (i32, i32, i32),
@@ -170,6 +173,8 @@ pub(crate) struct Coarse<'a> {
 pub(crate) struct Setup {
     pub dirs: Vec<Dir>,
     pub cells: Vec<CellId>,
+    /// Each point's candidate index in its cell (the river list names a point by its cell and this, B341).
+    pub ks: Vec<u8>,
     pub graph: Graph,
     pub geom: Geometry,
     pub pos: Vec<[Gf; 3]>,
@@ -178,6 +183,9 @@ pub(crate) struct Setup {
     pub rate: Vec<Gf>,
     pub rain: Vec<Gf>,
     pub water: Vec<Gf>,
+    /// ★ THE RUNOFF THROUGH EACH POINT'S AREA, the coarser rivers entering at the rim as `water`'s (the rivers' bench, B338 R0):
+    /// the water a channel carries; empty where the coarser read holds none.
+    pub runoff: Vec<Gf>,
     pub cell_of: Vec<u32>,
     pub wstart: Vec<u32>,
     pub wcell: Vec<u32>,
@@ -207,6 +215,7 @@ pub(crate) fn setup(
     let pts = domain_points(&level, face, i0, j0, side, side);
     let dirs: Vec<Dir> = pts.iter().map(|p| p.dir).collect();
     let cells: Vec<CellId> = pts.iter().map(|p| p.cell).collect();
+    let ks: Vec<u8> = pts.iter().map(|p| p.k).collect();
     // The face's plane (`triangulate_on_face`): the words shifted so a face's edge spans about 2^28 units — about 8 000
     // between two neighbours.
     let plane_shift = (32 - (n as u32).leading_zeros()).saturating_add(12).min(40);
@@ -291,11 +300,19 @@ pub(crate) fn setup(
     let mut rate = Vec::with_capacity(np);
     let mut rains = Vec::with_capacity(np);
     let mut water = Vec::with_capacity(np);
+    let mut runoff = Vec::with_capacity(if c.runoff.is_some() { np } else { 0 });
     for p in 0..np {
         let (mut l, mut rain) = (Gf::ZERO, Gf::ZERO);
         for w in wstart[p] as usize..wstart[p + 1] as usize {
             l += wval[w] * ln_rate1[wcell[w] as usize];
             rain += wval[w] * c.rain[wcell[w] as usize];
+        }
+        if let Some((per_area, _)) = c.runoff {
+            let mut o = Gf::ZERO;
+            for w in wstart[p] as usize..wstart[p + 1] as usize {
+                o += wval[w] * per_area[wcell[w] as usize];
+            }
+            runoff.push(o * geom.area[p]);
         }
         rate.push(if wstart[p + 1] > wstart[p] {
             l.exp_fine()
@@ -363,6 +380,9 @@ pub(crate) fn setup(
             exits += 1;
         } else if !outlet[p] {
             water[p] += c.q[ci];
+            if let Some((_, q_runoff)) = c.runoff {
+                runoff[p] += q_runoff[ci];
+            }
         }
     }
     if exits == 0 && !outlet.iter().any(|&o| o) {
@@ -384,6 +404,7 @@ pub(crate) fn setup(
     Some(Setup {
         dirs,
         cells,
+        ks,
         graph,
         geom,
         pos,
@@ -392,6 +413,7 @@ pub(crate) fn setup(
         rate,
         rain: rains,
         water,
+        runoff,
         cell_of,
         wstart,
         wcell,
@@ -1037,6 +1059,31 @@ pub struct SteadyBench {
     pub buffer_shift: u32,
     /// Each pass's readings, filled by the solve.
     pub trace: Vec<PassTrace>,
+    /// ★ THE CARVE'S LINKS (the rivers' design, B337: the channel list's measured size): when set, the 16 m solve
+    /// (`fine::l2::solve_l2_traced`) fills [`SteadyBench::links`] with every link of its carve's drainage.
+    pub want_links: bool,
+    pub links: Vec<BenchLink>,
+    /// The carve's tree's order (downstream first: accumulating walks it backwards), filled with [`SteadyBench::links`].
+    pub order: Vec<u32>,
+}
+
+/// One link of the 16 m carve's drainage, read by the bench ([`SteadyBench::want_links`]): the point and its receiver (the
+/// solve's indices), the point's cell, its discharge (m³ a body year), its link's width by the width law and its length
+/// (metres), and its height (the bank the carve reads, metres over the ladder radius).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BenchLink {
+    pub point: u32,
+    pub recv: u32,
+    pub cell: super::points::CellId,
+    pub q_m3_yr: f64,
+    pub width_m: f64,
+    pub link_m: f64,
+    pub bank_m: f64,
+    /// The point's own water before accumulation (m³ a body year): its runoff over its area under `RIVERS_RUNOFF`, else its
+    /// rain; the coarser rivers entering at the rim included.
+    pub own_m3_yr: f64,
+    /// The point's own area (m²), for the drainage area a channel head reads.
+    pub area_m2: f64,
 }
 
 /// One pass of the steady form, read by the bench ([`SteadyBench`]).

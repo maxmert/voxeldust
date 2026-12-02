@@ -1,0 +1,794 @@
+//! ★ THE RIVERS' HYDRAULICS BY LAW (rulings B338–B340; the rivers' design `docs/investigation/2026-12-01/rivers_design.md`, its
+//! sources `rivers_sources.md`). R0's bench only until the world moves: nothing in the game's solve calls this module yet.
+//!
+//! - **THE BANKFULL CHANNEL** by the formative discharge (B339: the wettest season's flow) and the bed's grain, gravity explicit:
+//!   on gravel Parker, Wilcock, Paola, Dietrich & Pitlick 2007 (JGR 112 F04005), `Ĥ = 0.382·Q̂^0.400`, `B̂ = 4.63·Q̂^0.4667`; on sand
+//!   Parker's own relations (ASCE Manual 110 ch. 3, read at source), `Ĥ = 3.01·Q̂^0.321`, `B̂ = 0.274·Q̂^0.565`; `Q̂ = Q/(√(g·D50)·D50²)`,
+//!   `Ĥ = H/D50`, `B̂ = B/D50`. Under the gravel data's least depth ([`PARKER_LEAST_DEPTH_M`]) the channel is marked extrapolated.
+//! - **THE MEAN FLOW'S STAGE AND CURRENT** in that channel's own section (the carve's parabola, its greatest depth
+//!   [`super::carve`]'s 1.5 × the mean): on gravel Rickenmann & Recking 2011's discharge form of Ferguson 2007's variable-power
+//!   equation (`U** = 1.443·q**^0.6·[1 + (q**/43.78)^0.8214]^−0.2435`, `U** = U/√(g·S·D84)`, `q** = q/√(g·S·D84³)`); on sand
+//!   Engelund & Hansen 1967's dune closure (`θ′ = 0.06 + 0.4·θ²` in the lower regime, `θ′ = θ` past it; the skin `U/√(g·h′·S) =
+//!   6 + 2.5·ln(h′/(2.5·D50))`), solved for the depth that carries the discharge.
+//! - **THE SURFACE'S SPEED** by the log law's depth average, `u_s = U + u*/κ`, where the water stands at least
+//!   [`LOG_LAW_LEAST_SUBMERGENCE`] grains deep; shallower the surface is the jets' own and `u_s = U` (stated).
+//!
+//! **Example.** A gravel creek (D50 30 mm, D84 60 mm) whose wettest season carries 1 m³/s on Earth: a bankfull channel 4.9 m wide
+//! and 0.24 m deep; its mean flow of 0.2 m³/s at a 1 % slope stands ~0.13 m deep at the thalweg and runs ~0.5 m/s.
+
+use crate::gf::Gf;
+
+/// The submerged density of quartz over water (`s − 1`), the bankfull laws' and the Shields stress's own.
+pub const SUBMERGED_DENSITY: f64 = 1.65;
+/// Von Kármán's constant.
+pub const VON_KARMAN: f64 = 0.41;
+/// ★ The least water depth over the bed's D84 where the log law's surface speed holds (the research's reading: the log profile
+/// fails under ~4 grains of submergence, step-pool and cascade reaches).
+pub const LOG_LAW_LEAST_SUBMERGENCE: f64 = 4.0;
+/// ★ The least bankfull depth in Parker et al. 2007's gravel data (0.25 m): a channel shallower is the law extrapolated.
+pub const PARKER_LEAST_DEPTH_M: f64 = 0.25;
+/// The sand bed's grain ceiling (2 mm, the sand–gravel boundary of the Wentworth scale; Parker's sand relations' range ends at
+/// 0.5 mm, the gravel's starts at 25 mm — between them the nearer form, stated).
+pub const SAND_GRAIN_CEILING_M: f64 = 0.002;
+/// The carve's parabola: its greatest depth over its mean depth.
+pub const PARABOLA_PEAK: f64 = 1.5;
+
+/// A river bed's grain: its surface median and 84th percentile (metres), and whether it is a sand bed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bed {
+    pub d50_m: f64,
+    pub d84_m: f64,
+}
+
+impl Bed {
+    /// Whether the bed is sand (its median under [`SAND_GRAIN_CEILING_M`]).
+    #[must_use]
+    pub fn sand(&self) -> bool {
+        self.d50_m < SAND_GRAIN_CEILING_M
+    }
+}
+
+/// A bankfull channel: its width and mean depth (metres), and whether its law is extrapolated past its data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bankfull {
+    pub width_m: f64,
+    pub depth_m: f64,
+    pub extrapolated: bool,
+}
+
+/// The mean flow in a channel: the thalweg's depth, the wetted width, the mean and the surface speed (m, m, m/s, m/s), and the
+/// Froude number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stage {
+    pub thalweg_m: f64,
+    pub wetted_m: f64,
+    pub mean_m_s: f64,
+    pub surface_m_s: f64,
+    pub froude: f64,
+}
+
+fn g(x: f64) -> Gf {
+    Gf::from_f64(x)
+}
+
+fn pow(x: f64, y: f64) -> f64 {
+    g(x).powf_fine(g(y)).to_f64()
+}
+
+/// ★ THE BANKFULL CHANNEL of the formative discharge `q_m3_s` on `bed` under gravity `g_m_s2` (Parker 2007 on gravel, Parker's sand
+/// relations on sand); nought for no flow.
+#[must_use]
+pub fn bankfull(q_m3_s: f64, bed: Bed, g_m_s2: f64) -> Bankfull {
+    if !(q_m3_s > 0.0 && g_m_s2 > 0.0 && bed.d50_m > 0.0) {
+        return Bankfull {
+            width_m: 0.0,
+            depth_m: 0.0,
+            extrapolated: true,
+        };
+    }
+    let d = bed.d50_m;
+    let q_hat = q_m3_s / ((g(g_m_s2 * d).sqrt().to_f64()) * d * d);
+    let (h_hat, b_hat) = if bed.sand() {
+        (3.01 * pow(q_hat, 0.321), 0.274 * pow(q_hat, 0.565))
+    } else {
+        (0.382 * pow(q_hat, 0.400), 4.63 * pow(q_hat, 0.4667))
+    };
+    let depth_m = h_hat * d;
+    Bankfull {
+        width_m: b_hat * d,
+        depth_m,
+        extrapolated: depth_m < PARKER_LEAST_DEPTH_M,
+    }
+}
+
+/// The mean speed by the bed's resistance law at a unit discharge `q` (m²/s), hydraulic depth `h` (m) and slope `s`.
+fn resistance_speed(q: f64, h: f64, s: f64, bed: Bed, g_m_s2: f64) -> f64 {
+    if bed.sand() {
+        // Engelund & Hansen 1967: the skin's depth by the dune closure, the skin's log law.
+        let theta = h * s / (SUBMERGED_DENSITY * bed.d50_m);
+        let skin = lesser(0.06 + 0.4 * theta * theta, theta);
+        let h_skin = skin * SUBMERGED_DENSITY * bed.d50_m / s;
+        let k = 2.5 * bed.d50_m;
+        let ratio = greater(h_skin / k, 1.0e-6);
+        g(g_m_s2 * h_skin * s).sqrt().to_f64()
+            * greater(6.0 + 2.5 * g(ratio).ln_fine().to_f64(), 0.0)
+    } else {
+        // Rickenmann & Recking 2011 (Ferguson 2007's two asymptotes).
+        let unit = g(g_m_s2 * s * bed.d84_m).sqrt().to_f64();
+        let q_star = q / (unit * bed.d84_m);
+        unit * 1.443 * pow(q_star, 0.6) * pow(1.0 + pow(q_star / 43.78, 0.8214), -0.2435)
+    }
+}
+
+/// The lesser of two values by comparison (the fence bans `f64::min`).
+fn lesser(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+/// The greater of two values by comparison (the fence bans `f64::max`).
+fn greater(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+/// ★ THE MEAN FLOW'S STAGE: the discharge `q_m3_s` at slope `slope` in the bankfull channel `channel` (the carve's parabola, its
+/// greatest depth [`PARABOLA_PEAK`] × the mean) on `bed` — the thalweg's depth that carries it by the bed's resistance law
+/// (bisection), the wetted width, the mean and the surface speed and the Froude number. `None` for no flow, no slope or no channel.
+#[must_use]
+pub fn mean_stage(
+    q_m3_s: f64,
+    slope: f64,
+    channel: Bankfull,
+    bed: Bed,
+    g_m_s2: f64,
+) -> Option<Stage> {
+    if !(q_m3_s > 0.0 && slope > 0.0 && channel.width_m > 0.0 && channel.depth_m > 0.0) {
+        return None;
+    }
+    let peak = PARABOLA_PEAK * channel.depth_m;
+    // At a stage `y` over the thalweg the parabola's wetted width is `B·√(y/peak)` and its area two thirds of width × stage; past
+    // the bank the section widens no further (the flow over the floodplain is not drawn).
+    let carried = |y: f64| -> (f64, f64, f64) {
+        let wetted = channel.width_m * g(lesser(y / peak, 1.0)).sqrt().to_f64();
+        let area = 2.0 / 3.0 * wetted * y;
+        let h = area / greater(wetted, 1.0e-9);
+        let u = resistance_speed(q_m3_s / greater(wetted, 1.0e-9), h, slope, bed, g_m_s2);
+        (u * area, wetted, u)
+    };
+    let (mut lo, mut hi) = (0.0f64, 4.0 * peak);
+    for _ in 0..48 {
+        let mid = 0.5 * (lo + hi);
+        if carried(mid).0 < q_m3_s {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let y = 0.5 * (lo + hi);
+    let (_, wetted, u) = carried(y);
+    let h = 2.0 / 3.0 * y;
+    let u_star = g(g_m_s2 * h * slope).sqrt().to_f64();
+    let surface = if h >= LOG_LAW_LEAST_SUBMERGENCE * bed.d84_m {
+        u + u_star / VON_KARMAN
+    } else {
+        u
+    };
+    Some(Stage {
+        thalweg_m: y,
+        wetted_m: wetted,
+        mean_m_s: u,
+        surface_m_s: surface,
+        froude: u / greater(g(g_m_s2 * h).sqrt().to_f64(), 1.0e-9),
+    })
+}
+
+/// ★ A NODE'S SEASONS (B339): each 8 km node's factors on its year's runoff, one a season, their mean one — the shard's from the
+/// climate record (B221's bucket on the node's own soil, `crate::substance::WetClimate::recharge`; a node with no soil sheds each
+/// season's rain share). `None` where the node has none (the mean flow stands for every season).
+pub trait NodeSeasons: Sync {
+    fn factors(&self, node: u32) -> Option<Vec<f64>>;
+    /// The node's soil depth (metres; nought on bare rock): the subsurface's capacity under a channel (Prancevic & Kirchner 2019).
+    fn soil_m(&self, _node: u32) -> f64 {
+        0.0
+    }
+}
+
+/// ★ THE FLOWS THROUGH EACH POINT (m³/s; B339): the wettest season's (the formative discharge), the seasons' mean, the driest
+/// season's, and the soil depth under each point (its node's, metres).
+#[derive(Clone, Debug, Default)]
+pub struct Flows {
+    pub peak: Vec<f64>,
+    pub mean: Vec<f64>,
+    pub least: Vec<f64>,
+    pub soil_m: Vec<f64>,
+}
+
+/// ★ WHERE WATER FLOWS ALL YEAR (B338 R0; Prancevic & Kirchner 2019's `Q > T·S`): the subsurface's capacity under a channel point
+/// is the soil's transmissivity (B221's loam `K_s` × the soil's depth) across the point's contour (`contour_m`, the level's cell)
+/// times its slope; the channel holds water all year where the driest season's flow passes it, in some seasons where the wettest's
+/// does, never where none does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowState {
+    Perennial = 0,
+    Intermittent = 1,
+    Dry = 2,
+}
+
+/// The flow state of a channel point ([`FlowState`]).
+#[must_use]
+pub fn flow_state(peak: f64, least: f64, soil_m: f64, contour_m: f64, slope: f64) -> FlowState {
+    let capacity = crate::substance::SOIL_K_SAT_M_DAY / 86_400.0 * soil_m * contour_m * slope;
+    if least > capacity {
+        FlowState::Perennial
+    } else if peak > capacity {
+        FlowState::Intermittent
+    } else {
+        FlowState::Dry
+    }
+}
+
+/// ★ THE RIVERS' LAWS A FINE SOLVE READS (rulings B338–B341): the body's nodes' seasons and the length of its year (seconds).
+pub struct RiverLaws<'a> {
+    pub seasons: &'a dyn NodeSeasons,
+    pub year_s: f64,
+}
+
+/// ★ THE SEASONS FROM THE CLIMATE RECORD (B339; the shard's and the bench's [`NodeSeasons`]): each land node's water passed on each
+/// season by B221's bucket on its own soil (`substance::WetClimate::recharge`, its soil by the node law `substance::node`); a node
+/// with no soil (bare rock) sheds each season's rain share (the record's, read at its cell); normalised to a mean of one.
+pub struct RecordSeasons<'a> {
+    pub wet: &'a crate::substance::WetClimate,
+    pub record: &'a crate::sea_wind::SeaWind,
+    pub artifact: &'a crate::artifact::Artifact,
+    pub lattice: &'a crate::macro_lattice::MacroLattice,
+    pub words: crate::substance::SubstanceWords,
+}
+
+impl NodeSeasons for RecordSeasons<'_> {
+    fn factors(&self, node: u32) -> Option<Vec<f64>> {
+        let n = self.wet.seasons();
+        let row = *self.artifact.rows.get(node as usize)?;
+        let d = self.lattice.direction(node);
+        let one = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+        let v = [
+            d[0].raw() as f64 / one,
+            d[1].raw() as f64 / one,
+            d[2].raw() as f64 / one,
+        ];
+        let len = g(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().to_f64();
+        let dir = v.map(|x| Gf::from_f64(x / len));
+        let ctx = crate::substance::Context {
+            lattice: self.lattice,
+            rows: self.artifact,
+            sea_m: self.artifact.sea_m,
+            words: self.words,
+        };
+        let soil = match crate::substance::node(&ctx, node, None) {
+            Some(crate::substance::Ground::Land(gr)) => gr.soil_m,
+            _ => None,
+        };
+        let mut f: Vec<f64> = soil
+            .map(|z| {
+                self.wet
+                    .recharge(dir, row, z)
+                    .iter()
+                    .map(|q| q.to_f64())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if f.iter().sum::<f64>() <= 0.0 {
+            let grid = crate::seasons::grid::ClimateGrid::new(Gf::ONE, self.record.rows as usize);
+            let cells = self.record.east_cms.len();
+            f = (0..n)
+                .map(|s| {
+                    grid.reading(dir)
+                        .iter()
+                        .map(|(c, w)| {
+                            w.to_f64()
+                                * f64::from(
+                                    self.record
+                                        .season_rain_share
+                                        .get(s * cells + c)
+                                        .copied()
+                                        .unwrap_or(0),
+                                )
+                        })
+                        .sum()
+                })
+                .collect();
+        }
+        let mean = f.iter().sum::<f64>() / n.max(1) as f64;
+        (mean > 0.0).then(|| f.iter().map(|x| x / mean).collect())
+    }
+
+    fn soil_m(&self, node: u32) -> f64 {
+        let ctx = crate::substance::Context {
+            lattice: self.lattice,
+            rows: self.artifact,
+            sea_m: self.artifact.sea_m,
+            words: self.words,
+        };
+        match crate::substance::node(&ctx, node, None) {
+            Some(crate::substance::Ground::Land(gr)) => gr.soil_m.map_or(0.0, Gf::to_f64),
+            _ => 0.0,
+        }
+    }
+}
+
+/// ★ EACH POINT'S REACH SLOPE (the river's own measurement, no floor): the drop from the point to the first point downstream lower
+/// than it, over the path's length — a link on a flat run reads the run's exit; a reach that ends in a root with no drop (a flat
+/// into standing water) takes the slope of its largest upstream donor's reach (`q` each point's flow); nought where neither is
+/// known (no channel stands there).
+#[must_use]
+pub fn reach_slopes(tree: &super::tree::Tree, h: &[Gf], q: &[f64]) -> Vec<f64> {
+    use super::delaunay::NONE;
+    let n = h.len();
+    let (mut dist, mut drop) = (vec![0.0f64; n], vec![0.0f64; n]);
+    for &p in &tree.order {
+        let p = p as usize;
+        let r = tree.recv[p];
+        if r == NONE {
+            continue;
+        }
+        let r = r as usize;
+        let link = tree.link[p].to_f64();
+        let dz = (h[p] - h[r]).to_f64();
+        if dz > 0.0 {
+            (dist[p], drop[p]) = (link, dz);
+        } else {
+            // Not lower: on through the receiver to the first point under this one.
+            (dist[p], drop[p]) = (link + dist[r], drop[r] + dz);
+        }
+    }
+    let mut slope: Vec<f64> = (0..n)
+        .map(|p| {
+            if dist[p] > 0.0 && drop[p] > 0.0 {
+                drop[p] / dist[p]
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // A reach into standing water reads its main upstream reach (upstream first: every donor before its receiver).
+    let mut main = vec![NONE; n];
+    for &c in tree.order.iter().rev() {
+        let c = c as usize;
+        if slope[c] <= 0.0 && main[c] != NONE {
+            slope[c] = slope[main[c] as usize];
+        }
+        let r = tree.recv[c];
+        if r != NONE && (main[r as usize] == NONE || q[c] > q[main[r as usize] as usize]) {
+            main[r as usize] = c as u32;
+        }
+    }
+    slope
+}
+
+/// ★ EACH POINT'S DRAINAGE AREA (m²) for the channel head: its own points' areas accumulated down the tree, or — where a coarser
+/// river enters at the domain's rim with its area outside — its accumulated water's equivalent area under the point's own rain
+/// (`water` rain × area, the rim's inflows in it; `rain` metres a body year), whichever is larger.
+#[must_use]
+pub fn drainage_area(tree: &super::tree::Tree, area: &[Gf], water: &[Gf], rain: &[Gf]) -> Vec<f64> {
+    let qw = super::tree::accumulate(tree, water);
+    super::tree::accumulate(tree, area)
+        .iter()
+        .enumerate()
+        .map(|(p, a)| {
+            let by_water = if rain[p] > Gf::ZERO {
+                (qw[p] / rain[p]).to_f64()
+            } else {
+                0.0
+            };
+            greater(a.to_f64(), by_water)
+        })
+        .collect()
+}
+
+/// ★ THE FLOWS THROUGH EACH POINT (B339, [`Flows`]), m³/s: each point's own water (m³ a body year) shaped by its node's seasons
+/// (`node_of` each point's node), each season accumulated down the tree (its order downstream first); the wettest season's flow, the
+/// seasons' mean and the driest season's, with each point's node's soil.
+#[must_use]
+pub fn seasonal_flows(
+    tree: &super::tree::Tree,
+    own_m3_yr: &[Gf],
+    node_of: &dyn Fn(usize) -> Option<u32>,
+    laws: &RiverLaws<'_>,
+) -> Flows {
+    let n = own_m3_yr.len();
+    let mut cache: std::collections::BTreeMap<u32, (Option<Vec<f64>>, f64)> =
+        std::collections::BTreeMap::new();
+    let mut soil_m = vec![0.0f64; n];
+    let factors: Vec<Option<Vec<f64>>> = (0..n)
+        .map(|p| {
+            let node = node_of(p)?;
+            let (f, z) = cache
+                .entry(node)
+                .or_insert_with(|| (laws.seasons.factors(node), laws.seasons.soil_m(node)));
+            soil_m[p] = *z;
+            f.clone()
+        })
+        .collect();
+    let seasons = factors.iter().flatten().map(Vec::len).max().unwrap_or(1);
+    let mut q = vec![vec![0.0f64; n]; seasons];
+    for p in 0..n {
+        let own = own_m3_yr[p].to_f64();
+        for (s, season) in q.iter_mut().enumerate() {
+            season[p] = own
+                * factors[p]
+                    .as_ref()
+                    .and_then(|f| f.get(s).copied())
+                    .unwrap_or(1.0);
+        }
+    }
+    for &c in tree.order.iter().rev() {
+        let r = tree.recv[c as usize];
+        if r != super::delaunay::NONE {
+            for season in &mut q {
+                let add = season[c as usize];
+                season[r as usize] += add;
+            }
+        }
+    }
+    let year = if laws.year_s > 0.0 { laws.year_s } else { 1.0 };
+    let mut peak = vec![0.0f64; n];
+    let mut mean = vec![0.0f64; n];
+    let mut least = vec![f64::INFINITY; n];
+    for p in 0..n {
+        for season in &q {
+            peak[p] = greater(peak[p], season[p]);
+            least[p] = lesser(least[p], season[p]);
+            mean[p] += season[p];
+        }
+        peak[p] /= year;
+        least[p] /= year;
+        mean[p] /= seasons as f64 * year;
+    }
+    Flows {
+        peak,
+        mean,
+        least,
+        soil_m,
+    }
+}
+
+/// Water's kinematic viscosity, m²/s (Lamb & Venditti 2016's).
+pub const KINEMATIC_VISCOSITY: f64 = 1.0e-6;
+/// ★ D84 over D50 on a river bed: 2.35, Lamb & Venditti 2016's D90/D50 = 3 read on a lognormal bed (a NAMED calibration; Attal et al.
+/// 2015's surface samples' median 2.28). No process law gives it short of Parker 1990's surface transport.
+pub const D84_OVER_D50: f64 = 2.35;
+
+/// ★ A GRAIN'S SETTLING VELOCITY (Ferguson & Church 2004, sieve sizes: `w_s = RgD²/(C1·ν + √(0.75·C2·RgD³))`, C1 18, C2 1).
+fn settling_m_s(d: f64, g_m_s2: f64) -> f64 {
+    let rg = SUBMERGED_DENSITY * g_m_s2;
+    rg * d * d / (18.0 * KINEMATIC_VISCOSITY + g(0.75 * rg * d * d * d).sqrt().to_f64())
+}
+
+/// A grain's particle Reynolds number `√(RgD)·D/ν`.
+fn particle_reynolds(d: f64, g_m_s2: f64) -> f64 {
+    g(SUBMERGED_DENSITY * g_m_s2 * d).sqrt().to_f64() * d / KINEMATIC_VISCOSITY
+}
+
+/// ★ THE CRITICAL SHIELDS NUMBER of a bed's median (Brownlie's curve as Parker 2003 states it: `0.5·(0.22·Re_p^−0.6 +
+/// 0.06·10^(−7.7·Re_p^−0.6))`).
+fn critical_shields(d: f64, g_m_s2: f64) -> f64 {
+    let x = pow(particle_reynolds(d, g_m_s2), -0.6);
+    0.5 * (0.22 * x + 0.06 * g(-7.7 * x * g(10.0).ln_fine().to_f64()).exp_fine().to_f64())
+}
+
+/// ★ THE BED'S GRAIN BY ITS BANKFULL SHEAR VELOCITY (Lamb & Venditti 2016, GRL 43:3777): D90 the largest grain the bankfull flow
+/// moves (`u*² = f·R·g·D90·τ*_c50·(D90/D50)^−γ`, f 1.5, γ 0.9, D90/D50 3), D10 the largest the flow carries as wash load (three
+/// times Niño 2003's onset of suspension, `u*/w_s = 21.2·Re_p^−1.2` under Re_p 27.3, 0.4 over), the median their geometric mean;
+/// D84 [`D84_OVER_D50`] × it. Gravity enters through every term: the same flow keeps coarser grains on a weaker body. `None` for
+/// no shear.
+#[must_use]
+pub fn bed_of_shear(u_star_m_s: f64, g_m_s2: f64) -> Option<Bed> {
+    if !(u_star_m_s > 0.0 && g_m_s2 > 0.0) {
+        return None;
+    }
+    let rg = SUBMERGED_DENSITY * g_m_s2;
+    let ln_lo = g(1.0e-6).ln_fine().to_f64();
+    let ln_hi = g(10.0).ln_fine().to_f64();
+    let exp = |x: f64| g(x).exp_fine().to_f64();
+    // D90: the motion's balance falls as the grain grows (the grain's weight outgrows the hiding).
+    let moved = |d90: f64| {
+        let d50 = d90 / 3.0;
+        1.5 * rg * d90 * critical_shields(d50, g_m_s2) * pow(3.0, -0.9) <= u_star_m_s * u_star_m_s
+    };
+    let (mut lo, mut hi) = (ln_lo, ln_hi);
+    for _ in 0..44 {
+        let mid = 0.5 * (lo + hi);
+        if moved(exp(mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let d90 = exp(0.5 * (lo + hi));
+    // D10: the largest grain the flow keeps in suspension as wash load.
+    let carried = |d: f64| {
+        let re = particle_reynolds(d, g_m_s2);
+        let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
+        u_star_m_s >= 3.0 * onset * settling_m_s(d, g_m_s2)
+    };
+    let (mut lo, mut hi) = (ln_lo, ln_hi);
+    for _ in 0..44 {
+        let mid = 0.5 * (lo + hi);
+        if carried(exp(mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let d10 = lesser(exp(0.5 * (lo + hi)), d90);
+    let d50 = g(d10 * d90).sqrt().to_f64();
+    Some(Bed {
+        d50_m: d50,
+        d84_m: D84_OVER_D50 * d50,
+    })
+}
+
+/// ★ THE CHANNEL AND ITS BED TOGETHER (rulings B339–B340): the bankfull channel of the formative discharge at the reach's slope with
+/// the bed its bankfull shear gives ([`bed_of_shear`]), iterated to agree (the gravel form's depth needs no grain; the sand form's
+/// does). `None` for no flow or no slope.
+#[must_use]
+pub fn channel_and_bed(q_bf_m3_s: f64, slope: f64, g_m_s2: f64) -> Option<(Bankfull, Bed)> {
+    if !(q_bf_m3_s > 0.0 && slope > 0.0) {
+        return None;
+    }
+    let mut bed = Bed {
+        d50_m: 0.03,
+        d84_m: D84_OVER_D50 * 0.03,
+    };
+    let mut channel = bankfull(q_bf_m3_s, bed, g_m_s2);
+    for _ in 0..12 {
+        let u_star = g(g_m_s2 * channel.depth_m * slope).sqrt().to_f64();
+        let next = bed_of_shear(u_star, g_m_s2)?;
+        let settled = (next.d50_m - bed.d50_m).abs() <= 1.0e-6 * bed.d50_m;
+        bed = next;
+        channel = bankfull(q_bf_m3_s, bed, g_m_s2);
+        // The gravel form's depth needs no grain, so a gravel bed agrees at once; a sand bed within a few rounds.
+        if settled {
+            break;
+        }
+    }
+    Some((channel, bed))
+}
+
+/// The parabolic section at a stage `y` over its thalweg: its wetted width and area (past the bank the width holds).
+pub(crate) fn section(channel: Bankfull, y: f64) -> (f64, f64) {
+    let peak = PARABOLA_PEAK * channel.depth_m;
+    let wetted = channel.width_m * g(lesser(y / greater(peak, 1.0e-9), 1.0)).sqrt().to_f64();
+    (wetted, 2.0 / 3.0 * wetted * y)
+}
+
+/// ★ THE FRICTION SLOPE: the slope at which the bed's resistance law carries `q_m3_s` at the stage `y` (bisection on the
+/// logarithm of the slope, 10⁻⁹ to 10).
+fn friction_slope(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64) -> f64 {
+    let (wetted, area) = section(channel, y);
+    if !(area > 0.0 && wetted > 0.0) {
+        return 10.0;
+    }
+    let (h, unit) = (area / wetted, q_m3_s / wetted);
+    let need = q_m3_s / area;
+    let (mut lo, mut hi) = (g(1.0e-9).ln_fine().to_f64(), g(10.0).ln_fine().to_f64());
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if resistance_speed(unit, h, g(mid).exp_fine().to_f64(), bed, g_m_s2) < need {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    g(0.5 * (lo + hi)).exp_fine().to_f64()
+}
+
+/// ★ THE CRITICAL STAGE: the stage at which the flow's Froude number is one (`Q² · w = g · A³`), by bisection.
+fn critical_stage(q_m3_s: f64, channel: Bankfull, g_m_s2: f64) -> f64 {
+    let (mut lo, mut hi) = (
+        0.0f64,
+        8.0 * PARABOLA_PEAK * greater(channel.depth_m, 1.0e-3),
+    );
+    for _ in 0..32 {
+        let mid = 0.5 * (lo + hi);
+        let (w, a) = section(channel, mid);
+        if q_m3_s * q_m3_s * w > g_m_s2 * a * a * a {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// One reach of a river for the water's surface: its thalweg's height (m), its discharge, its channel, its bed, and the length to
+/// the reach downstream of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+    pub thalweg_m: f64,
+    pub q_m3_s: f64,
+    pub channel: Bankfull,
+    pub bed: Bed,
+    pub link_m: f64,
+}
+
+/// ★ THE WATER'S SURFACE ONE STEP UP (gradually varied flow, the standard step: Chow 1959): the surface height at `up` (m) whose
+/// specific energy over its thalweg equals the downstream surface `down_surface_m`'s at the reach `down` plus the friction loss
+/// over the link at the two stages' mean friction slope — the subcritical root (the stage over the critical); where no subcritical
+/// stage balances (a steep reach, its own control), the reach's normal stage at its own slope `slope` (its thalweg's fall over the
+/// link). The surface never stands under the thalweg; where the bed rises downstream the water ponds by the same balance.
+#[must_use]
+pub fn surface_up(down_surface_m: f64, down: Reach, up: Reach, slope: f64, g_m_s2: f64) -> f64 {
+    let energy = |r: &Reach, y: f64| {
+        let (_, a) = section(r.channel, y);
+        let u = r.q_m3_s / greater(a, 1.0e-9);
+        r.thalweg_m + y + u * u / (2.0 * g_m_s2)
+    };
+    let y_down = greater(down_surface_m - down.thalweg_m, 1.0e-6);
+    let sf_down = friction_slope(down.q_m3_s, y_down, down.channel, down.bed, g_m_s2);
+    let target = energy(&down, y_down);
+    let y_c = critical_stage(up.q_m3_s, up.channel, g_m_s2);
+    // The balance `E(y) + ½(S_f(y) + S_f,down)·L − target`, decreasing in `y` on the subcritical branch's far side is not assured:
+    // walk the subcritical stages from the critical upward for the first root.
+    let balance = |y: f64| {
+        energy(&up, y)
+            - 0.5 * (friction_slope(up.q_m3_s, y, up.channel, up.bed, g_m_s2) + sf_down) * up.link_m
+            - target
+    };
+    let top =
+        greater(down_surface_m - up.thalweg_m, y_c) + 4.0 * PARABOLA_PEAK * up.channel.depth_m;
+    if balance(y_c) < 0.0 && balance(top) > 0.0 {
+        let (mut lo, mut hi) = (y_c, top);
+        for _ in 0..24 {
+            let mid = 0.5 * (lo + hi);
+            if balance(mid) < 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        return up.thalweg_m + 0.5 * (lo + hi);
+    }
+    // No subcritical balance: the reach runs at its own normal stage.
+    let normal = mean_stage(
+        up.q_m3_s,
+        greater(slope, 1.0e-6),
+        up.channel,
+        up.bed,
+        g_m_s2,
+    )
+    .map_or(y_c, |s| s.thalweg_m);
+    up.thalweg_m + normal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EARTH: f64 = 9.807;
+
+    /// ★ LAMB & VENDITTI'S BED: on Earth the median jumps from gravel to sand near a bankfull shear velocity of 0.1 m/s (their
+    /// 0.08–0.12 band: ≥ 4 mm at 0.14, ≤ 2 mm at 0.06); a stronger flow keeps a coarser bed; a weaker gravity a coarser bed at the
+    /// same shear; D84 2.35 × D50.
+    #[test]
+    fn the_bed_jumps_from_gravel_to_sand_near_a_tenth_of_a_metre_a_second() {
+        let strong = bed_of_shear(0.14, EARTH).expect("a bed");
+        let weak = bed_of_shear(0.06, EARTH).expect("a bed");
+        assert!(strong.d50_m >= 0.004, "{strong:?}");
+        assert!(weak.d50_m <= 0.002, "{weak:?}");
+        assert!(bed_of_shear(0.3, EARTH).expect("a bed").d50_m > strong.d50_m);
+        assert!(bed_of_shear(0.14, 3.71).expect("a bed").d50_m > strong.d50_m);
+        assert!((strong.d84_m / strong.d50_m - D84_OVER_D50).abs() < 1.0e-12);
+        assert!(bed_of_shear(0.0, EARTH).is_none());
+        let (channel, bed) = channel_and_bed(1.0, 0.01, EARTH).expect("a channel");
+        assert!(channel.width_m > 0.0 && bed.d50_m > 0.0);
+    }
+
+    /// ★ THE WATER'S SURFACE: a long uniform gravel reach settles to its normal stage from either a deep or a shallow downstream
+    /// level; a flat reach behind a level ponds to it (the friction loss nearly nil); a steep reach runs at its own normal stage.
+    #[test]
+    fn the_surface_walks_up_to_the_normal_stage_and_ponds_on_the_flat() {
+        let bed = Bed {
+            d50_m: 0.030,
+            d84_m: 0.060,
+        };
+        let channel = bankfull(1.0, bed, EARTH);
+        let slope = 0.001;
+        let normal = mean_stage(0.5, slope, channel, bed, EARTH)
+            .expect("a stage")
+            .thalweg_m;
+        for start in [normal + 0.5, normal * 0.98] {
+            let (mut z, mut ws) = (0.0f64, start);
+            for _ in 0..400 {
+                let down = Reach {
+                    thalweg_m: z,
+                    q_m3_s: 0.5,
+                    channel,
+                    bed,
+                    link_m: 16.0,
+                };
+                let up = Reach {
+                    thalweg_m: z + slope * 16.0,
+                    ..down
+                };
+                ws = surface_up(ws, down, up, slope, EARTH);
+                z = up.thalweg_m;
+            }
+            assert!(
+                (ws - z - normal).abs() < 0.02 * normal + 1.0e-3,
+                "{start}: {} against {normal}",
+                ws - z
+            );
+        }
+        // A flat bed behind a lake 2 m over it: the surface stands at the lake's level.
+        let flat = Reach {
+            thalweg_m: 0.0,
+            q_m3_s: 0.5,
+            channel,
+            bed,
+            link_m: 16.0,
+        };
+        let ws = surface_up(2.0, flat, flat, 0.0, EARTH);
+        assert!((ws - 2.0).abs() < 0.01, "{ws}");
+        // A steep reach (20 %) with the water low downstream: its own normal stage.
+        let steep = Reach {
+            thalweg_m: 3.2,
+            ..flat
+        };
+        let ws = surface_up(0.05, flat, steep, 0.2, EARTH);
+        let n = mean_stage(0.5, 0.2, channel, bed, EARTH)
+            .expect("a stage")
+            .thalweg_m;
+        assert!((ws - 3.2 - n).abs() < 1.0e-6, "{ws}");
+    }
+
+    /// ★ PARKER 2007's GRAVEL CHANNEL at the research's own check (D50 30 mm, 1 m³/s: H 0.242 m, B 4.88 m); the sand form at
+    /// 0.5 mm; a lower gravity widens and deepens it as the dimensionless law states; nought for no flow.
+    #[test]
+    fn the_bankfull_channel_is_parkers() {
+        let gravel = Bed {
+            d50_m: 0.030,
+            d84_m: 0.060,
+        };
+        let b = bankfull(1.0, gravel, 9.81);
+        assert!((b.depth_m - 0.242).abs() < 0.003, "{b:?}");
+        assert!((b.width_m - 4.88).abs() < 0.05, "{b:?}");
+        assert!(b.extrapolated);
+        let sand = Bed {
+            d50_m: 0.0005,
+            d84_m: 0.001,
+        };
+        let s = bankfull(1.0, sand, 9.81);
+        // Q̂ = 5.71·10⁷: Ĥ = 3.01·Q̂^0.321 = 930, B̂ = 0.274·Q̂^0.565 = 6 610.
+        assert!(
+            sand.sand() && (s.depth_m - 0.465).abs() < 0.003 && (s.width_m - 3.31).abs() < 0.02,
+            "{s:?}"
+        );
+        let moon = bankfull(1.0, gravel, 1.62);
+        assert!(moon.width_m > b.width_m && moon.depth_m > b.depth_m);
+        assert_eq!(bankfull(0.0, gravel, EARTH).width_m, 0.0);
+    }
+
+    /// ★ THE MEAN FLOW'S STAGE carries its discharge by the bed's law (the stage's own area × speed returns it), runs slower
+    /// than bankfull, and on a sand bed reads the dune closure.
+    #[test]
+    fn the_mean_stage_carries_its_discharge() {
+        let gravel = Bed {
+            d50_m: 0.030,
+            d84_m: 0.060,
+        };
+        let channel = bankfull(1.0, gravel, EARTH);
+        let st = mean_stage(0.2, 0.01, channel, gravel, EARTH).expect("a stage");
+        let area = 2.0 / 3.0 * st.wetted_m * st.thalweg_m;
+        assert!((area * st.mean_m_s - 0.2).abs() < 0.002, "{st:?}");
+        assert!(st.thalweg_m < PARABOLA_PEAK * channel.depth_m && st.wetted_m < channel.width_m);
+        assert!(st.mean_m_s > 0.1 && st.mean_m_s < 2.0, "{st:?}");
+        let sand = Bed {
+            d50_m: 0.0005,
+            d84_m: 0.001,
+        };
+        let sc = bankfull(1.0, sand, EARTH);
+        let ss = mean_stage(0.2, 0.001, sc, sand, EARTH).expect("a sand stage");
+        let a = 2.0 / 3.0 * ss.wetted_m * ss.thalweg_m;
+        assert!((a * ss.mean_m_s - 0.2).abs() < 0.002, "{ss:?}");
+        assert!(mean_stage(0.2, 0.0, channel, gravel, EARTH).is_none());
+    }
+}

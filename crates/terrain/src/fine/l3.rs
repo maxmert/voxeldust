@@ -198,6 +198,7 @@ pub fn solve_l3(
         q: &record.q,
         rate: &record.rate,
         rain: &record.rain,
+        runoff: None,
         pos: &record.pos,
         rect: record.rect,
         n: record.n,

@@ -194,9 +194,13 @@ pub fn arm_sources(
         tracing::info!(sea_m = ?artifact.sea(), "the artifact ship is armed");
     }
     let mut ground_book = None;
-    if let Some(work) =
-        crate::fine_source::FineWork::new(own_realm, *body, Arc::clone(artifact), solve_cores.0)
-    {
+    if let Some(work) = crate::fine_source::FineWork::new(
+        own_realm,
+        *body,
+        Arc::clone(artifact),
+        solve_cores.0,
+        boot.wind().map(|w| (Arc::clone(w), boot.solve_words())),
+    ) {
         *fine_meter = Some(work.meter());
         ground_book = Some(work.ground_book());
         *world.resource_mut::<vd_sim::stub::fine_ship::FineSource>() =

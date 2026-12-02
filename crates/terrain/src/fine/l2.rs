@@ -78,6 +78,8 @@ pub struct L2Tile {
     pub water: Vec<i32>,
     /// Each raster cell's share of the narrower rivers through it, in 255ths ([`super::carve::Carve::share`]).
     pub river_share: Vec<u8>,
+    /// ★ THE SOLVE'S RIVER LIST (B341 step 2): every channel link of the domain by the rivers' laws; empty for today's carve.
+    pub links: Vec<super::river_list::ListLink>,
 }
 
 /// ★ THE 128 m FLOW around the node `(ni, nj)` of `face`: the domain over the node and [`FLOW_NODES`] each side, its
@@ -90,6 +92,9 @@ pub(crate) struct Flow {
     pub q: Vec<Gf>,
     pub rate: Vec<Gf>,
     pub rain: Vec<Gf>,
+    /// The runoff over each point's area and the runoff its link carries (the rivers' bench, B338 R0).
+    pub runoff: Vec<Gf>,
+    pub q_runoff: Vec<Gf>,
     pub pos: Vec<[Gf; 3]>,
 }
 
@@ -119,6 +124,7 @@ fn flow(
     }
     let t = tree(&h, &d.outlet, &d.graph, &d.geom.len);
     let q = accumulate(&t, &d.water);
+    let q_runoff = accumulate(&t, &d.runoff);
     // THE RATE: the joint law read backwards over each node's links under the threshold, the median a node.
     let (k, n, tan) = (
         Gf::from_f64(JOINT_K_LP),
@@ -168,6 +174,7 @@ fn flow(
         rate.push(l.exp_fine());
         rain.push(d.water[p] / d.geom.area[p]);
     }
+    let runoff = (0..h.len()).map(|p| d.runoff[p] / d.geom.area[p]).collect();
     let pos = d.dirs.iter().map(|x| metres(x, r_m)).collect();
     Some(Flow {
         recv: t.recv,
@@ -176,6 +183,8 @@ fn flow(
         q,
         rate,
         rain,
+        runoff,
+        q_runoff,
         pos,
     })
 }
@@ -238,6 +247,7 @@ pub(crate) fn l2_domain_buffered(
         q: &f1.q,
         rate: &f1.rate,
         rain: &f1.rain,
+        runoff: Some((&f1.runoff, &f1.q_runoff)),
         pos: &f1.pos,
         rect: (fi0, fj0, fside),
         n: n7,
@@ -340,7 +350,29 @@ pub fn solve_l2_traced(
     key: super::l1::TileKey,
     rule: super::l1::OutletRule,
     beds: Option<&super::refine::BedLaw>,
+    bench: Option<&mut super::refine::SteadyBench>,
+) -> Option<L2Tile> {
+    solve_l2_rivers(body, lattice, artifact, book, key, rule, beds, bench, None)
+}
+
+/// ★ [`solve_l2_traced`] GIVEN THE RIVERS' LAWS (rulings B338–B341): under [`super::carve::RIVERS_HYDRAULICS`] the carve's channels
+/// are the rivers' laws' ([`super::carve::channels_by_law`]) at the seasons' formative and mean flows; `None`, or the switch off,
+/// is [`solve_l2_traced`] byte for byte.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the 16 m solve's own inputs, the bench's switches and the rivers' laws"
+)]
+#[must_use]
+pub fn solve_l2_rivers(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    book: &FineBook,
+    key: super::l1::TileKey,
+    rule: super::l1::OutletRule,
+    beds: Option<&super::refine::BedLaw>,
     mut bench: Option<&mut super::refine::SteadyBench>,
+    rivers: Option<&super::hydraulics::RiverLaws<'_>>,
 ) -> Option<L2Tile> {
     let buffer_shift = bench
         .as_ref()
@@ -380,7 +412,7 @@ pub fn solve_l2_traced(
         STEADY_BOUND,
         None,
         beds.map(|b| (b, &grounds)),
-        bench,
+        bench.as_deref_mut(),
     );
     // THE RASTER: the tile and half its buffer, cell centres at rung 4.
     let node4 = 1i32 << d.shift4;
@@ -392,9 +424,83 @@ pub fn solve_l2_traced(
     let wet_rule = rule != super::l1::OutletRule::Today;
     // THE CARVE (the standing-water rule only): the channels of the settled drainage, read in the law's raster.
     let t = tree(&h, &d.s.outlet, &d.s.graph, &d.s.geom.len);
-    let q = accumulate(&t, &d.s.water);
+    // ★ THE WATER A CHANNEL CARRIES (the rivers' bench, B338 R0): the runoff under `RIVERS_RUNOFF`, else the rain (today's).
+    let runoff = super::carve::rivers_bench() & super::carve::RIVERS_RUNOFF != 0;
+    let q = accumulate(
+        &t,
+        if runoff && !d.s.runoff.is_empty() {
+            &d.s.runoff
+        } else {
+            &d.s.water
+        },
+    );
     let cell_m = Gf::from_i64(1i64 << L2_RUNG);
-    let ch = super::carve::channels(&t, &d.s.graph, &q, body.facts().gravity_mm_s2, cell_m);
+    let by_law = super::carve::rivers_bench() & super::carve::RIVERS_HYDRAULICS != 0;
+    let ch = match rivers.filter(|_| by_law) {
+        // ★ THE RIVERS' LAWS (B338–B341): the seasons' formative and mean flows of the runoff, the channels and their water.
+        Some(laws) => {
+            let own = if d.s.runoff.is_empty() {
+                &d.s.water
+            } else {
+                &d.s.runoff
+            };
+            let node_of = |p: usize| {
+                let c = d.s.cells[p];
+                let (ni, nj) = lattice.node_of_cell(L2_RUNG, c.i, c.j);
+                Face::from_index(c.face).map(|f| lattice.index(f, ni, nj))
+            };
+            let flows = super::hydraulics::seasonal_flows(&t, own, &node_of, laws);
+            let area = super::hydraulics::drainage_area(&t, &d.s.geom.area, &d.s.water, &d.s.rain);
+            // A mouth's control: the 128 m level's standing water whole at its receiver's cell (the sea's or a lake's level).
+            let control = |p: usize| {
+                let c = d.s.cells[p];
+                let f = Face::from_index(c.face)?;
+                match book.water(f, L1_RUNG, L2_RUNG, c.i, c.j) {
+                    super::read::FineWater::Held { level, wet } if wet == super::tile::WET_FULL => {
+                        Some(f64::from(level) / 4.0)
+                    }
+                    _ => None,
+                }
+            };
+            super::carve::channels_by_law(
+                &t,
+                &d.s.graph,
+                &flows,
+                &h,
+                &area,
+                &control,
+                body.facts().gravity_mm_s2,
+                cell_m,
+            )
+        }
+        None => super::carve::channels(&t, &d.s.graph, &q, body.facts().gravity_mm_s2, cell_m),
+    };
+    let links = super::river_list::of_channels(&ch.law, &t.recv, &d.s.cells, &d.s.ks);
+    // ★ THE BENCH'S LINKS (B337, the rivers' design): every link of the carve's drainage, for the channel list's size.
+    if let Some(b) = bench
+        && b.want_links
+    {
+        let own = if runoff && !d.s.runoff.is_empty() {
+            &d.s.runoff
+        } else {
+            &d.s.water
+        };
+        b.order = t.order.clone();
+        b.links = (0..t.recv.len())
+            .filter(|&p| t.recv[p] != NONE)
+            .map(|p| super::refine::BenchLink {
+                point: p as u32,
+                recv: t.recv[p],
+                cell: d.s.cells[p],
+                q_m3_yr: q[p].to_f64(),
+                width_m: ch.width[p].to_f64(),
+                link_m: t.link[p].to_f64(),
+                bank_m: h[p].to_f64(),
+                own_m3_yr: own[p].to_f64(),
+                area_m2: d.s.geom.area[p].to_f64(),
+            })
+            .collect();
+    }
     let r_m = Gf::from_f64(body.radius_m());
     let carve_at = |tri: [u32; 3], dir: &super::delaunay::Dir, z: Gf| {
         super::carve::carve_cell(&ch, &d.s.dirs, &d.s.graph, &t, &h, r_m, tri, dir, z, cell_m)
@@ -493,6 +599,7 @@ pub fn solve_l2_traced(
         side: rside as usize,
         water,
         river_share,
+        links,
         quarters,
         points: d.s.dirs.len(),
         passes,

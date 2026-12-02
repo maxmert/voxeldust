@@ -1,0 +1,364 @@
+# Proper rivers — the sources (2026-12-01; ruling B337; the design `rivers_design.md`)
+
+A research pass for the design. Tags: **[V]** read at source; **[S]** second-hand (an abstract, a citing paper); **[M]** a standard
+result not re-read here — each [M] is checked at source before it becomes a law in code.
+
+## 1. The current
+- Hydraulic geometry `w = aQ^b, d = cQ^f, U = kQ^m`, `b + f + m = 1`, `a·c·k = 1` — Leopold & Maddock 1953 (USGS PP 252,
+  doi:10.3133/pp252): at a station b 0.26, f 0.40, m 0.34; downstream b 0.5, f 0.4, m 0.1 [M]. With the game's `3.9√Q` and
+  `0.4Q^0.4`, continuity gives `U = 0.64·Q^0.1` m/s — slope-blind and gravity-blind (the factors cancel).
+- Ferguson 2007, the variable-power equation (WRR 43, W05427, doi:10.1029/2006WR005422): `U/u* = a₁a₂(R/D84)/√(a₁² +
+  a₂²(R/D84)^{5/3})`, `u* = √(gRS)`, `a₁ 6.5`, `a₂ 2.5`; deep limit Manning–Strickler, shallow limit `a₂R/D84`; gravel and
+  boulder beds [form M, coefficients S]. Best of those tested on 2 890 field measurements (Rickenmann & Recking 2011, WRR 47,
+  W07538) [S]; unreliable for an individual reach (Ferguson 2021) [S]. Rickenmann & Recking's discharge-based form [M — verify].
+  Strickler 1923, Limerinos 1970 (USGS WSP 1898-B) [S/M].
+- Grant 1997 (WRR 33:349): Froude ~0.7–1.3 in steep mobile beds, ~1 at the thalweg [S].
+- The surface over the mean: the log law's depth average `u_s − U = u*/κ` [M]; the power law `α = 1/(1 + n)` [S]; readings: USGS
+  0.85 (Rantz et al. 1982) [S], natural rivers 0.80 (Hauet et al. 2018) [S].
+- Across the width: no closed profile [gap]; the lateral distribution method; Shiono & Knight 1991 (JFM 222:617) [M]; Dingman 2007
+  (J. Hydrol. 334:17) the power-law section [S].
+- Bends: Rozovskii 1957/1961 super-elevation `U²/(g·r_c)`; Dietrich & Smith 1983; Johannesson & Parker 1989 [M].
+
+## 2. The channel's kind
+- Montgomery & Buffington 1997 (GSA Bull. 109:596) [V]: dune-ripple, pool-riffle (S < 0.015), plane-bed (0.015–0.03), step-pool
+  (0.03–0.065), cascade (> 0.065), bedrock; pool spacing 5–7 widths (pool-riffle), 1–4 (step-pool), < 1 (cascade).
+- Steps: Abrahams, Li & Atkinson 1995 (WRR 31:2593) `1 ≤ (H/L)/S ≤ 2` [S]; Chin 1999 (Geomorphology 27:191) [S]; Grant, Swanson &
+  Wolman 1990 (GSA Bull. 102:340) [S].
+- Waterfalls: Scheingross, Lamb & Fuller 2019 (Nature 567:229) [S]; Groh & Scheingross 2021 (Geology 50:248) S > 3 % [S]; free
+  overfall brink `0.715·y_c` (Rouse 1936) [M].
+
+## 3. Whitewater and foam
+- Hydraulic jumps by Fr₁ (Peterka 1958; Chow 1959) [S]; Bélanger's conjugate depth; undular trains to Fr₁ 1.5–2.9 (Chanson &
+  Montes 1995) [S]; critical flow over an obstacle `Δz ≥ E − 1.5·y_c` [M].
+- Standing waves `k·U₀² = g·tanh(kh)`; sheared profile (Teixeira 2019 in Muraro et al. 2021) [V]; Dolcetti et al. 2016 [S].
+- Broken surface (Brocchini & Peregrine 2001) as bulk Fr > 2.92, We > 178 — indicative [V via Muraro].
+- Bubble onset: dissipation `g·S·U ≈ 0.02 m²/s³` (Ulseth et al. 2019, Nat. Geosci. 12:259) [S]; plunging jets aerate past ~0.9 m/s
+  (McKeogh & Ervine 1981; Wang, Bertola & Chanson 2016) [S].
+- Emergent grains `h < D`; Lawrence 1997 regimes by h/D [M].
+- White share: no law; reach regressions only (Dufficy, Eaton & Moore 2024, Hydrol. Process. 38:e70003) [V]; aerated water's
+  albedo 0.15–0.40 (McMahon & Moore 2017) [S].
+- Foam: the ocean's whitecap decay 1.4–4.8 s (Callaghan, Deane & Stokes 2012, JGR 117:C09015) [S]; river foam "seconds to days"
+  (Schilling & Zessner 2011) [S]; no river half-life published.
+
+## 4. The surface's roughness
+- Horoshenkov et al. 2013 (JGR-ES 118:1864) [V]: flume, σ 0.11–0.97 mm, spatial correlation by U/u*; Nichols et al. 2016 [V via
+  Muraro]; Noss et al. 2019 [V via Muraro]; Muraro et al. 2021 review: no general σ–Fr relation [V]. (σ ≈ 2.9·u*²/g is the study's
+  own fit of 16 flume points, NOT a law.)
+- Wind waves on a short fetch: JONSWAP [M]; Cox & Munk 1954 [S]; no river mean-square-slope law.
+
+## 5. Shores
+- Rating curves (Rantz et al. 1982) [M]; bankfull ≈ effective discharge (Andrews 1980, J. Hydrol. 46:311) [S]; mean flow ~12 % of
+  bankfull at one station [S]; Leopold & Maddock's downstream relations at the mean annual discharge [M — verify].
+- Capillary rise (Hazen; Terzaghi & Peck) [S]; Lane & Washburn in Lohman 1972 (USGS PP 708) [M].
+
+## 6. Rendering
+- Vlachos 2010 "Water Flow in Portal 2" (SIGGRAPH Advances) [V]: two phases, noise-offset phase, normal strength by speed.
+- Van Hoesel 2010 tiled directional flow [S]; Neyret 2003 advected textures [S]; Yu, Neyret, Bruneton & Holzschuch 2009 (CGF
+  28(2):239) scalable river animation [S]; Yu et al. 2011 (TVCG) Lagrangian texture advection [S].
+- Unreal's Water plugin: a river spline with width, depth, velocity per point → a flow map; one water mesh [V]. Unity HDRP's river
+  surface and current map; Crest's foam simulation (MIT) [S]. NatureManufacture R.A.M: spline mesh, flow along UV, vertex colours
+  [S].
+
+## No law found
+The surface velocity's lateral profile (closed form); the white share; river foam's half-life; real rivers' surface roughness; a
+waterfall's place from slope and discharge; the step spacing's constant; the wet band past capillary rise; a short fetch's slope
+variance; a far river's LOD rule (the project's own: the share under the pixel).
+
+## Pass 2 — read at source for R0 (B338; scratch `r0_notes.md`, `r0_*.txt`)
+
+- **LEOPOLD & MADDOCK 1953 (PP 252) [V]:** the downstream relations are at the MEAN ANNUAL DISCHARGE ("equalled or exceeded … 1 day in
+  every 4"), exponents b 0.5, f 0.4, m 0.1 (at a station 0.26 / 0.40 / 0.34, 20 Great Plains and Southwest sections), fitted by eye in
+  cfs and ft; **NO UNIVERSAL COEFFICIENTS** ("the intercept values, a, c, and k, will vary"). The game's `w = 3.9√Q`, `d = 0.4·Q^0.4`
+  (`vd_terrain::river`) do not come from PP 252 — an unsourced coefficient, a defect registered.
+- **PARKER, WILCOCK, PAOLA, DIETRICH & PITLICK 2007** (JGR 112 F04005) — bankfull, single-thread gravel beds, D50 the surface median:
+  `Q̂ = Q_bf/(√(g·D50)·D50²)`; `Ĥ = 0.382·Q̂^0.400` (so H = 0.382·g^−1/5·Q^2/5, grain-free), `B̂ = 4.63·Q̂^0.4667`,
+  `S = 0.101·Q̂^−0.344` [S: three reproductions agree]; Parker's Manual 110 chapter (2003 data) gives gravel 0.368/0.405, 4.87/0.461,
+  0.0976/−0.341, τ*_bf 0.049; sand 3.01/0.321, 0.274/0.565, 6.42/−0.397, τ*_bf 1.86 [V]. Width ∝ g^−0.233 at a fixed grain.
+- **WILKERSON & PARKER 2011** (JHE 137:739, sand beds D50 0.062–0.5 mm): dimensional exponents B ∝ Q^0.669·D^0.0685, H ∝ Q^0.276·D^−0.155,
+  S ∝ Q^−0.394·D^0.691 [S]; coefficients NOT read.
+- **LI, CZAPIGA, EKE, VIPARELLI & PARKER 2015** (J. Hydraul. Res. 53:36) [V] — 230 reaches, Q_bf 0.34–216 340 m³/s, D 0.04–168 mm, sand to
+  gravel in one closure, gravity explicit: `τ*_bf = 1220·D*^−1·S^0.53` (`D* = (Rg/ν²)^{1/3}·D`, R 1.65, ν 10⁻⁶ m²/s);
+  `H_bf·g^{1/3}/(Rν)^{2/3} = 1220·S^−0.47`; `u*_bf/(Rgν)^{1/3} = 35.0·S^0.26`; sand's `Cz = 2.53·S^−0.19` with Engelund–Hansen.
+- **ENGELUND & HANSEN 1967** [V]: `θ = hS/((s−1)d)`; dunes `θ′ = 0.06 + 0.4θ²`; upper regime `θ′ = θ`; skin `U/√(g h′ S) = 6 + 2.5 ln(h′/2.5d)`;
+  Fort Collins flume, d 0.19–0.93 mm. **Wright & Parker 2004** [S]: skin `C_fs^−1/2 = 8.32(H_s/3D90)^{1/6}`, form `τ*_s = 0.05 +
+  0.7(τ*·Fr^0.7)^0.8`; the stratification not read.
+- **RICKENMANN & RECKING 2011** [S, constants checked]: `U** = 1.443·q**^0.6·[1 + (q**/43.78)^0.8214]^−0.2435`, `U** = U/√(gSD84)`,
+  `q** = q/√(gSD84³)` — the VPE's asymptotes with a₁ 6.5, a₂ 2.5 (1.443 = 2.5^0.4; 1.443·43.78^0.2 = 6.5^0.6); R or d in Ferguson's
+  own text unresolved.
+- **PERENNIAL FLOW — PRANCEVIC & KIRCHNER 2019** (GRL 46:2084) [V]: surface flow where the supply `Q_o·A/A_o` passes the subsurface
+  capacity `T·S`; network length ∝ `Q_o^β`; T's spatial law fitted on 17 mountain catchments (φ from curvature) — NO published law for T.
+- **FRESH-WATER FOAM — MONAHAN & ZIETLOW 1969** [S]: whitecap area decays with τ = 3.85 s in salt water, 2.54 s in fresh (laboratory);
+  Wu 2000 [V]: fresh lakes' coverage 0.3·U10^3.75 ppm against the oceans' 2·U10^3.75.
+- **RIVERS' WATER (Case 2):** non-algal absorption `a*_NAP(443) = 0.041 m²/g`, `S_NAP 0.0123 nm⁻¹` (COASTLOOC; Babin et al. 2003) [S];
+  scattering `b*(555) ≈ 0.5 m²/g` in every Case 2 region (Babin et al. 2003 L&O 48:843) [V]; inorganic backscattering 0.012 m²/g
+  (Neukermans et al. 2012) [S]; CDOM from DOC (Mann et al. 2016, six Arctic rivers) [V] — DOC has no law in the world yet.
+- **STEP-POOLS:** Abrahams et al. 1994/1995 `S ≤ H/L ≤ 2S` [V]; Wilcox & Wohl 2006 H/L/S = 1.4 "typical" [V]; Bowers Hollow Creek
+  1.24, H ≈ 2× the crest clast [V]; experiments H ≈ D100 [S].
+- **SMALL CHANNELS:** Govers 1992 rills `U = 3.52·Q^0.294` [S] — no gravity term (Earth-only); Leopold & Miller 1956 ephemeral
+  channels b 0.5, f 0.3, m 0.2 [V]; the bankfull laws' data stop at Q_bf 0.34 m³/s (Li 2015) and H 0.25 m (Parker 2007).
+
+## Pass 3 — the bed's grain (B339's grain law; scratch `r1_*`)
+
+- **THE GRAVEL–SAND STATE — LAMB & VENDITTI 2016** (GRL 43:3777) [V], gravity explicit: `τ* = u*²/(RgD)`, `Re_p = √(RgD)·D/ν`; the
+  onset of suspension `u*/w_s = 21.2·Re_p^−1.2` (1 < Re_p < 27.3; 0.4 above; Niño 2003), the wash load at three times it; D90 at
+  incipient motion `u*_f² = f·R·g·D90·τ*_c50·(D90/D50)^−γ` (f 1.5, γ 0.9, D90/D50 3); D10 at the wash-load threshold; `D50 =
+  √(D10·D90)`; settling by Ferguson & Church 2004 (`w_s = RgD²/(C1ν + √(0.75·C2·RgD³))`, C1 18, C2 1.0) [M]; τ*_c50 by Brownlie
+  [M]. On Earth D50 jumps ~5 → ~1 mm at a bankfull shear velocity u*_f ≈ 0.1 m/s (Fraser, Peace, Red Deer, Saskatchewan rivers;
+  Trampush 2014's compilation); the gap 1–5 mm; ×2 coarser on Mars. Under-predicts gravel D50, over-predicts sand D50.
+- **THE SUPPLY:** Verdian et al. 2021 [V] talus b-axis 1.42 × F50 (the latent size, bare rock); Neely & DiBiase 2020 / Neely et al.
+  2024 [V abstracts] — bare-rock sources follow fracture spacing, soil-only catchments supply 1–2 mm; Attal et al. 2015 [V] soils
+  D50 0.10–1.15 mm, scree 35–66 mm (calibration data); Sklar et al. 2017 a framework without a calibrated law [S]; the soil's
+  supplied size by weathering — NO LAW.
+- **DOWNSTREAM FINING:** Sternberg `D = D0·exp(−αx)`, volume β = 3α (Chatanantavet et al. 2007 [V]); Attal & Lavé 2009 [S] mass loss
+  0.1 %/km (quartzite) to 50 %/km (weak sandstone), independent of transport stage to τ*/τ*c ≈ 3.
+- **D84/D50:** 2.35 (Lamb & Venditti's D90/D50 = 3 on a lognormal bed) [V]; Attal 2015's surface samples median 2.28 [V] — a
+  calibration constant, no law; Parker 1990's surface-based relation the only process law (heavy).
+
+## Pass 4 — fine beds and cohesive banks (B341 step 1's bench; read at source by a research agent, 2026-12-02)
+
+The full notes, each item marked read at source [V], secondary [S] or inferred [I], kept here whole (the scratch copy is temporary).
+
+### 0. Bottom line
+
+1. **A published unified closure exists and it removes the collapse.** The *threshold-limited channel* (Dunne & Jerolmack 2020,
+   generalised in Phillips et al. 2022): the channel adjusts to the entrainment threshold of the **most resistant material lining
+   it**, `τ_bf = 1.2·max(τc_bed, τc_bank)`. Gravel rivers are bed-limited (the Shields threshold of D50); sand- and finer-bedded rivers
+   with cohesive banks are **bank-limited**. When the bank limits, depth is `H = 1.2·τc_bank/(ρ g S)` — **independent of the bed
+   grain**, so the "finer bed → shallower channel → finer bed" loop cannot run: the shear is fixed by the bank, and the bed grain
+   follows from that shear (Lamb & Venditti then gives the bed, not the other way round). The sand relations (Parker/Wilkerson &
+   Parker) were fitted on D50 0.062–0.5 mm [S] and are the wrong closure below sand.
+2. **But at the measured reaches the same law gives 25–100 m-deep trenches**, because `H ∝ 1/S` and Earth's bank thresholds are
+   3–10 Pa: Q 90 m³/s, S 1e-5 → H 55 m, W 2 m at τc 4.5 Pa. Every published closure I checked (Li 2015, Dong 2019, D&J 2020) gives
+   the same pattern: at S ≈ 1e-5 bankfull depth is tens of metres (the Amazon at Óbidos: S 8.75e-6, H 48 m, τ_bf 4.1 Pa).
+3. **The Earth data say the (Q, S) pairs themselves are off-Earth.** In the 710-reach global compilation (D&J 2018 supplement:
+   Li 2015 + Trampush 2014 + Singer + Gaurav), fine-bedded rivers with Q 10–100 m³/s have **min S 1.0–1.8e-4** (median 5–6e-4); Q
+   100–300 min 7.6e-5; no fine-bed river with Q < ~1 600 m³/s has S < 5e-5 except one backwater-affected station set. Earth's
+   lowland ~90 m³/s mud/silt rivers sit at S ≈ 1e-4 with τ_bf 2.7–7 Pa (Tiffin R.: Q 55, S 1e-4, D50 0.094 mm, W 41, H 2.8). The
+   threshold-limited law reproduces those at S 1e-4 (Q 90, τc 2 Pa → H 2.5 m, W 68 m). **The measured cause is more likely the
+   reach slope (10× flatter than Earth's rivers of that discharge) or a backwater/lake reach than the channel law.**
+4. A second published depth law with gravity explicit — **bank height limited by gravitational failure** (Pelletier 2021):
+   `h_c = N_s·C/(ρ_b g)`, C ≈ 900·(clay %) Pa → h ≈ 0.35·(clay %) m on Earth. It bounds depth without the slope.
+5. No published **mud-specific** mean-flow resistance law was found. Observed U/u* in fine-bed rivers: median 9.9 (q10–q90 4.2–19.5).
+
+### 1. The threshold-limited channel (the unified gravel–sand–mud form)
+
+**Dunne, K.B.J. & Jerolmack, D.J. (2020) What sets river width? *Science Advances* 6, eabc1505. doi:10.1126/sciadv.abc1505**
+[V main text + SI; data OSF j7xn6]. **Phillips, C.B., Masteller, C.C., Slater, L.J., Dunne, K.B.J., Francalanci, S., Lanzoni, S.,
+Merritts, D.J., Lajeunesse, E. & Jerolmack, D.J. (2022) Threshold constraints on the size, shape and stability of alluvial rivers.
+*Nat. Rev. Earth Environ.* 3, 406–419. doi:10.1038/s43017-022-00282-z** [V accepted manuscript, ORA Oxford; Box 2].
+
+Equations (SI eqs 1–6; Phillips Box 2 eqs 1–7):
+- normal flow: `τ_bf = ρ g H_bf S`
+- continuity: `Q_bf = U_bf H_bf W_bf`
+- resistance: `U_bf = C_f √(τ_bf/ρ)` — **here C_f is the dimensionless Chézy U/u\*** (Phillips: `C_f = √(8/f)`), *not* Parker's
+  `C_f = τ/(ρU²)`.
+- closure: `τ_bf = (1+ε)·τc`, ε = 0.2 (Parker 1978 Part 2's lateral momentum diffusion; Phillips: "the value for ε depends on
+  specific model choices… all reasonable choices would produce a near-threshold channel") [V in Phillips; Parker 1978 itself not read].
+- generalisation (D&J 2020; Phillips: "⟨τ⟩ = (1+ε)·τc_max"): τc is that of the **most resistant material lining the perimeter**.
+- solved: `H_bf = 1.2 τc/(ρ g S)`; `W_bf = g Q_bf S / (C_f (1.2 τc/ρ)^{3/2})` (D&J print it as `Q S/(C_f g^{1/2})·(1.2τc/(ρg))^{−3/2}`,
+  identical); hence `U_bf = C_f √(1.2 τc/ρ)` (independent of g and S) and `W/H = Q S² g² ρ^{5/2} / (C_f (1.2τc)^{5/2})`.
+- planform (D&J eq 3, Parker 1976's bar criterion recast): `ϵ = Q_bf S^{5/2} g² ρ^{5/2} / (C_f² (1.2 τc)^{5/2})`; braided for ϵ > 1,
+  single-thread for ϵ < 1 (= `(√S/C_f)·(W/H)`, my check [V+I]).
+
+Constants used by D&J: C_f = 8.69 (gravel mean), **11.12 (fine-grained, D50 < 1 cm, mean)**, 9.74 (all); "C_f ∼ 10¹" to first order;
+C_f "varies over an order of magnitude" but "not systematically with grain size or any other tested variable" (SI Fig. S1).
+τc: gravel from the Shields curve (van Rijn 2016 fit); fine-grained **a single representative τc = 8 Pa** "representative of sand-clay
+mixtures" (their lab: 6–9 Pa for 40–100 % kaolinite-sand), inferred field range 3–10 Pa from `U*_bf ≈ 1.1 U*_c` applied to 56
+fine-grained hydrographs. **Uncertainty: W_pred/W_obs for fine rivers (my rerun of their eqs on their data, n = 289): median 0.97,
+q10–q90 0.17–6.1; H_pred/H_obs median 1.03, q10–q90 0.21–3.3** [V+I, `mud_tools/an_slope.py`].
+
+Data range (D&J 2020 text): 0.01 ≤ D50 ≤ 700 mm, 8.75e-6 ≤ S ≤ 0.35, 0.2 ≤ Q_bf ≤ 216 340 m³/s; fine-grained (D50 < 1 cm) n ≈ 305.
+
+Gravity: explicit. H ∝ g⁻¹, W ∝ g, U independent of g at fixed τc. τc_bed = τ*c (ρs−ρ) g D ∝ g; τc_bank of mud is a material stress
+(Pa) — g-independent to first order in the cohesive limit (§3, Lapôtre 2019).
+
+Field confirmation (D&J 2020): **Mullica River, NJ** — sand bed D50 ≈ 0.4 mm, muddy banks, Q_bf ≈ 4.5 m³/s, S 0.0008, W ≈ 5 m,
+H ≈ 1.2 m; Mudbuster in situ bank-toe τc = 4.5 Pa (28 tests, 18 sections) vs 0.3 Pa for the sand; all 18 sections near
+τ_bf = 1.2 τc_bank, none above 1.5×; Phillips Fig 3: τ_bf/τc = 1.13 (bank), 17 (bed), stress on the hydraulic radius.
+
+What the law yields at the measured reaches (C_f 11.12) [I, `mud_tools/tlc_table.py`]:
+
+| Q m³/s | S | τc Pa | H m | W m | W/H |
+|---|---|---|---|---|---|
+| 90 | 1e-5 | 0.5 | 6.1 | 54 | 8.8 |
+| 90 | 1e-5 | 2 | 24.5 | 6.8 | 0.28 |
+| 90 | 1e-5 | 4.5 | 55 | 2.0 | 0.04 |
+| 90 | 5e-5 | 2 | 4.9 | 34 | 6.9 |
+| 90 | 1e-4 | 2 | 2.5 | 68 | 28 |
+| 1000 | 1e-5 | 4.5 | 55 | 22 | 0.4 |
+| 4000 | 5e-5 | 4.5 | 11 | 445 | 40 |
+
+W/H ∝ Q S²/τc^{5/2}: the result swings by orders of magnitude with τc and S. W/H < ~3 is not a self-formed channel (Lapôtre 2019
+use W/h = 3 as the lower bound for channel formation, §5).
+
+### 2. The regime criterion (which closure applies)
+
+- **Which material limits** (D&J 2018, 2020; Phillips 2022) [V]: compare `τc_bed = τ*c (ρs−ρ) g D50` (Shields) with `τc_bank`
+  (cohesive). D&J 2018: "most rivers with D50 > 1 cm are limited by gravel mobility, while most rivers with D50 < 1 mm are limited
+  by bank mobility (if cohesive sediment is present)"; 1–10 mm is the rare gap. Phillips Fig 3 draws the divide at 2.5 mm. The
+  minimum τc is sand's (~0.1 Pa from the Shields curve, D&J 2018); coarser grains are heavier, finer ones cohesive.
+  [I] On another body the divide moves: bank-limited when `τ*c (ρs−ρ) g D50 < τc_bank`, i.e. `D_divide = τc_bank/(τ*c (ρs−ρ) g)`
+  ∝ 1/g (≈ 1 cm on Earth for τc_bank 8 Pa, τ*c 0.045).
+- **Whether the bank is cohesive at all** (Lapôtre 2019 citing Mitchener & Torfs 1996; Ternat 2008) [V in Lapôtre]: "Mud contents as
+  low as 3 % by weight cause sand/mud mixtures to become cohesive, with cohesion increasing nearly linearly with mud content up to
+  ~20–30 % mud". Mitchener & Torfs 1996 abstract [S]: cohesionless→cohesive "in the region 3 % to 15 % mud by weight". Without mud
+  (and without plants) the bank is the bed material → Parker's bed-limited channel (wide sand rivers, braided) — Lapôtre 2019, D&J 2018.
+- **Sand-relation domain**: Wilkerson & Parker 2011 define sand-bed rivers as D50 0.062–0.50 mm [S: abstract via search; ASCE page
+  blocked]; Li 2015 notes their compilation is "rivers for which D < 25 mm" from 26 sources [V in Li 2015]. Below 0.062 mm the sand
+  relation is extrapolated.
+- **Transport-mode divide inside fine beds** (Ma et al. 2020, PNAS, doi:10.1073/pnas.1911225116) [V abstract/intro]: a discontinuous transport regime
+  transition at D50 81–154 µm (silt / very fine sand vs coarser sand; flux differs up to 100×), tied to the suspension number. It
+  bears on transport and bedforms (form drag), not directly on width/depth.
+- **Normal flow at all?** All of the above assume uniform flow. Within the **backwater length L_b ≈ H/S** of a sea or lake the
+  depth-slope product fails (Lamb et al. 2012 JGR; Mississippi ≈ 500 km at low flow) [S, two secondary statements]. At S 1e-5 and
+  H 3–5 m, L_b ≈ 300–500 km [I]: many of the measured lowland reaches may be backwater reaches, where the depth is set by the
+  downstream water level and no bankfull closure above applies. D&J deliberately took Selenga delta channels "outside of the range
+  of the backwater effect".
+
+### 3. The bank's critical shear stress τc_bank
+
+| source | value / law | data | gravity | mark |
+|---|---|---|---|---|
+| D&J 2020 lab (Dunne, Arratia & Jerolmack 2019, EarthArXiv) | 6–9 Pa for sand/kaolinite 40–100 % clay | lab mixtures | material Pa | [V via D&J] |
+| D&J 2020 field | 4.5 Pa bank toe, Mullica R. (sand 0.3 Pa) | 28 in-situ tests | material Pa | [V] |
+| D&J 2020 inferred | 3–10 Pa; 8 Pa used globally | U*_bf ≈ 1.1 U*_c on 56 rivers | — | [V] |
+| D&J 2018 | ≈5 Pa typical (few tens % silt-clay and/or moderate vegetation); ≈25 Pa max for all-silt-clay banks, citing Julian & Torres | — | — | [V] |
+| **Julian & Torres 2006** (Geomorphology 76:193) | `τc = 0.1 + 0.1779·SC + 0.0028·SC² − 2.34e-5·SC³` (Pa; SC = % silt+clay) → 2.1 Pa at 10 %, 4.6 at 20 %, 10.2 at 40 %, 22.5 at 100 % | Dunn 1959 jet tests (via Vanoni 1977) | none (Earth soils) | [S: two theses agree] |
+| **Ternat et al. 2008 via Lapôtre et al. 2019** | `τ*crit = τc/((ρs−ρ) g d) = τ*0(Re_p)·[1 + Ω·Re_p⁻²]`, `Ω = A_h β (1−cos φ)/(48 K_n² k_w ρ ν² d)`, `K_n = ((n_max−n_c)/(n_max−n))^{1/3} − 1`; `Re_p = √(R g d³)/ν`; τ*0 by Soulsby & Whitehouse 1997: `0.3/(1+1.2 Re_p^{2/3}) + 0.055(1−exp(−0.02 Re_p^{2/3}))`; constants A_h ≈ 1e-20 J (Hamaker), β = 12, φ = 52.5°, n_max = 1, n_c ≈ 0.26, k_w = π/6 | van der Waals, first-principles; flume and dry-basin rivers | **cohesive limit τc ≈ τ*0·A_h β(1−cos φ)/(48 K_n² k_w d³) — g-free** (Mars slopes 2.6× steeper = g_E/g_M) | [V] |
+| Pelletier 2021 (cohesion, not τc) | `C ≈ (900 ± 70)·p_c` Pa (p_c clay %), 0 → ~90 kPa pure clay | Dafalla 2013, moisture 7–40 % | material | [V] |
+| Mitchener & Torfs 1996 | cohesive transition 3–15 % mud; resistance peaks at 30–50 % sand | lab mixtures | — | [S abstract] |
+| Hanson & Simon 2001 (loess streambeds, jet test) | wide range; `k_d = 0.2·τc^−0.5` | in situ | — | [S; range not verified] |
+
+Flags:
+- **The Ternat magnitude hinges on porosity.** Lapôtre take n = 0.263 for natural banks against n_c = 0.26, so K_n ≈ 0.0014; n = 0.30
+  would weaken the cohesion ~190× [I: my arithmetic]. My evaluation with their constants: d_bank 10 µm → τc ≈ 0.27 Pa; 5 µm → ≈ 2 Pa;
+  2 µm → ≈ 36 Pa (τc ∝ d⁻³ in the cohesive limit) [I]. The porosity acts as the calibration; Ternat 2008's own calibration not read.
+- **Vegetation**: Lapôtre need σ* = 29 (a fitted multiplier, `τ*crit,total = (1+σ*)·τ*crit`) for deep vegetated rivers whose banks
+  are coarse silt–fine sand (Dong 2019 compilation). On Earth, roots are a large part of bank strength; a fitted σ* is a knob.
+- τc_bank is a **material property in Pa** that can be named as a calibration (Mullica's 4.5 Pa is the one direct in-situ
+  bank-toe measurement in these papers; D&J's 8 Pa a representative lab value). Phillips 2022: "so few measurements of cohesive
+  bank-toe material that no general trends can be reported"; silt/clay correlations give "only order-of-magnitude estimates".
+- [I] The cohesive τc is g-free to first order (Lapôtre), but consolidation (porosity) follows overburden ∝ g; no source treats that.
+
+### 4. Depth bounded by bank stability (gravity explicit)
+
+**Pelletier, J.D. (2021) Controls on the hydraulic geometry of alluvial channels: bank stability to gravitational failure, the
+critical-flow hypothesis, and conservation of mass and energy. *Earth Surf. Dynam.* 9, 379–391. doi:10.5194/esurf-9-379-2021** [V].
+- `h_c = N_s·C/(ρ_b g)` (Taylor 1937; Chen et al. 1969; Hunter & Schuster 1968) — the PDF text is garbled; this form is the
+  dimensionally correct one [V+I]. N_s for a saturated bank, φ 35°: ≈ 7.3 (60°), ≈ 6 (≈65°, used), ≈ 4 (75°), 2.5 (vertical); bank
+  angle is the largest uncertainty (factor ≈ 3). With C = 900 p_c, ρ_b 1 700, N_s 6 → **h_c ≈ 0.35·p_c m** (my recomputation gives
+  0.32).
+- Test: 387 USGS gauges, Mississippi basin, depth from rating-curve bends, gNATSGO clay 5–150 cm: r = 0.42, RMSE 1.7 m, 84 % within
+  ×2; depths < 2 m excluded.
+- Velocity by a fitted Froude–discharge power law (F ∝ Q^−0.116 for its data), width by continuity — the Froude law is empirical.
+- [I] Combined with §1 this gives two physical depth limits: the fluid threshold `1.2 τc_bank/(ρ g S)` and the bank-failure height
+  `N_s C/(ρ_b g)`. Where the first exceeds the second (low S), banks fail before the flow can reach the threshold. Example: Q 90,
+  S 1e-5, 15 % clay → h_c ≈ 4.9 m, U = 11.12·√(g h S) ≈ 0.24 m/s, W ≈ 75 m, τ_bf ≈ 0.48 Pa (below any cohesive τc). Q 10 at the same
+  place gives W/H ≈ 1.7 — no self-formed channel. **No paper states this combination; it would need its own bench.**
+
+### 5. Other bank-aware closures (empirical, for checks)
+
+- **Lapôtre, M.G.A., Ielpi, A., Lamb, M.P., Williams, R.M.E. & Knoll, A.H. (2019) Model for the formation of single-thread rivers
+  in barren landscapes… *JGR Earth Surface* 124, 2757–2777. doi:10.1029/2019JF005156** [V]: equilibrium `τ_bank ≈ τc_bank`;
+  `τ_bank = ε(W/h)·τ_bed` (Knight et al. 1984 / Flintham & Carling 1988 rectangular-channel partition; the formula was garbled in
+  extraction, see their eq 3 / Text S1); single-thread for 3 ≤ W/h ≤ W*, W* ≈ 200 (S < 1e-3), 65 (1e-3–1e-2), 20 (1e-2–1e-1) after
+  Parker 1976 (`W* = 1/√(C_f S)`, g-free). Unvegetated mud-bank rivers tested: Quinn (NV), Amargosa (CA), Bonneville washes, Toiyabe
+  streams — h 0.5–1.3 m, S 1e-4–5e-4, d_bank ≈ 8–10 µm.
+- **Dong, T.Y., Nittrouer, J.A., Czapiga, M.J., Ma, H., McElroy, B., Il'icheva, E., Pavlov, M., Chalov, S. & Parker, G. (2019) Roles
+  of bank material in setting bankfull hydraulic geometry as informed by the Selenga River Delta, Russia. *Water Resour. Res.* 55,
+  827–846. doi:10.1029/2017WR021985** [V]: major-axis regression, n = 204 (Selenga, UK gravel, Fly, Siret, Llano), S 2.0e-5–2.2e-2,
+  D_bed 0.03–176 mm, **D_bank 0.005–6.2 mm**, H 0.62–16.1 m: `τ*_bf = 932.9·S^0.517·D*_bed^−0.907·D*_bank^−0.184`,
+  `H̃ = H g^{1/3}/(Rν)^{2/3} = 932.9·S^−0.483·D*_bed^0.0935·D*_bank^−0.184`, `ũ* = u*/(Rgν)^{1/3} = 30.5·S^0.259·D*_bed^0.0468·
+  D*_bank^−0.092` (D* = (Rg/ν²)^{1/3}·D); exponent CIs ±0.02–0.07; closed with `Cz = U/u* = 2.53·S^−0.19` (Parker 2004/Li 2015) and
+  Engelund–Hansen. Gravity explicit through D* and H̃. At S 1e-5 it also gives H ≈ 22 m (D_bed 0.1 mm, D_bank 10 µm), independent of Q [I].
+  Selenga delta alone (OLS): `B = 20.3 Q^0.335`, `H = 0.257 Q^0.384`, `S = 3.11e-5 Q^0.309` (SI units; delta distributaries — S rises
+  with Q).
+- **Schumm, S.A. (1960) The shape of alluvial channels in relation to sediment type. USGS Prof. Pap. 352-B** [V]: `F = W/D = 255·M^−1.08`,
+  `M = (S_c·W + S_b·2D)/(W + 2D)` (S_c, S_b = % silt+clay < 0.074 mm in bed and banks; D a maximum depth); 69 stable sections, Great
+  Plains, mean annual Q 20–5 150 cfs; "neither mean annual discharge nor the mean annual flood significantly affects this relation";
+  aggrading channels wider than M predicts, degrading narrower. Earth-only (no g), gives shape not size.
+- Not read: Parker 1978 Part 1 (sand-silt river; D&J: lateral-suspension theories "failed to capture observed hydraulic geometry
+  trends"); Francalanci et al. 2020 JGR (bank τc + bank form drag; Phillips: bank macro-roughness dissipates 60–70 % of the stress,
+  so cohesive-bank rivers are narrower and deeper than without it); Millar & Quick 1998; Eaton et al. 2004 (gravel beds, bank friction
+  angle).
+
+### 6. Mean flow in mud/silt-bed rivers
+
+- No mud-specific resistance law found at source. D&J use a constant C_f = U/u* = 11.12 for all fine-grained rivers.
+- Observed U/u* on the compilation [I, my computation]: fine-bed (D50 < 1 cm) median 9.9, q10–q90 4.2–19.5; silt-bed (D50 < 62.5 µm,
+  n = 11) 4.3–58 (median ≈ 9.8).
+- Li et al. 2015 / Parker 2004 sand fit `Cz = 2.53·S^−0.19` (Dong 2019 eq 16) [V in Dong] — data D ≥ 0.04 mm.
+- Ma et al. 2017 (Sci. Adv. 3:e1603114) [V abstract + text]: the Yellow River (silt–very fine sand) "tends toward upper-stage plane
+  bed, yielding minimal form drag" — i.e. fine beds lose dunes earlier, so form drag drops; Engelund–Hansen's dune relation
+  (Fort Collins, d 0.19–0.93 mm) does not cover them. Ma et al. 2020 PNAS: the regime switch at D50 81–154 µm. [I] A skin-friction
+  (grain or plane-bed) resistance is the lawful candidate for silt beds, unbenched.
+
+### 7. Check data (measured bankfull, from the D&J 2018 supplement unless noted)
+
+| river | Q m³/s | S | D50 mm | W m | H m | τ_bf Pa | U/u* |
+|---|---|---|---|---|---|---|---|
+| Mullica R., NJ (D&J 2020; muddy banks, τc 4.5 Pa) | 4.5 | 8e-4 | 0.4 | ≈5 | ≈1.2 | — | — |
+| Bear Creek below Brigden, Ont. | 27.9 | 3.3e-4 | 0.062 | 25.7 | 2.38 | 7.7 | — |
+| Tiffin R. at Stryker, OH | 54.7 | 1.0e-4 | 0.094 | 41.2 | 2.76 | 2.7 | 9.3 |
+| Lesser Slave R., AB | 107 | 1.1e-4 | 0.20 | 59.4 | 2.62 | 2.8 | 13.0 |
+| Swan R. nr Kinuso, AB | 149 | 2.0e-4 | 0.29 | 42.1 | 3.78 | 7.4 | 10.9 |
+| Jhelum at Srinagar | 396 | 1.37e-4 | 0.041 | 102 | 5.18 | 7.0 | — |
+| Mohor, Gujarat | 1 133 | 4.6e-4 | 0.043 | 152 | 3.96 | 17.9 | — |
+| Bhagirathi, W. Bengal | 1 671 | 5.8e-5 | 0.18 | 218 | 5.94 | 3.4 | — |
+| Tonle Sap at Kompong Chhnang (reversing, backwater) | 7 079 | 1.67e-5 | 0.010 | 1 402 | 6.1 | 1.0 | — |
+| Mississippi, Vicksburg–Angola | 42 475 | 4.73e-5 | 0.5 | 1 381 | 20.1 | 9.3 | — |
+| Amazon at Óbidos | 216 341 | 8.75e-6 | 0.2 | 2 286 | 48.1 | 4.1 | — |
+
+Slope by discharge on the same data (fine-bed D50 < 1 cm, positive slopes) [I, `mud_tools/an_slope.py`]:
+
+| Q bin m³/s | n | min S | S q10 | S median | τ_bf q10/50/90 Pa |
+|---|---|---|---|---|---|
+| 1–10 | 60 | 1.7e-4 | 3.0e-4 | 1.4e-3 | 2.7 / 8.8 / 34 |
+| 10–30 | 34 | 1.8e-4 | 2.0e-4 | 5.0e-4 | 2.9 / 9.3 / 26 |
+| 30–100 | 32 | 1.0e-4 | 2.4e-4 | 6.0e-4 | 2.6 / 13.9 / 28 |
+| 100–300 | 26 | 7.6e-5 | 1.2e-4 | 2.7e-4 | 2.6 / 6.1 / 16 |
+| 300–1 000 | 39 | 2.0e-5* | 8.5e-5 | 2.4e-4 | 3.7 / 7.1 / 25 |
+| 1 000–4 000 | 55 | 5.0e-5 | 9.0e-5 | 2.9e-4 | 5.4 / 15.7 / 77 |
+| > 4 000 | 31 | 8.7e-6 | 1.8e-5 | 6.8e-5 | 4.8 / 7.8 / 29 |
+
+*Sacramento River stations (Singer 2010), whose slopes include negative values — backwater/tidal; not normal flow.
+Bias: mostly USGS gauges on stable single-thread reaches; wetlands, floodouts and anastomosing systems are under-sampled.
+
+### 8. What this means for the measured collapse [I]
+
+- The collapse is the sand relation used outside its domain plus a grain feedback the bank-limited law does not have. Replacing
+  the closure by `τ_bf = 1.2·max(τc_bed, τc_bank)` fixes the loop; it does not fix the low-slope trenches, because at S 1e-5 every
+  closure I found wants H of tens of metres for Earth's τ_bf of a few Pa.
+- Earth has no fine-bed alluvial rivers at Q < ~300 m³/s and S < ~7e-5 in this compilation. The measured reaches (S 1e-5–5e-5 with
+  Q 10–4 000) are therefore either (a) slopes too low by about ten times (worth checking the reach slope against the valley slope and
+  sinuosity in the solve), (b) backwater reaches within H/S of a sea or lake, or (c) places where water spreads instead of keeping a
+  self-formed channel (wetlands/floodouts/anastomosing). For (c) I found no published geometry law, only classifications (Nanson &
+  Croke 1992 "low-energy cohesive floodplains"; Makaske 2001) — not read.
+- Whatever the closure, it needs **a bank mud fraction** (or clay %) per place: the world has no law for the supplied fine fraction
+  yet (rivers_sources pass 3: "the soil's supplied size by weathering — NO LAW"). That is the missing input for τc_bank (Julian &
+  Torres SC %, Pelletier clay %, Ternat d_bank).
+
+### 9. Uncertain or not verified
+
+- Wilkerson & Parker 2011's D50 0.062–0.50 mm (abstract via search; full text not read).
+- Julian & Torres 2006 polynomial (two theses agree; the paper itself not read).
+- Pelletier's h_c formula (garbled PDF text; dimensionally reconstructed); Lapôtre's ε(W/h) formula (garbled).
+- Parker 1978 ε ≈ 0.2 (via D&J 2020 and Phillips 2022, not the original).
+- Backwater length L_b ≈ H/S (two secondary statements of Lamb et al. 2012).
+- Hanson & Simon 2001 τc range; Mitchener & Torfs 1996 beyond the abstract; Francalanci 2020 (blocked).
+
+### Sources
+
+- Dunne & Jerolmack 2020: https://par.nsf.gov/servlets/purl/10223862 ; SI and field data https://osf.io/j7xn6/
+- Dunne & Jerolmack 2018 (data supplement, `Global Datasets.csv`): https://esurf.copernicus.org/articles/6/583/2018/
+- Phillips et al. 2022 accepted MS: https://ora.ox.ac.uk/objects/uuid:a1e6227a-a9bb-4676-8b6b-07d7096a3cbd
+- Lapôtre et al. 2019: https://lamb.caltech.edu/documents/19713/Lapotre_et_al_2019.pdf
+- Dong et al. 2019: https://www.sedimentology.geo.ttu.edu/wp-content/uploads/2019/02/Dong_et_al_2019.pdf
+- Pelletier 2021: https://esurf.copernicus.org/articles/9/379/2021/esurf-9-379-2021.pdf
+- Schumm 1960: https://pubs.usgs.gov/pp/0352b/report.pdf
+- Julian & Torres 2006 as quoted: https://mspace.lib.umanitoba.ca/bitstream/handle/1993/30968/ (Red River thesis, Eq. 2.7);
+  https://eprints.lib.hokudai.ac.jp/dspace/bitstream/2115/67165/1/Supapap_Patsinghasanee.pdf
+- Ma et al. 2017: https://www.sedimentology.geo.ttu.edu/wp-content/uploads/2017/05/Ma_2017.pdf ; Ma et al. 2020 PNAS:
+  https://lamb.caltech.edu/documents/19716/Ma_et_al_2019.pdf
+- Lamb et al. 2012 (backwater): https://lamb.caltech.edu/documents/19617/Lamb_et_al_JGR_2012.pdf (not read; secondary statements)
+- Wilkerson & Parker 2011: https://ascelibrary.com/doi/10.1061/%28ASCE%29HY.1943-7900.0000352 (abstract only)

@@ -13848,6 +13848,22 @@ pass, shadowed as the ground. INTERIMS AND OWED:
   control) compiles the coat only where the engine's clearcoat define is on (not for the ground today).
 - 🟥 HR5 / the gates: unit tests for the law (`narrow_river`) run; the coverage gate not run (B74).
 
+### D-TERRAIN-25 🟨 PROPER RIVERS (rulings B337–B341) — the laws benched, the build begun
+
+`docs/investigation/2026-12-01/rivers_design.md` (revision 2, §11–§13) and `rivers_sources.md`. BENCHED: the runoff discharge, the
+seasons' formative discharge, Parker's channel (B340), Lamb & Venditti's bed, the mean flow by the bed's resistance law, gradually varied
+flow, perennial water (`fine::hydraulics`, `examples/river_list.rs`); the game's 16 m entry and the shard's switch (§13.1). INTERIMS AND
+OWED:
+- 🟨 THE GAME'S WIDTH LAW UNSOURCED (`river::channel_width_mm`, `channel_depth_mm`: Leopold & Maddock state no coefficients) — replaced at
+  the world move by B340's channel; the 128 m level and the deltas (`l1::delta_fans`) read it until then.
+- 🟨 NAMED CALIBRATIONS: D84 = 2.35 × D50 (Lamb & Venditti's D90/D50 3 on a lognormal bed); the transmissivity B221's loam K_s × soil depth
+  (Prancevic & Kirchner's T has no law); the formative discharge the wettest season's mean (a stated rule, B339); the channel head the
+  128 m level's 10⁵ m² (Whipple & Tucker 1999).
+- 🟨 THE BED UNCAPPED BY ITS SUPPLY: Lamb & Venditti's bed from the flow alone (the supply's blocks on bare rock, Verdian 2021, and
+  Sternberg's fining owed); every law past its data on the steepest links (slopes over ~10 %: B330's debris channels).
+- 🟨 THE MOUTHS at their own normal stage (the sea's and the lakes' levels owed as controls); the solver ~1–2 s a 16 m tile.
+- 🟥 NOT YET BUILT: the 128 m level's channels by law, the river list (SL6 yes), the world move, R1–R3.
+
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 
 The design `docs/investigation/2026-10-27/star_system_physics_design.md` (revision 3, §8 the order). Built so far — STEP (1),

@@ -2074,6 +2074,7 @@ fn main() {
             body,
             artifact.clone(),
             threads,
+            None,
         )
         .expect("the level applies");
         let node = lattice.index(face, k[1] * 8 + 4, k[2] * 8 + 4);

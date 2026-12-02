@@ -6238,3 +6238,80 @@ form of a river) and the crash cure; THEN PROPER RIVERS DESIGNED with reviews be
 (an SL6 ask with its measured size), the river's own surface along its channel at its water level with THE CURRENT BY LAW,
 R.A.M's textures as the look (imported one by one, B273), its shader's techniques ported into our drawing with laws in place of its
 knobs (cascades, foam, shores by law), joined to the wide rivers' surface and the sea; the owner's rulings before the build.
+
+## B338 — PROPER RIVERS: BENCH ALL, THEN THE WORLD MOVES ONCE (2026-12-01)
+
+**Context.** The rivers' design (`docs/investigation/2026-12-01/rivers_design.md`, revision 2, answering two adversarial reviews;
+`rivers_sources.md`): the fine levels' discharge is rain × area, not runoff (~7× in the dry tropics); the hydraulic geometry's
+current is slope-blind; one resistance law is wrong on sand beds and debris channels; the water's level must be solved by gradually
+varied flow against the drawn ground; the fix changes the carve, so both fine levels move once.
+
+**Ruling** (the owner's four answers):
+1. **"Bench all, then move once (Recommended)"** — R0 on the stored world (no world change): the runoff discharge, the resistance by
+   the bed's state, the width by its dimensionless law, the water's surface by gradually varied flow, the mean flow's stage, water
+   only where it flows all year, the rivers' own water, fresh water's foam — side views and renders at a savanna, a plain, a mountain
+   and a gully for the owner's look; then BOTH fine levels move once, with the river list.
+2. **"Yes, with R0's measured size (Recommended)"** — SL6 YES for THE RIVER LIST in the finished record (a new form, PROTO_MINOR moved),
+   its size measured honestly in R0 and shown before the build.
+3. **THE CHANNEL KERNEL** (the integer channel cut by one function on both hosts at every rung; amends B104 for channels) — and the
+   owner: *"even the streams less then 2 meters should look like believable small water stream (it's not river of course, but it also
+   should have its depth and be believable)"*: a stream narrower than the drawn cells is NOT left a tint near the eye — its channel and
+   its water drawn with their depth (the near-eye relief reading the same kernel, B178 Q12's 0.5 m bound holding the law's depths of
+   ~0.2–0.4 m), designed in R0.
+4. **"Our ripples, R.A.M foam (Recommended)"** — the ripples by our own chart-free plane waves (B107's method, advected by the current);
+   R.A.M 3's foam maps only, for whitewater and foam (OVERRIDES B107 item 4 for foam; the Unity Companion License files excluded).
+
+## B339 — THE CHANNEL'S LAW: BANKFULL FROM THE SEASONS (2026-12-01)
+
+**Context.** R0 read the channel laws at source (`rivers_sources.md` pass 2): Leopold & Maddock 1953 state no universal coefficients
+(the game's `3.9√Q`, `0.4·Q^0.4` are unsourced); the gravity-lawful channel laws (Parker et al. 2007, Wilkerson & Parker 2011, Li et
+al. 2015) are stated at the bankfull discharge, the world holds the mean annual flow, and no published law joins them; all need the
+bed's grain, which the world has no law for.
+
+**Ruling** (the owner: **"Bankfull from the seasons (Recommended)"**): the formative discharge is the climate record's WETTEST SEASON'S
+RUNOFF (a stated rule, marked); the channel by LI et al. 2015's closure (sand to gravel in one law, gravity explicit); the mean flow's
+stage and the current by the resistance law of the bed's state (Rickenmann & Recking's form on gravel, Engelund–Hansen on sand); A
+GRAIN LAW IN THE GENERATOR (the rocks' clast sizes, Verdian 2021, moved from the client into the one generator; sand where the supply
+is sand) — all on R0's bench first.
+
+## B340 — THE CHANNEL'S LAW IS PARKER'S (2026-12-02; amends B339)
+
+**Context.** R0's bench (`examples/river_list.rs --runoff --seasons`, the game's 16 m solve on the stored world, three stands): Li et
+al. 2015's bankfull depth is the slope's alone and its data start at 0.34 m³/s; 93–100 % of the channel links carry less (the
+formative flow's median 2–57 L/s), so it reads 4–13 m deep channels for 0.06 m³/s on the plain — REFUTED for this world's channels.
+Parker et al. 2007's depth `H = 0.382·g^−1/5·Q^2/5` (grain-free) gives 2–12 cm, its width `B̂ = 4.63·Q̂^0.4667` 0.2–3.2 m at the
+stands (under 2× between 2 mm and 64 mm). The formative discharge (B339: the wettest of 16 seasons) 7.5× the mean on the savanna,
+2× in the mountain gully.
+
+**Ruling** (the owner: **"Parker 2007, sand form by bed (Recommended)"**): THE CHANNEL BY PARKER et al. 2007 on gravel beds and by
+Parker's own sand relations (Manual 110 chapter 3, read at source: `Ĥ = 3.01·Q̂^0.321`, `B̂ = 0.274·Q̂^0.565`) where the grain law
+says sand; a channel under the data's bound (H < 0.25 m) marked extrapolated; the stage and current by the bed's resistance law (B339).
+
+## B341 — RIVERS: BUILD TOWARD PICTURES (2026-12-02)
+
+**Context.** R0 benched the rivers' laws as one chain (`rivers_design.md` §11–§12): the runoff and formative discharges, Parker's
+channel with Lamb & Venditti's bed, the mean flow by the bed's resistance law, gradually varied flow, perennial water by Prancevic &
+Kirchner with B221's transmissivity — sand-bed savanna creeks flowing in the wet seasons, silt-bed plain channels, perennial gravel
+mountain streams. Nothing shows in the game before the world moves and the client draws the rivers.
+
+**Ruling** (the owner: **"Build toward pictures (Recommended)"**): the solver fast enough for the shard and the channel head by the
+solve's own law; then BOTH FINE LEVELS MOVE ONCE with the new hydraulics and the river list; then R1 (the list crosses), R2 (the channel
+kernel on both hosts; the water's surface draws every river; small streams in the near-eye relief) with renders at the savanna, the
+plain, the mountain and the gully; then R3 (the current and the ripples).
+
+## B342 — THE RIVERS' FLAT REACHES, THE FINE BEDS, THE LIST'S SIZE (2026-12-02)
+
+**Context.** B341 step 1 on the bench (`rivers_design.md` §13.1–§13.2): the 128 m level by law moved whole plains, its widest "rivers"
+hundreds of metres to 4.6 km wide at slopes of ~10⁻⁵ — a slope floor of 10⁻⁵ found and removed (a clamp), then the cause measured: the
+flat reaches were LAKE FLOORS (the drowned basin's tree runs on under the water) and, with those gone, DELTA TOPS AND A TRUNK'S BACKWATER
+beside standing water, where Lamb & Venditti's bed and Parker's channel feed each other to a grain of nought. Earth's fine-bed rivers of
+10–100 m³/s run no flatter than 1–1.8·10⁻⁴ outside backwater (the sources' pass 4). The river list measured honestly in the finished
+square: 44.4 KB (+20.6 % of the savanna's 215 KB 16 m record) and 32.4 KB (+7.1 % of the gully's 453 KB), against revision 1's 1.3–1.8 %.
+
+**Ruling** (the owner, four answers): **"Research, then bench (Recommended)"** — THE BACKWATER REACHES' CHANNEL by the published
+backwater laws (Lamb et al. 2012, Nittrouer et al. 2012), read at source and benched on the savanna and the plain before the build goes
+on; **"Threshold law, 8 Pa named (Recommended)"** — THE FINE BEDS BY DUNNE & JEROLMACK 2020's THRESHOLD-LIMITED CHANNEL (`τ_bf =
+1.2·max(τc_bed, τc_bank)`, gravity explicit) where the bank is stronger than the bed, the bank's critical stress 8 Pa a NAMED Earth
+calibration (their value for every fine river), benched on the same stands; **"Accept this size (Recommended)"** — THE RIVER LIST AS
+MEASURED (about 30–45 KB a 16 m tile; B338 Q3's SL6 yes stands on it); **"Commit now (Recommended)"** — one local commit, no push.
+

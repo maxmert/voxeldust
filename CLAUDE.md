@@ -1312,6 +1312,24 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     shaders, depth, shores" → "Commit V4, then design rivers"): V4 (depth, wet bed, the water's coat) KEPT AS A RIVER'S FAR FORM and
     committed with the IO threads' stack cure; PROPER RIVERS DESIGNED NEXT with reviews (the network to the client, SL6 measured;
     the river's surface with the current by law; R.A.M 3's textures as the look, its techniques ported with laws for its knobs).
+    ★ B338 (2026-12-01, the rivers' design revision 2's four answers): BENCH ALL, THEN THE WORLD MOVES ONCE (R0 on the stored world:
+    the runoff discharge, the resistance by the bed's state, the dimensionless width, gradually varied flow, the stage, perennial water,
+    the rivers' own water, fresh water's foam; renders for the owner's look; then both fine levels move once); SL6 YES for THE RIVER
+    LIST with R0's honest size; THE CHANNEL KERNEL on both hosts — and streams under 2 m drawn with their depth near the eye ("should
+    look like believable small water stream"); OUR RIPPLES, R.A.M FOAM ONLY (overrides B107 item 4 for foam).
+    ★ B339 (2026-12-01, "Bankfull from the seasons"): the game's width/depth coefficients found UNSOURCED (Leopold & Maddock state none);
+    the formative discharge the climate record's wettest season's runoff (a stated rule); the channel by Li et al. 2015 (sand to gravel,
+    gravity explicit); the stage and current by the bed state's resistance law; a grain law in the generator — R0's bench first.
+    ★ B340 (2026-12-02, "Parker 2007, sand form by bed"): Li 2015 REFUTED on the bench (93–100 % of the links under its data bound;
+    4–13 m deep channels for 0.06 m³/s); THE CHANNEL BY PARKER et al. 2007 on gravel, Parker's sand relations where the grain law says
+    sand (amends B339); channels under the data's bound marked extrapolated.
+    ★ B341 (2026-12-02, "Build toward pictures"): R0's chain benched (runoff, seasons, Parker + Lamb & Venditti, resistance, gradually
+    varied flow, perennial water); NOW the fast solver and the solve's channel head, then both fine levels move once with the river list,
+    then R1 (the list crosses), R2 (the channel kernel, every river on the water's surface, small streams in the relief; renders), R3.
+    ★ B342 (2026-12-02, four "(Recommended)"): the flat "rivers" were lake floors (no channel under standing water now; the slope
+    measured, never floored); THE BACKWATER REACHES (delta tops, a trunk before its lake) RESEARCHED AT SOURCE, THEN BENCHED; THE FINE
+    BEDS BY DUNNE & JEROLMACK 2020's THRESHOLD CHANNEL where the bank is stronger than the bed, the bank 8 Pa a NAMED Earth calibration;
+    THE RIVER LIST'S HONEST SIZE ACCEPTED (30–45 KB a 16 m tile, +7–21 %; SL6 as measured); one local commit.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

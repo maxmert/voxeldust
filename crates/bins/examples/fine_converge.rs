@@ -152,6 +152,7 @@ fn main() {
                         .and_then(|i| args.get(i + 1))
                         .map_or(0, |v| v.parse().expect("a shift")),
                     trace: Vec::new(),
+                    ..SteadyBench::default()
                 },
                 Some(geom),
                 (ni, nj),

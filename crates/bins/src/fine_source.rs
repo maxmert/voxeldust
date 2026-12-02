@@ -181,6 +181,16 @@ struct Ctx {
     fill: Option<(Arc<Artifact>, Arc<Vec<f32>>)>,
     /// Whether the fill's top is the smooth one ([`crate::lowland_fill::smooth_top`]).
     smooth: bool,
+    /// ★ THE RIVERS' LAWS' INPUTS (the rivers' bench, B341): the climate record, its wet climate, the node law's words and the year.
+    rivers: Option<RiversCtx>,
+}
+
+/// The climate record and what the rivers' seasons read from it (B341).
+struct RiversCtx {
+    record: Arc<vd_terrain::sea_wind::SeaWind>,
+    wet: vd_terrain::substance::WetClimate,
+    words: vd_terrain::substance::SubstanceWords,
+    year_s: f64,
 }
 
 impl Ctx {
@@ -334,14 +344,44 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                     checked = Some((Arc::clone(&levels), t.spills));
                     (t.side, t.quarters, t.water, t.river_share)
                 }),
-                (FineLevel::L2, Some(book)) => solve_l2_with(
-                    &ctx.body,
-                    &ctx.lattice,
-                    &ctx.artifact,
-                    &book,
-                    key,
-                    GAME_RULE,
-                )
+                (FineLevel::L2, Some(book)) => match ctx.rivers.as_ref() {
+                    // ★ THE RIVERS' BENCH (B341): the 16 m channels by the rivers' laws, the seasons from the climate record.
+                    Some(r) => {
+                        let seasons = vd_terrain::fine::hydraulics::RecordSeasons {
+                            wet: &r.wet,
+                            record: &r.record,
+                            artifact: &ctx.artifact,
+                            lattice: &ctx.lattice,
+                            words: r.words,
+                        };
+                        let laws = vd_terrain::fine::hydraulics::RiverLaws {
+                            seasons: &seasons,
+                            year_s: r.year_s,
+                        };
+                        let mut beds =
+                            vd_terrain::fine::refine::BedLaw::new(&ctx.body, ctx.artifact.sea_m);
+                        beds.rock_by_kind = true;
+                        vd_terrain::fine::l2::solve_l2_rivers(
+                            &ctx.body,
+                            &ctx.lattice,
+                            &ctx.artifact,
+                            &book,
+                            key,
+                            GAME_RULE,
+                            Some(&beds),
+                            None,
+                            Some(&laws),
+                        )
+                    }
+                    None => solve_l2_with(
+                        &ctx.body,
+                        &ctx.lattice,
+                        &ctx.artifact,
+                        &book,
+                        key,
+                        GAME_RULE,
+                    ),
+                }
                 .map(|t| (t.side, t.quarters, t.water, t.river_share)),
                 (FineLevel::L2, None) => None,
             };
@@ -574,6 +614,10 @@ impl FineWork {
         body: BodyDefinition,
         artifact: Arc<Artifact>,
         threads: usize,
+        climate: Option<(
+            Arc<vd_terrain::sea_wind::SeaWind>,
+            vd_terrain::solve::SolveWords,
+        )>,
     ) -> Option<FineWork> {
         let lattice = body.macro_lattice()?;
         let geoms = [
@@ -600,6 +644,18 @@ impl FineWork {
         let smooth = crate::lowland_fill::smooth_top(fill.is_some() & !bench_fill);
         // ★ The hillslope bench's switches set in the generator before the first solve on this host (B253).
         let _ = crate::lowland_fill::hillslope_bench();
+        // ★ The rivers' bench (B341): its switches set before the first solve; the record's seasons where the law is asked.
+        let rivers_on =
+            crate::lowland_fill::rivers_bench() & vd_terrain::fine::carve::RIVERS_HYDRAULICS != 0;
+        let rivers = climate.filter(|_| rivers_on).and_then(|(record, words)| {
+            let sub = vd_terrain::substance::SubstanceWords::of(&words);
+            vd_terrain::substance::WetClimate::new(&record, &sub).map(|wet| RiversCtx {
+                record,
+                wet,
+                words: sub,
+                year_s: words.year_s as f64,
+            })
+        });
         let ctx = Arc::new(Ctx {
             body,
             lattice,
@@ -609,6 +665,7 @@ impl FineWork {
             form_shares,
             fill,
             smooth,
+            rivers,
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
