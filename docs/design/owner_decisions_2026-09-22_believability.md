@@ -6408,3 +6408,12 @@ rays through thin alpha-cut blades, no accumulation in a still); its frame cost 
 **Ruling** (the owner): **"Commit, refine reflection (Recommended)"** — ONE LOCAL COMMIT (the shelter law on, R3 on the top's sheet, the
 reflection behind its switch, the vendored transmissive pass's rectangle); THEN THE REFLECTION REFINED — its hits through vegetation, the
 reconstruction's accumulation — and its frame cost read in the window.
+
+## B350 — THE CALM WATER'S REFLECTION ON BY DEFAULT; THE WORLD MOVE NEXT (2026-12-03)
+
+**The facts put to the owner** (the rivers' design §15.2): the reflection's march and blur jittered by the pixel and the frame, so the
+reconstruction averages them — the creek's mirrored grass a soft olive band; by the GPU's clock +1.5 ms at the creek walker in the capture's
+frames (68.3 → 69.8 ms), nothing measurable on the plain from 42 m; a screen-space reflection reflects only what the picture holds.
+
+**Ruling** (the owner): **"On by default, commit (Recommended)"** — THE REFLECTION ON FOR ALL WATER (`VD_WATER_SSR=0` a run's control);
+one local commit; THEN THE WORLD MOVE with the river list.

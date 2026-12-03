@@ -598,3 +598,7 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   rides the top's sheet too — it had been built on the old sheet only); the shader drops Cox & Munk's intercept on a river's own water.
   OWED: the wind under the crowns (Harman & Finnigan 2007's profile, a sparse canopy's LAI), each body's own air and liquid, a fetch law
   past the onset, the slicks' share.
+- THE REFLECTION REFINED (B349): the march's steps and the blur's turn jittered by a hash of the pixel and the frame's clock, so the
+  reconstruction's accumulation averages the hits through thin blades — the creek's mirrored grass a soft olive band (no blocks). ITS COST BY
+  THE GPU'S CLOCK (`VD_GPU_CLOCK=1`, the capture's own frames): the creek walker 68.3 → 69.8 ms (+1.5 ms), the plain from 42 m 88.1 → 87.1 ms
+  (within the noise); the window's own frame owed its reading (its frames are lighter than the capture's).

@@ -1355,6 +1355,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (Markfort 2012), no 0.003 floor there; the sea and lakes keep today's rule; then pairs and the frame cost.
     ★ B349 (2026-12-03, "Commit, refine reflection"): the sheltered water's law IN (`vd_client::shelter`; R3's river word on the top's sheet);
     one local commit; NEXT the reflection refined (hits through vegetation, accumulation) and its frame cost read in the window.
+    ★ B350 (2026-12-03, "On by default, commit"): THE CALM WATER'S REFLECTION ON BY DEFAULT for all water (jittered march and blur, ~+1.5 ms
+    at the creek in the capture's frames; `VD_WATER_SSR=0` off); one local commit; NEXT THE WORLD MOVE with the river list.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -2998,11 +2998,21 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
         c1 = mix(c0, c1, t);
     }
     let size = view.viewport.zw;
+    // ★ THE MARCH JITTERED BY THE PIXEL AND THE FRAME (B349's refinement): the steps' offset and the blur's turn drawn from a hash of
+    // the pixel and the frame's clock, so the reconstruction's accumulation averages the hits through thin blades and the blur's taps
+    // (MEASURED before: the fixed march drew the reflection blocky and patchy through the grass).
+    let pix0 = (c0.xy / c0.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5)) * size;
+    var seed = (u32(pix0.x) * 1973u) ^ (u32(pix0.y) * 9277u) ^ (table.clock.x * 26699u);
+    seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
+    seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
+    seed = seed ^ (seed >> 16u);
+    let jitter = f32(seed & 0xffffu) / 65536.0;
+    let turn = f32(seed >> 16u) / 65536.0 * 6.2831853;
     var hit = -1.0;
     var lo = 0.0;
     let steps = 48u;
     for (var i = 1u; i <= steps; i++) {
-        let t = f32(i) / f32(steps);
+        let t = (f32(i) - jitter) / f32(steps);
         let t2 = t * t;
         let q = mix(c0, c1, t2);
         let ndc = q.xyz / q.w;
@@ -3052,7 +3062,7 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
     var seen = vec3<f32>(0.0);
     for (var k = 0u; k < 9u; k++) {
         let rr = radius_px * sqrt((f32(k) + 0.5) / 9.0);
-        let ang = f32(k) * 2.39996323;
+        let ang = f32(k) * 2.39996323 + turn;
         let px = clamp(uv * size + rr * vec2<f32>(cos(ang), sin(ang)), vec2<f32>(0.5), size - vec2<f32>(1.5));
         seen += textureLoad(under_views::view_transmission_texture, vec2<i32>(px + view.viewport.xy), 0).rgb;
     }

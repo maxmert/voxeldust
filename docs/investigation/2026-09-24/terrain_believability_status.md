@@ -5957,4 +5957,6 @@ B348–B349 (2026-12-03): THE CALM WATER'S REFLECTION prototyped (`VD_WATER_SSR=
 transmissive-pass viewport patch, a mirror ray by the level surface with a roughness blur — the creek mirrors its far bank, blocky);
 SHELTERED WATER'S LAW IN (`vd_client::shelter`: the wind-wave onset per body, the bank's calm lee, no Cox & Munk intercept on rivers — the
 creek calm); R3's river word on the top's sheet (it had reached only the old one). One local commit; the reflection's refinement next.
+B350 (2026-12-03): the calm water's reflection ON BY DEFAULT (jittered for the reconstruction; +1.5 ms at the creek in the capture's frames);
+one local commit; NEXT the world move with the river list.
 

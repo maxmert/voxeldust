@@ -13886,8 +13886,9 @@ OWED:
 - 🟨 SHELTERED WATER (B348; `vd_client::shelter`): the onset with Earth's air and fresh water at 20 °C NAMED (each body's own owed); the
   crowns as a Boolean field for the lee (the forest law's clustered field owed); the wind under the crowns (Harman & Finnigan) owed; a fetch
   law past the onset and the slicks' share owed. The open sea and the lakes keep Cox & Munk with its intercept.
-- 🟨 THE CALM WATER'S REFLECTION (B347–B349, `VD_WATER_SSR=1`, off): the engine's transmission copy on the cameras, a vendored viewport patch;
-  blocky and patchy through vegetation, its frame cost unread.
+- 🟨 THE CALM WATER'S REFLECTION (B347–B350; ON BY DEFAULT, `VD_WATER_SSR=0` off): the engine's transmission copy on the cameras, a
+  vendored viewport patch, the march and blur jittered for the reconstruction; it reflects only what the picture holds (off-screen and above
+  the view the sky); the window's own frame cost unread (+1.5 ms at the creek in the capture's frames).
 - 🟥 NOT YET BUILT: the world move.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)

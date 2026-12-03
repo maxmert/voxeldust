@@ -621,15 +621,15 @@ pub(crate) const ATTRIBUTE_RIVER: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderRiver", 0x5741_0024, VertexFormat::Float32x4);
 const RIVER_SHADER_LOCATION: u32 = 18;
 const RIVER_SHADER_DEF: &str = "RIVER_CURRENT";
-/// ★ THE CALM WATER'S REFLECTION OF ITS SURROUNDINGS (ruling B347's pricing): `VD_WATER_SSR=1` routes the water's materials through
-/// the engine's transmissive phase (the opaque scene copied before them) and marches each water pixel's reflected ray against the
-/// depth prepass (`ladder_fade.wesl`'s `water_reflection`); unset, the water reflects the sky alone (today's).
+/// ★ THE CALM WATER'S REFLECTION OF ITS SURROUNDINGS (rulings B347–B350; ON BY DEFAULT since B350): the water's materials go through the
+/// engine's transmissive phase (the opaque scene copied before them) and each water pixel's reflected ray is marched against the depth
+/// prepass (`ladder_fade.wesl`'s `water_reflection`); `VD_WATER_SSR=0` (a run's control) reflects the sky alone.
 const WATER_SSR_SHADER_DEF: &str = "WATER_SSR";
 
-/// Whether `VD_WATER_SSR=1` asks the water's screen-space reflection (read once).
+/// Whether the water's screen-space reflection is drawn (read once; `VD_WATER_SSR=0` turns it off).
 pub(crate) fn water_ssr_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VD_WATER_SSR").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| std::env::var("VD_WATER_SSR").map_or(true, |v| v.trim() != "0"))
 }
 /// ★ THE QUARTER OF A GROUND VERTEX in its chunk's footprint (the speed work, 2026-10-22; `vd_client::chunks::vertex_quarter`):
 /// `x` the half along the face's first axis, `y` along its second (nought or one, as bytes) — shader location 16, and the
