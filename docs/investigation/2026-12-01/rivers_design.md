@@ -602,3 +602,27 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   reconstruction's accumulation averages the hits through thin blades — the creek's mirrored grass a soft olive band (no blocks). ITS COST BY
   THE GPU'S CLOCK (`VD_GPU_CLOCK=1`, the capture's own frames): the creek walker 68.3 → 69.8 ms (+1.5 ms), the plain from 42 m 88.1 → 87.1 ms
   (within the noise); the window's own frame owed its reading (its frames are lighter than the capture's).
+
+## 16. The world move (ruling B350; the build's step 3)
+
+- **THE CODE (2026-12-03, committed and pushed on the owner's word before the look):** the rivers' laws are the GAME's (`lowland_fill::RIVERS_GAME`: the runoff and
+  the hydraulics; `VD_BENCH_RIVERS=today|runoff` a run's control, salted); the 128 m level solves by `l1::solve_l1_rivers` on the alluvial fill
+  where the world holds one (the shard's `solve_game`), the 16 m level by `l2::solve_l2_rivers` (as on the bench); FINE_VERSION 19 and
+  L2_VERSION 13 (every tile solved again under its new word, its river list with it).
+- **THE ORDER:** the stands rendered on the moved world first (the tiles solved on their first visit); then — on the owner's word, since it
+  drops the current world's 34 GB of tiles and the disk (19 GB free) cannot keep a backup — the store pruned (`examples/store_prune.rs`) and
+  the advance on all cores (~9.5 h, alone).
+- **THE FIRST TRY'S RENDERS VOID (2026-12-03):** with the advance on (4 solve cores) the stands' first visits drew the eye UNDER the ground
+  (the savanna walker 171 m, the gully's 17 m) — MEASURED from the store: no 16 m tile of the new version solved at either stand and the
+  savanna's 128 m tiles absent (the ground drawn was the rows' and the 128 m level's); the capture's "whole" read the shard's backlog as
+  empty while the advance held the views' tiles. Offline on the same store the gully's 16 m tile solves (23 s) and the savanna's 128 m tile
+  under the law takes 45 s against today's 26 s (its heights −13.5 to +14.5 m): THE ADVANCE UNDER THE LAW ~1.7× today's (~16 h on all
+  cores). The renders again with the advance held (`VD_ADVANCE=0`, the views' own tiles only).
+- **THE STANDS ON THE MOVED WORLD (2026-12-03, the advance held):** the gully's walker (3.0 m over its ground, the 16 m ground within a
+  fraction of a metre; a fir now stands at the camera), the gully from 64 m (the ground ~3 m higher), the plain's channel from 42 m (almost
+  identical) — their far ground on the rows until the advance. The savanna's tiles wait on its lake's rounds (every lake's level found again
+  under the new version: 128 m solves of 45–130 s each); its near ground solved after ~2 h on six cores (the walker 3.3 m over the creek, as
+  before); a capture stopped by the memory reaper, restarted on two solve cores (the owner's word). THE CAPTURE'S "WHOLE" FOOLED: `cap4.sh`
+  skips the shard's backlog (`M29_SKIP_BACKLOG=1`), so a minute of unchanged rough ground counted as whole — a fresh version needs
+  `M_ROUGH_MAX`.
+

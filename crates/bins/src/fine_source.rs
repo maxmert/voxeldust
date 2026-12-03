@@ -300,6 +300,56 @@ fn solve_game(
             )
         }
         _ => match &ctx.fill {
+            // ★ THE WORLD MOVE (ruling B350): the 128 m channels by the rivers' laws, the seasons from the climate record, on the
+            // alluvial fill laid back over the bedrock where the world holds one.
+            fill if ctx.rivers.is_some() => {
+                let r = ctx.rivers.as_ref()?;
+                let seasons = vd_terrain::fine::hydraulics::RecordSeasons {
+                    wet: &r.wet,
+                    record: &r.record,
+                    artifact: &ctx.artifact,
+                    lattice: &ctx.lattice,
+                    words: r.words,
+                };
+                let laws = vd_terrain::fine::hydraulics::RiverLaws {
+                    seasons: &seasons,
+                    year_s: r.year_s,
+                };
+                match fill {
+                    Some((bedrock, thickness)) => {
+                        let at = |n: u32| {
+                            vd_terrain::Gf::from_f64(f64::from(
+                                thickness.get(n as usize).copied().unwrap_or(0.0),
+                            ))
+                        };
+                        let alluvial = vd_terrain::fine::l1::AlluvialFill {
+                            top: &ctx.bed,
+                            thickness_m: &at,
+                            smooth: ctx.smooth,
+                        };
+                        vd_terrain::fine::l1::solve_l1_rivers(
+                            &ctx.body,
+                            &ctx.lattice,
+                            bedrock,
+                            key,
+                            GAME_RULE,
+                            levels,
+                            Some(&alluvial),
+                            &laws,
+                        )
+                    }
+                    None => vd_terrain::fine::l1::solve_l1_rivers(
+                        &ctx.body,
+                        &ctx.lattice,
+                        &ctx.bed,
+                        key,
+                        GAME_RULE,
+                        levels,
+                        None,
+                        &laws,
+                    ),
+                }
+            }
             // ★ THE ALLUVIAL FILL'S BENCH (B253): the bedrock solved, the fill laid back over it.
             Some((bedrock, thickness)) => {
                 let at = |n: u32| {

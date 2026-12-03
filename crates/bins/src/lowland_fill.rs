@@ -93,21 +93,27 @@ pub fn hillslope_bench() -> u32 {
 /// keeps today's until the world move (its word is never salted).
 pub const RIVERS_ENV: &str = "VD_BENCH_RIVERS";
 
-/// ★ The rivers' bench bits from [`RIVERS_ENV`], set into the generator (`fine::carve::set_rivers_bench`) once a process.
+/// ★ THE GAME'S RIVERS (the world move, ruling B350): both fine levels' channels by the rivers' laws (the runoff, the seasons'
+/// formative discharge, Parker's channel and its bed, the stage, the water's surface; the rivers' design §13).
+pub const RIVERS_GAME: u32 =
+    vd_terrain::fine::carve::RIVERS_RUNOFF | vd_terrain::fine::carve::RIVERS_HYDRAULICS;
+
+/// ★ The rivers' bits from [`RIVERS_ENV`], set into the generator (`fine::carve::set_rivers_bench`) once a process: the game's
+/// laws ([`RIVERS_GAME`]) unless a run asks a control — `today` (the channels before the move) or `runoff`.
 pub fn rivers_bench() -> u32 {
-    use vd_terrain::fine::carve::{RIVERS_HYDRAULICS, RIVERS_RUNOFF, set_rivers_bench};
+    use vd_terrain::fine::carve::{RIVERS_RUNOFF, set_rivers_bench};
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
         let bits = match std::env::var(RIVERS_ENV).as_deref().map(str::trim) {
             Ok("runoff") => RIVERS_RUNOFF,
-            Ok("law") => RIVERS_RUNOFF | RIVERS_HYDRAULICS,
-            _ => 0,
+            Ok("today") => 0,
+            _ => RIVERS_GAME,
         };
         set_rivers_bench(bits);
-        if bits != 0 {
+        if bits != RIVERS_GAME {
             tracing::info!(
                 bits,
-                "THE RIVERS' BENCH: the 16 m level's channels set off the game's"
+                "THE RIVERS' CONTROL: the fine levels' channels set off the game's laws"
             );
         }
         bits
@@ -138,7 +144,7 @@ pub fn salt(word: u64, fill: bool, fine16: bool) -> u64 {
     // ★ The rivers' bench re-keyed when its tiles' records took their river list (B343; 2026-12-02 MEASURED: the savanna's law
     // tiles, solved before the list, were read back list-less under the old word — no creek drawn there).
     match rivers_bench() {
-        0 => word,
+        RIVERS_GAME => word,
         bits => vd_seed::digest::fnv1a_u64(word, 0x000B_3431_A1E5_0000_u64 | u64::from(bits)),
     }
 }

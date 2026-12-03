@@ -59,8 +59,9 @@ pub const RAW_FORM: u8 = 1;
 /// B266): each point's rock from the world's rock record by the outcrop rule (S3, `fine::rock`), and the alluvial fill from the
 /// record laid back over the bedrock (B256, `vd_bins::lowland_fill::of_world`). 18 (ruling B279): THE ROUNDS' HEIGHTS THE
 /// LEAST-HEIGHT STEADY STATE (`l1::least_heights`): no point over any neighbour by more than its slope — the km walls between
-/// branches gone.
-pub const FINE_VERSION: u32 = 18;
+/// branches gone. 19 (the rivers' world move, ruling B350): THE CHANNELS BY THE RIVERS' LAWS (the runoff, the seasons' formative
+/// discharge, Parker's channel and its bed, the stage and the water's surface; `l1::solve_l1_rivers`) and each tile's RIVER LIST.
+pub const FINE_VERSION: u32 = 19;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.
@@ -80,7 +81,9 @@ pub const FINE_VERSION: u32 = 18;
 /// gentle. 11 (the world move, ruling B266): each 16 m point's rock from the world's rock record (S3). 12 (ruling B276): THE
 /// CREEP BELOW THE CHANNEL HEAD and THE ERODIBILITY COUNTED ONCE (B253's bench adopted, `refine::HILLSLOPE_GAME`): each point
 /// the gentler of the river law's slope and Roering's steady creep slope for its node's rate — the knife-edge crests rounded.
-pub const L2_VERSION: u32 = 12;
+/// 13 (the rivers' world move, ruling B350): THE CHANNELS BY THE RIVERS' LAWS with the backwater hold (`l2::solve_l2_rivers`) and
+/// each tile's RIVER LIST (the channel kernel's line).
+pub const L2_VERSION: u32 = 13;
 
 /// ★ THE INPUT WORD of a stored tile of `level`: the 128 m level's is [`input_word`]; the 16 m level folds its own
 /// version and number in after it (a 16 m tile reads the finished 128 m ground, so it changes with it).
