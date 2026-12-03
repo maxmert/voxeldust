@@ -5953,4 +5953,8 @@ the seven stands rendered (the walker's creek shows; the gully's level among its
 sheet's own shallow water). B345–B347: R3's STATIONARY WAVES BUILT (Dolcetti 2022 eq. 8 from each river's facts, fixed to the bed through
 the waves' block; slow creeks flat by law) and KEPT — faint at the only calibration (no spatial height measured); NEXT the calm water's
 reflection of the banks and trees priced.
+B348–B349 (2026-12-03): THE CALM WATER'S REFLECTION prototyped (`VD_WATER_SSR=1`: the engine's transmission copy on the cameras, a vendored
+transmissive-pass viewport patch, a mirror ray by the level surface with a roughness blur — the creek mirrors its far bank, blocky);
+SHELTERED WATER'S LAW IN (`vd_client::shelter`: the wind-wave onset per body, the bank's calm lee, no Cox & Munk intercept on rivers — the
+creek calm); R3's river word on the top's sheet (it had reached only the old one). One local commit; the reflection's refinement next.
 

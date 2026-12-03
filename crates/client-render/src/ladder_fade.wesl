@@ -2971,6 +2971,100 @@ fn eye_row() -> vec4<f32> {
     return select(vec4<f32>(0.0), row, at != 0u && row.w > 0.5);
 }
 
+// ★ THE SURROUNDINGS IN THE WATER (ruling B347's pricing; `VD_WATER_SSR=1`): the ray the water reflects toward the eye, marched in
+// clip space from the pixel's place 400 m out (its steps denser near the surface) against the depth prepass; where it passes
+// behind the drawn scene within a thickness that grows with the distance, the opaque scene's colour there (the engine's
+// transmission copy, taken before the water) stands in the sky's place in the water's reflection — Schlick's Fresnel at the
+// water's 0.02, faded at the picture's edges and as the surface roughens. A ray that leaves the picture or meets nothing keeps
+// the sky (the engine's environment light, unchanged).
+@if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
+fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
+    let eye = view.world_position.xyz;
+    let v = normalize(eye - p);
+    // ★ THE RAY BY THE SURFACE'S SMOOTH PART (the level water, its radial): one coherent mirror ray a pixel; the waves' roughness
+    // widens the read below instead of scattering each pixel's ray (MEASURED before: each pixel's own wave normal under the open
+    // wind's roughness drew a speckled band, no mirror).
+    let up = normalize(p - table.centre.xyz);
+    let r = reflect(-v, up);
+    if dot(r, up) <= 0.0 || rough > 0.75 {
+        return vec3<f32>(0.0);
+    }
+    let reach = 400.0;
+    let c0 = view.clip_from_world * vec4<f32>(p, 1.0);
+    var c1 = view.clip_from_world * vec4<f32>(p + r * reach, 1.0);
+    // Keep the segment in front of the eye (w past a small margin).
+    if c1.w < 0.05 {
+        let t = (c0.w - 0.05) / max(c0.w - c1.w, 1.0e-6);
+        c1 = mix(c0, c1, t);
+    }
+    let size = view.viewport.zw;
+    var hit = -1.0;
+    var lo = 0.0;
+    let steps = 48u;
+    for (var i = 1u; i <= steps; i++) {
+        let t = f32(i) / f32(steps);
+        let t2 = t * t;
+        let q = mix(c0, c1, t2);
+        let ndc = q.xyz / q.w;
+        if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 {
+            break;
+        }
+        let uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+        let scene = textureLoad(under_views::depth_prepass_texture, vec2<i32>(uv * size + view.viewport.xy), 0);
+        // Reverse depth: the ray behind the scene where its depth is the smaller; the gap as the view distances' (w ∝ 1/z).
+        if ndc.z < scene && scene > 0.0 {
+            let ray_w = q.w;
+            let scene_w = ray_w * ndc.z / scene;
+            if ray_w - scene_w < 2.0 + 0.02 * ray_w {
+                hit = t2;
+                break;
+            }
+        }
+        lo = t2;
+    }
+    if hit < 0.0 {
+        return vec3<f32>(0.0);
+    }
+    // Refine between the last step in front and the hit.
+    var a = lo;
+    var b = hit;
+    for (var k = 0u; k < 5u; k++) {
+        let m = 0.5 * (a + b);
+        let q = mix(c0, c1, m);
+        let ndc = q.xyz / q.w;
+        let uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+        let scene = textureLoad(under_views::depth_prepass_texture, vec2<i32>(uv * size + view.viewport.xy), 0);
+        if ndc.z < scene {
+            b = m;
+        } else {
+            a = m;
+        }
+    }
+    let q = mix(c0, c1, b);
+    let ndc = q.xyz / q.w;
+    let uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    // ★ THE READ WIDENED BY THE ROUGHNESS: GGX's α (the perceptual roughness squared) is the reflected lobe's half-width in radians
+    // near the mirror; at the hit `b·reach` metres along the ray it spans that times the distance, seen from the eye over the hit's
+    // own distance (`q.w`), on the screen by the projection's scale — nine taps on a disc (a Vogel spiral), held inside the picture.
+    let alpha = rough * rough;
+    let spread_ndc = alpha * (b * reach) / max(q.w, 1.0e-3) * view.clip_from_view[1][1];
+    let radius_px = min(0.5 * spread_ndc * size.y, 0.06 * size.y);
+    var seen = vec3<f32>(0.0);
+    for (var k = 0u; k < 9u; k++) {
+        let rr = radius_px * sqrt((f32(k) + 0.5) / 9.0);
+        let ang = f32(k) * 2.39996323;
+        let px = clamp(uv * size + rr * vec2<f32>(cos(ang), sin(ang)), vec2<f32>(0.5), size - vec2<f32>(1.5));
+        seen += textureLoad(under_views::view_transmission_texture, vec2<i32>(px + view.viewport.xy), 0).rgb;
+    }
+    seen = seen / 9.0;
+    let sky = under_sky(r, rough, false) * under_views::light_probes.intensity_for_view * view.exposure;
+    let edge = smoothstep(1.0, 0.85, max(abs(ndc.x), abs(ndc.y)));
+    let smooth_surface = 1.0 - smoothstep(0.5, 0.75, rough);
+    let cos_v = max(dot(up, v), 0.0);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
+    return fresnel * (seen - sky) * edge * smooth_surface;
+}
+
 // ★ THE RIVERS' STATIONARY WAVES (R3, ruling B346; `vd_client::waves::RIVER_ROWS`, `vd_terrain::fine::hydraulics`): on a
 // river's own water (`river`: its flow along the point's east and north, its wavenumber k0 and one, interpolated across the
 // sheet's triangles — the bank's points carry nought, so the waves fade to the bank), the waves that stand still on its current
@@ -4317,8 +4411,13 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     let current = river_waves(level, river, water_foot);
     @if(WATER_SURFACE)
     pbr_input.N = normalize(sea.normal - current.xyz);
+    // ★ SHELTERED WATER (ruling B348; `vd_client::shelter`): on a narrower river's own water the wind's slopes are the wind it feels
+    // (nought in a calm lee or under the onset: the sheet's wind there), with no Cox & Munk intercept — a regression's, never calm
+    // water's (`rivers_sources.md` pass 7); the open sea and the lakes keep it.
     @if(WATER_SURFACE)
-    pbr_input.material.perceptual_roughness = sqrt(sqrt(sea.variance + current.w));
+    let wind_variance = mix(sea.variance, max(sea.variance - COX_MUNK_FLOOR, 0.0), clamp(river.w, 0.0, 1.0));
+    @if(WATER_SURFACE)
+    pbr_input.material.perceptual_roughness = sqrt(sqrt(wind_variance + current.w));
     // ★ THE WHITECAPS (slice S4, ruling B128): the pixel's share covered by fresh foam diffuses the light at the foam's own
     // reflectance and scatters it at every angle (the foam's surface the roughest), over the water's own colour.
     @if(WATER_SURFACE)
@@ -4384,6 +4483,12 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     out.color = apply_pbr_lighting(pbr_input);
     @if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    // ★ THE SURROUNDINGS IN THE WATER (B347's pricing, `VD_WATER_SSR=1`): the reflected ray marched on the screen.
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
+    out.color = vec4<f32>(
+        out.color.rgb + water_reflection(in.world_position.xyz, pbr_input.N, pbr_input.material.perceptual_roughness),
+        out.color.a,
+    );
     // ★ THE SURFACE FROM BELOW (ruling B331's V3c): an eye under the water sees the light passing down through it.
     @if(!PREPASS_PIPELINE && WATER_SURFACE)
     let below = water_from_below(in.world_position.xyz, pbr_input.N, sea.variance);

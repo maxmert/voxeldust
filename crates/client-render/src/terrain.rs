@@ -2707,6 +2707,9 @@ impl Terrain {
                         // the GPU from removing the hidden ones. MEASURED (the sea stand, the window's path): the
                         // fragment work 11.01 ms forward against 16.94 with the sea deferred.
                         opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
+                        // ★ B347's pricing (`VD_WATER_SSR=1`): a transmission the eye never sees routes the water through the
+                        // engine's transmissive phase, whose copy of the opaque scene its reflection reads.
+                        specular_transmission: if super::water_ssr_on() { 1.0e-4 } else { 0.0 },
                         ..default()
                     },
                     extension: LadderFade::new(

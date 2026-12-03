@@ -456,30 +456,37 @@ impl FineBook {
         let (q, width) = self.column_place(&level, draw_rung, cell_rung, i, j);
         let (side, s) = (self.geom.side(), level.sub_bits());
         let (cx, cy) = (q[0] >> s, q[1] >> s);
+        // The tiles whose channels list the column's cell first: none (the sea, most land), no further read.
+        let near: Vec<(TileKey, &super::channel::ChannelTile)> = (cy.div_euclid(side) - 1
+            ..=cy.div_euclid(side) + 1)
+            .flat_map(|y| (cx.div_euclid(side) - 1..=cx.div_euclid(side) + 1).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let key = TileKey {
+                    face,
+                    tx: x as i32,
+                    ty: y as i32,
+                };
+                self.tiles
+                    .get(&key)
+                    .and_then(|h| h.channels.as_deref())
+                    .filter(|ch| ch.reaches(q))
+                    .map(|ch| (key, ch))
+            })
+            .collect();
+        if near.is_empty() {
+            return None;
+        }
         let FineZ::Held(own) = self.z_raw(face, draw_rung, cell_rung, i, j) else {
             return None;
         };
         let own = self.steps_over_sea(own);
         let ground = |q: [i64; 2]| self.ground_steps(face, &level, q);
         let mut best: Option<(TileKey, u32, i64)> = None;
-        for y in cy.div_euclid(side) - 1..=cy.div_euclid(side) + 1 {
-            for x in cx.div_euclid(side) - 1..=cx.div_euclid(side) + 1 {
-                let key = TileKey {
-                    face,
-                    tx: x as i32,
-                    ty: y as i32,
-                };
-                let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) else {
-                    continue;
-                };
-                if !ch.reaches(q) {
-                    continue;
-                }
-                if let Some((link, depth)) = ch.wet_link(q, width, own, &ground)
-                    && best.is_none_or(|b| depth > b.2)
-                {
-                    best = Some((key, link, depth));
-                }
+        for (key, ch) in near {
+            if let Some((link, depth)) = ch.wet_link(q, width, own, &ground)
+                && best.is_none_or(|b| depth > b.2)
+            {
+                best = Some((key, link, depth));
             }
         }
         best

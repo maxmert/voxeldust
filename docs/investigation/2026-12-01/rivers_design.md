@@ -564,3 +564,37 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   a pattern standing still detrended out) — the height an open question, registered (B347: the waves kept as built). The calm water's
   grey look is its reflection of the sky alone (no banks, no trees): the reflection priced next.
 
+
+### 15.1 The calm water's reflection — the pricing's first prototype (2026-12-02, B347; uncommitted, off by default)
+
+- `VD_WATER_SSR=1` (`client-render`'s `water_ssr_on`): the water materials take a transmission of 1e-4 (the engine routes them through its
+  transmissive phase, the opaque scene copied before them) and the `WATER_SSR` define; `ladder_fade.wesl`'s `water_reflection` marches the
+  reflected ray in clip space against the depth prepass (48 steps, five refinements) and puts the copy's colour in the sky's place by Schlick's
+  Fresnel, faded at the picture's edges and with roughness.
+- MEASURED: first the water vanished (the transmission texture is declared only under `VIEW_TRANSMISSION_TEXTURE`; the water's pipelines
+  compiled without it and failed); gated on that define the water draws again but NO reflection shows — the engine does not define it for
+  these materials' pipelines. OWED to finish the price: the view key's transmission bit for the water's pipelines (and the view layout's
+  bindings 24–25), or our own copy of the main texture before the water's phase; the frame cost then read in the window (the captures' frame
+  numbers are the capture path's pace, not the work).
+- THE PROTOTYPE RUNS (2026-12-02, after two cures): the engine's transmission copy is a camera's opt-in (`ScreenSpaceTransmission`, now on
+  both cameras under the switch), and its stepped transmissive pass set the camera's whole viewport, not the render-scale rectangle (a vendored
+  patch, `PATCH.md`'s transmissive pass's rectangle); the copy and the depth read by the pixel. RENDERED: at the walker's creek a speckled
+  greenish band in the far stretch (each pixel's ray turned by its own wave normal under the open wind's Cox & Munk roughness, no blur, no
+  accumulation in a still); from 100 m nothing (the rays leave upward into the sky). OWED for a believable mirror: the ray by the surface's
+  smooth part (its resolved waves), a blur by the unresolved roughness (or the reconstruction's accumulation), and a sheltered creek's own
+  roughness (the open sea's Cox & Munk at the climate's wind is far too rough for water between banks and trees); the frame cost read in the
+  window (the captures' pace is not the work).
+
+### 15.2 Sheltered water's wind (ruling B348; `rivers_sources.md` pass 7)
+
+- **THE REFLECTION REWORKED:** the ray by the level surface (one coherent mirror ray a pixel), the roughness a nine-tap blur by GGX's lobe at
+  the hit's distance — the creek mirrors its far bank's grass (pairs 2026-12-03).
+- **THE WIND A RIVER FEELS (`vd_client::shelter`):** the WIND-WAVE ONSET solved per body (Donelan & Pierson 1987's growth against viscous
+  decay; g explicit, water's and air's properties at 20 °C named — Earth's fresh water ~1.4–2.3 m/s at 10 m by the solve); the open wind at a
+  metre over a grass bank (the log law over Wieringa's 0.03 m, named); THE CALM LEE (Markfort et al. 2012's 2.6 canopy heights) from the
+  bank's nearest crown upwind — the place's canopy share and its stands' height and crown (`ecotone::Field`), the crowns as a Boolean field
+  (`shelter::crown_upwind_m`, an interim for the forest law's clustered field). Each river point's sheet wind is that (nought when calm),
+  carried as the open-water wind the sea's rule reads (`chunks::river_surface`, both the top's sheet and the old one: R3's river word now
+  rides the top's sheet too — it had been built on the old sheet only); the shader drops Cox & Munk's intercept on a river's own water.
+  OWED: the wind under the crowns (Harman & Finnigan 2007's profile, a sparse canopy's LAI), each body's own air and liquid, a fetch law
+  past the onset, the slicks' share.

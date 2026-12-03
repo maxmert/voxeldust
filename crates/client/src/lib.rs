@@ -43,6 +43,7 @@ pub mod render_snapshot;
 pub mod rocks;
 pub mod sea_floor;
 pub mod season;
+pub mod shelter;
 pub mod sky;
 pub mod skyline;
 pub mod snow_deposit;

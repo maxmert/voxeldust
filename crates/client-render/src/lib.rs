@@ -621,6 +621,16 @@ pub(crate) const ATTRIBUTE_RIVER: MeshVertexAttribute =
     MeshVertexAttribute::new("LadderRiver", 0x5741_0024, VertexFormat::Float32x4);
 const RIVER_SHADER_LOCATION: u32 = 18;
 const RIVER_SHADER_DEF: &str = "RIVER_CURRENT";
+/// ★ THE CALM WATER'S REFLECTION OF ITS SURROUNDINGS (ruling B347's pricing): `VD_WATER_SSR=1` routes the water's materials through
+/// the engine's transmissive phase (the opaque scene copied before them) and marches each water pixel's reflected ray against the
+/// depth prepass (`ladder_fade.wesl`'s `water_reflection`); unset, the water reflects the sky alone (today's).
+const WATER_SSR_SHADER_DEF: &str = "WATER_SSR";
+
+/// Whether `VD_WATER_SSR=1` asks the water's screen-space reflection (read once).
+pub(crate) fn water_ssr_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_WATER_SSR").is_ok_and(|v| v.trim() == "1"))
+}
 /// ★ THE QUARTER OF A GROUND VERTEX in its chunk's footprint (the speed work, 2026-10-22; `vd_client::chunks::vertex_quarter`):
 /// `x` the half along the face's first axis, `y` along its second (nought or one, as bytes) — shader location 16, and the
 /// `QUARTERS` define with it. The vertex stage holds the vertex at its own height while its chunk's tag says the finer
@@ -932,6 +942,12 @@ fn ground_vertex_layout(
         if layout.0.contains(ATTRIBUTE_WATER) {
             attributes.push(ATTRIBUTE_WATER.at_shader_location(WATER_SHADER_LOCATION));
             attributes.push(ATTRIBUTE_WIND.at_shader_location(WIND_SHADER_LOCATION));
+            // ★ B347's pricing: the reflection of the surroundings, under its switch.
+            if water_ssr_on()
+                && let Some(fragment) = descriptor.fragment.as_mut()
+            {
+                fragment.shader_defs.push(WATER_SSR_SHADER_DEF.into());
+            }
             // ★ R3 (B346): a sheet carrying its rivers' words draws their stationary waves.
             if layout.0.contains(ATTRIBUTE_RIVER) {
                 attributes.push(ATTRIBUTE_RIVER.at_shader_location(RIVER_SHADER_LOCATION));
@@ -1984,6 +2000,10 @@ fn setup_scene(
         );
     }
     cam.insert(measure.msaa.unwrap_or(Msaa::Sample4));
+    // ★ B347's pricing (`VD_WATER_SSR=1`): the engine copies the opaque scene for its transmissive phase only on a camera that asks.
+    if water_ssr_on() {
+        cam.insert(bevy::pbr::ScreenSpaceTransmission::default());
+    }
     // The engine reads this switch only at the camera's spawn; the sun's shadow views follow it.
     if measure.direct_draws {
         cam.insert(bevy::render::view::NoIndirectDrawing);
@@ -3997,6 +4017,11 @@ fn setup_capture(
             CompositingSpace::Linear,
         ))
         .id();
+    if water_ssr_on() {
+        commands
+            .entity(picture_cam)
+            .insert(bevy::pbr::ScreenSpaceTransmission::default());
+    }
     // THE TEMPORAL PATH'S T0 (`measure`): the picture census runs here, on the picture's own camera.
     if let Some(prepass) = render_measure.prepass_bundle() {
         commands.entity(picture_cam).insert(prepass);

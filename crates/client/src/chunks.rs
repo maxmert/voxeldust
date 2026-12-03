@@ -2173,6 +2173,16 @@ fn geometry_on(
     floor_only: bool,
 ) -> Option<ChunkGeometry> {
     let samples = top.map_or(ground, |t| &t.top);
+    // ★ THE RIVERS' SHELTER (B348): the realm's words and lattice for the banks' canopy.
+    let river_lattice = body.macro_lattice();
+    let river_ctx = river_lattice
+        .as_ref()
+        .zip(parents.details().nodes().words(realm))
+        .map(|(lattice, words)| RiverCtx {
+            realm,
+            words,
+            lattice,
+        });
     // ★ AND ITS FINER PIECES' PARENT MESH, made from the same box ([`ParentCache::deposit`]).
     if !floor_only {
         deposit_parent(body, artifact, realm, key, samples, parents);
@@ -2426,7 +2436,7 @@ fn geometry_on(
         (true, Some(artifact)) => {
             let (sea, ground_triangles, sheet_of) = crate::top::top_sheet(
                 body,
-                (artifact, words.season),
+                (artifact, words.season, river_ctx.as_ref()),
                 key,
                 (&mesh, &shares, ground),
                 &vertices,
@@ -2447,6 +2457,7 @@ fn geometry_on(
             (&surface, &heights, &quarters),
             (origin_m, words.season),
             own_water.as_deref(),
+            river_ctx.as_ref(),
         ),
     };
     // ★ THE FLOOR (V3a): the ground's triangles with a vertex the old sheet stands water over, and no sheet.
@@ -3049,6 +3060,7 @@ pub fn sea_sheet(
         paint,
         (origin_m, None),
         None,
+        None,
     );
     (sheet, ground, dry)
 }
@@ -3068,6 +3080,7 @@ fn sea_sheet_with(
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
     (origin_m, season): ([f64; 3], Option<i64>),
     own_water: Option<&[vd_terrain::fine::read::FineWater]>,
+    river_ctx: Option<&RiverCtx<'_>>,
 ) -> (SeaSheet, Vec<[u32; 3]>, bool, Vec<u32>) {
     let none = |dry: bool| (SeaSheet::default(), triangles.to_vec(), dry, Vec::new());
     if body.sea_m().is_none() {
@@ -3138,6 +3151,7 @@ fn sea_sheet_with(
     }
     let mut sheet = SeaSheet::default();
     let mut rivers: RiverFacts = BTreeMap::new();
+    let bank: BankField<'_> = std::cell::RefCell::new(None);
     let mut index: Vec<u32> = vec![u32::MAX; dirs.len()];
     for t in triangles {
         let Some(level) = tri_level(t) else {
@@ -3174,16 +3188,30 @@ fn sea_sheet_with(
                 sheet.floor_height_m.push(heights[g]);
                 sheet.quarters.push(quarters.get(g).copied().unwrap_or(0));
                 let (speed, vector) = wind(d);
-                sheet.slope_var.push(cox_munk_slope_var(speed));
-                sheet.wind.push(vector.as_vec3().to_array());
-                // ★ R3 (B346): a narrower river's own water carries its current's word.
+                // ★ R3 (B346) and B348: a narrower river's own water carries its current's word and the wind it feels.
                 let river = matches!(
                     own_water.and_then(|w| w.get(g)),
                     Some(vd_terrain::fine::read::FineWater::River { .. })
                 )
-                .then(|| river_word(artifact, body, key.rung, d, &mut rivers))
+                .then(|| {
+                    river_surface(
+                        artifact,
+                        body,
+                        key.rung,
+                        d,
+                        (speed, vector),
+                        &mut rivers,
+                        river_ctx,
+                        &bank,
+                    )
+                })
                 .flatten();
-                sheet.river.push(river.unwrap_or([0.0; 4]));
+                let wind_here = river.map_or(vector.as_vec3().to_array(), |r| r.1);
+                sheet.slope_var.push(cox_munk_slope_var(f64::from(
+                    vd_core::glam::Vec3::from_array(wind_here).length(),
+                )));
+                sheet.wind.push(wind_here);
+                sheet.river.push(river.map_or([0.0; 4], |r| r.0));
                 sheet.share.push(u8::MAX);
             }
             ids[k] = index[g];
@@ -3209,7 +3237,98 @@ fn sea_sheet_with(
 
 /// A sheet's rivers' facts by their tile and link: each link's flow direction (the planet's frame) and its stationary waves'
 /// wavenumber (rad/m, nought for none) — read once a sheet.
-type RiverFacts = BTreeMap<(vd_terrain::fine::l1::TileKey, u32), Option<(DVec3, f64)>>;
+pub(crate) type RiverFacts =
+    BTreeMap<(vd_terrain::fine::l1::TileKey, u32), Option<(DVec3, f64, f64)>>;
+
+/// ★ WHAT A SHEET NEEDS FOR ITS RIVERS' SHELTER (B348): the realm, its substance words and its lattice (the canopy's field).
+#[derive(Clone, Copy)]
+pub struct RiverCtx<'a> {
+    pub realm: RealmId,
+    pub words: vd_terrain::substance::SubstanceWords,
+    pub lattice: &'a vd_terrain::macro_lattice::MacroLattice,
+}
+
+/// The canopy's field a sheet reads its rivers' banks from, built once a sheet at its first river point.
+pub(crate) type BankField<'a> = std::cell::RefCell<Option<Option<crate::ecotone::Field<'a>>>>;
+
+/// ★ THE WIND-WAVE ONSET AT A METRE over a body of gravity `g` (m/s; `crate::shelter::onset_wind`), solved once a gravity.
+fn onset_at_water(g: f64) -> f64 {
+    static ONSETS: std::sync::OnceLock<Mutex<BTreeMap<u64, f64>>> = std::sync::OnceLock::new();
+    let map = ONSETS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let mut held = map
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *held
+        .entry(g.to_bits())
+        .or_insert_with(|| crate::shelter::onset_wind(g, crate::shelter::WATER_WIND_Z_M))
+}
+
+/// ★ THE BANK'S CANOPY AT A POINT (B348): the canopy share there (`ecotone::Field::canopy_at`) and its stands' canopy height and crown
+/// (`water_stand`, weighed by the point's nodes) — the canopy's height and its nearest crown upwind (`shelter::crown_upwind_m`);
+/// `None` where no tree stands.
+fn bank_canopy(
+    field: &mut crate::ecotone::Field<'_>,
+    lattice: &vd_terrain::macro_lattice::MacroLattice,
+    body: &BodyDefinition,
+    d: DVec3,
+) -> Option<(f64, f64)> {
+    let dir = [d.x, d.y, d.z];
+    let face = vd_seed::bend::face_of(dir);
+    let (t, s) = vd_seed::bend::face_coords(face, dir);
+    let n0 = f64::from(body.ladder().cells_per_edge(0));
+    let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * n0;
+    let (cu, cv) = (at(t), at(s));
+    let nodes =
+        vd_terrain::forest::nodes_around(lattice, face, 0, (cu.floor() as i32, cv.floor() as i32))
+            .map(|(n, w)| (w.to_f64(), n));
+    let cover = field.canopy_at(face, (cu, cv), &nodes)?;
+    let (mut top, mut crown, mut weight) = (0.0, 0.0, 0.0);
+    for &(w, n) in &nodes {
+        if let Some(st) = field.water_stand(n) {
+            top += w * st.top_m.to_f64();
+            crown += w * st.crown_m.to_f64();
+            weight += w;
+        }
+    }
+    if weight <= 0.0 || top <= 0.0 {
+        return None;
+    }
+    let upwind = crate::shelter::crown_upwind_m(cover, crown / weight)?;
+    Some((top / weight, upwind))
+}
+
+/// ★ A RIVER POINT'S WORD AND ITS SURFACE WIND (R3 and B348): [`river_word`], and the wind its water feels — the climate's
+/// `regional` wind (speed, vector) by `crate::shelter::river_surface_wind` over the bank's canopy (nought in a calm lee or under the
+/// onset), as the open-water wind the sea's rule reads (its vector along the climate's); `None` where the point holds no river.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the sheet's own inputs and its rivers' books, in their order"
+)]
+pub(crate) fn river_surface<'a>(
+    artifact: &'a ArtifactCache,
+    body: &BodyDefinition,
+    rung: u8,
+    d: DVec3,
+    regional: (f64, DVec3),
+    facts: &mut RiverFacts,
+    ctx: Option<&RiverCtx<'a>>,
+    bank: &BankField<'a>,
+) -> Option<([f32; 4], [f32; 3])> {
+    let (word, width) = river_word(artifact, body, rung, d, facts)?;
+    let canopy = ctx.and_then(|c| {
+        let mut slot = bank.borrow_mut();
+        let field = slot
+            .get_or_insert_with(|| {
+                crate::ecotone::Field::new(body, artifact, c.realm, c.lattice, c.words)
+            })
+            .as_mut()?;
+        bank_canopy(field, c.lattice, body, d)
+    });
+    let g = f64::from(body.facts().gravity_mm_s2) / 1_000.0;
+    let u1 = crate::shelter::river_surface_wind(regional.0, width, canopy, onset_at_water(g));
+    let wind = regional.1.normalize_or_zero() * crate::shelter::open_water_u10(u1, g);
+    Some((word, wind.as_vec3().to_array()))
+}
 
 /// ★ A RIVER'S SURFACE WORD AT A WATER POINT (R3, ruling B346): the narrower river whose water holds the point's column
 /// (`FineBook::river_link` on the finest book, at the chunk's `rung`), its link's flow direction (its two points' places by the
@@ -3223,7 +3342,7 @@ fn river_word(
     rung: u8,
     d: DVec3,
     facts: &mut RiverFacts,
-) -> Option<[f32; 4]> {
+) -> Option<([f32; 4], f64)> {
     use vd_terrain::fine::hydraulics as h;
     let book = artifact.finer()?;
     let (face, i, j) = vd_terrain::height::rung0_cell_of(body, [d.x, d.y, d.z]);
@@ -3261,14 +3380,14 @@ fn river_word(
         let shear = if u0 > 0.0 { 2.0 * (1.0 - u / u0) } else { 0.0 };
         let k0 = h::stationary_wavenumber(depth, u0, shear, g_m_s2, h::WATER_SURFACE_TENSION_N_M)
             .unwrap_or(0.0);
-        Some((flow, k0))
+        Some((flow, k0, l.width_m()))
     });
-    let (flow, k0) = fact?;
+    let (flow, k0, width) = fact?;
     let up = d.normalize_or_zero();
     let east = DVec3::Z.cross(up).normalize_or_zero();
     let north = up.cross(east);
     let along = vd_core::glam::DVec2::new(flow.dot(east), flow.dot(north)).normalize_or_zero();
-    Some([along.x as f32, along.y as f32, k0 as f32, 1.0])
+    Some(([along.x as f32, along.y as f32, k0 as f32, 1.0], width))
 }
 
 /// ★ COX & MUNK (1954): THE SEA SURFACE'S SLOPE VARIANCE under a wind of `speed_mps` (their clean-surface fit,
@@ -5849,6 +5968,7 @@ mod tests {
             floor_height_m: vec![],
             slope_var: vec![],
             wind: vec![],
+            river: vec![],
             bounds: ([0.0; 3], [0.0; 3]),
             floor_cut: 0,
             quarters: vec![],

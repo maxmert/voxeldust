@@ -1349,6 +1349,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B347 (2026-12-02, "Keep waves, price reflections" / "Commit now"): R3's stationary waves KEPT as built (Dolcetti 2022 eq. 8, fixed to
     the bed; at the gravel steepness 0.0175 they do not show — no paper measures their height in space, registered); NEXT the calm water's
     reflection of the banks and trees PRICED (cost and pairs); one local commit, no push.
+    ★ B348 (2026-12-03, "Build it, rivers first"): the calm water's reflection mirrors the banks (a ray by the level surface, the roughness a
+    blur; `VD_WATER_SSR=1`, a vendored transmissive-pass viewport patch); SHELTERED WATER'S ROUGHNESS BY ITS LAWS on the narrower rivers —
+    the wind-wave onset (Donelan & Pierson 1987, the body's g, γ, ρ, ν), the canopy's wind (Harman & Finnigan 2007), the bank's calm lee
+    (Markfort 2012), no 0.003 floor there; the sea and lakes keep today's rule; then pairs and the frame cost.
+    ★ B349 (2026-12-03, "Commit, refine reflection"): the sheltered water's law IN (`vd_client::shelter`; R3's river word on the top's sheet);
+    one local commit; NEXT the reflection refined (hits through vegetation, accumulation) and its frame cost read in the window.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -86,8 +86,14 @@ pub fn main_transmissive_pass_3d(
                 let pass_span =
                     diagnostics.pass_span(&mut render_pass, "main_transmissive_pass_3d");
 
-                if let Some(viewport) = camera.viewport.as_ref() {
-                    render_pass.set_camera_viewport(viewport);
+                // VOXELDUST PATCH (THE TRANSMISSIVE PASS'S RECTANGLE, ruling B347's pricing): the stepped branch draws in the main
+                // pass's viewport at the render size (`MainPassResolutionOverride`), as the unstepped one below does; upstream set the
+                // camera's whole viewport here, so at the window's 0.67 render scale every transmissive draw landed outside the
+                // rectangle the picture is read from.
+                if let Some(viewport) =
+                    Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+                {
+                    render_pass.set_camera_viewport(&viewport);
                 }
 
                 if let Err(err) =

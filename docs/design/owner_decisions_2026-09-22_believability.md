@@ -6384,3 +6384,27 @@ probe's variance in time, a pattern standing still detrended out). The harness r
 **Ruling** (the owner, two answers): **"Keep waves, price reflections (Recommended)"** — THE WAVES STAY AS BUILT (lawful, faint; their
 height a registered open question); NEXT B346's second half — THE BANKS' AND TREES' REFLECTION IN CALM WATER PRICED (the cost and pairs on the
 savanna's stands, the cluster on six solve cores); **"Commit now (Recommended)"** — one local commit of the session's work, no push.
+
+## B348 — SHELTERED WATER'S ROUGHNESS BY ITS LAWS, RIVERS FIRST (2026-12-03)
+
+**The facts put to the owner** (`rivers_sources.md` pass 7; the rivers' design §15.1): the calm water's reflection prototype mirrors the banks
+(a coherent ray by the level surface, the roughness a blur) but under the open sea's Cox & Munk at the climate's wind. Sheltered water's laws:
+the WIND-WAVE ONSET (Donelan & Pierson 1987's growth against viscous decay, g, γ, ρ, ν of the liquid and the air explicit — fresh water on
+Earth glassy under ~1.7–2.0 m/s at 10 m; Hayes et al. 2013; Paquier et al. 2016 the wrinkles under it ≲ 4·10⁻⁸); THE CALM LEE behind a
+canopy edge or a bank (Markfort et al. 2012: no stress for ~2.6 canopy or 6.2 step heights, recovery by ~50 h); the wind under crowns
+(Harman & Finnigan 2007); Cox & Munk's 0.003 a regression intercept, not calm water's.
+
+**Ruling** (the owner): **"Build it, rivers first (Recommended)"** — THE NARROWER RIVERS' WIND ROUGHNESS BY THE ONSET GATE, THE CANOPY'S
+WIND AND THE BANK'S LEE (the floor dropped there); the open sea and the lakes keep today's rule until their own look; then the creek's and the
+plain's pairs and the reflection's frame cost.
+
+## B349 — THE SHELTER LAW IN; ONE LOCAL COMMIT; THE REFLECTION REFINED NEXT (2026-12-03)
+
+**The facts put to the owner** (the rivers' design §15.2): the sheltered water's law built (the onset per body, the bank's calm lee from its
+nearest crown upwind, no Cox & Munk intercept on a river's own water) — the creek calm, the sky faintly mirrored; R3's river word now rides
+the top's sheet (it had reached only the old sheet); the reflection (`VD_WATER_SSR=1`) mirrors the far bank's grass but blocky and patchy (the
+rays through thin alpha-cut blades, no accumulation in a still); its frame cost unread (the captures' pace is not the work).
+
+**Ruling** (the owner): **"Commit, refine reflection (Recommended)"** — ONE LOCAL COMMIT (the shelter law on, R3 on the top's sheet, the
+reflection behind its switch, the vendored transmissive pass's rectangle); THEN THE REFLECTION REFINED — its hits through vegetation, the
+reconstruction's accumulation — and its frame cost read in the window.

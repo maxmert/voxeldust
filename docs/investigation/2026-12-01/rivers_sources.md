@@ -811,3 +811,169 @@ The settings behind the numbers:
 5. Horoshenkov 2013 and Nichols 2016 disagree on the velocities for the same runs.
 6. Each body's liquid needs its own γ and ρ.
 7. Wakes behind boulders follow the same stationary law: c_i(k) = U0|cosθ| [M]. Their amplitude has no law beyond the 0.142λ breaking bound.
+
+---
+
+## Pass 7 — Sheltered water's glint roughness: research (2026-12-03)
+
+**Tags:**
+- **[V]** read at source (the PDF's own text).
+- **[S]** abstract, search snippet or a citing paper only.
+- **[M]** standard result, not re-read.
+- **[I]** my own computation or composition.
+
+**Scratch** (under `/private/tmp/claude-501/-Users-maxim-Projects-my-voxeldust/71a9bcde-3db1-4ec9-ad52-99e13678e9e1/scratchpad/`):
+- extracted texts: `sw_txt/`
+- the onset solve: `sw_scripts/onset.py`
+- the cases: `sw_scripts/cases.py`
+
+### 0. Bottom line
+- **Wind waves have a threshold set by a law.** Donelan & Pierson's 1987 balance of growth against viscous decay gives it, with g, γ, ρ_f, ν_f, ρ_a and ν_a all explicit. Hayes et al. 2013 applied it to Titan. For fresh water on Earth it gives **U10_th ≈ 1.7–2.0 m/s** (u*_th 5.4–6.5 cm/s). Below the threshold the surface is a **mirror**, with slope variance ≲ 10⁻⁷ (Paquier 2016).
+- **The sheltering removes the stress, not just the waves.** In the lee of a canopy edge or bank the air separates and reattaches at x_r ≈ 2.6 h (canopy) to 6.2 h (solid step). It reaches equilibrium only after ~50 h (Markfort). Under crowns the wind decays exponentially (Harman & Finnigan). Narrow water (W < x_r) gets almost no stress.
+- **Fetch matters only above the threshold.** No metre-scale law for mss against fetch was found at source.
+- Cox & Munk's 0.003 floor is a regression intercept over the open sea, about 10⁴ times the variance of glassy water. Their slick fit is rougher than the clean fit below 2.6 m/s, so it cannot stand for calm water.
+
+### 1. Onset (Q1)
+**Hayes, Lorenz, Donelan et al. 2013**, Icarus 225:403–412, applying Donelan & Pierson 1987 **[V]**:
+- (2.1) **c² ≈ γk/ρ_f + g/k**; c_min = (4γg/ρ_f)^¼ at k_min = √(gρ_f/γ).
+- (2.6) **(β_g/ω) = 0.194 (ρ_a/ρ_f)[(U_{λ/2}/c)cos(χ−χ̄) − 1]²**. It is defined only where (U_{λ/2}/c)cos > 1 and is zero otherwise. U_{λ/2} is the wind at height π/k.
+- (2.5) **β_ν/ω = 4ν_f k/c**, the viscous decay.
+- (2.3) **U(z) = (u*/κ) ln(z/z₀)**, with κ = 0.41.
+- (2.4) **z₀ = α_c u*²/g + 0.11ν_a/u***, with α_c = 0.0144 (Garratt 1977).
+- The threshold is where growth equals decay.
+- "The dimensionless constant 0.194 has been experimentally found to be valid over a range of liquid temperatures … and … under Martian atmospheric conditions" (Donelan & Plant 2009; Banfield 2012).
+- Their results: sea water 1.5–2 m/s; Titan 0.4–0.7 m/s.
+
+**[I] My solve** (Earth, fresh water, onset.py):
+
+| Water temperature | 0 °C | 10 °C | 20 °C | 30 °C |
+|---|---|---|---|---|
+| **U10_th** (m/s) | **2.02** | **1.87** | **1.75** | **1.66** |
+| u*_th (cm/s) | 6.5 | | | 5.4 |
+| U(1 m) (m/s) | 1.65 | | | 1.36 |
+| U(3 m) (m/s) | 1.83 | | | 1.50 |
+
+**Checks:**
+- **Foroughan, Lemmin & Barry 2022**, J. Limnol. 81 (Lake Geneva) **[V]**: a threshold of "U ≈ 1.5 m s–1", measured 3 m above the water.
+  - Below it: "the surface was smooth, no well-developed GCW".
+  - Just above it: patchy, and "smooth slicks still covered a significant part".
+  - Under 6 m/s, slicks are found "on most water bodies".
+- **Donelan & Plant 2009**, JGR 114:C07012 **[S]**:
+  - Temperature and current shift the threshold in wind speed, but not in u*.
+  - "Changes in fetch of as much as a factor of 2 had no discernible effect".
+- **Kahma & Donelan 1988**, JFM 192:339 **[S]**: the inception u* is about 2 cm/s, extrapolated from exponential growth.
+- **Paquier, Moisy & Rabaud 2016**, PRF 1:083901, Table I **[V]**: outdoor water thresholds are 0.85–2 m/s; lab thresholds are 1.5–3.4 m/s.
+
+**Below the threshold**, Paquier 2016 **[V]**, measured over a tank fetch ≤ 1.1 m:
+- (4) **ζ_rms ≃ K(ρ_a/ρ)^½ u*^{3/2} Λ_y/√(gν)**, with K ≈ (3±1)×10⁻⁴; water sits lower.
+- The fit is ζ_rms/u*^1.5 = 1.9×10⁻⁷ν^−½ (SI), with Λ_x ≈ 200 mm and Λ_y ≈ 75 mm.
+- Above the threshold, ζ²(x) ∝ exp(βx), with "β ≃ 0 below the wave onset … approximately linear increase of β with U_a above".
+- [I] For u* of 1–5 cm/s, ζ is 0.2–2 µm and the slopes are 10⁻⁵–2×10⁻⁴, so **σ² ≲ 4×10⁻⁸**.
+
+**Field readings, quoted by Hayes [V], originals not read:**
+- Titan's lakes give a glint rms of 0.15°, read as a "complete lack of wind wave activity".
+- Walsh 1998 measured an rms of ~4° at U10 ≈ 1.6 m/s on the ocean (Ka-band filtered).
+
+### 2. Fetch (Q2)
+No law for mss against fetch at metres to tens of metres was found at source. What holds:
+- **The onset does not depend on fetch.** Donelan & Plant 2009 [S] show this. Paquier 2015 (Phys. Fluids 27:122103) [V] says the wrinkles are "essentially independent of" fetch.
+- **Above the onset, growth with fetch is exponential, then saturates.** Paquier 2015 [V]: "spatial growth is approximately exponential at small fetch", followed by nonlinear saturation.
+- **Waves at short fetch are steeper.**
+  - Caulliez, EGU 2008 abstract [V]: the dominant-wave mss peaks at wavelengths of 10–40 cm.
+  - Caulliez, Makin & Kudryavtsev 2008, JPO 38:2038 [S]: "higher steepness".
+  - So Cox & Munk is not clearly an overestimate once the onset is passed.
+- JONSWAP's fetch laws [M] cover the dominant gravity waves only. For a small water body, the fetch of the **stress itself** dominates (§3).
+
+### 3. Sheltered wind (Q3)
+**Markfort, Resseger, Zhang, Porté-Agel & Stefan 2012**, AMS 20th BLT extended abstract 7.5 **[V]**, with Markfort et al. 2010 WRR 46:W03530 [S]. The numbers come from a wind tunnel and a Minnesota lake.
+
+Reattachment distance x_r/h_c:
+
+| Setup | x_r/h_c |
+|---|---|
+| Canopy edge ("Canopy-BFS": tunnel canopy, LAI 1.0, a = 10 m⁻¹) | **2.6** |
+| Solid step | **6.2** |
+| Canopy patch | 8.2 |
+| Solid block | 4.6 |
+| Stable air | up to 11 |
+
+- Recovery: "shear stress recovers after 40 to 60hc or a nominal distance of 50hc".
+- 90 % of τ₀ is reached at ~30 h behind a solid step and at 70–80 h behind a canopy.
+- An aerial photo shows the windward water "flat (no waves) … approximately 3hc" from the shore.
+- For a lake (6): **W_str = (2/π)cos⁻¹(x_τ/D) − (2x_τ/(πD²))√(D²−x_τ²)**, with x_τ ≈ 50h_c. It is less accurate for D < ~100 h_c.
+
+**Under the crowns: Harman & Finnigan 2007**, as written by Bonan et al. 2018, GMD 11:1467 **[V]**:
+- **u(z) = u(h)exp[(z−h)/(l_m/β)] = u(h)exp[−η(1−z/h)]**
+- **η = 0.5c_d(L_T+S_T)/β²**
+- **l_m = 2β³L_c**, **L_c = (c_d a)⁻¹**, **h−d = β²L_c**
+- Constants: c_d = 0.25 and β_N = 0.35.
+- For sparse canopies: **β_N = [c_β + 0.3(L_T+S_T)]^½ ≤ 0.35**, with c_β = k²[ln((h+z₀m)/z₀m)]⁻² and z₀m = 0.01 m.
+- Observed η is 2–4. Bonan floors the speed at u ≥ 0.1 m/s. The theory is "developed for dense canopies".
+
+**Forest cutblocks: Flesch & Wilson 1999**, AFM 93:229 **[S, snippet]**:
+- The blocks were 1.7 h and 6.1 h wide.
+- Near the upwind edge the wind is ~20 % of the open value.
+- The shelter lies "within three tree heights".
+
+**The game's chain** (`try_trees.rs`, Raupach 1994): U_h = 0.43 U10 at h = 15 m, and 0.53 U10 at h = 25 m.
+
+### 4. Films and flow (Q4)
+**Cox & Munk 1954** [M]:
+- Clean: σ² = 0.003 + 5.12×10⁻³U ± 0.004. Slick: σ² = 0.008 + 1.56×10⁻³U ± 0.004. U is the wind at 12.5 m; the slicks were artificial oil slicks.
+- [S]: the slicks reduce the mss "by a factor of two or three".
+- [I]: the slick fit exceeds the clean fit below 2.6 m/s. So both are regressions over their data, not laws for calm water.
+
+**Films raise the onset:**
+- Hayes [V]: Kelvin–Helmholtz predicts the thresholds "for highly viscous and/or contaminated liquids".
+- Alpers & Hühnerfuss 1989 [S] describe the damping by films.
+- Foroughan 2022 [V] shows slicks persisting just above the onset.
+- No law gives the slick fraction; register it as open.
+
+**Flow roughness** (my R3 pass, `r3_surface_research.md`, [V] there):
+- c_min = (4gγ/ρ)^¼ = 0.231 m/s.
+- Below c_min, the surface is flat to about 0.1 mm (Brocchini–Peregrine region 0).
+- Above it, stationary waves form at λ₀ by Dolcetti 2022 eq. 8. Their steepness s = 0.0175 is a gravel-flume calibration (0.043 an upper reading). The k₀ band's σ² is therefore s².
+
+### 5. The three cases [I] (cases.py; 20–30 °C water, U(1 m)_th 1.36–1.43 m/s)
+
+| | (a) creek 4 m, trees 15 m / 10 m, 3 m/s | (b) gully 7 m, closed conifer 25 m, 4 m/s | (c) river 30 m, open woodland, 3 m/s |
+|---|---|---|---|
+| U_h | 1.29 m/s | 2.11 m/s | 1.29 m/s |
+| Canopy law, u(1 m) | PAI 1–2 → 0.10–0.50 m/s | PAI 5–9 → ≤ 0.016 m/s (law); observed η 2–4 → 0.05–0.31 m/s | 0.10–0.50 m/s |
+| Lee shelter | Bank + grass h 1–1.5 m: x_r 2.6–9 m ≥ W | W/h 0.28 ≪ x_r 65 m | Bank trees: x_r 39 m > W. A bank only (h ~3 m): lee 8–19 m calm, the rest at a fraction of τ₀ |
+| Bound with no trees (open grass z₀ 0.03 m) | U(1 m) 1.61 m/s, but inside the separation | — | 1.61 m/s along the reach, i.e. marginal |
+| Ripples? | **No** (τ ≈ 0) | **No** (u* ≤ 1.4 cm/s against 5.4–6.5) | **Mostly no.** Cat's paws in gusts with the wind along the reach |
+| Wind σ² | ≲ 4×10⁻⁸ | ≲ 4×10⁻⁸ | 0, or about **0.013** inside rippled patches (Cox & Munk at the equivalent 1.97 m/s over water) |
+| Flow σ² | U₀ < c_min: about 10⁻⁵ at most (bound) | Stationary waves, λ₀ ~1 m: **3.1×10⁻⁴** (1.8×10⁻³ upper); region 3 unmeasured | k₀ band 3.1×10⁻⁴ if U₀ > 0.23 m/s |
+| Today's rule | 0.0184 | 0.0235 | 0.0184 |
+
+Data ranges:
+- The onset law: lab and field water from 0–35 °C; Mars-type air.
+- Markfort: a wind tunnel plus one ice-covered lake; field lakes for x_τ.
+- The canopy profile: dense canopies; sparse canopies "largely untested".
+- Paquier: tank δ of 15–20 mm.
+
+### 6. Recommendation: the law set in place of Cox & Munk on sheltered water
+
+1. **The wind at the water:**
+   - Start from the game's chain to U_h.
+   - Under crowns: Harman & Finnigan's profile, with c_d 0.25, β_N 0.35 and the sparse β_N form (CSIRO calibrations, via Bonan 2018).
+   - Across a body of width W in the lee of an edge of height h: **no stress for x < x_r**, with x_r 2.6 h behind a canopy and 6.2 h behind a solid bank. The stress then recovers to equilibrium by ~50 h (Markfort, tunnel plus Minnesota field).
+   - For lakes with D > 100 h: W_str (eq. 6).
+   - All of these are geometric ratios with no g, so they hold on any body.
+2. **The onset gate:** Donelan & Pierson's balance on the body's g, γ, ρ_f, ν_f, ρ_a and ν_a.
+   - Named calibrations: 0.194 (Donelan & Pierson 1987; Donelan & Plant 2009), α_c 0.0144 (Garratt), 0.11 (Nikuradse), κ 0.41.
+   - Below the threshold: wind σ² = 0 (wrinkles ≤ 4×10⁻⁸).
+3. **Above the onset (interim, [I] composition):** Cox & Munk clean, at the open-water U12.5 that has the local u*.
+   - The rippled fraction is where the instantaneous wind passes the onset. These are the cat's paws, which Foroughan observed as patches.
+   - No intercept below the onset. **Drop the 0.003 floor on all water.**
+4. **Add the flow's k₀ band** (R3) where U₀ > c_min.
+
+### 7. Open questions
+1. A law for mss against fetch at metres to tens of metres was not found at source. It is needed for winds above the onset.
+2. The slick fraction has no law; slicks persist above the onset.
+3. The wind along a 2h-wide corridor has no law found.
+4. The exponential profile in trunk space (the secondary maximum) and near the ground.
+5. A gust law for the patch fraction was not researched (Panofsky & Dutton [M]).
+6. Not re-read at source: Donelan & Pierson's n and a short-wave spectrum (garbled in Hayes); Markfort's eq. 7 (garbled); Cox & Munk 1954 itself (Ifremer and eScholarship refused access).
+7. The onset solve picks λ ≈ 18–28 cm as the first wave to grow, against 3.5 cm in tanks. This comes from the λ/2 reference height and does not move U10_th much; flagged.

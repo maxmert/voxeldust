@@ -13880,7 +13880,15 @@ OWED:
   its water and its waves the sea spectrum's (B344, the client). A bank whose tile is not held reads the relative form (the column's own
   ground as the datum). OWED: the rills under a metre in the near-eye relief (`vd_client::relief`'s
   base map reads the rung-0 mesh's 1 m fold), a link across a face's edge keeps a near chord, a tributary in backwater adds no width.
-- 🟥 NOT YET BUILT: the world move, R3.
+- 🟨 R3's STATIONARY WAVES BUILT (B346; `hydraulics::stationary_wavenumber`, the waves' block's fixed directions): their height the gravel
+  flume's named steepness (no spatial measurement exists); the radial waves' motion, the turbulence's patterns and the short waves' own
+  variance owed.
+- 🟨 SHELTERED WATER (B348; `vd_client::shelter`): the onset with Earth's air and fresh water at 20 °C NAMED (each body's own owed); the
+  crowns as a Boolean field for the lee (the forest law's clustered field owed); the wind under the crowns (Harman & Finnigan) owed; a fetch
+  law past the onset and the slicks' share owed. The open sea and the lakes keep Cox & Munk with its intercept.
+- 🟨 THE CALM WATER'S REFLECTION (B347–B349, `VD_WATER_SSR=1`, off): the engine's transmission copy on the cameras, a vendored viewport patch;
+  blocky and patchy through vegetation, its frame cost unread.
+- 🟥 NOT YET BUILT: the world move.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

@@ -265,7 +265,11 @@ fn floor_rock(ground: &SampleBox, v: [i16; 3]) -> u8 {
 #[must_use]
 pub fn top_sheet(
     body: &BodyDefinition,
-    (artifact, season): (&ArtifactCache, Option<i64>),
+    (artifact, season, river_ctx): (
+        &ArtifactCache,
+        Option<i64>,
+        Option<&crate::chunks::RiverCtx<'_>>,
+    ),
     key: ChunkKey,
     (mesh, shares, ground): (&ChunkMesh, &[u8], &SampleBox),
     positions: &[[f32; 3]],
@@ -275,15 +279,33 @@ pub fn top_sheet(
     let wind = crate::chunks::sea_wind_reader(artifact.wind().map(AsRef::as_ref), season);
     let field =
         |d: DVec3| crate::chunks::coarser_field_m(body, Some(artifact), d.to_array(), key.rung);
+    // ★ R3 (B346) and B348: a narrower river's own water carries its current's word and the wind it feels.
+    let facts = std::cell::RefCell::new(crate::chunks::RiverFacts::new());
+    let bank: crate::chunks::BankField<'_> = std::cell::RefCell::new(None);
+    let river = |d: DVec3, regional: (f64, DVec3)| {
+        crate::chunks::river_surface(
+            artifact,
+            body,
+            key.rung,
+            d,
+            regional,
+            &mut facts.borrow_mut(),
+            river_ctx,
+            &bank,
+        )
+    };
     sheet_on_top(
         body,
         (mesh, shares, ground),
         positions,
         (dirs, top_r, morph),
         (surface, heights, quarters),
-        (&wind, &field),
+        (&wind, &field, &river),
     )
 }
+
+/// The rivers' reader: a water point's river word and the wind its water feels, where a narrower river holds it.
+type RiverAt<'a> = dyn Fn(DVec3, (f64, DVec3)) -> Option<([f32; 4], [f32; 3])> + 'a;
 
 /// The wind's reader: a direction's speed and its vector along the sea's plane.
 type WindAt<'a> = dyn Fn(DVec3) -> (f64, DVec3) + 'a;
@@ -298,7 +320,7 @@ fn sheet_on_top(
     positions: &[[f32; 3]],
     (dirs, top_r, morph): (&[DVec3], &[f64], &[f32]),
     (surface, heights, quarters): (&[[u8; 4]], &[f32], &[u8]),
-    (wind, field): (&WindAt<'_>, &FloorAt<'_>),
+    (wind, field, river): (&WindAt<'_>, &FloorAt<'_>, &RiverAt<'_>),
 ) -> (SeaSheet, Vec<[u32; 3]>, Vec<u32>) {
     let ladder_radius_m = body.ladder().radius_m();
     let mut sheet = SeaSheet::default();
@@ -340,10 +362,15 @@ fn sheet_on_top(
                 });
                 sheet.quarters.push(quarters.get(g).copied().unwrap_or(0));
                 let (speed, vector) = wind(d);
+                let on_river = if wet { river(d, (speed, vector)) } else { None };
+                let wind_here = on_river.map_or(vector.as_vec3().to_array(), |r| r.1);
                 sheet
                     .slope_var
-                    .push(crate::chunks::cox_munk_slope_var(speed));
-                sheet.wind.push(vector.as_vec3().to_array());
+                    .push(crate::chunks::cox_munk_slope_var(f64::from(
+                        vd_core::glam::Vec3::from_array(wind_here).length(),
+                    )));
+                sheet.wind.push(wind_here);
+                sheet.river.push(on_river.map_or([0.0; 4], |r| r.0));
                 sheet.share.push(shares[g]);
             }
             ids[k] = index[g];
@@ -557,13 +584,14 @@ mod tests {
         );
         let wind = |_: DVec3| (5.0, DVec3::X);
         let field = |_: DVec3| None;
+        let river = |_: DVec3, _: (f64, DVec3)| None;
         let (sheet, ground_tris, index) = sheet_on_top(
             &m,
             (&mesh, &shares, &ground),
             &positions,
             (&dirs, &top_r, &morph),
             (&surface, &heights, &quarters),
-            (&wind, &field),
+            (&wind, &field, &river),
         );
         assert!(!sheet.triangles.is_empty() & !ground_tris.is_empty());
         assert_eq!(
