@@ -626,3 +626,14 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   skips the shard's backlog (`M29_SKIP_BACKLOG=1`), so a minute of unchanged rough ground counted as whole — a fresh version needs
   `M_ROUGH_MAX`.
 
+### 16.1 The far river band (B351–B352)
+
+- **MEASURED by A/B at the savanna's 123 m stand:** the narrower river's tint, the wet ground and the coat's roughness each changed nothing; with
+  the reflection off the river one blue-grey water to the horizon, with no water the band gone. THE CAUSE: the calm water's reflection took
+  every surface its rising ray passed behind within 2 m + 2 % of the distance (52 m at 2.5 km) as its hit — the far river mirrored the savanna
+  seen from above. A listed river's water is held whole only at the 16 m level's own rung (the 51 m trunk: rung 4 whole, rung 5 a share of
+  191/255, rung 6 96, from rung 7 none — the 128 m law's carve holds it as a narrower river), so the far river is the tint, as designed.
+- **CURED (B352):** a hit only where the ray crosses a drawn surface between two steps; the bench-only switches kept (`VD_BENCH_WET=off`,
+  `VD_BENCH_NARROW=off`, the surface bench bits 16777216 and 33554432) and the reader's probes (`stand_ground`: `VD_STAND_L1_ONLY`,
+  `VD_STAND_COUNT`, `VD_STAND_LIST_PROBE`).
+

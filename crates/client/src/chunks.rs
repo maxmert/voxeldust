@@ -1888,6 +1888,11 @@ pub fn field_of(
 /// vertex: the wet share at the rung where no water holds the cell whole — a river narrower than the level's cell, a
 /// TINT on the ground, never geometry (a whole water is the sheet's); nought beyond the fine levels.
 pub(crate) fn share_of(water: vd_terrain::fine::read::FineWater) -> u8 {
+    // ★ A BENCH'S CONTROL (the far river band's A/B, ruling B351): `VD_BENCH_NARROW=off` draws no narrower river's tint.
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(|| std::env::var("VD_BENCH_NARROW").is_ok_and(|v| v.trim() == "off")) {
+        return 0;
+    }
     match water {
         vd_terrain::fine::read::FineWater::Held { level, wet }
             if level == vd_terrain::fine::stitch::MISSING =>

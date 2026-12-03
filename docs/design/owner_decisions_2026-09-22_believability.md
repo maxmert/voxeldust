@@ -6417,3 +6417,27 @@ frames (68.3 → 69.8 ms), nothing measurable on the plain from 42 m; a screen-s
 
 **Ruling** (the owner): **"On by default, commit (Recommended)"** — THE REFLECTION ON FOR ALL WATER (`VD_WATER_SSR=0` a run's control);
 one local commit; THEN THE WORLD MOVE with the river list.
+
+## B351 — THE FAR RIVER BAND CURED FIRST; THE OLD TILES DROPPED AT THE PRECOMPUTE (2026-12-03)
+
+**The facts put to the owner** (the rivers' design §16): the moved world's stands rendered with the advance held — the gully, the plain and
+the savanna's walker as before (the walker's creek reads well); the savanna's trunk on its dead-flat plain (304.5 m) took another course
+(its 16 m tiles hold as much water; the 102 m view's line crossed by none within ±300 m); at 123 m a narrow river drawn as water near the eye
+turns into a wide ochre strip farther away — a rung boundary's change (W16), client-only. Committed and pushed on the owner's word.
+
+**Ruling** (the owner): **"Cure it first (Recommended)"** — the far band's cause by A/B renders at the savanna's stands, cured by law (the far
+river its water and banks folded, B227), pairs; THEN the precompute overnight. **"Yes, drop them (Recommended)"** — the old world's tiles
+dropped by `store_prune` when the precompute starts (no backup fits; the old world a re-solve away).
+
+## B352 — THE REFLECTION'S HIT A TRUE CROSSING; COMMIT; THE OLD TILES DROPPED AND THE PRECOMPUTE (2026-12-03)
+
+**The facts put to the owner** (the rivers' design §16.1): the far river band MEASURED by A/B renders at the savanna's 123 m stand — neither the
+narrower river's tint (`VD_BENCH_NARROW=off`, its share painted by the bench bit 33554432 lands on other streams only), nor the wet ground
+(`VD_BENCH_WET=off`), nor the coat's roughness (bit 16777216); with `VD_WATER_SSR=0` the river one blue-grey water to the horizon, with no water
+drawn the band gone: THE CALM WATER'S REFLECTION took every surface the rising ray passed BEHIND within 2 m + 2 % of the distance (52 m at
+2.5 km) as its hit, so the far river mirrored the savanna seen from above. Cured: a hit only where the ray crosses a drawn surface between two
+steps (its gap no more than its own advance over the step and half a metre) — the band gone, the creek walker's far-bank reflection kept, the
+plain unchanged; far off the river mirrors some crowns (darker, broken against the reflection off).
+
+**Ruling** (the owner): **"Accept, commit, precompute (Recommended)"** — the crossing test committed (with the bench-only switches); the old
+world's tiles dropped (`store_prune`, B351) and the full precompute on all cores, alone, overnight; the owner's window look after.

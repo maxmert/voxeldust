@@ -83,6 +83,8 @@ fn main() {
             level == FineLevel::L2,
         )
     };
+    let probe_links: std::cell::RefCell<Vec<vd_terrain::fine::river_list::ListLink>> =
+        std::cell::RefCell::new(Vec::new());
     let book = |level: FineLevel| {
         let mut book =
             FineBook::new(level, &body, &lattice, artifact.sea_m).expect("the level applies");
@@ -113,12 +115,37 @@ fn main() {
             };
             if let Ok(Some(bytes)) = read_fine_record(&store, &at) {
                 let key = TileKey { face, tx, ty };
+                // `VD_STAND_COUNT=1`: each held tile's water cells at its finest level and its widest listed river.
+                if std::env::var("VD_STAND_COUNT").is_ok_and(|v| v.trim() == "1") {
+                    let (cells, wet) =
+                        decode_water_levels(&bytes, level).map_or((0, 0), |(_, w)| {
+                            let l0 = w.level.first().cloned().unwrap_or_default();
+                            let s0 = w.wet.first().cloned().unwrap_or_default();
+                            (
+                                l0.iter()
+                                    .filter(|&&l| l != vd_terrain::fine::stitch::MISSING)
+                                    .count(),
+                                s0.iter().filter(|&&x| x > 0).count(),
+                            )
+                        });
+                    let list = decode_river_list(&bytes).unwrap_or_default();
+                    let widest = list.iter().map(|l| l.width).max().unwrap_or(0);
+                    eprintln!(
+                        "  {level:?} {key:?}: {cells} water cells, {wet} with a wet share, {} listed links, the widest {widest}",
+                        list.len()
+                    );
+                }
                 if let Some((_, w)) = decode_water_levels(&bytes, level) {
                     book.insert_water_from(key, 0, w);
                 } else if let Some((_, levels)) = decode_levels(&bytes, level) {
                     book.insert(key, levels);
                 }
                 held += 1;
+                if level == FineLevel::L2 && fx_key(&points, &lattice, (fi, tx, ty)) {
+                    probe_links
+                        .borrow_mut()
+                        .extend(decode_river_list(&bytes).unwrap_or_default());
+                }
                 if let Some(links) = decode_river_list(&bytes).filter(|l| !l.is_empty()) {
                     lists += usize::from(book.insert_rivers(key, links));
                 }
@@ -132,11 +159,62 @@ fn main() {
     };
     let (l1, l2) = (book(FineLevel::L1), book(FineLevel::L2));
     let inner: Arc<dyn ZField + Send + Sync> = Arc::new(artifact);
+    // `VD_STAND_L1_ONLY=1`: the 128 m level alone (no 16 m book) — where the two levels disagree on the water.
+    let l1_only = std::env::var("VD_STAND_L1_ONLY").is_ok_and(|v| v.trim() == "1");
     let field = FineField {
         inner,
         book: l1,
-        finer: Some(l2),
+        finer: (!l1_only).then_some(l2),
     };
+    // `VD_STAND_LIST_PROBE=N`: the N widest links of the first point's own 16 m tile, each link's `from` cell read at every draw
+    // rung (the cell at that rung): the water each rung resolves along the river — where a listed river stops being water.
+    if let Some(n) = std::env::var("VD_STAND_LIST_PROBE")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+    {
+        use vd_terrain::artifact::ZField as _;
+        let mut links = probe_links.borrow().clone();
+        links.sort_by_key(|l| std::cmp::Reverse(l.width));
+        let base = FineLevel::L2.rung();
+        for l in links
+            .iter()
+            .step_by((links.len() / n.max(1)).max(1))
+            .take(n)
+        {
+            let face = vd_seed::bend::Face::from_index(l.from.face).expect("a face");
+            let answers: Vec<String> = (base..base + 10)
+                .map(|r| {
+                    let sh = u32::from(r - base);
+                    let w = field.fine_water(face, r, r, l.from.i >> sh, l.from.j >> sh);
+                    match w {
+                        vd_terrain::fine::read::FineWater::Held { level, wet }
+                            if level != vd_terrain::fine::stitch::MISSING =>
+                        {
+                            format!("r{r} held {wet}")
+                        }
+                        vd_terrain::fine::read::FineWater::Held { wet, .. } => {
+                            format!("r{r} dry {wet}")
+                        }
+                        vd_terrain::fine::read::FineWater::River { .. } => format!("r{r} RIVER"),
+                        vd_terrain::fine::read::FineWater::Missing(_) => format!("r{r} missing"),
+                        vd_terrain::fine::read::FineWater::Outside => format!("r{r} outside"),
+                    }
+                })
+                .collect();
+            println!(
+                "LINK width {:.1} m depth {:.2} m: {}",
+                vd_terrain::fine::river_list::size_of(
+                    l.width,
+                    vd_terrain::fine::river_list::LENGTH_UNIT_M
+                ),
+                vd_terrain::fine::river_list::size_of(
+                    l.depth,
+                    vd_terrain::fine::river_list::LENGTH_UNIT_M
+                ),
+                answers.join(" | ")
+            );
+        }
+    }
     for p in points {
         let g = vd_terrain::height::height_field_m(&body, &field, p.to_array(), 0)
             .expect("the ground is held");
@@ -150,4 +228,18 @@ fn main() {
             .collect();
         println!("GROUND {:.3} WATER rungs 0–2: {}", g - sea_r, w.join(" | "));
     }
+}
+
+/// Whether the tile `(face, tx, ty)` of the 16 m level holds the first point (its own tile, for the list probe).
+fn fx_key(
+    points: &[DVec3],
+    lattice: &vd_terrain::macro_lattice::MacroLattice,
+    (fi, tx, ty): (u8, i32, i32),
+) -> bool {
+    let Some(&p) = points.first() else {
+        return false;
+    };
+    let (f, i, j) = lattice.split(vd_bins::drainage_gates::node_under(lattice, p));
+    let shift = FineLevel::L2.tile_nodes_shift();
+    f.index() == fi && (i >> shift) == tx && (j >> shift) == ty
 }

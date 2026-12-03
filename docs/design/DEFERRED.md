@@ -13889,6 +13889,9 @@ OWED:
 - 🟨 THE CALM WATER'S REFLECTION (B347–B350; ON BY DEFAULT, `VD_WATER_SSR=0` off): the engine's transmission copy on the cameras, a
   vendored viewport patch, the march and blur jittered for the reconstruction; it reflects only what the picture holds (off-screen and above
   the view the sky); the window's own frame cost unread (+1.5 ms at the creek in the capture's frames).
+  B352: a hit only where the ray crosses a drawn surface between two steps (the far river's ochre band cured); far off at a grazing view the
+  river mirrors the crowns the picture holds (seen from above, never their sides) — darker and broken against the reflection off; a far
+  reflection by the scene's own geometry (a planar or traced one) owed with the water's next step.
 - 🟥 NOT YET BUILT: the world move.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)

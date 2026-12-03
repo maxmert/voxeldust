@@ -3010,6 +3010,7 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
     let turn = f32(seed >> 16u) / 65536.0 * 6.2831853;
     var hit = -1.0;
     var lo = 0.0;
+    var prev_w = c0.w;
     let steps = 48u;
     for (var i = 1u; i <= steps; i++) {
         let t = (f32(i) - jitter) / f32(steps);
@@ -3022,14 +3023,21 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
         let uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
         let scene = textureLoad(under_views::depth_prepass_texture, vec2<i32>(uv * size + view.viewport.xy), 0);
         // Reverse depth: the ray behind the scene where its depth is the smaller; the gap as the view distances' (w ∝ 1/z).
+        // ★ A HIT ONLY WHERE THE RAY CROSSES THE DRAWN SURFACE (ruling B351, the far river band): its gap behind the surface no
+        // more than its own advance over this step (and half a metre for a thin surface), so the ray passed through that surface
+        // between two samples. MEASURED before: a gap of 2 m + 2 % of the distance (52 m at 2.5 km) took every crown the rising
+        // ray passed BEHIND as its hit, and a narrow river seen at a grazing 3° from 123 m mirrored the savanna seen from above —
+        // an ochre band from the rung where its near water ended (`VD_WATER_SSR=0` drew the river one blue-grey water to the
+        // horizon). A ray behind a nearer surface goes on; with no crossing the sky stands (the picture holds nothing more).
+        let ray_w = q.w;
         if ndc.z < scene && scene > 0.0 {
-            let ray_w = q.w;
             let scene_w = ray_w * ndc.z / scene;
-            if ray_w - scene_w < 2.0 + 0.02 * ray_w {
+            if ray_w - scene_w <= abs(ray_w - prev_w) + 0.5 {
                 hit = t2;
                 break;
             }
         }
+        prev_w = ray_w;
         lo = t2;
     }
     if hit < 0.0 {
@@ -3835,6 +3843,11 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     shade.paint = river_paint(shade.paint, texel.w, radial);
     @if(DETAIL_MAP)
     shade.river = texel.w;
+    // The bench's switch 33554432 (the far river band's A/B, ruling B351): the narrower river's tint painted magenta by its share.
+    @if(DETAIL_MAP)
+    if (u32(fade.surface.z) & 33554432u) != 0u && texel.w > 0.0 {
+        shade.paint = mix(shade.paint, vec3<f32>(0.8, 0.0, 0.8), clamp(4.0 * texel.w, 0.0, 1.0));
+    }
     // The bench's switch 8388608 (T2a's check): the canopy's word painted — green its cover, red the broad-leaf share of it, blue
     // the stand's trunk space (B302, its byte's whole at one).
     @if(DETAIL_MAP)
@@ -4407,6 +4420,12 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
         pbr_input.material.clearcoat = detail.river;
         pbr_input.material.clearcoat_perceptual_roughness = sqrt(sqrt(river_sea.variance));
         pbr_input.clearcoat_N = river_sea.normal;
+        // The bench's switch 16777216 (the far river band's A/B, ruling B351): the coat calm — the clean surface's least roughness,
+        // the level normal — as the sheltered water's law draws the near river.
+        if (u32(fade.surface.z) & 16777216u) != 0u {
+            pbr_input.material.clearcoat_perceptual_roughness = sqrt(sqrt(max(river_sea.variance - COX_MUNK_FLOOR, 1.0e-5)));
+            pbr_input.clearcoat_N = normalize(in.world_position.xyz - table.centre.xyz);
+        }
         pbr_input.material.reflectance = pbr_input.material.reflectance * sqrt(1.0 - detail.river);
     }
     // ★ THE WAVES AND THE GLINT (slice S3; ruling B109): the normal from the waves a pixel can show, and GGX's α the RMS

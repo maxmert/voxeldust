@@ -1357,6 +1357,12 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     one local commit; NEXT the reflection refined (hits through vegetation, accumulation) and its frame cost read in the window.
     ★ B350 (2026-12-03, "On by default, commit"): THE CALM WATER'S REFLECTION ON BY DEFAULT for all water (jittered march and blur, ~+1.5 ms
     at the creek in the capture's frames; `VD_WATER_SSR=0` off); one local commit; NEXT THE WORLD MOVE with the river list.
+    ★ B351 (2026-12-03, "Cure it first" / "Yes, drop them"): the moved world's stands rendered (the savanna's trunk took another course on its
+    flat; lawful); THE FAR RIVER BAND (a narrow river's water near the eye, an ochre strip farther: W16) CURED FIRST by law with pairs; THEN the
+    old tiles dropped (`store_prune`) and the precompute on all cores, alone.
+    ★ B352 (2026-12-03, "Accept, commit, precompute"): THE FAR RIVER BAND WAS THE REFLECTION (every surface its rising ray passed behind within
+    2 m + 2 % of the distance a hit); A HIT ONLY WHERE THE RAY CROSSES A DRAWN SURFACE between two steps; committed; the old tiles dropped and the
+    precompute on all cores, alone, overnight; the owner's window look after.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

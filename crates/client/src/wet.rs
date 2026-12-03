@@ -107,11 +107,20 @@ pub fn byte_index(byte: u8) -> f64 {
     INDEX_LO + f64::from(byte) / INDEX_STEPS
 }
 
+/// ★ A BENCH'S CONTROL (the far river band's A/B, ruling B351): `VD_BENCH_WET=off` builds no wet or bank plane — the ground dry.
+fn bench_wet_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var("VD_BENCH_WET").is_ok_and(|v| v.trim() == "off"))
+}
+
 /// ★ ONE TILE'S INDEX PLANE from the 16 m book (`side` its cells a side, `cell_m` their size): its cells' heights and the
 /// halo's from the tiles round it (none where a tile is not held: the raster ends there), the index over the whole, the
 /// tile's own square kept as bytes in rows. `None` where the tile itself is not held.
 #[must_use]
 pub fn tile_plane(book: &FineBook, key: TileKey, side: usize, cell_m: f64) -> Option<Vec<u8>> {
+    if bench_wet_off() {
+        return None;
+    }
     let s = side as i64;
     let (x0, y0) = (i64::from(key.tx) * s - HALO, i64::from(key.ty) * s - HALO);
     book.sample0(key.face, x0 + HALO, y0 + HALO)?;
@@ -213,6 +222,9 @@ pub fn tile_bank_plane(
     side: usize,
     reach: usize,
 ) -> Option<Vec<u8>> {
+    if bench_wet_off() {
+        return None;
+    }
     let s = side as i64;
     let (x0, y0) = (i64::from(key.tx) * s - HALO, i64::from(key.ty) * s - HALO);
     book.water0(key.face, x0 + HALO, y0 + HALO)?;
