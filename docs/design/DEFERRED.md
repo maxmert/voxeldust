@@ -13892,9 +13892,13 @@ OWED:
   B352: a hit only where the ray crosses a drawn surface between two steps (the far river's ochre band cured); far off at a grazing view the
   river mirrors the crowns the picture holds (seen from above, never their sides) — darker and broken against the reflection off; a far
   reflection by the scene's own geometry (a planar or traced one) owed with the water's next step.
-  B355: the RED TRUNKS — at the v21 savanna creek walker (a 3.6 m creek under broad-leaved trees) the trunks, grey in the picture, reflect
-  dark red; cause unknown (suspected: the hit's colour read off the sandy bank, the ochre band's family). Found and cured AFTER the
-  precompute, with before/after pairs.
+  B355: the RED TRUNKS — 🟩 CURED (B357, 2026-12-04). At the v21 savanna creek walker (a 3.6 m creek under broad-leaved trees) the trunks,
+  grey in the picture, reflected dark red. MEASURED at the pixel (`VD_WATER_SSR_PROBE`): the ray read grey bark (`seen`); the former
+  `fresnel·(seen − sky)`, added over the fully lit water, subtracted an ESTIMATE of the sky the engine had reflected (along the level
+  mirror, Schlick's) from the engine's own reflection (along the waves' normals, its split-sum) — the blue channel, and in places every
+  channel, fell under nought exactly on the red streaks (`neg`). THE CURE, the engine's own SSR form: the march before the lighting,
+  the engine's sky reflection lowered by the hit's weight (its specular occlusion), the hit added at that weight — nothing subtracted;
+  the trunks reflect grey (pairs `sv_creek_r21sub` / `r21cure`); `VD_WATER_SSR_SUBTRACT=1` draws the former form.
 - 🟨 THE 128 m ROUNDS' CONVERGENCE (B354): the contact rule on the column the level resolves settles the rounds (6–162 on three tiles);
   the gully's last rounds are its drainage still capturing (a frozen drainage settles at 73 — the capture's own law owed). THE 16 m SOLVE
   keeps the rock read at each point's last height (B262; its tiles settle 3 of 4) — the same contact rule on its resolved column owed.
@@ -13903,6 +13907,20 @@ OWED:
   hung the carve on 20 (cured: each channel's own reach, `carve::reaches`). Whether such a channel is believable is the owner's look; a
   braided or anabranching form for a wide fine-bed river has no law in the game yet.
 - 🟥 NOT YET BUILT: the world move.
+
+### D-SOLVE-SPEED 🟥 A VERY FAST WORLD SOLVE (rulings B356–B358, 2026-12-04; `docs/investigation/2026-12-04/world_solve_speed.md`)
+- WHAT: the owner — "we will need to have very fast solve of the world". Today one planet: the 8 km first solve 140 min, the 128 m
+  precompute ~1½–2 days on this Mac after B357's B + D (a land tile 12.7 s on ten threads; ~2½ days before), a 16 m tile 5–6 s on
+  demand. Not playable as it stands.
+- WHERE THE TIME IS (the study §2, §6): a land tile's rounds ~1/3 (their length set by the drainage rebuilt every second round —
+  B93's cure of the walls — not by the rises' step), the rivers' laws ~1/3, the domain ~1/4; every point solved ~2.25× (each tile's
+  2-node buffer). Byte-keeping cuts so far bought nothing measurable (the walk is bound by its memory).
+- THE LEVERS LEFT: the domain's points, columns and triangulation shared across tiles (bytes kept, ~10 %); the rivers' laws only on
+  the links a tile reads (~10–15 %); the drainage's rebuild rule (the rounds' real length; a world change, side views); production
+  hardware (the solve spreads over any count of cores and machines, the same bytes); what is precomputed (arrival places and views
+  first, B86 item 6, B125); the 8 km solve's single-core steps (B73). A (the hold) is a QUALITY option (mountains 100 m+ nearer
+  their rows), C (3×3 blocks) measured a loss on mountains.
+- WHEN: the owner takes it up again (B358); not before the clouds' cost and B215's order unless the owner says.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

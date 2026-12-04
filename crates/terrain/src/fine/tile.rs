@@ -66,8 +66,12 @@ pub const RAW_FORM: u8 = 1;
 /// bound), and the law's bounds and stage by a bracketed root finder (`hydraulics::rising_root`; D10 the wash load's bound, the first
 /// crossing from the fine end). 21 (B354, before it shipped): EACH CHANNEL'S OWN REACH in the carve (`carve::reaches`: a cell reads
 /// the channels whose half width in cells and two steps hold its triangle's corners, not every channel within the widest's ring — a
-/// 2 km river in a lake's backwater stalled the 16 m solve for hours on 20).
-pub const FINE_VERSION: u32 = 21;
+/// 2 km river in a lake's backwater stalled the 16 m solve for hours on 20). 22 (B357–B358, the world solve's speed): THE COARSE
+/// START BY THE SETTLE LAW (the fine rounds' own method at the coarse rung, not B80's ten rounds of 60 passes — the fine rounds start
+/// nearer, a land tile's rounds 21 → 12 on the mean) and THE RIVERS' FRICTION SLOPE BY ITS OWN FORMS (gravel by Newton on Rickenmann
+/// & Recking's one-number form; sand by Engelund & Hansen's plane-bed closed forms, the dunes' root on their own bracket, the least
+/// slope where the dunes' dip gives three) — a land tile 1.5× faster.
+pub const FINE_VERSION: u32 = 22;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.

@@ -150,6 +150,9 @@ pub struct Domain {
     pub uplift_form: Option<Vec<Gf>>,
     /// ★ B275's BENCH (BENCH ONLY): the hillslope's creep held under each point's slope ([`Creep`]); `None` is the game's solve.
     pub creep: Option<Creep>,
+    /// ★ The rung the domain's points stand at (its cell `2^rung` metres; ruling B357 (D): the rounds' windows read it, so the
+    /// coarse start runs the same rounds at its own cell).
+    pub rung: u8,
 }
 
 /// ★ THE HILLSLOPE'S CREEP (ruling B275, BENCH ONLY): Roering, Kirchner & Dietrich 1999's nonlinear creep,
@@ -928,6 +931,7 @@ pub fn domain_nodes(
         ice: None,
         uplift_form: None,
         creep: None,
+        rung,
     })
 }
 
@@ -1011,7 +1015,7 @@ fn round_slopes(
 ) -> Vec<Gf> {
     let inv_n = Gf::from_f64(1.0 / JOINT_N);
     let tan = Gf::from_f64(TAN_REPOSE);
-    let cell = Gf::from_i64(1i64 << L1_RUNG);
+    let cell = Gf::from_i64(1i64 << d.rung);
     let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
     (0..d.base.len())
         .map(|p| {
@@ -1362,7 +1366,7 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
             let w = if rounds_bench() & 128 != 0 {
                 Gf::ZERO
             } else {
-                Gf::from_f64(TAN_REPOSE) * Gf::from_i64(1i64 << L1_RUNG)
+                Gf::from_f64(TAN_REPOSE) * Gf::from_i64(1i64 << d.rung)
             };
             cols.iter().map(|c| c.resolved_layers(w)).collect()
         });
@@ -3149,6 +3153,68 @@ fn visible_read(d: &Domain, rows: &Artifact) -> Vec<Gf> {
         .collect()
 }
 
+/// ★ B357 (C)'s BENCH (never the game's): the 128 m solve's domain and rounds over ANY square of nodes — the coarse start and the
+/// fine rounds of [`solve_l1_inner`] on `side × side` nodes from `(ni0, nj0)` of `face` under the game's rule ([`OutletRule::Deltas`],
+/// no lake's level) — so a block of tiles solved as one domain is timed against its tiles' own domains. Returns the seconds of the
+/// domains and of the rounds, the coarse and the fine rounds, and the fine domain's points.
+#[must_use]
+pub fn bench_square_rounds(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    fill: Option<&AlluvialFill<'_>>,
+    face: Face,
+    (ni0, nj0): (i32, i32),
+    side: i32,
+) -> Option<(f64, f64, usize, usize, usize)> {
+    let levels = BTreeMap::new();
+    let solving = Waters::new(lattice, artifact, &levels).drowned();
+    let prepare = |d: &mut Domain| {
+        drowned_exits(d, lattice, artifact, &solving);
+        d.outlet = standing_water_outlets(d, &solving);
+        base_levels(d, &solving);
+        if let Some(f) = fill {
+            fill_base_levels(d, f, &solving);
+        }
+        exits_at_bed(d, body, lattice, artifact);
+    };
+    let t0 = std::time::Instant::now();
+    let mut coarse = domain_nodes(body, lattice, artifact, COARSE_RUNG, face, (ni0, nj0), side)?;
+    prepare(&mut coarse);
+    let mut fine = domain_nodes(body, lattice, artifact, L1_RUNG, face, (ni0, nj0), side)?;
+    prepare(&mut fine);
+    let t_domains = t0.elapsed().as_secs_f64();
+    let t1 = std::time::Instant::now();
+    let (mut uc, mut hc) = (coarse.ref_u0.clone(), coarse.base.clone());
+    let coarse_rounds = fine_rounds(&coarse, &mut uc, &mut hc);
+    let mut u: Vec<Gf> = fine
+        .refs
+        .iter()
+        .zip(&fine.ref_u0)
+        .map(|(m, &u0)| coarse.refs.binary_search(m).map_or(u0, |i| uc[i]))
+        .collect();
+    let mut h = fine.base.clone();
+    let mut from = 0u32;
+    for ((hp, dir), &out) in h.iter_mut().zip(&fine.dirs).zip(&fine.outlet) {
+        if out {
+            continue;
+        }
+        if let Some((t, w)) = locate(&coarse.dirs, &coarse.graph, from, dir) {
+            let v = coarse.graph.tris[t as usize];
+            *hp = w[0] * hc[v[0] as usize] + w[1] * hc[v[1] as usize] + w[2] * hc[v[2] as usize];
+            from = t;
+        }
+    }
+    let fine_rounds_run = fine_rounds(&fine, &mut u, &mut h);
+    Some((
+        t_domains,
+        t1.elapsed().as_secs_f64(),
+        coarse_rounds,
+        fine_rounds_run,
+        fine.base.len(),
+    ))
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn solve_l1_inner(
     body: &BodyDefinition,
@@ -3185,7 +3251,11 @@ fn solve_l1_inner(
     }
     let mut uc = coarse.ref_u0.clone();
     let mut hc = coarse.base.clone();
-    let mut passes = rounds(&coarse, &mut uc, &mut hc, COARSE_ROUNDS);
+    // ★ THE COARSE START BY THE SETTLE LAW (ruling B357 (D)): the fine rounds' own method at the coarse rung (the drainage built
+    // every second round, the least-height steady state, the contact rule on the column the rung resolves), ended by the settle law.
+    // MEASURED before: B80's ten rounds of the drainage rebuilt every pass ran every round to its 60-pass bound (B92: rebuilt every
+    // pass the drainage never settles) — 600 passes on every tile, 7 % of a land tile's solve.
+    let mut passes = vec![fine_rounds(&coarse, &mut uc, &mut hc)];
     let mut fine = domain(body, lattice, artifact, L1_RUNG, key)?;
     // The smooth 8 km surface at each fine point (the domain's own base before any outlet changes it).
     let smooth = fine.base.clone();
@@ -3531,19 +3601,12 @@ mod tests {
         assert_eq!(fine_rounds_within(&fine, &mut u, &mut h, 0), 0);
         assert_eq!((u, h), (fine.ref_u0.clone(), fine.base.clone()));
         assert_eq!((tile.side, tile.quarters.len()), (640, 640 * 640));
-        // The coarse start's ten rounds each within their passes, and this level's rounds within their bound.
-        assert_eq!(tile.passes.len(), COARSE_ROUNDS + 1);
-        assert_eq!(
-            tile.passes[..COARSE_ROUNDS]
-                .iter()
-                .filter(|&&p| (p == 0) | (p > MAX_PASSES))
-                .count(),
-            0,
-            "{:?}",
-            tile.passes
-        );
+        // The coarse start's rounds and this level's (B357 (D): both by the settle law), each within the bound.
+        assert_eq!(tile.passes.len(), 2, "{:?}", tile.passes);
         assert!(
-            (1..=FINE_ROUND_BOUND).contains(&tile.passes[COARSE_ROUNDS]),
+            tile.passes
+                .iter()
+                .all(|p| (1..=FINE_ROUND_BOUND).contains(p)),
             "{:?}",
             tile.passes
         );

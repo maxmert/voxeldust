@@ -626,6 +626,28 @@ const RIVER_SHADER_DEF: &str = "RIVER_CURRENT";
 /// prepass (`ladder_fade.wesl`'s `water_reflection`); `VD_WATER_SSR=0` (a run's control) reflects the sky alone.
 const WATER_SSR_SHADER_DEF: &str = "WATER_SSR";
 
+/// ★ THE REFLECTION'S CONTROL AND PROBES (2026-12-04, the red trunks; ruling B357): `VD_WATER_SSR_SUBTRACT=1` draws the former form (the
+/// hit less an estimate of the sky, over the fully lit water); `VD_WATER_SSR_PROBE=seen` draws each water pixel the colour its ray reads,
+/// `=neg` flags where the former form leaves a channel under nought — the shader defines each names (read once).
+fn water_ssr_defs() -> &'static [&'static str] {
+    static DEFS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    DEFS.get_or_init(|| {
+        let mut defs = Vec::new();
+        if std::env::var("VD_WATER_SSR_SUBTRACT").is_ok_and(|v| v.trim() == "1") {
+            defs.push("WATER_SSR_SUBTRACT");
+        }
+        match std::env::var("VD_WATER_SSR_PROBE")
+            .as_deref()
+            .map(str::trim)
+        {
+            Ok("seen") => defs.push("WATER_SSR_PROBE_SEEN"),
+            Ok("neg") => defs.push("WATER_SSR_PROBE_NEG"),
+            _ => {}
+        }
+        defs
+    })
+}
+
 /// Whether the water's screen-space reflection is drawn (read once; `VD_WATER_SSR=0` turns it off).
 pub(crate) fn water_ssr_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -947,6 +969,9 @@ fn ground_vertex_layout(
                 && let Some(fragment) = descriptor.fragment.as_mut()
             {
                 fragment.shader_defs.push(WATER_SSR_SHADER_DEF.into());
+                for def in water_ssr_defs() {
+                    fragment.shader_defs.push((*def).into());
+                }
             }
             // ★ R3 (B346): a sheet carrying its rivers' words draws their stationary waves.
             if layout.0.contains(ATTRIBUTE_RIVER) {

@@ -6481,3 +6481,50 @@ the reflection; not version 21's).
 **Ruling** (the owner): **"Accept, commit, precompute (Recommended)"** — one local commit of B354 with the carve's reach (FINE_VERSION 21, no
 push), then the full precompute on all cores alone (~1 day), then the owner's window look; **"After the precompute (Recommended)"** — the red
 reflection found and cured after the precompute, with before/after pairs.
+
+## B356 — THE WORLD MOVES ONCE IN A WHILE; THE WORLD SOLVE'S SPEED THOUGHT THROUGH (2026-12-04)
+
+**The facts put to the owner:** the precompute of version 21 MEASURED at ~2–2½ days, not the day estimated: the far lakes' 6 687 tiles first
+(scattered, about five raw solves a finished tile, the lakes' rounds; ~20 h), then the 53 674 land tiles (~35 h); a 128 m tile ~25 s on
+the full machine (4 fast and 6 efficiency cores) against 6–13 s on the bench, some near a minute. One 30 s sample of the running shard
+(all ten solve threads busy, 99 % in the 128 m solve): THE ROUNDS ~59 % (each round's least-height walk 36 % — the contact rule's slope, a
+fenced `exp` per layer, recomputed at every neighbour's reach, and its binary heap ~11 %; the drainage tree rebuilt each round ~10 %), THE
+RIVERS' LAWS ~25 % (the friction slope 14 %, the channel and bed 7 %, the seasonal flows 4.5 %), the domain's setup 12 %. Two cuts keep the
+bytes (the slope once a point a round; an exact faster queue; the friction slope's constant powers hoisted), guessed 25–35 %; the larger
+lever (the mountains' 160+ rounds settled by the capture's law) moves the world.
+
+**Ruling** (the owner): *"we continue to develop and check results on the bench, then move the world once in a while as it's super
+expensive and long operation. But in my opinion we should think about optimising the world solve, as the game will not be really playable
+when we need 2 days to solve one planet."* — THE PRECOMPUTE STOPPED (version 21's tiles done kept in the store: valid while the version
+holds); DEVELOPMENT CONTINUES ON THE BENCH and on the stands' stored tiles; THE WORLD MOVES (a full precompute) ONLY ONCE IN A WHILE, at
+points the owner names; THE WORLD SOLVE'S SPEED THOUGHT THROUGH — first the cuts that keep the bytes, benched; then the whole solve's
+cost measured level by level (the 8 km solve, the 128 m tiles, the 16 m tiles), a playable target, and the options with their prices for
+the owner's choice; then the red reflection, the clouds' cost (B255/B256) and B215's order.
+
+## B357 — THE WORLD SOLVE'S SPEED: ALL FOUR CHANGES, ONE MOVE; THE RED REFLECTION FIRST (2026-12-04)
+
+**The facts put to the owner** (`docs/investigation/2026-12-04/world_solve_speed.md`): one planet today — the 8 km solve 140 min, the
+128 m precompute ~2½ days, a 16 m tile 5–6 s on demand. A typical land tile (150 drawn over the body, 52 land; ten threads): 19 s,
+rounds median 14; the rounds 44 % (the coarse start's fixed 10 × 60 passes 7 %), the rivers' laws 39 % (the surface's friction slope
+a root inside the stage's root, the bed's root), the domain 13 %; every point solved 2.25 times (each tile's 2-node buffer); the
+rounds stop on the step while most held nodes stand 50 m+ off. The two cuts that keep the bytes (the contact slope once a round; an
+exact-order radix heap) measured no gain (the walk is bound by its memory). Estimated: A + B + C + D ~3× per planet (~18 h on this Mac).
+
+**Ruling** (the owner): **"All four, one move (Recommended)"** — (A) the hold solved properly (an accelerated iteration of the rises,
+the drainage rebuilt by a capture rule, the stop by the hold's error), (B) the rivers' numerics (Newton from warm starts for the stage,
+the friction slope and the bed), (C) the solve in 3×3-tile blocks cut into nine finished tiles, (D) the coarse start by the settle law —
+benched with timings and pairs on the stands, ONE fine version, the world moved once; **"Reflection first"** — the red trunk reflection
+cured first (before/after pairs), then the solve's speed, then the clouds' cost (B255/B256), then B215's order.
+
+## B358 — B + D ARE THE MOVE'S SPEED; A VERY FAST WORLD SOLVE OWED (2026-12-04)
+
+**The facts put to the owner** (`docs/investigation/2026-12-04/world_solve_speed.md` §6): B + D make a land tile 1.5× faster (19 → 12.7 s
+on ten threads; the home planet's precompute ~1½–2 days); A reaches the hold but never settles (the drainage rebuilt every second round
+sets the rounds' length) — a quality change; C gains 1.4× on flat land and loses on mountains (0.65–0.70×, ~3.5 GB a block). The red
+trunk reflections cured (pairs).
+
+**Ruling** (the owner): **"Agree with your recommendation, but please note that we will come back to that question, we will need to
+have very fast solve of the world"** — B + D ARE THIS WORLD MOVE'S SPEED CHANGE (FINE_VERSION 22, pairs on the stands for the owner's
+look, the precompute when the owner names it); then the clouds' cost (B255/B256), then B215's order. ★ A VERY FAST WORLD SOLVE IS OWED
+AND WILL BE TAKEN UP AGAIN (registered: the study's remaining levers, the drainage's rebuild rule, production hardware, what is
+precomputed).

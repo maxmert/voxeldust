@@ -5967,3 +5967,16 @@ bracketed root finder) and EACH CHANNEL'S OWN CARVE REACH (a 2 km silt trunk had
 ACCEPTED on the pairs (the savanna's layered hills lower, the plain ~5 m higher, rivers on new courses, the gully's form kept, its valley
 ~100 m higher); one local commit; NEXT the precompute alone (~1 day), the owner's window look, then the red reflection, then the clouds'
 cost (B255/B256), then B215's order.
+B356 (2026-12-04): the precompute measured ~2–2½ days (the lakes' scattered tiles first; a 128 m tile ~25 s on the full machine) and STOPPED,
+version 21's tiles kept; the owner: develop on the bench, move the world only once in a while, and THINK THROUGH THE WORLD SOLVE'S SPEED
+(a planet in two days is not playable). The live profile: the rounds ~59 % (the least-height walk 36 %), the rivers' laws ~25 %, the setup
+12 %. NEXT the cuts that keep the bytes (benched), then every level's cost, a target and the options priced; then the red reflection.
+B357 (2026-12-04): the speed study (`2026-12-04/world_solve_speed.md`; a typical land tile 19 s on ten threads, rounds median 14; the
+rounds 44 %, the rivers' laws 39 %, the domain 13 %, every point solved 2.25×; the byte-keeping cuts no gain) — ALL FOUR CHANGES IN ONE
+MOVE (the hold's iteration, the rivers' Newton steps, 3×3-tile blocks, the coarse start by the settle law; ~3×); THE RED REFLECTION FIRST.
+B357 progress (2026-12-04): THE RED TRUNKS CURED (the engine's own SSR form: the hit's weight lowers the engine's sky reflection, the hit
+added, nothing subtracted; the probes showed the blue channel under nought on the streaks; pairs sent). THE SPEED: B + D 1.5× a land
+tile (12.7 s, rounds mean 21 → 12); A reaches the hold (mountains 78–134 → 9–39 m rms) but never settles — a quality change, reverted;
+C a loss on mountains (0.65–0.70×) — not built (`2026-12-04/world_solve_speed.md` §6).
+B358 (2026-12-04): B + D ARE THE MOVE'S SPEED (FINE_VERSION 22, pairs on the stands, the precompute on the owner's word); A VERY FAST
+WORLD SOLVE OWED (D-SOLVE-SPEED, the owner will take it up again); NEXT the pairs, then the clouds' cost, then B215's order.

@@ -2977,8 +2977,28 @@ fn eye_row() -> vec4<f32> {
 // transmission copy, taken before the water) stands in the sky's place in the water's reflection — Schlick's Fresnel at the
 // water's 0.02, faded at the picture's edges and as the surface roughens. A ray that leaves the picture or meets nothing keeps
 // the sky (the engine's environment light, unchanged).
+// ★ ITS TERMS, NOTHING SUBTRACTED (2026-12-04, the red trunks of B355, ruling B357 "Reflection first"): the march returns the hit's
+// colour, the sky it replaces, Schlick's Fresnel and the hit's WEIGHT (its edge fade times the smooth surface's share; nought with no
+// hit); the caller lowers the engine's own sky reflection by that weight (its specular occlusion — the engine's own screen-space
+// reflection's form, Bevy's `use_ssr`) and adds the hit at it. MEASURED before: the former `fresnel·(seen − sky)` added over the lit
+// water subtracted an ESTIMATE of the sky the engine had reflected (along the level surface's mirror, Schlick's) from a reflection the
+// engine made along the waves' own normals by its split-sum response; where the estimate held more blue, a grey trunk's reflection
+// went red-brown (`VD_WATER_SSR_PROBE=neg` marks where a channel fell under nought; `VD_WATER_SSR_SUBTRACT=1` draws that form).
 @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
-fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
+struct WaterHit {
+    seen: vec3<f32>,
+    sky: vec3<f32>,
+    fresnel: f32,
+    weight: f32,
+}
+
+@if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
+fn water_reflection(p: vec3<f32>, rough: f32) -> WaterHit {
+    var none: WaterHit;
+    none.seen = vec3<f32>(0.0);
+    none.sky = vec3<f32>(0.0);
+    none.fresnel = 0.0;
+    none.weight = 0.0;
     let eye = view.world_position.xyz;
     let v = normalize(eye - p);
     // ★ THE RAY BY THE SURFACE'S SMOOTH PART (the level water, its radial): one coherent mirror ray a pixel; the waves' roughness
@@ -2987,7 +3007,7 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
     let up = normalize(p - table.centre.xyz);
     let r = reflect(-v, up);
     if dot(r, up) <= 0.0 || rough > 0.75 {
-        return vec3<f32>(0.0);
+        return none;
     }
     let reach = 400.0;
     let c0 = view.clip_from_world * vec4<f32>(p, 1.0);
@@ -3041,7 +3061,7 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
         lo = t2;
     }
     if hit < 0.0 {
-        return vec3<f32>(0.0);
+        return none;
     }
     // Refine between the last step in front and the hit.
     var a = lo;
@@ -3079,8 +3099,12 @@ fn water_reflection(p: vec3<f32>, n: vec3<f32>, rough: f32) -> vec3<f32> {
     let edge = smoothstep(1.0, 0.85, max(abs(ndc.x), abs(ndc.y)));
     let smooth_surface = 1.0 - smoothstep(0.5, 0.75, rough);
     let cos_v = max(dot(up, v), 0.0);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
-    return fresnel * (seen - sky) * edge * smooth_surface;
+    var out: WaterHit;
+    out.seen = seen;
+    out.sky = sky;
+    out.fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
+    out.weight = edge * smooth_surface;
+    return out;
 }
 
 // ★ THE RIVERS' STATIONARY WAVES (R3, ruling B346; `vd_client::waves::RIVER_ROWS`, `vd_terrain::fine::hydraulics`): on a
@@ -4485,6 +4509,12 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     } else if dot(paint, vec3<f32>(1.0)) < 1.0e-4 {
         flag = vec3<f32>(0.2, 0.2, 0.2);
     }
+    // ★ THE SURROUNDINGS IN THE WATER (B347–B352; B357's form): the reflected ray marched first, the engine's own sky reflection
+    // lowered by the hit's weight (its specular occlusion) and the hit added at that weight after the lighting — nothing subtracted.
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
+    let water_hit = water_reflection(in.world_position.xyz, pbr_input.material.perceptual_roughness);
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && !WATER_SSR_SUBTRACT && !WATER_SSR_PROBE_NEG)
+    pbr_input.specular_occlusion = pbr_input.specular_occlusion * (1.0 - water_hit.weight);
     var out: FragmentOutput;
     // ★ THE ONE GEOMETRY PASS (T3): the surface words go to the engine's G-buffer and its light pass lights them, once a
     // render pixel; the motion is the motion prepass's rule (this frame's unjittered clip place less last frame's).
@@ -4512,11 +4542,26 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     out.color = apply_pbr_lighting(pbr_input);
     @if(!PREPASS_PIPELINE)
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
-    // ★ THE SURROUNDINGS IN THE WATER (B347's pricing, `VD_WATER_SSR=1`): the reflected ray marched on the screen.
-    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE)
+    // ★ THE SURROUNDINGS IN THE WATER (B347–B352, B357): the hit at its weight over the lit water (the engine's sky already lowered).
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && !WATER_SSR_SUBTRACT && !WATER_SSR_PROBE_NEG)
+    out.color = vec4<f32>(out.color.rgb + water_hit.fresnel * water_hit.weight * water_hit.seen, out.color.a);
+    // The former form (`VD_WATER_SSR_SUBTRACT=1`, a control): the hit less the estimated sky, added over the fully lit water.
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && WATER_SSR_SUBTRACT)
     out.color = vec4<f32>(
-        out.color.rgb + water_reflection(in.world_position.xyz, pbr_input.N, pbr_input.material.perceptual_roughness),
+        out.color.rgb + water_hit.fresnel * water_hit.weight * (water_hit.seen - water_hit.sky),
         out.color.a,
+    );
+    // ★ THE PROBES (`VD_WATER_SSR_PROBE`): `seen` — the colour the ray reads where it hits (black elsewhere), at the picture's own
+    // exposure; `neg` — the former form's sum, each channel under nought flagged at full strength in its own colour over the picture
+    // dimmed to a quarter (the water where no channel falls under stays dim).
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && WATER_SSR_PROBE_SEEN)
+    out.color = vec4<f32>(select(vec3<f32>(0.0), water_hit.seen, water_hit.weight > 0.0), 1.0);
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && WATER_SSR_PROBE_NEG)
+    let former = out.color.rgb + water_hit.fresnel * water_hit.weight * (water_hit.seen - water_hit.sky);
+    @if(!PREPASS_PIPELINE && WATER_SURFACE && WATER_SSR && DEPTH_PREPASS && !MULTISAMPLED && VIEW_TRANSMISSION_TEXTURE && WATER_SSR_PROBE_NEG)
+    out.color = vec4<f32>(
+        select(0.25 * max(former, vec3<f32>(0.0)), vec3<f32>(f32(former.r < 0.0), f32(former.g < 0.0), f32(former.b < 0.0)) * 4.0, any(former < vec3<f32>(0.0))),
+        1.0,
     );
     // ★ THE SURFACE FROM BELOW (ruling B331's V3c): an eye under the water sees the light passing down through it.
     @if(!PREPASS_PIPELINE && WATER_SURFACE)

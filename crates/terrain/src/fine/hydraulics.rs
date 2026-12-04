@@ -719,12 +719,45 @@ fn friction_slope(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64)
         return 10.0;
     }
     let (h, unit) = (area / wetted, q_m3_s / wetted);
-    // ★ BY THE ROOT FINDER (ruling B354), in logarithms: the slope whose resistance law carries the discharge, the same law and
-    // bracket as the bisection ([`friction_slope_bisected`]).
-    let ln_need = ln_or_floor(q_m3_s / area);
+    // ★ ON GRAVEL BY THE LAW'S OWN ONE-NUMBER FORM (ruling B357 (B)): [`gravel_friction_slope`].
+    if !bed.sand() {
+        return gravel_friction_slope(unit, q_m3_s / area, bed.d84_m, g_m_s2);
+    }
+    // ★ ON SAND BY ITS REGIMES (ruling B357 (B)): Engelund & Hansen's skin carries the whole stress on a plane bed (θ under 0.0644 or
+    // over 2.436, where `0.06 + 0.4θ²` passes `θ`), so there the law is `U = C0·√(g·h·S)`, `C0` the skin's log law at the whole
+    // depth — the slope in closed form; between them the dunes, the root finder (B354's) on that narrower bracket. The law dips where
+    // the dunes form (their form drag), so a discharge can be carried at up to three slopes: THE LEAST is taken (the first crossing
+    // from the gentle end, as D10's wash bound), where the root finder over the whole bracket took whichever its path met.
+    let need = q_m3_s / area;
+    let (lo, hi) = (1.0e-9, 10.0);
+    let speed = |s: f64| resistance_speed(unit, h, s, bed, g_m_s2);
+    let a = h / (SUBMERGED_DENSITY * bed.d50_m);
+    let disc = g(1.0 - 4.0 * 0.4 * 0.06).sqrt().to_f64();
+    let s1 = lesser(greater((1.0 - disc) / 0.8 / a, lo), hi);
+    let s2 = lesser(greater((1.0 + disc) / 0.8 / a, lo), hi);
+    let c0 = greater(
+        6.0 + 2.5 * ln_or_floor(greater(h / (2.5 * bed.d50_m), 1.0e-6)),
+        0.0,
+    );
+    let plane = |s_lo: f64, s_hi: f64| {
+        let s = if c0 > 0.0 {
+            let v = need / c0;
+            v * v / (g_m_s2 * h)
+        } else {
+            s_hi
+        };
+        lesser(greater(s, s_lo), s_hi)
+    };
+    if need <= speed(s1) {
+        return plane(lo, s1);
+    }
+    if need >= speed(s2) {
+        return plane(s2, hi);
+    }
+    let ln_need = ln_or_floor(need);
     let x = rising_root(
-        g(1.0e-9).ln_fine().to_f64(),
-        g(10.0).ln_fine().to_f64(),
+        g(s1).ln_fine().to_f64(),
+        g(s2).ln_fine().to_f64(),
         |x| {
             ln_or_floor(resistance_speed(
                 unit,
@@ -737,6 +770,39 @@ fn friction_slope(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64)
         SLOPE_TOL_LN,
     );
     g(x).exp_fine().to_f64()
+}
+
+/// ★ THE GRAVEL BED'S FRICTION SLOPE IN ONE DIMENSIONLESS NUMBER (ruling B357 (B), the rivers' numerics; the same law as
+/// [`resistance_speed`]): Rickenmann & Recking's `U = w·F(x)`, `w = √(g·S·D84)`, `x = q/(w·D84)`, `F(x) = 1.443·x^0.6·[1 + (x/43.78)^0.8214]^−0.2435`
+/// gives `F(x)/x = U·D84/q` — one strictly falling function of `x` alone (its logarithmic slope from −0.4 to −0.6), with the
+/// unit discharge `unit_q` (m²/s) and the mean speed `need` (m/s) the stage asks. Newton's method on its logarithm from the shallow
+/// asymptote `x^−0.4` (the function concave in `ln x`, so every step lands on the root's far side and never overshoots), then
+/// `S = (q/(x·D84))²/(g·D84)`, held to the root finder's bracket (10⁻⁹ to 10). MEASURED before: the root finder's 6–15 readings of
+/// the law, each three fenced powers, inside every reading of the stage's own root — a fifth of a land tile's solve.
+fn gravel_friction_slope(unit_q: f64, need: f64, d84: f64, g_m_s2: f64) -> f64 {
+    let (lo, hi) = (1.0e-9, 10.0);
+    let t = need * d84 / unit_q;
+    if !(t > 0.0 && t.is_finite()) {
+        return lo;
+    }
+    let ln = |x: f64| g(x).ln_fine().to_f64();
+    let exp = |x: f64| g(x).exp_fine().to_f64();
+    let (ln_a, ln_c, n, m, b) = (ln(1.443), ln(43.78), 0.4, 0.8214, 0.2435);
+    let ln_t = ln(t);
+    let mut y = (ln_a - ln_t) / n;
+    for _ in 0..60 {
+        let z = m * (y - ln_c);
+        let e = exp(z);
+        let f = ln_a - n * y - b * ln(1.0 + e) - ln_t;
+        let df = -n - b * m * e / (1.0 + e);
+        let step = f / df;
+        y -= step;
+        if step.abs() <= 1.0e-12 {
+            break;
+        }
+    }
+    let w = unit_q / (exp(y) * d84);
+    lesser(greater(w * w / (g_m_s2 * d84), lo), hi)
 }
 
 /// ★ [`friction_slope`] BY THE TWENTY-FOUR-STEP BISECTION it replaced (ruling B354): the reference its tests compare against.

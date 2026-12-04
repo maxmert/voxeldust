@@ -1370,6 +1370,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B355 (2026-12-04, "Accept, commit, precompute" / "After the precompute"): FINE_VERSION 21 ACCEPTED (the contact rule's settled rounds —
     the savanna's layered hills lower, the plain ~5 m higher, the rivers on new courses, the gully's form kept — and each channel's own carve
     reach, the cure of a 2½-hour hang on a 2 km silt trunk); one local commit, then the precompute alone; the red reflection after it.
+    ★ B356 (2026-12-04, "we continue to develop and check results on the bench, then move the world once in a while … we should think
+    about optimising the world solve, as the game will not be really playable when we need 2 days to solve one planet"): THE PRECOMPUTE
+    STOPPED (version 21's tiles kept); development on the bench and the stands' stored tiles; THE WORLD MOVES ONLY ONCE IN A WHILE on the
+    owner's word; THE WORLD SOLVE'S SPEED — the cuts that keep the bytes benched first, then every level's cost measured, a playable
+    target and the options priced for the owner; then the red reflection, the clouds' cost, B215's order.
+    ★ B357 (2026-12-04, "All four, one move" / "Reflection first"): THE WORLD SOLVE'S SPEED (`docs/investigation/2026-12-04/
+    world_solve_speed.md`: a land tile's rounds 44 %, the rivers' laws 39 %, the domain 13 %, every point solved 2.25×) — (A) the hold
+    solved properly, (B) the rivers' roots by Newton from warm starts, (C) 3×3-tile solve blocks, (D) the coarse start by the settle
+    law, ~3× a planet, ONE fine version with pairs; THE RED REFLECTION FIRST, then the speed, then the clouds' cost, then B215's order.
+    ★ B358 (2026-12-04, "Agree with your recommendation, but please note that we will come back to that question, we will need to have
+    very fast solve of the world"): B + D ARE THE MOVE'S SPEED (a land tile 1.5×; A a quality change, C a loss on mountains — study §6);
+    FINE_VERSION 22 with pairs on the stands, the precompute on the owner's word; then the clouds' cost, B215's order; ★ A VERY FAST
+    WORLD SOLVE IS OWED and will be taken up again (D-SOLVE-SPEED).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION
