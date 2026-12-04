@@ -1363,6 +1363,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B352 (2026-12-03, "Accept, commit, precompute"): THE FAR RIVER BAND WAS THE REFLECTION (every surface its rising ray passed behind within
     2 m + 2 % of the distance a hit); A HIT ONLY WHERE THE RAY CROSSES A DRAWN SURFACE between two steps; committed; the old tiles dropped and the
     precompute on all cores, alone, overnight; the owner's window look after.
+    ★ B353 (2026-12-03, "Profile and speed up first"): the precompute under the rivers' laws ~8× slower (~48 s a 128 m tile against ~6 s; ~3 days)
+    — STOPPED (its tiles kept); the law's 128 m solve profiled and made faster WITH THE SAME BYTES; then the precompute again.
+    ★ B354 (2026-12-03, "Cure convergence + faster numerics"): the 128 m rounds run to their 180-round bound unsettled (October: 78–132);
+    their convergence cured by law and the law's bisections (bed, stage) solved faster with the same physics; one fine version; pairs; precompute.
+    ★ B355 (2026-12-04, "Accept, commit, precompute" / "After the precompute"): FINE_VERSION 21 ACCEPTED (the contact rule's settled rounds —
+    the savanna's layered hills lower, the plain ~5 m higher, the rivers on new courses, the gully's form kept — and each channel's own carve
+    reach, the cure of a 2½-hour hang on a 2 km silt trunk); one local commit, then the precompute alone; the red reflection after it.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

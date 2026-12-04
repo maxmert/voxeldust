@@ -637,3 +637,50 @@ size in the finish. In-game pictures need the build (the world move, the list, t
   `VD_BENCH_NARROW=off`, the surface bench bits 16777216 and 33554432) and the reader's probes (`stand_ground`: `VD_STAND_L1_ONLY`,
   `VD_STAND_COUNT`, `VD_STAND_LIST_PROBE`).
 
+
+### 16.2 The 128 m solve's speed and convergence (B353–B354)
+
+- **PROFILED** (macOS `sample` on `river_list --l1`, two tiles): the law's tile 46 s at the savanna, 35 s at the gully (today's 26 / 23 s);
+  the erosion rounds ~19 / ~14 s in both; the law's own extra in bisections of fenced exp/ln/powf — Lamb & Venditti's bed (two 44-step
+  bisections, up to 12 times a link) on the flat, the mean flow's friction slope (a 24-step bisection over three powers) on the mountain,
+  the carve's cells. Hoisting the constants and keeping a gravel link's bed: the same bytes (digests equal), no gain.
+- **THE ROUNDS NEVER SETTLED** (a trace of each round's largest node move, `l1::trace_rounds`): every tile at the 180-round bound — the
+  gully's ~25 mountain nodes swinging 200–650 m a round, the savanna's node 52 260 ↔ 450 m, the plain unsettled. Diagnosed by bench
+  switches (`l1::set_rounds_bench`): the drainage frozen keeps the cycle; a quarter step keeps it; the ROCK READ AT EACH POINT'S LAST
+  HEIGHT frozen settles every tile (the gully at 170, the savanna at 76, a tile 26 → 12 s). Beds thinner than the level's vertical
+  resolution averaged (B262/B203) do not settle them: the swings cross thick soft-over-hard contacts (no fixed point, B231).
+- **THE CURE (B354, FINE_VERSION 20):** B231's CONTACT RULE inside the least-height walk on the column the level resolves — runs of
+  stretches thinner than tan 35° × the cell (89.6 m at 128 m) one layer of their thickness-weighted harmonic mean
+  (`rock::PointColumn::resolved_layers`), each point reached from a height walking its layers up to the first whose slope lands it inside
+  it, at the contact where a softer layer's slope falls under its base (`l1::contact_height`). MEASURED: the savanna settles in 6 rounds
+  (4 s), the plain in 14 (5 s), the gully in 162 (26 s; the rest its drainage still capturing). `VD_BENCH_ROUNDS=64` (bench) turns it off.
+- **THE LAW'S NUMERICS (B354):** the bisections replaced by a bracketed root finder in logarithms (`hydraulics::rising_root`, the Illinois
+  method): the friction slope within 4·10⁻⁶ of its bisection; D90 (`motion_bound`, rising: one crossing) and D10 (`wash_bound`) checked
+  against dense scans of the law's words. D10's balance is NOT monotone (under Re 27.3 it rises as d^0.2 to a peak, falls as d^−1.3,
+  then rises): the bisection took whichever crossing its path met — D10 is now the wash load's bound, the FIRST crossing from the fine
+  end (the peak and the Re 27.3 grain in closed form), which keeps Lamb & Venditti's gravel-to-sand jump near 0.1 m/s on Earth (the
+  last crossing did not: 2.4 mm at 0.06 m/s).
+- **THE WATER'S SURFACE'S STAGE (B354):** `surface_up`'s 24-step bisection on the stage (each step a friction slope, itself a root:
+  ~250 resistance readings a link) by the same root finder to a micrometre; the friction slope to 10⁻⁷ in its logarithm.
+- **THE TILES AFTER BOTH CURES** (the law's 128 m tile, `river_list --l1`): the gully 35 → 29 s (its rounds 162, the drainage's captures),
+  the savanna 46 → 9 s, the plain ~23 s and the law → 12 s; the precompute estimated ~1 day against ~3. A pre-existing test pin moved
+  (`the_wet_moon_tile_with_the_most_land_solves_end_to_end`: the tile its rule picks from the moon's 8 km world, (NegX, 7, 2) → (NegX,
+  6, 0) since generator 30; its 128 m rounds within their bound with the contact rule).
+- **THE CONTACT RULE'S RELIEF (B354, measured on the stands' renders, 2026-12-04):** the savanna's layered hills come DOWN — the
+  savanna's 128 m tile (NegZ 88, 99), each node's highest point: the old rule's unsettled rounds 917 / 888 m on its two hill nodes, the
+  rock read frozen at round 60 (settled, 76 rounds) 729 / 768 m, the contact rule (settled, 6 rounds) 461 / 443 m; with every stretch its
+  own layer (no thin-bed reading, bench 128) the same 461 / 443 m — the walk itself, not the averaging. Every point stands at the
+  LOWEST height its own rock agrees with (a point the old rule or a frozen read kept on a hard bed's slope stood in the soft bed over
+  it). The node means hold as well under all three (rms 13–18 m), so the plain round the hills rises ~5 m (the walker's eye 2.3 m
+  under the new ground, the glint and side stands 5.0 m lower over it). In the gully the contact rule and the frozen read agree within
+  a few per cent at every percentile (−26 / 1 775 / 3 493 / 4 692 / 5 564 m against −22 / 1 771 / 3 481 / 4 789 / 5 780 m): the
+  mountains keep their form. The savanna's trunk takes another course (the lake grown by the risen plain, its outlet moved).
+- **THE CARVE'S REACH (FINE_VERSION 21, 2026-12-04):** on version 20 the shard's four solve threads hung for 2½ hours in
+  `carve::carve_cell` (sampled; the stack named by a symbol build at the same code) — every raster cell walked the WIDEST channel's ring
+  from its triangle, and a list's scan made each walk quadratic: the savanna's lake grew over the plain's 5 m, the 8 km world's trunk
+  (46 700 km², a formative 3 960 m³/s) entered its backwater on the coarser level's slope (3.75·10⁻⁶), its bed silt (6.9 µm; the old
+  bisection reached the same floor there) and Parker's sand relation, extrapolated, made it 2.08 km wide — a ring of 67 steps,
+  ~14 000 points a cell. Upstream the same trunk is 815–840 m wide on fine sand (0.063 mm, 1.6·10⁻⁵). CURED: each channel point reaches
+  only its own half width in cells and two steps (`carve::reaches`, the old ring's rule per channel), a point's readers one list; the
+  hung tiles 9 s and 8 s (each ~hours), a tile of narrow channels unchanged in its water (the walker's: 3 735 / 17 323 cells). Whether a
+  2 km silt channel is believable is the owner's look (the lower Yellow River's braided channel is 1–3 km).

@@ -168,6 +168,99 @@ impl PointColumn {
         self.at(h).map_or(self.basement_k, |(_, s)| s.k)
     }
 
+    /// ★ THE ERODIBILITY OVER A WINDOW (ruling B354; B262 item 1, B203's rule): the stretches inside the `w` metres centred on `h`
+    /// read as ONE LAYER — their thickness-weighted harmonic mean, `w / Σ tᵢ/kᵢ`, the rate a river cutting steadily through
+    /// them sees (each stretch's time ∝ its thickness over its erodibility). The formations a solve cannot resolve: at a window
+    /// of nought the stretch at `h` ([`Self::erodibility_at`]).
+    #[must_use]
+    pub fn erodibility_over(&self, h: Gf, w: Gf) -> Gf {
+        if w <= Gf::ZERO {
+            return self.erodibility_at(h);
+        }
+        let (lo, hi) = (h - w * Gf::HALF, h + w * Gf::HALF);
+        // The basement under the cover's base, then each stretch from its base to its top (the top stretch to the window's top).
+        let mut resist = Gf::ZERO;
+        let mut add = |base: Gf, top: Gf, k: Gf| {
+            let (a, b) = (base.greater(lo), top.lesser(hi));
+            if b > a {
+                resist += (b - a) / k;
+            }
+        };
+        add(lo, self.cover_base.lesser(hi), self.basement_k);
+        if self.segments.is_empty() {
+            add(self.cover_base, hi, self.basement_k);
+        }
+        let last = self.segments.len().saturating_sub(1);
+        let first = self.segments.partition_point(|s| s.top <= lo);
+        for (i, s) in self.segments.iter().enumerate().skip(first) {
+            let base = if i == 0 {
+                self.cover_base
+            } else {
+                self.segments[i - 1].top
+            };
+            if base >= hi {
+                break;
+            }
+            let top = if i == last { hi } else { s.top };
+            add(base, top, s.k);
+        }
+        if resist > Gf::ZERO {
+            w / resist
+        } else {
+            self.erodibility_at(h)
+        }
+    }
+
+    /// ★ THE COLUMN AS THE SOLVE RESOLVES IT (ruling B354; B262 item 1, B203's rule): each run of consecutive stretches thinner than
+    /// `w` metres (the level's vertical resolution) one layer of their thickness-weighted harmonic mean, each thicker stretch its
+    /// own; as `(top, ln k)` ascending, the first from minus infinity (the basement under the cover's base), the last to plus
+    /// infinity.
+    #[must_use]
+    pub fn resolved_layers(&self, w: Gf) -> Vec<(Gf, Gf)> {
+        let inf = Gf::from_f64(1.0e12);
+        let n = self.segments.len();
+        let mut out: Vec<(Gf, Gf)> =
+            vec![(if n == 0 { inf } else { self.cover_base }, self.basement_k)];
+        // A run of thin stretches: its base, its resistance Σ t/k and its top.
+        let mut run: Option<(Gf, Gf, Gf)> = None;
+        let flush = |run: &mut Option<(Gf, Gf, Gf)>, out: &mut Vec<(Gf, Gf)>| {
+            if let Some((base, resist, top)) = run.take() {
+                out.push((top, (top - base) / resist));
+            }
+        };
+        for (i, s) in self.segments.iter().enumerate() {
+            let base = if i == 0 {
+                self.cover_base
+            } else {
+                self.segments[i - 1].top
+            };
+            let top = if i + 1 == n { inf } else { s.top };
+            if top - base < w {
+                let r = (top - base) / s.k;
+                run = Some(match run {
+                    Some((b0, r0, _)) => (b0, r0 + r, top),
+                    None => (base, r, top),
+                });
+            } else {
+                flush(&mut run, &mut out);
+                out.push((top, s.k));
+            }
+        }
+        flush(&mut run, &mut out);
+        // One rock over the next layer's base: one layer.
+        let mut merged: Vec<(Gf, Gf)> = Vec::with_capacity(out.len());
+        for (top, k) in out {
+            match merged.last_mut() {
+                Some(last) if last.1 == k => last.0 = top,
+                _ => merged.push((top, k)),
+            }
+        }
+        merged
+            .into_iter()
+            .map(|(top, k)| (top, k.ln_fine()))
+            .collect()
+    }
+
     /// The rock family at `h`.
     #[must_use]
     pub fn family_at(&self, h: Gf) -> usize {

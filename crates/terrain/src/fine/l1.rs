@@ -1002,9 +1002,16 @@ fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
 /// ★ A ROUND'S SLOPES ON THE NETWORK, in logarithms (ruling B92): each point's slope is exp((L − ln(K·q)) / n) — L the
 /// Gaussian of the read nodes' logarithms of the rise, ln(K·q) the point's own, taken once with each network — held under
 /// the 35° repose; one exponential a point a round, where the rise and the power took three.
-fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
+fn round_slopes(
+    d: &Domain,
+    u: &[Gf],
+    ln_kq: &[Gf],
+    h: &[Gf],
+    last_slope: Option<&[Gf]>,
+) -> Vec<Gf> {
     let inv_n = Gf::from_f64(1.0 / JOINT_N);
     let tan = Gf::from_f64(TAN_REPOSE);
+    let cell = Gf::from_i64(1i64 << L1_RUNG);
     let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
     (0..d.base.len())
         .map(|p| {
@@ -1015,8 +1022,19 @@ fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
             if let Some(form) = &d.uplift_form {
                 l += form[p];
             }
-            // ★ Each point erodes as its own bed (B202), read at its last height.
-            let ln_k = d.beds.erodibility_on(h[p], d.ground(p)).ln_fine();
+            // ★ Each point erodes as its own bed (B202), read at its last height. B354's bench (8): the column's stretches over
+            // the level's steepest vertical resolution (tan 35° × the cell) as one layer; (16) over the point's own last slope × the
+            // cell.
+            let k = match rounds_bench() & 24 {
+                0 => d.beds.erodibility_on(h[p], d.ground(p)),
+                8 => d.beds.erodibility_on_window(h[p], d.ground(p), tan * cell),
+                _ => d.beds.erodibility_on_window(
+                    h[p],
+                    d.ground(p),
+                    last_slope.map_or(tan, |s| s[p]) * cell,
+                ),
+            };
+            let ln_k = k.ln_fine();
             ((l - ln_kq[p] - ln_k) * inv_n).exp_fine().lesser(tan)
         })
         .collect()
@@ -1031,7 +1049,65 @@ fn round_slopes(d: &Domain, u: &[Gf], ln_kq: &[Gf], h: &[Gf]) -> Vec<Gf> {
 /// times their link (at most tan 35°, Burbank 1996), where the tree's integration held it only over its own receiver and
 /// two branches drifted apart across a divide (MEASURED: single-cell steps of 0.9–1.6 km; after, links over 60° 0.000 %
 /// on eight tiles, the largest step 141 m).
+/// ★ THE CONTACT RULE AT THE 128 m LEVEL (ruling B354; B231's rule on the level's resolved column): a point reached from a height
+/// `z0` over a link `len` stands where its own form puts it — walking its resolved layers up from `z0`, the first layer whose
+/// slope (`exp((a − ln k)/n)` under the repose, `a` the point's rise less its flow's logarithm) lands it inside that layer; where a
+/// softer layer's slope falls back under the layer's base (its form has no place in it), the point stands at their contact.
+fn contact_height(layers: &[(Gf, Gf)], a: Gf, z0: Gf, len: Gf) -> Gf {
+    let inv_n = Gf::from_f64(1.0 / JOINT_N);
+    let tan = Gf::from_f64(TAN_REPOSE);
+    let i0 = layers
+        .partition_point(|l| l.0 <= z0)
+        .min(layers.len().saturating_sub(1));
+    for i in i0..layers.len() {
+        let base = if i == i0 { z0 } else { layers[i - 1].0 };
+        let s = ((a - layers[i].1) * inv_n).exp_fine().lesser(tan);
+        let z = z0 + s * len;
+        if z < base {
+            return base;
+        }
+        if z <= layers[i].0 || i + 1 == layers.len() {
+            return z;
+        }
+    }
+    z0
+}
+
+/// Each point's rise less its flow's logarithm, `L − ln(K·q)` with the uplift form ([`round_slopes`]' numerator before the rock).
+fn rise_logs(d: &Domain, u: &[Gf], ln_kq: &[Gf]) -> Vec<Gf> {
+    let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
+    (0..d.base.len())
+        .map(|p| {
+            let mut l = Gf::ZERO;
+            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+                l += d.wval[t] * ln_u[d.wnode[t] as usize];
+            }
+            if let Some(form) = &d.uplift_form {
+                l += form[p];
+            }
+            l - ln_kq[p]
+        })
+        .collect()
+}
+
+/// The contact rule's inputs for a round (B354): each point's resolved layers (fixed through the rounds) and its rise less its
+/// flow's logarithm (the round's).
+struct ContactRule<'a> {
+    layers: &'a [Vec<(Gf, Gf)>],
+    a: Vec<Gf>,
+}
+
 fn least_heights(d: &Domain, t: &Tree, slopes: &[Gf], h: &mut [Gf]) {
+    least_heights_by(d, t, slopes, None, h);
+}
+
+fn least_heights_by(
+    d: &Domain,
+    t: &Tree,
+    slopes: &[Gf],
+    contact: Option<&ContactRule<'_>>,
+    h: &mut [Gf],
+) {
     use std::cmp::Reverse;
     // The walk's order: whole 1/4096 m of height, then the point's index (the same order on every host).
     let key = |z: Gf| (z * Gf::from_i64(4_096) + Gf::HALF).to_i64_floor();
@@ -1058,7 +1134,12 @@ fn least_heights(d: &Domain, t: &Tree, slopes: &[Gf], h: &mut [Gf]) {
             if done[m] || pinned(m) {
                 continue;
             }
-            let z = h[c] + slopes[m] * l;
+            let z = match contact {
+                Some(cr) if !cr.layers[m].is_empty() => {
+                    contact_height(&cr.layers[m], cr.a[m], h[c], l)
+                }
+                _ => h[c] + slopes[m] * l,
+            };
             if !set[m] || z < h[m] {
                 h[m] = z;
                 set[m] = true;
@@ -1089,7 +1170,8 @@ fn moved_max(d: &Domain, now: &[Gf], last: &[Gf]) -> Gf {
 /// the basin lake's tiles): such a rise shrank by 0.0016 a round, reached nought after about a hundred rounds, and its
 /// logarithm made every height downstream a NaN.
 fn half_step(d: &Domain, u: &mut [Gf], means: &[Gf]) {
-    let half_n = Gf::from_f64(0.5 * JOINT_N);
+    // ★ B354's bench (2): the step at a quarter of the law's exponent (a diagnosis, never the game's).
+    let half_n = Gf::from_f64(if rounds_bench() & 2 != 0 { 0.25 } else { 0.5 } * JOINT_N);
     let tiny = Gf::from_f64(f64::MIN_POSITIVE);
     for (k, &mean) in means.iter().enumerate() {
         let r = d.node_ref[k] as usize;
@@ -1153,34 +1235,179 @@ pub fn fine_rounds(d: &Domain, u: &mut [Gf], h: &mut [Gf]) -> usize {
     fine_rounds_within(d, u, h, FINE_ROUND_BOUND)
 }
 
+/// ★ THE ROUNDS' TRACE (a bench's reading, ruling B354: why the 128 m rounds no longer settle): when switched on, each fine round's
+/// settle reading — the largest held node mean's move, metres — is kept, a `NaN` at each call's start; the game never switches it on.
+static ROUNDS_TRACE: std::sync::Mutex<Option<Vec<f64>>> = std::sync::Mutex::new(None);
+
+/// Switch [`ROUNDS_TRACE`] on (empty) or off.
+pub fn trace_rounds(on: bool) {
+    if let Ok(mut t) = ROUNDS_TRACE.lock() {
+        *t = on.then(Vec::new);
+    }
+}
+
+/// The settle readings kept since the trace was switched on (emptied).
+#[must_use]
+pub fn take_rounds_trace() -> Vec<f64> {
+    ROUNDS_TRACE
+        .lock()
+        .ok()
+        .and_then(|mut t| t.as_mut().map(std::mem::take))
+        .unwrap_or_default()
+}
+
+/// ★ THE ROUNDS' NODES (B354's bench): each round, how many held nodes moved past the settle law, the largest mover's index
+/// and its mean before and after (`NaN`-free; kept beside [`ROUNDS_TRACE`] when it is on).
+static ROUNDS_NODES: std::sync::Mutex<Vec<(usize, usize, f64, f64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The rounds' nodes kept since the trace was switched on (emptied).
+#[must_use]
+pub fn take_rounds_nodes() -> Vec<(usize, usize, f64, f64)> {
+    ROUNDS_NODES
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
+}
+
+fn trace_nodes(d: &Domain, now: &[Gf], last: &[Gf]) {
+    let on = ROUNDS_TRACE.lock().is_ok_and(|t| t.is_some());
+    if !on {
+        return;
+    }
+    let settle = Gf::from_f64(SETTLE_M);
+    let mut over = 0usize;
+    let mut top = (0usize, Gf::ZERO);
+    for k in (0..d.nodes.len()).filter(|&k| d.held[k]) {
+        let m = (now[k] - last[k]).abs();
+        if m > settle {
+            over += 1;
+        }
+        if m > top.1 {
+            top = (k, m);
+        }
+    }
+    if let Ok(mut v) = ROUNDS_NODES.lock() {
+        v.push((over, top.0, last[top.0].to_f64(), now[top.0].to_f64()));
+    }
+    // The hold's error after the round: each held node's mean less its own height (the rises' target, `half_step`).
+    let (mut worst, mut sq, mut n, mut far) = (0.0f64, 0.0f64, 0usize, 0usize);
+    for k in (0..d.nodes.len()).filter(|&k| d.held[k]) {
+        let e = (now[k] - d.node_z[k]).to_f64();
+        worst = if e.abs() > worst.abs() { e } else { worst };
+        sq += e * e;
+        n += 1;
+        far += usize::from(e.abs() > 10.0 * SETTLE_M);
+    }
+    if let Ok(mut v) = ROUNDS_HOLD.lock() {
+        v.push((worst, (sq / n.max(1) as f64).sqrt(), far, n));
+    }
+}
+
+static ROUNDS_HOLD: std::sync::Mutex<Vec<(f64, f64, usize, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// The rounds' hold errors kept since the trace was switched on (emptied): each round's worst node mean less its height, the
+/// error's root mean square, the nodes off by more than ten settle readings, and the held nodes (m).
+#[must_use]
+pub fn take_rounds_hold() -> Vec<(f64, f64, usize, usize)> {
+    ROUNDS_HOLD
+        .lock()
+        .map(|mut v| std::mem::take(&mut *v))
+        .unwrap_or_default()
+}
+
+/// ★ B354's diagnosis switches (a bench's, never the game's): 1 freezes the fine rounds' drainage after round 60, 2 takes the
+/// rises' step at a quarter of the law's exponent.
+static ROUNDS_BENCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Set [`ROUNDS_BENCH`]'s bits.
+pub fn set_rounds_bench(bits: u32) {
+    ROUNDS_BENCH.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn rounds_bench() -> u32 {
+    ROUNDS_BENCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn trace_round(moved: f64) {
+    if let Ok(mut t) = ROUNDS_TRACE.lock()
+        && let Some(v) = t.as_mut()
+    {
+        v.push(moved);
+    }
+}
+
 /// [`fine_rounds`] within `bound` rounds: the rounds run, `bound` when the settle law never held.
 fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> usize {
+    trace_round(f64::NAN);
     let settle = Gf::from_f64(SETTLE_M);
     let (mut t, mut ln_kq) = network(d, h);
     let mut last = node_means(d, h);
     // ★ B208 (BENCH ONLY): the epoch's glaciers on each network.
     let mut ice_top = vec![Gf::ZERO; h.len()];
     let mut terms = d.ice.as_ref().map(|f| glacial_terms(d, &t, h, &ice_top, f));
+    // ★ B354's bench (4): the rock read at the heights of round 60, frozen (a diagnosis, never the game's).
+    let mut rock_h: Option<Vec<Gf>> = None;
+    let mut last_slopes: Option<Vec<Gf>> = None;
+    // ★ THE CONTACT RULE ON THE COLUMN THE LEVEL RESOLVES (ruling B354; B231's rule, B262/B203's reading of the formations under
+    // the level's vertical resolution, tan 35° × the cell): each point's layers once a solve. MEASURED on the bench (three tiles):
+    // the rounds read the rock at each point's last height and never settled (a limit cycle of 100–650 m between beds; every tile at
+    // the 180-round bound, 23–26 s); with the rule they settle in 6, 14 and 162 rounds (4, 5 and 26 s). B354's bench (64): off.
+    let resolved: Option<Vec<Vec<(Gf, Gf)>>> = (rounds_bench() & 64 == 0)
+        .then_some(d.columns.as_ref())
+        .flatten()
+        .map(|cols| {
+            // B354's bench (128): every stretch its own layer (no reading of the thin beds as one).
+            let w = if rounds_bench() & 128 != 0 {
+                Gf::ZERO
+            } else {
+                Gf::from_f64(TAN_REPOSE) * Gf::from_i64(1i64 << L1_RUNG)
+            };
+            cols.iter().map(|c| c.resolved_layers(w)).collect()
+        });
     for round in 1..=bound {
-        let mut slopes = round_slopes(d, u, &ln_kq, h);
+        if rounds_bench() & 4 != 0 && round == 61 {
+            rock_h = Some(h.to_vec());
+        }
+        let mut slopes = round_slopes(
+            d,
+            u,
+            &ln_kq,
+            rock_h.as_deref().unwrap_or(h),
+            last_slopes.as_deref(),
+        );
         if let Some(gt) = &terms {
             epoch_slopes(d, u, &ln_kq, h, gt, &mut slopes);
         }
         if let Some(c) = &d.creep {
             creep_slopes(d, &t, u, c, &mut slopes);
         }
-        least_heights(d, &t, &slopes, h);
+        match &resolved {
+            Some(layers) => {
+                let rule = ContactRule {
+                    layers,
+                    a: rise_logs(d, u, &ln_kq),
+                };
+                least_heights_by(d, &t, &slopes, Some(&rule), h);
+            }
+            None => least_heights(d, &t, &slopes, h),
+        }
         if let Some(gt) = &terms {
             hang(d, &t, &slopes, gt, h);
         }
+        last_slopes = Some(slopes);
         let now = node_means(d, h);
         let moved = moved_max(d, &now, &last);
+        trace_round(moved.to_f64());
+        trace_nodes(d, &now, &last);
         half_step(d, u, &now);
         last = now;
         if moved <= settle {
             return round;
         }
-        if round % REBUILD_ROUNDS == 0 {
+        // ★ B354's bench (1): the drainage frozen after round 60 (a diagnosis, never the game's).
+        if round % REBUILD_ROUNDS == 0 && !(rounds_bench() & 1 != 0 && round > 60) {
             (t, ln_kq) = network(d, h);
             if let Some(f) = &d.ice {
                 if let Some(gt) = &terms {
@@ -3165,18 +3392,7 @@ fn solve_l1_inner(
             let v = fine.graph.tris[t as usize];
             let mut z = w[0] * h[v[0] as usize] + w[1] * h[v[1] as usize] + w[2] * h[v[2] as usize];
             if let Some((tree, ch, cell_m)) = &carve {
-                let cv = super::carve::carve_cell(
-                    ch,
-                    &fine.dirs,
-                    &fine.graph,
-                    tree,
-                    &h,
-                    r_m,
-                    v,
-                    &q,
-                    z,
-                    *cell_m,
-                );
+                let cv = super::carve::carve_cell(ch, &fine.dirs, tree, &h, r_m, v, &q, z, *cell_m);
                 z = cv.z;
                 if let Some(bank) = cv.bank {
                     river[quarters.len()] =
@@ -3347,14 +3563,15 @@ mod tests {
             .count();
         assert_eq!(unheld, 0);
         // MEASURED on the bench (release, 2026-10-11): the rule picks (NegX, 7, 0), all 64 nodes land, 563 134 points,
-        // 3.4 s, the heights −0.8 … 80.8 m over the sea; since generator 27 (the seasons' climate, 2026-10-17) it picks
-        // (NegX, 7, 2).
+        // 3.4 s, the heights −0.8 … 80.8 m over the sea; since generator 27 (the seasons' climate, 2026-10-17) it picked
+        // (NegX, 7, 2); since generator 30 (the world move, ruling B266: the moon's 8 km world moved) it picks (NegX, 6, 0) — the
+        // pick reads the 8 km world alone, before any 128 m solve (MEASURED 2026-12-03, B354's run).
         assert_eq!(
             best.1,
             TileKey {
                 face: Face::NegX,
-                tx: 7,
-                ty: 2
+                tx: 6,
+                ty: 0
             }
         );
     }

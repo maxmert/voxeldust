@@ -504,7 +504,7 @@ pub fn solve_l2_rivers(
     }
     let r_m = Gf::from_f64(body.radius_m());
     let carve_at = |tri: [u32; 3], dir: &super::delaunay::Dir, z: Gf| {
-        super::carve::carve_cell(&ch, &d.s.dirs, &d.s.graph, &t, &h, r_m, tri, dir, z, cell_m)
+        super::carve::carve_cell(&ch, &d.s.dirs, &t, &h, r_m, tri, dir, z, cell_m)
     };
     let (ri0, rj0) = ((key.tx << d.shift4) - half, (key.ty << d.shift4) - half);
     let (out, detail, banks, shares) = raster_carved(

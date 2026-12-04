@@ -5960,3 +5960,10 @@ creek calm); R3's river word on the top's sheet (it had reached only the old one
 B350 (2026-12-03): the calm water's reflection ON BY DEFAULT (jittered for the reconstruction; +1.5 ms at the creek in the capture's frames);
 one local commit; NEXT the world move with the river list.
 
+B351–B353 (2026-12-03): the moved world's stands rendered; the far river band was the reflection (a hit only where the ray crosses a drawn
+surface: committed); the old world's tiles dropped; the precompute under the rivers' laws ~8× slower — stopped, the 128 m solve profiled.
+B354–B355 (2026-12-04): THE 128 m ROUNDS SETTLE (the contact rule on the column the level resolves; the law's bounds and stage by a
+bracketed root finder) and EACH CHANNEL'S OWN CARVE REACH (a 2 km silt trunk had hung the shard's solve for 2½ hours) — FINE_VERSION 21
+ACCEPTED on the pairs (the savanna's layered hills lower, the plain ~5 m higher, rivers on new courses, the gully's form kept, its valley
+~100 m higher); one local commit; NEXT the precompute alone (~1 day), the owner's window look, then the red reflection, then the clouds'
+cost (B255/B256), then B215's order.

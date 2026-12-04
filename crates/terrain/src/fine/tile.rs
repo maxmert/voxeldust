@@ -61,7 +61,13 @@ pub const RAW_FORM: u8 = 1;
 /// LEAST-HEIGHT STEADY STATE (`l1::least_heights`): no point over any neighbour by more than its slope — the km walls between
 /// branches gone. 19 (the rivers' world move, ruling B350): THE CHANNELS BY THE RIVERS' LAWS (the runoff, the seasons' formative
 /// discharge, Parker's channel and its bed, the stage and the water's surface; `l1::solve_l1_rivers`) and each tile's RIVER LIST.
-pub const FINE_VERSION: u32 = 19;
+/// 20 (ruling B354): THE ROUNDS SETTLE — each point's bed by THE CONTACT RULE on the column the level resolves (`rock::PointColumn::
+/// resolved_layers`, `l1::contact_height`: the rock read at each point's last height had no fixed point, every tile at the 180-round
+/// bound), and the law's bounds and stage by a bracketed root finder (`hydraulics::rising_root`; D10 the wash load's bound, the first
+/// crossing from the fine end). 21 (B354, before it shipped): EACH CHANNEL'S OWN REACH in the carve (`carve::reaches`: a cell reads
+/// the channels whose half width in cells and two steps hold its triangle's corners, not every channel within the widest's ring — a
+/// 2 km river in a lake's backwater stalled the 16 m solve for hours on 20).
+pub const FINE_VERSION: u32 = 21;
 
 /// ★ THE 16 m LEVEL'S OWN VERSION (ruling B95): every change to what a 16 m tile holds for the same 128 m ground is a
 /// new number; it folds into the 16 m level's input word only ([`input_word_of`]), so a 128 m tile stays valid across it.

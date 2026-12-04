@@ -972,6 +972,16 @@ impl BedLaw {
         }
     }
 
+    /// ★ [`BedLaw::erodibility_on`] over a window of `w` metres (ruling B354): a column's stretches inside it as one layer
+    /// ([`super::rock::PointColumn::erodibility_over`]); a province's bed at `h` (the worlds before the record).
+    #[must_use]
+    pub fn erodibility_on_window(&self, h: Gf, g: PointGround<'_>, w: Gf) -> Gf {
+        match g {
+            PointGround::Province(p) => self.erodibility_at(h, p),
+            PointGround::Column(c) => c.erodibility_over(h, w),
+        }
+    }
+
     /// [`BedLaw::family_at`] on a point's rock.
     #[must_use]
     pub fn family_on(&self, h: Gf, g: PointGround<'_>) -> usize {

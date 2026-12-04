@@ -662,12 +662,108 @@ fn main() {
             let shares: Vec<u8> = t.river_share.iter().copied().filter(|&s| s > 0).collect();
             let rivers = t.river.iter().filter(|&&r| r != i32::MIN).count();
             println!(
-                "  128 m tile {key:?} [{name}] in {secs} s: {full} cells under water, {rivers} carved river cells, {} cells with a \
-                 narrower river's share (mean {:.1}/255), {} delta readings {:?}",
+                "  128 m tile {key:?} [{name}] in {secs} s (passes {:?}, digest {:016x}): {full} cells under water, {rivers} carved river \
+                 cells, {} cells with a narrower river's share (mean {:.1}/255), {} delta readings {:?}",
+                t.passes,
+                tile_digest(t),
                 shares.len(),
                 shares.iter().map(|&s| f64::from(s)).sum::<f64>() / shares.len().max(1) as f64,
                 t.deltas.len(),
                 t.deltas
+            );
+            // The relief: the heights' percentiles over the tile and each node's highest point (m over the sea).
+            let mut q: Vec<i32> = t
+                .quarters
+                .iter()
+                .copied()
+                .filter(|&v| v != i32::MIN)
+                .collect();
+            q.sort_unstable();
+            let at = |f: usize| {
+                f64::from(
+                    q.get(q.len().saturating_sub(1) * f / 100)
+                        .copied()
+                        .unwrap_or(0),
+                ) / 4.0
+            };
+            println!(
+                "  128 m tile {key:?} [{name}] heights: 1/50/90/99/100th percentiles {:.0} {:.0} {:.0} {:.0} {:.0} m",
+                at(1),
+                at(50),
+                at(90),
+                at(99),
+                at(100)
+            );
+            let per = t.side / 8;
+            for ny in 0..8 {
+                let row: Vec<String> = (0..8)
+                    .map(|nx| {
+                        let mut top = i32::MIN;
+                        for y in ny * per..(ny + 1) * per {
+                            for x in nx * per..(nx + 1) * per {
+                                top = top.max(
+                                    t.quarters.get(y * t.side + x).copied().unwrap_or(i32::MIN),
+                                );
+                            }
+                        }
+                        format!("{:5.0}", f64::from(top) / 4.0)
+                    })
+                    .collect();
+                println!("    node row {ny} highest: {}", row.join(""));
+            }
+        };
+        // ★ The rounds' trace (B354): each fine round's settle reading, printed after each solve.
+        vd_terrain::fine::l1::trace_rounds(true);
+        vd_terrain::fine::l1::set_rounds_bench(
+            std::env::var("VD_BENCH_ROUNDS")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0),
+        );
+        let print_trace = |name: &str| {
+            let tr = vd_terrain::fine::l1::take_rounds_trace();
+            let calls: Vec<&[f64]> = tr.split(|x| x.is_nan()).filter(|c| !c.is_empty()).collect();
+            let last = calls.last().copied().unwrap_or(&[]);
+            let pick: Vec<String> = last
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % 10 == 0 || *i + 1 == last.len())
+                .map(|(i, m)| format!("{}:{m:.1}", i + 1))
+                .collect();
+            println!(
+                "  ROUNDS [{name}] {} calls, the last {} rounds: {}",
+                calls.len(),
+                last.len(),
+                pick.join(" ")
+            );
+            let hold = vd_terrain::fine::l1::take_rounds_hold();
+            if let Some((worst, rms, far, n)) = hold.last() {
+                println!(
+                    "  HOLD [{name}] the last round: the worst node mean {worst:+.1} m off its height, rms {rms:.1} m, {far} of {n} \
+                     held nodes off by over 50 m"
+                );
+            }
+            let nodes = vd_terrain::fine::l1::take_rounds_nodes();
+            let tail = &nodes[nodes.len().saturating_sub(last.len())..];
+            let held = tail.iter().map(|n| n.0).max().unwrap_or(0);
+            let picks: Vec<String> = tail
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % 15 == 0 || *i + 1 == tail.len())
+                .map(|(i, n)| {
+                    format!(
+                        "{}: {} over, node {} {:.0}->{:.0}",
+                        i + 1,
+                        n.0,
+                        n.1,
+                        n.2,
+                        n.3
+                    )
+                })
+                .collect();
+            println!(
+                "  NODES [{name}] (most over the settle law {held}): {}",
+                picks.join(" | ")
             );
         };
         let at = std::time::Instant::now();
@@ -691,6 +787,7 @@ fn main() {
             ),
         };
         let t_today = at.elapsed().as_secs();
+        print_trace("today");
         let l1_variants: Vec<(&str, u32)> = if args.iter().any(|a| a == "--variants") {
             variants.clone()
         } else {
@@ -710,6 +807,7 @@ fn main() {
                 laws,
             );
             let t_law = at.elapsed().as_secs();
+            print_trace(vname);
             if let Some(b) = law.as_ref() {
                 let mut w: Vec<f64> = b.links.iter().map(|l| l.width_m()).collect();
                 w.sort_by(f64::total_cmp);
@@ -1609,7 +1707,11 @@ fn load(
 ) -> FineBook {
     let level = FineLevel::L1;
     let mut book = FineBook::new(level, body, lattice, artifact.sea_m).expect("the level applies");
-    let input = input_word_of(level, artifact.digest());
+    // `VD_BENCH_L1_WORD` (hex): the 128 m tiles stored under an older fine version's word (a bench of a later change on them).
+    let input = std::env::var("VD_BENCH_L1_WORD")
+        .ok()
+        .and_then(|v| u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+        .unwrap_or_else(|| input_word_of(level, artifact.digest()));
     for &key in keys {
         let at = FineAt {
             form: FineForm::Finished,
@@ -1627,4 +1729,29 @@ fn load(
         }
     }
     book
+}
+
+/// A digest of a solved 128 m tile's every output (heights, water, rivers, shares, links), for a same-bytes check of a speed change.
+fn tile_digest(t: &vd_terrain::fine::l1::L1Tile) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |x: u64| {
+        for b in x.to_le_bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    t.quarters.iter().for_each(|&v| eat(v as u64));
+    t.water.iter().for_each(|&v| eat(v as u64));
+    t.river.iter().for_each(|&v| eat(v as u64));
+    t.river_share.iter().for_each(|&v| eat(u64::from(v)));
+    t.spills
+        .iter()
+        .for_each(|&(a, b)| eat(u64::from(a) ^ ((b as u64) << 32)));
+    t.deltas.iter().for_each(|&v| eat(v));
+    for l in &t.links {
+        eat(format!("{l:?}").len() as u64);
+        for b in format!("{l:?}").bytes() {
+            eat(u64::from(b));
+        }
+    }
+    h
 }

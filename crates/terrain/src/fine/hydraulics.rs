@@ -120,6 +120,59 @@ fn resistance_speed(q: f64, h: f64, s: f64, bed: Bed, g_m_s2: f64) -> f64 {
     }
 }
 
+/// The most evaluations [`rising_root`] takes (a guarantee of an end; the Illinois method takes ~6–15 on the law's functions).
+const ROOT_STEPS: usize = 80;
+
+/// ★ THE ROOT OF A RISING FUNCTION ON A BRACKET (ruling B354: the law's numerics faster, the same physics and the same brackets as the
+/// bisections they replace): the `x` in `[lo, hi]` where `f` (rising) crosses nought, by the Illinois method (Dowell & Jarratt 1971:
+/// regula falsi, the end kept twice running has its value halved), to `tol` in `x`. Where `f` keeps one sign over the bracket, the end
+/// the bisection reached: `hi` where it stays at or under nought, `lo` where it starts over it.
+fn rising_root(lo: f64, hi: f64, f: impl Fn(f64) -> f64, tol: f64) -> f64 {
+    let (mut a, mut b) = (lo, hi);
+    let (mut fa, mut fb) = (f(a), f(b));
+    if fb <= 0.0 {
+        return b;
+    }
+    if fa > 0.0 {
+        return a;
+    }
+    // Which end the last step replaced: −1 the lower, +1 the upper.
+    let mut last = 0i8;
+    for _ in 0..ROOT_STEPS {
+        if b - a <= tol {
+            break;
+        }
+        let guess = b - fb * (b - a) / (fb - fa);
+        let x = if guess > a && guess < b {
+            guess
+        } else {
+            0.5 * (a + b)
+        };
+        let fx = f(x);
+        if fx <= 0.0 {
+            a = x;
+            fa = fx;
+            if last == -1 {
+                fb *= 0.5;
+            }
+            last = -1;
+        } else {
+            b = x;
+            fb = fx;
+            if last == 1 {
+                fa *= 0.5;
+            }
+            last = 1;
+        }
+    }
+    0.5 * (a + b)
+}
+
+/// A logarithm that stays finite at nought (the least normal number's).
+fn ln_or_floor(x: f64) -> f64 {
+    g(greater(x, f64::MIN_POSITIVE)).ln_fine().to_f64()
+}
+
 /// The lesser of two values by comparison (the fence bans `f64::min`).
 fn lesser(a: f64, b: f64) -> f64 {
     if a < b { a } else { b }
@@ -470,8 +523,13 @@ fn particle_reynolds(d: f64, g_m_s2: f64) -> f64 {
 /// ★ THE CRITICAL SHIELDS NUMBER of a bed's median (Brownlie's curve as Parker 2003 states it: `0.5·(0.22·Re_p^−0.6 +
 /// 0.06·10^(−7.7·Re_p^−0.6))`).
 fn critical_shields(d: f64, g_m_s2: f64) -> f64 {
+    critical_shields_ln10(d, g_m_s2, g(10.0).ln_fine().to_f64())
+}
+
+/// [`critical_shields`] with `ln 10` given (the bisections read it once a call, ruling B353: the same value, so the same bytes).
+fn critical_shields_ln10(d: f64, g_m_s2: f64, ln10: f64) -> f64 {
     let x = pow(particle_reynolds(d, g_m_s2), -0.6);
-    0.5 * (0.22 * x + 0.06 * g(-7.7 * x * g(10.0).ln_fine().to_f64()).exp_fine().to_f64())
+    0.5 * (0.22 * x + 0.06 * g(-7.7 * x * ln10).exp_fine().to_f64())
 }
 
 /// ★ THE BED'S GRAIN BY ITS BANKFULL SHEAR VELOCITY (Lamb & Venditti 2016, GRL 43:3777): D90 the largest grain the bankfull flow
@@ -484,47 +542,82 @@ pub fn bed_of_shear(u_star_m_s: f64, g_m_s2: f64) -> Option<Bed> {
     if !(u_star_m_s > 0.0 && g_m_s2 > 0.0) {
         return None;
     }
-    let rg = SUBMERGED_DENSITY * g_m_s2;
     let ln_lo = g(1.0e-6).ln_fine().to_f64();
     let ln_hi = g(10.0).ln_fine().to_f64();
-    let exp = |x: f64| g(x).exp_fine().to_f64();
-    // D90: the motion's balance falls as the grain grows (the grain's weight outgrows the hiding).
-    let moved = |d90: f64| {
-        let d50 = d90 / 3.0;
-        1.5 * rg * d90 * critical_shields(d50, g_m_s2) * pow(3.0, -0.9) <= u_star_m_s * u_star_m_s
-    };
-    let (mut lo, mut hi) = (ln_lo, ln_hi);
-    for _ in 0..44 {
-        let mid = 0.5 * (lo + hi);
-        if moved(exp(mid)) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let d90 = exp(0.5 * (lo + hi));
-    // D10: the largest grain the flow keeps in suspension as wash load.
-    let carried = |d: f64| {
-        let re = particle_reynolds(d, g_m_s2);
-        let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
-        u_star_m_s >= 3.0 * onset * settling_m_s(d, g_m_s2)
-    };
-    let (mut lo, mut hi) = (ln_lo, ln_hi);
-    for _ in 0..44 {
-        let mid = 0.5 * (lo + hi);
-        if carried(exp(mid)) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let d10 = lesser(exp(0.5 * (lo + hi)), d90);
+    // ★ THE BOUNDS BY THE ROOT FINDER (ruling B354), in logarithms (each balance near a power of the grain): D90 where the motion's
+    // balance meets the bankfull shear ([`motion_bound`]), D10 the wash load's bound ([`wash_bound`]); the same balances and brackets
+    // as the forty-four-step bisections they replace, each checked against a dense scan of the law's words.
+    let d90 = motion_bound(u_star_m_s, g_m_s2, ln_lo, ln_hi);
+    let d10 = lesser(wash_bound(u_star_m_s, g_m_s2, ln_lo, ln_hi), d90);
     let d50 = g(d10 * d90).sqrt().to_f64();
     Some(Bed {
         d50_m: d50,
         d84_m: D84_OVER_D50 * d50,
     })
 }
+
+/// ★ D90, THE LARGEST GRAIN THE BANKFULL FLOW MOVES (ruling B354; Lamb & Venditti 2016): where the motion's balance
+/// `1.5·Rg·D90·τ*_c50·3^−0.9` (its median a third of it, Brownlie's τ*_c) meets the shear's `u*²` — rising in the grain (the grain's
+/// weight outgrows the hiding: the balance's logarithmic slope 1 + that of τ*_c, at least 0.1), so one crossing, found in logarithms.
+fn motion_bound(u_star_m_s: f64, g_m_s2: f64, ln_lo: f64, ln_hi: f64) -> f64 {
+    let exp = |x: f64| g(x).exp_fine().to_f64();
+    let ln10 = g(10.0).ln_fine().to_f64();
+    let rg = SUBMERGED_DENSITY * g_m_s2;
+    let ln_moved = ln_or_floor(1.5 * rg * pow(3.0, -0.9));
+    let ln_u2 = 2.0 * ln_or_floor(u_star_m_s);
+    exp(rising_root(
+        ln_lo,
+        ln_hi,
+        |x| ln_moved + x + ln_or_floor(critical_shields_ln10(exp(x) / 3.0, g_m_s2, ln10)) - ln_u2,
+        ROOT_TOL_LN,
+    ))
+}
+
+/// ★ D10, THE BOUND OF THE WASH LOAD (ruling B354; Lamb & Venditti 2016 as B339 states it): every grain finer than D10 the flow keeps
+/// in suspension. The wash load's balance `3·onset·w_s` (Niño 2003's onset, Ferguson & Church's settling) is not monotone in the
+/// grain: under the onset's Reynolds number 27.3 it rises as `d^0.2` to a peak and falls as `d^−1.3`, over it it rises — so the flow
+/// may carry the fine grains, drop a middle band and carry coarser ones again; the bisection it replaces took whichever crossing its
+/// halving path met. D10 is the FIRST crossing from the fine end: under the peak where the peak passes the flow, else over the grain
+/// of Reynolds number 27.3. Both grains in closed form: the peak where the balance's logarithmic slope is nought,
+/// `d^1.5 = 3.6ν / (1.3·√(0.75·Rg))`, and `√(Rg)·d^1.5/ν = 27.3`. MEASURED: the bisection's choice met Lamb & Venditti's jump from
+/// gravel to sand near 0.1 m/s on Earth (the test below); the last crossing did not (a 2.4 mm median at 0.06 m/s).
+fn wash_bound(u_star_m_s: f64, g_m_s2: f64, ln_lo: f64, ln_hi: f64) -> f64 {
+    let exp = |x: f64| g(x).exp_fine().to_f64();
+    let ln_u = ln_or_floor(u_star_m_s);
+    let balance = |x: f64| {
+        let d = exp(x);
+        let re = particle_reynolds(d, g_m_s2);
+        let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
+        ln_or_floor(3.0 * onset * settling_m_s(d, g_m_s2)) - ln_u
+    };
+    let rg = SUBMERGED_DENSITY * g_m_s2;
+    let ln_d27 = 2.0 / 3.0 * ln_or_floor(27.3 * KINEMATIC_VISCOSITY / g(rg).sqrt().to_f64());
+    let ln_peak =
+        2.0 / 3.0 * ln_or_floor(3.6 * KINEMATIC_VISCOSITY / (1.3 * g(0.75 * rg).sqrt().to_f64()));
+    if balance(ln_lo) > 0.0 {
+        // Nothing carried at the fine end: the bracket's low end.
+        return exp(ln_lo);
+    }
+    let inside = |x: f64| x > ln_lo && x < ln_hi;
+    let x = if ln_peak < ln_d27 && inside(ln_peak) && balance(ln_peak) > 0.0 {
+        // The peak passes the flow: the first crossing on the rising branch under it.
+        rising_root(ln_lo, ln_peak, balance, ROOT_TOL_LN)
+    } else if ln_peak < ln_d27 && inside(ln_d27) {
+        // Under the peak nothing is dropped: the first crossing over the grain of Reynolds number 27.3.
+        rising_root(ln_d27, ln_hi, balance, ROOT_TOL_LN)
+    } else {
+        rising_root(ln_lo, ln_hi, balance, ROOT_TOL_LN)
+    };
+    exp(x)
+}
+
+/// The stage's tolerance in the water's surface (a micrometre; the bisection's last bracket was ~10⁻⁷ of its range).
+const STAGE_TOL_M: f64 = 1.0e-6;
+/// The friction slope's tolerance on its logarithm (10⁻⁷: finer than the bisection's 1.4 · 10⁻⁶).
+const SLOPE_TOL_LN: f64 = 1.0e-7;
+
+/// The root finder's tolerance on a logarithm (10⁻⁹: the bisections' last bracket was 10⁻¹² for the grain, 1.4 · 10⁻⁶ for the slope).
+const ROOT_TOL_LN: f64 = 1.0e-9;
 
 /// ★ THE BANK'S CRITICAL STRESS (Pa; ruling B342): Dunne & Jerolmack 2020's one value for every fine-grained river's cohesive bank
 /// (their laboratory's sand–kaolinite mixtures 6–9 Pa; the field's 3–10 Pa; the Mullica's measured bank toe 4.5 Pa) — a NAMED Earth
@@ -590,9 +683,16 @@ pub fn channel_and_bed(q_bf_m3_s: f64, slope: f64, g_m_s2: f64) -> Option<(Bankf
         d84_m: D84_OVER_D50 * 0.03,
     };
     let mut channel = bankfull(q_bf_m3_s, bed, g_m_s2);
+    // ★ THE LAST SHEAR'S BED KEPT (ruling B353, the law's speed): a gravel channel's depth needs no grain, so its second round reads
+    // the very same shear (bit for bit) and [`bed_of_shear`], a pure function of it, the very same bed — read, not solved again.
+    let mut last: Option<(u64, Bed)> = None;
     for _ in 0..12 {
         let u_star = g(g_m_s2 * channel.depth_m * slope).sqrt().to_f64();
-        let next = bed_of_shear(u_star, g_m_s2)?;
+        let next = match last {
+            Some((bits, kept)) if bits == u_star.to_bits() => kept,
+            _ => bed_of_shear(u_star, g_m_s2)?,
+        };
+        last = Some((u_star.to_bits(), next));
         let settled = (next.d50_m - bed.d50_m).abs() <= 1.0e-6 * bed.d50_m;
         bed = next;
         channel = bankfull(q_bf_m3_s, bed, g_m_s2);
@@ -614,6 +714,34 @@ pub(crate) fn section(channel: Bankfull, y: f64) -> (f64, f64) {
 /// ★ THE FRICTION SLOPE: the slope at which the bed's resistance law carries `q_m3_s` at the stage `y` (bisection on the
 /// logarithm of the slope, 10⁻⁹ to 10).
 fn friction_slope(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64) -> f64 {
+    let (wetted, area) = section(channel, y);
+    if !(area > 0.0 && wetted > 0.0) {
+        return 10.0;
+    }
+    let (h, unit) = (area / wetted, q_m3_s / wetted);
+    // ★ BY THE ROOT FINDER (ruling B354), in logarithms: the slope whose resistance law carries the discharge, the same law and
+    // bracket as the bisection ([`friction_slope_bisected`]).
+    let ln_need = ln_or_floor(q_m3_s / area);
+    let x = rising_root(
+        g(1.0e-9).ln_fine().to_f64(),
+        g(10.0).ln_fine().to_f64(),
+        |x| {
+            ln_or_floor(resistance_speed(
+                unit,
+                h,
+                g(x).exp_fine().to_f64(),
+                bed,
+                g_m_s2,
+            )) - ln_need
+        },
+        SLOPE_TOL_LN,
+    );
+    g(x).exp_fine().to_f64()
+}
+
+/// ★ [`friction_slope`] BY THE TWENTY-FOUR-STEP BISECTION it replaced (ruling B354): the reference its tests compare against.
+#[cfg(test)]
+fn friction_slope_bisected(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64) -> f64 {
     let (wetted, area) = section(channel, y);
     if !(area > 0.0 && wetted > 0.0) {
         return 10.0;
@@ -687,16 +815,9 @@ pub fn surface_up(down_surface_m: f64, down: Reach, up: Reach, slope: f64, g_m_s
     let top =
         greater(down_surface_m - up.thalweg_m, y_c) + 4.0 * PARABOLA_PEAK * up.channel.depth_m;
     if balance(y_c) < 0.0 && balance(top) > 0.0 {
-        let (mut lo, mut hi) = (y_c, top);
-        for _ in 0..24 {
-            let mid = 0.5 * (lo + hi);
-            if balance(mid) < 0.0 {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        return up.thalweg_m + 0.5 * (lo + hi);
+        // ★ BY THE ROOT FINDER (ruling B354): the same balance and bracket as the 24-step bisection it replaces, to a micrometre of
+        // stage (each step reads the friction slope, itself a root: ~250 resistance readings a link before).
+        return up.thalweg_m + rising_root(y_c, top, balance, STAGE_TOL_M);
     }
     // No subcritical balance: the reach runs at its own normal stage.
     let normal = mean_stage(
@@ -799,6 +920,79 @@ pub fn stationary_wavenumber(
 
 #[cfg(test)]
 mod tests {
+    /// ★ THE ROOT FINDER AGREES WITH THE BISECTIONS IT REPLACED (ruling B354): the bed's grain over four decades of bankfull shear
+    /// on three gravities, and the friction slope over sand and gravel beds, flows and stages, within the bisections' own last bracket.
+    #[test]
+    fn the_root_finder_agrees_with_the_bisections() {
+        for &gm in &[9.81, 3.71, 1.35] {
+            let (ln_lo, ln_hi) = (ln_or_floor(1.0e-6), ln_or_floor(10.0));
+            for i in 0..=40 {
+                let u = 1.0e-4 * pow(10.0, f64::from(i) / 10.0);
+                // D10 against a dense scan of the law's words: the bound of the wash load.
+                let carried = |d: f64| {
+                    let re = particle_reynolds(d, gm);
+                    let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
+                    u >= 3.0 * onset * settling_m_s(d, gm)
+                };
+                // The first grain from the fine end the flow no longer carries.
+                let scan = (0..=200_000)
+                    .map(|k| {
+                        g(ln_lo + (ln_hi - ln_lo) * f64::from(k) / 200_000.0)
+                            .exp_fine()
+                            .to_f64()
+                    })
+                    .find(|&d| !carried(d))
+                    .unwrap_or(10.0);
+                let d10 = wash_bound(u, gm, ln_lo, ln_hi);
+                // D90 against a dense scan: the first grain the flow no longer moves.
+                let moved = |d: f64| {
+                    1.5 * SUBMERGED_DENSITY
+                        * gm
+                        * d
+                        * critical_shields(d / 3.0, gm)
+                        * pow(3.0, -0.9)
+                        <= u * u
+                };
+                let scan90 = (0..=200_000)
+                    .map(|k| {
+                        g(ln_lo + (ln_hi - ln_lo) * f64::from(k) / 200_000.0)
+                            .exp_fine()
+                            .to_f64()
+                    })
+                    .find(|&d| !moved(d))
+                    .unwrap_or(10.0);
+                let d90 = motion_bound(u, gm, ln_lo, ln_hi);
+                assert!(
+                    (d90 / scan90 - 1.0).abs() < 2.0e-4,
+                    "D90 u* {u} g {gm}: {d90} vs the scan's {scan90}"
+                );
+                assert!(
+                    (d10 / scan - 1.0).abs() < 2.0e-4,
+                    "D10 u* {u} g {gm}: {d10} vs the scan's {scan}"
+                );
+            }
+        }
+        for &d50 in &[2.0e-4, 1.0e-3, 0.02, 0.08] {
+            let bed = Bed {
+                d50_m: d50,
+                d84_m: D84_OVER_D50 * d50,
+            };
+            for &q in &[0.05, 2.0, 80.0, 3000.0] {
+                let channel = bankfull(q, bed, 9.81);
+                for k in 1..=6 {
+                    let y = channel.depth_m * PARABOLA_PEAK * f64::from(k) / 4.0;
+                    let (a, b) = (
+                        friction_slope(q, y, channel, bed, 9.81),
+                        friction_slope_bisected(q, y, channel, bed, 9.81),
+                    );
+                    assert!(
+                        (a / b - 1.0).abs() < 4.0e-6,
+                        "d50 {d50} q {q} y {y}: {a} vs {b}"
+                    );
+                }
+            }
+        }
+    }
 
     /// ★ B346: the stationary waves by Dolcetti 2022 eq. 8 — the gully's stream (gravel, fast) carries ~1 m waves; the savanna's slow
     /// creek and a supercritical sheet none; the deep limit within a part in a hundred of Teixeira's `λ0 = 2πd·F²/(1 + mF²)`.

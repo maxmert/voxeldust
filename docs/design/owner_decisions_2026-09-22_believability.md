@@ -6441,3 +6441,43 @@ plain unchanged; far off the river mirrors some crowns (darker, broken against t
 
 **Ruling** (the owner): **"Accept, commit, precompute (Recommended)"** — the crossing test committed (with the bench-only switches); the old
 world's tiles dropped (`store_prune`, B351) and the full precompute on all cores, alone, overnight; the owner's window look after.
+
+## B353 — THE 128 m LAW'S SPEED FIRST, THEN THE PRECOMPUTE (2026-12-03)
+
+**The facts put to the owner:** the world move's precompute (B352) MEASURED ~8× slower than the last one — a 128 m tile under the rivers'
+laws ~48 s on a thread against ~6 s in November; ~850 tiles an hour on ten cores, 1 906 solved in 3.5 h (the far lakes first); the 53 674
+land tiles and the lakes ~3 days.
+
+**Ruling** (the owner): **"Profile and speed up first (Recommended)"** — the precompute stopped (its tiles kept: a speed change with the same
+bytes keeps them valid); one tile's time measured by stage; the law's solve made faster with the same bytes (B341's fast solver); then the
+precompute again.
+
+## B354 — THE 128 m ROUNDS' CONVERGENCE CURED AND THE LAW'S NUMERICS FASTER, ONE FINE VERSION (2026-12-03)
+
+**The facts put to the owner:** one 128 m tile profiled (macOS `sample`) at the savanna and the gully: the erosion rounds ~19 / ~14 s in both
+the law's solve and today's — and they run to their 180-round bound on both tiles without settling (in October 78–132 rounds, 4–6 s a tile);
+the law's own extra 20 / 12 s in bisections of fenced exp/ln/powf: Lamb & Venditti's bed (two 44-step bisections, up to 12 times a link) on
+the flat, the mean flow's friction slope (a 24-step bisection over Rickenmann & Recking's three powers) on the mountain, and the carve's
+cells. Hoisting `ln 10` and `3^−0.9` and keeping a gravel link's bed: the same bytes (digests equal on both tiles) and no measurable gain.
+
+**Ruling** (the owner): **"Cure convergence + faster numerics (Recommended)"** — why the 128 m rounds no longer settle found and cured by
+law; the law's bisections solved by faster numerics with the same physics; one fine-version bump; bench pairs on the stands; then the
+precompute.
+
+## B355 — FINE VERSION 21 ACCEPTED: COMMIT, THEN THE PRECOMPUTE; THE RED REFLECTION AFTER IT (2026-12-04)
+
+**The facts put to the owner** (pairs v19 / v21 on every stand; the rivers' design §16.2): the rounds settle under the contact rule (the
+savanna 6, the plain 14, the gully 162 rounds). The savanna's layered hills come DOWN (its tile's two hill nodes 917 / 888 m on the old
+unsettled rounds, 729 / 768 m with the rock read frozen at round 60, 461 / 443 m by the contact rule — the walk itself, not the thin-bed
+reading: every point at the lowest height its own rock agrees with) and the plain round them rises ~5 m by the node means' hold; the
+savanna's creek and trunk take new courses, the plain's channel moved ~650 m off its stand's frame; the gully keeps its form (within a few
+per cent of the frozen read at every percentile) with its valley floor ~100 m higher at the stands. On version 20 the shard's four solve
+threads HUNG 2½ hours in the carve: a 2.08 km silt channel (the 8 km world's trunk, 46 700 km², in the backwater of the lake the risen
+plain grew) made every cell walk the widest channel's ring; CURED by each channel's own reach (`carve::reaches`; the hung tiles 9 / 8 s,
+149 tiles round the savanna solved with none hung) — FINE_VERSION 21 (20 never shipped). Open: the trunks reach the 16 m level 0.8–2.1 km
+wide on fine sand to silt (Parker's sand relation past its data; registered); the creek walker's water reflects the trunks RED (client side,
+the reflection; not version 21's).
+
+**Ruling** (the owner): **"Accept, commit, precompute (Recommended)"** — one local commit of B354 with the carve's reach (FINE_VERSION 21, no
+push), then the full precompute on all cores alone (~1 day), then the owner's window look; **"After the precompute (Recommended)"** — the red
+reflection found and cured after the precompute, with before/after pairs.

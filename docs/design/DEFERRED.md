@@ -13892,6 +13892,16 @@ OWED:
   B352: a hit only where the ray crosses a drawn surface between two steps (the far river's ochre band cured); far off at a grazing view the
   river mirrors the crowns the picture holds (seen from above, never their sides) — darker and broken against the reflection off; a far
   reflection by the scene's own geometry (a planar or traced one) owed with the water's next step.
+  B355: the RED TRUNKS — at the v21 savanna creek walker (a 3.6 m creek under broad-leaved trees) the trunks, grey in the picture, reflect
+  dark red; cause unknown (suspected: the hit's colour read off the sandy bank, the ochre band's family). Found and cured AFTER the
+  precompute, with before/after pairs.
+- 🟨 THE 128 m ROUNDS' CONVERGENCE (B354): the contact rule on the column the level resolves settles the rounds (6–162 on three tiles);
+  the gully's last rounds are its drainage still capturing (a frozen drainage settles at 73 — the capture's own law owed). THE 16 m SOLVE
+  keeps the rock read at each point's last height (B262; its tiles settle 3 of 4) — the same contact rule on its resolved column owed.
+- 🟨 THE SILT TRUNKS (2026-12-04, FINE_VERSION 21): the 8 km world's trunks reach the 16 m level as channels 0.8–2.1 km wide (46 700 km²,
+  ~3 900 m³/s on fine sand to silt, Parker's sand relation extrapolated past its data, B340's mark) — a 2 km one in a lake's backwater
+  hung the carve on 20 (cured: each channel's own reach, `carve::reaches`). Whether such a channel is believable is the owner's look; a
+  braided or anabranching form for a wide fine-bed river has no law in the game yet.
 - 🟥 NOT YET BUILT: the world move.
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)

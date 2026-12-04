@@ -50,7 +50,7 @@ pub fn rivers_bench() -> u32 {
 const PARABOLA_PEAK: f64 = 1.5;
 
 /// The level's channels: each point whose link to its receiver is wider than the level's cell, with its half width and
-/// greatest depth (metres), each point within [`Channels::ring`] graph steps of a channel point, and that ring.
+/// greatest depth (metres), and each point's READERS — the channel points whose own reach holds it ([`reaches`]).
 #[derive(Clone, Debug)]
 pub struct Channels {
     pub on: Vec<bool>,
@@ -58,8 +58,9 @@ pub struct Channels {
     pub width: Vec<Gf>,
     pub half_w: Vec<Gf>,
     pub depth_max: Vec<Gf>,
-    pub near: Vec<bool>,
-    pub ring: usize,
+    /// Point `v`'s readers are `reader[reader_start[v] .. reader_start[v + 1]]`, in the channel points' index order.
+    pub reader_start: Vec<u32>,
+    pub reader: Vec<u32>,
     /// ★ THE WATER'S SURFACE AT EACH CHANNEL POINT (B341, the rivers' laws: the mean flow's stage by gradually varied flow), metres
     /// on the level's heights; empty for today's carve, whose water stands at the bank's top.
     pub surface: Vec<Gf>,
@@ -99,7 +100,6 @@ pub fn channels(
         vec![Gf::ZERO; n],
     );
     let thousand = Gf::from_i64(1_000);
-    let mut widest = Gf::ZERO;
     for p in 0..n {
         if tree.recv[p] == NONE || q_m3_yr[p] <= Gf::ZERO {
             continue;
@@ -115,35 +115,63 @@ pub fn channels(
             depth_max[p] = Gf::from_f64(PARABOLA_PEAK)
                 * Gf::from_i64(channel_depth_mm(class, gravity_mm_s2))
                 / thousand;
-            widest = widest.greater(w);
         }
     }
-    // The ring a cell's search walks from its triangle: the widest half width in cells, rounded up, and one more step.
-    let ring = (widest * Gf::HALF / cell_m).to_i64_floor().max(0) as usize + 2;
-    let mut near = on.clone();
-    let mut front: Vec<u32> = (0..n as u32).filter(|&p| on[p as usize]).collect();
-    for _ in 0..ring {
-        let mut next = Vec::new();
-        for &p in &front {
-            for &m in graph.neighbours(p as usize) {
-                if !near[m as usize] {
-                    near[m as usize] = true;
-                    next.push(m);
-                }
-            }
-        }
-        front = next;
-    }
+    let (reader_start, reader) = reaches(graph, &on, &half_w, cell_m);
     Channels {
         on,
         width,
         half_w,
         depth_max,
-        near,
-        ring,
+        reader_start,
+        reader,
         surface: Vec::new(),
         law: Vec::new(),
     }
+}
+
+/// ★ EACH CHANNEL POINT'S REACH (2026-12-04): the points within its half width in cells, rounded down, and two more graph steps —
+/// the ring one search once walked from every cell's triangle at the WIDEST channel's half width, which a 2 km river entering a lake's
+/// backwater (a silt bed's width, 46 700 km² of drainage) made ~14 000 points a cell and stalled the 16 m solve for hours (MEASURED
+/// on FINE_VERSION 20's shard: four solve threads, two and a half hours). Each channel point now reaches only its own; a point's
+/// readers are the channel points whose reach holds it, as one list (`start`, `items`) in the channel points' index order.
+fn reaches(graph: &Graph, on: &[bool], half_w: &[Gf], cell_m: Gf) -> (Vec<u32>, Vec<u32>) {
+    let n = on.len();
+    let mut pairs: Vec<(u32, u32)> = Vec::new();
+    let mut stamp = vec![u32::MAX; n];
+    let mut front: Vec<u32> = Vec::new();
+    for p in (0..n).filter(|&p| on[p]) {
+        let ring = (half_w[p] / cell_m).to_i64_floor().max(0) as usize + 2;
+        stamp[p] = p as u32;
+        pairs.push((p as u32, p as u32));
+        front.clear();
+        front.push(p as u32);
+        for _ in 0..ring {
+            let mut next = Vec::new();
+            for &v in &front {
+                for &m in graph.neighbours(v as usize) {
+                    if stamp[m as usize] != p as u32 {
+                        stamp[m as usize] = p as u32;
+                        pairs.push((m, p as u32));
+                        next.push(m);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            front = next;
+        }
+    }
+    pairs.sort_unstable();
+    let mut start = vec![0u32; n + 1];
+    for &(v, _) in &pairs {
+        start[v as usize + 1] += 1;
+    }
+    for v in 0..n {
+        start[v + 1] += start[v];
+    }
+    (start, pairs.into_iter().map(|(_, p)| p).collect())
 }
 
 /// ★ THE LEVEL'S CHANNELS BY THE RIVERS' LAWS (rulings B338–B341; `super::hydraulics`): each point past the channel head
@@ -182,7 +210,6 @@ pub fn channels_by_law(
     );
     let mut surface = h.to_vec();
     let mut reach: Vec<Option<(Reach, f64)>> = vec![None; n];
-    let mut widest = Gf::ZERO;
     let slopes = super::hydraulics::reach_slopes(tree, h, q_bf);
     let bench = rivers_bench();
     let law = if bench & RIVERS_THRESHOLD != 0 {
@@ -253,7 +280,6 @@ pub fn channels_by_law(
             on[p] = true;
             half_w[p] = w * Gf::HALF;
             depth_max[p] = peak;
-            widest = widest.greater(w);
         }
         reach[p] = Some((
             Reach {
@@ -317,28 +343,14 @@ pub fn channels_by_law(
             })
         })
         .collect();
-    let ring = (widest * Gf::HALF / cell_m).to_i64_floor().max(0) as usize + 2;
-    let mut near = on.clone();
-    let mut front: Vec<u32> = (0..n as u32).filter(|&p| on[p as usize]).collect();
-    for _ in 0..ring {
-        let mut next = Vec::new();
-        for &p in &front {
-            for &m in graph.neighbours(p as usize) {
-                if !near[m as usize] {
-                    near[m as usize] = true;
-                    next.push(m);
-                }
-            }
-        }
-        front = next;
-    }
+    let (reader_start, reader) = reaches(graph, &on, &half_w, cell_m);
     Channels {
         on,
         width,
         half_w,
         depth_max,
-        near,
-        ring,
+        reader_start,
+        reader,
         surface,
         law,
     }
@@ -365,19 +377,18 @@ pub struct Carve {
 }
 
 /// ★ ONE RASTER CELL'S CARVE: the cell at `cell` (its direction) whose height `z` came from the triangle `tri` on a raster
-/// of `cell_m` metres; the channel links within the ring of the triangle's corners are read, and the nearest one (by its
+/// of `cell_m` metres; the channel links whose reach holds a corner of the triangle are read ([`reaches`]), and the nearest one (by its
 /// distance over its half width) whose section holds the cell lowers it to its bed `bank − depth_max·(1 − (s/half_w)²)`
 /// (never raising it) and gives its water the bank's height; the triangle's own corners' narrower links that pass within
 /// half a cell of its centre give the cell their share.
 #[allow(
     clippy::too_many_arguments,
-    reason = "a cell's carve reads the level's channels, its points, graph, tree and heights, and the cell itself"
+    reason = "a cell's carve reads the level's channels, its points, tree and heights, and the cell itself"
 )]
 #[must_use]
 pub fn carve_cell(
     ch: &Channels,
     dirs: &[Dir],
-    graph: &Graph,
     tree: &Tree,
     h: &[Gf],
     r_m: Gf,
@@ -400,28 +411,24 @@ pub fn carve_cell(
             share = share.greater(ch.width[p] / cell_m);
         }
     }
-    if !tri.iter().any(|&v| ch.near[v as usize]) {
+    let readers = |v: u32| {
+        &ch.reader[ch.reader_start[v as usize] as usize..ch.reader_start[v as usize + 1] as usize]
+    };
+    if tri.iter().all(|&v| readers(v).is_empty()) {
         return Carve {
             z,
             bank: None,
             share,
         };
     }
-    // The channel points within the ring of the triangle's corners.
-    let mut seen: Vec<u32> = tri.to_vec();
-    let mut front: Vec<u32> = tri.to_vec();
-    for _ in 0..ch.ring {
-        let mut next = Vec::new();
-        for &p in &front {
-            for &m in graph.neighbours(p as usize) {
-                if ch.near[m as usize] && !seen.contains(&m) {
-                    seen.push(m);
-                    next.push(m);
-                }
-            }
-        }
-        front = next;
-    }
+    // The channel points whose reach holds a corner of the triangle, each once, in their index order (the first of equal ratio
+    // wins).
+    let mut seen: Vec<u32> = tri
+        .iter()
+        .flat_map(|&v| readers(v).iter().copied())
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
     let mut best: Option<(Gf, Gf, Gf)> = None;
     for &p in &seen {
         let p = p as usize;
