@@ -5980,3 +5980,8 @@ tile (12.7 s, rounds mean 21 → 12); A reaches the hold (mountains 78–134 →
 C a loss on mountains (0.65–0.70×) — not built (`2026-12-04/world_solve_speed.md` §6).
 B358 (2026-12-04): B + D ARE THE MOVE'S SPEED (FINE_VERSION 22, pairs on the stands, the precompute on the owner's word); A VERY FAST
 WORLD SOLVE OWED (D-SOLVE-SPEED, the owner will take it up again); NEXT the pairs, then the clouds' cost, then B215's order.
+B359 (2026-12-04, "We need to fix those artifacts please - it absolutely unbelievable"): the far views' beaded gully forests, blotches and
+pink bands are the canopy law's field (beads: the law between the 16 m cells' centres, B233; blotches: a far texel's sixteen points, B227;
+the hard edge: a tree reads its own cell's water alone, B291). THE CANOPY PLANE built (`vd_client::ecotone`: the law at every 16 m cell
+of a tile on its own nodes, the cubic B-spline near, the planes' means far; 1.1–2.0 s a tile on one builder) — its renders owed; the roots'
+lateral reach researched beside; the black wedge at the horizon open.

@@ -6528,3 +6528,18 @@ have very fast solve of the world"** — B + D ARE THIS WORLD MOVE'S SPEED CHANG
 look, the precompute when the owner names it); then the clouds' cost (B255/B256), then B215's order. ★ A VERY FAST WORLD SOLVE IS OWED
 AND WILL BE TAKEN UP AGAIN (registered: the study's remaining levers, the drainage's rebuild rule, production hardware, what is
 precomputed).
+
+## B359 — THE CANOPY'S ARTIFACTS CURED FIRST (2026-12-04)
+
+**The facts put to the owner** (version 22's far views of the glacier range, 6 km out at 4 000 m; the layer-by-layer renders): every
+dark beaded strip along the gullies, the yellow-green blotches and the pink-beige bands are the canopy law's one field (with the canopy
+law off the range is bare; with the trees off their floor keeps the same beaded outline) — (1) the law read at a point between the 16 m
+cells' centres (the run-on's logarithm blended bilinearly) draws a one-cell gully forest as beads on the 16 m lattice (B233); (2) a
+far texel 250 m – 4 km wide read sixteen points, so a thin gully forest stood as blotches where the nearer rungs drew ribbons (B227);
+(3) a tree reads only its own cell's water, so the forest stops at the gully's cell instead of thinning (B291) — a law missing; the
+black wedge at the horizon is not the plants (cause open).
+
+**Ruling** (the owner): **"We need to fix those artifacts please - it absolutely unbelievable"** — THE ARTIFACTS CURED BEFORE THE PLAN
+GOES ON: the canopy plane (the law at every 16 m cell, the cubic B-spline near, the planes' means far; client-only, no new data) first;
+the trees' water through their roots' lateral reach researched at source, then benched with renders; the black wedge found and cured;
+renders before/after at the same poses. ("Push the fix to the remote branch": the plane pushed to `perf` before its renders were judged.)

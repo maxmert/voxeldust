@@ -44,6 +44,14 @@ use vd_terrain::substance::{
 
 use crate::artifact_book::ArtifactCache;
 
+/// A bench reading's switch, read once (the canopy plane reads the laws at every cell: no lookup of the environment a call).
+static DEBUG_CANOPY: OnceLock<bool> = OnceLock::new();
+static DEBUG_HERB: OnceLock<bool> = OnceLock::new();
+static DEBUG_PLANE: OnceLock<bool> = OnceLock::new();
+fn debug_on(cell: &OnceLock<bool>, name: &str) -> bool {
+    *cell.get_or_init(|| std::env::var(name).is_ok())
+}
+
 /// The switch's variable.
 const ECOTONE_ENV: &str = "VD_BENCH_ECOTONE";
 /// The coarsest rung whose texels read the nodes' tables at samples of the fine ground (a texel of 1 km).
@@ -463,10 +471,129 @@ struct Store {
     /// tiles its halo read (a neighbour arriving builds it again), held to [`KEPT_RUNON`].
     runon: BTreeMap<(u8, TileKey), (u16, Plane)>,
     runon_order: VecDeque<(u8, TileKey)>,
+    /// ★ The 16 m tiles' canopy planes ([`CanopyPlane`]), each with its run-on plane's held mask (a neighbour arriving changes
+    /// the run-on of the tile's edge cells and builds it again), held to [`KEPT_CANOPY`].
+    canopy: BTreeMap<TileKey, (u16, Arc<CanopyPlane>)>,
+    canopy_order: VecDeque<TileKey>,
 }
 
 /// The run-on planes kept (a 16 m tile's plane is 512² cells, 1 MB).
 const KEPT_RUNON: usize = 64;
+
+/// ★ THE CANOPY PLANE (the owner on the far views, 2026-12-04: "We need to fix those artifacts please - it absolutely
+/// unbelievable"): the canopy law's parts at EVERY cell of a 16 m tile — each cell's own four nodes, its own height, run-on,
+/// topsoil and dry share — and their means over squares of 2^k cells. MEASURED before it: the law was read at a fragment's
+/// point between the cells' centres (the run-on's logarithm blended bilinearly) and a texel took sixteen such points, so (1) the
+/// forest along a one-cell gully stood as a chain of beads on the 16 m lattice (the bilinear field's level line round each
+/// cell's centre; ruling B233) and (2) a far texel 250 m to 4 km wide read its sixteen points — a thin gully forest hit or
+/// missed — as blotches where the finer rungs drew ribbons (ruling B227: a coarser rung the fold of the finer). Now a point
+/// reads the cells by the cubic B-spline (C², no lattice mark; its integral the cells' sum, so the fold of the smooth field
+/// IS the cells' mean) and a far texel reads the planes' means over its own footprint.
+struct CanopyPlane {
+    /// Level `k`: `(side >> k)²` squares, each its cells' parts (the held cells' means, the held share last).
+    levels: Vec<Vec<[u16; PARTS]>>,
+}
+
+/// The parts a cell holds: the trees' canopy, the open green between the crowns, the herbs, the grass, the shrubs, the shrubs'
+/// share times their height (m, over [`SHRUB_H_SCALE_M`]), the place's wet mark (`water ≥ PET`), the wet shrubs' mark and
+/// the held share.
+const PARTS: usize = 9;
+const P_SHRUBS: usize = 4;
+const P_SHRUB_H: usize = 5;
+const P_WET: usize = 6;
+const P_WET_SHRUB: usize = 7;
+const P_HELD: usize = 8;
+/// The shrubs' height×share word's whole, m (the shrub law's heights stand under it).
+const SHRUB_H_SCALE_M: f64 = 32.0;
+/// The canopy planes kept (a 16 m tile's is 512² cells of nine words with its means, ~6 MB).
+const KEPT_CANOPY: usize = 24;
+
+fn part_word(v: f64, whole: f64) -> u16 {
+    ((v / whole).clamp(0.0, 1.0) * 65_535.0).round() as u16
+}
+
+fn part_value(w: u16, whole: f64) -> f64 {
+    f64::from(w) / 65_535.0 * whole
+}
+
+/// A part's whole (the shrubs' height word's metres, else one).
+fn part_whole(k: usize) -> f64 {
+    if k == P_SHRUB_H { SHRUB_H_SCALE_M } else { 1.0 }
+}
+
+/// The cubic B-spline's four weights at the fraction `t` past the second cell's centre (Σ = 1, C²; the approximating spline:
+/// a one-cell spike spreads over three cells and keeps its sum).
+fn bspline(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    let u = 1.0 - t;
+    [
+        u * u * u / 6.0,
+        (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+        (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+        t3 / 6.0,
+    ]
+}
+
+impl CanopyPlane {
+    /// The plane of a tile's cells (`side²`, row by row; `None` a cell not held) with its means.
+    fn new(side: usize, cells: &[Option<[f64; PARTS - 1]>]) -> CanopyPlane {
+        let mut level0 = Vec::with_capacity(side * side);
+        for c in cells {
+            let mut w = [0u16; PARTS];
+            if let Some(p) = c {
+                for (k, v) in p.iter().enumerate() {
+                    w[k] = part_word(*v, part_whole(k));
+                }
+                w[P_HELD] = u16::MAX;
+            }
+            level0.push(w);
+        }
+        let mut levels = vec![level0];
+        let mut s = side;
+        while s > 1 {
+            let prev = levels.last().expect("a level");
+            let h = s / 2;
+            let mut next = Vec::with_capacity(h * h);
+            for y in 0..h {
+                for x in 0..h {
+                    let kids = [
+                        prev[2 * y * s + 2 * x],
+                        prev[2 * y * s + 2 * x + 1],
+                        prev[(2 * y + 1) * s + 2 * x],
+                        prev[(2 * y + 1) * s + 2 * x + 1],
+                    ];
+                    let held: f64 = kids.iter().map(|k| f64::from(k[P_HELD])).sum();
+                    let mut w = [0u16; PARTS];
+                    if held > 0.0 {
+                        for k in 0..P_HELD {
+                            let v: f64 = kids
+                                .iter()
+                                .map(|c| f64::from(c[k]) * f64::from(c[P_HELD]))
+                                .sum();
+                            w[k] = (v / held).round() as u16;
+                        }
+                        w[P_HELD] = (held / 4.0).round() as u16;
+                    }
+                    next.push(w);
+                }
+            }
+            levels.push(next);
+            s = h;
+        }
+        CanopyPlane { levels }
+    }
+
+    /// The square `(x, y)` of level `k`: its parts and its held share.
+    fn at(&self, k: usize, x: usize, y: usize) -> ([f64; PARTS - 1], f64) {
+        let side = (self.levels[0].len() as f64).sqrt() as usize >> k;
+        let w = self.levels[k][y * side + x];
+        let mut p = [0.0; PARTS - 1];
+        for (i, v) in p.iter_mut().enumerate() {
+            *v = part_value(w[i], part_whole(i));
+        }
+        (p, f64::from(w[P_HELD]) / 65_535.0)
+    }
+}
 
 /// The 16 m tiles' ranks kept (about 3 MB each).
 const KEPT_RANKS: usize = 32;
@@ -706,6 +833,8 @@ pub struct Field<'a> {
     grass_seasons: BTreeMap<(u32, i64), u32>,
     /// Each node's climate input (B297's cost: a place built once a node, not once a sample).
     nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
+    /// ★ The 16 m tiles' canopy planes this piece has read ([`CanopyPlane`]).
+    canopy_planes: BTreeMap<TileKey, Option<Arc<CanopyPlane>>>,
 }
 
 /// ★ THE CANOPY BY THE WATER ([`Mode::Canopy`]; B292–B293 bench).
@@ -1058,10 +1187,23 @@ impl Field<'_> {
     fn canopy_parts(
         &mut self,
         face: Face,
-        (cu, cv): (f64, f64),
+        at: (f64, f64),
         nodes: &[(f64, u32)],
     ) -> Option<(f64, f64, f64, f64)> {
-        let (z, upslope, cap, dry) = self.point_ground(face, (cu, cv), nodes)?;
+        // ★ The canopy plane's cells by the B-spline where the 16 m tiles are held ([`CanopyPlane`]), else the law at the point.
+        if let Some((p, _)) = self.smooth_parts(face, at) {
+            return Some((p[0], p[1], p[2], p[3]));
+        }
+        let ground = self.point_ground(face, at, nodes)?;
+        self.parts_on(ground, nodes)
+    }
+
+    /// The canopy law's parts on a place's ground `(z, upslope, cap, dry)` ([`Field::point_ground`]) under its nodes.
+    fn parts_on(
+        &mut self,
+        (z, upslope, cap, dry): (f64, f64, Option<f64>, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, f64, f64, f64)> {
         let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
         let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
         let lapse = self.laws.air.lapse_k_m.to_f64();
@@ -1132,10 +1274,28 @@ impl Field<'_> {
     pub fn shrub_at(
         &mut self,
         face: Face,
-        (cu, cv): (f64, f64),
+        at: (f64, f64),
         nodes: &[(f64, u32)],
     ) -> Option<(f64, bool, f64)> {
-        let (z, upslope, cap, dry) = self.point_ground(face, (cu, cv), nodes)?;
+        // ★ The canopy plane's cells by the B-spline where held ([`CanopyPlane`]), else the law at the point.
+        if let Some((p, _)) = self.smooth_parts(face, at) {
+            let h = if p[P_SHRUBS] > 1.0e-9 {
+                p[P_SHRUB_H] / p[P_SHRUBS]
+            } else {
+                0.0
+            };
+            return Some((p[P_SHRUBS], p[P_WET] >= 0.5, h));
+        }
+        let ground = self.point_ground(face, at, nodes)?;
+        self.shrub_on(ground, nodes)
+    }
+
+    /// The shrubs' share, the wet mark and the shrubs' height on a place's ground `(z, upslope, cap, dry)` under its nodes.
+    fn shrub_on(
+        &mut self,
+        (z, upslope, cap, dry): (f64, f64, Option<f64>, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, bool, f64)> {
         let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
         let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
         let lapse = self.laws.air.lapse_k_m.to_f64();
@@ -1411,7 +1571,7 @@ impl Field<'_> {
         };
         let h = eco::herb_floor(wl, Gf::from_f64(shade.clamp(0.0, 0.999)), t_c).to_f64();
         // (A bench's reading, `VD_DEBUG_HERB`: the first points' both constants, the shade and the herbs.)
-        if std::env::var("VD_DEBUG_HERB").is_ok() {
+        if debug_on(&DEBUG_HERB, "VD_DEBUG_HERB") {
             static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
                 eprintln!(
@@ -1478,7 +1638,7 @@ impl Field<'_> {
         let woody = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr).clamp(0.0, 0.999);
         let c_t = (woody * cold).clamp(0.0, 0.999);
         // (A bench's reading, `VD_DEBUG_CANOPY`: the first points' parts.)
-        if std::env::var("VD_DEBUG_CANOPY").is_ok() {
+        if debug_on(&DEBUG_CANOPY, "VD_DEBUG_CANOPY") {
             static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
                 eprintln!(
@@ -1493,6 +1653,240 @@ impl Field<'_> {
         }
         let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
         (c_t, g_open, woody, cold)
+    }
+}
+
+/// ★ THE CANOPY PLANE ([`CanopyPlane`]): built a 16 m tile at a time, read by the B-spline near and by its means far.
+impl Field<'_> {
+    /// A 16 m cell's ground at its centre — its height (m), its run-on cells, its topsoil's capacity (mm; `None` where its soil's
+    /// window is not whole) and its dry share — the cell's own words (no neighbour's: a tile's edge cell reads as its middle's).
+    fn cell_ground(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        (gx, gy): (i64, i64),
+    ) -> Option<(f64, f64, Option<f64>, f64)> {
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let z = f64::from(book.sample0(face, gx, gy)?) / 4.0;
+        let (tx, ty) = ((gx >> s) as i32, (gy >> s) as i32);
+        let at = (((gy & mask) << s) | (gx & mask)) as usize;
+        let upslope = f64::from(self.runon_plane(book, face, tx, ty)?[at]).max(1.0);
+        let cap = self
+            .plane(book, face, tx, ty)
+            .and_then(|p| p[at].is_finite().then(|| f64::from(p[at])));
+        let full = f64::from(vd_terrain::fine::tile::WET_FULL);
+        let dry = 1.0
+            - book
+                .wet0(face, gx, gy)
+                .map_or(0.0, |m| (f64::from(m) / full).clamp(0.0, 1.0));
+        Some((z, upslope, cap, dry))
+    }
+
+    /// The held mask of the 3 × 3 tiles round `(tx, ty)` of `book` on `face` (the run-on's halo reads them; the middle bit 4).
+    fn held_mask(book: &FineBook, face: Face, tx: i32, ty: i32) -> u16 {
+        let side = book.side() as i64;
+        let n = i64::from(book.edge_cells());
+        let mut mask = 0u16;
+        for (k, (dx, dy)) in (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
+            .enumerate()
+        {
+            let (cx, cy) = (
+                (i64::from(tx) + dx) * side + side / 2,
+                (i64::from(ty) + dy) * side + side / 2,
+            );
+            if cx >= 0 && cy >= 0 && cx < n && cy < n && book.sample0(face, cx, cy).is_some() {
+                mask |= 1 << k;
+            }
+        }
+        mask
+    }
+
+    /// The canopy plane of the 16 m tile `(tx, ty)` on `face`; `None` while the tile is not held.
+    fn canopy_plane(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        tx: i32,
+        ty: i32,
+    ) -> Option<Arc<CanopyPlane>> {
+        let key = TileKey { face, tx, ty };
+        if let Some(p) = self.canopy_planes.get(&key) {
+            return p.clone();
+        }
+        let mask = Self::held_mask(book, face, tx, ty);
+        if mask & (1 << 4) == 0 {
+            self.canopy_planes.insert(key, None);
+            return None;
+        }
+        let kept = store()
+            .canopy
+            .get(&key)
+            .filter(|(m, _)| *m == mask)
+            .map(|(_, p)| Arc::clone(p));
+        if let Some(p) = kept {
+            self.canopy_planes.insert(key, Some(Arc::clone(&p)));
+            return Some(p);
+        }
+        let side = book.side();
+        let n = i64::from(book.edge_cells());
+        let rung = book.level().rung();
+        let started = std::time::Instant::now();
+        let mut cells = Vec::with_capacity(side * side);
+        for y in 0..side as i64 {
+            for x in 0..side as i64 {
+                let (gx, gy) = (
+                    i64::from(tx) * side as i64 + x,
+                    i64::from(ty) * side as i64 + y,
+                );
+                if gx >= n || gy >= n {
+                    cells.push(None);
+                    continue;
+                }
+                let Some(ground) = self.cell_ground(book, face, (gx, gy)) else {
+                    cells.push(None);
+                    continue;
+                };
+                let nodes = vd_terrain::forest::nodes_around(
+                    self.lattice,
+                    face,
+                    rung,
+                    (gx as i32, gy as i32),
+                )
+                .map(|(nd, w)| (w.to_f64(), nd));
+                let Some((c, o, h, g)) = self.parts_on(ground, &nodes) else {
+                    cells.push(None);
+                    continue;
+                };
+                let (sh, wet, sh_h) = self.shrub_on(ground, &nodes).unwrap_or((0.0, false, 0.0));
+                let wet = if wet { 1.0 } else { 0.0 };
+                cells.push(Some([
+                    c,
+                    o,
+                    h,
+                    g,
+                    sh,
+                    sh * sh_h,
+                    wet,
+                    if sh > 0.0 { wet } else { 0.0 },
+                ]));
+            }
+        }
+        let plane = Arc::new(CanopyPlane::new(side, &cells));
+        // (A bench's reading, `VD_DEBUG_CANOPY_PLANE`: each plane's build time and its held cells.)
+        if debug_on(&DEBUG_PLANE, "VD_DEBUG_CANOPY_PLANE") {
+            eprintln!(
+                "CANOPY_PLANE {face:?} {tx} {ty} built in {} ms, {} of {} cells held",
+                started.elapsed().as_millis(),
+                cells.iter().filter(|c| c.is_some()).count(),
+                cells.len()
+            );
+        }
+        {
+            let mut s = store();
+            if s.canopy.insert(key, (mask, Arc::clone(&plane))).is_none() {
+                s.canopy_order.push_back(key);
+            }
+            while s.canopy_order.len() > KEPT_CANOPY {
+                if let Some(old) = s.canopy_order.pop_front() {
+                    s.canopy.remove(&old);
+                }
+            }
+        }
+        self.canopy_planes.insert(key, Some(Arc::clone(&plane)));
+        Some(plane)
+    }
+
+    /// The square `(x, y)` of level `k` (squares of `2^k` 16 m cells, the face's own indices) on `face`: its parts and held share;
+    /// `None` off the face or where its tile is not held.
+    fn square(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        k: u32,
+        (x, y): (i64, i64),
+    ) -> Option<([f64; PARTS - 1], f64)> {
+        let s = book.side_shift();
+        let n = i64::from(book.edge_cells()) >> k;
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let per = s - k;
+        let plane = self.canopy_plane(book, face, (x >> per) as i32, (y >> per) as i32)?;
+        let m = (1i64 << per) - 1;
+        Some(plane.at(k as usize, (x & m) as usize, (y & m) as usize))
+    }
+
+    /// ★ THE CANOPY'S PARTS AT A POINT `(cu, cv)` (rung-0 cells) of `face`: the 16 m cells round it by the cubic B-spline,
+    /// their held weights renormalised; with the weight held. `None` where under half the weight is held (the law at the
+    /// point then) or the switch is off.
+    fn smooth_parts(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+    ) -> Option<([f64; PARTS - 1], f64)> {
+        if !canopy_on() {
+            return None;
+        }
+        let book = self.artifact.finer()?;
+        let book: &FineBook = book;
+        let cell = f64::from(1u32 << book.level().rung());
+        let (u, v) = (cu / cell - 0.5, cv / cell - 0.5);
+        let (i0, j0) = (u.floor(), v.floor());
+        let (wu, wv) = (bspline(u - i0), bspline(v - j0));
+        let (mut sum, mut held) = ([0.0; PARTS - 1], 0.0);
+        for (b, wb) in wv.iter().enumerate() {
+            for (a, wa) in wu.iter().enumerate() {
+                let at = (i0 as i64 - 1 + a as i64, j0 as i64 - 1 + b as i64);
+                if let Some((p, h)) = self.square(book, face, 0, at) {
+                    let w = wa * wb * h;
+                    for (o, x) in sum.iter_mut().zip(p) {
+                        *o += w * x;
+                    }
+                    held += w;
+                }
+            }
+        }
+        (held >= 0.5).then(|| (sum.map(|x| x / held), held))
+    }
+
+    /// ★ THE CANOPY'S MEAN OVER A SQUARE `span` rung-0 cells wide centred on `(cu, cv)` of `face`: the plane's level whose
+    /// squares are the span's, read between their centres; with the held share. `None` where nothing is held.
+    fn mean_parts(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        span: f64,
+    ) -> Option<([f64; PARTS - 1], f64)> {
+        let book = self.artifact.finer()?;
+        let book: &FineBook = book;
+        let cell = f64::from(1u32 << book.level().rung());
+        let k = (span / cell)
+            .max(1.0)
+            .log2()
+            .round()
+            .clamp(0.0, f64::from(book.side_shift())) as u32;
+        let size = cell * f64::from(1u32 << k);
+        let (u, v) = (cu / size - 0.5, cv / size - 0.5);
+        let (i0, j0) = (u.floor(), v.floor());
+        let (fu, fv) = (u - i0, v - j0);
+        let (mut sum, mut held, mut weight) = ([0.0; PARTS - 1], 0.0, 0.0);
+        for (dx, dy, w) in [
+            (0, 0, (1.0 - fu) * (1.0 - fv)),
+            (1, 0, fu * (1.0 - fv)),
+            (0, 1, (1.0 - fu) * fv),
+            (1, 1, fu * fv),
+        ] {
+            if let Some((p, h)) = self.square(book, face, k, (i0 as i64 + dx, j0 as i64 + dy)) {
+                for (o, x) in sum.iter_mut().zip(p) {
+                    *o += w * h * x;
+                }
+                held += w * h;
+                weight += w;
+            }
+        }
+        (held > 0.0).then(|| (sum.map(|x| x / held), held / weight.max(1.0e-12)))
     }
 }
 
@@ -1585,6 +1979,7 @@ impl<'a> Field<'a> {
             shrub_laws: BTreeMap::new(),
             grass_seasons: BTreeMap::new(),
             nodes_in: BTreeMap::new(),
+            canopy_planes: BTreeMap::new(),
         })
     }
 
@@ -2134,33 +2529,48 @@ impl<'a> Field<'a> {
         if canopy_on() && !self.canopy_inner {
             let nd: Vec<(f64, u32)> = nodes.iter().map(|&(w, n, _)| (w, n)).collect();
             let k = 4;
-            let (mut c, mut g_open, mut herbs, mut held) = (0.0, 0.0, 0.0, 0usize);
+            let (mut c, mut g_open, mut herbs, mut held) = (0.0, 0.0, 0.0, 0.0);
             // ★ THE SHRUBS IN THE GROUND'S CANOPY (B321: past their meshes the crowns' pattern and the far term read the woody
             // share, so the shrubs above the treeline are the ground's canopy as the trees are — no line where their meshes end).
-            let (mut shrubs, mut wet, mut shrub_h) = (0.0, 0usize, 0.0);
+            let (mut shrubs, mut wet, mut shrub_h) = (0.0, 0.0, 0.0);
+            // ★ THE FAR TEXEL THE FOLD OF ITS CELLS ([`CanopyPlane`], B227): a texel wider than four 16 m cells reads the plane's
+            // means over its sixteen quarters' squares — every cell under it counted — never sixteen points.
+            let far = self
+                .artifact
+                .finer()
+                .is_some_and(|b| span / f64::from(1u32 << b.level().rung()) > 4.5);
             for b in 0..k {
                 for a in 0..k {
                     let pu = cu + span * ((a as f64 + 0.5) / k as f64 - 0.5);
                     let pv = cv + span * ((b as f64 + 0.5) / k as f64 - 0.5);
+                    if far && let Some((p, h)) = self.mean_parts(face, (pu, pv), span / k as f64) {
+                        c += h * p[0];
+                        g_open += h * p[1];
+                        herbs += h * p[2];
+                        held += h;
+                        shrubs += h * p[P_SHRUBS];
+                        shrub_h += h * p[P_SHRUB_H];
+                        wet += h * p[P_WET_SHRUB];
+                        continue;
+                    }
                     if let Some((x, o, hb, _)) = self.canopy_parts(face, (pu, pv), &nd) {
                         c += x;
                         g_open += o;
                         herbs += hb;
-                        held += 1;
+                        held += 1.0;
                         if let Some((sh, w, h)) = self.shrub_at(face, (pu, pv), &nd) {
                             shrubs += sh;
                             shrub_h += sh * h;
-                            wet += usize::from(w && sh > 0.0);
+                            wet += f64::from(u8::from(w && sh > 0.0));
                         }
                     }
                 }
             }
-            if held == 0 {
+            if held <= 0.0 {
                 return None;
             }
-            let (c_trees, g_open, herbs) =
-                (c / held as f64, g_open / held as f64, herbs / held as f64);
-            let c_shrubs = shrubs / held as f64;
+            let (c_trees, g_open, herbs) = (c / held, g_open / held, herbs / held);
+            let c_shrubs = shrubs / held;
             let c = (c_trees + c_shrubs).min(0.999);
             let stand = nodes.iter().find_map(|&(_, n, _)| self.water_stand(n));
             // Where no tree stand holds, the shrubs' own: the willows' where the wet ground holds most of them, else the pines'.
@@ -2169,7 +2579,7 @@ impl<'a> Field<'a> {
                     .iter()
                     .find_map(|&(_, n, _)| self.shrub_stand(n))
                     .map(|mut s| {
-                        if 2 * wet >= held {
+                        if 2.0 * wet >= held {
                             s.species = vd_terrain::forest::Species::Willow;
                         }
                         s
