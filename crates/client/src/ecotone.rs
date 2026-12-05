@@ -475,6 +475,9 @@ struct Store {
     /// the run-on of the tile's edge cells and builds it again), held to [`KEPT_CANOPY`].
     canopy: BTreeMap<TileKey, (u16, Arc<CanopyPlane>)>,
     canopy_order: VecDeque<TileKey>,
+    /// The canopy planes a builder is making now (another builder waits for it: MEASURED, four builders made the same tile's
+    /// plane at once, 1–2 s each).
+    canopy_building: std::collections::BTreeSet<TileKey>,
 }
 
 /// The run-on planes kept (a 16 m tile's plane is 512² cells, 1 MB).
@@ -491,7 +494,7 @@ const KEPT_RUNON: usize = 64;
 /// IS the cells' mean) and a far texel reads the planes' means over its own footprint.
 struct CanopyPlane {
     /// Level `k`: `(side >> k)²` squares, each its cells' parts (the held cells' means, the held share last).
-    levels: Vec<Vec<[u16; PARTS]>>,
+    levels: Vec<Vec<[u8; PARTS]>>,
 }
 
 /// The parts a cell holds: the trees' canopy, the open green between the crowns, the herbs, the grass, the shrubs, the shrubs'
@@ -505,15 +508,20 @@ const P_WET_SHRUB: usize = 7;
 const P_HELD: usize = 8;
 /// The shrubs' height×share word's whole, m (the shrub law's heights stand under it).
 const SHRUB_H_SCALE_M: f64 = 32.0;
-/// The canopy planes kept (a 16 m tile's is 512² cells of nine words with its means, ~6 MB).
-const KEPT_CANOPY: usize = 24;
+/// The canopy planes kept at the least (a 16 m tile's is 512² cells of nine bytes with its means, ~3.1 MB) — and never fewer
+/// than the 16 m tiles the book holds and a margin (MEASURED: 24 kept against a view's 44 tiles rebuilt each plane ~45 times,
+/// 50 minutes of the builders' time, and the view's ground never landed).
+const KEPT_CANOPY: usize = 32;
+/// The planes kept past the book's own tiles.
+const KEPT_CANOPY_MARGIN: usize = 8;
 
-fn part_word(v: f64, whole: f64) -> u16 {
-    ((v / whole).clamp(0.0, 1.0) * 65_535.0).round() as u16
+/// A part's byte (the ground's words are bytes: `crate::substance::pack`).
+fn part_word(v: f64, whole: f64) -> u8 {
+    ((v / whole).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn part_value(w: u16, whole: f64) -> f64 {
-    f64::from(w) / 65_535.0 * whole
+fn part_value(w: u8, whole: f64) -> f64 {
+    f64::from(w) / 255.0 * whole
 }
 
 /// A part's whole (the shrubs' height word's metres, else one).
@@ -539,12 +547,12 @@ impl CanopyPlane {
     fn new(side: usize, cells: &[Option<[f64; PARTS - 1]>]) -> CanopyPlane {
         let mut level0 = Vec::with_capacity(side * side);
         for c in cells {
-            let mut w = [0u16; PARTS];
+            let mut w = [0u8; PARTS];
             if let Some(p) = c {
                 for (k, v) in p.iter().enumerate() {
                     w[k] = part_word(*v, part_whole(k));
                 }
-                w[P_HELD] = u16::MAX;
+                w[P_HELD] = u8::MAX;
             }
             level0.push(w);
         }
@@ -563,16 +571,16 @@ impl CanopyPlane {
                         prev[(2 * y + 1) * s + 2 * x + 1],
                     ];
                     let held: f64 = kids.iter().map(|k| f64::from(k[P_HELD])).sum();
-                    let mut w = [0u16; PARTS];
+                    let mut w = [0u8; PARTS];
                     if held > 0.0 {
                         for k in 0..P_HELD {
                             let v: f64 = kids
                                 .iter()
                                 .map(|c| f64::from(c[k]) * f64::from(c[P_HELD]))
                                 .sum();
-                            w[k] = (v / held).round() as u16;
+                            w[k] = (v / held).round() as u8;
                         }
-                        w[P_HELD] = (held / 4.0).round() as u16;
+                        w[P_HELD] = (held / 4.0).round() as u8;
                     }
                     next.push(w);
                 }
@@ -591,7 +599,7 @@ impl CanopyPlane {
         for (i, v) in p.iter_mut().enumerate() {
             *v = part_value(w[i], part_whole(i));
         }
-        (p, f64::from(w[P_HELD]) / 65_535.0)
+        (p, f64::from(w[P_HELD]) / 255.0)
     }
 }
 
@@ -626,6 +634,22 @@ fn threshold(mut cells: Vec<(f32, f32)>, want: f64) -> f32 {
         acc += f64::from(*w);
     }
     f32::INFINITY
+}
+
+/// ★ THE FOUR BUCKETS ROUND A PLACE'S AIR AND WATER (B359): the air in 0.25 K buckets, the water in 5 % of its logarithm, each
+/// bucket's law at its centre; the place blends the four centres round it bilinearly (the law continuous; one bucket's value
+/// alone stepped the plants by height and water).
+fn buckets(t_k: f64, water: f64) -> [((i64, i64), f64); 4] {
+    let (ft, fw) = (t_k * 4.0, water.max(1.0).ln() * 20.0);
+    let (t0, w0) = (ft.floor(), fw.floor());
+    let (a, b) = (ft - t0, fw - w0);
+    let (t0, w0) = (t0 as i64, w0 as i64);
+    [
+        ((t0, w0), (1.0 - a) * (1.0 - b)),
+        ((t0 + 1, w0), a * (1.0 - b)),
+        ((t0, w0 + 1), (1.0 - a) * b),
+        ((t0 + 1, w0 + 1), a * b),
+    ]
 }
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
@@ -835,6 +859,8 @@ pub struct Field<'a> {
     nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
     /// ★ The 16 m tiles' canopy planes this piece has read ([`CanopyPlane`]).
     canopy_planes: BTreeMap<TileKey, Option<Arc<CanopyPlane>>>,
+    /// Each node's placing threshold this piece has read (the store's, without its lock a cell).
+    thresholds_local: BTreeMap<u32, Option<f32>>,
 }
 
 /// ★ THE CANOPY BY THE WATER ([`Mode::Canopy`]; B292–B293 bench).
@@ -972,21 +998,49 @@ impl Field<'_> {
             return *v;
         }
         let sigma = eco::annual_sigma_k(place.a1_k).to_f64();
+        let year_days = self.laws.year_days;
+        let passes = |z: f64| {
+            plant_climate(Gf::from_f64(t_k + sigma * z), &place.anomaly_k, year_days).is_some_and(
+                |c| {
+                    let kept = kept_types(&c, Gf::ONE).1;
+                    (0..eco::ROOT_RETURN_BY_TYPE.len())
+                        .any(|k| kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
+                },
+            )
+        };
+        // ★ THE YEARS' SHARE EXACT (B359): the nine strata bracket where the air's spread crosses the trees' limits, each
+        // crossing found by halving, and the normal law's mass on the passing side summed — the share continuous in the air (the
+        // strata's count stepped it by ninths: the treeline drawn in terraces, the gullies' lobes).
         let strata = 9;
-        let mut pass = 0usize;
-        for j in 0..strata {
-            let z = eco::normal_quantile(Gf::from_f64((j as f64 + 0.5) / strata as f64)).to_f64();
-            let t = Gf::from_f64(t_k + sigma * z);
-            if let Some(c) = plant_climate(t, &place.anomaly_k, self.laws.year_days) {
-                let kept = kept_types(&c, Gf::ONE).1;
-                if (0..eco::ROOT_RETURN_BY_TYPE.len())
-                    .any(|k| kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
-                {
-                    pass += 1;
+        let zs: Vec<f64> = (0..strata)
+            .map(|j| eco::normal_quantile(Gf::from_f64((j as f64 + 0.5) / strata as f64)).to_f64())
+            .collect();
+        let states: Vec<bool> = zs.iter().map(|&z| passes(z)).collect();
+        let cdf = |z: f64| eco::normal_cdf(Gf::from_f64(z)).to_f64();
+        let (mut v, mut from, mut state) = (0.0, 0.0, states[0]);
+        for j in 0..strata - 1 {
+            if states[j] == states[j + 1] {
+                continue;
+            }
+            let (mut lo, mut hi) = (zs[j], zs[j + 1]);
+            for _ in 0..12 {
+                let mid = 0.5 * (lo + hi);
+                if passes(mid) == states[j] {
+                    lo = mid;
+                } else {
+                    hi = mid;
                 }
             }
+            let at = cdf(0.5 * (lo + hi));
+            if state {
+                v += at - from;
+            }
+            from = at;
+            state = states[j + 1];
         }
-        let v = pass as f64 / strata as f64;
+        if state {
+            v += 1.0 - from;
+        }
         self.colds.insert(key, v);
         v
     }
@@ -1537,10 +1591,24 @@ impl Field<'_> {
     /// Cai's green with its two limits at a node's place, at the air `t_k` under `water` mm a year (`(G, W, L)`,
     /// [`eco::green_parts_at`]) — kept by the bucket (0.25 K, 5 % of the water in its logarithm), the law at its centre.
     fn green_parts(&mut self, node: u32, input: &NodeIn, t_k: f64, water: f64) -> (Gf, Gf, Gf) {
-        let (tq, wq) = (
-            (t_k * 4.0).round() as i64,
-            (water.max(1.0).ln() * 20.0).round() as i64,
-        );
+        // ★ BETWEEN THE BUCKETS (B359): the four buckets' centres round the air and the water, blended — the law continuous in
+        // height and water (a bucket's value alone stepped the forest every 0.25 K, ~38 m of height: the gullies' lobes).
+        let mut out = [0.0; 3];
+        for ((tq, wq), w) in buckets(t_k, water) {
+            let v = self.green_bucket(node, input, tq, wq);
+            for (o, x) in out.iter_mut().zip([v.0, v.1, v.2]) {
+                *o += w * x.to_f64();
+            }
+        }
+        (
+            Gf::from_f64(out[0]),
+            Gf::from_f64(out[1]),
+            Gf::from_f64(out[2]),
+        )
+    }
+
+    /// Cai's green and its limits at the bucket `(tq, wq)`'s centre (the air `tq/4` K, the water `e^(wq/20)` mm), kept.
+    fn green_bucket(&mut self, node: u32, input: &NodeIn, tq: i64, wq: i64) -> (Gf, Gf, Gf) {
         let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp());
         if let Some(v) = self.greens.get(&(node, tq, wq)) {
             return *v;
@@ -1593,14 +1661,29 @@ impl Field<'_> {
         t_k: f64,
         (w1, water): (f64, f64),
     ) -> (f64, f64, f64, f64) {
+        // ★ BETWEEN THE BUCKETS (B359): the four buckets' centres round the air and the water, blended (see `green_parts`).
+        let mut out = [0.0; 4];
+        for ((tq, wq), w) in buckets(t_k, water) {
+            let v = self.walter_bucket(node, input, (tq, wq), w1);
+            for (o, x) in out.iter_mut().zip(v) {
+                *o += w * x;
+            }
+        }
+        (out[0], out[1], out[2], out[3])
+    }
+
+    /// Walter's split at the bucket `(tq, wq)`'s centre (the air `tq/4` K, the water `e^(wq/20)` mm), the topsoil `w1` mm.
+    fn walter_bucket(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        (tq, wq): (i64, i64),
+        w1: f64,
+    ) -> [f64; 4] {
         let g = Gf::from_f64;
         // Each cache's key a bucket, its value the law AT THE BUCKET'S CENTRE (the air 0.25 K, the water 5 % in its
-        // logarithm, the topsoil 2 mm): one value a place whatever reads it first.
-        let (tq, wq) = (
-            (t_k * 4.0).round() as i64,
-            (water.max(1.0).ln() * 20.0).round() as i64,
-        );
-        let (green, wl, ll) = self.green_parts(node, input, t_k, water);
+        // logarithm, the topsoil 2 mm).
+        let (green, wl, ll) = self.green_bucket(node, input, tq, wq);
         let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp());
         let w1q = (w1 / 2.0).round() as i64;
         let w1 = w1q as f64 * 2.0;
@@ -1652,7 +1735,7 @@ impl Field<'_> {
             }
         }
         let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
-        (c_t, g_open, woody, cold)
+        [c_t, g_open, woody, cold]
     }
 }
 
@@ -1720,14 +1803,29 @@ impl Field<'_> {
             self.canopy_planes.insert(key, None);
             return None;
         }
-        let kept = store()
-            .canopy
-            .get(&key)
-            .filter(|(m, _)| *m == mask)
-            .map(|(_, p)| Arc::clone(p));
-        if let Some(p) = kept {
-            self.canopy_planes.insert(key, Some(Arc::clone(&p)));
-            return Some(p);
+        // The kept plane, else this builder's to make — or another's making it: wait for it (a plane is 1–2 s of one core).
+        loop {
+            let mut s = store();
+            if let Some(p) = s
+                .canopy
+                .get(&key)
+                .filter(|(m, _)| *m == mask)
+                .map(|(_, p)| Arc::clone(p))
+            {
+                // (Read again: the last to go.)
+                if let Some(i) = s.canopy_order.iter().position(|k| *k == key) {
+                    s.canopy_order.remove(i);
+                    s.canopy_order.push_back(key);
+                }
+                drop(s);
+                self.canopy_planes.insert(key, Some(Arc::clone(&p)));
+                return Some(p);
+            }
+            if s.canopy_building.insert(key) {
+                break;
+            }
+            drop(s);
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let side = book.side();
         let n = i64::from(book.edge_cells());
@@ -1774,6 +1872,24 @@ impl Field<'_> {
             }
         }
         let plane = Arc::new(CanopyPlane::new(side, &cells));
+        // (A bench's dump, `VD_DEBUG_CANOPY_DUMP=<dir>`: each plane's trees' canopy and its run-on cells' logarithm as 8-bit
+        // grey pictures, one a tile — the field the trees and the ground read, seen whole.)
+        if let Ok(dir) = std::env::var("VD_DEBUG_CANOPY_DUMP") {
+            let mut c = Vec::with_capacity(side * side);
+            let mut r = Vec::with_capacity(side * side);
+            let runon = self.runon_plane(book, face, tx, ty);
+            for (i, cell) in cells.iter().enumerate() {
+                c.push(cell.map_or(0u8, |p| (p[0] * 255.0).round().clamp(0.0, 255.0) as u8));
+                let a = runon.as_ref().map_or(1.0, |p| f64::from(p[i]).max(1.0));
+                r.push((a.ln() / 12.0 * 255.0).round().clamp(0.0, 255.0) as u8);
+            }
+            for (name, data) in [("canopy", c), ("runon", r)] {
+                let path = format!("{dir}/{name}_{face:?}_{tx}_{ty}.pgm");
+                let mut bytes = format!("P5\n{side} {side}\n255\n").into_bytes();
+                bytes.extend(data);
+                let _ = std::fs::write(path, bytes);
+            }
+        }
         // (A bench's reading, `VD_DEBUG_CANOPY_PLANE`: each plane's build time and its held cells.)
         if debug_on(&DEBUG_PLANE, "VD_DEBUG_CANOPY_PLANE") {
             eprintln!(
@@ -1785,10 +1901,12 @@ impl Field<'_> {
         }
         {
             let mut s = store();
+            s.canopy_building.remove(&key);
             if s.canopy.insert(key, (mask, Arc::clone(&plane))).is_none() {
                 s.canopy_order.push_back(key);
             }
-            while s.canopy_order.len() > KEPT_CANOPY {
+            let kept = KEPT_CANOPY.max(book.len() + KEPT_CANOPY_MARGIN);
+            while s.canopy_order.len() > kept {
                 if let Some(old) = s.canopy_order.pop_front() {
                     s.canopy.remove(&old);
                 }
@@ -1849,6 +1967,104 @@ impl Field<'_> {
             }
         }
         (held >= 0.5).then(|| (sum.map(|x| x / held), held))
+    }
+
+    /// ★ THE BARE ROCK AT A POINT `(cu, cv)` (rung-0 cells) of `face`: the 16 m cells' bare shares ([`Field::bare_cell`], the
+    /// soil law's placing) round it by the cubic B-spline, under the nodes `nodes` (each with its weight and exposure); `None`
+    /// where under half the weight is held.
+    fn smooth_bare(
+        &mut self,
+        face: Face,
+        (cu, cv): (f64, f64),
+        nodes: &[(f64, u32, f64)],
+    ) -> Option<f64> {
+        let book = self.artifact.finer()?;
+        let cell = f64::from(1u32 << book.level().rung());
+        let (u, v) = (cu / cell - 0.5, cv / cell - 0.5);
+        let (i0, j0) = (u.floor(), v.floor());
+        let (wu, wv) = (bspline(u - i0), bspline(v - j0));
+        let (mut sum, mut held) = (0.0, 0.0);
+        for (b, wb) in wv.iter().enumerate() {
+            for (a, wa) in wu.iter().enumerate() {
+                let at = (i0 as i64 - 1 + a as i64, j0 as i64 - 1 + b as i64);
+                if let Some(x) = self.bare_cell(face, at, nodes) {
+                    sum += wa * wb * x;
+                    held += wa * wb;
+                }
+            }
+        }
+        (held >= 0.5).then(|| sum / held)
+    }
+
+    /// ★ THE FINE PLANTS WORD (B359: the gullies' forests drawn as lobes the size of a material texel, 62 m and coarser — the
+    /// shader's level line through the texels' bilinear field) at a piece column's centre `at` (rung-0 cells), the column
+    /// `span` wide, under its nodes `nodes` (each with its weight and exposure): the crowns' cover of the ground — the litter
+    /// under the crowns on the soil the rock leaves, as [`crate::substance::texel_words_plants`] folds it — and the bare rock's
+    /// share, from the canopy plane and the soil law's placed rock by the B-spline where the column is a 16 m cell or finer,
+    /// their means over it coarser, and the crowns' kind code; `[canopy, bare, code, 255]` as bytes, `None` where the 16 m
+    /// level is not held there.
+    pub fn fine_word(
+        &mut self,
+        face: Face,
+        rung: u8,
+        at: (f64, f64),
+        span: f64,
+        nodes: &[(f64, u32, f64)],
+    ) -> Option<[u8; 4]> {
+        if !canopy_on() {
+            return None;
+        }
+        let cell = f64::from(1u32 << self.artifact.finer()?.level().rung());
+        let fine = span <= 1.5 * cell;
+        let (p, _) = if fine {
+            self.smooth_parts(face, at)?
+        } else {
+            self.mean_parts(face, at, span)?
+        };
+        let total: f64 = nodes.iter().map(|n| n.0).sum::<f64>().max(1.0e-12);
+        let exposure = nodes.iter().map(|n| n.0 * n.2).sum::<f64>() / total;
+        let bare = if placing() {
+            if fine {
+                self.smooth_bare(face, at, nodes)
+            } else {
+                self.placed(face, rung, at, span, nodes)
+            }
+            .unwrap_or(exposure)
+        } else {
+            exposure
+        };
+        let c = (p[0] + p[P_SHRUBS]).min(0.999);
+        let (herbs, open) = (p[2], p[1]);
+        let (sward, litter) = if herb_light().is_some() {
+            (herbs, c * (1.0 - herbs))
+        } else {
+            ((1.0 - c) * open, c)
+        };
+        let plant = litter + sward;
+        let soil = (1.0 - bare).clamp(0.0, 1.0);
+        let to_plants = if plant > 1.0e-9 {
+            (soil / plant).min(1.0)
+        } else {
+            0.0
+        };
+        let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        // ★ The crowns' kind at the column (B359: read at the nearest material texel it switched every 3.875 columns, the
+        // shrubs' leafless bands stepped): the shrubs' code where they outweigh the trees, else the stand's group, as
+        // [`Field::texel`] names it.
+        let code = if p[P_SHRUBS] > p[0] {
+            SHRUB_CODE
+        } else {
+            nodes
+                .iter()
+                .find_map(|&(_, n, _)| self.water_stand(n))
+                .map_or(0.0, |st| f64::from(species_group(st.species)) + 1.0)
+        };
+        Some([
+            byte(litter * to_plants),
+            byte(bare),
+            code.round().clamp(0.0, 255.0) as u8,
+            255,
+        ])
     }
 
     /// ★ THE CANOPY'S MEAN OVER A SQUARE `span` rung-0 cells wide centred on `(cu, cv)` of `face`: the plane's level whose
@@ -1980,6 +2196,7 @@ impl<'a> Field<'a> {
             grass_seasons: BTreeMap::new(),
             nodes_in: BTreeMap::new(),
             canopy_planes: BTreeMap::new(),
+            thresholds_local: BTreeMap::new(),
         })
     }
 
@@ -2262,6 +2479,24 @@ impl<'a> Field<'a> {
     /// the slope's is its exposure's, as the flat share drew it (the river's ground takes none; where the hillslope cannot
     /// hold the amount, all of it is bare). `None` where the node lies on another face or its tile is not held.
     fn node_threshold(&mut self, book: &FineBook, face: Face, node: u32, e: f64) -> Option<f32> {
+        if let Some(t) = self.thresholds_local.get(&node) {
+            return *t;
+        }
+        let t = self.node_threshold_held(book, face, node, e);
+        // (Kept only once known: a tile not held yet is asked again.)
+        if t.is_some() {
+            self.thresholds_local.insert(node, t);
+        }
+        t
+    }
+
+    fn node_threshold_held(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        node: u32,
+        e: f64,
+    ) -> Option<f32> {
         let (f, i, j) = self.lattice.split(node);
         if f != face {
             return None;

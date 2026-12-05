@@ -82,6 +82,9 @@ fn pixel_over_ladder(q: vec3<f32>) -> f32 {
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var ground_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var<storage, read> ground_lattice: array<vec4<u32>>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(125) var material_g: texture_2d_array<f32>;
+// The fine plants word's texels a slot side (`vd_client::detail::OWN_TEXELS`).
+const FINE_PLANTS_TEXELS: f32 = 64.0;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(115) var structure_h: texture_2d_array<f32>;
@@ -205,6 +208,15 @@ fn unit_hash(v: u32) -> u32 {
 fn unit_key(age: u32, bin: u32, salt: u32) -> u32 {
     return unit_hash(unit_hash((age * 2654435769u) ^ salt) ^ bin);
 }
+// ★ THE FINE PLANTS WORD (B359, `vd_client::substance::MaterialMap::g`): the crowns' cover of the ground and the bare rock's
+// share at each piece column (the own level's grid), alpha one where written — read between the columns, unpremultiplied by
+// the written share and blended over the material words' own by it (no edge where the 16 m level stops being held).
+fn fine_plants(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
+    let uv = (corner * FINE_PLANTS_TEXELS + place + 1.5) / (f32(DETAIL_SLOTS_ROW) * FINE_PLANTS_TEXELS);
+    let g = textureSampleLevel(material_g, detail_sampler, uv, page, 0.0);
+    let held = clamp(g.a, 0.0, 1.0);
+    return vec3<f32>(g.r / max(held, 1.0e-4), g.g / max(held, 1.0e-4), held);
+}
 fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
@@ -227,7 +239,10 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -
         rk = select(rr.k2, rr.k1, rr.split >= 0.5);
         rock = layer_law(kind_layer(u32(rk)), b.rgb);
     }
-    return MaterialWords(a.rgb, a.a, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
+    // ★ The bare rock at the piece's own columns where the fine plants word holds it (B359).
+    let fp = fine_plants(corner, place, page);
+    let exposure = mix(a.a, fp.y, fp.z);
+    return MaterialWords(a.rgb, exposure, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
 }
 fn layer_law(layer: i32, fallback: vec3<f32>) -> vec3<f32> {
     return select(fallback, bitcast<vec3<f32>>(ground_lattice[u32(max(layer, 0))].xyz), layer >= 0);

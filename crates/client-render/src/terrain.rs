@@ -2709,7 +2709,16 @@ impl Terrain {
                         opaque_render_method: bevy::material::OpaqueRendererMethod::Forward,
                         // ★ B347's pricing (`VD_WATER_SSR=1`): a transmission the eye never sees routes the water through the
                         // engine's transmissive phase, whose copy of the opaque scene its reflection reads.
-                        specular_transmission: if super::water_ssr_on() { 1.0e-4 } else { 0.0 },
+                        // ★ ONLY THE NEAR WATER (B359, the black wedge at the far sea's horizon): a piece past
+                        // `WATER_SSR_TOP_RUNG` drew nothing in the transmissive phase — the open sea there black — while the
+                        // reflection's 400 m reach spans a few pixels at most there; it stays in the opaque pass.
+                        specular_transmission: if super::water_ssr_on()
+                            && rung <= super::WATER_SSR_TOP_RUNG
+                        {
+                            1.0e-4
+                        } else {
+                            0.0
+                        },
                         ..default()
                     },
                     extension: LadderFade::new(

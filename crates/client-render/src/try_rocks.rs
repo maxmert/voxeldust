@@ -743,6 +743,7 @@ pub(crate) fn place_rocks(
                 double_sided: false,
                 grass: false,
                 rock: true,
+                impostor: false,
             };
             let r = *state.reach.entry(mesh.id()).or_insert_with(|| {
                 match meshes

@@ -98,6 +98,9 @@ const MATERIAL_D: Handle<Image> = bevy::asset::uuid_handle!("5a2e8c47-9d1b-4f36-
 const MATERIAL_E: Handle<Image> = bevy::asset::uuid_handle!("c4e19a76-3b52-4d8f-a061-7e2d95b3f418");
 /// ★ THE SIXTH (the grass design §5): the grass's share of the cover and the open ground's green (linear, filtered).
 const MATERIAL_F: Handle<Image> = bevy::asset::uuid_handle!("9e3b6d12-58c4-4f0a-b7d1-2a6c84e0f953");
+/// ★ THE FINE PLANTS WORD'S ARRAY (B359, `vd_client::substance::MaterialMap::g`): the crowns' cover and the bare rock at each
+/// piece column, on the own level's grid (unwritten: alpha nought, the material words read).
+const MATERIAL_G: Handle<Image> = bevy::asset::uuid_handle!("5b8e2f14-93c7-4d61-a0e8-7f2c1d9b6a35");
 
 /// ★ THE CROWNS' TILES (T2f, the forest design §10): each trees' tile's crowns at its 2 m cells — cover, the top crown's
 /// surface over the ground, its tree's own keep draw, its kind — one layer a slot of `try_trees`' ring round the eye.
@@ -149,6 +152,8 @@ pub(crate) struct DetailArrays {
     pub(crate) own: Handle<Image>,
     pub(crate) material: [Handle<Image>; 6],
     pub(crate) structure: [Handle<Image>; 2],
+    /// ★ The fine plants word (B359).
+    pub(crate) plants: Handle<Image>,
 }
 
 /// ★ THE LAYERS' WORDS every ground material carries ([`DetailAtlas::layer_words`]): the layers held and the paint's
@@ -393,6 +398,7 @@ impl DetailAtlas {
                 MATERIAL_A, MATERIAL_B, MATERIAL_C, MATERIAL_D, MATERIAL_E, MATERIAL_F,
             ],
             structure: [STRUCTURE_H, STRUCTURE_K],
+            plants: MATERIAL_G,
         }
     }
 
@@ -474,6 +480,7 @@ pub(crate) fn create_detail_atlas(
         let _ = images.insert(&MATERIAL_D, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_E, array_image(MATERIAL_PAGE, pages));
         let _ = images.insert(&MATERIAL_F, array_image(MATERIAL_PAGE, pages));
+        let _ = images.insert(&MATERIAL_G, array_image(OWN_PAGE, pages));
         let _ = images.insert(
             &CROWN_TILES,
             array_image(
@@ -524,7 +531,7 @@ fn words_bytes(words: &[u32]) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub(crate) struct RenderDetailUploads {
     pending: Vec<(u32, Arc<DetailMap>)>,
-    arrays: Option<[AssetId<Image>; 10]>,
+    arrays: Option<[AssetId<Image>; 11]>,
     words: Vec<(u64, Vec<u8>)>,
     lattice: Option<Buffer>,
 }
@@ -546,6 +553,7 @@ pub(crate) fn extract_detail_uploads(
             MATERIAL_F.id(),
             STRUCTURE_H.id(),
             STRUCTURE_K.id(),
+            MATERIAL_G.id(),
         ]);
         uploads.pending.extend(t.detail.pending.iter().cloned());
         uploads.lattice.clone_from(&t.detail.lattice);
@@ -622,6 +630,7 @@ pub(crate) fn write_detail_uploads(
         Some(mf),
         Some(sh),
         Some(sk),
+        Some(mg),
     ] = ids.map(|id| images.get(id))
     else {
         return;
@@ -636,6 +645,13 @@ pub(crate) fn write_detail_uploads(
         write_level(&queue, md, slot, side, &map.material.d);
         write_level(&queue, me, slot, side, &map.material.e);
         write_level(&queue, mf, slot, side, &map.material.f);
+        // ★ The fine plants word (B359); a piece without it writes the unwritten mark, so an earlier piece's never shows.
+        let own_n = OWN_TEXELS * OWN_TEXELS;
+        if map.material.g.len() == own_n {
+            write_level(&queue, mg, slot, OWN_TEXELS as u32, &map.material.g);
+        } else {
+            write_level(&queue, mg, slot, OWN_TEXELS as u32, &vec![[0u8; 4]; own_n]);
+        }
         // ★ The rock record's bands (S4a); a piece without them writes the unwritten mark (zeros), so a slot's earlier
         // piece's bands never show through.
         let n = (side * side) as usize;
@@ -718,6 +734,14 @@ mod tests {
                 vd_client::substance::MATERIAL_STEP
             ),
             format!("const MATERIAL_KIND_VEC4S: u32 = {KIND_VEC4S}u;"),
+            format!(
+                "const KIND_LITTER_BROADLEAF: i32 = {};",
+                vd_client::ground_lattice::LITTER_BROADLEAF_KIND
+            ),
+            format!(
+                "const KIND_LITTER_NEEDLE: i32 = {};",
+                vd_client::ground_lattice::LITTER_NEEDLE_KIND
+            ),
             format!("const CURVE_VEC4S: u32 = {CURVE_VEC4S}u;"),
             format!("const RELIEF_VEC4S: u32 = {RELIEF_VEC4S}u;"),
             format!("const CDF_VEC4S: u32 = {CDF_VEC4S}u;"),

@@ -629,6 +629,9 @@ const DETAIL_OWN_TEXELS: f32 = 64.0;
 // exposure; (b) the rock's mean law colour and its textured kind's share of the rock; (c) the cover's textured kind's share,
 // the rock's and the cover's kinds (`vd_terrain::substance::Material`), read texel by texel, and one where written.
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var material_a: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(125) var material_g: texture_2d_array<f32>;
+// The fine plants word's texels a slot side (`vd_client::detail::OWN_TEXELS`).
+const FINE_PLANTS_TEXELS: f32 = 64.0;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var material_b: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var material_c: texture_2d_array<f32>;
 // ★ (d) each class's second kind and the heavier's split (ruling B217, `vd_client::substance::pack`'s fourth), texel by texel.
@@ -709,6 +712,9 @@ const MATERIAL_STEP: f32 = 3.875;
 // Today's paint's two kinds (`vd_client::substance::TODAY`): the weathered rock face and the moderate soil.
 const KIND_ROCK_FACE: u32 = 5u;
 const KIND_SOIL: u32 = 7u;
+// The litters' kinds (`vd_client::ground_lattice::LITTER_BROADLEAF_KIND`, `LITTER_NEEDLE_KIND`).
+const KIND_LITTER_BROADLEAF: i32 = 30;
+const KIND_LITTER_NEEDLE: i32 = 31;
 
 // ★ A CLASS'S TWO KINDS AT A FRAGMENT (ruling B217, textures' step two): the heavier, the other (the heavier itself where one
 // kind holds the class) and the heavier's share of the two.
@@ -866,6 +872,27 @@ fn material_words(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> Mat
     }
     words.rock_pair = top_two(rk, rw);
     words.cover_pair = top_two(ck, cw);
+    // ★ THE FLOOR AT THE PIECE'S COLUMNS (B359: the litter under the gullies' crowns drawn in the material texels' 3.875-column
+    // steps, the leafless shrubs' bands stepped over it): where the cover's two kinds are a litter and another, the litter's
+    // split and the cover's colour moved by the fine plants word's litter share of the cover less the texels' own (the
+    // crowns' cover over the soil the rock leaves, `vd_client::ecotone::Field::fine_word`) — the floor's edge at the columns.
+    let fp = fine_plants(corner, place, page);
+    let lit1 = words.cover_pair.k1 == KIND_LITTER_BROADLEAF || words.cover_pair.k1 == KIND_LITTER_NEEDLE;
+    let lit2 = words.cover_pair.k2 == KIND_LITTER_BROADLEAF || words.cover_pair.k2 == KIND_LITTER_NEEDLE;
+    if fp.z > 0.0 && lit1 != lit2 {
+        let uv = (corner * MATERIAL_TEXELS + s) / (f32(DETAIL_SLOTS_ROW) * MATERIAL_TEXELS);
+        let coarse_bare = textureSampleLevel(material_a, detail_sampler, uv, page, 0.0).a;
+        let coarse_canopy = textureSampleLevel(material_e, detail_sampler, uv, page, 0.0).r;
+        let l_coarse = clamp(coarse_canopy / max(1.0 - coarse_bare, 0.05), 0.0, 1.0);
+        let l_fine = clamp(fp.x / max(1.0 - fp.y, 0.05), 0.0, 1.0);
+        let shift = (l_fine - l_coarse) * fp.z;
+        words.cover_pair.split = clamp(words.cover_pair.split + select(-shift, shift, lit1), 0.0, 1.0);
+        let litter = select(words.cover_pair.k2, words.cover_pair.k1, lit1);
+        let other = select(words.cover_pair.k1, words.cover_pair.k2, lit1);
+        let law_l = layer_law(kind_layer(u32(max(litter, 0))), words.cover);
+        let law_o = layer_law(kind_layer(u32(max(other, 0))), words.cover);
+        words.cover = max(words.cover + shift * (law_l - law_o), vec3<f32>(0.0));
+    }
     // ★ THE ROCK RECORD: the rock's colour is its kinds' own law colours in their split (no province mean to keep), and its
     // strongest kind the second scale's.
     if by_record {
@@ -1564,7 +1591,14 @@ fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec4<f32> {
     let f = textureSampleLevel(material_e, detail_sampler, uv, page, 0.0);
     // The crowns' species group at the nearest texel (a code, never filtered): one more than the group, nought none.
     let code = round(textureLoad(material_e, t, i32(page), 0).b * 255.0);
-    return vec4<f32>(f.r, f.g, code, f.a * TRUNK_SPACE_MAX);
+    // ★ The crowns' cover at the piece's own columns where the fine plants word holds it (B359), and their kind at the
+    // nearest column (a code, never filtered) where that column is written.
+    let fp = fine_plants(corner, place, page);
+    let ft = vec2<i32>(corner * FINE_PLANTS_TEXELS + clamp(floor(place + 1.5), vec2<f32>(0.0),
+                                                           vec2<f32>(FINE_PLANTS_TEXELS - 1.0)));
+    let fg = textureLoad(material_g, ft, i32(page), 0);
+    let kind = select(code, round(fg.b * 255.0), fg.a > 0.5);
+    return vec4<f32>(mix(f.r, fp.x, fp.z), f.g, kind, f.a * TRUNK_SPACE_MAX);
 }
 
 // ★ THE GRASS'S WORD at a fragment (the share of the cover, the open green), filtered; nought where the slot holds no words.
@@ -1799,6 +1833,15 @@ fn unit_hash(v: u32) -> u32 {
 fn unit_key(age: u32, bin: u32, salt: u32) -> u32 {
     return unit_hash(unit_hash((age * 2654435769u) ^ salt) ^ bin);
 }
+// ★ THE FINE PLANTS WORD (B359, `vd_client::substance::MaterialMap::g`): the crowns' cover of the ground and the bare rock's
+// share at each piece column (the own level's grid), alpha one where written — read between the columns, unpremultiplied by
+// the written share and blended over the material words' own by it (no edge where the 16 m level stops being held).
+fn fine_plants(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
+    let uv = (corner * FINE_PLANTS_TEXELS + place + 1.5) / (f32(DETAIL_SLOTS_ROW) * FINE_PLANTS_TEXELS);
+    let g = textureSampleLevel(material_g, detail_sampler, uv, page, 0.0);
+    let held = clamp(g.a, 0.0, 1.0);
+    return vec3<f32>(g.r / max(held, 1.0e-4), g.g / max(held, 1.0e-4), held);
+}
 fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),
@@ -1821,7 +1864,10 @@ fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -
         rk = select(rr.k2, rr.k1, rr.split >= 0.5);
         rock = layer_law(kind_layer(u32(rk)), b.rgb);
     }
-    return MaterialWords(a.rgb, a.a, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
+    // ★ The bare rock at the piece's own columns where the fine plants word holds it (B359).
+    let fp = fine_plants(corner, place, page);
+    let exposure = mix(a.a, fp.y, fp.z);
+    return MaterialWords(a.rgb, exposure, rock, b.a, c.r, u32(rk), u32(ck), KindPair(rk, rk, 1.0), KindPair(ck, ck, 1.0));
 }
 
 // ★★ THE RELIEF'S SHARED BLOCK — BEGIN (`ladder_fade_prepass.wesl` holds it word for word: `detail.rs`' test)
@@ -3022,6 +3068,15 @@ fn water_reflection(p: vec3<f32>, rough: f32) -> WaterHit {
     // the pixel and the frame's clock, so the reconstruction's accumulation averages the hits through thin blades and the blur's taps
     // (MEASURED before: the fixed march drew the reflection blocky and patchy through the grass).
     let pix0 = (c0.xy / c0.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5)) * size;
+    // ★ THE RAY'S SPAN ON THE PICTURE (B359, the black wedge at the far sea's horizon: `VD_WATER_SSR=0` drew open sea there): where
+    // the reflected ray's reach covers only a few pixels the picture holds nothing for it to cross — the march's "hits" were the
+    // surface's own neighbourhood, the dark ground under the water — so the reflection fades out under six pixels of span and is
+    // gone under two; the sky the engine reflects stands.
+    let pix1 = (c1.xy / c1.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5)) * size;
+    let span_w = smoothstep(2.0, 6.0, length(pix1 - pix0));
+    if span_w <= 0.0 {
+        return none;
+    }
     var seed = (u32(pix0.x) * 1973u) ^ (u32(pix0.y) * 9277u) ^ (table.clock.x * 26699u);
     seed = (seed ^ (seed >> 16u)) * 0x7feb352du;
     seed = (seed ^ (seed >> 15u)) * 0x846ca68bu;
@@ -3103,7 +3158,7 @@ fn water_reflection(p: vec3<f32>, rough: f32) -> WaterHit {
     out.seen = seen;
     out.sky = sky;
     out.fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
-    out.weight = edge * smooth_surface;
+    out.weight = edge * smooth_surface * span_w;
     return out;
 }
 
@@ -3793,7 +3848,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             let foot_cells = max(length(dp), length(dq)) * cells_m;
             let short_texels = min(length(dp), length(dq)) * cells_m / FAR_TEXEL_CELLS;
             let fc = far_cover_at(crown_table.head.xy + rel, foot_cells);
-            if fc.z > 0.5 && fade.crowns[0].w < 0.5 && !shrub {
+            // (The header's w: nought the law's crowns and the far ring, one the mean alone, ★ two the far pictures — the far
+            // ring's very trees' cover for the share their band drops, no crown spheres.)
+            if fc.z > 0.5 && (fade.crowns[0].w < 0.5 || fade.crowns[0].w > 1.5) && !shrub {
                 let w = (1.0 - smoothstep(FAR_FADE_CELLS.x, FAR_FADE_CELLS.y, length(rel)))
                     * (1.0 - smoothstep(FAR_TEXTURE_TEXELS.x, FAR_TEXTURE_TEXELS.y, short_texels));
                 c_here = mix(c_here, fc.x, w);

@@ -6543,3 +6543,16 @@ black wedge at the horizon is not the plants (cause open).
 GOES ON: the canopy plane (the law at every 16 m cell, the cubic B-spline near, the planes' means far; client-only, no new data) first;
 the trees' water through their roots' lateral reach researched at source, then benched with renders; the black wedge found and cured;
 renders before/after at the same poses. ("Push the fix to the remote branch": the plane pushed to `perf` before its renders were judged.)
+
+## B360 — THE FAR TREES DRAWN AS THEMSELVES; THE TREES' LOD RULES OPEN (2026-12-05)
+
+**The facts put to the owner** (the glacier's south far view, 4 000 m over the sea; rays from the shot's pixels onto the stored ground):
+the dark gully lines are the conifer strips the canopy law stands where the gullies gather water, not rivers; the 3-D meshes end at
+400 m (the nearest ground stood 1.6 km off), the crown spheres to 2.5 km (the strips 2.3–3.1 km off showed them), and past 2.5 km
+(the strips 4.8–6.2 km off) only each 8 m texel's crown cover in one mean colour with no height, no shadow and no grain — while at
+5 km a 25 m tree is still ~6 px tall and its shadow 3–10 px long.
+
+**Ruling** (the owner): **"Ok, then let's work on the far distance trees and vegetation. We can use this stand to check
+believability. We can change and rewrite the laws we have about LODs of the trees, as now even the spheres are not believable at
+all."** — THE TREES' AND SHRUBS' LOD RULES ARE OPEN (V10's "no impostors" and B298's three bands may be rewritten for them): the far
+trees and vegetation reworked now, judged on this stand by renders.

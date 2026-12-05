@@ -648,6 +648,12 @@ fn water_ssr_defs() -> &'static [&'static str] {
     })
 }
 
+/// ★ THE REFLECTION'S LAST RUNG (B359): the water pieces whose cells are 32 m or finer (a few tens of km from the eye) go through
+/// the engine's transmissive phase for the reflection's copy of the scene; coarser pieces draw in the opaque pass (MEASURED: the far
+/// sea past the mountains drew black in the transmissive phase, open sea with the reflection off; the reflection's 400 m reach
+/// spans a few pixels at most there, so it reflects nothing it could hold).
+pub(crate) const WATER_SSR_TOP_RUNG: u8 = 5;
+
 /// Whether the water's screen-space reflection is drawn (read once; `VD_WATER_SSR=0` turns it off).
 pub(crate) fn water_ssr_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1467,6 +1473,10 @@ pub(crate) struct LadderFade {
     /// ★ THE GRASS'S WORD (the grass design §5, `vd_client::substance::pack`'s sixth): the grass's share and the open green.
     #[texture(124, dimension = "2d_array")]
     material_f: Handle<Image>,
+    /// ★ THE FINE PLANTS WORD (B359, `vd_client::substance::MaterialMap::g`): the crowns' cover and the bare rock at each piece
+    /// column, on the own level's grid.
+    #[texture(125, dimension = "2d_array")]
+    material_g: Handle<Image>,
     /// ★ THE CROWNS' TABLE AND TILES (T2f, `try_trees`): the eye's chart frame and each ring slot's tile; each tile's crowns.
     #[storage(118, read_only, buffer)]
     crown_table: Buffer,
@@ -1591,6 +1601,7 @@ impl LadderFade {
             material_d,
             material_e,
             material_f,
+            material_g: arrays.plants.clone(),
             crown_table: crowns,
             crown_tiles: detail::CROWN_TILES,
             crown_impostor: detail::CROWN_IMPOSTOR,

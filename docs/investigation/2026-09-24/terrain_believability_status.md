@@ -5985,3 +5985,24 @@ pink bands are the canopy law's field (beads: the law between the 16 m cells' ce
 the hard edge: a tree reads its own cell's water alone, B291). THE CANOPY PLANE built (`vd_client::ecotone`: the law at every 16 m cell
 of a tile on its own nodes, the cubic B-spline near, the planes' means far; 1.1–2.0 s a tile on one builder) — its renders owed; the roots'
 lateral reach researched beside; the black wedge at the horizon open.
+B359's cures found and built (renders at the glacier's far views, 2026-12-05): the plane changed no pixel — the beads were (a) the canopy law
+read in 0.25 K buckets and nine strata (the treeline in ~38 m terraces of height; now the years' share exact and the buckets blended) and,
+above all, (b) THE SHADER drawing the plants from the material texels (3.875 columns, 62 m at those distances), its level line through
+their bilinear field lobed at the texel; now THE FINE PLANTS WORD (`MaterialMap::g`, one texel a piece column, the own level's grid): the
+crowns' cover over the soil the rock leaves, the bare rock and the crowns' kind, from the canopy plane and the placed rock by the B-spline;
+the floor's litter split and colour moved by its fine litter share. THE BLACK WEDGE was the far sea drawn in the engine's transmissive
+phase (the reflection's route): only the water pieces at rung 5 and finer take it (`WATER_SSR_TOP_RUNG`); the ray's span rule beside.
+Roots' lateral reach researched (RSIP, Tumber-Dávila et al. 2022: 7–18 m — one 16 m cell; registered, not built).
+B360 (2026-12-05, "let's work on the far distance trees and vegetation … even the spheres are not believable at all"): the gully
+lines were the conifer strips (rays from the shot onto the stored ground: the meshes end at 400 m, the crown spheres at 2.5 km, the
+strips 4.8–6.2 km off were one flat 8 m cover colour). THE FAR PICTURES built (`try_trees::oct_on`, `VD_TREE_OCT=0` the control): each
+variant's own level-0 mesh baked by Cycles into 12 × 12 hemi-octahedral frames (`oct_bake.py`, the archive's script folder; colour with
+coverage, normal with depth; 45 variants, ~1.5 min each), mipped per frame with Castaño's coverage held, drawn as ONE quad a tree in the
+trees' own pass (`tree_pass.wesl` IMPOSTOR: the three frames round the view blended, each stepped by its depth, the surface's own depth
+and motion written, lit by the deferred light, casting into the cascades); a tree its mesh to the meshes' band (160–400 m by its own
+draw), its picture past it, the term only what the far band drops; the crown spheres retired under it. MEASURED at the south far view:
+the near ring to 2.5 km draws ~185 000 trees as themselves (the conifers and their shadows on the slope seen one by one), the late
+frames' mean 67 ms against the crown spheres' 79 ms (the control, `VD_TREE_OCT=0`); to 7 km (`VD_TREE_OCT_FAR=1`: the far tiles' very
+trees over 3 px kept as tiles) ~3.0 million drawn of 5.3 million held — ~110 ms and the ground's loading starved, and the far tiles'
+trees held but not drawn alone cost the frame ~50 ms: too heavy on this Mac, off by default. THE FAR BAND past 2.5 km keeps the far
+ring's flat cover — the owner's word owed on its form.

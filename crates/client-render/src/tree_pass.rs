@@ -106,6 +106,11 @@ pub(crate) struct TreeLook {
     /// ★ THE ROCKS (`try_rocks`, B327): each instance's keep and level tested in the vertex stage as the grass's, by the rocks'
     /// own band (to their 3 px, their size in `sway.z`); no wind.
     pub(crate) rock: bool,
+    /// ★ THE FAR TREES' PICTURES (2026-12-05, the owner: "let's work on the far distance trees … we can change and rewrite the
+    /// laws we have about LODs of the trees"): the batch's mesh is a variant's octahedral impostor quad (`try_trees::oct_parts`)
+    /// and its two textures the variant's baked frames — the base colours with their coverage, the normals with the depth; the
+    /// shader picks the three frames round the view, steps each by its depth and writes the surface's own depth.
+    pub(crate) impostor: bool,
 }
 
 /// ★ A BATCH: one mesh part, its look, its trees, and its frame against the eye this frame.
@@ -145,6 +150,7 @@ pub(crate) struct ExtractedTreeBatch {
     double_sided: bool,
     grass: bool,
     rock: bool,
+    impostor: bool,
     instances: Arc<[TreeInstance]>,
     origin: Vec3,
     facing: Quat,
@@ -175,6 +181,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             double_sided: batch.look.double_sided,
             grass: batch.look.grass,
             rock: batch.look.rock,
+            impostor: batch.look.impostor,
             instances: Arc::clone(&batch.instances),
             origin: batch.origin,
             facing: batch.facing,
@@ -261,6 +268,7 @@ pub(crate) struct TreeKey {
     unclipped: bool,
     grass: bool,
     rock: bool,
+    impostor: bool,
 }
 
 /// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
@@ -357,6 +365,9 @@ impl SpecializedMeshPipeline for TreePipeline {
         if key.rock {
             defs.push("ROCKS".into());
         }
+        if key.impostor {
+            defs.push("IMPOSTOR".into());
+        }
         if key.orm {
             defs.push("ORM".into());
         }
@@ -408,7 +419,8 @@ impl SpecializedMeshPipeline for TreePipeline {
                 (Vec::new(), true, CompareFunction::GreaterEqual)
             }
         };
-        let fragment_needed = !targets.is_empty() || key.cutout;
+        // (An impostor writes its surface's own depth: a fragment in every pass.)
+        let fragment_needed = !targets.is_empty() || key.cutout || key.impostor;
         // (A cascade's or the depth prepass's cutout needs its fragment; the G-buffer always has one.)
         Ok(RenderPipelineDescriptor {
             label: Some(format!("vd_tree_pass_{:?}", key.kind).into()),
@@ -905,6 +917,7 @@ fn queue_trees(
             unclipped,
             grass: batch.grass,
             rock: batch.rock,
+            impostor: batch.impostor,
         };
         let mut specialize = |k: TreeKey| {
             pipelines

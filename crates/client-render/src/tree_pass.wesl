@@ -84,6 +84,18 @@ struct Varyings {
     @location(5) @interpolate(flat) green: f32,
     // ★ A rock's tint (B328): its kind's law colour over its mesh's own mean (one for every plant).
     @location(6) @interpolate(flat) tint: vec3<f32>,
+    // ★ THE FAR PICTURE (IMPOSTOR): the point on the quad in the mesh's own unstretched frame; the eye there (w one) or the
+    // way to it (w nought: an orthographic view, a cascade); the three frames round the view (i, j each) and the first two's
+    // weights; the sphere's centre (xyz) and radius (w); the tree's turn; its stretch times its scale (x), its scale (y), its
+    // frames a side (z).
+    @if(IMPOSTOR) @location(7) oct_local: vec3<f32>,
+    @if(IMPOSTOR) @location(8) @interpolate(flat) oct_eye: vec4<f32>,
+    @if(IMPOSTOR) @location(9) @interpolate(flat) oct_frames_a: vec4<f32>,
+    @if(IMPOSTOR) @location(10) @interpolate(flat) oct_frames_b: vec4<f32>,
+    @if(IMPOSTOR) @location(11) @interpolate(flat) oct_sphere: vec4<f32>,
+    @if(IMPOSTOR) @location(12) @interpolate(flat) oct_turn: vec4<f32>,
+    @if(IMPOSTOR) @location(13) @interpolate(flat) oct_size: vec4<f32>,
+    @if(IMPOSTOR) @location(14) @interpolate(flat) oct_foot: vec3<f32>,
 }
 
 // `v` turned by the unit quaternion `q`.
@@ -348,6 +360,202 @@ fn grass_green_at(bits: u32, place: f32, n: f32) -> f32 {
     return mix(a, b, fract(place));
 }
 
+// ★ THE FAR PICTURE (IMPOSTOR; `try_trees::oct_on`, 2026-12-05): a tree drawn as itself from its mesh's own bake over the upper
+// hemisphere (`oct_bake.py`): FRAMES × FRAMES orthographic frames laid out hemi-octahedrally (Brucks 2018: a frame's centre uv
+// in [−1, 1]² → x = (u + v)/2, y = (u − v)/2, z = 1 − |x| − |y| with z the mesh's up), each framing the tree's bounding sphere,
+// its screen up the mesh's up made perpendicular to the frame's direction and its right `up × direction`. The quad faces the
+// view round the sphere; the three frames round the view's direction are blended (the triangle of the grid holding it, by its
+// barycentric weights); each frame's texel is found where the view's ray meets that frame's plane, then again where it meets
+// the plane stood off by the texel's own depth (one step of parallax), and the surface's own depth is written.
+
+// `v` turned by the inverse of the unit quaternion `q`.
+fn unturned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    return turned(vec4<f32>(-q.xyz, q.w), v);
+}
+
+// A frame's direction (toward the eye) in the mesh's frame (y up), from its grid place `ij` among `frames` a side.
+fn oct_dir(ij: vec2<f32>, frames: f32) -> vec3<f32> {
+    let uv = (ij + 0.5) / frames * 2.0 - 1.0;
+    let x = (uv.x + uv.y) * 0.5;
+    let y = (uv.x - uv.y) * 0.5;
+    let b = normalize(vec3<f32>(x, y, 1.0 - abs(x) - abs(y)));
+    // (The bake's frame is z up: (x, y, z) there is (x, z, −y) here.)
+    return vec3<f32>(b.x, b.z, -b.y);
+}
+
+// A frame's screen up and right (the bake's own): the mesh's up made perpendicular to the frame's direction, right `up × f`.
+fn oct_basis(f: vec3<f32>) -> mat2x3<f32> {
+    let up = normalize(vec3<f32>(0.0, 1.0, 0.0) - f * f.y);
+    return mat2x3<f32>(cross(up, f), up);
+}
+
+@if(IMPOSTOR)
+@vertex
+fn vertex(v: Vertex) -> Varyings {
+    var out: Varyings;
+    out.green = 1.0;
+    out.tint = vec3<f32>(1.0);
+    let centre = v.normal;
+    let radius = length(v.position - v.normal) / max(length(v.uv), 1.0e-6);
+    let frames = v.stretch.w;
+    let s = v.foot_scale.w;
+    let across = vec3<f32>(v.stretch.x, 1.0, v.stretch.x) * s;
+    // The eye in the mesh's own unstretched frame, or the way to it for an orthographic view (a cascade: the sun's).
+    let ortho = view.clip_from_view[3][3] > 0.5;
+    var eye = vec4<f32>(0.0);
+    var vdir: vec3<f32>;
+    if ortho {
+        let back = unturned(v.turn, unturned(placement.facing, view.world_from_view[2].xyz)) / across;
+        vdir = normalize(back);
+        eye = vec4<f32>(vdir, 0.0);
+    } else {
+        let e = unturned(v.turn, unturned(placement.facing, view.world_position.xyz - placement.origin.xyz)
+            - v.foot_scale.xyz) / across;
+        eye = vec4<f32>(e, 1.0);
+        vdir = normalize(e - centre);
+    }
+    // The quad round the sphere, facing the view (a near eye sees the sphere a little wider than its radius).
+    var reference = vec3<f32>(0.0, 1.0, 0.0);
+    if abs(vdir.y) > 0.999 {
+        reference = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    let up_b = normalize(reference - vdir * dot(reference, vdir));
+    let right_b = cross(up_b, vdir);
+    var widen = 1.05;
+    if !ortho {
+        let dist = length(eye.xyz - centre);
+        widen = widen * dist / sqrt(max(dist * dist - radius * radius, 0.25 * dist * dist));
+    }
+    let corner = centre + (right_b * v.uv.x + up_b * v.uv.y) * radius * widen;
+    let local = turned(v.turn, corner * across) + v.foot_scale.xyz;
+    let world = placement.origin.xyz + turned(placement.facing, local);
+    out.world_position = vec4<f32>(world, 1.0);
+    out.clip = view.clip_from_world * out.world_position;
+    out.world_normal = turned(placement.facing, turned(v.turn, vdir));
+    out.uv = v.uv;
+    out.world_tangent = vec4<f32>(0.0);
+    // The three frames round the view's direction (the bake's z-up frame; under the horizon the horizon's).
+    var b = vec3<f32>(vdir.x, -vdir.z, max(vdir.y, 0.0));
+    b = b / max(abs(b.x) + abs(b.y) + b.z, 1.0e-6);
+    let g = clamp((vec2<f32>(b.x + b.y, b.x - b.y) * 0.5 + 0.5) * frames - 0.5, vec2<f32>(0.0), vec2<f32>(frames - 1.0));
+    let base = min(floor(g), vec2<f32>(frames - 2.0));
+    let f = g - base;
+    var second = base + vec2<f32>(1.0, 0.0);
+    var w = vec3<f32>(1.0 - f.x, f.x - f.y, f.y);
+    if f.y > f.x {
+        second = base + vec2<f32>(0.0, 1.0);
+        w = vec3<f32>(1.0 - f.y, f.y - f.x, f.x);
+    }
+    let third = base + vec2<f32>(1.0, 1.0);
+    out.oct_local = corner;
+    out.oct_eye = eye;
+    out.oct_frames_a = vec4<f32>(base, second);
+    out.oct_frames_b = vec4<f32>(third, w.x, w.y);
+    out.oct_sphere = vec4<f32>(centre, radius);
+    out.oct_turn = v.turn;
+    out.oct_size = vec4<f32>(v.stretch.x * s, s, frames, 0.0);
+    out.oct_foot = v.foot_scale.xyz;
+    @if(MOTION)
+    {
+        let previous = placement.prev_origin.xyz + turned(placement.prev_facing, local);
+        let p = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(previous, 1.0);
+        out.previous_clip = vec3<f32>(p.x, p.y, p.w);
+    }
+    @if(!MOTION)
+    {
+        out.previous_clip = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    return out;
+}
+
+// One frame's reading along the view's ray: its texel's place in the atlas (xy) after one step of parallax, and the surface's
+// point in the mesh's frame where the ray meets that frame's plane stood off by the texel's depth.
+@if(IMPOSTOR)
+struct OctTap {
+    uv: vec2<f32>,
+    point: vec3<f32>,
+}
+
+@if(IMPOSTOR)
+fn oct_place(o: vec3<f32>, r: vec3<f32>, f: vec3<f32>, centre: vec3<f32>, radius: f32, ij: vec2<f32>, frames: f32,
+             off: f32) -> OctTap {
+    let plane = centre + f * off;
+    let t = dot(plane - o, f) / min(dot(r, f), -1.0e-4);
+    let q = o + r * t;
+    let basis = oct_basis(f);
+    let d = q - centre;
+    let x = clamp(dot(d, basis[0]) / radius, -0.995, 0.995);
+    let y = clamp(dot(d, basis[1]) / radius, -0.995, 0.995);
+    return OctTap((ij + vec2<f32>(0.5 + 0.5 * x, 0.5 - 0.5 * y)) / frames, q);
+}
+
+@if(IMPOSTOR)
+struct OctSurface {
+    albedo: vec3<f32>,
+    cover: f32,
+    normal: vec3<f32>,
+    // The surface's point in the mesh's own unstretched frame (the strongest frame's).
+    point: vec3<f32>,
+}
+
+@if(IMPOSTOR)
+fn oct_surface(in: Varyings) -> OctSurface {
+    let centre = in.oct_sphere.xyz;
+    let radius = in.oct_sphere.w;
+    let frames = in.oct_size.z;
+    // The view's ray through this point of the quad, in the mesh's frame (toward the tree).
+    var o = in.oct_eye.xyz;
+    var r = normalize(in.oct_local - o);
+    if in.oct_eye.w < 0.5 {
+        r = -in.oct_eye.xyz;
+        o = in.oct_local - r * (4.0 * radius);
+    }
+    var ijs = array<vec2<f32>, 3>(in.oct_frames_a.xy, in.oct_frames_a.zw, in.oct_frames_b.xy);
+    let ws = vec3<f32>(in.oct_frames_b.z, in.oct_frames_b.w, 1.0 - in.oct_frames_b.z - in.oct_frames_b.w);
+    var cover = 0.0;
+    var albedo = vec3<f32>(0.0);
+    var normal = vec3<f32>(0.0);
+    var best = -1.0;
+    var point = centre;
+    for (var k = 0; k < 3; k++) {
+        let ij = ijs[k];
+        let f = oct_dir(ij, frames);
+        let flat_tap = oct_place(o, r, f, centre, radius, ij, frames, 0.0);
+        let d0 = textureSampleBias(normal_texture, look_sampler, flat_tap.uv, view.mip_bias).a;
+        let tap = oct_place(o, r, f, centre, radius, ij, frames, (d0 * 2.0 - 1.0) * radius);
+        let a = textureSampleBias(base_texture, look_sampler, tap.uv, view.mip_bias);
+        let n = textureSampleBias(normal_texture, look_sampler, tap.uv, view.mip_bias);
+        let wa = ws[k] * a.a;
+        cover += wa;
+        albedo += wa * a.rgb;
+        normal += wa * (n.xyz * 2.0 - 1.0);
+        if wa > best {
+            best = wa;
+            point = tap.point;
+        }
+    }
+    var out: OctSurface;
+    out.cover = cover;
+    out.albedo = albedo / max(cover, 1.0e-4);
+    out.normal = normal / max(length(normal), 1.0e-4);
+    out.point = point;
+    return out;
+}
+
+// A point of the mesh's own unstretched frame in the batch's frame.
+@if(IMPOSTOR)
+fn oct_in_frame(in: Varyings, p: vec3<f32>) -> vec3<f32> {
+    let across = vec3<f32>(in.oct_size.x, in.oct_size.y, in.oct_size.x);
+    return turned(in.oct_turn, p * across) + in.oct_foot;
+}
+
+@if(IMPOSTOR)
+fn oct_depth(world: vec3<f32>) -> f32 {
+    let c = view.clip_from_world * vec4<f32>(world, 1.0);
+    return c.z / c.w;
+}
+
+@if(!IMPOSTOR)
 @vertex
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
@@ -472,6 +680,13 @@ fn vertex(v: Vertex) -> Varyings {
 @if(DEPTH_PASS && MOTION)
 struct DepthOut {
     @location(1) motion_vector: vec2<f32>,
+    @if(IMPOSTOR) @builtin(frag_depth) depth: f32,
+}
+
+// The far picture's depth passes: its cover cut, its surface's own depth.
+@if(DEPTH_PASS && !MOTION && IMPOSTOR)
+struct DepthOnly {
+    @builtin(frag_depth) depth: f32,
 }
 
 // The motion: the engine's own rule (`bevy_pbr`'s prepass): this frame's unjittered clip place less last frame's, in the
@@ -483,7 +698,38 @@ fn motion_of(in: Varyings) -> vec2<f32> {
     return (now.xy / now.w - previous) * vec2<f32>(0.5, -0.5);
 }
 
-@if(DEPTH_PASS && MOTION)
+@if(DEPTH_PASS && MOTION && IMPOSTOR)
+@fragment
+fn fragment(in: Varyings) -> DepthOut {
+    let sfc = oct_surface(in);
+    if sfc.cover < CUTOFF {
+        discard;
+    }
+    let frame_p = oct_in_frame(in, sfc.point);
+    let world = placement.origin.xyz + turned(placement.facing, frame_p);
+    var out: DepthOut;
+    out.depth = oct_depth(world);
+    let previous = placement.prev_origin.xyz + turned(placement.prev_facing, frame_p);
+    let p = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(previous, 1.0);
+    let now = view.unjittered_clip_from_world * vec4<f32>(world, 1.0);
+    out.motion_vector = (now.xy / now.w - p.xy / p.w) * vec2<f32>(0.5, -0.5);
+    return out;
+}
+
+@if(DEPTH_PASS && !MOTION && IMPOSTOR)
+@fragment
+fn fragment(in: Varyings) -> DepthOnly {
+    let sfc = oct_surface(in);
+    if sfc.cover < CUTOFF {
+        discard;
+    }
+    let world = placement.origin.xyz + turned(placement.facing, oct_in_frame(in, sfc.point));
+    var out: DepthOnly;
+    out.depth = oct_depth(world);
+    return out;
+}
+
+@if(DEPTH_PASS && MOTION && !IMPOSTOR)
 @fragment
 fn fragment(in: Varyings) -> DepthOut {
     @if(CUTOUT)
@@ -495,7 +741,7 @@ fn fragment(in: Varyings) -> DepthOut {
     return out;
 }
 
-@if(DEPTH_PASS && !MOTION)
+@if(DEPTH_PASS && !MOTION && !IMPOSTOR)
 @fragment
 fn fragment(in: Varyings) {
     @if(CUTOUT)
@@ -511,9 +757,48 @@ struct GbufferOut {
     @location(1) motion_vector: vec2<f32>,
     @location(2) deferred: vec4<u32>,
     @location(3) deferred_lighting_pass_id: u32,
+    @if(IMPOSTOR) @builtin(frag_depth) depth: f32,
 }
 
-@if(GBUFFER_PASS)
+// ★ THE FAR PICTURE'S SURFACE (IMPOSTOR): the blended frames' base colour and normal (the mesh's frame turned to the view's),
+// a rough dielectric, at the surface's own depth.
+@if(GBUFFER_PASS && IMPOSTOR)
+@fragment
+fn fragment(in: Varyings) -> GbufferOut {
+    let sfc = oct_surface(in);
+    if sfc.cover < CUTOFF {
+        discard;
+    }
+    let frame_p = oct_in_frame(in, sfc.point);
+    let world = placement.origin.xyz + turned(placement.facing, frame_p);
+    let across = vec3<f32>(in.oct_size.x, in.oct_size.y, in.oct_size.x);
+    let n = normalize(turned(placement.facing, turned(in.oct_turn, sfc.normal / across)));
+    var pbr = pbr_input_new();
+    pbr.material.base_color = vec4<f32>(sfc.albedo, 1.0);
+    pbr.material.perceptual_roughness = 0.8;
+    pbr.material.metallic = 0.0;
+    pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
+    pbr.world_normal = n;
+    pbr.N = n;
+    pbr.world_position = vec4<f32>(world, 1.0);
+    pbr.frag_coord = in.clip;
+    pbr.V = normalize(view.world_position.xyz - world);
+    var out: GbufferOut;
+    out.deferred = deferred_gbuffer_from_pbr_input(pbr);
+    out.deferred_lighting_pass_id = pbr.material.deferred_lighting_pass_id;
+    out.depth = oct_depth(world);
+    @if(MOTION)
+    {
+        let previous = placement.prev_origin.xyz + turned(placement.prev_facing, frame_p);
+        let p = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(previous, 1.0);
+        let now = view.unjittered_clip_from_world * vec4<f32>(world, 1.0);
+        out.motion_vector = (now.xy / now.w - p.xy / p.w) * vec2<f32>(0.5, -0.5);
+    }
+    return out;
+}
+
+@if(GBUFFER_PASS && !IMPOSTOR)
 @fragment
 fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     let base = textureSampleBias(base_texture, look_sampler, in.uv, view.mip_bias);

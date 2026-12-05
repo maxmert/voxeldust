@@ -13892,6 +13892,9 @@ OWED:
   B352: a hit only where the ray crosses a drawn surface between two steps (the far river's ochre band cured); far off at a grazing view the
   river mirrors the crowns the picture holds (seen from above, never their sides) — darker and broken against the reflection off; a far
   reflection by the scene's own geometry (a planar or traced one) owed with the water's next step.
+  B359: the far sea BLACK past the mountains in the transmissive phase — the water's pieces past rung 5 draw in the opaque pass
+  (`vd_client_render::WATER_SSR_TOP_RUNG`; their reflection's 400 m reach spans a few pixels at most); WHY the transmissive phase drew
+  nothing there is not known (registered: read it when the reflection's far form is built).
   B355: the RED TRUNKS — 🟩 CURED (B357, 2026-12-04). At the v21 savanna creek walker (a 3.6 m creek under broad-leaved trees) the trunks,
   grey in the picture, reflected dark red. MEASURED at the pixel (`VD_WATER_SSR_PROBE`): the ray read grey bark (`seen`); the former
   `fresnel·(seen − sky)`, added over the fully lit water, subtracted an ESTIMATE of the sky the engine had reflected (along the level
@@ -14102,3 +14105,18 @@ the login's loading screen closing before the planet drew (once, over the sea �
 🟩 THE OWNER'S WINDOW LOOK GIVEN (B177, 2026-11-03: "all good" … "see both now"). THE SUITE AND COVERAGE AT THE BASE FREEZE
 (B177 item 2). ★ FOUND: the "before" servers' store held no climate record, so every short capture drew no clouds' cover and no
 sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or run on a cluster that holds it.
+
+- 🟨 THE PLANTS AT THE PIECE'S COLUMNS (B359, 2026-12-05; `vd_client::ecotone::Field::fine_word`, `MaterialMap::g`, binding 125): the
+  crowns' cover, the bare rock and the crowns' kind at one texel a piece column; THE FLOOR's litter split and colour SHIFTED by its fine
+  litter share (an approximation: a texel pair without a litter cannot gain one; the cover's other kinds and colours stay at the material
+  texels' 3.875 columns — the leafless shrubs' floor bands still show their outline at that step, finer). OWED: the cover words at the
+  columns (a second fine map or finer material texels, priced), the roots' lateral reach (RSIP's 7–18 m, about one cell), the grass word
+  at the columns. A second capture on one live cluster often finds no told sun (`star −90`): the cluster's defect, unread.
+- 🟨 THE FAR TREES' PICTURES (B360, 2026-12-05; `vd_client_render::try_trees::oct_on`, `tree_pass.wesl` IMPOSTOR, `oct_bake.py`): every
+  tree and shrub past its mesh drawn as itself from its own mesh's octahedral bake. OWED: THE FAR BAND past the near ring (every tree
+  over 3 px to 7 km is ~3 million at the glacier — too heavy; its form and price are the owner's word); the jungle's bark bake (its
+  source pngs gone with an old scratch folder: the jungle trunks baked flat grey); the pictures' leaf light (no transmission, no
+  occlusion map: their tone against the meshes' measured as B314 did for the grass); the frames' textures uncompressed (~6 MB a variant at
+  64 texels; BC7 through `vd-surface-import`); the held trees of a lean tile (all within the reach: ~1.4 million at the glacier's near
+  ring, memory); the shrubs' pictures judged on their own; the bake's script into the repo; GPU pass times on this Mac read zero (no
+  timestamps): the cost by the frame alone.

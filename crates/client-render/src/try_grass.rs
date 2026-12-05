@@ -1159,6 +1159,7 @@ pub(crate) fn place_grass(
                 double_sided: true,
                 grass: true,
                 rock: false,
+                impostor: false,
             };
             let r = *state.reach.entry(mesh.id()).or_insert_with(|| {
                 match meshes

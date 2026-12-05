@@ -117,7 +117,8 @@ impl DetailMap {
             + self.material.b.len()
             + self.material.c.len()
             + self.material.d.len()
-            + self.material.e.len())
+            + self.material.e.len()
+            + self.material.g.len())
     }
 }
 

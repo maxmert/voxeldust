@@ -1038,6 +1038,11 @@ pub struct MaterialMap {
     pub e: Vec<[u8; 4]>,
     /// ★ The sixth (the grass design §5): the grass's share of the cover and the open ground's green.
     pub f: Vec<[u8; 4]>,
+    /// ★ THE FINE PLANTS WORD (B359, [`crate::ecotone::Field::fine_word`]): one texel a piece column
+    /// (`crate::detail::OWN_TEXELS²`, the own level's grid) — the crowns' cover of the ground and the bare rock's share at the
+    /// geometry's own resolution, where the material texels' 3.875 columns drew a gully's forest as lobes of a texel's size;
+    /// empty where the piece holds none (the shader reads the material words then).
+    pub g: Vec<[u8; 4]>,
     /// ★ BUILT BEFORE THE CLIMATE RECORD LANDED on a body that carries life (ruling B220): no plants yet; the piece is built
     /// again once the record is here (`crate::chunks::ChunkGeometry::dry`'s wait).
     pub awaits_climate: bool,
@@ -1056,6 +1061,7 @@ impl MaterialMap {
             d: vec![d; n],
             e: vec![e; n],
             f: vec![f; n],
+            g: Vec::new(),
             awaits_climate: false,
         }
     }
@@ -1370,6 +1376,7 @@ pub fn material_map_at(
         d: Vec::with_capacity(around.len()),
         e: Vec::with_capacity(around.len()),
         f: Vec::with_capacity(around.len()),
+        g: Vec::new(),
         // The sea's own test (`ArtifactCache::wind_held`): a head that announces no record has none to wait for, so a piece
         // is never built again for a record that will not come.
         awaits_climate: life && !a.wind_held(),
@@ -1557,6 +1564,42 @@ pub fn material_map_at(
         map.d.push(pd);
         map.e.push(pe);
         map.f.push(pf);
+    }
+    // ★ THE FINE PLANTS WORD (B359): the crowns' cover and the bare rock at each piece column (the own level's grid), from the
+    // canopy plane and the soil law's placed rock — the gullies' forests and the rock's edge at the geometry's resolution.
+    if let Some(f) = ecotone
+        .as_mut()
+        .filter(|_| crate::ecotone::placing() && crate::ecotone::canopy_on())
+    {
+        let scale = f64::from(1u32 << rung);
+        let own = crate::detail::OWN_TEXELS;
+        let first = crate::detail::OWN_FIRST;
+        let chunk = CHUNK_EDGE as i32;
+        let mut g = Vec::with_capacity(own * own);
+        let mut any = false;
+        for b in 0..own as i32 {
+            for a in 0..own as i32 {
+                let (ci, cj) = (x * chunk + a + first, y * chunk + b + first);
+                let at = ((f64::from(ci) + 0.5) * scale, (f64::from(cj) + 0.5) * scale);
+                let nodes: Vec<(f64, u32, f64)> =
+                    vd_terrain::forest::nodes_around(&lattice, face, rung, (ci, cj))
+                        .iter()
+                        .map(|&(n, w)| {
+                            let e = match draws.get(&n) {
+                                Some(NodeDraw::Land { exposure, .. }) => *exposure,
+                                _ => 0.0,
+                            };
+                            (w.to_f64(), n, e)
+                        })
+                        .collect();
+                let word = f.fine_word(face, rung, at, scale, &nodes);
+                any |= word.is_some();
+                g.push(word.unwrap_or([0; 4]));
+            }
+        }
+        if any {
+            map.g = g;
+        }
     }
     map
 }
