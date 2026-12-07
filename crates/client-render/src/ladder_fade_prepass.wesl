@@ -215,8 +215,23 @@ fn fine_plants(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec3<f32> {
     let uv = (corner * FINE_PLANTS_TEXELS + place + 1.5) / (f32(DETAIL_SLOTS_ROW) * FINE_PLANTS_TEXELS);
     let g = textureSampleLevel(material_g, detail_sampler, uv, page, 0.0);
     let held = clamp(g.a, 0.0, 1.0);
-    return vec3<f32>(g.r / max(held, 1.0e-4), g.g / max(held, 1.0e-4), held);
+    var bare = g.g / max(held, 1.0e-4);
+    // ★ THE OUTCROP'S OWN LINE (ruling B363, `vd_client::ecotone::fine_potential_byte`): a column whose code carries the top bit
+    // holds the 16 m law's soil potential about its bare line at the byte's half — the rock drawn inside the line, a narrow
+    // edge (the ground's own crisp shape, never a texel's blurred share).
+    let ft = vec2<i32>(corner * FINE_PLANTS_TEXELS + clamp(floor(place + 1.5), vec2<f32>(0.0),
+                                                           vec2<f32>(FINE_PLANTS_TEXELS - 1.0)));
+    let fl = textureLoad(material_g, ft, i32(page), 0);
+    if fl.a > 0.5 && (u32(round(fl.b * 255.0)) & FINE_LINE_FLAG) != 0u {
+        bare = smoothstep(0.5 - FINE_LINE_EDGE, 0.5 + FINE_LINE_EDGE, bare);
+    }
+    return vec3<f32>(g.r / max(held, 1.0e-4), bare, held);
 }
+
+// The fine plants word's line flag (`vd_client::ecotone::FINE_LINE_FLAG`) and the line's edge in the byte's units either side
+// of its half (±0.12 of the soil potential: a narrow band beside the law's bare line).
+const FINE_LINE_FLAG: u32 = 128u;
+const FINE_LINE_EDGE: f32 = 0.03;
 fn material_words_near(corner: vec2<f32>, place: vec2<f32>, page: u32, h: f32) -> MaterialWords {
     let today = MaterialWords(SOIL_ALBEDO, 0.0, ROCK_ALBEDO, 1.0, 1.0, KIND_ROCK_FACE, KIND_SOIL,
                               KindPair(i32(KIND_ROCK_FACE), i32(KIND_ROCK_FACE), 1.0),

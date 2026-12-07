@@ -143,6 +143,9 @@ fn main() {
             vd_terrain::fine::l1::TILE_NODES,
             vd_terrain::fine::l1::BUFFER_NODES,
         );
+        // (The bench's clock: the generator reads none.)
+        let started = std::time::Instant::now();
+        let clock = || started.elapsed().as_secs_f64();
         for &(f, tx, ty) in &blocks {
             let face = vd_seed::bend::Face::from_index(f).expect("a face");
             let mut tiles = (0.0, 0.0, 0usize, 0usize, 0usize, 0usize);
@@ -157,6 +160,7 @@ fn main() {
                         face,
                         at,
                         tn + 2 * bn,
+                        &clock,
                     ) {
                         tiles = (
                             tiles.0 + a,
@@ -178,6 +182,7 @@ fn main() {
                 face,
                 at,
                 3 * tn + 2 * bn,
+                &clock,
             );
             println!(
                 "BLOCK {f}:{tx}:{ty} nine tiles: domains {:.2} s + rounds {:.2} s = {:.2} s, {} points, fine rounds max {} (sum {}), coarse max {}",

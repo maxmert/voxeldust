@@ -539,8 +539,9 @@ pub struct TexelWords {
     /// rock there by Lekner & Dorf's law and smooths it by the water's gloss (`crate::wet::LEKNER_DORF`).
     pub rock_wet: f64,
     /// ★ THE CANOPY (T2a, the forest design §10): the trees' crowns' cover of the texel's ground — under the canopy law (B297)
-    /// the forest floor's shares ARE the crowns' cover — and the broad-leaf share of it; the ground's shader draws the far
-    /// forest's canopy term from them.
+    /// the law's own crowns' share ([`crate::ecotone::CROWN_COVER`], B360: the floor's litter under them is the herbs' and the
+    /// mosses' too since B325), else the forest floor's shares — and the broad-leaf share of it; the ground's shader draws the
+    /// far forest's canopy term from them.
     pub canopy: f64,
     pub broad: f64,
     /// The crowns' species group, one more than `crate::ecotone::species_group` (nought: none named; the broad-leaf share
@@ -755,7 +756,14 @@ pub fn texel_words_plants(
             }
         }
     }
-    // (The ecotone bench's floor switch: its own forms and floor in place of the nodes'.)
+    // (The ecotone bench's floor switch: its own forms and floor in place of the nodes'.) ★ B360: and the crowns' own cover
+    // and broad-leaf share where the canopy law ran ([`crate::ecotone::CROWN_COVER`]) — the floor under them is no measure of them.
+    let crowns = plants.map(|own| {
+        (
+            own[crate::ecotone::CROWN_COVER],
+            own[crate::ecotone::CROWN_BROAD],
+        )
+    });
     if let Some(own) = plants {
         for (f, o) in forms.iter_mut().zip(&own) {
             *f = o * weight;
@@ -918,11 +926,17 @@ pub fn texel_words_plants(
         rock_wet: rock_wet.clamp(0.0, 1.0),
         // The crowns' cover: the floor the texel draws (out of its soil-mantled ground, as the plants), whatever the wet
         // ground's mosses take of the floor beneath; the broad-leaf litter's share of it.
-        canopy: (floor.iter().sum::<f64>() * to_plants / weight).clamp(0.0, 1.0),
-        broad: {
-            let f: f64 = floor.iter().sum();
-            if f > 1e-12 { floor[0] / f } else { 0.0 }
-        },
+        // (B360: the crowns' own share — the trees stand by the canopy law's water, on the rock too — the far term what they draw.)
+        canopy: crowns
+            .map_or(floor.iter().sum::<f64>() * to_plants / weight, |(c, _)| c)
+            .clamp(0.0, 1.0),
+        broad: crowns.map_or_else(
+            || {
+                let f: f64 = floor.iter().sum();
+                if f > 1e-12 { floor[0] / f } else { 0.0 }
+            },
+            |(_, b)| b,
+        ),
         group: plants.map_or(0, |p| {
             p[crate::ecotone::FOREST_CHANCE]
                 .round()
@@ -2344,5 +2358,37 @@ mod tests {
         assert_eq!(book.held(realm), 1, "a draw used once is not kept");
         book.forget(realm);
         assert_eq!((book.words(realm), book.held(realm)), (None, 0));
+    }
+
+    /// ★ THE CANOPY WORD IS THE CROWNS' OWN COVER (B360): where the canopy law ran, the herbs that take the floor under an open
+    /// canopy (B325) leave the crowns' share whole — without the law's forms, the floor's litter stands for it as before.
+    #[test]
+    fn the_canopy_word_is_the_crowns_cover_under_the_herbs() {
+        let land = NodeDraw::Land {
+            exposure: 0.0,
+            rock: [0.0, 0.5, 0.0, 0.25, 0.25],
+            cover: {
+                let mut c = [0.0; MATERIALS];
+                c[Material::Soil.index()] = 1.0;
+                c
+            },
+            plant: 0.0,
+            form: LifeForm::Grass as u8,
+            soil_m: 1.0,
+            recharge: 0.0,
+            floor: [0.0; 3],
+        };
+        let mut own = [0.0; crate::ecotone::KINDS];
+        own[LifeForm::Grass as usize] = 0.6;
+        own[crate::ecotone::CROWN_COVER] = 0.4;
+        own[crate::ecotone::CROWN_BROAD] = 1.0;
+        let shore = (
+            crate::wet::Beach::default(),
+            crate::wet::SeaTexel::default(),
+        );
+        let w = texel_words_plants(&[(1.0, Some(land))], 0.0, shore, false, Some(own), None);
+        assert_eq!((w.canopy, w.broad), (0.4, 1.0));
+        let w = texel_words_plants(&[(1.0, Some(land))], 0.0, shore, false, None, None);
+        assert_eq!((w.canopy, w.broad), (0.0, 0.0));
     }
 }

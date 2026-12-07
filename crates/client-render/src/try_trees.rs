@@ -82,7 +82,10 @@ fn clear_m() -> f64 {
 /// ★ THE CROWNS' TABLE's size in `vec4`s (T2b–T2f, the forest design §10): a header, then each kind — broad-leaf, needle-leaf
 /// (the term's mean), then the species groups fir, pine, beech, oak (the law's own crowns, [`crown_group`]) — and view zenith
 /// ([`CROWN_ZENITHS`]) four.
-pub(crate) const CROWN_VEC4S: usize = SHRUB_FOLD_BASE + 2 * 5;
+pub(crate) const CROWN_VEC4S: usize = TREE_FOLD_BASE + 2 * 5;
+/// ★ Where the trees' fold begins (B363, the far canopy's tone: `tree_fold.txt` beside the meshes — the trees' pictures' drawn
+/// colour over the ground's term alone, MEASURED in the game as the shrubs' and the grass's; one where none is measured).
+pub(crate) const TREE_FOLD_BASE: usize = SHRUB_FOLD_BASE + 2 * 5;
 /// ★ Where the shrubs' fold begins in the crowns' table (B322's next: `shrub_fold.txt` beside the meshes — the shrubs' meshes'
 /// drawn colour over the ground's shrub term's, MEASURED in the game, by the sun's side (behind the eye, then facing it) and the
 /// view zenith's grid point; one where none is measured).
@@ -125,6 +128,13 @@ fn isolated_share(canopy: f64) -> f64 {
 pub(crate) fn shrub_term_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("VD_SHRUB_TERM_ONLY").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// The bench's `VD_TREE_TERM_ONLY=1` (B363, the far canopy's tone): the trees by the ground's term alone — no tree drawn, the term
+/// whole at every distance — so its tone is measured against the trees' pictures (as the shrubs' B322 and the grass's B314), read once.
+pub(crate) fn tree_term_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_TREE_TERM_ONLY").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// ★ Whether a kind is a shrub (B319): its own band, no pattern's crown.
@@ -219,17 +229,28 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
             w[base + 3] = bevy::prelude::Vec4::new(v[12], v[13], v[14], 0.0);
             held += 1;
         }
-        // ★ THE SHRUBS' FOLD (B322's next): `fold <behind|facing> <zenith> r g b`, one where a reading is missing.
-        for side in 0..2 {
-            for v in 0..CROWN_ZENITHS.len() {
-                w[SHRUB_FOLD_BASE + side * CROWN_ZENITHS.len() + v] =
-                    bevy::prelude::Vec4::new(1.0, 1.0, 1.0, 0.0);
+        // ★ THE SHRUBS' FOLD (B322's next) AND THE TREES' (B363): `fold <behind|facing> <zenith> r g b`, one where a reading is
+        // missing.
+        for base in [SHRUB_FOLD_BASE, TREE_FOLD_BASE] {
+            for side in 0..2 {
+                for v in 0..CROWN_ZENITHS.len() {
+                    w[base + side * CROWN_ZENITHS.len() + v] =
+                        bevy::prelude::Vec4::new(1.0, 1.0, 1.0, 0.0);
+                }
             }
         }
-        for line in std::fs::read_to_string(format!("{dir}/shrub_fold.txt"))
-            .unwrap_or_default()
-            .lines()
-        {
+        for (base, line) in [
+            (SHRUB_FOLD_BASE, "shrub_fold.txt"),
+            (TREE_FOLD_BASE, "tree_fold.txt"),
+        ]
+        .into_iter()
+        .flat_map(|(base, file)| {
+            std::fs::read_to_string(format!("{dir}/{file}"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| (base, l.to_owned()))
+                .collect::<Vec<_>>()
+        }) {
             let f: Vec<&str> = line.split_whitespace().collect();
             if f.len() < 6 || f[0] != "fold" {
                 continue;
@@ -247,7 +268,7 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
                 continue;
             };
             let num = |t: &str| t.parse::<f32>().unwrap_or(1.0);
-            w[SHRUB_FOLD_BASE + side * CROWN_ZENITHS.len() + v] =
+            w[base + side * CROWN_ZENITHS.len() + v] =
                 bevy::prelude::Vec4::new(num(f[3]), num(f[4]), num(f[5]), 1.0);
         }
         // (A library without the shrubs' kind, B322: their rows the broad-leaf mean's — the trees' term never waits on it.)
@@ -269,7 +290,11 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
             // (w: one where the law's own crowns are not read, `VD_CROWN_PATTERN=0`, the term's mean alone; ★ two with the far
             // pictures — no crown spheres, the far ring's very trees' cover for the share the pictures' band drops.)
             let mean_only = std::env::var("VD_CROWN_PATTERN").is_ok_and(|v| v.trim() == "0");
-            let (from, reach) = if oct_on() {
+            let (from, reach) = if tree_term_only() {
+                (0.0, 1.0)
+            } else if oct_far() {
+                (OCT_FAR_FADE_FROM * OCT_FAR_M, OCT_FAR_M)
+            } else if oct_on() {
                 (OCT_FADE_FROM * oct_reach_m(), oct_reach_m())
             } else {
                 (HANDOVER_FROM * reach, reach)
@@ -358,6 +383,11 @@ pub(crate) struct Variant {
     /// ★ ITS FAR PICTURE (2026-12-05, [`oct_parts`]): the index of its octahedral impostor's level in `parts` (after the mesh
     /// levels) and its frames a side; `None` until made or where none was baked.
     pub(crate) oct: Option<(usize, u32)>,
+    /// ★ Its picture's sphere (centre in its mesh's frame, radius) and its two images (the far trees' draws).
+    pub(crate) oct_sphere: Option<[f32; 4]>,
+    pub(crate) oct_look: Option<(Handle<Image>, Handle<Image>)>,
+    /// ★ Its crown's half width (from the stem's axis through the sphere's centre) and half height, from its finest mesh.
+    pub(crate) oct_extent: Option<[f32; 2]>,
 }
 
 /// ★ THE FAR TREES' PICTURES (2026-12-05; the owner on the far view: "even the spheres are not believable at all … we can
@@ -377,33 +407,38 @@ pub(crate) fn oct_on() -> bool {
     })
 }
 
-/// ★ THE FAR PICTURES' REACH (metres; `VD_TREE_OCT_REACH`): the trees drawn as their pictures out to it, thinning by each
-/// tree's own draw from [`OCT_FADE_FROM`] of it; the ground's term the rest. A NAMED INTERIM until the reach by the trees'
-/// pixels is measured (first slice: the crown spheres' 2.5 km).
+/// ★ THE NEAR RING'S PICTURES' REACH (metres): the near tiles draw their trees as pictures (by the CPU's level choice) out to it,
+/// thinning by each tree's own draw from [`OCT_FADE_FROM`] of it — MEASURED at the glacier's south far view (2026-12-05): ~185 000
+/// trees drawn as themselves, the late frames' mean 67 ms against the crown spheres' 79.
 fn oct_reach_m() -> f64 {
-    static R: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
-    *R.get_or_init(|| {
-        std::env::var("VD_TREE_OCT_REACH")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|r: &f64| *r > 0.0)
-            .unwrap_or(OCT_REACH_M)
-    })
+    OCT_NEAR_M
 }
 
-/// ★ The far pictures' reach by default (metres): the near ring's (MEASURED at the glacier's south far view, 2026-12-05: ~185 000
-/// trees drawn as themselves, the frame 67 ms against the crown spheres' 79; every tree over 3 px to 7 km — `VD_TREE_OCT_FAR=1` —
-/// ~3 million drawn of 5.3 million held, the frame ~110 ms and the ground's loading starved); past it the far ring's cover.
-const OCT_REACH_M: f64 = PATTERN_REACH_M;
+/// The near ring's pictures' reach (the shader's `OCT_NEAR_TO`, a test holds them equal).
+const OCT_NEAR_M: f64 = PATTERN_REACH_M;
 
-/// ★ THE FAR TILES' VERY TREES AS PICTURES (`VD_TREE_OCT_FAR=1`, a bench's switch): each far tile keeps its trees standing over
-/// the least pixels past the near ring and draws them as their pictures to the far pictures' reach. Too heavy as built (above).
+/// ★ THE FAR TILES' VERY TREES ON THE GPU (B360, the owner: "beautiful and cheap enough"; `VD_TREE_OCT_FAR=0` off): each far tile's
+/// trees standing over the least pixels past the near ring's band are uploaded ONCE as its variants' picture batches, and the
+/// vertex stage decides each tree every frame — drawn where the near ring's band drops it (the same draw against the same curve:
+/// never both, never neither), thinned into the ground's term from [`OCT_FAR_FADE_FROM`] of [`FAR_REACH_M`], and under three
+/// pixels not at all. MEASURED before (the CPU choosing them each regroup, 7 km): ~3 million drawn of 5.3 million held, ~110 ms.
 fn oct_far() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| oct_on() && std::env::var("VD_TREE_OCT_FAR").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| oct_on() && !std::env::var("VD_TREE_OCT_FAR").is_ok_and(|v| v.trim() == "0"))
 }
 
-/// The far pictures' thinning band's start, a share of their reach.
+/// The far pictures' thinning into the term and the canopy's relief, from this share of their reach (the shader's
+/// `OCT_FAR_FROM`, the ground's `OCT_RELIEF_FROM_M`).
+const OCT_FAR_FADE_FROM: f64 = 0.875;
+
+/// ★ The far pictures' reach (metres; the shader's `OCT_FAR_TO`, the ground's `OCT_RELIEF_TO_M`): past it the canopy's relief in the
+/// ground's term draws the far forest (the 8 m crowns raised toward the eye, lit by their slope, shading the ground) — MEASURED
+/// at the glacier (2026-12-05): every tree over 3 px to 8 km (3.6 million uploaded) starved the ground's building on this Mac (its
+/// card budget reads the card's time from the wall clock). (Since B364 the far ring reaches farther than the pictures: past them a
+/// far tile keeps its raster alone.)
+const OCT_FAR_M: f64 = 8_000.0;
+
+/// The near ring's pictures' thinning band's start, a share of their reach (the shader's `OCT_NEAR_FROM`).
 const OCT_FADE_FROM: f64 = 0.7;
 
 /// The share of the trees still drawn as their pictures at `d` metres (the shader's `dropped` its complement, the crowns'
@@ -605,7 +640,7 @@ fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, 
         s = h;
         frame /= 2;
     }
-    let out_side = (meta.frames * res.min(meta.res)) as u32;
+    let out_side = meta.frames * res.min(meta.res);
     let make = |data: Vec<u8>, format| {
         let mut img = Image::new_uninit(
             bevy::render::render_resource::Extent3d {
@@ -672,9 +707,37 @@ pub(crate) fn oct_parts(
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![c; 4]);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, corners.to_vec());
         mesh.insert_indices(bevy::mesh::Indices::U16(vec![0, 1, 2, 0, 2, 3]));
+        let (albedo_h, nd_h) = (images.add(albedo), images.add(nd));
+        v.oct_sphere = Some([c[0], c[1], c[2], r]);
+        // The crown's extent from the finest mesh's vertices about the sphere's centre (a margin of a twentieth for the bake's
+        // antialiased edge).
+        let (mut rh, mut lo, mut hi) = (0.0f32, f32::INFINITY, f32::NEG_INFINITY);
+        for (m, _) in v
+            .parts
+            .first()
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(bevy::mesh::VertexAttributeValues::Float32x3(p)) = meshes
+                .get(m)
+                .and_then(|m| m.attribute(Mesh::ATTRIBUTE_POSITION))
+            {
+                for q in p {
+                    rh = rh.max((q[0] - c[0]).hypot(q[2] - c[2]));
+                    lo = lo.min(q[1]);
+                    hi = hi.max(q[1]);
+                }
+            }
+        }
+        if rh > 0.0 && hi > lo {
+            let half_h = (hi - c[1]).max(c[1] - lo);
+            v.oct_extent = Some([(rh * 1.05).min(r), (half_h * 1.05).min(r)]);
+        }
+        v.oct_look = Some((albedo_h.clone(), nd_h.clone()));
         let m = materials.add(StandardMaterial {
-            base_color_texture: Some(images.add(albedo)),
-            normal_map_texture: Some(images.add(nd)),
+            base_color_texture: Some(albedo_h),
+            normal_map_texture: Some(nd_h),
             alpha_mode: AlphaMode::Mask(0.5),
             double_sided: true,
             cull_mode: None,
@@ -841,6 +904,7 @@ pub(crate) fn place_trees(
     mut commands: Commands,
     mut batches: Query<&mut crate::tree_pass::TreeBatch>,
     mut uploads: bevy::prelude::ResMut<CrownUploads>,
+    mut far: bevy::prelude::ResMut<crate::far_trees::FarUploads>,
 ) {
     let Some(dir) = trees_dir() else {
         return;
@@ -898,7 +962,7 @@ pub(crate) fn place_trees(
         &mut state,
         &mut commands,
         &mut batches,
-        &mut uploads,
+        (&mut uploads, &mut far),
     );
 }
 
@@ -967,6 +1031,9 @@ pub(crate) fn load(dir: &str, asset_server: &AssetServer, variants: &mut Vec<Var
                 height_m: None,
                 switch: table.get(variant).cloned(),
                 oct: None,
+                oct_sphere: None,
+                oct_look: None,
+                oct_extent: None,
             }),
         }
     }
@@ -1459,14 +1526,83 @@ pub(crate) const CROWN_TABLE_BYTES: u64 = 16 * (4 + CROWN_SLOTS as u64 + 2 + FAR
 /// points as the near tiles' (`forest::trees_in`; the seed shadows' margins cost ~1.3 times its area against a near tile's
 /// ~2.5), kept only as its crowns' raster at `FAR_TEXELS` a side (8 m): each texel the share its trees' crowns cover (their
 /// law discs at the trees' 2 m cells) and their mean top — the canopy's mean reads that local cover past the crowns' pattern,
-/// so the clumps and gaps the very trees make show to `FAR_REACH_M`, where a crown falls under a pixel.
+/// so the clumps and gaps the very trees make show to `FAR_REACH_M`.
+/// ★ B364 (the owner: "Ring to ~18 km"): THE RING REACHES 18 km — where a pixel's short side passes three far texels (the shader's
+/// `FAR_TEXTURE_TEXELS`, ~24 m: the clumps' texture gone by the pixel) at the window's ~934 pixels a radian; past the pictures'
+/// own reach ([`OCT_FAR_M`]) a far tile keeps its raster alone (no pictures, no trees held). The ring's side holds every tile a
+/// reach can want at the trees' 2 m cells (`2·⌈reach / tile⌉ + 1`, a test), so no two wanted tiles share a slot.
 const FAR_TILE_CELLS: i32 = 512;
 pub(crate) const FAR_TEXELS: u32 = 128;
-const FAR_RING: i32 = 16;
+const FAR_RING: i32 = 40;
 pub(crate) const FAR_SLOTS: u32 = (FAR_RING * FAR_RING) as u32;
-const FAR_REACH_M: f64 = 8_000.0;
+const FAR_REACH_M: f64 = 18_000.0;
+/// ★ THE FAR RASTER'S TWO HEIGHT CLASSES, m (B363): the cover of the crowns of trees under each — the knots of the cumulative
+/// cover the term reads at a pixel's distance (the least pixels' height there, `3·d/869.1`: 10 m at 2.9 km, 20 m at 5.8 km).
+pub(crate) const FAR_CLASS_M: [f64; 2] = [10.0, 20.0];
 /// A far tile's mark on its face byte.
 const FAR_FLAG: u8 = 0x80;
+
+/// ★ B360's probe: at nine places of the far tile `(ti, tj)` on `face`, the canopy law's share as the trees read it
+/// (`Field::canopy_at`) and as the ground's texel reads it (`Field::texel`'s crowns, a 32-cell and a 128-cell span), logged.
+fn probe_far_canopy(job: &Job, face: u8, (ti, tj): (i32, i32), cells: i32) {
+    let Some(f) = vd_seed::bend::Face::from_index(face) else {
+        return;
+    };
+    let Some(lattice) = job.body.macro_lattice() else {
+        return;
+    };
+    let Some(mut field) =
+        vd_client::ecotone::Field::new(&job.body, &job.cache, job.realm, &lattice, job.words)
+    else {
+        tracing::info!("B360 probe: no field");
+        return;
+    };
+    let cell0 = f64::from(1u32 << forest::TREE_RUNG);
+    let side = f64::from(cells) * cell0;
+    let mut rows = Vec::new();
+    for b in 1..=3 {
+        for a in 1..=3 {
+            let cu = (f64::from(ti * cells)) * cell0 + side * f64::from(a) / 4.0;
+            let cv = (f64::from(tj * cells)) * cell0 + side * f64::from(b) / 4.0;
+            let nodes: Vec<(f64, u32)> =
+                forest::nodes_around(&lattice, f, 0, (cu.floor() as i32, cv.floor() as i32))
+                    .map(|(n, w)| (w.to_f64(), n))
+                    .to_vec();
+            let soils: Vec<(f64, u32, f64)> = nodes.iter().map(|&(w, n)| (w, n, 1.0)).collect();
+            let point = field.canopy_at(f, (cu, cv), &nodes);
+            let texel = |field: &mut vd_client::ecotone::Field<'_>, span: f64| {
+                field
+                    .texel(f, 0, (cu, cv), span, &soils)
+                    .and_then(|(p, _)| p)
+                    .map(|p| p[vd_client::ecotone::CROWN_COVER])
+            };
+            let near = texel(&mut field, 32.0);
+            let wide = texel(&mut field, 128.0);
+            let open = field
+                .open_at(f, (cu, cv), &nodes)
+                .map(|(c, g, _, _)| (c, g));
+            let forms = field
+                .texel(f, 0, (cu, cv), 32.0, &soils)
+                .and_then(|(p, _)| p)
+                .map(|p| {
+                    let sward: f64 = p[..vd_terrain::substance::LIFE_FORMS].iter().sum();
+                    let litter = p[vd_terrain::substance::LIFE_FORMS]
+                        + p[vd_terrain::substance::LIFE_FORMS + 1];
+                    (sward, litter)
+                });
+            let bare = field.placed(f, 0, (cu, cv), 32.0, &soils);
+            rows.push(format!(
+                "c {point:.2?} crowns {near:.2?}/{wide:.2?} open(c,g) {open:.2?} sward,litter {forms:.2?} bare {bare:.2?}"
+            ));
+        }
+    }
+    tracing::info!(tile = ?(face, ti, tj), rows = ?rows, "B360 probe: point / texel 32 / texel 128");
+}
+
+/// A tile's nearest distance from the eye as the frame measured it (a log's reading; negative where none).
+fn job_near_m(distance: &std::collections::BTreeMap<TileId, f64>, tile: TileId) -> f64 {
+    distance.get(&tile).copied().unwrap_or(-1.0)
+}
 
 /// Whether a tile is a far one.
 fn is_far(t: TileId) -> bool {
@@ -1504,6 +1640,10 @@ fn far_raster(
     );
     let mut cover = vec![0.0f32; side * side];
     let mut top = vec![0.0f32; side * side];
+    // ★ THE COVER OF THE SHORTER CROWNS (B363, the far canopy's first slice): each cell's cover by the crowns of trees under
+    // [`FAR_CLASS_M`]'s two heights — the term draws, at each pixel's distance, the cover of the trees under that distance's least
+    // pixels (no impostor draws them), so no ground between the trees' pictures and the term stands bare.
+    let mut short = [vec![0.0f32; side * side], vec![0.0f32; side * side]];
     for t in trees.iter().filter(|t| !t.dead) {
         let d = t.pos.normalize().to_array();
         if vd_seed::bend::face_of(d) != face {
@@ -1531,6 +1671,11 @@ fn far_raster(
                 let k = y as usize * side + x as usize;
                 cover[k] = cover[k].max(c);
                 top[k] = top[k].max(t.height_m as f32);
+                for (class, h) in short.iter_mut().zip(FAR_CLASS_M) {
+                    if t.height_m < h {
+                        class[k] = class[k].max(c);
+                    }
+                }
             }
         }
     }
@@ -1539,29 +1684,36 @@ fn far_raster(
     // Each texel's cover and its crowns' cover-weighted top, then each coarser level's from its four (the cover's mean, the top
     // weighted by cover): the shader reads the level whose texel is the pixel's footprint (from 15 km a texel of 8 m is under a
     // pixel — MEASURED 2026-11-28: read at the finest level alone the ring stood as a speckled square).
-    let mut level: Vec<(f32, f32)> = (0..texels * texels)
+    let mut level: Vec<(f32, f32, [f32; 2])> = (0..texels * texels)
         .map(|k| {
             let (fx, fy) = (k % texels, k / texels);
-            let (mut c, mut h) = (0.0f32, 0.0f32);
+            let (mut c, mut h, mut sh) = (0.0f32, 0.0f32, [0.0f32; 2]);
             for y in fy * per..(fy + 1) * per {
                 for x in fx * per..(fx + 1) * per {
                     c += cover[y * side + x];
                     h += top[y * side + x] * cover[y * side + x];
+                    for (o, class) in sh.iter_mut().zip(&short) {
+                        *o += class[y * side + x];
+                    }
                 }
             }
-            (c / (per * per) as f32, h / (per * per) as f32)
+            let n = (per * per) as f32;
+            (c / n, h / n, sh.map(|v| v / n))
         })
         .collect();
     let mut out = Vec::with_capacity(texels * texels * 4 / 3 + 1);
     let mut n = texels;
     loop {
-        out.extend(level.iter().map(|&(share, weighted)| {
+        let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.extend(level.iter().map(|&(share, weighted, sh)| {
             let mean_top = if share > 0.0 { weighted / share } else { 0.0 };
+            // (The crowns' cover, their cover-weighted top, and the cover of the crowns under each of [`FAR_CLASS_M`]'s heights,
+            // the taller class's in blue and the shorter's in alpha.)
             [
-                (share.clamp(0.0, 1.0) * 255.0).round() as u8,
+                byte(share),
                 ((f64::from(mean_top) / CROWN_TOP_M).clamp(0.0, 1.0) * 255.0).round() as u8,
-                0,
-                255,
+                byte(sh[1]),
+                byte(sh[0]),
             ]
         }));
         if n == 1 {
@@ -1577,10 +1729,14 @@ fn far_raster(
                     (y + 1) * n + x,
                     (y + 1) * n + x + 1,
                 ];
-                let (c, h) = four
-                    .iter()
-                    .fold((0.0, 0.0), |(c, h), &i| (c + level[i].0, h + level[i].1));
-                (c / 4.0, h / 4.0)
+                let (c, h, sh) = four.iter().fold((0.0, 0.0, [0.0f32; 2]), |(c, h, sh), &i| {
+                    (
+                        c + level[i].0,
+                        h + level[i].1,
+                        [sh[0] + level[i].2[0], sh[1] + level[i].2[1]],
+                    )
+                });
+                (c / 4.0, h / 4.0, sh.map(|v| v / 4.0))
             })
             .collect();
         n = half;
@@ -2310,16 +2466,17 @@ struct Job {
     sig: u64,
     /// ★ Whether the tile places its shrubs (B321: a near tile within the meshes' reach — the shrubs' crowns are no pattern's).
     shrubs: bool,
-    /// ★ The tile's nearest distance from the eye when asked (metres): a far tile keeps the trees standing over the far pictures'
-    /// least pixels from there.
+    /// ★ The tile's nearest distance from the eye when asked (metres) and the eye then: a far tile keeps each tree the far
+    /// pictures can draw from within [`FAR_EYE_SLACK_M`] of that eye.
     near_m: f64,
+    eye: DVec3,
 }
 
-/// ★ The least distance a far tile's tree is kept for, a share of the near ring's reach (its trees nearer are the near tiles').
-const FAR_FROM_SHARE: f64 = 0.8;
-
-/// ★ A far tile is asked again for its visible trees once the eye stands nearer than this share of its distance when asked.
-const FAR_ASK_AGAIN: f64 = 0.7;
+/// ★ THE FAR TILES' EYE SLACK (metres): a far tile keeps a tree past the near ring's band's start and over the least pixels from
+/// any eye within this of the eye it was asked at, and is asked again once the eye has moved farther (MEASURED at the glacier,
+/// 2026-12-05: kept by the tile's nearest distance, the far tiles within 4 km held 2.0 million trees, most of them the near
+/// ring's or under their pixels — the frame 96 ms against the control's 68).
+const FAR_EYE_SLACK_M: f64 = 500.0;
 
 /// A tile's trees made: the job's generation, the tile, the inputs' fingerprint it was made on, its trees (`None`: an input
 /// not here yet).
@@ -2381,6 +2538,11 @@ fn workers() -> &'static Workers {
                             )
                         });
                         // (A far tile keeps its crowns' raster alone, [`far_raster`].)
+                        // ★ B360's probe (`VD_DEBUG_FAR_CANOPY=1`): a far tile's canopy read both ways at the same places
+                        // with one field — the trees' point read and the ground's texel (near and far spans).
+                        if std::env::var("VD_DEBUG_FAR_CANOPY").is_ok_and(|v| v.trim() == "1") {
+                            probe_far_canopy(&job, face, (ti, tj), side);
+                        }
                         let made = trees.map(|t| {
                             let rasters = vd_seed::bend::Face::from_index(face).map_or_else(
                                 || (Vec::new(), Vec::new()),
@@ -2393,9 +2555,9 @@ fn workers() -> &'static Workers {
                                                 * 255.0)
                                                 .round()
                                                 as u8;
-                                        let mut r = far_raster(&t, (f, ti, tj), &job.body);
-                                        r.iter_mut().for_each(|x| x[2] = law);
-                                        (r, Vec::new())
+                                        // (★ B363: beside the raster, its bytes all the crowns' own.)
+                                        let r = far_raster(&t, (f, ti, tj), &job.body);
+                                        (r, vec![[u16::from(law), 0, 0, 0]])
                                     } else if oct_on() {
                                         // (★ With the far pictures no crown sphere is drawn: no near raster.)
                                         (Vec::new(), Vec::new())
@@ -2414,14 +2576,23 @@ fn workers() -> &'static Workers {
                             // nearest distance, the shrubs none.)
                             let kept = if !far {
                                 t
-                            } else if oct_far() && job.near_m <= oct_reach_m() {
-                                // (A far tile the near ring covers in part draws only its trees past the ring: none nearer
-                                // than most of the ring's reach.)
-                                let from = job.near_m.max(FAR_FROM_SHARE * PATTERN_REACH_M);
+                            } else if oct_far() && job.near_m <= OCT_FAR_M {
+                                // (Each tree by its own distance from the asking eye, with the slack either way: past the near
+                                // ring's band's start, within the far pictures' reach, over the least pixels from nearer.)
+                                let open = vd_seed::bend::Face::from_index(face)
+                                    .map(|f| crowns_seen(&t, (f, ti, tj), &job.body))
+                                    .unwrap_or_default();
                                 t.into_iter()
+                                    .zip(open)
+                                    .filter(|(_, seen)| *seen)
+                                    .map(|(s, _)| s)
                                     .filter(|s| {
+                                        let d = (s.pos - job.eye).length();
                                         !is_shrub(s.species)
-                                            && s.height_m * SHRUB_PX_PER_H_OVER_D / from
+                                            && d + FAR_EYE_SLACK_M >= OCT_FADE_FROM * OCT_NEAR_M
+                                            && d - FAR_EYE_SLACK_M <= OCT_FAR_M
+                                            && s.height_m * SHRUB_PX_PER_H_OVER_D
+                                                / (d - FAR_EYE_SLACK_M).max(1.0)
                                                 >= LEAST_TREE_PX
                                     })
                                     .collect()
@@ -2516,11 +2687,12 @@ struct TileState {
     lean: bool,
     /// ★ The wind at its crowns' tops and the season's step it was read at ([`crown_wind`]; T3).
     wind: Option<(Option<i64>, bevy::math::Vec4)>,
-    /// ★ A far tile's trees' near tiles (the far pictures: a tree is the far tile's only where its near tile is not held).
-    near_ids: Vec<TileId>,
-    /// ★ Its nearest distance from the eye when it was asked (metres): a far tile keeps the trees visible from there, and is
-    /// asked again once the eye comes much nearer.
-    asked_near_m: f64,
+    /// ★ The eye it was asked at: a far tile keeps the trees its pictures can draw from near there, and is asked again once the
+    /// eye has moved [`FAR_EYE_SLACK_M`].
+    asked_eye: DVec3,
+    /// ★ A far tile's chunks in the far store and its trees by variant ([`FarStore`]).
+    far_chunks: Vec<u32>,
+    far_counts: Vec<(usize, u32)>,
 }
 
 /// The trees' tiles of one realm.
@@ -2540,6 +2712,194 @@ pub(crate) struct Tiled {
     far: std::collections::BTreeMap<TileId, u64>,
     /// ★ Each held far tile's very trees' mean cover and the law's mean share over its points ([`far_fold`]).
     far_fold: std::collections::BTreeMap<TileId, (f64, f64)>,
+    /// ★ The far trees on the GPU ([`FarStore`]).
+    far_store: FarStore,
+}
+
+/// ★ THE FAR TREES' STORE ON THE GPU (B360, `crate::far_trees`): the far frame's anchor (the body's frame, the eye when the first
+/// far tile came), the chunks free and the next new one, each variant's trees held and its draw (one batch a variant, drawn by
+/// the cull's count).
+#[derive(Default)]
+pub(crate) struct FarStore {
+    anchor: Option<DVec3>,
+    free: Vec<u32>,
+    next: u32,
+    counts: Vec<u32>,
+    draws: Vec<Option<Entity>>,
+}
+
+impl FarStore {
+    /// A far tile's trees written into new chunks (each its foot from the anchor, its variant's picture's facts): the chunks
+    /// and the trees by variant.
+    fn put(
+        &mut self,
+        trees: &[Spot],
+        anchor: DVec3,
+        variants: &[Variant],
+        uploads: &mut crate::far_trees::FarUploads,
+    ) -> (Vec<u32>, Vec<(usize, u32)>) {
+        let mut words: Vec<u32> = Vec::with_capacity(trees.len() * crate::far_trees::TREE_WORDS);
+        let mut counts: std::collections::BTreeMap<usize, u32> = std::collections::BTreeMap::new();
+        for t in trees {
+            let Some((k, scale, stretch, _)) = variant_of(variants, t) else {
+                continue;
+            };
+            if variants[k].oct.is_none() || k >= crate::far_trees::MAX_VARIANTS {
+                continue;
+            }
+            words.extend(crate::far_trees::tree_words(
+                (t.pos - anchor).as_vec3(),
+                scale,
+                t.turn.as_quat(),
+                (stretch, t.height_m as f32),
+                (k as u16, keep_draw(t.pos)),
+            ));
+            *counts.entry(k).or_default() += 1;
+        }
+        let per = crate::far_trees::CHUNK_TREES as usize * crate::far_trees::TREE_WORDS;
+        let mut chunks = Vec::new();
+        for part in words.chunks(per) {
+            let chunk = self.free.pop().unwrap_or_else(|| {
+                self.next += 1;
+                self.next - 1
+            });
+            if chunk >= crate::far_trees::MAX_CHUNKS {
+                tracing::warn!("the far trees' store is full");
+                break;
+            }
+            // (A chunk's tail past its trees is cleared: a reused chunk's old trees there would draw.)
+            let mut data = part.to_vec();
+            data.resize(per, 0);
+            uploads.writes.push((chunk, data.into()));
+            chunks.push(chunk);
+        }
+        if self.counts.len() < variants.len() {
+            self.counts.resize(variants.len(), 0);
+        }
+        for (&k, &n) in &counts {
+            self.counts[k] += n;
+        }
+        (chunks, counts.into_iter().collect())
+    }
+
+    /// A far tile's chunks given back (cleared on the GPU) and its trees off its variants' counts.
+    fn free(
+        &mut self,
+        chunks: &[u32],
+        counts: &[(usize, u32)],
+        uploads: &mut crate::far_trees::FarUploads,
+    ) {
+        for &c in chunks {
+            uploads.clears.push(c);
+            self.free.push(c);
+        }
+        for &(k, n) in counts {
+            if let Some(c) = self.counts.get_mut(k) {
+                *c = c.saturating_sub(n);
+            }
+        }
+    }
+
+    /// The frame's far state: the far frame against the eye, each variant's list (its start aligned, its room its trees held)
+    /// and its picture's facts, and one draw a variant holding trees (spawned once, its frame placed every frame).
+    fn frame(
+        &mut self,
+        variants: &[Variant],
+        (centre, facing): (DVec3, DQuat),
+        uploads: &mut crate::far_trees::FarUploads,
+        commands: &mut Commands,
+    ) {
+        let Some(anchor) = self.anchor else {
+            return;
+        };
+        let o = centre + facing * anchor;
+        let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
+        uploads.frame = Some((origin, facing.as_quat()));
+        uploads.chunks = self.next;
+        uploads.variants.clear();
+        let mut base = 0u32;
+        if self.draws.len() < variants.len() {
+            self.draws.resize(variants.len(), None);
+        }
+        for (k, v) in variants
+            .iter()
+            .enumerate()
+            .take(crate::far_trees::MAX_VARIANTS)
+        {
+            let cap = self.counts.get(k).copied().unwrap_or(0);
+            let part = v
+                .oct
+                .and_then(|(o, _)| v.parts.get(o).and_then(Option::as_ref)?.first().cloned());
+            uploads.variants.push(crate::far_trees::FarVariant {
+                centre: v.oct_sphere.map_or([0.0; 3], |s| [s[0], s[1], s[2]]),
+                radius: v.oct_sphere.map_or(0.0, |s| s[3]),
+                frames: v.oct.map_or(0.0, |(_, f)| f as f32),
+                base,
+                cap,
+                mesh: part.as_ref().map(|(m, _)| m.id()),
+                extent: v.oct_extent.unwrap_or([0.0; 2]),
+            });
+            base += cap.div_ceil(crate::far_trees::LIST_ALIGN) * crate::far_trees::LIST_ALIGN;
+            // The variant's one draw while it holds trees.
+            match (cap > 0 && !tree_term_only(), self.draws[k], &part) {
+                (true, None, Some((mesh, material))) => {
+                    let look = v.oct_look.clone();
+                    if let Some((albedo, nd)) = look {
+                        let e = commands
+                            .spawn(crate::tree_pass::TreeBatch {
+                                mesh: mesh.clone(),
+                                look: crate::tree_pass::TreeLook {
+                                    base: albedo,
+                                    normal: Some(nd),
+                                    orm: None,
+                                    cutout: true,
+                                    double_sided: true,
+                                    grass: false,
+                                    rock: false,
+                                    impostor: true,
+                                    far: true,
+                                    gpu: Some(k as u32),
+                                },
+                                instances: Vec::new().into(),
+                                origin,
+                                facing: facing.as_quat(),
+                                frame: FAR_GPU_FRAME,
+                                bounds: (Vec3::splat(-1.0e7), Vec3::splat(1.0e7)),
+                                up: Vec3::Y,
+                                wind: bevy::prelude::Vec4::ZERO,
+                                season: bevy::math::Vec2::ZERO,
+                                gust: [bevy::prelude::Vec4::ZERO; 4],
+                                reach_m: 0.0,
+                            })
+                            .id();
+                        self.draws[k] = Some(e);
+                    }
+                    let _ = material;
+                }
+                (false, Some(e), _) => {
+                    commands.entity(e).despawn();
+                    self.draws[k] = None;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The far trees' draws' frame (one far frame for every far tree).
+const FAR_GPU_FRAME: u64 = u64::MAX - 7;
+
+/// ★ The far cull's bands (`crate::far_trees`): the near band's start and end, the far fade's start and end (metres), the
+/// pixels per height over distance and the least pixels.
+pub(crate) fn far_bands() -> (f32, f32, f32, f32, f32, f32) {
+    (
+        (OCT_FADE_FROM * OCT_NEAR_M) as f32,
+        OCT_NEAR_M as f32,
+        (OCT_FAR_FADE_FROM * OCT_FAR_M) as f32,
+        OCT_FAR_M as f32,
+        SHRUB_PX_PER_H_OVER_D as f32,
+        LEAST_TREE_PX as f32,
+    )
 }
 
 /// ★ A TREE'S MESH: its variant as the workers chose it ([`choose`], [`Spot::choice`]) found among the loaded variants by name,
@@ -2651,6 +3011,59 @@ fn handed_over(
     None
 }
 
+/// ★ THE CROWNS SEEN FROM AFAR (B360's far tiles): a tree whose stem stands under a taller crown — the tallest top over its own
+/// 2 m cell more than a tenth over its own — is hidden from every far view (the far band's eye looks down at under ~30°); the
+/// rest are kept. One flag a tree, in order.
+fn crowns_seen(
+    trees: &[Spot],
+    (face, ti, tj): (vd_seed::bend::Face, i32, i32),
+    body: &vd_terrain::BodyDefinition,
+) -> Vec<bool> {
+    let side = FAR_TILE_CELLS as usize;
+    let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
+    let cell_m = tree_cell_m(body);
+    let (u0, v0) = (
+        f64::from(ti * FAR_TILE_CELLS),
+        f64::from(tj * FAR_TILE_CELLS),
+    );
+    let place = |t: &Spot| {
+        let d = t.pos.normalize().to_array();
+        (vd_seed::bend::face_of(d) == face).then(|| {
+            let (a, b) = vd_seed::bend::face_coords(face, d);
+            (
+                (vd_seed::bend::unbend(a) + 1.0) / 2.0 * n_l - u0,
+                (vd_seed::bend::unbend(b) + 1.0) / 2.0 * n_l - v0,
+            )
+        })
+    };
+    let mut top = vec![0.0f32; side * side];
+    for t in trees.iter().filter(|t| !t.dead) {
+        let Some((u, v)) = place(t) else { continue };
+        let r_c = (t.crown_m / 2.0).max(0.5) / cell_m;
+        for y in ((v - r_c).floor() as i64).max(0)..((v + r_c).ceil() as i64).min(side as i64) {
+            for x in ((u - r_c).floor() as i64).max(0)..((u + r_c).ceil() as i64).min(side as i64) {
+                if (x as f64 + 0.5 - u).hypot(y as f64 + 0.5 - v) <= r_c {
+                    let k = y as usize * side + x as usize;
+                    top[k] = top[k].max(t.height_m as f32);
+                }
+            }
+        }
+    }
+    trees
+        .iter()
+        .map(|t| {
+            place(t).is_none_or(|(u, v)| {
+                let (x, y) = (u.floor() as i64, v.floor() as i64);
+                x < 0
+                    || y < 0
+                    || x >= side as i64
+                    || y >= side as i64
+                    || f64::from(top[y as usize * side + x as usize]) <= 1.1 * t.height_m
+            })
+        })
+        .collect()
+}
+
 /// ★ THE SEASON AS THE GRASS READS IT (B315): the record's seasons `n` and the place among their centres (`season_step`'s steps
 /// over [`vd_client::season::SEASON_STEPS`], wrapped into `[0, n)`), as `(place, n)`; `None` before a record or a step.
 pub(crate) fn season_place(
@@ -2700,12 +3113,14 @@ fn tiled_trees(
     state: &mut TreeState,
     commands: &mut Commands,
     batches: &mut Query<&mut crate::tree_pass::TreeBatch>,
-    uploads: &mut CrownUploads,
+    (uploads, far): (&mut CrownUploads, &mut crate::far_trees::FarUploads),
 ) {
     let w = workers();
-    // (Last frame's rasters were extracted at its end.)
+    // (Last frame's rasters and far chunks were extracted at its end.)
     uploads.pending.clear();
     uploads.far_pending.clear();
+    far.writes.clear();
+    far.clears.clear();
     let TreeState {
         variants, tiled, ..
     } = state;
@@ -2808,7 +3223,7 @@ fn tiled_trees(
                 let level0 = &raster.0[..raster.0.len().min((FAR_TEXELS * FAR_TEXELS) as usize)];
                 let n = level0.len().max(1) as f64;
                 let cover = level0.iter().map(|t| f64::from(t[0])).sum::<f64>() / (255.0 * n);
-                let law = level0.first().map_or(0.0, |t| f64::from(t[2]) / 255.0);
+                let law = raster.1.first().map_or(0.0, |t| f64::from(t[0]) / 255.0);
                 tiled.far_fold.insert(tile, (cover, law));
             }
             // ★ (With the far tiles' pictures a far tile's visible trees are drawn as themselves: kept as a tile below.)
@@ -2825,6 +3240,47 @@ fn tiled_trees(
                 continue;
             }
         }
+        if is_far(tile) {
+            // ★ (A far tile's trees into the far store's chunks on the GPU, its trees not kept — the cull chooses them.)
+            let store = &mut tiled.far_store;
+            let anchor = *store.anchor.get_or_insert(eye);
+            let (chunks, counts) = store.put(&trees, anchor, variants, far);
+            let (cover, law) = tiled.far_fold.get(&tile).copied().unwrap_or((-1.0, -1.0));
+            tracing::info!(
+                tile = ?tile,
+                trees = trees.len(),
+                chunks = chunks.len(),
+                near_m = job_near_m(&distance, tile),
+                cover,
+                law,
+                "B360: a far tile's pictures"
+            );
+            let old = tiled.tiles.insert(
+                tile,
+                TileState {
+                    lods: Vec::new(),
+                    trees: Vec::new(),
+                    drawn: Vec::new(),
+                    sig,
+                    anchor,
+                    frame: 0,
+                    grouped_at: Some(eye),
+                    batches: Vec::new(),
+                    raster: None,
+                    top_m: 0.0,
+                    base_m: 0.0,
+                    lean: true,
+                    wind: None,
+                    asked_eye: eye,
+                    far_chunks: chunks,
+                    far_counts: counts,
+                },
+            );
+            if let Some(old) = old {
+                tiled.far_store.free(&old.far_chunks, &old.far_counts, far);
+            }
+            continue;
+        }
         let anchor = trees.first().map_or(DVec3::ZERO, |t| t.pos);
         let top_m = trees
             .iter()
@@ -2837,16 +3293,12 @@ fn tiled_trees(
             .map(|t| t.height_m - 2.0 * opaque_radius_m(t))
             .fold(f64::INFINITY, f64::min)
             .max(0.0);
-        let lean = is_far(tile)
-            || distance
-                .get(&tile)
-                .is_some_and(|&d| d > reach_m() + LEAN_MARGIN_M);
+        let lean = distance
+            .get(&tile)
+            .is_some_and(|&d| d > reach_m() + LEAN_MARGIN_M);
         // ★ (A lean tile keeps its standing-alone trees: drawn as themselves to the pattern's reach, a closed forest's few — B309:
         // keeping every tree to the pattern's reach held 1.96 million at the conifer edge.)
-        let trees = if is_far(tile) {
-            // (A far tile's trees are its visible ones already, the worker's.)
-            trees
-        } else if lean && oct_on() {
+        let trees = if lean && oct_on() {
             // ★ (With the far pictures every tree within their reach is drawn: a lean tile keeps them all.)
             if distance
                 .get(&tile)
@@ -2873,22 +3325,7 @@ fn tiled_trees(
         };
         let drawn = trees.iter().map(|t| variant_of(variants, t)).collect();
         // ★ A far tile's trees each by the near tile holding its place (drawn by the far tile only where no near tile is).
-        let near_ids = if is_far(tile) {
-            trees
-                .iter()
-                .map(|t| {
-                    let (f, i, j, _) = tree_cell(body, t.pos);
-                    (
-                        f.index(),
-                        i.div_euclid(TREE_TILE_CELLS),
-                        j.div_euclid(TREE_TILE_CELLS),
-                    )
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let asked_near_m = near_of.get(&tile).copied().unwrap_or(0.0);
+        let asked_eye = eye;
         let frame = (generation << 48)
             ^ (u64::from(tile.0) << 40)
             ^ ((tile.1 as u32 as u64) << 20)
@@ -2909,8 +3346,9 @@ fn tiled_trees(
                 base_m,
                 lean,
                 wind: None,
-                near_ids,
-                asked_near_m,
+                asked_eye,
+                far_chunks: Vec::new(),
+                far_counts: Vec::new(),
             },
         );
         // The old batches stay until the new ones are made below (no frame without the tile's trees).
@@ -2933,11 +3371,15 @@ fn tiled_trees(
         // (A lean tile the meshes' reach comes near is asked again for its trees; ★ a far tile whose visible trees were chosen
         // from much farther away too.)
         let held = if is_far(tile) {
-            let nearer = oct_far()
-                && tiled.tiles.get(&tile).is_some_and(|t| {
-                    near_of.get(&tile).copied().unwrap_or(0.0) < FAR_ASK_AGAIN * t.asked_near_m
-                });
-            tiled.far.get(&tile).copied().filter(|_| !nearer)
+            let moved = oct_far()
+                && near_of
+                    .get(&tile)
+                    .is_some_and(|&d| d <= OCT_FAR_M + FAR_EYE_SLACK_M)
+                && tiled
+                    .tiles
+                    .get(&tile)
+                    .is_some_and(|t| (t.asked_eye - eye).length() > FAR_EYE_SLACK_M);
+            tiled.far.get(&tile).copied().filter(|_| !moved)
         } else {
             tiled
                 .tiles
@@ -2973,6 +3415,7 @@ fn tiled_trees(
                 tile,
                 sig,
                 near_m: near_of.get(&tile).copied().unwrap_or(0.0),
+                eye,
                 // ★ (With the far pictures the shrubs reach their three pixels: a 4 m shrub's ~1.2 km.)
                 shrubs: !is_far(tile)
                     && distance.get(&tile).is_some_and(|&d| {
@@ -2999,22 +3442,29 @@ fn tiled_trees(
             for e in t.batches {
                 commands.entity(e).despawn();
             }
+            tiled.far_store.free(&t.far_chunks, &t.far_counts, far);
+        }
+    }
+    // ★ The far store's frame, variants and draws this frame (each draw's frame the far frame).
+    tiled
+        .far_store
+        .frame(variants, (centre, facing), far, commands);
+    if let Some((origin, q)) = far.frame {
+        for e in tiled.far_store.draws.iter().flatten() {
+            if let Ok(mut b) = batches.get_mut(*e) {
+                b.origin = origin;
+                b.facing = q;
+            }
         }
     }
     // Regroup a tile made anew, or one whose trees changed their level since the eye's last read of it.
-    let near_wanted: std::collections::BTreeSet<TileId> =
-        keep.iter().filter(|t| !is_far(**t)).copied().collect();
     let Tiled { tiles, reach, .. } = tiled;
     for (id, tile) in tiles.iter_mut() {
-        // ★ (A far tile regroups as the eye moves a fiftieth of its distance.)
-        let regroup = if is_far(*id) {
-            REGROUP_M.max(0.02 * near_of.get(id).copied().unwrap_or(0.0))
-        } else {
-            REGROUP_M
-        };
-        if tile
-            .grouped_at
-            .is_some_and(|at| (at - eye).length() < regroup)
+        // ★ (A far tile's batches stand as made: the vertex stage chooses its trees.)
+        if is_far(*id)
+            || tile
+                .grouped_at
+                .is_some_and(|at| (at - eye).length() < REGROUP_M)
         {
             continue;
         }
@@ -3022,15 +3472,7 @@ fn tiled_trees(
             .trees
             .iter()
             .zip(&tile.drawn)
-            .enumerate()
-            .map(|(i, (t, d))| match d {
-                _ if tile
-                    .near_ids
-                    .get(i)
-                    .is_some_and(|n| near_wanted.contains(n)) =>
-                {
-                    u8::MAX
-                }
+            .map(|(t, d)| match d {
                 Some((k, scale, _, _)) => lod_of(
                     t.pos,
                     eye,
@@ -3094,6 +3536,10 @@ fn tiled_trees(
             }
         }
         for ((_, k, lod, i), instances) in groups {
+            // (The bench's `VD_TREE_TERM_ONLY=1`: no tree drawn near either — the measurement's band lies past the shrubs' meshes.)
+            if tree_term_only() {
+                continue;
+            }
             let Some((mesh, material)) = variants[k].parts[lod]
                 .as_ref()
                 .and_then(|p| p.get(i))
@@ -3117,6 +3563,8 @@ fn tiled_trees(
                 grass: false,
                 rock: false,
                 impostor,
+                far: false,
+                gpu: None,
             };
             // ★ THE FOLIAGE'S INNER COPY ([`inner_scale`]): each tree whose crown the law asks denser draws its leaves or
             // needles a second time inside, turned by the golden angle about its stem, at its inner width. (Not a far picture's:
@@ -3180,6 +3628,7 @@ fn tiled_trees(
                     wind: tile_wind(tile, cache, season),
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::prelude::Vec4::ZERO; 4],
+                    reach_m: 0.0,
                 })
                 .id();
             tile.batches.push(e);
@@ -3241,6 +3690,85 @@ fn tiled_trees(
 mod tests {
     use super::*;
 
+    /// ★ The far pictures' bands are one curve on both sides (B360): the CPU's near band and the vertex stage's choice.
+    #[test]
+    fn the_far_pictures_bands_are_one_curve() {
+        let pass = include_str!("tree_pass.wesl");
+        let read = |name: &str| -> f64 {
+            pass.lines()
+                .find(|l| l.starts_with(&format!("const {name}: ")))
+                .and_then(|l| l.split('=').nth(1))
+                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
+                .unwrap_or(f64::NAN)
+        };
+        let close = |a: f64, b: f64| (a - b).abs() < 1.0e-6;
+        assert!(close(read("OCT_NEAR_FROM"), OCT_FADE_FROM * OCT_NEAR_M));
+        assert!(close(read("OCT_NEAR_TO"), OCT_NEAR_M));
+        assert!(close(read("OCT_FAR_FROM"), OCT_FAR_FADE_FROM * OCT_FAR_M));
+        assert!(close(read("OCT_FAR_TO"), OCT_FAR_M));
+        assert!(close(read("OCT_PX_PER_H_OVER_D"), SHRUB_PX_PER_H_OVER_D));
+        assert!(close(read("OCT_LEAST_PX"), LEAST_TREE_PX));
+        // (The ground's far crowns' shadow starts where the near ring's band does.)
+        let ground = include_str!("ladder_fade.wesl");
+        let read_g = |name: &str| -> f64 {
+            ground
+                .lines()
+                .find(|l| l.starts_with(&format!("const {name}: ")))
+                .and_then(|l| l.split('=').nth(1))
+                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
+                .unwrap_or(f64::NAN)
+        };
+        assert!(close(read_g("OCT_NEAR_FROM_M"), OCT_FADE_FROM * OCT_NEAR_M));
+        assert!(close(read_g("OCT_NEAR_TO_M"), OCT_NEAR_M));
+        assert!(close(
+            read_g("OCT_RELIEF_FROM_M"),
+            OCT_FAR_FADE_FROM * OCT_FAR_M
+        ));
+        assert!(close(read_g("OCT_RELIEF_TO_M"), OCT_FAR_M));
+        // (B363: the term's cover the pictures leave reads the trees' own least pixels and the raster's own height classes.)
+        assert!(close(read_g("OCT_PX_PER_H_OVER_D"), SHRUB_PX_PER_H_OVER_D));
+        assert!(close(read_g("OCT_LEAST_PX"), LEAST_TREE_PX));
+        assert_eq!(FAR_CLASS_M, [10.0, 20.0]);
+        assert!(ground.contains("if h < 10.0 {") && ground.contains("} else if h < 20.0 {"));
+        // The near band whole to its start, nought at its reach.
+        assert_eq!(oct_keep(0.5 * OCT_FADE_FROM * OCT_NEAR_M), 1.0);
+        assert_eq!(oct_keep(OCT_NEAR_M), 0.0);
+    }
+
+    /// ★ THE FAR RING (B364): the ground's ring the same as the trees' (side, slots, the fade at the reach on 2 m cells), and every
+    /// tile a reach can want in a slot of its own.
+    #[test]
+    fn the_far_ring_holds_its_reach() {
+        let ground = include_str!("ladder_fade.wesl");
+        let line = |start: &str| {
+            ground
+                .lines()
+                .find(|l| l.trim_start().starts_with(start))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(
+            line("const FAR_RING_SIDE: "),
+            format!("const FAR_RING_SIDE: i32 = {FAR_RING};")
+        );
+        assert_eq!(
+            line("far_slots: "),
+            format!("    far_slots: array<vec4<i32>, {FAR_SLOTS}>,")
+        );
+        let cell_m = 2.0;
+        assert_eq!(
+            line("const FAR_FADE_CELLS: "),
+            format!(
+                "const FAR_FADE_CELLS: vec2<f32> = vec2<f32>({:.1}, {:.1});",
+                (FAR_REACH_M - 1_000.0) / cell_m,
+                FAR_REACH_M / cell_m
+            )
+        );
+        let reach_tiles = (FAR_REACH_M / cell_m / f64::from(FAR_TILE_CELLS)).ceil() as i32;
+        assert!(2 * reach_tiles + 1 <= FAR_RING);
+        assert!(OCT_FAR_M <= FAR_REACH_M);
+    }
+
     #[test]
     fn the_shrubs_band_is_one_curve() {
         let ground = include_str!("ladder_fade.wesl");
@@ -3263,6 +3791,7 @@ mod tests {
         assert_eq!(read("SHRUB_HANDOVER_FROM"), HANDOVER_FROM);
         assert_eq!(read("CROWN_VEC4S") as usize, CROWN_VEC4S);
         assert_eq!(read("SHRUB_FOLD_BASE") as usize, SHRUB_FOLD_BASE);
+        assert_eq!(read("TREE_FOLD_BASE") as usize, TREE_FOLD_BASE);
         // The shrub kind sits where the canopy word's shrub code names it (the shader reads kind `1 + code`).
         assert_eq!(
             CROWN_KINDS.iter().position(|k| *k == "shrub"),

@@ -2117,6 +2117,12 @@ pub struct Terrain {
     /// The brightest luminous row's luminosity and the EYE's distance to it, metres (the sun disc
     /// is the eye's own, S6).
     pub(crate) sun_star: Option<(f64, f64)>,
+    /// ★ The brightest luminous row last seen (its luminosity and its centre in the render frame): it stands through an
+    /// incomplete picture.
+    pub(crate) last_star: Option<(f64, DVec3)>,
+    /// The frames whose scene lacked the realm it is composed in, and when one was last logged.
+    pub(crate) incomplete_frames: u64,
+    pub(crate) incomplete_logged_s: f64,
     /// ★ THE STAR SYSTEM'S ROW in the render frame (ruling B155): its centre (the origin its star stands at, the almanac's
     /// own) and its facing (its axes do not turn) — with the sky body's placement, the season the clouds stand in.
     pub(crate) system_row: Option<(DVec3, DQuat)>,
@@ -2312,6 +2318,9 @@ impl Terrain {
             cloud_seconds: None,
             cloud_clock_start: None,
             sun_star: None,
+            last_star: None,
+            incomplete_frames: 0,
+            incomplete_logged_s: f64::NEG_INFINITY,
             system_row: None,
             universe_seconds: None,
             sun_disk: None,
@@ -3658,6 +3667,35 @@ pub(crate) fn sync_terrain(
             brightest = Some((lux, draw_center));
         }
     }
+    // ★ THE STAR THROUGH AN INCOMPLETE PICTURE (B360, 2026-12-05: under a heavy frame the scene arrives now and then without the
+    // realm it is composed in or with no row at all, and the star's row with it — the ground lit by the work light, the captures
+    // dark): such a picture says nothing of the star, so the last star stands; a complete picture without one has none.
+    let complete = !centres.is_empty() && snap.origin().is_none_or(|o| centres.contains_key(&o));
+    // (The stamp keeps the frame's OWN star: an instrument says what this picture holds — a capture refuses a picture without it.)
+    let own_star = brightest;
+    if brightest.is_some() {
+        terrain.last_star = brightest;
+    } else if !complete {
+        brightest = terrain.last_star;
+    }
+    // ★ THE INCOMPLETE PICTURE, NAMED (throttled): what the scene held when the realm it is composed in was missing.
+    if !complete || own_star.is_none() {
+        terrain.incomplete_frames += 1;
+        if now_s - terrain.incomplete_logged_s >= 2.0 {
+            terrain.incomplete_logged_s = now_s;
+            let held: Vec<String> = centres.keys().take(12).map(ToString::to_string).collect();
+            tracing::warn!(
+                origin = ?snap.origin(),
+                rows = centres.len(),
+                raw_rows = snap.scene().len(),
+                epoch = snap.realm_view().epoch(),
+                frames = terrain.incomplete_frames,
+                complete,
+                held = ?held,
+                "B360: AN INCOMPLETE PICTURE — the scene lacks the realm it is composed in or its star",
+            );
+        }
+    }
     // 2. THE WANTED SET per realm with a body: the ladder from the LEAD eye to the horizon,
     //    coarsest first, recomputed when that eye has moved. The drawn eye (the stamp's, the
     //    ruler's) is the second point of the pair.
@@ -4080,16 +4118,24 @@ pub(crate) fn sync_terrain(
             ladder.row_seen_s = Some(now_s);
         }
     }
+    // ★ AN INCOMPLETE PICTURE IS NO EVIDENCE (B360, 2026-12-05, MEASURED at the glacier's far view: 155–236 forgets of the home
+    // planet a run, each releasing hundreds of its pieces and the star's row with it — 31 from a scene with NO row at all, the
+    // rest from scenes composed IN the planet's own frame without the planet's row): a scene with no row says nothing of any
+    // realm, and the realm the picture is composed in (the eye's own) is never forgotten for its row's absence — a picture in a
+    // realm's frame that lacks that realm's row is incomplete, not a realm that left.
+    let origin = snap.origin();
     let gone: Vec<RealmId> = terrain
         .ladders
         .iter()
         .filter(|(r, l)| {
-            vd_client::ladder_view::row_lapsed(
-                centres.contains_key(r),
-                l.row_seen_s,
-                now_s,
-                grace_s,
-            )
+            !centres.is_empty()
+                && origin != Some(**r)
+                && vd_client::ladder_view::row_lapsed(
+                    centres.contains_key(r),
+                    l.row_seen_s,
+                    now_s,
+                    grace_s,
+                )
         })
         .map(|(r, _)| *r)
         .collect();
@@ -5464,7 +5510,7 @@ pub(crate) fn sync_terrain(
                 (l.wanted.reach_m, l.wanted.rung_min, l.wanted.rung_max)
             });
             let up = -centre.normalize_or_zero();
-            let star = brightest.and_then(|(_, star)| {
+            let star = own_star.and_then(|(_, star)| {
                 nose.map(|f| {
                     let (elevation, off_nose) = star_angles(star, up, f);
                     DevStarAngles {

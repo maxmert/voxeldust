@@ -6006,3 +6006,116 @@ frames' mean 67 ms against the crown spheres' 79 ms (the control, `VD_TREE_OCT=0
 trees over 3 px kept as tiles) ~3.0 million drawn of 5.3 million held — ~110 ms and the ground's loading starved, and the far tiles'
 trees held but not drawn alone cost the frame ~50 ms: too heavy on this Mac, off by default. THE FAR BAND past 2.5 km keeps the far
 ring's flat cover — the owner's word owed on its form.
+B360's far band (the owner on the far band's question: "I need to have a solution to make it believable, including far view. And it
+should be not flat, with shadows and correct lighting. Maybe there are ways to make it beautiful and cheap enough?"; on the near
+pictures' shots: "far from good"; "Commit and push to perf": `8d71284c`): THE FAR TILES' TREES ON THE GPU (`try_trees::far_batches`,
+`tree_pass.wesl` OCT_FAR: each far tile's visible trees — over 3 px from the near band's start, their stems under no crown a quarter
+taller, `crowns_seen` — uploaded once by variant and reach class, the vertex stage choosing each tree against the near band's same
+curve, a far tree one frame and two reads) — MEASURED to 8 km: 3.6 million uploaded, the ground's building STARVED (its pending
+pieces swinging 0 ↔ 2 500 for 20 min, the detail atlas holding 934 pieces against the control's 3 531): THE CARD BUDGET (F9) reads the
+card's time from the wall clock where the device has no timestamps (this Mac), so any GPU load is charged to the terrain's builder;
+the far pictures cut to 4 km and THE FAR CANOPY'S RELIEF built in the ground's term past 3 km (the view's ray stepped back over the
+far ring's 8 m crowns: the strip raised toward the eye, lit by its slope toward the star) with THE FAR CROWNS' SHADOW on the ground
+past 1.75 km (the star's ray over the same crowns) — as first written they too starved the ground (late frames 93 ms against the
+control's 68); cut to one fetch a step and run only near forest, timed with bench switches (`VD_SURFACE_PARTS_OFF` 67108864 the
+relief, 134217728 the shadow). Captures taken while the ground has not loaded show its coarse rows and are not judged.
+B360's GPU culling (the owner, on the open methods — Ghost of Yōtei's million far items culled on the GPU to ~60 000, octahedral
+impostors, Bruneton & Neyret's far forest: "Let's go with GPU-driven culling. We need to draw all to the horizon"): THE FAR TREES ON
+THE GPU (`vd_client_render::far_trees`, `far_cull.wesl`, `tree_pass.wesl` OCT_GPU) — each far tile's visible trees written ONCE into
+one store of 4 096-tree chunks (eight words a tree: its foot from one far anchor, scale, turn in four signed bytes, stretch and
+height as halves, variant, draw; 4.2 million trees, 128 MiB), freed as the tile leaves; each frame a compute pass reads every tree
+against the main view (the near ring's band, the far fade 7–8 km, three pixels, the frustum) and appends the kept to its variant's
+list, counting its indexed indirect draw; one draw a variant through the list. ★ CORRECTION (the same day): the cull never compiled
+until the evening (its uniform and its entry point both named `cull`, the pipeline cache's "failed to process shader" not searched) —
+every GPU timing and the "carpet" before it drew NO far tree (the carpet was the far crowns' shadow march on the bare slopes); then
+three more faults found running it: the counts' buffer lacked its copy usage (a validation error ended the client), the pyramid's
+shader was not embedded, and THE PYRAMID READ THE DEPTH STRETCHED (the picture renders at the reconstruction's 0.67 into the
+texture's corner — `MainPassResolutionOverride` — while the viewport states the whole: every far tree over two thirds of the
+screen's height culled, a straight horizontal cut). G2 BUILT: THE DEPTH PYRAMID (`far_pyramid.wesl`: the view's depth after the
+prepass reduced to the farthest depth a texel, at the main pass's own size; the next frame's cull projects each tree's sphere with
+that frame's matrices and far frame and drops it where it stood wholly behind) — MEASURED: 3.5 million far trees held, 458 000
+drawn without occlusion, ~300 000 with. AND THE SCENE'S INCOMPLETE PICTURES (the no-sun captures): the terrain no longer forgets the
+realm the picture is composed in, nor anything on an empty scene (the home planet's forgets 72–236 a run → 0), and the star's row
+stands through an incomplete picture. ★ ITS CAUSE (the same evening): THE HOME PLANET'S SHARD TICKED AT 400–650 ms (budget 20 ms)
+from its first second — 94 % of the tick rebuilt fine tiles' river channels as the store read them back (B343's `insert_rivers` on the
+tick); the window's frames lapsed at the gateway and emptied the client's scene. The channels now build on the shard's workers and,
+in any book, at their first read (the client's network thread built them too: slow steps to 629 ms) — the tick 5.6–20 ms after, no
+incomplete picture in a run. THE FAR TREES SEEN WHOLE (the first clean shot, `far_s_oct21`): ~300 000 of 3.5 million drawn, the
+late frames' mean 70 ms; the far slopes read as an open woodland's closed look at a grazing view (a median far tile holds 5 352
+visible trees a km², the 90th centile 35 000 — the law's cover ~0.25 and up) — the control drew the same slopes bare past 2.5 km
+(B309's pattern carried merged crowns only), so the far term past the trees' reach is the next cure (it reads bare: a line at
+8 km). ★ ITS CAUSE MEASURED (the same night): the ground's canopy word (the bench's switch 8388608 painted it) stood at nought on
+every open slope while the far tiles' trees read the law's share 0.26–0.80 at their points — the word was the forest FLOOR's
+litter (`substance::texel_words_plants`: "the floor's shares ARE the crowns' cover"), true until B325 made the herbs' light law the
+default (`litter = c·(1 − herbs)`): an open canopy's floor is herbs, so its word read bare and the far term drew no forest there
+since B325 (the control's gully strips were the dense stands whose floor stays litter). CURED: the texel carries the crowns' own
+cover and broad-leaf share (`ecotone::CROWN_COVER`, `CROWN_BROAD`) and the word reads them (a test pins it). ★ AND THE SECOND
+CAUSE, THE REAL ONE (a probe reading both ways at the same places with one field, `VD_DEBUG_FAR_CANOPY=1`): the texel's crowns read
+0.62–0.78 there (the trees and the shrubs' belt) — the word was nought because the GROUND DRAWS THOSE SLOPES AS BARE ROCK (the soil
+law's placed rock, B256) and the word is the crowns on the soil; the TREES NEVER READ THE BARE SHARE (the rocks do, `bare_cell`) —
+they stood on rock the ground drew bare: scattered on grey near the eye, a closed carpet past 3 km, the far term bare. TRIED: the
+trees on the soil (the law's share times one less the soil law's placed rock) — every node there reads exposure 1.00 and the placed
+rock 0.975–1.0, so the whole forest went (the river cells' few trees left; `far_s_oct25`). KEPT: today's tree law (the canopy
+law's water, on rock too — rock forests root in weathered bedrock, Rempe & Dietrich 2018), and BOTH canopy words (the texel's and
+the column's `fine_word`, which carried the litter too) are now the crowns' own cover, no soil limit — the far term draws what the
+trees draw. ★ B361 (2026-12-06, "Research first" / "Textured far canopy"): THE ROCK FOREST'S LAW researched at source (the trees'
+water in weathered and fractured bedrock against the deficit their roots bridge) and benched with renders BEFORE the far-view work
+goes on — the trees stay on the rock meanwhile; THEN the far canopy textured as the trees' own fold, its tone measured against the
+impostors (the far term today: a flat dark band, jagged edges, a bare gap before it — `far_term_defects.jpg`). ★ THE RESEARCH
+(`docs/investigation/2026-12-06/rock_forest_sources.md`, read at source where marked): the two laws speak of different things —
+the soil law of the MOBILE regolith, the canopy law of the trees' water, which on Earth sits mostly in IMMOBILE weathered rock
+(Rempe & Dietrich 2018: 280 ± 140 mm under 30–75 cm of soil, 4.7× the soil's; Klos 2018: ~1 400 mm in the Sierra's 15 m of
+weathered granite; McCormick 2021: `S_r = S_soil + S_bedrock`). THE LAW: the trees' deep layer the smaller of the climate's need
+and the ground's store below the grasses' roots, `w2 = min(S_R − w1, S_sub)`, `S_sub` the soil below them plus the rock's store
+— today's form the "rock holds all the climate asks" end. Its open input is the weathered zone's thickness (Rempe & Dietrich 2014's
+drainage law closes it for two sedimentary rocks only; the glacial reset needs the ice's cut per point). THE BENCH'S STEP 1 (the
+span before any thickness law): the rock's store bracketed by Earth's readings — 0, 150, 1 000 mm (`VD_BENCH_ROCK_STORE_MM`) —
+beside today's and the soil-only try, at the south view. ★ MEASURED: THE BRACKETS CHANGE NOTHING THERE (`far_s_rock0` byte-near
+today's; the far tiles' trees the same to the decimal). `VD_DEBUG_CANOPY=forest` read why: the forested points run in Walter's
+WET regime (water 493–633 mm, demand 876–911 mm, the water over the grasses' light limit 1.5–2.7×; tree share 0.83–0.92 from the
+light's surplus, the deep share only 0.34–0.39) — the storage law caps the deep layer alone — AND their topsoil is full: the 16 m
+soil law the canopy law reads finds soil there. THE BARE DRAWING IS THE 8 km NODE'S STEP (`substance::node`): a node is whole
+province rock past `E/P₀ = 2` (DiBiase 2012) at Tennessee Valley's `P₀` 77 m/Myr, or past tan 35°, while the 16 m soil law runs
+on the Oregon Coast Range's 268 m/Myr — the two soil laws disagree, not the trees and the rock. The 16 m law's own drawing exists
+as a bench switch (`VD_BENCH_ECOTONE_SOIL=1`) — MEASURED inert under the canopy law (it acts on the older path alone). ★ B362
+(2026-12-07, "16 m soil law decides") BUILT (`vd_client::ecotone::one_soil`, the default; `VD_BENCH_NODE_ROCK=1` the control):
+wherever the 16 m level is held a cell is bare by its own steady-soil law alone (every node's threshold the law's own line, the
+potential at or under nought — no exposure placed); the canopy plane carries each cell's bare share (`P_BARE`) and its crowns and
+shrubs on the soil it leaves, so the trees, the shrubs, both canopy words and the far texels' bare rock (the plane's means past
+the 16 m rungs, B227) read one soil; the node's step only where no fine level is held. RENDERED (`one_soil_sheet.jpg`): the
+forest unchanged (the far tiles' median 5 344 trees against 5 352), the near ridge grey rock → flat brown, the law's isolated bare
+cells pale blotches. ★ B363 ("Keep, cure both"): (1) THE OUTCROPS CURED — under one soil a fine column carries the 16 m law's soil
+potential about its bare line (`ecotone::fine_potential_byte`, the code's top bit `FINE_LINE_FLAG`) and the shader draws the rock
+inside the line with a narrow edge: each bare spot a small crisp rock shape where a pale oval two texels wide stood
+(`soil4_zoom.png`). (2) THE BROWN RIDGE MEASURED, NOT BARE: its texels hold 0.85 plants (sward 0.54, litter 0.30; the 16 m law's
+bare 0.02) under ~0.7 woody crowns, nearly all shrubs (B321's belt; willows on the wet ground) — the brown is the shrubs' flat far
+term (the crown bake's "shrub" kind times B323's fold; no season in it) past their meshes' 3 px: its cure joins B361's textured far
+canopy, for the shrubs as for the trees. ★ THE FAR CANOPY, SLICE 1 (B361's "Textured far canopy" begun): the bare V between the
+pictures and the term was the cover of the trees under their least pixels (3 px: 10 m at 2.9 km, 20 m at 5.8 km) that no picture
+draws and the term drew only past 7 km — each far texel now carries the cover of its crowns under 10 m and 20 m (`FAR_CLASS_M`; the
+law's share moved out of the texture) and the term draws, at each pixel's distance, the share of its crowns under that distance's
+least pixels (`far_dropped_at`) — the V gone (`gap1_pair.jpg`). THE TONE MEASURED (`tree_fold.py`, the trees' pictures over the
+term alone `VD_TREE_TERM_ONLY=1`, the 3–6 km slopes): the pictures 1.59 / 1.49 / 1.04 (R, G, B) the term's, 2.08 / 1.84 / 1.15 at
+their middle rows — before any fold the pictures' own tone against the meshes is measured (the conifer stand, `VD_TREES_REACH=1`).
+★ MEASURED (300 m over the glacier stand's forest, a pose made for it): THE PICTURES ARE THE MESHES' TONE (0.98–1.00); the term
+against the pictures nearer than 1.75 km 0.93–1.13 / 0.99–1.07 / ~1.00 by view zenith (50°–80°, the sun behind) — so the twofold
+gap was not the crowns' tone: THE FAR CROWNS' SHADOW (B360's march) scaled the whole pixel's direct light after the term composed it,
+shading the crowns' sunlit tops as if they stood on the floor. CURED: the march shades the ground alone — the open ground between
+the pictures whole, the floor under the term's crowns only for the pictures' share of them (the term's layer model shades the rest);
+the far view's gap 1.59 / 1.49 → 1.23 / 1.22 (`gap3_pair.jpg`). WHAT REMAINS (1.3–1.4 at 3–5 km): the far pictures cast into no
+cascade, so they stand unshaded by each other where the term's layer shades its crowns — their shade owed (a per-tree sun share from
+the local crowns toward the star in the tree's free word), no fold applied yet. ★ THE MEMORY (found on the way): the shard kept the
+channels of every tile it read back (built eagerly on the worker by the tick's cure) — ~2 000 tiles, its heap 20 GB in a minute,
+the machine's swap to 22 GB and the disk to 1 GB; the shard's channels are now built at their first read as the client's (the shard
+14 GB at most, the session whole). Run controls for captures: `VD_FINE_SOLVES=held`, a memory watchdog (`front_renders/mem_watch.sh`). ★ THE FAR RELIEF MARCH OFF BY DEFAULT (B363; the bench's switch 67108864 turns it on): its band is the pictures' own, past
+it nothing to march, and at the far ring's edge its 8 m crown columns stood as a comb while its trees-only raster drew the shrubs'
+belt bare ochre (`norel3_top.png`). ★ THE STAR'S PATH ON THE SLOPE: the term's layer counts the star's path through the crowns
+against the ground's normal (a slope turned from the star shades its canopy; Schaaf, Li & Strahler 1994), the view's gap by the
+vertical as the pictures draw it (counting both on the slope revealed the floor on every slope facing the eye: the far forest
+red-brown, refused, `slope1_pair.jpg`); at this stand's high sun behind the eye the change is slight (`slope2_pair.jpg`), as forests
+read flat under such a sun. The bench's switch 536870912 restores the vertical. ★ B364 ("Ring to ~18 km") BUILT: the far ring of the law's own trees
+reaches 18 km (`try_trees::FAR_REACH_M`, a 40-tile ring, the shader's fade 17–18 km; a test holds both sides and every wanted tile
+in a slot of its own), the pictures' reach kept at 8 km (`OCT_FAR_M`; past it a far tile keeps its raster alone). MEASURED at the
+glacier's south view: 957 far tiles filled in 6.5 min after the ground (226 in 1.7 min before), no memory stop (swap 3.5 GB); the
+forest at 8–14 km takes the very trees' clumps and gaps (the dormant floor in its clearings), a closed canopy stays even as the law
+draws it (`ring18_pair.jpg`, `ring18_top.png`). OPEN: the capture does not wait for the far tiles (the shot ~at the last tile).

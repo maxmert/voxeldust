@@ -3156,8 +3156,10 @@ fn visible_read(d: &Domain, rows: &Artifact) -> Vec<Gf> {
 /// ★ B357 (C)'s BENCH (never the game's): the 128 m solve's domain and rounds over ANY square of nodes — the coarse start and the
 /// fine rounds of [`solve_l1_inner`] on `side × side` nodes from `(ni0, nj0)` of `face` under the game's rule ([`OutletRule::Deltas`],
 /// no lake's level) — so a block of tiles solved as one domain is timed against its tiles' own domains. Returns the seconds of the
-/// domains and of the rounds, the coarse and the fine rounds, and the fine domain's points.
+/// domains and of the rounds by the caller's clock `now` (seconds; the generator reads no clock), the coarse and the fine rounds,
+/// and the fine domain's points.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn bench_square_rounds(
     body: &BodyDefinition,
     lattice: &MacroLattice,
@@ -3166,6 +3168,7 @@ pub fn bench_square_rounds(
     face: Face,
     (ni0, nj0): (i32, i32),
     side: i32,
+    now: &dyn Fn() -> f64,
 ) -> Option<(f64, f64, usize, usize, usize)> {
     let levels = BTreeMap::new();
     let solving = Waters::new(lattice, artifact, &levels).drowned();
@@ -3178,13 +3181,13 @@ pub fn bench_square_rounds(
         }
         exits_at_bed(d, body, lattice, artifact);
     };
-    let t0 = std::time::Instant::now();
+    let t0 = now();
     let mut coarse = domain_nodes(body, lattice, artifact, COARSE_RUNG, face, (ni0, nj0), side)?;
     prepare(&mut coarse);
     let mut fine = domain_nodes(body, lattice, artifact, L1_RUNG, face, (ni0, nj0), side)?;
     prepare(&mut fine);
-    let t_domains = t0.elapsed().as_secs_f64();
-    let t1 = std::time::Instant::now();
+    let t1 = now();
+    let t_domains = t1 - t0;
     let (mut uc, mut hc) = (coarse.ref_u0.clone(), coarse.base.clone());
     let coarse_rounds = fine_rounds(&coarse, &mut uc, &mut hc);
     let mut u: Vec<Gf> = fine
@@ -3208,7 +3211,7 @@ pub fn bench_square_rounds(
     let fine_rounds_run = fine_rounds(&fine, &mut u, &mut h);
     Some((
         t_domains,
-        t1.elapsed().as_secs_f64(),
+        now() - t1,
         coarse_rounds,
         fine_rounds_run,
         fine.base.len(),

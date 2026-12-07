@@ -75,7 +75,8 @@ pub struct FineBook {
     /// ★ THE LEVEL'S POINTS' RULE (R2, the channel kernel): the body's seed at the level's rung, once a host states it
     /// ([`FineBook::set_points_seed`]) — a held river list resolves its points by it into the tile's channels.
     points: Option<super::points::Level>,
-    /// Whether any tile the book has held came with channels (a book without reads no channel at all).
+    /// Whether any tile the book has held came with channels, or with a river list under the body's rule whose channels its
+    /// first read builds (a book without reads no channel at all).
     carved: bool,
 }
 
@@ -93,8 +94,11 @@ pub struct HeldLevels {
     /// ★ THE TILE'S RIVER LIST (B341 step 2, R1; [`super::river_list`]), held with its finest level: `None` where none came (a far
     /// tile's copies, a record of an older form, a tile with no channel).
     pub rivers: Option<Arc<Vec<super::river_list::ListLink>>>,
-    /// ★ THE TILE'S CHANNELS (R2, [`super::channel`]): its list's sub-spans and their index, the cut every read takes.
-    pub channels: Option<Arc<super::channel::ChannelTile>>,
+    /// ★ THE TILE'S CHANNELS (R2, [`super::channel`]): its list's sub-spans and their index, the cut every read takes — built
+    /// at the FIRST READ of them ([`FineBook::insert_rivers`]: wherever the host reads, never where the tile lands; B360,
+    /// 2026-12-05: built at the landing they held the client's network thread up to 629 ms) unless the host built them already
+    /// ([`FineBook::insert_rivers_built`]); `None` inside where the list carves nothing.
+    pub channels: std::sync::OnceLock<Option<Arc<super::channel::ChannelTile>>>,
 }
 
 /// A held tile's water planes ([`HeldLevels::water`]).
@@ -289,7 +293,7 @@ impl FineBook {
             None => (levels, water),
         };
         let rivers = held.and_then(|h| h.rivers.clone());
-        let channels = held.and_then(|h| h.channels.clone());
+        let channels = held.map(|h| h.channels.clone()).unwrap_or_default();
         self.tiles.insert(
             key,
             Arc::new(HeldLevels {
@@ -306,25 +310,48 @@ impl FineBook {
     /// ★ HOLDS THE TILE'S RIVER LIST (B341 step 2, R1): beside the tile's levels, which must hold its finest (the list rides with
     /// level 0). `false` (and nothing changed) where the tile is not held down to level 0.
     pub fn insert_rivers(&mut self, key: TileKey, links: Vec<super::river_list::ListLink>) -> bool {
-        let (geom, points) = (self.geom, self.points);
+        let carves = self.points.is_some();
         let Some(held) = self.tiles.get_mut(&key).filter(|h| h.lo == 0) else {
             return false;
         };
-        // ★ R2: the channels, where the host stated the body's seed.
-        let channels = points.and_then(|level| {
-            super::channel::ChannelTile::build(
-                &links,
-                &level,
-                key,
-                geom.side(),
-                CHANNEL_RING,
-                f64::from(1u32 << geom.level.rung()),
-            )
-        });
+        // ★ R2: the channels, where the host stated the body's seed — built at their first read ([`Self::channels_at`]).
+        let held = Arc::make_mut(held);
+        held.rivers = Some(Arc::new(links));
+        held.channels = std::sync::OnceLock::new();
+        self.carved |= carves;
+        true
+    }
+
+    /// ★ A HELD TILE'S CHANNELS, built at their first read ([`HeldLevels::channels`]; the same [`channels_of`] whoever reads).
+    fn channels_at(&self, key: TileKey) -> Option<&super::channel::ChannelTile> {
+        let held = self.tiles.get(&key)?;
+        held.channels
+            .get_or_init(|| {
+                held.rivers
+                    .as_deref()
+                    .and_then(|links| channels_of(self.points.as_ref(), self.geom, key, links))
+                    .map(Arc::new)
+            })
+            .as_deref()
+    }
+
+    /// [`Self::insert_rivers`] with the tile's channels already built by [`channels_of`] — where a host builds them off its
+    /// tick (B360, 2026-12-05: MEASURED on the home planet's shard, the channels built on the tick took 94 % of it, 400–650 ms
+    /// a tick against its 20 ms, every tile read back from the store rebuilding them; the window's rows lapsed at the
+    /// gateway and the picture lost its planet and its star).
+    pub fn insert_rivers_built(
+        &mut self,
+        key: TileKey,
+        links: Vec<super::river_list::ListLink>,
+        channels: Option<super::channel::ChannelTile>,
+    ) -> bool {
+        let Some(held) = self.tiles.get_mut(&key).filter(|h| h.lo == 0) else {
+            return false;
+        };
         let held = Arc::make_mut(held);
         held.rivers = Some(Arc::new(links));
         self.carved |= channels.is_some();
-        held.channels = channels.map(Arc::new);
+        held.channels = std::sync::OnceLock::from(channels.map(Arc::new));
         true
     }
 
@@ -381,7 +408,7 @@ impl FineBook {
                     tx: x as i32,
                     ty: y as i32,
                 };
-                if let Some(ch) = self.tiles.get(&key).and_then(|h| h.channels.as_deref()) {
+                if let Some(ch) = self.channels_at(key) {
                     cut = cut.max(ch.cut(q, width, own, &ground));
                 }
             }
@@ -416,7 +443,7 @@ impl FineBook {
                     tx: x as i32,
                     ty: y as i32,
                 };
-                self.tiles.get(&key).and_then(|h| h.channels.as_deref())
+                self.channels_at(key)
             })
             .filter(|ch| ch.reaches(q))
             .collect();
@@ -466,9 +493,7 @@ impl FineBook {
                     tx: x as i32,
                     ty: y as i32,
                 };
-                self.tiles
-                    .get(&key)
-                    .and_then(|h| h.channels.as_deref())
+                self.channels_at(key)
                     .filter(|ch| ch.reaches(q))
                     .map(|ch| (key, ch))
             })
@@ -1212,6 +1237,29 @@ fn blend_wet(w: [i32; 4], tx: Gi, ty: Gi) -> i32 {
     ((sum + (1i64 << (2 * BLEND_BITS - 1))) >> (2 * BLEND_BITS)) as i32
 }
 
+/// ★ THE CHANNELS OF A TILE'S RIVER LIST (R2, [`super::channel::ChannelTile::build`]): the tile `key` of the level `geom` under
+/// the points' rule `points` (the body's seed at the level's rung, [`FineBook::points_level`]); none without the rule or where
+/// the list carves nothing. A function of its inputs alone, so a host builds it where it stands — on a worker, beside the
+/// tile's decode — and hands it to [`FineBook::insert_rivers_built`].
+#[must_use]
+pub fn channels_of(
+    points: Option<&super::points::Level>,
+    geom: LevelGeom,
+    key: TileKey,
+    links: &[super::river_list::ListLink],
+) -> Option<super::channel::ChannelTile> {
+    points.and_then(|level| {
+        super::channel::ChannelTile::build(
+            links,
+            level,
+            key,
+            geom.side(),
+            CHANNEL_RING,
+            f64::from(1u32 << geom.level.rung()),
+        )
+    })
+}
+
 /// The level-`k` sample of a level at `rung` at or before the centre of cell `i` of `cell_rung` along one axis, and the
 /// fraction past it at [`NOISE_BITS`]: the centre in half rung-0 cells less the first sample's, by the samples' spacing
 /// as a shift.
@@ -1494,6 +1542,15 @@ mod tests {
             })
             .collect();
         let middle = TileKey { face, tx: 3, ty: 4 };
+        // ★ B360: the channels a host builds off its tick ([`channels_of`]) are the ones a book's first read builds.
+        let mut built = book.clone();
+        let geom = LevelGeom::of(FineLevel::L1, &body, &lattice).expect("a geometry");
+        let channels = channels_of(book.points_level().as_ref(), geom, middle, &links);
+        assert_eq!(channels_of(None, geom, middle, &links), None);
+        let far = TileKey { face, tx: 9, ty: 9 };
+        assert!(!built.insert_rivers_built(far, links.clone(), channels.clone()));
+        assert!(!book.insert_rivers(far, links.clone()));
+        assert!(built.insert_rivers_built(middle, links.clone(), channels.clone()));
         assert!(book.insert_rivers(middle, links.clone()));
         assert!(plain.insert_rivers(middle, links));
         let read = |b: &FineBook, rung: u8, i: i32, j: i32| match b.z(face, rung, rung, i, j) {
@@ -1510,11 +1567,17 @@ mod tests {
                 .map(|(a, b)| read(&book, rung, first.0 + a, first.1 + b))
                 .collect();
             assert_eq!(
+                built.z_block(face, rung, first, size),
+                Some(alone.clone()),
+                "rung {rung}, built off the book"
+            );
+            assert_eq!(
                 book.z_block(face, rung, first, size),
                 Some(alone),
                 "rung {rung}"
             );
         }
+        assert_eq!(book.channels_at(middle), channels.as_ref());
         // The river's own cells at 8 m columns: some column across the river is cut by most of its 1.5 m peak; 200 m away none.
         let deepest = ((j << 4) - 16..(j << 4) + 32)
             .map(|jj| {

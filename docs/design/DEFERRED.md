@@ -14113,10 +14113,52 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   columns (a second fine map or finer material texels, priced), the roots' lateral reach (RSIP's 7–18 m, about one cell), the grass word
   at the columns. A second capture on one live cluster often finds no told sun (`star −90`): the cluster's defect, unread.
 - 🟨 THE FAR TREES' PICTURES (B360, 2026-12-05; `vd_client_render::try_trees::oct_on`, `tree_pass.wesl` IMPOSTOR, `oct_bake.py`): every
-  tree and shrub past its mesh drawn as itself from its own mesh's octahedral bake. OWED: THE FAR BAND past the near ring (every tree
-  over 3 px to 7 km is ~3 million at the glacier — too heavy; its form and price are the owner's word); the jungle's bark bake (its
+  tree and shrub past its mesh drawn as itself from its own mesh's octahedral bake. THE FAR BAND BUILT ON THE GPU (B360's "GPU-driven
+  culling", `far_trees.rs`, `far_cull.wesl`, `far_pyramid.wesl`): every far tile's trees over their 3 px held in chunked storage
+  (3.5 million at the glacier), a compute cull a frame (bands, pixels, frustum, last frame's depth pyramid at the main pass's own
+  size) into per-variant lists, one indirect draw a variant — ~300 000 drawn (458 000 without the pyramid), the late frames' mean
+  ~70 ms as the control's. DONE (B361–B364): the rock forest by one soil (B362); the bare V before the term cured (the far texels'
+  height classes); the far crowns' shadow on the ground alone (the twofold tone gap 1.59 → 1.23); the relief march off by default
+  (its comb); the star's path on the slope; THE FAR RING TO 18 km (B364: the very trees' clumps and gaps where the pixel resolves
+  them). OWED: the pictures' shade by each other (they cast into no cascade: 1.3–1.4 the term's at 3–5 km), the trees' tone fold
+  (`tree_fold.txt`, measured but not applied), the shrubs' season (always leafed), the capture's wait for the far tiles; the jungle's bark bake (its
   source pngs gone with an old scratch folder: the jungle trunks baked flat grey); the pictures' leaf light (no transmission, no
   occlusion map: their tone against the meshes' measured as B314 did for the grass); the frames' textures uncompressed (~6 MB a variant at
   64 texels; BC7 through `vd-surface-import`); the held trees of a lean tile (all within the reach: ~1.4 million at the glacier's near
   ring, memory); the shrubs' pictures judged on their own; the bake's script into the repo; GPU pass times on this Mac read zero (no
   timestamps): the cost by the frame alone.
+- 🟨 THE LIVE FINE SOLVE'S MEMORY (found 2026-12-07, B363's fold renders): a capture looking over ground the stores do not hold
+  (the glacier stand turned south, 300 m up) had the home planet's shard solve its fine tiles live — at six solve cores its memory
+  reached 44 GB and the client's 22 GB on this 24 GB Mac (swap 22.5 of 23.5 GB, the disk at 1 GB free, a build and a copy failed
+  on "No space left on device"); the cluster stopped by hand. OWED: each solve's memory measured and bounded (the solves' share of
+  the cores by the memory they can hold, F6's average machine), and the client's growth over new ground read (its caches: canopy
+  planes, ranks, run-on planes, the far trees' store). ★ MEASURED AGAIN (the same day, footprints by `top`): on the plain far view
+  the planet's shard grew 2.6 → 22 GB in a minute with three fine solves in flight, none finishing in any session today
+  (`raw_solved=0`: the far view's 41 tiles unsolved at FINE_VERSION 22 since the precompute stopped, B356, and the far lakes' 6 687
+  tiles queued at each start, B116) — a solve that neither ends nor bounds its memory; the client's footprint 13–22 GB beside it.
+  RUN CONTROL for captures of the stored world: `VD_FINE_SOLVES=held` (no live fine solve started; the stored tiles served).
+  ★ THE CAUSE FOUND (the same day, a job log `VD_DEBUG_FINE_JOBS=1` and `vmmap`): no job hung — the shard read back ~2 000
+  finished tiles in minutes and KEPT THEIR RIVER CHANNELS, built eagerly on the worker by B360's tick cure (19.9 GB of heap in 76 149
+  blocks). CURED: the shard decodes the list on the worker and builds a tile's channels at their first read (`FineBook::insert_rivers`,
+  the client's own path) — the shard then held at 14 GB, the session whole. OWED: the 14 GB itself (every tile a view names held whole
+  with its levels and water) and the client's 21–22 GB footprint read by kind.
+- 🟥 THE CARD BUDGET ON A DEVICE WITHOUT TIMESTAMPS (found by B360, 2026-12-05; `vd_client::card_budget`): the card's own time per box is
+  read from the submit-to-map wall clock, which counts the frame's whole queue ahead of it — any added GPU drawing is charged to the
+  terrain's card builder, whose grant then pays for fewer boxes, and the fine ground never completes (the glacier's far view: 934
+  detail slots against 3 531). OWED: the card's time from the device where it can be read, or a budget that knows the queue.
+- 🟩 THE SCENE WITHOUT THE PLANET'S ROW (found by B360, 2026-12-05; the "no told sun" captures, `star −90`): under a heavy client frame
+  (80–110 ms) the scene the gateway composes arrives now and then with no row for the home planet (`the terrain forgets a realm's
+  ladder: no row for it in this frame's scene … rows=0`) — the terrain releases the realm's band wholesale (hundreds of pieces), the
+  star's row goes with it, and the ground asks again for thousands of pieces; seen in the far trees' heavy variants, not in their
+  controls. CURED IN THE CLIENT (the same day): an empty scene is no evidence, the realm the picture is composed in is never forgotten
+  for its row's absence, and the star's row stands through such a picture. ★ THE CAUSE FOUND AND CURED (the same evening): not the
+  client — THE HOME PLANET'S SHARD TICKED AT 400–650 ms against its 20 ms from its first second (before any client), its window
+  frames ~186 ticks (9 s) behind the system's, the gateway's hold lapsed and its deltas emptied the client's scene (~1 000 frames of a
+  run with `raw_rows=0`; the gateway asked the shard again for the planet's artifact 803 times, once per removal). MEASURED (a
+  symbolised `sample`): 94 % of the tick in `FineWork::tick` → `FineBook::insert_rivers` → `ChannelTile::build` — each fine tile read
+  back from the store (34 every 5 s at a still stand, the reasons' churn) rebuilt its river channels ON THE TICK (since B343). CURED:
+  the shard's workers build a tile's channels beside its decode (`fine_source::rivers_of`, `vd_terrain::fine::read::channels_of`,
+  `FineBook::insert_rivers_built`), and a book's own `insert_rivers` keeps them for their FIRST READ (`HeldLevels::channels` a
+  `OnceLock`) — so the client's network thread, which built them as tiles landed (slow steps to 629 ms), no longer does. AFTER: the
+  planet's tick 5.6–20 ms mean, no incomplete picture in a run. OWED: the reasons' churn itself (finished tiles dropped and read
+  back every few seconds at a still stand), the rare 49–136 ms ticks left, and the client's remaining slow core steps (22 a run).

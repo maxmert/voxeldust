@@ -1383,6 +1383,19 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     very fast solve of the world"): B + D ARE THE MOVE'S SPEED (a land tile 1.5×; A a quality change, C a loss on mountains — study §6);
     FINE_VERSION 22 with pairs on the stands, the precompute on the owner's word; then the clouds' cost, B215's order; ★ A VERY FAST
     WORLD SOLVE IS OWED and will be taken up again (D-SOLVE-SPEED).
+    ★ B361 (2026-12-06, "Research first" / "Textured far canopy"): the far trees drawn on the GPU (impostors to 8 km, a compute cull
+    with last frame's depth pyramid); the soil law marks the glacier range's slopes bare rock while the canopy law stands a forest on
+    them (the trees never read the bare share) — THE ROCK FOREST'S LAW RESEARCHED AND BENCHED WITH RENDERS FIRST (the trees stay on
+    the rock meanwhile); THEN THE FAR CANOPY TEXTURED as the trees' own fold, its tone measured against the impostors.
+    ★ B362 (2026-12-07, "16 m soil law decides"): the rock-forest bench changed nothing at the glacier (its trees in Walter's wet
+    regime, their 16 m soil whole); the bare drawing was the 8 km node's step (E/P₀ = 2 at Tennessee's 77 m/Myr) against the 16 m
+    law's Oregon 268 m/Myr — WHEREVER THE 16 m LEVEL IS HELD ITS STEADY-SOIL LAW DRAWS THE BARE ROCK, the node's step only where no
+    fine level exists; ground and trees read one soil; renders.
+    ★ B363 (2026-12-07, "Keep, cure both"): ONE SOIL STAYS THE DEFAULT; the outcrops drawn as the law's own coherent rock (each bare
+    spot a crisp shape by the 16 m law's soil potential, `ecotone::FINE_LINE_FLAG`), the bare soil's look and plant cover read (the
+    brown ridge MEASURED not bare: shrubs over the dormant season's straw floor); renders before and after at the same poses.
+    ★ B364 (2026-12-07, "Ring to ~18 km"): THE FAR RING OF THE LAW'S OWN TREES REACHES 18 km (their 8 m clumps and gaps where the
+    pixel still resolves them), past the pictures' 8 km a far tile's raster alone; renders before and after.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

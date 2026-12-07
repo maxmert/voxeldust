@@ -389,12 +389,93 @@ fn oct_basis(f: vec3<f32>) -> mat2x3<f32> {
     return mat2x3<f32>(cross(up, f), up);
 }
 
-@if(IMPOSTOR)
+// ★ A FAR TILE'S PICTURES (OCT_FAR; `try_trees::oct_far`, the same numbers — a test holds them equal): a tree is drawn where the
+// near ring's band drops it (its own draw at or over the near band's keep: the near tiles draw it under, so never both and never
+// neither), kept into the far band (under its keep there: the ground's term draws the rest) and over three pixels of the
+// reference view.
+const OCT_NEAR_FROM: f32 = 1750.0;
+const OCT_NEAR_TO: f32 = 2500.0;
+const OCT_FAR_FROM: f32 = 7000.0;
+const OCT_FAR_TO: f32 = 8000.0;
+const OCT_PX_PER_H_OVER_D: f32 = 869.1;
+const OCT_LEAST_PX: f32 = 3.0;
+
+@if(OCT_FAR)
+fn oct_far_drawn(d: f32, draw: f32, h: f32) -> bool {
+    let near_keep = 1.0 - smoothstep(OCT_NEAR_FROM, OCT_NEAR_TO, d);
+    let far_keep = 1.0 - smoothstep(OCT_FAR_FROM, OCT_FAR_TO, d);
+    return draw >= near_keep && draw < far_keep && OCT_PX_PER_H_OVER_D * h / max(d, 1.0) >= OCT_LEAST_PX;
+}
+
+// ★ THE FAR TREES ON THE GPU (OCT_GPU, `far_trees.rs`): the trees, the cull's kept list at this variant's offset, the variants.
+@if(OCT_GPU) @group(1) @binding(0) var<storage, read> far_trees: array<vec4<u32>>;
+@if(OCT_GPU) @group(1) @binding(1) var<storage, read> far_list: array<u32>;
+@if(OCT_GPU) @group(1) @binding(2) var<storage, read> far_variants: array<vec4<f32>>;
+
+// ★ A far tree's quad by its crown's own extent (OCT_GPU; MEASURED at the glacier: the sphere's square round a slim conifer is
+// ~70 % discarded pixels): its half width and half height in its mesh's frame, the square's where nought.
+var<private> oct_extent: vec2<f32> = vec2<f32>(0.0);
+
+// The impostor's quad alone (OCT_GPU: no instance buffer; each tree read through the cull's list).
+@if(OCT_GPU)
+struct QuadVertex {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+}
+
+@if(OCT_GPU)
+@vertex
+fn vertex(q: QuadVertex, @builtin(instance_index) k: u32) -> Varyings {
+    let g = far_list[k];
+    let a = far_trees[2u * g];
+    let b = far_trees[2u * g + 1u];
+    let sh = unpack2x16float(b.y);
+    let variant = b.z & 0xffffu;
+    var v: Vertex;
+    v.position = q.position;
+    v.normal = q.normal;
+    v.uv = q.uv;
+    v.foot_scale = vec4<f32>(bitcast<f32>(a.x), bitcast<f32>(a.y), bitcast<f32>(a.z), bitcast<f32>(a.w));
+    v.turn = normalize(unpack4x8snorm(b.x));
+    v.stretch = vec4<f32>(sh.x, 0.0, 0.0, far_variants[3u * variant + 1u].x);
+    oct_extent = far_variants[3u * variant + 2u].xy;
+    v.sway = vec4<f32>((f32((b.z >> 16u) & 0xffu) + 0.5) / 64.0, 0.0, sh.y, 0.0);
+    return impostor_vertex(v);
+}
+
+@if(IMPOSTOR && !OCT_GPU)
 @vertex
 fn vertex(v: Vertex) -> Varyings {
+    return impostor_vertex(v);
+}
+
+@if(IMPOSTOR)
+fn impostor_vertex(v: Vertex) -> Varyings {
     var out: Varyings;
     out.green = 1.0;
     out.tint = vec3<f32>(1.0);
+    @if(OCT_FAR && !OCT_GPU)
+    {
+        let foot_world = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
+        if !oct_far_drawn(length(foot_world - view.world_position.xyz), v.sway.x, v.sway.z) {
+            out.clip = vec4<f32>(0.0);
+            out.world_position = vec4<f32>(0.0);
+            out.world_normal = vec3<f32>(0.0, 1.0, 0.0);
+            out.uv = vec2<f32>(0.0);
+            out.world_tangent = vec4<f32>(0.0);
+            out.previous_clip = vec3<f32>(0.0, 0.0, 1.0);
+            out.oct_local = vec3<f32>(0.0);
+            out.oct_eye = vec4<f32>(0.0);
+            out.oct_frames_a = vec4<f32>(0.0);
+            out.oct_frames_b = vec4<f32>(0.0);
+            out.oct_sphere = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            out.oct_turn = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            out.oct_size = vec4<f32>(1.0);
+            out.oct_foot = vec3<f32>(0.0);
+            return out;
+        }
+    }
     let centre = v.normal;
     let radius = length(v.position - v.normal) / max(length(v.uv), 1.0e-6);
     let frames = v.stretch.w;
@@ -426,7 +507,12 @@ fn vertex(v: Vertex) -> Varyings {
         let dist = length(eye.xyz - centre);
         widen = widen * dist / sqrt(max(dist * dist - radius * radius, 0.25 * dist * dist));
     }
-    let corner = centre + (right_b * v.uv.x + up_b * v.uv.y) * radius * widen;
+    // (A far tree's quad: across its crown's half width; up its half height from the side, its half width from above.)
+    var half = vec2<f32>(radius);
+    if oct_extent.x > 0.0 {
+        half = vec2<f32>(oct_extent.x, mix(oct_extent.y, oct_extent.x, abs(vdir.y)));
+    }
+    let corner = centre + (right_b * v.uv.x * half.x + up_b * v.uv.y * half.y) * widen;
     let local = turned(v.turn, corner * across) + v.foot_scale.xyz;
     let world = placement.origin.xyz + turned(placement.facing, local);
     out.world_position = vec4<f32>(world, 1.0);
@@ -447,6 +533,32 @@ fn vertex(v: Vertex) -> Varyings {
         w = vec3<f32>(1.0 - f.y, f.y - f.x, f.x);
     }
     let third = base + vec2<f32>(1.0, 1.0);
+    @if(OCT_FAR)
+    {
+        // (The nearest frame of the three: a far tree reads it alone.)
+        var nearest = base;
+        if w.y > w.x && w.y >= w.z {
+            nearest = second;
+        } else if w.z > w.x && w.z > w.y {
+            nearest = third;
+        }
+        out.oct_local = corner;
+        out.oct_eye = eye;
+        out.oct_frames_a = vec4<f32>(nearest, nearest);
+        out.oct_frames_b = vec4<f32>(nearest, 1.0, 0.0);
+        out.oct_sphere = vec4<f32>(centre, radius);
+        out.oct_turn = v.turn;
+        out.oct_size = vec4<f32>(v.stretch.x * s, s, frames, 0.0);
+        out.oct_foot = v.foot_scale.xyz;
+        out.previous_clip = vec3<f32>(0.0, 0.0, 1.0);
+        @if(MOTION)
+        {
+            let previous_far = placement.prev_origin.xyz + turned(placement.prev_facing, local);
+            let p_far = prepass_bindings::previous_view_uniforms.unjittered_clip_from_world * vec4<f32>(previous_far, 1.0);
+            out.previous_clip = vec3<f32>(p_far.x, p_far.y, p_far.w);
+        }
+        return out;
+    }
     out.oct_local = corner;
     out.oct_eye = eye;
     out.oct_frames_a = vec4<f32>(base, second);
@@ -509,6 +621,29 @@ fn oct_surface(in: Varyings) -> OctSurface {
     if in.oct_eye.w < 0.5 {
         r = -in.oct_eye.xyz;
         o = in.oct_local - r * (4.0 * radius);
+    }
+    // ★ A FAR TILE'S TREE (OCT_FAR: a few pixels): the one frame nearest the view, read once where the ray meets its plane and the
+    // surface stood off by that texel's depth — the three frames' blend and the parallax step buy nothing a few pixels wide.
+    @if(OCT_FAR)
+    {
+        let ij = in.oct_frames_a.xy;
+        let f = oct_dir(ij, frames);
+        let tap = oct_place(o, r, f, centre, radius, ij, frames, 0.0);
+        // ★ A FRAME NEVER READ UNDER EIGHT TEXELS A SIDE (B360, MEASURED at the glacier: at a frame's last levels its tree is one
+        // texel as wide as its sphere, and the coverage held there made every far tree an opaque square three times its width — a
+        // carpet over the slopes): the level clamped, the tree's own outline kept, its coverage under a pixel the reconstruction's
+        // jitter's to average.
+        let size = vec2<f32>(textureDimensions(base_texture, 0));
+        let foot = max(length(dpdx(tap.uv) * size), length(dpdy(tap.uv) * size));
+        let lod = clamp(log2(max(foot, 1.0e-6)) + view.mip_bias, 0.0, log2(size.x / frames) - 3.0);
+        let a = textureSampleLevel(base_texture, look_sampler, tap.uv, lod);
+        let n = textureSampleLevel(normal_texture, look_sampler, tap.uv, lod);
+        var near_out: OctSurface;
+        near_out.cover = a.a;
+        near_out.albedo = a.rgb;
+        near_out.normal = normalize(n.xyz * 2.0 - 1.0);
+        near_out.point = tap.point + f * ((n.a * 2.0 - 1.0) * radius);
+        return near_out;
     }
     var ijs = array<vec2<f32>, 3>(in.oct_frames_a.xy, in.oct_frames_a.zw, in.oct_frames_b.xy);
     let ws = vec3<f32>(in.oct_frames_b.z, in.oct_frames_b.w, 1.0 - in.oct_frames_b.z - in.oct_frames_b.w);

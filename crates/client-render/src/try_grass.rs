@@ -1160,6 +1160,8 @@ pub(crate) fn place_grass(
                 grass: true,
                 rock: false,
                 impostor: false,
+                far: false,
+                gpu: None,
             };
             let r = *state.reach.entry(mesh.id()).or_insert_with(|| {
                 match meshes
@@ -1202,6 +1204,7 @@ pub(crate) fn place_grass(
                     wind,
                     season: season_now,
                     gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
+                    reach_m: 0.0,
                 })
                 .id();
             tile.batches.push(e);

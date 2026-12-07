@@ -113,6 +113,15 @@ fn advance_on() -> bool {
     *ON.get_or_init(|| !std::env::var("VD_ADVANCE").is_ok_and(|v| v.trim() == "0"))
 }
 
+/// ★ THE LIVE FINE SOLVES' RUN CONTROL (2026-12-07): `VD_FINE_SOLVES=held` starts no fine tile's solve, plain solve or lake round —
+/// the stored tiles are read back and served as ever — a run's control for captures of the stored world, never the product's.
+/// MEASURED (B363's fold renders): the far view's 41 unsolved tiles and the far lakes' 6 687 queued at each start never finished
+/// a solve in a 15-minute session while the planet's shard grew ~3 GB every 15 s (44 GB at most on this 24 GB Mac) — registered.
+fn live_solves_held() -> bool {
+    static HELD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HELD.get_or_init(|| std::env::var("VD_FINE_SOLVES").is_ok_and(|v| v.trim() == "held"))
+}
+
 /// ★ THE ADVANCE'S DOMAIN: a 128 m tile joins it when a node of it stands over the sea, or under it by less than this
 /// depth, metres (the shallow water whose floor the view shows; the deep floor is not drawn, B109).
 pub const AHEAD_SHALLOW_M: i32 = 200;
@@ -170,8 +179,15 @@ enum Answer {
         Vec<(u32, i32)>,
     ),
     /// A finished tile: its record and levels (and whether to store it), and the far rows of its nodes under or beside a lake
-    /// (ruling B116 part 2), folded on the worker so the tick only keeps them.
-    Finished(LKey, Option<(Vec<u8>, WaterLevels)>, bool, Vec<FarNode>),
+    /// (ruling B116 part 2), folded on the worker so the tick only keeps them — and its river list, decoded on the worker too
+    /// ([`rivers_of`]; its channels at their first read).
+    Finished(
+        LKey,
+        Option<(Vec<u8>, WaterLevels)>,
+        bool,
+        Vec<FarNode>,
+        Option<TileRivers>,
+    ),
 }
 
 /// What a worker reads: the body, its lattice, its artifact, and each level's numbers.
@@ -508,7 +524,8 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                     .map(|record| (record, levels))
             });
             let far = far_rows_of(ctx, lk, out.as_ref().map(|(_, l)| l));
-            Answer::Finished(lk, out, true, far)
+            let rivers = out.as_ref().and_then(|(record, _)| rivers_of(record));
+            Answer::Finished(lk, out, true, far, rivers)
         }
         Job::LoadFinished(lk @ (level, _), bytes) => {
             let ts = ctx.geom(level).ts;
@@ -516,7 +533,8 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                 .filter(|(t, _)| *t == ts)
                 .map(|(_, levels)| levels);
             let far = far_rows_of(ctx, lk, levels.as_ref());
-            Answer::Finished(lk, levels.map(|levels| (bytes, levels)), false, far)
+            let rivers = levels.as_ref().and_then(|_| rivers_of(&bytes));
+            Answer::Finished(lk, levels.map(|levels| (bytes, levels)), false, far, rivers)
         }
     }
 }
@@ -547,6 +565,18 @@ pub struct FineMeter {
     pub in_flight: AtomicU64,
 }
 
+/// A finished tile's river list.
+type TileRivers = Vec<vd_terrain::fine::river_list::ListLink>;
+
+/// ★ THE TILE'S RIVER LIST, DECODED ON THE WORKER (B360, 2026-12-05): the list the record carries, for the book to hold — its
+/// channels built only at their first read ([`FineBook::insert_rivers`]). MEASURED: built on the tick at every landing, the
+/// channels took 94 % of the home planet's tick (400–650 ms against 20 ms); then built EAGERLY on the worker (the first cure),
+/// every tile the shard read back kept its channels — ~2 000 tiles' worth, the shard's heap 20 GB in a minute (2026-12-07, 76 149
+/// blocks of ~260 KB), though the shard reads a tile's heights only under a parked child. None where the record holds no list.
+fn rivers_of(record: &[u8]) -> Option<TileRivers> {
+    vd_terrain::fine::tile::decode_river_list(record).filter(|l| !l.is_empty())
+}
+
 /// [`work`], timed into `meter` by the job's kind.
 fn timed_work(ctx: &Ctx, job: Job, meter: &FineMeter) -> Answer {
     let (done, nanos) = match &job {
@@ -557,13 +587,39 @@ fn timed_work(ctx: &Ctx, job: Job, meter: &FineMeter) -> Answer {
         Job::Finish(..) => (&meter.finished_made, Some(&meter.finish_nanos)),
         Job::LoadFinished(..) => (&meter.finished_loaded, None),
     };
+    // (A run's reading, `VD_DEBUG_FINE_JOBS=1`: each job's kind and tile as it starts, its seconds as it ends.)
+    let label = debug_fine_jobs().then(|| job_label(&job));
+    if let Some(l) = &label {
+        tracing::info!(job = %l, "fine job starts");
+    }
     let started = std::time::Instant::now();
     let answer = work(ctx, job);
     if let Some(nanos) = nanos {
         nanos.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
+    if let Some(l) = &label {
+        tracing::info!(job = %l, s = started.elapsed().as_secs_f64(), "fine job ends");
+    }
     done.fetch_add(1, Ordering::Relaxed);
     answer
+}
+
+/// The run's `VD_DEBUG_FINE_JOBS=1` (2026-12-07: which tile's job never ends), read once.
+fn debug_fine_jobs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_DEBUG_FINE_JOBS").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// A job's kind and tile, for the run's reading.
+fn job_label(job: &Job) -> String {
+    match job {
+        Job::Solve(k, ..) => format!("solve {k:?}"),
+        Job::Round(lake, level, t, _) => format!("round lake {lake} level {level} {t:?}"),
+        Job::Plain(t) => format!("plain {t:?}"),
+        Job::LoadRaw(k, ..) => format!("load raw {k:?}"),
+        Job::Finish(k, _) => format!("finish {k:?}"),
+        Job::LoadFinished(k, _) => format!("load finished {k:?}"),
+    }
 }
 
 /// The workers: threads on a channel, or none (the work runs at submission, on the tick's thread — the Tier-A rig's
@@ -1326,7 +1382,7 @@ impl FineWork {
                 }
                 continue;
             }
-            if Self::busy(state) >= threads {
+            if Self::busy(state) >= threads || live_solves_held() {
                 continue;
             }
             if n == 0 && others.is_empty() {
@@ -1373,11 +1429,19 @@ impl FineWork {
             return;
         };
         state.far_started = true;
+        // (A run's control, `VD_FINE_SOLVES=held`: no far lakes' idle work either — the list read back where stored, else none.)
+        let held = live_solves_held();
         if let Some(record) = store.get(&far_lakes_key(self.inputs[0])) {
             state.far_parts = Some(self.far_parts_of(&record));
             tracing::info!(
                 bytes = record.len(),
                 "the far lakes read back from the store (ruling B116)"
+            );
+            return;
+        }
+        if held {
+            tracing::info!(
+                "the far lakes held for the run (VD_FINE_SOLVES=held): no list read back, none begun"
             );
             return;
         }
@@ -1569,7 +1633,7 @@ impl FineTiles for FineWork {
                         },
                     );
                 }
-                Answer::Finished(key, out, store_it, far) => {
+                Answer::Finished(key, out, store_it, far, rivers) => {
                     state.in_flight.remove(&(key, true));
                     // ★ AN ADVANCE TILE NO VIEW READS FINER THAN ITS FAR COPIES (B215 step 2): only its far copies are
                     // kept, held for the views that read them.
@@ -1605,14 +1669,13 @@ impl FineTiles for FineWork {
                                 wrote = true;
                             }
                             Self::far_fold(state, key, far);
-                            // ★ R1: the shard's ground book holds the tile's river list beside its levels (B341 step 2).
-                            let rivers = vd_terrain::fine::tile::decode_river_list(&record)
-                                .filter(|l| !l.is_empty());
+                            // ★ R1: the shard's ground book holds the tile's river list beside its levels (B341 step 2), its
+                            // channels built on the worker (B360).
                             state.finished.insert(key, Arc::new(record));
                             let book = Arc::make_mut(&mut state.books[slot(key.0)]);
                             book.insert_water_from(key.1, 0, levels);
-                            if let Some(rivers) = rivers {
-                                book.insert_rivers(key.1, rivers);
+                            if let Some(links) = rivers {
+                                book.insert_rivers(key.1, links);
                             }
                             state.book_changed.insert(key);
                         }
@@ -1892,6 +1955,9 @@ impl FineTiles for FineWork {
                         store.commit();
                     }
                     state.raw.insert(raw, field);
+                    continue;
+                }
+                if live_solves_held() {
                     continue;
                 }
                 state.in_flight.insert((raw, false));

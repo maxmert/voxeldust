@@ -1260,6 +1260,7 @@ mod canaries;
 mod clouds;
 mod detail;
 mod eye_adaptation;
+mod far_trees;
 pub mod gpu_check;
 mod gpu_clock;
 mod ground_materials;
@@ -1949,6 +1950,8 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             // ★ The clouds' bench (ruling B131, slice C0), under `VD_CLOUDS=1`.
             clouds::CloudsPlugin,
         ))
+        // ★ B360: the far trees on the GPU (their store, their cull, their draws in the trees' pass).
+        .add_plugins(far_trees::FarTreesPlugin)
         .add_systems(Startup, (setup_scene, gpu_check::gpu_recipe_self_check))
         .add_systems(
             Update,
@@ -3864,6 +3867,7 @@ fn run_capture(handles: RenderHandles) -> AppExit {
             render_picture::RenderPicturePlugin,
             clouds::CloudsPlugin,
         ))
+        .add_plugins(far_trees::FarTreesPlugin)
         // ★ THE PACE (2026-09-23, the performance measurements): 60 Hz, so a headless flight
         // paces like a window; under `VD_CLIENT_UNPACED=1` the loop runs as fast as the work
         // allows, and the stamp's frame time is then the frame's own WORK and nothing else.

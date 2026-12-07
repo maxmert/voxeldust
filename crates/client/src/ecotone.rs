@@ -52,6 +52,29 @@ fn debug_on(cell: &OnceLock<bool>, name: &str) -> bool {
     *cell.get_or_init(|| std::env::var(name).is_ok())
 }
 
+/// ★ THE ROCK'S STORE, A BENCH'S BRACKET (ruling B361; `docs/investigation/2026-12-06/rock_forest_sources.md` §4 A, §6 step 1;
+/// `VD_BENCH_ROCK_STORE_MM=<mm>`): the plant-accessible water the weathered rock under a point holds, mm — with it set, the trees'
+/// deep layer is the smaller of the climate's need and what the ground holds below the grasses' roots, `w2 = min(S_R − w1,
+/// S_sub)`, `S_sub` the soil below the grasses' roots plus this store (McCormick et al. 2021's `S_r = S_soil + S_bedrock`). Unset:
+/// today's `w2 = S_R − w1` (the rock holding whatever the climate asks). Earth's readings to bracket it: nought (fresh rock),
+/// ~150 mm (a thin zone: Hahm 2019's Central Belt), 280 ± 140 mm (Rivendell, Rempe & Dietrich 2018), ~1 400 mm (the Southern
+/// Sierra, Klos 2018). A bench's reading only, never the game's.
+fn rock_store_mm() -> Option<f64> {
+    static STORE: OnceLock<Option<f64>> = OnceLock::new();
+    *STORE.get_or_init(|| {
+        std::env::var("VD_BENCH_ROCK_STORE_MM")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    })
+}
+
+/// The ground's store below the grasses' roots at a point of soil store `cap` mm (`None`: today's, unlimited), under the bench's
+/// rock store ([`rock_store_mm`]).
+fn below_grass_mm(cap: Option<f64>, grass_cap: f64) -> Option<f64> {
+    rock_store_mm().map(|rock| (cap.unwrap_or(grass_cap) - grass_cap).max(0.0) + rock)
+}
+
 /// The switch's variable.
 const ECOTONE_ENV: &str = "VD_BENCH_ECOTONE";
 /// The coarsest rung whose texels read the nodes' tables at samples of the fine ground (a texel of 1 km).
@@ -133,6 +156,23 @@ pub fn soil_rock() -> bool {
     *ON.get_or_init(|| !std::env::var("VD_BENCH_SOIL_ROCK").is_ok_and(|v| v.trim() == "0"))
 }
 
+/// ★ ONE SOIL (ruling B362, "16 m soil law decides"): with the soil law's rock ([`soil_rock`]), wherever the 16 m level is held a
+/// cell is bare by that level's own steady-soil law alone (the potential at or under nought, or past the creep's critical slope —
+/// never the 8 km node's exposure placed over it), and the canopy plane's crowns and shrubs stand on the soil it leaves; the node's
+/// step (`vd_terrain::substance::node`: `E/P₀ ≥ 2` at Tennessee Valley's 77 m/Myr, or tan 35°) only where no fine level is held.
+/// MEASURED before it at the glacier's south view: every node there read exposure 1.00, so the drawing placed rock on every cell
+/// while the 16 m law (the Oregon Coast Range's 268 m/Myr) found soil there and the trees stood on it. `VD_BENCH_NODE_ROCK=1`
+/// the control (today's: the node's exposure placed, the crowns on any ground).
+#[must_use]
+pub fn one_soil() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        placing()
+            && soil_rock()
+            && !std::env::var("VD_BENCH_NODE_ROCK").is_ok_and(|v| v.trim() == "1")
+    })
+}
+
 /// ★ WHETHER THE SHADER DRAWS NO ROCK BY THE PIXEL'S OWN SLOPE: exactly while the soil law places the rock ([`placing`] and
 /// [`soil_rock`]) — one setting for the client's texels and the shader's pixels, so the two never draw the slope's rock twice
 /// or not at all.
@@ -154,8 +194,20 @@ pub fn floor_on() -> bool {
 /// A node's life-form shares of its plants (each form's expected green share of the ground).
 pub type Forms = [f64; KINDS];
 /// The shares a texel carries: each life form's living plants, then the forest floor's broad-leaf litter, needle litter and
-/// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`], then [`TRUNK_SPACE`].
-pub const KINDS: usize = LIFE_FORMS + 7;
+/// moss ([`floor_on`]; nought with the floor switch off), then [`FOREST_CHANCE`], then [`TRUNK_SPACE`], [`OPEN_GREEN`],
+/// [`GRASS_SEASONS`], [`CROWN_COVER`] and [`CROWN_BROAD`].
+pub const KINDS: usize = LIFE_FORMS + 9;
+
+/// ★ THE CROWNS' COVER (B360, 2026-12-05) in the canopy mode's slot: the trees' and shrubs' crowns' share of the texel, the
+/// canopy law's own — the ground's canopy word (`crate::substance::TexelWords::canopy`) reads it, never the floor under the
+/// crowns. MEASURED at the glacier's south view: the word read the floor's litter, which the herbs' light law (B325) and the
+/// wet ground's mosses take under an open canopy, so an open woodland's word stood at nought while its trees stood (the law's
+/// share 0.26–0.80 over the far tiles) — the far forest's term drew bare slopes where the trees drew a forest.
+pub const CROWN_COVER: usize = LIFE_FORMS + 7;
+
+/// ★ THE CROWNS' BROAD-LEAF SHARE (B360) beside [`CROWN_COVER`]: one where the texel's stand is broad-leaved, nought for
+/// needles (the litter's split stood for it while the litter was the crowns' cover).
+pub const CROWN_BROAD: usize = LIFE_FORMS + 8;
 
 /// ★ THE OPEN GROUND'S GREEN (the grass design §5, B311): Cai's green share between the crowns (Walter's open layer, `g_open`),
 /// in the canopy mode's last slot — the grass clumps' height and density and the ground's grass fold read it. Read by no
@@ -498,14 +550,15 @@ struct CanopyPlane {
 }
 
 /// The parts a cell holds: the trees' canopy, the open green between the crowns, the herbs, the grass, the shrubs, the shrubs'
-/// share times their height (m, over [`SHRUB_H_SCALE_M`]), the place's wet mark (`water ≥ PET`), the wet shrubs' mark and
-/// the held share.
-const PARTS: usize = 9;
+/// share times their height (m, over [`SHRUB_H_SCALE_M`]), the place's wet mark (`water ≥ PET`), the wet shrubs' mark, the bare
+/// rock's share by the 16 m soil law ([`one_soil`], B362) and the held share.
+const PARTS: usize = 10;
 const P_SHRUBS: usize = 4;
 const P_SHRUB_H: usize = 5;
 const P_WET: usize = 6;
 const P_WET_SHRUB: usize = 7;
-const P_HELD: usize = 8;
+const P_BARE: usize = 8;
+const P_HELD: usize = 9;
 /// The shrubs' height×share word's whole, m (the shrub law's heights stand under it).
 const SHRUB_H_SCALE_M: f64 = 32.0;
 /// The canopy planes kept at the least (a 16 m tile's is 512² cells of nine bytes with its means, ~3.1 MB) — and never fewer
@@ -603,6 +656,33 @@ impl CanopyPlane {
     }
 }
 
+/// ★ A 16 m CELL'S BARE ROCK BY ITS OWN STEADY-SOIL LAW ([`one_soil`], B362): its hillslope's share where the soil potential
+/// stands at or under nought (no steady soil: sharply convex, or past the creep's critical slope); none where the potential is not
+/// known or the cell is all river — the rule [`Field::bare_cell`] reads when one soil decides.
+fn fine_bare(rank: &Rank, c: usize) -> f64 {
+    let p = rank.potential[c];
+    if p.is_nan() || p >= f32::MIN_POSITIVE {
+        0.0
+    } else {
+        f64::from(rank.hill[c]).clamp(0.0, 1.0)
+    }
+}
+
+/// The fine plants word's code byte's top bit ([`Field::fine_word`], B363): the column's bare byte is the soil potential about its
+/// line ([`fine_potential_byte`]), not a share.
+pub const FINE_LINE_FLAG: u8 = 0x80;
+
+/// The potential the line's byte holds either side of nought (the steady law's `ln` of production over divergence; past it the
+/// byte saturates), and the value a cell with none takes (all river, or no whole window: soil).
+const POTENTIAL_SOIL: f64 = 2.0;
+
+/// ★ THE SOIL POTENTIAL AS THE FINE WORD'S BARE BYTE (B363): `0.5 − s/(2·POTENTIAL_SOIL)` — its bare line (`s = 0`) at the byte's
+/// half, the bare side above it (the shader draws the rock where the filtered byte passes a half).
+#[must_use]
+pub fn fine_potential_byte(s: f64) -> u8 {
+    ((0.5 - s / (2.0 * POTENTIAL_SOIL)).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 /// The 16 m tiles' ranks kept (about 3 MB each).
 const KEPT_RANKS: usize = 32;
 
@@ -653,11 +733,21 @@ fn buckets(t_k: f64, water: f64) -> [((i64, i64), f64); 4] {
 }
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
-    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    STORE
-        .get_or_init(Mutex::default)
+    store_lock()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The store's mutex ([`store`]) and, beside it, the wake of the builders waiting for a canopy plane another builder makes.
+fn store_lock() -> &'static Mutex<Store> {
+    static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+    STORE.get_or_init(Mutex::default)
+}
+
+/// A canopy plane made ([`Field::canopy_plane`]'s waiters wake on it; the lib never sleeps).
+fn plane_made() -> &'static std::sync::Condvar {
+    static MADE: OnceLock<std::sync::Condvar> = OnceLock::new();
+    MADE.get_or_init(std::sync::Condvar::new)
 }
 
 fn charters() -> std::sync::MutexGuard<'static, BTreeMap<RealmId, SolveWords>> {
@@ -842,8 +932,8 @@ pub struct Field<'a> {
     colds: BTreeMap<(u32, i64), f64>,
     /// Each node's deepest root zone of the tree kinds its air allows, mm (B294).
     roots: BTreeMap<u32, f64>,
-    /// The deep layer's share of the water by node, topsoil, water and air (B294: the cascade, cached).
-    phis: BTreeMap<(u32, i64, i64, i64), f64>,
+    /// The deep layer's share of the water by node, topsoil, water, air and the bench's store below the grasses (B294: the cascade, cached).
+    phis: BTreeMap<(u32, i64, i64, i64, i64), f64>,
     /// Inside the canopy's own reading of a texel's other forms (no second canopy inside it).
     canopy_inner: bool,
     /// Cai's green and its limits by node, air and water (B297: read once a key, the texels' cost).
@@ -1110,7 +1200,8 @@ impl Field<'_> {
             // The stand's cover: the node's own tree canopy by Walter's split (its row's air, rain and the grass's full root
             // depth); the points re-tile it at their own share.
             let grass_cap = eco::capacity_mm(g(eco::GRASS_ROOT_M)).to_f64();
-            let (c_t, _, _, _) = self.walter(node, &input, t.to_f64(), (grass_cap, input.rain));
+            let (c_t, _, _, _) =
+                self.walter(node, &input, t.to_f64(), (grass_cap, input.rain), None);
             let dir = self.dir(node);
             vd_terrain::forest::stand(
                 g(c_t.max(1.0e-3)),
@@ -1271,7 +1362,8 @@ impl Field<'_> {
             };
             let t = sea_air - lapse * z;
             let water = point_water(&input, upslope);
-            let (c_t, g_open, woody, _) = self.walter(n, &input, t, (w1, water));
+            let (c_t, g_open, woody, _) =
+                self.walter(n, &input, t, (w1, water), below_grass_mm(cap, grass_cap));
             trees += w * c_t;
             open += w * g_open;
             // ★ The herbs' floor (B324): under the woody layer — the trees, and past the treeline the shrubs where their law
@@ -1364,7 +1456,8 @@ impl Field<'_> {
             let t = sea_air - lapse * z;
             let water = point_water(&input, upslope);
             if let Some((_, h)) = self.shrub_law(n, &input, t) {
-                let (_, _, woody, cold) = self.walter(n, &input, t, (w1, water));
+                let (_, _, woody, cold) =
+                    self.walter(n, &input, t, (w1, water), below_grass_mm(cap, grass_cap));
                 shrubs += w * woody * (1.0 - cold);
                 height += w * h.to_f64();
                 held += w;
@@ -1400,7 +1493,8 @@ impl Field<'_> {
             (0..=(SHRUB_BELT_REACH_M / SHRUB_BELT_STEP_M) as i64).find_map(|k| {
                 let t = sea_air - lapse * (z + k as f64 * SHRUB_BELT_STEP_M);
                 let (climate, height) = self.shrub_law(node, &input, t)?;
-                let (_, _, woody, cold) = self.walter(node, &input, t, (grass_cap, input.rain));
+                let (_, _, woody, cold) =
+                    self.walter(node, &input, t, (grass_cap, input.rain), None);
                 vd_terrain::forest::shrub_stand(
                     Gf::from_f64(woody * (1.0 - cold)),
                     height,
@@ -1660,11 +1754,12 @@ impl Field<'_> {
         input: &NodeIn,
         t_k: f64,
         (w1, water): (f64, f64),
+        below: Option<f64>,
     ) -> (f64, f64, f64, f64) {
         // ★ BETWEEN THE BUCKETS (B359): the four buckets' centres round the air and the water, blended (see `green_parts`).
         let mut out = [0.0; 4];
         for ((tq, wq), w) in buckets(t_k, water) {
-            let v = self.walter_bucket(node, input, (tq, wq), w1);
+            let v = self.walter_bucket(node, input, (tq, wq), w1, below);
             for (o, x) in out.iter_mut().zip(v) {
                 *o += w * x;
             }
@@ -1679,6 +1774,7 @@ impl Field<'_> {
         input: &NodeIn,
         (tq, wq): (i64, i64),
         w1: f64,
+        below: Option<f64>,
     ) -> [f64; 4] {
         let g = Gf::from_f64;
         // Each cache's key a bucket, its value the law AT THE BUCKET'S CENTRE (the air 0.25 K, the water 5 % in its
@@ -1689,7 +1785,12 @@ impl Field<'_> {
         let w1 = w1q as f64 * 2.0;
         let cold = self.cold_share(node, &input.place, t_k);
         let s_r = self.root_zone(node, input, t_k);
-        let key = (node, w1q, wq, tq);
+        // (The bench's store below the grasses' roots, 2 mm buckets as the topsoil's; −1 none.)
+        let bq = below.map_or(-1, |b| (b / 2.0).round() as i64);
+        let deep = (s_r - w1)
+            .max(0.0)
+            .min(below.map_or(f64::INFINITY, |_| bq as f64 * 2.0));
+        let key = (node, w1q, wq, tq, bq);
         let phi = match self.phis.get(&key) {
             Some(v) => *v,
             None => {
@@ -1711,8 +1812,7 @@ impl Field<'_> {
                     .iter()
                     .map(|a| g(t_k) + *a <= g(273.15))
                     .collect();
-                let v = eco::deep_share(&rain, &demand, &frozen, (g(w1), g((s_r - w1).max(0.0))))
-                    .to_f64();
+                let v = eco::deep_share(&rain, &demand, &frozen, (g(w1), g(deep))).to_f64();
                 self.phis.insert(key, v);
                 v
             }
@@ -1720,8 +1820,10 @@ impl Field<'_> {
         let gr = green.to_f64().clamp(0.0, 1.0);
         let woody = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr).clamp(0.0, 0.999);
         let c_t = (woody * cold).clamp(0.0, 0.999);
-        // (A bench's reading, `VD_DEBUG_CANOPY`: the first points' parts.)
-        if debug_on(&DEBUG_CANOPY, "VD_DEBUG_CANOPY") {
+        // (A bench's reading, `VD_DEBUG_CANOPY`: the first points' parts — `=forest` only those whose canopy passes 0.3.)
+        if debug_on(&DEBUG_CANOPY, "VD_DEBUG_CANOPY")
+            && (c_t > 0.3 || std::env::var("VD_DEBUG_CANOPY").is_ok_and(|v| v.trim() != "forest"))
+        {
             static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 40 {
                 eprintln!(
@@ -1803,9 +1905,10 @@ impl Field<'_> {
             self.canopy_planes.insert(key, None);
             return None;
         }
-        // The kept plane, else this builder's to make — or another's making it: wait for it (a plane is 1–2 s of one core).
+        // The kept plane, else this builder's to make — or another's making it: wait for it (a plane is 1–2 s of one core), woken
+        // when a plane is made.
+        let mut s = store();
         loop {
-            let mut s = store();
             if let Some(p) = s
                 .canopy
                 .get(&key)
@@ -1824,13 +1927,20 @@ impl Field<'_> {
             if s.canopy_building.insert(key) {
                 break;
             }
-            drop(s);
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            s = plane_made()
+                .wait(s)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
+        drop(s);
         let side = book.side();
         let n = i64::from(book.edge_cells());
         let rung = book.level().rung();
-        let started = std::time::Instant::now();
+        // ★ ONE SOIL (B362): the tile's cells' bare rock by its own steady-soil law ([`Rank`]), the crowns on what it leaves.
+        let soil_rank = if one_soil() {
+            self.rank(book, face, tx, ty)
+        } else {
+            None
+        };
         let mut cells = Vec::with_capacity(side * side);
         for y in 0..side as i64 {
             for x in 0..side as i64 {
@@ -1859,6 +1969,10 @@ impl Field<'_> {
                 };
                 let (sh, wet, sh_h) = self.shrub_on(ground, &nodes).unwrap_or((0.0, false, 0.0));
                 let wet = if wet { 1.0 } else { 0.0 };
+                let bare = soil_rank
+                    .as_deref()
+                    .map_or(0.0, |r| fine_bare(r, (y as usize) * side + x as usize));
+                let (c, sh) = (c * (1.0 - bare), sh * (1.0 - bare));
                 cells.push(Some([
                     c,
                     o,
@@ -1868,6 +1982,7 @@ impl Field<'_> {
                     sh * sh_h,
                     wet,
                     if sh > 0.0 { wet } else { 0.0 },
+                    bare,
                 ]));
             }
         }
@@ -1890,11 +2005,10 @@ impl Field<'_> {
                 let _ = std::fs::write(path, bytes);
             }
         }
-        // (A bench's reading, `VD_DEBUG_CANOPY_PLANE`: each plane's build time and its held cells.)
+        // (A bench's reading, `VD_DEBUG_CANOPY_PLANE`: each plane's held cells.)
         if debug_on(&DEBUG_PLANE, "VD_DEBUG_CANOPY_PLANE") {
             eprintln!(
-                "CANOPY_PLANE {face:?} {tx} {ty} built in {} ms, {} of {} cells held",
-                started.elapsed().as_millis(),
+                "CANOPY_PLANE {face:?} {tx} {ty} built, {} of {} cells held",
                 cells.iter().filter(|c| c.is_some()).count(),
                 cells.len()
             );
@@ -1912,6 +2026,7 @@ impl Field<'_> {
                 }
             }
         }
+        plane_made().notify_all();
         self.canopy_planes.insert(key, Some(Arc::clone(&plane)));
         Some(plane)
     }
@@ -1972,6 +2087,41 @@ impl Field<'_> {
     /// ★ THE BARE ROCK AT A POINT `(cu, cv)` (rung-0 cells) of `face`: the 16 m cells' bare shares ([`Field::bare_cell`], the
     /// soil law's placing) round it by the cubic B-spline, under the nodes `nodes` (each with its weight and exposure); `None`
     /// where under half the weight is held.
+    /// ★ THE SOIL POTENTIAL AT A POINT `(cu, cv)` (rung-0 cells) of `face` ([`fine_potential_byte`], B363): the 16 m cells'
+    /// potentials ([`Rank`]) round it by the cubic B-spline — a cell with none (its soil's window not whole, or all river: never
+    /// bare) at [`POTENTIAL_SOIL`]; `None` where under half the weight is held.
+    fn smooth_potential(&mut self, face: Face, (cu, cv): (f64, f64)) -> Option<f64> {
+        let book = self.artifact.finer()?;
+        let cell = f64::from(1u32 << book.level().rung());
+        let n = i64::from(book.edge_cells());
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let (u, v) = (cu / cell - 0.5, cv / cell - 0.5);
+        let (i0, j0) = (u.floor(), v.floor());
+        let (wu, wv) = (bspline(u - i0), bspline(v - j0));
+        let (mut sum, mut held) = (0.0, 0.0);
+        for (b, wb) in wv.iter().enumerate() {
+            for (a, wa) in wu.iter().enumerate() {
+                let (x, y) = (i0 as i64 - 1 + a as i64, j0 as i64 - 1 + b as i64);
+                if x < 0 || y < 0 || x >= n || y >= n {
+                    continue;
+                }
+                let Some(r) = self.rank(book, face, (x >> s) as i32, (y >> s) as i32) else {
+                    continue;
+                };
+                let p = r.potential[(((y & mask) << s) | (x & mask)) as usize];
+                let p = if p.is_nan() {
+                    POTENTIAL_SOIL
+                } else {
+                    f64::from(p).clamp(-POTENTIAL_SOIL, POTENTIAL_SOIL)
+                };
+                sum += wa * wb * p;
+                held += wa * wb;
+            }
+        }
+        (held >= 0.5).then(|| sum / held)
+    }
+
     fn smooth_bare(
         &mut self,
         face: Face,
@@ -1998,8 +2148,8 @@ impl Field<'_> {
 
     /// ★ THE FINE PLANTS WORD (B359: the gullies' forests drawn as lobes the size of a material texel, 62 m and coarser — the
     /// shader's level line through the texels' bilinear field) at a piece column's centre `at` (rung-0 cells), the column
-    /// `span` wide, under its nodes `nodes` (each with its weight and exposure): the crowns' cover of the ground — the litter
-    /// under the crowns on the soil the rock leaves, as [`crate::substance::texel_words_plants`] folds it — and the bare rock's
+    /// `span` wide, under its nodes `nodes` (each with its weight and exposure): the crowns' cover of the ground — the crowns'
+    /// own share, the trees' (B360) — and the bare rock's
     /// share, from the canopy plane and the soil law's placed rock by the B-spline where the column is a 16 m cell or finer,
     /// their means over it coarser, and the crowns' kind code; `[canopy, bare, code, 255]` as bytes, `None` where the 16 m
     /// level is not held there.
@@ -2033,20 +2183,10 @@ impl Field<'_> {
         } else {
             exposure
         };
+        // ★ The crowns' own cover (B360: never the floor's litter under them — the herbs and mosses take that floor under an open
+        // canopy since B325 — nor the soil the rock leaves: the trees stand by the canopy law's water, on rock too, and the word
+        // is what they draw).
         let c = (p[0] + p[P_SHRUBS]).min(0.999);
-        let (herbs, open) = (p[2], p[1]);
-        let (sward, litter) = if herb_light().is_some() {
-            (herbs, c * (1.0 - herbs))
-        } else {
-            ((1.0 - c) * open, c)
-        };
-        let plant = litter + sward;
-        let soil = (1.0 - bare).clamp(0.0, 1.0);
-        let to_plants = if plant > 1.0e-9 {
-            (soil / plant).min(1.0)
-        } else {
-            0.0
-        };
         let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         // ★ The crowns' kind at the column (B359: read at the nearest material texel it switched every 3.875 columns, the
         // shrubs' leafless bands stepped): the shrubs' code where they outweigh the trees, else the stand's group, as
@@ -2059,10 +2199,23 @@ impl Field<'_> {
                 .find_map(|&(_, n, _)| self.water_stand(n))
                 .map_or(0.0, |st| f64::from(species_group(st.species)) + 1.0)
         };
+        // ★ THE OUTCROP'S OWN LINE (ruling B363): a column at the 16 m law's own grid under one soil carries the law's soil
+        // potential about its bare line ([`fine_potential_byte`]) and the code's top bit says so — the shader draws the rock inside
+        // the line with a narrow edge, so a crest's or a knob's bare cells stand as the ground's own crisp shapes, never a texel's
+        // blurred share (MEASURED before it at the glacier's near ridge: one bare cell drew a pale oval two texels wide).
+        let line = if fine && one_soil() {
+            self.smooth_potential(face, at)
+        } else {
+            None
+        };
+        let (bare_byte, flag) = match line {
+            Some(s) => (fine_potential_byte(s), FINE_LINE_FLAG),
+            None => (byte(bare), 0),
+        };
         Some([
-            byte(litter * to_plants),
-            byte(bare),
-            code.round().clamp(0.0, 255.0) as u8,
+            byte(c),
+            bare_byte,
+            (code.round().clamp(0.0, f64::from(FINE_LINE_FLAG - 1)) as u8) | flag,
             255,
         ])
     }
@@ -2479,6 +2632,10 @@ impl<'a> Field<'a> {
     /// the slope's is its exposure's, as the flat share drew it (the river's ground takes none; where the hillslope cannot
     /// hold the amount, all of it is bare). `None` where the node lies on another face or its tile is not held.
     fn node_threshold(&mut self, book: &FineBook, face: Face, node: u32, e: f64) -> Option<f32> {
+        // ★ ONE SOIL (B362): the 16 m law's own bare line for every node — its potential at or under nought — no exposure placed.
+        if one_soil() {
+            return Some(f32::MIN_POSITIVE);
+        }
         if let Some(t) = self.thresholds_local.get(&node) {
             return *t;
         }
@@ -2625,8 +2782,16 @@ impl<'a> Field<'a> {
     ) -> Option<f64> {
         let l2 = vd_terrain::fine::level::FineLevel::L2;
         let total: f64 = nodes.iter().map(|n| n.0).sum();
-        if rung > l2.top_rung() || total <= 0.0 {
+        if total <= 0.0 {
             return None;
+        }
+        // ★ ONE SOIL PAST THE 16 m RUNGS (B362, B227): the texel's bare rock the mean of its 16 m cells' by their own law (the
+        // canopy plane's), where they are held.
+        if rung > l2.top_rung() {
+            return one_soil()
+                .then(|| self.mean_parts(face, (cu, cv), span))
+                .flatten()
+                .map(|(p, _)| p[P_BARE]);
         }
         let artifact = self.artifact;
         let book: &FineBook = artifact.finer()?;
@@ -2847,6 +3012,8 @@ impl<'a> Field<'a> {
             forms[LIFE_FORMS] = if broad { litter } else { 0.0 };
             forms[LIFE_FORMS + 1] = if broad { 0.0 } else { litter };
             forms[LIFE_FORMS + 2] = 0.0;
+            forms[CROWN_COVER] = c;
+            forms[CROWN_BROAD] = if broad { 1.0 } else { 0.0 };
             // ★ THE STAND'S SPECIES GROUP (B300's descent: the far canopy's crowns by their own kind's bake, not the broad-leaf
             // mean the dry oak drags open), one more than [`species_group`] in the forest chance's slot (unread in this mode).
             // ★ A SHRUB TEXEL (B321: the shrubs outweigh the trees): the code past the trees' groups (the crowns' table's own

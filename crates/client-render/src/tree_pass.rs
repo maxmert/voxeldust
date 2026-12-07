@@ -111,6 +111,12 @@ pub(crate) struct TreeLook {
     /// and its two textures the variant's baked frames — the base colours with their coverage, the normals with the depth; the
     /// shader picks the three frames round the view, steps each by its depth and writes the surface's own depth.
     pub(crate) impostor: bool,
+    /// ★ A FAR TILE'S PICTURES (`try_trees::oct_far`): each instance's draw and height tested in the vertex stage every frame (the
+    /// near ring's band, the far fade into the ground's term, three pixels); no cascade shadow.
+    pub(crate) far: bool,
+    /// ★ THE FAR TREES ON THE GPU (`crate::far_trees`): this variant's far trees drawn by the cull's count, each read through
+    /// its list (no instance buffer; the batch's frame the far frame).
+    pub(crate) gpu: Option<u32>,
 }
 
 /// ★ A BATCH: one mesh part, its look, its trees, and its frame against the eye this frame.
@@ -137,6 +143,9 @@ pub(crate) struct TreeBatch {
     /// per metre, the drift's speed (m/s, the frame's axes) with the upper band's weight, the lower band's index and the field's
     /// scale to one RMS (nought: no gust field — the trees).
     pub(crate) gust: [Vec4; 4],
+    /// ★ A far tile's pictures' reach (metres; nought for every other batch): the batch is not queued in a view whose eye stands
+    /// farther from its bound (its trees all under their least pixels there).
+    pub(crate) reach_m: f32,
 }
 
 /// The render world's copy of a batch.
@@ -151,6 +160,8 @@ pub(crate) struct ExtractedTreeBatch {
     grass: bool,
     rock: bool,
     impostor: bool,
+    far: bool,
+    gpu: Option<u32>,
     instances: Arc<[TreeInstance]>,
     origin: Vec3,
     facing: Quat,
@@ -160,6 +171,7 @@ pub(crate) struct ExtractedTreeBatch {
     wind: Vec4,
     season: bevy::math::Vec2,
     gust: [Vec4; 4],
+    reach_m: f32,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -182,6 +194,8 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             grass: batch.look.grass,
             rock: batch.look.rock,
             impostor: batch.look.impostor,
+            far: batch.look.far,
+            gpu: batch.look.gpu,
             instances: Arc::clone(&batch.instances),
             origin: batch.origin,
             facing: batch.facing,
@@ -191,6 +205,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             wind: batch.wind,
             season: batch.season,
             gust: batch.gust,
+            reach_m: batch.reach_m,
         })
     }
 }
@@ -237,6 +252,8 @@ pub(crate) struct TreePipeline {
     empty: BindGroupLayoutDescriptor,
     batch_layout: BindGroupLayoutDescriptor,
     look_layout: BindGroupLayoutDescriptor,
+    /// ★ The far trees' draw layout (group 1 under OCT_GPU, `crate::far_trees::draw_layout`).
+    far_draw: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
     sampler: Sampler,
     /// Whether the device clips no depth itself (the directional cascades' unclipped depth).
@@ -269,6 +286,8 @@ pub(crate) struct TreeKey {
     grass: bool,
     rock: bool,
     impostor: bool,
+    far: bool,
+    gpu: bool,
 }
 
 /// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
@@ -368,6 +387,12 @@ impl SpecializedMeshPipeline for TreePipeline {
         if key.impostor {
             defs.push("IMPOSTOR".into());
         }
+        if key.far {
+            defs.push("OCT_FAR".into());
+        }
+        if key.gpu {
+            defs.push("OCT_GPU".into());
+        }
         if key.orm {
             defs.push("ORM".into());
         }
@@ -430,7 +455,11 @@ impl SpecializedMeshPipeline for TreePipeline {
                 } else {
                     self.view_still.clone()
                 },
-                self.empty.clone(),
+                if key.gpu {
+                    self.far_draw.clone()
+                } else {
+                    self.empty.clone()
+                },
                 self.batch_layout.clone(),
                 self.look_layout.clone(),
             ],
@@ -438,7 +467,11 @@ impl SpecializedMeshPipeline for TreePipeline {
                 shader: self.shader.clone(),
                 shader_defs: defs.clone(),
                 entry_point: Some("vertex".into()),
-                buffers: vec![vertex, instance],
+                buffers: if key.gpu {
+                    vec![vertex]
+                } else {
+                    vec![vertex, instance]
+                },
                 constants: Default::default(),
             },
             fragment: fragment_needed.then(|| FragmentState {
@@ -544,6 +577,7 @@ fn init_tree_pipeline(
         empty: prepass.empty_layout.clone(),
         batch_layout,
         look_layout,
+        far_draw: crate::far_trees::draw_layout(),
         shader: load_embedded_asset!(assets.as_ref(), "tree_pass.wesl"),
         sampler,
         depth_clip_control: device
@@ -750,10 +784,11 @@ fn prepare_tree_batches(
             );
             shared.looks.insert(key, group);
         }
-        if shared
-            .instances
-            .get(&entity)
-            .is_some_and(|g| Arc::ptr_eq(&g.held, &batch.instances))
+        if batch.gpu.is_some()
+            || shared
+                .instances
+                .get(&entity)
+                .is_some_and(|g| Arc::ptr_eq(&g.held, &batch.instances))
         {
             continue;
         }
@@ -897,7 +932,7 @@ fn queue_trees(
     for (entity, main, batch) in &batches {
         if !shared.looks.contains_key(&look_key(batch))
             || !shared.frames.contains_key(&batch.frame)
-            || !shared.instances.contains_key(&entity)
+            || (batch.gpu.is_none() && !shared.instances.contains_key(&entity))
         {
             continue;
         }
@@ -918,6 +953,8 @@ fn queue_trees(
             grass: batch.grass,
             rock: batch.rock,
             impostor: batch.impostor,
+            far: batch.far,
+            gpu: batch.gpu.is_some(),
         };
         let mut specialize = |k: TreeKey| {
             pipelines
@@ -936,6 +973,16 @@ fn queue_trees(
         for ((view, deferred, motion, _), frustum) in views.iter().zip(&view_frusta) {
             if !deferred || !frustum.intersects_obb(&aabb, &world_from_local, true, true) {
                 continue;
+            }
+            // ★ (A far tile's batch past its trees' reach from this eye: nothing in it is drawn.)
+            if batch.reach_m > 0.0 {
+                let eye = world_from_local
+                    .inverse()
+                    .transform_point3(view.world_from_view.translation());
+                let (lo, hi) = batch.bounds;
+                if (lo - eye).max(eye - hi).max(Vec3::ZERO).length() > batch.reach_m {
+                    continue;
+                }
             }
             let v = view.retained_view_entity;
             if batch.cutout && depth_first {
@@ -995,7 +1042,9 @@ fn queue_trees(
         }
         // A cascade keeps the casters between the star and its box: no near or far plane. (`VD_TREE_SHADOWS=0`: none, a
         // measurement's switch.)
-        let shadows = !std::env::var("VD_TREE_SHADOWS").is_ok_and(|v| v.trim() == "0");
+        // (★ A far tile's pictures cast none: past the near ring a cascade's texel is a tree's size.)
+        let shadows =
+            !batch.far && !std::env::var("VD_TREE_SHADOWS").is_ok_and(|v| v.trim() == "0");
         // The batch's corners in the view's axes and its height along the ground's up.
         let corners: Vec<Vec3> = (0..8)
             .map(|k| {
@@ -1168,6 +1217,7 @@ impl<P: PhaseItem> RenderCommand<P> for DrawTreeBatch {
         SRes<RenderAssets<RenderMesh>>,
         SRes<MeshAllocator>,
         SRes<TreeShared>,
+        Option<SRes<crate::far_trees::FarGpu>>,
     );
     type ViewQuery = ();
     type ItemQuery = Read<ExtractedTreeBatch>;
@@ -1176,12 +1226,43 @@ impl<P: PhaseItem> RenderCommand<P> for DrawTreeBatch {
         item_ref: &P,
         _view: (),
         item: Option<&'w ExtractedTreeBatch>,
-        (meshes, allocator, shared): SystemParamItem<'w, '_, Self::Param>,
+        (meshes, allocator, shared, far): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
         let Some(batch) = item else {
             return RenderCommandResult::Skip;
         };
+        // ★ A far variant's trees on the GPU: its list bound at its offset, one indexed draw by the cull's count.
+        if let Some(variant) = batch.gpu {
+            let Some(far) = far else {
+                return RenderCommandResult::Skip;
+            };
+            let far = far.into_inner();
+            let (Some((list_offset, args_offset)), Some(group)) = (
+                crate::far_trees::variant_draw(far, variant),
+                far.draw_group.as_ref(),
+            ) else {
+                return RenderCommandResult::Skip;
+            };
+            let allocator = allocator.into_inner();
+            let (Some(vertices), Some(indices)) = (
+                allocator.mesh_vertex_slice(&batch.mesh),
+                allocator.mesh_index_slice(&batch.mesh),
+            ) else {
+                return RenderCommandResult::Skip;
+            };
+            let Some(mesh) = meshes.into_inner().get(batch.mesh) else {
+                return RenderCommandResult::Skip;
+            };
+            let RenderMeshBufferInfo::Indexed { index_format, .. } = &mesh.buffer_info else {
+                return RenderCommandResult::Skip;
+            };
+            pass.set_bind_group(1, group, &[list_offset]);
+            pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+            pass.set_index_buffer(indices.buffer.slice(..), *index_format);
+            pass.draw_indexed_indirect(&far.args, args_offset);
+            return RenderCommandResult::Success;
+        }
         let Some(gpu) = shared.into_inner().instances.get(&item_ref.entity()) else {
             return RenderCommandResult::Skip;
         };

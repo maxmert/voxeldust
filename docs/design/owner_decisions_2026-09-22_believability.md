@@ -6556,3 +6556,60 @@ the dark gully lines are the conifer strips the canopy law stands where the gull
 believability. We can change and rewrite the laws we have about LODs of the trees, as now even the spheres are not believable at
 all."** — THE TREES' AND SHRUBS' LOD RULES ARE OPEN (V10's "no impostors" and B298's three bands may be rewritten for them): the far
 trees and vegetation reworked now, judged on this stand by renders.
+
+## B361 — THE ROCK FOREST'S LAW FIRST; THE FAR CANOPY TEXTURED AFTER IT (2026-12-06)
+
+**The facts put to the owner** (the glacier's south view, the night of 2026-12-05; renders `far_s_ctl`, `far_s_oct25`, `far_s_oct27`,
+`far_s_ctl27`): the far trees drawn on the GPU (octahedral impostors to 8 km, ~300 000 of 3.5 million kept by a compute cull with
+last frame's depth pyramid) cover the range's slopes in a forest, while the ground's far term drew the same slopes bare — two
+causes measured: (1) the canopy word was the forest floor's litter, which the herbs (B325) and mosses take under an open canopy
+(cured: the word is the crowns' own cover); (2) THE TWO LAWS DISAGREE ON THE GROUND ITSELF — the soil law marks these mountains bare
+rock (every node's exposure 1.00, the placed rock 0.975–1.0), the canopy law (rain and run-on water) stands a 20–80 % forest on them,
+and today's trees never read the bare share (the rocks do). With the trees on the soil the forest goes but for stream-side strips;
+kept on the rock, the far term now draws them too — but as a flat dark band with jagged edges and a bare gap before it. Past
+~8–9 km a tree is under 3 px, so the far term must carry the forest to the horizon.
+
+**Ruling** (the owner, two answers): **"Research first"** — THE FAR-VIEW WORK WAITS for a law of how much forest bare and thin-soiled
+rock holds (the trees' water in weathered bedrock and its fractures), researched at source and benched with renders before any
+build; today's trees stay on the rock meanwhile. **"Textured far canopy"** — THEN the ground's far term drawn as the trees' own fold
+(the crown texture and relief from the impostors' look, its tone measured in the game against the impostors as the grass's B314,
+no band and no gap), not trees to 1 px nor clustered impostors.
+
+## B362 — THE 16 m SOIL LAW DECIDES THE BARE ROCK (2026-12-07)
+
+**The facts put to the owner** (B361's research and its bench at the glacier's south view): the research's law (the trees' deep
+layer the smaller of the climate's need and the ground's store below the grasses' roots, `docs/investigation/2026-12-06/
+rock_forest_sources.md`) benched with the rock's store bracketed at 0, 150 and 1 000 mm changed nothing there — those trees grow in
+Walter's WET regime (rain and run-on 1.5–2.7× what the grasses can use under their light: they need no stored water), and the 16 m
+soil law the canopy law reads finds soil on their cells (the topsoil full). The ground is drawn as bare rock only because the 8 km
+node law marks a node wholly bare past `E/P₀ = 2` (DiBiase 2012) at Tennessee Valley's `P₀` 77 m/Myr or past tan 35°, while the 16 m
+soil law uses the Oregon Coast Range's 268 m/Myr: two soil laws disagree, not the trees and the rock.
+
+**Ruling** (the owner): **"16 m soil law decides"** — WHEREVER THE 16 m LEVEL IS HELD, ITS STEADY-SOIL LAW DRAWS EACH CELL'S BARE
+ROCK (no steady soil: the potential at or under nought, or past the creep's critical slope); the 8 km node's step stands only where no
+fine level exists; the ground and the trees read one soil. Benched with renders.
+
+## B363 — ONE SOIL KEPT; ITS TWO DRAWING DEFECTS CURED (2026-12-07)
+
+**The facts put to the owner** (`one_soil_sheet.jpg`, the glacier's south view, the control `VD_BENCH_NODE_ROCK=1` beside one soil):
+the forest is unchanged (the far tiles' median 5 344 trees against 5 352: its trees stood on soil by the 16 m law all along); the
+near dry ridge turns from grey rock to flat brown bare soil with few plants, and the law's isolated bare cells (sharp crests, knobs)
+draw as soft pale blotches — the look B226 rejected.
+
+**Ruling** (the owner): **"Keep, cure both"** — ONE SOIL STAYS THE DEFAULT; THE OUTCROPS DRAWN AS THE LAW'S OWN COHERENT ROCK (no
+blurred blotch) and THE BARE SOIL'S LOOK AND PLANT COVER read on the open ground (why the ridge carries so few plants under the wet
+regime) — cured by law, renders before and after at the same poses.
+
+## B364 — THE FAR RING OF THE VERY TREES TO 18 km (2026-12-07)
+
+**The facts put to the owner** (`far_day_sheet.jpg`, the glacier's south view: where this work began, the first far pictures, today):
+the forest stands to the horizon with no comb and no bare belt; the far relief march is off by default (its comb at the ring's edge,
+the shrubs' belt bare under its trees-only raster); the term's layer counts the star's path on the ground's slope. What stays flat is
+the forest past ~8 km: the far ring of the law's own trees (their 8 m clumps and gaps) ends there and the mean past it has no
+texture; the sun 65° up behind the eye flattens a forest in reality too. The brown near ridge is lawful: the shrubs over the dormant
+season's straw floor (the shrubs' own season registered: always leafed today).
+
+**Ruling** (the owner): **"Ring to ~18 km (Recommended)"** — THE FAR RING OF THE VERY TREES REACHES 18 km (where a pixel's short side
+passes three far texels and the clumps' texture is gone by the pixel), each far tile past the pictures' 8 km its raster alone (no
+pictures); ~5× today's far placement (~9 min of filling after login on this Mac, ~140 MB of tile textures); renders before and after.
+
