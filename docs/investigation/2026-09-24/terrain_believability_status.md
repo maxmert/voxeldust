@@ -6118,4 +6118,55 @@ reaches 18 km (`try_trees::FAR_REACH_M`, a 40-tile ring, the shader's fade 17–
 in a slot of its own), the pictures' reach kept at 8 km (`OCT_FAR_M`; past it a far tile keeps its raster alone). MEASURED at the
 glacier's south view: 957 far tiles filled in 6.5 min after the ground (226 in 1.7 min before), no memory stop (swap 3.5 GB); the
 forest at 8–14 km takes the very trees' clumps and gaps (the dormant floor in its clearings), a closed canopy stays even as the law
-draws it (`ring18_pair.jpg`, `ring18_top.png`). OPEN: the capture does not wait for the far tiles (the shot ~at the last tile).
+draws it (`ring18_pair.jpg`, `ring18_top.png`). OPEN: the capture does not wait for the far tiles (the shot ~at the last tile). ★ THE FAR TREES' FLICKER MEASURED (2026-12-07, the owner: "do we have a
+flicker effect when we move, come closer or distance? It should be very seamless"): AT A STILL EYE the far pictures twinkle — over 4 s
+(110 frame pairs) 921 pixels step 4+ levels, 196 past 8, the largest 31 (`flicker_stats.sh`, the frame pairs' running maximum),
+nearly all in the forest at 2–6 km where the pictures are smallest, in the reconstruction's 18-phase jitter cycle (8·(1/0.67)²): at
+three pixels of the 720-row reference view (= the render's rows at 0.67) a far conifer stands ~1 render pixel wide. A six-pixel
+least far picture (the far pictures' own `OCT_LEAST_PX`, a bench) cuts it to 58 / 2 / largest 16, but past ~3 km the pictures go
+and the ground's term that takes them reads far darker (`least6_zoom.png`) — THE PICTURES ARE THE BRIGHT ONES: past the near ring
+they receive no shadow map (no neighbour's shade, no self-shade inside the crown), near the eye with their cascades they read as the
+term (0.93–1.13). OPEN (the owner's choice owed): the far pictures' shade, then the sub-pixel pictures retired; the flights
+(approach, recede) not yet recorded — the first two lost to the capture script's cleanup (cured), the third stopped by the memory
+watchdog (client 22 GB + shard 14 GB). The bench constant stays at three. ★ B365 ("Measured shade") MEASURED: the near pictures (300 m over the
+glacier's forest, nearer than 1.75 km) with their shadow maps over the same without (`VD_BENCH_PICTURES_UNSHADOWED=1`, the receiver
+bit cleared): the sun behind 0.97 / 0.97–0.98 / 1.00 at 50°–65° (1.04–1.07 at 80°), facing it 0.96–1.03 / 0.99–1.05 / 1.13–1.20 —
+a shadow cannot brighten, so the bench changes more than the shadows (its blue unread); the shadows' own share at most ~3–4 %:
+THE FAR PICTURES' BRIGHTNESS IS NOT THEIR MISSING SHADOWS, no table applied (`picture_shade.txt` not written; the loader stays, one
+where none). THE SUSPECT: a far tree reads one frame at a level of ≥ 8 texels a side and its mean normal there was made unit — a
+crown's facets averaged to one face toward the eye, lit as one (a hemisphere's facets 2/3 of its unit mean's light with the star
+behind the eye); the length kept as the picture's star share (`OctSurface::spread`, the G-buffer's star byte;
+`VD_BENCH_PICTURE_SPREAD=0` the control), benched against the term at the far view. MEASURED: the spread darkens the far pictures ~5 % (0.94 / 0.95 / 0.98) —
+not the gap. ★ THE EYE'S ADAPTATION CONFOUNDS EVERY TONE PAIR: each render is exposed by its own view, the pictures' render 0.928×
+the term-alone's (the sky's ratio) — every earlier pictures-over-term reading (the grass's B314 too) carries it. AT EQUAL EXPOSURE, on
+the picture pixels alone (`tree_fold_table.py` with B scaled and a step floor), the far pictures read the term's 1.08 / 1.22 / 1.15 at
+50°, 1.36 / 1.40 / 1.19 at 65°, 1.06 at 80° (the sun behind, 1.6 km up, 2–8 km) against ~1.0 near at the same zeniths (300 m up,
+nearer than 1.75 km) — THE GAP GROWS WITH DISTANCE, so a fold by zenith alone cannot hand over seamlessly; its cause open (the far
+branch's one frame at a clamped level, the floor seen between small pictures, the reconstruction's clamp on sub-pixel crowns). ★ B366's BENCH (the eye's adaptation off, `batches.sh`): at equal exposure the far
+pictures read the term's 1.50 / 1.50 / 1.22 on the 3–5 km slopes (1.47–1.53 at 65°); with the reconstruction off 1.34–1.53 at 65°,
+1.58–1.62 at 80° — NOT the reconstruction. THE CAUSE FOUND OFFLINE (`oct_lambert.py`: a bake's frame nearest a view, the covered
+texels' mean max(n·l, 0) for a star at each zenith — the crowns' table's own measure): the pack's foliage normals face up (+0.8
+mean), so a picture lit by its normals alone takes fir at view 65° 0.82 / 0.85 / 0.73 / 0.59 / 0.41 (star zenith 0 / 30 / 50 / 65 /
+80, behind the eye) against the crowns' table's Cycles E 0.23 / 0.37 / 0.42 / 0.47 / 0.30 — pine 2.0–3.6×, fir at 80° 1.2–4.5×,
+facing 1.5–2.8× — near one only at the hot spot: THE CROWNS' OWN SHADE (path-traced in the table, absent from the pictures and from
+the meshes past the shadow maps' fine cascades, ~54 / 216 / 868 / 3 476 m bounds, 2.6 / 10 / 42 / 170 cm texels). ★ B367 ("Crowns' own shade") BUILT: each variant's own shade from its bake at load
+(`try_trees::unshadowed_light` over its frames' covered texels, `own_shade_table` = its kind's Cycles E over it, `[side · 25 + view ·
+5 + star]`), carried in its look's uniform (`tree_pass` group 3 binding 4), turned in the vertex stage into one factor a tree by the
+view's and the star's zeniths and the star's side (`own_shade`, the tint's fourth word), ramped in over 216–868 m (the second and
+third cascades' bounds), and laid on the G-buffer's star byte (the far pictures' times their facets' spread); `VD_BENCH_OWN_SHADE=0`
+the control. READ at load: fir 0.25–0.90, pine 0.25–0.62, beech 0.31–0.90 of their unshadowed light (view 65°, the star behind). THE
+SHRUBS LEFT AT ONE (their bake's two-sided leaves keep back faces' normals — a grey willow 0.06 of a plane's light under an overhead
+star, its table would brighten it to 3.3×; their tone has B323's fold) — registered. MEASURED at equal exposure: the far pictures
+0.89 / 0.99 / 1.03 of the term on the 3–5 km slopes (1.50 / 1.50 / 1.22 before; 240 000 → 54 000 pixels drawn differently), by
+zenith 0.84–1.06 — THE TONE GAP CLOSED; the pictures 0.63 / 0.66 / 0.83 of their old light. The B365 shade loader removed. THE STILL
+FLICKER with the own shade (the far view, 4 s, `flicker_stats.sh`): at three pixels 94 / 4 / 1 past 4 / 8 / 16 levels, the largest 16
+(921 / 196 / 17, 31 before) — the tones matched, a sub-pixel picture no longer stands off the term; at six pixels 97 / 5 / 1, 16 —
+the same floor (the rest on the near ridge's sparse trees against its bright floor at 1.6–2.5 km and the snow line's edge), the
+same look (`own_3v6.png`), the frame cheaper (67 against 81 ms headless): SIX PIXELS KEPT as ruled (`try_trees::OCT_LEAST_PX`, the
+shaders' the same). Renders: `own_shade_sheet.jpg` (the far view and 300 m over the forest, before and after). THE FLIGHTS
+recorded (`measure_f.py --move-fwd/--move-vert`, 180 consecutive frames at the capture's ~13 fps): level over the valley toward the
+glacier range (`flyin3.mp4`, its forest band 2× `flyin3_zoom.mp4`) and receding up from 1.6 km until every far forest is the term's
+(`flyout2.mp4`, `flyout2_zoom.mp4`); for the owner's eye — no automatic count in motion holds here (the capture's frames are spaced
+unevenly in time, so a frame's second difference does not cancel the motion; `pop_run`'s reprojected floor 53–68 levels at 12 m a
+frame). An approach along the pitched view went into the near ridge (the dev eye has no ground contact) — redone level. OPEN: pale
+violet flecks with ochre rims on the shrub belt's slopes (on the ground; perhaps the law's small outcrops in shade — unread).

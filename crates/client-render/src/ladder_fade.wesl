@@ -734,7 +734,7 @@ fn far_cover_at(uv: vec2<f32>, foot: f32) -> vec3<f32> {
 // nought, the 10 m class's in alpha, the 20 m class's in blue, the whole at the crowns' top or 20 m). Below nought where the far ring
 // holds nothing there.
 const OCT_PX_PER_H_OVER_D: f32 = 869.1;
-const OCT_LEAST_PX: f32 = 3.0;
+const OCT_LEAST_PX: f32 = 6.0;
 fn far_dropped_at(uv: vec2<f32>, foot: f32, d: f32) -> f32 {
     let g = uv + crown_table.far_off.xy;
     let t = floor(g / FAR_TILE_CELLS);

@@ -781,6 +781,7 @@ pub(crate) fn place_rocks(
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::math::Vec4::ZERO; 4],
                     reach_m: 0.0,
+                    own: None,
                 })
                 .id();
             tile.batches.push(e);

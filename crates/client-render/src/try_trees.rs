@@ -173,6 +173,11 @@ fn pattern_fade(d: f64) -> f64 {
 /// The least tree drawn as a mesh, pixels of the reference view's rows (B309, the owner: "Adopt, 3 px cull").
 const LEAST_TREE_PX: f64 = 3.0;
 
+/// ★ THE LEAST FAR PICTURE, pixels of the reference view's rows (B360: [`LEAST_TREE_PX`]'s three) — a bench while the far
+/// pictures' still flicker is measured (2026-12-07: at three a far conifer stands ~1 render pixel wide at the window's 0.67 scale,
+/// caught by some of the reconstruction's 18 jitter phases only). The shaders' `OCT_LEAST_PX` the same (a test).
+const OCT_LEAST_PX: f64 = 6.0;
+
 /// A tree's own draw in `[0, 1)` from its foot (stable: the same tree, the same draw, every tile and frame).
 fn tree_hash(pos: DVec3) -> f64 {
     let q = |x: f64| (x * 8.0).round() as i64 as u64;
@@ -388,6 +393,8 @@ pub(crate) struct Variant {
     pub(crate) oct_look: Option<(Handle<Image>, Handle<Image>)>,
     /// ★ Its crown's half width (from the stem's axis through the sphere's centre) and half height, from its finest mesh.
     pub(crate) oct_extent: Option<[f32; 2]>,
+    /// ★ Its crowns' own shade ([`own_shade_table`], B367), with its picture; `None` until made.
+    pub(crate) own_shade: Option<std::sync::Arc<[f32; OWN_SHADE_WORDS]>>,
 }
 
 /// ★ THE FAR TREES' PICTURES (2026-12-05; the owner on the far view: "even the spheres are not believable at all … we can
@@ -518,7 +525,7 @@ fn oct_table(dir: &str) -> std::collections::BTreeMap<String, OctMeta> {
 /// colours averaged premultiplied in linear light, the normals and depths by coverage, and the coverage's scale at each level
 /// held so the share of texels over the cut stays the finest level's (Castaño 2010: a thin crown keeps its body far off).
 /// Frames down to `res` texels; levels to one texel a frame.
-fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, Image)> {
+fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, Image, [f32; 50])> {
     let read = |kind: &str| {
         image::open(format!("{dir}/oct/{name}_oct_{kind}.png"))
             .ok()
@@ -561,6 +568,7 @@ fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, 
         .pixels()
         .map(|p| p.0.map(|c| f32::from(c) / 255.0))
         .collect();
+    let unshadowed = unshadowed_light(meta.frames as usize, meta.res as usize, &ca, &cn);
     let mut s = side;
     let mut frame = meta.res as usize;
     let cut_share = |c: &[[f32; 4]], scale: f32| {
@@ -662,7 +670,142 @@ fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, 
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
         ),
         make(nd, bevy::render::render_resource::TextureFormat::Rgba8Unorm),
+        unshadowed,
     ))
+}
+
+/// ★ A BAKED PICTURE'S LIGHT WITHOUT ITS OWN SHADE (B367): over each frame's covered texels (every second a side) the mean
+/// `max(n·l, 0)` for a star at each of the crowns' table's zeniths behind the eye (in the frame's own azimuth) and facing it, the
+/// frames pooled by their nearest view zenith of the table — the crowns' table's own measure (against a flat plane under an
+/// overhead sun), `[side · 25 + view · 5 + star]`, nought where a view holds no frame.
+fn unshadowed_light(frames: usize, res: usize, cover: &[[f32; 4]], nd: &[[f32; 4]]) -> [f32; 50] {
+    let side = frames * res;
+    let mut sum = [0.0f64; 50];
+    let mut count = [0u64; 5];
+    let suns: Vec<(f64, f64)> = CROWN_ZENITHS
+        .iter()
+        .map(|&z| f64::from(z).to_radians().sin_cos())
+        .collect();
+    for j in 0..frames {
+        for i in 0..frames {
+            let f = oct_frame_dir(i, j, frames);
+            let zen = f[1].clamp(-1.0, 1.0).acos().to_degrees();
+            let view = CROWN_ZENITHS
+                .iter()
+                .enumerate()
+                .min_by(|a, b| {
+                    (f64::from(*a.1) - zen)
+                        .abs()
+                        .total_cmp(&(f64::from(*b.1) - zen).abs())
+                })
+                .map_or(0, |(k, _)| k);
+            let h = f[0].hypot(f[2]);
+            let az = if h > 1.0e-6 {
+                (f[0] / h, f[2] / h)
+            } else {
+                (1.0, 0.0)
+            };
+            for y in (j * res..(j + 1) * res).step_by(2) {
+                for x in (i * res..(i + 1) * res).step_by(2) {
+                    let k = y * side + x;
+                    if cover.get(k).is_none_or(|c| c[3] < 0.5) {
+                        continue;
+                    }
+                    let q = nd[k];
+                    let n = [
+                        f64::from(q[0]) * 2.0 - 1.0,
+                        f64::from(q[1]) * 2.0 - 1.0,
+                        f64::from(q[2]) * 2.0 - 1.0,
+                    ];
+                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                    if len < 1.0e-6 {
+                        continue;
+                    }
+                    count[view] += 1;
+                    for (facing, sgn) in [(0usize, 1.0f64), (1, -1.0)] {
+                        for (sj, (sin, cos)) in suns.iter().enumerate() {
+                            let l = [sgn * az.0 * sin, *cos, sgn * az.1 * sin];
+                            let nl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]) / len;
+                            sum[facing * 25 + view * 5 + sj] += nl.max(0.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = [0.0f32; 50];
+    for (k, o) in out.iter_mut().enumerate() {
+        let c = count[(k % 25) / 5];
+        if c > 0 {
+            *o = (sum[k] / c as f64) as f32;
+        }
+    }
+    out
+}
+
+/// A bake's frame's direction in the mesh's frame (y up; the shader's `oct_dir`, the bake's z up turned).
+fn oct_frame_dir(i: usize, j: usize, frames: usize) -> [f64; 3] {
+    let u = (i as f64 + 0.5) / frames as f64 * 2.0 - 1.0;
+    let v = (j as f64 + 0.5) / frames as f64 * 2.0 - 1.0;
+    let (x, y) = ((u + v) * 0.5, (u - v) * 0.5);
+    let z = 1.0 - x.abs() - y.abs();
+    let n = (x * x + y * y + z * z).sqrt();
+    [x / n, z / n, -y / n]
+}
+
+/// ★ THE CROWNS' OWN SHADE (B367, the owner: "Crowns' own shade"): the pack's foliage normals face up, so a tree lit by its normals
+/// alone takes 2–4.5× the direct light the crowns' table's Cycles bake gives the same crown (its needles shading its needles) — each
+/// variant's star light is scaled by its kind's Cycles light over its own picture's unshadowed light ([`unshadowed_light`]), by the
+/// view's and the star's zeniths and the star's side: `[side · 25 + view · 5 + star]` in sixteen `vec4` (the look's uniform), one
+/// where either side is not held. The shader ramps it in past the shadow maps' fine cascades ([`OWN_SHADE_FROM_M`]).
+pub(crate) fn own_shade_table(
+    kind: Option<usize>,
+    unshadowed: &[f32; 50],
+) -> [f32; OWN_SHADE_WORDS] {
+    let mut t = [1.0f32; OWN_SHADE_WORDS];
+    let w = crown_words();
+    let Some(kind) = kind.filter(|_| w[0].z > 0.5) else {
+        return t;
+    };
+    for view in 0..CROWN_ZENITHS.len() {
+        let base = 1 + (kind * CROWN_ZENITHS.len() + view) * 4;
+        let (a, b, c) = (w[base + 1], w[base + 2], w[base + 3]);
+        let behind = [a.y, a.z, a.w, b.x, b.y];
+        let facing = [b.z, b.w, c.x, c.y, c.z];
+        for star in 0..CROWN_ZENITHS.len() {
+            for (side, e) in [(0usize, behind[star]), (1, facing[star])] {
+                let k = side * 25 + view * 5 + star;
+                let l = unshadowed[k];
+                if l > 1.0e-3 && e > 0.0 {
+                    t[k] = e / l;
+                }
+            }
+        }
+    }
+    t
+}
+
+/// The own shade's words (sixteen `vec4`: the look's uniform, 256 bytes).
+pub(crate) const OWN_SHADE_WORDS: usize = 64;
+
+/// ★ The own shade ramps in from the shadow maps' second cascade's bound to its third's (metres; `terrain`'s cascades at their
+/// defaults: 54 / 216 / 868 / 3 476 m, texels 2.6 / 10 / 42 / 170 cm — nearer, the maps resolve the branches' own shade). The
+/// shader's `OWN_SHADE_FROM_M`, `OWN_SHADE_TO_M` (a test).
+#[cfg(test)]
+const OWN_SHADE_FROM_M: f64 = 216.0;
+#[cfg(test)]
+const OWN_SHADE_TO_M: f64 = 868.0;
+
+/// A tree variant's crown kind in the crowns' table (`CROWN_KINDS`): its first species' group past the broad and needle means.
+/// ★ None for the shrubs (B367 is the trees'): their bake's two-sided leaves keep back faces' normals (a willow's picture takes
+/// 0.06 of a flat plane's light under an overhead star, its table would brighten it up to 3.3×), and their tone has its own
+/// measured fold (B323) — registered.
+fn crown_kind_of(variant: &str) -> Option<usize> {
+    let species = *kinds_of(variant).first()?;
+    match species {
+        forest::Species::DwarfPine | forest::Species::Willow => None,
+        _ => Some(2 + usize::from(vd_client::ecotone::species_group(species))),
+    }
 }
 
 /// ★ EACH VARIANT'S FAR PICTURE AS A LEVEL (once its meshes are made): its quad — the corners round the sphere's centre in the
@@ -688,10 +831,16 @@ pub(crate) fn oct_parts(
         let Some(meta) = table.get(&v.name).copied() else {
             continue;
         };
-        let Some((albedo, nd)) = oct_images(dir, &v.name, meta, res) else {
+        let Some((albedo, nd, unshadowed)) = oct_images(dir, &v.name, meta, res) else {
             tracing::warn!(variant = %v.name, "the far picture's images did not read");
             continue;
         };
+        v.own_shade = Some(std::sync::Arc::new(own_shade_table(
+            crown_kind_of(&v.name),
+            &unshadowed,
+        )));
+        tracing::info!(variant = %v.name, kind = ?crown_kind_of(&v.name), unshadowed = ?&unshadowed[15..20],
+                       own = ?&v.own_shade.as_ref().map(|t| t[15..20].to_vec()), "B367: a variant's own shade (view 65°, behind)");
         let (c, r) = (meta.centre, meta.radius);
         let corners: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
         let mut mesh = Mesh::new(
@@ -1034,6 +1183,7 @@ pub(crate) fn load(dir: &str, asset_server: &AssetServer, variants: &mut Vec<Var
                 oct_sphere: None,
                 oct_look: None,
                 oct_extent: None,
+                own_shade: None,
             }),
         }
     }
@@ -2593,7 +2743,7 @@ fn workers() -> &'static Workers {
                                             && d - FAR_EYE_SLACK_M <= OCT_FAR_M
                                             && s.height_m * SHRUB_PX_PER_H_OVER_D
                                                 / (d - FAR_EYE_SLACK_M).max(1.0)
-                                                >= LEAST_TREE_PX
+                                                >= OCT_LEAST_PX
                                     })
                                     .collect()
                             } else {
@@ -2870,6 +3020,7 @@ impl FarStore {
                                 season: bevy::math::Vec2::ZERO,
                                 gust: [bevy::prelude::Vec4::ZERO; 4],
                                 reach_m: 0.0,
+                                own: v.own_shade.clone(),
                             })
                             .id();
                         self.draws[k] = Some(e);
@@ -2898,7 +3049,7 @@ pub(crate) fn far_bands() -> (f32, f32, f32, f32, f32, f32) {
         (OCT_FAR_FADE_FROM * OCT_FAR_M) as f32,
         OCT_FAR_M as f32,
         SHRUB_PX_PER_H_OVER_D as f32,
-        LEAST_TREE_PX as f32,
+        OCT_LEAST_PX as f32,
     )
 }
 
@@ -3629,6 +3780,7 @@ fn tiled_trees(
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::prelude::Vec4::ZERO; 4],
                     reach_m: 0.0,
+                    own: variants[k].own_shade.clone(),
                 })
                 .id();
             tile.batches.push(e);
@@ -3707,7 +3859,7 @@ mod tests {
         assert!(close(read("OCT_FAR_FROM"), OCT_FAR_FADE_FROM * OCT_FAR_M));
         assert!(close(read("OCT_FAR_TO"), OCT_FAR_M));
         assert!(close(read("OCT_PX_PER_H_OVER_D"), SHRUB_PX_PER_H_OVER_D));
-        assert!(close(read("OCT_LEAST_PX"), LEAST_TREE_PX));
+        assert!(close(read("OCT_LEAST_PX"), OCT_LEAST_PX));
         // (The ground's far crowns' shadow starts where the near ring's band does.)
         let ground = include_str!("ladder_fade.wesl");
         let read_g = |name: &str| -> f64 {
@@ -3727,12 +3879,54 @@ mod tests {
         assert!(close(read_g("OCT_RELIEF_TO_M"), OCT_FAR_M));
         // (B363: the term's cover the pictures leave reads the trees' own least pixels and the raster's own height classes.)
         assert!(close(read_g("OCT_PX_PER_H_OVER_D"), SHRUB_PX_PER_H_OVER_D));
-        assert!(close(read_g("OCT_LEAST_PX"), LEAST_TREE_PX));
+        assert!(close(read_g("OCT_LEAST_PX"), OCT_LEAST_PX));
         assert_eq!(FAR_CLASS_M, [10.0, 20.0]);
         assert!(ground.contains("if h < 10.0 {") && ground.contains("} else if h < 20.0 {"));
         // The near band whole to its start, nought at its reach.
         assert_eq!(oct_keep(0.5 * OCT_FADE_FROM * OCT_NEAR_M), 1.0);
         assert_eq!(oct_keep(OCT_NEAR_M), 0.0);
+    }
+
+    /// ★ THE CROWNS' OWN SHADE (B367): the shader's ramp the same; a kind's Cycles light over a picture's unshadowed light in its
+    /// side's, view's and star's slot, one where either is not held; the bake's frames pooled by their nearest view zenith.
+    #[test]
+    fn the_crowns_own_shade_reads_its_slots() {
+        let pass = include_str!("tree_pass.wesl");
+        let read = |name: &str| -> f64 {
+            pass.lines()
+                .find(|l| l.starts_with(&format!("const {name}: ")))
+                .and_then(|l| l.split('=').nth(1))
+                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
+                .unwrap_or(f64::NAN)
+        };
+        assert_eq!(read("OWN_SHADE_FROM_M"), OWN_SHADE_FROM_M);
+        assert_eq!(read("OWN_SHADE_TO_M"), OWN_SHADE_TO_M);
+        // (No kind or no table: ones.)
+        assert_eq!(own_shade_table(None, &[0.5; 50]), [1.0; OWN_SHADE_WORDS]);
+        // The frames' directions: the first frame's from the bake's corner, every one a unit vector, the hemisphere's.
+        for (i, j) in [(0, 0), (5, 1), (11, 11), (6, 6)] {
+            let f = oct_frame_dir(i, j, 12);
+            assert!((f[0] * f[0] + f[1] * f[1] + f[2] * f[2] - 1.0).abs() < 1.0e-9);
+            assert!(f[1] >= 0.0);
+        }
+        // A frame of upward normals, all covered: the light without shade is the star's cosine at every view, either side.
+        let (frames, res) = (2usize, 4usize);
+        let side = frames * res;
+        let cover = vec![[1.0f32, 1.0, 1.0, 1.0]; side * side];
+        let up = vec![[0.5f32, 1.0, 0.5, 1.0]; side * side];
+        let l = unshadowed_light(frames, res, &cover, &up);
+        for (k, z) in CROWN_ZENITHS.iter().enumerate() {
+            let c = (f64::from(*z).to_radians().cos()) as f32;
+            for b in [0usize, 25] {
+                for v in 0..5 {
+                    let x = l[b + v * 5 + k];
+                    assert!(x == 0.0 || (x - c).abs() < 1.0e-5, "{x} {c}");
+                }
+            }
+        }
+        // No covered texel: nought everywhere.
+        let bare = vec![[0.0f32; 4]; side * side];
+        assert_eq!(unshadowed_light(frames, res, &bare, &up), [0.0; 50]);
     }
 
     /// ★ THE FAR RING (B364): the ground's ring the same as the trees' (side, slots, the fade at the reach on 2 m cells), and every
@@ -3765,8 +3959,8 @@ mod tests {
             )
         );
         let reach_tiles = (FAR_REACH_M / cell_m / f64::from(FAR_TILE_CELLS)).ceil() as i32;
-        assert!(2 * reach_tiles + 1 <= FAR_RING);
-        assert!(OCT_FAR_M <= FAR_REACH_M);
+        assert!(2 * reach_tiles < FAR_RING);
+        const { assert!(OCT_FAR_M <= FAR_REACH_M) };
     }
 
     #[test]

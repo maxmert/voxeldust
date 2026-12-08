@@ -47,6 +47,73 @@ struct Placement {
 @group(3) @binding(1) var normal_texture: texture_2d<f32>;
 @group(3) @binding(2) var orm_texture: texture_2d<f32>;
 @group(3) @binding(3) var look_sampler: sampler;
+// ★ THE CROWNS' OWN SHADE (B367, the owner: "Crowns' own shade"; `try_trees::own_shade_table`): the variant's star light over its
+// unshadowed light — its kind's Cycles E over its picture's mean `max(n·l, 0)` — `[side · 25 + view · 5 + star]` on the crowns'
+// table's zeniths (0, 30, 50, 65, 80), the star behind the eye then facing it; ones for the grass and the rocks.
+@group(3) @binding(4) var<uniform> own_table: array<vec4<f32>, 16>;
+// The own shade ramps in past the shadow maps' fine cascades (`try_trees::OWN_SHADE_FROM_M`, `OWN_SHADE_TO_M`; a test).
+const OWN_SHADE_FROM_M: f32 = 216.0;
+const OWN_SHADE_TO_M: f32 = 868.0;
+
+// A zenith (degrees) on the crowns' table's grid: its lower index and the share toward the next.
+fn shade_grid(deg: f32) -> vec2<f32> {
+    let d = clamp(deg, 0.0, 80.0);
+    if d < 30.0 {
+        return vec2<f32>(0.0, d / 30.0);
+    }
+    if d < 50.0 {
+        return vec2<f32>(1.0, (d - 30.0) / 20.0);
+    }
+    if d < 65.0 {
+        return vec2<f32>(2.0, (d - 50.0) / 15.0);
+    }
+    return vec2<f32>(3.0, (d - 65.0) / 15.0);
+}
+
+fn own_word(k: u32) -> f32 {
+    return own_table[k / 4u][k % 4u];
+}
+
+// One side's own shade at the view's and the star's grid places.
+fn own_side(side: u32, gv: vec2<f32>, gs: vec2<f32>) -> f32 {
+    let v0 = u32(gv.x);
+    let v1 = min(v0 + 1u, 4u);
+    let s0 = u32(gs.x);
+    let s1 = min(s0 + 1u, 4u);
+    let b = side * 25u;
+    let lo = mix(own_word(b + v0 * 5u + s0), own_word(b + v0 * 5u + s1), gs.y);
+    let hi = mix(own_word(b + v1 * 5u + s0), own_word(b + v1 * 5u + s1), gs.y);
+    return mix(lo, hi, gv.y);
+}
+
+// ★ A TREE'S OWN SHADE at its foot (the world's axes, the eye at the view's place) under its own up: by the view's and the star's
+// zeniths and the star's side, whole past `OWN_SHADE_TO_M`, one nearer than `OWN_SHADE_FROM_M` (the shadow maps resolve the
+// branches' own shade there) and where no star shines over its crown.
+fn own_shade(foot: vec3<f32>, up: vec3<f32>) -> f32 {
+    if placement.sun.w < 0.5 {
+        return 1.0;
+    }
+    let to_eye_v = view.world_position.xyz - foot;
+    let d = length(to_eye_v);
+    let w = smoothstep(OWN_SHADE_FROM_M, OWN_SHADE_TO_M, d);
+    let s = normalize(placement.sun.xyz);
+    let mu_s = dot(up, s);
+    if w <= 0.0 || mu_s <= 0.0 {
+        return 1.0;
+    }
+    let to_eye = to_eye_v / max(d, 1.0e-3);
+    let mu_v = dot(up, to_eye);
+    var w_behind = 0.5;
+    let vh = to_eye - up * mu_v;
+    let sh = s - up * mu_s;
+    if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
+        w_behind = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
+    }
+    let gv = shade_grid(degrees(acos(clamp(mu_v, 0.0, 1.0))));
+    let gs = shade_grid(degrees(acos(clamp(mu_s, 0.0, 1.0))));
+    let f = mix(own_side(1u, gv, gs), own_side(0u, gv, gs), w_behind);
+    return mix(1.0, f, w);
+}
 
 // Every texture is read at the view's mip bias, as the engine's standard material reads its own (the reconstruction renders
 // at a smaller scale and asks for a sharper level).
@@ -83,7 +150,8 @@ struct Varyings {
     // ★ The grass's green share at the season (B315; one for every other plant).
     @location(5) @interpolate(flat) green: f32,
     // ★ A rock's tint (B328): its kind's law colour over its mesh's own mean (one for every plant).
-    @location(6) @interpolate(flat) tint: vec3<f32>,
+    // ★ (w: the tree's crowns' own shade, B367 — the star light's share its own needles let through; one for the grass and rocks.)
+    @location(6) @interpolate(flat) tint: vec4<f32>,
     // ★ THE FAR PICTURE (IMPOSTOR): the point on the quad in the mesh's own unstretched frame; the eye there (w one) or the
     // way to it (w nought: an orthographic view, a cascade); the three frames round the view (i, j each) and the first two's
     // weights; the sphere's centre (xyz) and radius (w); the tree's turn; its stretch times its scale (x), its scale (y), its
@@ -398,7 +466,7 @@ const OCT_NEAR_TO: f32 = 2500.0;
 const OCT_FAR_FROM: f32 = 7000.0;
 const OCT_FAR_TO: f32 = 8000.0;
 const OCT_PX_PER_H_OVER_D: f32 = 869.1;
-const OCT_LEAST_PX: f32 = 3.0;
+const OCT_LEAST_PX: f32 = 6.0;
 
 @if(OCT_FAR)
 fn oct_far_drawn(d: f32, draw: f32, h: f32) -> bool {
@@ -454,7 +522,9 @@ fn vertex(v: Vertex) -> Varyings {
 fn impostor_vertex(v: Vertex) -> Varyings {
     var out: Varyings;
     out.green = 1.0;
-    out.tint = vec3<f32>(1.0);
+    out.tint = vec4<f32>(1.0);
+    out.tint.w = own_shade(placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz),
+                           normalize(turned(placement.facing, turned(v.turn, vec3<f32>(0.0, 1.0, 0.0)))));
     @if(OCT_FAR && !OCT_GPU)
     {
         let foot_world = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
@@ -608,6 +678,10 @@ struct OctSurface {
     normal: vec3<f32>,
     // The surface's point in the mesh's own unstretched frame (the strongest frame's).
     point: vec3<f32>,
+    // ★ THE FACETS' SPREAD (2026-12-07, B365's measurement): the mean normal's length the read levels hold before it is made unit —
+    // a texel's diffuse light is its facets' mean `n̄·l = |n̄| (n̂·l)` (exact where none faces away from the star), so a far
+    // picture read at a coarse level (a crown's eighth a texel) is lit by its facets' share, never as one smooth face.
+    spread: f32,
 }
 
 @if(IMPOSTOR)
@@ -641,7 +715,9 @@ fn oct_surface(in: Varyings) -> OctSurface {
         var near_out: OctSurface;
         near_out.cover = a.a;
         near_out.albedo = a.rgb;
-        near_out.normal = normalize(n.xyz * 2.0 - 1.0);
+        let raw = n.xyz * 2.0 - 1.0;
+        near_out.normal = raw / max(length(raw), 1.0e-4);
+        near_out.spread = clamp(length(raw), 0.0, 1.0);
         near_out.point = tap.point + f * ((n.a * 2.0 - 1.0) * radius);
         return near_out;
     }
@@ -673,6 +749,7 @@ fn oct_surface(in: Varyings) -> OctSurface {
     out.cover = cover;
     out.albedo = albedo / max(cover, 1.0e-4);
     out.normal = normal / max(length(normal), 1.0e-4);
+    out.spread = clamp(length(normal) / max(cover, 1.0e-4), 0.0, 1.0);
     out.point = point;
     return out;
 }
@@ -695,10 +772,12 @@ fn oct_depth(world: vec3<f32>) -> f32 {
 fn vertex(v: Vertex) -> Varyings {
     var out: Varyings;
     out.green = 1.0;
-    out.tint = vec3<f32>(1.0);
+    out.tint = vec4<f32>(1.0);
+    out.tint.w = own_shade(placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz),
+                           normalize(turned(placement.facing, turned(v.turn, vec3<f32>(0.0, 1.0, 0.0)))));
     @if(ROCKS)
     {
-        out.tint = vec3<f32>(v.sway.x, v.sway.y, v.sway.w);
+        out.tint = vec4<f32>(v.sway.x, v.sway.y, v.sway.w, 1.0);
         let foot = placement.origin.xyz + turned(placement.facing, v.foot_scale.xyz);
         if !rock_drawn(length(foot), v.stretch, v.sway.z) {
             out.clip = vec4<f32>(0.0);
@@ -914,6 +993,22 @@ fn fragment(in: Varyings) -> GbufferOut {
     pbr.material.metallic = 0.0;
     pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
+    // (B365's bench `VD_BENCH_PICTURES_UNSHADOWED=1`: the pictures drawn without the shadow maps — the measured shade's control.)
+    @if(PICTURES_UNSHADOWED)
+    {
+        pbr.flags = 0u;
+    }
+    // ★ The star's light by the facets' spread (the G-buffer's star byte, `vendor/bevy_pbr` PATCH.md; the bench's
+    // `VD_BENCH_PICTURE_SPREAD=0` off).
+    @if(!PICTURE_SPREAD_OFF)
+    {
+        pbr.directional_shadow_factor = sfc.spread;
+    }
+    // ★ And the crowns' own shade (B367; the bench's `VD_BENCH_OWN_SHADE=0` off).
+    @if(!OWN_SHADE_OFF)
+    {
+        pbr.directional_shadow_factor = pbr.directional_shadow_factor * in.tint.w;
+    }
     pbr.world_normal = n;
     pbr.N = n;
     pbr.world_position = vec4<f32>(world, 1.0);
@@ -950,12 +1045,17 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
         orm = textureSampleBias(orm_texture, look_sampler, in.uv, view.mip_bias);
     }
     var pbr = pbr_input_new();
-    pbr.material.base_color = vec4<f32>(base.rgb * in.tint, 1.0);
+    pbr.material.base_color = vec4<f32>(base.rgb * in.tint.rgb, 1.0);
     pbr.material.perceptual_roughness = orm.g;
     pbr.material.metallic = orm.b;
     pbr.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     pbr.diffuse_occlusion = vec3<f32>(orm.r);
     pbr.flags = MESH_FLAGS_SHADOW_RECEIVER_BIT;
+    // ★ The crowns' own shade (B367; one for the grass and the rocks; the bench's `VD_BENCH_OWN_SHADE=0` off).
+    @if(!OWN_SHADE_OFF)
+    {
+        pbr.directional_shadow_factor = in.tint.w;
+    }
     // A two-sided leaf's back face shows its own side: the normal turned to the eye.
     var n = normalize(in.world_normal);
     @if(DOUBLE_SIDED)
@@ -975,7 +1075,7 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     // light — written as the G-buffer holds one colour and one direct share (the canopy term's `as_gbuffer`): the passed light's
     // colour at the blade's own luminance and the shading normal leaned to the star by its share, so the engine's own light and
     // shadow map give it. (The sky's passed light is not drawn: registered.)
-    var albedo = base.rgb * in.tint;
+    var albedo = base.rgb * in.tint.rgb;
     // ★ THE STRAW (B315): out of its green seasons a blade's green texels (the law tool's soft weight on (G − R)/(G + R)) take
     // the measured dry grass's colour — USGS splib07a's dry grasses (Grass_Golden_Dry GDS480, the meadow's NPV CA01-TACA-1) over
     // the green lawn GDS91, folded as the law colours: the leaf's colour times that ratio by band.

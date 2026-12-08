@@ -1396,6 +1396,15 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     brown ridge MEASURED not bare: shrubs over the dormant season's straw floor); renders before and after at the same poses.
     ★ B364 (2026-12-07, "Ring to ~18 km"): THE FAR RING OF THE LAW'S OWN TREES REACHES 18 km (their 8 m clumps and gaps where the
     pixel still resolves them), past the pictures' 8 km a far tile's raster alone; renders before and after.
+    ★ B365 (2026-12-07, "Measured shade"): the far pictures twinkle at a still eye (sub-pixel under the 18 jitter phases) —
+    THE NEAR PICTURES' DARKENING UNDER THEIR REAL SHADOWS MEASURED IN THE GAME (view zenith, sun side) and applied to the far
+    pictures past the shadow maps' reach, THEN NO PICTURE UNDER ~6 PIXELS; then the flights judged.
+    ★ B366 (2026-12-07, "Find the cause first"): B365's shadows measured ≤ 3–4 %; at equal exposure (the eye's adaptation off) the
+    far pictures read the term's 1.2–1.4× against ~1.0 near — THE GAP'S CAUSE BENCHED FIRST (pixel size, the reconstruction, the
+    floor between small pictures, meshes as the truth), the wrong side cured by law, then no picture under ~6 px.
+    ★ B367 (2026-12-07, "Crowns' own shade"): the pictures and the far meshes lit by their up-facing foliage normals alone take 2–4.5×
+    the crowns' table's Cycles light — EACH TREE'S STAR LIGHT SCALED BY ITS BAKE'S OWN SHADE (kind's Cycles E over the variant's
+    unshadowed light, view × star), far pictures whole, meshes and near pictures past the fine cascades (~200–900 m); then 6 px.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

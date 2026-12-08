@@ -14120,8 +14120,11 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   ~70 ms as the control's. DONE (B361–B364): the rock forest by one soil (B362); the bare V before the term cured (the far texels'
   height classes); the far crowns' shadow on the ground alone (the twofold tone gap 1.59 → 1.23); the relief march off by default
   (its comb); the star's path on the slope; THE FAR RING TO 18 km (B364: the very trees' clumps and gaps where the pixel resolves
-  them). OWED: the pictures' shade by each other (they cast into no cascade: 1.3–1.4 the term's at 3–5 km), the trees' tone fold
-  (`tree_fold.txt`, measured but not applied), the shrubs' season (always leafed), the capture's wait for the far tiles; the jungle's bark bake (its
+  them); THE CROWNS' OWN SHADE (B367: each tree's star light by its bake's Cycles E over its unshadowed light — the far
+  pictures' 1.5× tone gap closed). OWED: the shrubs' own shade (their bake's back-facing leaf normals; B323's fold meanwhile), the own
+  shade's ramp read from the live cascade settings (today the defaults' 216–868 m), the neighbours' shade on the far pictures (the
+  term's layer, Kuusk's hot spot; the cascades ~3–4 % near), the eye's adaptation in every tone pair (B314's grass fold carries
+  it), the shrubs' season (always leafed), the capture's wait for the far tiles; the jungle's bark bake (its
   source pngs gone with an old scratch folder: the jungle trunks baked flat grey); the pictures' leaf light (no transmission, no
   occlusion map: their tone against the meshes' measured as B314 did for the grass); the frames' textures uncompressed (~6 MB a variant at
   64 texels; BC7 through `vd-surface-import`); the held trees of a lean tile (all within the reach: ~1.4 million at the glacier's near

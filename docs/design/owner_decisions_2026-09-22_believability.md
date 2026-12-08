@@ -6613,3 +6613,40 @@ season's straw floor (the shrubs' own season registered: always leafed today).
 passes three far texels and the clumps' texture is gone by the pixel), each far tile past the pictures' 8 km its raster alone (no
 pictures); ~5× today's far placement (~9 min of filling after login on this Mac, ~140 MB of tile textures); renders before and after.
 
+## B365 — THE FAR TREES' FLICKER: THE MEASURED SHADE, THEN NO SUB-PIXEL PICTURE (2026-12-07)
+
+**The facts put to the owner** (the owner: "do we have a flicker effect when we move, come closer or distance? It should be very
+seamless"; `flicker_maps.jpg`, `least6_zoom.png`): at a still eye the far pictures twinkle — 921 pixels step 4+ levels in 4 s at
+the glacier's south view, nearly all in the forest at 2–6 km, in the reconstruction's 18-phase jitter cycle: at three pixels of the
+reference rows a far conifer stands ~1 render pixel wide. Six pixels cut it to 58, but past ~3 km the pictures go and the ground's
+term reads far darker, because past the near ring the pictures receive no shadow map (near the eye, shadowed, they read as the term).
+
+**Ruling** (the owner): **"Measured shade (Recommended)"** — as the grass's fold (B314): THE NEAR PICTURES' DARKENING UNDER THEIR REAL
+SHADOWS MEASURED IN THE GAME by the view's zenith and the sun's side, applied to the far pictures past the shadow maps' reach; THEN
+NO PICTURE UNDER ~6 PIXELS (the term draws them); then the flights (approach, recede) judged.
+
+## B366 — THE FAR TONE GAP'S CAUSE FIRST (2026-12-07)
+
+**The facts put to the owner:** B365's premise refuted — the near pictures' shadows darken them at most ~3–4 % (the bench that clears
+their receiver bit also brightens their blue facing the star: more than shadows changes); the facets' spread kept on the far pictures'
+star light darkens them ~5 %; the eye's adaptation exposes each render by its own view (the pictures' render 0.928× the term's) — at
+equal exposure the far pictures read the term's 1.2–1.4× at 2–8 km against ~1.0 near at the same zeniths: the gap grows with distance,
+so no fold by zenith alone hands over seamlessly.
+
+**Ruling** (the owner): **"Find the cause first (Recommended)"** — bench which side is wrong at 3–5 km (the pictures by their pixel
+size: the far branch's one frame at a clamped level, the reconstruction's clamp on sub-pixel crowns; the floor seen between small
+pictures; real meshes as the truth where affordable), cure the wrong side by law, then no picture under ~6 pixels; renders.
+
+## B367 — THE CROWNS' OWN SHADE (2026-12-07)
+
+**The facts put to the owner** (B366's bench, `oct_lambert.py`): at equal exposure the far pictures read the ground's term 1.5× on the
+3–5 km slopes, with or without the reconstruction; the pack's foliage normals face up (+0.8), so a picture lit by its normals alone takes
+2–4.5× the direct light the crowns' table's Cycles bake gives the same crown at the same view and star (fir at view 65°: 0.82–0.41
+against 0.23–0.47; near one only at the hot spot) — the crowns' own shade, path-traced in the table, absent from the pictures and from
+the meshes past the shadow maps' fine cascades (54 / 216 / 868 / 3 476 m bounds; 2.6 / 10 / 42 / 170 cm texels).
+
+**Ruling** (the owner): **"Crowns' own shade (Recommended)"** — EACH TREE'S STAR LIGHT SCALED BY ITS OWN BAKE'S SHADE: its kind's Cycles
+light over its variant's unshadowed light at the view and the star, the far pictures whole, the meshes and near pictures from where the
+shadow maps stop resolving branches (~200–900 m); forests from afar darker and deeper as the term draws them; then no picture under ~6
+pixels; renders before and after for the owner's look.
+

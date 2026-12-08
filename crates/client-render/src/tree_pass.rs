@@ -146,6 +146,8 @@ pub(crate) struct TreeBatch {
     /// ★ A far tile's pictures' reach (metres; nought for every other batch): the batch is not queued in a view whose eye stands
     /// farther from its bound (its trees all under their least pixels there).
     pub(crate) reach_m: f32,
+    /// ★ Its variant's crowns' own shade (B367, `try_trees::own_shade_table`; `None`: one — the grass, the rocks).
+    pub(crate) own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
 }
 
 /// The render world's copy of a batch.
@@ -172,6 +174,7 @@ pub(crate) struct ExtractedTreeBatch {
     season: bevy::math::Vec2,
     gust: [Vec4; 4],
     reach_m: f32,
+    own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -206,6 +209,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             season: batch.season,
             gust: batch.gust,
             reach_m: batch.reach_m,
+            own: batch.own.clone(),
         })
     }
 }
@@ -221,11 +225,12 @@ pub(crate) struct TreeBatchGpu {
     held: Arc<[TreeInstance]>,
 }
 
-/// The look's key: its three textures.
+/// The look's key: its three textures and ★ its own shade's table (B367: the table's identity, nought for none).
 type LookKey = (
     AssetId<Image>,
     Option<AssetId<Image>>,
     Option<AssetId<Image>>,
+    usize,
 );
 
 /// ★ WHAT THE BATCHES SHARE: each frame's placement (written ONCE a frame, last frame's kept for the motion) and each look's
@@ -241,7 +246,12 @@ pub(crate) struct TreeShared {
 }
 
 fn look_key(b: &ExtractedTreeBatch) -> LookKey {
-    (b.base, b.normal, b.orm)
+    (
+        b.base,
+        b.normal,
+        b.orm,
+        b.own.as_ref().map_or(0, |t| Arc::as_ptr(t) as usize),
+    )
 }
 
 /// The pass's pipelines' shared parts.
@@ -290,9 +300,13 @@ pub(crate) struct TreeKey {
     gpu: bool,
 }
 
-/// The placement uniform's size: eight `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
-/// and their weights, ★ the way to the star and one where it shines — the grass's light through its blades, B313).
+/// The placement uniform's size: twelve `vec4<f32>` (this frame's and last frame's origin and facing, the wind, the two clocks
+/// and their weights, ★ the way to the star and one where it shines — the grass's light through its blades, B313 — the honami's
+/// four).
 const PLACEMENT_BYTES: u64 = 192;
+
+/// ★ A look's crowns' own shade's uniform (B367): sixteen `vec4` (`try_trees::OWN_SHADE_WORDS`).
+const OWN_SHADE_BYTES: u64 = 4 * crate::try_trees::OWN_SHADE_WORDS as u64;
 
 /// ★ THE SWAY'S CLOCKS (T3): the seconds since the start wrapped at this period, read twice half a period apart and faded into
 /// each other over [`SWAY_CLOCK_FADE_S`] round each one's wrap — a `f32` of hours of play would step the leaves' flutter, a
@@ -384,8 +398,20 @@ impl SpecializedMeshPipeline for TreePipeline {
         if key.rock {
             defs.push("ROCKS".into());
         }
+        // (★ B367's bench: the crowns' own shade off — its control.)
+        if std::env::var("VD_BENCH_OWN_SHADE").is_ok_and(|v| v.trim() == "0") {
+            defs.push("OWN_SHADE_OFF".into());
+        }
         if key.impostor {
             defs.push("IMPOSTOR".into());
+            // (★ B365's bench: the pictures drawn without the shadow maps — the measured shade's control.)
+            if std::env::var("VD_BENCH_PICTURES_UNSHADOWED").is_ok_and(|v| v.trim() == "1") {
+                defs.push("PICTURES_UNSHADOWED".into());
+            }
+            // (★ the facets' spread on the star's light off: its bench control.)
+            if std::env::var("VD_BENCH_PICTURE_SPREAD").is_ok_and(|v| v.trim() == "0") {
+                defs.push("PICTURE_SPREAD_OFF".into());
+            }
         }
         if key.far {
             defs.push("OCT_FAR".into());
@@ -551,12 +577,14 @@ fn init_tree_pipeline(
     let look_layout = BindGroupLayoutDescriptor::new(
         "vd_tree_look_layout",
         &BindGroupLayoutEntries::sequential(
-            ShaderStages::FRAGMENT,
+            ShaderStages::VERTEX_FRAGMENT,
             (
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
+                // ★ The variant's crowns' own shade (B367; the vertex stage reads it).
+                uniform_buffer_sized(false, std::num::NonZeroU64::new(OWN_SHADE_BYTES)),
             ),
         ),
     );
@@ -777,10 +805,26 @@ fn prepare_tree_batches(
                 .orm
                 .and_then(|n| images.get(n))
                 .map_or(&fallback.d2.texture_view, |g| &g.texture_view);
+            let own = device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("vd_tree_own_shade"),
+                contents: &le_bytes(
+                    batch
+                        .own
+                        .as_deref()
+                        .unwrap_or(&[1.0; crate::try_trees::OWN_SHADE_WORDS]),
+                ),
+                usage: BufferUsages::UNIFORM,
+            });
             let group = device.create_bind_group(
                 "vd_tree_look_group",
                 &cache.get_bind_group_layout(&pipeline.look_layout),
-                &BindGroupEntries::sequential((&base.texture_view, normal, orm, &pipeline.sampler)),
+                &BindGroupEntries::sequential((
+                    &base.texture_view,
+                    normal,
+                    orm,
+                    &pipeline.sampler,
+                    own.as_entire_binding(),
+                )),
             );
             shared.looks.insert(key, group);
         }
