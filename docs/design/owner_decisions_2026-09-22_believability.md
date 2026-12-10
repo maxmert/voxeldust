@@ -6825,3 +6825,20 @@ eye had passed). **Ruling** (the owner): **"Speed aware loading please"** — TH
 send-ahead on the client's side, on F9's bounded ask): the pieces the eye will have left before they could land are not built, the ones on
 its path are asked first; judged on the same descent (pending at the touchdown, discarded builds, the film).
 
+## B381 — THE WORLD SOLVE'S SPEED TAKEN UP (2026-12-10)
+
+**Context**: B368–B380 committed and pushed (`9f4ee315`); the plan's Step 4 holds the planet's precompute with the run-on fold (~1½–2
+days on this Mac), the other bodies' fine levels and the freeze behind the owed fast solve (D-SOLVE-SPEED, B358). The owner asked what a
+fast solve is: the same laws and, where possible, the same bytes, computed faster — the byte-keeping cuts (a tile's buffer solved once
+for its neighbours ~10 %, the rivers' laws only on the links a tile reads ~10–15 %) and THE ROUNDS' CONVERGENCE (today's damped iteration
+closes ~3 % a round and stops on the step with 79–95 of ~144 nodes > 50 m off their hold — a world change, the owner's look by side
+views). **Ruling** (the owner): **"Yes, let's improve it"**, **"And then improve solve speed"** — THE WORLD SOLVE'S SPEED NOW: the
+byte-keeping cuts first (bench `examples/l1_speed.rs`: digests and timing), then the rounds' convergence with side views for the owner's
+look; the playable target of the study (§5: a first arrival's final ground in ~30 s, a planet's 128 m level in 1–2 h on a production
+server, overnight here, the 8 km world under 30 min).
+
+**Then** (2026-12-10, after the cuts were checked — every digest HEAD's at both fine levels, a 128 m land tile −16 % on ten threads,
+one tile 2.3–2.5× on its own threads, the 16 m solve unchanged after the tree's early exit was restored; `world_solve_speed.md` §8):
+**"Commit and push"** — B381's byte-keeping cuts committed and pushed. On the next lever the owner asked: *"What would result in the
+best possible quality, while being performant? I don't want to compromise on quality"* — answered in the session (no lever that lowers
+the quality; the levers that keep every finished byte first).

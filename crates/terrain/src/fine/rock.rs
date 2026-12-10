@@ -302,6 +302,21 @@ pub fn point_columns(
     rung: u8,
     cells: &[CellId],
 ) -> Option<Vec<PointColumn>> {
+    point_columns_on(body, lattice, artifact, rung, cells, 1)
+}
+
+/// ★ [`point_columns`] ON `workers` THREADS (ruling B381, the solve's speed; B64: the same bytes on any number of them): the blocks
+/// the cells read built once each in the cells' order, then every cell's column read from its block over the threads (each a pure
+/// function of its block and fractions). One thread: the caller's own.
+#[must_use]
+pub fn point_columns_on(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    rung: u8,
+    cells: &[CellId],
+    workers: usize,
+) -> Option<Vec<PointColumn>> {
     if artifact.structure.is_empty() {
         return None;
     }
@@ -328,19 +343,23 @@ pub fn point_columns(
     let laws = OutcropLaws::of(body);
     // Every cell whose stencil starts at the same node reads one block (`BlockContacts`): built once, read by thousands.
     let mut blocks: BTreeMap<(u8, i64, i64), Option<BlockContacts<'_>>> = BTreeMap::new();
-    cells
-        .iter()
-        .map(|c| {
-            let face = Face::from_index(c.face)?;
-            let (ni, ta) = node_and_fraction(lattice, rung, c.i);
-            let (nj, tb) = node_and_fraction(lattice, rung, c.j);
-            let block = blocks
-                .entry((c.face, ni, nj))
-                .or_insert_with(|| BlockContacts::of(lattice, &field, face, ni, nj))
-                .as_ref()?;
-            let contacts = block.at(&laws, ta, tb)?;
-            Some(PointColumn::of(&contacts, artifact.sea_m))
-        })
+    let mut reads = Vec::with_capacity(cells.len());
+    for c in cells {
+        let face = Face::from_index(c.face)?;
+        let (ni, ta) = node_and_fraction(lattice, rung, c.i);
+        let (nj, tb) = node_and_fraction(lattice, rung, c.j);
+        blocks
+            .entry((c.face, ni, nj))
+            .or_insert_with(|| BlockContacts::of(lattice, &field, face, ni, nj));
+        reads.push(((c.face, ni, nj), ta, tb));
+    }
+    let column = |i: usize| -> Option<PointColumn> {
+        let (block, ta, tb) = reads[i];
+        let contacts = blocks[&block].as_ref()?.at(&laws, ta, tb)?;
+        Some(PointColumn::of(&contacts, artifact.sea_m))
+    };
+    crate::par::map_shared(reads.len(), workers, column)
+        .into_iter()
         .collect()
 }
 

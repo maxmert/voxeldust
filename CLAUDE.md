@@ -1452,6 +1452,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B380 (2026-12-10, "Speed aware loading please"): B379 cut a piece to ~0.09 s, pending at the touchdown 4 789 → 3 054 — THE GROUND
     ASKED FOR WHERE THE EYE WILL BE (B86 item 4 on F9's bounded ask): pieces the eye will have left before they land not built, its path
     first; judged on the same descent.
+    ★ B381 (2026-12-10, "Yes, let's improve it" / "And then improve solve speed"): B368–B380 committed and pushed (`9f4ee315`); THE
+    WORLD SOLVE'S SPEED NOW (D-SOLVE-SPEED) — the byte-keeping cuts first (`examples/l1_speed.rs`), then the rounds' convergence (a world
+    change: side views for the owner's look); the study's playable target (`docs/investigation/2026-12-04/world_solve_speed.md` §5). THE CUTS COMMITTED AND PUSHED
+    ("Commit and push"; §8: every digest kept at both fine levels, a land tile −16 %, one tile 2.3–2.5× on its own threads); the owner:
+    no lever that compromises the quality.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

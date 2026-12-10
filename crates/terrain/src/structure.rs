@@ -666,6 +666,25 @@ mod tests {
         let four = artifact.with_structure(&lattice, &column, 4);
         assert_eq!(one.structure, four.structure);
         assert_eq!(one.digest(), four.digest());
+        // ★ (B381) The 128 m level's point columns over a square of cells read the record the same on one thread and on three.
+        let rung = crate::fine::l1::L1_RUNG;
+        let shift = crate::fine::l1::cells_per_node_shift(&moon, &lattice, rung).expect("nested");
+        let cells: Vec<crate::fine::points::CellId> = (0..48)
+            .flat_map(|b| {
+                (0..48).map(move |a| crate::fine::points::CellId {
+                    face: Face::PosX.index(),
+                    i: (12 << shift) + a,
+                    j: (12 << shift) + b,
+                })
+            })
+            .collect();
+        let columns = crate::fine::rock::point_columns(&moon, &lattice, &four, rung, &cells)
+            .expect("every cell's column");
+        assert_eq!(columns.len(), cells.len());
+        assert_eq!(
+            crate::fine::rock::point_columns_on(&moon, &lattice, &four, rung, &cells, 3),
+            Some(columns)
+        );
         let decoded = Decoded::of(&four, &lattice, 4).expect("the record decodes");
         for k in 0..n {
             assert_eq!(decoded.columns[k], node_column(&column, k), "node {k}");

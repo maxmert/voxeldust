@@ -13928,7 +13928,12 @@ OWED:
   hardware (the solve spreads over any count of cores and machines, the same bytes); what is precomputed (arrival places and views
   first, B86 item 6, B125); the 8 km solve's single-core steps (B73). A (the hold) is a QUALITY option (mountains 100 m+ nearer
   their rows), C (3×3 blocks) measured a loss on mountains.
-- WHEN: the owner takes it up again (B358); not before the clouds' cost and B215's order unless the owner says.
+- WHEN: the owner takes it up again (B358); not before the clouds' cost and B215's order unless the owner says. TAKEN UP (B381,
+  2026-12-10).
+- 🟩 B381's BYTE-KEEPING CUTS (the study §8): every digest HEAD's (128 m: six stands, 53 land tiles; 16 m: nine tiles,
+  `examples/l2_speed.rs`); a land tile −16 % on ten tiles at once, one tile 2.3–2.5× on ten threads of its own
+  (`fine::l1::solve_l1_rivers_on`, `par::map_shared`); the 16 m solve unchanged. 🟥 OWED: the shard's pool gives a view's own tiles
+  more threads (the arrival case); the 16 m solve's within-tile threads; the rounds' convergence (a world change, side views).
 
 ### D-SPIN-1 🟨 THE STAR SYSTEM'S PHYSICS — every body turned and placed by its parent, what is built and what is owed (rulings B136, B137, 2026-10-27)
 

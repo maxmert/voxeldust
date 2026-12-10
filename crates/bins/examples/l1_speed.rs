@@ -5,7 +5,8 @@
 //! every digest. A bench only: nothing is written to the store.
 //!
 //! `VD_REALM_STORE=<a clone of the home planet's store> cargo run --release -p vd-bins --example l1_speed -- FACE:TX:TY …
-//! [--threads N]` (the tiles shared over N threads at once; one by default, for a clean per-tile time).
+//! [--threads N] [--tile-threads N]` (the tiles shared over N threads at once; one by default, for a clean per-tile time; each tile
+//! on N threads of its own, B381).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -40,6 +41,12 @@ fn main() {
         "FACE:TX:TY … [--threads N] [--trace] [--random N]"
     );
     let trace = args.iter().any(|a| a == "--trace");
+    // `--tile-threads N` (B381): each tile solved on N threads of its own (a view's own tiles); one by default, as the precompute.
+    let tile_threads: usize = args
+        .iter()
+        .position(|a| a == "--tile-threads")
+        .and_then(|i| args.get(i + 1))
+        .map_or(1, |v| v.parse().expect("a count"));
     // `--random N`: N tiles drawn over the whole body (a fixed seed), in place of or beside the named ones.
     let random: usize = args
         .iter()
@@ -230,7 +237,7 @@ fn main() {
                         vd_terrain::fine::l1::trace_rounds(true);
                     }
                     let at = std::time::Instant::now();
-                    let tile = vd_terrain::fine::l1::solve_l1_rivers(
+                    let tile = vd_terrain::fine::l1::solve_l1_rivers_on(
                         &body,
                         &lattice,
                         rock,
@@ -239,6 +246,7 @@ fn main() {
                         &levels,
                         alluvial.as_ref(),
                         &laws,
+                        tile_threads,
                     );
                     let secs = at.elapsed().as_secs_f64();
                     let out = tile.as_ref().map(|t| (tile_digest(t), t.passes.clone()));

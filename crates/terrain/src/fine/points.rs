@@ -396,36 +396,55 @@ pub fn domain_points(
     w: i32,
     h: i32,
 ) -> Vec<Candidate> {
+    domain_points_on(level, face, i0, j0, w, h, 1)
+}
+
+/// ★ [`domain_points`] ON `workers` THREADS (ruling B381, the solve's speed; B64: the same points on any number of them): the
+/// lattice's directions, the chart's candidates and the kept points row by row over the threads (each row a pure function of the
+/// grid or the chart the step before it built), joined in the rows' order. One thread: the caller's own.
+#[must_use]
+pub fn domain_points_on(
+    level: &Level,
+    face: Face,
+    i0: i32,
+    j0: i32,
+    w: i32,
+    h: i32,
+    workers: usize,
+) -> Vec<Candidate> {
     let n = level.n_l as i32;
-    let (cw, ch) = (w + 2, h + 2);
+    let cw = w + 2;
     let slot = |gi: i32, gj: i32| ((gj - j0 + 1) * cw + (gi - i0 + 1)) as usize;
     // ★ EACH LATTICE POINT'S DIRECTION ONCE (the speed work, 2026-10-21): a cell's radius reads its own lattice point and
     // the next along each axis, which are its neighbours' own points, so a cell of `face` reads them from one grid over
     // the chart and its ring — the same words [`Level::radius2`] computes. MEASURED before: the directions were a quarter
     // of a 128 m tile's solve, three of every seven of them a neighbour's again.
     let gw = cw + 1;
-    let grid: Vec<[Gi; 3]> = (j0 - 1..j0 + h + 2)
-        .flat_map(|gj| (i0 - 1..i0 + w + 2).map(move |gi| (gi, gj)))
-        .map(|(gi, gj)| level.lattice_dir(face, gi, gj))
-        .collect();
+    // ★ (B381) Each row of the grid, the chart and the kept points on its own share of the threads, joined in the rows' order.
+    let grid: Vec<[Gi; 3]> = by_rows(j0 - 1, h + 3, workers, |gj| {
+        (i0 - 1..i0 + w + 2)
+            .map(|gi| level.lattice_dir(face, gi, gj))
+            .collect()
+    });
     let at = |gi: i32, gj: i32| grid[((gj - j0 + 1) * gw + (gi - i0 + 1)) as usize];
-    let mut chart: Vec<Option<[Candidate; CANDIDATES as usize]>> =
-        Vec::with_capacity((cw * ch) as usize);
-    for gj in j0 - 1..j0 + h + 1 {
-        for gi in i0 - 1..i0 + w + 1 {
-            chart.push(chart_cell(face, gi, gj, n).map(|c| {
-                // A cell of `face` at its own chart place reads the grid; a partner face's cell its own lattice.
-                let r2 = if (c.face == face.index()) & (c.i == gi) & (c.j == gj) {
-                    radius2_of(at(gi, gj), at(gi + 1, gj), at(gi, gj + 1))
-                } else {
-                    level.radius2(c)
-                };
-                level.candidates_in(c, r2)
-            }));
-        }
-    }
-    let mut out = Vec::new();
-    for gj in j0..j0 + h {
+    let chart: Vec<Option<[Candidate; CANDIDATES as usize]>> =
+        by_rows(j0 - 1, h + 2, workers, |gj| {
+            (i0 - 1..i0 + w + 1)
+                .map(|gi| {
+                    chart_cell(face, gi, gj, n).map(|c| {
+                        // A cell of `face` at its own chart place reads the grid; a partner face's cell its own lattice.
+                        let r2 = if (c.face == face.index()) & (c.i == gi) & (c.j == gj) {
+                            radius2_of(at(gi, gj), at(gi + 1, gj), at(gi, gj + 1))
+                        } else {
+                            level.radius2(c)
+                        };
+                        level.candidates_in(c, r2)
+                    })
+                })
+                .collect()
+        });
+    by_rows(j0, h, workers, |gj| {
+        let mut out = Vec::new();
         for gi in i0..i0 + w {
             let Some(cands) = chart[slot(gi, gj)] else {
                 continue;
@@ -452,8 +471,22 @@ pub fn domain_points(
                 }
             }
         }
-    }
-    out
+        out
+    })
+}
+
+/// `row` over the `count` rows from `from` on `workers` threads ([`crate::par::map_shared`]), the rows' items joined in order.
+fn by_rows<T: Send>(
+    from: i32,
+    count: i32,
+    workers: usize,
+    row: impl Fn(i32) -> Vec<T> + Sync,
+) -> Vec<T> {
+    crate::par::join(crate::par::map_shared(
+        count.max(0) as usize,
+        workers,
+        |r| row(from + r as i32),
+    ))
 }
 
 #[cfg(test)]
@@ -597,6 +630,27 @@ mod tests {
                 0
             ),
             None
+        );
+    }
+
+    /// ★ (B381) The domain's points on many threads are the points on one: a face's middle, a face's edge and a cube's corner.
+    #[test]
+    fn a_domains_points_on_many_threads_are_the_points_on_one() {
+        let l = level();
+        let one = domain_points(&l, Face::NegY, 23_000, 70_000, 48, 40);
+        assert_eq!(
+            domain_points_on(&l, Face::NegY, 23_000, 70_000, 48, 40, 3),
+            one
+        );
+        let small = Level::new(77, 7, 64).expect("valid");
+        assert_eq!(
+            domain_points_on(&small, Face::PosX, 56, 20, 16, 8, 4),
+            domain_points(&small, Face::PosX, 56, 20, 16, 8)
+        );
+        let corner = Level::new(5, 7, 64).expect("valid");
+        assert_eq!(
+            domain_points_on(&corner, Face::PosZ, -2, -2, 4, 4, 5),
+            domain_points(&corner, Face::PosZ, -2, -2, 4, 4)
         );
     }
 

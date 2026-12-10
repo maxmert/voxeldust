@@ -144,3 +144,57 @@ domains are 23 % of a land tile, each point built ~2.25 times — ~10 %); (ii) t
 ground reads (the buffer's upstream-only links skipped; ~10–15 %); (iii) the drainage's rebuild rule (B93's cure of the walls) —
 the rounds' real length, the law's numerics, a world change judged by side views; (iv) production hardware; (v) what is precomputed.
 With B + D the home planet's precompute is ~1½–2 days on this Mac.
+
+## 7. B381's baseline and profile (2026-12-10, HEAD `9f4ee315`: FINE_VERSION 22, B377's fold)
+
+`examples/l1_speed.rs` on a copy-on-write clone of the home planet's store: **the six stand tiles on one thread 56.0 s**
+(3:133:14 10.75 s / 3:134:14 13.26 / 3:102:25 7.57 / 3:103:25 10.99 / 5:87:98 7.44 / 5:88:98 5.99; digests dbcf13ccec21ecee
+e6e7a2ccc9b8522b 3435505a1807a43f a28f1a724d812c84 64ce0e4131599b41 b72ffa8be7a8f696); **150 random tiles on ten threads**: 102 s
+wall, the 53 land tiles 11.7 s a tile (median 11.2, p90 14.7; rounds mean 11.5), a sea tile ~3 s (one round: the setup alone). The
+planet's 53 674 land and shallow tiles at that pace: ~17–20 h on this Mac.
+
+THE PROFILE (macOS `sample`, 40 s of the 53 land tiles on ten threads, symbols on; shares of all thread samples, inclusive):
+the solve 82 %; THE RIVERS' LAWS (`carve::channels_by_law`) 26.8 % — `hydraulics::channel_and_bed` 15.8 % (`bed_of_shear` 15.1 %),
+`surface_up` 10.8 % (`friction_slope` 9.8 %), `seasonal_flows` 6.5 % (`bucket_flows` 4.2 %), `resistance_speed` 2.7 %; the rounds'
+own work (the least-height walk and the round's slopes) the rest of `l1`, with a priority queue's `Reverse::pop` 7.8 % and vector
+copies (`extend_trusted`) 8.4 %; THE DOMAIN 14 % — `points::domain_points` 6.9 %, `delaunay::build` 3.7 %, `rock::point_columns`
+3.5 %, `tree::tree` 3.8 %.
+
+## 8. B381's byte-keeping cuts (2026-12-10): what they bought
+
+Every cut keeps every output byte: the six stand tiles' and the 53 land tiles' digests (`l1_speed`) are HEAD's on every run, on one
+thread, ten tiles at once and any count of threads a tile; the 16 m solve, which shares the tree, the seasons' flows, the channels'
+laws and the rock columns, keeps its bytes on nine tiles round the stands (`examples/l2_speed.rs`, new: the shard's own 16 m entry on
+the store's finished 128 m tiles).
+
+| Run (HEAD's bench and the cuts back to back) | HEAD `9f4ee315` | B381 | |
+|---|---|---|---|
+| six stand tiles, one thread | 57.4 s | 47.9 s | −17 % |
+| 53 land tiles, ten at once: solving / wall | 631 s / 77.8 s | 533 s / 64.9 s | −16 % / −17 % |
+| six stand tiles, ten threads a tile (`--tile-threads 10`) | 57.4 s | 25.0 s | 2.3× |
+| 53 land tiles one at a time, ten threads a tile (the agent's run) | 370 s | 148 s | 2.5× (median tile 2.6 s) |
+| nine 16 m tiles, one thread (`l2_speed`) | 125.2 s | 125.0 s | the same |
+
+Peak memory on ten tiles at once 8.3 → 9.3 GB. The planet's 128 m level at the ten-thread pace: ~17–20 h → ~14–17 h on this Mac.
+
+THE CUTS, each measured alone on the six tiles: (1) the rounds' slopes skipped where the contact rule places every point (they were
+computed and never read) and the rise summed once a point; (2) the rock layers in one list, one state byte a point for the walk;
+(3) each layer's slope once a round (`Layers::set_slopes`) in place of ~3.1 exponentials a point a round; (4) the walk's queue one
+64-bit word an entry (height key, then point index: the same order; a height past ±5 × 10⁸ m redoes the walk on the pair entries);
+(5) the rivers' bed law's constants and its root search's fixed ends once a solve (`ShearLaw`); (6) each node's seasons read once a
+tile (`KeptSeasons`); (7) WITHIN-TILE THREADS (`par::map_shared`, shares taken in turn): the domain's points and weights, the rock
+columns, the node seasons, each channel point's channel and bed, the water surface level by level, the tree's receivers, the layers'
+slopes (`solve_l1_rivers_on`, `domain_on`, `tree_on`, `point_columns_on`, `channels_by_law_on`; the old entries one thread).
+
+A REGRESSION FOUND AND CURED in the check: the tree on one thread first scanned every point and only then handed a pit to the flood;
+the 16 m solve rebuilds its tree on ground with pits many times a tile, and lost 13.5 % (125 → 142 s on nine tiles, every byte the
+same) — one thread now calls the flood at the first pit met, as before.
+
+TRIED AND DROPPED: a four-way heap (no gain), a 16-byte layer record (within noise), the points renumbered in Z order (2 % slower).
+NOT APPLICABLE: the rivers' laws memoised across rounds (they run once a tile after the rounds; no two channel points share a flow and
+slope); the buffer's links skipped (the raw tile's river list, which the finish reads, holds every link of the domain).
+
+THE LIMIT NOW: the least-height walk stays on one thread (its order at quarter-millimetre ties by point index); at ten threads a tile it
+is about half a mountain tile's time; then the tree's donor order and the triangulation (~6 % each). OWED: the shard's pool still solves
+a tile on one thread (`fine_source::solve_game`) — a view's own tiles on more threads when the queue is short is a scheduling change
+(the arrival case); the 16 m solve has no within-tile threads yet; the rounds' convergence (a world change) next.

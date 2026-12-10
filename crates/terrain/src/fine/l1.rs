@@ -22,7 +22,7 @@
 
 use super::delaunay::{Dir, Graph, NONE, chord2, triangulate};
 use super::geometry::{Geometry, geometry, locate};
-use super::points::{CellId, Level, chart_cell, domain_points};
+use super::points::{CellId, Level, chart_cell, domain_points_on};
 use super::tree::{Tree, accumulate, tree};
 use crate::artifact::{Artifact, RECEIVER_NONE, RECEIVER_SLOT_MASK, node_at, sample_z};
 use crate::body::{BodyDefinition, TAN_REPOSE};
@@ -150,6 +150,9 @@ pub struct Domain {
     pub uplift_form: Option<Vec<Gf>>,
     /// ★ B275's BENCH (BENCH ONLY): the hillslope's creep held under each point's slope ([`Creep`]); `None` is the game's solve.
     pub creep: Option<Creep>,
+    /// ★ (B381, the solve's speed) How many threads the domain's own steps take (the rounds' slopes and drainage): an operational
+    /// word, never part of the ground — the same bytes on any number ([`crate::par::Cores`]).
+    pub cores: crate::par::Cores,
     /// ★ The rung the domain's points stand at (its cell `2^rung` metres; ruling B357 (D): the rounds' windows read it, so the
     /// coarse start runs the same rounds at its own cell).
     pub rung: u8,
@@ -645,7 +648,20 @@ pub fn domain(
     rung: u8,
     key: TileKey,
 ) -> Option<Domain> {
-    domain_nodes(
+    domain_on(body, lattice, artifact, rung, key, 1)
+}
+
+/// [`domain`] on `workers` threads ([`domain_nodes_on`]).
+#[must_use]
+pub fn domain_on(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    rung: u8,
+    key: TileKey,
+    workers: usize,
+) -> Option<Domain> {
+    domain_nodes_on(
         body,
         lattice,
         artifact,
@@ -656,6 +672,7 @@ pub fn domain(
             key.ty * TILE_NODES - BUFFER_NODES,
         ),
         TILE_NODES + 2 * BUFFER_NODES,
+        workers,
     )
 }
 
@@ -669,8 +686,30 @@ pub fn domain_nodes(
     artifact: &Artifact,
     rung: u8,
     face: Face,
+    corner: (i32, i32),
+    side: i32,
+) -> Option<Domain> {
+    domain_nodes_on(body, lattice, artifact, rung, face, corner, side, 1)
+}
+
+/// ★ [`domain_nodes`] ON `workers` THREADS (ruling B381, the solve's speed; B64: the same bytes on any number of them): the
+/// points, the Gaussian weights and the rock columns, each a pure function of its own cell or point, over the threads and joined
+/// in the points' order. One thread: the caller's own.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "the domain's square, its rung and the cores"
+)]
+#[must_use]
+pub fn domain_nodes_on(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    artifact: &Artifact,
+    rung: u8,
+    face: Face,
     (ni0, nj0): (i32, i32),
     side: i32,
+    workers: usize,
 ) -> Option<Domain> {
     let n_r = body.ladder().cells_per_edge(rung);
     let shift = cells_per_node_shift(body, lattice, rung)?;
@@ -697,13 +736,14 @@ pub fn domain_nodes(
         |node: u32| Gf::from_i32(i32::from(artifact.rows[node as usize].z_m) - i32::from(sea));
     let node_z: Vec<Gf> = nodes.iter().map(|&n| z_of(n)).collect();
     let held: Vec<bool> = node_z.iter().map(|&z| z > Gf::ZERO).collect();
-    let pts = domain_points(
+    let pts = domain_points_on(
         &level,
         face,
         ni0 << shift,
         nj0 << shift,
         side << shift,
         side << shift,
+        workers,
     );
     let dirs: Vec<Dir> = pts.iter().map(|p| p.dir).collect();
     let cells: Vec<CellId> = pts.iter().map(|p| p.cell).collect();
@@ -750,22 +790,38 @@ pub fn domain_nodes(
                 .collect()
         })
         .collect();
-    for (p, &pn) in pnode.iter().enumerate() {
-        wstart.push(wnode.len() as u32);
-        let first = wnode.len();
-        let mut sum = Gf::ZERO;
-        for &(m, ref dm) in &near_of[pn as usize] {
-            let d2 = chord2_m(&dirs[p], dm, r_m) / (node_m * node_m);
-            if d2 <= reach2 {
-                let w = (-(d2 / two_s2)).exp_fine();
-                wnode.push(m);
-                wval.push(w);
-                sum += w;
+    // ★ (B381) Each range of points' weights on its own thread, joined in the points' order (each point's weights its own).
+    let weights = |range: std::ops::Range<usize>| -> (Vec<u32>, Vec<u32>, Vec<Gf>) {
+        let (mut count, mut wn, mut wv) = (Vec::with_capacity(range.len()), Vec::new(), Vec::new());
+        for p in range {
+            let first = wn.len();
+            let mut sum = Gf::ZERO;
+            for &(m, ref dm) in &near_of[pnode[p] as usize] {
+                let d2 = chord2_m(&dirs[p], dm, r_m) / (node_m * node_m);
+                if d2 <= reach2 {
+                    let w = (-(d2 / two_s2)).exp_fine();
+                    wn.push(m);
+                    wv.push(w);
+                    sum += w;
+                }
             }
+            for w in &mut wv[first..] {
+                *w = *w / sum;
+            }
+            count.push((wn.len() - first) as u32);
         }
-        for w in &mut wval[first..] {
-            *w = *w / sum;
+        (count, wn, wv)
+    };
+    let shares = crate::par::ranges(n, workers.max(1) * crate::par::SHARES_A_THREAD);
+    let parts = crate::par::map_shared(shares.len(), workers, |k| weights(shares[k].clone()));
+    for (count, mut wn, mut wv) in parts {
+        let mut at = wnode.len() as u32;
+        for c in count {
+            wstart.push(at);
+            at += c;
         }
+        wnode.append(&mut wn);
+        wval.append(&mut wv);
     }
     wstart.push(wnode.len() as u32);
     // The weights' nodes, dense: each read node once, its first rise by its own row.
@@ -900,7 +956,7 @@ pub fn domain_nodes(
         })
         .collect();
     let beds = super::refine::BedLaw::new(body, artifact.sea_m);
-    let columns = super::rock::point_columns(body, lattice, artifact, rung, &cells);
+    let columns = super::rock::point_columns_on(body, lattice, artifact, rung, &cells, workers);
     Some(Domain {
         dirs,
         cells,
@@ -931,6 +987,7 @@ pub fn domain_nodes(
         ice: None,
         uplift_form: None,
         creep: None,
+        cores: crate::par::Cores(workers),
         rung,
     })
 }
@@ -1003,6 +1060,19 @@ fn steady_pass(d: &Domain, t: &Tree, q: &[Gf], up: &[Gf], h: &mut [Gf]) {
     }
 }
 
+/// Point `p`'s rise less its flow's logarithm, `a = L − ln(K·q)`: `L` the Gaussian of the read nodes' logarithms of the rise
+/// (`ln_u`) with the uplift form, `ln(K·q)` the point's own ([`round_slopes`]' numerator before the rock, the contact rule's `a`).
+fn rise_less_flow(d: &Domain, ln_u: &[Gf], ln_kq: &[Gf], p: usize) -> Gf {
+    let mut l = Gf::ZERO;
+    for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
+        l += d.wval[t] * ln_u[d.wnode[t] as usize];
+    }
+    if let Some(form) = &d.uplift_form {
+        l += form[p];
+    }
+    l - ln_kq[p]
+}
+
 /// ★ A ROUND'S SLOPES ON THE NETWORK, in logarithms (ruling B92): each point's slope is exp((L − ln(K·q)) / n) — L the
 /// Gaussian of the read nodes' logarithms of the rise, ln(K·q) the point's own, taken once with each network — held under
 /// the 35° repose; one exponential a point a round, where the rise and the power took three.
@@ -1019,13 +1089,7 @@ fn round_slopes(
     let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
     (0..d.base.len())
         .map(|p| {
-            let mut l = Gf::ZERO;
-            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
-                l += d.wval[t] * ln_u[d.wnode[t] as usize];
-            }
-            if let Some(form) = &d.uplift_form {
-                l += form[p];
-            }
+            let a = rise_less_flow(d, &ln_u, ln_kq, p);
             // ★ Each point erodes as its own bed (B202), read at its last height. B354's bench (8): the column's stretches over
             // the level's steepest vertical resolution (tan 35° × the cell) as one layer; (16) over the point's own last slope × the
             // cell.
@@ -1039,7 +1103,7 @@ fn round_slopes(
                 ),
             };
             let ln_k = k.ln_fine();
-            ((l - ln_kq[p] - ln_k) * inv_n).exp_fine().lesser(tan)
+            ((a - ln_k) * inv_n).exp_fine().lesser(tan)
         })
         .collect()
 }
@@ -1057,105 +1121,265 @@ fn round_slopes(
 /// `z0` over a link `len` stands where its own form puts it — walking its resolved layers up from `z0`, the first layer whose
 /// slope (`exp((a − ln k)/n)` under the repose, `a` the point's rise less its flow's logarithm) lands it inside that layer; where a
 /// softer layer's slope falls back under the layer's base (its form has no place in it), the point stands at their contact.
-fn contact_height(layers: &[(Gf, Gf)], a: Gf, z0: Gf, len: Gf) -> Gf {
-    let inv_n = Gf::from_f64(1.0 / JOINT_N);
-    let tan = Gf::from_f64(TAN_REPOSE);
+///
+/// ★ (B381, the solve's speed) Each layer's slope is taken once a round for every point ([`Layers::set_slopes`]), the same
+/// words; the walk reads it. MEASURED before (5:87:98): the walk took ~3.1 exponentials a point a round, one at every
+/// neighbour that reached it, on the walk's own path; a point holds ~2.1 layers.
+fn contact_height(layers: &[Layer], z0: Gf, len: Gf) -> Gf {
     let i0 = layers
-        .partition_point(|l| l.0 <= z0)
+        .partition_point(|l| l.top <= z0)
         .min(layers.len().saturating_sub(1));
     for i in i0..layers.len() {
-        let base = if i == i0 { z0 } else { layers[i - 1].0 };
-        let s = ((a - layers[i].1) * inv_n).exp_fine().lesser(tan);
-        let z = z0 + s * len;
+        let base = if i == i0 { z0 } else { layers[i - 1].top };
+        let z = z0 + layers[i].slope * len;
         if z < base {
             return base;
         }
-        if z <= layers[i].0 || i + 1 == layers.len() {
+        if z <= layers[i].top || i + 1 == layers.len() {
             return z;
         }
     }
     z0
 }
 
-/// Each point's rise less its flow's logarithm, `L − ln(K·q)` with the uplift form ([`round_slopes`]' numerator before the rock).
-fn rise_logs(d: &Domain, u: &[Gf], ln_kq: &[Gf]) -> Vec<Gf> {
-    let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
-    (0..d.base.len())
-        .map(|p| {
-            let mut l = Gf::ZERO;
-            for t in d.wstart[p] as usize..d.wstart[p + 1] as usize {
-                l += d.wval[t] * ln_u[d.wnode[t] as usize];
-            }
-            if let Some(form) = &d.uplift_form {
-                l += form[p];
-            }
-            l - ln_kq[p]
-        })
-        .collect()
+/// ★ (B381, the solve's speed) EACH POINT'S RESOLVED LAYERS IN ONE LIST: point `p`'s are `items[start[p] .. start[p + 1]]`,
+/// the same words as its own column's [`super::rock::PointColumn::resolved_layers`], laid side by side in the points' order.
+/// Before: a list of its own a point, reached through a second address at every neighbour the walk relaxed. MEASURED with the
+/// walk's state byte ([`WALK_DONE`]): the six stand tiles on one thread 53.5 → 51.5 s, the same digests.
+struct Layers {
+    start: Vec<u32>,
+    items: Vec<Layer>,
 }
 
-/// The contact rule's inputs for a round (B354): each point's resolved layers (fixed through the rounds) and its rise less its
-/// flow's logarithm (the round's).
-struct ContactRule<'a> {
-    layers: &'a [Vec<(Gf, Gf)>],
-    a: Vec<Gf>,
+/// One resolved layer of a point's column: its top, its erodibility's logarithm, and the round's slope on it
+/// (`exp((a − ln k)/n)` under the repose, [`Layers::set_slopes`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layer {
+    top: Gf,
+    ln_k: Gf,
+    slope: Gf,
+}
+
+impl Layers {
+    /// Each column's resolved layers over the window `w`, in the points' order.
+    fn of(columns: &[super::rock::PointColumn], w: Gf) -> Layers {
+        let mut start = Vec::with_capacity(columns.len() + 1);
+        let mut items = Vec::new();
+        start.push(0u32);
+        for c in columns {
+            items.extend(c.resolved_layers(w).into_iter().map(|(top, ln_k)| Layer {
+                top,
+                ln_k,
+                slope: Gf::ZERO,
+            }));
+            start.push(items.len() as u32);
+        }
+        Layers { start, items }
+    }
+
+    /// Point `p`'s layers.
+    fn at(&self, p: usize) -> &[Layer] {
+        &self.items[self.start[p] as usize..self.start[p + 1] as usize]
+    }
+
+    /// ★ THE ROUND'S SLOPE ON EVERY LAYER (the contact rule's, [`contact_height`]): `exp((a − ln k)/n)` under the repose, `a` each
+    /// point's rise less its flow's logarithm (`rise`, [`rise_less_flow`]); on `workers` threads each share of the points' slopes
+    /// is taken on its own and laid in after (one: in place, on the caller's thread).
+    fn set_slopes(&mut self, rise: &(dyn Fn(usize) -> Gf + Sync), workers: usize) {
+        let inv_n = Gf::from_f64(1.0 / JOINT_N);
+        let tan = Gf::from_f64(TAN_REPOSE);
+        let n = self.start.len() - 1;
+        if workers <= 1 {
+            for p in 0..n {
+                let a = rise(p);
+                let (i, j) = (self.start[p] as usize, self.start[p + 1] as usize);
+                for l in &mut self.items[i..j] {
+                    l.slope = ((a - l.ln_k) * inv_n).exp_fine().lesser(tan);
+                }
+            }
+            return;
+        }
+        let shares = crate::par::ranges(n, workers * crate::par::SHARES_A_THREAD);
+        let this = &*self;
+        let parts = crate::par::map_shared(shares.len(), workers, |k| {
+            let mut out = Vec::new();
+            for p in shares[k].clone() {
+                let a = rise(p);
+                out.extend(
+                    this.at(p)
+                        .iter()
+                        .map(|l| ((a - l.ln_k) * inv_n).exp_fine().lesser(tan)),
+                );
+            }
+            out
+        });
+        for (l, s) in self.items.iter_mut().zip(parts.into_iter().flatten()) {
+            l.slope = s;
+        }
+    }
 }
 
 fn least_heights(d: &Domain, t: &Tree, slopes: &[Gf], h: &mut [Gf]) {
     least_heights_by(d, t, slopes, None, h);
 }
 
-fn least_heights_by(
-    d: &Domain,
-    t: &Tree,
-    slopes: &[Gf],
-    contact: Option<&ContactRule<'_>>,
-    h: &mut [Gf],
-) {
-    use std::cmp::Reverse;
-    // The walk's order: whole 1/4096 m of height, then the point's index (the same order on every host).
-    let key = |z: Gf| (z * Gf::from_i64(4_096) + Gf::HALF).to_i64_floor();
-    let pinned = |p: usize| d.outlet[p] || t.recv[p] == NONE;
-    let mut done = vec![false; h.len()];
-    let mut set = vec![false; h.len()];
-    let mut heap = std::collections::BinaryHeap::new();
-    for p in 0..h.len() {
-        if pinned(p) {
-            h[p] = d.base[p];
-            set[p] = true;
-            heap.push(Reverse((key(h[p]), p as u32)));
+/// The walk's point states ([`walk`]): pinned by the round's tree, done (its height final), set (a height reached).
+const WALK_PINNED: u8 = 1;
+const WALK_DONE: u8 = 2;
+const WALK_SET: u8 = 4;
+
+/// How a point the walk reaches from a neighbour stands: its own slope over the link, or the contact rule on its layers.
+#[derive(Clone, Copy)]
+enum Relax<'a> {
+    Slopes(&'a [Gf]),
+    Contact(&'a Layers),
+}
+
+impl Relax<'_> {
+    /// Point `m`'s height reached from `z0` over a link `len`.
+    fn height(&self, m: usize, z0: Gf, len: Gf) -> Gf {
+        match self {
+            Relax::Slopes(s) => z0 + s[m] * len,
+            Relax::Contact(layers) => contact_height(layers.at(m), z0, len),
         }
     }
-    while let Some(Reverse((_, c))) = heap.pop() {
-        let c = c as usize;
-        if done[c] {
+}
+
+/// ★ (B381, the solve's speed) THE WALK'S QUEUE: the points in the order of their keys (whole 1/4096 m of height), then their
+/// index — as one word a point (`Words`: the key's offset over the least key it holds above the index's bits, so the words'
+/// order is the pairs' own), or as the pairs (`Pairs`) where a key falls outside the word's room (a height past ±2^(63 − bits)
+/// / 4096 m, bits the index's: never on a world's ground; the walk is then walked again on the pairs, the same order). MEASURED
+/// before: the pairs' queue, sixteen bytes an entry and a two-part comparison, 13 % of the six stand tiles' solve.
+enum WalkQueue {
+    Words {
+        heap: std::collections::BinaryHeap<std::cmp::Reverse<u64>>,
+        bits: u32,
+        offset: i64,
+    },
+    Pairs(std::collections::BinaryHeap<std::cmp::Reverse<(i64, u32)>>),
+}
+
+impl WalkQueue {
+    /// The words' queue for `n` points.
+    fn words(n: usize) -> WalkQueue {
+        let bits = (u64::BITS - (n as u64).leading_zeros()).max(1);
+        WalkQueue::Words {
+            heap: std::collections::BinaryHeap::new(),
+            bits,
+            offset: 1i64 << (63 - bits),
+        }
+    }
+
+    /// Queue point `p` at `key`; `false` where the word has no room for the key (the queue is then of no use).
+    fn push(&mut self, key: i64, p: usize) -> bool {
+        match self {
+            WalkQueue::Words { heap, bits, offset } => {
+                let k = key.wrapping_add(*offset) as u64;
+                let fits = k >> (64 - *bits) == 0;
+                heap.push(std::cmp::Reverse((k << *bits) | p as u64));
+                fits
+            }
+            WalkQueue::Pairs(heap) => {
+                heap.push(std::cmp::Reverse((key, p as u32)));
+                true
+            }
+        }
+    }
+
+    /// The next point.
+    fn pop(&mut self) -> Option<usize> {
+        match self {
+            WalkQueue::Words { heap, bits, .. } => heap
+                .pop()
+                .map(|std::cmp::Reverse(w)| (w & ((1u64 << *bits) - 1)) as usize),
+            WalkQueue::Pairs(heap) => heap.pop().map(|std::cmp::Reverse((_, p))| p as usize),
+        }
+    }
+}
+
+/// ★ THE LEAST-HEIGHT WALK on `graph` (link lengths `len`): every pinned point (`state`'s [`WALK_PINNED`]) at its `base`, then
+/// each point at the least height its done neighbours give it by `relax`, the point nearest the pins' heights first, ties by
+/// index; a point no pinned point reaches keeps its base. `false` where the queue had no room for a key (`h` is then to be walked
+/// again: no height the walk wrote is read before it is written again).
+fn walk(
+    graph: &Graph,
+    len: &[Gf],
+    base: &[Gf],
+    mut state: Vec<u8>,
+    relax: Relax<'_>,
+    mut queue: WalkQueue,
+    h: &mut [Gf],
+) -> bool {
+    // The walk's order: whole 1/4096 m of height, then the point's index (the same order on every host).
+    let key = |z: Gf| (z * Gf::from_i64(4_096) + Gf::HALF).to_i64_floor();
+    let mut room = true;
+    for p in 0..h.len() {
+        if state[p] & WALK_PINNED != 0 {
+            h[p] = base[p];
+            room &= queue.push(key(h[p]), p);
+        }
+    }
+    while let Some(c) = queue.pop() {
+        if state[c] & WALK_DONE != 0 {
             continue;
         }
-        done[c] = true;
-        let (a, b) = (d.graph.start[c] as usize, d.graph.start[c + 1] as usize);
-        for (&m, &l) in d.graph.adj[a..b].iter().zip(&d.geom.len[a..b]) {
+        state[c] |= WALK_DONE;
+        let (a, b) = (graph.start[c] as usize, graph.start[c + 1] as usize);
+        for (&m, &l) in graph.adj[a..b].iter().zip(&len[a..b]) {
             let m = m as usize;
-            if done[m] || pinned(m) {
+            let sm = state[m];
+            if sm & (WALK_DONE | WALK_PINNED) != 0 {
                 continue;
             }
-            let z = match contact {
-                Some(cr) if !cr.layers[m].is_empty() => {
-                    contact_height(&cr.layers[m], cr.a[m], h[c], l)
-                }
-                _ => h[c] + slopes[m] * l,
-            };
-            if !set[m] || z < h[m] {
+            let z = relax.height(m, h[c], l);
+            if sm & WALK_SET == 0 || z < h[m] {
                 h[m] = z;
-                set[m] = true;
-                heap.push(Reverse((key(z), m as u32)));
+                state[m] = sm | WALK_SET;
+                room &= queue.push(key(z), m);
             }
         }
     }
     // A point no pinned point reaches (none in a connected domain) keeps its base.
     for p in 0..h.len() {
-        if !set[p] {
-            h[p] = d.base[p];
+        if state[p] & WALK_SET == 0 {
+            h[p] = base[p];
         }
+    }
+    room
+}
+
+fn least_heights_by(d: &Domain, t: &Tree, slopes: &[Gf], contact: Option<&Layers>, h: &mut [Gf]) {
+    // ★ (B381) Each point's three states in one byte (one read a neighbour where three lists and the tree's receiver took four).
+    let state: Vec<u8> = d
+        .outlet
+        .iter()
+        .zip(&t.recv)
+        .map(|(&o, &r)| u8::from(o | (r == NONE)) * (WALK_PINNED | WALK_SET))
+        .collect();
+    let relax = contact.map_or(Relax::Slopes(slopes), Relax::Contact);
+    least_walk(&d.graph, &d.geom.len, &d.base, state, relax, h);
+}
+
+/// The walk ([`walk`]) on the words' queue, walked again on the pairs' where a key had no room in a word: the same heights.
+fn least_walk(
+    graph: &Graph,
+    len: &[Gf],
+    base: &[Gf],
+    state: Vec<u8>,
+    relax: Relax<'_>,
+    h: &mut [Gf],
+) {
+    if !walk(
+        graph,
+        len,
+        base,
+        state.clone(),
+        relax,
+        WalkQueue::words(h.len()),
+        h,
+    ) {
+        let pairs = WalkQueue::Pairs(std::collections::BinaryHeap::new());
+        walk(graph, len, base, state, relax, pairs, h);
     }
 }
 
@@ -1215,7 +1439,7 @@ pub fn rounds(d: &Domain, u: &mut [Gf], h: &mut [Gf], rounds: usize) -> Vec<usiz
 
 /// The drainage of the heights `h` on `d` and each point's ln(K·q) on it (the flow is fixed until the next rebuild).
 fn network(d: &Domain, h: &[Gf]) -> (Tree, Vec<Gf>) {
-    let t = tree(h, &d.outlet, &d.graph, &d.geom.len);
+    let t = super::tree::tree_on(h, &d.outlet, &d.graph, &d.geom.len, d.cores.threads());
     let (k_lp, tiny) = (Gf::from_f64(JOINT_K_LP), Gf::from_f64(f64::MIN_POSITIVE));
     let ln_kq = accumulate(&t, &d.water)
         .iter()
@@ -1358,7 +1582,7 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
     // the level's vertical resolution, tan 35° × the cell): each point's layers once a solve. MEASURED on the bench (three tiles):
     // the rounds read the rock at each point's last height and never settled (a limit cycle of 100–650 m between beds; every tile at
     // the 180-round bound, 23–26 s); with the rule they settle in 6, 14 and 162 rounds (4, 5 and 26 s). B354's bench (64): off.
-    let resolved: Option<Vec<Vec<(Gf, Gf)>>> = (rounds_bench() & 64 == 0)
+    let mut resolved: Option<Layers> = (rounds_bench() & 64 == 0)
         .then_some(d.columns.as_ref())
         .flatten()
         .map(|cols| {
@@ -1368,32 +1592,40 @@ fn fine_rounds_within(d: &Domain, u: &mut [Gf], h: &mut [Gf], bound: usize) -> u
             } else {
                 Gf::from_f64(TAN_REPOSE) * Gf::from_i64(1i64 << d.rung)
             };
-            cols.iter().map(|c| c.resolved_layers(w)).collect()
+            Layers::of(cols, w)
         });
     for round in 1..=bound {
         if rounds_bench() & 4 != 0 && round == 61 {
             rock_h = Some(h.to_vec());
         }
-        let mut slopes = round_slopes(
-            d,
-            u,
-            &ln_kq,
-            rock_h.as_deref().unwrap_or(h),
-            last_slopes.as_deref(),
-        );
+        // ★ (B381) The slopes only where something reads them: the walk without the contact rule, the bench's ice, creep or last
+        // slope's window; the contact rule's own on every layer ([`Layers::set_slopes`]).
+        let mut slopes = if resolved.is_none()
+            | terms.is_some()
+            | d.creep.is_some()
+            | (rounds_bench() & 16 != 0)
+        {
+            round_slopes(
+                d,
+                u,
+                &ln_kq,
+                rock_h.as_deref().unwrap_or(h),
+                last_slopes.as_deref(),
+            )
+        } else {
+            Vec::new()
+        };
         if let Some(gt) = &terms {
             epoch_slopes(d, u, &ln_kq, h, gt, &mut slopes);
         }
         if let Some(c) = &d.creep {
             creep_slopes(d, &t, u, c, &mut slopes);
         }
-        match &resolved {
+        match &mut resolved {
             Some(layers) => {
-                let rule = ContactRule {
-                    layers,
-                    a: rise_logs(d, u, &ln_kq),
-                };
-                least_heights_by(d, &t, &slopes, Some(&rule), h);
+                let ln_u: Vec<Gf> = u.iter().map(|x| x.ln_fine()).collect();
+                layers.set_slopes(&|p| rise_less_flow(d, &ln_u, &ln_kq, p), d.cores.threads());
+                least_heights_by(d, &t, &slopes, Some(layers), h);
             }
             None => least_heights(d, &t, &slopes, h),
         }
@@ -2740,7 +2972,7 @@ pub fn solve_l1_levels(
     levels: &BTreeMap<u32, i32>,
 ) -> Option<L1Tile> {
     solve_l1_inner(
-        body, lattice, artifact, key, rule, levels, None, None, None, None, None, None,
+        body, lattice, artifact, key, rule, levels, None, None, None, None, None, None, 1,
     )
 }
 
@@ -2767,6 +2999,7 @@ pub fn solve_l1_creep(
         None,
         Some(creep),
         None,
+        1,
     )
 }
 
@@ -2795,6 +3028,7 @@ pub fn solve_l1_levels_transient(
         None,
         None,
         None,
+        1,
     )
 }
 
@@ -2821,6 +3055,7 @@ pub fn solve_l1_transient(
         None,
         None,
         None,
+        1,
     )
 }
 
@@ -2847,6 +3082,7 @@ pub fn solve_l1_form(
         None,
         None,
         None,
+        1,
     )
 }
 
@@ -2882,6 +3118,7 @@ pub fn solve_l1_glacial(
         None,
         None,
         None,
+        1,
     )
 }
 
@@ -2938,6 +3175,7 @@ pub fn solve_l1_fill(
         Some(fill),
         None,
         None,
+        1,
     )
 }
 
@@ -2959,6 +3197,28 @@ pub fn solve_l1_rivers(
     fill: Option<&AlluvialFill<'_>>,
     rivers: &super::hydraulics::RiverLaws<'_>,
 ) -> Option<L1Tile> {
+    solve_l1_rivers_on(body, lattice, bedrock, key, rule, levels, fill, rivers, 1)
+}
+
+/// ★ [`solve_l1_rivers`] ON `workers` THREADS (ruling B381, the solve's speed: a first arrival's own tiles on the cores it has;
+/// B64: the same bytes on any number of them). The precompute, which solves many tiles at once on all cores, asks one; a view's
+/// own tiles, wanted alone and soon, more.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the 128 m solve's own inputs, the fill, the rivers' laws and the cores"
+)]
+#[must_use]
+pub fn solve_l1_rivers_on(
+    body: &BodyDefinition,
+    lattice: &MacroLattice,
+    bedrock: &Artifact,
+    key: TileKey,
+    rule: OutletRule,
+    levels: &BTreeMap<u32, i32>,
+    fill: Option<&AlluvialFill<'_>>,
+    rivers: &super::hydraulics::RiverLaws<'_>,
+    workers: usize,
+) -> Option<L1Tile> {
     solve_l1_inner(
         body,
         lattice,
@@ -2972,6 +3232,7 @@ pub fn solve_l1_rivers(
         fill,
         None,
         Some(rivers),
+        workers,
     )
 }
 
@@ -3232,6 +3493,7 @@ fn solve_l1_inner(
     fill: Option<&AlluvialFill<'_>>,
     creep: Option<Creep>,
     rivers: Option<&super::hydraulics::RiverLaws<'_>>,
+    workers: usize,
 ) -> Option<L1Tile> {
     let waters = Waters::new(lattice, artifact, levels);
     // The solve's view: the same waters, or under [`OutletRule::Drowned`] every lake's basin as land.
@@ -3242,7 +3504,7 @@ fn solve_l1_inner(
         _ => Waters::new(lattice, artifact, levels),
     };
     let wet_rule = rule != OutletRule::Today;
-    let mut coarse = domain(body, lattice, artifact, COARSE_RUNG, key)?;
+    let mut coarse = domain_on(body, lattice, artifact, COARSE_RUNG, key, workers)?;
     if wet_rule {
         drowned_exits(&mut coarse, lattice, artifact, &solving);
         coarse.outlet = standing_water_outlets(&coarse, &solving);
@@ -3259,7 +3521,7 @@ fn solve_l1_inner(
     // MEASURED before: B80's ten rounds of the drainage rebuilt every pass ran every round to its 60-pass bound (B92: rebuilt every
     // pass the drainage never settles) — 600 passes on every tile, 7 % of a land tile's solve.
     let mut passes = vec![fine_rounds(&coarse, &mut uc, &mut hc)];
-    let mut fine = domain(body, lattice, artifact, L1_RUNG, key)?;
+    let mut fine = domain_on(body, lattice, artifact, L1_RUNG, key, workers)?;
     // The smooth 8 km surface at each fine point (the domain's own base before any outlet changes it).
     let smooth = fine.base.clone();
     if wet_rule {
@@ -3355,6 +3617,18 @@ fn solve_l1_inner(
             &mut h,
         );
     }
+    // ★ (B381, the solve's speed) The domain's nodes' seasons read once for the solve's two readings of the flows (the deltas' and
+    // the channels', [`super::hydraulics::KeptSeasons`]; before: each node's bucket run twice a tile; MEASURED: the six stand tiles
+    // on one thread 48.7 → 47.4 s).
+    let kept =
+        rivers.map(|laws| super::hydraulics::KeptSeasons::of(laws.seasons, &fine.nodes, workers));
+    let kept_laws = rivers
+        .zip(kept.as_ref())
+        .map(|(laws, seasons)| super::hydraulics::RiverLaws {
+            seasons,
+            year_s: laws.year_s,
+        });
+    let rivers = kept_laws.as_ref();
     let deltas = if rule == OutletRule::Deltas {
         delta_fans(
             &fine,
@@ -3396,7 +3670,7 @@ fn solve_l1_inner(
                         .map(Gf::to_f64)
                         .or_else(|| (waters.sea(node) | (h[p] <= Gf::ZERO)).then_some(0.0))
                 };
-                super::carve::channels_by_law(
+                super::carve::channels_by_law_on(
                     &t,
                     &fine.graph,
                     &flows,
@@ -3406,6 +3680,7 @@ fn solve_l1_inner(
                     &fine.inflow_slope,
                     body.facts().gravity_mm_s2,
                     cell_m,
+                    workers,
                 )
             }
             None => {
@@ -3515,6 +3790,216 @@ mod tests {
     use crate::home::{HOME_SYSTEM_AGE_YR, home_moon, home_planet, home_solve_words};
     use crate::solve::{Schedule, SolveWords};
 
+    /// A `w × w` lattice of points, each joined to its four neighbours (lists in increasing index), the links' lengths 100 m
+    /// to 131 m by a fixed rule; and the point `w²` joined to nothing.
+    fn lattice_graph(w: usize) -> (Graph, Vec<Gf>) {
+        let (mut start, mut adj, mut len) = (vec![0u32], Vec::new(), Vec::new());
+        for y in 0..w {
+            for x in 0..w {
+                let p = y * w + x;
+                let mut near = Vec::new();
+                if y > 0 {
+                    near.push(p - w);
+                }
+                if x > 0 {
+                    near.push(p - 1);
+                }
+                if x + 1 < w {
+                    near.push(p + 1);
+                }
+                if y + 1 < w {
+                    near.push(p + w);
+                }
+                for m in near {
+                    adj.push(m as u32);
+                    len.push(Gf::from_i64(100 + ((p * 7 + m * 13) & 31) as i64));
+                }
+                start.push(adj.len() as u32);
+            }
+        }
+        start.push(adj.len() as u32);
+        let graph = Graph {
+            tris: Vec::new(),
+            tri_n: Vec::new(),
+            start,
+            adj,
+        };
+        (graph, len)
+    }
+
+    /// Each point pinned (an outlet) or free, as the walk's states.
+    fn pinned_states(pins: &[bool]) -> Vec<u8> {
+        pins.iter()
+            .map(|&o| u8::from(o) * (WALK_PINNED | WALK_SET))
+            .collect()
+    }
+
+    /// ★ (B381) THE WALK ON THE WORDS' QUEUE IS THE WALK ON THE PAIRS': by its slopes and by the contact rule on layers, over a
+    /// lattice with flat stretches (many points at one key, taken by index), two pinned edges and a point no pin reaches (its base).
+    #[test]
+    fn the_walk_on_words_is_the_walk_on_pairs() {
+        let w = 32;
+        let n = w * w + 1;
+        let (graph, len) = lattice_graph(w);
+        // The first row and the last column pinned.
+        let pins: Vec<bool> = (0..n).map(|p| (p < w) | (p & (w - 1) == w - 1)).collect();
+        let base: Vec<Gf> = (0..n).map(|p| Gf::from_i64((p & 7) as i64 - 3)).collect();
+        // Slopes: nought over a quarter of the points (flats), else 0.001–0.512.
+        let slopes: Vec<Gf> = (0..n)
+            .map(|p| {
+                Gf::from_f64(if p & 3 == 0 {
+                    0.0
+                } else {
+                    (((p * 37) & 511) + 1) as f64 * 1.0e-3
+                })
+            })
+            .collect();
+        // Two or three layers a point: a basement, a soft bed and a hard cap, their slopes by the point.
+        let mut layers = Layers {
+            start: vec![0],
+            items: Vec::new(),
+        };
+        for p in 0..n {
+            let count = 2 + (p & 1);
+            for k in 0..count {
+                layers.items.push(Layer {
+                    top: Gf::from_f64(if k + 1 == count {
+                        1.0e12
+                    } else {
+                        -20.0 + 15.0 * k as f64 + (p & 3) as f64
+                    }),
+                    ln_k: Gf::ZERO,
+                    slope: Gf::from_f64([0.02, 0.4, 0.05][k] * (1 + (p & 3)) as f64),
+                });
+            }
+            layers.start.push(layers.items.len() as u32);
+        }
+        for relax in [Relax::Slopes(&slopes), Relax::Contact(&layers)] {
+            let (mut by_words, mut by_pairs) = (vec![Gf::ZERO; n], vec![Gf::ONE; n]);
+            let state = pinned_states(&pins);
+            assert!(walk(
+                &graph,
+                &len,
+                &base,
+                state.clone(),
+                relax,
+                WalkQueue::words(n),
+                &mut by_words
+            ));
+            let pairs = WalkQueue::Pairs(std::collections::BinaryHeap::new());
+            assert!(walk(
+                &graph,
+                &len,
+                &base,
+                state,
+                relax,
+                pairs,
+                &mut by_pairs
+            ));
+            assert_eq!(by_words, by_pairs);
+            // The pins at their base, the lone point at its base, every other point over the pin it was reached from.
+            assert_eq!(by_words[0], base[0]);
+            assert_eq!(by_words[n - 1], base[n - 1]);
+            assert!(by_words[w + 1] >= base[1]);
+        }
+        // A key past the words' room (a height of 10¹⁵ m): the words' walk says so, and the walk is walked again on the pairs.
+        let mut far = base.clone();
+        far[0] = Gf::from_f64(1.0e15);
+        far[1] = Gf::from_f64(-1.0e15);
+        let (mut once, mut pairs_h) = (vec![Gf::ZERO; n], vec![Gf::ZERO; n]);
+        assert!(!walk(
+            &graph,
+            &len,
+            &far,
+            pinned_states(&pins),
+            Relax::Slopes(&slopes),
+            WalkQueue::words(n),
+            &mut once
+        ));
+        least_walk(
+            &graph,
+            &len,
+            &far,
+            pinned_states(&pins),
+            Relax::Slopes(&slopes),
+            &mut once,
+        );
+        let pairs = WalkQueue::Pairs(std::collections::BinaryHeap::new());
+        walk(
+            &graph,
+            &len,
+            &far,
+            pinned_states(&pins),
+            Relax::Slopes(&slopes),
+            pairs,
+            &mut pairs_h,
+        );
+        assert_eq!(once, pairs_h);
+        assert_eq!(once[0], far[0]);
+        // No point: an empty walk.
+        let empty = Graph {
+            tris: Vec::new(),
+            tri_n: Vec::new(),
+            start: vec![0],
+            adj: Vec::new(),
+        };
+        assert!(walk(
+            &empty,
+            &[],
+            &[],
+            Vec::new(),
+            Relax::Slopes(&[]),
+            WalkQueue::words(0),
+            &mut []
+        ));
+    }
+
+    /// ★ (B381) EACH POINT'S RESOLVED LAYERS IN ONE LIST: the columns' own layers in the points' order, and each layer's slope a
+    /// round `exp((a − ln k)/n)` under the repose — the same on any number of threads.
+    #[test]
+    fn the_layers_list_holds_each_columns_own_and_their_slopes() {
+        use super::super::rock::{PointColumn, Segment};
+        let column = |base: f64, k: f64| PointColumn {
+            cover_base: Gf::from_f64(base),
+            segments: vec![
+                Segment {
+                    top: Gf::from_f64(base + 80.0),
+                    k: Gf::from_f64(k),
+                    family: 0,
+                    flat: true,
+                },
+                Segment {
+                    top: Gf::from_f64(base + 400.0),
+                    k: Gf::from_f64(4.0 * k),
+                    family: 0,
+                    flat: true,
+                },
+            ],
+            basement_k: Gf::from_f64(0.1),
+        };
+        let columns: Vec<PointColumn> = (0..200)
+            .map(|p| column(f64::from(p), 1.0 + f64::from(p) * 0.01))
+            .collect();
+        let w = Gf::from_f64(TAN_REPOSE) * Gf::from_i64(128);
+        let mut one = Layers::of(&columns, w);
+        for (p, c) in columns.iter().enumerate() {
+            let own: Vec<(Gf, Gf)> = one.at(p).iter().map(|l| (l.top, l.ln_k)).collect();
+            assert_eq!(own, c.resolved_layers(w));
+        }
+        let rise = |p: usize| Gf::from_f64(-9.0 + p as f64 * 0.03);
+        one.set_slopes(&rise, 1);
+        let l = one.at(7)[1];
+        assert_eq!(
+            l.slope,
+            ((rise(7) - l.ln_k) * Gf::from_f64(1.0 / JOINT_N))
+                .exp_fine()
+                .lesser(Gf::from_f64(TAN_REPOSE))
+        );
+        let mut many = Layers::of(&columns, w);
+        many.set_slopes(&rise, 3);
+        assert_eq!(many.items, one.items);
+    }
+
     /// The bed's depth law on the doc's two rivers (300 km² over an 8 km link: a 40 m drop on the hills, 1 m on a plain),
     /// and nought with no drop, no area, or a link shorter than the channel head's distance.
     #[test]
@@ -3604,6 +4089,75 @@ mod tests {
         assert_eq!(fine_rounds_within(&fine, &mut u, &mut h, 0), 0);
         assert_eq!((u, h), (fine.ref_u0.clone(), fine.base.clone()));
         assert_eq!((tile.side, tile.quarters.len()), (640, 640 * 640));
+        // ★ (B381) The same domain and the same tile on three threads (B64: the same bytes on any number of them).
+        let many = domain_on(&moon, &lattice, &artifact, L1_RUNG, best.1, 3).expect("the domain");
+        assert_eq!(
+            (&many.dirs, &many.cells, &many.ks),
+            (&fine.dirs, &fine.cells, &fine.ks)
+        );
+        assert_eq!(
+            (&many.graph, &many.geom, &many.pnode),
+            (&fine.graph, &fine.geom, &fine.pnode)
+        );
+        assert_eq!(
+            (&many.wstart, &many.wnode, &many.wval),
+            (&fine.wstart, &fine.wnode, &fine.wval)
+        );
+        assert_eq!(
+            (&many.base, &many.water, &many.columns),
+            (&fine.base, &fine.water, &fine.columns)
+        );
+        let on_three = solve_l1_inner(
+            &moon,
+            &lattice,
+            &artifact,
+            best.1,
+            OutletRule::Today,
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            3,
+        );
+        assert_eq!(on_three.as_ref(), Some(&tile));
+        // The rivers' laws' tile (every season the year's mean) on one thread and on three: the same bytes.
+        struct Even;
+        impl super::super::hydraulics::NodeSeasons for Even {
+            fn factors(&self, _node: u32) -> Option<Vec<f64>> {
+                None
+            }
+        }
+        let laws = super::super::hydraulics::RiverLaws {
+            seasons: &Even,
+            year_s: 3.0e7,
+        };
+        let levels = BTreeMap::new();
+        let one = solve_l1_rivers(
+            &moon,
+            &lattice,
+            &artifact,
+            best.1,
+            OutletRule::Deltas,
+            &levels,
+            None,
+            &laws,
+        )
+        .expect("the rivers' tile");
+        let three = solve_l1_rivers_on(
+            &moon,
+            &lattice,
+            &artifact,
+            best.1,
+            OutletRule::Deltas,
+            &levels,
+            None,
+            &laws,
+            3,
+        );
+        assert_eq!(three, Some(one));
         // The coarse start's rounds and this level's (B357 (D): both by the settle law), each within the bound.
         assert_eq!(tile.passes.len(), 2, "{:?}", tile.passes);
         assert!(

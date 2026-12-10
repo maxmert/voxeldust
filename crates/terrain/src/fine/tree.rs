@@ -31,11 +31,20 @@ pub struct Tree {
 /// ★ THE TREE over `graph` (link lengths `len` in `graph.adj`'s order) on heights `h`, the `outlet` points its roots.
 #[must_use]
 pub fn tree(h: &[Gf], outlet: &[bool], graph: &Graph, len: &[Gf]) -> Tree {
+    tree_on(h, outlet, graph, len, 1)
+}
+
+/// ★ [`tree`] ON `workers` THREADS (ruling B381, the solve's speed; B64: the same tree on any number of them): each point's
+/// steepest lower neighbour, a pure function of its own heights, over the threads; a pit anywhere hands the whole tree to the flood,
+/// as on one thread. One thread: the caller's own, in point order, the flood called at the FIRST pit met (the 16 m solve rebuilds
+/// its tree on ground with pits many times a tile: scanning every point first cost it 13 % — measured 2026-12-10, `l2_speed`).
+#[must_use]
+pub fn tree_on(h: &[Gf], outlet: &[bool], graph: &Graph, len: &[Gf], workers: usize) -> Tree {
     let n = h.len();
-    let (mut recv, mut link) = (vec![NONE; n], vec![Gf::ZERO; n]);
-    for c in 0..n {
+    // Each point's receiver and link (an outlet none), `None` at a pit.
+    let steepest = |c: usize| -> Option<(u32, Gf)> {
         if outlet[c] {
-            continue;
+            return Some((NONE, Gf::ZERO));
         }
         let (a, b) = (graph.start[c] as usize, graph.start[c + 1] as usize);
         let (mut bs, mut bm, mut bl) = (Gf::ZERO, NONE, Gf::ZERO);
@@ -47,12 +56,27 @@ pub fn tree(h: &[Gf], outlet: &[bool], graph: &Graph, len: &[Gf]) -> Tree {
                 }
             }
         }
-        if bm == NONE {
-            return flood(h, outlet, graph, len);
+        (bm != NONE).then_some((bm, bl))
+    };
+    let (recv, link) = if workers <= 1 {
+        let (mut recv, mut link) = (vec![NONE; n], vec![Gf::ZERO; n]);
+        for c in 0..n {
+            let Some((r, l)) = steepest(c) else {
+                return flood(h, outlet, graph, len);
+            };
+            recv[c] = r;
+            link[c] = l;
         }
-        recv[c] = bm;
-        link[c] = bl;
-    }
+        (recv, link)
+    } else {
+        let Some(found) = crate::par::map_shared(n, workers, steepest)
+            .into_iter()
+            .collect::<Option<Vec<(u32, Gf)>>>()
+        else {
+            return flood(h, outlet, graph, len);
+        };
+        found.into_iter().unzip()
+    };
     let mut start = vec![0u32; n + 1];
     for &r in &recv {
         if r != NONE {
@@ -277,14 +301,50 @@ mod tests {
 
     #[test]
     fn a_pit_hands_the_tree_to_the_flood_which_spills_it_and_leaves_out_what_no_outlet_reaches() {
+        a_pit_on_cores(1);
+        a_pit_on_cores(3);
+    }
+
+    /// ★ (B381) The tree on many threads is the tree on one: a long slope cut into many shares, and a pit in one share's points
+    /// that hands the whole tree to the flood.
+    #[test]
+    fn the_tree_on_many_threads_is_the_tree_on_one() {
+        let n = 2_000usize;
+        let lists: Vec<Vec<u32>> = (0..n)
+            .map(|p| {
+                [p.checked_sub(1), (p + 1 < n).then_some(p + 1)]
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m as u32)
+                    .collect()
+            })
+            .collect();
+        let refs: Vec<&[u32]> = lists.iter().map(Vec::as_slice).collect();
+        let g = graph(&refs);
+        let len = vec![Gf::ONE; g.adj.len()];
+        let mut outlet = vec![false; n];
+        outlet[0] = true;
+        let mut h: Vec<Gf> = (0..n).map(|p| Gf::from_i64(p as i64)).collect();
+        let one = tree(&h, &outlet, &g, &len);
+        assert!(!one.flooded);
+        assert_eq!(tree_on(&h, &outlet, &g, &len, 4), one);
+        // A pit at point 1 500: the flood, on any number of threads.
+        h[1_500] = Gf::from_i64(-1);
+        let flooded = tree(&h, &outlet, &g, &len);
+        assert!(flooded.flooded);
+        assert_eq!(tree_on(&h, &outlet, &g, &len, 4), flooded);
+    }
+
+    fn a_pit_on_cores(workers: usize) {
         // 0 — 1 — 2 — 3 with a pit at 2 (under both neighbours); point 4 touches nothing.
         let g = graph(&[&[1], &[0, 2], &[1, 3], &[2], &[]]);
         let len = gf(&[1.0; 6]);
-        let t = tree(
+        let t = tree_on(
             &gf(&[0.0, 2.0, 1.0, 3.0, 5.0]),
             &[true, false, false, false, false],
             &g,
             &len,
+            workers,
         );
         assert!(t.flooded);
         // The pit drains over its pass at 1, and 3 drains through the pit's flooded level.
@@ -292,11 +352,12 @@ mod tests {
         assert_eq!(t.order, vec![0, 1, 2, 3]);
         // A point reached after both its outlets takes the steeper of the two (point 3, a pit, calls the flood).
         let g = graph(&[&[2], &[2], &[0, 1, 3], &[2]]);
-        let t = tree(
+        let t = tree_on(
             &gf(&[0.0, 0.5, 2.0, -1.0]),
             &[true, true, false, false],
             &g,
             &gf(&[1.0; 6]),
+            workers,
         );
         assert!(t.flooded);
         assert_eq!(t.recv, vec![NONE, NONE, 0, 2]);

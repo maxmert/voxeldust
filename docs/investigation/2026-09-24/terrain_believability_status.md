@@ -6544,3 +6544,7 @@ pending 299/591/1 985/2 964/2 627/2 512 and desc15 299/718/1 282/3 716/3 166/3 1
 381/1 001/2 098/3 248/3 315/3 054 (runs vary by ±25 %); THE GROUND WHOLE AFTER THE TOUCHDOWN in 25 s and 39 s against desc12's ~97 s;
 2 214–3 451 asks for passed places never built; the landings clean (2.5 m). The pilot's turn waits for no urgent piece and ≤ 32 jobs (the
 idle thinning, B127, keeps a few in flight once the ground is whole). `stripes/b373/descent_speed_aware.mp4`.
+B381 THE SOLVE'S BYTE-KEEPING CUTS (2026-12-10, `world_solve_speed.md` §8): every digest HEAD's (`l1_speed`: six stands, 53 land
+tiles; the new `l2_speed`: nine 16 m tiles); a 128 m land tile −16 % on ten tiles at once (631 → 533 s), one tile 2.3–2.5× on ten
+threads of its own; the 16 m solve the same (125 s); the tree's one-thread flood at the first pit restored (it had cost the 16 m solve
+13.5 %). No world change, no fine version. NEXT the rounds' convergence (a world change: side views for the owner's look).

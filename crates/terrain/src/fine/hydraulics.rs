@@ -128,8 +128,19 @@ const ROOT_STEPS: usize = 80;
 /// regula falsi, the end kept twice running has its value halved), to `tol` in `x`. Where `f` keeps one sign over the bracket, the end
 /// the bisection reached: `hi` where it stays at or under nought, `lo` where it starts over it.
 fn rising_root(lo: f64, hi: f64, f: impl Fn(f64) -> f64, tol: f64) -> f64 {
+    rising_root_from((lo, f(lo)), (hi, f(hi)), f, tol)
+}
+
+/// [`rising_root`] with the function's values at the bracket's ends given (`(lo, f(lo))`, `(hi, f(hi))`: ruling B381, the solve's
+/// speed — an end the caller has read, or one no point's input moves, is not read again; the same steps, so the same root).
+fn rising_root_from(
+    (lo, f_lo): (f64, f64),
+    (hi, f_hi): (f64, f64),
+    f: impl Fn(f64) -> f64,
+    tol: f64,
+) -> f64 {
     let (mut a, mut b) = (lo, hi);
-    let (mut fa, mut fb) = (f(a), f(b));
+    let (mut fa, mut fb) = (f_lo, f_hi);
     if fb <= 0.0 {
         return b;
     }
@@ -447,37 +458,48 @@ pub fn seasonal_flows(
     laws: &RiverLaws<'_>,
 ) -> Flows {
     let n = own_m3_yr.len();
-    let mut cache: std::collections::BTreeMap<u32, (Option<Vec<f64>>, f64)> =
-        std::collections::BTreeMap::new();
+    // ★ (B381, the solve's speed) Each node's seasons and soil read once and kept in one table, each point its row's index (before: a
+    // copy of its node's seasons a point); the seasons' flows side by side a point, each season summed down the tree in the
+    // same order, so the same words.
+    let mut index: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
+    let mut table: Vec<(Option<Vec<f64>>, f64)> = Vec::new();
     let mut soil_m = vec![0.0f64; n];
-    let factors: Vec<Option<Vec<f64>>> = (0..n)
+    let row: Vec<Option<usize>> = (0..n)
         .map(|p| {
             let node = node_of(p)?;
-            let (f, z) = cache
-                .entry(node)
-                .or_insert_with(|| (laws.seasons.factors(node), laws.seasons.soil_m(node)));
-            soil_m[p] = *z;
-            f.clone()
+            let k = *index.entry(node).or_insert_with(|| {
+                table.push((laws.seasons.factors(node), laws.seasons.soil_m(node)));
+                table.len() - 1
+            });
+            soil_m[p] = table[k].1;
+            Some(k)
         })
         .collect();
-    let seasons = factors.iter().flatten().map(Vec::len).max().unwrap_or(1);
-    let mut q = vec![vec![0.0f64; n]; seasons];
+    let seasons = table
+        .iter()
+        .filter_map(|(f, _)| f.as_ref().map(Vec::len))
+        .max()
+        .unwrap_or(1);
+    let factor = |p: usize, s: usize| -> f64 {
+        row[p]
+            .and_then(|k| table[k].0.as_ref())
+            .and_then(|f| f.get(s).copied())
+            .unwrap_or(1.0)
+    };
+    let mut q = vec![0.0f64; n * seasons];
     for p in 0..n {
         let own = own_m3_yr[p].to_f64();
-        for (s, season) in q.iter_mut().enumerate() {
-            season[p] = own
-                * factors[p]
-                    .as_ref()
-                    .and_then(|f| f.get(s).copied())
-                    .unwrap_or(1.0);
+        for s in 0..seasons {
+            q[p * seasons + s] = own * factor(p, s);
         }
     }
     for &c in tree.order.iter().rev() {
         let r = tree.recv[c as usize];
         if r != super::delaunay::NONE {
-            for season in &mut q {
-                let add = season[c as usize];
-                season[r as usize] += add;
+            let (c, r) = (c as usize * seasons, r as usize * seasons);
+            for s in 0..seasons {
+                let add = q[c + s];
+                q[r + s] += add;
             }
         }
     }
@@ -486,10 +508,10 @@ pub fn seasonal_flows(
     let mut mean = vec![0.0f64; n];
     let mut least = vec![f64::INFINITY; n];
     for p in 0..n {
-        for season in &q {
-            peak[p] = greater(peak[p], season[p]);
-            least[p] = lesser(least[p], season[p]);
-            mean[p] += season[p];
+        for &v in &q[p * seasons..(p + 1) * seasons] {
+            peak[p] = greater(peak[p], v);
+            least[p] = lesser(least[p], v);
+            mean[p] += v;
         }
         peak[p] /= year;
         least[p] /= year;
@@ -500,6 +522,42 @@ pub fn seasonal_flows(
         mean,
         least,
         soil_m,
+    }
+}
+
+/// ★ (B381, the solve's speed) A SOLVE'S NODE SEASONS READ ONCE: each of `nodes`' seasons and soil from `inner`, kept for every
+/// reading the solve makes (the deltas' flows and the channels' read the same nodes); a node it does not hold is read from `inner`.
+pub struct KeptSeasons<'a> {
+    inner: &'a dyn NodeSeasons,
+    kept: std::collections::BTreeMap<u32, (Option<Vec<f64>>, f64)>,
+}
+
+impl<'a> KeptSeasons<'a> {
+    /// `inner`'s seasons and soil at each of `nodes`, read on `workers` threads (each node's its own; one: the caller's thread).
+    #[must_use]
+    pub fn of(inner: &'a dyn NodeSeasons, nodes: &[u32], workers: usize) -> KeptSeasons<'a> {
+        let read = |i: usize| (nodes[i], (inner.factors(nodes[i]), inner.soil_m(nodes[i])));
+        KeptSeasons {
+            inner,
+            kept: crate::par::map_shared(nodes.len(), workers, read)
+                .into_iter()
+                .collect(),
+        }
+    }
+}
+
+impl NodeSeasons for KeptSeasons<'_> {
+    fn factors(&self, node: u32) -> Option<Vec<f64>> {
+        match self.kept.get(&node) {
+            Some((f, _)) => f.clone(),
+            None => self.inner.factors(node),
+        }
+    }
+
+    fn soil_m(&self, node: u32) -> f64 {
+        self.kept
+            .get(&node)
+            .map_or_else(|| self.inner.soil_m(node), |&(_, z)| z)
     }
 }
 
@@ -542,13 +600,94 @@ pub fn bed_of_shear(u_star_m_s: f64, g_m_s2: f64) -> Option<Bed> {
     if !(u_star_m_s > 0.0 && g_m_s2 > 0.0) {
         return None;
     }
-    let ln_lo = g(1.0e-6).ln_fine().to_f64();
-    let ln_hi = g(10.0).ln_fine().to_f64();
+    bed_of_shear_by(u_star_m_s, &ShearLaw::of(g_m_s2))
+}
+
+/// ★ (B381, the solve's speed) THE BED LAW'S WORDS ON ONE BODY ([`bed_of_shear`]): every word the bed reads that no shear moves —
+/// the brackets' logarithms, the motion's balance's constant, the wash load's two crossings' grains, and each balance's part
+/// without the shear at the brackets' ends — taken once a body (once a solve's channels) where they were taken at every channel
+/// point. The same words in the same order, so the same bed. Before: ten fenced functions a bed for the constants, and up to six of
+/// a bed's ~22 readings of the two balances at ends no shear moves (a sand bed reads its bed ~6 times a channel point, MEASURED on
+/// the savanna tile 5:87:98: 1.06 million beds for 163 000 channels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShearLaw {
+    g_m_s2: f64,
+    ln_lo: f64,
+    ln_hi: f64,
+    ln10: f64,
+    /// The motion's constant `ln(1.5·Rg·3^−0.9)`, and its balance less the shear's at the bracket's ends.
+    ln_moved: f64,
+    motion_lo: f64,
+    motion_hi: f64,
+    /// The wash load's crossings' grains (logarithms): Reynolds number 27.3 and its balance's peak.
+    ln_d27: f64,
+    ln_peak: f64,
+    /// The wash load's balance less the shear's at the bracket's ends and at the two grains.
+    wash_lo: f64,
+    wash_hi: f64,
+    wash_d27: f64,
+    wash_peak: f64,
+}
+
+impl ShearLaw {
+    /// The bed law's words under gravity `g_m_s2`.
+    #[must_use]
+    pub fn of(g_m_s2: f64) -> ShearLaw {
+        let ln_lo = g(1.0e-6).ln_fine().to_f64();
+        let ln_hi = g(10.0).ln_fine().to_f64();
+        let ln10 = g(10.0).ln_fine().to_f64();
+        let rg = SUBMERGED_DENSITY * g_m_s2;
+        let ln_moved = ln_or_floor(1.5 * rg * pow(3.0, -0.9));
+        let ln_d27 = 2.0 / 3.0 * ln_or_floor(27.3 * KINEMATIC_VISCOSITY / g(rg).sqrt().to_f64());
+        let ln_peak = 2.0 / 3.0
+            * ln_or_floor(3.6 * KINEMATIC_VISCOSITY / (1.3 * g(0.75 * rg).sqrt().to_f64()));
+        let mut law = ShearLaw {
+            g_m_s2,
+            ln_lo,
+            ln_hi,
+            ln10,
+            ln_moved,
+            motion_lo: 0.0,
+            motion_hi: 0.0,
+            ln_d27,
+            ln_peak,
+            wash_lo: 0.0,
+            wash_hi: 0.0,
+            wash_d27: 0.0,
+            wash_peak: 0.0,
+        };
+        (law.motion_lo, law.motion_hi) = (law.motion(ln_lo), law.motion(ln_hi));
+        (law.wash_lo, law.wash_hi) = (law.wash(ln_lo), law.wash(ln_hi));
+        (law.wash_d27, law.wash_peak) = (law.wash(ln_d27), law.wash(ln_peak));
+        law
+    }
+
+    /// The motion's balance at the grain `exp(x)` less the shear's (`ln(1.5·Rg·D90·τ*_c50·3^−0.9)`, [`motion_bound`]).
+    fn motion(&self, x: f64) -> f64 {
+        let d = g(x).exp_fine().to_f64();
+        self.ln_moved + x + ln_or_floor(critical_shields_ln10(d / 3.0, self.g_m_s2, self.ln10))
+    }
+
+    /// The wash load's balance at the grain `exp(x)` less the shear's (`ln(3·onset·w_s)`, [`wash_bound`]).
+    fn wash(&self, x: f64) -> f64 {
+        let d = g(x).exp_fine().to_f64();
+        let re = particle_reynolds(d, self.g_m_s2);
+        let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
+        ln_or_floor(3.0 * onset * settling_m_s(d, self.g_m_s2))
+    }
+}
+
+/// [`bed_of_shear`] by the body's [`ShearLaw`].
+#[must_use]
+pub fn bed_of_shear_by(u_star_m_s: f64, law: &ShearLaw) -> Option<Bed> {
+    if !(u_star_m_s > 0.0 && law.g_m_s2 > 0.0) {
+        return None;
+    }
     // ★ THE BOUNDS BY THE ROOT FINDER (ruling B354), in logarithms (each balance near a power of the grain): D90 where the motion's
     // balance meets the bankfull shear ([`motion_bound`]), D10 the wash load's bound ([`wash_bound`]); the same balances and brackets
     // as the forty-four-step bisections they replace, each checked against a dense scan of the law's words.
-    let d90 = motion_bound(u_star_m_s, g_m_s2, ln_lo, ln_hi);
-    let d10 = lesser(wash_bound(u_star_m_s, g_m_s2, ln_lo, ln_hi), d90);
+    let d90 = motion_bound(u_star_m_s, law);
+    let d10 = lesser(wash_bound(u_star_m_s, law), d90);
     let d50 = g(d10 * d90).sqrt().to_f64();
     Some(Bed {
         d50_m: d50,
@@ -559,18 +698,16 @@ pub fn bed_of_shear(u_star_m_s: f64, g_m_s2: f64) -> Option<Bed> {
 /// ★ D90, THE LARGEST GRAIN THE BANKFULL FLOW MOVES (ruling B354; Lamb & Venditti 2016): where the motion's balance
 /// `1.5·Rg·D90·τ*_c50·3^−0.9` (its median a third of it, Brownlie's τ*_c) meets the shear's `u*²` — rising in the grain (the grain's
 /// weight outgrows the hiding: the balance's logarithmic slope 1 + that of τ*_c, at least 0.1), so one crossing, found in logarithms.
-fn motion_bound(u_star_m_s: f64, g_m_s2: f64, ln_lo: f64, ln_hi: f64) -> f64 {
-    let exp = |x: f64| g(x).exp_fine().to_f64();
-    let ln10 = g(10.0).ln_fine().to_f64();
-    let rg = SUBMERGED_DENSITY * g_m_s2;
-    let ln_moved = ln_or_floor(1.5 * rg * pow(3.0, -0.9));
+fn motion_bound(u_star_m_s: f64, law: &ShearLaw) -> f64 {
     let ln_u2 = 2.0 * ln_or_floor(u_star_m_s);
-    exp(rising_root(
-        ln_lo,
-        ln_hi,
-        |x| ln_moved + x + ln_or_floor(critical_shields_ln10(exp(x) / 3.0, g_m_s2, ln10)) - ln_u2,
+    g(rising_root_from(
+        (law.ln_lo, law.motion_lo - ln_u2),
+        (law.ln_hi, law.motion_hi - ln_u2),
+        |x| law.motion(x) - ln_u2,
         ROOT_TOL_LN,
     ))
+    .exp_fine()
+    .to_f64()
 }
 
 /// ★ D10, THE BOUND OF THE WASH LOAD (ruling B354; Lamb & Venditti 2016 as B339 states it): every grain finer than D10 the flow keeps
@@ -581,32 +718,39 @@ fn motion_bound(u_star_m_s: f64, g_m_s2: f64, ln_lo: f64, ln_hi: f64) -> f64 {
 /// of Reynolds number 27.3. Both grains in closed form: the peak where the balance's logarithmic slope is nought,
 /// `d^1.5 = 3.6ν / (1.3·√(0.75·Rg))`, and `√(Rg)·d^1.5/ν = 27.3`. MEASURED: the bisection's choice met Lamb & Venditti's jump from
 /// gravel to sand near 0.1 m/s on Earth (the test below); the last crossing did not (a 2.4 mm median at 0.06 m/s).
-fn wash_bound(u_star_m_s: f64, g_m_s2: f64, ln_lo: f64, ln_hi: f64) -> f64 {
+fn wash_bound(u_star_m_s: f64, law: &ShearLaw) -> f64 {
     let exp = |x: f64| g(x).exp_fine().to_f64();
     let ln_u = ln_or_floor(u_star_m_s);
-    let balance = |x: f64| {
-        let d = exp(x);
-        let re = particle_reynolds(d, g_m_s2);
-        let onset = if re < 27.3 { 21.2 * pow(re, -1.2) } else { 0.4 };
-        ln_or_floor(3.0 * onset * settling_m_s(d, g_m_s2)) - ln_u
-    };
-    let rg = SUBMERGED_DENSITY * g_m_s2;
-    let ln_d27 = 2.0 / 3.0 * ln_or_floor(27.3 * KINEMATIC_VISCOSITY / g(rg).sqrt().to_f64());
-    let ln_peak =
-        2.0 / 3.0 * ln_or_floor(3.6 * KINEMATIC_VISCOSITY / (1.3 * g(0.75 * rg).sqrt().to_f64()));
-    if balance(ln_lo) > 0.0 {
+    let balance = |x: f64| law.wash(x) - ln_u;
+    let (ln_lo, ln_hi, ln_d27, ln_peak) = (law.ln_lo, law.ln_hi, law.ln_d27, law.ln_peak);
+    if law.wash_lo - ln_u > 0.0 {
         // Nothing carried at the fine end: the bracket's low end.
         return exp(ln_lo);
     }
     let inside = |x: f64| x > ln_lo && x < ln_hi;
-    let x = if ln_peak < ln_d27 && inside(ln_peak) && balance(ln_peak) > 0.0 {
+    let x = if ln_peak < ln_d27 && inside(ln_peak) && law.wash_peak - ln_u > 0.0 {
         // The peak passes the flow: the first crossing on the rising branch under it.
-        rising_root(ln_lo, ln_peak, balance, ROOT_TOL_LN)
+        rising_root_from(
+            (ln_lo, law.wash_lo - ln_u),
+            (ln_peak, law.wash_peak - ln_u),
+            balance,
+            ROOT_TOL_LN,
+        )
     } else if ln_peak < ln_d27 && inside(ln_d27) {
         // Under the peak nothing is dropped: the first crossing over the grain of Reynolds number 27.3.
-        rising_root(ln_d27, ln_hi, balance, ROOT_TOL_LN)
+        rising_root_from(
+            (ln_d27, law.wash_d27 - ln_u),
+            (ln_hi, law.wash_hi - ln_u),
+            balance,
+            ROOT_TOL_LN,
+        )
     } else {
-        rising_root(ln_lo, ln_hi, balance, ROOT_TOL_LN)
+        rising_root_from(
+            (ln_lo, law.wash_lo - ln_u),
+            (ln_hi, law.wash_hi - ln_u),
+            balance,
+            ROOT_TOL_LN,
+        )
     };
     exp(x)
 }
@@ -678,6 +822,16 @@ pub fn channel_and_bed(q_bf_m3_s: f64, slope: f64, g_m_s2: f64) -> Option<(Bankf
     if !(q_bf_m3_s > 0.0 && slope > 0.0) {
         return None;
     }
+    channel_and_bed_by(q_bf_m3_s, slope, &ShearLaw::of(g_m_s2))
+}
+
+/// [`channel_and_bed`] by the body's [`ShearLaw`] (ruling B381: its words taken once a solve's channels).
+#[must_use]
+pub fn channel_and_bed_by(q_bf_m3_s: f64, slope: f64, law: &ShearLaw) -> Option<(Bankfull, Bed)> {
+    if !(q_bf_m3_s > 0.0 && slope > 0.0) {
+        return None;
+    }
+    let g_m_s2 = law.g_m_s2;
     let mut bed = Bed {
         d50_m: 0.03,
         d84_m: D84_OVER_D50 * 0.03,
@@ -690,7 +844,7 @@ pub fn channel_and_bed(q_bf_m3_s: f64, slope: f64, g_m_s2: f64) -> Option<(Bankf
         let u_star = g(g_m_s2 * channel.depth_m * slope).sqrt().to_f64();
         let next = match last {
             Some((bits, kept)) if bits == u_star.to_bits() => kept,
-            _ => bed_of_shear(u_star, g_m_s2)?,
+            _ => bed_of_shear_by(u_star, law)?,
         };
         last = Some((u_star.to_bits(), next));
         let settled = (next.d50_m - bed.d50_m).abs() <= 1.0e-6 * bed.d50_m;
@@ -772,6 +926,11 @@ fn friction_slope(q_m3_s: f64, y: f64, channel: Bankfull, bed: Bed, g_m_s2: f64)
     g(x).exp_fine().to_f64()
 }
 
+/// ★ (B381, the solve's speed) Rickenmann & Recking's two constants' logarithms, `ln 1.443` and `ln 43.78`, taken once (the same
+/// words [`gravel_friction_slope`] took at every reading).
+static GRAVEL_LN: std::sync::LazyLock<(f64, f64)> =
+    std::sync::LazyLock::new(|| (g(1.443).ln_fine().to_f64(), g(43.78).ln_fine().to_f64()));
+
 /// ★ THE GRAVEL BED'S FRICTION SLOPE IN ONE DIMENSIONLESS NUMBER (ruling B357 (B), the rivers' numerics; the same law as
 /// [`resistance_speed`]): Rickenmann & Recking's `U = w·F(x)`, `w = √(g·S·D84)`, `x = q/(w·D84)`, `F(x) = 1.443·x^0.6·[1 + (x/43.78)^0.8214]^−0.2435`
 /// gives `F(x)/x = U·D84/q` — one strictly falling function of `x` alone (its logarithmic slope from −0.4 to −0.6), with the
@@ -787,7 +946,8 @@ fn gravel_friction_slope(unit_q: f64, need: f64, d84: f64, g_m_s2: f64) -> f64 {
     }
     let ln = |x: f64| g(x).ln_fine().to_f64();
     let exp = |x: f64| g(x).exp_fine().to_f64();
-    let (ln_a, ln_c, n, m, b) = (ln(1.443), ln(43.78), 0.4, 0.8214, 0.2435);
+    let (ln_a, ln_c) = *GRAVEL_LN;
+    let (n, m, b) = (0.4, 0.8214, 0.2435);
     let ln_t = ln(t);
     let mut y = (ln_a - ln_t) / n;
     for _ in 0..60 {
@@ -880,10 +1040,17 @@ pub fn surface_up(down_surface_m: f64, down: Reach, up: Reach, slope: f64, g_m_s
     };
     let top =
         greater(down_surface_m - up.thalweg_m, y_c) + 4.0 * PARABOLA_PEAK * up.channel.depth_m;
-    if balance(y_c) < 0.0 && balance(top) > 0.0 {
-        // ★ BY THE ROOT FINDER (ruling B354): the same balance and bracket as the 24-step bisection it replaces, to a micrometre of
-        // stage (each step reads the friction slope, itself a root: ~250 resistance readings a link before).
-        return up.thalweg_m + rising_root(y_c, top, balance, STAGE_TOL_M);
+    // ★ (B381, the solve's speed) The balance at the bracket's ends read once: the root finder starts from the readings that chose
+    // it (before: both read twice, each a friction slope, itself a root).
+    let at_critical = balance(y_c);
+    if at_critical < 0.0 {
+        let at_top = balance(top);
+        if at_top > 0.0 {
+            // ★ BY THE ROOT FINDER (ruling B354): the same balance and bracket as the 24-step bisection it replaces, to a micrometre
+            // of stage (each step reads the friction slope, itself a root: ~250 resistance readings a link before).
+            return up.thalweg_m
+                + rising_root_from((y_c, at_critical), (top, at_top), balance, STAGE_TOL_M);
+        }
     }
     // No subcritical balance: the reach runs at its own normal stage.
     let normal = mean_stage(
@@ -1009,7 +1176,7 @@ mod tests {
                     })
                     .find(|&d| !carried(d))
                     .unwrap_or(10.0);
-                let d10 = wash_bound(u, gm, ln_lo, ln_hi);
+                let d10 = wash_bound(u, &ShearLaw::of(gm));
                 // D90 against a dense scan: the first grain the flow no longer moves.
                 let moved = |d: f64| {
                     1.5 * SUBMERGED_DENSITY
@@ -1027,7 +1194,7 @@ mod tests {
                     })
                     .find(|&d| !moved(d))
                     .unwrap_or(10.0);
-                let d90 = motion_bound(u, gm, ln_lo, ln_hi);
+                let d90 = motion_bound(u, &ShearLaw::of(gm));
                 assert!(
                     (d90 / scan90 - 1.0).abs() < 2.0e-4,
                     "D90 u* {u} g {gm}: {d90} vs the scan's {scan90}"
@@ -1103,6 +1270,100 @@ mod tests {
     use super::*;
 
     const EARTH: f64 = 9.807;
+
+    /// Two nodes' seasons: node 10 wet then dry on half a metre of soil, node 11 one season on bare rock.
+    struct TwoNodes;
+
+    impl NodeSeasons for TwoNodes {
+        fn factors(&self, node: u32) -> Option<Vec<f64>> {
+            match node {
+                10 => Some(vec![2.0, 0.0]),
+                11 => Some(vec![1.0]),
+                _ => None,
+            }
+        }
+
+        fn soil_m(&self, node: u32) -> f64 {
+            if node == 10 { 0.5 } else { 0.0 }
+        }
+    }
+
+    /// ★ (B381) THE SEASONS' FLOWS: each point's own water by its node's seasons (a point with no node, a node with no seasons or a
+    /// season it does not state: one), each season summed down the tree; the wettest, the mean and the driest over the year. The
+    /// nodes' seasons kept once read the same flows, on any number of threads, and a node not kept is read from its source.
+    #[test]
+    fn the_seasons_flows_sum_each_season_down_the_tree() {
+        let tree = super::super::tree::Tree {
+            order: vec![0, 1, 2, 3],
+            recv: vec![super::super::delaunay::NONE, 0, 1, 1],
+            link: vec![Gf::ZERO, Gf::ONE, Gf::ONE, Gf::ONE],
+            flooded: false,
+        };
+        let own: Vec<Gf> = [1.0, 2.0, 3.0, 4.0].iter().map(|&x| g(x)).collect();
+        let node_of = |p: usize| [None, Some(10), Some(11), Some(10)][p];
+        let laws = RiverLaws {
+            seasons: &TwoNodes,
+            year_s: 2.0,
+        };
+        let f = seasonal_flows(&tree, &own, &node_of, &laws);
+        assert_eq!(f.peak, vec![8.0, 7.5, 1.5, 4.0]);
+        assert_eq!(f.least, vec![2.0, 1.5, 1.5, 0.0]);
+        assert_eq!(f.mean, vec![5.0, 4.5, 1.5, 2.0]);
+        assert_eq!(f.soil_m, vec![0.0, 0.5, 0.0, 0.5]);
+        // A year of no length reads as one.
+        let unit = seasonal_flows(
+            &tree,
+            &own,
+            &node_of,
+            &RiverLaws {
+                seasons: &TwoNodes,
+                year_s: 0.0,
+            },
+        );
+        assert_eq!(unit.peak, vec![16.0, 15.0, 3.0, 8.0]);
+        for workers in [1, 3] {
+            let kept = KeptSeasons::of(&TwoNodes, &[10], workers);
+            assert_eq!(kept.factors(10), Some(vec![2.0, 0.0]));
+            assert_eq!((kept.factors(11), kept.soil_m(11)), (Some(vec![1.0]), 0.0));
+            assert_eq!(kept.soil_m(10), 0.5);
+            let by_kept = seasonal_flows(
+                &tree,
+                &own,
+                &node_of,
+                &RiverLaws {
+                    seasons: &kept,
+                    year_s: 2.0,
+                },
+            );
+            assert_eq!(
+                (by_kept.peak, by_kept.mean, by_kept.least, by_kept.soil_m),
+                (
+                    f.peak.clone(),
+                    f.mean.clone(),
+                    f.least.clone(),
+                    f.soil_m.clone()
+                )
+            );
+        }
+    }
+
+    /// ★ (B381) The bed law's words taken once a body give the bed and the channel the law gives at every point.
+    #[test]
+    fn the_bed_laws_words_once_a_body_give_the_same_beds() {
+        for &gm in &[EARTH, 3.71] {
+            let law = ShearLaw::of(gm);
+            for &u in &[0.004, 0.03, 0.1, 0.3, 2.0] {
+                assert_eq!(bed_of_shear_by(u, &law), bed_of_shear(u, gm));
+            }
+            assert_eq!(bed_of_shear_by(0.0, &law), None);
+            assert_eq!(
+                channel_and_bed_by(3.0, 0.002, &law),
+                channel_and_bed(3.0, 0.002, gm)
+            );
+            assert_eq!(channel_and_bed_by(0.0, 0.002, &law), None);
+        }
+        assert_eq!(bed_of_shear_by(0.1, &ShearLaw::of(0.0)), None);
+    }
 
     /// ★ LAMB & VENDITTI'S BED: on Earth the median jumps from gravel to sand near a bankfull shear velocity of 0.1 m/s (their
     /// 0.08–0.12 band: ≥ 4 mm at 0.14, ≤ 2 mm at 0.06); a stronger flow keeps a coarser bed; a weaker gravity a coarser bed at the

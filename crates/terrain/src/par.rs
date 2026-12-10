@@ -145,6 +145,26 @@ pub fn map_in_turn<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + S
     all.into_iter().map(|(_, t)| t).collect()
 }
 
+/// ★ `f` over every index of `0..n` on `threads` threads in SHARES TAKEN IN TURN (ruling B381, the solve's speed): `0..n` cut into
+/// [`SHARES_A_THREAD`] contiguous ranges a thread, each thread taking the next range when it finishes one — so a stretch of
+/// costly items (a mountain's rock columns, a sand bed's channels) holds one share, never a quarter of the work — the results in
+/// index order: the vector one thread gives. One thread: `f` on the caller's own, no thread started.
+///
+/// **Example.** A 128 m tile's 560 000 points' rock columns on four threads: thirty-two ranges of 17 500, taken as each thread
+/// frees — a mountain's many-bedded columns in one corner hold one range each, not the corner's whole quarter.
+pub fn map_shared<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if threads <= 1 {
+        return (0..n).map(f).collect();
+    }
+    let shares = ranges(n, threads * SHARES_A_THREAD);
+    join(map_in_turn(shares.len(), threads, |k| {
+        shares[k].clone().map(&f).collect::<Vec<T>>()
+    }))
+}
+
+/// How many shares a thread's part of [`map_shared`] is cut into.
+pub const SHARES_A_THREAD: usize = 8;
+
 /// The ranges' parts joined in their order into one vector — the vector one thread gives. Each part moves into the
 /// answer whole (ruling B72 item 1: joining the home planet's 8.9 million values one at a time was a twentieth of a
 /// solve's time on twelve cores, the profile of 2026-10-09).
@@ -267,6 +287,18 @@ mod tests {
         assert_eq!(sums.len(), 4);
         assert_eq!(sums.iter().sum::<usize>(), one.iter().sum::<usize>());
         assert_eq!(map(0, 3, f), Vec::<usize>::new());
+    }
+
+    /// ★ The map in shares taken in turn is the map on one thread, value for value and in order, on any number of threads (one:
+    /// the caller's own); no item gives an empty vector.
+    #[test]
+    fn shares_taken_in_turn_give_the_bytes_one_gives() {
+        let f = |i: usize| (i * 2_654_435_761) % 1_000_003;
+        let one = map(10_000, 1, f);
+        assert_eq!(map_shared(10_000, 1, f), one);
+        assert_eq!(map_shared(10_000, 7, f), one);
+        assert_eq!(map_shared(3, 16, f), map(3, 1, f));
+        assert_eq!(map_shared(0, 4, f), Vec::<usize>::new());
     }
 
     /// The map taken in turn is the map on one thread, value for value and in order, on any number of threads; no item
