@@ -29,6 +29,7 @@ use std::sync::Arc;
 use super::l1::TileKey;
 use super::level::{FineLevel, LevelGeom};
 use super::points::chart_cell;
+use super::runon::CLASSES;
 use crate::artifact::{DRY_M, Side, ZField};
 use crate::body::BodyDefinition;
 use crate::chunk::CHUNK_EDGE;
@@ -99,6 +100,19 @@ pub struct HeldLevels {
     /// 2026-12-05: built at the landing they held the client's network thread up to 629 ms) unless the host built them already
     /// ([`FineBook::insert_rivers_built`]); `None` inside where the list carves nothing.
     pub channels: std::sync::OnceLock<Option<Arc<super::channel::ChannelTile>>>,
+    /// ★ THE TILE'S RUN-ON FOLD (ruling B377), at the same levels as `levels`: each cell's count of its level-0 cells in each run-on
+    /// class ([`super::runon::fold_levels`]), `None` at a level held without it (under [`super::tile::RUNON_FOLD_LO`], a record of
+    /// an older form). A level's fold, once held, stays when a finer level arrives without one.
+    pub runon: Vec<Option<HeldFold>>,
+}
+
+/// ★ A HELD LEVEL'S RUN-ON FOLD (ruling B377): its cells' class counts in sixteen bits — a level-`k` cell counts `4^k` level-0
+/// cells, at most `4^5` on the levels a record folds — row by row.
+pub type HeldFold = Vec<[u16; CLASSES]>;
+
+/// The fold of level `k` in a fold held from level `lo`, if any.
+fn fold_of(lo: u32, runon: &[Option<HeldFold>], k: u32) -> Option<&HeldFold> {
+    runon.get(k.checked_sub(lo)? as usize)?.as_ref()
 }
 
 /// A held tile's water planes ([`HeldLevels::water`]).
@@ -217,7 +231,7 @@ impl FineBook {
     /// (and nothing changed) where a level has another size, the levels stop short of the coarsest the book needs, or a
     /// gap would stand between them and the levels held.
     pub fn insert_from(&mut self, key: TileKey, lo: u32, levels: Vec<Vec<i32>>) -> bool {
-        self.insert_planes(key, lo, levels, None)
+        self.insert_planes(key, lo, levels, None, &[])
     }
 
     /// ★ HOLDS THE LEVELS `lo ..` OF THE TILE `key` WITH THEIR WATER (slice W2): as [`FineBook::insert_from`], the water's
@@ -229,13 +243,36 @@ impl FineBook {
         lo: u32,
         levels: super::tile::WaterLevels,
     ) -> bool {
+        self.insert_water_runon_from(key, lo, levels, Vec::new())
+    }
+
+    /// ★ HOLDS THE LEVELS `lo ..` OF THE TILE `key` WITH THEIR WATER AND THEIR RUN-ON FOLD (ruling B377): as
+    /// [`FineBook::insert_water_from`], each level's fold (`fold[k − lo]`, none past its end) held beside it — a held level's fold
+    /// stands, a held level without one takes it from these levels. `false` (and nothing changed) as there, or where a fold has
+    /// another size than its level.
+    pub fn insert_water_runon_from(
+        &mut self,
+        key: TileKey,
+        lo: u32,
+        levels: super::tile::WaterLevels,
+        fold: super::tile::RunonFold,
+    ) -> bool {
         let n = levels.heights.len();
         let sized = (levels.level.len() == n)
             && (levels.wet.len() == n)
             && (0..n).all(|k| {
                 (levels.level[k].len() == levels.heights[k].len())
                     && (levels.wet[k].len() == levels.heights[k].len())
-            });
+            })
+            && fold
+                .iter()
+                .zip(&levels.heights)
+                .all(|(f, h)| f.as_ref().is_none_or(|f| f.len() == h.len()));
+        // (A cell counts at most `4^5` level-0 cells on a folded level, so sixteen bits hold it: [`HeldFold`].)
+        let held: Vec<Option<HeldFold>> = fold
+            .into_iter()
+            .map(|f| f.map(|f| f.iter().map(|c| c.map(|n| n as u16)).collect()))
+            .collect();
         sized
             && self.insert_planes(
                 key,
@@ -245,17 +282,20 @@ impl FineBook {
                     level: levels.level,
                     wet: levels.wet,
                 }),
+                &held,
             )
     }
 
-    /// The one insert under [`FineBook::insert_from`] and [`FineBook::insert_water_from`]: a tile's levels from `lo`, with
-    /// their water or without; a merge keeps the water only where both parts carry it.
+    /// The one insert under [`FineBook::insert_from`] and [`FineBook::insert_water_runon_from`]: a tile's levels from `lo`, with
+    /// their water or without and their run-on fold where it came; a merge keeps the water only where both parts carry it, and
+    /// each level's fold from the held level, else from these (ruling B377: a coarser level's fold is never dropped).
     fn insert_planes(
         &mut self,
         key: TileKey,
         lo: u32,
         levels: Vec<Vec<i32>>,
         water: Option<HeldWater>,
+        fold: &[Option<HeldFold>],
     ) -> bool {
         let top = self.geom.level.mean_levels() + 1;
         let hi = lo + levels.len() as u32;
@@ -271,8 +311,24 @@ impl FineBook {
         if !sized || !joins {
             return false;
         }
+        // The levels held stand as they are; only a run-on fold they lack joins them (ruling B377).
+        if let Some(h) = held.filter(|h| h.lo <= lo)
+            && (lo..hi)
+                .all(|k| fold_of(h.lo, &h.runon, k).is_some() | fold_of(lo, fold, k).is_none())
+        {
+            return true;
+        }
+        // ★ Each level's run-on fold (ruling B377): the held level's, else the one these levels bring.
+        let first = held.map_or(lo, |h| h.lo.min(lo));
+        let runon: Vec<Option<HeldFold>> = (first..top)
+            .map(|k| {
+                held.and_then(|h| fold_of(h.lo, &h.runon, k))
+                    .or_else(|| fold_of(lo, fold, k))
+                    .cloned()
+            })
+            .collect();
         let (merged, water) = match held {
-            Some(h) if h.lo <= lo => return true,
+            Some(h) if h.lo <= lo => (h.levels.clone(), h.water.clone()),
             Some(h) => {
                 let cut = (h.lo - lo) as usize;
                 let mut all = levels;
@@ -297,11 +353,12 @@ impl FineBook {
         self.tiles.insert(
             key,
             Arc::new(HeldLevels {
-                lo,
+                lo: first,
                 levels: merged,
                 water,
                 rivers,
                 channels,
+                runon,
             }),
         );
         true
@@ -716,6 +773,42 @@ impl FineBook {
     #[must_use]
     pub fn held_from(&self, key: TileKey) -> Option<u32> {
         self.tiles.get(&key).map(|h| h.lo)
+    }
+
+    /// ★ WHETHER THE TILE `key` HOLDS ITS LEVEL `k`'s RUN-ON FOLD (ruling B377).
+    #[must_use]
+    pub fn holds_runon(&self, key: TileKey, k: u32) -> bool {
+        self.tiles
+            .get(&key)
+            .is_some_and(|h| fold_of(h.lo, &h.runon, k).is_some())
+    }
+
+    /// ★ A LEVEL'S RUN-ON FOLD AT A SAMPLE (ruling B377: a far copy's texel reads the canopy law over the distribution of the
+    /// run-on under its cell): the level-`k` cell `(x, y)` of `face`'s chart's counts of its level-0 cells by run-on class, by the
+    /// read's own crossing rule; `None` where no held tile holds that level's fold there.
+    #[must_use]
+    pub fn runon_at(&self, face: Face, k: u32, x: i64, y: i64) -> Option<[u32; CLASSES]> {
+        if k > self.geom.ts {
+            return None;
+        }
+        let (key, index) = self.locate(face, k, x, y);
+        let held = self.tiles.get(&key)?;
+        fold_of(held.lo, &held.runon, k)?
+            .get(index)
+            .map(|cell| cell.map(u32::from))
+    }
+
+    /// ★ A LEVEL'S WET SHARE (ruling B377: the far copies' dry share): the level-`k` sample `(x, y)` of `face`'s chart's wet share
+    /// (0 ..= [`super::tile::WET_FULL`], the mean of its level-0 cells'); `None` where no held tile holds that level's water there.
+    #[must_use]
+    pub fn wet_at(&self, face: Face, k: u32, x: i64, y: i64) -> Option<i32> {
+        if k > self.geom.ts {
+            return None;
+        }
+        let (key, index) = self.locate(face, k, x, y);
+        let held = self.tiles.get(&key)?;
+        let at = k.checked_sub(held.lo)? as usize;
+        held.water.as_ref()?.wet.get(at)?.get(index).copied()
     }
 
     /// Lets the tile `key` go (a host bounded in bytes); whether it was held.
@@ -1593,6 +1686,107 @@ mod tests {
             read(&book, 3, (3 * 512 + 200) << 4, (j + 25) << 4),
             read(&plain, 3, (3 * 512 + 200) << 4, (j + 25) << 4)
         );
+    }
+
+    /// ★ THE HELD RUN-ON FOLD (ruling B377): a far tile's levels 2–5 with their folds read back at their cells (the counts
+    /// widened) beside the level's wet share; a finer level arriving without a fold keeps the coarser folds; a tile held without
+    /// its folds takes them from levels that carry them, and levels bringing nothing new change nothing; a level, a tile or a fold
+    /// not held, a level past the tile's, or a tile without water reads none; a fold of another size than its level is refused.
+    #[test]
+    fn a_held_tile_keeps_its_run_on_fold() {
+        use super::super::tile::{RunonFold, WaterLevels};
+        let body = home_planet();
+        let lattice = MacroLattice::of(&body).expect("a lattice");
+        let mut book = FineBook::new(FineLevel::L1, &body, &lattice, 0).expect("a book");
+        let face = Face::from_index(0).expect("a face");
+        let (key, other) = (
+            TileKey { face, tx: 3, ty: 4 },
+            TileKey { face, tx: 4, ty: 4 },
+        );
+        let cells = |k: u32| (512usize >> k) * (512usize >> k);
+        let planes = |lo: u32, f: &dyn Fn(u32, usize) -> i32| -> Vec<Vec<i32>> {
+            (lo..=MEAN_LEVELS)
+                .map(|k| (0..cells(k)).map(|c| f(k, c)).collect())
+                .collect()
+        };
+        let water = |lo: u32| WaterLevels {
+            heights: planes(lo, &|_, c| (c % 50) as i32),
+            level: planes(lo, &|_, _| super::super::stitch::MISSING),
+            wet: planes(lo, &|k, c| ((c + k as usize) % 256) as i32),
+        };
+        let fold = |lo: u32| -> RunonFold {
+            (lo..=MEAN_LEVELS)
+                .map(|k| {
+                    (k >= 2).then(|| {
+                        (0..cells(k))
+                            .map(|c| {
+                                let mut f = [0u32; CLASSES];
+                                f[c % CLASSES] = 1 << (2 * k);
+                                f
+                            })
+                            .collect()
+                    })
+                })
+                .collect()
+        };
+        // The far copies with their folds: the level-2 cell (5, 7) of the tile counts its sixteen cells in class 901 % 8.
+        assert!(book.insert_water_runon_from(key, 2, water(2), fold(2)));
+        let (x, y) = (3 * 128 + 5, 4 * 128 + 7);
+        let mut want = [0u32; CLASSES];
+        want[901 % CLASSES] = 16;
+        assert_eq!(book.runon_at(face, 2, x, y), Some(want));
+        assert_eq!(book.wet_at(face, 2, x, y), Some(903 % 256));
+        assert_eq!(
+            (book.holds_runon(key, 2), book.holds_runon(key, 5)),
+            (true, true)
+        );
+        // A finer level without a fold: the coarser folds stay.
+        let one = WaterLevels {
+            heights: vec![vec![7; cells(1)]],
+            level: vec![vec![super::super::stitch::MISSING; cells(1)]],
+            wet: vec![vec![0; cells(1)]],
+        };
+        assert!(book.insert_water_from(key, 1, one));
+        assert_eq!(book.held_from(key), Some(1));
+        assert_eq!(book.runon_at(face, 2, x, y), Some(want));
+        assert_eq!(
+            (
+                book.runon_at(face, 1, 2 * x, 2 * y),
+                book.holds_runon(key, 1)
+            ),
+            (None, false)
+        );
+        // A tile held without its folds takes them from levels that carry them; again, nothing changes.
+        assert!(book.insert_water_from(other, 2, water(2)));
+        assert_eq!(book.holds_runon(other, 3), false);
+        assert!(book.insert_water_runon_from(other, 3, water(3), fold(3)));
+        assert_eq!(
+            (book.holds_runon(other, 2), book.holds_runon(other, 3)),
+            (false, true)
+        );
+        let before = book.clone();
+        assert!(book.insert_water_runon_from(other, 3, water(3), fold(3)));
+        assert!(book.insert_water_from(other, 4, water(4)));
+        assert_eq!(book, before);
+        // Nothing held there, a level past the tile's, a level under the finest held, a tile without water, an unheld tile.
+        assert_eq!(book.runon_at(face, 12, x, y), None);
+        assert_eq!(book.wet_at(face, 12, x, y), None);
+        assert_eq!(book.wet_at(face, 7, x >> 5, y >> 5), None);
+        assert_eq!(book.wet_at(face, 0, 4 * x, 4 * y), None);
+        assert_eq!(book.wet_at(face, 2, x + 512, y + 512), None);
+        assert_eq!(book.runon_at(face, 2, x + 512, y + 512), None);
+        assert_eq!(book.holds_runon(TileKey { face, tx: 9, ty: 9 }, 2), false);
+        let bare = TileKey { face, tx: 5, ty: 4 };
+        assert!(book.insert(bare, plane(5, 4)));
+        assert_eq!(book.wet_at(face, 2, x + 256, y), None);
+        // A fold of another size than its level: refused, nothing held.
+        let mut wrong = fold(2);
+        if let Some(Some(f)) = wrong.get_mut(0) {
+            f.pop();
+        }
+        let lone = TileKey { face, tx: 6, ty: 4 };
+        assert!(!book.insert_water_runon_from(lone, 2, water(2), wrong));
+        assert!(!book.holds(lone));
     }
 
     /// ★ A FIELD PASSES A NARROWER RIVER'S WATER FROM ITS FINER BOOK (R2, 2026-12-02): over dry tiles, the finer book holding a

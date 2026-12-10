@@ -1029,6 +1029,13 @@ fn ground_vertex_layout(
     {
         fragment.shader_defs.push(TERRAIN_DEBUG_SHADER_DEF.into());
     }
+    // (A bench's reading, `VD_DEBUG_CANOPY_TERM=1`, B377's stair-steps: the ground painted by the canopy term's cover, the texel's
+    // crowns word and the dropped share.)
+    if std::env::var("VD_DEBUG_CANOPY_TERM").as_deref() == Ok("1")
+        && let Some(fragment) = descriptor.fragment.as_mut()
+    {
+        fragment.shader_defs.push("CANOPY_DEBUG".into());
+    }
     descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
     Ok(())
 }

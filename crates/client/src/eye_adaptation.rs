@@ -13,9 +13,13 @@
 //!   luminance at the reference seat (B27, `vd_client_harness::eye::REFERENCE_DISPLAY`). In daylight `C∞` is nearly flat
 //!   (Weber's regime) and the law is the camera meter; in the dark `C∞` grows and the picture stays dark, as the eye's
 //!   adaptation is incomplete.
-//! - **HOW FAST** (Durand & Dorsey 2000; Hunt 1995): the eye's light adaptation, an exponential with
-//!   `τ = σ·0.4 s + (1 − σ)·0.1 s`, `σ = 0.04/(0.04 + L)` cd/m² — the rods' share slower — on the linear luminance, in its
-//!   exact discrete form. The rods' minutes-long pigment recovery (Pattanaik et al. 2000) is a later step (B334).
+//! - **HOW FAST** (★ ruling B370, the owner: "Adopt 28 s, marked"; `docs/investigation/2026-12-08/eye_recovery_sources.md`):
+//!   SNIPPE, POOT & VAN HATEREN 2000's TWO DIVISIVE LOOPS ([`two_loops`]) — half the adaptation in stops at once (the first
+//!   loop, [`FAST_LOOP_TAU_S`]), half over the slow loop ([`SLOW_LOOP_TAU_S`]: RINNER & GEGENFURTNER 2000's 28 s, MARKED a
+//!   chromatic calibration — no source measures it for a luminance step in daylight); at rest both at the view, so every still
+//!   picture is the steady law's. (Before B370: Durand & Dorsey 2000's one exponential, `τ = σ·0.4 s + (1 − σ)·0.1 s` —
+//!   [`adapt`], the bench's control `VD_BENCH_EYE_SLOW_S=0` — which lit the whole view up within ~0.3 s after a snow ridge
+//!   left it.) The rods' own speed in the dark and the pigment's minutes-long recovery (Pattanaik et al. 2000) are later steps.
 //!
 //! The picture's own unit: a white face square to the star draws one (`vd_client_render::terrain::sun_lux` at the
 //! reference exposure), so a picture value `v` stands for `v · E/π` cd/m² with `E` the star's illuminance outside the air
@@ -79,6 +83,27 @@ pub fn adapt(adapted: f64, target: f64, dt: f64) -> f64 {
     target + (adapted - target) * keep
 }
 
+/// ★ THE TWO LOOPS ON THE BENCH (B368, the owner: "Research the recovery"; `docs/investigation/2026-12-08/eye_recovery_sources.md`
+/// §3): Snippe, Poot & van Hateren 2000's divisive loops — the first's time constant, s (its square-root state `F = z²` steps at
+/// half of it, an exact exponential of the linear luminance in both directions).
+pub const FAST_LOOP_TAU_S: f64 = 0.010;
+
+/// ★ THE SLOW LOOP'S TIME CONSTANT, s (ruling B370): Rinner & Gegenfurtner 2000's slow phase after a step (a half-life of 19.6 s,
+/// 28 s as an exponential's) — the one fitted exponential of a slow photopic stage; MARKED: measured for chromatic steps at equal
+/// luminance (26 cd/m²), held for luminance until a measurement of it exists (bounds: over 1.6 s, Reeves 1998).
+pub const SLOW_LOOP_TAU_S: f64 = 28.0;
+
+/// ★ ONE STEP OF THE TWO LOOPS (the eye's law since B370, the study's §3): the fast state `fast` and the slow state `slow` each moved toward the view's
+/// `target` over `dt` seconds — the fast at `FAST_LOOP_TAU_S / 2`, the slow at `slow_tau_s` (no published value: only bounds,
+/// over 1.6 s) — and the adapting luminance `√(F·S)`: half the adaptation in stops at once, the rest over the slow loop; at rest
+/// both stand at the target, so every still picture is today's.
+#[must_use]
+pub fn two_loops(fast: f64, slow: f64, target: f64, dt: f64, slow_tau_s: f64) -> (f64, f64, f64) {
+    let step = |x: f64, tau: f64| target + (x - target) * (-dt.max(0.0) / tau.max(1.0e-6)).exp();
+    let (f, s) = (step(fast, FAST_LOOP_TAU_S / 2.0), step(slow, slow_tau_s));
+    (f, s, (f * s).max(0.0).sqrt())
+}
+
 /// The run's control (`VD_EYE_ADAPT=0`: the fixed reference exposure, today's picture).
 #[must_use]
 pub fn on() -> bool {
@@ -110,6 +135,24 @@ mod tests {
         assert!(night < -3.5, "{night}");
         // The floor: no luminance under the natural sky's.
         assert_eq!(display_value(0.0), display_value(NATURAL_NIGHT_SKY_CD_M2));
+    }
+
+    /// ★ The two loops (B368's bench): at rest the target; a step halves at once in stops, the rest follows the slow loop.
+    #[test]
+    fn the_two_loops_halve_a_step_at_once() {
+        let (f, s, a) = two_loops(1_000.0, 1_000.0, 1_000.0, 0.02, 1.6);
+        assert!(
+            (f - 1_000.0).abs() < 1e-9 && (s - 1_000.0).abs() < 1e-9 && (a - 1_000.0).abs() < 1e-9
+        );
+        // A view 4× brighter: after 50 ms the fast loop has landed, the slow barely moved — about one stop of two.
+        let (f, s, a) = two_loops(1_000.0, 1_000.0, 4_000.0, 0.05, 1.6);
+        assert!((f - 4_000.0).abs() < 1.0, "{f}");
+        assert!(s < 1_200.0, "{s}");
+        let stops = (a / 1_000.0).log2();
+        assert!((0.95..1.15).contains(&stops), "{stops}");
+        // Long after, both at the target.
+        let (_, _, a) = two_loops(1_000.0, 1_000.0, 4_000.0, 60.0, 1.6);
+        assert!((a - 4_000.0).abs() < 1e-6);
     }
 
     #[test]

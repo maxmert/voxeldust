@@ -307,3 +307,94 @@ fn a_block_that_does_not_fit_the_cube_finishes_nothing() {
     b[5] = Some((corner, &raws[&corner]));
     assert!(finished_square(b, GEOM).is_none());
 }
+
+/// ★ THE RUN-ON FOLD'S HALO IS THE NEIGHBOURS' FINISHED GROUND (ruling B377 §3): past a tile's square, four nodes deep on every
+/// side and over its corners, the ring its cuts draw is each neighbour's own finished heights, and the square and its planes are
+/// the plain finish's; the fold of a tile at a face's edge is the run-on fold of that window, nothing past the face; a plane
+/// missing beside a raster, or a block that does not finish, makes none.
+#[test]
+fn the_ring_past_a_tile_is_its_neighbours_finished_ground() {
+    use crate::fine::runon::{HALO, square_fold};
+    use crate::fine::tile::{RUNON_FOLD_LO, finish_water, finish_water_runon};
+    let raws = rasters(true);
+    let face = Face::PosX;
+    let finished: BTreeMap<TileKey, Field> = (0..9)
+        .map(|k| TileKey {
+            face,
+            tx: k % 3,
+            ty: k / 3,
+        })
+        .map(|k| (k, finished_square(block(k, &raws), GEOM).expect("finishes")))
+        .collect();
+    let owner = |x: i64, y: i64| {
+        let n = i64::from(N);
+        ((x >= 0) & (y >= 0) & (x < n) & (y < n)).then(|| {
+            finished[&TileKey {
+                face,
+                tx: (x >> 7) as i32,
+                ty: (y >> 7) as i32,
+            }]
+                .at(x, y)
+        })
+    };
+    // The water planes beside the rasters: no water anywhere.
+    let dry: BTreeMap<TileKey, (Field, Field)> = raws
+        .iter()
+        .map(|(k, f)| {
+            let plane = |v: i32| Field {
+                v: vec![v; f.v.len()],
+                ..f.clone()
+            };
+            (*k, (plane(MISSING), plane(0)))
+        })
+        .collect();
+    let ring = HALO as i64;
+    for key in [
+        TileKey { face, tx: 1, ty: 1 },
+        TileKey { face, tx: 2, ty: 1 },
+    ] {
+        let b = block(key, &raws);
+        let keys = block_keys(key, GEOM);
+        let levels: [Option<&Field>; 9] = std::array::from_fn(|s| keys[s].map(|k| &dry[&k].0));
+        let wets: [Option<&Field>; 9] = std::array::from_fn(|s| keys[s].map(|k| &dry[&k].1));
+        let (square, planes, window) =
+            finished_planes_ring(b, &[levels, wets], GEOM, ring).expect("finishes");
+        assert_eq!(
+            Some((square, planes)),
+            finished_square_planes(b, &[levels, wets], GEOM)
+        );
+        let (x0, y0) = (
+            i64::from(key.tx) * SIDE - ring,
+            i64::from(key.ty) * SIDE - ring,
+        );
+        assert_eq!(
+            (window.gx0, window.gy0, window.w),
+            (x0, y0, (SIDE + 2 * ring) as usize)
+        );
+        let mut h = Vec::with_capacity(window.v.len());
+        for y in y0..y0 + window.w as i64 {
+            for x in x0..x0 + window.w as i64 {
+                match owner(x, y) {
+                    Some(q) => {
+                        assert_eq!(window.at(x, y), q, "{key:?} ({x}, {y})");
+                        h.push(f64::from(q) / 4.0);
+                    }
+                    None => h.push(f64::NAN),
+                }
+            }
+        }
+        let (water, fold) = finish_water_runon(b, levels, wets, GEOM).expect("finishes");
+        assert_eq!(Some(water), finish_water(b, levels, wets, GEOM));
+        assert_eq!(
+            Some(fold),
+            square_fold(&h, SIDE as usize, HALO, RUNON_FOLD_LO as u8, 5)
+        );
+        // A plane missing beside a raster, a tile missing: none.
+        let mut short = wets;
+        short[0] = None;
+        assert_eq!(finished_planes_ring(b, &[levels, short], GEOM, ring), None);
+        let mut hole = b;
+        hole[4] = None;
+        assert_eq!(finish_water_runon(hole, levels, wets, GEOM), None);
+    }
+}

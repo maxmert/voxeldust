@@ -460,8 +460,17 @@ impl DetailCache {
             key.y,
             season,
         );
-        if let Some(m) = self.lock().0.get(&id) {
-            return Some(Arc::clone(m));
+        let kept = self.lock().0.get(&id).cloned();
+        if let Some(m) = kept {
+            // ★ (Ruling B379: a map whose words waited for canopy planes now made is built again — the piece is built again for
+            // them, and the kept map would hand it the same words.)
+            let made = !m.material.canopy_wait.is_empty()
+                && artifact.is_some_and(|a| {
+                    crate::ecotone::planes_ready(realm, a, &m.material.canopy_wait)
+                });
+            if !made {
+                return Some(m);
+            }
         }
         let map = Arc::new(detail_map_at(
             body,

@@ -161,6 +161,15 @@ pub struct ArtifactCache {
 }
 
 impl ArtifactCache {
+    /// (Tests: the cache with `book` as its 16 m tiles.)
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_finer(mut self, book: FineBook) -> ArtifactCache {
+        self.finer = Some(Arc::new(book));
+        self.epoch += 1;
+        self
+    }
+
     /// ★ The far shares (ruling B247 item 3), to share by pointer; `None` before the coast lands or where none ships.
     #[must_use]
     pub fn far_shares(&self) -> Option<&Arc<vd_terrain::far_shares::FarShares>> {
@@ -706,7 +715,10 @@ type ParkedFine = (
     TileKey,
     u32,
     u32,
-    vd_terrain::fine::tile::WaterLevels,
+    (
+        vd_terrain::fine::tile::WaterLevels,
+        vd_terrain::fine::tile::RunonFold,
+    ),
     Vec<vd_terrain::fine::river_list::ListLink>,
 );
 
@@ -1429,25 +1441,33 @@ impl ArtifactReceiver {
         // ★ A RECORD THE BOOK ALREADY HOLDS IS NOT DECODED (the speed work, 2026-10-22: a tile the player's disk cache
         // read first and the wire brings again, a tile sent again after a shed send): its first level at or under the
         // tile's finest held level adds nothing, and its decode cost ~10 ms a MiB of the network thread.
-        let held = self
-            .book
-            .realms
-            .get(&realm)
-            .and_then(|c| match level {
-                FineLevel::L1 => c.fine(),
-                FineLevel::L2 => c.finer(),
-            })
-            .and_then(|b| b.held_from(key));
+        let book = self.book.realms.get(&realm).and_then(|c| match level {
+            FineLevel::L1 => c.fine(),
+            FineLevel::L2 => c.finer(),
+        });
+        let held = book.and_then(|b| b.held_from(key));
+        // ★ (Ruling B377: a record bringing the run-on fold of a level the book holds without it is no duplicate — the fold joins
+        // the level held.)
         if let [
-            vd_terrain::fine::tile::WATER_RANGE_FORM | vd_terrain::fine::tile::RIVER_RANGE_FORM,
+            vd_terrain::fine::tile::WATER_RANGE_FORM
+            | vd_terrain::fine::tile::RIVER_RANGE_FORM
+            | vd_terrain::fine::tile::RUNON_RANGE_FORM,
             lo,
             ..,
         ] = record[..]
             && held.is_some_and(|h| h <= u32::from(lo))
+            && !(vd_terrain::fine::tile::carries_runon_fold(&record)
+                && book.is_some_and(|b| {
+                    !b.holds_runon(
+                        key,
+                        u32::from(lo).max(vd_terrain::fine::tile::RUNON_FOLD_LO),
+                    )
+                }))
         {
             return ArtifactIngest::Duplicate;
         }
-        let Some((ts, lo, levels)) = vd_terrain::fine::tile::decode_water_range(&record, level)
+        let Some((ts, lo, levels, fold)) =
+            vd_terrain::fine::tile::decode_water_range_runon(&record, level)
         else {
             return ArtifactIngest::Shape;
         };
@@ -1461,10 +1481,10 @@ impl ArtifactReceiver {
                 parked.remove(0);
                 self.counters.parked_dropped += 1;
             }
-            parked.push((level, key, ts, lo, levels, rivers));
+            parked.push((level, key, ts, lo, (levels, fold), rivers));
             return ArtifactIngest::FineParked;
         }
-        if self.hold_fine(realm, level, key, ts, lo, levels, rivers) {
+        if self.hold_fine(realm, level, key, ts, lo, (levels, fold), rivers) {
             ArtifactIngest::FineTile
         } else {
             ArtifactIngest::Shape
@@ -1474,10 +1494,11 @@ impl ArtifactReceiver {
     /// One fine tile's levels from `lo` into its realm's book of its fine level, the book made with the head's own numbers
     /// on the first tile; `false` where the tile's side is not the book's, its levels are not the side's, or they do not
     /// join the levels held. A 128 m tile is stated as held (`ClientControlMsg::FineHeld` names 128 m tiles; the 16 m
-    /// tiles' statement is owed a wire step, SL6). The tile's river list (B341 step 2, R1) is held beside its finest level.
+    /// tiles' statement is owed a wire step, SL6). The tile's river list (B341 step 2, R1) is held beside its finest level,
+    /// ★ and each level's run-on fold beside the level (ruling B377).
     #[allow(
         clippy::too_many_arguments,
-        reason = "one tile's realm, level, key, side, first level, levels and river list"
+        reason = "one tile's realm, level, key, side, first level, levels with their fold, and river list"
     )]
     fn hold_fine(
         &mut self,
@@ -1486,7 +1507,10 @@ impl ArtifactReceiver {
         key: TileKey,
         ts: u32,
         lo: u32,
-        levels: vd_terrain::fine::tile::WaterLevels,
+        (levels, fold): (
+            vd_terrain::fine::tile::WaterLevels,
+            vd_terrain::fine::tile::RunonFold,
+        ),
         rivers: Vec<vd_terrain::fine::river_list::ListLink>,
     ) -> bool {
         let Some(cache) = Arc::make_mut(&mut self.book).realms.get_mut(&realm) else {
@@ -1511,7 +1535,7 @@ impl ArtifactReceiver {
         let held = match slot {
             Some(book) if book.side_shift() == ts => {
                 let book = Arc::make_mut(book);
-                if !book.insert_water_from(key, lo, levels) {
+                if !book.insert_water_runon_from(key, lo, levels, fold) {
                     return false;
                 }
                 if !rivers.is_empty() {
@@ -1524,7 +1548,7 @@ impl ArtifactReceiver {
                 let Some(mut book) = fresh() else {
                     return false;
                 };
-                if !book.insert_water_from(key, lo, levels) {
+                if !book.insert_water_runon_from(key, lo, levels, fold) {
                     return false;
                 }
                 if !rivers.is_empty() {
@@ -1571,7 +1595,7 @@ pub struct FineEye {
     pub body: Arc<vd_terrain::BodyDefinition>,
     /// The head's lowest and highest drawn ground and its sea (`ArtifactHead::{low_m, high_m, sea_m}`).
     pub band: (i32, i32, i16),
-    /// The drawn eye, then the lead eye, in metres in the body's frame.
+    /// The drawn eye, then the lead eye, then (ruling B380) the eye ahead where one runs, in metres in the body's frame.
     pub eyes: Vec<[f64; 3]>,
 }
 
@@ -1799,6 +1823,91 @@ mod tests {
         };
         assert_eq!(book.rivers(key(0)), Some(links.as_slice()));
         assert_eq!(book.rivers(key(1)), None);
+    }
+
+    /// ★ A TILE'S RUN-ON FOLD IS HELD BY LEVEL (ruling B377): the far copies of the run-on form land their folds in the book; a
+    /// finer level without one keeps them, and the same far copies again are a duplicate; a tile held from an older record takes
+    /// the folds from the run-on form's far copies (no duplicate); a record parked before its head lands with its folds.
+    #[test]
+    fn a_tiles_run_on_fold_is_held_by_level() {
+        let realm = RealmId::Planet(43);
+        let mut rx = ArtifactReceiver::default();
+        assert_eq!(rx.accept(stated_head(realm, 0)), ArtifactIngest::Head);
+        let msg = |realm: RealmId, tx: u32, bytes: Vec<u8>| BulkMsg::FineTilePart {
+            realm,
+            level: 1,
+            face: 2,
+            tx,
+            ty: 0,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        let means = vd_terrain::fine::read::MEAN_LEVELS;
+        let heights: Vec<Vec<i32>> = (0..=means)
+            .map(|k| vec![100; (32usize >> k) * (32usize >> k)])
+            .collect();
+        let water = vd_terrain::fine::tile::WaterLevels {
+            level: heights
+                .iter()
+                .map(|l| vec![vd_terrain::fine::stitch::MISSING; l.len()])
+                .collect(),
+            wet: heights.iter().map(|l| vec![0; l.len()]).collect(),
+            heights,
+        };
+        let area: Vec<f64> = (0..32 * 32).map(|c| f64::from(c + 1)).collect();
+        let fold = vd_terrain::fine::runon::fold_levels(&area, 32, 2, means as u8).expect("a fold");
+        let whole = vd_terrain::fine::tile::encode_water_levels_runon(&water, 5, &[], &fold)
+            .expect("codes");
+        let range = |lo: u32, hi: u32| {
+            vd_terrain::fine::tile::water_range_record(&whole, lo, hi).expect("a range")
+        };
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let key = |tx: i32| TileKey { face, tx, ty: 0 };
+        let fold_at = |rx: &ArtifactReceiver, realm: RealmId, x: i64| {
+            rx.book()
+                .get(realm)
+                .and_then(|c| c.fine().and_then(|b| b.runon_at(face, 2, x, 0)))
+        };
+        assert_eq!(
+            rx.accept(msg(realm, 0, range(2, means + 1))),
+            ArtifactIngest::FineTile
+        );
+        assert_eq!(fold_at(&rx, realm, 0), Some(fold[0][0]));
+        assert_eq!(
+            rx.accept(msg(realm, 0, range(1, 2))),
+            ArtifactIngest::FineTile
+        );
+        assert_eq!(fold_at(&rx, realm, 0), Some(fold[0][0]));
+        assert_eq!(
+            rx.accept(msg(realm, 0, range(2, 3))),
+            ArtifactIngest::Duplicate
+        );
+        // A tile held from an older record: the run-on form's far copies bring its folds.
+        let older = vd_terrain::fine::tile::encode_water_levels(&water, 5).expect("codes");
+        let older =
+            vd_terrain::fine::tile::water_range_record(&older, 2, means + 1).expect("a range");
+        assert_eq!(rx.accept(msg(realm, 1, older)), ArtifactIngest::FineTile);
+        assert_eq!(fold_at(&rx, realm, 8), None);
+        assert_eq!(
+            rx.accept(msg(realm, 1, range(2, 3))),
+            ArtifactIngest::FineTile
+        );
+        assert_eq!(fold_at(&rx, realm, 8), Some(fold[0][0]));
+        // Parked before its head, landed with its folds.
+        let later = RealmId::Planet(44);
+        assert_eq!(
+            rx.accept(msg(later, 0, range(2, means + 1))),
+            ArtifactIngest::FineParked
+        );
+        assert_eq!(rx.accept(stated_head(later, 0)), ArtifactIngest::Head);
+        assert_eq!(fold_at(&rx, later, 0), Some(fold[0][0]));
+        assert_eq!(
+            rx.book()
+                .get(realm)
+                .and_then(|c| c.fine().map(|b| b.holds_runon(key(0), 5))),
+            Some(true)
+        );
     }
 
     /// The field a pick hands a build on the fine ground, or none while it waits or stands on the rough ground.

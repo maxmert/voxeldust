@@ -106,6 +106,10 @@ pub(crate) struct TreeLook {
     /// ★ THE ROCKS (`try_rocks`, B327): each instance's keep and level tested in the vertex stage as the grass's, by the rocks'
     /// own band (to their 3 px, their size in `sway.z`); no wind.
     pub(crate) rock: bool,
+    /// ★ LEAVES THAT PASS THE LIGHT (B368): the star's light from behind a leaf passes through it at the measured broad leaf's
+    /// transmittance, as the grass blades' (`tree_pass.wesl` `PASSES_LIGHT`) — the grey willows' leaves, which carry their faces'
+    /// own normals.
+    pub(crate) passes_light: bool,
     /// ★ THE FAR TREES' PICTURES (2026-12-05, the owner: "let's work on the far distance trees … we can change and rewrite the
     /// laws we have about LODs of the trees"): the batch's mesh is a variant's octahedral impostor quad (`try_trees::oct_parts`)
     /// and its two textures the variant's baked frames — the base colours with their coverage, the normals with the depth; the
@@ -161,6 +165,7 @@ pub(crate) struct ExtractedTreeBatch {
     double_sided: bool,
     grass: bool,
     rock: bool,
+    passes_light: bool,
     impostor: bool,
     far: bool,
     gpu: Option<u32>,
@@ -196,6 +201,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             double_sided: batch.look.double_sided,
             grass: batch.look.grass,
             rock: batch.look.rock,
+            passes_light: batch.look.passes_light,
             impostor: batch.look.impostor,
             far: batch.look.far,
             gpu: batch.look.gpu,
@@ -295,6 +301,7 @@ pub(crate) struct TreeKey {
     unclipped: bool,
     grass: bool,
     rock: bool,
+    passes_light: bool,
     impostor: bool,
     far: bool,
     gpu: bool,
@@ -397,6 +404,9 @@ impl SpecializedMeshPipeline for TreePipeline {
         }
         if key.rock {
             defs.push("ROCKS".into());
+        }
+        if key.passes_light {
+            defs.push("PASSES_LIGHT".into());
         }
         // (★ B367's bench: the crowns' own shade off — its control.)
         if std::env::var("VD_BENCH_OWN_SHADE").is_ok_and(|v| v.trim() == "0") {
@@ -552,7 +562,14 @@ impl Plugin for TreePassPlugin {
             .add_systems(
                 Render,
                 (
-                    prepare_tree_batches.in_set(RenderSystems::PrepareResources),
+                    // ★ THE BATCHES PREPARED BEFORE THE QUEUE (2026-12-08, the descent film: the forest vanished while the eye
+                    // went down through its last few hundred metres and came back ~1 s after it stopped): the queue skips a
+                    // batch whose instances, frame or look are not here, and they were made in `PrepareResources`, AFTER the
+                    // queue — so every new batch missed its first frame, and a tile's regroup (its old batches despawned, new
+                    // ones spawned) left the tile undrawn for a frame. An eye moving more than `REGROUP_M` a frame regrouped
+                    // the meshes' tiles every frame: never drawn. Prepared in `PrepareViews` (after the assets and the meshes,
+                    // before the queue) a new batch draws in the frame it is made.
+                    prepare_tree_batches.in_set(RenderSystems::PrepareViews),
                     crate::try_trees::write_crown_uploads.in_set(RenderSystems::PrepareResources),
                     queue_trees.in_set(RenderSystems::Queue),
                 ),
@@ -996,6 +1013,7 @@ fn queue_trees(
             unclipped,
             grass: batch.grass,
             rock: batch.rock,
+            passes_light: batch.passes_light,
             impostor: batch.impostor,
             far: batch.far,
             gpu: batch.gpu.is_some(),

@@ -185,6 +185,16 @@ pub struct ChunkGeometry {
     /// 128 m ground because a 16 m tile had not landed. Built again once they land; never a reason for the login's
     /// loading screen to wait.
     pub coarse: bool,
+    /// ★ ITS OWN GROUND ON THE 128 m VIEW (B373, the owner: "Only when complete"): the piece's own field stood on the 128 m
+    /// ground because a 16 m tile it reads had not landed — never its detail map's start or a parent mesh's ground alone,
+    /// which [`ChunkGeometry::coarse`] gathers too. With [`ChunkGeometry::rough`], what makes a piece incomplete
+    /// ([`ChunkGeometry::incomplete`]): the drawing never lets such a piece cover a complete coarser one.
+    pub coarse_ground: bool,
+    /// ★ THE CANOPY PLANES IT WAITS FOR (ruling B379, `crate::canopy_ahead`): the 16 m tiles whose canopy planes its material words
+    /// found missing (read by the 128 m level's law) or made before a neighbour landed; the lane builds it again once they are
+    /// made ([`ChunkLane::upgradable`]). Never a reason for the login's loading screen to wait, nor an incomplete piece. Empty
+    /// for a piece that read every plane it needed.
+    pub canopy_wait: Vec<vd_terrain::fine::l1::TileKey>,
     /// THE BOX that holds every vertex, its morph target and its sunk position — wherever the
     /// vertex stage can put a vertex, so the engine culls by it. Built by the worker (refutation
     /// P-8: on the main thread it cost two square roots a vertex in the harvest loop). Zero for an
@@ -269,6 +279,14 @@ pub const RADIAL_STEP_RAD: f64 = 2.0e-7;
 pub const UPLOAD_VERTEX_BYTES: u64 = 32;
 
 impl ChunkGeometry {
+    /// ★ AN INCOMPLETE PIECE (B373, the owner: "Only when complete"; B86 item 7): built before its own level's final
+    /// ground — on the rough ground, or with its own ground on the 128 m view under the 16 m level. A piece whose only
+    /// coarseness is its detail map, its sea or its far lakes is complete.
+    #[must_use]
+    pub fn incomplete(&self) -> bool {
+        self.rough | self.coarse_ground
+    }
+
     /// ★ THE THINNED PIECE'S VERTICES (ruling B127): every per-vertex word of a vertex no triangle names any longer is
     /// dropped, the rest keep their order, and the triangles are renumbered.
     fn drop_unused_vertices(&mut self) {
@@ -2074,6 +2092,12 @@ pub fn geometry_with_thin(
             .detail
             .as_ref()
             .is_some_and(|d| d.material.awaits_climate);
+        // ★ …AND FOR THEIR CANOPY PLANES (ruling B379): built again once the planes its words waited for are made.
+        geometry.canopy_wait = geometry
+            .detail
+            .as_ref()
+            .map(|d| d.material.canopy_wait.clone())
+            .unwrap_or_default();
     }
     geometry.field_level = field.as_deref().map_or(NO_FIELD, |f| f.level());
     // ★ A FAR PIECE WAITS FOR THE FAR LAKES (ruling B116 part 2): built on a pyramid level before the list is folded in.
@@ -2084,10 +2108,45 @@ pub fn geometry_with_thin(
     geometry.rough |= artifact
         .zip(body.macro_lattice())
         .is_some_and(|(a, lattice)| a.is_rough(&lattice, key));
-    geometry.coarse |= artifact
-        .zip(body.macro_lattice())
-        .is_some_and(|(a, lattice)| a.is_coarse(&lattice, key));
+    mark_own_ground(&mut geometry, own_ground_coarse(body, artifact, key));
+    // (A bench's reading, `VD_DEBUG_PLANTS_NONE`, B373's stair-steps: each piece's build and the words that build it again.)
+    if std::env::var_os("VD_DEBUG_PLANTS_NONE").is_some() {
+        eprintln!(
+            "PIECE {:?} rung {} x {} y {} z {} rough {} coarse {} coarse_ground {} dry {} far {} detail {}",
+            key.face,
+            key.rung,
+            key.x,
+            key.y,
+            key.z,
+            geometry.rough,
+            geometry.coarse,
+            geometry.coarse_ground,
+            geometry.dry,
+            geometry.far,
+            geometry.detail.is_some()
+        );
+    }
     Some(geometry)
+}
+
+/// ★ WHETHER A PIECE'S OWN GROUND STANDS ON THE 128 m VIEW (ruling B95; B373): built on a coarse view, or the 16 m level
+/// serving the key with one of its 16 m tiles not landed.
+fn own_ground_coarse(
+    body: &BodyDefinition,
+    artifact: Option<&ArtifactCache>,
+    key: ChunkKey,
+) -> bool {
+    artifact
+        .zip(body.macro_lattice())
+        .is_some_and(|(a, lattice)| a.is_coarse(&lattice, key))
+}
+
+/// ★ THE PIECE'S OWN GROUND WORD (B373, the owner: "Only when complete"): its own ground on the 128 m view makes it coarse
+/// (built again once the 16 m tiles land) AND incomplete; a coarseness the piece already carries from its detail map or a
+/// parent's mesh leaves it complete.
+fn mark_own_ground(geometry: &mut ChunkGeometry, own_coarse: bool) {
+    geometry.coarse |= own_coarse;
+    geometry.coarse_ground = own_coarse;
 }
 
 /// THE GEOMETRY STEP of a chunk's build: the mesh, the vertices, the morph targets and the normals
@@ -2579,6 +2638,9 @@ fn geometry_on(
         built_on: None,
         rough,
         coarse,
+        // Its own ground's word is the whole build's (`geometry_with_thin`); the geometry step alone reads no view.
+        coarse_ground: false,
+        canopy_wait: Vec::new(),
         sea,
         dry,
         far: false,
@@ -3324,7 +3386,14 @@ pub(crate) fn river_surface<'a>(
         let mut slot = bank.borrow_mut();
         let field = slot
             .get_or_insert_with(|| {
-                crate::ecotone::Field::new(body, artifact, c.realm, c.lattice, c.words)
+                crate::ecotone::Field::new(body, artifact, c.realm, c.lattice, c.words).map(
+                    |mut f| {
+                        // ★ (Ruling B379: the banks read the canopy planes ahead, as the piece's own words do — the piece waits for
+                        // the planes of its footprint there, `crate::substance::MaterialMap::canopy_wait`.)
+                        f.read_planes_ahead();
+                        f
+                    },
+                )
             })
             .as_mut()?;
         bank_canopy(field, c.lattice, body, d)
@@ -4046,11 +4115,19 @@ pub struct ChunkLane {
     unthinned: BTreeSet<(RealmId, ChunkKey)>,
     thinning: BTreeSet<(RealmId, ChunkKey)>,
     upgrading: BTreeSet<(RealmId, ChunkKey)>,
+    /// ★ THE RESIDENT PIECES WAITING FOR THEIR CANOPY PLANES (ruling B379, [`ChunkGeometry::canopy_wait`]) and the 16 m tiles
+    /// each waits for.
+    canopy: BTreeMap<(RealmId, ChunkKey), Vec<vd_terrain::fine::l1::TileKey>>,
+    /// The canopy planes made when the lane last looked (`crate::ecotone::planes_made`): a new plane asks the walk again of
+    /// every realm with a piece waiting for one.
+    planes_seen: u64,
     /// ★ THE ARTIFACT'S EPOCH AT WHICH A ROUGH OR COARSE CHUNK WAS LAST FOUND WAITING (ruling B95): whether it may be built
     /// again depends on its realm's artifact (and, for a dry piece, whether its season is read, ruling B157), so the check
     /// is made again only when that changed — never on every frame for every waiting chunk (the 16 m level leaves many
     /// thousands of chunks on the 128 m ground until its tiles land).
-    waiting_at: BTreeMap<(RealmId, ChunkKey), u64>,
+    /// ★ (Ruling B379: a piece waiting for its canopy planes is asked again also when a plane was made — the planes made then
+    /// beside the epoch; nought for every other piece.)
+    waiting_at: BTreeMap<(RealmId, ChunkKey), (u64, u64)>,
     /// ★ HOW MANY TIMES THE LANE'S STATE CHANGED (the speed step, 2026-10-20): a body or an artifact stated, a chunk
     /// asked, harvested, rebuilt or released. The engine walks a ladder's wanted set only when this or the set moved
     /// ([`ChunkLane::changes`]).
@@ -4059,6 +4136,16 @@ pub struct ChunkLane {
     realm_changes: BTreeMap<RealmId, u64>,
     /// The parent meshes the workers share.
     parents: Arc<ParentCache>,
+    /// ★ THE LANE'S CLOCK (ruling B380): the display moment the engine stated for this frame ([`ChunkLane::set_clock`]),
+    /// seconds — the lane reads no clock of its own.
+    clock_s: f64,
+    /// ★ WHEN EACH PIECE STILL BUILDING WAS ASKED AT THE PATH'S CLASS (ruling B380, `crate::speed_lead::on_path_class`):
+    /// stamped when it is submitted or moved into that class, dropped when it leaves the class or the lane.
+    asked_at: BTreeMap<(RealmId, ChunkKey), f64>,
+    /// ★ THE LAND LATENCY (ruling B380): the seconds from those stamps to the harvest, over the window
+    /// ([`ChunkLane::set_clock`]'s `window_s`).
+    latency: crate::speed_lead::LandLatency,
+    latency_window_s: f64,
 }
 
 impl ChunkLane {
@@ -4091,12 +4178,32 @@ impl ChunkLane {
             unthinned: BTreeSet::new(),
             thinning: BTreeSet::new(),
             upgrading: BTreeSet::new(),
+            canopy: BTreeMap::new(),
+            planes_seen: 0,
             waiting_at: BTreeMap::new(),
             changes: 0,
             realm_changes: BTreeMap::new(),
             empty_resident: BTreeMap::new(),
             parents: Arc::new(ParentCache::default()),
+            clock_s: 0.0,
+            asked_at: BTreeMap::new(),
+            latency: crate::speed_lead::LandLatency::default(),
+            latency_window_s: 0.0,
         }
+    }
+
+    /// ★ THE FRAME'S MOMENT AND THE LATENCY'S WINDOW (ruling B380): the display moment `now_s` the requests and the harvest
+    /// of this frame are stamped at, and the seconds over which the land latency is read.
+    pub fn set_clock(&mut self, now_s: f64, window_s: f64) {
+        self.clock_s = now_s;
+        self.latency_window_s = window_s;
+    }
+
+    /// ★ THE LAND LATENCY (ruling B380): the median seconds from a piece's request at the path's class to its harvest over
+    /// the window, as the last harvest that landed one left it; `None` before any did.
+    #[must_use]
+    pub fn land_latency_s(&self) -> Option<f64> {
+        self.latency.value()
     }
 
     /// The requests refused for the artifact since the last take, named (capped at
@@ -4297,6 +4404,7 @@ impl ChunkLane {
     /// Forget a realm: its body, its artifact and every chunk of it.
     pub fn forget(&mut self, realm: RealmId) {
         self.changed(realm, 1);
+        crate::canopy_ahead::forget(realm);
         self.bodies.remove(&realm);
         self.charters.remove(&realm);
         self.snow_lines.remove(&realm);
@@ -4345,6 +4453,7 @@ impl ChunkLane {
         self.parents.forget(realm);
         self.resident.retain(|(r, _)| *r != realm);
         self.empty_resident.retain(|(r, _), _| *r != realm);
+        self.asked_at.retain(|(r, _), _| *r != realm);
         let pending: Vec<ChunkKey> = self
             .pending
             .keys()
@@ -4443,6 +4552,14 @@ impl ChunkLane {
         }
         let held = Arc::new(cache.clone());
         self.parents.set_newest(realm, Arc::clone(&held));
+        // ★ THE CANOPY PLANES BUILT AHEAD (ruling B379): the builders ahead read the realm's newest ground for its landed 16 m tiles.
+        if let (Some(body), Some(words), true) = (
+            self.bodies.get(&realm),
+            self.parents.details().nodes().words(realm),
+            cache.finer().is_some(),
+        ) {
+            crate::canopy_ahead::state(realm, Arc::clone(body), Arc::clone(&held), words);
+        }
         self.artifacts.insert(realm, held);
     }
 
@@ -4548,8 +4665,20 @@ impl ChunkLane {
         // 240 m/s, re-keyed on every frame whether or not a descent had moved their places.
         if let Some(asked) = self.pending.get_mut(&(realm, key)) {
             if *asked != priority {
+                // ★ THE STAMP FOLLOWS THE CLASS (ruling B380): a piece moved into the path's class is asked there from
+                // now; one moved out of it is no longer measured.
+                let was = crate::speed_lead::on_path_class(*asked);
                 *asked = priority;
                 self.workers.reprioritise(realm, key, priority);
+                match (was, crate::speed_lead::on_path_class(priority)) {
+                    (false, true) => {
+                        self.asked_at.insert((realm, key), self.clock_s);
+                    }
+                    (true, false) => {
+                        self.asked_at.remove(&(realm, key));
+                    }
+                    _ => {}
+                }
             }
             return;
         }
@@ -4621,6 +4750,9 @@ impl ChunkLane {
             self.workers.as_mut(),
         );
         self.pending.insert((realm, key), priority);
+        if crate::speed_lead::on_path_class(priority) {
+            self.asked_at.insert((realm, key), self.clock_s);
+        }
         *self.held.entry(realm).or_insert(0) += 1;
         self.counters.submitted += 1;
         self.workers.submit(ChunkJob {
@@ -4649,11 +4781,14 @@ impl ChunkLane {
         let dry = self.dry.contains(&(realm, key));
         let far = self.far.contains(&(realm, key));
         let thin = self.unthinned.contains(&(realm, key));
-        if !(rough | coarse | dry | far | thin) | self.upgrading.contains(&(realm, key)) {
+        let canopy = self.canopy.get(&(realm, key));
+        if !(rough | coarse | dry | far | thin | canopy.is_some())
+            | self.upgrading.contains(&(realm, key))
+        {
             return false;
         }
         // ★ A PIECE WAITING ONLY TO BE THINNED (ruling B127) goes while fewer than [`THINNING_IN_FLIGHT`] build.
-        if !(rough | coarse | dry | far) {
+        if !(rough | coarse | dry | far | canopy.is_some()) {
             return crate::thin::enabled()
                 & self.thinning_allowed()
                 & (self.thinning.len() < THINNING_IN_FLIGHT);
@@ -4662,6 +4797,11 @@ impl ChunkLane {
         else {
             return false;
         };
+        // ★ A PIECE WAITING ONLY FOR ITS CANOPY PLANES (ruling B379) goes once they are made (each one not made asked of the builder
+        // ahead again); a piece waiting for its ground too goes with its ground, and waits again if a plane is still missing then.
+        if let Some(tiles) = canopy.filter(|_| !(rough | coarse | dry | far)) {
+            return crate::ecotone::planes_ready(realm, artifact, tiles);
+        }
         // ★ A DRY CHUNK (slice S1) waits for its realm's coast mask, its wind (B109) and its season (B157); a dry chunk on the
         // finished ground needs nothing more.
         if dry
@@ -4698,10 +4838,12 @@ impl ChunkLane {
     /// until the new one lands in its place. Nothing for a chunk [`ChunkLane::upgradable`] refuses; a chunk found waiting
     /// is asked again only when its realm's artifact changed.
     pub fn upgrade(&mut self, realm: RealmId, key: ChunkKey, priority: u32) {
+        let canopy = self.canopy.contains_key(&(realm, key));
         let ground = self.rough.contains(&(realm, key))
             | self.coarse.contains(&(realm, key))
             | self.dry.contains(&(realm, key))
-            | self.far.contains(&(realm, key));
+            | self.far.contains(&(realm, key))
+            | canopy;
         // ★ ONLY TO BE THINNED (ruling B127): asked below every other class of work, so the builders reach it only when
         // nothing sooner waits.
         let thin = !ground & self.unthinned.contains(&(realm, key));
@@ -4713,14 +4855,24 @@ impl ChunkLane {
         } else {
             priority
         };
-        let epoch = self.artifacts.get(&realm).map(|a| a.epoch);
-        if !thin & epoch.is_some() & (self.waiting_at.get(&(realm, key)) == epoch.as_ref()) {
+        // (★ B379: a piece waiting for its canopy planes is asked again when a plane is made, too.)
+        let stamp = self.artifacts.get(&realm).map(|a| {
+            (
+                a.epoch,
+                if canopy {
+                    crate::ecotone::planes_made()
+                } else {
+                    0
+                },
+            )
+        });
+        if !thin & stamp.is_some() & (self.waiting_at.get(&(realm, key)) == stamp.as_ref()) {
             return;
         }
         if !self.upgradable(realm, key) {
             // A thinning waits for room in the queue, never for new ground: asked again on the next walk.
-            if let Some(epoch) = epoch.filter(|_| !thin) {
-                self.waiting_at.insert((realm, key), epoch);
+            if let Some(stamp) = stamp.filter(|_| !thin) {
+                self.waiting_at.insert((realm, key), stamp);
             }
             return;
         }
@@ -4785,7 +4937,29 @@ impl ChunkLane {
             | of_realm(&self.coarse)
             | of_realm(&self.dry)
             | of_realm(&self.far)
+            | self.waits_for_planes(realm)
             | (crate::thin::enabled() & self.thinning_allowed() & of_realm(&self.unthinned))
+    }
+
+    /// ★ WHETHER A RESIDENT PIECE OF A REALM WAITS FOR ITS CANOPY PLANES (ruling B379) — a range lookup, never a scan.
+    fn waits_for_planes(&self, realm: RealmId) -> bool {
+        let first = ChunkKey {
+            face: vd_seed::bend::Face::PosX,
+            rung: 0,
+            x: i32::MIN,
+            y: i32::MIN,
+            z: i32::MIN,
+        };
+        self.canopy
+            .range((realm, first)..)
+            .next()
+            .is_some_and(|((r, _), _)| *r == realm)
+    }
+
+    /// ★ THE RESIDENT PIECES OF A REALM WAITING FOR THEIR CANOPY PLANES (ruling B379), for the dev state.
+    #[must_use]
+    pub fn canopy_waiting(&self, realm: RealmId) -> usize {
+        self.canopy.keys().filter(|(r, _)| *r == realm).count()
     }
 
     /// ★ WHETHER THE BUILDERS ARE IDLE (ruling B127): nothing waits in their queue but thinnings — at rest, on a walk; never
@@ -4828,6 +5002,20 @@ impl ChunkLane {
     /// mix. The first chunk always comes, whatever its size. The harvest counts as FULL when
     /// either bound stopped it.
     pub fn poll_within(&mut self, max: usize, budget_bytes: u64) -> Vec<ChunkReady> {
+        // ★ A CANOPY PLANE MADE (ruling B379) asks the walk again of every realm with a piece waiting for one.
+        let made = crate::ecotone::planes_made();
+        if made != self.planes_seen {
+            self.planes_seen = made;
+            let waiting: Vec<RealmId> = self
+                .bodies
+                .keys()
+                .copied()
+                .filter(|r| self.waits_for_planes(*r))
+                .collect();
+            for realm in waiting {
+                self.changed(realm, 1);
+            }
+        }
         let mut out = Vec::new();
         let mut bytes = 0u64;
         while out.len() < max && bytes < budget_bytes {
@@ -4871,6 +5059,18 @@ impl ChunkLane {
             kept.push(ready);
         }
         let out = kept;
+        // ★ THE LAND LATENCY (ruling B380): each piece asked at the path's class and landed now, from its stamp (a stale
+        // build carries no reading: the request that builds it again on the field stamps it again).
+        let clock_s = self.clock_s;
+        let landed: Vec<f64> = out
+            .iter()
+            .filter_map(|ready| {
+                self.asked_at
+                    .remove(&(ready.realm, ready.geometry.key))
+                    .map(|at| clock_s - at)
+            })
+            .collect();
+        self.latency.note(clock_s, &landed, self.latency_window_s);
         for ready in &out {
             self.resident.insert((ready.realm, ready.geometry.key));
             if ready.geometry.rough {
@@ -4893,6 +5093,14 @@ impl ChunkLane {
                 self.far.insert((ready.realm, ready.geometry.key));
             } else {
                 self.far.remove(&(ready.realm, ready.geometry.key));
+            }
+            if ready.geometry.canopy_wait.is_empty() {
+                self.canopy.remove(&(ready.realm, ready.geometry.key));
+            } else {
+                self.canopy.insert(
+                    (ready.realm, ready.geometry.key),
+                    ready.geometry.canopy_wait.clone(),
+                );
             }
             self.thinning.remove(&(ready.realm, ready.geometry.key));
             if ready.geometry.thinned {
@@ -4931,10 +5139,12 @@ impl ChunkLane {
         self.coarse.remove(&(realm, key));
         self.dry.remove(&(realm, key));
         self.far.remove(&(realm, key));
+        self.canopy.remove(&(realm, key));
         self.unthinned.remove(&(realm, key));
         self.thinning.remove(&(realm, key));
         self.upgrading.remove(&(realm, key));
         self.waiting_at.remove(&(realm, key));
+        self.asked_at.remove(&(realm, key));
         let was_pending = self.pending.remove(&(realm, key)).is_some();
         if was_pending {
             self.workers.cancel(realm, key);
@@ -5390,20 +5600,139 @@ mod tests {
         let other = RealmId::Planet(0);
         let key = surface_key(&home_planet(), 4, 300, 700);
         let mut lane = lane();
-        lane.waiting_at.insert((home, key), 3);
-        lane.waiting_at.insert((other, key), 3);
+        lane.waiting_at.insert((home, key), (3, 0));
+        lane.waiting_at.insert((other, key), (3, 0));
         let changes = lane.changes;
         lane.set_season_step(home, Some(17));
         assert_eq!(lane.waiting_at.get(&(home, key)), None, "asked again");
-        assert_eq!(lane.waiting_at.get(&(other, key)), Some(&3));
+        assert_eq!(lane.waiting_at.get(&(other, key)), Some(&(3, 0)));
         assert_eq!(lane.changes, changes + 1, "the walk runs again");
-        lane.waiting_at.insert((home, key), 3);
+        lane.waiting_at.insert((home, key), (3, 0));
         lane.set_season_step(home, Some(18));
-        assert_eq!(lane.waiting_at.get(&(home, key)), Some(&3), "a step on");
+        assert_eq!(
+            lane.waiting_at.get(&(home, key)),
+            Some(&(3, 0)),
+            "a step on"
+        );
         assert_eq!(lane.changes, changes + 1);
         lane.set_season_step(home, None);
         assert_eq!(lane.waiting_at.get(&(home, key)), None, "forgotten");
         assert_eq!(lane.season_step(home), None);
+    }
+
+    /// ★ A PIECE WAITING FOR ITS CANOPY PLANES IS BUILT AGAIN ONCE THEY ARE MADE (ruling B379): harvested with a wait, the lane
+    /// holds it and the realm may upgrade; with no ground it waits; on a ground whose 16 m book holds the tile and no plane is
+    /// made it waits, marked at the artifact's epoch and the planes made then, and is asked again when a plane is made (the walk
+    /// runs again only while a piece waits); on a ground that no longer holds the tile it is built again; harvested with no
+    /// wait, the lane forgets it; released, nothing stays.
+    #[test]
+    fn a_piece_waiting_for_its_canopy_planes_is_built_again_once_they_are_made() {
+        use crate::surface::tests::{six_blocks, tiny_cache, wet_charter};
+        use vd_terrain::fine::l1::TileKey;
+        /// Workers that build nothing, count the jobs and hand back what the test puts in.
+        #[derive(Clone, Default)]
+        struct Shared(Arc<std::sync::Mutex<(Vec<ChunkReady>, u64)>>);
+        impl ChunkWorkers for Shared {
+            fn submit(&mut self, _job: ChunkJob) {
+                self.0.lock().expect("the queue").1 += 1;
+            }
+            fn drain(&mut self, out: &mut Vec<ChunkReady>, max: usize) {
+                let mut q = self.0.lock().expect("the queue");
+                let n = q.0.len().min(max);
+                out.extend(q.0.drain(..n));
+            }
+            fn cancel(&mut self, _realm: RealmId, _key: ChunkKey) {}
+            fn reprioritise(&mut self, _realm: RealmId, _key: ChunkKey, _priority: u32) {}
+            fn built(&self) -> BuildCount {
+                BuildCount::default()
+            }
+        }
+        let home = RealmId::Planet(HOME_PLANET_SEED);
+        let shared = Shared::default();
+        let mut lane = ChunkLane::new(Box::new(shared.clone()), 77);
+        lane.state_surface(home, &surface(77), Some(&wet_charter()), &look());
+        let key = surface_key(&home_planet(), 4, 300, 700);
+        let tile = TileKey {
+            face: Face::PosX,
+            tx: 0,
+            ty: 0,
+        };
+        lane.request(home, key, 5);
+        let mut g =
+            geometry_with(&home_planet(), None, home, key, &ParentCache::default()).expect("built");
+        g.canopy_wait = vec![tile];
+        shared
+            .0
+            .lock()
+            .expect("the queue")
+            .0
+            .push(ChunkReady::of(home, g.clone()));
+        assert_eq!(lane.poll(8).len(), 1);
+        assert_eq!(lane.canopy.get(&(home, key)), Some(&vec![tile]));
+        assert_eq!(lane.canopy_waiting(home), 1);
+        assert!(lane.may_upgrade(home));
+        assert!(!lane.upgradable(home, key), "no ground yet");
+        // A ground whose 16 m book holds the tile, no plane made for it: it waits, marked.
+        let mut book = vd_terrain::fine::read::FineBook::with_side(
+            vd_terrain::fine::level::FineLevel::L2,
+            2,
+            3,
+            0,
+        )
+        .expect("a book");
+        assert!(book.insert(tile, vec![vec![400; 64], vec![400; 16], vec![400; 4]]));
+        lane.state_artifact(
+            home,
+            &tiny_cache(home, 0, Some(six_blocks())).with_finer(book),
+        );
+        assert!(!lane.upgradable(home, key), "the tile held, no plane made");
+        let jobs = shared.0.lock().expect("the queue").1;
+        lane.upgrade(home, key, 5);
+        let epoch = lane.artifact(home).map(|a| a.epoch).expect("a ground");
+        assert_eq!(
+            lane.waiting_at.get(&(home, key)),
+            Some(&(epoch, crate::ecotone::planes_made()))
+        );
+        assert_eq!(shared.0.lock().expect("the queue").1, jobs, "nothing asked");
+        // A plane made: the walk runs again for the realm, and the piece is asked again (still waiting here).
+        crate::ecotone::note_plane_made();
+        let changes = lane.changes_of(home);
+        assert!(lane.poll(8).is_empty());
+        assert_eq!(lane.changes_of(home), changes + 1, "the walk runs again");
+        lane.upgrade(home, key, 5);
+        assert_eq!(
+            lane.waiting_at.get(&(home, key)).map(|s| s.1),
+            Some(crate::ecotone::planes_made())
+        );
+        // A ground that no longer holds the tile at its finest level: nothing to wait for — built again.
+        lane.state_artifact(home, &tiny_cache(home, 0, Some(six_blocks())));
+        assert!(lane.upgradable(home, key));
+        lane.upgrade(home, key, 5);
+        assert!(lane.upgrading.contains(&(home, key)));
+        assert_eq!(
+            shared.0.lock().expect("the queue").1,
+            jobs + 1,
+            "built again"
+        );
+        // Harvested with no wait: forgotten; a plane made then asks no walk of the realm.
+        g.canopy_wait.clear();
+        g.built_on = lane.artifact(home).map(|a| a.head.digest);
+        shared
+            .0
+            .lock()
+            .expect("the queue")
+            .0
+            .push(ChunkReady::of(home, g));
+        assert_eq!(lane.poll(8).len(), 1);
+        assert!(lane.canopy.get(&(home, key)).is_none());
+        assert!(!lane.waits_for_planes(home));
+        crate::ecotone::note_plane_made();
+        let changes = lane.changes_of(home);
+        assert!(lane.poll(8).is_empty());
+        assert_eq!(lane.changes_of(home), changes, "no piece waits");
+        lane.canopy.insert((home, key), vec![tile]);
+        lane.release(home, key);
+        assert_eq!(lane.canopy_waiting(home), 0);
     }
 
     #[test]
@@ -7002,6 +7331,55 @@ mod tests {
         assert_eq!(lane.pending_count(), 0);
     }
 
+    /// ★ THE LAND LATENCY (ruling B380): a piece asked at the path's class is stamped at the frame's moment, a piece moved
+    /// into that class at the moment it moved, and the harvest reads the median of their latencies over the window; a
+    /// piece asked at another class, one moved out of the path's, and one released carry no reading, and a harvest that
+    /// lands none leaves the last one standing.
+    #[test]
+    fn the_land_latency_is_read_from_the_request_at_the_path_s_class_to_the_harvest() {
+        let mut lane = lane();
+        lane.state_surface(planet(), &surface(77), Some(&charter()), &look());
+        let body = home_planet();
+        let margin = 2u32 << 30;
+        let k0 = surface_key(&body, 4, 300, 700);
+        let k1 = surface_key(&body, 4, 310, 700);
+        let k2 = surface_key(&body, 4, 320, 700);
+        let k3 = surface_key(&body, 4, 330, 700);
+        let k4 = surface_key(&body, 4, 340, 700);
+        assert_eq!(lane.land_latency_s(), None);
+        lane.set_clock(1.0, 10.0);
+        lane.request(planet(), k0, 0);
+        lane.request(planet(), k1, margin);
+        lane.request(planet(), k2, margin);
+        assert_eq!(lane.asked_at.len(), 1, "only the path's class is stamped");
+        // Moved into the path's class half a second later: stamped then.
+        lane.set_clock(1.5, 10.0);
+        lane.request(planet(), k2, 5);
+        assert_eq!(lane.asked_at.get(&(planet(), k2)), Some(&1.5));
+        // A piece released while building leaves no stamp behind.
+        lane.request(planet(), k3, 0);
+        lane.release(planet(), k3);
+        assert!(!lane.asked_at.contains_key(&(planet(), k3)));
+        lane.set_clock(2.0, 10.0);
+        let landed = lane.poll(8);
+        assert_eq!(landed.len(), 3);
+        // k0 took a second, k2 half of one; k1 was never measured.
+        assert_eq!(lane.land_latency_s(), Some(0.75));
+        assert!(lane.asked_at.is_empty());
+        // A piece moved OUT of the path's class is measured no more; its landing leaves the reading as it stood.
+        lane.request(planet(), k4, 0);
+        lane.request(planet(), k4, margin);
+        assert!(lane.asked_at.is_empty());
+        lane.set_clock(9.0, 10.0);
+        assert_eq!(lane.poll(8).len(), 1);
+        assert_eq!(lane.land_latency_s(), Some(0.75));
+        // A realm forgotten drops its stamps.
+        lane.request(planet(), surface_key(&body, 4, 350, 700), 0);
+        assert_eq!(lane.asked_at.len(), 1);
+        lane.forget(planet());
+        assert!(lane.asked_at.is_empty());
+    }
+
     #[test]
     fn the_lane_builds_holds_and_releases_chunks_of_every_rung() {
         let mut lane = lane();
@@ -7988,6 +8366,8 @@ mod tests {
             built_on: None,
             rough: false,
             coarse: false,
+            coarse_ground: false,
+            canopy_wait: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,
@@ -7997,6 +8377,39 @@ mod tests {
         assert_eq!(wide.upload_bytes(), 70_000 * UPLOAD_VERTEX_BYTES + 12);
         wide.vertices.truncate(3);
         assert_eq!(wide.upload_bytes(), 3 * UPLOAD_VERTEX_BYTES + 6);
+    }
+
+    /// ★ THE PIECE'S OWN GROUND WORD (B373): a build on the coarse view reads its own ground on the 128 m view, one with no
+    /// artifact or on the whole cache does not; that word makes the piece coarse AND incomplete, while a coarseness from
+    /// its detail map or a parent's mesh alone leaves it complete; the rough ground is incomplete too.
+    #[test]
+    fn only_its_own_ground_on_the_coarse_view_makes_a_coarse_piece_incomplete() {
+        let body = home_planet();
+        let key = surface_key(&body, 1, 150, 350);
+        let cache = crate::surface::tests::tiny_cache(planet(), 0, None);
+        assert!(own_ground_coarse(&body, Some(&cache.coarse_view()), key));
+        assert!(!own_ground_coarse(&body, None, key));
+        let whole = geometry_of(&body, key).expect("rung 1");
+        assert!(!(whole.coarse | whole.coarse_ground | whole.incomplete()));
+        // A detail map that starts on a coarser ground (or a parent's mesh on it): coarse, complete.
+        let mut detail_only = whole.clone();
+        detail_only.coarse = true;
+        mark_own_ground(&mut detail_only, false);
+        assert_eq!(
+            (detail_only.coarse, detail_only.coarse_ground),
+            (true, false)
+        );
+        assert!(!detail_only.incomplete());
+        // Its own ground on the coarse view: coarse and incomplete.
+        let mut own = whole.clone();
+        mark_own_ground(&mut own, true);
+        assert_eq!((own.coarse, own.coarse_ground), (true, true));
+        assert!(own.incomplete());
+        let rough = ChunkGeometry {
+            rough: true,
+            ..whole
+        };
+        assert!(rough.incomplete());
     }
 
     /// THE BYTE BUDGET (ruling V15 item 2): a budget under one chunk's bytes hands out exactly
@@ -8215,6 +8628,8 @@ mod tests {
             built_on: None,
             rough: false,
             coarse: false,
+            coarse_ground: false,
+            canopy_wait: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,
@@ -8414,6 +8829,8 @@ mod tests {
                 built_on: None,
                 rough: false,
                 coarse: false,
+                coarse_ground: false,
+                canopy_wait: Vec::new(),
                 sea: SeaSheet::default(),
                 dry: false,
                 far: false,
@@ -8482,6 +8899,8 @@ mod tests {
             built_on: None,
             rough: false,
             coarse: false,
+            coarse_ground: false,
+            canopy_wait: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,

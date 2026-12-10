@@ -269,8 +269,9 @@ fn a_peer_below_the_protocol_floor_is_closed_with_the_floor_named() {
     assert_eq!(
         decode_controls(&sent, CLIENT),
         vec![ServerControlMsg::Close {
-            // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this still named 36.
-            reason: "protocol minor below the floor (40): the scene is server-composed from v1.40"
+            // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this still named 36; restated 2026-12-09 at
+            // 47 (the run-on fold's forms, ruling B377), past 45 and 46 it never followed.
+            reason: "protocol minor below the floor (47): the scene is server-composed from v1.47"
                 .to_owned()
         }]
     );

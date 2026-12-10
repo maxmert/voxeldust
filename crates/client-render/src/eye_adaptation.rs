@@ -54,7 +54,20 @@ pub(crate) struct EyeMeterFrame {
 pub(crate) struct EyeState {
     target_cd: Option<f64>,
     adapted_cd: Option<f64>,
+    /// ★ The bench's two loops' states (B368, [`slow_loop_s`]): the fast and the slow, cd/m².
+    loops_cd: Option<(f64, f64)>,
     pub(crate) gain: Option<f64>,
+}
+
+/// ★ THE TWO LOOPS' SLOW TIME CONSTANT (B370: `vd_client::eye_adaptation::two_loops` the eye's law, its slow loop
+/// [`vd_client::eye_adaptation::SLOW_LOOP_TAU_S`]); the bench's `VD_BENCH_EYE_SLOW_S=<s>` another, `=0` the one loop before B370
+/// (Durand & Dorsey's, the control).
+fn slow_loop_s() -> Option<f64> {
+    static S: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *S.get_or_init(|| match std::env::var("VD_BENCH_EYE_SLOW_S") {
+        Ok(v) => v.trim().parse::<f64>().ok().filter(|s| *s > 0.0),
+        Err(_) => Some(vd_client::eye_adaptation::SLOW_LOOP_TAU_S),
+    })
 }
 
 /// The newest reading (the sum of the logs and the count), handed from the readback's observer.
@@ -162,9 +175,17 @@ fn adapt_eye(
     }
     let gain = state.target_cd.map_or(1.0, |target| {
         let dt = f64::from(time.delta_secs());
-        let adapted = state
-            .adapted_cd
-            .map_or(target, |a| law::adapt(a, target, dt));
+        let adapted = if let Some(slow_s) = slow_loop_s() {
+            // ★ (B370: the two loops, the slow at its law's 28 s or the bench's.)
+            let (f, s) = state.loops_cd.unwrap_or((target, target));
+            let (f, s, a) = law::two_loops(f, s, target, dt, slow_s);
+            state.loops_cd = Some((f, s));
+            a
+        } else {
+            state
+                .adapted_cd
+                .map_or(target, |a| law::adapt(a, target, dt))
+        };
         state.adapted_cd = Some(adapted);
         law::gain(adapted, cd_per_unit)
     });

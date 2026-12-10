@@ -81,15 +81,47 @@ fn clear_m() -> f64 {
 
 /// ★ THE CROWNS' TABLE's size in `vec4`s (T2b–T2f, the forest design §10): a header, then each kind — broad-leaf, needle-leaf
 /// (the term's mean), then the species groups fir, pine, beech, oak (the law's own crowns, [`crown_group`]) — and view zenith
-/// ([`CROWN_ZENITHS`]) four.
-pub(crate) const CROWN_VEC4S: usize = TREE_FOLD_BASE + 2 * 5;
-/// ★ Where the trees' fold begins (B363, the far canopy's tone: `tree_fold.txt` beside the meshes — the trees' pictures' drawn
-/// colour over the ground's term alone, MEASURED in the game as the shrubs' and the grass's; one where none is measured).
-pub(crate) const TREE_FOLD_BASE: usize = SHRUB_FOLD_BASE + 2 * 5;
-/// ★ Where the shrubs' fold begins in the crowns' table (B322's next: `shrub_fold.txt` beside the meshes — the shrubs' meshes'
-/// drawn colour over the ground's shrub term's, MEASURED in the game, by the sun's side (behind the eye, then facing it) and the
-/// view zenith's grid point; one where none is measured).
-pub(crate) const SHRUB_FOLD_BASE: usize = 1 + CROWN_KINDS.len() * 5 * 4;
+/// ([`CROWN_ZENITHS`]) four. (★ B368: no fold measured in the game follows — B323's shrubs' and B363's trees' folds dropped: the far
+/// crowns are their bake's own light, the near meshes brought to it by their own shade, [`own_shade_table`].)
+pub(crate) const CROWN_VEC4S: usize = 1 + CROWN_KINDS.len() * 5 * 4;
+/// ★ THE KINDS A VARIANT'S BAKE WAS FOLDED INTO (the crowns' table's `crown_fold6.py`): the beeches the broad-leaf mean, the beech
+/// and the oak (the holm oak drawn by the beeches); the firs and the forest pines the needle-leaf mean and their own; the dwarf
+/// pines the needle-leaf mean; the grey willows the shrubs; the dead, the dry oaks and the rest none.
+fn bake_kinds(name: &str) -> &'static [&'static str] {
+    if name.contains("dead") || name == "forest_pine_10" {
+        &[]
+    } else if name.starts_with("beech_") {
+        &["broad", "beech", "oak"]
+    } else if name.starts_with("fir_") {
+        &["needle", "fir"]
+    } else if name.starts_with("forest_pine_") {
+        &["needle", "pine"]
+    } else if name.starts_with("dwarf_pine_") {
+        &["needle"]
+    } else if name.starts_with("grey_willow_") {
+        &["shrub"]
+    } else {
+        &[]
+    }
+}
+
+/// ★ EACH KIND'S PACK CROWN (B370): the mean crown width over height of the variants its bake folded ([`bake_kinds`]), by the
+/// table's kinds; nought where none is held.
+fn pack_aspects(table: &[VariantInfo]) -> [f64; CROWN_KINDS.len()] {
+    let mut out = [0.0; CROWN_KINDS.len()];
+    for (k, kind) in CROWN_KINDS.iter().enumerate() {
+        let ratios: Vec<f64> = table
+            .iter()
+            .filter(|v| bake_kinds(&v.name).contains(kind))
+            .filter_map(|v| v.crown_over_height)
+            .collect();
+        if !ratios.is_empty() {
+            out[k] = ratios.iter().sum::<f64>() / ratios.len() as f64;
+        }
+    }
+    out
+}
+
 /// The crowns' table's kinds, in its order.
 const CROWN_KINDS: [&str; 7] = ["broad", "needle", "fir", "pine", "beech", "oak", "shrub"];
 /// The bake's view and sun zeniths, degrees (`crown_bake.py`).
@@ -234,48 +266,6 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
             w[base + 3] = bevy::prelude::Vec4::new(v[12], v[13], v[14], 0.0);
             held += 1;
         }
-        // ★ THE SHRUBS' FOLD (B322's next) AND THE TREES' (B363): `fold <behind|facing> <zenith> r g b`, one where a reading is
-        // missing.
-        for base in [SHRUB_FOLD_BASE, TREE_FOLD_BASE] {
-            for side in 0..2 {
-                for v in 0..CROWN_ZENITHS.len() {
-                    w[base + side * CROWN_ZENITHS.len() + v] =
-                        bevy::prelude::Vec4::new(1.0, 1.0, 1.0, 0.0);
-                }
-            }
-        }
-        for (base, line) in [
-            (SHRUB_FOLD_BASE, "shrub_fold.txt"),
-            (TREE_FOLD_BASE, "tree_fold.txt"),
-        ]
-        .into_iter()
-        .flat_map(|(base, file)| {
-            std::fs::read_to_string(format!("{dir}/{file}"))
-                .unwrap_or_default()
-                .lines()
-                .map(|l| (base, l.to_owned()))
-                .collect::<Vec<_>>()
-        }) {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            if f.len() < 6 || f[0] != "fold" {
-                continue;
-            }
-            let side = match f[1] {
-                "behind" => 0,
-                "facing" => 1,
-                _ => continue,
-            };
-            let Some(v) = f[2]
-                .parse::<u32>()
-                .ok()
-                .and_then(|t| CROWN_ZENITHS.iter().position(|&z| z == t))
-            else {
-                continue;
-            };
-            let num = |t: &str| t.parse::<f32>().unwrap_or(1.0);
-            w[base + side * CROWN_ZENITHS.len() + v] =
-                bevy::prelude::Vec4::new(num(f[3]), num(f[4]), num(f[5]), 1.0);
-        }
         // (A library without the shrubs' kind, B322: their rows the broad-leaf mean's — the trees' term never waits on it.)
         let shrub = CROWN_KINDS.len() - 1;
         let shrub_rows = (0..CROWN_ZENITHS.len())
@@ -285,6 +275,13 @@ pub(crate) fn crown_words() -> [bevy::prelude::Vec4; CROWN_VEC4S] {
                 for r in 0..4 {
                     w[1 + (shrub * CROWN_ZENITHS.len() + v) * 4 + r] = w[1 + v * 4 + r];
                 }
+            }
+        }
+        // ★ EACH KIND'S PACK CROWN (B370): the mean crown width over height of the variants its bake folded ([`bake_kinds`]), in
+        // each view row's fourth slot's w — the term sets the law's crown against it (`ladder_fade.wesl` `law_stretch`).
+        for (kind, aspect) in pack_aspects(variant_table()).iter().enumerate() {
+            for v in 0..CROWN_ZENITHS.len() {
+                w[1 + (kind * CROWN_ZENITHS.len() + v) * 4 + 3].w = *aspect as f32;
             }
         }
         let held = held + if shrub_rows { 0 } else { CROWN_ZENITHS.len() };
@@ -525,7 +522,13 @@ fn oct_table(dir: &str) -> std::collections::BTreeMap<String, OctMeta> {
 /// colours averaged premultiplied in linear light, the normals and depths by coverage, and the coverage's scale at each level
 /// held so the share of texels over the cut stays the finest level's (Castaño 2010: a thin crown keeps its body far off).
 /// Frames down to `res` texels; levels to one texel a frame.
-fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, Image, [f32; 50])> {
+fn oct_images(
+    dir: &str,
+    name: &str,
+    meta: OctMeta,
+    res: u32,
+    leaf: LeafLight,
+) -> Option<(Image, Image, [f32; 50])> {
     let read = |kind: &str| {
         image::open(format!("{dir}/oct/{name}_oct_{kind}.png"))
             .ok()
@@ -568,7 +571,7 @@ fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, 
         .pixels()
         .map(|p| p.0.map(|c| f32::from(c) / 255.0))
         .collect();
-    let unshadowed = unshadowed_light(meta.frames as usize, meta.res as usize, &ca, &cn);
+    let unshadowed = unshadowed_light(meta.frames as usize, meta.res as usize, &ca, &cn, leaf);
     let mut s = side;
     let mut frame = meta.res as usize;
     let cut_share = |c: &[[f32; 4]], scale: f32| {
@@ -674,11 +677,44 @@ fn oct_images(dir: &str, name: &str, meta: OctMeta, res: u32) -> Option<(Image, 
     ))
 }
 
+/// ★ HOW A VARIANT'S LEAVES TAKE THE STAR'S LIGHT as its drawing lights them (B368): `turned` — each texel's normal turned to the eye
+/// where it faces away, as the mesh shader turns a two-sided leaf's back face (the shrubs, drawn by their meshes alone; the trees'
+/// far pictures light the bake's normals as stored); `passes` — the leaf passes the star's light through it from behind, the
+/// measured broad leaf's transmittance over its reflectance ([`vd_client::substance::LEAF_TRANSMITTANCE`], the grass blades' and the
+/// willows' drawing, `tree_pass.wesl` `PASSES_LIGHT`), as the crowns' bake renders every leaf.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeafLight {
+    pub(crate) turned: bool,
+    pub(crate) passes: bool,
+}
+
+/// A variant's leaves' rule ([`LeafLight`]): the shrubs' meshes turn their leaves to the eye, ★ the grey willows' broad leaves pass
+/// the light (their pack's leaves carry their faces' own normals, so lit by the normal alone a willow facing the star reads black —
+/// MEASURED 2026-12-08: ~0.01 of a plane's light, against its Cycles bake's 0.2–0.4).
+pub(crate) fn leaf_light_of(variant: &str) -> LeafLight {
+    let shrub = matches!(
+        kinds_of(variant).first(),
+        Some(forest::Species::DwarfPine | forest::Species::Willow)
+    );
+    LeafLight {
+        turned: shrub,
+        passes: variant.starts_with("grey_willow_"),
+    }
+}
+
 /// ★ A BAKED PICTURE'S LIGHT WITHOUT ITS OWN SHADE (B367): over each frame's covered texels (every second a side) the mean
 /// `max(n·l, 0)` for a star at each of the crowns' table's zeniths behind the eye (in the frame's own azimuth) and facing it, the
 /// frames pooled by their nearest view zenith of the table — the crowns' table's own measure (against a flat plane under an
-/// overhead sun), `[side · 25 + view · 5 + star]`, nought where a view holds no frame.
-fn unshadowed_light(frames: usize, res: usize, cover: &[[f32; 4]], nd: &[[f32; 4]]) -> [f32; 50] {
+/// overhead sun), `[side · 25 + view · 5 + star]`, nought where a view holds no frame. ★ By the leaves' rule ([`LeafLight`]): the
+/// normal turned to the frame's eye, and the light passed from behind `τ·max(−n·l, 0)` (τ the texel's colour's luminance through
+/// the leaf over its own).
+fn unshadowed_light(
+    frames: usize,
+    res: usize,
+    cover: &[[f32; 4]],
+    nd: &[[f32; 4]],
+    leaf: LeafLight,
+) -> [f32; 50] {
     let side = frames * res;
     let mut sum = [0.0f64; 50];
     let mut count = [0u64; 5];
@@ -712,7 +748,7 @@ fn unshadowed_light(frames: usize, res: usize, cover: &[[f32; 4]], nd: &[[f32; 4
                         continue;
                     }
                     let q = nd[k];
-                    let n = [
+                    let mut n = [
                         f64::from(q[0]) * 2.0 - 1.0,
                         f64::from(q[1]) * 2.0 - 1.0,
                         f64::from(q[2]) * 2.0 - 1.0,
@@ -721,12 +757,20 @@ fn unshadowed_light(frames: usize, res: usize, cover: &[[f32; 4]], nd: &[[f32; 4
                     if len < 1.0e-6 {
                         continue;
                     }
+                    if leaf.turned && n[0] * f[0] + n[1] * f[1] + n[2] * f[2] < 0.0 {
+                        n = n.map(|c| -c);
+                    }
+                    let tau = if leaf.passes {
+                        passed_share(cover.get(k).copied().unwrap_or_default())
+                    } else {
+                        0.0
+                    };
                     count[view] += 1;
                     for (facing, sgn) in [(0usize, 1.0f64), (1, -1.0)] {
                         for (sj, (sin, cos)) in suns.iter().enumerate() {
                             let l = [sgn * az.0 * sin, *cos, sgn * az.1 * sin];
                             let nl = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]) / len;
-                            sum[facing * 25 + view * 5 + sj] += nl.max(0.0);
+                            sum[facing * 25 + view * 5 + sj] += nl.max(0.0) + tau * (-nl).max(0.0);
                         }
                     }
                 }
@@ -743,6 +787,17 @@ fn unshadowed_light(frames: usize, res: usize, cover: &[[f32; 4]], nd: &[[f32; 4
     out
 }
 
+/// The luminance a leaf passes from behind over the luminance it reflects, for a texel's premultiplied linear colour and cover:
+/// `L(c·T)/L(c)` by the broad leaf's measured transmittance ([`vd_client::substance::LEAF_TRANSMITTANCE`]; the shader's
+/// `LEAF_TRANSMITTANCE`, the passed light at the leaf's own luminance).
+pub(crate) fn passed_share(c: [f32; 4]) -> f64 {
+    const LUMA: [f64; 3] = [0.2126, 0.7152, 0.0722];
+    let t = vd_client::substance::LEAF_TRANSMITTANCE[0];
+    let own: f64 = (0..3).map(|i| LUMA[i] * f64::from(c[i])).sum();
+    let passed: f64 = (0..3).map(|i| LUMA[i] * f64::from(c[i]) * t[i]).sum();
+    if own > 1.0e-9 { passed / own } else { 0.0 }
+}
+
 /// A bake's frame's direction in the mesh's frame (y up; the shader's `oct_dir`, the bake's z up turned).
 fn oct_frame_dir(i: usize, j: usize, frames: usize) -> [f64; 3] {
     let u = (i as f64 + 0.5) / frames as f64 * 2.0 - 1.0;
@@ -757,7 +812,8 @@ fn oct_frame_dir(i: usize, j: usize, frames: usize) -> [f64; 3] {
 /// alone takes 2–4.5× the direct light the crowns' table's Cycles bake gives the same crown (its needles shading its needles) — each
 /// variant's star light is scaled by its kind's Cycles light over its own picture's unshadowed light ([`unshadowed_light`]), by the
 /// view's and the star's zeniths and the star's side: `[side · 25 + view · 5 + star]` in sixteen `vec4` (the look's uniform), one
-/// where either side is not held. The shader ramps it in past the shadow maps' fine cascades ([`OWN_SHADE_FROM_M`]).
+/// where either side is not held. Its ramp in words 50 and 51 ([`own_shade_ramp`]): the trees' past the shadow maps' fine
+/// cascades, ★ the shrubs' whole from the eye (B368).
 pub(crate) fn own_shade_table(
     kind: Option<usize>,
     unshadowed: &[f32; 50],
@@ -767,6 +823,9 @@ pub(crate) fn own_shade_table(
     let Some(kind) = kind.filter(|_| w[0].z > 0.5) else {
         return t;
     };
+    let (from, to) = own_shade_ramp(kind);
+    t[OWN_SHADE_RAMP] = from;
+    t[OWN_SHADE_RAMP + 1] = to;
     for view in 0..CROWN_ZENITHS.len() {
         let base = 1 + (kind * CROWN_ZENITHS.len() + view) * 4;
         let (a, b, c) = (w[base + 1], w[base + 2], w[base + 3]);
@@ -788,22 +847,31 @@ pub(crate) fn own_shade_table(
 /// The own shade's words (sixteen `vec4`: the look's uniform, 256 bytes).
 pub(crate) const OWN_SHADE_WORDS: usize = 64;
 
-/// ★ The own shade ramps in from the shadow maps' second cascade's bound to its third's (metres; `terrain`'s cascades at their
-/// defaults: 54 / 216 / 868 / 3 476 m, texels 2.6 / 10 / 42 / 170 cm — nearer, the maps resolve the branches' own shade). The
-/// shader's `OWN_SHADE_FROM_M`, `OWN_SHADE_TO_M` (a test).
-#[cfg(test)]
-const OWN_SHADE_FROM_M: f64 = 216.0;
-#[cfg(test)]
-const OWN_SHADE_TO_M: f64 = 868.0;
+/// ★ A tree's own shade ramps in from the shadow maps' second cascade's bound to its third's (metres; `terrain`'s cascades at their
+/// defaults: 54 / 216 / 868 / 3 476 m, texels 2.6 / 10 / 42 / 170 cm — nearer, the maps resolve the branches' own shade).
+const OWN_SHADE_FROM_M: f32 = 216.0;
+const OWN_SHADE_TO_M: f32 = 868.0;
+/// Where the own shade's table holds its ramp (two words past its fifty slots; the shader's `OWN_SHADE_RAMP`, a test).
+pub(crate) const OWN_SHADE_RAMP: usize = 50;
 
-/// A tree variant's crown kind in the crowns' table (`CROWN_KINDS`): its first species' group past the broad and needle means.
-/// ★ None for the shrubs (B367 is the trees'): their bake's two-sided leaves keep back faces' normals (a willow's picture takes
-/// 0.06 of a flat plane's light under an overhead star, its table would brighten it up to 3.3×), and their tone has its own
-/// measured fold (B323) — registered.
+/// ★ A kind's own shade's ramp, metres (from, to; the shader whole where `to ≤ from`): the trees' past the fine cascades; ★ THE
+/// SHRUBS' WHOLE FROM THE EYE (B368: B323 MEASURED their meshes inside the first cascade 1.9–2.4× their Cycles term from above —
+/// the maps do not resolve a shrub's leaves' shade on each other).
+fn own_shade_ramp(kind: usize) -> (f32, f32) {
+    if kind == CROWN_KINDS.len() - 1 {
+        (0.0, 0.0)
+    } else {
+        (OWN_SHADE_FROM_M, OWN_SHADE_TO_M)
+    }
+}
+
+/// A tree variant's crown kind in the crowns' table (`CROWN_KINDS`): its first species' group past the broad and needle means;
+/// ★ THE SHRUBS THE TABLE'S SHRUB KIND (B368, "Drop folds, fix near": the term their meshes hand over to — the grey willows'
+/// Cycles bake; their meshes' light by [`leaf_light_of`]).
 fn crown_kind_of(variant: &str) -> Option<usize> {
     let species = *kinds_of(variant).first()?;
     match species {
-        forest::Species::DwarfPine | forest::Species::Willow => None,
+        forest::Species::DwarfPine | forest::Species::Willow => Some(CROWN_KINDS.len() - 1),
         _ => Some(2 + usize::from(vd_client::ecotone::species_group(species))),
     }
 }
@@ -831,7 +899,9 @@ pub(crate) fn oct_parts(
         let Some(meta) = table.get(&v.name).copied() else {
             continue;
         };
-        let Some((albedo, nd, unshadowed)) = oct_images(dir, &v.name, meta, res) else {
+        let Some((albedo, nd, unshadowed)) =
+            oct_images(dir, &v.name, meta, res, leaf_light_of(&v.name))
+        else {
             tracing::warn!(variant = %v.name, "the far picture's images did not read");
             continue;
         };
@@ -840,7 +910,8 @@ pub(crate) fn oct_parts(
             &unshadowed,
         )));
         tracing::info!(variant = %v.name, kind = ?crown_kind_of(&v.name), unshadowed = ?&unshadowed[15..20],
-                       own = ?&v.own_shade.as_ref().map(|t| t[15..20].to_vec()), "B367: a variant's own shade (view 65°, behind)");
+                       own = ?&v.own_shade.as_ref().map(|t| t[15..20].to_vec()),
+                       facing = ?&v.own_shade.as_ref().map(|t| t[40..45].to_vec()), "B367: a variant's own shade (view 65°, behind; facing)");
         let (c, r) = (meta.centre, meta.radius);
         let corners: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
         let mut mesh = Mesh::new(
@@ -1575,6 +1646,7 @@ fn rect_shrubs(
     let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
     // Each cell's own reading (its wet ground and its shrubs' height), by the cell.
     let own: std::cell::RefCell<ShrubCells> = Default::default();
+    let seen_covers: std::cell::RefCell<Vec<(f64, f64)>> = Default::default();
     let mut stands_at = |c: vd_terrain::fine::points::CellId| {
         let face = vd_seed::bend::Face::from_index(c.face).unwrap_or(face);
         forest::nodes_around(lattice, face, forest::SHRUB_RUNG, (c.i, c.j)).map(|(n, w)| {
@@ -1612,6 +1684,10 @@ fn rect_shrubs(
             return Gf::ZERO;
         }
         let c_bar = (cover / weight).clamp(1.0e-3, 0.999);
+        // (B369's bench reading: each cell's own cover beside its stand's.)
+        if shrub_stats_on() {
+            seen_covers.borrow_mut().push((c, c_bar));
+        }
         Gf::from_f64((1.0 - c.min(0.999)).ln() / (1.0 - c_bar).ln())
     };
     let mut shrubs = forest::shrubs_in(
@@ -1634,7 +1710,44 @@ fn rect_shrubs(
         t.height_m = Gf::from_f64(h);
         h > 0.0
     });
+    // ★ (B369's bench, `VD_BENCH_SHRUB_STATS=1`: the rectangle's shrubs against their law — each one's crown disc summed over the
+    // rectangle's cells (a metre square each), and the cells' own covers beside their stands'.)
+    if shrub_stats_on() {
+        let covers = seen_covers.borrow();
+        if !covers.is_empty() {
+            let cells = f64::from((i1 - i0) * k) * f64::from((j1 - j0) * k);
+            let discs: f64 = shrubs
+                .iter()
+                .map(|t| std::f64::consts::PI * (t.crown_m.to_f64() / 2.0).powi(2))
+                .sum();
+            let n = covers.len() as f64;
+            let (c_sum, cbar_sum) = covers
+                .iter()
+                .fold((0.0, 0.0), |(a, b), (c, cb)| (a + c, b + cb));
+            let law: f64 = covers
+                .iter()
+                .map(|(c, _)| -(1.0 - c.min(0.999)).ln())
+                .sum::<f64>()
+                / n;
+            tracing::info!(
+                shrubs = shrubs.len(),
+                cells,
+                discs_over_ground = discs / cells,
+                law_discs_over_ground = law,
+                cell_cover = c_sum / n,
+                stand_cover = cbar_sum / n,
+                crown_m = shrubs.first().map_or(0.0, |t| t.crown_m.to_f64()),
+                "B369: a rectangle's shrubs against their law"
+            );
+        }
+    }
     shrubs
+}
+
+/// The bench's shrub reading (`VD_BENCH_SHRUB_STATS=1`, B369), read once.
+fn shrub_stats_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_BENCH_SHRUB_STATS").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// Each shrub cell's own reading (its wet ground and its shrubs' height), by the cell's face and place.
@@ -2551,9 +2664,18 @@ fn crown_table_bytes(
     f(&mut words, jv);
     i(&mut words, [i32::from(face.index()), ti, tj, 1]);
     let mut slots = vec![[0i32; 4]; CROWN_SLOTS as usize];
+    // ★ (B372, "Canopy stands in": every near tile whose trees are made marks its slot — one where its crowns' raster is held, two
+    // where none is (with the far pictures no near tile keeps one) — so the ground knows where the trees draw a place and draws the
+    // canopy term whole where they do not yet; only the tiles within the ring's span round the eye's, so no two share a slot.)
+    let span = CROWN_RING / 2 - 1;
     for (id, t) in tiles {
-        if t.raster.is_some() && id.0 == face.index() {
-            slots[crown_slot(*id) as usize] = [id.1, id.2, i32::from(id.0), 1];
+        if id.0 == face.index() && (id.1 - ti).abs() <= span && (id.2 - tj).abs() <= span {
+            slots[crown_slot(*id) as usize] = [
+                id.1,
+                id.2,
+                i32::from(id.0),
+                if t.raster.is_some() { 1 } else { 2 },
+            ];
         }
     }
     for s in slots {
@@ -3006,6 +3128,7 @@ impl FarStore {
                                     double_sided: true,
                                     grass: false,
                                     rock: false,
+                                    passes_light: false,
                                     impostor: true,
                                     far: true,
                                     gpu: Some(k as u32),
@@ -3705,14 +3828,17 @@ fn tiled_trees(
                 continue;
             };
             let impostor = variants[k].oct.is_some_and(|(o, _)| o == lod);
+            let cutout = matches!(m.alpha_mode, AlphaMode::Mask(_));
             let look = crate::tree_pass::TreeLook {
                 base,
                 normal: m.normal_map_texture.clone(),
                 orm: m.metallic_roughness_texture.clone(),
-                cutout: matches!(m.alpha_mode, AlphaMode::Mask(_)),
+                cutout,
                 double_sided: m.double_sided,
                 grass: false,
                 rock: false,
+                // ★ (B368: a willow's leaves pass the light, its meshes' leaves only.)
+                passes_light: cutout && !impostor && leaf_light_of(&variants[k].name).passes,
                 impostor,
                 far: false,
                 gpu: None,
@@ -3892,17 +4018,42 @@ mod tests {
     #[test]
     fn the_crowns_own_shade_reads_its_slots() {
         let pass = include_str!("tree_pass.wesl");
-        let read = |name: &str| -> f64 {
-            pass.lines()
-                .find(|l| l.starts_with(&format!("const {name}: ")))
-                .and_then(|l| l.split('=').nth(1))
-                .and_then(|v| v.trim().trim_end_matches(';').parse().ok())
-                .unwrap_or(f64::NAN)
-        };
-        assert_eq!(read("OWN_SHADE_FROM_M"), OWN_SHADE_FROM_M);
-        assert_eq!(read("OWN_SHADE_TO_M"), OWN_SHADE_TO_M);
+        let ramp_word = pass
+            .lines()
+            .find(|l| l.starts_with("const OWN_SHADE_RAMP: u32 = "))
+            .and_then(|l| {
+                l.trim_end_matches("u;")
+                    .rsplit(' ')
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            });
+        assert_eq!(ramp_word, Some(OWN_SHADE_RAMP));
         // (No kind or no table: ones.)
         assert_eq!(own_shade_table(None, &[0.5; 50]), [1.0; OWN_SHADE_WORDS]);
+        // The ramps: the trees' past the fine cascades, the shrubs' whole (B368).
+        assert_eq!(own_shade_ramp(2), (OWN_SHADE_FROM_M, OWN_SHADE_TO_M));
+        assert_eq!(own_shade_ramp(CROWN_KINDS.len() - 1), (0.0, 0.0));
+        assert_eq!(crown_kind_of("grey_willow_01"), Some(CROWN_KINDS.len() - 1));
+        assert_eq!(
+            crown_kind_of("dwarf_pine_small_01"),
+            Some(CROWN_KINDS.len() - 1)
+        );
+        assert_eq!(
+            leaf_light_of("grey_willow_01"),
+            LeafLight {
+                turned: true,
+                passes: true
+            }
+        );
+        assert_eq!(
+            leaf_light_of("dwarf_pine_small_01"),
+            LeafLight {
+                turned: true,
+                passes: false
+            }
+        );
+        assert_eq!(leaf_light_of("fir_02_small"), LeafLight::default());
         // The frames' directions: the first frame's from the bake's corner, every one a unit vector, the hemisphere's.
         for (i, j) in [(0, 0), (5, 1), (11, 11), (6, 6)] {
             let f = oct_frame_dir(i, j, 12);
@@ -3914,7 +4065,7 @@ mod tests {
         let side = frames * res;
         let cover = vec![[1.0f32, 1.0, 1.0, 1.0]; side * side];
         let up = vec![[0.5f32, 1.0, 0.5, 1.0]; side * side];
-        let l = unshadowed_light(frames, res, &cover, &up);
+        let l = unshadowed_light(frames, res, &cover, &up, LeafLight::default());
         for (k, z) in CROWN_ZENITHS.iter().enumerate() {
             let c = (f64::from(*z).to_radians().cos()) as f32;
             for b in [0usize, 25] {
@@ -3926,7 +4077,33 @@ mod tests {
         }
         // No covered texel: nought everywhere.
         let bare = vec![[0.0f32; 4]; side * side];
-        assert_eq!(unshadowed_light(frames, res, &bare, &up), [0.0; 50]);
+        assert_eq!(
+            unshadowed_light(frames, res, &bare, &up, LeafLight::default()),
+            [0.0; 50]
+        );
+        // ★ A leaf facing away from every frame's eye, turned (B368): its normal down, the frames' eyes above — turned up, the
+        // star's cosine again; not turned, nought.
+        let down = vec![[0.5f32, 0.0, 0.5, 1.0]; side * side];
+        let turned = LeafLight {
+            turned: true,
+            passes: false,
+        };
+        let lt = unshadowed_light(frames, res, &cover, &down, turned);
+        let ls = unshadowed_light(frames, res, &cover, &down, LeafLight::default());
+        for k in 0..50 {
+            assert!(
+                lt[k] == 0.0 || (lt[k] - l[k]).abs() < 1.0e-5,
+                "{k} {} {}",
+                lt[k],
+                l[k]
+            );
+            assert_eq!(ls[k], 0.0);
+        }
+        // ★ The light a leaf passes: a grey texel passes the broad leaf's luminance-weighted transmittance; a black one none.
+        let t = vd_client::substance::LEAF_TRANSMITTANCE[0];
+        let grey = passed_share([0.3, 0.3, 0.3, 1.0]);
+        assert!((grey - (0.2126 * t[0] + 0.7152 * t[1] + 0.0722 * t[2])).abs() < 1.0e-9);
+        assert_eq!(passed_share([0.0; 4]), 0.0);
     }
 
     /// ★ THE FAR RING (B364): the ground's ring the same as the trees' (side, slots, the fade at the reach on 2 m cells), and every
@@ -3984,13 +4161,41 @@ mod tests {
         assert_eq!(read("SHRUB_LAST_PX"), LEAST_TREE_PX);
         assert_eq!(read("SHRUB_HANDOVER_FROM"), HANDOVER_FROM);
         assert_eq!(read("CROWN_VEC4S") as usize, CROWN_VEC4S);
-        assert_eq!(read("SHRUB_FOLD_BASE") as usize, SHRUB_FOLD_BASE);
-        assert_eq!(read("TREE_FOLD_BASE") as usize, TREE_FOLD_BASE);
-        // The shrub kind sits where the canopy word's shrub code names it (the shader reads kind `1 + code`).
+        // The shrub kind sits where the canopy word's shrub code names it (the shader reads kind `1 + code`, ★ B370: the tall
+        // shrubs' code the same kind, the shader's `coded_kind` clamped to the table's kinds).
         assert_eq!(
             CROWN_KINDS.iter().position(|k| *k == "shrub"),
             Some(1 + vd_client::ecotone::SHRUB_CODE as usize)
         );
+        assert_eq!(read("CROWN_KINDS") as usize, CROWN_KINDS.len());
+        assert_eq!(
+            1 + vd_client::ecotone::TALL_SHRUB_CODE as usize,
+            CROWN_KINDS.len()
+        );
+        // ★ The law's shrub crowns the forest law's (B370).
+        assert_eq!(read("LOW_SHRUB_CROWN_M2"), forest::LOW_SHRUB_CROWN_M2);
+        assert_eq!(read("TALL_SHRUB_CROWN_M2"), forest::TALL_SHRUB_CROWN_M2);
+        // ★ Each kind's pack crown the mean of the variants its bake folded; none, nought.
+        let info = |name: &str, r: f64| VariantInfo {
+            name: name.to_owned(),
+            dead: false,
+            kinds: kinds_of(name),
+            height_m: 10.0,
+            crown_over_height: Some(r),
+            crown_opacity: None,
+            impostor: None,
+        };
+        let a = pack_aspects(&[
+            info("grey_willow_01", 0.6),
+            info("grey_willow_02", 1.2),
+            info("fir_01_plant", 0.4),
+        ]);
+        let at = |k: &str| a[CROWN_KINDS.iter().position(|x| *x == k).expect("a kind")];
+        assert!((at("shrub") - 0.9).abs() < 1e-12);
+        assert!((at("fir") - 0.4).abs() < 1e-12);
+        assert!((at("needle") - 0.4).abs() < 1e-12);
+        assert_eq!(at("beech"), 0.0);
+        assert!(bake_kinds("fir_08_dead_forest").is_empty());
         // Whole to the band's start, nought at its three pixels, smooth between.
         let d1 = SHRUB_PX_PER_H_OVER_D * 0.7 / LEAST_TREE_PX;
         assert_eq!(shrub_keep(0.3 * d1, 0.7), 1.0);

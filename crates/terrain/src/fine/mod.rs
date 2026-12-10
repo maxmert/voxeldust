@@ -27,6 +27,7 @@ pub mod read;
 pub mod refine;
 pub mod river_list;
 pub mod rock;
+pub mod runon;
 pub mod spill;
 pub mod stitch;
 pub mod tile;

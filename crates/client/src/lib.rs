@@ -17,6 +17,7 @@
 pub mod arrival;
 pub mod artifact_book;
 pub mod ask_pace;
+pub mod canopy_ahead;
 pub mod card_budget;
 pub mod card_gate;
 pub mod chunks;
@@ -47,6 +48,7 @@ pub mod shelter;
 pub mod sky;
 pub mod skyline;
 pub mod snow_deposit;
+pub mod speed_lead;
 pub mod stamps;
 pub mod stand_in;
 pub mod star_sky;

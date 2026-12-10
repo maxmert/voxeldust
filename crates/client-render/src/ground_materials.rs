@@ -50,7 +50,8 @@ const BENCH_ENV: &str = "VD_SURFACE_BENCH";
 /// TEXTURES' OWN SHADOW BLINKS (B187, four seconds out, four in); 65536 that shadow painted as a grey; 524288 each class
 /// painted by its kind (the cover's kind a false colour, `ladder_fade.wesl`'s `kind_paint`); 1048576 no rock by the pixel's own
 /// slope (the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`); 8388608 the canopy's word painted (T2a: green the
-/// crowns' cover, red its broad-leaf share); and 128 THE
+/// crowns' cover, red its broad-leaf share); ★ 268435456 the canopy term's floor alone and 1073741824 its crowns alone (B369's
+/// bench); and 128 THE
 /// BLINK — the textured ground on for four seconds and off for four, so its price is read inside one login: MEASURED
 /// (2026-11-03) the pass times fall for about a minute after a login while the ground is thinned (B127), so readings are
 /// taken after it settles and folded on the period, never split by their thirds.

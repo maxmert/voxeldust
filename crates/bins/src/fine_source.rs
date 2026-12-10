@@ -45,8 +45,8 @@ use vd_terrain::fine::level::{FineLevel, LevelGeom};
 use vd_terrain::fine::read::FineBook;
 use vd_terrain::fine::stitch::Field;
 use vd_terrain::fine::tile::{
-    WaterLevels, decode_raw_water, decode_water_levels, finish_water, input_word_of, raw_field,
-    water_planes, water_range_cut, water_range_record,
+    WaterLevels, decode_raw_water, decode_water_levels, finish_water, finish_water_runon,
+    input_word_of, owes_runon_fold, raw_field, water_planes, water_range_cut, water_range_record,
 };
 use vd_terrain::macro_lattice::MacroLattice;
 use vd_wire::channels::BulkMsg;
@@ -111,6 +111,25 @@ pub const FAR_FIRST_LEVEL: u32 = 2;
 fn advance_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| !std::env::var("VD_ADVANCE").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// ★ THE ADVANCE'S REGION (ruling B377, "Region first"): `VD_ADVANCE_AT=x,y,z` and `VD_ADVANCE_RADIUS_KM=r` limit the advance to
+/// the tiles within `r` of that point — a run's control, never the product's; `None` unless both parse.
+fn advance_region() -> Option<([f64; 3], f64)> {
+    static REGION: std::sync::OnceLock<Option<([f64; 3], f64)>> = std::sync::OnceLock::new();
+    *REGION.get_or_init(|| {
+        let at: Vec<f64> = std::env::var("VD_ADVANCE_AT")
+            .ok()?
+            .split(',')
+            .map(|v| v.trim().parse().ok())
+            .collect::<Option<Vec<f64>>>()?;
+        let r: f64 = std::env::var("VD_ADVANCE_RADIUS_KM")
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        (at.len() == 3 && r > 0.0).then(|| ([at[0], at[1], at[2]], r))
+    })
 }
 
 /// ★ THE LIVE FINE SOLVES' RUN CONTROL (2026-12-07): `VD_FINE_SOLVES=held` starts no fine tile's solve, plain solve or lake round —
@@ -501,7 +520,16 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
             let plane = |p: usize| -> [Option<&Field>; 9] {
                 std::array::from_fn(|k| block[k].as_ref().map(|(_, f)| &f[p]))
             };
-            let levels = finish_water(slots, plane(1), plane(2), geom);
+            // ★ THE RUN-ON FOLD (ruling B377): a 128 m tile's levels 2–5 carry the count of their finest cells in each run-on
+            // class, routed over the finished square and its neighbours' finished ground round it (`finish_water_runon`); the
+            // 16 m level's records keep the older forms.
+            let (levels, fold) = match level {
+                FineLevel::L1 => match finish_water_runon(slots, plane(1), plane(2), geom) {
+                    Some((levels, fold)) => (Some(levels), Some(fold)),
+                    None => (None, None),
+                },
+                FineLevel::L2 => (finish_water(slots, plane(1), plane(2), geom), None),
+            };
             // ★ THE FINISHED TILE'S RIVER LIST (B341 step 2): the nine raw lists joined by each cell's raster; none where no raw
             // solve has one (the record then the older form, byte for byte).
             let links = if block.iter().flatten().any(|(_, f)| !f.links.is_empty()) {
@@ -520,8 +548,15 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
                 Vec::new()
             };
             let out = levels.and_then(|levels| {
-                vd_terrain::fine::tile::encode_water_levels_rivers(&levels, geom.ts, &links)
-                    .map(|record| (record, levels))
+                match &fold {
+                    Some(fold) => vd_terrain::fine::tile::encode_water_levels_runon(
+                        &levels, geom.ts, &links, fold,
+                    ),
+                    None => {
+                        vd_terrain::fine::tile::encode_water_levels_rivers(&levels, geom.ts, &links)
+                    }
+                }
+                .map(|record| (record, levels))
             });
             let far = far_rows_of(ctx, lk, out.as_ref().map(|(_, l)| l));
             let rivers = out.as_ref().and_then(|(record, _)| rivers_of(record));
@@ -575,6 +610,19 @@ type TileRivers = Vec<vd_terrain::fine::river_list::ListLink>;
 /// blocks of ~260 KB), though the shard reads a tile's heights only under a parked child. None where the record holds no list.
 fn rivers_of(record: &[u8]) -> Option<TileRivers> {
     vd_terrain::fine::tile::decode_river_list(record).filter(|l| !l.is_empty())
+}
+
+/// ★ A STORED RECORD OWING THE RUN-ON FOLD REPLACED (ruling B377 §4): where the store holds a record at `at` of an older form,
+/// `fresh` takes its place (staged; the caller commits) — a tile the advance made again keeps no older far copy or finished record
+/// beside its new one. Whether it was replaced.
+fn refresh_stale(store: &mut dyn Store, at: &FineAt, fresh: &[u8]) -> bool {
+    match read_fine_record(store, at) {
+        Ok(Some(old)) if owes_runon_fold(&old) => {
+            write_fine_record(store, at, fresh);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// [`work`], timed into `meter` by the job's kind.
@@ -981,6 +1029,18 @@ impl FineWork {
                 .is_some_and(|&k| u32::from(k) >= FAR_FIRST_LEVEL)
     }
 
+    /// ★ A TILE THE ADVANCE MAKES AGAIN (ruling B377 §4): a 128 m tile in the advance's window — its stored records absent, or
+    /// owing the run-on fold.
+    fn remakes(state: &State, key: LKey) -> bool {
+        key.0 == FineLevel::L1 && state.ahead_window.contains(&key.1)
+    }
+
+    /// Whether a held record of `key` stands as its tile's (any record, but for a tile the advance makes again only one of the
+    /// run-on form: an older one serves its views until the new one lands, and never stops the work).
+    fn stands(state: &State, key: LKey, record: &[u8]) -> bool {
+        !(Self::remakes(state, key) && owes_runon_fold(record))
+    }
+
     /// ★ THE ADVANCE BEGINS (B215 step 2), once a view names a tile or the realm keeps the ground under a parked child
     /// (2026-11-23): every 128 m tile of the body holding a node over the sea or under it by less than [`AHEAD_SHALLOW_M`],
     /// ordered by the angle from the first view's nearest tile, else the first kept one (the nearest served first).
@@ -1024,7 +1084,20 @@ impl FineWork {
             let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             [v[0] / len, v[1] / len, v[2] / len]
         };
-        let a = centre(&anchor);
+        let mut a = centre(&anchor);
+        // ★ THE ADVANCE'S REGION (2026-12-10, ruling B377, the owner: "Region first"): `VD_ADVANCE_AT=x,y,z` (a point in the
+        // body's frame, metres) anchors the advance at the tile nearest it and `VD_ADVANCE_RADIUS_KM=r` keeps only the tiles
+        // whose centre lies within `r` of it along the ground — a run's control, never the product's.
+        if let Some((at, radius_km)) = advance_region() {
+            let len = (at[0] * at[0] + at[1] * at[1] + at[2] * at[2]).sqrt();
+            let dir = [at[0] / len, at[1] / len, at[2] / len];
+            let cos_max = (radius_km * 1_000.0 / len).cos();
+            all.retain(|t| {
+                let c = centre(t);
+                dir[0] * c[0] + dir[1] * c[1] + dir[2] * c[2] >= cos_max
+            });
+            a = dir;
+        }
         let mut order: Vec<(f64, TileKey)> = all
             .iter()
             .map(|t| {
@@ -1064,9 +1137,11 @@ impl FineWork {
                 break;
             };
             let key = (FineLevel::L1, t);
-            let held = [self.far_at(key), self.at(key, true)]
-                .iter()
-                .any(|at| matches!(read_fine_record(store, at), Ok(Some(_))));
+            // ★ A RECORD THAT OWES THE RUN-ON FOLD IS NOT DONE (ruling B377 §4): the advance solves its tile again — its heights
+            // byte for byte, the input word and the fine version unchanged — and writes the run-on form.
+            let held = [self.far_at(key), self.at(key, true)].iter().any(
+                |at| matches!(read_fine_record(store, at), Ok(Some(r)) if !owes_runon_fold(&r)),
+            );
             if held {
                 state.ahead_done.insert(t);
                 continue;
@@ -1096,7 +1171,7 @@ impl FineWork {
             let finished = self.block_of(raw).into_iter().flatten().all(|t| {
                 !state.ahead_all.contains(&t.1)
                     || state.ahead_done.contains(&t.1)
-                    || state.finished.contains_key(&t)
+                    || state.finished.get(&t).is_some_and(|r| !owes_runon_fold(r))
             });
             if finished && delete_fine_record(store, &self.at(raw, false)) > 0 {
                 state.unstored.insert((raw, false));
@@ -1523,8 +1598,15 @@ impl FineWork {
     /// A named tile the work can still make: not finished, its finish not refused, no raw field of its block refused,
     /// and every finished tile its solve reads held.
     fn workable(&self, state: &State, key: LKey) -> bool {
-        !state.finished.contains_key(&key)
-            && !(Self::far_enough(state, key) && state.far_copies.contains_key(&key))
+        !state
+            .finished
+            .get(&key)
+            .is_some_and(|r| Self::stands(state, key, r))
+            && !(Self::far_enough(state, key)
+                && state
+                    .far_copies
+                    .get(&key)
+                    .is_some_and(|c| Self::stands(state, key, c)))
             && !state.refused.contains(&(key, true))
             && !self
                 .block_of(key)
@@ -1644,21 +1726,36 @@ impl FineTiles for FineWork {
                             .finest
                             .get(&key)
                             .is_none_or(|&k| u32::from(k) >= FAR_FIRST_LEVEL);
+                    // ★ (Ruling B377: a tile made again leaves no part cut from its older record.)
+                    if store_it {
+                        state.wire.retain(|(k, _, _), _| *k != key);
+                    }
+                    let top = key.0.mean_levels() + 1;
                     if let (true, Some((record, _))) = (far_only, &out) {
-                        let top = key.0.mean_levels() + 1;
                         if let Some(copies) = water_range_record(record, FAR_FIRST_LEVEL, top) {
                             if let Some(store) = store.as_deref_mut() {
                                 write_fine_record(store, &self.far_at(key), &copies);
+                                // ★ An older finished record beside the new far copies takes the new record (ruling B377).
+                                refresh_stale(store, &self.at(key, true), record);
                                 wrote = true;
                             }
                             state.far_unstored.remove(&key);
                             state.far_copies.insert(key, Arc::new(copies));
                         }
+                        if let Some(held) = state.finished.get_mut(&key) {
+                            *held = Arc::new(record.clone());
+                        }
                         Self::far_fold(state, key, far);
                         self.ahead_finish(state, store.as_deref_mut(), key.1);
                         continue;
                     }
-                    if ahead && out.is_some() {
+                    // ★ An advance tile is done by a record of the run-on form (ruling B377): an older one a view read back is
+                    // served, and the advance makes its tile again.
+                    if ahead
+                        && out
+                            .as_ref()
+                            .is_some_and(|(record, _)| !owes_runon_fold(record))
+                    {
                         self.ahead_finish(state, store.as_deref_mut(), key.1);
                     }
                     match out {
@@ -1667,6 +1764,13 @@ impl FineTiles for FineWork {
                                 write_fine_record(store, &self.at(key, true), &record);
                                 state.unstored.remove(&(key, true));
                                 wrote = true;
+                                // ★ An older far copy beside the new record takes the new record's (ruling B377).
+                                if let (FineLevel::L1, Some(copies)) =
+                                    (key.0, water_range_record(&record, FAR_FIRST_LEVEL, top))
+                                    && refresh_stale(store, &self.far_at(key), &copies)
+                                {
+                                    state.far_copies.insert(key, Arc::new(copies));
+                                }
                             }
                             Self::far_fold(state, key, far);
                             // ★ R1: the shard's ground book holds the tile's river list beside its levels (B341 step 2), its
@@ -1824,35 +1928,52 @@ impl FineTiles for FineWork {
             if Self::busy(state) >= threads {
                 break;
             }
-            if state.finished.contains_key(&key)
+            // ★ (Ruling B377: a held record owing the run-on fold of a tile the advance makes again does not stop the work.)
+            if state
+                .finished
+                .get(&key)
+                .is_some_and(|r| Self::stands(state, key, r))
                 | state.in_flight.contains(&(key, true))
                 | state.refused.contains(&(key, true))
             {
                 continue;
             }
-            // ★ A TILE READ ONLY FOR ITS FAR COPIES is served from them when the store holds them (B215 step 2).
+            // ★ A TILE READ ONLY FOR ITS FAR COPIES is served from them when the store holds them (B215 step 2) — an older form's
+            // too, while the advance makes its tile again (ruling B377).
             if Self::far_enough(state, key) {
-                if state.far_copies.contains_key(&key) {
-                    continue;
-                }
-                if !state.far_unstored.contains(&key) {
-                    if let Some(Ok(Some(bytes))) = store
-                        .as_deref()
-                        .map(|s| read_fine_record(s, &self.far_at(key)))
-                    {
-                        state.far_copies.insert(key, Arc::new(bytes));
-                        continue;
+                match state.far_copies.get(&key) {
+                    Some(copies) => {
+                        if Self::stands(state, key, copies) {
+                            continue;
+                        }
                     }
-                    state.far_unstored.insert(key);
+                    None if !state.far_unstored.contains(&key) => {
+                        if let Some(Ok(Some(bytes))) = store
+                            .as_deref()
+                            .map(|s| read_fine_record(s, &self.far_at(key)))
+                        {
+                            let stands = Self::stands(state, key, &bytes);
+                            state.far_copies.insert(key, Arc::new(bytes));
+                            if stands {
+                                continue;
+                            }
+                        } else {
+                            state.far_unstored.insert(key);
+                        }
+                    }
+                    None => {}
                 }
             }
-            // A stored finished record is read back, never made again.
-            if !state.unstored.contains(&(key, true)) {
+            // A stored finished record is read back, never made again — ★ but one owing the run-on fold of a tile the advance
+            // makes again only for a view that reads it whole (ruling B377: served as before until the new one lands).
+            if !state.finished.contains_key(&key) && !state.unstored.contains(&(key, true)) {
                 match store
                     .as_deref()
                     .map(|s| read_fine_record(s, &self.at(key, true)))
                 {
-                    Some(Ok(Some(bytes))) => {
+                    Some(Ok(Some(bytes)))
+                        if Self::stands(state, key, &bytes) || state.whole.contains(&key) =>
+                    {
                         state.in_flight.insert((key, true));
                         Self::submit(state, &self.ctx, &self.meter, Job::LoadFinished(key, bytes));
                         continue;

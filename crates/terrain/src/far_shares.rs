@@ -51,8 +51,9 @@ use vd_seed::bend::Face;
 use vd_seed::digest::{FNV_OFFSET, fnv1a, fnv1a_u64};
 
 /// ★ THE RECORD'S VERSION: bumped when its form or a law it reads changes in a way the input word's sample cannot see
-/// (3, S5c: the provinces' planes retired; 4, B274: the forest floor's three planes).
-pub const FAR_SHARES_VERSION: u32 = 4;
+/// (3, S5c: the provinces' planes retired; 4, B274: the forest floor's three planes; 5, B376: the landslides' rock over the
+/// climate's soil in the node law).
+pub const FAR_SHARES_VERSION: u32 = 5;
 /// The record's first bytes.
 const MAGIC: [u8; 4] = *b"VDFS";
 /// ★ THE FINEST LEVEL FOLDED: cells of 4 × 4 nodes. A material texel spans `MATERIAL_STEP · 2^rung / cells_per_node`

@@ -221,6 +221,9 @@ impl vd_sim::io::Transport for RecordedTransport {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     vd_bins::init_tracing();
+    // ★ THE CANOPY PLANES' BUILDERS AHEAD (ruling B379) run under the terrain builders, as a solve runs under the window
+    // (`vd_bins::thread_class`): each lowers itself first.
+    vd_client::canopy_ahead::set_start_step(vd_bins::thread_class::lower_to_solve_class);
     // ★ B247's bench (never the product's): the cap-rock bench retired on this host before any chunk is built.
     vd_bins::asset_forms::read_cap_rock_bench();
     let args = parse_args()?;

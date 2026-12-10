@@ -62,6 +62,66 @@ pub const H0_M: f64 = 1.0 / 2.3;
 /// DiBiase, Heimsath & Whipple 2012 / Heimsath, DiBiase & Whipple 2012: the soil stays patchy to about twice the production
 /// maximum, `E/P₀ ≈ 2` (the surface design §3.2 S2); the patchy band's split is its own term (B180 item 1: benched before L2).
 pub const PATCHY_END: f64 = 2.0;
+
+// ---- THE SOIL'S PRODUCTION BY CLIMATE AND THE LANDSLIDES' BARE SHARE (rulings B374–B376) ------------------------------------
+
+/// ★ THE REFERENCE BODY'S WATER A YEAR, mm, and its mean air, K: the Oregon Coast Range (B227 Q1's one calibration body; Anderson
+/// et al. 2002, GSA Bull. 114, CB1: 1.6–1.8 m/yr, ~9 °C) — where the soil's production is `crate::soil::SOIL_P0_M_YR` (268 m/Myr).
+pub const PRODUCTION_W_REF_MM_YR: f64 = 1_700.0;
+pub const PRODUCTION_T_REF_K: f64 = 282.15;
+/// ★ THE WEATHERING'S ACTIVATION ENERGY over the gas constant, K: 77 kJ/mol (Norton, Molnar & Schlunegger 2014, Geomorphology
+/// 204:510, eq. 7, from Velbel 1993 and White & Blum 1995) over 8.314 J/(mol·K).
+pub const PRODUCTION_EA_OVER_R_K: f64 = 77_000.0 / 8.314;
+/// ★ THE COVER'S DEPTH AND THE LANDSLIDES' DEPTH, m (ruling B375's DERIVED law, MARKED: a place is bare when a landslide stripped it
+/// within the time its soil needs to cover it again, `k = (ρs/ρr)·h_c/d`; Earth's named calibrations, h_c ≈ 0.1 m, d ≈ 0.7 m: k ≈ 0.071,
+/// the San Gabriels' rock exposure (DiBiase et al. 2012) fitting 0.068 ± 4.4 points; ~30× across Earth's ranges, stated).
+pub const LANDSLIDE_COVER_M: f64 = 0.1;
+pub const LANDSLIDE_DEPTH_M: f64 = 0.7;
+
+/// ★ THE SOIL'S PRODUCTION ON BARE ROCK BY THE PLACE'S CLIMATE, m/yr of rock (ruling B374): Norton et al. 2014's eq. 7 —
+/// `P₀ = P₀,ref·(W/W_ref)·exp(−Ea/R·(1/T − 1/T_ref))` — at the Oregon Coast Range, `W` the place's rain (mm/yr), `T` its air (K).
+/// Example: Oregon's own 1 700 mm at 282.15 K gives 268 m/Myr; half the rain 134; ten kelvin colder ~0.34 of it.
+#[must_use]
+pub fn soil_production_m_yr(rain_mm_yr: Gf, t_k: Gf) -> Gf {
+    if t_k <= Gf::ZERO {
+        return Gf::ZERO;
+    }
+    let warmth = (-(Gf::from_f64(PRODUCTION_EA_OVER_R_K)
+        * (Gf::ONE / t_k - Gf::from_f64(1.0 / PRODUCTION_T_REF_K))))
+    .exp();
+    Gf::from_f64(crate::soil::SOIL_P0_M_YR)
+        * (rain_mm_yr / Gf::from_f64(PRODUCTION_W_REF_MM_YR))
+        * warmth
+}
+
+/// ★ THE LANDSLIDES' BARE SHARE (ruling B375, a DERIVED law, MARKED): `1 − exp(−k·max(0, E/P₀ − 1))`, `E` the rock's lowering and `P₀`
+/// the soil's production (both m/yr), `k = (ρs/ρr)·h_c/d`. Nought where the production keeps up; whole where there is none.
+/// Example: `E/P₀` 2 → 7 %, 5 → 25 %, 10 → 47 %, 60 → 98 %.
+#[must_use]
+pub fn landslide_bare_share(e_m_yr: Gf, p0_m_yr: Gf) -> Gf {
+    if p0_m_yr <= Gf::ZERO {
+        return Gf::ONE;
+    }
+    let k = Gf::from_f64(LANDSLIDE_COVER_M / (crate::soil::ROCK_OVER_SOIL * LANDSLIDE_DEPTH_M));
+    let excess = (e_m_yr / p0_m_yr - Gf::ONE).greater(Gf::ZERO);
+    Gf::ONE - (-(k * excess)).exp()
+}
+
+/// The province's bare rock over the share `f` of the ground and the soil `soil` over the rest, in whole shares (the soil the
+/// remainder, so they sum to one).
+fn rock_over_soil(rock: Shares, soil: Material, f: Gf) -> Shares {
+    let mut out = [0u16; MATERIALS];
+    let mut sum = 0u32;
+    for (o, &r) in out.iter_mut().zip(rock.iter()).take(ROCK_MATERIALS) {
+        let v = (Gf::from_i64(i64::from(r)) * f + Gf::from_f64(0.5))
+            .to_i64_floor()
+            .clamp(0, i64::from(SHARE_ONE));
+        *o = v as u16;
+        sum += v as u32;
+    }
+    out[soil.index()] = (u32::from(SHARE_ONE).saturating_sub(sum)) as u16;
+    out
+}
 /// West, Galy & Bickle 2005 (EPSL 235, 211–228) Eq. 2 [V]: the weight fraction of soluble cations, 0.08 ± 0.02.
 pub const WEST_CHI: f64 = 0.08;
 /// West et al. 2005 Eq. 7 and Table 4 [V] (the C = 0 fit): K 2.82 ± 0.39 t km⁻² yr⁻¹, a 0.37 ± 0.09, b 0.73 ± 0.20,
@@ -603,17 +663,15 @@ pub fn node(ctx: &Context<'_>, node: u32, law_water: Option<Gf>) -> Option<Groun
     } else if wet & (rise != Rise::Steep) {
         let degree = weathering_degree(u, runoff, temperature_k(row));
         out.degree = Some(degree);
-        let ratio = u / Gf::from_f64(P0_M_YR);
-        if ratio >= Gf::from_f64(PATCHY_END) {
-            out.soil_m = Some(Gf::ZERO);
-        } else if ratio >= Gf::ONE {
-            out.soil_m = Some(Gf::ZERO);
-            out.shares = whole(Material::WeatheredRockFace);
-        } else {
-            out.soil_m = Some(soil_depth_m(u, Gf::from_i64(ctx.words.age_yr as i64)));
-            let quarter = (degree * Gf::from_i64(4)).to_i64_floor().clamp(0, 3) as usize;
-            out.shares = whole(Material::ALL[Material::SoilYoung.index() + quarter]);
-        }
+        // ★ THE LANDSLIDES' ROCK OVER THE CLIMATE'S SOIL (rulings B374–B376, in place of the step at `PATCHY_END` Tennessee Valley P₀s):
+        // the bare share by the rock's lowering over the soil's production at the node's own rain and air; the soil its weathering
+        // names on the rest, its depth the transient soil's at the body's age.
+        let p0 = soil_production_m_yr(p, temperature_k(row));
+        let f = landslide_bare_share(u, p0);
+        let quarter = (degree * Gf::from_i64(4)).to_i64_floor().clamp(0, 3) as usize;
+        let soil = Material::ALL[Material::SoilYoung.index() + quarter];
+        out.soil_m = Some(soil_depth_m(u, Gf::from_i64(ctx.words.age_yr as i64)));
+        out.shares = rock_over_soil(bare_rock(province), soil, f);
     }
     Some(Ground::Land(out))
 }
@@ -2178,6 +2236,46 @@ mod tests {
     }
 
     #[test]
+    fn the_soil_production_by_climate_and_the_landslides_share() {
+        // Oregon's own climate gives Oregon's production; half the rain half of it; colder less.
+        let at = |w: f64, t: f64| soil_production_m_yr(Gf::from_f64(w), Gf::from_f64(t)).to_f64();
+        assert!(
+            (at(PRODUCTION_W_REF_MM_YR, PRODUCTION_T_REF_K) - crate::soil::SOIL_P0_M_YR).abs()
+                < 1.0e-9
+        );
+        assert!(
+            (at(PRODUCTION_W_REF_MM_YR / 2.0, PRODUCTION_T_REF_K)
+                - crate::soil::SOIL_P0_M_YR / 2.0)
+                .abs()
+                < 1.0e-9
+        );
+        assert!(
+            at(PRODUCTION_W_REF_MM_YR, PRODUCTION_T_REF_K - 10.0) < 0.4 * crate::soil::SOIL_P0_M_YR
+        );
+        assert_eq!(soil_production_m_yr(Gf::ONE, Gf::ZERO), Gf::ZERO);
+        // The landslides' share: nought where the production keeps up, ~7 % at twice it, ~47 % at ten times, whole with none.
+        let share =
+            |x: f64| landslide_bare_share(Gf::from_f64(x * 1.0e-4), Gf::from_f64(1.0e-4)).to_f64();
+        assert_eq!(share(0.5), 0.0);
+        assert_eq!(share(1.0), 0.0);
+        assert!((share(2.0) - 0.069).abs() < 0.002);
+        assert!((share(10.0) - 0.474).abs() < 0.005);
+        assert_eq!(landslide_bare_share(Gf::ONE, Gf::ZERO), Gf::ONE);
+        // The rock over the soil sums to one share.
+        let mix = rock_over_soil(
+            bare_rock(DEFAULT_PROVINCE),
+            Material::SoilYoung,
+            Gf::from_f64(0.3),
+        );
+        assert_eq!(
+            mix.iter().map(|&x| u32::from(x)).sum::<u32>(),
+            u32::from(SHARE_ONE)
+        );
+        let rock: u32 = mix[..ROCK_MATERIALS].iter().map(|&x| u32::from(x)).sum();
+        assert!((f64::from(rock) / f64::from(SHARE_ONE) - 0.3).abs() < 2.0e-3);
+    }
+
+    #[test]
     fn the_rise_reads_the_joint_law_with_the_rocks_erodibility() {
         let q = Gf::from_f64(1.0e9);
         assert_eq!(rise_of(None, q, DEFAULT_PROVINCE).0, Rise::Sink);
@@ -2294,16 +2392,28 @@ mod tests {
             Material::SoilWeathered,
         ];
         assert!(soils.iter().any(|&m| soil.shares == whole(m)));
-        // Much water: the lowering passes the production twice — rock; between once and twice — the weathered face.
+        // Much water: the lowering far past the soil's production — the landslides' share whole: the province's rock.
         let rock = land(node(&ctx, start + 1, Some(Gf::from_f64(1.0e12))));
         assert_eq!(rock.shares, bare_rock(DEFAULT_PROVINCE));
         assert_eq!(rock.soil_m, Some(Gf::ZERO));
-        // Solve U = 1.5·P₀ for its water at the slope (1 000 m over the chord).
+        // ★ B376: a lowering of 1.5 Tennessee P₀ (its water at the slope, 1 000 m over the chord) is bare by the landslides' share of
+        // the node's own climate's production, the weathering's soil on the rest (no weathered face).
         let s = 1_000.0 / f64::from(l.chord_m(start + 1, start + 2).max(1));
         let q15 = 1.5 * P0_M_YR / (JOINT_K_LP * pow(s, JOINT_N));
         let patchy = land(node(&ctx, start + 1, Some(Gf::from_f64(q15))));
-        assert_eq!(patchy.shares, whole(Material::WeatheredRockFace));
-        assert_eq!(patchy.soil_m, Some(Gf::ZERO));
+        let row = ctx.rows.row(start + 1).expect("the row");
+        let f = landslide_bare_share(
+            patchy.u_m_yr,
+            soil_production_m_yr(rain_mm_yr(row), temperature_k(row)),
+        );
+        let rock_sum: u32 = patchy.shares[..ROCK_MATERIALS]
+            .iter()
+            .map(|&x| u32::from(x))
+            .sum();
+        let all: u32 = patchy.shares.iter().map(|&x| u32::from(x)).sum();
+        assert_eq!(all, u32::from(SHARE_ONE));
+        assert!((f64::from(rock_sum) / f64::from(SHARE_ONE) - f.to_f64()).abs() < 2.0e-3);
+        assert_eq!(patchy.shares[Material::WeatheredRockFace.index()], 0);
         // No water at all on the slope: dry, and the degree's transport limit makes the most weathered soil.
         let dry = land(node(&ctx, start + 1, Some(Gf::ZERO)));
         assert_eq!(dry.rise, Rise::Dry);

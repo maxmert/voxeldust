@@ -514,6 +514,12 @@ pub(crate) mod tests {
                 build_rate_per_s: 0.0,
                 eye_speed_mps: 0.0,
                 ask_horizon_m: Vec::new(),
+                land_latency_s: 0.0,
+                ahead_m: 0.0,
+                passing: 0,
+                passed: 0,
+                ahead_only: 0,
+                passed_withdrawn: 0,
                 card_boxes: 11,
                 card_nanos: 22_000_000,
                 card_budget_nanos: 33_000_000,
@@ -915,6 +921,25 @@ pub struct DevTerrainStamp {
     pub build_rate_per_s: f64,
     pub eye_speed_mps: f64,
     pub ask_horizon_m: Vec<f64>,
+    /// ★ SPEED-AWARE LOADING (ruling B380): what the descent asked ahead of the eye. `land_latency_s` is the MEASURED
+    /// median seconds from a piece's request at the path's class to its harvest (nought before any landed); `ahead_m` the
+    /// distance from the drawn eye to the eye ahead in the body under the eye — the eye carried at its held speed over
+    /// that latency, never past the drawn ground (nought where the lead alone runs: a still eye, `VD_SPEED_LEAD=0`, or a
+    /// latency within the buffer). `passing` counts the wanted pieces the eye will have left before they could land,
+    /// `passed` those of them the last walk left unasked under drawn ground, `ahead_only` the pieces the eye ahead alone
+    /// wants, and `passed_withdrawn` the pending pieces withdrawn as passed since the client started.
+    #[serde(default)]
+    pub land_latency_s: f64,
+    #[serde(default)]
+    pub ahead_m: f64,
+    #[serde(default)]
+    pub passing: u64,
+    #[serde(default)]
+    pub passed: u64,
+    #[serde(default)]
+    pub ahead_only: u64,
+    #[serde(default)]
+    pub passed_withdrawn: u64,
     /// ★ THE CARD AS A SECOND BUILDER (ruling F9 item 2): what the card built and what it was
     /// allowed, since the client started. `card_boxes` counts the chunks the card sampled and the
     /// worker handed to the same geometry step; `card_nanos` is the wall time those boxes took on

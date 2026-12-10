@@ -6170,3 +6170,377 @@ glacier range (`flyin3.mp4`, its forest band 2× `flyin3_zoom.mp4`) and receding
 unevenly in time, so a frame's second difference does not cancel the motion; `pop_run`'s reprojected floor 53–68 levels at 12 m a
 frame). An approach along the pitched view went into the near ridge (the dev eye has no ground contact) — redone level. OPEN: pale
 violet flecks with ochre rims on the shrub belt's slopes (on the ground; perhaps the law's small outcrops in shade — unread).
+2026-12-08 (the owner on the flight toward the glacier range: "in the end of the first flight there is sudden light up of the tone of
+the soil … in general the Color of it changes while you are approaching, while Color of the trees are good"): MEASURED. (1) THE
+LIGHT-UP IS THE EYE'S ADAPTATION — a sky corner (no ground in it) 125 → 88 → 127 levels over frames 155–166 as the snow ridge fills
+half the view and leaves it (τ 0.1 s in daylight, both ways); the same flight at fixed exposure (`VD_EYE_ADAPT=0`) holds 125–126
+levels and shows no jump (`adapt_pair.mp4`). (2) THE APPROACH'S COLOUR CHANGE IS THE GRASS'S AND THE SHRUBS' FOLDS (B314, B323): no
+clump, rock or shrub mesh is drawn on this flight (the eye 400–1 900 m over the ground), so the mountain's slopes are the terms
+alone, each times its fold by the view's zenith and the star's side (grass 0.30–1.99, shrubs 0.58–2.41); the flight flown twice at
+fixed exposure, the folds kept and removed (libraries linked without `grass_fold.txt` / `shrub_fold.txt`), paired by the eye's
+position: the ground's lower half with the folds 1.08–1.43 × in red, 1.03–1.30 in green, 1.00–1.09 in blue of the same view without
+them, rising from 1.08 at 4 km flown to ~1.4 from 8 km on — the slopes brighter AND redder by where the eye stands
+(`fold_pair.mp4`, `fold_pair_aligned.jpg`). Both folds multiply THE WHOLE PIXEL (`ladder_fade.wesl`: the grass's `cl.paint * fold`
+over its soil, rock and snow shares; the shrubs' `t.paint` over the floor between them): the shrub belt's snow 1.07–1.19 in red and
+green, 0.83–0.98 in blue (cream) with them. Their swings are the near meshes' and clumps' own light without their own shade (B367's
+cause; the shrubs' 2.2× from above is the trees' 2–4.5×), carried into the far ground. The willows' bake normals turned to the eye
+(as the mesh shader turns a back face) give a billboard's light — 0.60–0.75 of a plane's with the star behind, ~0.01 facing it,
+against the shrub kind's Cycles 0.2–0.5 both ways (`oct_lambert2.py`): no own-shade factor can carry a willow; the dwarf pines' normals
+are the trees'. The owner's ruling owed.
+★ B368 ("Drop folds, fix near" / "Research the recovery") BUILT on the bench (`client-v22-b368b`): THE THREE FOLDS DROPPED (B314's grass,
+B323's shrubs, B363's trees — the crowns' table 161 → 141 `vec4`s, the grass table 152 → 142; the far grass and shrubs their bakes' own
+light); THE SHRUBS' OWN SHADE (`try_trees::crown_kind_of` the shrub kind; `leaf_light_of`: the shrubs' normals turned to the eye as their
+meshes draw them, ★ the grey willows' leaves PASS THE LIGHT — `tree_pass.wesl` `PASSES_LIGHT`, the measured broad leaf's T/R (1.10, 1.09,
+0), the grass blades' rule — in place of rebuilt normals, as the crowns' bake renders every leaf: their light facing the star 0.01 → the
+light through them; the table carries its ramp in words 50–51, the trees' 216–868 m, the shrubs' whole from the eye — B323 measured
+their meshes inside the first cascade 1.9–2.4× the term); THE CLUMPS' OWN SHADE (`try_grass::clump_light` from each variant's finest
+mesh — the packs' blades face up, +0.85–0.95 — and the bake's blades' light at the sward's baked green, each clump dithered between the
+two nearest greens, `green_bin`; whole from the eye); THE EYE'S TWO LOOPS behind `VD_BENCH_EYE_SLOW_S` (`vd_client::eye_adaptation::
+two_loops`, Snippe, Poot & van Hateren 2000; `docs/investigation/2026-12-08/eye_recovery_sources.md`). MEASURED at the 4 800 m plateau
+(poses 1773 / 1775 / 1778, the star 30° up, fixed exposure, the shrubs' meshes against `VD_SHRUB_TERM_ONLY=1`): from above the meshes
+1.6–1.8× the term (1.9–2.4 before); at a graze, the star behind, 0.65–0.9 near, 0.79–0.96 over the handover's 60–220 m; facing it
+0.9–1.0 near, 1.2–1.3 over 60–220 m (the willows' leaves glowing against the star); past 220 m one. THE REST IS STRUCTURE, not light: the
+term draws an even olive where the meshes leave sunlit soil between them from above and glow facing the star — its cause benched next
+(the owner's word owed). No grass on the plateau (0 clumps): the clumps' handover read at B318's savanna stand.
+THE PLATEAU BEFORE AND AFTER (the committed client against B368's, fixed exposure): the near shrubs 0.96–1.0 at a graze (the dwarf pines'
+own shade ~1 at that view and star), 0.83 from above (the leaves 4–7 levels darker); past their 220 m handover the term without the fold
+1.16–1.37× (the dropped fold had darkened it 0.61 in green to the meshes at a graze). THE EYE'S TWO LOOPS ON THE FLIGHT (the control and
+τ₂ 30 s flown whole, paired by the eye's position; `eye_e0_e30.mp4`): the snow ridge's dip −1.38 → −0.74 stop at its deepest and the
+light-up after it halved (two frames on −0.57 → −0.37) — as the study predicted; τ₂ 1.6 and 5 s NOT FLOWN: their sessions passed the
+watchdog's bounds (the swap's 14 GB, and the disk's 8 GB when the swap grew onto it), again with the live fine solves held. THE CLUMPS'
+OWN SHADE NOT YET MEASURED: B318's savanna stand is a beech wood on today's world and the plateau holds no grass (0 clumps); the
+savanna walker's stand (poses 1885/1890, ~510 000 clumps) drew once with the clumps, its term-alone and committed-client pairs each
+passed 14 GB of swap within four minutes, alone in their sessions. The bench binaries the wake login needs (`client-r2`) briefly moved
+to the archive with the old ones (the home realm then never woke: three captures without a picture) — restored.
+B369 τ₂ AT SOURCE (`eye_recovery_sources.md` §6): NO SOURCE MEASURES THE SLOW HALF'S TIME CONSTANT FOR A LUMINANCE STEP IN DAYLIGHT —
+Reeves 1998 bounds it over 1.6 s, Snippe 2000 "considerably larger than 1 s", Hayhoe et al. 1992's steady state at 10–15 s (τ₂ ~2–5 s
+inferred, abstract only); the one fitted exponential of a slow photopic stage after a step is Rinner & Gegenfurtner 2000's 28 s (a
+half-life of 19.6 s, CHROMATIC steps at equal luminance, 26 cd/m²; their fast phase about half, as the two loops' split); Baker 1949's
+luminance onsets fit 12–57 s (median ~22 s; our fits to his tables). The bench flew τ₂ 30 s. The price at 28 s: a dive from 5 000 to
+330 cd/m² still 1.3 stops dark at 30 s. The owner's word owed (28 s marked a chromatic calibration, or Hayhoe 1992 read in full first).
+B369 THE SHRUBS' TERM BENCHED (the plateau, poses 1775 from above and 1778 at a graze facing the star; `client-v22-b369`/`b369b`): THE
+CROWNS' LIGHT MATCHES — the term's crowns against the meshes' leaf pixels within 5–30 % (the own shade, B368). THE PLACEMENT HOLDS ITS
+LAW — `VD_BENCH_SHRUB_STATS=1` over 120 rectangles: the cells' cover 0.79 (the stands' 0.79), the drawn crown discs 1.34 deep over the
+ground against the law's −ln(1 − c) 1.58 (85 %), the crowns the law's 2.26 m (tall shrubs, 4 m²); a capped point level REFUTED (the
+ladder's rung 0 is 1 m: four candidates a square metre; the further-levels change built and REVERTED). THE CAUSE: THE CROWN'S SHAPE —
+the crowns' table reads each kind's opacity by angle off the pack's native willows (about as tall as wide: k_o 0.19 from above, 0.38
+at 60°, 0.40 at 80°), but the law draws its crowns FLAT (0.7 m tall, 2.26 m wide, the meshes stretched ~2.5× wide): a flat crown's
+shadow on the ground is its own area at any sun and its slant view little more than its top, so the term over-shades its floor along
+the star (at c 0.79, the star 60° off the zenith: ~12 % of the floor sunlit against ~54 % under flat crowns — the meshes' bright soil,
+29–38 % of the view from above, the term an even olive) and over-covers at a graze (the meshes' soil 17–30 % of the view at 60–220 m,
+the term's none). (The bench's floor-alone / crowns-alone bits 268435456 / 1073741824 do not part the term cleanly: the floor's sunlit
+share and sky are the pixel's own and stay in both.) THE CURE PROPOSED: the term's opacity by angle and its floor's path to the star by
+the law's own crown aspect (a spheroid's projection, the law's height over its crown's width against the bake's crowns'), the bake's
+top-view opacity kept; renders after.
+★ B370 ("Opacity by the law's shape" / "Adopt 28 s, marked") BUILT (`client-v22-b370`): THE TERM'S CROWN OPACITY BY THE LAW'S OWN CROWN —
+a crown drawn `s = (d/h)_law / (d/h)_pack` wider for its height than the bake's is the bake's crown seen at `θ′`, `tan θ′ = tan θ / s`,
+its opacity `k(θ′)·cos θ / cos θ′` (`ladder_fade.wesl` `law_stretch`, `law_k`; the view, the sky and the star's paths and the near
+pattern), the pack's crown each kind's mean (`try_trees::pack_aspects` from `crown_shapes.txt`, the bake's own fold of the variants, in
+the crowns' table's free word), the law's a tree's `1/(trunk + 1)` and a shrub's LPJ-GUESS crown over its height — THE TALL SHRUBS
+THEIR OWN CODE (`ecotone::TALL_SHRUB_CODE` 6: 4 m² crowns, the low 5: 1 m²; one crowns' kind); one at the top view and wherever `s`
+is one. THE EYE'S TWO LOOPS THE DEFAULT, τ₂ 28 s (`vd_client::eye_adaptation::SLOW_LOOP_TAU_S`; `VD_BENCH_EYE_SLOW_S=0` the one loop
+before). MEASURED at the plateau (the meshes over the term alone, fixed exposure): FROM ABOVE 0.86–1.15 (1.47–1.73 before) — the term's
+floor seen and sunlit as the meshes show it; at a graze with the star behind 0.70–0.87 near, 0.75–0.82 over the 60–220 m handover
+(0.79–0.97 before: the term's crowns now shade each other less toward a 60° star); facing it 0.89–1.0 near, 1.1–1.46 over 60–220 m (the
+meshes' leaves' whitish sheen against the star — the bake rendered its leaves diffuse and translucent alone, no specular).
+`b370_shrub_term_sheet.jpg` (each row: the term before, the term after, the meshes; from above, star behind, star facing).
+THE DIVE PAIR (B370's eye; the water stand's pose 1820 from 28 m over the sea floor down into the water, 4 s; `dive_pair.mp4`): today's
+one loop holds the view under the water at levels 55–70 (re-lit within a fraction of a second); the two loops at 28 s take half the step
+at once and the rest over the slow loop — the view sinks to levels 14–21 as the eye goes down (a deep navy), the published "entering a
+dim room" — B335's approved underwater look CHANGED; the owner's look owed. The ridge pair at 30 s (`eye_e0_e30.mp4`) stands for 28 s.
+
+2026-12-08 (the owner: "film the descent from the orbit to the stand on the surface, just to see if we have any flickering anywhere. And
+another one with the flight over the surface with slow descending"): FILMED on `client-v22-b370`, the live fine solves held
+(`OCT_FINE_HELD=1`), the stored world. THE CAPTURE'S PILOT: the eye's stick is a SPEED, not a push (`vd_sim::stub::dot::walk`: its
+direction the camera's frame, `v = t·v_foot·(v_cap/v_foot)^t`, the ramp `max(v_prev, v_foot)·e^(dt/τ)`, v_foot 500 m/s, τ 11.1 s on the
+dev cluster), so the pilot asks for a velocity by that law (the scratch `measure_f.py --pilot target:…|glide:…`, `--record-plan`: paced
+at altitude, where the client draws far faster than a consecutive capture writes; consecutive near the ground, where a paced capture
+waits on each write). THE DESCENT: 457 km along a −60° view from 400 km to 60 m over the glacier-valley stand (pose 1898), a braking
+profile `min(4 km/s, √(2·20·d), d/5)`, then ~80 s still; 1 516 frames. THE GLIDE: pose 1898 pitched to −12°, 60 m/s, sinking 6 m/s to
+a 400 m floor (281–1 613 m over the ground); 418 frames, one each 0.7 s (a consecutive frame's files cost ~600 ms there). THE LOCAL FLICKER
+SCAN (each 4×4 block of a 384×216 frame against both neighbours: `min(|b−a|, |c−b|) − |c−a|`; a planted 4 % patch reads 4.5 levels, the
+noise ≤ 1.6): orbit to 8 km NO flicker (one hitch of the eye's motion); THE STILL HOVER AT THE STAND NO FLICKER (~690 frames); the glide's
+flags all motion (frames 0.7 s apart). FOUND: (1) ★ THE FOREST VANISHES WHILE THE EYE DESCENDS THROUGH ITS LAST FEW HUNDRED METRES — the
+green share 0.19 at 340 m, 0.06 at 293 m, nought from 158 m to the stop at 62 m, back over ~1 s once the eye stands still
+(`desc5_seq600.jpg`); before it (700–500 m) TILE-SHAPED RECTANGLES SWITCH between forest and bare frame to frame (`desc5_seq800.jpg`) —
+a pop the eye sees; the cause open. (2) At 30, 5 and 3 km STAIR-STEPPED TILE REGIONS, steady, the forest absent in the light ones (the
+canopy only where a 16 m tile is held; the coarser level draws no canopy — B227 broken; with live solves the forest would pop in tile by
+tile) (`desc5_seq.jpg`). (3) The glide: steady straight-edged boundaries — a tan sparse-forest parallelogram in the dense forest
+(`glide4_204.jpg`) and a pinkish band with a V-shaped dark region in the middle distance (B303's pink node blocks and the far ring's
+edge) (`glide4_378.jpg`); pale soft blotches on the slopes. (4) At 100–200 km the rock and snow drawn as faceted straight-edged patches
+(`desc5_f797` crop). Clips: `stripes/b368/descent_orbit_to_stand_s.mp4`, `glide_slow_descent.mp4`.
+★ CURED (the owner: "Proceed with fixes"): THE VANISHING FOREST'S CAUSE — `tree_pass::queue_trees` skips a batch whose instances,
+frame or look are not here, and `prepare_tree_batches` made them in `PrepareResources`, AFTER the queue: every new batch missed its
+first frame, and a tile's regroup (its old batches despawned, new ones spawned, `try_trees` on an eye's move past `REGROUP_M` 4 m with
+any tree's level changed) left the tile undrawn for a frame — the tile-shaped rectangles; an eye moving more than 4 m a frame within
+the meshes' reach regrouped every frame: never drawn (and the slow creep at arrival kept regrouping: the forest filled over ~20 s).
+NOW the batches are prepared in `PrepareViews` (after the assets and the meshes, before the queue): a new batch draws in the frame it
+is made — the trees, the grass's clumps and the rocks (one pass). A/B on one short descent (pose 1993: 1.1 km along the −60° view to
+60 m over the stand, the same pilot, `client-v22-b370` against `b371`): frames under 400 m with the trees' green share under 0.02 —
+26 of 265 → 0 of 262; the green 0.60–0.63 from 345 m to the stop (nought from 173 to 70 m before; after the stop 0.24 → 0.61 over 20 s
+before, 0.60 at once after). `stripes/b368/trees_descent_pairs.jpg` (before | after at 600, 300, 170, 110, 75 m),
+`trees_descent_before_after.mp4`.
+THE STAIR-STEPS' CAUSE (finding 2, and the glide's tan parallelogram): the canopy's water is the place's rain plus the run-on of its
+upslope area on the 16 m ground (`ecotone::point_water`, the multiple-flow area in 16 m cells); on the 128 m tiles NO run-on (B297's
+cost: "a halo of 64 cells reaches 8 km a tile") — on this dry planet the forests stand where the valleys gather water, so where only
+the 128 m tile is held the law grades them open ground, and each 16 m tile's arrival pops a forest in (B227 broken). OPEN: the bench
+(the 16 m cells' canopy folded to each 128 m cell against the 128 m law today and the candidates), then a lawful cure.
+THE STAIR-STEPS MEASURED (2026-12-08, the fold reading `VD_BENCH_CANOPY_FOLD=1`, `client-v22-b371f`, 40 held 16 m tiles round the
+glacier stand, 163 840 blocks of 8 × 8 cells): the 128 m law's canopy against the 16 m cells' fold — today 0.523 against 0.603, RMS
+0.117 a 128 m cell (worst tiles 0.25–0.29); (d) the 128 m tile's own run-on in 16 m cells 0.633, RMS 0.051; (c) the expectation over
+the drained areas' power law (β the tile's own 16 m run-on's, 0.70–0.96, mean 0.81) 0.560, RMS 0.065 — the coarser level reads the
+forest some 0.08 thinner, NOT bare: the run-on is not the stair-steps' cause (registered as the 128 m level's own small bias). THE
+CAUSE (stills at 3 and 5 km on the descent's line, poses 1994/1995, the canopy word painted, `canopy_word_3_5km.jpg`): the crowns'
+KIND steps — `ecotone::Field::texel` and `fine_word` took the FIRST of the texel's four nodes holding a stand, so the term's kind (and
+with it its look, sky and light, `ladder_fade.wesl`'s `term_look`) flipped along the node lattice wherever neighbouring nodes held
+different kinds (conifer and broad-leaved), straight edges a node apart (B233 broken). THE CURE (`client-v22-b372`): THE CROWNS' TWO
+KINDS BY THE NODES' WEIGHTS — `Field::stand_pair` weighs each node's stand by its bilinear weight times its stems (as each tree draws
+its stand, `forest::tree_at`), the two heaviest groups' codes packed in the canopy word's code byte (`StandPair::code`: the first in the
+low three bits, the second in the next three), the first's share of the two in the broad channel, the broad-leaved share and the
+trunk space their weighted means (the floor's litters split by that share, no longer whole); the shader blends the two kinds' looks,
+skies and direct light by the share (`code_a`, `code_b`), the law's crown stretch and the shrubs' gates read the first. The shrubs'
+low/tall codes still take the first node holding a shrub stand (registered).
+CORRECTED (the same night, the texels' reasons, `VD_DEBUG_PLANTS_NONE=1`, `client-v22-b372d`, the 5 km still): the painted stills'
+teal blocks are NOT missing forest — at rung 9 the texels the law names no plants for stand ~7 450 m down with every row held: the
+SEA's floor (the law refuses the sea's nodes); at rungs 14–18 the horizon past the row square. THE STAIR-STEPS ARE TRANSIENT: absent
+from every still taken once the ground is whole (3 and 5 km, `two_kinds_3km.jpg`, `two_kinds_5km.jpg`), so in the descent they are
+pieces drawn before their 16 m tiles land (the 128 m look, the forest 0.08 thinner by the fold reading, its fine plants word absent)
+and drawn again when the tiles come — a loading pop, the fold's bias its size. The two kinds' cure stands on its own law (a node's
+kind no longer steps at the lattice) but removed no visible edge at these poses and changed the forest's look (the litter split by
+the share: fewer orange sunlit gaps, a smoother grey-green) — the owner's look owed before it stays.
+★ B371 BUILT AND MEASURED (2026-12-09, `client-v22-b373`): THE 128 m LEVEL'S OWN RUN-ON (`ecotone::point_ground`: a place on the
+128 m tiles reads that tile's run-on plane, its area in 16 m cells, the place's own rain where the plane cannot be made;
+`VD_BENCH_COARSE_RUNON=0` the control; `VD_BENCH_CANOPY_COARSE=1` the bench's canopy on the 128 m level alone). THE PAIRS (16 m as
+drawn | the 128 m level before | with its run-on; `coarse_runon_3km.jpg`, `coarse_runon_stand.jpg`): the drawn picture's mean
+difference from the 16 m look 0.90 → 0.95 levels at 3 km and 0.84 → 1.16 at the glacier stand (the near slopes 0.71 → 1.05); the
+trees' green share 0.002–0.003 and 0.013–0.014 in all three; the frame 58.6 → 59.6 ms (the logins' spread) — the canopy's share
+moves to the 16 m fold (RMS 0.117 → 0.051) but the drawn picture does not move toward the 16 m look: the coarser level's look
+differs from the finer's by about one display level either way (the 16 m level adds its soil law's pale outcrops). The owner's look
+owed: keep or turn off.
+THE FAR SQUARES (B371's "design and price it"; the stills at 150, 60 and 20 km on the descent's line, poses 1996–1998): the SNOW's
+outline is smooth at every height (the height-plane premise refuted: the snow line is not drawn on flat facets); the squares are
+ROCK-COLOURED HALOS round the snow and a few lone squares, 15–20 px (1.5–2 km) at 150 km, rounder lobes at 60 km, smooth contours at
+20 km — so they scale with the drawn rung's texels and stand only past ~100 km. NOT the haze cut (bit 256 off: unchanged), NOT the
+second scale (bit 32 off: unchanged), NOT the cover's kinds (bit 524288: the halos unpainted grey); they vanish with no ground library
+(the untextured paint). NEXT: each material word painted at 150 km to find the one that switches texel by texel, then the cure and
+its price. ALSO SEEN at 20 km: large dark straight-edged shapes over the forested slopes (cause not yet read).
+THE FILMS AGAIN WITH B371's FIXES (2026-12-09, the owner: "Film the same clips with the fixes please. But in the end camera should be
+directed not to the ground, but to horizon, as if it stands on the ground"; `client-v22-b373`, the live fine solves held). THE PILOT'S
+NEW PARTS (scratch `measure_f.py`): `--level from:to` carries the view's pitch from its elevation when the eye passes `from` (the
+target's distance, or the height when gliding) to the horizon at `to`, even in the logarithm of the distance (the braking approach is
+exponential), fed forward as looks (the look's pitch turns the view about its own level right axis one for one); `--turn deg:secs:wait`
+turns the view's azimuth level on the ground, each step read in the frame the look integrates in (the start pose's up and right),
+after the ground is whole (`wait` < 0); the record plan's segments end on a still eye (`still`) or a whole ground (`pend`). THE DESCENT
+(desc6): the old target stood 62 m over the ground — now on it (2.5 m over the field the client held); the view levelled −60° → 0.01°
+over the last 2.4 km. ★ FOUND: (1) THE STAND'S GROUND LOADS FOR MINUTES AFTER A DESCENT — 4 259 pieces pending at the touchdown, 1 906
+a minute later (a fresh login at the same pose: 410–425 s to whole); meanwhile the picture is BROKEN (`stripes/b373/desc6_standing.jpg`):
+a pale mirror over the lower half (trunks hanging from a shoreline, the hills upside down), grass over the horizon — the eye under the
+coarser stand-in on the 40° slope (the still at the same pose once whole: a sunlit forest floor, the same with no water drawn,
+`stand_lvl_dry.jpg`; the eye 4.1 m over the whole ground, 2.5 m over the field held while loading). F9's rule broken (the next rung
+stands whole meanwhile — here it stands over the eye). (2) Both stands face their own uphill slopes: level, the hillside fills the
+view — hence the turn. THE GLIDE (glide6, landing on its own): met a 40° upslope at 60 m/s (126 m to 1 m in ~4 s; the stamp's height
+read every ~0.6 s — the client at 650 ms a frame under the capture and ten conversion jobs; now three, low priority: ~3.2 frames a
+second). glide7: a straight braking approach from the glide's start to glide6's touchdown (8.65 km at 11.4°, along the view's 12°,
+`min(60, √(2·1.5·d), d/5)`), levelled from 400 m out; touchdown 170 s; the eye 5.2 m over the WHOLE ground (the loading field 3.6 m
+higher); whole 77 s after the touchdown; the turn; the end looks down the valley to the mountains (`glide7_last.jpg`). SEEN: the
+loading time-lapse faces a trunk half a metre off; on the far mountain a FLAT, LIGHTER GREEN BAND over the textured forest — the
+handover from the drawn trees to the far canopy term, a tone step (`glide7_last.jpg`, `glide7_sheet.jpg`). Clips:
+`stripes/b373/glide_slow_descent_landing.mp4` (73 s: the flight 4×, the loading 8×, the turn 2×, 10 s standing).
+THE DESCENT AGAIN (desc7, the same pilot with the turn after the ground is whole): touchdown 244 s after the start; THE STAND'S GROUND
+WHOLE ~200 s LATER (the loading's 1 fps time-lapse: the broken mirror view, then the ground arriving dark, then sunlit); the turn began
+— and the memory watchdog stopped the session 28° in (swap 14.0 GB; the stills' second session at this stand, 30 m up, stopped the
+same way: ★ THE CLIENT'S MEMORY AT THIS FOREST STAND IS THE CAPTURE'S LIMIT ON THIS MAC). The turn and the hold filmed in a second
+session spawned at desc7's last eye and view (pose 1984; the spawn sets the eye 1.6 m higher, 4.2 m over the same ground), crossfaded
+at 68 s. The end looks out of the forest to the valley and a snowy peak (`desc7_last.jpg`). The descent still shows THE STAIR-STEPPED
+TILE PATCHES at 1–3 km (the canopy where the 16 m tiles have landed; the transient loading pop measured above). THE STILL HOLDS
+SCANNED (the same local flicker scan, only the frames after each turn): the descent's stand 0 of 95 frames flagged (max 1.7 levels,
+the noise); the glide's stand flags only a thick fir branch and needles half a metre from the eye swaying in the wind (frames ~0.25 s
+apart) — motion, no render flicker. Clip: `stripes/b373/descent_orbit_to_stand_horizon_s.mp4` (94 s). OPEN (the owner's word): the
+eye under the coarser stand-in while a stand's fine ground loads (finding 1 above), and the far canopy's tone band.
+THE GROUND'S COLOUR BY DISTANCE (2026-12-09, the owner on the descent: "on the high orbit the colours of the ground are different,
+then on closer look, and when we come closer it's even more different, as soil has different Color … find the generic cure, that works
+for the whole game"). MEASURED: the mean of one ground footprint round the stand (the descent flies along its view, so the stand stays
+at the centre; scratch `footprint_colour.py`). IN THE FILM (1 km footprint): 305 → 8 km a gradual grey-blue → darker green (the air
+thinning); at 6.3 km a JUMP to pale neutral grey (Y +58 %), the frames 6.3–2.1 km all LOADING (952–2 365 pieces pending). STILLS WITH
+THE GROUND WHOLE, NO AIR, FIXED EXPOSURE (`VD_SKY=0 VD_EYE_ADAPT=0`, poses 1985–1989, 1999 on the descent's line): 1.15 km (81,85,65)
+Y 0.087 = 2.1 km (79,85,64) 0.086; 7.2 km 0.073; 23 km 0.072; 69 km (82,86,71) 0.089; 173 km (89,90,78) 0.100 — the open ground ochre
+soil from 23 km in, PALE GREY ROCK from 69 km out (`same_ground_by_distance_noair.jpg`). THE LOADING STAND-IN at 2.1 km against the same
+pose whole (`standin_vs_whole_2km.jpg`): (117,113,108) Y 0.166 against (101,107,96) 0.141 — the forest absent but for the tiles whose
+trees were built, the floor rock-grey. ★ ONE ROOT, TWO LAWS FOR ONE THING (read in the code): the bare share is the 16 m steady-soil law
+(`terrain::soil`, Oregon's P₀ 268 m/Myr, per cell) ONLY where the client holds the 16 m tile (B362, `ecotone::one_soil`, `Field::placed`
+→ None without the 16 m book); everywhere else — a place whose 16 m tile has not landed, far pieces, the server's far shares from rung
+13 (`terrain::far_shares`, the node law only) — the 8 km node's step (Tennessee's P₀ 77 m/Myr, E/P₀ ≥ 2 → all rock), which reads every
+node of these glacier valleys as rock; no fold of the 16 m law reaches a coarser level (the server's advance holds the 128 m level only;
+the 16 m law run on 128 m heights finds ~0 % bare, B228/B229). AND inside ~7 km the ground draws no canopy term (the trees supply the
+crowns), so where a trees' tile is not yet built nothing stands in. B227 broken twice. The air's blue veil from orbit is the air's law
+(kept). OPEN: the cure's design and price for the owner.
+★ B372 IN PROGRESS (2026-12-09). (A) "CANOPY STANDS IN": the crowns' table marks every made near tile within the ring's span (one with
+its crowns' raster, two without — with the far pictures no near tile keeps one, `try_trees::crown_table_bytes`); the ground's term
+draws whole where a place's trees are not built (`ladder_fade.wesl` `near_tile_built`: within the near tiles' reach where its near tile
+is not built and no far picture draws it — a far tile's pictures only past the near ring's band's start — and within the pictures' reach
+where its far tile is not held). The first loading A/B (from 23 km to the stand, `client-v22-b373` | `b374`, `standin_ab_sheet.jpg`):
+the pale unbuilt patch at 3.5 km covered by the term; the 1.8 km FLAT-BROWN STEPS in both — not the detail atlas (no piece refused a
+slot: peak 4 071 of 6 144, `refused` 0 in every run), read next with the canopy word painted in the same flight. (B) "FOLD BY LAW": the
+soil bench (`examples/soil_bench`, today's FINE_VERSION 22 ground; `at:x,y,z` names a stand by a point, `--where` prints the stands'
+eyes) — at the descent's glacier stand (node 4584179, its 9 16 m tiles) THE 16 m LAW'S HILLSLOPE BARE SHARE IS 1.63 % (0.26 % past S_c;
+the river's ground 0.6 %) against the node's step's 100 %; the eight earlier stands hold no 16 m tile since the world move — solved now
+by a view's want (poses 1960–1967, live fine solves), then the fold measured across them.
+B372 (B) MEASURED ON SIX STANDS (2026-12-09; the eight earlier stands visited with the live fine solves and a five-minute dwell — the
+first visits, cut ~10 s after the ground was whole, stored no 16 m tile; three stands still none: 5121968, 4862131, 3297085): THE 16 m
+SOIL LAW FINDS ALMOST NO BARE ROCK ON TODAY'S GROUND — 0.00 % of the hillslope at 4731088, 168007, 1272 and 8791739 (the folded-belt
+and basement peaks), 0.25 % at 22095, 1.63 % at the glacier stand; mean 0.35 % over 179 747 paired 128 m cells; the best closure
+(province × S) left-one-stand-out R² 0.04, the far pixel within one level at 98 % of 45 nodes — a fold of almost nothing. THE CAUSE
+READ: one physics at two scales with two calibrations — the steady soil `h = h₀·ln(ρr·P₀/(ρs·D))` with the creep's divergence `D`; on a
+steady hillslope `D` equals the place's lowering rate, and the hilltop's curvature that carries it is `E/κ` (Hurst et al. 2012: at
+0.5 mm/yr over κ 0.003 m²/yr, 0.17 1/m — a crest a few metres across), under a 16 m cell, so the 16 m law reads `D` far too small (since
+B276's creep no cell passes S_c either); the node's step uses the identity itself (`E/P₀ ≥ 2`) with Tennessee's P₀ 77 m/Myr against the
+16 m law's Oregon 268 (B227 Q1: ONE calibration body, Oregon). Folding today's 16 m law would draw every mountain as soil at every
+distance. The owner's word owed on the law before the fold is built.
+B373 BENCHED (2026-12-09, `soil_bench`'s rate law: the node's `rise_of` U bilinear in `ln U` at each 16 m cell, bare past Oregon's P₀
+in rock units — L1 alone, L2 save the hollows `−∇²z < 0`; `rate16_N.png`): THE GLACIER STAND (the descent's) — its nine nodes' U
+0.48–2.89 mm/yr — L1 100 %, L2 53.5 % of the hillslope bare, the node's step today 100 %, the 16 m soil law 1.6 %; 168007 (two nodes at
+1.46 and 0.25 mm/yr) L1 2.1 %, L2 1.0 %, the node's step 23.7 %; 22095 (U 0.10–0.18 mm/yr) L1 0 %, the node's step 66.6 % (Tennessee's
+line 0.154); 4731088, 1272, 8791739 (U ≤ 0.05 mm/yr) 0 % everywhere. THE RATE LAW TURNS THE FORESTED GLACIER VALLEY TO ROCK (L1) or a
+16 m salt-and-pepper of rock and soil (L2: the 16 m curvature's sign flips cell to cell — no coherent outcrop). READ: one Oregon P₀
+cannot hold fast-eroding wet mountains — soil production rises with warmth and rain (Larsen et al. 2014, Science 343: Southern Alps
+soils produced at up to ~2.5 mm/yr; Taiwan's and New Zealand's fast mountains are soil- and forest-mantled); the owner's word before
+renders.
+B374 RESEARCHED AND BENCHED (2026-12-09). THE LAW (read at source by an agent; `docs` notes in its report): Norton, Molnar &
+Schlunegger 2014 (Geomorphology 204:510, eq. 7) — `P₀ = a₀·P·exp(−Ea/R·(1/T − 1/T₀))`, Ea 77 kJ/mol (Velbel 1993, White & Blum 1995) —
+re-referenced at the Oregon Coast Range (268 m/Myr at ~1 700 mm/yr and 282.15 K: Anderson et al. 2002's CB1 1.6–1.8 m/yr, ~9 °C); checks
+San Gabriel 159 against 170 m/Myr, the Southern Alps 920–1 250 against 1 700–3 200 (a factor 2–4 scatter stated). EEMT (Pelletier &
+Rasmussen 2009) refuted for other bodies (a Gaussian of Earth's climates); Dixon & von Blanckenburg 2012 a speed limit, not a law.
+THE STANDS (each node's rain and air from the rows): P₀ 30–163 m/Myr (this body cooler and drier than Oregon); the glacier stand
+(−6.6 to 8.4 °C, 503–1 311 mm) P₀ 30–74, its nodes' E/P₀ 8–61; 22095 1.1–1.9; the four slow stands 0.01–0.4 (soil). BY THE LAWS THE
+GLACIER VALLEY IS A COLD, FAST-ERODING MOUNTAIN — MOSTLY ROCK; its forest (the canopy law) stands on it today. THE MISSING LAW (Larsen
+et al. 2014: below the tree line hillslopes stay soil-mantled where erosion passes production, landslides carrying the excess): the bare
+share rising gradually with `E/P₀` — DiBiase et al. 2012 (ESPL 37:855) to be read at source; then maps and renders.
+B375 BENCH BUILT AND RENDERED (2026-12-09, `client-v22-b376`, `VD_BENCH_ROCK_LANDSLIDE=1`, client only): each node's bare share
+`1 − exp(−k·max(0, E/P₀ − 1))` (`vd_client::substance::landslide_bare`: `E` the node's `rise_of` U, `P₀` by Norton et al. 2014's form at
+the Oregon Coast Range, `k = (ρs/ρr)·h_c/d` with h_c 0.1 m, d 0.7 m; the threshold slope bare whole; ice, salt, regolith their own) in the
+material texels' node draws (the cover the soil its weathering names), placed over the 16 m cells by the soil's potential (B362's one
+soil off under the switch: the rank placement, `node_threshold`), the canopy plane's crowns only on what it leaves. RENDERS on the
+descent's line (`slide_2km.jpg`, `slide_173.jpg`): from 2.1 km today's forested slope becomes a ROCKY MOUNTAINSIDE — rock on the ridges
+and convex ground, soil and scattered trees in the hollows, the patches following the ground (blotchy in places); the 1 km footprint's
+Y 0.141 → 0.138, green → grey-brown; from 173 km nearly unchanged (the canopy term covers the floor). THE STAND under the switch and the
+23 km still stopped by the memory watchdog (swap 14 GB; the switch's canopy planes read each neighbour node's rank — a cost to cure
+before any default). The owner's look owed.
+★ B376 BUILT (2026-12-09): THE GENERATOR'S NODE LAW (`vd_terrain::substance::node`, both hosts) — wet, not at the threshold slope:
+the province's rock over the share `landslide_bare_share(U, soil_production_m_yr(rain, T))` and the soil its weathering names on the rest
+(`rock_over_soil`; the weathered face and the `PATCHY_END` step retired from the drawing; `soil_depth_m` unchanged, its Tennessee P₀ a
+registered inconsistency); `FAR_SHARES_VERSION` 5 (the shard refolds at its start); tests `the_soil_production_by_climate_and_the_landslides
+_share` and the node test's weathered-face case rewritten (substance 49, far_shares 4 passed). THE CLIENT (`client-v22-b377`):
+`vd_client::substance::landslide_on` the default (`VD_BENCH_ROCK_LANDSLIDE=0` the control: B362's one soil) — the node law's share
+placed over the 16 m cells by the soil's potential (`node_threshold`'s rank), the canopy plane's crowns on what it leaves (the nodes'
+thresholds blended by their weights per cell); client substance 12 and ecotone 5 tests passed. OPEN: the memory at the stand (measured
+next), the patches' smoothing, the renders by distance (the no-air ladder again: one colour at every distance), then B373's completeness.
+B376 RENDERED BY DISTANCE (2026-12-09; the no-air ladder on the descent's line, the 1 km footprint, Y): today (b373) 1.15 km 0.087,
+2.1 km 0.083, 7.2 km 0.073, 23 km 0.072, 69 km 0.089, 173 km 0.100 (ochre-green near, grey far); B376 on `client-v22-b377` 0.115, 0.113,
+0.112, 0.105 near — ONE COLOUR FROM 1 TO 23 km (96–99, 91–96, 77–82) — but 0.084, 0.091 far (the coarse levels' crowns whole: the far
+canopy dark); `b378` (the coarse crowns `c·(1 − bare)`) 0.134, 0.128 far — 12–17 % brighter than near (the fine level's rock on the
+convex cells and the crowns in the wet hollows: the crowns and the rock anti-correlated); `b379`: the coarse crowns the lesser of `c` and
+the soil's share (the rock's rain shed onto the soil about it, as the 16 m run-on counts it), rendered next. At 23 km in the normal look
+(`slide_23km.jpg`) the forest haze with rust bands round the snow (the node step's rock halos) becomes a grey-brown rocky range, the halos
+gone. THE STAND'S MEMORY: the client 24–27 GB and the planet's shard 14 GB at the stand looking out — the same under the control
+(`VD_BENCH_ROCK_LANDSLIDE=0`), so not the new law; the stand sits at this Mac's edge (registered; no earlier baseline of the shard's 14 GB).
+A field keeps no neighbour node's rank since `b378` (memory unchanged by it).
+★ B376's LADDER CLOSED (2026-12-09, `client-v22-b379`: the coarse crowns the lesser of `c` and the soil's share): THE SAME GROUND READS
+ONE COLOUR AT EVERY DISTANCE — Y 0.116 (173 km), 0.116 (69), 0.105 (23), 0.112 (7.2), 0.113 (2.1), 0.115 (1.15), colour (96–100, 91–96,
+77–83): within ±5 % (today ±16 % with a hue flip); `same_ground_by_distance_old_new.jpg`. STILL OPEN: the far texels' squares at 69–173 km
+(B371's far squares), the patches' smoothing, the stand's memory edge, the descent filmed again, B373's completeness rule; nothing
+committed.
+THE FILMS WITH B372–B376 (2026-12-09, the owner: "Films?"; `client-v22-b379`): `stripes/b373/glide_rock_law.mp4` (75 s; the glide's
+approach, touchdown, the loading's time-lapse, the turn to the valley — the ranges rock with forest in the valleys; the near rock and soil
+patches blotchy) and `descent_rock_law.mp4` (87 s; desc8 stopped by the memory guard 70 s into the stand's loading, the turn filmed in a
+second session at its last eye — pose 1978 — under an 18 GB swap ceiling, `MEM_WATCH_SWAP_MB`, the disk floor kept; swap peaked 14.1 GB;
+crossfaded at 61 s). The loading's stair-steps at ~2 km and the stand's brief mirror view remain (B373's completeness rule, not built).
+★ B373's LOADING FIXES BUILT (2026-12-09, the owner: "Build fixes for descent loading problems"; `client-v22-b380`). (1) AN INCOMPLETE
+PIECE NEVER REPLACES A COMPLETE ONE: `ChunkGeometry::coarse_ground` (its own ground on the 128 m view — the detail map's coarser start no
+longer counts) and `incomplete() = rough | coarse_ground`; at the harvest a wanted, incomplete piece over a COMPLETE drawn cover
+(`arrival::covering_column`, `cover_complete`, `holds_back`) lands hidden in `Terrain::held_back` (its relief base and detail slot kept
+aside) — never a piece already visible, never in the eye's own column while the eye is low, never before the ground is ready (the login
+as B86 item 7); the release hold and the stand-ins' cover switch read a held piece as not arrived, `open_quarters` opens the cover's
+quarter over it, `show_or_hide`/`want_caster` keep it hidden, `recheck_held` shows it again when its cover goes; its complete rebuild
+ramps up from the cover. (2) THE EYE FIRST: `stand_in::eye_priority` (below every other priority, coarse-first) for the eye's and the
+lead's columns at every rung (`ladder_view::eye_first_columns`, the 8 neighbours at rungs 0–1); the eye-quarter guard — a cover's quarter
+over a low eye (under `dropped_bound_m(L) + cell_m(L)`) not held at its own height. Tests: arrival 14, stand_in 6, ladder_view 44,
+client-render 63 passed; chunks 64 passed, `the_sheet_stands_on_the_grounds_own_triangles_and_cuts_only_the_deep_floor` failing (the sea
+sheet's glint variance, untouched code — stale since B348–B349, unconfirmed at HEAD); clippy clean. Judged next by the descent from 23 km,
+before (`b379`) and after.
+B373's LOADING FIXES JUDGED (2026-12-09): THE LANDING CURED (`stripes/b373/landing_before_after.jpg`: the first loading frame at the
+stand — before the eye stood under the 128 m ground on the steep slope and looked from inside it, after the eye's own ground first and
+the cover over it sunk: the real ground from the first frame). THE STAIR-STEPS NOT CURED BY THE HOLD (desc9: `held_total 0` all flight —
+no piece was rough or on the coarse ground; the hold stays a guard). THEIR CAUSE MEASURED (three descents, `client-v22-b380d/e`,
+`VD_DEBUG_PLANTS_NONE`'s `PIECE`/`FINE_WORD`/`CANOPY_SRC` lines; a still spawn shows nothing — the login's screen hides its loading):
+the canopy term off (`VD_CANOPY_TERM=0`) the steps vanish; the pieces' words never change on a rebuild; THE CANOPY COVER DEPENDS ON THE
+DATA A PIECE READ — over the stand's 6.6 km square rungs 6–8 read the 16 m plane and the 128 m run-on (crowns 0.51–0.63), rungs 9–13
+the 128 m FAR COPIES' heights alone (no run-on, no topsoil: 0.30–0.38); every first build of the descent: plane 0.456, run-on 0.588,
+far copies 0.317, rows 0.212. In the descent the coarse rungs stand in (beige: half the forest) until the finer ones land (grey); past
+the 128 m tiles' ask edge it is PERMANENT, hidden within 18 km by the far trees' rasters once they come. B227's defect (every rung the
+same view): the cure is a fold of the run-on law where the 128 m tiles are not held — the owner's word owed.
+B377 THE RUN-ON FOLD (2026-12-09, the owner: "Server folds the run-on"; `docs/investigation/2026-12-09/runon_fold_design.md`): the
+topsoil's capacity MEASURED to change no crowns (the run-on alone crosses); PHASE A BUILT — `vd_terrain::fine::runon` (`runon_cells`
+moved from the client bit for bit, 28 rasters compared; `fold_levels`, eight classes by ⌊log₂ A⌋; 7 tests), the client's run-on plane on
+it; THE FOLD'S ACCURACY MEASURED (`client-v22-b380g`): the law over a level-2 cell's classes against the run-on law at the same places,
+ratio 0.999–1.003 at rungs 6–16, per piece p90 0.005. NEXT phase B (the records' new forms, the shard's fold at each tile's finish, the
+advance's re-solve of old forms, the client's far reading, wire minor 47), then the re-solve and the descent's renders.
+B377 PHASE B BUILT (2026-12-10, `client-v22-b381`): the records' forms 7 (finished, rivers and fold) and 8 (range with the fold: the far
+copies), the fold's eight Rice-coded class planes per level 2–5; the shard's fold at each 128 m tile's finish over the square and a
+64-cell ring of the neighbours' FINISHED ground (`finish::finished_planes_ring`, the client's own window; a test); the advance counts a
+stored record owing the fold as not done (no new fine version: the heights byte for byte, the 16 m tiles kept); the client's book keeps
+the fold per level, `point_ground`'s far reading the law over the classes read bilinearly between the four cells (no cell edge, B233);
+`PROTO_MINOR`/floor 47; the disk cache re-asks an old-form far record. SIZE MEASURED (64 real tiles from the disk cache): far copies
+28.7 → 94.3 KB a tile (level 2 42 KB of it), the whole record +17.9 %, the planet's store +3.5 GB (21 GB free). Tests: vd-terrain fine
+110, the client's 17, wire 11, gateway 16, disk cache 7; clippy clean. THE RE-SOLVE STARTED (`front_renders/advance_b377.sh`: the
+advance on all 10 cores, the far planets held, a headless keep-alive).
+B378 (2026-12-10, "Region first"): the planet's re-solve MEASURED ~two days (the first 20 min ~10 s a tile a thread, then 26–38 s at the
+mountains; 1 033 tiles in 30 min, then 120 in 10) — stopped; the advance's region run control built (`fine_source::advance_region`:
+`VD_ADVANCE_AT=x,y,z`, `VD_ADVANCE_RADIUS_KM`), the tiles within 600 km of the descent's stand first, then the descent filmed.
+THE DESCENT'S STAIR-STEPS CURED (2026-12-10, `client-v22-b382`): with the fold in (desc10: unchanged) the blocks' cause was sought by
+switches and paints on the moving descent (a still spawn hides them under the login's screen): the far pictures off — unchanged; the
+term's mean alone (`VD_CROWN_PATTERN=0`, no far tile read) — unchanged; the probe (each pixel's rung) — the whole 6.3 km view one rung
+(7); THE BENCH'S PAINT (`VD_DEBUG_CANOPY_TERM=1`, the CANOPY_DEBUG define painting the shade in `detail_shade`) of the crown kinds — THE
+STEPS ARE THE KIND CODE'S EDGES: `canopy_word` read the code at the NEAREST material texel (rung 7: ~500 m) while the cover and the
+share were filtered, so the term's look jumped along the texels' lines (B233). CURE: `canopy_kinds` reads the four texels (the fine
+word's four columns where written) the filter reads, each code's bilinear weight and own share; the term drawn for the heavier code
+and, where a second holds weight, for it too, mixed by the weights (`mix_canopy_light`; one evaluation off the edges; a shrub's code
+beside a tree's by the nearest alone). `stripes/b373/kindblend_pairs.jpg`: the staircase gone, the kinds' own outline soft. The fold
+(B377) stands for the coarse rungs (seen from ~20 km: half the forest before).
+B373's LANDING NOT YET ROBUST (2026-12-10): of five descents with the eye-first fix (lfx_after, desc9, desc10, landprobe on `b380`–`b382`)
+four landed at 2.5–2.7 m over the drawn ground; desc11 (`b382`) did not — 8 s before touchdown the drawn ground under the eye rose ~19 m
+(alt 15.5 → −14.2 as the eye came down 11 m), the eye stood 14.2 m under it for the 40 s recorded while the loading ran on (pending
+3 869 → 2 034, built +2 000, no tile missing, no hold, no refusal; two ordinary band releases of ~80 pieces as the band shrank), so the
+turn never ran. Every descent lands with ~4 700 pieces pending; whether the eye's own column is built before the touchdown decides it. The
+eye-quarter guard sinks a cover over a low eye by its band sink only, less than the most a coarse surface can stand over the finest
+(16.7 m here). OPEN: the cause of the rise and why the eye's column waited 40 s (repeated landings with the probe, ~15 min each).
+B379 BUILT (2026-12-10, "Tabulate + ahead"; `client-v22-b383`, not yet filmed): (1) THE CASCADE KEYED BY ITS FROZEN SEASONS (the deep share
+reads the air only through which seasons freeze: `ecotone::frozen_key`, the same values) and THE LAW TABULATED — each node's
+`LawTable` over a plane holds Walter's split and Cai's limits at the law's own air (0.25 K) and water (5 % ln) buckets the cells reach,
+read in the law's own order and weights, at each cell's own topsoil bucket (never read between: MEASURED, the capacity read linearly
+between every 2nd–8th 2 mm bucket missed the crowns by 0.07–0.13 at single thin-soil cells of the steep tiles); the herbs' floor and the
+shrubs' woody share read at the cell after the blend, as the law reads them. `examples/canopy_table_bench.rs` on eight stored 16 m tiles
+(forest, shrub tundra, two savannas, three alpine 1.2–4 km relief, a mountain forest): EVERY PART AND EVERY SCALE EQUAL TO THE LAW AT
+EVERY CELL (0 difference: cells, 2 × 2 and 16 × 16 means); a plane 0.36–2.71 s (HEAD's cascade key) → 0.35–1.56 s (the frozen seasons'
+key) → 0.11–0.83 s (the table), the eight 10.1 → 2.7 s on one core. `VD_CANOPY_TABLE=0` the law at every cell. (2) THE PLANES BUILT AHEAD
+(`vd_client::canopy_ahead`): two builders (`VD_CANOPY_AHEAD_THREADS`, `VD_CANOPY_AHEAD=0` none) under the terrain builders (the solves'
+class, `thread_class`), each landed 16 m tile queued once (the lane states each realm's newest ground), the pieces' asks first, then the
+landed tile nearest the drawn eye; while they run a piece's build never makes nor waits for a plane — it reads the plane kept (an older
+one too) and, where none is made, the 128 m level's law at the place, names the planes it waits for (`MaterialMap::canopy_wait` →
+`ChunkGeometry::canopy_wait`), and the lane builds it again once they are made (`ecotone::planes_ready`; a plane made asks the walk again;
+the detail map kept is built again then). Never the login's screen, never an incomplete piece. Tests: ecotone 10, canopy_ahead 3, the
+lane's wait 1, chunks 65 of 66 (the sea sheet's Cox–Munk test fails, outside this change). OWED: the film of the same descent.
+B379 JUDGED ON THE DESCENT (2026-12-10, `client-v22-b383`, desc12 against desc11): a piece below 2 km 84–89 ms against 537–1 355 ms;
+pending 381 / 1 001 / 2 098 / 3 315 / 3 054 at 15 km / 6 km / 2 km / 300 m / 30 m against 553 / 1 858 / 3 117 / 4 608 / 4 789; the
+landing at 2.4 m, the turn ~70 s sooner (433 s against ~500 s). `stripes/b373/descent_planes_ahead_s.mp4`, `planes_ahead_pairs_l.jpg`:
+the 600 m patches gone; at 2 km coarse pieces still stand (~3 000 pending at the touchdown: the five builders' throughput, the next
+levers the speed-aware asking — B86 item 4 — and the builders' share); at 150 m fewer pale rock patches than desc11 (pieces read before
+their planes land take the 128 m reading, then are built again — to be checked settled).
+B380 SPEED-AWARE LOADING JUDGED (2026-12-10): built (`client-v22-b384`: `vd_client::speed_lead`, the eye ahead E′ = the drawn eye + its
+heading × its speed × the lane's measured land latency, bounded at the drawn ground; `LadderView::wanted_ahead`; the passing pieces under a
+drawn cover left unasked, their pending builds withdrawn; the eye's own columns asked whatever). FIRST FLIGHT (desc13, the eye ahead's own
+pieces asked beside the eye now's): WORSE — pending 3 649 at 2 km against 2 098 (the latency, 26–50 s, carried E′ to the landing place).
+SECOND (`b384b`/`b384c`, `LadderView::ask_ahead` false by default — the eye ahead PRUNES ONLY; `VD_SPEED_AHEAD_ASK=1` the union): desc14
+pending 299/591/1 985/2 964/2 627/2 512 and desc15 299/718/1 282/3 716/3 166/3 183 at 15 km/6 km/2 km/600 m/300 m/30 m against desc12's
+381/1 001/2 098/3 248/3 315/3 054 (runs vary by ±25 %); THE GROUND WHOLE AFTER THE TOUCHDOWN in 25 s and 39 s against desc12's ~97 s;
+2 214–3 451 asks for passed places never built; the landings clean (2.5 m). The pilot's turn waits for no urgent piece and ≤ 32 jobs (the
+idle thinning, B127, keeps a few in flight once the ground is whole). `stripes/b373/descent_speed_aware.mp4`.

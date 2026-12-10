@@ -123,19 +123,45 @@ fn main() {
         .map(|i| BTreeSet::from([i, i + 1]))
         .unwrap_or_default();
     skip.extend(args.iter().position(|a| a == "--node-offsets-out"));
-    let named: Vec<u32> = args
+    skip.extend(args.iter().position(|a| a == "--where"));
+    let named: Vec<String> = args
         .iter()
         .enumerate()
         .skip(1)
         .filter(|(i, _)| !skip.contains(i))
-        .map(|(_, a)| a.parse().expect("a node"))
+        .map(|(_, a)| a.clone())
         .collect();
+    let body = vd_bins::home_body(UNIVERSE).expect("the home planet");
+    // (A stand by its node, or `at:x,y,z` — a body-frame point's node: the 2026-12-09 descent's glacier stand, B372.)
+    let node_lattice = body.macro_lattice().expect("a lattice");
     let stand_nodes: Vec<u32> = if named.is_empty() {
         STANDS.to_vec()
     } else {
         named
+            .iter()
+            .map(|a| match a.strip_prefix("at:") {
+                Some(xyz) => {
+                    let v: Vec<f64> = xyz
+                        .split(',')
+                        .map(|c| c.parse().expect("a coordinate"))
+                        .collect();
+                    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    let dir = [v[0] / n, v[1] / n, v[2] / n];
+                    let face = vd_seed::bend::face_of(dir);
+                    let (a, b) = vd_seed::bend::face_coords(face, dir);
+                    let edge = f64::from(node_lattice.edge);
+                    let cell = |t: f64| {
+                        (((vd_seed::bend::unbend(t) + 1.0) / 2.0 * edge).floor() as i32)
+                            .clamp(0, node_lattice.edge as i32 - 1)
+                    };
+                    let node = node_lattice.index(face, cell(a), cell(b));
+                    println!("at {xyz}: node {node}");
+                    node
+                }
+                None => a.parse().expect("a node"),
+            })
+            .collect()
     };
-    let body = vd_bins::home_body(UNIVERSE).expect("the home planet");
     let charter = vd_bins::home_body_charter(UNIVERSE).expect("its charter");
     let words = vd_bins::solve_words_of(&charter);
     let lattice = body.macro_lattice().expect("a lattice");
@@ -151,6 +177,23 @@ fn main() {
     )
     .expect("the stored rows agree with their head")
     .expect("an artifact is stored");
+    // (`--where`, 2026-12-09: each stand's eye 1 500 m over its node's ground, a body-frame point for a pose — the place the 16 m
+    // tiles round a stand are solved by a view's want; then nothing else.)
+    if args.iter().any(|a| a == "--where") {
+        for &node in &stand_nodes {
+            let g = lattice.direction(node).map(|w| w.raw() as f64);
+            let n = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+            let r =
+                body.ladder().radius_m() + f64::from(artifact.rows[node as usize].z_m) + 1_500.0;
+            println!(
+                "WHERE {node} {:.3},{:.3},{:.3}",
+                g[0] / n * r,
+                g[1] / n * r,
+                g[2] / n * r
+            );
+        }
+        return;
+    }
     let sub_words = SubstanceWords::of(&words);
     let climate = vd_bins::artifact_store::read_sea_wind(&store, artifact.digest())
         .and_then(|w| vd_terrain::substance::CoverClimate::new(&w, &sub_words, artifact.sea_m));
@@ -262,6 +305,27 @@ fn main() {
         }
         let mut z16 = vec![f64::NAN; w16 * w16];
         let mut cls16 = vec![0u8; w16 * w16];
+        // ★ B373's RATE LAW (the owner: "Erosion-rate law"): the node's rock lowering `U` (`substance::node`'s `rise_of`, the one rate
+        // every level and both hosts read), bilinear in `ln U` between the node centres at each 16 m cell; bare where it passes
+        // Oregon's P₀ (rock units: the soil law's own line, `D ≥ (ρr/ρs)·P₀`) — (L1) alone, (L2) save the hollows (the cell's
+        // `−∇²z < 0`: the soil gathers); the node's step today (Tennessee's P₀, `E/P₀ ≥ 2` or the threshold slope) beside them.
+        let mut cls_rate = vec![0u8; w16 * w16];
+        let (mut hill_rate, mut bare_l1, mut bare_l2, mut bare_node) =
+            (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let mut node_rates: Vec<(u32, f64, bool)> = Vec::new();
+        let u_at = |n: u32| -> (f64, bool) {
+            match vd_terrain::substance::node(&ctx, n, None) {
+                Some(vd_terrain::substance::Ground::Land(nd)) => (
+                    nd.u_m_yr.to_f64(),
+                    nd.shares[..vd_terrain::substance::ROCK_MATERIALS]
+                        .iter()
+                        .map(|&x| f64::from(x))
+                        .sum::<f64>()
+                        > 0.5 * f64::from(vd_terrain::substance::SHARE_ONE),
+                ),
+                _ => (f64::NAN, false),
+            }
+        };
         let mut rock_map = vec![f64::NAN; w128 * w128];
         // Areas in cells: the ground held, the river's share, the hillslope's, its bare part, that part past S_c; the marks.
         let (mut n16, mut river16, mut bare16, mut steep16) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
@@ -287,6 +351,22 @@ fn main() {
                 Some(vd_terrain::substance::Ground::Land(n)) => n.u_m_yr.to_f64(),
                 _ => 0.0,
             };
+            // (The rate law's four nodes round each cell: this node and its neighbours toward the cell; ln U bilinear.)
+            let (u0, node_bare) = u_at(node);
+            node_rates.push((node, u0, node_bare));
+            let lnu = |n: u32| -> f64 { u_at(n).0.max(1.0e-12).ln() };
+            let nb = |di: i32, dj: i32| -> f64 {
+                if on(i + di, j + dj, edge) {
+                    lnu(lattice.index(face, i + di, j + dj))
+                } else {
+                    u0.max(1.0e-12).ln()
+                }
+            };
+            let ln_grid = [
+                [nb(-1, -1), nb(0, -1), nb(1, -1)],
+                [nb(-1, 0), u0.max(1.0e-12).ln(), nb(1, 0)],
+                [nb(-1, 1), nb(0, 1), nb(1, 1)],
+            ];
             for y in 0..side2 {
                 for x in 0..side2 {
                     let k = y * side2 + x;
@@ -298,6 +378,39 @@ fn main() {
                         .map_or(f64::NAN, |q| f64::from(q) / 4.0);
                     if let Some(mk) = l2.wet0(face, gx, gy).filter(|&v| v > 0) {
                         marks.push(mk);
+                    }
+                    if let Some(g) = plane[k] {
+                        let fx = (x as f64 + 0.5) / side2 as f64 - 0.5;
+                        let fy = (y as f64 + 0.5) / side2 as f64 - 0.5;
+                        let (sx, sy) = (if fx < 0.0 { 0 } else { 2 }, if fy < 0.0 { 0 } else { 2 });
+                        let (wx, wy) = (fx.abs(), fy.abs());
+                        let l = (1.0 - wx) * (1.0 - wy) * ln_grid[1][1]
+                            + wx * (1.0 - wy) * ln_grid[1][sx]
+                            + (1.0 - wx) * wy * ln_grid[sy][1]
+                            + wx * wy * ln_grid[sy][sx];
+                        let e = l.exp();
+                        let hill = 1.0 - f64::from(g.river) / f64::from(RIVER_WHOLE);
+                        hill_rate += hill;
+                        let past = e >= SOIL_P0_M_YR;
+                        let hollow = g.soil.is_some_and(|c| (c.k_p + c.k_c).to_f64() < 0.0);
+                        if past {
+                            bare_l1 += hill;
+                        }
+                        if past && !hollow {
+                            bare_l2 += hill;
+                        }
+                        if node_bare {
+                            bare_node += hill;
+                        }
+                        cls_rate[m] = if g.river >= RIVER_WHOLE / 2 {
+                            4
+                        } else if past && !hollow {
+                            1
+                        } else if past {
+                            2
+                        } else {
+                            3
+                        };
                     }
                     cls16[m] = match plane[k] {
                         None => 0,
@@ -443,6 +556,46 @@ fn main() {
         );
         println!("{line}");
         summaries.push(line);
+        let us: Vec<String> = node_rates
+            .iter()
+            .map(|(n, u, b)| format!("{n}:{:.0}{}", u * 1.0e6, if *b { "R" } else { "" }))
+            .collect();
+        // ★ B374 (the owner: "Production by climate"): each node's own P₀ by Norton, Molnar & Schlunegger 2014's eq. 7 re-referenced
+        // at the Oregon Coast Range (268 m/Myr at 1 700 mm/yr and 282.15 K; Ea 77 kJ/mol): P₀ = 268·(W/1700)·exp(−Ea/R·(1/T − 1/T₀)),
+        // W the node's rain; the node's E over it.
+        let clim: Vec<String> = node_rates
+            .iter()
+            .filter_map(|(n, u, _)| {
+                let row = artifact.rows.get(*n as usize)?;
+                let w = vd_terrain::substance::rain_mm_yr(*row).to_f64();
+                let t = vd_terrain::substance::temperature_k(*row).to_f64();
+                let p0 =
+                    268.0 * (w / 1700.0) * (-(77_000.0 / 8.314) * (1.0 / t - 1.0 / 282.15)).exp();
+                Some(format!(
+                    "{n}: T {:.1}°C W {:.0} mm P₀ {:.0} E/P₀ {:.2}",
+                    t - 273.15,
+                    w,
+                    p0,
+                    u * 1.0e6 / p0.max(1.0e-9)
+                ))
+            })
+            .collect();
+        println!("  B374 CLIMATE P₀ stand {stand_node}: {}", clim.join(" | "));
+        println!(
+            "  B373 RATE LAW stand {stand_node}: hillslope bare — L1 (U past Oregon's P₀ {:.0} m/Myr) {:.1} %, L2 (save the hollows) \
+             {:.1} %, the node's step today {:.1} %; nodes' U (m/Myr, R = the node's step bare): {}",
+            SOIL_P0_M_YR * 1.0e6,
+            100.0 * bare_l1 / hill_rate.max(1.0),
+            100.0 * bare_l2 / hill_rate.max(1.0),
+            100.0 * bare_node / hill_rate.max(1.0),
+            us.join(" ")
+        );
+        write_soil16(
+            &format!("{out}/rate16_{stand_node}.png"),
+            w16,
+            &z16,
+            &cls_rate,
+        );
         write_soil16(&format!("{out}/soil16_{stand_node}.png"), w16, &z16, &cls16);
         write_grey(&format!("{out}/rock128_{stand_node}.png"), w128, &rock_map);
         stands.push(Stand {

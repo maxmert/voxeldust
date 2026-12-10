@@ -50,7 +50,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use vd_core::pose::RealmId;
+use vd_terrain::fine::tile::{RUNON_FOLD_LO, carries_runon_fold, owes_runon_fold};
 use vd_wire::channels::BulkMsg;
+
+/// The 128 m level's number in a fine tile's name (`BulkMsg::FineTilePart::level`): the level whose records carry the run-on fold.
+const L1_LEVEL: u8 = 1;
 
 /// ★ THE STATED DEFAULT BOUND, in mebibytes (ruling B86 item 7: "its default asked at the build" — the owner's word owed):
 /// two gibibytes, about twenty logins' worth of the walker's stand (~100 MB of tiles each).
@@ -213,7 +217,14 @@ impl DiskCache {
                     *held = (*held).min(first);
                     if let Some((_, dir)) = self.heads.get(&realm).cloned() {
                         let name = record_name(tile, first);
-                        if self.keep(&dir, &name, &record) {
+                        // ★ A 128 m RECORD OF THE RUN-ON FORM TAKES THE PLACE OF AN OLDER ONE (ruling B377 §4): written again,
+                        // so a far level the disk kept without its fold does not stand beside the wire's new one.
+                        let kept = if (tile.0 == L1_LEVEL) & carries_runon_fold(&record) {
+                            self.keep_again(&dir, &name, &record)
+                        } else {
+                            self.keep(&dir, &name, &record)
+                        };
+                        if kept {
                             self.records
                                 .entry(realm)
                                 .or_default()
@@ -390,6 +401,13 @@ impl DiskCache {
             let Ok(record) = std::fs::read(dir.join(record_name(tile, first))) else {
                 break;
             };
+            // ★ A 128 m RECORD OWING THE RUN-ON FOLD IS NOT FINAL (ruling B377 §4): the tile's far records are forgotten and the
+            // tile is the wire's for this run — every level of it, the run-on form's far copies and the near levels they join.
+            if (tile.0 == L1_LEVEL) & owes_runon_fold(&record) {
+                self.forget_far(realm, &dir, tile);
+                self.held.insert((realm, tile), 0);
+                break;
+            }
             bytes += record.len() as u64;
             self.counts.records_read += 1;
             self.counts.read_bytes += record.len() as u64;
@@ -446,6 +464,40 @@ impl DiskCache {
             .flatten()
             .collect();
         Some(record)
+    }
+
+    /// ★ A TILE'S FAR RECORDS FORGOTTEN (ruling B377 §4): each record from the run-on fold's first level up — its file removed,
+    /// its name and its first level let go, its bytes off the count.
+    fn forget_far(&mut self, realm: RealmId, dir: &Path, tile: FineTile) {
+        let far: Vec<u8> = self
+            .records
+            .get_mut(&realm)
+            .and_then(|r| r.get_mut(&tile))
+            .map(|firsts| {
+                let far = firsts.split_off(&(RUNON_FOLD_LO as u8));
+                far.into_iter().collect()
+            })
+            .unwrap_or_default();
+        for first in far {
+            let name = record_name(tile, first);
+            let path = dir.join(&name);
+            let len = std::fs::metadata(&path).map_or(0, |m| m.len());
+            if std::fs::remove_file(&path).is_ok() {
+                self.held_bytes = self.held_bytes.saturating_sub(len);
+            }
+            if let Some(known) = self.names.get_mut(dir) {
+                known.remove(&name);
+            }
+        }
+    }
+
+    /// [`DiskCache::keep`], writing the file again where the directory holds one of its name (ruling B377 §4).
+    fn keep_again(&mut self, dir: &Path, name: &str, bytes: &[u8]) -> bool {
+        self.names
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| names_in(dir))
+            .remove(name);
+        self.keep(dir, name, bytes)
     }
 
     /// A file kept under `dir` once: written whole under a temporary name and renamed; nothing past the bound. Whether
@@ -723,14 +775,14 @@ mod tests {
         assert!(cache.pass(&pyramid).is_empty(), "no head yet: not kept");
         assert!(cache.pass(&head(R, [1, 2])).is_empty(), "nothing kept yet");
         assert!(cache.pass(&pyramid).is_empty());
-        assert!(cache.pass(&fine(R, 3, 0, 2, vec![4, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 3, 0, 2, vec![8, 4, 2, 9])).is_empty());
         assert!(cache.pass(&fine(R, 3, 1, 2, vec![7, 7])).is_empty());
         assert!(
             cache
-                .pass(&fine(R, 3, 0, 1, vec![4, 0, 4, 9, 1]))
+                .pass(&fine(R, 3, 0, 1, vec![8, 0, 4, 9, 1]))
                 .is_empty()
         );
-        assert!(cache.pass(&fine(R, 4, 0, 1, vec![4, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 4, 0, 1, vec![8, 4, 2, 9])).is_empty());
         assert!(cache.pass(&[0xFF, 0xFF]).is_empty());
         assert!(cache.pass(&pyramid).is_empty(), "kept once");
         let counts = cache.counts();
@@ -804,7 +856,7 @@ mod tests {
         assert!(cache.pass(&head(R, [1, 2])).is_empty(), "read once a run");
         assert!(cache.holds(R, [1, 2]));
         // Tile 4 comes from the wire first: its coarse record is carried, the disk has nothing finer.
-        assert!(cache.pass(&fine(R, 4, 0, 1, vec![4, 4, 2, 9])).is_empty());
+        assert!(cache.pass(&fine(R, 4, 0, 1, vec![8, 4, 2, 9])).is_empty());
         cache.plan(R, vec![(tile(4), 0), (tile(3), 2), (tile(9), 0)]);
         assert_eq!(
             cache.planned_len(),
@@ -815,8 +867,8 @@ mod tests {
         assert_eq!(
             back,
             vec![
-                fine(R, 3, 0, 1, vec![4, 4, 2, 9, 7, 7]),
-                fine(R, 3, 0, 1, vec![4, 0, 4, 9, 1])
+                fine(R, 3, 0, 1, vec![8, 4, 2, 9, 7, 7]),
+                fine(R, 3, 0, 1, vec![8, 0, 4, 9, 1])
             ]
         );
         assert_eq!(cache.counts().records_read, 2);
@@ -839,11 +891,11 @@ mod tests {
         let _ = first_run(&root);
         let mut cache = DiskCache::open(&root, 64).expect("a cache");
         let _ = cache.pass(&head(R, [1, 2]));
-        assert!(cache.pass(&fine(R, 3, 0, 3, vec![4, 0])).is_empty());
+        assert!(cache.pass(&fine(R, 3, 0, 3, vec![8, 0])).is_empty());
         cache.plan(R, vec![(tile(3), 0), (tile(4), 4)]);
         assert_eq!(
             cache.read_planned(READ_BYTES_A_STEP),
-            vec![fine(R, 4, 0, 1, vec![4, 4, 2, 9])]
+            vec![fine(R, 4, 0, 1, vec![8, 4, 2, 9])]
         );
         assert_eq!(cache.counts().held_back, 1);
         assert_eq!(cache.planned_len(), 1, "tile 3 waits");
@@ -858,6 +910,75 @@ mod tests {
         assert_eq!(cache.read_planned(1).len(), 1);
         assert_eq!(cache.read_planned(1).len(), 1);
         assert!(cache.read_planned(1).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ★ A FAR RECORD OWING THE RUN-ON FOLD IS ASKED OF THE WIRE AGAIN (ruling B377 §4): a 128 m far record of an older form the disk
+    /// kept is not read back — the tile's far records forgotten, their files gone, every level of the tile the wire's for the run,
+    /// its near record kept — while a 16 m record of the older form comes back; the wire's run-on record then takes the place of an
+    /// older one of its name, and the next run reads the tile back whole.
+    #[test]
+    fn an_older_far_record_is_asked_of_the_wire_again() {
+        let root = temp_root("runon");
+        let finer = |tx: u32, bytes: Vec<u8>| {
+            postcard::to_allocvec(&BulkMsg::FineTilePart {
+                realm: R,
+                level: 2,
+                face: 2,
+                tx,
+                ty: 5,
+                part: 0,
+                parts: 1,
+                bytes,
+            })
+            .expect("encode")
+        };
+        let mut cache = DiskCache::open(&root, 64).expect("a cache");
+        let _ = cache.pass(&head(R, [5, 6]));
+        // Tile 1: older far records (levels 4–5 and 2–3, the river form) and an older near one (level 1); a 16 m tile's older one.
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 4, 2, 9]));
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 2, 2, 9, 5]));
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![6, 1, 1, 9, 3]));
+        let _ = cache.pass(&finer(1, vec![6, 0, 3, 9]));
+        // The wire brings a run-on far record of a name the disk holds: written again.
+        let _ = cache.pass(&fine(R, 2, 0, 1, vec![6, 4, 2, 9]));
+        let _ = cache.pass(&fine(R, 2, 0, 1, vec![8, 4, 2, 9, 1]));
+        drop(cache);
+        let dir = root.join(dir_name([5, 6]));
+        let mut cache = DiskCache::open(&root, 64).expect("a cache");
+        let _ = cache.pass(&head(R, [5, 6]));
+        cache.plan(R, vec![(tile(1), 1), ((2, 2, 1, 5), 0), (tile(2), 4)]);
+        assert_eq!(
+            cache.read_planned(READ_BYTES_A_STEP),
+            vec![
+                finer(1, vec![6, 0, 3, 9]),
+                fine(R, 2, 0, 1, vec![8, 4, 2, 9, 1])
+            ]
+        );
+        assert!(!dir.join(record_name(tile(1), 4)).exists(), "forgotten");
+        assert!(!dir.join(record_name(tile(1), 2)).exists(), "forgotten");
+        assert!(
+            dir.join(record_name(tile(1), 1)).exists(),
+            "the near record stays"
+        );
+        // The tile is the wire's for the run: its near record is not read back.
+        cache.plan(R, vec![(tile(1), 0)]);
+        assert_eq!(cache.planned_len(), 0);
+        // The wire's run-on far records are kept; the next run reads the tile back, the coarsest first.
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![8, 4, 2, 9]));
+        let _ = cache.pass(&fine(R, 1, 0, 1, vec![8, 2, 2, 9, 5]));
+        drop(cache);
+        let mut cache = DiskCache::open(&root, 64).expect("a cache");
+        let _ = cache.pass(&head(R, [5, 6]));
+        cache.plan(R, vec![(tile(1), 1)]);
+        assert_eq!(
+            cache.read_planned(READ_BYTES_A_STEP),
+            vec![
+                fine(R, 1, 0, 1, vec![8, 4, 2, 9]),
+                fine(R, 1, 0, 1, vec![8, 2, 2, 9, 5]),
+                fine(R, 1, 0, 1, vec![6, 1, 1, 9, 3])
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

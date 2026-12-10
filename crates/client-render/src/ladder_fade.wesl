@@ -96,16 +96,11 @@ struct LadderFade {
     grass: array<vec4<f32>, GRASS_VEC4S>,
 }
 
-// The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`).
-const CROWN_VEC4S: u32 = 161u;
-// ★ Where the shrubs' fold begins in the crowns' table (`try_trees::SHRUB_FOLD_BASE`).
-const SHRUB_FOLD_BASE: u32 = 141u;
-// ★ Where the trees' fold begins in the crowns' table (`try_trees::TREE_FOLD_BASE`, B363).
-const TREE_FOLD_BASE: u32 = 151u;
+// The crowns' table's `vec4`s (`try_trees::CROWN_VEC4S`) and its kinds (`try_trees::CROWN_KINDS`' count).
+const CROWN_VEC4S: u32 = 141u;
+const CROWN_KINDS: u32 = 7u;
 // The grass term's table's `vec4`s (`try_grass::GRASS_VEC4S`).
-const GRASS_VEC4S: u32 = 152u;
-// Where the fold measured in the game begins in the table (`try_grass::FOLD_BASE`).
-const GRASS_FOLD_BASE: u32 = 142u;
+const GRASS_VEC4S: u32 = 142u;
 
 // The air's words (`vd_client::sky::HAZE_VEC4S`) and the steps the haze is integrated in (`vd_client::sky::HAZE_STEPS`).
 const HAZE_VEC4S: u32 = 7u;
@@ -1171,23 +1166,57 @@ fn crown_direct(kind: u32, gv: vec2<f32>, gs: vec2<f32>, w0: f32) -> f32 {
     return e;
 }
 
+// The crowns' table's kind of a canopy code (one more than the code; ★ B370: both shrub codes, low and tall, the shrub kind).
+fn coded_kind(code: f32) -> u32 {
+    return min(1u + u32(code + 0.5), CROWN_KINDS - 1u);
+}
+
+// ★ THE CROWNS' TWO KINDS (2026-12-08, `vd_client::ecotone::StandPair::code`; the descent film's straight edges — the texel named
+// its first node's kind and the term stepped along the node lattice): the canopy word's code holds the heavier kind's code in
+// its low three bits and the second's in the next three (nought: one kind alone), and its broad channel the heavier's share of
+// the two where a second is named — the term blends their looks as the trees mix over the nodes' spacing (B233).
+fn code_a(code: f32) -> f32 {
+    return f32(u32(code + 0.5) & 7u);
+}
+fn code_b(code: f32) -> f32 {
+    return f32((u32(code + 0.5) >> 3u) & 7u);
+}
+
 // ★ THE TERM'S CROWNS BY THEIR SPECIES (the canopy word's group code: one more than the group; nought, the broad-leaf and
 // needle-leaf mix by the broad share): the table's look, sky and direct light at a view (and sun) grid point.
 fn term_look(cw: vec3<f32>, g: vec2<f32>) -> vec4<f32> {
-    if cw.z >= 0.5 {
-        return crown_look(1u + u32(cw.z + 0.5), g);
+    let a = code_a(cw.z);
+    if a >= 0.5 {
+        let la = crown_look(coded_kind(a), g);
+        let b = code_b(cw.z);
+        if b < 0.5 {
+            return la;
+        }
+        return mix(crown_look(coded_kind(b), g), la, clamp(cw.y, 0.0, 1.0));
     }
     return mix(crown_look(1u, g), crown_look(0u, g), clamp(cw.y, 0.0, 1.0));
 }
 fn term_sky(cw: vec3<f32>, g: vec2<f32>) -> f32 {
-    if cw.z >= 0.5 {
-        return crown_sky(1u + u32(cw.z + 0.5), g);
+    let a = code_a(cw.z);
+    if a >= 0.5 {
+        let la = crown_sky(coded_kind(a), g);
+        let b = code_b(cw.z);
+        if b < 0.5 {
+            return la;
+        }
+        return mix(crown_sky(coded_kind(b), g), la, clamp(cw.y, 0.0, 1.0));
     }
     return mix(crown_sky(1u, g), crown_sky(0u, g), clamp(cw.y, 0.0, 1.0));
 }
 fn term_direct(cw: vec3<f32>, gv: vec2<f32>, gs: vec2<f32>, w0: f32) -> f32 {
-    if cw.z >= 0.5 {
-        return crown_direct(1u + u32(cw.z + 0.5), gv, gs, w0);
+    let a = code_a(cw.z);
+    if a >= 0.5 {
+        let la = crown_direct(coded_kind(a), gv, gs, w0);
+        let b = code_b(cw.z);
+        if b < 0.5 {
+            return la;
+        }
+        return mix(crown_direct(coded_kind(b), gv, gs, w0), la, clamp(cw.y, 0.0, 1.0));
     }
     return mix(crown_direct(1u, gv, gs, w0), crown_direct(0u, gv, gs, w0), clamp(cw.y, 0.0, 1.0));
 }
@@ -1239,6 +1268,41 @@ fn layer_joint(tv: f32, ts: f32, h: f32, delta: f32, x: f32) -> f32 {
     return exp(-(tv + ts) * x + shared_path);
 }
 
+// ★ THE LAW'S CROWN AGAINST THE PACK'S (B370, the owner: "Opacity by the law's shape"): the meshes draw the pack's crowns at the
+// law's height and crown width, so a crown stands `s = (d/h)_law / (d/h)_pack` wider for its height than the bake's (the table's
+// kind's mean, `try_trees::crown_words`, each view's fourth slot's w). The law's: a tree's crown over its height from its trunk
+// space (`1/(trunk + 1)`, the crown a sphere under its top); a shrub's LPJ-GUESS crown (1 m² low, 4 m² tall, the code) over its
+// height (the word's w). One for the broad-leaf and needle-leaf mix (no species) and where the table holds no shape.
+const LOW_SHRUB_CROWN_M2: f32 = 1.0;
+const TALL_SHRUB_CROWN_M2: f32 = 4.0;
+fn law_stretch(cw: vec3<f32>, w: f32) -> f32 {
+    let a = code_a(cw.z);
+    if a < 0.5 {
+        return 1.0;
+    }
+    let pack = crown_slot(coded_kind(a), 0u, 3u).w;
+    if pack <= 0.0 {
+        return 1.0;
+    }
+    var law = 1.0 / (max(w, 0.0) + 1.0);
+    if a > 4.5 {
+        let area = select(LOW_SHRUB_CROWN_M2, TALL_SHRUB_CROWN_M2, a > 5.5);
+        law = 2.0 * sqrt(area / 3.14159265) / max(w, 0.05);
+    }
+    return law / pack;
+}
+
+// ★ THE CROWNS' OPACITY AT A ZENITH BY THE LAW'S SHAPE (B370): a crown stretched `s` across its height seen at zenith `θ` is the
+// bake's crown seen at `θ′`, `tan θ′ = tan θ / s` (the affine map takes the one to the other; the count of crowns a ray meets is
+// kept), so its opacity per the cover's depth is `k(θ′)·cos θ / cos θ′` — the bake's own at the top view and wherever `s` is one;
+// flat crowns (the shrubs' 0.7 × 2.26 m) neither shade their floor along a low star nor close a grazing view as the pack's do.
+fn law_k(cw: vec3<f32>, w: f32, deg: f32) -> f32 {
+    let s = law_stretch(cw, w);
+    let t = radians(clamp(deg, 0.0, 89.0));
+    let tp = atan(tan(t) / max(s, 1.0e-3));
+    return term_look(cw, crown_grid(degrees(tp))).w * cos(t) / max(cos(tp), 1.0e-3);
+}
+
 // ★ THE CROWNS' OPACITY BY THE LEAF-AREA LAW (the owner, 2026-11-27, `try_trees::law_opacity`): the stand's leaf area
 // `−ln(1 − c)/k` (Cai et al.'s green share, Beer's k 0.5) held in its crowns gives a crown's opacity from above
 // `1 − (1 − c)^{1/c}`; the drawing reaches it within its foliage — at least the bake's own (never thinned), at most the foliage
@@ -1254,12 +1318,12 @@ fn crown_opacity_scale(cw: vec3<f32>, c_full: f32) -> f32 {
 // cosine `mu_v`: the joint gap of the view and the diffuse light (its mean zenith 57.3°, a quarter turn off the view's
 // azimuth) over the view's own gap — the canopy term's ground, the pattern's floor and the meshes' floor alike (a floor seen
 // through a hole in a canopy sees only that hole's cone of sky).
-fn seen_floor_sky(cw: vec3<f32>, c_full: f32, mu_v: f32, trunk: f32) -> f32 {
+fn seen_floor_sky(cw: vec3<f32>, c_full: f32, mu_v: f32, trunk: f32, law_w: f32) -> f32 {
     let gap = 1.0 - clamp(cw.x, 0.0, 0.999);
     let depth = -log(gap);
     let ks = crown_opacity_scale(cw, c_full);
-    let tv = depth * term_look(cw, crown_grid(degrees(acos(mu_v)))).w * ks / mu_v;
-    let td = depth * term_look(cw, crown_grid(57.3)).w * ks / 0.540;
+    let tv = depth * law_k(cw, law_w, degrees(acos(mu_v))) * ks / mu_v;
+    let td = depth * law_k(cw, law_w, 57.3) * ks / 0.540;
     let tan_v = sqrt(max(1.0 - mu_v * mu_v, 0.0)) / mu_v;
     let joint = layer_floor(tv, td, sqrt(tv * td), sqrt(tan_v * tan_v + 2.43), trunk);
     return clamp(joint / max(exp(-tv), 1.0e-4), 0.0, 1.0);
@@ -1320,7 +1384,7 @@ fn as_gbuffer(albedo_mix: vec3<f32>, direct: vec3<f32>, ambient: vec3<f32>, n0: 
 // occlusion `occ`, direct share `lit` and normal `normal`; `up` the body's radial, `to_eye` the way to the eye, `star` the
 // band table's star row (its fourth word one where a star shines).
 fn canopy_term(cw: vec3<f32>, c_full: f32, ground: vec3<f32>, occ: f32, lit: f32, normal: vec3<f32>, up: vec3<f32>,
-               to_eye: vec3<f32>, star: vec4<f32>, trunk: f32) -> CanopyTerm {
+               to_eye: vec3<f32>, star: vec4<f32>, trunk: f32, law_w: f32) -> CanopyTerm {
     let gap = 1.0 - clamp(cw.x, 0.0, 0.999);
     let b = clamp(cw.y, 0.0, 1.0);
     let mu_v = clamp(dot(up, to_eye), 0.02, 1.0);
@@ -1339,15 +1403,24 @@ fn canopy_term(cw: vec3<f32>, c_full: f32, ground: vec3<f32>, occ: f32, lit: f32
     // (The crowns' opacity the drawing holds: the leaf-area law's within its foliage, `crown_opacity_scale`.)
     let ks = crown_opacity_scale(cw, c_full);
     var look = term_look(cw, gv);
-    look.w = look.w * ks;
-    let p_v = pow(gap, look.w / mu_vl);
+    // ★ (B370: the opacity by the law's own crown at the view's zenith.)
+    look.w = law_k(cw, law_w, degrees(acos(mu_v))) * ks;
+    var p_v = pow(gap, look.w / mu_vl);
+    // (B369's bench, the shrubs' term against their meshes: 268435456 the term's floor alone — no crown seen —, 1073741824 its crowns
+    // alone — no floor seen.)
+    if (u32(fade.surface.z) & 268435456u) != 0u {
+        p_v = 1.0;
+    }
+    if (u32(fade.surface.z) & 1073741824u) != 0u {
+        p_v = 0.0;
+    }
     let sky = term_sky(cw, gv);
     // ★ THE SEEN FLOOR'S SKY (the descent, 2026-11-27: the floor under every canopy dimmed by the AVERAGE floor's sky gap read
     // black in the seen gaps — a floor the eye sees stands in a gap and sees more sky than the average): the layer's joint gap
     // of the view and the diffuse light (its mean zenith 57.3°, cos 0.540, a quarter turn from the view's azimuth, the turn's
     // mean), the seen floor's share of the pixel times its sky.
     let depth = -log(gap);
-    let k_d = term_look(cw, crown_grid(57.3)).w * ks;
+    let k_d = law_k(cw, law_w, 57.3) * ks;
     let tv = depth * look.w / mu_vl;
     let tan_v = sqrt(max(1.0 - mu_vl * mu_vl, 0.0)) / mu_vl;
     let floor_sky = layer_floor(tv, depth * k_d / 0.540, sqrt(tv * depth * k_d / 0.540), sqrt(tan_v * tan_v + 2.43), trunk);
@@ -1360,7 +1433,7 @@ fn canopy_term(cw: vec3<f32>, c_full: f32, ground: vec3<f32>, occ: f32, lit: f32
         let mu_sl = dot(layer_n, s);
         if mu_s > 0.02 && mu_sl > 0.02 {
             let gs = crown_grid(degrees(acos(mu_s)));
-            let k_s = term_look(cw, gs).w * ks;
+            let k_s = law_k(cw, law_w, degrees(acos(mu_s))) * ks;
             let parting = length((to_eye - up * mu_v) / mu_v - (s - up * mu_s) / mu_s);
             // (The seen crowns' lean toward the eye's side, its length the view's sine: straight down the seen points of a sphere
             // ring round its top, their mean lean nought — MEASURED 2026-11-28 from 15 km straight down: the side's unit vector
@@ -1612,6 +1685,19 @@ fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f
     return lit;
 }
 
+// ★ WHETHER THE NEAR TREES' TILE AT CHART CELLS `uv` IS BUILT (B372): its slot marked (one with its crowns' raster, two without —
+// `try_trees::crown_table_bytes`) — the tile whose trees draw the place within the crowns' pattern's reach (the meshes, the near
+// pictures and the pattern all come from it). The raster's readers take one alone.
+fn near_tile_built(uv: vec2<f32>) -> bool {
+    let t = floor(uv / CROWN_TILE);
+    let ti = crown_table.origin.y + i32(t.x);
+    let tj = crown_table.origin.z + i32(t.y);
+    let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
+                   + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
+    let sl = crown_table.slots[slot];
+    return crown_table.origin.w == 1 && sl.w >= 1 && sl.x == ti && sl.y == tj && sl.z == crown_table.origin.x;
+}
+
 // Whether a raster cell at chart cells `uv` holds a crown, by its nearest texel (or a neighbour's filtered edge: one read).
 fn crown_cell_held(uv: vec2<f32>) -> bool {
     let t = floor(uv / CROWN_TILE);
@@ -1803,6 +1889,99 @@ fn canopy_word(corner: vec2<f32>, place: vec2<f32>, page: u32) -> vec4<f32> {
     let fg = textureLoad(material_g, ft, i32(page), 0);
     let kind = select(code, f32(u32(round(fg.b * 255.0)) & (FINE_LINE_FLAG - 1u)), fg.a > 0.5);
     return vec4<f32>(mix(f.r, fp.x, fp.z), f.g, kind, f.a * TRUNK_SPACE_MAX);
+}
+
+// ★ THE CROWNS' KINDS ROUND A PIXEL (2026-12-10, ruling B233; B377's stair-steps — MEASURED by the bench's paint on the descent: the
+// term's look stepped along the rung-7 material texels' lines, ~500 m, where the kind code read at the NEAREST texel changed while the
+// cover and the share were filtered): the codes of the four texels the filter reads (the fine word's four columns where it is
+// written), each with its bilinear weight and its own share. `a` the code holding the most weight and its share `ya`; `b` the next
+// code's, its share `yb` and its weight `wb` over the two (nought where one code holds them all, or the other is a shrub's).
+struct CanopyKinds {
+    a: f32,
+    ya: f32,
+    b: f32,
+    yb: f32,
+    wb: f32,
+}
+fn canopy_kinds(corner: vec2<f32>, place: vec2<f32>, page: u32, word: vec4<f32>) -> CanopyKinds {
+    var codes = array<f32, 4>(word.z, word.z, word.z, word.z);
+    var ys = array<f32, 4>(word.y, word.y, word.y, word.y);
+    var ws = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    let ft = vec2<i32>(corner * FINE_PLANTS_TEXELS + clamp(floor(place + 1.5), vec2<f32>(0.0),
+                                                           vec2<f32>(FINE_PLANTS_TEXELS - 1.0)));
+    if textureLoad(material_g, ft, i32(page), 0).a > 0.5 {
+        // The fine word's columns (centres at `i + ½` of `place + 1`): their kinds, the material texels' share.
+        let q = place + 1.0;
+        let i0 = floor(q);
+        let f = q - i0;
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let o = vec2<f32>(f32(k & 1u), f32(k >> 1u));
+            let c = vec2<i32>(corner * FINE_PLANTS_TEXELS + clamp(i0 + o, vec2<f32>(0.0), vec2<f32>(FINE_PLANTS_TEXELS - 1.0)));
+            let g = textureLoad(material_g, c, i32(page), 0);
+            if g.a > 0.5 {
+                codes[k] = f32(u32(round(g.b * 255.0)) & (FINE_LINE_FLAG - 1u));
+                let w = mix(1.0 - f, f, o);
+                ws[k] = w.x * w.y;
+            }
+        }
+    } else {
+        // The material texels (centres at `i + ½` of `s`): each written texel's code and share.
+        let s = (place + 0.5) / MATERIAL_STEP + 1.0 - 0.5;
+        let i0 = floor(s);
+        let f = s - i0;
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let o = vec2<f32>(f32(k & 1u), f32(k >> 1u));
+            let t = vec2<i32>(corner * MATERIAL_TEXELS + clamp(i0 + o, vec2<f32>(0.0), vec2<f32>(MATERIAL_TEXELS - 1.0)));
+            if textureLoad(material_c, t, i32(page), 0).a > 0.5 {
+                let e = textureLoad(material_e, t, i32(page), 0);
+                codes[k] = round(e.b * 255.0);
+                ys[k] = e.g;
+                let w = mix(1.0 - f, f, o);
+                ws[k] = w.x * w.y;
+            }
+        }
+    }
+    // Each distinct code's weight and its weighted share; the two heaviest.
+    var best = CanopyKinds(word.z, word.y, word.z, word.y, 0.0);
+    var wa = 0.0;
+    var wbest = 0.0;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        var w = 0.0;
+        var y = 0.0;
+        for (var j = 0u; j < 4u; j = j + 1u) {
+            if codes[j] == codes[k] {
+                w = w + ws[j];
+                y = y + ws[j] * ys[j];
+            }
+        }
+        if w <= 0.0 {
+            continue;
+        }
+        y = y / w;
+        if w > wa {
+            if wa > 0.0 && codes[k] != best.a {
+                best.b = best.a;
+                best.yb = best.ya;
+                wbest = wa;
+            }
+            best.a = codes[k];
+            best.ya = y;
+            wa = w;
+        } else if codes[k] != best.a && w > wbest {
+            best.b = codes[k];
+            best.yb = y;
+            wbest = w;
+        }
+    }
+    // (A shrub's code beside a tree's draws by the nearest alone: their bands differ — `SHRUB_HANDOVER_FROM`.)
+    if wbest > 0.0 && (code_a(best.a) > 4.5) == (code_a(best.b) > 4.5) {
+        best.wb = wbest / (wa + wbest);
+    }
+    return best;
+}
+fn mix_canopy_light(x: CanopyLight, y: CanopyLight, w: f32) -> CanopyLight {
+    return CanopyLight(mix(x.paint, y.paint, w), mix(x.occlusion, y.occlusion, w), mix(x.lit, y.lit, w),
+                       normalize(mix(x.normal, y.normal, w)), mix(x.ground_seen, y.ground_seen, w));
 }
 
 // ★ THE GRASS'S WORD at a fragment (the share of the cover, the open green), filtered; nought where the slot holds no words.
@@ -4005,22 +4184,9 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                 let ambient = (base * (1.0 - a_px) + a_px * (blades * look.sky + base * look.soil_sky)) * shade.occlusion;
                 let sun_up = star_row.w > 0.5 && (mu_s > 0.02 || dot(shade.normal, s) > 0.0);
                 let cl = as_gbuffer(albedo_mix, direct, ambient, shade.normal, radial, s, sun_up, 1.0);
-                // ★ THE FOLD MEASURED IN THE GAME (B314): the clumps' drawn colour over the term's at the view's zenith and the
-                // sun's side — the far grass the near clumps' own tone as the game draws them.
-                var w_behind = 0.5;
-                if star_row.w > 0.5 {
-                    let vh = to_eye - radial * mu_v;
-                    let sh = s - radial * dot(radial, s);
-                    if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
-                        w_behind = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
-                    }
-                }
-                let iv = u32(gv.x);
-                let f0 = mix(fade.grass[GRASS_FOLD_BASE + 5u + iv], fade.grass[GRASS_FOLD_BASE + iv], w_behind);
-                let f1 = mix(fade.grass[GRASS_FOLD_BASE + 5u + min(iv + 1u, 4u)],
-                             fade.grass[GRASS_FOLD_BASE + min(iv + 1u, 4u)], w_behind);
-                let fold = mix(f0.rgb, f1.rgb, gv.y);
-                shade.paint = cl.paint * fold;
+                // (B368: no fold measured in the game — the far grass is its bake's own light; B314's fold multiplied the whole pixel,
+                // its soil, rock and snow with it, by 0.3–2.0 with the view and the star's side.)
+                shade.paint = cl.paint;
                 // The blades are matte (as the crowns are): their seen share of the pixel takes the roughest surface — the
                 // ground's own sheen at a grazing view into the star stays only where its soil shows.
                 shade.rough = mix(shade.rough, 1.0, a_px * look.cover);
@@ -4037,7 +4203,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     var relief = FarRelief(false, 0.0, 1.0, 1.0);
     var relief_w = 0.0;
     @if(DETAIL_MAP)
-    if fade.crowns[0].z > 0.5 && fade.crowns[0].w > 1.5 && shade.canopy.z < 4.5
+    if fade.crowns[0].z > 0.5 && fade.crowns[0].w > 1.5 && code_a(shade.canopy.z) < 4.5
         && (u32(fade.surface.z) & 67108864u) != 0u {
         relief_w = smoothstep(OCT_RELIEF_FROM_M, OCT_RELIEF_TO_M, length(in.world_position.xyz));
         if relief_w > 0.0 {
@@ -4074,6 +4240,10 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     }
     @if(DETAIL_MAP)
     var far_sun_applied = false;
+    // (A bench's reading, `VD_DEBUG_CANOPY_TERM=1`, B377's stair-steps: the cover the canopy term draws, the texel's crowns word and
+    // the share the trees dropped — painted over the ground at the end.)
+    @if(CANOPY_DEBUG)
+    var canopy_dbg = vec3<f32>(0.0, 0.0, 0.0);
     // ★ THE FAR FOREST'S CANOPY TERM (T2c–T2d): past the band's start (the crowns' table's header x) the trees thin by their
     // own draws to nought at its end (y, the reach: `try_trees::keep_weight`, the same curve) and the ground draws the cover
     // the dropped ones leave, `1 − (1 − c)^{1 − w}` — whole past the reach (`VD_CANOPY_TERM=0`: the header's z nought, none).
@@ -4082,30 +4252,53 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // ★ THE SHRUBS' OWN BAND (B321): a shrub texel (the code past the trees' groups) carries its shrubs' height in the trunk
         // slot — their meshes thin over [`SHRUB_HANDOVER_FROM`, 1] of its three-pixel distance (`try_trees::shrub_keep`, the same
         // curve) and the term draws what they leave; no crowns' pattern and no far ring (their crowns are no pattern's).
-        let shrub = shade.canopy.z > 4.5;
+        let shrub = code_a(shade.canopy.z) > 4.5;
         let trunk = select(shade.canopy.w, 0.0, shrub);
         var dropped = smoothstep(fade.crowns[0].x, fade.crowns[0].y, length(in.world_position.xyz));
         // ★ (B363: with the far pictures, also the cover of the trees under their least pixels at this distance — no picture
         // draws them, so no ground between the pictures and the term stands bare.)
+        // ★ THE CANOPY STANDS IN UNTIL THE TREES COME (B372, the owner: "Canopy stands in"): within the crowns' pattern's reach a
+        // place's trees are its near tile's, within the pictures' reach past it its far tile's; where that tile is not built yet no
+        // tree draws the place, so the term draws its whole cover (the trees' own fold) until they come — never bare floor.
+        let d_eye = length(in.world_position.xyz);
+        let near_reach = crown_table.head.z;
+        let built_near = near_tile_built(crown_uv(in.world_position.xyz));
+        var far_held = false;
         if fade.crowns[0].w > 1.5 && !shrub {
             let rel0 = vec2<f32>(dot(crown_table.jac_u.xyz, in.world_position.xyz),
                                  dot(crown_table.jac_v.xyz, in.world_position.xyz));
             let foot0 = max(length(dp), length(dq)) * length(crown_table.jac_u.xyz);
-            let fd = far_dropped_at(crown_table.head.xy + rel0, foot0, length(in.world_position.xyz));
+            let fd = far_dropped_at(crown_table.head.xy + rel0, foot0, d_eye);
             dropped = max(dropped, fd);
+            far_held = fd > -0.5;
+            // (Past the near tiles' reach, within the pictures' own, a far tile not yet held draws no picture there.)
+            if !far_held && d_eye >= near_reach && d_eye < fade.crowns[0].y {
+                dropped = 1.0;
+            }
+        }
+        // (Within the near tiles' reach a place whose near tile is not built is drawn by its far tile's pictures only past the
+        // near ring's band's start — `try_trees`: a far tile's trees where no near tile is, past the band — and by nothing nearer.)
+        if d_eye < near_reach && !built_near && !(far_held && d_eye >= OCT_NEAR_FROM_M) {
+            dropped = 1.0;
         }
         if shrub {
             let d1 = SHRUB_PX_PER_H_OVER_D * shade.canopy.w / SHRUB_LAST_PX;
             dropped = smoothstep(SHRUB_HANDOVER_FROM * d1, d1, length(in.world_position.xyz));
+            // (B372: the shrubs are their near tile's too — the term whole where it is not built yet.)
+            if d_eye < near_reach && !built_near {
+                dropped = 1.0;
+            }
             // (The bench's `VD_SHRUB_TERM_ONLY=1`, the head's z two: the term whole at every distance.)
             if fade.crowns[0].z > 1.5 {
                 dropped = 1.0;
             }
         }
+        @if(CANOPY_DEBUG)
+        canopy_dbg = vec3<f32>(code_a(shade.canopy.z) / 4.0, code_b(shade.canopy.z) / 4.0, clamp(shade.canopy.y, 0.0, 1.0));
         // (The meshes' floor seen between them takes the seen floor's sky too: the handover's two sides agree.)
         if dropped <= 0.0 {
             let mu_e = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
-            shade.occlusion = shade.occlusion * seen_floor_sky(shade.canopy.xyz, shade.canopy.x, mu_e, trunk);
+            shade.occlusion = shade.occlusion * seen_floor_sky(shade.canopy.xyz, shade.canopy.x, mu_e, trunk, shade.canopy.w);
         }
         if dropped > 0.0 {
             let star_row = table.rows[2u * table.clock.w + 2u];
@@ -4130,36 +4323,30 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             // ★ (The relief's crown or ground in place of the texel's flat cover.)
             c_here = mix(c_here, relief.cover, relief_w);
             let cover = 1.0 - pow(1.0 - clamp(c_here, 0.0, 0.999), dropped);
-            let term = canopy_term(vec3<f32>(cover, shade.canopy.y, shade.canopy.z), shade.canopy.x, shade.paint,
-                                   shade.occlusion, shade.lit * mix(1.0, far_sun, 1.0 - dropped), shade.normal, radial,
+            // ★ THE KINDS BLENDED ACROSS THEIR TEXELS (B233; `canopy_kinds`): the term for the heavier code, and where a second
+            // holds part of the texels' weight, for it too — the two mixed by their weights (one evaluation off the kinds' edges).
+            let kinds = canopy_kinds(corner, place.xy, page, shade.canopy);
+            let lit_term = shade.lit * mix(1.0, far_sun, 1.0 - dropped);
+            var term = canopy_term(vec3<f32>(cover, kinds.ya, kinds.a), shade.canopy.x, shade.paint,
+                                   shade.occlusion, lit_term, shade.normal, radial,
                                    normalize(-in.world_position.xyz),
-                                   star_row, trunk);
+                                   star_row, trunk, shade.canopy.w);
+            if kinds.wb > 0.001 {
+                let other = canopy_term(vec3<f32>(cover, kinds.yb, kinds.b), shade.canopy.x, shade.paint,
+                                        shade.occlusion, lit_term, shade.normal, radial,
+                                        normalize(-in.world_position.xyz),
+                                        star_row, trunk, shade.canopy.w);
+                term = CanopyTerm(mix_canopy_light(term.all, other.all, kinds.wb),
+                                  mix_canopy_light(term.crowns, other.crowns, kinds.wb),
+                                  mix(term.seen_floor_sky, other.seen_floor_sky, kinds.wb));
+            }
             var t = term.all;
             // ★ (A crown the relief met: lit by its slope toward the star and by the star its neighbours let through.)
             if relief.hit {
                 t.lit = mix(t.lit, t.lit * relief.shape * relief.sun, relief_w);
             }
-            // ★ THE SHRUBS' FOLD MEASURED IN THE GAME (B322's next, as the grass's B314): the shrubs' meshes' drawn colour over
-            // the term's at the view's zenith and the sun's side — the far shrubs the near meshes' own tone as the game draws them.
-            // ★ AND THE TREES' (B363): the trees' pictures over the term alone, the same grid — the far forest the trees' own tone.
-            if star_row.w > 0.5 {
-                let fold_base = select(TREE_FOLD_BASE, SHRUB_FOLD_BASE, shrub);
-                let to_eye = normalize(-in.world_position.xyz);
-                let mu_e = clamp(dot(radial, to_eye), 0.02, 1.0);
-                let s = normalize(star_row.xyz);
-                var w_behind = 0.5;
-                let vh = to_eye - radial * mu_e;
-                let sh = s - radial * dot(radial, s);
-                if length(vh) > 1.0e-4 && length(sh) > 1.0e-4 {
-                    w_behind = 0.5 * (1.0 + dot(normalize(vh), normalize(sh)));
-                }
-                let gz = crown_grid(degrees(acos(mu_e)));
-                let iz = u32(gz.x);
-                let f0 = mix(fade.crowns[fold_base + 5u + iz], fade.crowns[fold_base + iz], w_behind);
-                let f1 = mix(fade.crowns[fold_base + 5u + min(iz + 1u, 4u)],
-                             fade.crowns[fold_base + min(iz + 1u, 4u)], w_behind);
-                t.paint = t.paint * mix(f0.rgb, f1.rgb, gz.y);
-            }
+            // (B368: no fold measured in the game — the far shrubs and trees are their crowns' bake's own light, the near meshes
+            // brought to it by their own shade, `tree_pass.wesl` `own_shade`.)
             // ★ THE LAW'S OWN CROWNS (T2f) inside the pattern's reach (the table's head z), fading to the mean over its
             // last 15 % and wherever a tile is not here yet (`VD_CROWN_PATTERN=0`: the mean alone).
             let d = length(in.world_position.xyz);
@@ -4178,7 +4365,8 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                 let climbed = cp.held;
                 let mu_v = clamp(dot(radial, normalize(-in.world_position.xyz)), 0.02, 1.0);
                 let gv = crown_grid(degrees(acos(mu_v)));
-                let k_v = term_look(shade.canopy.xyz, gv).w * crown_opacity_scale(shade.canopy.xyz, shade.canopy.x);
+                let k_v = law_k(shade.canopy.xyz, shade.canopy.w, degrees(acos(mu_v)))
+                    * crown_opacity_scale(shade.canopy.xyz, shade.canopy.x);
                 let clear = pow(1.0 - clamp(cover, 0.0, 0.999), k_v * (1.0 - climbed) / mu_v);
                 var front = cp.light;
                 front.paint = mix(term.crowns.paint, cp.light.paint, clear);
@@ -4229,6 +4417,13 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     if (u32(fade.surface.z) & 2048u) != 0u {
         shade.paint = mix(shade.paint, vec3<f32>(0.6, 0.1, 0.6), 0.35);
     }
+    // (B377's stair-steps: the bench's paint over the shade, lit whole.)
+    @if(CANOPY_DEBUG && DETAIL_MAP)
+    shade.paint = canopy_dbg;
+    @if(CANOPY_DEBUG && DETAIL_MAP)
+    shade.lit = 1.0;
+    @if(CANOPY_DEBUG && DETAIL_MAP)
+    shade.occlusion = 1.0;
     @if(DETAIL_MAP)
     return shade;
     @if(!DETAIL_MAP)

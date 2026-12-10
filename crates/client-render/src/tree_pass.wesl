@@ -51,9 +51,9 @@ struct Placement {
 // unshadowed light — its kind's Cycles E over its picture's mean `max(n·l, 0)` — `[side · 25 + view · 5 + star]` on the crowns'
 // table's zeniths (0, 30, 50, 65, 80), the star behind the eye then facing it; ones for the grass and the rocks.
 @group(3) @binding(4) var<uniform> own_table: array<vec4<f32>, 16>;
-// The own shade ramps in past the shadow maps' fine cascades (`try_trees::OWN_SHADE_FROM_M`, `OWN_SHADE_TO_M`; a test).
-const OWN_SHADE_FROM_M: f32 = 216.0;
-const OWN_SHADE_TO_M: f32 = 868.0;
+// ★ Where the table holds its ramp, metres (from, to; `try_trees::OWN_SHADE_RAMP`, `own_shade_ramp`; a test): the trees' past the
+// shadow maps' fine cascades, the shrubs' whole from the eye (B368), whole where `to ≤ from`.
+const OWN_SHADE_RAMP: u32 = 50u;
 
 // A zenith (degrees) on the crowns' table's grid: its lower index and the share toward the next.
 fn shade_grid(deg: f32) -> vec2<f32> {
@@ -87,15 +87,20 @@ fn own_side(side: u32, gv: vec2<f32>, gs: vec2<f32>) -> f32 {
 }
 
 // ★ A TREE'S OWN SHADE at its foot (the world's axes, the eye at the view's place) under its own up: by the view's and the star's
-// zeniths and the star's side, whole past `OWN_SHADE_TO_M`, one nearer than `OWN_SHADE_FROM_M` (the shadow maps resolve the
-// branches' own shade there) and where no star shines over its crown.
+// zeniths and the star's side, ramped in over its table's ramp (a tree's past the fine cascades, where the shadow maps no longer
+// resolve its branches' own shade; a shrub's whole), one where no star shines over its crown.
 fn own_shade(foot: vec3<f32>, up: vec3<f32>) -> f32 {
     if placement.sun.w < 0.5 {
         return 1.0;
     }
     let to_eye_v = view.world_position.xyz - foot;
     let d = length(to_eye_v);
-    let w = smoothstep(OWN_SHADE_FROM_M, OWN_SHADE_TO_M, d);
+    let from_m = own_word(OWN_SHADE_RAMP);
+    let to_m = own_word(OWN_SHADE_RAMP + 1u);
+    var w = 1.0;
+    if to_m > from_m {
+        w = smoothstep(from_m, to_m, d);
+    }
     let s = normalize(placement.sun.xyz);
     let mu_s = dot(up, s);
     if w <= 0.0 || mu_s <= 0.0 {
@@ -367,8 +372,8 @@ const GRASS_LAST_PX: f32 = 12.0;
 const GRASS_BAND_FROM: f32 = 0.5;
 const GRASS_LEVEL_PX: f32 = 12.0;
 // The broad leaf's transmittance over its reflectance by band (`vd_client::substance::LEAF_TRANSMITTANCE`'s first row; a test
-// holds them equal): the grass blades' light through them (B313).
-const GRASS_LEAF_TRANSMITTANCE: vec3<f32> = vec3<f32>(1.10, 1.09, 0.0);
+// holds them equal): the grass blades' light through them (B313) and ★ the grey willows' leaves' (B368, `PASSES_LIGHT`).
+const LEAF_TRANSMITTANCE: vec3<f32> = vec3<f32>(1.10, 1.09, 0.0);
 // The dry grass's colour over the green lawn's, by band (B315, `straw_fold.py`: the mean of USGS splib07a's Grass_Golden_Dry
 // GDS480 and the meadow's dry grass NPV CA01-TACA-1 over Lawn_Grass GDS91, each folded as the law colours).
 const GRASS_DRY_OVER_GREEN: vec3<f32> = vec3<f32>(3.8108, 1.9082, 2.4357);
@@ -1086,14 +1091,14 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
         let leafy = ramp * ramp * (3.0 - 2.0 * ramp);
         albedo = mix(base.rgb, base.rgb * GRASS_DRY_OVER_GREEN, leafy * (1.0 - in.green));
     }
-    @if(GRASS)
+    @if(GRASS || PASSES_LIGHT)
     {
         if placement.sun.w > 0.5 {
             let s = normalize(placement.sun.xyz);
             let ns = dot(mapped, s);
             if ns < 0.0 {
                 let luma = vec3<f32>(0.2126, 0.7152, 0.0722);
-                let passed = albedo * GRASS_LEAF_TRANSMITTANCE * (-ns);
+                let passed = albedo * LEAF_TRANSMITTANCE * (-ns);
                 let la = max(dot(albedo, luma), 1.0e-6);
                 let lp = dot(passed, luma);
                 if lp > 1.0e-6 {

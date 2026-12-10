@@ -129,6 +129,15 @@ pub fn stand_in_priority(key: ChunkKey) -> u32 {
     63u32.saturating_sub(u32::from(key.rung)) << 24
 }
 
+/// ★ THE EYE'S OWN COLUMN'S PRIORITY (B373; the owner after a landing on a steep slope: the view from inside the ground): a
+/// piece of a column under the eye or its lead ([`crate::ladder_view::eye_first_columns`]) builds before every other — below
+/// every urgent piece and every stand-in (their depth word is at least `63 − RUNG_MAX`), the coarser first, so the ground
+/// the eye stands on is whole before the rings round it.
+#[must_use]
+pub fn eye_priority(key: ChunkKey) -> u32 {
+    (31 - u32::from(key.rung.min(31))) << 24
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +238,24 @@ mod tests {
     fn a_coarser_stand_in_builds_first() {
         assert!(stand_in_priority(key(3, 0, 0)) < stand_in_priority(key(2, 0, 0)));
         assert_eq!(stand_in_priority(key(0, 0, 0)), 63 << 24);
+    }
+
+    /// ★ THE EYE FIRST (B373): the eye's own pieces build before every urgent piece and stand-in of any rung (their least
+    /// word is the top rung's depth, `63 − RUNG_MAX`), before every revealed, margin, caster and thinning build (their class
+    /// bits), and among themselves the coarser first.
+    #[test]
+    fn the_eyes_own_pieces_build_first_and_the_coarser_first() {
+        let rung_max = vd_seed::ladder::RUNG_MAX;
+        let least_urgent = (63 - u32::from(rung_max)) << 24;
+        for rung in 0..=rung_max {
+            let eye = eye_priority(key(rung, 0, 0));
+            assert!(eye < least_urgent, "rung {rung}");
+            assert!(eye < stand_in_priority(key(rung_max, 0, 0)));
+            assert!(eye < 1 << 30);
+            assert!(eye < crate::chunks::THINNING_PRIORITY);
+        }
+        assert!(eye_priority(key(3, 0, 0)) < eye_priority(key(2, 0, 0)));
+        assert_eq!(eye_priority(key(0, 0, 0)), 31 << 24);
+        assert_eq!(eye_priority(key(40, 0, 0)), 0);
     }
 }

@@ -411,7 +411,13 @@ pub const PROTO_MAJOR: u16 = 1;
 /// older forms with the tile's river list after their levels (`vd_terrain::fine::river_list`, 30–45 KB a 16 m tile). No arm and no
 /// field changes, but a minor-45 client refuses the new forms and would hold no ground, so [`PROTO_MINOR_FLOOR`] moves to 46: it
 /// is refused at the handshake.
-pub const PROTO_MINOR: u16 = 46;
+/// **47** — THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377: "Server folds the run-on"): the 128 m tiles' records
+/// on the existing bulk arms carry two new FORMS — a finished record of `RUNON_TILE_FORM` and a levels' record of `RUNON_RANGE_FORM`
+/// (`vd_terrain::fine::tile`), each level from 2 with the run-on fold's eight class-count planes after its water's, so a far copy's
+/// texel reads the canopy law over the distribution of the upslope areas under its cell (`vd_terrain::fine::runon`). No arm and no
+/// field changes, but a minor-46 client refuses the new forms and would hold no 128 m ground, so [`PROTO_MINOR_FLOOR`] moves to 47:
+/// it is refused at the handshake.
+pub const PROTO_MINOR: u16 = 47;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -446,9 +452,11 @@ pub const PROTO_MINOR: u16 = 46;
 /// a minor-39 peer would decode the head's bytes one field short. The ledger entry above names it.
 /// **45**: the rock record's `records` inside `BulkMsg::ArtifactHead` (ruling B263) — a field append of the same kind, so a
 /// minor-44 peer would decode the head's bytes one field short. The ledger entry above names it.
-/// **46** (the current floor): the fine records' river forms (rulings B338 Q3, B342) — a minor-45 peer refuses the records it
-/// would be sent. The ledger entry above names it.
-pub const PROTO_MINOR_FLOOR: u16 = 46;
+/// **46**: the fine records' river forms (rulings B338 Q3, B342) — a minor-45 peer refuses the records it would be sent. The
+/// ledger entry above names it.
+/// **47** (the current floor): the 128 m records' run-on forms (ruling B377) — a minor-46 peer refuses the records it would be
+/// sent. The ledger entry above names it.
+pub const PROTO_MINOR_FLOOR: u16 = 47;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoVersion {
@@ -603,10 +611,11 @@ mod tests {
         // The refusal SENTENCE distinguishes the two causes; reported identically they send an operator
         // hunting a version generation mismatch when the real answer is "your client is stale".
         // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36; restated
-        // 2026-11-19 at 45 (the rock record's flag, ruling B263); 2026-12-02 at 46 (the river list's forms, ruling B342).
+        // 2026-11-19 at 45 (the rock record's flag, ruling B263); 2026-12-02 at 46 (the river list's forms, ruling B342); 2026-12-09
+        // at 47 (the run-on fold's forms, ruling B377).
         assert_eq!(
             ours.refusal_reason(below),
-            "protocol minor below the floor (46): the scene is server-composed from v1.46"
+            "protocol minor below the floor (47): the scene is server-composed from v1.47"
         );
         assert_eq!(
             ours.refusal_reason(ProtoVersion::speaking(PROTO_MAJOR + 1, PROTO_MINOR)),
@@ -683,8 +692,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 46,
-            "minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
+            PROTO_MINOR, 47,
+            "minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
+             minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
              minor 45 is THE ROCK RECORD IN PARTS (owner-approved 2026-11-19 under SL6, ruling B263): ArtifactRecordPart (disc 11) on BulkMsg and ArtifactHead carries records, a field append, the floor at 45; \
              minor 44 is THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1): WeatherStatement (disc 10) on BulkMsg and WeatherWant (disc 9) on GatewayToShard, appended, the floor unmoved; \
              minor 43 is THE LIVE TOLD ROW (owner-approved 2026-10-27 under SL6, ruling B137 Q3): Told::Row appended to PlacementTold, the parent's authored row per tick to a running child, mesh-only, the floor unmoved; \
@@ -793,8 +803,10 @@ mod tests {
              minor 2 OwnEntity, minor 1 UniverseRate"
         );
         assert_eq!(
-            PROTO_MINOR_FLOOR, 46,
-            "the floor tracks the last break a peer cannot be served across, and minor 46 IS one \
+            PROTO_MINOR_FLOOR, 47,
+            "the floor tracks the last break a peer cannot be served across, and minor 47 IS one \
+             (owner-approved 2026-12-09, ruling B377): the 128 m records' run-on forms, which a \
+             minor-46 peer refuses. Minor 46 was one too \
              (owner-approved 2026-12-01, rulings B338 Q3 and B342): the fine records' river forms, \
              which a minor-45 peer refuses. Minor 45 was one too \
              (owner-approved 2026-11-19, ruling B263): ArtifactHead gained records in place, so a \
@@ -819,7 +831,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.46");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.47");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

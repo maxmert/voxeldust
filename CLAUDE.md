@@ -1405,6 +1405,53 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B367 (2026-12-07, "Crowns' own shade"): the pictures and the far meshes lit by their up-facing foliage normals alone take 2–4.5×
     the crowns' table's Cycles light — EACH TREE'S STAR LIGHT SCALED BY ITS BAKE'S OWN SHADE (kind's Cycles E over the variant's
     unshadowed light, view × star), far pictures whole, meshes and near pictures past the fine cascades (~200–900 m); then 6 px.
+    ★ B368 (2026-12-08, "Drop folds, fix near" / "Research the recovery"): the approach's colour change was the grass's and shrubs' folds
+    (0.3–2.4 by the view, over the whole pixel — the snow cream) — THE FOLDS DROPPED, the far grass and shrubs by their bakes' own light,
+    the near shrub meshes and grass clumps take their own shade (the willows' normals rebuilt), the handovers measured; the end-of-flight
+    light-up is the eye's adaptation — ITS RECOVERY WHEN THE LIGHT FALLS researched and benched before any change.
+    ★ B369 (2026-12-08, "Research τ₂, then adopt" / "Bench the cause first"): the eye's two loops (Snippe, Poot & van Hateren 2000)
+    halve the ridge's light-up but their slow loop's τ₂ has no published value — READ AT SOURCE (Reeves 1998, Hayhoe 1992) BEFORE
+    ADOPTION, a bench switch until then; THE SHRUBS' TERM against their meshes on foot (from above 1.6–1.8×, facing the star 1.2–1.3×)
+    BENCHED FOR ITS CAUSE (floor, seen gaps, light through the leaves), cured by law, renders.
+    ★ B370 (2026-12-08, "Opacity by the law's shape" / "Adopt 28 s, marked"): the shrubs' term over-shaded its floor and over-covered
+    at a graze because it read the pack's native crown shape while the law draws flat crowns (0.7 × 2.26 m) — THE TERM'S CROWN OPACITY BY
+    VIEW AND STAR ANGLE FROM THE LAW'S OWN CROWN (every kind; the bake's top-view opacity and light kept); THE EYE'S TWO LOOPS THE DEFAULT,
+    τ₂ RINNER & GEGENFURTNER 2000's 28 s (MARKED a chromatic calibration); pairs (the plateau; the ridge and a dive).
+    ★ B371 (2026-12-08, the films: "Proceed with fixes", "Keep the blend", "Build it, then pairs", "Design and price it"): THE
+    VANISHING FOREST CURED (the tree batches prepared before the queue: a regrouped tile drew no frame without its trees); THE CROWNS'
+    TWO KINDS BY THE NODES' WEIGHTS the default; THE 128 m LEVEL'S CANOPY WITH ITS OWN RUN-ON built, then pairs (the descent's 3–5 km
+    pop, RMS 0.117 → 0.051 benched); THE FAR SNOW'S HEIGHT PLANE designed and priced before any build.
+    ★ B372 (2026-12-09, the descent's colours by distance: "Fold by law" / "Canopy stands in"): ONE BARE-ROCK LAW AT EVERY LEVEL —
+    the 16 m soil law's fold wherever its tile is not held (the client's texels and the server's far shares; benched against held
+    tiles, renders by distance); the node's step retires as the drawing's bare share; WHEREVER A PLACE'S TREES ARE NOT BUILT YET the
+    ground draws its canopy term whole until they come (a loading film before and after).
+    ★ B373 (2026-12-09, "Erosion-rate law" / "Only when complete"): the 16 m soil law finds ~no rock (0–1.6 % on six stands: the crest
+    curvature that carries the loss is under a 16 m cell) — ONE ROCK LAW AT EVERY LEVEL: bare where the rock's lowering passes Oregon's
+    P₀ (the soil law's `D ≥ (ρr/ρs)·P₀`) or the slope S_c, the rate at the finest level held, trees only on its soil (amends B362); A FINER PIECE ONLY WHEN ITS
+    WORDS ARE COMPLETE (no today's paint over a complete parent); bench maps and renders, a loading film before and after.
+    ★ B374 (2026-12-09, "Production by climate"): with one Oregon P₀ the rate law turns the forested glacier valley (0.5–2.9 mm/yr) to
+    rock — THE SOIL'S PRODUCTION BY THE PUBLISHED LAW OF EACH PLACE'S CLIMATE (warmth, rain; Larsen et al. 2014's line of work),
+    researched at source, then the six stands benched with maps and renders (amends B373's line).
+    ★ B375 (2026-12-09, "Landslide form"): no published bare share by `E/P₀` (Neely 2019's slope ramp gives none under tan 35°) — THE
+    BARE SHARE `1 − exp(−k·max(0, E/P₀ − 1))`, a DERIVED law MARKED (`k = (ρs/ρr)·h_c/d` ≈ 0.07, the San Gabriels' fit 0.068), `P₀` by
+    B374's climate, one law at every level.
+    ★ B376 (2026-12-09, "Yes, finish it"): the landslides' rock (B375) with the climate's production (B374) THE DEFAULT AT EVERY LEVEL
+    on both hosts (the generator's node law, the far shares refolded), placed by the ground's own fields, trees on its soil; the memory
+    cost cured; patches smoothed; the stand and the descent rendered again.
+    ★ B377 (2026-12-09, "Server folds the run-on"): the landing cured (the eye's column first); the descent's stair-steps are the coarse
+    rungs' canopy read from the 128 m far copies' heights alone (half the forest) — THE PLANET'S SHARD FOLDS THE RUN-ON INTO THE FAR COPIES
+    (SL6 YES, a new plane: eight run-on class counts a far-copy cell, +65.5 KB a tile's far copies, +3.5 GB over the planet), every
+    land 128 m tile solved again by the advance — a NEW RECORD FORM (7/8, wire 47), no new fine version (the heights do not move: the
+    16 m tiles and the disk caches stay); the descent rendered before and after.
+    ★ B378 (2026-12-10, "Region first"): B377's planet re-solve MEASURED ~two days (mountain tiles 26–38 s a thread) — THE TILES ROUND
+    THE DESCENT'S STAND FIRST (`VD_ADVANCE_AT`/`VD_ADVANCE_RADIUS_KM`, a run's control), the descent filmed for the look; the rest of the
+    planet later, ideally after D-SOLVE-SPEED.
+    ★ B379 (2026-12-10, "Tabulate + ahead"): the descent's patchy loading MEASURED — the five builders 85–100 % building canopy planes (the
+    forest law at 262 144 cells a 16 m tile) inside piece builds — THE LAW TABULATED PER NODE (interpolated per cell, its error measured
+    against the exact law first) and THE PLANES BUILT AHEAD on their own threads as tiles arrive; the descent filmed again.
+    ★ B380 (2026-12-10, "Speed aware loading please"): B379 cut a piece to ~0.09 s, pending at the touchdown 4 789 → 3 054 — THE GROUND
+    ASKED FOR WHERE THE EYE WILL BE (B86 item 4 on F9's bounded ask): pieces the eye will have left before they land not built, its path
+    first; judged on the same descent.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

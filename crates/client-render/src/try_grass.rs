@@ -238,13 +238,143 @@ fn grass_sway(h: f64, phase: f64) -> [f32; 4] {
 /// Cycles direct light only, orthographic): the green shares baked, the view and sun zeniths, and the table's size.
 pub(crate) const BAKE_GREENS: [f32; 4] = [0.2, 0.4, 0.6, 0.8];
 const BAKE_ZENITHS: [u32; 5] = [0, 30, 50, 65, 80];
-/// The table's `vec4`s: a head (one where held), the greens, each green and view zenith's seven (see [`grass_words`]), then ★ THE
-/// FOLD MEASURED IN THE GAME (B314): each side of the sun (behind the eye, facing it) and view zenith's ratio of the clumps' drawn
-/// colour to the term's (r, g, b, one where measured).
-pub(crate) const GRASS_VEC4S: usize =
-    2 + BAKE_GREENS.len() * BAKE_ZENITHS.len() * 7 + 2 * BAKE_ZENITHS.len();
-/// Where the fold's ratios begin in the table.
-const FOLD_BASE: usize = 2 + BAKE_GREENS.len() * BAKE_ZENITHS.len() * 7;
+/// The table's `vec4`s: a head (one where held), the greens, each green and view zenith's seven (see [`grass_words`]). (★ B368:
+/// B314's fold measured in the game dropped — the far grass is its bake's own light.)
+pub(crate) const GRASS_VEC4S: usize = 2 + BAKE_GREENS.len() * BAKE_ZENITHS.len() * 7;
+
+/// A green and view's `k`th word of the term's table (the order [`grass_words`] names).
+fn bake_word(w: &[bevy::prelude::Vec4; GRASS_VEC4S], g: usize, v: usize, k: usize) -> f32 {
+    w[2 + (g * BAKE_ZENITHS.len() + v) * 7 + k / 4][k % 4]
+}
+
+/// ★ A SWARD'S BAKED GREEN for a clump (B368): its place's green `g` between the bake's two nearest greens, the upper with the
+/// chance of its share (`u` the clump's own draw) — over the clumps, the term's own interpolation across the greens.
+fn green_bin(g: f64, u: f64) -> u8 {
+    let step = f64::from(BAKE_GREENS[1] - BAKE_GREENS[0]);
+    let x = ((g - f64::from(BAKE_GREENS[0])) / step).clamp(0.0, (BAKE_GREENS.len() - 1) as f64);
+    let k = x.floor();
+    (k as u8 + u8::from(u < x - k)).min((BAKE_GREENS.len() - 1) as u8)
+}
+
+/// The luminance the blades pass from behind over what they reflect at a baked green (its seen blades' mean colour at the
+/// view's 50°, B302's measured broad leaf: `try_trees::passed_share`).
+fn passed_at(g: usize) -> f64 {
+    let w = grass_words();
+    let v = 2;
+    crate::try_trees::passed_share([
+        bake_word(&w, g, v, 0),
+        bake_word(&w, g, v, 1),
+        bake_word(&w, g, v, 2),
+        1.0,
+    ])
+}
+
+/// ★ A CLUMP'S LIGHT WITHOUT ITS OWN SHADE, AS THE GAME DRAWS IT (B368): over its finest level's triangles, each weighted by the
+/// area it shows the eye (`|n·f|`), its normal turned to the eye (the two-sided blade's back face), `max(n·l, 0)` plus the light
+/// the blade passes from behind `τ·max(−n·l, 0)` (`tree_pass.wesl`'s blades) — for a view at each of the bake's zeniths (its
+/// azimuth round the clump averaged over twelve: the clumps stand turned at random) and a star at each zenith behind the eye and
+/// facing it, against a flat plane under an overhead star (the bake's own measure): `[side · 25 + view · 5 + star]`. `None`
+/// where a part holds no positions or normals.
+fn clump_light(parts: &[&Mesh], tau: f64) -> Option<[f32; 50]> {
+    use bevy::mesh::VertexAttributeValues::Float32x3;
+    let mut tris: Vec<(f64, [f64; 3])> = Vec::new();
+    for m in parts {
+        let (Some(Float32x3(p)), Some(Float32x3(n))) = (
+            m.attribute(Mesh::ATTRIBUTE_POSITION),
+            m.attribute(Mesh::ATTRIBUTE_NORMAL),
+        ) else {
+            return None;
+        };
+        let idx: Vec<usize> = m
+            .indices()
+            .map_or_else(|| (0..p.len()).collect(), |i| i.iter().collect());
+        for t in idx.chunks_exact(3) {
+            let at = |k: usize| p.get(t[k]).map(|v| v.map(f64::from));
+            let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) else {
+                continue;
+            };
+            let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let g = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let area = 0.5 * (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
+            let mut s = [0.0f64; 3];
+            for &k in t {
+                if let Some(v) = n.get(k) {
+                    for (o, x) in s.iter_mut().zip(v) {
+                        *o += f64::from(*x);
+                    }
+                }
+            }
+            let len = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            if area > 0.0 && len > 1.0e-9 {
+                tris.push((area, s.map(|x| x / len)));
+            }
+        }
+    }
+    if tris.is_empty() {
+        return None;
+    }
+    let mut out = [0.0f32; 50];
+    for (vi, &zv) in BAKE_ZENITHS.iter().enumerate() {
+        let (sv, cv) = f64::from(zv).to_radians().sin_cos();
+        for (si, &zs) in BAKE_ZENITHS.iter().enumerate() {
+            let (ss, cs) = f64::from(zs).to_radians().sin_cos();
+            for (side, sgn) in [(0usize, 1.0f64), (1, -1.0)] {
+                let (mut num, mut den) = (0.0f64, 0.0f64);
+                for k in 0..12 {
+                    let (sp, cp) = (f64::from(k) * std::f64::consts::TAU / 12.0).sin_cos();
+                    let f = [sv * cp, cv, sv * sp];
+                    let l = [sgn * ss * cp, cs, sgn * ss * sp];
+                    for (area, n) in &tris {
+                        let nf = n[0] * f[0] + n[1] * f[1] + n[2] * f[2];
+                        let w = area * nf.abs();
+                        let t = if nf >= 0.0 { 1.0 } else { -1.0 };
+                        let nl = t * (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]);
+                        num += w * (nl.max(0.0) + tau * (-nl).max(0.0));
+                        den += w;
+                    }
+                }
+                if den > 0.0 {
+                    out[side * 25 + vi * 5 + si] = (num / den) as f32;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// ★ THE CLUMPS' OWN SHADE (B368, the owner: "Drop folds, fix near"): a clump lit by its pack's up-facing blades alone takes
+/// its plane's light with the star behind the eye and none of the light its sward passes with the star facing it, where the
+/// term's bake (the engine's rules, Cycles' exact visibility) gives its blades their own shade and the light through them
+/// (B314 MEASURED the clumps 1.4–2.0× the term behind, 0.3–0.5 facing) — its star light scaled by the bake's blades' light at
+/// its sward's green over its own ([`clump_light`]), `[side · 25 + view · 5 + star]`, as the trees' (`try_trees::own_shade_table`),
+/// whole from the eye (the nearest cascade does not resolve a blade); ones where either is not held.
+fn grass_own_shade(bin: usize, light: &[f32; 50]) -> [f32; crate::try_trees::OWN_SHADE_WORDS] {
+    let mut t = [1.0f32; crate::try_trees::OWN_SHADE_WORDS];
+    let w = grass_words();
+    if w[0].x < 0.5 || bin >= BAKE_GREENS.len() {
+        return t;
+    }
+    for view in 0..BAKE_ZENITHS.len() {
+        for star in 0..BAKE_ZENITHS.len() {
+            for side in 0..2 {
+                let e = bake_word(&w, bin, view, 6 + star + 5 * side);
+                let k = side * 25 + view * 5 + star;
+                let l = light[k];
+                if l > 1.0e-3 && e > 0.0 {
+                    t[k] = e / l;
+                }
+            }
+        }
+    }
+    t[crate::try_trees::OWN_SHADE_RAMP] = 0.0;
+    t[crate::try_trees::OWN_SHADE_RAMP + 1] = 0.0;
+    t
+}
 
 /// ★ THE GRASS TERM'S TABLE for the ground (`grass_bake.txt` in the library): (0) one where a whole table is held and the
 /// clumps are drawn; (1) the greens baked; then for each green and view zenith (0, 30, 50, 65, 80°): (r, g, b, cover) the seen
@@ -329,27 +459,6 @@ pub(crate) fn grass_words() -> [bevy::prelude::Vec4; GRASS_VEC4S] {
                         w[base + kf / 4][kf % 4] = b;
                     }
                 }
-            }
-        }
-        // ★ THE FOLD MEASURED IN THE GAME (B314; `grass_fold.txt` beside the bake, `measure_fold.py`'s bins): a line a side and
-        // view zenith grid point — `fold <behind|facing> <zenith> <r> <g> <b>`; none held, the ratio one.
-        for v in 0..BAKE_ZENITHS.len() {
-            for side in 0..2 {
-                w[FOLD_BASE + side * BAKE_ZENITHS.len() + v] = Vec4::new(1.0, 1.0, 1.0, 0.0);
-            }
-        }
-        if let Ok(fold) = std::fs::read_to_string(format!("{dir}/grass_fold.txt")) {
-            for line in fold.lines() {
-                let f: Vec<&str> = line.split_whitespace().collect();
-                if f.len() != 6 || f[0] != "fold" {
-                    continue;
-                }
-                let side = usize::from(f[1] == "facing");
-                let Some(v) = zi(f[2]) else {
-                    continue;
-                };
-                w[FOLD_BASE + side * BAKE_ZENITHS.len() + v] =
-                    Vec4::new(num(f[3]), num(f[4]), num(f[5]), 1.0);
             }
         }
         if held == BAKE_GREENS.len() * BAKE_ZENITHS.len() {
@@ -468,6 +577,8 @@ struct Clump {
     dither: f32,
     /// ★ Its green seasons (B315: bit `s` the record's season `s`, the law at its nearest lattice point).
     seasons: u16,
+    /// ★ Its sward's baked green (B368, [`green_bin`]): the term's bake its own shade reads.
+    bin: u8,
 }
 
 /// A tile: its face and its index along the face's two axes, in [`TILE_CELLS`] cells.
@@ -642,6 +753,7 @@ fn tile_clumps(
                         keep: rank as f32,
                         height_m: hv as f32,
                         dither: r(6) as f32,
+                        bin: green_bin(g, r(7)),
                         seasons: {
                             let near = |x: f64| {
                                 ((x / f64::from(LATTICE_CELLS)).round() as usize).min(m - 1)
@@ -769,6 +881,11 @@ pub(crate) struct GrassState {
     tiles: std::collections::BTreeMap<TileId, TileState>,
     asked: std::collections::BTreeMap<TileId, u64>,
     reach: std::collections::BTreeMap<bevy::asset::AssetId<Mesh>, f32>,
+    /// ★ Each variant's own shade at each baked green (B368, [`grass_own_shade`]), made once its finest level's meshes are here.
+    own: std::collections::BTreeMap<
+        (usize, u8),
+        std::sync::Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>,
+    >,
     frames: u64,
     /// The tallest grass's 3 px distance among the tiles made (the wanted ring's radius follows it).
     far_m: f64,
@@ -1080,6 +1197,7 @@ pub(crate) fn place_grass(
     // ★ Each made tile's batches, ONCE: every clump in each of its variant's levels, its keep and its level tested on the GPU
     // each frame (`tree_pass.wesl`'s `grass_drawn`) — no regroup as the eye moves, so no ring and no step.
     let variants = &state.variants;
+    let state_own = &mut state.own;
     for tile in state.tiles.values_mut() {
         if tile
             .grouped
@@ -1092,7 +1210,7 @@ pub(crate) fn place_grass(
             commands.entity(e).despawn();
         }
         let mut groups: std::collections::BTreeMap<
-            (usize, usize, usize),
+            (usize, usize, usize, u8),
             Vec<crate::tree_pass::TreeInstance>,
         > = std::collections::BTreeMap::new();
         for c in &tile.clumps {
@@ -1117,10 +1235,8 @@ pub(crate) fn place_grass(
                 // (The rank in the fraction, the level in twos: a single level drawn at every distance.)
                 let word = c.keep.min(0.9999) + 2.0 * if levels == 1 { 2.0 } else { lod as f32 };
                 for i in 0..variants[v].parts[lod].as_ref().map_or(0, Vec::len) {
-                    groups
-                        .entry((v, lod, i))
-                        .or_default()
-                        .push(crate::tree_pass::TreeInstance {
+                    groups.entry((v, lod, i, c.bin)).or_default().push(
+                        crate::tree_pass::TreeInstance {
                             foot_scale: [foot.x, foot.y, foot.z, c.scale],
                             turn: [turn.x, turn.y, turn.z, turn.w],
                             // (y: the green seasons' bits in the whole part, the level's dither in the fraction — a float
@@ -1132,12 +1248,31 @@ pub(crate) fn place_grass(
                                 word,
                             ],
                             sway: grass_sway(f64::from(c.height_m), f64::from(c.keep)),
-                        });
+                        },
+                    );
                 }
             }
         }
         tile.batched = groups.values().map(Vec::len).sum();
-        for ((v, lod, i), instances) in groups {
+        for ((v, lod, i, bin), instances) in groups {
+            // ★ THE CLUMPS' OWN SHADE (B368): the variant's at its sward's baked green, made once its finest level is here.
+            let own = match state_own.get(&(v, bin)) {
+                Some(t) => Some(std::sync::Arc::clone(t)),
+                None => variants[v]
+                    .parts
+                    .first()
+                    .and_then(Option::as_ref)
+                    .and_then(|parts| {
+                        let ms: Option<Vec<&Mesh>> =
+                            parts.iter().map(|(m, _)| meshes.get(m)).collect();
+                        clump_light(&ms?, passed_at(usize::from(bin)))
+                    })
+                    .map(|light| {
+                        let t = std::sync::Arc::new(grass_own_shade(usize::from(bin), &light));
+                        state_own.insert((v, bin), std::sync::Arc::clone(&t));
+                        t
+                    }),
+            };
             let Some((mesh, material)) = variants[v].parts[lod]
                 .as_ref()
                 .and_then(|p| p.get(i))
@@ -1159,6 +1294,7 @@ pub(crate) fn place_grass(
                 double_sided: true,
                 grass: true,
                 rock: false,
+                passes_light: false,
                 impostor: false,
                 far: false,
                 gpu: None,
@@ -1205,7 +1341,7 @@ pub(crate) fn place_grass(
                     season: season_now,
                     gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
                     reach_m: 0.0,
-                    own: None,
+                    own,
                 })
                 .id();
             tile.batches.push(e);
@@ -1346,7 +1482,7 @@ mod tests {
         );
         assert_eq!(grass_keep(0.0, 0.5), 1.0);
         assert_eq!(grass_keep(PX_PER_H_OVER_D * 0.5 / LAST_PX, 0.5), 0.0);
-        // (The term's table: its size and where the fold measured in the game begins, as the ground's shader reads them.)
+        // (The term's table: its size, as the ground's shader reads it.)
         let ground = include_str!("ladder_fade.wesl");
         let read_u = |name: &str| -> usize {
             ground
@@ -1365,7 +1501,6 @@ mod tests {
         };
         assert_eq!(ratio(include_str!("tree_pass.wesl")), ratio(ground));
         assert!(!ratio(ground).is_empty());
-        assert_eq!(read_u("GRASS_FOLD_BASE"), FOLD_BASE);
     }
 
     /// ★ THE BLADES' LIGHT THROUGH THEM is the measured broad leaf's (B313: `tree_pass.wesl`'s constant against the table).
@@ -1374,7 +1509,7 @@ mod tests {
         let src = include_str!("tree_pass.wesl");
         let line = src
             .lines()
-            .find(|l| l.starts_with("const GRASS_LEAF_TRANSMITTANCE"))
+            .find(|l| l.starts_with("const LEAF_TRANSMITTANCE"))
             .expect("the constant");
         let inner = line
             .split("vec3<f32>(")
@@ -1386,6 +1521,44 @@ mod tests {
             .filter_map(|x| x.trim().parse().ok())
             .collect();
         assert_eq!(v, vd_client::substance::LEAF_TRANSMITTANCE[0].to_vec());
+    }
+
+    /// ★ THE CLUMPS' OWN SHADE (B368): a sward's green picks the bake's two nearest greens by its share; a level clump of
+    /// upward blades takes the star's cosine at every view, either side, and none of the light from behind; no table: ones.
+    #[test]
+    fn the_clumps_own_shade_reads_the_bake() {
+        assert_eq!(green_bin(0.1, 0.5), 0);
+        assert_eq!(green_bin(0.95, 0.0), 3);
+        assert_eq!(green_bin(0.3, 0.49), 1);
+        assert_eq!(green_bin(0.3, 0.51), 0);
+        assert_eq!(green_bin(0.8, 0.99), 3);
+        let mut quad = Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        quad.insert_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[0.0f32, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+        );
+        quad.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 1.0, 0.0]; 3]);
+        let l = clump_light(&[&quad], 1.0).expect("a light");
+        for (si, z) in BAKE_ZENITHS.iter().enumerate() {
+            let c = f64::from(*z).to_radians().cos() as f32;
+            for side in 0..2 {
+                for v in 0..BAKE_ZENITHS.len() {
+                    assert!((l[side * 25 + v * 5 + si] - c).abs() < 1.0e-5);
+                }
+            }
+        }
+        let bare = Mesh::new(
+            bevy::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        assert_eq!(clump_light(&[&bare], 1.0), None);
+        let t = grass_own_shade(0, &l);
+        assert!(
+            t[..50].iter().all(|x| *x == 1.0) || t[crate::try_trees::OWN_SHADE_RAMP + 1] == 0.0
+        );
     }
 
     /// The Poisson draw keeps its mean, and the octave rule falls back to the nearest variant.

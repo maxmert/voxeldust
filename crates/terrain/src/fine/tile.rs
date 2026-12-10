@@ -20,6 +20,7 @@ use super::finish::finished_square;
 use super::l1::TileKey;
 use super::level::{FineLevel, LevelGeom};
 use super::points::chart_cell;
+use super::runon::{self, CLASSES};
 use super::stitch::{Field, MISSING, mean_levels};
 
 /// The finished record's form; a change of the form is a new number.
@@ -298,7 +299,10 @@ pub fn range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
 pub fn range_label(bytes: &[u8]) -> Option<(u8, u8)> {
     match bytes {
         [form, lo, count, ..]
-            if matches!(*form, RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM) =>
+            if matches!(
+                *form,
+                RANGE_FORM | WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM
+            ) =>
         {
             Some((*lo, *count))
         }
@@ -344,6 +348,64 @@ pub const WATER_RAW_FORM: u8 = 2;
 pub const RIVER_TILE_FORM: u8 = 5;
 pub const RIVER_RANGE_FORM: u8 = 6;
 pub const RIVER_RAW_FORM: u8 = 3;
+/// ★ THE RECORDS WITH THE RUN-ON FOLD (ruling B377, `docs/investigation/2026-12-09/runon_fold_design.md` §4; SL6 owner-approved:
+/// *"Server folds the run-on"*): a finished record of [`RUNON_TILE_FORM`] is a [`WATER_TILE_FORM`] record whose levels from
+/// [`RUNON_FOLD_LO`] each carry, after their three water planes, the run-on fold's [`CLASSES`] planes — class `b`'s count of the
+/// level-0 cells under each cell, row by row ([`super::runon::fold_levels`]; a level-`k` cell's eight counts sum to `4^k`) — and
+/// whose LIST SLOT always follows its last level (four bytes of length, nought where the tile has no river list, then the list); a
+/// levels' record of [`RUNON_RANGE_FORM`] is cut from it as [`RIVER_RANGE_FORM`] from [`RIVER_TILE_FORM`]: each level with its fold
+/// planes, the list slot after its levels only when they start at level 0. The 128 m level's records alone carry them; a 16 m
+/// record keeps the older forms.
+pub const RUNON_TILE_FORM: u8 = 7;
+pub const RUNON_RANGE_FORM: u8 = 8;
+/// ★ THE FIRST LEVEL A RUN-ON RECORD FOLDS (ruling B377 §2): levels 2 up — cells of 4² to 32² level-0 cells, 512 m to 4 km on the
+/// home planet; levels 0–1 read the run-on of their own ground.
+pub const RUNON_FOLD_LO: u32 = 2;
+
+/// Whether a record's form carries the run-on fold.
+fn folds(form: u8) -> bool {
+    (form == RUNON_TILE_FORM) | (form == RUNON_RANGE_FORM)
+}
+
+/// The length-prefixed codes level `k` of a record of `form` carries: its three water planes, and in the run-on forms from
+/// [`RUNON_FOLD_LO`] the fold's [`CLASSES`].
+fn codes_at(form: u8, k: u32) -> usize {
+    3 + CLASSES * usize::from(folds(form) & (k >= RUNON_FOLD_LO))
+}
+
+/// The codes of a record of `form`'s levels `lo .. hi`.
+fn codes_of(form: u8, lo: u32, hi: u32) -> usize {
+    (lo..hi).map(|k| codes_at(form, k)).sum()
+}
+
+/// ★ A RECORD'S RUN-ON FOLD (ruling B377): level `k`'s cells' counts by run-on class at `[k − lo]` beside the record's levels from
+/// `lo`, `None` at a level without (under [`RUNON_FOLD_LO`], or a record of a form without the fold).
+pub type RunonFold = Vec<Option<Vec<[u32; CLASSES]>>>;
+
+/// ★ WHETHER A 128 m RECORD OWES THE RUN-ON FOLD (ruling B377 §4: the advance solves such a tile again, its heights byte for byte;
+/// the client's disk asks the wire for it again): a finished record of an older form, or a levels' record of an older form
+/// holding a level from [`RUNON_FOLD_LO`]. A record of the run-on forms, a levels' record of the finer levels alone, and bytes
+/// that are no finished or levels' record owe none. The caller asks it of the 128 m level's records only.
+#[must_use]
+pub fn owes_runon_fold(bytes: &[u8]) -> bool {
+    match bytes {
+        [WATER_TILE_FORM | RIVER_TILE_FORM, ..] => true,
+        [WATER_RANGE_FORM | RIVER_RANGE_FORM, lo, count, ..] => {
+            u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO
+        }
+        _ => false,
+    }
+}
+
+/// ★ WHETHER A LEVELS' RECORD CARRIES THE RUN-ON FOLD (ruling B377 §4: a client holding a level without its fold takes the fold
+/// from a record that carries it): a [`RUNON_RANGE_FORM`] record holding a level from [`RUNON_FOLD_LO`].
+#[must_use]
+pub fn carries_runon_fold(bytes: &[u8]) -> bool {
+    match bytes {
+        [RUNON_RANGE_FORM, lo, count, ..] => u32::from(*lo) + u32::from(*count) > RUNON_FOLD_LO,
+        _ => false,
+    }
+}
 /// A cell wholly under water (a standing water or a carved river); a smaller share is a narrower river's tint.
 pub const WET_FULL: i32 = 255;
 
@@ -449,6 +511,15 @@ fn push_list(out: &mut Vec<u8>, links: &[super::river_list::ListLink]) -> Option
     Some(())
 }
 
+/// ★ THE RUN-ON FORM'S LIST SLOT (ruling B377): the list as [`push_list`] writes it, or a length of nought for a tile with none.
+fn push_list_slot(out: &mut Vec<u8>, links: &[super::river_list::ListLink]) -> Option<()> {
+    if links.is_empty() {
+        out.extend_from_slice(&0u32.to_le_bytes());
+        return Some(());
+    }
+    push_list(out, links)
+}
+
 /// Past `count` length-prefixed codes at the front of `rest` (each code's bytes skipped, not decoded).
 fn skip_codes(mut rest: &[u8], count: usize) -> Option<&[u8]> {
     for _ in 0..count {
@@ -458,21 +529,34 @@ fn skip_codes(mut rest: &[u8], count: usize) -> Option<&[u8]> {
     Some(rest)
 }
 
-/// The list after a record's planes ([`push_list`]).
+/// The list after a record's planes ([`push_list`]; a length of nought, the run-on form's empty slot, no list).
 fn pop_list(rest: &[u8]) -> Option<Vec<super::river_list::ListLink>> {
     let (len, tail) = rest.split_first_chunk::<4>()?;
-    super::river_list::decode(tail.get(..u32::from_le_bytes(*len) as usize)?)
+    match u32::from_le_bytes(*len) as usize {
+        0 => Some(Vec::new()),
+        n => super::river_list::decode(tail.get(..n)?),
+    }
 }
 
-/// ★ A FINISHED OR LEVELS' RECORD'S RIVER LIST: a finished record's ([`RIVER_TILE_FORM`]) or a levels' record's that starts at level
-/// 0 ([`RIVER_RANGE_FORM`]); an empty list for the older forms and a range past level 0; `None` where the bytes end early or the list
-/// does not decode. (A raw record's forms are numbered apart: [`decode_raw_river_list`].)
+/// ★ A FINISHED OR LEVELS' RECORD'S RIVER LIST: a finished record's ([`RIVER_TILE_FORM`], [`RUNON_TILE_FORM`]) or a levels'
+/// record's that starts at level 0 ([`RIVER_RANGE_FORM`], [`RUNON_RANGE_FORM`]); an empty list for the older forms, a range past
+/// level 0 and a run-on record's empty slot; `None` where the bytes end early or the list does not decode. (A raw record's forms are numbered apart: [`decode_raw_river_list`].)
 #[must_use]
 pub fn decode_river_list(bytes: &[u8]) -> Option<Vec<super::river_list::ListLink>> {
     match bytes {
-        [RIVER_TILE_FORM, count, _, rest @ ..] | [RIVER_RANGE_FORM, 0, count, _, rest @ ..] => {
-            pop_list(skip_codes(rest, 3 * usize::from(*count))?)
-        }
+        [
+            form @ (RIVER_TILE_FORM | RUNON_TILE_FORM),
+            count,
+            _,
+            rest @ ..,
+        ]
+        | [
+            form @ (RIVER_RANGE_FORM | RUNON_RANGE_FORM),
+            0,
+            count,
+            _,
+            rest @ ..,
+        ] => pop_list(skip_codes(rest, codes_of(*form, 0, u32::from(*count)))?),
         _ => Some(Vec::new()),
     }
 }
@@ -644,6 +728,57 @@ pub fn finish_water(
     geom: LevelGeom,
 ) -> Option<WaterLevels> {
     let (square, planes) = super::finish::finished_square_planes(block, &[levels, wets], geom)?;
+    water_levels_of(square, planes, geom)
+}
+
+/// ★ THE FINISHED TILE WITH ITS WATER AND ITS RUN-ON FOLD (ruling B377 §3): [`finish_water`]'s levels, and the run-on fold of its
+/// levels from [`RUNON_FOLD_LO`] to its coarsest — the run-on ([`runon::runon_cells`]) routed over the finished square and
+/// [`runon::HALO`] cells round it of the NEIGHBOURS' OWN FINISHED GROUND ([`super::finish::finished_planes_ring`]: the same cuts
+/// drawn past the square, so each neighbour's finished level 0 there), in metres, nothing past the face's edge — the window the
+/// client's near run-on plane routes over its held tiles' level 0 (`vd_client::ecotone`), so a far copy folds the areas the near
+/// reading reads. `None` as [`finish_water`]; an empty fold where it cannot be made (the record then refuses it).
+#[must_use]
+pub fn finish_water_runon(
+    block: [Option<(TileKey, &Field)>; 9],
+    levels: [Option<&Field>; 9],
+    wets: [Option<&Field>; 9],
+    geom: LevelGeom,
+) -> Option<(WaterLevels, Vec<Vec<[u32; CLASSES]>>)> {
+    let ring = runon::HALO as i64;
+    let (square, planes, window) =
+        super::finish::finished_planes_ring(block, &[levels, wets], geom, ring)?;
+    let fold = runon::square_fold(
+        &window_metres(&window, geom.n),
+        square.w,
+        runon::HALO,
+        RUNON_FOLD_LO as u8,
+        geom.level.mean_levels() as u8,
+    )
+    .unwrap_or_default();
+    water_levels_of(square, planes, geom).map(|levels| (levels, fold))
+}
+
+/// A finished window's heights for the run-on (ruling B377 §3): metres over the sea (quarter metres over four), NaN where no
+/// raster holds the cell or it lies past the face's edge (`n` cells along it) — as the client's near run-on plane reads its book.
+fn window_metres(window: &Field, n: i32) -> Vec<f64> {
+    let n = i64::from(n);
+    let end = window.gx0 + window.w as i64;
+    let (mut x, mut y) = (window.gx0, window.gy0);
+    let mut out = Vec::with_capacity(window.v.len());
+    for &q in &window.v {
+        let none = (x < 0) | (y < 0) | (x >= n) | (y >= n) | (q == MISSING);
+        out.push(if none { f64::NAN } else { f64::from(q) / 4.0 });
+        x += 1;
+        if x == end {
+            x = window.gx0;
+            y += 1;
+        }
+    }
+    out
+}
+
+/// A finished square and its water planes (level, share) as the tile's levels ([`finish_water`]).
+fn water_levels_of(square: Field, planes: Vec<Field>, geom: LevelGeom) -> Option<WaterLevels> {
     let [mut level, mut wet]: [Vec<i32>; 2] = planes
         .into_iter()
         .map(|f| f.v)
@@ -675,12 +810,25 @@ pub fn finish_water(
 /// level's three planes (heights, level, share), each a length and a code. `None` as [`encode_levels`].
 #[must_use]
 pub fn encode_water_levels(levels: &WaterLevels, ts: u32) -> Option<Vec<u8>> {
+    encode_planes(WATER_TILE_FORM, levels, ts, &[])
+}
+
+/// A finished record of `form` (the water form or the run-on form): its levels' three planes each, and from [`RUNON_FOLD_LO`]
+/// in the run-on form the fold's planes (`fold[k − RUNON_FOLD_LO]`). `None` where a plane has another size than its level, the
+/// fold does not hold one plane for each folded level, or a plane cannot be coded.
+fn encode_planes(
+    form: u8,
+    levels: &WaterLevels,
+    ts: u32,
+    fold: &[Vec<[u32; CLASSES]>],
+) -> Option<Vec<u8>> {
     let side = 1usize << ts;
     let count = levels.heights.len();
-    if (levels.level.len() != count) | (levels.wet.len() != count) {
+    let folded = (count as u32).saturating_sub(RUNON_FOLD_LO) as usize * usize::from(folds(form));
+    if (levels.level.len() != count) | (levels.wet.len() != count) | (fold.len() != folded) {
         return None;
     }
-    let mut out = vec![WATER_TILE_FORM, count as u8, ts as u8];
+    let mut out = vec![form, count as u8, ts as u8];
     for k in 0..count {
         let s = side >> k;
         if (levels.heights[k].len() != s * s)
@@ -692,7 +840,55 @@ pub fn encode_water_levels(levels: &WaterLevels, ts: u32) -> Option<Vec<u8>> {
         push_code(&mut out, &levels.heights[k], s, s)?;
         push_code(&mut out, &filled(&levels.level[k]), s, s)?;
         push_code(&mut out, &levels.wet[k], s, s)?;
+        if codes_at(form, k as u32) > 3 {
+            push_fold(&mut out, &fold[k - RUNON_FOLD_LO as usize], s)?;
+        }
     }
+    Some(out)
+}
+
+/// One level's fold as its [`CLASSES`] planes (class `b`'s counts of the level's `s × s` cells, row by row), each a
+/// length-prefixed code. `None` where the plane has another size or a count cannot be coded.
+fn push_fold(out: &mut Vec<u8>, plane: &[[u32; CLASSES]], s: usize) -> Option<()> {
+    if plane.len() != s * s {
+        return None;
+    }
+    for b in 0..CLASSES {
+        let counts: Vec<i32> = plane.iter().map(|c| c[b] as i32).collect();
+        push_code(out, &counts, s, s)?;
+    }
+    Some(())
+}
+
+/// One level's fold back from its [`CLASSES`] codes off the front of `rest` (a level `k` of `s × s` cells). `None` where a code
+/// does not decode, or a cell's counts are not its `4^k` level-0 cells (a count under nought among them).
+fn pop_fold(rest: &mut &[u8], s: usize, k: u32) -> Option<Vec<[u32; CLASSES]>> {
+    let mut plane = vec![[0u32; CLASSES]; s * s];
+    for b in 0..CLASSES {
+        for (cell, &n) in plane.iter_mut().zip(&pop_code(rest, s, s)?) {
+            cell[b] = u32::try_from(n).ok()?;
+        }
+    }
+    let whole = 1u64 << (2 * k);
+    plane
+        .iter()
+        .all(|c| c.iter().map(|&n| u64::from(n)).sum::<u64>() == whole)
+        .then_some(plane)
+}
+
+/// ★ THE FINISHED RECORD WITH ITS RUN-ON FOLD ([`RUNON_TILE_FORM`], ruling B377 §4): [`encode_water_levels`]'s levels, each from
+/// [`RUNON_FOLD_LO`] with its fold's planes after its water's (`fold[k − RUNON_FOLD_LO]`, as [`finish_water_runon`] makes it), then
+/// the list slot (the tile's river list, or none). `None` as [`encode_water_levels`], or where the fold does not hold one plane
+/// of its level's size for each level from [`RUNON_FOLD_LO`].
+#[must_use]
+pub fn encode_water_levels_runon(
+    levels: &WaterLevels,
+    ts: u32,
+    links: &[super::river_list::ListLink],
+    fold: &[Vec<[u32; CLASSES]>],
+) -> Option<Vec<u8>> {
+    let mut out = encode_planes(RUNON_TILE_FORM, levels, ts, fold)?;
+    push_list_slot(&mut out, links)?;
     Some(out)
 }
 
@@ -712,18 +908,21 @@ pub fn encode_water_levels_rivers(
     Some(out)
 }
 
-/// The levels `lo .. lo + count` of a water record's planes from `rest` (a tile `side` cells wide).
+/// The levels `lo .. lo + count` of a water record of `form`'s planes from `rest` (a tile `side` cells wide), and their run-on
+/// fold where the form carries it — decoded when `fold` asks for it, else passed over unread ([`RunonFold`]'s `None` there).
 fn decode_water_codes(
     mut rest: &[u8],
     side: usize,
-    lo: usize,
-    count: usize,
-) -> Option<WaterLevels> {
+    (lo, count): (usize, usize),
+    form: u8,
+    fold: bool,
+) -> Option<(WaterLevels, RunonFold)> {
     let mut out = WaterLevels {
         heights: Vec::with_capacity(count),
         level: Vec::with_capacity(count),
         wet: Vec::with_capacity(count),
     };
+    let mut runon = Vec::with_capacity(count);
     for k in lo..lo + count {
         let s = side >> k;
         out.heights.push(pop_code(&mut rest, s, s)?);
@@ -737,51 +936,81 @@ fn decode_water_codes(
         }
         out.level.push(level);
         out.wet.push(wet);
+        // ★ The level's run-on fold (ruling B377), read or passed over.
+        let folded = codes_at(form, k as u32) > 3;
+        runon.push(if folded & fold {
+            Some(pop_fold(&mut rest, s, k as u32)?)
+        } else {
+            rest = skip_codes(rest, codes_at(form, k as u32) - 3)?;
+            None
+        });
     }
-    Some(out)
+    Some((out, runon))
 }
 
 /// A finished record with its water back: the side's shift and the levels. `None` as [`decode_levels`].
 #[must_use]
 pub fn decode_water_levels(bytes: &[u8], level: FineLevel) -> Option<(u32, WaterLevels)> {
+    decode_finished(bytes, level, false).map(|(ts, levels, _)| (ts, levels))
+}
+
+/// ★ A FINISHED RECORD WITH ITS WATER AND ITS RUN-ON FOLD BACK (ruling B377): [`decode_water_levels`], and each level's fold
+/// ([`RunonFold`]; none for a record of an older form). `None` as [`decode_water_levels`], or where a fold's cell does not count
+/// its level's cells.
+#[must_use]
+pub fn decode_water_levels_runon(
+    bytes: &[u8],
+    level: FineLevel,
+) -> Option<(u32, WaterLevels, RunonFold)> {
+    decode_finished(bytes, level, true)
+}
+
+/// [`decode_water_levels_runon`], the fold read when `fold` asks for it.
+fn decode_finished(
+    bytes: &[u8],
+    level: FineLevel,
+    fold: bool,
+) -> Option<(u32, WaterLevels, RunonFold)> {
     let [form, count, ts, rest @ ..] = bytes else {
         return None;
     };
     let means = level.mean_levels();
-    if !matches!(*form, WATER_TILE_FORM | RIVER_TILE_FORM)
+    if !matches!(*form, WATER_TILE_FORM | RIVER_TILE_FORM | RUNON_TILE_FORM)
         | (u32::from(*count) != means + 1)
         | (u32::from(*ts) < means)
         | (*ts > 16)
     {
         return None;
     }
-    Some((
-        u32::from(*ts),
-        decode_water_codes(rest, 1usize << ts, 0, usize::from(*count))?,
-    ))
+    let (levels, runon) =
+        decode_water_codes(rest, 1usize << ts, (0, usize::from(*count)), *form, fold)?;
+    Some((u32::from(*ts), levels, runon))
 }
 
 /// ★ THE LEVELS `lo .. hi` OF A FINISHED WATER RECORD as one record of [`WATER_RANGE_FORM`] (ruling B86 item 3, far
 /// copies first): the form, the first level, the count, the side's shift, then each level's three length-prefixed codes
-/// cut from the record as they stand. `None` as [`range_record`].
+/// cut from the record as they stand — a [`RIVER_TILE_FORM`] record's as [`RIVER_RANGE_FORM`], a [`RUNON_TILE_FORM`] record's as
+/// [`RUNON_RANGE_FORM`] with each level's fold codes after its water's (ruling B377). `None` as [`range_record`].
 #[must_use]
 pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
     let [form, count, ts, rest @ ..] = record else {
         return None;
     };
     let mut rest = rest;
-    let rivers = *form == RIVER_TILE_FORM;
-    if !(rivers | (*form == WATER_TILE_FORM)) | (lo >= hi) | (hi > u32::from(*count)) {
+    // ★ Each finished form's levels' form: the water's, the river list's, the run-on fold's (ruling B377).
+    let range_form = match *form {
+        WATER_TILE_FORM => WATER_RANGE_FORM,
+        RIVER_TILE_FORM => RIVER_RANGE_FORM,
+        RUNON_TILE_FORM => RUNON_RANGE_FORM,
+        _ => return None,
+    };
+    let listed = range_form != WATER_RANGE_FORM;
+    if (lo >= hi) | (hi > u32::from(*count)) {
         return None;
     }
-    let range_form = if rivers {
-        RIVER_RANGE_FORM
-    } else {
-        WATER_RANGE_FORM
-    };
     let mut out = vec![range_form, lo as u8, (hi - lo) as u8, *ts];
     for k in 0..hi {
-        for _ in 0..3 {
+        for _ in 0..codes_at(*form, k) {
             let (len, tail) = rest.split_first_chunk::<4>()?;
             let n = u32::from_le_bytes(*len) as usize;
             let code = tail.get(..n)?;
@@ -793,8 +1022,8 @@ pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
         }
     }
     // The list rides with level 0 (the far copies never carry it): copied as it stands after the record's last level.
-    if rivers & (lo == 0) {
-        let tail = skip_codes(rest, 3 * (usize::from(*count) - hi as usize))?;
+    if listed & (lo == 0) {
+        let tail = skip_codes(rest, codes_of(*form, hi, u32::from(*count)))?;
         let (len, list) = tail.split_first_chunk::<4>()?;
         out.extend_from_slice(len);
         out.extend_from_slice(list.get(..u32::from_le_bytes(*len) as usize)?);
@@ -802,9 +1031,9 @@ pub fn water_range_record(record: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// ★ THE LEVELS `lo .. hi` OF A WATER RANGE RECORD as one record of [`WATER_RANGE_FORM`] (B215 step 2: the advance
-/// calculation keeps a tile's far copies as one range record and answers each level a view lacks cut from it): the
-/// same bytes [`water_range_record`] cuts from the finished record. `None` where the range record does not hold every
+/// ★ THE LEVELS `lo .. hi` OF A WATER RANGE RECORD as one record of its own form (B215 step 2: the advance calculation keeps a
+/// tile's far copies as one range record and answers each level a view lacks cut from it; ruling B377: a run-on record's levels
+/// with their folds): the same bytes [`water_range_record`] cuts from the finished record. `None` where the range record does not hold every
 /// level of `lo .. hi`, or is not one.
 #[must_use]
 pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
@@ -812,14 +1041,14 @@ pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
         return None;
     };
     let (first, end) = (u32::from(*first), u32::from(*first) + u32::from(*count));
-    let rivers = *form == RIVER_RANGE_FORM;
+    let rivers = matches!(*form, RIVER_RANGE_FORM | RUNON_RANGE_FORM);
     if !(rivers | (*form == WATER_RANGE_FORM)) | (lo >= hi) | (lo < first) | (hi > end) {
         return None;
     }
     let mut rest = rest;
     let mut out = vec![*form, lo as u8, (hi - lo) as u8, *ts];
     for k in first..hi {
-        for _ in 0..3 {
+        for _ in 0..codes_at(*form, k) {
             let (len, tail) = rest.split_first_chunk::<4>()?;
             let n = u32::from_le_bytes(*len) as usize;
             let code = tail.get(..n)?;
@@ -832,7 +1061,7 @@ pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
     }
     // The list after a range that starts at level 0, kept where the cut starts there too.
     if rivers & (first == 0) & (lo == 0) {
-        let tail = skip_codes(rest, 3 * (end - hi) as usize)?;
+        let tail = skip_codes(rest, codes_of(*form, hi, end))?;
         let (len, list) = tail.split_first_chunk::<4>()?;
         out.extend_from_slice(len);
         out.extend_from_slice(list.get(..u32::from_le_bytes(*len) as usize)?);
@@ -844,23 +1073,48 @@ pub fn water_range_cut(range: &[u8], lo: u32, hi: u32) -> Option<Vec<u8>> {
 /// [`decode_range`].
 #[must_use]
 pub fn decode_water_range(bytes: &[u8], level: FineLevel) -> Option<(u32, u32, WaterLevels)> {
+    decode_levels_range(bytes, level, false).map(|(ts, lo, levels, _)| (ts, lo, levels))
+}
+
+/// ★ A LEVELS' WATER RECORD WITH ITS RUN-ON FOLD BACK (ruling B377): [`decode_water_range`], and each level's fold
+/// ([`RunonFold`]; none for a record of an older form). `None` as [`decode_water_range`], or where a fold's cell does not count its
+/// level's cells.
+#[must_use]
+pub fn decode_water_range_runon(
+    bytes: &[u8],
+    level: FineLevel,
+) -> Option<(u32, u32, WaterLevels, RunonFold)> {
+    decode_levels_range(bytes, level, true)
+}
+
+/// [`decode_water_range_runon`], the fold read when `fold` asks for it.
+fn decode_levels_range(
+    bytes: &[u8],
+    level: FineLevel,
+    fold: bool,
+) -> Option<(u32, u32, WaterLevels, RunonFold)> {
     let [form, lo, count, ts, rest @ ..] = bytes else {
         return None;
     };
     let (lo, count, ts) = (u32::from(*lo), u32::from(*count), u32::from(*ts));
-    if !matches!(*form, WATER_RANGE_FORM | RIVER_RANGE_FORM)
-        | (count == 0)
+    if !matches!(
+        *form,
+        WATER_RANGE_FORM | RIVER_RANGE_FORM | RUNON_RANGE_FORM
+    ) | (count == 0)
         | (lo + count > level.mean_levels() + 1)
         | (ts < level.mean_levels())
         | (ts > 16)
     {
         return None;
     }
-    Some((
-        ts,
-        lo,
-        decode_water_codes(rest, 1usize << ts, lo as usize, count as usize)?,
-    ))
+    let (levels, runon) = decode_water_codes(
+        rest,
+        1usize << ts,
+        (lo as usize, count as usize),
+        *form,
+        fold,
+    )?;
+    Some((ts, lo, levels, runon))
 }
 
 #[cfg(test)]
@@ -1118,6 +1372,182 @@ mod tests {
         assert_eq!(
             water_range_record(&plain, 0, 2).map(|r| r[0]),
             Some(WATER_RANGE_FORM)
+        );
+    }
+
+    /// A 32-cell tile's six levels with water, and its run-on fold of levels 2–5 from a ramp of areas (1 to 1 024).
+    fn runon_tile() -> (WaterLevels, Vec<Vec<[u32; CLASSES]>>) {
+        let n = L1.mean_levels();
+        let side = 32usize;
+        let plane = |k: u32, f: &dyn Fn(usize) -> i32| -> Vec<i32> {
+            (0..(side >> k) * (side >> k)).map(f).collect()
+        };
+        let levels = WaterLevels {
+            heights: (0..=n)
+                .map(|k| plane(k, &|c| 100 + (c % 9) as i32 * 2))
+                .collect(),
+            level: (0..=n)
+                .map(|k| plane(k, &|c| if c % 4 == 0 { 90 } else { MISSING }))
+                .collect(),
+            wet: (0..=n)
+                .map(|k| plane(k, &|c| if c % 4 == 0 { WET_FULL } else { 0 }))
+                .collect(),
+        };
+        let area: Vec<f64> = (0..side * side).map(|c| (c + 1) as f64).collect();
+        let fold = runon::fold_levels(&area, side, RUNON_FOLD_LO as u8, n as u8).expect("a fold");
+        (levels, fold)
+    }
+
+    /// ★ THE RUN-ON RECORD (ruling B377): a finished record of the run-on form carries each level's water as the water form does
+    /// and each level from 2 its fold, which comes back exactly; the older reader of the water reads the same levels; its list slot
+    /// holds the tile's list, or none; a levels' record cut from it carries the fold of the levels it holds, the list from level 0,
+    /// and the gateway's label; its cut again is the record's cut; a fold that does not fit is refused at the encode.
+    #[test]
+    fn a_runon_record_carries_its_fold_beside_its_water() {
+        use super::super::river_list::{ListLink, ListPoint};
+        let n = L1.mean_levels();
+        let (levels, fold) = runon_tile();
+        let water = encode_water_levels(&levels, 5).expect("codes");
+        let record = encode_water_levels_runon(&levels, 5, &[], &fold).expect("codes");
+        assert_eq!(record[0], RUNON_TILE_FORM);
+        let (ts, back, runon) = decode_water_levels_runon(&record, L1).expect("decodes");
+        assert_eq!(Some((ts, back.clone())), decode_water_levels(&water, L1));
+        assert_eq!(decode_water_levels(&record, L1), Some((5, back)));
+        let expected: RunonFold = [None, None]
+            .into_iter()
+            .chain(fold.iter().cloned().map(Some))
+            .collect();
+        assert_eq!(runon, expected);
+        // An older record reads with no fold.
+        assert_eq!(
+            decode_water_levels_runon(&water, L1).map(|r| r.2),
+            Some(vec![None; (n + 1) as usize])
+        );
+        // The list slot: none, then the tile's list.
+        assert_eq!(decode_river_list(&record), Some(Vec::new()));
+        let p = |i: i32| ListPoint {
+            face: 0,
+            i,
+            j: 4,
+            k: 1,
+        };
+        let links = vec![ListLink {
+            from: p(3),
+            to: p(4),
+            width: 40,
+            depth: 20,
+            thalweg_cm: 900,
+            stage: 12,
+            speed: 100,
+            d50: 200,
+            state: 0,
+        }];
+        let listed = encode_water_levels_runon(&levels, 5, &links, &fold).expect("codes");
+        assert_eq!(decode_river_list(&listed), Some(links.clone()));
+        // The levels' records: the far copies carry their folds and no list; one from level 0 the list; each its label.
+        let far = water_range_record(&listed, 2, n + 1).expect("the far copies");
+        assert_eq!(
+            (far[0], range_label(&far)),
+            (RUNON_RANGE_FORM, Some((2, (n - 1) as u8)))
+        );
+        assert_eq!(decode_river_list(&far), Some(Vec::new()));
+        let (_, lo, part, folds) = decode_water_range_runon(&far, L1).expect("decodes");
+        assert_eq!(lo, 2);
+        assert_eq!(part.heights[..], levels.heights[2..]);
+        assert_eq!(folds[..], expected[2..]);
+        let near = water_range_record(&listed, 0, 2).expect("a range");
+        assert_eq!(decode_river_list(&near), Some(links.clone()));
+        assert_eq!(
+            decode_water_range_runon(&near, L1).map(|r| r.3),
+            Some(vec![None, None])
+        );
+        let whole = water_range_record(&listed, 0, n + 1).expect("a range");
+        assert_eq!(decode_river_list(&whole), Some(links));
+        for (lo, hi) in [(0, 2), (2, 4), (3, n + 1), (0, n + 1)] {
+            assert_eq!(
+                water_range_cut(&whole, lo, hi),
+                water_range_record(&listed, lo, hi)
+            );
+        }
+        assert_eq!(
+            water_range_cut(&far, 4, n + 1),
+            water_range_record(&listed, 4, n + 1)
+        );
+        // A levels' record is no finished record to cut from.
+        assert_eq!(water_range_record(&far, 2, 3), None);
+        // The older reader of a range passes the fold over.
+        assert_eq!(
+            decode_water_range(&far, L1).map(|(t, l, w)| (t, l, w.wet)),
+            Some((5, 2, levels.wet[2..].to_vec()))
+        );
+        // A fold short a level, a level's fold of another size, a fold on the water form: refused.
+        assert_eq!(encode_water_levels_runon(&levels, 5, &[], &fold[1..]), None);
+        let mut small = fold.clone();
+        small[0].pop();
+        assert_eq!(encode_water_levels_runon(&levels, 5, &[], &small), None);
+        assert_eq!(encode_planes(WATER_TILE_FORM, &levels, 5, &fold), None);
+        let mut huge = fold;
+        huge[3][0][0] = 1 << 25;
+        assert_eq!(encode_water_levels_runon(&levels, 5, &[], &huge), None);
+    }
+
+    /// ★ A FOLD THAT DOES NOT COUNT ITS CELLS IS REFUSED (ruling B377): a level's cell whose counts are not its `4^k` level-0
+    /// cells, or hold a count under nought, refuses the record to the fold's reader; a record cut short in its fold refuses both
+    /// readers.
+    #[test]
+    fn a_fold_that_does_not_count_its_cells_is_refused() {
+        let (levels, mut fold) = runon_tile();
+        fold[3][0][0] += 1;
+        let more = encode_water_levels_runon(&levels, 5, &[], &fold).expect("codes");
+        assert_eq!(decode_water_levels_runon(&more, L1), None);
+        assert_eq!(decode_water_levels(&more, L1).map(|r| r.0), Some(5));
+        // A count under nought (coded as the plane's own word): its sum kept, the cell refused.
+        let (levels, mut fold) = runon_tile();
+        assert_eq!(fold[3][0][0], 1);
+        fold[3][0][0] = (-2i32) as u32;
+        fold[3][0][7] += 3;
+        let under = encode_water_levels_runon(&levels, 5, &[], &fold);
+        let (levels, fold) = runon_tile();
+        let good = encode_water_levels_runon(&levels, 5, &[], &fold).expect("codes");
+        assert_eq!(
+            under
+                .and_then(|u| decode_water_levels_runon(&u, L1))
+                .map(|r| r.0),
+            None
+        );
+        for cut in [good.len() - 6, good.len() - 200] {
+            assert_eq!(decode_water_levels_runon(&good[..cut], L1), None);
+            assert_eq!(decode_water_levels(&good[..cut], L1), None);
+        }
+    }
+
+    /// ★ WHO OWES THE FOLD (ruling B377 §4): an older finished record and an older levels' record reaching level 2 owe it; an older
+    /// near range, a run-on record and other bytes do not; a run-on levels' record reaching level 2 carries it, a near one not.
+    #[test]
+    fn the_older_far_records_owe_the_fold() {
+        assert_eq!(
+            [
+                vec![WATER_TILE_FORM, 6, 9],
+                vec![RIVER_TILE_FORM, 6, 9],
+                vec![WATER_RANGE_FORM, 2, 4, 9],
+                vec![RIVER_RANGE_FORM, 0, 3, 9],
+                vec![RIVER_RANGE_FORM, 0, 2, 9],
+                vec![RUNON_TILE_FORM, 6, 9],
+                vec![RUNON_RANGE_FORM, 2, 4, 9],
+                vec![RAW_FORM],
+                Vec::new(),
+            ]
+            .map(|b| owes_runon_fold(&b)),
+            [true, true, true, true, false, false, false, false, false]
+        );
+        assert_eq!(
+            [
+                vec![RUNON_RANGE_FORM, 2, 4, 9],
+                vec![RUNON_RANGE_FORM, 1, 1, 9],
+                vec![RIVER_RANGE_FORM, 2, 4, 9],
+            ]
+            .map(|b| carries_runon_fold(&b)),
+            [true, false, false]
         );
     }
 

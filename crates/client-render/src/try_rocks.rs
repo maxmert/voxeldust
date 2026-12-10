@@ -743,6 +743,7 @@ pub(crate) fn place_rocks(
                 double_sided: false,
                 grass: false,
                 rock: true,
+                passes_light: false,
                 impostor: false,
                 far: false,
                 gpu: None,

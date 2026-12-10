@@ -337,6 +337,17 @@ pub struct TerrainConfig {
     /// the hold is a true maximum over a window and not a decay, a hull that stops reads a still
     /// eye within that second instead of reading 194 m/s (review item 5).
     pub speed_hold_s: f64,
+    /// ★ SPEED-AWARE LOADING (ruling B380, the owner: "Speed aware loading please"): the ground is asked for WHERE THE EYE
+    /// WILL BE — the descent also runs from the eye ahead (`vd_client::speed_lead::ahead_point`: the drawn eye carried by
+    /// its held speed over the measured land latency, never past the drawn ground), the pieces the eye will have left
+    /// before they could land are not asked where drawn ground stands over them, and the eye ahead's own are asked after
+    /// the eye now's. `VD_SPEED_LEAD=0` is a run's control: the lead of one buffer alone, the ladder every earlier flight
+    /// flew (the latency is still measured and stated).
+    pub speed_lead: bool,
+    /// ★ THE LAND LATENCY'S WINDOW, seconds (ruling B380): the landings over which the median latency is read. The speed's
+    /// own hold ([`TerrainConfig::speed_hold_s`]): the eye ahead is the speed times the latency, so both follow the flight
+    /// over the same second.
+    pub land_latency_window_s: f64,
     /// ★ THE ONE GEOMETRY PASS (T3; `crate::measure::RenderMeasure::deferred`, set from it): the ground's materials
     /// render deferred — drawn once, in the camera's deferred prepass; the sea and the light casters stay forward (the
     /// sea's waves after the depth prepass, the sun's views on the plain prepass).
@@ -506,6 +517,8 @@ impl TerrainConfig {
             ask_bound_bracket: vd_client::ladder_view::ASK_BOUND_BRACKET,
             ask_bound_descent_s: vd_client::ladder_view::ASK_BOUND_DESCENT_S,
             speed_hold_s: SPEED_HOLD_S,
+            speed_lead: env_on(SPEED_LEAD_ENV),
+            land_latency_window_s: SPEED_HOLD_S,
             gpu_card: env_armed(GPU_CARD_ENV),
             gpu_budget: clamped_fraction(env_or(GPU_BUDGET_ENV, CARD_BUDGET_FRACTION)),
             gpu_skip: std::env::var(GPU_SKIP_ENV)
@@ -594,6 +607,9 @@ const SPEED_HOLD_S: f64 = 1.0;
 /// THE BOUNDED ASK's switch (`VD_TERRAIN_BOUND=0`): off for the comparison flight, on everywhere
 /// else. Ruling F9 item 1.
 const ASK_BOUND_ENV: &str = "VD_TERRAIN_BOUND";
+/// ★ SPEED-AWARE LOADING's switch (ruling B380; `TerrainConfig::speed_lead`): `VD_SPEED_LEAD=0` restores the lead of one
+/// buffer alone, for the A/B flight.
+const SPEED_LEAD_ENV: &str = "VD_SPEED_LEAD";
 /// The builders' throughput is read over this many seconds (see `TerrainConfig`).
 const THROUGHPUT_WINDOW_S: f64 = 10.0;
 /// THE CHUNKS A COLUMN HOLDS before any descent has measured it (ruling F9 item 1): two. MEASURED
@@ -658,6 +674,8 @@ struct DescentJob {
     eye: [f64; 3],
     /// ★ The eye the picture is drawn from now (ruling B89): a chunk is hidden only when hidden from it and the lead.
     drawn_eye: [f64; 3],
+    /// ★ THE EYE AHEAD (ruling B380): where the eye will be when a piece asked now lands; `None` runs the lead alone.
+    ahead: Option<[f64; 3]>,
     artifact: Option<Arc<vd_client::artifact_book::ArtifactCache>>,
     epoch: Option<u64>,
     sent: std::time::Instant,
@@ -671,6 +689,8 @@ struct DescentDone {
     seq: u64,
     view: LadderView,
     eye: [f64; 3],
+    /// The eye ahead the descent ran from (ruling B380).
+    ahead: Option<[f64; 3]>,
     epoch: Option<u64>,
     wanted: WantedSet,
     provisional: usize,
@@ -730,12 +750,16 @@ fn run_descent(job: DescentJob) -> DescentDone {
         body,
         eye,
         drawn_eye,
+        ahead,
         artifact,
         epoch,
         ..
     } = job;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let wanted = view.wanted_seen(&body, eye, Some(drawn_eye), artifact.as_deref());
+        // ★ THE EYE AHEAD'S GROUND WITH THE EYE NOW'S (ruling B380; `LadderView::wanted_ahead`).
+        // (B380's run control: `VD_SPEED_AHEAD_ASK=1` asks the eye ahead's own pieces too.)
+        view.ask_ahead = speed_ahead_asks();
+        let wanted = view.wanted_ahead(&body, eye, ahead, Some(drawn_eye), artifact.as_deref());
         let provisional = view.provisional_spans();
         let parenting = Arc::new(vd_client::chunks::parent_slices(&wanted));
         (view, wanted, provisional, parenting)
@@ -755,6 +779,7 @@ fn run_descent(job: DescentJob) -> DescentDone {
         seq,
         view,
         eye,
+        ahead,
         epoch,
         wanted,
         provisional,
@@ -765,16 +790,35 @@ fn run_descent(job: DescentJob) -> DescentDone {
     }
 }
 
+/// ★ THE CANOPY PLANES' BUILDERS AHEAD (ruling B379, `vd_client::canopy_ahead`): [`vd_client::canopy_ahead::threads`] threads,
+/// started once a process, each lowering itself by the host's start step (the client's program states it) under the terrain
+/// builders; none under `VD_CANOPY_AHEAD=0` (the pieces then make and wait for their planes as before).
+fn start_canopy_builders() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let n = vd_client::canopy_ahead::threads();
+        let started = (0..n)
+            .filter(|k| {
+                std::thread::Builder::new()
+                    .name(format!("vd-canopy-ahead-{k}"))
+                    .spawn(vd_client::canopy_ahead::run_builder)
+                    .is_ok()
+            })
+            .count();
+        tracing::info!(threads = started, "canopy planes built ahead");
+    });
+}
+
 /// WHERE A LADDER'S VIEW IS: home on the main thread, or away on a builder with a descent.
 #[derive(Debug)]
 enum ViewSlot {
-    Home(LadderView),
+    Home(Box<LadderView>),
     Away,
 }
 
 impl Default for ViewSlot {
     fn default() -> ViewSlot {
-        ViewSlot::Home(LadderView::default())
+        ViewSlot::Home(Box::default())
     }
 }
 
@@ -1841,6 +1885,16 @@ struct RealmLadder {
     speed: PeakHold,
     /// The speed the hold last read, for the stamp.
     speed_mps: f64,
+    /// ★ THE EYE AHEAD (ruling B380): the heading of the eye's motion through this body as the two delivered eyes last
+    /// stated it (`vd_client::speed_lead::heading`), the eye ahead the last descent ran from (`None`: the lead alone), and
+    /// this frame's distance from the drawn eye to the eye ahead, metres, for the stamp (nought without one).
+    heading: Option<[f64; 3]>,
+    ahead_eye: Option<[f64; 3]>,
+    ahead_m: f64,
+    /// ★ THE PASSED NEVER (ruling B380): the wanted pieces the last request walk left unasked — the eye will have left them
+    /// before they could land, and drawn ground stands over them (`vd_client::speed_lead::leave_unasked`). Their cover
+    /// stands at its own height over them ([`open_quarters`]).
+    passed: BTreeSet<ChunkKey>,
     /// ★ THE ROW'S GRACE (2026-09-14, the boarding cure): the display moment at which this
     /// realm last HAD a row in the drawn scene. A realm's row can be absent for a frame or two
     /// while the gateway re-composes a picture in a new origin, and forgetting the ladder there
@@ -1888,9 +1942,128 @@ struct Drawn {
     tag: u32,
     /// ★ Drawn on the rough ground (ruling B86 item 7): its fine build lands with the arrival ramp.
     rough: bool,
+    /// ★ BUILT BEFORE ITS OWN LEVEL'S FINAL GROUND (B373, `vd_client::chunks::ChunkGeometry::incomplete`): no complete
+    /// cover for a finer piece.
+    incomplete: bool,
     /// ★ LEFT OUT OF THE PICTURE (ruling B89): the nearer ground hides it from the eye and the eye ahead, and it casts no
-    /// shadow of its own — held, its entity and twin `Visibility::Hidden` ([`Terrain::show_or_hide`]).
+    /// shadow of its own — held, its entity and twin `Visibility::Hidden` ([`Terrain::show_or_hide`]). ★ Or HELD BACK
+    /// (B373, [`Terrain::held_back`]).
     hidden: bool,
+}
+
+/// ★ WHAT A HELD-BACK PIECE KEEPS ASIDE while it is out of the picture (B373): its relief base mesh and its detail slot at
+/// rung nought, handed to the relief when it is drawn.
+type HeldAside = (Option<Arc<vd_client::relief::BaseMesh>>, Option<u32>);
+
+/// The keys of one column's slices in `entities`, every height.
+fn column_slices(
+    entities: &BTreeMap<(RealmId, ChunkKey), Drawn>,
+    realm: RealmId,
+    col: Column,
+) -> impl Iterator<Item = (&ChunkKey, &Drawn)> {
+    let low = ChunkKey {
+        face: col.face,
+        rung: col.rung,
+        x: col.x,
+        y: col.y,
+        z: i32::MIN,
+    };
+    entities
+        .range((realm, low)..=(realm, ChunkKey { z: i32::MAX, ..low }))
+        .map(|((_, k), d)| (k, d))
+}
+
+/// ★ THE COVER OVER A KEY AS THE PICTURE SHOWS IT (B373): the nearest coarser column with a slice in the picture (a
+/// held-back slice is not), and whether it is a complete cover (`vd_client::arrival::cover_complete`); `None` where nothing
+/// coarser is shown.
+fn cover_of(
+    entities: &BTreeMap<(RealmId, ChunkKey), Drawn>,
+    held_back: &BTreeMap<(RealmId, ChunkKey), HeldAside>,
+    realm: RealmId,
+    key: ChunkKey,
+    rungs: u8,
+) -> Option<(Column, bool)> {
+    let shown = |c: Column| {
+        column_slices(entities, realm, c).any(|(k, _)| !held_back.contains_key(&(realm, *k)))
+    };
+    let cover = vd_client::arrival::covering_column(&shown, key, rungs)?;
+    let slices: Vec<vd_client::arrival::CoverSlice> = column_slices(entities, realm, cover)
+        .map(|(k, d)| vd_client::arrival::CoverSlice {
+            draws: d.entity.is_some(),
+            incomplete: d.incomplete,
+            held: held_back.contains_key(&(realm, *k)),
+            tag: d.tag,
+        })
+        .collect();
+    Some((cover, vd_client::arrival::cover_complete(&slices)))
+}
+
+/// ★ A WANTED PIECE HAS ARRIVED IN THE PICTURE (B373): resident and not held back. The release hold keeps the complete
+/// ground over a held-back piece, and the cover switch keeps a stand-in over it standing.
+fn arrived_shown(
+    lane: &ChunkLane,
+    held_back: &BTreeMap<(RealmId, ChunkKey), HeldAside>,
+    realm: RealmId,
+    key: ChunkKey,
+) -> bool {
+    lane.is_resident(realm, key) && !held_back.contains_key(&(realm, key))
+}
+
+/// The pieces held and the held-back ones among them: what the picture shows ([`cover_of`]'s and [`leaves_unasked`]'s read).
+type InPicture<'a> = (
+    &'a BTreeMap<(RealmId, ChunkKey), Drawn>,
+    &'a BTreeMap<(RealmId, ChunkKey), HeldAside>,
+);
+
+/// ★ THE PASSED NEVER IN THE PICTURE (ruling B380, `vd_client::speed_lead::leave_unasked`): whether a wanted piece not yet
+/// resident is left unasked — the eye will have left it before it could land, it is no piece of a column the eye stands
+/// over (B373: asked first, always), and a coarser column IN THE PICTURE stands over it (a held-back slice is not), so its
+/// place is never left bare. A lookup up the ladder, made only for a passing piece.
+fn leaves_unasked(
+    (entities, held_back): InPicture<'_>,
+    eye: Option<&EyeGround>,
+    wanted: &WantedSet,
+    realm: RealmId,
+    key: ChunkKey,
+    rungs: u8,
+) -> bool {
+    if !wanted.is_passing(key) {
+        return false;
+    }
+    let shown = |c: Column| {
+        column_slices(entities, realm, c).any(|(k, _)| !held_back.contains_key(&(realm, *k)))
+    };
+    let eye_first = eye.is_some_and(|e| e.first.contains(&Column::of(key)));
+    vd_client::speed_lead::leave_unasked(true, eye_first, &shown, key, rungs)
+}
+
+/// ★ THE EYE'S OWN GROUND IN ONE REALM (B373; the owner after a landing on a steep slope: the view from inside the ground).
+#[derive(Clone, Debug, Default)]
+struct EyeGround {
+    /// The column under the drawn eye at each rung (`vd_client::ladder_view::eye_columns`), the rung the index.
+    under: Vec<Column>,
+    /// The columns asked first (`vd_client::ladder_view::eye_first_columns`): under the drawn eye and its lead at every
+    /// rung, and the rings round them at the finest rungs.
+    first: BTreeSet<Column>,
+    /// Whether the drawn eye stands low under each rung (`vd_client::ladder_view::eye_low`), the rung the index.
+    low: Vec<bool>,
+}
+
+impl EyeGround {
+    /// Whether `key` is a piece of the eye's own column at its rung, with the eye low under rung `cover`.
+    fn under_eye(&self, key: ChunkKey, cover: u8) -> bool {
+        let own = self.under.get(usize::from(key.rung)) == Some(&Column::of(key));
+        own & (self.low.get(usize::from(cover)) == Some(&true))
+    }
+
+    /// The priority `key` is asked at: [`vd_client::stand_in::eye_priority`] in a column asked first, else `otherwise`.
+    fn priority(&self, key: ChunkKey, otherwise: u32) -> u32 {
+        if self.first.contains(&Column::of(key)) {
+            vd_client::stand_in::eye_priority(key)
+        } else {
+            otherwise
+        }
+    }
 }
 
 /// ★ ONE FRAME OF THE TERRAIN SYSTEM, NOTED (ruling B89): its own time on the main thread, the chunks it harvested
@@ -2184,6 +2357,20 @@ pub struct Terrain {
     landing_census: BTreeMap<u8, [u64; 4]>,
     /// Chunks built and dropped at the harvest, no longer wanted when they landed, since the start (the landing log's).
     dropped: u64,
+    /// ★ THE HELD-BACK PIECES (B373, the owner: "Only when complete"; ruling B86 item 7's "the rough ground fills only
+    /// empty places"; `vd_client::arrival::holds_back`): built before their own level's final ground and landed under a
+    /// complete coarser piece, they are held, resident and hidden — the coarser one drawn in their place at its own height
+    /// over their quarter (`open_quarters`) and kept by the release hold, which counts them as not arrived — until they are
+    /// built again complete, or their cover goes. Each keeps its relief base and detail slot aside meanwhile. MEASURED
+    /// before (the owner's fast descents): such pieces replaced their complete parent and drew stair-stepped flat patches.
+    held_back: BTreeMap<(RealmId, ChunkKey), HeldAside>,
+    /// How many pieces were held back since the start (the landing log's).
+    held_total: u64,
+    /// ★ PENDING PIECES WITHDRAWN AS PASSED (ruling B380): still building when the eye ahead stopped wanting them and drawn
+    /// ground stood over them, since the start (the landing log's and the stamp's).
+    passed_withdrawn: u64,
+    /// ★ THE EYE'S OWN GROUND by realm (B373): its columns asked first, and the quarters over it closed when it stands low.
+    eye_grounds: BTreeMap<RealmId, EyeGround>,
 }
 
 /// ★ THE SEASON (rulings B155, B157), once a frame after the placements: the sky body's place from its star system's origin
@@ -2251,6 +2438,8 @@ impl Terrain {
         // The done queue holds `DONE_QUEUE_FRAMES` frames of the harvest cap (item 19).
         let threaded =
             ThreadedWorkers::start(threads, config.harvest_per_frame * DONE_QUEUE_FRAMES);
+        // ★ THE CANOPY PLANES BUILT AHEAD (ruling B379): their own builders, once a process, under the terrain builders.
+        start_canopy_builders();
         let card = threaded.card_seam();
         let descents = threaded.descent_seam();
         let workers: Box<dyn ChunkWorkers> = Box::new(threaded);
@@ -2348,6 +2537,10 @@ impl Terrain {
             landing_census: BTreeMap::new(),
             dropped: 0,
             landings_logged_s: 0.0,
+            held_back: BTreeMap::new(),
+            held_total: 0,
+            passed_withdrawn: 0,
+            eye_grounds: BTreeMap::new(),
         }
     }
 
@@ -2841,13 +3034,15 @@ impl Terrain {
         if *n > 1 {
             return;
         }
+        let held = self.held_back.contains_key(&(realm, ckey));
         if let Some(drawn) = self.entities.get_mut(&(realm, ckey)) {
             if let Some(entity) = drawn.entity {
                 commands
                     .entity(entity)
                     .remove::<bevy::light::NotShadowCaster>();
                 // ★ A chunk that casts for a finer one is drawn, hidden or not (ruling B89): its shadow falls on the picture.
-                if std::mem::replace(&mut drawn.hidden, false) {
+                // ★ Never a held-back one (B373): its incomplete ground stays out of the picture until it is complete.
+                if !held && std::mem::replace(&mut drawn.hidden, false) {
                     commands.entity(entity).insert(Visibility::Inherited);
                 }
             }
@@ -2892,6 +3087,7 @@ impl Terrain {
             ladders,
             shadow_wanted,
             config,
+            held_back,
             ..
         } = self;
         let Some(ladder) = ladders.get(&realm) else {
@@ -2905,10 +3101,12 @@ impl Terrain {
             if config.hide_rung.is_some_and(|h| key.rung >= h) {
                 continue;
             }
-            let hide = ladder.wanted.is_hidden(*key)
+            let occluded = ladder.wanted.is_hidden(*key)
                 & !shadow_wanted.contains_key(&(realm, *key))
                 & !config.no_occlusion;
-            hidden += u64::from(hide);
+            hidden += u64::from(occluded);
+            // ★ A HELD-BACK PIECE STAYS OUT (B373) whatever the set says.
+            let hide = occluded | held_back.contains_key(&(realm, *key));
             if hide == drawn.hidden {
                 continue;
             }
@@ -2923,6 +3121,39 @@ impl Terrain {
             }
         }
         hidden
+    }
+
+    /// ★ A HELD-BACK PIECE DRAWN AGAIN (B373, [`recheck_held`]): out of the hold, its relief base and detail slot handed
+    /// back, and shown unless the nearer ground hides it (ruling B89) or an ablation's rung holds it; its realm's chunks are
+    /// walked again next frame (the release hold over it changed with no change of the lane).
+    fn show_held(&mut self, commands: &mut Commands, realm: RealmId, key: ChunkKey) {
+        let Some((base, slot)) = self.held_back.remove(&(realm, key)) else {
+            return;
+        };
+        if let Some(base) = base {
+            self.relief.hold_base(realm, key, base);
+        }
+        self.relief.set_detail_slot(realm, key, slot);
+        let ablated = self.config.hide_rung.is_some_and(|h| key.rung >= h);
+        let occluded = !ablated
+            & self
+                .ladders
+                .get(&realm)
+                .is_some_and(|l| l.wanted.is_hidden(key))
+            & !self.shadow_wanted.contains_key(&(realm, key))
+            & !self.config.no_occlusion;
+        if let Some(drawn) = self.entities.get_mut(&(realm, key)) {
+            drawn.hidden = occluded;
+            if !occluded {
+                for entity in drawn.entity.into_iter().filter(|_| !ablated) {
+                    commands.entity(entity).insert(Visibility::Inherited);
+                }
+                if let Some(twin) = drawn.twin {
+                    commands.entity(twin).insert(Visibility::Inherited);
+                }
+            }
+        }
+        self.release_walked.remove(&realm);
     }
 
     /// The chunks on screen per rung, finest first.
@@ -3089,6 +3320,8 @@ fn geometry_part(
         built_on: geometry.built_on,
         rough: geometry.rough,
         coarse: geometry.coarse,
+        coarse_ground: geometry.coarse_ground,
+        canopy_wait: geometry.canopy_wait.clone(),
         bounds: geometry.bounds,
         thinned: geometry.thinned,
         floor: None,
@@ -3096,6 +3329,35 @@ fn geometry_part(
         sea: vd_client::chunks::SeaSheet::default(),
         dry: geometry.dry,
         far: geometry.far,
+    }
+}
+
+/// ★ A HELD-BACK PIECE WHOSE COVER WENT IS DRAWN (B373): after the harvest and before the quarters, each held piece reads
+/// its cover again — gone, no longer complete, or the eye now standing low in the piece's own column under the cover's rung
+/// (`EyeGround::under_eye`) — and is drawn as before, its relief base and detail slot handed back. A walk of the held pieces
+/// alone (few, and only while a descent outruns its finest ground).
+fn recheck_held(terrain: &mut Terrain, commands: &mut Commands) {
+    if terrain.held_back.is_empty() {
+        return;
+    }
+    let keys: Vec<(RealmId, ChunkKey)> = terrain.held_back.keys().copied().collect();
+    for (realm, key) in keys {
+        let cover = terrain.lane.body(realm).and_then(|b| {
+            cover_of(
+                &terrain.entities,
+                &terrain.held_back,
+                realm,
+                key,
+                b.ladder().rungs,
+            )
+        });
+        let under_eye = cover
+            .zip(terrain.eye_grounds.get(&realm))
+            .is_some_and(|((c, _), eye)| eye.under_eye(key, c.rung));
+        if cover.is_some_and(|(_, complete)| complete) & !under_eye {
+            continue;
+        }
+        terrain.show_held(commands, realm, key);
     }
 }
 
@@ -3111,16 +3373,38 @@ fn geometry_part(
 /// the missing one. ★ THE GROUND OVER A LATE CHUNK IS THE NEAREST DRAWN COARSER RUNG (2026-10-25,
 /// `vd_client::arrival::opened_quarter`), not always the next one: MEASURED before at 20 km/s with the builders starved, a
 /// rung-11 piece stood sunk by kilometres beside rung-9 ground, the sky under the rung-9 skirts.
+///
+/// ★ A PASSED PIECE OPENS ITS QUARTER TOO (ruling B380, [`RealmLadder::passed`]): the eye will have left it before it could
+/// land, so the drawn ground over it stands at its own height there for as long as the eye sees it.
+///
+/// ★ A HELD-BACK PIECE OPENS ITS QUARTER TOO (B373, [`Terrain::held_back`]): the complete coarser ground over it stands at
+/// its own height there, the piece out of the picture; the column a quarter opens on is the nearest coarser one IN THE
+/// PICTURE (a held-back slice is not). ★ AND NEVER OVER A LOW EYE (B373; the owner after a landing on a steep slope: the view
+/// from inside the ground): the quarter over the eye of a rung it stands low under (`vd_client::arrival::eye_quarters`)
+/// stays closed, so that rung's ground sinks by its band's sink under the finer ground instead of standing over the eye.
 fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
     let mut open: BTreeMap<(RealmId, ChunkKey), u8> = BTreeMap::new();
-    for (realm, key) in terrain.lane.pending_all() {
-        if !terrain
-            .ladders
-            .get(&realm)
-            .is_some_and(|l| l.wanted.contains(key))
-        {
-            continue;
-        }
+    let wanted_pending: Vec<(RealmId, ChunkKey)> = terrain
+        .lane
+        .pending_all()
+        .into_iter()
+        .filter(|(realm, key)| {
+            terrain
+                .ladders
+                .get(realm)
+                .is_some_and(|l| l.wanted.contains(*key))
+        })
+        .collect();
+    let held: Vec<(RealmId, ChunkKey)> = terrain.held_back.keys().copied().collect();
+    // ★ THE PASSED PIECES OPEN THEIR QUARTER TOO (ruling B380): the drawn ground over a piece left unasked stands at its own
+    // height over it, as over a late one — never sunk under the finer ground that will not come.
+    let passed: Vec<(RealmId, ChunkKey)> = terrain
+        .ladders
+        .iter()
+        .flat_map(|(realm, ladder)| ladder.passed.iter().map(move |key| (*realm, *key)))
+        .filter(|(realm, key)| !terrain.lane.is_resident(*realm, *key))
+        .collect();
+    for (realm, key) in wanted_pending.into_iter().chain(held).chain(passed) {
         let Some(body) = terrain.lane.body(realm) else {
             continue;
         };
@@ -3138,16 +3422,34 @@ fn open_quarters(terrain: &mut Terrain, commands: &mut Commands) {
             y: c.y,
             z: i32::MIN,
         };
-        let entities = &terrain.entities;
+        let (entities, held_back) = (&terrain.entities, &terrain.held_back);
         let drawn = |c: vd_client::ladder_view::Column| {
-            let low = lowest(c);
-            entities
-                .range((realm, low)..=(realm, ChunkKey { z: i32::MAX, ..low }))
-                .next()
-                .is_some()
+            column_slices(entities, realm, c).any(|(k, _)| !held_back.contains_key(&(realm, *k)))
         };
         let (column, quarter) = vd_client::arrival::opened_quarter(&drawn, key, rungs);
         *open.entry((realm, lowest(column))).or_insert(0) |= 1 << quarter;
+    }
+    // ★ THE QUARTERS OVER A LOW EYE STAY CLOSED (B373).
+    for (realm, eye) in &terrain.eye_grounds {
+        let closed = vd_client::arrival::eye_quarters(&eye.under, &eye.low);
+        for (column, _) in &closed {
+            let at = (
+                *realm,
+                ChunkKey {
+                    face: column.face,
+                    rung: column.rung,
+                    x: column.x,
+                    y: column.y,
+                    z: i32::MIN,
+                },
+            );
+            if let Some(quarters) = open.get_mut(&at) {
+                *quarters = vd_client::arrival::eye_closed(*column, *quarters, &closed);
+                if *quarters == 0 {
+                    open.remove(&at);
+                }
+            }
+        }
     }
     let mut quartered: BTreeSet<(RealmId, ChunkKey)> = BTreeSet::new();
     let retag = |commands: &mut Commands, drawn: &mut Drawn, tag: u32| {
@@ -3490,6 +3792,33 @@ struct EyeBody {
 
 /// Whether the eye has moved more than [`EYE_STEP_M`] from the last one.
 impl Terrain {
+    /// ★ THE EYE'S OWN GROUND IN `eb`'s REALM (B373): the columns under its drawn eye at every rung, the columns asked first
+    /// (the drawn eye's and the lead's), and the rungs the drawn eye stands low under. Its height over the drawn ground is
+    /// read only while the last descent stood within twice the coarsest rung's guard (`vd_client::ladder_view::eye_guard_m`);
+    /// farther out it is low under none.
+    fn eye_ground(&self, eb: &EyeBody) -> EyeGround {
+        let body = &eb.body;
+        let top = body.ladder().rungs.saturating_sub(1);
+        let reach_m = 2.0 * vd_client::ladder_view::eye_guard_m(body, top);
+        let near = self
+            .ladders
+            .get(&eb.realm)
+            .is_none_or(|l| l.wanted.altitude_m < reach_m);
+        let eye = DVec3::from_array(eb.eye);
+        let len = eye.length();
+        let height_m = if near & (len > 0.0) {
+            let artifact = self.lane.artifact(eb.realm).map(|a| a.as_ref());
+            len - vd_client::chunks::drawn_surface_m(body, artifact, (eye / len).to_array())
+        } else {
+            f64::INFINITY
+        };
+        EyeGround {
+            under: vd_client::ladder_view::eye_columns(body, eb.eye),
+            first: vd_client::ladder_view::eye_first_columns(body, &[eb.eye, eb.lead]),
+            low: vd_client::ladder_view::eye_low(body, height_m),
+        }
+    }
+
     /// ★ B213's TRY: each realm drawn this frame with its drawn centre (eye-relative) and facing, after [`place_chunks`].
     pub(crate) fn drawn_placements(&self) -> impl Iterator<Item = (RealmId, DVec3, DQuat)> + '_ {
         self.last_placements.iter().map(|(r, (c, f))| (*r, *c, *f))
@@ -3554,6 +3883,9 @@ pub(crate) fn sync_terrain(
         return;
     };
     terrain.frame_ticks = vd_client::arrival::clock_ticks(now_s);
+    // ★ THE LANE'S CLOCK (ruling B380): this frame's requests and harvest are stamped at the frame's moment.
+    let latency_window_s = terrain.config.land_latency_window_s;
+    terrain.lane.set_clock(now_s, latency_window_s);
     let scene = snap.scene_now(now_s);
     // THE LEAD (slice 8 step 4, the residency band): the scene and the own eye at the LEAD
     // cursor — the freshest delivered moment, one interpolation buffer ahead of what the picture
@@ -3728,6 +4060,8 @@ pub(crate) fn sync_terrain(
         .collect();
     // ★ THE EYES FOR THE DISK CACHE (ruling B86 item 7): each body with the artifact the lane builds on, its drawn and
     // lead eye — only while the eye is a reading in the picture's own frame (a refused frame states nothing new).
+    // ★ AND THE EYE AHEAD (ruling B380) the last descent ran from: the fine tiles under the pieces asked there are read
+    // from the disk before those pieces are built.
     if !eye_refused {
         let eyes: Vec<vd_client::artifact_book::FineEye> = with_bodies
             .iter()
@@ -3738,13 +4072,27 @@ pub(crate) fn sync_terrain(
                     digest: head.digest,
                     body: Arc::clone(&eb.body),
                     band: (head.low_m, head.high_m, head.sea_m),
-                    eyes: vec![eb.eye, eb.lead],
+                    eyes: std::iter::once(eb.eye)
+                        .chain(std::iter::once(eb.lead))
+                        .chain(terrain.ladders.get(&eb.realm).and_then(|l| l.ahead_eye))
+                        .collect(),
                 })
             })
             .collect();
         *net.fine_eyes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = eyes;
+        // ★ THE EYE'S OWN GROUND (B373): each body's columns under the drawn eye and its lead, asked first, and the rungs the
+        // drawn eye stands low under — on the same refusal (a refused frame's eye is no reading).
+        let grounds: BTreeMap<RealmId, EyeGround> = with_bodies
+            .iter()
+            .map(|eb| (eb.realm, terrain.eye_ground(eb)))
+            .collect();
+        terrain.eye_grounds = grounds;
+        // ★ THE CANOPY PLANES NEAREST THE EYE FIRST (ruling B379): each body's drawn eye to the builders ahead.
+        for eb in &with_bodies {
+            vd_client::canopy_ahead::set_eye(eb.realm, eb.eye);
+        }
     }
     // ★ THE SKY'S INPUTS (slice 8s): every body with a charter, its centre in the render frame
     // (the same centre the chunks are placed from), for `sky::sync_sky` after this system.
@@ -3788,6 +4136,9 @@ pub(crate) fn sync_terrain(
     let bracket = terrain.config.ask_bound_bracket;
     let descent_every_s = terrain.config.ask_bound_descent_s;
     let speed_hold_s = terrain.config.speed_hold_s;
+    // ★ THE LAND LATENCY (ruling B380): the seconds a piece asked now at the path's class takes to land, as measured.
+    let speed_lead = terrain.config.speed_lead;
+    let land_latency_s = terrain.lane.land_latency_s();
     let mut recomputed: Vec<RealmId> = Vec::new();
     // ★ THE FASTEST BODY'S OWN EYE, for the card's stand-down rule (the owner's step after
     // Step 15): the eye is inside one realm, and a queue is urgent because THAT realm's ground is
@@ -3842,7 +4193,7 @@ pub(crate) fn sync_terrain(
                 realm = ?done.realm,
                 "a descent panicked on a builder: the view starts afresh and the set in force stands"
             );
-            ladder.view = ViewSlot::Home(done.view);
+            ladder.view = ViewSlot::Home(Box::new(done.view));
             // No eye: the next frame sends a descent whatever the eye did.
             ladder.eye = None;
             continue;
@@ -3852,12 +4203,13 @@ pub(crate) fn sync_terrain(
         // ★ THE PARENTING SLICES the set's finer pieces read: a drawn piece among them leaves its parent mesh for them
         // (`vd_client::chunks::ParentCache::deposit`; the speed work, 2026-10-22). Stated after the loop.
         parenting_landed.push((done.realm, done.parenting));
-        ladder.view = ViewSlot::Home(done.view);
+        ladder.view = ViewSlot::Home(Box::new(done.view));
         ladder.artifact_epoch = done.epoch;
         ladder.prev = std::mem::replace(&mut ladder.wanted, done.wanted);
         ladder.wanted_seq = done.seq;
         ladder.last_descent_s = Some(now_s);
         ladder.eye = Some(done.eye);
+        ladder.ahead_eye = done.ahead;
         recomputed.push(done.realm);
         descents += 1;
     }
@@ -3895,6 +4247,39 @@ pub(crate) fn sync_terrain(
         ladder.speed_mps = ladder.speed.read(reading, now_s, speed_hold_s);
         let speed_mps = ladder.speed_mps;
         fastest_mps = fastest_mps.max(speed_mps);
+        // ★ THE EYE AHEAD (ruling B380): the drawn eye carried along its heading (the two delivered eyes') at the held speed
+        // over the measured land latency, never past the drawn ground (stopped there to the finest cell) — where the eye
+        // will stand when a piece asked now lands. Only where the latency passes the lead's own buffer (the lead covers the
+        // rest) and the eye ahead stands a descent's step from the lead (nearer, the two want one set).
+        ladder.heading = vd_client::speed_lead::heading(eb.eye, eb.lead, ladder.heading);
+        let ahead = match (speed_lead, land_latency_s, ladder.heading) {
+            (true, Some(latency_s), Some(heading)) if (speed_mps > 0.0) & (latency_s > lead_s) => {
+                let ground = |dir: [f64; 3]| {
+                    vd_client::chunks::drawn_surface_m(&eb.body, artifact.as_deref(), dir)
+                };
+                let point = vd_client::speed_lead::ahead_point(
+                    eb.eye,
+                    heading,
+                    speed_mps,
+                    latency_s,
+                    &ground,
+                    f64::from(vd_seed::ladder::cell_m(0)),
+                );
+                Some(point).filter(|p| {
+                    (DVec3::from_array(*p) - DVec3::from_array(eb.lead)).length() > EYE_STEP_M
+                })
+            }
+            _ => None,
+        };
+        ladder.ahead_m = ahead.map_or(0.0, |p| {
+            (DVec3::from_array(p) - DVec3::from_array(eb.eye)).length()
+        });
+        let ahead_moved = match (ladder.ahead_eye, ahead) {
+            (Some(a), Some(b)) => {
+                (DVec3::from_array(a) - DVec3::from_array(b)).length() > EYE_STEP_M
+            }
+            (a, b) => a.is_some() != b.is_some(),
+        };
         // The bound reads the LAST DESCENT's own altitude and its own chunks-a-column: both are
         // measurements the descent already made, and the recipe is not run a second time for them.
         // Before the first descent there is no measurement, and the ask is the tier rule's.
@@ -3941,8 +4326,11 @@ pub(crate) fn sync_terrain(
             (a, b) => a.is_some() != b.is_some(),
         };
         let field_changed = (ladder.artifact_epoch != epoch) && (ladder.provisional > 0);
-        let wanted_move =
-            moved(ladder.eye, eb.lead) || reach_changed || ladder.bound_dirty || field_changed;
+        let wanted_move = moved(ladder.eye, eb.lead)
+            || ahead_moved
+            || reach_changed
+            || ladder.bound_dirty
+            || field_changed;
         let run_descent = wanted_move & !eye_refused;
         work_bound += piece.elapsed();
         // ★ THE DESCENT'S PACE, READ (2026-09-16, the walk-gap measurement): how far the LEAD
@@ -3956,8 +4344,9 @@ pub(crate) fn sync_terrain(
         // and shadow; a view already away is not sent twice, and the move is judged again the
         // frame its answer lands.
         if run_descent
-            && let ViewSlot::Home(mut view) = std::mem::replace(&mut ladder.view, ViewSlot::Away)
+            && let ViewSlot::Home(view) = std::mem::replace(&mut ladder.view, ViewSlot::Away)
         {
+            let mut view = *view;
             let sending = std::time::Instant::now();
             view.shadow = shadow;
             view.bound = ladder.pace.asked().clone();
@@ -3972,6 +4361,7 @@ pub(crate) fn sync_terrain(
                 body: Arc::clone(&eb.body),
                 eye: eb.lead,
                 drawn_eye: eb.eye,
+                ahead,
                 artifact,
                 epoch,
                 sent: sending,
@@ -4219,6 +4609,9 @@ pub(crate) fn sync_terrain(
             frame_ticks,
             release_walked,
             relief,
+            held_back,
+            eye_grounds,
+            passed_withdrawn,
             ..
         } = &mut *terrain;
         let now_ticks = *frame_ticks;
@@ -4242,7 +4635,7 @@ pub(crate) fn sync_terrain(
                     || wanted.is_some_and(|w| {
                         w.contains(*key)
                             || w.overlapping_missing(Column::of(*key), &|k| {
-                                lane.is_resident(*realm, k)
+                                arrived_shown(lane, held_back, *realm, k)
                             })
                     });
                 !keep
@@ -4253,6 +4646,7 @@ pub(crate) fn sync_terrain(
             {
                 lane.release(realm, key);
                 drawn_stand_ins.remove(&(realm, key));
+                held_back.remove(&(realm, key));
                 relief.release(realm, key);
                 if let Some(drawn) = entities.remove(&(realm, key)) {
                     *released_count.entry(realm).or_default() += 1;
@@ -4315,8 +4709,9 @@ pub(crate) fn sync_terrain(
             let covered = vd_client::arrival::tag_covered(drawn.tag);
             let ladder = ladders.get(realm);
             let arrived = ladder.is_none_or(|l| {
-                !l.wanted
-                    .overlapping_missing(Column::of(*key), &|k| lane.is_resident(*realm, k))
+                !l.wanted.overlapping_missing(Column::of(*key), &|k| {
+                    arrived_shown(lane, held_back, *realm, k)
+                })
             });
             let sunk = vd_client::arrival::sink_weight(now_ticks, drawn.tag, ramp) >= 1.0;
             if covered & sunk & ladder.is_some_and(|l| l.wanted.contains(*key)) {
@@ -4342,15 +4737,31 @@ pub(crate) fn sync_terrain(
         // A chunk still BUILDING that is no longer wanted is withdrawn from the workers (nothing is
         // drawn for it, so no hold): a moving eye leaves no stale job in the queue. A coarse
         // caster still wanted is not.
+        // ★ NOR A PASSED ONE (ruling B380): a wanted piece the eye will have left before it could land, under drawn ground,
+        // is withdrawn as no longer wanted ([`leaves_unasked`]) — its cover stands over its place.
         for (realm, key) in lane
             .pending_all()
             .into_iter()
             .filter(|(realm, _)| !release_still.contains(realm))
         {
-            let wanted = ladders.get(&realm).is_some_and(|l| l.wanted.contains(key))
+            let rungs = lane.body(realm).map_or(0, |b| b.ladder().rungs);
+            let ladder = ladders.get(&realm);
+            let passed = ladder.is_some_and(|l| {
+                leaves_unasked(
+                    (&*entities, &*held_back),
+                    eye_grounds.get(&realm),
+                    &l.wanted,
+                    realm,
+                    key,
+                    rungs,
+                )
+            });
+            let asked = ladder.is_some_and(|l| l.wanted.contains(key)) & !passed;
+            let wanted = asked
                 || shadow_wanted.contains_key(&(realm, key))
                 || stand_ins.contains(&(realm, key));
             if !wanted {
+                *passed_withdrawn += u64::from(passed);
                 lane.release(realm, key);
             }
         }
@@ -4386,9 +4797,10 @@ pub(crate) fn sync_terrain(
             } else {
                 // A stand-in grounds its finer ground once its own rise is done (so a chunk landing on it
                 // starts on the surface it stands at) and while it is not covered (it is going).
+                // A held-back piece (B373) is no ground: it is out of the picture.
                 let drawn = entities
                     .iter()
-                    .filter(|((r, _), d)| {
+                    .filter(|((r, k), d)| {
                         let stand_in = vd_client::arrival::tag_stand_in(d.tag);
                         let rising = vd_client::arrival::ramp_weight(
                             now_ticks,
@@ -4397,12 +4809,16 @@ pub(crate) fn sync_terrain(
                         ) < 1.0;
                         (r == realm)
                             & !(stand_in & (rising | vd_client::arrival::tag_covered(d.tag)))
+                            & !held_back.contains_key(&(*r, *k))
                     })
                     .map(|((_, k), _)| vd_client::ladder_view::Column::of(*k));
                 let settled = stand_in_keys
                     .iter()
                     .filter(|((r, _), keys)| {
-                        (r == realm) & keys.iter().all(|k| lane.is_resident(*realm, *k))
+                        (r == realm)
+                            & keys
+                                .iter()
+                                .all(|k| arrived_shown(lane, held_back, *realm, *k))
                     })
                     .map(|((_, c), _)| *c);
                 drawn.chain(settled).collect()
@@ -4410,8 +4826,30 @@ pub(crate) fn sync_terrain(
             let grounded = |c: vd_client::ladder_view::Column| ground_cols.contains(&c);
             // No chunk of the realm may be built again: the walk asks none to (`ChunkLane::may_upgrade`).
             let may_upgrade = lane.may_upgrade(*realm);
+            // ★ THE EYE FIRST (B373): a piece of a column under the eye or its lead is asked before every other.
+            let eye = eye_grounds.get(realm);
+            let priority = |index: usize, key: ChunkKey| {
+                let own = ladder.wanted.priority_of(index, key);
+                eye.map_or(own, |e| e.priority(key, own))
+            };
             let mut whole = !ladder.wanted.keys.is_empty();
+            // ★ THE PASSED NEVER (ruling B380): a passing piece under drawn ground is left unasked, and its set lands
+            // without it (the eye will have left it before it could).
+            let mut passed: BTreeSet<ChunkKey> = BTreeSet::new();
             for (index, key) in ladder.wanted.keys.iter().enumerate() {
+                if !lane.is_resident(*realm, *key)
+                    && leaves_unasked(
+                        (&*entities, &*held_back),
+                        eye,
+                        &ladder.wanted,
+                        *realm,
+                        *key,
+                        rungs,
+                    )
+                {
+                    passed.insert(*key);
+                    continue;
+                }
                 if !lane.is_resident(*realm, *key) {
                     whole = false;
                     let stand_in = (!ladder.landed)
@@ -4419,11 +4857,7 @@ pub(crate) fn sync_terrain(
                         .flatten();
                     match stand_in {
                         None => {
-                            lane.request_absent(
-                                *realm,
-                                *key,
-                                ladder.wanted.priority_of(index, *key),
-                            );
+                            lane.request_absent(*realm, *key, priority(index, *key));
                         }
                         Some(col) => {
                             *awaiting_stand_in += 1;
@@ -4434,10 +4868,11 @@ pub(crate) fn sync_terrain(
                     // ★ A ROUGH OR COARSE CHUNK WHOSE TILES HAVE LANDED (ruling B86 item 7; ruling B95) is built again
                     // on the finer ground; the one standing stays until it lands. The lane asks a waiting chunk again
                     // only when its realm's artifact changed.
-                    lane.upgrade(*realm, *key, ladder.wanted.priority_of(index, *key));
+                    lane.upgrade(*realm, *key, priority(index, *key));
                 }
             }
             ladder.landed |= whole;
+            ladder.passed = passed;
             ladder.walked = Some((ladder.wanted_seq, lane.changes()));
         }
         // The stand-ins: every slice of each column asked for, before the ground it stands in for.
@@ -4459,10 +4894,13 @@ pub(crate) fn sync_terrain(
                     keys
                 }
             };
+            let eye = eye_grounds.get(&realm);
             for key in keys {
                 stand_ins.insert((realm, key));
                 if !lane.is_resident(realm, key) {
-                    lane.request(realm, key, vd_client::stand_in::stand_in_priority(key));
+                    let own = vd_client::stand_in::stand_in_priority(key);
+                    let priority = eye.map_or(own, |e| e.priority(key, own));
+                    lane.request(realm, key, priority);
                 }
             }
         }
@@ -4800,8 +5238,42 @@ pub(crate) fn sync_terrain(
             }
             continue;
         }
-        // ★ THE RELIEF'S BASE MESH (R2): a rung-0 piece's drawn ground, held while the piece is.
-        if let Some(base) = ready.base.clone() {
+        // ★ THE HOLD (B373, the owner: "Only when complete"; ruling B86 item 7: the rough ground fills only empty places): a
+        // piece built before its own level's final ground that lands where a complete coarser piece is drawn over its
+        // footprint stays out of the picture — resident, hidden, the coarser one drawn in its place — until it is built
+        // again complete (`vd_client::arrival::holds_back`). Where nothing complete is drawn (an empty place, the login) it
+        // is drawn as before. A held piece landing again leaves the hold, and rises from the cover's surface as a rough
+        // key's fine build does.
+        let was_held = terrain.held_back.remove(&(realm, key)).is_some();
+        let incomplete = ready.geometry.incomplete();
+        let cover = if incomplete {
+            cover_of(
+                &terrain.entities,
+                &terrain.held_back,
+                realm,
+                key,
+                body.ladder().rungs,
+            )
+        } else {
+            None
+        };
+        let held = vd_client::arrival::holds_back(
+            vd_client::arrival::Landing {
+                incomplete,
+                wanted,
+                stand_in: !wanted & stand_in,
+                settled: terrain.ground_ready
+                    & terrain.ladders.get(&realm).is_some_and(|l| l.landed),
+                shown: terrain.entities.contains_key(&(realm, key)) & !was_held,
+                under_eye: cover
+                    .zip(terrain.eye_grounds.get(&realm))
+                    .is_some_and(|((c, _), eye)| eye.under_eye(key, c.rung)),
+            },
+            cover.map(|(_, complete)| complete),
+        );
+        terrain.held_total += u64::from(held);
+        // ★ THE RELIEF'S BASE MESH (R2): a rung-0 piece's drawn ground, held while the piece is (aside while held back).
+        if let Some(base) = ready.base.clone().filter(|_| !held) {
             terrain.relief.hold_base(realm, key, base);
         }
         // THE SHADOW LADDER: a drawn chunk from the coarse rung up asks for the coarse chunk that
@@ -4836,9 +5308,14 @@ pub(crate) fn sync_terrain(
             .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
             .and_then(|map| terrain.detail.lease(map, ready.geometry.origin_m));
         let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
-        terrain
-            .relief
-            .set_detail_slot(realm, key, detail_slot.filter(|_| key.rung == 0));
+        let relief_slot = detail_slot.filter(|_| key.rung == 0);
+        if held {
+            terrain
+                .held_back
+                .insert((realm, key), (ready.base.clone(), relief_slot));
+        } else {
+            terrain.relief.set_detail_slot(realm, key, relief_slot);
+        }
         let part_of = |part: usize| {
             let piece = geometry_part(&ready.geometry, part, split_draws, thin);
             mesh_of(
@@ -4908,10 +5385,12 @@ pub(crate) fn sync_terrain(
         // (ruling B18 Q7). A rebuilt key that was already drawn, and a top-rung chunk (no stand-in),
         // enter whole (nought) — ★ but the fine build of a key drawn on the rough ground (ruling B86 item 7) lands like
         // a new chunk: on the coarser surface, rising into its own shape over the ramp, never a whole jump.
-        let upgrade = terrain
-            .entities
-            .get(&(realm, key))
-            .is_some_and(|d| d.rough & !ready.geometry.rough);
+        // ★ AND A HELD-BACK KEY'S NEW BUILD (B373) lands like a new chunk: on its cover's surface, rising over the ramp.
+        let upgrade = was_held
+            | terrain
+                .entities
+                .get(&(realm, key))
+                .is_some_and(|d| d.rough & !ready.geometry.rough);
         let whole = terrain.entities.contains_key(&(realm, key)) & !upgrade;
         // ★ THE OWN-HEIGHT STAND-IN: drawn as a stand-in (asked for as one, no ring wants it), and
         // rising from one that stands at its own height (a next-rung chunk under it, drawn as an
@@ -4923,9 +5402,16 @@ pub(crate) fn sync_terrain(
         // ★ OR OVER AN OPEN QUARTER (the speed work, 2026-10-22): the parent column's chunks stood at their own height over
         // this chunk's footprint while it was building, so it starts on that surface.
         let quarter = vd_client::arrival::quarter_of(key.x, key.y);
+        // A held-back parent (B373) is out of the picture: no ground under the chunk.
+        let shown_parent = |p: &ChunkKey| {
+            terrain
+                .entities
+                .get(&(realm, *p))
+                .filter(|_| !terrain.held_back.contains_key(&(realm, *p)))
+        };
         let own_height = upgrade
             || parents.iter().any(|p| {
-                terrain.entities.get(&(realm, *p)).is_some_and(|d| {
+                shown_parent(p).is_some_and(|d| {
                     (vd_client::arrival::tag_stand_in(d.tag)
                         & !vd_client::arrival::tag_covered(d.tag))
                         | ((p.x == key.x.div_euclid(2))
@@ -4933,9 +5419,7 @@ pub(crate) fn sync_terrain(
                             & vd_client::arrival::quarter_open(d.tag, quarter))
                 })
             });
-        let next_drawn = parents
-            .iter()
-            .any(|p| terrain.entities.contains_key(&(realm, *p)));
+        let next_drawn = parents.iter().any(|p| shown_parent(p).is_some());
         let row = landing_census.entry(key.rung).or_insert([0; 4]);
         let orphan = !whole & !parents.is_empty() & !next_drawn;
         // ★ AN ORPHAN STARTS ON ITS PARENT'S OWN SURFACE (the speed work, 2026-10-22): no next-rung chunk is drawn under it,
@@ -4994,7 +5478,7 @@ pub(crate) fn sync_terrain(
                 if let Some(lease) = detail_lease {
                     commands.entity(entity).insert(lease);
                 }
-                if born_hidden || hide_rung.is_some_and(|r| key.rung >= r) {
+                if born_hidden || held || hide_rung.is_some_and(|r| key.rung >= r) {
                     commands.entity(entity).insert(Visibility::Hidden);
                 }
                 if no_cull {
@@ -5141,7 +5625,7 @@ pub(crate) fn sync_terrain(
                             .entity(twin)
                             .insert(bevy::camera::visibility::NoFrustumCulling);
                     }
-                    if born_hidden {
+                    if born_hidden || held {
                         commands.entity(twin).insert(Visibility::Hidden);
                     }
                     twin
@@ -5171,7 +5655,8 @@ pub(crate) fn sync_terrain(
                 caster,
                 tag: stamp,
                 rough: ready.geometry.rough,
-                hidden: born_hidden,
+                incomplete,
+                hidden: born_hidden | held,
             },
         ) {
             // A key drawn twice (refutation of the ladder, finding 2): the old entity, its twin,
@@ -5197,6 +5682,7 @@ pub(crate) fn sync_terrain(
     terrain.harvest_nanos += work_harvest.as_nanos() as u64;
     terrain.note_work(WORK_HARVEST, work_harvest, 1, now_s);
     let quarters_started = std::time::Instant::now();
+    recheck_held(&mut terrain, &mut commands);
     open_quarters(&mut terrain, &mut commands);
     terrain.note_work(WORK_QUARTERS, quarters_started.elapsed(), 1, now_s);
     terrain.last_frame = FrameNote {
@@ -5247,6 +5733,11 @@ pub(crate) fn sync_terrain(
             refused = terrain.detail.refused,
             "THE DETAIL ATLAS (ruling B124): slots held now, of the atlas's, and pieces that found no slot since the start"
         );
+        let held_now = terrain.held_back.len();
+        let held_total = terrain.held_total;
+        // ★ SPEED-AWARE LOADING (ruling B380): the pending pieces withdrawn as passed since the start, and the latency now.
+        let passed_withdrawn = terrain.passed_withdrawn;
+        let land_latency_s = terrain.lane.land_latency_s().unwrap_or(0.0);
         tracing::info!(
             late,
             late_own,
@@ -5254,8 +5745,14 @@ pub(crate) fn sync_terrain(
             discarded,
             orphan,
             upgrade,
+            held_now,
+            held_total,
+            passed_withdrawn,
+            land_latency_s,
             "THE LANDINGS since the start: rose from sunk ground, rose from ground at its own height (a stand-in or an \
-             open quarter), built and dropped as no longer wanted (at the harvest; released while building), landed over no drawn ground, fine builds of rough keys"
+             open quarter), built and dropped as no longer wanted (at the harvest; released while building), landed over no drawn ground, fine builds of rough keys; \
+             B373: incomplete pieces held back under complete ground now, and since the start; B380: pending pieces withdrawn \
+             as passed since the start, and the land latency now (s)"
         );
     }
     // THE COVERED SHARE, logged (the owner's question of 2026-09-28; `TerrainConfig::covered`):
@@ -5858,6 +6355,25 @@ pub(crate) fn sync_terrain(
                         .get(realm)
                         .map(|l: &RealmLadder| l.bound_applied.horizons_m())
                         .unwrap_or_default(),
+                    // ★ SPEED-AWARE LOADING (ruling B380): the measured latency, the eye ahead, and what it left and added.
+                    land_latency_s: terrain.lane.land_latency_s().unwrap_or(0.0),
+                    ahead_m: terrain
+                        .ladders
+                        .get(realm)
+                        .map_or(0.0, |l: &RealmLadder| l.ahead_m),
+                    passing: terrain
+                        .ladders
+                        .get(realm)
+                        .map_or(0, |l: &RealmLadder| l.wanted.passing_count() as u64),
+                    passed: terrain
+                        .ladders
+                        .get(realm)
+                        .map_or(0, |l: &RealmLadder| l.passed.len() as u64),
+                    ahead_only: terrain
+                        .ladders
+                        .get(realm)
+                        .map_or(0, |l: &RealmLadder| l.wanted.ahead_only_count() as u64),
+                    passed_withdrawn: terrain.passed_withdrawn,
                     // ★ THE CARD AS A SECOND BUILDER (ruling F9 item 2): what it built, what its
                     // boxes cost it, and what the frames granted it.
                     card_boxes: card.0,
@@ -6980,6 +7496,7 @@ mod worker_tests {
             body: Arc::clone(body),
             eye: [body.ladder().radius_m() + 2_000.0, 0.0, 0.0],
             drawn_eye: [body.ladder().radius_m() + 2_000.0, 0.0, 0.0],
+            ahead: None,
             artifact: None,
             epoch: None,
             sent: std::time::Instant::now(),
@@ -7042,4 +7559,10 @@ mod worker_tests {
         assert_eq!(done.view.spans_held(), view.spans_held());
         drop(workers);
     }
+}
+
+/// ★ (B380) `VD_SPEED_AHEAD_ASK=1`: the eye ahead asks its own pieces beside the eye now's (by default it only prunes the passed).
+fn speed_ahead_asks() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_SPEED_AHEAD_ASK").is_ok_and(|v| v.trim() == "1"))
 }

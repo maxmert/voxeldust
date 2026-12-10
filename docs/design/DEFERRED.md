@@ -13799,7 +13799,12 @@ water's visibility; `digest::surface_column_top_floor`, `ChunkGeometry::floor`),
 (`ladder_fade.wesl`'s `water_from_below`), the sea's Case 1 water (`vd_client::ocean_optics`). INTERIMS AND OWED:
 - 🟩 THE EYE'S ADAPTATION (B333–B335): BUILT and on by default (`vd_client::eye_adaptation`, the slice plan §8). OWED from it:
   the rods' minutes-long dark adaptation (Pattanaik et al. 2000; its combination with Crumey's curve unpublished); B27's flight legs
-  read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71).
+  read the adaptation's ramps as brightness changes; the frozen references re-freeze on the owner's word (B71). ★ B368 (2026-12-08,
+  "Research the recovery"): a snow ridge filling half the view halves the exposure and returns within ~0.3 s (the owner's "sudden
+  light up"); no published daylight law recovers slowly (`docs/investigation/2026-12-08/eye_recovery_sources.md`); SNIPPE, POOT &
+  VAN HATEREN 2000's TWO LOOPS benched behind `VD_BENCH_EYE_SLOW_S` (half the adaptation at once, half over the slow loop): the
+  swing about halved on the flight. OWED: the slow loop's time constant (no published value — bounds only, over 1.6 s) and the
+  owner's ruling on the pairs; a sustained change (a dive) then settles over seconds (B335's approved look changes).
 - 🟨 THE SEA FLOOR'S SEDIMENT (B333–B335): BUILT (`vd_client::sea_floor`; the slice plan §9–§10): George & Hill's mud line at the
   seasons' average waves, carbonate by the 18 °C winter and the photic zone, rock past repose; the floor's albedo from above (the
   water vertex's word) and the kinds from below (`SeaSand`, `SeaMud`, `SeaCarbonate`; library `built32`). INTERIMS: (a) the
@@ -14121,10 +14126,15 @@ sea wind (0.18 and 0.20 alike); the capture scripts now wait for the record or r
   height classes); the far crowns' shadow on the ground alone (the twofold tone gap 1.59 → 1.23); the relief march off by default
   (its comb); the star's path on the slope; THE FAR RING TO 18 km (B364: the very trees' clumps and gaps where the pixel resolves
   them); THE CROWNS' OWN SHADE (B367: each tree's star light by its bake's Cycles E over its unshadowed light — the far
-  pictures' 1.5× tone gap closed). OWED: the shrubs' own shade (their bake's back-facing leaf normals; B323's fold meanwhile), the own
+  pictures' 1.5× tone gap closed); ★ B368 (2026-12-08, "Drop folds, fix near"): THE THREE FOLDS DROPPED (B314's grass, B323's
+  shrubs, B363's trees — they multiplied the whole pixel, the snow cream, by 0.3–2.4 with the view: the approach's colour change),
+  THE SHRUBS' OWN SHADE (the willows' leaves passing the light, whole from the eye), THE CLUMPS' OWN SHADE (each variant's light from
+  its mesh against the bake's at its sward's green). OWED: THE SHRUBS' TERM AGAINST THEIR MESHES ON FOOT (the plateau, the star 30°
+  up: from above the meshes 1.6–1.8× the term — sunlit soil between them where the term draws an even olive —, at a graze 0.8–0.96
+  with the star behind and 1.2–1.3 facing it over the 60–220 m handover — the willows' leaves glowing): its cause benched (the term's
+  floor and gap for small see-through shrubs), the owner's word owed; the willows' own normals (the passed light stands in); the own
   shade's ramp read from the live cascade settings (today the defaults' 216–868 m), the neighbours' shade on the far pictures (the
-  term's layer, Kuusk's hot spot; the cascades ~3–4 % near), the eye's adaptation in every tone pair (B314's grass fold carries
-  it), the shrubs' season (always leafed), the capture's wait for the far tiles; the jungle's bark bake (its
+  term's layer, Kuusk's hot spot; the cascades ~3–4 % near), the eye's adaptation in every tone pair, the shrubs' season (always leafed), the capture's wait for the far tiles; the jungle's bark bake (its
   source pngs gone with an old scratch folder: the jungle trunks baked flat grey); the pictures' leaf light (no transmission, no
   occlusion map: their tone against the meshes' measured as B314 did for the grass); the frames' textures uncompressed (~6 MB a variant at
   64 texels; BC7 through `vd-surface-import`); the held trees of a lean tile (all within the reach: ~1.4 million at the glacier's near

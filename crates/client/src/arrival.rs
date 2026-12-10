@@ -175,6 +175,116 @@ pub fn opened_quarter(
     (col, quarter_of(child.x, child.y))
 }
 
+/// ★ THE COVER OVER A KEY (B373, the owner: "Only when complete"): the nearest coarser column `drawn` names over `key`, up
+/// the ladder from its next rung — `None` where nothing coarser is drawn (an empty place, a login), and at the top rung.
+/// The ground the picture shows over a finer piece that has not arrived is that column's ([`opened_quarter`]'s walk, which
+/// answers the top rung's column where nothing is drawn).
+#[must_use]
+pub fn covering_column(
+    drawn: &dyn Fn(crate::ladder_view::Column) -> bool,
+    key: vd_terrain::chunk::ChunkKey,
+    rungs: u8,
+) -> Option<crate::ladder_view::Column> {
+    let mut col = crate::ladder_view::Column::of(key);
+    while u16::from(col.rung) + 1 < u16::from(rungs) {
+        col = crate::stand_in::next_column(col);
+        if drawn(col) {
+            return Some(col);
+        }
+    }
+    None
+}
+
+/// One held slice of a covering column, as the hold reads it (B373).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CoverSlice {
+    /// It draws ground (a slice wholly over or under the ground is held with nothing drawn).
+    pub draws: bool,
+    /// Built before its own level's final ground (`crate::chunks::ChunkGeometry::incomplete`).
+    pub incomplete: bool,
+    /// Held back itself: an incomplete piece kept out of the picture over a complete cover.
+    pub held: bool,
+    /// Its tag (`MeshTag`): a covered stand-in is sinking away under its finer ground.
+    pub tag: u32,
+}
+
+/// ★ WHETHER A COLUMN IS A COMPLETE COVER (B373): some slice of it draws ground, and every slice is in the picture, built on
+/// its own level's final ground, and no stand-in sinking away.
+#[must_use]
+pub fn cover_complete(slices: &[CoverSlice]) -> bool {
+    let draws = slices.iter().any(|s| s.draws);
+    let whole = slices
+        .iter()
+        .all(|s| !(s.held | s.incomplete | tag_covered(s.tag)));
+    draws & whole
+}
+
+/// ★ A PIECE LANDING, as the hold reads it (B373).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Landing {
+    /// Built before its own level's final ground (`crate::chunks::ChunkGeometry::incomplete`).
+    pub incomplete: bool,
+    /// A ring wants it (a stand-in or a caster is drawn as today).
+    pub wanted: bool,
+    /// Drawn as a stand-in (`crate::stand_in`): the login's own rule draws it.
+    pub stand_in: bool,
+    /// The login's ground once complete (ruling B86 item 6: the loading screen gone) and the piece's ladder landed — so
+    /// the login draws as today and the hold never keeps the loading screen up.
+    pub settled: bool,
+    /// Its key stands in the picture now: a rebuild never takes a shown piece out of it.
+    pub shown: bool,
+    /// The eye stands low over the cover's rung in the piece's own column ([`eye_quarters`]): the cover's quarter over
+    /// the eye sinks under the finer ground, so the finer ground is drawn there as it is.
+    pub under_eye: bool,
+}
+
+/// ★ THE HOLD (B373, the owner: "Only when complete"; ruling B86 item 7's "the rough ground fills only empty places"): an
+/// incomplete piece landing where a complete coarser piece is drawn over its footprint (`cover`: `None` where nothing
+/// coarser is drawn, else whether the nearest drawn column is a complete cover) stays out of the picture — built and held,
+/// the coarser ground drawn in its place at its own height over the piece's quarter — until it is built again on its
+/// final ground. Where nothing complete is drawn the piece is drawn as before.
+#[must_use]
+pub fn holds_back(landing: Landing, cover: Option<bool>) -> bool {
+    let complete_cover = cover == Some(true);
+    landing.incomplete
+        & landing.wanted
+        & !landing.stand_in
+        & landing.settled
+        & !landing.shown
+        & !landing.under_eye
+        & complete_cover
+}
+
+/// ★ THE QUARTERS OVER THE EYE (B373; the owner after a landing on a steep slope: the view from inside the ground): for each
+/// rung `L` from one up where the eye stands low (`low[L]`: its height over the drawn ground under the rung's reach,
+/// `crate::ladder_view::eye_guard_m`), the eye's own column at `L` (`under[L]`) and the quarter of it the eye's column at
+/// `L − 1` lies over. A coarser piece standing at its own height over that quarter would stand over the eye; with the
+/// quarter closed it sinks by its band's sink under the finer ground.
+#[must_use]
+pub fn eye_quarters(
+    under: &[crate::ladder_view::Column],
+    low: &[bool],
+) -> Vec<(crate::ladder_view::Column, u8)> {
+    under
+        .windows(2)
+        .zip(low.iter().skip(1))
+        .filter(|(_, low)| **low)
+        .map(|(pair, _)| (pair[1], quarter_of(pair[0].x, pair[0].y)))
+        .collect()
+}
+
+/// The open quarters `quarters` of `column` with the eye's ([`eye_quarters`]) closed; every other bit kept.
+#[must_use]
+pub fn eye_closed(
+    column: crate::ladder_view::Column,
+    quarters: u8,
+    eye: &[(crate::ladder_view::Column, u8)],
+) -> u8 {
+    eye.iter()
+        .filter(|(c, _)| *c == column)
+        .fold(quarters, |q, (_, quarter)| q & !(1 << (quarter & 3)))
+}
+
 /// Whether a tag's chunk rises from its stand-in (else it entered whole).
 #[must_use]
 pub fn tag_ramps(tag: u32) -> bool {
@@ -407,6 +517,169 @@ mod tests {
             opened_quarter(&drawn_at(&[]), under_top, RUNGS).0.rung,
             RUNGS - 1
         );
+    }
+
+    /// ★ THE COVER OVER A KEY (B373): none where nothing coarser is drawn, nor at the top rung; else the nearest drawn
+    /// coarser column — a drawn column of the key's own rung or a finer one is no cover.
+    #[test]
+    fn the_cover_is_the_nearest_drawn_coarser_column_and_none_where_nothing_is_drawn() {
+        use crate::ladder_view::Column;
+        use vd_seed::bend::Face;
+        let face = Face::PosX;
+        let col = |rung, x, y| Column { face, rung, x, y };
+        let key = vd_terrain::chunk::ChunkKey {
+            face,
+            rung: 9,
+            x: 13,
+            y: 6,
+            z: 2,
+        };
+        let drawn_at = |cols: &'static [(u8, i32, i32)]| {
+            move |c: Column| cols.iter().any(|&(r, x, y)| col(r, x, y) == c)
+        };
+        assert_eq!(covering_column(&drawn_at(&[]), key, RUNGS), None);
+        assert_eq!(
+            covering_column(&drawn_at(&[(9, 13, 6), (8, 26, 12)]), key, RUNGS),
+            None
+        );
+        assert_eq!(
+            covering_column(&drawn_at(&[(10, 6, 3), (12, 1, 0)]), key, RUNGS),
+            Some(col(10, 6, 3))
+        );
+        assert_eq!(
+            covering_column(&drawn_at(&[(12, 1, 0)]), key, RUNGS),
+            Some(col(12, 1, 0))
+        );
+        // A sibling's column at the next rung covers nothing here.
+        assert_eq!(covering_column(&drawn_at(&[(10, 7, 3)]), key, RUNGS), None);
+        // The top rung's own column covers every key under it; a top-rung key has no cover.
+        let top = col(RUNGS - 1, 13 >> (RUNGS - 1 - 9), 6 >> (RUNGS - 1 - 9));
+        let all = move |c: Column| c == top;
+        assert_eq!(covering_column(&all, key, RUNGS), Some(top));
+        let top_key = vd_terrain::chunk::ChunkKey {
+            rung: RUNGS - 1,
+            x: top.x,
+            y: top.y,
+            ..key
+        };
+        assert_eq!(covering_column(&all, top_key, RUNGS), None);
+    }
+
+    /// ★ A COMPLETE COVER (B373): a slice that draws, and every slice in the picture, on its final ground and no covered
+    /// stand-in; nothing held is no cover.
+    #[test]
+    fn a_cover_is_complete_only_when_every_slice_is_shown_on_its_final_ground() {
+        let shown = CoverSlice {
+            draws: true,
+            tag: landing_stamp(false, (10, RUNGS), 7_000, false, false),
+            ..CoverSlice::default()
+        };
+        let empty = CoverSlice {
+            draws: false,
+            ..shown
+        };
+        assert!(cover_complete(&[shown]));
+        assert!(cover_complete(&[empty, shown]));
+        assert!(!cover_complete(&[]));
+        assert!(!cover_complete(&[empty]));
+        let incomplete = CoverSlice {
+            incomplete: true,
+            ..shown
+        };
+        assert!(!cover_complete(&[shown, incomplete]));
+        let held = CoverSlice {
+            held: true,
+            ..shown
+        };
+        assert!(!cover_complete(&[shown, held]));
+        let sinking = CoverSlice {
+            tag: covered_stamp(7_000),
+            ..shown
+        };
+        assert!(!cover_complete(&[sinking]));
+        // An uncovered stand-in at its own height is ground like any other.
+        let standing = CoverSlice {
+            tag: landing_stamp(false, (10, RUNGS), 7_000, true, true),
+            ..shown
+        };
+        assert!(cover_complete(&[standing]));
+    }
+
+    /// ★ THE HOLD (B373): an incomplete wanted piece, after the login, not shown, not under the eye, over a complete cover is
+    /// held; take away any one of those and it is drawn as before — an empty place (no cover) and an incomplete cover
+    /// included.
+    #[test]
+    fn an_incomplete_piece_is_held_only_over_a_complete_cover_after_the_login() {
+        let held = Landing {
+            incomplete: true,
+            wanted: true,
+            stand_in: false,
+            settled: true,
+            shown: false,
+            under_eye: false,
+        };
+        assert!(holds_back(held, Some(true)));
+        assert!(!holds_back(held, Some(false)));
+        assert!(!holds_back(held, None));
+        let variants = [
+            Landing {
+                incomplete: false,
+                ..held
+            },
+            Landing {
+                wanted: false,
+                ..held
+            },
+            Landing {
+                stand_in: true,
+                ..held
+            },
+            Landing {
+                settled: false,
+                ..held
+            },
+            Landing {
+                shown: true,
+                ..held
+            },
+            Landing {
+                under_eye: true,
+                ..held
+            },
+        ];
+        for landing in variants {
+            assert!(!holds_back(landing, Some(true)), "{landing:?}");
+        }
+    }
+
+    /// ★ THE QUARTERS OVER THE EYE (B373): at each rung the eye stands low under, the eye's column and the quarter its finer
+    /// column lies over; closing them keeps every other bit and every other column's; an eye high over the ground closes
+    /// nothing; rung nought has no quarter.
+    #[test]
+    fn the_quarter_over_a_low_eye_closes_and_every_other_bit_stays() {
+        use crate::ladder_view::Column;
+        use vd_seed::bend::Face;
+        let face = Face::PosX;
+        let col = |rung, x, y| Column { face, rung, x, y };
+        // The eye's columns from rung 0 up: (13, 6) → (6, 3) → (3, 1) → (1, 0).
+        let under = [col(0, 13, 6), col(1, 6, 3), col(2, 3, 1), col(3, 1, 0)];
+        let high = [false; 4];
+        assert!(eye_quarters(&under, &high).is_empty());
+        // Low under rungs 2 and 3 alone: rung 2's column over rung 1's (6, 3) — x even, y odd; rung 3's over (3, 1).
+        let low = [true, false, true, true];
+        let eye = eye_quarters(&under, &low);
+        assert_eq!(eye, vec![(col(2, 3, 1), 2), (col(3, 1, 0), 3)]);
+        assert_eq!(eye_closed(col(2, 3, 1), 0b1111, &eye), 0b1011);
+        assert_eq!(eye_closed(col(2, 3, 1), 0b0001, &eye), 0b0001);
+        assert_eq!(eye_closed(col(3, 1, 0), 0b1000, &eye), 0);
+        // Another column, or the eye high: nothing changes.
+        assert_eq!(eye_closed(col(2, 2, 1), 0b1111, &eye), 0b1111);
+        assert_eq!(
+            eye_closed(col(2, 3, 1), 0b1111, &eye_quarters(&under, &high)),
+            0b1111
+        );
+        // A ladder of one rung has no quarter.
+        assert!(eye_quarters(&under[..1], &[true]).is_empty());
     }
 
     /// ★ THE STAND-IN'S WORDS (2026-09-30): a chunk of its own ring sinks at weight one and starts
