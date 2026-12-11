@@ -1,0 +1,15 @@
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 1.42 4.09 5.24 }
+
+== X4 (reviewer): K4 on a mesh with the grid turned, another cell, the box turned, more solver work
+   mu_eff = (g sin - a) / (g cos); the law's mu = 0.85; the hold angle = atan(mu_eff at 45 deg)
+   crate 1 m, 100 kg
+      slab, box turned 30 deg, Coulomb model       42: a 0.3677 (-0.00 %), mu 0.85000, drift -0.065 m, turn +15.00 deg, rate +0.0000; 45: a 1.0413 (-0.00 %), mu 0.85000, drift -0.072 m, turn +14.95 deg, rate -0.0063; 60: a 4.3410 (+0.25 %), mu 0.84776, drift -0.158 m, turn +10.75 deg, rate +0.2413; 40.0 deg slide in 60 s +5.211 mm; hold angle 40.36 deg
+      grid 0 deg, Coulomb model                    42: a 0.4598 (+25.03 %), mu 0.83739, drift -0.666 m, turn +28.66 deg, rate +0.1597; 45: a 1.1366 (+9.15 %), mu 0.83628, drift -0.742 m, turn +247.06 deg, rate +0.3308; 60: a 4.4161 (+1.99 %), mu 0.83245, drift -0.102 m, turn +46.15 deg, rate +0.0687; 40.0 deg slide in 60 s +9955.224 mm; hold angle 39.90 deg
+   box 6x4 m, 5 t
+      slab, box turned 30 deg, Coulomb model       42: a 0.3687 (+0.27 %), mu 0.84987, drift -4.925 m, turn +8.75 deg, rate -0.0006; 45: a 1.0458 (+0.42 %), mu 0.84936, drift -11.712 m, turn +10.01 deg, rate +0.0037; 60: a 4.3817 (+1.20 %), mu 0.83946, drift -27.005 m, turn +18.27 deg, rate +0.0431; 40.0 deg slide in 60 s +1.092 mm; hold angle 40.34 deg
+      grid 0 deg, Coulomb model                    42: a 0.4462 (+21.32 %), mu 0.83925, drift +0.489 m, turn +0.00 deg, rate +0.0428; 45: a 1.1423 (+9.69 %), mu 0.83546, drift -3.620 m, turn +40.38 deg, rate -0.0331; 60: a 4.4095 (+1.84 %), mu 0.83380, drift -1.539 m, turn +53.76 deg, rate +0.0233; 40.0 deg slide in 60 s +7732.763 mm; hold angle 39.88 deg
+   hull 20x8x30 m, 200 t
+      slab, box turned 30 deg, Coulomb model       45: a 1.0547 (+1.29 %), mu 0.84807, drift -13.449 m, turn +9.11 deg, rate +0.0167; 60: a 4.3668 (+0.85 %), mu 0.84251, drift -31.154 m, turn +20.70 deg, rate +0.0120; 40.0 deg slide in 10 s +0.816 mm; hold angle 40.30 deg
+      grid 0 deg, Coulomb model                    45: a 1.1349 (+8.98 %), mu 0.83653, drift +3.069 m, turn +6.35 deg, rate +0.0163; 60: a 4.4126 (+1.91 %), mu 0.83317, drift +8.055 m, turn +8.57 deg, rate +0.0409; 40.0 deg slide in 10 s +73.230 mm; hold angle 39.91 deg
+
+load average at the end: { 1.47 4.06 5.22 }

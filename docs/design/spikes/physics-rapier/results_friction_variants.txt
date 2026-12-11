@@ -1,0 +1,135 @@
+######## baseline: clustering off
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 11.63 9.31 7.00 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4391 (law 0.3678, +19.39 %) 45 deg 1.1062 (law 1.0414, +6.22 %) 60 deg 4.3590 (law 4.3300, +0.67 %)
+      at rest (awake): level speed 3.01e-10 m/s, depth -0.011 mm; 30 deg speed 1.16e-10 m/s, depth -0.011 mm, slide +0.169 mm in 20 s; creep in 60 s: 39 deg +0.508 mm, 40 deg +65.248 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4455 (law 0.3678, +21.14 %) 45 deg 1.1514 (law 1.0414, +10.57 %) 60 deg 4.4157 (law 4.3300, +1.98 %)
+      at rest (awake): level speed 7.29e-6 m/s, depth -0.001 mm; 30 deg speed 2.35e-6 m/s, depth -0.001 mm, slide +0.182 mm in 20 s; creep in 60 s: 39 deg +0.650 mm, 40 deg +6379.046 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +47.576 mm (law: holds), 40.8 deg +9576.886 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1264 (law 1.0414, +8.16 %) 60 deg 4.4129 (law 4.3300, +1.91 %); level rest speed 4.55e-6 m/s, depth -0.000 mm
+
+load average at the end: { 10.15 9.06 6.94 }
+######## clustering off + PGS 2
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 10.15 9.06 6.94 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4442 (law 0.3678, +20.79 %) 45 deg 1.1089 (law 1.0414, +6.49 %) 60 deg 4.3604 (law 4.3300, +0.70 %)
+      at rest (awake): level speed 2.69e-10 m/s, depth -0.011 mm; 30 deg speed 1.60e-10 m/s, depth -0.011 mm, slide +0.206 mm in 20 s; creep in 60 s: 39 deg +0.988 mm, 40 deg +75.774 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4359 (law 0.3678, +18.54 %) 45 deg 1.1339 (law 1.0414, +8.89 %) 60 deg 4.3987 (law 4.3300, +1.59 %)
+      at rest (awake): level speed 7.62e-8 m/s, depth -0.001 mm; 30 deg speed 7.94e-6 m/s, depth -0.001 mm, slide +0.163 mm in 20 s; creep in 60 s: 39 deg +0.381 mm, 40 deg +6273.833 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +419.366 mm (law: holds), 40.8 deg +8718.607 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1390 (law 1.0414, +9.38 %) 60 deg 4.3992 (law 4.3300, +1.60 %); level rest speed 1.28e-6 m/s, depth -0.000 mm
+
+load average at the end: { 9.12 8.88 6.90 }
+######## clustering off + PGS 4
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 9.12 8.88 6.90 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4510 (law 0.3678, +22.63 %) 45 deg 1.1114 (law 1.0414, +6.72 %) 60 deg 4.3595 (law 4.3300, +0.68 %)
+      at rest (awake): level speed 1.96e-10 m/s, depth -0.011 mm; 30 deg speed 4.54e-10 m/s, depth -0.011 mm, slide +0.210 mm in 20 s; creep in 60 s: 39 deg +1.048 mm, 40 deg +69.949 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4363 (law 0.3678, +18.63 %) 45 deg 1.1370 (law 1.0414, +9.18 %) 60 deg 4.3956 (law 4.3300, +1.51 %)
+      at rest (awake): level speed 3.48e-18 m/s, depth -0.001 mm; 30 deg speed 2.74e-9 m/s, depth -0.001 mm, slide +0.161 mm in 20 s; creep in 60 s: 39 deg +0.320 mm, 40 deg +8824.839 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +594.858 mm (law: holds), 40.8 deg +8579.931 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1375 (law 1.0414, +9.23 %) 60 deg 4.3987 (law 4.3300, +1.59 %); level rest speed 5.64e-7 m/s, depth -0.000 mm
+
+load average at the end: { 8.17 8.69 6.85 }
+######## clustering off + STAB 2
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 8.17 8.69 6.85 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.1 deg; acceleration m/s2: 42 deg 0.4367 (law 0.3678, +18.74 %) 45 deg 1.1065 (law 1.0414, +6.25 %) 60 deg 4.3612 (law 4.3300, +0.72 %)
+      at rest (awake): level speed 4.09e-11 m/s, depth -0.011 mm; 30 deg speed 3.72e-11 m/s, depth -0.011 mm, slide +0.116 mm in 20 s; creep in 60 s: 39 deg +0.175 mm, 40 deg +20.973 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4381 (law 0.3678, +19.13 %) 45 deg 1.1545 (law 1.0414, +10.87 %) 60 deg 4.4144 (law 4.3300, +1.95 %)
+      at rest (awake): level speed 2.69e-13 m/s, depth -0.001 mm; 30 deg speed 2.39e-8 m/s, depth -0.001 mm, slide +0.160 mm in 20 s; creep in 60 s: 39 deg +0.264 mm, 40 deg +5438.999 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +462.564 mm (law: holds), 40.8 deg +9252.131 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1281 (law 1.0414, +8.33 %) 60 deg 4.4136 (law 4.3300, +1.93 %); level rest speed 3.06e-6 m/s, depth -0.000 mm
+
+load average at the end: { 7.14 8.45 6.79 }
+######## clustering off + STAB 4
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 7.14 8.45 6.79 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.1 deg; acceleration m/s2: 42 deg 0.4387 (law 0.3678, +19.28 %) 45 deg 1.1052 (law 1.0414, +6.13 %) 60 deg 4.3612 (law 4.3300, +0.72 %)
+      at rest (awake): level speed 6.61e-13 m/s, depth -0.011 mm; 30 deg speed 4.52e-15 m/s, depth -0.011 mm, slide +0.097 mm in 20 s; creep in 60 s: 39 deg +0.167 mm, 40 deg +0.190 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4372 (law 0.3678, +18.88 %) 45 deg 1.1534 (law 1.0414, +10.75 %) 60 deg 4.4148 (law 4.3300, +1.96 %)
+      at rest (awake): level speed 7.17e-15 m/s, depth -0.001 mm; 30 deg speed 4.24e-9 m/s, depth -0.001 mm, slide +0.166 mm in 20 s; creep in 60 s: 39 deg +0.271 mm, 40 deg +5803.918 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +125.801 mm (law: holds), 40.8 deg +9163.768 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1168 (law 1.0414, +7.25 %) 60 deg 4.4112 (law 4.3300, +1.88 %); level rest speed 2.05e-7 m/s, depth -0.000 mm
+
+load average at the end: { 5.92 8.11 6.70 }
+######## clustering off + friction in the bias pass
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 5.92 8.11 6.70 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.1 deg; acceleration m/s2: 42 deg 0.4401 (law 0.3678, +19.68 %) 45 deg 1.1040 (law 1.0414, +6.02 %) 60 deg 4.3604 (law 4.3300, +0.70 %)
+      at rest (awake): level speed 4.97e-10 m/s, depth -0.011 mm; 30 deg speed 7.91e-9 m/s, depth -0.011 mm, slide -0.000 mm in 20 s; creep in 60 s: 39 deg +0.000 mm, 40 deg +20.196 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4485 (law 0.3678, +21.96 %) 45 deg 1.1486 (law 1.0414, +10.30 %) 60 deg 4.4027 (law 4.3300, +1.68 %)
+      at rest (awake): level speed 4.49e-16 m/s, depth -0.001 mm; 30 deg speed 3.65e-9 m/s, depth -0.001 mm, slide -0.000 mm in 20 s; creep in 60 s: 39 deg +0.000 mm, 40 deg +6116.987 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +18.969 mm (law: holds), 40.8 deg +9027.455 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1322 (law 1.0414, +8.72 %) 60 deg 4.4249 (law 4.3300, +2.19 %); level rest speed 5.97e-7 m/s, depth -0.000 mm
+
+load average at the end: { 5.24 7.90 6.64 }
+######## clustering off + 8 substeps
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 5.24 7.90 6.64 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.1 deg; acceleration m/s2: 42 deg 0.4500 (law 0.3678, +22.37 %) 45 deg 1.1105 (law 1.0414, +6.64 %) 60 deg 4.3612 (law 4.3300, +0.72 %)
+      at rest (awake): level speed 2.07e-10 m/s, depth -0.011 mm; 30 deg speed 4.60e-10 m/s, depth -0.011 mm, slide +0.042 mm in 20 s; creep in 60 s: 39 deg +0.123 mm, 40 deg +14.294 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4456 (law 0.3678, +21.16 %) 45 deg 1.1515 (law 1.0414, +10.58 %) 60 deg 4.4136 (law 4.3300, +1.93 %)
+      at rest (awake): level speed 8.67e-9 m/s, depth -0.001 mm; 30 deg speed 1.27e-11 m/s, depth -0.001 mm, slide +0.046 mm in 20 s; creep in 60 s: 39 deg +0.174 mm, 40 deg +10895.189 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +5.308 mm (law: holds), 40.8 deg +8821.988 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1143 (law 1.0414, +7.00 %) 60 deg 4.4055 (law 4.3300, +1.74 %); level rest speed 4.36e-7 m/s, depth -0.000 mm
+
+load average at the end: { 4.38 7.57 6.55 }
+######## clustering off + no recycling
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 4.38 7.57 6.55 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4396 (law 0.3678, +19.53 %) 45 deg 1.1057 (law 1.0414, +6.18 %) 60 deg 4.3631 (law 4.3300, +0.76 %)
+      at rest (awake): level speed 4.36e-10 m/s, depth -0.011 mm; 30 deg speed 1.52e-10 m/s, depth -0.011 mm, slide +0.185 mm in 20 s; creep in 60 s: 39 deg +0.638 mm, 40 deg +54.440 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4466 (law 0.3678, +21.45 %) 45 deg 1.1512 (law 1.0414, +10.55 %) 60 deg 4.4153 (law 4.3300, +1.97 %)
+      at rest (awake): level speed 8.11e-6 m/s, depth -0.001 mm; 30 deg speed 2.20e-6 m/s, depth -0.001 mm, slide +0.186 mm in 20 s; creep in 60 s: 39 deg +0.664 mm, 40 deg +5507.597 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +46.891 mm (law: holds), 40.8 deg +9448.097 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1287 (law 1.0414, +8.39 %) 60 deg 4.4127 (law 4.3300, +1.91 %); level rest speed 1.18e-6 m/s, depth -0.000 mm
+
+load average at the end: { 4.19 7.48 6.52 }
+######## clustering off + Coulomb model
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 4.19 7.48 6.52 }
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 39.1 deg; acceleration m/s2: 42 deg 0.4598 (law 0.3678, +25.03 %) 45 deg 1.1366 (law 1.0414, +9.15 %) 60 deg 4.4161 (law 4.3300, +1.99 %)
+      at rest (awake): level speed 1.74e-10 m/s, depth -0.011 mm; 30 deg speed 5.67e-10 m/s, depth -0.011 mm, slide +0.185 mm in 20 s; creep in 60 s: 39 deg +8.629 mm, 40 deg +9955.224 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4462 (law 0.3678, +21.32 %) 45 deg 1.1423 (law 1.0414, +9.69 %) 60 deg 4.4095 (law 4.3300, +1.84 %)
+      at rest (awake): level speed 3.41e-6 m/s, depth -0.001 mm; 30 deg speed 5.10e-6 m/s, depth -0.001 mm, slide +0.212 mm in 20 s; creep in 60 s: 39 deg +0.776 mm, 40 deg +7732.763 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +73.230 mm (law: holds), 40.8 deg +9831.112 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1349 (law 1.0414, +8.98 %) 60 deg 4.4126 (law 4.3300, +1.91 %); level rest speed 3.44e-6 m/s, depth -0.000 mm
+
+load average at the end: { 3.70 7.27 6.45 }

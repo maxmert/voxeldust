@@ -6330,6 +6330,12 @@ decide whether to re-send. That fingerprint IS S10 mechanism 2. The walk that fi
 
 ### D-19 🟥 SPIKE-6a (rapier snapshot/restore + cross-binary determinism) blocks P5; SPIKE-10a (dual-frame ship-interior physics) blocks P8.
 - **Source:** `PLAN.md` SPIKE list.
+- **★ AMENDED BY RULING PH2 (2026-12-11, `owner_decisions_2026-12-11_physics.md`):** the save and a crossing hold OUR
+  record of a body, never the engine's data. SPIKE-6a's question is no longer "does a rapier snapshot restore byte for
+  byte on another binary". It is "what does a rebuild of the engine's world from our record cost" (the shift of a
+  body at rest, a stack's stability). The spike: `docs/design/spikes/physics-rapier/`, its questions and numbers in
+  `docs/investigation/2026-12-11/physics_design.md` §15. SPIKE-10a's subject is ruling PH3 (the inside of a hull feels
+  what the hull feels), at the physics track's last step. The registry entry of the track: D-PHYS-1.
 
 ### D-FO-7 🟧 The MOVERS-ONLY realm-feed filter is DELETED (SL4/owner Q3); the realm-lane SCALE decision is the owed half
 - **What changed (the placement arc S3, 2026-08-14):** the movers-only filter on `authored_realm_snaps`
@@ -14016,6 +14022,8 @@ the foundations that turn nothing (no world moves, no pin moves):
   duplicates or reorders of the unreliable carrier.
 
 - 🟨 **B146 — THE WALKER PARKED** for the character track (the design §15, B145's records and values, unbuilt).
+  ★ AMENDED BY RULING PH5 (2026-12-11): the walker's PHYSICS BODY (a capsule with mass, legs and a suit, B145's records)
+  returns in the physics track (D-PHYS-1, its step 1); the model and the animation stay on the characters' track.
 - 🟨 **B147 — THE WEATHER'S FOUNDATION** (the weather design §17): 🟩 THE ALMANAC (`vd_core::almanac`: the star in the body's
   own sky off its told row — season, hour, the season's angle `λ` from the declination and its rate; `stub::almanac::Almanac`
   each tick; G-ALMANAC-AGREE measured to 4 × 10⁻¹⁰); each book's rows told once (`told::ToldRowsAt`). 🟨 WP2's W2.1 BEGUN:
@@ -14056,6 +14064,118 @@ placement; the owner's look and the re-freeze. REGISTERED: the charter's `day_s`
 (whether it counts as the planet "generating" its rate, asked at step 4); the gateway's relayed hop and `StampedPose`
 carry no spin (`window.rs`'s relay builds ω = 0 — an SL6 ask at step 4); a moon's equatorial plane; the tides under Q2 (a);
 a binary's second sun.
+
+### D-PHYS-1 🟥 THE PHYSICS TRACK — one law in every realm, the planet realm first (rulings PH0–PH10, 2026-12-11; `docs/investigation/2026-12-11/physics_design.md`)
+
+The rulings: `docs/design/owner_decisions_2026-12-11_physics.md` (with its last section, the corrections that are NOT
+ruled). The track lives in its own worktree and merges into `perf` on the owner's word (PH7). The order is the owner's
+(PH6, the planet first). The design stands at REVISION 3 (2026-12-11): the answers to three reviews (the code, the laws,
+the numerics; the reports and the reviewed Revision 2 are in `docs/investigation/2026-12-11/reviews/`; the design's
+Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was written the author checked each number against the spike's result files and corrected the times and the friction ranges (Appendix A.4). ★ THE OWNER ANSWERED ALL 18 QUESTIONS (§17) ON 2026-12-11, ONE BY ONE — the rulings file's PH-Q1 to PH-Q18.
+
+- 🟩 **STEP 0 — THE DESIGN AND THE SPIKE** (PH8; closed by the eighteen answers): the rulings recorded; the design with the spike's results (§15) and the
+  reviews' answers. THE SPIKE (`docs/design/spikes/physics-rapier/`, a standalone crate; no game code and no workspace
+  file changed; its `RESULTS.md` names each results file, its build and its command) ran in two builds: with the engine's
+  `enhanced-determinism` feature and WITHOUT it. THE CODE REVIEW'S BLOCKER: that feature turns on `libm` and
+  `scalar-math` on the ONE `glam` 0.33.12 that the client shares — so THE FEATURE STAYS OFF; without it one binary still
+  gives the same record bytes each time (K2; the hashes are equal between the two builds; one near-threshold reading
+  differs). THE VERDICT: GO for `rapier3d-f64 =0.36.1` (PROPOSED; the design's Q1, the owner's word owed) — stacks stand,
+  a hull rests, a walker crosses tile edges with no kick, no fast body passed through a mesh. WHAT THE SPIKE SET: both of
+  the engine's clamps lifted (its defaults change 7 000 m/s into 400 m/s and 100 rad/s into 39.27 rad/s); for a body that
+  something touches the world's forces enter as a FORCE (as a velocity change the contact does not hold: a crate slides
+  at 39°); for a body in the engine that NOTHING touches our own half kicks stand round the engine's step (equal to our
+  own step to rounding; Revision 2's half-substep conversion and its IN ENGINE bit are gone); the edge fix on each ground
+  mesh; the ground's collider a TILE of the chunk's mesh (a whole chunk column 3.6–12.1 ms and 3.6–6.7 MB; a 7.75 m tile
+  24–69 µs; each time is the range over the four full runs); the rest rule 1 s with the derived 0.977 mm/s; a body at rest stays OUTSIDE the engine and enters it asleep
+  (shift 0 mm, true by construction; the cost shows at the wake: a 2.5 mm dip, 0.36–0.61 mm off); the record rounds half
+  to even (ties away from zero add energy to an orbit: 180 m after 256 turns against 7–10 m). WHAT FAILED A STATED PASS:
+  K4 on a mesh with clustering off (the sliding acceleration 6–11 % high at 45° against the stated 2 %), K5's
+  factor-of-two rule on two small readings, K8's "does not grow" in the letter (the cost of sleeping bodies grows a
+  little with the count), K3's "no growth" for an awake body (0.07 mm at each rebuild), the whole-chunk collider's cost.
+  THE GO RULED (PH-Q1: `rapier3d-f64 =0.36.1`, `parry3d-f64 =0.31.1`, the feature OFF, the shard only, no engine
+  code before step 3).
+- 🟥 **STEP 1 — EVERY BODY OF THE PLANET REALM UNDER THE ONE LAW** (B143–B145, PH5): the record's form in memory (the
+  tiered place, nm/s, half to even; NO stored row — `WHY_NO_POSITION` stands), the split step, one `G·M` for one planet,
+  the level field (Q2), rest as a derived state in place of PARKED (a child parked in the air falls), the walker's
+  physics body with legs and suit, loose things, the record's carrier at a crossing (D-31) and the gap's law (Q6), the
+  autopilot BEFORE the kinematic eye retires, a source scan that fences the crossing code off the law (the SL4 gate
+  fences only a crate edge today). Before it: the answers to Q2–Q6 and Q11; B142's owed gates on the owner's word.
+- 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
+  skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
+  the speed through the air, buoyancy in air (the parent computes the volume).
+- 🟥 **STEP 3 — THE TRUE GROUND CONTACT AND THE ENGINE** (PH2, PH4). ITS FIRST ACTION: the measurement INSIDE the
+  workspace (the features that each shared crate gains, the client's frame, the pins) — a feature that changes a shared
+  crate's arithmetic stops the step. Then the wrapper crate behind a seam (only `vd-bins` links it), the tiles, an index
+  of the bodies that move (none exists today), the hand-over, the stand's change with no drop, tree trunks and rocks,
+  friction, hulls land and tip, players collide.
+- 🟥 **STEP 4 — WATER**: buoyancy, drag, the river's current.
+- 🟥 **STEP 5 — AIR FORCES BY ATTITUDE AND ENTRY HEAT** (the parent sums the forces over the hull's shape).
+- 🟥 **STEP 6 — THE INSIDE OF A HULL** (PH3): the felt acceleration ON CHANGE past a quantum (`ChildFelt`, planted, no
+  sender today; its text on the content changes), R-20's cost gate.
+- 🟥 **LATER**: contact in the star system (docking, impacts), the galaxy's field, Areas, the asteroid's realm.
+
+**SL6 asks, each OWED the owner's word on its measured size** (the design §12): A0 the body's record at a crossing (ruled
+in principle by PH2 and B144; the carrier and its size before step 1 ends); A1 a hull's centre of mass and inertia, for
+the BUILT STRUCTURE only, never the crew (PH4, agreed in principle; the size before step 3); A3 its true outer shape with
+a substance for each face (with the block system); A6 the felt acceleration (R-20's gate, the quantum). WITHDRAWN after
+the laws review: a hull's volume up (R-21 stands; the parent computes it), an air force table up, a medium sample down
+(the movement contract's sentence on the medium stands).
+
+**Interims that stand until their step:** the contact's normal is the radial (uphill costs a walker nothing) until step
+3; a child with no driven entry is not integrated until step 1; a hull collides as the box of its DRAWN size until the
+block system states its true outer shape; the walker is a kinematic dot until step 1, and inside a hull until step 6; the
+air's density is zero until step 2; each pair of substances uses Byerlee's 0.85 until the substances reach the shard; no
+bounce until its sources are read; a walker passes through a tree and a rock until step 3.
+
+**Registered approximations and risks** (the design §16 holds the whole list, 43 rows, each with its size and its end):
+the star's tide inside a planet's realm (1.97 × 10⁻⁶ m/s² at the home realm's bound); the moons' pull there (its number
+owed at step 1); the point mass pull under the ground; the two radii of the pull and the ground (below); the air column's
+gravity word (the scale height 0.8 % large); one temperature above the tropopause; no current in the sea, and no wave
+moves a hull (B106); inside a hull the parent's turn and the parent's tide are not felt; the crew's weight does not load
+the hull; 🟥 SL9: each body that MOVES is stepped each tick (the same walk as D-SPIN-1's placement writer; the cure by
+interest before a realm holds hundreds of movers).
+
+**The owner's answers** (the rulings file, PH-Q1 to PH-Q18; the design §17's table): Q1 rapier GO; Q2 the true level
+field; Q3 rest by law, PARKED deleted; Q4 the record's form; Q5 one `G·M`; Q6 the gap by the ordinary step ON THE
+CONDITION OF A SEAMLESS CROSSING (the step-3 rule loses no speed: the ordinary step plus a sweep each tick of the gap);
+Q7 the physical air by law under the sea level; Q8 the tropopause follows the weather (U-W3 stays the weather's); Q9
+friction on a mesh measured on the solved ground AND its cause researched in the engine's source at step 3, then the
+choice; Q10 tiles; Q11 1 s and 0.977 mm/s; Q12 the realm's own frame; Q13 the upright actuator; Q14 tolerances stated
+before each run; Q15 each SL6 row with its measured size; Q16 no ghost collider, each text with its code; Q17 the client's
+laws moved by the physics track, THE TREES' AND THE ROCKS' LAWS IN THE FENCED INTEGER FORM (judged side by side, B71,
+before step 3); Q18 one medium function.
+
+**Found beside the design, OWED:** ★ THE LEVEL RULE (B137 Q5's fold in `law.rs`) IS UNCONDITIONAL: it acts on a hull in
+orbit too, so no orbit keeps its energy, and at the home realm's bound it steps the acceleration by 8.8 × 10⁻³ m/s² (2 %
+of the local pull) against the star system — the design's Q2 proposes the field that makes the sea's sphere level (the
+point mass and one quadrupole part; `docs/investigation/2026-12-11/level_field_check.py`). ★ TWO `G·M` FOR ONE PLANET:
+the planet's field reads the charter's gravity word (whole mm/s²) and the star system's field reads `G × mass`; they
+differ by 6.6 × 10⁻⁵ to 1.0 × 10⁻⁴ (a step of 2.9–4.4 × 10⁻⁵ m/s² at the bound) — Q5. ★ THE CROSSING'S GAP HAS NO LAW:
+the destination advances a body with ZERO acceleration while the source still pulls it (`g × gap`: 0.79 m/s for four
+ticks at the sea) — Q6. ★ THE CLIENT HOLDS LAWS THAT THE SHARD NEEDS (SL10): the field pick and the seal rule of the
+drawn ground, the trees' inputs (the canopy law), the rocks' placing law (`crates/client/src/rocks.rs`), the wind's
+profile; the trees' and the rocks' laws are float code — Q17. ★ THE PULL AND THE GROUND USE TWO RADII (the design §4.1;
+no code changed): `with_own_body` computes `G·M = g·R²` with the realm's stated radius 6 370 747 m, and the ground's
+datum is the ladder's radius 6 341 670 m (the ladder snaps a radius by up to 1.6 %, an accepted rounding,
+`crates/seed/src/ladder.rs`). So the pull is 9.908 m/s² at the ladder's datum and 9.897 m/s² at the sea (the sea stands
+3 660 m over the datum): 0.80 % over the charter's 9.818 at the sea. The design does NOT propose a change: a `G·M` from
+the ladder's radius makes the planet's field 0.91 % weaker than the star system's field for the same planet, which opens
+a step at the realm's bound. REGISTERED as a known difference; a gate computes the weight that it expects from `G·M` and
+the place's radius.
+
+**Registered by the spike and the reviews (the design §6, §15, §16; the pinned 0.36.1 and `parry3d-f64 0.31.1`):** THE
+FRICTION'S DIRECTION is 4° to 6° off for a footprint that is not square and is turned to its motion, on each collider (a
+hull leaves its line by about 4 m in a 54 m skid; the cause is in the engine's tangent solve; the cure is OPEN: a later
+version, a vendored patch, or square pieces); THE FRICTION ON A MESH is 0.3–2.3 % low with clustering off (lower on
+finer cells; a body that the law holds creeps; a slide drifts sideways by up to 6.4 m in 10 s at 45°) and within 0.3 %
+with clustering on — but with clustering on ONE face over 16 m shakes at 0.13–0.14 m/s (a hull in pieces of 5 m or 10 m
+rests, friction 0.8 % low) — the choice and the tolerance are the owner's at step 3 (Q9), after a measurement on the SOLVED ground; a
+200 t hull is up to 1.4 m inside the ground at a tick's end at 50–110 m/s (near or under the engine's sweep limit); a body that is
+awake at a rebuild slips 0.07 mm (0.51 mm with clustering on); a body that is put in asleep and woken at once falls
+freely for 5 to 10 ticks (the seam avoids it); the spike runs again before any upgrade of a pin. NOT MEASURED: the solved
+ground (the spike's ground is the recipe's raw relief) and any friction on real relief; a second machine or target; the
+build inside the workspace and the dev profile; joints, wheels, a hull's true shape; many awake bodies on a mesh; the
+tick's whole budget; the hand-over in a running shard; the designed tick of G-SCALE.
 
 ### D-BEVY-020 🟨 THE MOVE TO BEVY 0.20.1 — what is done, what is owed (rulings B70, B174, B175; `docs/investigation/2026-10-09/bevy_020_migration_design.md` §12)
 

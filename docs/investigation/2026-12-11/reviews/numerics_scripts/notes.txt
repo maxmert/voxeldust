@@ -1,0 +1,95 @@
+WORKING NOTES (review_numerics) -- not the deliverable; the report goes in the final hand-back message.
+The Write tool refused report.md ("Subagents should return findings as text"). Say this in the hand-back.
+
+DONE: recompute.py (output in recompute_out.txt) confirms the by-hand figures.
+Findings so far (severity draft):
+A BLOCKER  s4.2 level term: sideways part only => not conservative; exact law = quadrupole J2=-m/3=-1.267e-4,
+           a = O^2 R (R/r)^4 [ s z - ((5s^2-1)/2) rhat ]; node moves 0.0606 deg*cos(i) a turn at 400 km; residual at bound 45deg 3.73e-6 = 1.55 x tide.
+B MAJOR    s5.3 hand-over first order for changing a: u' = u + ((2n-1)/(2n) a_k + 1/(2n) a_k+1) dt; "less than the step's own error" 1 of 3 cases.
+C MAJOR    K3 G 0.000000 mm forced (no force on sleepers, zero gravity, zero velocity); cost shows at wake 2.5 mm dip, 0.36/0.61 mm.
+D MAJOR    K7d pass test weak for hull (needs centre + 19 m above in rock); no spin; spin clamp lifted.
+E MAJOR    K4 mesh "slides at 40.0" = 5 cm transient (65 mm in 60 s); mu_eff 0.8325..0.8441; clustering-on hull 40.8deg 6417 vs 4897 mm.
+F MAJOR    s3.3 rounding: one turn only, energy random walk.
+G MAJOR    K5 pass on a changed criterion (factor 2 stated; 7x cold settle, 2e7x speed).
+H MINOR    Part 3 mismatches: 0.83us; 5.8-11.7ms; 125-222us; 30-65us; 2.9us; 0.36mm vs 0.61; 4.5mm vs 4.5223 (local origin); wake by new pose (on file only); 0.3% at 45; 3600 vs 3677; R_HOME 6371200.
+I MINOR    s13: G-FALL g_eff vs s4.1 (9.9045, 4.494 s); G-CORIOLIS no cos(lat); G-ENTRY 13.5g not reproduced (11.2 / 13.4 at 7672 / 14.3 with H 5605); G-TERMINAL needs Cd=1.
+           s4.1 "0.3% vs uniform sphere" is 0.47%; 0.31% is vs the surface value. s6.4 1 mm/s x 1 s = 1.000 mm > fine cell 0.977 mm.
+TODO: orbit integration (3 ways), re-grep design lines, RigidBody::sleep + asleep-rebuild wake flag + step order, spike runs --locked (clamps, lone, k6, k2 x2 x2), G-ENTRY rows, coverage lines, final report in hand-back.
+
+--- added after the second pass (design re-read with line numbers; engine reads) ---
+Engine facts confirmed in source:
+ rigid_body.rs:915-918  RigidBody::sleep() = activation.sleep() + vels = zero  => K3-G 0.000000 mm forced.
+ rigid_body.rs:1186     set_position is a no-op when the pose is equal => "new pose wakes" shows only in the ON file (body moved in step 0 there). results_on:350 vs results_off:350.
+ rigid_body_components.rs:985-986 default damping zero. ccd: fast = farthest point moves > 0.5*thinnest extent in dt (1140,1145); substep.rs:583-610 motion clamping after solve; max_ccd_substeps 1.
+ C trace (results_off 357-363): hull -51.5444 mm at tick 5, crate -201.268 at tick 10 = EXACT free fall g*h^2*M(M+1)/2 (M=20: 51.5445; M=40: 201.269) => no contact force at all for 5 / 10+ ticks.
+Design lines: 104 tide; 125-129 rounding; 155 9.908; 162-163 0.3% uniform sphere; 172 1.87; 179-181 8.8e-3,0.439,2.0%,3600,44 m; 183-194 level term; 288-301 step; 331-356 hand-over;
+ 391-399 settings; 403-415 clustering trade; 455-480 rest; 484-489 frame; 498-518 collider; 540-544 dive; 602-604 hull face; 628-631 hull inside; 660,700 G-SEAM; 688-699 gates; 704-713 notes; 774-783 results table; 837-838 Q2.
+Part 3 refinements: "12 to 23 mm" spans both frames (B local 23.22) so "under 4.5 mm" must also cover B local 4.5223 (results_off:306). G "0.000000" true for Force+realm frame (284, 339, 287, 342); local origin 0.000026 (311).
+ "comes back to within 0.36 mm" (design 471-472) vs detail 0.6109 mm (results_off:389). 13.5 g matches v=7688 m/s (ladder R + 400 km orbit) -> speed not stated.
+K5 non sequitur: cold settle 0.35 mm (realm) vs 2.52 mm (local origin) = 7x between frames; stated pass was factor 2.
+
+--- measured by my scripts (orbit.py, orbit2.py, k6_replica.py) ---
+A (level term), orbit perigee 400 km, e 0.1, i 45, argp 45, RK4 1 s:
+  design (sideways only): Kepler energy at successive perigees +173.1 J/kg a turn (6.55e-6 of |E|), linear over 20 turns; da +49.1 m a turn; argp 135: -173.2; argp 0: ~0.
+  first-order estimate (3pi/4) O^2 R^5 e^2 sin^2 i sin 2w / p^3 = 175.3 J/kg. full quadrupole: total energy holds 1.7e-14 (the -3.245 J/kg a turn in the Kepler part is the exchange with V_q as argp moves -0.0375 deg/turn).
+  today's fold: +383 J/kg a turn, da +108.7 m a turn. node: today +0.0813, design +0.0354, full +0.0354 deg/turn. argp moves -0.025 deg/turn (design) -> sign of work holds ~1800 turns.
+  circular 400 km i 45: node today 0.0581, design 0.0428, full 0.0428 deg/turn; radius range in one turn 0..+1520 m (design, full), 2060 m (today); Kepler energy range 4952 J/kg = 1.7e-4 of |E|.
+  place after one Kepler period vs Kepler circle: i45 design 6.45 km, full 9.64 km, today 8.75 km; i90 design 10.7, full 3.6, today 14.5 km; i0 design 0, today 0, full 14.3 km.
+  equatorial full: circular speed 7670.913 vs 7671.558; period 5545.867 vs 5545.400 s.
+  G-SEAM: residual at bound 45deg 3.73e-6 (design form); full form up to 7.46e-6 at the pole. Charter tide: year 34 727 239 s, e 0.01552 -> 2 n^2 r = 1.972e-6 (2.067e-6 at periapsis); the design's 2.4e-6 = Sun at 1 AU.
+  spike R_HOME 6 371 200 = v_esc^2/(2g) with v_esc 11 185 (charter), not the design's 6 370 747.
+G-ENTRY numeric (flat, isothermal H 7160): no gravity from 120 km: 890.1 (closed form exact). With gravity 9.818: from 120 km +5.7 % (beta 150) / +6.8 % (beta 2000); from 80 km +3.4 / +4.4 %. So "gravity changes the peak by less than 1 %" false for a state given at the top of the air.
+  13.5 g at 5 deg needs 7694 m/s (orbit speed at ladder R + 400 km = 7688); with 7000 m/s 11.2 g; with 7672 13.4 g.
+B (hand-over): python replica reproduces K6 exactly (1.070e-4/2.380e-5; 8.715e-4/1.475e-4; 3.326e-2/5.089e-3; plain .2452 .2833 .1336).
+  law: dv = ((n-1)/(2n)) dt (a_in - a_now) for a field by place [n=1:0, n=2:1.587e-5, n=4:2.380e-5, n=8:2.777e-5 m/s measured = predicted]; (1/(2n)) dt dp for a held push.
+  order: ForceHalf vs own: pull alone 1.070e-4 -> 5.356e-5 -> 2.683e-5 (first order); stress 3.326e-2 -> 1.663e-2 -> 8.316e-3 (first); combined 8.715e-4 -> 2.147e-4 -> 5.257e-5. own vs ref: second order (1.522e-3 -> 3.804e-4 -> 9.506e-5).
+  time: pull alone 10 s 0.107 mm; 30 s 1.46 mm; 100 s 41 mm; 300 s 1.15 m (free fall, no ground).
+  push change in engine: hover then cut (da 9.8): ForceHalf velocity off 0.0736 m/s (trapezoid push) -> place 0.589 m after 8 s; 30 m/s2 burn: 0.225 m/s, 1.80 m. With a held push the factor is 1/8: 0.0245 and 0.075 m/s.
+  KickHalf rows of K6 are exact to rounding (2.1e-8, 2.8e-9, 2.9e-12 m): the Kick entry keeps our step for a body that touches nothing.
+K1 verified: 48 names in the engine tree with rapier (47 beside it; 49 packages with two syn), 11 new names exact, glam 0.33.12.
+Reruns: clamps, lone, k6 reproduce the files digit for digit. k2 x4 running in background -> run_k2_*.txt
+
+==== NOTES PART 3 (after the second summary) ====
+ROUNDING OVER MANY TURNS (round_orbit.c, round_probe.c, round_even.c)
+- f64 alone: 7.3 mm (1 turn), 29 mm (4), 117 mm (16), 0.47 m (64), 1.87 m (256).
+- spike's rounding (1 um + 1 nm/s, f64::round = ties AWAY from zero), 12 start angles, median / worst:
+  1 turn 10.1 / 16.7 mm; 4 turns 76 / 110 mm; 16 turns 0.78 / 1.08 m; 64 turns 11.8 / 13.0 m; 256 turns 180 / 198 m (t^2).
+  relative energy error +8.6e-11 a turn, SAME sign every start: 3.3e-10 (4), 1.3e-9 (16), 5.5e-9 (64), 2.2e-8 (256).
+- cause: exact ties 1 in ~1700-2100 roundings (10 bits under the cell at 6.8e12 cells); every tie rounds outward.
+- ties-to-even (rint): energy within +-1.2e-9 after 256 turns; place 7-10 m after 256 turns. Dither: no steady sign.
+- told row's um/s velocity grid: 1.2 m after 1 turn, 3.2 km after 256 turns.
+- f64 holds 1 um only to 9.0e9 m; at 1.57e11 m (home planet's orbit) the step is 3.05e-5 m.
+K5: realm frame cold settle 0.35 mm, local origin 2.52 mm (7x); design line 778 argues "not a frame effect" from the no-rebuild control.
+K7d: "passed" test (main.rs 2068) needs in_rock(centre) AND in_rock(centre + (size+0.5) m outward); hull size 18.47 m.
+  "ends in rock" runs only for launches that stay in the 3x3 block; hull at >=1000 m/s: 15-16 of 16 left.
+K4 mesh: one flat 1 m grid, one diagonal, slide along the grid's x axis only.
+Engine: RigidBody::sleep() zeroes velocity (rigid_body.rs:915-918); set_position with an equal pose is a no-op (1180-1199).
+K2 rerun: 4 processes, all hashes equal the files. clamps, lone, k6 reruns equal the files digit for digit.
+
+==== NOTES PART 4: scratch copy of the spike ($S/spike_copy, sub-commands x4 and x7; outputs run_x4_off.txt, run_x4_on.txt) ====
+X4 replicates the spike's mesh case digit for digit (crate mu 0.84023/0.84067/0.84409, 65.248 mm; box 0.83934/0.83415/0.83253, 6379 mm; hull 0.83775/0.83312, 47.576 mm).
+CLUSTERING OFF, mesh, mu_eff over grid directions 0/15/30/45/90/135 deg at 1 m cells: crate 0.8338-0.8441 (0.7-1.9 % low; grid 90 deg: 0.8356/0.8338/0.8434), box 6x4 0.8313-0.8429 (0.8-2.2 %), hull 0.8313-0.8378.
+  cell size (crate): 2 m 0.8447-0.8472; 1 m 0.8402-0.8441; 0.5 m 0.8363-0.8370; 0.25 m 0.8309-0.8337 (2.25 % low at 60 deg).
+  slide at 40.0 deg in 60 s (law: holds): crate 1 m cells 4-635 mm by direction; 0.5 m cells 32.7 m; 0.25 m cells 73.3 m; box 6x4: 0.19-15.7 m.
+  4 inner iterations and 8 substeps: no cure (0.8386-0.8440).
+  drift across the slope on the mesh, aligned bodies, 10 s: crate +0.9/+2.8/+3.6 m (42/45/60 deg); box up to 9.2 m; hull +4.3/+10.0 m. Slab: 0.000 m.
+CLUSTERING ON, mesh: crate 0.8484-0.8515, box 0.8477-0.8500 (0.25 m cells 0.8477), hull 0.8483-0.8499 (grid 0), 0.8446-0.8464 (grid 45; slides 1934 mm in 10 s at 40.0 deg).
+  (hull turned 20 deg at 60 deg left my 62 m strip: 0.753 is NOT valid.)
+SLAB, TURNED RECTANGULAR BOX (both configurations, same numbers): no turn (0.00 deg), but a sideways drift:
+  box 6x4 m turned 30 deg: -1.636 / -4.124 / -9.532 m in 10 s at 42/45/60 deg (5.1 / 4.5 / 2.5 deg off the fall line); turned 2 deg: -0.34 m at 45 deg; ~ sin(2 yaw).
+  hull turned 30 deg: -3.246 m (45 deg), -7.565 m (60 deg); crate (square footprint): 0.000 m at any turn.
+  4 inner iterations, 8 substeps: the same. FrictionModel::Coulomb: worse (-11.7 m at 45 deg, the box turns 10 deg).
+  => friction force direction off by eps = delta*tan(theta)/mu = 5.2 deg (box), 4.2 deg (hull): a lateral part of 9 % / 7 % of mu*N.
+  along-slope mu stays within 0.14 %.
+
+==== NOTES PART 5: X7 (run_x7_off.txt; sub-command x7 of spike_copy, SPIKE_CLUSTERING=off) ====
+Depth of the deepest of 27 box points (or the lowest point of a ball / capsule) under the ground at each tick's end; 16/16 launches sampled in every case.
+ball 0.127 m worst (1000 m/s, dive 90); crate 0.192 m (250 m/s), 0.474 m with a 60 rad/s spin (1000 m/s, dive 20);
+walker 0.124 m (5 m/s, dive 45; under the engine's fast threshold 10 m/s); hull 1.385 m (95 m/s, dive 45; threshold 100 m/s), 1.214 m (50 m/s), 0.853 m (7000 m/s, dive 20), 0.503 m with a 3 rad/s spin.
+bullet switch on/off: the same digits. spike's own through test: 0 in every case. Hull at rest at the end: 0.000 m (trace x7t).
+K7d's conclusion holds under the stricter measure. Not run: the steep block with caves; clustering on.
+Engine rule (rigid_body_components.rs 1126-1145, parry shape.rs ccd_thickness): fast = moves more than half the least half-extent in a tick: ball 6.25, walker 10, crate 12.5, hull 100 m/s.
+Coordinator's message: hand back now; known already: level term J2 = -m/3; mesh friction 0.5-2.2 % low with clustering off.
+Slab drift mechanism (arithmetic only): eps = psi - atan(tan psi * wY/wZ), w = 1 + m h^2 / I (rocking inertia about the other footprint axis):
+ box 6x4x2 turned 30 deg: 4.87 deg (measured 5.2); hull: 3.92 deg (measured 4.2); crate 0 (measured 0). Consistent with a friction impulse along (effective mass x sliding velocity).
+Files: run_x4_slab_off.txt, run_x4_slab_on.txt, run_x4_coulomb_off.txt, run_x7t_off.txt.

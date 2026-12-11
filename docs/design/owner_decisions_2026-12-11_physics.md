@@ -1,0 +1,598 @@
+# Owner decisions — 2026-12-11 — THE PHYSICS: the containing realm calculates, one law, rapier for the complex part
+
+★ **FOR THE PHYSICS THIS FILE IS LATER THAN EVERY DESIGN DOC AND EVERY EARLIER RULING.** Where a plan, a design
+or an older ruling disagrees with this file about how a thing moves, this file wins. Between this file and a
+ruling of the believability file, the ruling with the later date wins.
+
+The owner ruled these points in one discussion on 2026-12-11. The assistant gave an overview of a physics plan
+and seven points. The owner answered the points one by one.
+
+Each ruling below states:
+- the facts that the owner saw,
+- the owner's words,
+- the ruling,
+- the earlier text that the ruling amends.
+
+The design that follows these rulings: `docs/investigation/2026-12-11/physics_design.md`.
+
+---
+
+## PH0. THE REQUEST
+
+**Owner:** *"I need you to plan the physics. We wanted to use rapier before, but I'm open for any suggestions.
+Before planning or implementing, please understand ground laws and rules. Major one is that we don't leak data
+from one realm to another. That means that we will need to implement different type of physics in different
+realms. […] We can start with the physics in the Planet Realm. It should be law based only."*
+
+**Owner, in the same turn:** *"If you have better ideas, please let me know, don't take the previous plan as
+granted."*
+
+What this binds:
+- THE PHYSICS IS LAW BASED ONLY. Each effect comes from a published law. A number that no law gives is a named
+  calibration with its source (T9, B23, B38 hold for the physics as they hold for the terrain).
+- NO DATA LEAKS FROM ONE REALM TO ANOTHER. HR1, SL1, SL2 and SL6 hold for every part of the physics.
+- THE PLANET REALM IS THE FIRST REALM.
+- AN EARLIER PLAN IS NOT FIXED. The September proposal (`docs/investigation/2026-09-07/09_physics_controller.md`)
+  and the plan's physics lines stay as sources. A better road replaces them, with its price and the ruling that it
+  amends.
+
+## PH1. THE GENERIC RULE: THE REALM THAT CONTAINS A THING CALCULATES THE THING'S MOTION
+
+**Owner:** *"Just in case, do you remember that position is calculated only the parent realm? For example the
+ship - it sends forces (thrust) and some params (mass, mass distribution?) to the parent, and as parent owns the
+physics, it calculates position, acceleration, etc."*
+
+**Owner:** *"Same goes for the player, same goes for planets. This is generic rule."*
+
+**Owner**, on a table row that named only "a planet or a hull" as the realm of a player: *"planet, hull, star
+system, etc."*
+
+**Ruling.**
+- The realm that contains a thing calculates the thing's position, velocity and acceleration.
+- The thing states only what it DOES (its push and its turn) and what it IS (its facts).
+- Nothing calculates its own position.
+- The rule names no kind of thing and no kind of realm.
+
+| Thing | Who calculates its motion | What the thing gives |
+|---|---|---|
+| a star system | the galaxy | no push |
+| a planet, a moon | the star system (position and spin, B136) | no push |
+| a hull, a station | the realm that contains it (a star system, a planet, a carrier's hangar) | its push and turn each tick, its facts on change |
+| a player | the realm that contains the player (a planet, a hull, a star system, any other) | the stick; the body and suit records give the push |
+| a loose rock | the realm that contains it | its facts |
+
+**Example.** A player leaves a hull's airlock in open space and crosses into the star system. The star system's
+shard calculates the player's position from the suit's push and the star system's field. The player falls into
+the home planet's realm, and the planet's shard calculates. The player boards a hull, and the hull's shard
+calculates.
+
+This ruling adds no new law. It states SL1, the movement contract (2026-08-26) and B144 in the owner's words, and
+it is the base of PH4.
+
+**What crosses today, unchanged.** A hull states an ACCELERATION and an angular acceleration in its own frame
+(`ChildDrive`), not a force in newtons. The hull divides its thrust by its own mass first. The owner's sentence
+says "forces". The result is the same, and the ruled form of 2026-08-26 stays.
+
+## PH2. THE ENGINE: RAPIER DOES THE COMPLEX PHYSICS OF A BODY THAT IS NEAR SOMETHING
+
+**The facts put to the owner.** The first form of the point: our own code moves every body, and rapier only
+stops bodies that touch. The world's save holds our own numbers and never rapier's inner data, because rapier
+changes its save format between versions (rapier 0.36.0: snapshots of earlier versions do not load).
+
+**Owner:** *"What about complex physics? Wouldn't it be the case that we will have to almost reimplement rapier
+from the ground?"*
+
+**The facts put to the owner, second form.** Rapier keeps every complex part: collisions, stacks, friction,
+joints, wheels, fast-body checks. We write only:
+1. the forces of our world (planet gravity, planet turn, air, water, thrust),
+2. the motion of a body that touches nothing,
+3. the save with our own numbers.
+
+**Ruling** (the owner): **"Yes, this split (Recommended)"**.
+- RAPIER DOES ALL THE COMPLEX PHYSICS FOR A BODY THAT IS NEAR SOMETHING.
+- OUR CODE ADDS THE WORLD'S FORCES, AND OUR CODE MOVES A BODY THAT IS ALONE.
+- THE SAVE HOLDS OUR OWN NUMBERS. A store row and a crossing carry our record of a body, never the engine's data.
+
+The owner did not take these options:
+- rapier holds every body, also a hull that is alone in orbit;
+- the save holds rapier's own snapshot (the older plan);
+- no library;
+- another library (Jolt, Avian).
+
+**The price that the owner saw.** After a server restart the engine starts fresh. A parked hull can then shift
+by a small amount. The spike measures this number before the build.
+
+**Example.** A hull orbits the home planet at 400 km. Our code moves it, and the engine does not hold it. The
+hull comes down to a landing field. Near the ground the hull enters the engine. The engine resolves the legs'
+contact with the ground, the friction and the tilt. The shard's store keeps the hull's pose and velocity as our
+integers.
+
+**What this amends.**
+- `PLAN.md` line 122: "rapier state is Category C — checkpoint-carried". Our record is checkpoint-carried. The
+  engine's state is derived from it.
+- `PLAN.md` P5: "transfers carry exact rapier state". A transfer carries our record (HR2, B144).
+- D-19 and SPIKE-6a ("rapier snapshot/restore + cross-binary determinism"). The spike's question changes: what
+  does a rebuild from our record cost?
+- "Category C: never re-simulated on another host" stays true: one shard moves a body, and a client only
+  interpolates.
+
+**Not ruled here.** How our forces enter the engine. Whether the engine's world stands in the realm's own frame.
+Which shape holds the ground. These are the spike's questions (`physics_design.md` §15).
+
+## PH3. THE INSIDE OF A HULL: THE CREW FEELS WHAT THE HULL FEELS
+
+**The facts put to the owner.** The owner's first idea: the inside inherits the physics of the realm that
+contains the hull. The assistant's rule: the crew feels what the hull feels, like a person in a lift.
+
+| The hull | The crew feels |
+|---|---|
+| stands on the planet's ground | the planet's full gravity, because the ground pushes the hull up |
+| hovers on its engines, or flies level | 1 g down |
+| orbits or falls in the planet's realm | 0 g |
+| coasts in the star system | 0 g |
+| burns at 2 g in the star system | 2 g toward the engines |
+| enters the air | the brake, which presses the crew forward |
+| is a station that spins | gravity away from the axis, with no special block |
+
+"Inherit" agrees with rows 1 and 4 only. At 400 km over the home planet the pull is still about 0.9 g. With
+"inherit", the crew of a hull in orbit stands on the floor.
+
+The parent realm tells the hull one acceleration each tick, and nothing else crosses.
+
+**Ruling** (the owner): **"Crew feels what hull feels (Recommended)"**.
+- THE INSIDE OF A HULL OR A STATION FEELS THE ACCELERATION THAT THE HULL ITSELF FEELS, REVERSED.
+- The terms of the hull's own turn come on top. The hull reads its turn from its told row (B137 Q1).
+- The hull's own field comes on top (gravity blocks, later).
+- The parent states one acceleration down to the hull. No other new datum crosses for this rule.
+
+**The price that the owner saw.** A hard burn throws a loose crew member to the back wall. Seats, magnet boots
+and gravity blocks answer that later.
+
+**What this amends.**
+- The owner's request text ("Ship and Station realms internals should probably […] inherit the physics of the
+  realm that contains them") gave the point as open. This ruling closes it.
+- R-20 (2026-09-07, "YES ON TRIAL, MARKED TO TEST"). The RULE is now ruled. R-20's performance gate stays: the
+  crossing's bytes per tick and its tick cost with 1, 100 and 600 hulls. R-20's fallback stays stated: if the
+  crossing costs too much, the hull derives the felt acceleration from the forces that it states, and it accepts
+  the error near a planet.
+- The wire arm exists (`InterShardFlow::ChildFelt`, behind `felt_down`, default off). No code sends it today.
+- SPIKE-10a ("dual-frame ship-interior physics") takes this rule as its subject.
+
+**When.** The last planet-first step (PH6).
+
+## PH4. THE LANDING: THE PARENT CALCULATES THE CONTACT — AGREED IN PRINCIPLE
+
+**The facts put to the owner.** By the generic rule (PH1) the planet calculates the contact between a hull and
+the ground. For this the hull tells its parent its outer shape, its centre of mass and its mass spread, only when
+they change. Nothing about the rooms or the crew crosses. The older preferred option let the hull calculate its
+own contact. Then the hull corrects its own position, and the hull's shard needs the planet's ground tiles.
+
+**Ruling** (the owner): **"Yes, bring the sizes (Recommended)"**.
+- THE PARENT CALCULATES A CHILD'S CONTACT WITH THE PARENT'S GROUND AND WITH THE PARENT'S OTHER OCCUPANTS.
+- THE CHILD STATES WHAT IT IS, ON CHANGE: its outer shape, its centre of mass, its mass spread (inertia).
+- THIS IS AGREEMENT IN PRINCIPLE. THE SL6 WORD IS STILL OWED. The assistant measures each statement's size and
+  asks for the owner's final word before the build.
+
+**Example.** A hull lands on a 45° slope. The planet's shard holds the hull's outer shape and the ground. Rock
+friction holds to 40.4°, so the hull slides. The crew stays private to the hull's shard.
+
+**What this amends.** R-6 (2026-09-07): "a landed hull's collider surface up to its parent: NO for v1; decided at
+the collider topic (V60 option c preferred)". The collider topic is this one. Option c (the hull resolves its own
+contact) is refused in principle, because it breaks PH1.
+
+## PH5. THE PLAYER'S PHYSICS BODY RETURNS NOW
+
+**The facts put to the owner.** B146 parked the player's physics with the characters' track. Today the walker is
+a dot that the server moves on a round floor. It does not fall by law, a slope costs nothing, and nothing can
+push it.
+
+**Ruling** (the owner): **"Yes, the body now (Recommended)"**.
+- THE PLAYER'S PHYSICS BODY JOINS THE PHYSICS PLAN NOW: a capsule with mass, legs and a suit, under the same law
+  as a hull (B143, B144, B145's records).
+- THE 3D MODEL AND THE ANIMATION STAY ON THE CHARACTERS' TRACK.
+
+**What this amends.** B146 ("THE CHARACTERS ARE THEIR OWN TRACK — the walker under the law PARKED unbuilt"), for
+the physics body only. B145's records and values stand.
+
+## PH6. THE ORDER: THE PLANET FIRST
+
+**The facts put to the owner.** Steps 1 to 3 are fixed: every body moves by law, then the air, then real ground
+contact (slopes, landings, collisions). After step 3 two roads exist. Road A: the inside of a hull next, so the
+whole loop works by law early (walk, board, fly, land, walk out). Road B: the rest of the planet first (water,
+then wings and entry heat). The assistant recommended road A.
+
+**Ruling** (the owner): **"Planet first"** — road B, against the recommendation.
+
+| Step | Content |
+|---|---|
+| 0 | the design with reviews; the engine spike on the bench |
+| 1 | every body of the planet realm under the one law |
+| 2 | the air |
+| 3 | the true ground contact and the engine |
+| 4 | water |
+| 5 | air forces by attitude (wings) and entry heat |
+| 6 | the inside of a hull (PH3) |
+| later | contact in the star system, the galaxy's field, Areas |
+
+**The price.** The crew stays a dot inside a hull for longer.
+
+## PH7. THE PLACE: THE PHYSICS IS ITS OWN TRACK IN ITS OWN WORKTREE
+
+**The facts put to the owner.** The terrain work lives in the main checkout on the branch `perf`. This session
+has its own worktree and branch (`mc/native-6073641305012099-1797002629876`), cut from the same commit as `perf`
+(`1c1665f5`).
+
+**Ruling** (the owner): **"Own track, this worktree (Recommended)"**.
+- THE PHYSICS WORK STAYS IN ITS OWN WORKTREE AND BRANCH.
+- EACH PHYSICS STEP MERGES INTO `perf` ON THE OWNER'S WORD.
+- THE PHYSICS BRANCH TAKES `perf`'S NEW COMMITS OFTEN.
+- Both tracks change the wire's version numbers. Each merge needs care there.
+
+**What this amends.** B105 opened the game's parallel track with physics on the solid cells in it. B215 said
+"the game's parallel track not opened now". This ruling opens a PHYSICS track only. The block record and dig and
+place are not in it.
+
+## PH8. STEP 0 STARTS
+
+**Ruling** (the owner): **"Yes, start step 0 (Recommended)"**. The order:
+1. these rulings in the decisions file;
+2. the design's draft;
+3. the spike: a small bench program that measures rapier and changes no game code (rapier in a bench-only crate);
+4. reviews of the design by other agents, with the spike's numbers;
+5. the design, the numbers and the open questions go to the owner.
+
+No game code changes, no test suite and no commit before the owner's word (B74 holds).
+
+## PH9. WHAT THE OWNER DID NOT RULE
+
+These items were in the overview. No answer covers them. They stay design questions, and each comes back with
+its numbers:
+
+1. One medium function for air and water (density, velocity, temperature and pressure at a place and a time).
+2. The level rule (B137 Q5's fold) as a fact that a realm states, and its form away from the ground.
+3. The ground for collision: triangles per chunk from the one extractor, or a direct read of the field.
+4. The air force table that a hull states on change (SL6).
+5. The medium sample that a parent states down to a hull (SL6).
+6. The sizes of PH4's statements (SL6: the owner's final word).
+7. The cost of PH3's crossing (R-20's gate).
+
+## PH10. CORRECTIONS TO THE OVERVIEW'S FIGURES
+
+The overview gave two known answers. The design corrects both (`physics_design.md` §13):
+- "A walker who falls reaches about 55 m/s." The law is `√(2mg/(ρ·C_d·A))`. The figure depends on the body
+  record's own mass and drag area and on the air's density at the place. A skydiver's 54 m/s holds near 2 km of
+  height. At the sea's level the same body reaches about 49 m/s.
+- "A hull that enters at 7.7 km/s and 5° peaks near 13 g." The closed form of Allen and Eggers (1958) gives
+  13.5 g there, but it ignores gravity and the planet's curve. At a shallow angle the true peak differs. The
+  gate runs at a steep angle, where the closed form holds, and the shallow entry is a reading.
+
+---
+
+## CORRECTIONS — NOT RULED. THE OWNER'S WORD IS OWED ON EACH
+
+Three agents reviewed the design's Revision 2 on 2026-12-11. They found places where THIS FILE says more than
+the owner ruled, or gives a wrong figure. No ruled sentence above changes. Each item below is a correction of
+the assistant's own words, or a question that the design's Revision 3 brings to the owner
+(`docs/investigation/2026-12-11/physics_design.md`, §17 and §18).
+
+**C1. PH2's example says more than the ruling.**
+- The words: "The shard's store keeps the hull's pose and velocity as our integers."
+- The ruling says only WHAT a stored row and a crossing hold: our record, never the engine's data. It does not
+  say that a tick's pose is stored.
+- The standing rule is `WHY_NO_POSITION` (`crates/core/src/built.rs:118–141`): nothing writes a placement back
+  from the physics, a logout does not save a fight, and a crash saves nothing.
+- The owner did not see that the example changes this rule. So the example does NOT amend it. The design adds
+  no stored row (§3.3). A pose that survives a restart is a new question, and it belongs to the checkpoints'
+  design.
+- The price that the owner saw ("a parked hull can then shift by a small amount") is measured: a body at rest
+  that the shard builds again in the engine does not shift. At its next wake it dips 2.5 mm and ends 0.36 to
+  0.61 mm off (§6.4).
+- Example: a pilot loses a fight over the home planet and logs out. The hull returns to its berth, as today.
+
+**C2. PH2's amend list is short.**
+- More binding texts say "a closed form, never a re-stepped rapier", "ghost kinematic colliders" and a moving
+  anchor. The design's §18 lists each text with the ruling or the question that decides it.
+
+**C3. PH3: "each tick" was the assistant's word, not the ruling's.**
+- The facts put to the owner say: "The parent realm tells the hull one acceleration each tick".
+- The ruling's own sentence states no rate.
+- The planted arm's ruled shape is "on change, quantised in the drive's units, reliable" (the voxel rulings,
+  S4-4), and the arm's own text says "never per tick".
+- A row to each parked hull at each tick breaks SL9. The design keeps the planted arm's shape (§9).
+- The planted arm's text also says that its content is "the push plus the parent's own gravity and drag".
+  PH3's table needs the acceleration WITHOUT the pull (a crew in orbit feels 0 g). That text changes at step 6.
+- Example: 600 hulls stand on a spaceport's field with crews aboard. Each hull gets ONE statement, the
+  ground's push. Then it gets none.
+
+**C4. PH9 items 4 and 5 are withdrawn.**
+- Item 4 (an air force table that a hull states) and item 5 (a medium sample that a parent states down) are no
+  asks any more. The parent computes the air's force from the outer shape that it holds. The movement
+  contract's sentence stands: "The realm holds its own medium; nothing about the medium crosses in either
+  direction."
+- The overview's ask for a hull's volume is withdrawn too. R-21 (2026-09-07: "buoyancy volume up: NO until
+  oceans") stands. The parent computes the volume from the shape that it holds.
+
+**C5. PH10's figures.**
+- "At the sea's level the same body reaches about 49 m/s." With the pull at the sea's own radius the figure is
+  50.0 m/s (90 kg, a drag area of 0.60 m², air of 1.186 kg/m³).
+- "The gate runs at a steep angle, where the closed form holds." The closed form holds for the drag law alone.
+  With the planet's pull the peak is 3.4 % to 6.8 % higher at 45° (the numerics review). So the gate has two
+  parts: the drag law alone against the closed form, and the whole law against the same step at a finer tick
+  (§13, G-ENTRY).
+- "13.5 g" at 7.7 km/s and 5° holds for Earth's scale height (7 160 m; the form gives 13.5 g at 7 690 m/s).
+  The home planet's upper air has a scale height of 6 023 m. There the form gives 16.0 g at 7 690 m/s and 5°
+  (`docs/investigation/2026-12-11/gates_check.py`).
+
+**C6. PH9 item 2 (the level rule) has a new form.**
+- The design's first cure (the fold falls with the fourth power of the distance) was wrong physics.
+- Revision 3 proposes the field that makes the sea's sphere a level surface: the point mass and one quadrupole
+  part. It changes how B137 Q5 is applied, so it is the design's question Q2. The other road keeps the fold as
+  a registered defect.
+- Example: a hull orbits the home planet at 400 km. Under the proposed field its orbit keeps its energy. Under
+  today's fold the orbit's energy changes at each turn.
+
+---
+
+## THE DESIGN'S QUESTIONS — ANSWERED ONE BY ONE
+
+After step 0 the assistant brought the design's questions (`physics_design.md` §17) to the owner one at a time.
+Each answer below is a ruling. Each states the question as the owner saw it, the owner's words and the ruling.
+
+**PH-Q1 (2026-12-11). THE GO FOR RAPIER — YES.**
+- The question as the owner saw it: "Do we take rapier (rapier3d-f64, pinned to exactly 0.36.1, its
+  'determinism' feature OFF so that the client's math library stays unchanged) as the engine for a body that
+  touches something, such as a hull that lands or crates in a stack? Only the shard links it, behind one wrapper
+  crate. No code is written before step 3, and step 3 starts with a check inside our workspace that can stop it."
+- The owner's words: "Yes, rapier (Recommended)".
+- The ruling:
+  - `rapier3d-f64 =0.36.1` and `parry3d-f64 =0.31.1` are pinned exactly. The 13 new crate names (each under MIT or
+    Apache-2.0) are approved as dependencies.
+  - The engine's `enhanced-determinism` feature stays OFF.
+  - Only the shard program links the engine, behind one wrapper crate.
+  - No engine code before step 3. Step 3's first action is the measurement inside the workspace; a feature that
+    changes a shared crate's arithmetic stops the step and comes back to the owner.
+  - The friction defects stay registered: the friction on a mesh (the design's Q9, at step 3) and the friction's
+    direction for a turned footprint (§16 row 29).
+- Example: a 200 t hull lands in the spaceport valley. Our own code flies it down. Near the ground the engine
+  takes it and calculates the contact with the ground's tiles. At rest the hull leaves the engine.
+
+**PH-Q2 (2026-12-11). THE LEVEL FIELD — YES.**
+- The question as the owner saw it: today's code drops the sideways part of the planet's spin effect everywhere,
+  also in orbit; so orbits gain or lose energy, and a hull that leaves the planet's realm gets a jolt (its path
+  bends 44 m in 100 s). Replace that shortcut with a true field (the pull plus one small term that makes the sea's
+  surface exactly level)? The price: weight at the sea −17 g at the equator to +34 g at the poles for a 90 kg
+  walker; a tiny sideways push on high plateaus that friction holds; orbit planes turn up to 0.94° a day at 400 km.
+- The owner's words: "True level field (Recommended)".
+- The ruling: at step 1 the planet's field is the point mass plus the one quadrupole part that makes the sea's
+  sphere (the sea level that the realm states) a level surface (`physics_design.md` §4.2). The fold in
+  `crates/physics/src/law.rs` and its tests change. B137 Q5's aim stays (the sphere stands as the level; nothing
+  slides on the sea); its mechanism changes from a fold to a field. G-ORBIT reads the energy with `V₂`; G-SEAM's
+  registered rest at the home realm's bound is at most 7.3 × 10⁻⁶ m/s².
+- Example: a hull leaves the home planet's realm for the star system. Under the fold its acceleration jumped by
+  8.8 × 10⁻³ m/s² at the bound; under the field the jump is at most 7.3 × 10⁻⁶ m/s².
+
+**PH-Q3 (2026-12-11). REST BY LAW REPLACES PARKED — YES.**
+- The question as the owner saw it: today a hull that nobody drives is PARKED and never moved, so it can hover
+  in the air forever. Delete PARKED and let "at rest" come only from the law: a support under the body, friction
+  that holds it (Coulomb), and slow for 1 s? A body at rest costs nothing (outside rapier, no tick visits it); a
+  touch or a push wakes it. A hull left in the air with no engine on falls; a crate on a too-steep face slides.
+- The owner's words: "Rest by law (Recommended)".
+- The ruling: at step 1 PARKED is deleted as a state of a body. Rest is derived (`physics_design.md` §6.4): a
+  support exists, the supports hold the load by Coulomb's law, and the body was slow for the rule's time (its
+  numbers are Q11). A body at rest is outside the engine and costs no tick time (SL9); a contact or a push wakes
+  it. A hull that must hover needs its own push. Amends today's behaviour of a parked child ("a child parked high
+  hovers").
+- Example: a player leaves a hull 200 m over the spaceport valley with no engine on. Today it hovers; after
+  step 1 it falls and lands, and then it rests and costs nothing.
+
+**PH-Q4 (2026-12-11). THE RECORD'S FORM — YES.**
+- The question as the owner saw it: a body's record (the state a crossing carries and the engine is rebuilt
+  from) is the place as an integer cell plus a micrometre offset (the tree's tiered coordinate), the velocity on
+  a nanometre-per-second grid, the attitude and spin on the told row's grids, rounding "half to even", written
+  and read back at each tick's end, nothing stored to disk. Measured: a hull at 400 km is 7–10 m off after 256
+  turns with this form, 3.2 km with the told row's velocity grid, 180 m with the spike's rounding.
+- The owner's words: "This form (Recommended)".
+- The ruling: the form of `physics_design.md` §3.3 and §5.1. `WHY_NO_POSITION` stands: the design adds no stored
+  row (correction C1). Today's carrier `StampedPose` (f64, no spin) changes with the data ask A0, whose measured
+  size comes to the owner (Q15).
+- Example: a hull flies from the star system into the home planet's realm. The crossing carries its record as
+  these integers and its facts; the planet's shard builds the hull's body from it.
+
+**PH-Q5 (2026-12-11). ONE `G·M` FOR ONE PLANET — YES.**
+- The question as the owner saw it: the planet's realm calculates its pull from the charter's gravity word
+  (whole mm/s²) and the star system from G × mass; they disagree by up to 0.01 %, so a hull that crosses the
+  realm's edge feels a jump of 2.9–4.4 × 10⁻⁵ m/s². Let the star system read the same two charter words (it
+  computes the charter itself, B140; no data crosses)?
+- The owner's words: "One number (Recommended)".
+- The ruling: at step 1 the star system's field for a planet reads the planet's charter words (the gravity word
+  and the stated radius). The planets' closed-form orbits do not move. The change of a star-system flight test is
+  OWED a measurement at step 1.
+- Example: a hull leaves the home planet's realm on its way to a moon. The planet's pull is the same number on
+  both sides of the edge.
+
+**PH-Q6 (2026-12-11). THE GAP AT A CROSSING — THE ORDINARY STEP, ON THE CONDITION OF A SEAMLESS CROSSING.**
+- The question as the owner saw it: the shards' hand-over at a crossing takes a few ticks (the gap). Today the
+  destination moves the body over the gap with ZERO gravity, so it arrives too slow (a walker who jumps from a
+  hovering hull's ramp arrives 0.79 m/s slow over a 4-tick gap), and the movement contract forbids a crossing
+  that changes a speed. Let the destination advance the body over the gap with its own ordinary step, once for
+  each tick? It is our own arithmetic on our record, never rapier's, and it changes the letter of the binding
+  texts that say "a closed form, NEVER a physics re-step".
+- The owner's words: "We need a believable and seamless experience, so i it will be done with Ordinary Step,
+  then go".
+- The ruling:
+  - The record carries its tick. The destination advances the body from that tick to its own with ITS OWN law,
+    the ordinary step of `physics_design.md` §5.1, once for each tick of the gap, through an injected function
+    (SL4 holds: the crossing code cannot see into it). The binding texts that §18 lists change with the code.
+  - THE OWNER'S CONDITION: the crossing is believable and SEAMLESS. G-SEAM binds: no step in speed beyond the
+    step's own integration error.
+  - So the design's step-3 rule for a body that arrives NEAR something changes. Revision 3 proposed a straight
+    sweep at the record's velocity with `g × gap` lost once (0.79 m/s at the sea), REGISTERED. That loss is NOT
+    accepted. The new rule (PROPOSED for step 3): each tick of the gap is the ordinary step plus a sweep of the
+    body's shape along that tick's path against the destination's colliders; at the first touch the engine
+    takes the body. No speed is lost.
+- Example: a crew member jumps from the open ramp of a hull that hovers 50 m over the sea. The walker crosses
+  into the planet's realm and falls on with the speed that the law gives, with no hitch at the crossing.
+
+**PH-Q7 (2026-12-11). THE PHYSICAL AIR UNDER THE SEA LEVEL FOLLOWS THE LAW — YES.**
+- The question as the owner saw it: in dry basins under the sea level the picture's air holds its sea-level
+  values (B26). At step 2, does the PHYSICAL air there follow the pressure law downward? A hull low over a basin
+  floor 7 km under the sea level meets air 1.8 times as dense as at the sea, while the haze looks as at the sea.
+- The owner's words: "Physics by law (Recommended)".
+- The ruling: at step 2 the physics' air column continues by the pressure law under the sea level
+  (`physics_design.md` §4.3). B26 stays unchanged for the picture. The difference between the picture and the
+  physics in deep basins is a STATED difference, not a defect of either.
+- Example: a walker who falls in a dry basin 7 km under the sea level reaches a lower speed than at the sea,
+  because the air there is 1.8 times as dense.
+
+**PH-Q8 (2026-12-11). THE TROPOPAUSE: THE PHYSICS FOLLOWS THE WEATHER — YES.**
+- The question as the owner saw it: the tropopause's height sets the upper air's density (a hull's entry, very
+  high flight). The weather code holds two laws: the skin law (home planet 14.1 km, 199 K; the weather runs it
+  today) and Robinson & Catling's 0.1 bar law (12.2 km as the weather computes it). Which serves is the weather
+  design's open question U-W3. Does the physics read the same law that the weather runs?
+- The owner's words: "Follow the weather (Recommended)".
+- The ruling: at step 2 the physics calls the function that the weather runs (today `tropopause_skin_m`). U-W3
+  stays the weather's open question; its answer serves both. The design's Revision 3 quoted the 0.1 bar law at
+  16.3 km: that is the 0.1 bar level on the physics column's own lapse rate, while the weather's function, with
+  the charter's scale-height word, gives 12.2 km. The design's text is corrected to say both.
+- Example: a hull enters the home planet's air from orbit and brakes in the same air column that the clouds
+  stand in.
+
+**PH-Q9 (2026-12-11). FRICTION ON A MESH: MEASURE ON THE SOLVED GROUND AND FIND THE CAUSE, THEN CHOOSE.**
+- The question as the owner saw it: on the ground's mesh the rock friction (0.85) depends on contact clustering.
+  Off: 0.3–2.3 % low, a crate creeps on a slope that should hold it, a slide drifts sideways (up to 6.4 m in 10 s
+  at 45°). On: exact, but a 30 × 20 m hull belly shakes at 0.13 m/s. On with the hull in 5–10 m pieces: 0.8 % low,
+  the hull rests. All on raw relief. Decide at step 3, after measuring the three on the solved ground and reading
+  rapier's source for the cause?
+- The owner's words: "Measure + find cause (Recommended)".
+- The ruling: no choice now. At step 3 the three options are measured on the solved ground with a hull's shape,
+  and the cause of the low friction on several contact groups is researched in the engine's source beside it (a
+  patch may cure it). Then the choice and the tolerance of 0.85 on a mesh come to the owner together, with
+  pictures and numbers (B38 item 4).
+- Example: a crate on a 39° rock slope of the solved ground. Byerlee's law holds it; the step-3 measurement shows
+  whether it stays put under each option.
+
+**PH-Q10 (2026-12-11). THE GROUND'S COLLIDER AS TILES — YES.**
+- The question as the owner saw it: V4 step 11 says "one collider per chunk per realm"; one whole 62 m chunk
+  column as a collider costs 3.6–12.1 ms to build (worst 23 ms; a tick is 20 ms) and 3.6–6.7 MB. Let the shard
+  build each chunk's mesh once (off the tick thread, as integers) and give the engine small square tiles of it
+  (15.5 m: 0.1–0.24 ms; 7.75 m: 0.02–0.07 ms) around each body near the ground?
+- The owner's words: "Tiles (Recommended)".
+- The ruling: amends that one sentence of V4 step 11; its frontier rule and its cost rule stay. The tiles are cut
+  from the one mesh that the client draws (SL10; the conditions (a)–(h) of `physics_design.md` §6.6 and the byte
+  gate G-COLLIDER are owed at step 3). The tile's size is chosen by step 3's measurement on the solved ground.
+  This answers PH9 item 3.
+- Example: two walkers cross the spaceport valley side by side. The engine holds the tiles under them only; they
+  share a tile when they are near each other, and they cross a chunk's edge with no kick.
+
+**PH-Q11 (2026-12-11). THE REST RULE'S NUMBERS — 1 s AND 0.977 mm/s.**
+- The question as the owner saw it: a body rests when its speed stays under 0.977 mm/s (one fine cell per
+  second; derived) for 1 s (the measured value that passes K3). The engine's default (0.1 m/s for 0.5 s) makes a
+  crate jump 12–23 mm at a rebuild; this rule 0.004 mm. The price: 1 s of stillness before a body costs nothing.
+- The owner's words: "1 s, 0.977 mm/s (Recommended)".
+- The ruling: these two numerical tolerances serve from step 1 (`physics_design.md` §6.4). Step 3 runs K3 again
+  with the engine; changed numbers come back to the owner.
+- Example: a crate falls from a hull's ramp onto the spaceport's field. One second after it is still, it rests,
+  leaves the engine and costs nothing until something touches it.
+
+**PH-Q12 (2026-12-11). THE ENGINE'S FRAME IN A PLANET'S REALM IS THE REALM'S OWN FRAME — YES.**
+- The question as the owner saw it: the old plan used a moving anchor (a local origin that follows the players).
+  Proposed: the realm's own frame, centred on the planet, in f64 (10⁻⁹ m at the surface; the ground does not move
+  in the planet's own frame, B137). Measured: a box at 6.4 × 10⁶ m behaves as at the origin. Star systems still
+  need a local anchor later.
+- The owner's words: "Realm's own frame (Recommended)".
+- The ruling: for a planet's realm the engine's world stands in the realm's own frame, in f64
+  (`physics_design.md` §6.5). The plan's moving anchor is dropped for a planet's realm (§18 lists the text).
+  Contact in a star system needs a local anchor; its design comes later (§10). This answers PH2's "Not ruled
+  here" item on the frame.
+- Example: two hulls land 3 000 km apart on the home planet; both rest in the one engine world of the planet's
+  shard, and nothing is re-centred when a player travels far.
+
+**PH-Q13 (2026-12-11). UPRIGHT BY AN ACTUATOR — YES.**
+- The question as the owner saw it: the engine's tilt lock (unlimited strength, no hit tips a player, one fixed
+  "down", outside the law) or an upright actuator (the body record states a rated balancing torque from a
+  published human-balance source; "up" from the realm's own pull; a hit stronger than the torque tips the player
+  over by law)? The lock only as a registered interim inside step 3 if the source is late.
+- The owner's words: "Actuator (Recommended)".
+- The ruling: B145's body record gains one figure, the upright actuator's rated torque, from a published source
+  on human balance (OWED at step 3). "Up" is the reverse of the realm's effective pull at the body's place; no
+  code assumes one "down" (V4, 15.2). The engine's tilt lock serves only as a REGISTERED interim with its end
+  inside step 3.
+- Example: a hull's ramp swings into a player's shoulder; the hit passes the rated torque, and the player falls
+  over. On a spinning station's inner wall the same body stands upright.
+
+**PH-Q14 (2026-12-11). THE GATES' TOLERANCES — THE RULE.**
+- The question as the owner saw it: each gate's tolerance is written down BEFORE it runs, from the fine cell
+  (1/1024 m), the step's known accuracy, or the owner's number; each step brings its tolerances to the owner
+  before its gates run; no tolerance is widened after a failed run without the owner's word (as B38/B47). B74
+  still holds.
+- The owner's words: "Yes, this rule (Recommended)".
+- The ruling: as stated, for every gate of `physics_design.md` §13 at every step. A failed gate comes to the
+  owner as a question, never as a widened tolerance. B74 holds: no suite or gate run without the owner's word.
+- Example: the spike stated "the sliding acceleration within 2 % of the law"; on the mesh it was 6–11 % off; the
+  failure came to the owner as Q9, and the 2 % stayed.
+
+**PH-Q15 (2026-12-11). THE DATA ROWS (SL6) — EACH COMES BACK WITH ITS MEASURED SIZE.**
+- The question as the owner saw it: four rows must cross realm boundaries — A0 a body's record at a crossing
+  (before step 1 ends), A1 a hull's centre of mass and inertia for the built structure only (~36–72 bytes, on
+  rebuild; before step 3), A3 a hull's true outer shape with a material per face (with the block system), A6 the
+  felt acceleration on change (step 6). Three asks withdrawn (a hull's volume up, an air force table up, a medium
+  sample down). Each row comes back with its measured size before its step?
+- The owner's words: "Each with its size (Recommended)".
+- The ruling: no row crosses before the owner sees its measured size and gives the final word, at the step that
+  needs it (`physics_design.md` §12). The three withdrawn asks stay withdrawn (correction C4; R-21 and the
+  movement contract's sentence on the medium stand).
+- Example: before step 1 ends, the owner sees the measured size of a hull's record at a crossing (its place,
+  velocity, attitude, spin and facts), and only then does a hull cross with its spin.
+
+**PH-Q16 (2026-12-11). THE BINDING TEXTS CHANGE WITH THEIR CODE; NO GHOST COLLIDER — YES.**
+- The question as the owner saw it: 22 older design texts say things that the physics rulings change; each
+  changes only in the same change as its code, on the answer that names it. PLAN.md phase P5's "ghost kinematic
+  colliders" (a copy of a body from another realm that collides here) has no other question, and SL2 already
+  forbids it. New rule: a body collides only with the things of the realm that contains it.
+- The owner's words: "Yes, no ghost (Recommended)".
+- The ruling: each text of `physics_design.md` §18 changes in the same change as its code, on the ruling or the
+  answer that its row names. The line "ghost kinematic colliders" goes from PLAN.md's phase P5 (row 3). A body
+  collides only with the ground, the other occupants of the realm that contains it, and the outer shapes of that
+  realm's children. `connection_plane.md:200` stands: a ghost slot is frozen, is not in the engine and never
+  collides (row 13).
+- Example: a crew member inside a parked hull and a player outside it never collide through the hull's wall; the
+  outside player meets the hull's outer shape.
+
+**PH-Q17 (2026-12-11). THE CLIENT'S LAWS THAT THE SHARD NEEDS — THE PHYSICS TRACK MOVES THEM; THE TREES AND THE
+ROCKS IN THE FENCED INTEGER FORM.**
+- The question as the owner saw it: the wind's profile near the ground, the ground's field pick and hollow seal,
+  the forest's inputs and the rocks' placing law live only in the client; each must MOVE to a crate both hosts
+  link (SL10 forbids a copy). Part 1: the physics track does each move as its own change with a byte gate, merged
+  into `perf` on the owner's word. Part 2, the trees and the rocks (float code): (a) the fenced integer form,
+  (b) the shard sends each tile's trunk and rock list (SL6), (c) float on both hosts with a tolerance.
+- The owner's words: "Part 1 - agree. Part 2 - (a) move to integer".
+- The ruling:
+  - Part 1: the physics track moves each piece as its own change, with no change of behaviour and a byte gate on
+    the client's pictures and pins; each move merges into `perf` on the owner's word, before the step that needs
+    it (the wind's profile before step 2; the field pick and the seal rule before step 3).
+  - Part 2: road (a). The canopy law's inputs (`vd_client::ecotone`) and the rocks' placing law
+    (`crates/client/src/rocks.rs`) are rewritten in the generator's fenced integer form (the recipe, F7), in a
+    crate that both hosts link, under the float fence and HR5. Roads (b) and (c) are not taken.
+  - The integer form can change a tree or a rock that stands exactly at its law's threshold. So this move is a
+    change of behaviour, unlike Part 1: the forest's and the rocks' pictures are compared side by side at the
+    stands and judged by the owner (B71) before it lands.
+  - It lands before step 3 adds the trunks and the rocks as colliders. Until then a walker passes through a tree
+    and a rock (REGISTERED interim).
+- Example: a player runs through the conifer forest at the home stand. After step 3 each trunk that the player
+  sees stops the player, on the server and on every client alike, and no invisible trunk stops anybody.
+
+**PH-Q18 (2026-12-11). ONE MEDIUM FUNCTION FOR AIR AND WATER — YES.**
+- The question as the owner saw it: describe air and water with ONE injected function (density, velocity,
+  temperature, pressure at a place and a time), so one drag code and one buoyancy code serve both and the law
+  never names air or water; a floating hull is in both, and the parent computes from the hull's shape which share
+  is under the water's surface; the medium never crosses realms.
+- The owner's words: "One medium (Recommended)".
+- The ruling: from step 2 one injected medium function serves the air and the water (`physics_design.md` §4.3 to
+  §4.6). The parent splits a floating body's volume between the media from the shape that it holds. Nothing about
+  the medium crosses a realm boundary (the movement contract's sentence). This answers PH9 item 1.
+- Example: a hull in a 6 m/s wind drifts downwind, and the same hull in a river is carried downstream, by the
+  same drag law with each medium's own numbers.
+
+**After the eighteen answers.** PH9's items are closed: item 1 by PH-Q18, item 2 by PH-Q2, item 3 by PH-Q10,
+items 4 and 5 withdrawn (C4, PH-Q15), items 6 and 7 by PH-Q15. The corrections C1–C6 above stay the owner's to
+confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.

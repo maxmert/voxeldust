@@ -1,0 +1,28 @@
+[package]
+name = "spike-physics-rapier"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# STEP 0's BENCH (ruling PH8, `docs/design/owner_decisions_2026-12-11_physics.md`): it measures rapier for the
+# physics design (`docs/investigation/2026-12-11/physics_design.md` §15). Standalone (NOT a workspace member), so it
+# cannot change the workspace's lock file, its resolution or its gates. It reads the generator crate for real chunk
+# meshes and changes no game code.
+[workspace]
+
+[features]
+# The engine's own determinism feature. OFF by default since the reviews of the design's Revision 2: it turns on
+# glam's `libm` and `scalar-math`, and the workspace shares that ONE glam with the client. K2 passes without it.
+# The two first results files (`results_clustering_on.txt`, `results_clustering_off.txt`) were made WITH it.
+engine-determinism = ["rapier3d-f64/enhanced-determinism"]
+
+[dependencies]
+# The exact version the design names.
+rapier3d-f64 = { version = "=0.36.1" }
+# The one generator (SL10): the chunk's cells, the extractor's triangles, a vertex's place in metres.
+vd-terrain = { path = "../../../../crates/terrain" }
+vd-seed = { path = "../../../../crates/seed" }
+
+[profile.release]
+opt-level = 3
+debug = false

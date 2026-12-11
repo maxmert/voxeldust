@@ -1,0 +1,408 @@
+spike-physics-rapier: rapier3d-f64 0.36.1, WITHOUT the engine's enhanced-determinism feature (the spike's default since the reviews); tick 0.02 s; both of the engine's clamps lifted (speed, spin); contact clustering OFF (SPIKE_CLUSTERING=off); load average { 3.17 2.45 4.23 }
+
+== The engine's clamps (read in its source, shown here)
+   the engine's defaults: a body enters at 7 000 m/s with a spin of 100 rad/s; after one step: 400.0 m/s, 39.27 rad/s
+   both clamps lifted: a body enters at 7 000 m/s with a spin of 100 rad/s; after one step: 7000.0 m/s, 100.00 rad/s
+
+== L1: the lone body's split step and the record's grids (our own code, no engine)
+   G-FALL 100 m at dt 0.02: 4.5143 s (the closed form sqrt(2h/g_eff) 4.5143 s with g_eff 9.8143)
+   G-FALL 100 m at dt 0.01: 4.5143 s (the closed form sqrt(2h/g_eff) 4.5143 s with g_eff 9.8143)
+   G-ORBIT 400 km: closed form period 5545.6 s, speed 7671.8 m/s
+      one turn at the tick, f64: radius -0.0000..+0.0017 m off, energy -1.44e-13 (relative), place off the closed form 0.0073 m
+      one turn at the tick, rounded to the record's grids each tick: radius -0.0000..+0.0031 m off, energy +1.37e-10 (relative), place off the closed form 0.0167 m
+      one turn at half the tick, f64: radius -0.0000..+0.0004 m off, energy +1.79e-13 (relative), place off the closed form 0.0018 m
+
+== K6: the hand-over between our step and the engine (one free body, 10 s, the realm's frame)
+   pass: no step in velocity beyond rounding; the path difference reported
+   the pull alone
+      our split step at the tick against the same law at 1/64 tick: place 1.575e-7 m, velocity 1.007e-8 m/s
+      KickPlain: in the engine for 10 s: place off our step 9.812e-1 m, velocity off 2.435e-5 m/s; switched four times: place off 5.887e-1 m, velocity off 1.592e-5 m/s
+      KickHalf: in the engine for 10 s: place off our step 2.142e-8 m, velocity off 1.279e-13 m/s; switched four times: place off 2.049e-8 m, velocity off 3.979e-13 m/s
+      ForcePlain: in the engine for 10 s: place off our step 2.452e-1 m, velocity off 2.934e-5 m/s; switched four times: place off 1.472e-1 m, velocity off 1.904e-5 m/s
+      ForceHalf: in the engine for 10 s: place off our step 1.070e-4 m, velocity off 2.380e-5 m/s; switched four times: place off 5.432e-5 m, velocity off 1.522e-5 m/s
+   the pull, the home planet's turn, a 5 m/s2 push, drag 0.002 /m
+      our split step at the tick against the same law at 1/64 tick: place 1.521e-3 m, velocity 6.837e-5 m/s
+      KickPlain: in the engine for 10 s: place off our step 1.139e0 m, velocity off 1.386e-4 m/s; switched four times: place off 4.755e-1 m, velocity off 1.086e-4 m/s
+      KickHalf: in the engine for 10 s: place off our step 2.794e-9 m, velocity off 4.974e-14 m/s; switched four times: place off 1.282e-12 m, velocity off 4.380e-14 m/s
+      ForcePlain: in the engine for 10 s: place off our step 2.833e-1 m, velocity off 1.417e-4 m/s; switched four times: place off 1.184e-1 m, velocity off 1.099e-4 m/s
+      ForceHalf: in the engine for 10 s: place off our step 8.715e-4 m, velocity off 1.475e-4 m/s; switched four times: place off 4.505e-4 m, velocity off 1.128e-4 m/s
+   a stress case: a station's frame that turns at 0.1 rad/s, no pull, a 30 m/s2 push, drag 0.01 /m, 500 m from the axis
+      our split step at the tick against the same law at 1/64 tick: place 8.643e-3 m, velocity 8.583e-4 m/s
+      KickPlain: in the engine for 10 s: place off our step 5.494e-1 m, velocity off 7.452e-3 m/s; switched four times: place off 1.618e-1 m, velocity off 6.110e-3 m/s
+      KickHalf: in the engine for 10 s: place off our step 2.851e-12 m, velocity off 3.623e-14 m/s; switched four times: place off 2.797e-12 m, velocity off 3.553e-14 m/s
+      ForcePlain: in the engine for 10 s: place off our step 1.336e-1 m, velocity off 5.935e-3 m/s; switched four times: place off 4.429e-2 m, velocity off 5.713e-3 m/s
+      ForceHalf: in the engine for 10 s: place off our step 3.326e-2 m, velocity off 5.089e-3 m/s; switched four times: place off 1.822e-2 m, velocity off 4.542e-3 m/s
+
+== K4/K5: a box on a tilted plane. The engine's frame: the realm's own frame (the box stands at 6.4e6 m)
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg | Kick | Simplified
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 1.1311 (law 0.3678, +207.58 %) 45 deg 1.3202 (law 1.0414, +26.78 %) 60 deg 4.5036 (law 4.3300, +4.01 %)
+      at rest (awake): level speed 5.48e-4 m/s, depth -0.029 mm; 30 deg speed 5.36e-2 m/s, depth +0.784 mm, slide +329.480 mm in 20 s
+      creep in 60 s (awake): 39 deg +11635.097 mm, 40 deg +18958.911 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Kick | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.3438 (law 0.3678, -6.53 %) 45 deg 1.0259 (law 1.0414, -1.48 %) 60 deg 4.4206 (law 4.3300, +2.09 %)
+      at rest (awake): level speed 5.37e-4 m/s, depth -0.029 mm; 30 deg speed 8.35e-2 m/s, depth +0.678 mm, slide +904.788 mm in 20 s
+      creep in 60 s (awake): 39 deg +18911.851 mm, 40 deg +26903.553 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Force | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.00 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 1.42e-8 m/s, depth -0.069 mm; 30 deg speed 8.24e-10 m/s, depth -0.060 mm, slide +0.307 mm in 20 s
+      creep in 60 s (awake): 39 deg +1.131 mm, 40 deg +3.703 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Force | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.3804 (law 0.3678, +3.44 %) 45 deg 1.0703 (law 1.0414, +2.78 %) 60 deg 4.4439 (law 4.3300, +2.63 %)
+      at rest (awake): level speed 1.42e-8 m/s, depth -0.069 mm; 30 deg speed 1.06e-9 m/s, depth -0.060 mm, slide +0.314 mm in 20 s
+      creep in 60 s (awake): 39 deg +7616.327 mm, 40 deg +12165.216 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Kick | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.01 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 9.55e-3 m/s, depth +0.115 mm; 30 deg speed 2.34e-2 m/s, depth +0.276 mm, slide -52.055 mm in 20 s
+      creep in 60 s (awake): 39 deg +18.676 mm, 40 deg +137.924 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Kick | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.8039 (law 0.3678, +118.61 %) 45 deg 1.4567 (law 1.0414, +39.88 %) 60 deg 4.6240 (law 4.3300, +6.79 %)
+      at rest (awake): level speed 9.55e-3 m/s, depth +0.115 mm; 30 deg speed 2.82e-2 m/s, depth +0.326 mm, slide +242.187 mm in 20 s
+      creep in 60 s (awake): 39 deg +228266.103 mm, 40 deg +531147.282 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Force | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.01 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 2.67e-8 m/s, depth -0.110 mm; 30 deg speed 1.38e-9 m/s, depth -0.096 mm, slide +0.147 mm in 20 s
+      creep in 60 s (awake): 39 deg +0.186 mm, 40 deg +0.237 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Force | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.8047 (law 0.3678, +118.80 %) 45 deg 1.4571 (law 1.0414, +39.92 %) 60 deg 4.6240 (law 4.3300, +6.79 %)
+      at rest (awake): level speed 2.67e-8 m/s, depth -0.110 mm; 30 deg speed 9.17e-10 m/s, depth -0.096 mm, slide +0.149 mm in 20 s
+      creep in 60 s (awake): 39 deg +270161.127 mm, 40 deg +662971.734 mm; the engine's sleep on the level at tick Some(25)
+
+== K4/K5: a box on a tilted plane. The engine's frame: a local origin at the box
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg | Kick | Simplified
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.3773 (law 0.3678, +2.59 %) 45 deg 2.3888 (law 1.0414, +129.39 %) 60 deg 4.5207 (law 4.3300, +4.41 %)
+      at rest (awake): level speed 5.48e-4 m/s, depth -0.029 mm; 30 deg speed 5.39e-2 m/s, depth +0.655 mm, slide +328.772 mm in 20 s
+      creep in 60 s (awake): 39 deg +11711.975 mm, 40 deg +20557.638 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Kick | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.3616 (law 0.3678, -1.68 %) 45 deg 1.0479 (law 1.0414, +0.63 %) 60 deg 4.4306 (law 4.3300, +2.32 %)
+      at rest (awake): level speed 5.37e-4 m/s, depth -0.029 mm; 30 deg speed 8.35e-2 m/s, depth +0.678 mm, slide +904.536 mm in 20 s
+      creep in 60 s (awake): 39 deg +19771.394 mm, 40 deg +26185.458 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Force | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.00 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 7.17e-16 m/s, depth -0.069 mm; 30 deg speed 7.30e-16 m/s, depth -0.060 mm, slide +0.307 mm in 20 s
+      creep in 60 s (awake): 39 deg +1.129 mm, 40 deg +3.702 mm; the engine's sleep on the level at tick Some(25)
+   crate 1 m, 100 kg | Force | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.3953 (law 0.3678, +7.49 %) 45 deg 1.0746 (law 1.0414, +3.19 %) 60 deg 4.4439 (law 4.3300, +2.63 %)
+      at rest (awake): level speed 8.90e-16 m/s, depth -0.069 mm; 30 deg speed 3.07e-16 m/s, depth -0.060 mm, slide +0.374 mm in 20 s
+      creep in 60 s (awake): 39 deg +3441.905 mm, 40 deg +22835.076 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Kick | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.01 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 9.55e-3 m/s, depth +0.115 mm; 30 deg speed 2.24e-2 m/s, depth +0.267 mm, slide -51.159 mm in 20 s
+      creep in 60 s (awake): 39 deg +18.630 mm, 40 deg +138.032 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Kick | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.8039 (law 0.3678, +118.61 %) 45 deg 1.4567 (law 1.0414, +39.88 %) 60 deg 4.6240 (law 4.3300, +6.79 %)
+      at rest (awake): level speed 9.55e-3 m/s, depth +0.115 mm; 30 deg speed 2.82e-2 m/s, depth +0.326 mm, slide +242.187 mm in 20 s
+      creep in 60 s (awake): 39 deg +228249.984 mm, 40 deg +531252.604 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Force | Simplified
+      starts to slide at 40.4 deg; acceleration m/s2: 42 deg 0.3677 (law 0.3678, -0.01 %) 45 deg 1.0413 (law 1.0414, -0.00 %) 60 deg 4.3300 (law 4.3300, +0.00 %)
+      at rest (awake): level speed 1.30e-14 m/s, depth -0.110 mm; 30 deg speed 1.09e-14 m/s, depth -0.096 mm, slide +0.147 mm in 20 s
+      creep in 60 s (awake): 39 deg +0.186 mm, 40 deg +0.244 mm; the engine's sleep on the level at tick Some(25)
+   hull 20x8x30 m, 200 t | Force | Coulomb
+      starts to slide at 39.0 deg; acceleration m/s2: 42 deg 0.8047 (law 0.3678, +118.80 %) 45 deg 1.4571 (law 1.0414, +39.92 %) 60 deg 4.6240 (law 4.3300, +6.79 %)
+      at rest (awake): level speed 1.30e-14 m/s, depth -0.110 mm; 30 deg speed 1.35e-14 m/s, depth -0.096 mm, slide +0.149 mm in 20 s
+      creep in 60 s (awake): 39 deg +270182.044 mm, 40 deg +662982.741 mm; the engine's sleep on the level at tick Some(25)
+
+== K4 on a mesh: a box on a tilted flat MESH (1 m cells, FIX_INTERNAL_EDGES), the force entry, the engine's default friction model, the realm's frame
+   known answers: holds under atan(0.85) = 40.36 deg; sliding acceleration g(sin - mu cos)
+   crate 1 m, 100 kg
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4391 (law 0.3678, +19.39 %) 45 deg 1.1062 (law 1.0414, +6.22 %) 60 deg 4.3590 (law 4.3300, +0.67 %)
+      at rest (awake): level speed 3.01e-10 m/s, depth -0.011 mm; 30 deg speed 1.16e-10 m/s, depth -0.011 mm, slide +0.169 mm in 20 s; creep in 60 s: 39 deg +0.508 mm, 40 deg +65.248 mm
+   box 6x4 m, 5 t
+      starts to slide at 40.0 deg; acceleration m/s2: 42 deg 0.4455 (law 0.3678, +21.14 %) 45 deg 1.1514 (law 1.0414, +10.57 %) 60 deg 4.4157 (law 4.3300, +1.98 %)
+      at rest (awake): level speed 7.29e-6 m/s, depth -0.001 mm; 30 deg speed 2.35e-6 m/s, depth -0.001 mm, slide +0.182 mm in 20 s; creep in 60 s: 39 deg +0.650 mm, 40 deg +6379.046 mm
+   hull 20x8x30 m, 200 t
+      slide in 10 s: 40.0 deg +47.576 mm (law: holds), 40.8 deg +9576.886 mm (law: slides 4897 mm); acceleration m/s2: 45 deg 1.1264 (law 1.0414, +8.16 %) 60 deg 4.4129 (law 4.3300, +1.91 %); level rest speed 4.55e-6 m/s, depth -0.000 mm
+
+== K8: do resting bodies cost tick time? (crates on a flat pad, 5 m apart)
+   pass: the tick cost does not grow with the count of resting bodies
+   Kick |     1 crates: awake      3.1 us a step (3.08 us a crate); all asleep at tick Some(25):    0.12 us a step + 0.00 us our scan; with one walker awake    2.50 us; 28.5 KB a crate
+   Kick |   100 crates: awake     68.7 us a step (0.69 us a crate); all asleep at tick Some(25):    0.75 us a step + 0.08 us our scan; with one walker awake    2.92 us; 1.7 KB a crate
+   Kick |   600 crates: awake    418.4 us a step (0.70 us a crate); all asleep at tick Some(25):    0.79 us a step + 0.79 us our scan; with one walker awake    4.79 us; 2.0 KB a crate
+   Kick |  2400 crates: awake   1736.3 us a step (0.72 us a crate); all asleep at tick Some(25):    0.79 us a step + 4.83 us our scan; with one walker awake   10.83 us; 1.9 KB a crate
+   Force |     1 crates: awake      3.1 us a step (3.08 us a crate); all asleep at tick Some(25):    0.12 us a step + 0.00 us our scan; with one walker awake    2.33 us; 28.5 KB a crate
+   Force |   100 crates: awake     68.5 us a step (0.68 us a crate); all asleep at tick Some(25):    0.75 us a step + 0.08 us our scan; with one walker awake    2.62 us; 1.7 KB a crate
+   Force |   600 crates: awake    418.4 us a step (0.70 us a crate); all asleep at tick Some(25):    0.75 us a step + 0.75 us our scan; with one walker awake    4.46 us; 2.0 KB a crate
+   Force |  2400 crates: awake   1740.4 us a step (0.73 us a crate); all asleep at tick Some(25):    0.79 us a step + 4.88 us our scan; with one walker awake   10.50 us; 1.9 KB a crate
+
+== K7b: a seam between two flat meshes (synthetic, exactly level, no friction)
+   known answer: the body keeps its speed and its height; any kick is the mesh's artefact
+   capsule at 6 m/s
+      one cuboid (the control)               up-speed max 9.01e-12 m/s, height off max 0.0345 mm, spin max 0.00e0 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      one mesh, FIX_INTERNAL_EDGES           up-speed max 4.01e-18 m/s, height off max 0.0657 mm, spin max 0.00e0 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      one mesh, no flag                      up-speed max 1.10e0 m/s, height off max 66.2195 mm, spin max 0.00e0 rad/s, speed 2.160201..5.155837 m/s, end at +4.60 m
+      two meshes, FIX_INTERNAL_EDGES each    up-speed max 4.01e-18 m/s, height off max 0.0657 mm, spin max 0.00e0 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      two meshes, no flag                    up-speed max 1.10e0 m/s, height off max 66.2195 mm, spin max 0.00e0 rad/s, speed 2.107333..5.155837 m/s, end at +4.62 m
+   crate at 6 m/s
+      one cuboid (the control)               up-speed max 4.13e-12 m/s, height off max 0.0691 mm, spin max 8.26e-12 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      one mesh, FIX_INTERNAL_EDGES           up-speed max 6.44e-5 m/s, height off max 0.0020 mm, spin max 3.04e-4 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      one mesh, no flag                      up-speed max 1.73e-4 m/s, height off max 0.0019 mm, spin max 5.87e-4 rad/s, speed 5.999849..5.999978 m/s, end at +19.00 m
+      two meshes, FIX_INTERNAL_EDGES each    up-speed max 6.44e-5 m/s, height off max 0.0020 mm, spin max 3.69e-4 rad/s, speed 6.000000..6.000000 m/s, end at +19.00 m
+      two meshes, no flag                    up-speed max 1.73e-4 m/s, height off max 0.0019 mm, spin max 7.14e-4 rad/s, speed 5.999850..5.999978 m/s, end at +19.00 m
+   hull box at 10 m/s
+      one cuboid (the control)               up-speed max 9.96e-11 m/s, height off max 0.1103 mm, spin max 9.96e-12 rad/s, speed 10.000000..10.000000 m/s, end at +30.00 m
+      one mesh, FIX_INTERNAL_EDGES           up-speed max 1.90e-4 m/s, height off max 0.0010 mm, spin max 1.33e-5 rad/s, speed 10.000000..10.000000 m/s, end at +30.00 m
+      one mesh, no flag                      up-speed max 1.61e-1 m/s, height off max 3.3307 mm, spin max 1.38e-1 rad/s, speed -1.114580..0.088813 m/s, end at -29.00 m
+      two meshes, FIX_INTERNAL_EDGES each    up-speed max 1.53e-4 m/s, height off max 0.0008 mm, spin max 1.19e-5 rad/s, speed 10.000000..10.000000 m/s, end at +30.00 m
+      two meshes, no flag                    up-speed max 2.19e0 m/s, height off max 405.7866 mm, spin max 3.18e-1 rad/s, speed -1.429059..0.000000 m/s, end at -30.98 m
+   hull box at rest (rock friction)
+      one cuboid (the control)               up-speed max 9.96e-11 m/s, height off max 0.1103 mm, spin max 9.94e-12 rad/s, speed -0.000000..0.000000 m/s, end at -30.00 m
+      one mesh, FIX_INTERNAL_EDGES           up-speed max 1.30e-5 m/s, height off max 0.0002 mm, spin max 8.45e-7 rad/s, speed -0.000002..0.000002 m/s, end at -30.00 m
+      one mesh, no flag                      up-speed max 1.30e-5 m/s, height off max 0.0002 mm, spin max 8.45e-7 rad/s, speed -0.000002..0.000002 m/s, end at -30.00 m
+      two meshes, FIX_INTERNAL_EDGES each    up-speed max 4.91e-6 m/s, height off max 0.0002 mm, spin max 6.71e-7 rad/s, speed -0.000003..0.000001 m/s, end at -30.00 m
+      two meshes, no flag                    up-speed max 4.91e-6 m/s, height off max 0.0002 mm, spin max 6.71e-7 rad/s, speed -0.000003..0.000001 m/s, end at -30.00 m
+   crate at rest (rock friction)
+      one cuboid (the control)               up-speed max 4.14e-12 m/s, height off max 0.0691 mm, spin max 8.18e-12 rad/s, speed -0.000000..0.000000 m/s, end at -20.00 m
+      one mesh, FIX_INTERNAL_EDGES           up-speed max 7.77e-6 m/s, height off max 0.0077 mm, spin max 1.00e-4 rad/s, speed -0.000017..0.000005 m/s, end at -20.00 m
+      one mesh, no flag                      up-speed max 7.77e-6 m/s, height off max 0.0077 mm, spin max 1.00e-4 rad/s, speed -0.000017..0.000005 m/s, end at -20.00 m
+      two meshes, FIX_INTERNAL_EDGES each    up-speed max 7.77e-6 m/s, height off max 0.0077 mm, spin max 1.00e-4 rad/s, speed -0.000017..0.000005 m/s, end at -20.00 m
+      two meshes, no flag                    up-speed max 7.77e-6 m/s, height off max 0.0077 mm, spin max 1.00e-4 rad/s, speed -0.000017..0.000005 m/s, end at -20.00 m
+
+== K7e: a large flat face on a flat mesh (the hull's box; at rest with rock friction, and in a slide at 10 m/s with none)
+   hull 20x30 m | FIX_INTERNAL_EDGES (K7b's setting)    | rest: up-speed 1.3e-1 m/s, height 5.390 mm, spin 2.9e-2, speed -0.042..0.038, step 4 us | slide: up-speed 1.4e-1 m/s, height 5.991 mm, spin 3.1e-2, speed 10.000..10.000, step 2163 us
+   hull 20x30 m | no flag                               | rest: up-speed 1.7e-8 m/s, height 1.039 mm, spin 5.7e-9, speed 0.000..0.000, step 7 us | slide: up-speed 1.8e-1 m/s, height 9.667 mm, spin 4.5e-2, speed 0.066..0.142, step 137 us
+   hull 20x30 m | FIX_INTERNAL_EDGES_TWO_SIDED          | rest: up-speed 1.3e-1 m/s, height 5.390 mm, spin 2.9e-2, speed -0.042..0.038, step 3 us | slide: up-speed 1.4e-1 m/s, height 5.991 mm, spin 3.1e-2, speed 10.000..10.000, step 2156 us
+   hull 20x30 m | ORIENTED + MERGE (no fix)             | rest: up-speed 1.7e-8 m/s, height 1.039 mm, spin 5.7e-9, speed 0.000..0.000, step 7 us | slide: up-speed 1.8e-1 m/s, height 9.667 mm, spin 4.5e-2, speed 0.066..0.142, step 130 us
+   hull 20x30 m | FIX, Coulomb friction                 | rest: up-speed 2.0e-1 m/s, height 9.546 mm, spin 4.1e-2, speed -0.098..0.080, step 4 us | slide: up-speed 1.4e-1 m/s, height 5.991 mm, spin 3.1e-2, speed 10.000..10.000, step 2120 us
+   hull 20x30 m | FIX, 8 substeps                       | rest: up-speed 1.3e-1 m/s, height 6.560 mm, spin 2.5e-2, speed -0.086..0.083, step 5 us | slide: up-speed 1.5e-1 m/s, height 5.960 mm, spin 3.1e-2, speed 10.000..10.000, step 2032 us
+   hull 20x30 m | FIX, contact skin 0.02 m              | rest: up-speed 1.0e-1 m/s, height 17.479 mm, spin 2.7e-2, speed -0.039..0.038, step 3 us | slide: up-speed 1.5e-1 m/s, height 17.968 mm, spin 3.1e-2, speed 10.000..10.000, step 2017 us
+   hull 20x30 m | FIX, no contact clustering            | rest: up-speed 3.0e-6 m/s, height 0.000 mm, spin 8.5e-7, speed -0.000..0.000, step 2189 us | slide: up-speed 1.3e-4 m/s, height 0.001 mm, spin 1.4e-5, speed 10.000..10.000, step 2654 us
+   hull 20x30 m | FIX, no contact recycling             | rest: up-speed 1.0e-1 m/s, height 3.835 mm, spin 2.1e-2, speed -0.052..0.053, step 1762 us | slide: up-speed 1.4e-1 m/s, height 5.991 mm, spin 3.1e-2, speed 10.000..10.000, step 2103 us
+   hull 20x30 m | FIX, no clustering, no recycling      | rest: up-speed 5.7e-6 m/s, height 0.000 mm, spin 6.3e-7, speed -0.000..0.000, step 2310 us | slide: up-speed 1.3e-4 m/s, height 0.001 mm, spin 1.4e-5, speed 10.000..10.000, step 2615 us
+   box 6x4 m, 5 t | FIX                                 | rest: up-speed 6.9e-11 m/s, height 0.105 mm, spin 3.5e-11, speed -0.000..0.000, step 3 us | slide: up-speed 5.7e-4 m/s, height 0.321 mm, spin 2.8e-4, speed 10.000..10.000, step 33 us
+   box 3x2 m, 1 t | FIX                                 | rest: up-speed 2.1e-11 m/s, height 0.092 mm, spin 2.1e-11, speed -0.000..0.000, step 3 us | slide: up-speed 2.3e-4 m/s, height 0.232 mm, spin 2.3e-4, speed 10.000..10.000, step 13 us
+   box 6x4 m, 5 t | no flag                             | rest: up-speed 6.9e-11 m/s, height 0.105 mm, spin 3.5e-11, speed -0.000..0.000, step 3 us | slide: up-speed 3.0e-2 m/s, height 0.712 mm, spin 2.7e-1, speed -0.001..0.207, step 32 us
+   the scan's 121 chunk columns: relief in one column min 36.6, median 95.5, p90 123.2, max 131.4 m; triangles min 8622, median 28610, max 51654; triangles that face the centre: median 36.6 %, max 50.8 %
+
+-- the recipe's ground (rung 0, face +X; the ladder's radius 6341670 m). The scan for gentle ground took 1.6 s: chunk column (94336, 66332), relief 36.64 m, 8622 triangles
+
+== K7a: what a triangle mesh costs — gentle ground (9 real chunk columns, medians; the least of 5 rounds for each time)
+   one chunk column: 7292 vertices, 14156 triangles (median); 69.27 % of the triangles face away from the centre; the relief in the 3x3 block 129.2 m
+   the generator (three radial slabs a column): sample boxes 7659 us, extraction 450 us, vertex places 310 us
+   the extractor's own mesh as integers: 209 KB a chunk column
+   a mesh for each chunk column, no flag: 9 meshes, 14156 triangles each (median); build 1959 us each (median), worst 7422 us; 2438 KB each; 0.149 us and 176 bytes for each triangle
+   a mesh for each chunk column, FIX_INTERNAL_EDGES: 9 meshes, 14156 triangles each (median); build 3664 us each (median), worst 13969 us; 3605 KB each; 0.282 us and 261 bytes for each triangle
+   tiles of 31 m, FIX_INTERNAL_EDGES: 55 meshes, 2041 triangles each (median); build 422 us each (median), worst 4497 us; 522 KB each; 0.252 us and 262 bytes for each triangle
+   tiles of 15.5 m, FIX_INTERNAL_EDGES: 176 meshes, 527 triangles each (median); build 100 us each (median), worst 1357 us; 136 KB each; 0.212 us and 263 bytes for each triangle
+   tiles of 7.75 m, FIX_INTERNAL_EDGES: 622 meshes, 134 triangles each (median); build 24 us each (median), worst 449 us; 35 KB each; 0.196 us and 267 bytes for each triangle
+   nine chunk meshes built and inserted: 54787 us; the first step 52 us; a later step with one crate on the mesh 12.6 us (median)
+
+== K7a: what a triangle mesh costs — steep ground with caves (the face's middle) (9 real chunk columns, medians; the least of 5 rounds for each time)
+   one chunk column: 13631 vertices, 26332 triangles (median); 60.14 % of the triangles face away from the centre; the relief in the 3x3 block 143.9 m
+   the generator (three radial slabs a column): sample boxes 8729 us, extraction 770 us, vertex places 579 us
+   the extractor's own mesh as integers: 388 KB a chunk column
+   a mesh for each chunk column, no flag: 9 meshes, 26332 triangles each (median); build 3995 us each (median), worst 7086 us; 4537 KB each; 0.152 us and 176 bytes for each triangle
+   a mesh for each chunk column, FIX_INTERNAL_EDGES: 9 meshes, 26332 triangles each (median); build 7389 us each (median), worst 13345 us; 6704 KB each; 0.285 us and 261 bytes for each triangle
+   tiles of 31 m, FIX_INTERNAL_EDGES: 79 meshes, 116 triangles each (median); build 26 us each (median), worst 3337 us; 37 KB each; 0.254 us and 263 bytes for each triangle
+   tiles of 15.5 m, FIX_INTERNAL_EDGES: 223 meshes, 883 triangles each (median); build 174 us each (median), worst 1020 us; 228 KB each; 0.215 us and 264 bytes for each triangle
+   tiles of 7.75 m, FIX_INTERNAL_EDGES: 727 meshes, 274 triangles each (median); build 54 us each (median), worst 298 us; 72 KB each; 0.197 us and 267 bytes for each triangle
+   nine chunk meshes built and inserted: 74373 us; the first step 45 us; a later step with one crate on the mesh 14.3 us (median)
+
+== K7c: a capsule walks across the edges of meshes on the recipe's relief (gentle ground)
+   pass: no vertical kick over one fine cell a tick (0.98 mm a tick = 0.049 m/s) at an edge beyond the relief's own
+   the chunks' seam stands 30.34 m along the walk from the middle chunk's centre
+   walk at 1.4 m/s
+      one mesh, FIX_INTERNAL_EDGES               walked 28.94 m; up-speed change a tick: median 0.0000, p95 0.0001, max 0.0105 m/s; within 1 m of the chunks' seam max 0.0024 m/s; path off the one-mesh run max 0.000 mm; the capsule's foot over the ground under its centre +0.000..+0.001 m; step 3.9 us
+      a mesh for each chunk, FIX_INTERNAL_EDGES  walked 28.95 m; up-speed change a tick: median 0.0000, p95 0.0001, max 0.0105 m/s; within 1 m of the chunks' seam max 0.0024 m/s; path off the one-mesh run max 0.797 mm; the capsule's foot over the ground under its centre +0.000..+0.001 m; step 4.0 us
+      tiles of 15.5 m, FIX_INTERNAL_EDGES        walked 28.95 m; up-speed change a tick: median 0.0000, p95 0.0001, max 0.0105 m/s; within 1 m of the chunks' seam max 0.0024 m/s; path off the one-mesh run max 1.615 mm; the capsule's foot over the ground under its centre +0.001..+0.001 m; step 4.1 us
+      tiles of 7.75 m, FIX_INTERNAL_EDGES        walked 28.95 m; up-speed change a tick: median 0.0000, p95 0.0001, max 0.0105 m/s; within 1 m of the chunks' seam max 0.0024 m/s; path off the one-mesh run max 0.986 mm; the capsule's foot over the ground under its centre +0.001..+0.001 m; step 4.1 us
+      a mesh for each chunk, no flag             walked 28.85 m; up-speed change a tick: median 0.0000, p95 0.1982, max 0.2908 m/s; within 1 m of the chunks' seam max 0.2446 m/s; path off the one-mesh run max 93.509 mm; the capsule's foot over the ground under its centre +0.001..+0.005 m; step 4.2 us
+   walk at 6 m/s
+      one mesh, FIX_INTERNAL_EDGES               walked 35.42 m; up-speed change a tick: median 0.0000, p95 0.0233, max 0.0478 m/s; within 1 m of the chunks' seam max 0.0106 m/s; path off the one-mesh run max 0.000 mm; the capsule's foot over the ground under its centre -0.000..+0.001 m; step 5.0 us
+      a mesh for each chunk, FIX_INTERNAL_EDGES  walked 35.42 m; up-speed change a tick: median 0.0000, p95 0.0233, max 0.0478 m/s; within 1 m of the chunks' seam max 0.0106 m/s; path off the one-mesh run max 0.731 mm; the capsule's foot over the ground under its centre -0.000..+0.001 m; step 5.1 us
+      tiles of 15.5 m, FIX_INTERNAL_EDGES        walked 35.42 m; up-speed change a tick: median 0.0000, p95 0.0233, max 0.0478 m/s; within 1 m of the chunks' seam max 0.0106 m/s; path off the one-mesh run max 0.958 mm; the capsule's foot over the ground under its centre -0.000..+0.001 m; step 5.1 us
+      tiles of 7.75 m, FIX_INTERNAL_EDGES        walked 35.42 m; up-speed change a tick: median 0.0000, p95 0.0233, max 0.0478 m/s; within 1 m of the chunks' seam max 0.0106 m/s; path off the one-mesh run max 0.802 mm; the capsule's foot over the ground under its centre -0.000..+0.001 m; step 5.1 us
+      a mesh for each chunk, no flag             walked 33.73 m; up-speed change a tick: median 0.1982, p95 1.0520, max 1.5724 m/s; within 1 m of the chunks' seam max 1.4373 m/s; path off the one-mesh run max 1694.533 mm; the capsule's foot over the ground under its centre -0.004..+0.113 m; step 4.0 us
+
+== K7d: a fast body against the mesh (3x3 chunk meshes, FIX_INTERNAL_EDGES; the engine's automatic sweep against fixed colliders)
+   pass: no body passes through the surface. For each case 16 launches from 40 m; each tick's path is sampled every 0.5 m.
+   through = the whole body was inside rock at a sample; touched = the ground changed its velocity; left = it left the 3x3 block; start in rock = launch skipped
+   ball r 0.25 m, 10 kg | bullet CCD off
+        250 m/s: [dive 90 deg: through 0, touched 16, left 0, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 4, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 0, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 8, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 12, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 3, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 5, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+   ball r 0.25 m, 10 kg | bullet CCD on
+        250 m/s: [dive 90 deg: through 0, touched 16, left 0, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 4, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 0, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 8, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 12, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 3, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 5, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+   crate 1 m, 100 kg | bullet CCD off
+        250 m/s: [dive 90 deg: through 0, touched 16, left 8, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 10, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+   crate 1 m, 100 kg | bullet CCD on
+        250 m/s: [dive 90 deg: through 0, touched 16, left 8, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 10, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+   hull 20x8x30 m, 200 t | bullet CCD off
+        250 m/s: [dive 90 deg: through 0, touched 16, left 2, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 13, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+   hull 20x8x30 m, 200 t | bullet CCD on
+        250 m/s: [dive 90 deg: through 0, touched 16, left 2, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 13, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       1000 m/s: [dive 90 deg: through 0, touched 16, left 15, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       3000 m/s: [dive 90 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+       7000 m/s: [dive 90 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 45 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0] [dive 20 deg: through 0, touched 16, left 16, ends in rock 0 (0.00 m), skipped 0]
+
+== K2: the same inputs twice (hull + 40 tumbling crates + a walker on the recipe's relief, 600 ticks)
+   pass: zero differing bytes. Run this command in a second process and compare the lines.
+   Kick: state bits e4c10ff25512031c / e4c10ff25512031c; record bytes 2f622d39b7bdf50f / 2f622d39b7bdf50f; active contact pairs summed 21136 -> THE SAME
+   Force: state bits c9bb5a043f194235 / c9bb5a043f194235; record bytes 27cc6acb830b8ffa / 27cc6acb830b8ffa; active contact pairs summed 20417 -> THE SAME
+
+== K3: the rebuild from our record (100 rebuilds, 100 ticks after each)
+   pass: at most one fine cell (0.977 mm) for each rebuild, no growth, the stack stands
+   -- frame: the realm's frame (6.4e6 m)
+   flat pad: hull, 5 crates in a stack, 3 crates on the hull's roof, capsule | Kick: every body asleep at tick Some(26) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 5.62e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 30.4436 mm (body 8, place 12.6577 mm + turn 17.7859 mm, at rebuild 8); total after rebuild [1: 1.4116, 10: 15.8003, 20: 28.1864, 50: 82.0060, 100: 175.9291] mm; the stack: height -5.387 mm off, 12.064 mm aside (stands)
+      A' rounded record, awake, never asleep: worst shift in one rebuild 5007.4702 mm (body 8, place 2336.6423 mm + turn 2670.8279 mm, at rebuild 63); total after rebuild [1: 5.2992, 10: 62.0749, 20: 109.5745, 50: 253.9694, 100: 4830.3428] mm; the stack: height -5.229 mm off, 10.964 mm aside (stands)
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 38.3982 mm (body 8, place 25.3949 mm + turn 13.0033 mm, at rebuild 18); total after rebuild [1: 1.4119, 10: 16.8000, 20: 32.6388, 50: 82.5368, 100: 171.6569] mm; the stack: height -5.385 mm off, 12.833 mm aside (stands)
+      C  rounded record, inserted asleep: shift after 100 ticks 16.8302 mm; still asleep: true; each body place+turn mm [7.063+0.000, 8.087+0.051, 5.806+0.050, 9.442+0.145, 16.631+0.199, 14.515+0.082, 8.712+0.076, 16.150+0.373, 6.423+0.497, 0.001+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 10000 ticks 4824.5566 mm (body 8); each body's place mm [269.711, 0.038, 0.169, 0.226, 0.339, 0.355, 345.221, 599.465, 2103.924, 0.000]; largest speed in the second half 4.87e0 m/s; the stack: height -5.244 mm off, 0.240 mm aside (stands)
+      E  no rebuild, not rounded, never asleep (control): total shift after 10000 ticks 288.8952 mm (body 7); each body's place mm [266.061, 0.040, 0.167, 0.223, 0.339, 0.354, 251.361, 286.584, 242.496, 0.000]; largest speed in the second half 9.06e-2 m/s; the stack: height -5.242 mm off, 0.243 mm aside (stands)
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick None; worst shift in one rebuild 70.3993 mm (body 7, rebuild 59); total after rebuild [1: 7.4158, 10: 51.8641, 20: 107.2436, 50: 290.8124, 100: 437.3392] mm; latest sleep at tick 0; rebuilds not asleep in time 100
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 10 of 10 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000026 mm; then woken by hand: deepest fall under the record 2.316 mm, shift 200 ticks later 2.1859 mm (body 8), asleep again: true
+      G2 a crate falls 0.3 m onto body 5, rebuilt asleep: asleep before the drop true (shift from the record 0.000026 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 36.028 mm (body 5); shift 300 ticks later 3.0194 mm (body 5); the dropped crate sits -0.967 mm off its seat; all asleep again: true
+         (the engine woke 10 of 10 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 5, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000026 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 36.028 mm (body 5); shift 300 ticks later 3.0194 mm (body 5); the dropped crate sits -0.967 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 5, the control, never rebuilt: asleep before the drop false (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 34.936 mm (body 5); shift 300 ticks later 52.7466 mm (body 8); the dropped crate sits -0.609 mm off its seat; all asleep again: false
+   flat pad: hull, 5 crates in a stack, 3 crates on the hull's roof, capsule | Force: every body asleep at tick Some(26) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 7.05e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 12.3649 mm (body 8, place 5.3018 mm + turn 7.0631 mm, at rebuild 5); total after rebuild [1: 0.5330, 10: 1.3279, 20: 1.2773, 50: 1.1668, 100: 1.0289] mm; the stack: height -5.732 mm off, 0.614 mm aside (stands)
+      A' rounded record, awake, never asleep: worst shift in one rebuild 0.3476 mm (body 4, place 0.3281 mm + turn 0.0196 mm, at rebuild 1); total after rebuild [1: 0.3476, 10: 0.3477, 20: 0.3484, 50: 0.3533, 100: 0.3669] mm; the stack: height -5.527 mm off, 0.240 mm aside (stands)
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 20.4469 mm (body 8, place 12.9723 mm + turn 7.4746 mm, at rebuild 13); total after rebuild [1: 0.5344, 10: 0.5696, 20: 0.5833, 50: 0.6882, 100: 0.9929] mm; the stack: height -5.731 mm off, 0.875 mm aside (stands)
+      C  rounded record, inserted asleep: shift after 100 ticks 16.9716 mm; still asleep: true; each body place+turn mm [6.595+0.000, 8.257+0.058, 8.759+0.331, 1.636+0.036, 2.398+0.059, 4.344+0.131, 12.338+0.224, 16.678+0.294, 15.824+0.500, 0.003+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 10000 ticks 0.3516 mm (body 4); each body's place mm [0.002, 0.008, 0.164, 0.209, 0.331, 0.348, 0.073, 0.106, 0.172, 0.001]; largest speed in the second half 2.06e-5 m/s; the stack: height -5.529 mm off, 0.140 mm aside (stands)
+      E  no rebuild, not rounded, never asleep (control): total shift after 10000 ticks 0.3486 mm (body 4); each body's place mm [0.002, 0.011, 0.161, 0.206, 0.328, 0.345, 0.069, 0.102, 0.168, 0.001]; largest speed in the second half 9.09e-8 m/s; the stack: height -5.526 mm off, 0.137 mm aside (stands)
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick Some(102); worst shift in one rebuild 0.0040 mm (body 5, rebuild 1); total after rebuild [1: 0.0040, 10: 0.0040, 20: 0.0040, 50: 0.0040, 100: 0.0040] mm; latest sleep at tick 102; rebuilds not asleep in time 0
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 10 of 10 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000000 mm; then woken by hand: deepest fall under the record 2.530 mm, shift 200 ticks later 0.3603 mm (body 5), asleep again: true
+      G2 a crate falls 0.3 m onto body 5, rebuilt asleep: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 28.952 mm (body 5); shift 300 ticks later 3.0310 mm (body 5); the dropped crate sits -0.800 mm off its seat; all asleep again: true
+         (the engine woke 10 of 10 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 5, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 28.952 mm (body 5); shift 300 ticks later 3.0310 mm (body 5); the dropped crate sits -0.800 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 5, the control, never rebuilt: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 30.983 mm (body 5); shift 300 ticks later 2.6420 mm (body 5); the dropped crate sits -0.553 mm off its seat; all asleep again: true
+   -- frame: a local origin
+   flat pad: hull, 5 crates in a stack, 3 crates on the hull's roof, capsule | Kick: every body asleep at tick Some(26) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 7.06e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 30.1182 mm (body 8, place 19.8820 mm + turn 10.2362 mm, at rebuild 27); total after rebuild [1: 1.4183, 10: 16.7873, 20: 34.5963, 50: 80.9523, 100: 171.9647] mm; the stack: height -5.387 mm off, 12.036 mm aside (stands)
+      A' rounded record, awake, never asleep: worst shift in one rebuild 4245.0403 mm (body 8, place 1877.9368 mm + turn 2367.1035 mm, at rebuild 62); total after rebuild [1: 5.3061, 10: 54.1012, 20: 114.8050, 50: 247.7362, 100: 4810.1037] mm; the stack: height -5.229 mm off, 10.937 mm aside (stands)
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 32.4424 mm (body 8, place 14.8264 mm + turn 17.6160 mm, at rebuild 2); total after rebuild [1: 27.6262, 10: 17.0735, 20: 34.3716, 50: 88.5840, 100: 187.8032] mm; the stack: height -5.385 mm off, 12.838 mm aside (stands)
+      C  rounded record, inserted asleep: shift after 100 ticks 16.8099 mm; still asleep: true; each body place+turn mm [7.063+0.001, 8.090+0.062, 5.806+0.048, 9.430+0.116, 16.607+0.203, 14.488+0.082, 11.851+0.126, 9.779+0.074, 4.669+0.010, 0.001+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 10000 ticks 4788.9432 mm (body 8); each body's place mm [269.722, 0.039, 0.181, 0.255, 0.383, 0.402, 514.336, 764.357, 2068.448, 0.000]; largest speed in the second half 4.89e0 m/s; the stack: height -5.244 mm off, 0.211 mm aside (stands)
+      E  no rebuild, not rounded, never asleep (control): total shift after 10000 ticks 405.9128 mm (body 8); each body's place mm [265.662, 0.041, 0.179, 0.250, 0.382, 0.402, 73.189, 250.057, 396.934, 0.000]; largest speed in the second half 1.02e-1 m/s; the stack: height -5.242 mm off, 0.215 mm aside (stands)
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick None; worst shift in one rebuild 51.7287 mm (body 7, rebuild 9); total after rebuild [1: 8.0538, 10: 160.1096, 20: 241.2113, 50: 202.4903, 100: 401.1112] mm; latest sleep at tick 0; rebuilds not asleep in time 100
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 10 of 10 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000550 mm; then woken by hand: deepest fall under the record 2.316 mm, shift 200 ticks later 2.0897 mm (body 7), asleep again: true
+      G2 a crate falls 0.3 m onto body 5, rebuilt asleep: asleep before the drop true (shift from the record 0.000550 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 36.028 mm (body 5); shift 300 ticks later 3.0176 mm (body 5); the dropped crate sits -0.967 mm off its seat; all asleep again: true
+         (the engine woke 10 of 10 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 5, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000550 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 36.028 mm (body 5); shift 300 ticks later 3.0176 mm (body 5); the dropped crate sits -0.967 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 5, the control, never rebuilt: asleep before the drop false (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 34.936 mm (body 5); shift 300 ticks later 8.0222 mm (body 0); the dropped crate sits -0.609 mm off its seat; all asleep again: false
+   flat pad: hull, 5 crates in a stack, 3 crates on the hull's roof, capsule | Force: every body asleep at tick Some(26) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 5.90e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 12.3985 mm (body 8, place 5.3153 mm + turn 7.0832 mm, at rebuild 16); total after rebuild [1: 2.2747, 10: 2.6011, 20: 2.2967, 50: 2.4600, 100: 2.7866] mm; the stack: height -5.732 mm off, 0.627 mm aside (stands)
+      A' rounded record, awake, never asleep: worst shift in one rebuild 2.5244 mm (body 8, place 1.6553 mm + turn 0.8691 mm, at rebuild 1); total after rebuild [1: 2.5244, 10: 2.5397, 20: 2.5397, 50: 2.5397, 100: 2.5397] mm; the stack: height -5.527 mm off, 0.100 mm aside (stands)
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 23.2199 mm (body 8, place 9.8193 mm + turn 13.4006 mm, at rebuild 6); total after rebuild [1: 2.3339, 10: 4.3525, 20: 4.3711, 50: 4.4273, 100: 4.5223] mm; the stack: height -5.731 mm off, 0.786 mm aside (stands)
+      C  rounded record, inserted asleep: shift after 100 ticks 18.5524 mm; still asleep: true; each body place+turn mm [6.595+0.000, 8.398+0.059, 7.574+0.265, 7.058+0.102, 9.204+0.448, 7.974+0.369, 12.031+0.104, 16.964+0.544, 14.673+3.879, 0.003+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 10000 ticks 2.5161 mm (body 8); each body's place mm [0.002, 0.009, 0.193, 0.375, 0.663, 0.939, 0.048, 0.784, 1.647, 0.001]; largest speed in the second half 1.89e-5 m/s; the stack: height -5.529 mm off, 0.014 mm aside (stands)
+      E  no rebuild, not rounded, never asleep (control): total shift after 10000 ticks 2.5245 mm (body 8); each body's place mm [0.000, 0.013, 0.190, 0.372, 0.660, 0.932, 0.049, 0.790, 1.655, 0.001]; largest speed in the second half 1.77e-13 m/s; the stack: height -5.526 mm off, 0.017 mm aside (stands)
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick Some(119); worst shift in one rebuild 0.0039 mm (body 5, rebuild 1); total after rebuild [1: 0.0039, 10: 0.0039, 20: 0.0039, 50: 0.0039, 100: 0.0039] mm; latest sleep at tick 102; rebuilds not asleep in time 0
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 10 of 10 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000026 mm; then woken by hand: deepest fall under the record 2.530 mm, shift 200 ticks later 0.3606 mm (body 5), asleep again: true
+      G2 a crate falls 0.3 m onto body 5, rebuilt asleep: asleep before the drop true (shift from the record 0.000026 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 28.952 mm (body 5); shift 300 ticks later 3.0311 mm (body 5); the dropped crate sits -0.800 mm off its seat; all asleep again: true
+         (the engine woke 10 of 10 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 5, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000026 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 28.952 mm (body 5); shift 300 ticks later 3.0311 mm (body 5); the dropped crate sits -0.800 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 5, the control, never rebuilt: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 31.001 mm (body 5); shift 300 ticks later 2.6057 mm (body 5); the dropped crate sits -0.553 mm off its seat; all asleep again: true
+   -- the recipe's relief: the three flattest spots within 60 m have slopes [0.7, 0.8, 0.8] deg (the steepest of nine points over +-2 m); the median spot 3.5 deg; the friction's hold angle is 40.4 deg
+   -- the recipe's relief, 3x3 chunks, the realm's frame (20 rebuilds)
+   the recipe's relief: box 3x2 m of 1 t, crate, capsule | Kick: every body asleep at tick Some(56) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 7.67e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 10.0323 mm (body 0, place 9.8944 mm + turn 0.1378 mm, at rebuild 1); total after rebuild [1: 10.0323, 10: 65.5765, 20: 131.1880] mm
+      A' rounded record, awake, never asleep: worst shift in one rebuild 34.1249 mm (body 1, place 33.8181 mm + turn 0.3068 mm, at rebuild 8); total after rebuild [1: 33.0366, 10: 276.1055, 20: 488.6371] mm
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 10.0321 mm (body 0, place 9.8943 mm + turn 0.1378 mm, at rebuild 1); total after rebuild [1: 10.0321, 10: 65.5880, 20: 131.2121] mm
+      C  rounded record, inserted asleep: shift after 100 ticks 14.7461 mm; still asleep: true; each body place+turn mm [12.403+0.121, 14.415+0.332, 0.539+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 2000 ticks 484.1495 mm (body 1); each body's place mm [92.228, 479.168, 0.000]; largest speed in the second half 1.03e-2 m/s
+      E  no rebuild, not rounded, never asleep (control): total shift after 2000 ticks 488.7122 mm (body 1); each body's place mm [92.236, 483.331, 0.000]; largest speed in the second half 1.03e-2 m/s
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick Some(13441); worst shift in one rebuild 0.9941 mm (body 0, rebuild 14); total after rebuild [1: 0.9344, 10: 9.1010, 20: 18.8278] mm; latest sleep at tick 53; rebuilds not asleep in time 0
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 3 of 3 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000058 mm; then woken by hand: deepest fall under the record 0.002 mm, shift 200 ticks later 0.4259 mm (body 0), asleep again: true
+      G2 a crate falls 0.3 m onto body 0, rebuilt asleep: asleep before the drop true (shift from the record 0.000058 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 4.771 mm (body 0); shift 300 ticks later 0.4562 mm (body 0); the dropped crate sits +0.352 mm off its seat; all asleep again: true
+         (the engine woke 3 of 3 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 0, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000058 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 4.771 mm (body 0); shift 300 ticks later 0.4562 mm (body 0); the dropped crate sits +0.352 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 0, the control, never rebuilt: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 4.771 mm (body 0); shift 300 ticks later 10.4594 mm (body 0); the dropped crate sits +0.027 mm off its seat; all asleep again: false
+   the recipe's relief: box 3x2 m of 1 t, crate, capsule | Force: every body asleep at tick Some(57) (every body under 0.1 mm/s for 100 ticks at tick None); speeds at the record [0.0e0, 0.0e0, 0.0e0] m/s; the rounding itself moves a body 5.60e-7 m
+      A  rounded record, awake, the engine's sleep on: worst shift in one rebuild 0.0732 mm (body 0, place 0.0702 mm + turn 0.0029 mm, at rebuild 1); total after rebuild [1: 0.0732, 10: 0.6945, 20: 1.3912] mm
+      A' rounded record, awake, never asleep: worst shift in one rebuild 0.0732 mm (body 0, place 0.0675 mm + turn 0.0057 mm, at rebuild 1); total after rebuild [1: 0.0732, 10: 0.6956, 20: 1.3886] mm
+      B  unrounded state, awake, the engine's sleep on: worst shift in one rebuild 0.0730 mm (body 0, place 0.0701 mm + turn 0.0029 mm, at rebuild 1); total after rebuild [1: 0.0730, 10: 0.6979, 20: 1.3966] mm
+      C  rounded record, inserted asleep: shift after 100 ticks 5.3476 mm; still asleep: true; each body place+turn mm [0.839+0.108, 5.138+0.210, 0.474+0.000]
+      D  no rebuild, rounded after every tick, never asleep: total shift after 2000 ticks 0.0746 mm (body 0); each body's place mm [0.069, 0.026, 0.004]; largest speed in the second half 9.65e-7 m/s
+      E  no rebuild, not rounded, never asleep (control): total shift after 2000 ticks 0.0734 mm (body 0); each body's place mm [0.068, 0.024, 0.002]; largest speed in the second half 1.51e-8 m/s
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick Some(90); worst shift in one rebuild 0.0703 mm (body 0, rebuild 20); total after rebuild [1: 0.0689, 10: 0.6919, 20: 1.3856] mm; latest sleep at tick 53; rebuilds not asleep in time 0
+      G  bodies at rest rebuilt asleep at the record's pose: the engine woke 3 of 3 at its first step (put back by the seam); asleep through tick 99: true; shift while asleep 0.000000 mm; then woken by hand: deepest fall under the record 0.003 mm, shift 200 ticks later 0.0820 mm (body 0), asleep again: true
+      G2 a crate falls 0.3 m onto body 0, rebuilt asleep: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 3.785 mm (body 0); shift 300 ticks later 0.1346 mm (body 0); the dropped crate sits -0.285 mm off its seat; all asleep again: true
+         (the engine woke 3 of 3 at the step after they entered the running world)
+      G2 a crate falls 0.3 m onto body 0, put asleep into a world that already runs (an awake crate 300 m aside): asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 3.785 mm (body 0); shift 300 ticks later 0.1346 mm (body 0); the dropped crate sits -0.285 mm off its seat; all asleep again: true
+      G2 a crate falls 0.3 m onto body 0, the control, never rebuilt: asleep before the drop true (shift from the record 0.000000 mm); the hit body woke at tick Some(12); deepest fall of a body of the set 6.042 mm (body 0); shift 300 ticks later 0.2914 mm (body 0); the dropped crate sits -0.218 mm off its seat; all asleep again: true
+   -- the relief's detail: the box alone, the force entry, never asleep; a shift is up/along/across in mm
+      the engine's defaults: speed at rest 5.0e-9 m/s; with no rebuild 2000 more ticks move it +0.0000/+0.0000/+0.0000; the first rebuild's trace t0: -0.570/+0.347/+0.086; t1: -0.620/+0.490/+0.440; t2: -0.499/+0.437/+0.323; t3: -0.425/+0.478/+0.069; t5: -0.220/+0.589/-0.032; t10: -0.043/+0.624/-0.054; t20: -0.007/+0.434/+0.261; t50: -0.004/+0.434/+0.262; t199: -0.004/+0.434/+0.262; five rebuilds in a row [-0.004/+0.434/+0.262, -0.004/+0.435/+0.261, -0.004/+0.436/+0.260, -0.004/+0.436/+0.259, -0.004/+0.437/+0.251]
+      the contact recycling off: speed at rest 1.5e-3 m/s; with no rebuild 2000 more ticks move it -0.3731/+44.1442/+30.1383; the first rebuild's trace t0: +0.017/+0.006/+0.003; t1: +0.035/+0.009/+0.006; t2: +0.048/+0.011/+0.008; t3: -0.486/+0.340/+0.103; t5: -0.232/+0.320/+0.090; t10: +0.017/+0.279/+0.208; t20: -0.005/+0.546/+0.427; t50: -0.154/+1.440/+0.914; t199: -0.000/+4.994/+3.715; five rebuilds in a row [-0.000/+4.994/+3.715, -0.049/+4.962/+3.624, -0.095/+4.675/+3.327, -0.187/+4.736/+3.118, +0.160/+4.357/+3.111]
+      the contact clustering off: speed at rest 2.8e-8 m/s; with no rebuild 2000 more ticks move it +0.0000/-0.0000/+0.0009; the first rebuild's trace t0: -0.003/-0.014/+0.020; t1: -0.000/-0.038/+0.070; t2: +0.002/-0.034/+0.055; t3: +0.004/-0.035/+0.060; t5: +0.007/-0.036/+0.061; t10: +0.009/-0.036/+0.062; t20: +0.008/-0.036/+0.062; t50: -0.000/-0.035/+0.059; t199: +0.001/-0.035/+0.059; five rebuilds in a row [+0.001/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.060]
+      both off: speed at rest 2.7e-8 m/s; with no rebuild 2000 more ticks move it +0.0000/-0.0000/+0.0009; the first rebuild's trace t0: -0.003/-0.014/+0.020; t1: -0.000/-0.038/+0.070; t2: +0.002/-0.034/+0.055; t3: +0.004/-0.035/+0.060; t5: +0.007/-0.036/+0.061; t10: +0.009/-0.036/+0.062; t20: +0.008/-0.036/+0.062; t50: -0.000/-0.035/+0.059; t199: +0.000/-0.035/+0.059; five rebuilds in a row [+0.000/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.059, +0.000/-0.035/+0.060]
+      no edge fix: speed at rest 7.1e-9 m/s; with no rebuild 2000 more ticks move it +0.0000/+0.0000/-0.0000; the first rebuild's trace t0: -0.543/+0.324/+0.089; t1: -0.591/+0.460/+0.433; t2: -0.477/+0.440/+0.320; t3: -0.419/+0.487/+0.061; t5: -0.216/+0.633/-0.060; t10: -0.038/+0.732/-0.152; t20: -0.002/+0.507/+0.216; t50: +0.001/+0.509/+0.214; t199: +0.001/+0.509/+0.214; five rebuilds in a row [+0.001/+0.509/+0.214, -0.005/+0.510/+0.216, -0.005/+0.510/+0.215, +0.019/+0.442/+0.236, -0.005/+0.441/+0.244]
+      asleep rebuild, put back with the record's pose: t0: awake t1: asleep t2: asleep t3: asleep t4: asleep t5: asleep; deepest 0.000 mm; shift after 100 ticks +0.0000/+0.0000/+0.0000; asleep: true
+      asleep rebuild, put back to sleep only: t0: awake t1: asleep t2: asleep t3: asleep t4: asleep t5: asleep; deepest 0.000 mm; shift after 100 ticks +0.0000/+0.0000/+0.0000; asleep: true
+      asleep rebuild, put back with the pose, the contact recycling off: t0: awake t1: asleep t2: asleep t3: asleep t4: asleep t5: asleep; deepest 0.000 mm; shift after 100 ticks +0.0000/+0.0000/+0.0000; asleep: true
+      asleep rebuild, not put back, the contact recycling off: t0: awake t1: awake t2: awake t3: awake t4: awake t5: awake; deepest 0.003 mm; shift after 100 ticks +0.0076/-0.0359/+0.0616; asleep: true
+
+== K3 detail: the flat pad, the force entry, the realm's frame
+   trace, inserted asleep (C): tick | hull up mm, level mm, speed m/s, asleep | top roof crate the same | top stack crate the same
+        0 |  +0.0000  0.0000    0.00e0 false |  +0.0000  0.0000    0.00e0 false |  +0.0000  0.0000    0.00e0 false
+        1 |  -2.4545  0.0000   1.96e-1 false |  -2.4545  0.0000   1.96e-1 false |  -2.4545  0.0000   1.96e-1 false
+        2 |  -8.8362  0.0000   3.93e-1 false |  -8.8362  0.0000   3.93e-1 false |  -8.8362  0.0001   3.93e-1 false
+        3 | -19.1451  0.0000   5.89e-1 false | -19.1450  0.0000   5.89e-1 false | -19.1451  0.0001   5.89e-1 false
+        4 | -33.3812  0.0000   7.85e-1 false | -33.3811  0.0000   7.85e-1 false | -33.3812  0.0002   7.85e-1 false
+        5 | -51.5444  0.0000   9.82e-1 false | -51.5443  0.0000   9.82e-1 false | -51.5444  0.0003   9.82e-1 false
+       10 | -13.8438  5.0775   6.23e-2 false | -201.2683  0.0000    1.96e0 false | -201.2687  0.0013    1.96e0 false
+       20 |  -0.8838  6.5103   3.39e-3 false | -70.1347 10.6412   3.11e-1 false | -85.7790  9.0225   3.71e-1 false
+       24 |  -0.2877  6.5675   1.07e-3 false | -48.8200 15.2944   2.02e-1 false | -58.3865  9.4157   2.46e-1 false
+       25 |  -0.2171  6.5741   8.04e-4 false | -44.6041 16.3647   1.84e-1 false | -53.1041  9.0157   2.19e-1 false
+       26 |  -0.1639  6.5791   6.04e-4 false | -40.7624 17.5217   1.71e-1 false | -48.3402  8.5881   2.01e-1 false
+       27 |  -0.1237  6.5828   4.54e-4 false | -37.2625 18.7795   1.60e-1 false | -43.9567  8.1408   1.86e-1 false
+       30 |  -0.0533  6.5893   1.95e-4 false | -28.8948 22.0109   1.21e-1 false | -33.1139  6.7549   1.39e-1 false
+       50 |  -0.0008  6.5945   2.03e-6 false |  -4.2849 13.6066   2.96e-2 false |  -5.3196  4.3502   2.21e-2 false
+       99 |  -0.0005  6.5946    0.00e0 true |  -0.8106 15.8035    0.00e0 true |  -2.3061  3.6811    0.00e0 true
+   trace, inserted awake (A): tick | hull up mm, level mm, speed m/s, asleep | top roof crate the same | top stack crate the same
+        0 |  -0.0633  0.0063   3.01e-4 false |  -1.1008  0.0848   2.55e-2 false |  -1.7201  0.0608   9.76e-2 false
+        1 |  -0.0479  0.0038   1.50e-4 false |  -0.6808  0.4054   2.37e-2 false |  -2.5865  0.4202   2.10e-2 false
+        2 |  -0.0359  0.0028   1.11e-4 false |  -0.6474  0.6039   9.56e-3 false |  -1.6302  0.8454   5.72e-2 false
+        3 |  -0.0269  0.0021   8.37e-5 false |  -0.6299  0.6965   3.76e-3 false |  -0.9873  1.1722   1.87e-2 false
+        4 |  -0.0202  0.0016   6.26e-5 false |  -0.5656  0.5899   7.88e-3 false |  -1.2313  1.4957   2.45e-2 false
+        5 |  -0.0152  0.0012   4.69e-5 false |  -0.5466  0.3871   1.06e-2 false |  -1.4041  1.8638   1.75e-2 false
+       10 |  -0.0039  0.0003   1.12e-5 false |  -0.4003  0.1685   4.56e-3 false |  -0.9101  1.9276   1.13e-2 false
+       20 |  -0.0007  0.0001   6.62e-7 false |  -0.2569  0.0968   8.00e-4 false |  -0.5799  0.4059   1.20e-3 false
+       24 |  -0.0005  0.0001   2.23e-7 false |  -0.2302  0.0361   1.02e-3 false |  -0.4971  0.1013   6.03e-3 false
+       25 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+       26 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+       27 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+       30 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+       50 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+       99 |  -0.0005  0.0001    0.00e0 true |  -0.2302  0.0361    0.00e0 true |  -0.4971  0.1013    0.00e0 true
+   inserted asleep, the contact recycling off: deepest fall under the record 2.587 mm; shift at the end 0.6123 mm (body 5); asleep at the end: true
+   inserted asleep, put back to sleep after the first step, woken at tick 100: asleep through tick 99: true, shift 0.000026 mm; deepest fall under the record 2.586 mm; shift at the end 0.6109 mm (body 5); asleep at the end: true
+   the same, the contact recycling off: asleep through tick 99: true, shift 0.000026 mm; deepest fall under the record 2.587 mm; shift at the end 0.6123 mm (body 5); asleep at the end: true
+   series, awake, the engine's sleep rule (under 0.1 m/s for 0.5 s):
+      rebuild  1: asleep at tick Some(25); the top roof crate moved up -0.230 mm, level 0.036 mm; from the first record up -0.230 mm, level 0.036 mm
+      rebuild  2: asleep at tick Some(25); the top roof crate moved up -0.021 mm, level 0.003 mm; from the first record up -0.251 mm, level 0.033 mm
+      rebuild  3: asleep at tick Some(25); the top roof crate moved up -0.002 mm, level 0.009 mm; from the first record up -0.253 mm, level 0.024 mm
+      rebuild  4: asleep at tick Some(25); the top roof crate moved up -0.529 mm, level 4.229 mm; from the first record up -0.782 mm, level 4.212 mm
+      rebuild  5: asleep at tick Some(26); the top roof crate moved up +0.493 mm, level 5.279 mm; from the first record up -0.289 mm, level 1.067 mm
+      rebuild  6: asleep at tick Some(25); the top roof crate moved up +0.035 mm, level 0.218 mm; from the first record up -0.254 mm, level 1.285 mm
+      rebuild  7: asleep at tick Some(25); the top roof crate moved up +0.003 mm, level 0.013 mm; from the first record up -0.251 mm, level 1.297 mm
+      rebuild  8: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.008 mm; from the first record up -0.251 mm, level 1.292 mm
+      rebuild  9: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.286 mm
+      rebuild 10: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.280 mm
+      rebuild 11: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.274 mm
+      rebuild 12: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.268 mm
+      rebuild 13: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.262 mm
+      rebuild 14: asleep at tick Some(25); the top roof crate moved up +0.000 mm, level 0.009 mm; from the first record up -0.251 mm, level 1.256 mm
+   the rest rule's two numbers (100 rebuilds each):
+      F  rest rule 'under 1e-2 m/s for 0.5 s', awake at each rebuild, 100 ticks after it: first settle at tick Some(44); worst shift in one rebuild 88.0731 mm (body 8, rebuild 13); total after rebuild [1: 0.1913, 10: 0.2048, 20: 1.5510, 50: 1.6028, 100: 1.6922] mm; latest sleep at tick 71; rebuilds not asleep in time 1
+      F  rest rule 'under 1e-3 m/s for 0.5 s', awake at each rebuild, 100 ticks after it: first settle at tick Some(77); worst shift in one rebuild 0.0233 mm (body 8, rebuild 1); total after rebuild [1: 0.0233, 10: 0.0367, 20: 0.0668, 50: 0.1575, 100: 0.3399] mm; latest sleep at tick 77; rebuilds not asleep in time 0
+      F  rest rule 'under 1e-3 m/s for 1 s', awake at each rebuild, 150 ticks after it: first settle at tick Some(102); worst shift in one rebuild 0.0040 mm (body 5, rebuild 1); total after rebuild [1: 0.0040, 10: 0.0040, 20: 0.0040, 50: 0.0040, 100: 0.0040] mm; latest sleep at tick 102; rebuilds not asleep in time 0
+      F  rest rule 'under 1e-4 m/s for 1 s', awake at each rebuild, 300 ticks after it: first settle at tick Some(136); worst shift in one rebuild 1.8775 mm (body 7, rebuild 2); total after rebuild [1: 0.0041, 10: 1.8791, 20: 1.8791, 50: 1.8791, 100: 1.8791] mm; latest sleep at tick 261; rebuilds not asleep in time 0
+
+load average at the end: { 22.90 10.47 7.25 }

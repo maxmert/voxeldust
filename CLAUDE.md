@@ -14,6 +14,33 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
 - `docs/design/owner_decisions_*.md` — ★ THE BINDING RULINGS, and **the NEWEST FILE WINS**. Read the
   newest one BEFORE relaying any plan or design content: these are later than every design doc, and a plan
   agreeing with itself proves nothing. Newest first:
+  - `owner_decisions_2026-12-11_physics.md` — ★ THE PHYSICS (2026-12-11; for the physics this file wins; between it
+    and a B-ruling the later date wins). PH0 LAW BASED ONLY, no leak between realms, the planet realm first, an earlier
+    plan is not fixed. ★★ PH1 THE GENERIC RULE (owner: "Same goes for the player, same goes for planets. This is generic
+    rule"): THE REALM THAT CONTAINS A THING CALCULATES ITS MOTION — the thing states what it DOES (push, turn) and what
+    it IS (facts); no kind of thing or realm is named. ★ PH2 THE ENGINE ("Yes, this split"): RAPIER DOES THE COMPLEX
+    PHYSICS OF A BODY NEAR SOMETHING (collisions, stacks, friction, joints, wheels); OUR CODE ADDS THE WORLD'S FORCES AND
+    MOVES A BODY THAT IS ALONE; THE SAVE AND A CROSSING HOLD OUR OWN RECORD, never the engine's data (amends PLAN's
+    "rapier state is checkpoint-carried", P5's "exact rapier state", D-19/SPIKE-6a). ★ PH3 THE INSIDE OF A HULL FEELS
+    WHAT THE HULL FEELS (the parent states one acceleration down; closes the "inherit" idea; R-20's rule ruled, its cost
+    gate kept; the last step). ★ PH4 THE PARENT CALCULATES A LANDING (the hull states its outer shape, centre of mass and
+    inertia on change) — IN PRINCIPLE, the SL6 word owed on measured sizes (amends R-6). ★ PH5 THE PLAYER'S PHYSICS BODY
+    NOW (amends B146 for the body; the model and the animation stay on the characters' track). ★ PH6 THE ORDER, PLANET
+    FIRST: 0 design + spike → 1 every body under the one law → 2 the air → 3 ground contact + engine → 4 water → 5 wings
+    + entry heat → 6 the inside of a hull. ★ PH7 ITS OWN TRACK in its own worktree, merged into `perf` on the owner's
+    word (a physics track only; B105/B215). PH8 step 0 started; PH9 the questions NOT ruled. ★ THE FILE'S LAST
+    SECTION — CORRECTIONS, NOT RULED (C1–C6, the owner's word owed on each): NO ROW OF A BODY IS STORED (PH2's
+    example said more than the ruling; `WHY_NO_POSITION` stands), PH3's statement is ON CHANGE (never each tick), PH9
+    items 4 and 5 and the volume ask WITHDRAWN (the parent computes; the medium never crosses), PH10's figures, the
+    level rule's new form (the design's Q2). The design — REVISION 3, the answers to three reviews; nobody reviewed
+    it. ★★ THE OWNER ANSWERED ITS 18 QUESTIONS ONE BY ONE (PH-Q1–PH-Q18 in the rulings file): RAPIER 0.36.1 GO (the
+    feature OFF, the shard only); the true LEVEL FIELD; REST BY LAW (PARKED deleted); the record's form; one `G·M`; the
+    crossing's gap by the ordinary step ON THE CONDITION OF A SEAMLESS CROSSING; the physical air by law under the sea;
+    the tropopause follows the weather; friction on a mesh measured at step 3 WITH ITS CAUSE; tiles; rest 1 s and
+    0.977 mm/s; the realm's own frame; the upright actuator; tolerances before each run; each SL6 row with its size; no
+    ghost collider; the client's laws moved, THE TREES' AND ROCKS' LAWS IN INTEGER FORM; one medium:
+    `docs/investigation/2026-12-11/physics_design.md`; the reviews: `docs/investigation/2026-12-11/reviews/`; the
+    spike: `docs/design/spikes/physics-rapier/` (the engine's determinism feature OFF); the registry: D-PHYS-1.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

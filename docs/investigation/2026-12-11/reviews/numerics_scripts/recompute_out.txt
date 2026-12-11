@@ -1,0 +1,52 @@
+GM 398477445424572.3 Omega 2.42036129353559e-05 Omega^2 R 0.0037320783837379466
+--- 3.2 tide: needs GM*/d^3 = 3.983138048926212e-14 (radial 2GMr/d^3); Sun@1AU: 3.964000520339935e-14 -> tide 2.3884688735256243e-06
+--- 3.3 drive unit dv 2e-08 cells at um/s 0.02 cells at nm/s 20.0
+--- 4.1 pull at ladder radius 9.908238834330744 pct over 0.9191162592253388 R-Rl 29077.0
+    10 km depth: point mass vs uniform sphere pct 0.47238459552094714 vs constant g pct 0.3146756414602825 (ladder R): 0.4745573570418493
+--- 4.2 sideways centrifugal at 45deg ground mm/s2 1.8660391918689734 (ladder) 1.8575223222488213
+    fold at bound 0.008824422431692321 pull at bound 0.4390277476763734 pct 2.0099919602797383 x tide 3676.8426798718006 bend 100s m 44.122112158461604
+    (R/r)^4 at 400km 0.7838177419443637 (ladder) 0.782969049365933 at bound 0.001999575853873036
+    residual level term at bound, 45deg 3.7312869104419525e-06 vs tide 2.4e-6 ratio 1.5547028793508135
+    cure at 400 km vs TODAY's fold at 400 km (0.5 Om^2 r): 0.7375116110584001
+    m=Om^2R^3/GM 0.00038012613401282823 equivalent J2 = -m/3 -0.0001267087113376094 (Earth +1.0826e-3)
+    node rate rad/s at 400km i=45 1.3481470737708457e-07 per turn rad 0.0007476014730802732 deg/turn 0.042834409165262884 km at node/turn 5.061820431053841 deg/day(86400s) 0.6673807079134402
+    full-J2 radial part on ground: equator 0.0018660391918689733 pole -0.0037320783837379466 g_eff equator fold-only 9.814267921616262 with full law 9.812401882424393
+--- 4.3 cp 1039.30782725 dry 9.446671854649981 lapse K/km 6.291483455196889
+    exponent 5.255255255255254 tropopause T 185.33203835337088 z km (geopotential) 16.318561811018256 geometric km 16.360468878218764 p check 10000.000000000002
+    rho sea 1.1857902051287248 rho trop 0.18170770532601466 scale height m 5605.361525502883 with g at 16km 5634.114382838583
+--- 4.7 atan mu deg 40.36453657309736 a42 0.36775778117477254 a45 1.0413561566534275 a60 4.329987414355617
+--- 5.1 euler 1 s error m 0.09818 k v dt 1.5 explicit factor -0.5
+--- 5.3 a h/2 0.0245 after 10 s 0.245 with g: 0.024545 0.24545 kick-entry a dt/2 *10 0.9818
+--- 6.2 spin clamp 39.269908169872416 sleep test speed 0.1
+--- 9 coriolis 6.777011621899651e-05 tide 100 m radial 0.0003082213121946296 lateral 0.0001541106560973148
+--- 13 G-FALL g_eff 9.814267921616262 t 4.514254534757663 | at ladder radius: pull 9.908238834330742 g_eff 9.904523789686245 t 4.4936391862755976
+    G-CORIOLIS 100 m equator drift m 0.007284084630063307
+    G-ORBIT stated R+400 T 5545.399961364664 v 7671.558114008637
+    G-ORBIT ladder R+400 T 5509.716227667165 v 7688.084129840645
+    G-ORBIT spike 6371200+400 T 5545.562172854545 v 7671.846969858203
+    G-TERMINAL CdA=0.60: 49.83446459750589 Cd needed for 49.8 with A=0.6: 1.0013845993290706 at g 9.908: 50.0623557213501
+    54 m/s needs rho 1.0099013290123455 home column height km 1.6968528781712209
+    G-ENTRY v 7000 gamma 45 H 7160 peak m/s2 890.109799445585 g(9.818) 90.66101033261205 g(9.80665) 90.76593938251952 v at peak 4245.714617988434
+    G-ENTRY v 7000 gamma 5 H 7160 peak m/s2 109.71211528684589 g(9.818) 11.174589049383366 g(9.80665) 11.187522271810037 v at peak 4245.714617988434
+    G-ENTRY v 7672 gamma 5 H 7160 peak m/s2 131.78794827640388 g(9.818) 13.423095159544092 g(9.80665) 13.438630753254566 v at peak 4653.303221315324
+    G-ENTRY v 7000 gamma 5 H 5605 peak m/s2 140.14964236464166 g(9.818) 14.274764958712739 g(9.80665) 14.291286256228343 v at peak 4245.714617988434
+    gravity share at 45deg 0.7799544295797688 %
+--- mu_eff from measured a (clustering off, mesh)
+    crate 42 mu_eff 0.84022 low 1.15 % hold angle 40.04
+    crate 45 mu_eff 0.84066 low 1.10 % hold angle 40.05
+    crate 60 mu_eff 0.84409 low 0.70 % hold angle 40.17
+    box5t 42 mu_eff 0.83934 low 1.25 % hold angle 40.01
+    box5t 45 mu_eff 0.83415 low 1.86 % hold angle 39.83
+    box5t 60 mu_eff 0.83254 low 2.05 % hold angle 39.78
+    hull 45 mu_eff 0.83775 low 1.44 % hold angle 39.95
+    hull 60 mu_eff 0.83311 low 1.99 % hold angle 39.80
+    hull 40.8 by 2s/t2 40.8 mu_eff 0.83724 low 1.50 % hold angle 39.94
+--- mu_eff (clustering on, mesh)
+    crate 42 mu_eff 0.84921 low 0.09 %
+    crate 45 mu_eff 0.84984 low 0.02 %
+    hull 45 mu_eff 0.84992 low 0.01 %
+    hull 60 mu_eff 0.84829 low 0.20 %
+    hull 40.8 by 2s/t2 40.8 mu_eff 0.84591 low 0.48 %
+    law slide 40.8 deg 10 s mm 4896.632602212681
+--- fall through: sym-Euler substeps, first tick mm 2.4545 g dt^2 mm 3.9272000000000005 drop 0.3 m time ticks 12.360445260923195
+--- fine cell mm 0.9765625
