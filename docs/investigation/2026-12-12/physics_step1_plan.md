@@ -854,6 +854,199 @@ The known answers come from the pinned words alone, never from `law::level_pull`
   - NOT RUN (the owner's word owed, B74): HR5's coverage of S1.4's lines (§7: a slice that changes a file closes that
     file's misses), the cluster, flight and render gates.
 
+### 3.23 S1.5's run (2026-12-12, the owner's word "Commit and proceed"; this part written before the run)
+
+- **The scope.**
+  - A realm that holds ground moves every parked child by the law. The realm holds ground when its ground source is
+    armed: a planet or a moon with its world in hand.
+  - A parked child enters the law when its realm can answer its support. That is the realm's first statement of where
+    its children stand (its ground is here), or the moment its own ground arrives. Before that it stays at its berth,
+    as a child over ground that is not held waits today. Never earlier: with no contact, a body falls through the
+    planet.
+  - REGISTERED (D-PHYS-1): in a realm with no ground (a star system, the galaxy, a hull, a station), a parked child
+    stays a static row, as today. With no support a body never rests, so the law would step it forever. Example: a
+    hull parked in the home system would fall toward the star.
+- **The states of a child that the realm moves by the law** (the integrator's book, `drive.rs`):
+  1. AWAKE: the law steps it at each tick.
+  2. CARRIED: awake, but its ground carries it over the ramp (B81 Q6). The law does not step it.
+  3. AT REST: in the book's rest set. No pass steps it.
+  - The book keeps the child's entry across rest (its facts, its fences). Only its set changes.
+- **The rest test** (after each step of the law, at the step's end):
+  1. A support: the contact at its place exists and `|r| ≤ floor + CONTACT_SLOP_M` (1 mm). Before step 3 the one
+     support is the radial floor.
+  2. Coulomb's hold. The acceleration `a` is the field with its level part at `t1`, the turning terms and the drag
+     (its own push is nought, item 5). The floor presses the body (`−a·up > 0`), and the sideways part of `a` is at
+     most `μ` times that press (`μ`: Byerlee's 0.85).
+  3. Slow on the record (PH-Q11): `4·|v|² < 1 953 125²`, with `v` the record's velocity in nm/s (in i128). This is
+     `|v| < 976 562.5 nm/s`, exactly.
+  4. The spin (DERIVED from PH-Q11, not ruled): `|ω| × reach < 0.9765625 mm/s`, with `reach` the circumscribed radius
+     of the child's bound. So no point of the body moves one fine cell in 1 s. Example: hull 15's bound reaches 21.1 m,
+     so its limit is 4.6 × 10⁻⁵ rad/s.
+  5. No push and no turn of its own (fresh), and no hand-over holds it.
+  - The time (PH-Q11): `N = ⌈1 s / dt⌉` passing steps in a row, with `dt` the step's length. N is 50 at 0.02 s, 20 at
+    the stand rig's 0.05 s and 100 at 0.01 s. A step that fails sets the count to nought. **The fence-post:** the body
+    rests at the end of its N-th passing step. Then the seam writes nought speed and nought spin.
+- **What happens at rest** (in the placement writer, at the same tick):
+  - The rest place and the rest facing fold into the centre that the realm authors for the child (the `land` path; the
+    lift goes to nought). So a static row (a station's) and the motion agree.
+  - The standing book reads the child's ground patches again at its rest place and keeps that ground (the kept ground
+    of 2026-11-23).
+- **What wakes it** (an event, never a check at each tick):
+  - A drive whose push or turn is not nought. ★ "THE SAME TICK": the physics pass runs before the inbound lane. So the
+    child leaves the rest set at the tick its drive is admitted, and the law takes its first step at the next pass, as
+    for any drive (a drive admitted at tick k applies at k + 1).
+  - A support change: a patch under it changes, and its new floor differs from its place by more than 1 mm. The child
+    leaves the rest set at that tick. The ramp carries it to its new floor over 0.5 s (B81 Q6; the design's §6.4: the
+    realm moves the body with the ground). At the ramp's end the law holds it on its floor, and it rests again N steps
+    later.
+  - Arriving facts do not wake it. A crossing's arrival enters awake.
+- **What stays as today:** the stand's ramp and its kept ground. A pilot's hull (awake) meets its ground by the law's
+  contact, read live at each step.
+- **The known answers and the tolerances of §3.12 and §3.13, each fixture written now:**
+  - **G-REST item 1.**
+    - The fixture: the home planet's realm as its composition root composes it. The point mass of the `G·M` word
+      398 512 734 331 776 m³/s², the told turn 2π/259 597 s about z, the level 6 345 330.037 m, a ground that is the
+      level's sphere, and the game's tick of 0.02 s. A hull with hull 15's bound (half extents 6, 3, 20 m) in this
+      realm's own axes. At the equator its floor `r_f` is the level + 6 m (its support) + 1 m (the clearance); at 45° the
+      support is 18.385 m. Its berth stands its centre 200 m over `r_f`. Nobody drives it.
+    - **h is the centre's travel from its berth to `r_f`.**
+    - The known answer: `t = arcosh(1/(1 − γ·h/g₀))/√γ`. Here `g₀` is the radial pull at `r_f` from the pinned words
+      alone: `G·M/r_f² − Ω²·r_f·(1 − s²) + Ω²·r₀⁵·½(3s² − 1)/r_f⁴`, with `s = sin φ` and `r₀` the level. And
+      `γ = 2·G·M/r_f³`. At the equator `t` = 6.359125052 s.
+    - The formula's own error at 200 m (MEASURED in a model against RK4 at 1 ms, with the whole field and the turning
+      terms): +0.014 µs at the equator, −0.053 µs at 45°.
+    - The reading: the book redoes the landing step as the floor step, so it cannot give the time. The test reads the
+      time at the law's level. From the last state over the floor it takes one split step of the law
+      (`split_step_between`, no contact) and reads the crossing of `r_f` on the Hermite cubic, as G-FALL does. The time
+      counts from the start of the hull's first step.
+    - **The tolerance: 1 µs**, at the equator and at 45°. Then the hull rests at the end of its N-th passing step on its
+      floor.
+  - **G-REST item 2.** The same hull at rest, 10 000 ticks more. Its record (place, velocity, facing, spin) stays the
+    same, bit for bit, at every tick. The law's count of the bodies it stepped reads **0** at every tick (exact).
+  - **G-REST item 3.** Two books hold the same child: one at rest, one awake at the same record. The same drive (a push
+    of 1 m/s² up its own y, on the drive grid) is admitted to both at tick k. The resting child is awake at the end of
+    tick k (exact). From tick k + 1 the two records stay the same, bit for bit, for 100 ticks.
+  - **G-REST item 4.** The pure test, exact:
+    - 976 562 nm/s on one axis passes; 976 563 nm/s fails.
+    - On the diagonal, (690 533, 690 533, 0) nm/s passes and (690 534, 690 534, 0) nm/s fails.
+    - N passing steps rest at the N-th step; N − 1 do not; one failing step between them sets the count to nought.
+    - N is 50, 20 and 100 for 0.02 s, 0.05 s and 0.01 s.
+  - **G-REST item 5.** The hull at rest on a patch of the test ground. The patch drops 2 m at tick k.
+    - At the end of the stand's pass at tick k, the hull is not at rest (exact).
+    - The ramp carries it to its new floor in 0.5 s: at the ramp's end its place is within 1 µm of its new floor (the
+      ramp lands on the record's grid).
+    - It rests again N passing steps later.
+    - "The body under it wakes": NO FIXTURE before step 3, because before step 3 a body's one support is the radial
+      floor (§5). REGISTERED.
+  - **G-SCALE, the structural part (exact).** 600 and 2 400 hulls, each berthed over its own floor on the test ground.
+    After they rest, the law's count of the bodies stepped reads 0 at every tick for 100 ticks. With k of them woken by
+    a push, it reads k.
+  - **G-SCALE, the timing part (a reading for the owner).**
+    - ★ THE TIMED SCOPE (fixed before the run): the physics passes alone, that is the stand's system and the law's pass
+      with its rest handling. NOT the placement book's overlay. The reason: every hull sits in `movers_of` (a ship is
+      never a static row, 2026-09-05), so the book's overlay and the window lane author or ship a row for each hull at
+      each tick, at rest or not. That row walk is REGISTERED (D-PHYS-1). Its cost is a second reading: the whole
+      placement writer's time.
+    - Five runs of 1 000 ticks with no hull: the noise is the spread (the largest less the smallest) of their medians,
+      stated before the loaded runs. Then 600 and 2 400 hulls at rest: their medians within that noise. Then 600 hulls
+      in orbit: reported, with its growth. A release build on this Mac.
+- **The older tests whose assertions change** (listed before the run, each with its new known answer):
+  1. `stand::the_first_statement_stands_every_buried_or_touching_parked_child_on_its_ground_at_once`: "500 m up it
+     hovers" changes. The hull 500 m up enters the book awake at its berth (not stood, no lift). Hull 15 and the pad
+     enter the book awake at their stood places.
+  2. `stand::a_standing_child_follows_its_ground_over_the_ramp_and_a_hovering_one_moves_only_when_buried`: the ramp now
+     carries a child AT REST (the test rests it first). A child 500 m up no longer hovers: it is awake, the law moves
+     it, and a rise of the ground under it changes nothing in the stand.
+  3. `stand::a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book`: a pilot's push in the ramp ends the
+     ramp (the push wakes it). A child that flies keeps its patches until it rests again. A child that the realm no
+     longer holds leaves the book.
+  4. `stand::the_realm_keeps_the_ground_its_standing_book_reads`: the kept set holds the patches of every child the
+     realm moves by the law over its ground, falling or at rest, read again at rest.
+  - The rule for every other test: a test that reads a child after the child rested reads it through the book's
+    lookup. Its place is unchanged, and its velocity and spin are nought from its rest tick. Any other change is a
+    defect.
+- **What was built** (2026-12-12):
+  - The law's rest rule, pure (`vd_core::law`): `REST_TIME_S`, `REST_SPEED_MPS`, `slow_on_record` (in i128, saturating),
+    `spin_slow`, `held_by` (Coulomb), `rest_steps`, `rest_clock`.
+  - The integrator's book (`drive.rs`): the awake set, the rest book (`RestBook`) and the count of the bodies stepped in
+    the last pass; each entry's rest clock (`slow_steps`) and its CARRIED bit; the rest test after each step
+    (`passes_rest`); `rest`, `wake`, `carry`, `land`, `enter`. A drive with a push or a turn wakes the child at its
+    admission; facts do not.
+  - The narrow book (`authored.rs`): `moves` (awake), `rests`, `held` (both sets), `carried`; the stand's doors
+    `enter_law`, `carry_on_ground`, `land_on_floor`. A crossing's arrival enters awake; a release leaves both sets.
+  - The stand (`stand.rs`): the standing book reads the patches of every child it enters into the law; a parked child
+    over its ground enters the law at its berth and falls (PH-Q3; "it hovers" is deleted); a child at rest whose floor
+    moves by more than 1 mm is carried over the ramp, then held by the law; `rested` folds the rest place into the
+    centre (`RealmRegions::rest_at`) and reads the patches again there.
+  - The placement writer (`placement.rs`): the law's pass is one function, `step_children`, which the writer runs
+    first (G-SCALE times it alone); the books are written after it, as before.
+  - The containment's live set reads `MovingChildren::held` (a child at rest stays a live exterior).
+  - The law's fence (`crate_isolation`), added during the run, before its own run: the stand's three doors have
+    distinctive names, so the fence refuses them by name, as it refuses `stand_at`; it also refuses `RestBook`,
+    `held_mut` and `step_children`. (The common words `enter`, `carry`, `land` hit 17 lines of the fenced modules.)
+- **The gates: RUN (2026-12-12).** No gate's tolerance changed after its run.
+  - **G-REST item 1: PASSES.** The law's landing time against the known answer:
+    - at the equator: 6.359125011 s against 6.359125052 s, **−0.041 µs** (h 200.000000 m);
+    - at 45°: 6.357644573 s against 6.357644420 s, **+0.153 µs**;
+    - with the formula's own error (+0.014 µs and −0.053 µs), the law against the RK4 model reads −0.027 µs and
+      +0.100 µs.
+    - The hull landed at tick 1 317 and rested at tick 1 367 at both latitudes: the landing step fails the rest test,
+      and the 50 steps after it pass. The cause is DERIVED, not printed: the Coriolis term's sideways speed at the
+      landing, about Ω·g·t² ≈ 9.6 mm/s at the equator, is over the rest speed, and the next floor step's friction
+      takes it. It rests
+      −1.9 × 10⁻⁷ m and +2.9 × 10⁻⁸ m off its floor, with nought speed and nought spin.
+  - **G-REST item 2: PASSES (exact).** 10 000 ticks at rest at each latitude: the record is the same bit for bit at
+    every tick, and the law steps 0 bodies at every tick.
+  - **G-REST item 3: PASSES (exact).** The resting child is awake at the end of tick k. The two books hold the same
+    entry, and the same record at every tick for 100 ticks. The fixture's pull, chosen at the run because the plan did
+    not fix it: 0.5 m/s² down, so the push lifts the hull (it rose 5.3 mm). Both rested again at tick k + 67.
+  - **G-REST item 4: PASSES (exact)**, in `law.rs` (with i64's extremes: the sum saturates and the body is not slow).
+  - **G-REST item 5: PASSES.** At the end of the stand's pass at tick k the hull is not at rest and its ground carries
+    it. The ramp landed 25 ticks (0.5 s) after the drop, −1.9 × 10⁻⁷ m off its new floor. The first step on the new
+    floor passes, and it rests again at the end of its 50th passing step.
+  - **G-SCALE, the structural part: PASSES (exact).** 600 and 2 400 hulls, each berthed 5 m over its floor, all rest by
+    tick 1 100. For 100 ticks the law steps 0 bodies. Seven pushes admitted at tick k: the law steps 7 at tick k + 1.
+    - The first run of this gate read 14, and the cause was the test: it skipped tick k, so the next pass covered two
+      universe ticks and stepped each woken hull twice (the book's own count, "a body stepped twice in a pass of two
+      universe ticks counts twice"). The test now runs tick k before the pushes, as the schedule does. The rule and the
+      number did not change.
+  - **G-SCALE, the timing part (a release build on this Mac; the timer's step is about 42 ns):**
+    - no hull: the five medians of the stand and the law 0.125, 0.125, 0.125, 0.125, 0.125 µs; **the noise 0.000 µs**
+      (the medians agree to the timer's step);
+    - 600 hulls at rest: 0.125 µs; 2 400 hulls at rest: 0.125 µs. **Both within the noise.** The reading can see no
+      difference finer than the timer's step;
+    - 600 hulls in orbit 400 km up: 252.4 µs, **0.42 µs a hull**; the law stepped 600;
+    - the second reading, the whole placement writer: 0.21 µs with no hull, **30.5 µs with 600 hulls at rest and
+      160.7 µs with 2 400**. That is the row walk REGISTERED above (each hull's row each tick, a ship is never a static
+      row).
+  - **Added after the review, before the report** (each passes): the book's doors on a child at rest (facts that
+    arrive leave it at rest and are stored; a drive with no push and no turn leaves it at rest; a hold and a free keep
+    it at rest; an arrival over it enters awake; a release takes it out of both sets), and the window lane's one set
+    of movers: a station's pad parked on its floor is a mover while awake, leaves the set at the tick it rests, and its
+    static row stands at its rest place within 1 µm. Both window systems read that one set after the tick's inbound,
+    so a child is on exactly one lane at each tick.
+  - **Checked by reading:** after the realm's first statement a parked child appears only by an arrival, which enters
+    the law awake (a berth's facing is written at boot, at an arrival and at rest). REGISTERED: the fall of a child
+    berthed in the air plays once for each start of its realm.
+  - **The scope's exact form:** a parked child that stated nothing waits at its berth until its realm can answer its
+    support. A child whose drive or facts arrived holds an awake entry in any realm, as before S1.5 (registered item 7
+    is the same hole in a planet's realm before its ground is armed).
+  - **The older tests:** the four listed tests changed as listed, and pass. One change more than the list: the stand's
+    reading `Standing::stands` now means "the realm reads its ground under this child" (the one book of S1.5). So the
+    hull over ground that is not held reads `true` in test 1; it still waits at its berth and does not enter the law, as
+    before. Every other test passes unchanged.
+  - The runs: `vd-sim` 711 passed, 0 failed, 4 ignored (and again on the final code, after the fence's names and fmt:
+    711 passed, 0 failed, 4 ignored; and on the final code with the two tests added after the review: 713 passed,
+    0 failed, 4 ignored);
+    `crate_isolation` 7; `hull_crossing_e2e` 1; `one_law_field` 9 passed, 2 ignored; `vd-core` `law::` 14.
+  - Clippy (`-D warnings`, all targets) on `vd-core`, `vd-sim` and `vd-tests` is clean (the timing reading states the
+    crate's wall-clock exemption, as the window lane's measurement does). Fmt is clean. `vd-node`, `vd-bins` and
+    `vd-harness` build (libraries, binaries, tests).
+  - Found beside it, older than step 1: the `vd-bins` example `forest_bench` does not build (`Species::DwarfPine` and
+    `Species::Willow` not covered; the example is unchanged since B307–B308, and the kinds came with B319).
+  - The privacy scan finds no private path and no address in the changed lines.
+  - NOT RUN (the owner's word owed, B74): HR5's coverage of S1.5's lines, the cluster, flight and render gates.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
@@ -865,7 +1058,9 @@ The known answers come from the pinned words alone, never from `law::level_pull`
 - **S1.5.** A hull whose berth stands in the air and that nobody drove since its realm started falls and lands
   (PH-Q3). Today it hovers (`stand.rs:199–200`). Example: a tool writes a hull's berth 200 m over the spaceport
   valley; after S1.5 the hull falls and then rests at no cost. A hull that a pilot drove already falls today: its
-  driven entry stays until it leaves the realm (`exterior.rs:325`).
+  driven entry stays until it leaves the realm (`exterior.rs:325`). ★ BUILT (§3.23's run): every parked child of a
+  realm with ground enters the law, a station's pad too; a child within its clearance stands at once as before, then
+  rests after 1 s. On the home planet the hull 200 m up lands in 6.36 s and rests 1 s later.
 - **S1.6.** The walker walks at 1.4 m/s and runs at 6 m/s by its legs; it can fall off a ledge. The suit flies
   it anywhere. The dev walk at 500 m/s retires.
 - **S1.7.** The render stands and the flights use the autopilot. A render stand's picture is the same if its

@@ -776,3 +776,45 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
 - Example: a pilot drives a hull on the home planet's shard. The same drive on a star system's shard moves the same hull
   by the same bits, because both shards call one step and neither knows which kind of realm it is.
 - The commit: on the owner's word "Commit and proceed" (2026-12-12), one local commit, no push; S1.5 next.
+
+## PH18. S1.5 BUILT BY ITS PLAN: REST BY LAW, PARKED DELETED IN A REALM WITH GROUND (2026-12-12)
+
+- The owner's words: "Commit and proceed" (after S1.4). The slice: rest by law (PH-Q3, PH-Q11), by the plan's §3.23,
+  each definition and each tolerance written before its run (PH-Q14).
+- The ruling: S1.5 is built as the plan states it.
+  1. In a realm with ground, every parked child enters the law when its realm can answer its support. A child in the air
+     falls. A child over ground that is not held waits at its berth.
+  2. A child rests after 1 s of passing steps: a floor within 1 mm, Coulomb's hold, slower than 0.977 mm/s on the
+     record, its spin under that speed at its reach, no push of its own.
+  3. No pass visits a child at rest. A push or a turn wakes it. Facts do not wake it. A change of its floor carries it
+     over the stand's ramp, and then the law holds it.
+- Built and run the same day (the plan's §3.23): every gate passes, and no gate's tolerance changed after its run.
+  G-REST item 1: −0.041 µs at the equator and +0.153 µs at 45° against the known answer (the tolerance 1 µs). Items 2–5
+  and G-SCALE's structural part pass exactly. The timing reading: the stand and the law cost 0.125 µs a tick with no
+  hull and with 2 400 hulls at rest.
+- NOT RULED, for the owner to see. These are the author's decisions in the plan's §3.23; the owner did not see §3.23
+  before the build:
+  1. ★ THE SCOPE. Only a realm with ground (its ground source armed: a planet or a moon with its world in hand) enters
+     its parked children into the law. In a realm with no ground (a star system, the galaxy, a hull, a station) a parked
+     child that stated nothing stays a static row, because with no support it never rests. A child whose drive or facts
+     arrived holds an awake entry in any realm, as before S1.5; with no support it is stepped at each tick and never
+     rests. Example: a hull parked in the home system stays at its berth; once it states its facts, it falls toward the
+     star as before.
+  2. The spin test is derived, not ruled: `|ω| × reach < 0.977 mm/s`, so no point of the body moves one fine cell in
+     1 s (hull 15: 4.6 × 10⁻⁵ rad/s).
+  3. Facts that arrive do not wake a child at rest (what a body IS changes no force on a body at rest).
+  4. A change of the floor under a child at rest carries it over the stand's ramp (0.5 s), and then the law holds it.
+     The design's §6.4 says "the realm moves the body with the ground"; the ramp is how it moves it.
+  5. The stand's reading `Standing::stands` now means "the realm reads its ground under this child". In one older test
+     a hull over ground that is not held reads `true`; it still waits at its berth. The plan's list of changed tests
+     did not name this reading.
+  6. G-REST item 3's pull (0.5 m/s² down) was chosen at the run, because the plan did not fix it.
+  7. G-SCALE's structural gate read 14 on its first run. The cause was the test (it skipped tick k); the rule and the
+     number did not change.
+  8. The law's fence gained six names during the run, before its own run: the stand's three new doors got distinctive
+     names for it (`enter_law`, `carry_on_ground`, `land_on_floor`).
+  9. The whole placement writer costs 30.5 µs a tick with 600 hulls at rest and 160.7 µs with 2 400: each hull's row is
+     written each tick (a ship is never a static row). REGISTERED in D-PHYS-1, with SL9's cure by interest.
+- Example: a tool writes hull 15's berth 200 m over the home planet's sea at the equator. The hull falls by the law,
+  lands in 6.36 s, and rests 1 s later. Then the planet's shard spends nothing on it until a pilot pushes it.
+- The commit: owed the owner's word.

@@ -171,11 +171,17 @@ pub struct RealmField(pub Option<vd_core::law::FieldFn>);
 pub struct Place {
     /// The contact with the ground under the child, where the realm holds ground there.
     pub contact: Option<vd_core::law::Contact>,
+    /// ★ HOW FAR THE CHILD REACHES FROM ITS CENTRE (S1.5): the circumscribed radius of its bound, metres — the rest test
+    /// reads its spin against it ([`vd_core::law::spin_slow`]). Nought in open space, where nothing rests.
+    pub reach_m: f64,
 }
 
 impl Place {
     /// Open space: no ground.
-    pub const OPEN: Place = Place { contact: None };
+    pub const OPEN: Place = Place {
+        contact: None,
+        reach_m: 0.0,
+    };
 }
 
 /// ★ THIS REALM'S OWN TURN (rulings B137 Q1 and B143): the angular velocity of this realm's frame in its OWN axes, read
@@ -459,11 +465,36 @@ pub struct OwnBody(pub Option<vd_core::built::BuiltBody>);
 /// can see the universe tick stand (+0) or jump (+2). Integrating once per LOCAL tick made the
 /// authored motion uneven per universe stamp. `advance_all` now integrates exactly as many steps
 /// as universe ticks elapsed since the last advance: none when the tick stood, two when it jumped.
+///
+/// ★ REST BY LAW (S1.5; rulings PH-Q3, PH-Q11): the first map holds the AWAKE children, the ones the law steps; the rest
+/// book holds the children AT REST, which no pass steps. A child keeps its entry (its facts, its fences) across rest:
+/// only its set changes.
 #[derive(Debug, Default)]
 pub struct DrivenChildren(
     pub std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
     pub Option<vd_core::ids::UniverseTick>,
+    pub RestBook,
 );
+
+/// ★ THE CHILDREN AT REST (S1.5; the design's §6.4): a body at rest is not stepped and no pass visits it; an event wakes it
+/// (its own push, a change of its support). And the count of the bodies the law stepped in its last pass (G-SCALE).
+#[derive(Debug, Default)]
+pub struct RestBook {
+    at_rest: std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
+    stepped: u64,
+}
+
+impl RestBook {
+    /// The child's entry out of the rest book, if it rests.
+    pub(crate) fn take(&mut self, child: vd_core::pose::RealmId) -> Option<DrivenChild> {
+        self.at_rest.remove(&child)
+    }
+
+    /// Whether a hand-over holds a child at rest.
+    pub(crate) fn is_frozen(&self, child: vd_core::pose::RealmId) -> bool {
+        self.at_rest.get(&child).is_some_and(|held| held.frozen)
+    }
+}
 
 /// One driven child, as its parent holds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -483,6 +514,11 @@ pub struct DrivenChild {
     /// and the drive is no longer applied — the child coasts at the flushed velocity, exactly as the
     /// destination re-advances it, until the demote removes it or an abort thaws it.
     pub frozen: bool,
+    /// ★ THE REST CLOCK (S1.5; ruling PH-Q11): the steps in a row at whose end it passed the rest test.
+    pub slow_steps: u32,
+    /// ★ CARRIED BY ITS GROUND (S1.5; ruling B81 Q6): its ground changed under it at rest, and the realm moves it with
+    /// the ground over the ramp; the law does not step it until the ramp lands.
+    pub carried: bool,
 }
 
 /// ★ A CHILD'S DRIVE ARRIVES — admitted, or refused and counted (D-MOVE-2).
@@ -526,10 +562,7 @@ pub(crate) fn on_child_drive(
         stats.child_drive_uncapable += 1;
         return;
     }
-    let entry = held
-        .0
-        .entry(child)
-        .or_insert_with(|| first_state(parked, stood, tier));
+    let entry = held.held_or_open(child, first_state(parked, stood, tier));
     if (cd.child_fence, cd.at) < entry.drive_at {
         stats.child_drive_stale += 1;
         return;
@@ -537,6 +570,12 @@ pub(crate) fn on_child_drive(
     stats.child_drive_received += 1;
     entry.drive = (cd.push, cd.turn);
     entry.drive_at = (cd.child_fence, cd.at);
+    // ★ ITS OWN PUSH WAKES IT (S1.5; the design's §6.4: an event, never a check each tick): a push or a turn that is not
+    // nought takes it out of the rest set at the tick its drive is admitted, and ends a ramp that carries it; the law
+    // takes its first step at the next pass, as for any drive.
+    if (cd.push != [0; 3]) | (cd.turn != [0; 3]) {
+        held.wake(child);
+    }
 }
 
 /// ★ A CHILD'S FACTS ARRIVE — the same four guards, plus the one this lane needs and the drive lane
@@ -573,10 +612,8 @@ pub(crate) fn on_child_facts(
         stats.child_facts_unlawful += 1;
         return;
     }
-    let entry = held
-        .0
-        .entry(child)
-        .or_insert_with(|| first_state(parked, stood, tier));
+    // Facts that arrive never wake a child at rest: what it IS changes no force on a body at rest.
+    let entry = held.held_or_open(child, first_state(parked, stood, tier));
     if (cf.child_fence, cf.at) < entry.facts_at {
         stats.child_facts_stale += 1;
         return;
@@ -614,6 +651,8 @@ fn first_state(
             vd_core::ids::UniverseTick(0),
         ),
         frozen: false,
+        slow_steps: 0,
+        carried: false,
     }
 }
 
@@ -661,17 +700,25 @@ impl DrivenChildren {
         dt_s: f64,
         tick_hz: f64,
         place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place,
-    ) {
+    ) -> Vec<vd_core::pose::RealmId> {
         // The first advance ever is one step; after that, one step per universe tick elapsed.
         let steps = self.1.map_or(1, |last| now.0.saturating_sub(last.0));
         self.1 = Some(now);
+        let need = vd_core::law::rest_steps(dt_s);
+        let (mut stepped, mut rested) = (0_u64, Vec::new());
         for j in 0..steps {
             let end = now.0 - (steps - 1 - j);
             let instants = (
                 vd_core::kinematics::secs_since_epoch(end.saturating_sub(1), tick_hz),
                 vd_core::kinematics::secs_since_epoch(end, tick_hz),
             );
+            let mut now_at_rest = Vec::new();
+            // ★ ONLY THE AWAKE (S1.5): the children at rest are in the rest book, so this loop never reaches them (SL9).
             for (realm, child) in &mut self.0 {
+                if child.carried {
+                    continue; // its ground carries it over the ramp (the stand), never the law
+                }
+                stepped += 1;
                 // A frozen child coasts: its drive is withheld, never its motion (the ruler switch,
                 // slice 2). A child without its facts coasts and is pushed, without drag.
                 let (push, turn) = if child.frozen {
@@ -690,8 +737,100 @@ impl DrivenChildren {
                     instants,
                     dt_s,
                 );
+                let passes = (push == [0; 3])
+                    & (turn == [0; 3])
+                    & passes_rest(child, ambient, &place, instants.1);
+                let (count, rests) = vd_core::law::rest_clock(child.slow_steps, passes, need);
+                child.slow_steps = count;
+                if rests {
+                    now_at_rest.push(*realm);
+                }
+            }
+            for realm in now_at_rest {
+                self.rest(realm);
+                rested.push(realm);
             }
         }
+        self.2.stepped = stepped;
+        rested
+    }
+
+    /// ★ THE CHILD RESTS (S1.5; the design's §6.4): the seam writes nought speed and nought spin into its record, at its
+    /// place and facing, and the child leaves the awake set for the rest book.
+    pub(crate) fn rest(&mut self, child: vd_core::pose::RealmId) {
+        if let Some(mut held) = self.0.remove(&child) {
+            held.state = AuthoredMotion::new(
+                held.state.place(),
+                glam::DVec3::ZERO,
+                held.state.orient(),
+                glam::DVec3::ZERO,
+                held.state.tier(),
+            );
+            held.slow_steps = 0;
+            self.2.at_rest.insert(child, held);
+        }
+    }
+
+    /// ★ THE CHILD WAKES (S1.5): out of the rest book into the awake set, its rest clock at nought; a child its ground
+    /// carries is carried no more (a push ends the ramp). Whether it was at rest.
+    pub(crate) fn wake(&mut self, child: vd_core::pose::RealmId) -> bool {
+        if let Some(held) = self.0.get_mut(&child) {
+            held.carried = false;
+            return false;
+        }
+        let Some(mut held) = self.2.at_rest.remove(&child) else {
+            return false;
+        };
+        held.slow_steps = 0;
+        held.carried = false;
+        self.0.insert(child, held);
+        true
+    }
+
+    /// ★ ITS GROUND CARRIES IT (S1.5; ruling B81 Q6): a child at rest whose ground changed under it leaves the rest book
+    /// at this tick, and the realm moves it with its ground over the ramp; the law does not step it.
+    pub(crate) fn carry(&mut self, child: vd_core::pose::RealmId) {
+        if self.wake(child)
+            && let Some(held) = self.0.get_mut(&child)
+        {
+            held.carried = true;
+        }
+    }
+
+    /// ★ THE RAMP LANDS (S1.5): the law holds the child on its floor from now, and it rests again after the rule's time.
+    pub(crate) fn land(&mut self, child: vd_core::pose::RealmId) {
+        if let Some(held) = self.0.get_mut(&child) {
+            held.carried = false;
+            held.slow_steps = 0;
+        }
+    }
+
+    /// The held entry of `child`, awake or at rest, or `first` opened awake for it.
+    fn held_or_open(
+        &mut self,
+        child: vd_core::pose::RealmId,
+        first: DrivenChild,
+    ) -> &mut DrivenChild {
+        if self.2.at_rest.contains_key(&child) {
+            return self.2.at_rest.get_mut(&child).expect("held at rest");
+        }
+        self.0.entry(child).or_insert(first)
+    }
+
+    /// The held entry of `child`, awake or at rest.
+    pub(crate) fn held_mut(&mut self, child: vd_core::pose::RealmId) -> Option<&mut DrivenChild> {
+        let at_rest = self.2.at_rest.get_mut(&child);
+        at_rest.or_else(|| self.0.get_mut(&child))
+    }
+
+    /// ★ THE REALM ENTERS A PARKED CHILD INTO THE LAW (S1.5; ruling PH-Q3): awake at its stood place, in its parked attitude,
+    /// with no push and no facts — once its realm can answer its support. A child already held keeps its entry.
+    pub(crate) fn enter(
+        &mut self,
+        child: vd_core::pose::RealmId,
+        (parked, stood, tier): (glam::DQuat, vd_core::pose::LatticePos, vd_core::pose::Tier),
+    ) {
+        let _ = self.held_or_open(child, first_state(parked, stood, tier));
     }
 
     /// ★ DOES THIS CHILD MOVE? The question the window lane's two-lane split asks, answered from the
@@ -700,19 +839,70 @@ impl DrivenChildren {
     /// A driven child moves the moment it is HELD, not only when its push is non-zero: a ship coasting
     /// at speed still changes place every tick, and a ship that stops pushing keeps its velocity. A
     /// zero-push test here would file a coasting hull as static and flood the reliable lane exactly as
-    /// the missing test did.
+    /// the missing test did. ★ A CHILD AT REST DOES NOT MOVE (S1.5): it is held, but not in the awake set.
     #[must_use]
     pub fn moves(&self, child: vd_core::pose::RealmId) -> bool {
         self.0.contains_key(&child)
     }
 
-    /// Where this realm has authored a driven child to be, if it holds one. The placement path reads
-    /// this through ONE lookup, exactly as it reads the opaque motion book beside it — it never asks
-    /// what KIND of thing the child is, which SL4 forbids by name.
+    /// ★ IS THIS CHILD AT REST (S1.5)? Held in the rest book: no pass steps it.
+    #[must_use]
+    pub fn rests(&self, child: vd_core::pose::RealmId) -> bool {
+        self.2.at_rest.contains_key(&child)
+    }
+
+    /// ★ DOES ITS GROUND CARRY IT (S1.5)? Awake, and moved by the ramp, not by the law.
+    #[must_use]
+    pub fn carried(&self, child: vd_core::pose::RealmId) -> bool {
+        self.0.get(&child).is_some_and(|held| held.carried)
+    }
+
+    /// ★ G-SCALE (S1.5): the bodies the law stepped in its last pass (a body stepped twice in a pass of two universe ticks
+    /// counts twice).
+    #[must_use]
+    pub fn stepped_last(&self) -> u64 {
+        self.2.stepped
+    }
+
+    /// The children at rest, in order.
+    pub fn at_rest(&self) -> impl Iterator<Item = vd_core::pose::RealmId> + '_ {
+        self.2.at_rest.keys().copied()
+    }
+
+    /// Where this realm has authored a driven child to be, if it holds one — awake or at rest. The placement path reads
+    /// this through ONE lookup, exactly as it reads the opaque motion book beside it — it never asks what KIND of thing
+    /// the child is, which SL4 forbids by name.
     #[must_use]
     pub fn state_of(&self, child: vd_core::pose::RealmId) -> Option<AuthoredMotion> {
-        self.0.get(&child).map(|c| c.state)
+        self.0
+            .get(&child)
+            .or_else(|| self.2.at_rest.get(&child))
+            .map(|c| c.state)
     }
+}
+
+/// ★ THE REST TEST AT A STEP'S END (S1.5; the design's §6.4; the plan §3.23): a support (its floor's contact, within the
+/// slop), Coulomb's hold of the field with its level part at `t1`, the turning terms and the drag, slow on the record
+/// (ruling PH-Q11), its spin under the rest speed at its reach, and no hand-over holding it. Its own push and turn are
+/// tested by the caller.
+fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -> bool {
+    let Some(contact) = place.contact else {
+        return false; // nothing supports it: it never rests in open space
+    };
+    let (at, vel) = (child.state.metres(), child.state.vel_mps());
+    let drag = child.facts.map_or(glam::DVec3::ZERO, |f| {
+        drag_accel(vel, &f, ambient.density_kgpm3)
+    });
+    let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
+        vd_core::law::turning_terms(w, at, vel)
+    });
+    let accel = ambient.pull_at_time(at, t1) + frame + drag;
+    let record = child.state.motion_record(0);
+    !child.frozen
+        & (at.length() <= contact.floor_m + vd_core::law::CONTACT_SLOP_M)
+        & vd_core::law::held_by(&contact, accel)
+        & vd_core::law::slow_on_record(record.velocity)
+        & vd_core::law::spin_slow(child.state.spin_radps(), place.reach_m)
 }
 
 /// ★ SILENCE MEANS NO FORCE (owner ruling 2026-08-31): *"when I exited the pilot chair I stop sending
@@ -1215,6 +1405,7 @@ mod tests {
                 up,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
             }),
+            reach_m: 0.0,
         };
         let mut s = at_rest_at(up * (R_HOME + 25.0));
         for _ in 0..200 {
@@ -1258,6 +1449,7 @@ mod tests {
                 up: DVec3::X,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
             }),
+            reach_m: 0.0,
         };
         let mut s = at_rest_at(r0);
         let dt = 0.001;
@@ -1295,6 +1487,7 @@ mod tests {
                 up,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
             }),
+            reach_m: 0.0,
         };
         // The pure path: the core's step, nothing of the drive's.
         let gm = G_HOME * R_HOME * R_HOME;
@@ -2775,5 +2968,166 @@ mod tests {
             fly(light, 1.225) < fly(heavy, 1.225),
             "in air the LIGHTER hull is slowed more — which is the whole reason mass crosses",
         );
+    }
+
+    /// ★ G-REST ITEM 3 (S1.5; the plan §3.23, written before the run): two books hold the same child on its floor, one at
+    /// rest and one awake at the same record. The same drive (1 m/s² up its own y, on the drive grid) is admitted to both
+    /// at tick k, through the real admission. The resting child is awake at the end of tick k (exact), and from tick k + 1
+    /// the two entries stay the same, bit for bit, for 100 ticks. The fixture's pull, 0.5 m/s² down, lets the push lift
+    /// the hull, so the two books move it (up, back, and to rest again) and the check is not about a still body.
+    #[test]
+    fn g_rest_a_push_wakes_a_resting_child_into_exactly_an_awake_childs_motion() {
+        let child = ship_coord().lowered();
+        let (k, dt) = (40_u64, 0.02);
+        let floor = 1_000.0;
+        let at = DVec3::new(0.0, floor, 0.0);
+        let place = Place {
+            contact: Some(vd_core::law::Contact {
+                floor_m: floor,
+                up: DVec3::Y,
+                mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+            }),
+            reach_m: 21.1,
+        };
+        let pull = Ambient::uniform(DVec3::new(0.0, -0.5, 0.0), 0.0);
+        let book = || {
+            let mut held = DrivenChildren::default();
+            held.0.insert(
+                child,
+                super::first_state(
+                    DQuat::IDENTITY,
+                    LatticePos::from_metres(at, Tier::Fine),
+                    Tier::Fine,
+                ),
+            );
+            held.1 = Some(UniverseTick(k));
+            held
+        };
+        let (mut resting, mut awake) = (book(), book());
+        resting.rest(child);
+        assert!(resting.rests(child) & !awake.rests(child));
+        let push = [0, DRIVE_UNITS_PER_MPS2 as i64, 0];
+        for held in [&mut resting, &mut awake] {
+            on_child_drive(
+                vd_wire::intershard::ChildDrive {
+                    child: ship_coord(),
+                    child_fence: Fence(3),
+                    at: UniverseTick(k),
+                    push,
+                    turn: [0; 3],
+                },
+                SHIP_NODE,
+                parent_realm(),
+                true,
+                &nodes(),
+                berth(),
+                held,
+                &mut StubStats::default(),
+            );
+        }
+        assert!(
+            resting.moves(child) & !resting.rests(child),
+            "awake at the end of tick k"
+        );
+        assert_eq!(resting.0[&child], awake.0[&child]);
+        let (mut highest, mut rested_at) = (0.0_f64, None);
+        for now in k + 1..=k + 100 {
+            for held in [&mut resting, &mut awake] {
+                let _ = held.advance_all_in(
+                    UniverseTick(now),
+                    super::DRIVE_STALE_AFTER_TICKS,
+                    &pull,
+                    dt,
+                    1.0 / dt,
+                    &|_, _| place,
+                );
+            }
+            let (a, b) = (
+                resting.state_of(child).expect("held"),
+                awake.state_of(child).expect("held"),
+            );
+            assert_eq!(a.motion_record(now), b.motion_record(now), "tick {now}");
+            assert_eq!(resting.rests(child), awake.rests(child), "tick {now}");
+            highest = highest.max(a.metres().y - floor);
+            if resting.rests(child) & rested_at.is_none() {
+                rested_at = Some(now);
+            }
+        }
+        println!(
+            "G-REST item 3: the hull rose {highest:.6} m and rested again at tick {rested_at:?} (k = {k})"
+        );
+        assert!(highest > 1.0e-3, "the push lifted it: {highest} m");
+        assert!(rested_at.is_some(), "both rest again within the 100 ticks");
+    }
+
+    /// ★ THE BOOK'S DOORS ON A CHILD AT REST (S1.5; the plan §3.23's wake rules): facts that arrive leave it at rest and
+    /// are stored; a drive with no push and no turn leaves it at rest; a hand-over holds and frees it where it rests; a
+    /// crossing's arrival over it enters awake, out of the rest book; a release takes it out of both sets.
+    #[test]
+    fn a_child_at_rest_keeps_its_rest_through_facts_and_a_hold_and_leaves_it_by_an_arrival_or_a_release()
+     {
+        let child = ship_coord().lowered();
+        let mut held = DrivenChildren::default();
+        held.0.insert(
+            child,
+            super::first_state(DQuat::IDENTITY, LatticePos::ORIGIN, Tier::Fine),
+        );
+        held.rest(child);
+        let mut stats = StubStats::default();
+        on_child_facts(
+            some_facts(9),
+            SHIP_NODE,
+            parent_realm(),
+            true,
+            &nodes(),
+            berth(),
+            &mut held,
+            &mut stats,
+        );
+        assert_eq!(stats.child_facts_received, 1);
+        assert!(
+            held.rests(child) & !held.moves(child),
+            "facts do not wake it"
+        );
+        assert!(
+            held.2.at_rest[&child].facts.is_some(),
+            "its facts are stored"
+        );
+        on_child_drive(
+            vd_wire::intershard::ChildDrive {
+                push: [0; 3],
+                ..a_drive(10)
+            },
+            SHIP_NODE,
+            parent_realm(),
+            true,
+            &nodes(),
+            berth(),
+            &mut held,
+            &mut stats,
+        );
+        assert_eq!(stats.child_drive_received, 1);
+        assert!(held.rests(child), "a still stick does not wake it");
+        let mut book = crate::stub::authored::MovingChildren::from(held);
+        book.hold(child);
+        assert!(
+            book.is_held(child) & book.rests(child),
+            "held where it rests"
+        );
+        book.free(child);
+        assert!(!book.is_held(child) & book.rests(child));
+        let arrived =
+            at_rest_at(DVec3::new(3.0, 0.0, 0.0)).with_velocity(DVec3::new(0.0, 2.0, 0.0));
+        book.adopt(child, arrived, UniverseTick(11));
+        assert!(
+            book.moves(child) & !book.rests(child),
+            "an arrival enters awake"
+        );
+        assert_eq!(book.motion_of(child), Some(arrived));
+        book.integrator_mut().rest(child);
+        assert!(book.rests(child));
+        assert!(book.release(child), "a release takes a child at rest");
+        assert!(book.motion_of(child).is_none() & !book.rests(child) & !book.moves(child));
+        assert!(!book.release(child));
     }
 }

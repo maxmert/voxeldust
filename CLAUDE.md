@@ -67,6 +67,11 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     crossing code, the narrow book `MovingChildren`), a driven child's motion on the record (`AuthoredMotion`), the split
     step (`split_step_between`, the contact rule, the time factor dilates the step, never the clock), one step length;
     G-IDENTICAL bit for bit, G-HOVER (open loop) and every gate passes; HR5's coverage and the cluster gates owed; S1.5 next.
+    ★ PH18 (2026-12-12, "Commit and proceed"): S1.5 BUILT BY ITS PLAN AND RUN — REST BY LAW, PARKED deleted in a realm
+    with ground (a parked child enters the law when its realm can answer its support; in the air it falls; it rests after
+    1 s under 0.977 mm/s; no pass visits it at rest; a push wakes it, facts do not; a floor change carries it over the
+    ramp); G-REST −0.041/+0.153 µs against 1 µs, the rest exact; 2 400 hulls at rest cost the law nothing; the writer's row
+    walk (160.7 µs at 2 400) registered; HR5's coverage and the cluster gates owed; S1.6 next, then the window (PH14).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

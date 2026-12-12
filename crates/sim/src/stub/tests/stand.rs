@@ -6,6 +6,7 @@ use crate::stub::authored::AuthoredMotion;
 use crate::stub::drive::DrivenChild;
 use crate::stub::stand::{GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground};
 use bevy_ecs::system::RunSystemOnce;
+use bevy_ecs::world::Mut;
 use std::sync::{Arc, Mutex};
 use vd_core::ids::EntityId;
 
@@ -171,9 +172,9 @@ fn close(a: DVec3, b: DVec3) {
     assert!((a - b).length() < 1e-6, "{a} against {b}");
 }
 
-/// A drive state at rest on its parked place (its facts arrived; no stick yet): its stood place, its berth's centre
-/// moved by its lift.
-fn at_rest(world: &mut World, child: RealmId) {
+/// A drive state still at its parked place (its facts arrived before its ground; no stick yet): awake, at its stood
+/// place, its berth's centre moved by its lift.
+fn held_at_berth(world: &mut World, child: RealmId) {
     let (stood, tier) = world.resource::<RealmRegions>().stood_place(child);
     let held = DrivenChild {
         state: AuthoredMotion::new(stood, DVec3::ZERO, DQuat::IDENTITY, DVec3::ZERO, tier),
@@ -182,12 +183,51 @@ fn at_rest(world: &mut World, child: RealmId) {
         facts: None,
         facts_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
         frozen: false,
+        slow_steps: 0,
+        carried: false,
     };
     world
         .resource_mut::<crate::stub::authored::MovingChildren>()
         .integrator_mut()
         .0
         .insert(child, held);
+}
+
+/// ★ THE CHILD RESTS (S1.5), as the placement writer rests it at the tick the law's rule is met: the book's rest set,
+/// then its rest place folded into its centre and its patches read again there ([`crate::stub::stand::rested`]).
+fn rest(world: &mut World, child: RealmId) {
+    world.resource_scope(
+        |world, mut driven: Mut<crate::stub::authored::MovingChildren>| {
+            driven.integrator_mut().rest(child);
+            world.resource_scope(|world, mut standing: Mut<Standing>| {
+                world.resource_scope(|world, mut regions: Mut<RealmRegions>| {
+                    let ground = world.resource::<GroundSource>().0.as_deref();
+                    crate::stub::stand::rested(&mut standing, ground, &mut regions, &driven, child);
+                });
+            });
+        },
+    );
+    assert!(book(world).rests(child), "{child:?} rests");
+}
+
+/// ★ A PILOT'S PUSH WAKES IT (S1.5): what the drive's admission does to the book (`drive::on_child_drive` wakes a child
+/// whose push is not nought), with the speed the push gave it.
+fn push_off(world: &mut World, child: RealmId, vel: DVec3) {
+    let mut driven = world.resource_mut::<crate::stub::authored::MovingChildren>();
+    let book = driven.integrator_mut();
+    book.wake(child);
+    book.0
+        .get_mut(&child)
+        .map(|held| held.state = held.state.with_velocity(vel))
+        .expect("held");
+}
+
+fn book(world: &World) -> &crate::stub::authored::MovingChildren {
+    world.resource::<crate::stub::authored::MovingChildren>()
+}
+
+fn ramps(world: &World, child: RealmId) -> bool {
+    world.resource::<Standing>().ramps(child)
 }
 
 /// The drive state's place less the child's authored centre: its lift while it stands, nought once it landed.
@@ -207,15 +247,17 @@ fn pos_of(world: &World, child: RealmId) -> DVec3 {
 }
 
 /// ★ THE FIRST STATEMENT: with no ground nothing moves; once the ground is here, hull 15 (its belly a metre in the
-/// ground) stands at once with its belly a metre over it, its drive state at rest with it; the pad within its clearance
-/// is lowered half a metre and its static row carries it; the hull 500 m up, the moon, the hull at the centre, the hull
-/// over dark ground and the nested hull are not moved.
+/// ground) stands at once with its belly a metre over it, its drive state with it; the pad within its clearance is
+/// lowered half a metre and its static row carries it; both enter the law awake at their stood places (S1.5). ★ THE HULL
+/// 500 m UP NO LONGER HOVERS (PH-Q3): it enters the law awake at its berth (not stood, no lift), and falls by the law.
+/// The moon, the hull at the centre, the hull over dark ground (it waits for its ground) and the nested hull are not
+/// moved and do not enter the law.
 #[test]
 fn the_first_statement_stands_every_buried_or_touching_parked_child_on_its_ground_at_once() {
     let sphere = Arc::new(Sphere::default());
     let mut world = world_over(&sphere);
     world.resource_mut::<GroundSource>().0 = None;
-    at_rest(&mut world, HULL);
+    held_at_berth(&mut world, HULL);
     tick(&mut world, 100);
     close(place(&world, HULL), DVec3::new(0.0, 1_002.0, 0.0));
     assert_eq!(
@@ -258,18 +300,23 @@ fn the_first_statement_stands_every_buried_or_touching_parked_child_on_its_groun
             .delta_m(vd_core::pose::LatticePos::ORIGIN, tier),
         DVec3::new(0.0, 0.0, 1_003.0),
     );
-    for (child, at, why) in [
-        (HIGH, DVec3::new(1_500.0, 0.0, 0.0), "500 m up it hovers"),
-        (CORE, DVec3::ZERO, "at the centre no ground is under it"),
-        (
-            DARK,
-            DVec3::new(0.0, 0.0, -1_002.0),
-            "its ground is not held",
-        ),
-    ] {
-        close(place(&world, child), at);
-        assert!(!stands(&world, child), "{why}");
+    // ★ ENTERED AWAKE (S1.5): hull 15 and the pad at their stood places, the hull 500 m up at its berth.
+    for child in [HULL, PAD, HIGH] {
+        assert!(book(&world).moves(child), "{child:?} enters the law awake");
     }
+    close(place(&world, HIGH), DVec3::new(1_500.0, 0.0, 0.0));
+    assert_eq!(lift(&world, HIGH), DVec3::ZERO, "not stood");
+    let off = pos_of(&world, HIGH);
+    assert!(off.abs().max_element() <= 0.5e-6, "at its berth: {off:?}");
+    assert!(stands(&world, HIGH), "the realm reads its ground under it");
+    // At the centre no ground is under it; over ground that is not held it waits at its berth (read for the change
+    // that brings its ground). Neither enters the law.
+    for (child, at) in [(CORE, DVec3::ZERO), (DARK, DVec3::new(0.0, 0.0, -1_002.0))] {
+        close(place(&world, child), at);
+        assert!(book(&world).motion_of(child).is_none(), "{child:?}");
+    }
+    assert!(!stands(&world, CORE));
+    assert!(stands(&world, DARK));
     for child in [MOON, NESTED] {
         assert_eq!(
             lift(&world, child),
@@ -281,17 +328,25 @@ fn the_first_statement_stands_every_buried_or_touching_parked_child_on_its_groun
     assert!(format!("{:?}", world.resource::<GroundSource>()).contains("true"));
 }
 
-/// ★ THE GROUND CHANGES UNDER A STANDING CHILD: the rise is followed over half a second (halfway at a quarter), a fall
-/// lowers it the same way, a child over another patch is not read, and a hovering hull is lifted only once its ground
-/// rises into it; the dark ground, once lit, stands its hull.
+/// ★ THE GROUND CHANGES UNDER A CHILD AT REST (S1.5; B81 Q6): it leaves the rest set at that tick and the rise is
+/// followed over half a second (halfway at a quarter); at the ramp's end the law holds it again. At rest again, a fall
+/// lowers it the same way, and a child over another patch is not read. ★ THE HULL 500 m UP IS AWAKE (PH-Q3): the law
+/// moves it, and a rise of its ground changes nothing in the stand (the law's contact meets the ground). The dark
+/// ground, once lit, stands its hull, which then enters the law.
 #[test]
 fn a_standing_child_follows_its_ground_over_the_ramp_and_a_hovering_one_moves_only_when_buried() {
     let sphere = Arc::new(Sphere::default());
     let mut world = world_over(&sphere);
     tick(&mut world, 100);
+    rest(&mut world, HULL);
     let start = place(&world, HULL);
     sphere.raise(1, 10.0);
     tick(&mut world, 200);
+    assert!(
+        !book(&world).rests(HULL),
+        "its support changed: awake at this tick"
+    );
+    assert!(book(&world).carried(HULL), "its ground carries it");
     close(place(&world, HULL), start);
     tick(&mut world, 205);
     close(place(&world, HULL), start + DVec3::new(0.0, 5.0, 0.0));
@@ -300,22 +355,27 @@ fn a_standing_child_follows_its_ground_over_the_ramp_and_a_hovering_one_moves_on
     tick(&mut world, 210);
     close(place(&world, HULL), start + DVec3::new(0.0, 10.0, 0.0));
     assert_eq!(lift(&world, HULL), DVec3::ZERO, "landed");
+    assert!(
+        book(&world).moves(HULL) & !book(&world).carried(HULL),
+        "the law holds it"
+    );
     tick(&mut world, 211);
     close(place(&world, HULL), start + DVec3::new(0.0, 10.0, 0.0));
+    rest(&mut world, HULL);
     sphere.raise(1, -20.0);
     tick(&mut world, 300);
     tick(&mut world, 310);
     close(place(&world, HULL), start + DVec3::new(0.0, -10.0, 0.0));
-    // The hull 500 m up: a 400 m rise leaves it hovering, a 600 m one buries it and it stands.
-    sphere.raise(2, 400.0);
-    tick(&mut world, 400);
-    assert!(!stands(&world, HIGH));
-    sphere.raise(2, 200.0);
-    tick(&mut world, 500);
-    tick(&mut world, 510);
-    let need = GROUND_R + 600.0 + HULL_HALF.x + STAND_CLEARANCE_M;
-    close(place(&world, HIGH), DVec3::new(need, 0.0, 0.0));
-    // The dark ground is lit: its hull stands, following the ramp.
+    // The hull 500 m up is awake: neither a 400 m rise nor a 600 m one moves it in the stand.
+    for (at, by) in [(400, 400.0), (500, 200.0)] {
+        sphere.raise(2, by);
+        tick(&mut world, at);
+        tick(&mut world, at + 10);
+        close(place(&world, HIGH), DVec3::new(1_500.0, 0.0, 0.0));
+        assert!(!ramps(&world, HIGH));
+        assert!(book(&world).moves(HIGH) & !book(&world).carried(HIGH));
+    }
+    // The dark ground is lit: its hull stands, following the ramp, and enters the law at its stood place.
     *sphere.lit.lock().expect("the ground's lock") = true;
     sphere.changed.lock().expect("the ground's lock").push(4);
     tick(&mut world, 600);
@@ -324,37 +384,37 @@ fn a_standing_child_follows_its_ground_over_the_ramp_and_a_hovering_one_moves_on
     // Parked in the planet's own axes at −Z, the dark hull's length lies along its up: it stands on its half length.
     let need = GROUND_R + HULL_HALF.z + STAND_CLEARANCE_M;
     close(place(&world, DARK), DVec3::new(0.0, 0.0, -need));
+    assert!(book(&world).moves(DARK));
     // A patch nobody stands over changes: nothing is read.
     sphere.changed.lock().expect("the ground's lock").push(99);
     tick(&mut world, 700);
 }
 
-/// ★ A CHILD THAT FLIES STANDS ON NOTHING: one that left its place before its ground changed, and one that leaves
-/// mid-ramp, leave the book and keep their place; one the realm no longer holds leaves it too.
+/// ★ A CHILD THAT FLIES IS NOT CARRIED (S1.5): a pilot's push in the ramp wakes it and ends the ramp, and it keeps its
+/// place; flying when its ground changes, nothing moves it in the stand. It keeps its patches until it rests again. One
+/// the realm no longer holds leaves the book.
 #[test]
 fn a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book() {
     let sphere = Arc::new(Sphere::default());
     let mut world = world_over(&sphere);
-    at_rest(&mut world, HULL);
+    held_at_berth(&mut world, HULL);
     tick(&mut world, 100);
+    rest(&mut world, HULL);
     let stood = place(&world, HULL);
     // Mid-ramp: the pilot pushes off.
     sphere.raise(1, 10.0);
     tick(&mut world, 200);
-    world
-        .resource_mut::<crate::stub::authored::MovingChildren>()
-        .integrator_mut()
-        .0
-        .get_mut(&HULL)
-        .map(|held| held.state = held.state.with_velocity(DVec3::new(0.0, 3.0, 0.0)))
-        .expect("held");
+    assert!(ramps(&world, HULL));
+    push_off(&mut world, HULL, DVec3::new(0.0, 3.0, 0.0));
     tick(&mut world, 205);
-    assert!(!stands(&world, HULL));
+    assert!(!ramps(&world, HULL), "the push ended the ramp");
+    assert!(stands(&world, HULL), "it keeps its patches until it rests");
     close(place(&world, HULL), stood);
-    // Flying when its ground changes: nothing moves and it stays out of the book.
+    // Flying when its ground changes: nothing moves it in the stand.
     sphere.raise(1, 10.0);
     tick(&mut world, 300);
     close(place(&world, HULL), stood);
+    assert!(!ramps(&world, HULL));
     // A child the realm no longer holds: its patch changes, and it leaves the book.
     assert!(stands(&world, PAD));
     let without: Vec<RealmRegion> = forest().into_iter().filter(|r| r.realm != PAD).collect();
@@ -364,31 +424,48 @@ fn a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book() {
     assert!(!stands(&world, PAD));
 }
 
-/// ★ THE REALM KEEPS THE GROUND ITS CHILDREN STAND ON (2026-11-23, the stand's cure): the first statement keeps every
-/// patch a parked child reads — the standing hull's, the hovering hull's, the pad's and the dark hull's (the hull at the
-/// centre reads none) —, a tick with no change states nothing, and a child that flies or leaves the realm takes its
-/// patch out of the kept set.
+/// ★ THE REALM KEEPS THE GROUND ITS CHILDREN STAND ON (2026-11-23, the stand's cure; S1.5): the first statement keeps
+/// every patch a parked child reads — the standing hull's, the falling hull's, the pad's and the dark hull's (the hull
+/// at the centre reads none) —, a tick with no change states nothing, a child that flies keeps its patches, a child that
+/// rests elsewhere has them read again at its rest place, and a child that leaves the realm takes its patch out of the
+/// kept set.
 #[test]
 fn the_realm_keeps_the_ground_its_standing_book_reads() {
     let sphere = Arc::new(Sphere::default());
     let mut world = world_over(&sphere);
     let kept = |s: &Sphere| s.kept.lock().expect("the ground's lock").clone();
-    at_rest(&mut world, HULL);
+    held_at_berth(&mut world, HULL);
     tick(&mut world, 100);
     assert_eq!(kept(&sphere), vec![vec![1, 2, 3, 4]]);
     tick(&mut world, 101);
     assert_eq!(kept(&sphere).len(), 1, "no change, no statement");
-    // Mid-ramp the pilot pushes off: hull 15's patch leaves.
+    // At rest where it stands: the same patches, no statement.
+    rest(&mut world, HULL);
+    // Mid-ramp the pilot pushes off: hull 15 keeps its patch while it flies.
     sphere.raise(1, 10.0);
     tick(&mut world, 200);
-    world
-        .resource_mut::<crate::stub::authored::MovingChildren>()
-        .integrator_mut()
-        .0
-        .get_mut(&HULL)
-        .map(|held| held.state = held.state.with_velocity(DVec3::new(0.0, 3.0, 0.0)))
-        .expect("held");
+    push_off(&mut world, HULL, DVec3::new(0.0, 3.0, 0.0));
     tick(&mut world, 205);
+    assert_eq!(
+        kept(&sphere).len(),
+        1,
+        "a child that flies keeps its patches"
+    );
+    // It rests over patch 2 (the law rests it there; the test moves its record): its patches are read at its rest place.
+    {
+        let tier = world.resource::<RealmRegions>().stood_place(HULL).1;
+        let mut driven = world.resource_mut::<crate::stub::authored::MovingChildren>();
+        let held = driven.integrator_mut().0.get_mut(&HULL).expect("held");
+        held.state = AuthoredMotion::new(
+            vd_core::pose::LatticePos::from_metres(DVec3::new(1_010.0, 0.0, 0.0), tier),
+            DVec3::ZERO,
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            tier,
+        );
+    }
+    rest(&mut world, HULL);
+    tick(&mut world, 206);
     assert_eq!(kept(&sphere).last(), Some(&vec![2, 3, 4]));
     // The pad leaves the realm: its patch leaves too.
     let without: Vec<RealmRegion> = forest().into_iter().filter(|r| r.realm != PAD).collect();
@@ -489,6 +566,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         ))));
         world.insert_resource(crate::stub::drive::RealmLevel(level));
         world.insert_resource(GroundSource(None));
+        world.insert_resource(crate::stub::stand::Standing::default());
         let held = DrivenChild {
             state: AuthoredMotion::new(
                 vd_core::pose::LatticePos::from_metres(at, vd_core::pose::Tier::Fine),
@@ -502,6 +580,8 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
             facts: None,
             facts_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
             frozen: false,
+            slow_steps: 0,
+            carried: false,
         };
         world
             .resource_mut::<crate::stub::authored::MovingChildren>()

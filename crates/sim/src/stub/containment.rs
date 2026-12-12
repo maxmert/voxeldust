@@ -290,7 +290,8 @@ pub(crate) fn evaluate_realm_boundaries(
         .values()
         .map(|d| d.entity)
         .chain(owned_transients.0.keys().copied())
-        .chain(driven.children().filter_map(DirectoryKey::exterior_entity))
+        // ★ EVERY HELD CHILD (S1.5): a child at rest keeps its per-child state while it rests.
+        .chain(driven.held().filter_map(DirectoryKey::exterior_entity))
         .collect();
     retain_live(&mut progress.0, &live);
     retain_live(&mut membership.0, &live);

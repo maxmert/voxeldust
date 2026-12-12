@@ -14167,8 +14167,39 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (−4 % by the nm/s grid's rounding, inside its term); G-CORIOLIS −0.31 %; the core readings bit for bit before and
   after; `vd-sim` 707 passed. ⬜ REGISTERED: an acceleration under 2.5 × 10⁻⁸ m/s² on an axis never moves the record's
   velocity (the ruled grid's price); `turned()` uses a sine and a cosine (the attitude outside §3.10's five operations).
-  ⬜ NOT RUN: HR5's coverage of S1.4's lines, the cluster, flight and render gates (B74). ⬜ S1.5 NEXT (rest by law: a
-  child that nobody drives falls and rests).
+  ⬜ NOT RUN: HR5's coverage of S1.4's lines, the cluster, flight and render gates (B74). ✅ S1.5 BUILT AND RUN
+  (2026-12-12, PH18; the plan's §3.23): REST BY LAW (PH-Q3, PH-Q11) — PARKED is deleted in a realm with ground: every
+  parked child enters the law when its realm can answer its support (a child over ground that is not held waits at its
+  berth), a child in the air falls, and a child rests after 1 s of passing steps (a floor within 1 mm, Coulomb's hold,
+  slower than 0.977 mm/s on the record, its spin under that speed at its reach, no push). The integrator's book holds an
+  awake set and a rest book (`drive::RestBook`); no pass visits a child at rest. A push or a turn wakes it at its
+  admission; facts do not; a crossing's arrival enters awake; a change of its floor by more than 1 mm carries it over the
+  stand's ramp, then the law holds it. At rest its place folds into its authored centre (`RealmRegions::rest_at`), and the
+  stand reads its patches again there. The law's pass is one function, `placement::step_children`. THE GATES: G-REST
+  item 1 −0.041 µs (equator) and +0.153 µs (45°) against the known answer (1 µs); items 2–4 exact; item 5 the ramp's 0.5 s
+  to 0.19 µm of the new floor; G-SCALE structural exact (0 bodies stepped for 600 and 2 400 hulls at rest, 7 for 7
+  pushes); the timing (release): the stand and the law 0.125 µs a tick with no hull and with 600 or 2 400 hulls at rest
+  (the noise 0.000 µs, at the timer's step), 0.42 µs a hull in orbit. The law's fence refuses the stand's new doors
+  (`enter_law`, `carry_on_ground`, `land_on_floor`), `RestBook`, `held_mut` and `step_children`. The book's doors on a
+  child at rest (facts, a still stick, a hold, an arrival, a release) and the window lane's one set of movers (a pad
+  leaves it at the tick it rests) are tested. ⬜ REGISTERED: (1) in a realm with no ground (a star system, the galaxy, a
+  hull, a station) a parked child that stated nothing stays a static row (with no support it never rests; a hull parked
+  in the home system would fall toward the star); a child whose drive or facts arrived holds an awake entry there as
+  before S1.5, and is stepped at each tick and never rests; (2) THE ROW WALK — every hull's row is
+  authored and shipped each tick, at rest or not (a ship is never a static row, 2026-09-05): the whole placement writer
+  reads 30.5 µs with 600 hulls at rest and 160.7 µs with 2 400 (SL9's cure by interest, with the 🟥 SL9 row below); (3) the
+  radial floor never damps a spin, so a hull that lands turning never rests before step 3; (4) "the body under it wakes"
+  has no fixture before step 3 (the one support is the radial floor); (5) the rest place lives in memory: a restart
+  stands a hull at its stored berth again, so a hull berthed in the air falls again after each restart; (6) an awake body
+  on its floor under a rising ground is put on the new floor by the contact at once (only a body at rest rides the ramp);
+  (7) older than S1.5: a driven child in a planet's realm before its ground is armed (a first solve) has no contact;
+  (8) after the realm's first statement a parked child appears only by an arrival, which enters the law awake (checked:
+  a berth's facing is written at boot, at an arrival and at rest), so the fall of a child berthed in the air plays once
+  for each start of its realm (with item 5); (9) the design's §6.4 names a change of the medium as a wake event: no
+  medium exists before step 2, so no code; it joins step 2.
+  Found beside it, older than step 1: the `vd-bins` example `forest_bench` does not build (`Species::DwarfPine`,
+  `Species::Willow`; ⬜ OPEN). ⬜ NOT RUN: HR5's coverage of S1.5's lines, the cluster, flight and render gates (B74).
+  ⬜ S1.6 NEXT (the walker's physics body: legs and the suit, PH5; then the first window session, PH14).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
@@ -14191,7 +14222,8 @@ the laws review: a hull's volume up (R-21 stands; the parent computes it), an ai
 (the movement contract's sentence on the medium stands).
 
 **Interims that stand until their step:** the contact's normal is the radial (uphill costs a walker nothing) until step
-3; a child with no driven entry is not integrated until step 1; a hull collides as the box of its DRAWN size until the
+3; a child with no driven entry is not integrated until step 1 (S1.5: in a realm with ground every parked child is;
+in a realm with no ground a parked child that stated nothing still is not); a hull collides as the box of its DRAWN size until the
 block system states its true outer shape; the walker is a kinematic dot until step 1, and inside a hull until step 6; the
 air's density is zero until step 2; each pair of substances uses Byerlee's 0.85 until the substances reach the shard; no
 bounce until its sources are read; a walker passes through a tree and a rock until step 3.

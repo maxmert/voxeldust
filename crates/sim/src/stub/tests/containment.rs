@@ -2207,6 +2207,8 @@ fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DVec3) {
                 facts: None,
                 facts_at: (Fence::GENESIS, UniverseTick(0)),
                 frozen: false,
+                slow_steps: 0,
+                carried: false,
             },
         );
 }

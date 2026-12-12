@@ -45,9 +45,11 @@ pub struct Placements(pub PlacementLedger);
 pub(crate) fn author_placements(
     config: Res<StubConfig>,
     clock: Res<ClockSample>,
-    regions: Res<RealmRegions>,
+    mut regions: ResMut<RealmRegions>,
     mut placements: ResMut<Placements>,
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
+    // ★ REST BY LAW (S1.5): the standing book reads a child's ground again at the tick it rests.
+    mut standing: ResMut<crate::stub::stand::Standing>,
     // ★ THE ONE LAW (rulings B137 Q1, B143, PH-Q2): this realm's field, its own turn, its level and its ground.
     (field, turn, level, ground): (
         Res<crate::stub::drive::RealmField>,
@@ -56,30 +58,61 @@ pub(crate) fn author_placements(
         Res<crate::stub::stand::GroundSource>,
     ),
 ) {
-    // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2). The order is the
-    // movement ruling's own: take what each child stated it is DOING, add this realm's own ambient,
-    // advance one tick, and write down where each child now is. Authoring from a book computed BEFORE
-    // the pass would publish last tick's positions for ever.
-    let ambient = crate::stub::drive::Ambient {
-        field: field.0.clone(),
-        turn: turn.0,
-        level_m: level.0,
-        now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
-        ..ambient_of(&config)
-    };
-    let ground = ground.0.as_deref();
-    driven.integrator_mut().advance_all_in(
-        clock.universe_tick,
-        crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
-        &ambient,
-        config.tick_dt_s * config.time_multiplier,
-        1.0 / config.tick_dt_s,
-        &|child, state| place_of(&regions, ground, child, state),
+    // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2).
+    step_children(
+        &config,
+        &clock,
+        &mut regions,
+        &mut driven,
+        &mut standing,
+        (&field, &turn, &level, &ground),
     );
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
         let book = regions.author_book_driven(anchor, tick_hz, clock.universe_tick, &driven);
         placements.0.publish(anchor, book);
+    }
+}
+
+/// ★ THE PHYSICS PASS (D-MOVE-2; S1.5): the law steps every awake child this realm moves, and each child that rests at this
+/// tick has its rest place folded into its authored centre and its ground read again there. The placement writer runs it
+/// before any row is written; G-SCALE times it alone (the plan §3.23: the stand and this pass, never the books).
+///
+/// The order is the movement ruling's own: take what each child stated it is DOING, add this realm's own ambient,
+/// advance one tick. Authoring from a book computed BEFORE the pass would publish last tick's positions for ever.
+pub(crate) fn step_children(
+    config: &StubConfig,
+    clock: &ClockSample,
+    regions: &mut RealmRegions,
+    driven: &mut crate::stub::authored::MovingChildren,
+    standing: &mut crate::stub::stand::Standing,
+    (field, turn, level, ground): (
+        &crate::stub::drive::RealmField,
+        &crate::stub::drive::FrameTurn,
+        &crate::stub::drive::RealmLevel,
+        &crate::stub::stand::GroundSource,
+    ),
+) {
+    let ambient = crate::stub::drive::Ambient {
+        field: field.0.clone(),
+        turn: turn.0,
+        level_m: level.0,
+        now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
+        ..ambient_of(config)
+    };
+    let ground = ground.0.as_deref();
+    let rested = driven.integrator_mut().advance_all_in(
+        clock.universe_tick,
+        crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
+        &ambient,
+        config.tick_dt_s * config.time_multiplier,
+        1.0 / config.tick_dt_s,
+        &|child, state| place_of(regions, ground, child, state),
+    );
+    // ★ A CHILD RESTS AT THIS TICK (S1.5; the plan §3.23): its rest place folds into its authored centre BEFORE the books
+    // are authored, so a static row and its motion agree from this tick.
+    for child in rested {
+        crate::stub::stand::rested(standing, ground, regions, driven, child);
     }
 }
 
@@ -119,7 +152,10 @@ fn place_of(
             up,
             mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
         });
-    crate::stub::drive::Place { contact }
+    crate::stub::drive::Place {
+        contact,
+        reach_m: parked.shape.circumscribed_extent(),
+    }
 }
 
 /// The anchors the writer authors for. Deterministic (forest order, then the held set), deduped.

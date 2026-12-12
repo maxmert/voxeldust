@@ -88,6 +88,68 @@ pub const BYERLEE_FRICTION_LOW_STRESS: f64 = 0.85;
 /// How near its floor an occupant counts as touching it, metres: the world's finest ruler, the millimetre.
 pub const CONTACT_SLOP_M: f64 = 1.0e-3;
 
+/// ★ THE REST RULE'S TIME (ruling PH-Q11): a body rests after it passes the rest test for this long, seconds.
+pub const REST_TIME_S: f64 = 1.0;
+
+/// ★ THE REST RULE'S SPEED (ruling PH-Q11, derived): one fine cell (2⁻¹⁰ m) in the rule's time, m/s — 0.9765625 mm/s. A
+/// body that the rule calls resting moves less than one fine cell in the rule's time.
+pub const REST_SPEED_MPS: f64 = 1.0 / 1024.0 / REST_TIME_S;
+
+/// Twice the rest speed on the record's velocity grid, a whole number: 2 × 976 562.5 nm/s.
+const REST_SPEED_TWICE_UNITS: i128 = 1_953_125;
+
+/// ★ SLOW ON THE RECORD (ruling PH-Q11): whether a record's velocity, in its whole units (nm/s), is under the rest speed —
+/// `4·|v|² < 1 953 125²`, exact on the grid.
+///
+/// **Example.** 976 562 nm/s along one axis is slow; 976 563 nm/s is not. On the diagonal, (690 533, 690 533, 0) nm/s is
+/// slow and (690 534, 690 534, 0) nm/s is not.
+#[must_use]
+pub fn slow_on_record(velocity: [i64; 3]) -> bool {
+    // Saturating: three squares of the grid's largest number pass i128, and a body that fast is never slow.
+    let square = velocity
+        .iter()
+        .map(|&c| i128::from(c) * i128::from(c))
+        .fold(0_i128, i128::saturating_add);
+    square.saturating_mul(4) < REST_SPEED_TWICE_UNITS * REST_SPEED_TWICE_UNITS
+}
+
+/// ★ THE SPIN UNDER THE REST SPEED (derived from ruling PH-Q11, not ruled): `|ω| × reach` under [`REST_SPEED_MPS`], so no
+/// point of a body `reach_m` from its centre moves one fine cell in the rule's time.
+///
+/// **Example.** Hull 15's bound reaches 21.1 m, so it rests only under 4.6 × 10⁻⁵ rad/s.
+#[must_use]
+pub fn spin_slow(spin: DVec3, reach_m: f64) -> bool {
+    spin.length() * reach_m < REST_SPEED_MPS
+}
+
+/// ★ COULOMB'S HOLD (the design §6.4, rest item 2): whether the contact holds a body against the acceleration `accel`
+/// (everything but the contact: the field, the turning terms, the drag, its own push). The floor must press the body
+/// (`−a·up > 0`), and the sideways part of `a` must be at most `μ` times that press.
+///
+/// **Example.** A hull on the home planet's floor at 45° feels 9.9 m/s² into the floor and no sideways part on the level:
+/// held. A push of 9 m/s² along the ground is more than 0.85 × 9.9 = 8.4 m/s²: not held, it slides.
+#[must_use]
+pub fn held_by(contact: &Contact, accel: DVec3) -> bool {
+    let press = -accel.dot(contact.up);
+    let sideways = (accel + contact.up * press).length();
+    (press > 0.0) & (sideways <= contact.mu * press)
+}
+
+/// ★ THE STEPS A BODY PASSES THE REST TEST IN A ROW TO REST (ruling PH-Q11): `⌈REST_TIME_S / dt⌉`, with `dt_s` the step's
+/// length. Example: 50 at the game's 0.02 s.
+#[must_use]
+pub fn rest_steps(dt_s: f64) -> u32 {
+    (REST_TIME_S / dt_s).ceil() as u32
+}
+
+/// ★ ONE STEP OF THE REST CLOCK (ruling PH-Q11): the count of passing steps in a row after this step, and whether the body
+/// rests now. A step that fails sets the count to nought; the body rests at the end of its `need`-th passing step.
+#[must_use]
+pub fn rest_clock(count: u32, passes: bool, need: u32) -> (u32, bool) {
+    let count = if passes { count.saturating_add(1) } else { 0 };
+    (count, count >= need)
+}
+
 /// ★ THE ONE CONTACT: the radius from the frame's centre the occupant's own origin may not go under (its ground's highest
 /// point under its footprint plus how far it reaches below its origin along `up`), the outward normal there (the radial:
 /// the sphere stands as the level, Q5), and the friction coefficient.
@@ -541,6 +603,59 @@ mod tests {
         // A frame with no turn has no terms; a point at the centre has no centrifugal.
         assert_eq!(turning_terms(DVec3::ZERO, r, DVec3::X), DVec3::ZERO);
         assert_eq!(turning_terms(turn, DVec3::ZERO, DVec3::ZERO), DVec3::ZERO);
+    }
+
+    /// ★ G-REST item 4 (S1.5; the plan §3.23): the rest test's two numbers, exact on the record's grid, and the clock.
+    #[test]
+    fn g_rest_the_rest_rules_two_numbers_are_exact_on_the_record() {
+        // The constant is the rule's speed on the velocity grid, doubled: 2 × (1/1024 m/s) × 10⁹ nm per m.
+        assert_eq!(
+            REST_SPEED_TWICE_UNITS as f64,
+            2.0 * REST_SPEED_MPS * RECORD_VELOCITY_UNITS_PER_MPS
+        );
+        assert!(slow_on_record([976_562, 0, 0]));
+        assert!(!slow_on_record([976_563, 0, 0]));
+        assert!(slow_on_record([0, 0, -976_562]));
+        assert!(!slow_on_record([0, -976_563, 0]));
+        assert!(slow_on_record([690_533, 690_533, 0]));
+        assert!(!slow_on_record([690_534, 690_534, 0]));
+        assert!(slow_on_record([0, 0, 0]));
+        // No overflow at the grid's ends.
+        assert!(!slow_on_record([i64::MIN, i64::MAX, i64::MIN]));
+        // N passing steps in a row rest at the N-th; N − 1 do not; a failing step sets the count to nought.
+        assert_eq!(rest_steps(0.02), 50);
+        assert_eq!(rest_steps(0.05), 20);
+        assert_eq!(rest_steps(0.01), 100);
+        let need = rest_steps(0.02);
+        let mut count = 0;
+        for step in 1..need {
+            let (c, rests) = rest_clock(count, true, need);
+            assert!(!rests, "step {step} rests too early");
+            count = c;
+        }
+        assert_eq!(count, need - 1);
+        assert_eq!(rest_clock(count, true, need), (need, true));
+        assert_eq!(rest_clock(count, false, need), (0, false));
+        assert_eq!(rest_clock(u32::MAX, true, need), (u32::MAX, true));
+        // The spin: hull 15's reach of 21.1 m rests under 4.6 × 10⁻⁵ rad/s.
+        let reach = DVec3::new(6.0, 3.0, 20.0).length();
+        assert!(spin_slow(DVec3::new(0.0, 4.6e-5, 0.0), reach));
+        assert!(!spin_slow(DVec3::new(0.0, 4.7e-5, 0.0), reach));
+    }
+
+    /// ★ COULOMB'S HOLD (S1.5): the floor holds what presses it within `μ` of its press, and nothing that lifts the body.
+    #[test]
+    fn coulombs_hold_holds_a_pressed_body_within_its_friction() {
+        let floor = Contact {
+            floor_m: 1.0,
+            up: DVec3::Y,
+            mu: BYERLEE_FRICTION_LOW_STRESS,
+        };
+        assert!(held_by(&floor, DVec3::new(0.0, -9.9, 0.0)));
+        assert!(held_by(&floor, DVec3::new(8.4, -9.9, 0.0)));
+        assert!(!held_by(&floor, DVec3::new(9.0, -9.9, 0.0)));
+        assert!(!held_by(&floor, DVec3::new(0.0, 0.0, 0.0)));
+        assert!(!held_by(&floor, DVec3::new(0.0, 1.0, 0.0)));
     }
 
     #[test]

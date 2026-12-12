@@ -175,40 +175,53 @@ impl MovingChildren {
         self.book.state_of(child)
     }
 
-    /// ★ DOES THIS CHILD MOVE? A child moves the moment it is held, not only when its push is not nought: a hull that
-    /// coasts still changes place every tick.
+    /// ★ DOES THIS CHILD MOVE? A child moves the moment it is held awake, not only when its push is not nought: a hull
+    /// that coasts still changes place every tick. ★ A child at rest does not move (S1.5).
     #[must_use]
     pub fn moves(&self, child: RealmId) -> bool {
         self.book.moves(child)
     }
 
-    /// Whether this realm moves no child at all.
+    /// ★ IS THIS CHILD AT REST (S1.5; rulings PH-Q3, PH-Q11)? No pass steps it until an event wakes it.
+    #[must_use]
+    pub fn rests(&self, child: RealmId) -> bool {
+        self.book.rests(child)
+    }
+
+    /// Whether this realm moves no child at all (every child it holds is at rest, or it holds none).
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.book.0.is_empty()
     }
 
-    /// The children this realm moves, in order.
+    /// The children this realm moves (the awake), in order. A child at rest is not among them (S1.5).
     pub fn children(&self) -> impl Iterator<Item = RealmId> + '_ {
         self.book.0.keys().copied()
     }
 
-    /// Each child this realm moves with the motion it authored for it, in order.
+    /// ★ EVERY CHILD THIS REALM HOLDS A MOTION FOR (S1.5): the awake and the children at rest, in order — the subjects whose
+    /// per-child state a realm keeps while they rest.
+    pub fn held(&self) -> impl Iterator<Item = RealmId> + '_ {
+        self.book.0.keys().copied().chain(self.book.at_rest())
+    }
+
+    /// Each child this realm moves (the awake) with the motion it authored for it, in order.
     pub fn iter(&self) -> impl Iterator<Item = (RealmId, AuthoredMotion)> + '_ {
         self.book.0.iter().map(|(child, held)| (*child, held.state))
     }
 
     /// ★ A HAND-OVER HOLDS THE CHILD (the ruler switch, slice 2): its drive is no longer applied, so the motion the
-    /// flush shipped stays the truth — the child coasts until the release removes it or an abort frees it.
+    /// flush shipped stays the truth — the child coasts until the release removes it or an abort frees it. A child at
+    /// rest is held where it rests.
     pub fn hold(&mut self, child: RealmId) {
-        if let Some(held) = self.book.0.get_mut(&child) {
+        if let Some(held) = self.book.held_mut(child) {
             held.frozen = true;
         }
     }
 
     /// An aborted hand-over frees the child: it is this realm's to drive again.
     pub fn free(&mut self, child: RealmId) {
-        if let Some(held) = self.book.0.get_mut(&child) {
+        if let Some(held) = self.book.held_mut(child) {
             held.frozen = false;
         }
     }
@@ -216,12 +229,14 @@ impl MovingChildren {
     /// Whether a hand-over holds `child` (its drive withheld).
     #[must_use]
     pub fn is_held(&self, child: RealmId) -> bool {
-        self.book.0.get(&child).is_some_and(|held| held.frozen)
+        self.book.0.get(&child).is_some_and(|held| held.frozen) | self.book.2.is_frozen(child)
     }
 
     /// ★ A CROSSING'S DESTINATION ADOPTS A CHILD at the motion it placed in this realm's frame, at `tick`: no push, no
     /// facts yet (the child restates what it IS to its new parent, slice 3).
+    /// A crossing's arrival enters awake (S1.5): the destination finds its supports again; rest is never carried.
     pub fn adopt(&mut self, child: RealmId, motion: AuthoredMotion, tick: UniverseTick) {
+        let _ = self.book.2.take(child);
         self.book.0.insert(
             child,
             DrivenChild {
@@ -231,13 +246,18 @@ impl MovingChildren {
                 facts: None,
                 facts_at: (Fence::GENESIS, tick),
                 frozen: false,
+                slow_steps: 0,
+                carried: false,
             },
         );
     }
 
-    /// A crossing's source releases a child at the demote: it leaves the book. Whether this realm moved it.
+    /// A crossing's source releases a child at the demote: it leaves the book, awake or at rest. Whether this realm held
+    /// it.
     pub fn release(&mut self, child: RealmId) -> bool {
-        self.book.0.remove(&child).is_some()
+        let awake = self.book.0.remove(&child).is_some();
+        let at_rest = self.book.2.take(child).is_some();
+        awake | at_rest
     }
 
     /// ★ THE PHYSICS PASS'S BOOK (the integrator alone: what each child states it does and is, and the step). The law's
@@ -256,9 +276,36 @@ impl MovingChildren {
     /// ★ THE STAND STANDS A CHILD at `place` in this realm's frame, on the grid (ruling B81 Q6; S1.5 replaces the stand
     /// by rest by law). The law's fence refuses this name in the crossing and containment code.
     pub(crate) fn stand_at(&mut self, child: RealmId, place: LatticePos) {
-        if let Some(held) = self.book.0.get_mut(&child) {
+        if let Some(held) = self.book.held_mut(child) {
             held.state = held.state.at_place(place);
         }
+    }
+
+    /// ★ THE STAND ENTERS A PARKED CHILD INTO THE LAW (S1.5; ruling PH-Q3): awake at `stood` in its parked attitude, once
+    /// its realm can answer its support. The law's fence refuses this name in the crossing and containment code.
+    pub(crate) fn enter_law(
+        &mut self,
+        child: RealmId,
+        parked: DQuat,
+        (stood, tier): (LatticePos, Tier),
+    ) {
+        self.book.enter(child, (parked, stood, tier));
+    }
+
+    /// ★ ITS GROUND CARRIES IT (S1.5; ruling B81 Q6): a child at rest whose ground changed leaves the rest set at this tick.
+    pub(crate) fn carry_on_ground(&mut self, child: RealmId) {
+        self.book.carry(child);
+    }
+
+    /// ★ THE RAMP LANDS (S1.5): the law holds it on its floor from now.
+    pub(crate) fn land_on_floor(&mut self, child: RealmId) {
+        self.book.land(child);
+    }
+
+    /// Whether its ground carries `child` over the ramp (S1.5).
+    #[must_use]
+    pub fn carried(&self, child: RealmId) -> bool {
+        self.book.carried(child)
     }
 }
 

@@ -481,6 +481,21 @@ impl RealmRegions {
         self.adopt_child(region);
     }
 
+    /// ★ A CHILD RESTS (S1.5; rulings PH-Q3, PH-Q11): its rest place and its rest facing fold into the centre and the
+    /// attitude this realm authors for it, its lift goes to nought, and it is adopted again at that centre — so the
+    /// containment, the lookups and a static row all read the one place its motion rests at. Example: a hull that fell
+    /// 200 m onto the spaceport's valley rests; from this tick its authored centre is its rest place, not its berth.
+    pub(crate) fn rest_at(&mut self, child: RealmId, place: LatticePos, facing: DQuat) {
+        self.lifts.remove(&child);
+        self.facings.insert(child, facing);
+        let Some(&ix) = self.ix_of.get(&child) else {
+            return;
+        };
+        let mut region = self.regions[ix];
+        region.center = vd_core::geometry::ParentCentre::authored(place);
+        self.adopt_child(region);
+    }
+
     /// ★ THE CHILDREN THIS REALM PARKED (its berths, read at boot, and the children it adopted since): every child it
     /// holds a parked attitude for that is still its own direct child.
     pub(crate) fn parked_children(&self) -> Vec<RealmId> {

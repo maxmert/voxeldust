@@ -100,24 +100,38 @@ struct Ramp {
     start_s: f64,
 }
 
-/// ★ THE REALM'S STANDING BOOK: which parked children stand on its ground, the patches each one's footprint reads (the
-/// lookup a changed patch is answered by), and the children following their ground now.
+/// ★ THE REALM'S STANDING BOOK: which children it moves over its ground and reads the ground under (S1.5: every parked
+/// child it entered into the law, falling or at rest), the patches each one's footprint reads (the lookup a changed patch
+/// is answered by: its support events), and the children its ground carries now.
 #[derive(Resource, Debug, Default)]
 pub struct Standing {
     seeded: bool,
     on_patch: BTreeMap<u64, BTreeSet<RealmId>>,
     patches_of: BTreeMap<RealmId, Vec<u64>>,
-    standing: BTreeSet<RealmId>,
     ramps: BTreeMap<RealmId, Ramp>,
     /// Whether the patches the book reads changed since the realm last stated them to its ground ([`Ground::keep`]).
     kept_changed: bool,
+    /// ★ G-SCALE (S1.5): the children the ramp moved in its last pass.
+    carried_last: u64,
 }
 
 impl Standing {
-    /// Whether this realm stands `child` on its ground.
+    /// ★ G-SCALE (S1.5): the children the realm's ground carried in the stand's last pass.
+    #[must_use]
+    pub fn carried_last(&self) -> u64 {
+        self.carried_last
+    }
+
+    /// Whether this realm reads its ground under `child` (it stands on it, falls toward it, or waits for it).
     #[must_use]
     pub fn stands(&self, child: RealmId) -> bool {
-        self.standing.contains(&child)
+        self.patches_of.contains_key(&child)
+    }
+
+    /// Whether the realm's ground carries `child` over the ramp now.
+    #[must_use]
+    pub fn ramps(&self, child: RealmId) -> bool {
+        self.ramps.contains_key(&child)
     }
 
     /// The children over any of `patches`, each once.
@@ -132,14 +146,39 @@ impl Standing {
             .collect()
     }
 
-    /// The child leaves the book: it is gone, or it flies.
+    /// The child leaves the book: it is gone from the realm.
     fn forget(&mut self, child: RealmId) {
-        self.standing.remove(&child);
         self.ramps.remove(&child);
+        self.unlink(child);
+    }
+
+    /// The child's patches leave the lookup.
+    fn unlink(&mut self, child: RealmId) {
         for p in self.patches_of.remove(&child).unwrap_or_default() {
             self.on_patch.entry(p).or_default().remove(&child);
             self.kept_changed = true;
         }
+    }
+
+    /// ★ THE PATCHES UNDER A CHILD, READ AT ITS PLACE `at` (its footprint's directions; S1.5: again at its rest place): the
+    /// lookup a changed patch is answered by, and the ground the realm keeps.
+    fn link(&mut self, ground: &dyn Ground, child: RealmId, at: DVec3, parked: &Parked) {
+        let (half, axes) = box_of(parked.shape, parked.facing);
+        let patches: Vec<u64> = footprint(at, half, axes)
+            .iter()
+            .flat_map(|d| ground.patches(*d))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if self.patches_of.get(&child) == Some(&patches) {
+            return;
+        }
+        self.unlink(child);
+        for p in &patches {
+            self.on_patch.entry(*p).or_default().insert(child);
+        }
+        self.patches_of.insert(child, patches);
+        self.kept_changed = true;
     }
 
     /// ★ THE KEPT GROUND: when the patches the book reads changed, the patches no child reads any more leave it, and the
@@ -154,7 +193,17 @@ impl Standing {
         ground.keep(&kept);
     }
 
-    /// ★ ONE CHILD AGAINST ITS GROUND: stood on it at once on the `first` statement, else followed over the ramp.
+    /// ★ ONE CHILD AGAINST ITS GROUND (S1.5: rest by law; rulings PH-Q3, B81 Q6): on the realm's `first` statement, or when
+    /// a patch under it changed.
+    ///
+    /// - An AWAKE child (a pilot's hull, a body that falls or settles) meets its ground by the law's contact, read live
+    ///   at each step: the stand only reads its patches on the first statement.
+    /// - A child AT REST whose floor moved by more than the contact's slop leaves the rest set at this tick, and the ramp
+    ///   carries it to its new floor; a child the ramp carries follows the newest ground.
+    /// - A child not yet in the law (its realm could not answer its support before): over ground that is not held it
+    ///   waits; in its ground or within the clearance over it, it stands — at once on the first statement, else over the
+    ///   ramp — and enters the law awake; ★ HIGHER, NOTHING SUPPORTS IT: it enters the law awake at its berth and falls
+    ///   (PH-Q3; today's "parked high, it hovers" is deleted).
     fn settle(
         &mut self,
         ground: &dyn Ground,
@@ -168,70 +217,85 @@ impl Standing {
             self.forget(child);
             return;
         };
-        if flies(regions, driven, child) {
-            self.forget(child);
-            return;
-        }
         let at = parked.centre + parked.lift;
         let up = at.normalize_or_zero();
         if up == DVec3::ZERO {
             return; // a child at the realm's very centre stands on no ground
         }
-        let (half, axes) = box_of(parked.shape, parked.facing);
-        let dirs = footprint(at, half, axes);
         if first {
-            let patches: Vec<u64> = dirs
-                .iter()
-                .flat_map(|d| ground.patches(*d))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            for p in &patches {
-                self.on_patch.entry(*p).or_default().insert(child);
-            }
-            self.patches_of.insert(child, patches);
-            self.kept_changed = true;
+            self.link(ground, child, at, &parked);
+        }
+        let held = driven.motion_of(child).is_some();
+        let law_moves = driven.moves(child) & !driven.carried(child);
+        // ★ STILL AT ITS BERTH ON THE FIRST STATEMENT: a child whose facts or drive opened its entry before its ground was
+        // here, and that has not moved since, stands as a parked child does (the old ground's berth may lie under the new).
+        let still = first
+            & law_moves
+            & driven.motion_of(child).is_some_and(|m| {
+                (m.vel_mps() == DVec3::ZERO)
+                    & (m.place() == m.at_place(regions.stood_place(child).0).place())
+            });
+        if law_moves & !still {
+            return; // the law moves it, and meets its ground by the contact
         }
         let Some((need, _)) = floor_of(ground, at, parked.shape, parked.facing) else {
             return; // some of its ground is not held: it waits for the change that brings it
         };
-        let highest = need - support(half, axes, up) - STAND_CLEARANCE_M;
-        if !(self.standing.contains(&child) | (at.length() <= need + STAND_CLEARANCE_M)) {
-            return; // it hovers over its ground: parked high, never moved
-        }
-        self.standing.insert(child);
         let to = up * need - parked.centre;
+        if driven.rests(child) {
+            if (at.length() - need).abs() <= vd_core::law::CONTACT_SLOP_M {
+                return; // its floor did not move: it rests on
+            }
+            // ★ ITS SUPPORT CHANGED (S1.5): it leaves the rest set at this tick; its ground carries it (B81 Q6).
+            driven.carry_on_ground(child);
+        }
+        if held & !still {
+            self.ramp(child, parked.lift, to, now_s);
+            return;
+        }
+        if at.length() > need + STAND_CLEARANCE_M {
+            // ★ NOTHING SUPPORTS IT (PH-Q3): it enters the law at its berth and falls (a child already in it falls on).
+            tracing::info!(
+                ?child,
+                radius_m = at.length(),
+                floor_m = need,
+                "a parked child over its ground enters the law and falls (PH-Q3)"
+            );
+            driven.enter_law(child, parked.facing, regions.stood_place(child));
+            return;
+        }
         tracing::info!(
             ?child,
             from_radius_m = at.length(),
             to_radius_m = need,
-            ground_m = highest,
             first,
             "a parked child stands on its realm's ground (ruling B81 Q6)"
         );
         if first {
             put(regions, driven, child, to);
             land(regions, driven, child);
+            driven.enter_law(child, parked.facing, regions.stood_place(child));
         } else {
-            self.ramps.insert(
-                child,
-                Ramp {
-                    from: parked.lift,
-                    to,
-                    start_s: now_s,
-                },
-            );
+            self.ramp(child, parked.lift, to, now_s);
         }
     }
 
-    /// The ramps one tick on; a child that flew mid-ramp leaves the book.
-    fn step(&mut self, regions: &mut RealmRegions, driven: &mut MovingChildren, now_s: f64) {
-        let (mut done, mut flown) = (Vec::new(), Vec::new());
+    /// The ground carries `child` from the lift `from` to the lift `to`, from `now_s`.
+    fn ramp(&mut self, child: RealmId, from: DVec3, to: DVec3, start_s: f64) {
+        self.ramps.insert(child, Ramp { from, to, start_s });
+    }
+
+    /// ★ THE RAMPS ONE TICK ON (B81 Q6): each child its ground carries follows it; at the ramp's end it lands, and the law
+    /// holds it on its floor (a child not yet in the law enters it there). A child that a push woke in the ramp flies:
+    /// its ramp ends. The count of the children the ramp moved.
+    fn step(&mut self, regions: &mut RealmRegions, driven: &mut MovingChildren, now_s: f64) -> u64 {
+        let (mut done, mut flown, mut moved) = (Vec::new(), Vec::new(), 0_u64);
         for (&child, ramp) in &self.ramps {
-            if flies(regions, driven, child) {
+            if driven.moves(child) & !driven.carried(child) {
                 flown.push(child);
                 continue;
             }
+            moved += 1;
             let t = ((now_s - ramp.start_s) / STAND_RAMP_S).clamp(0.0, 1.0);
             put(regions, driven, child, ramp.from.lerp(ramp.to, t));
             if t >= 1.0 {
@@ -241,30 +305,48 @@ impl Standing {
         for child in done {
             self.ramps.remove(&child);
             land(regions, driven, child);
+            let entered = driven.motion_of(child).is_some();
+            if entered {
+                driven.land_on_floor(child);
+            } else {
+                driven.enter_law(child, regions.facing_of(child), regions.stood_place(child));
+            }
         }
         for child in flown {
-            self.forget(child);
+            self.ramps.remove(&child);
         }
+        moved
     }
 }
 
-/// Whether `child` flies: its authored motion has left the place it was stood on ([`RealmRegions::stood_place`], on the
-/// record's grid as the stand wrote it), or moves.
-fn flies(regions: &RealmRegions, driven: &MovingChildren, child: RealmId) -> bool {
-    let (stood, _) = regions.stood_place(child);
-    driven
-        .motion_of(child)
-        .is_some_and(|s| (s.place() != s.at_place(stood).place()) | (s.vel_mps() != DVec3::ZERO))
+/// ★ A CHILD RESTS (S1.5; the plan §3.23), at the tick the law rests it: its rest place and facing fold into the centre this
+/// realm authors for it ([`RealmRegions::rest_at`]), and the standing book reads its patches again at its rest place, so
+/// a change of its support wakes it and the realm keeps the ground it rests on. A realm with no ground has no book to read.
+pub(crate) fn rested(
+    standing: &mut Standing,
+    ground: Option<&dyn Ground>,
+    regions: &mut RealmRegions,
+    driven: &MovingChildren,
+    child: RealmId,
+) {
+    let Some(motion) = driven.motion_of(child) else {
+        return;
+    };
+    regions.rest_at(child, motion.place(), motion.orient());
+    let (Some(ground), Some(parked)) = (ground, regions.parked_at(child)) else {
+        return;
+    };
+    standing.link(ground, child, parked.centre + parked.lift, &parked);
 }
 
-/// The child stood at `lift`: the realm's lift, and its authored motion at rest with it, at its stood place.
+/// The child stood at `lift`: the realm's lift, and its authored motion with it, at its stood place.
 fn put(regions: &mut RealmRegions, driven: &mut MovingChildren, child: RealmId, lift: DVec3) {
     regions.set_lift(child, lift);
     driven.stand_at(child, regions.stood_place(child).0);
 }
 
 /// The stand lands: the lift folds into the child's authored centre ([`RealmRegions::fold_lift`]), and its authored
-/// motion at rest stands at that centre (its stood place, read AFTER the fold, with no lift left).
+/// motion stands at that centre (its stood place, read AFTER the fold, with no lift left).
 fn land(regions: &mut RealmRegions, driven: &mut MovingChildren, child: RealmId) {
     regions.fold_lift(child);
     driven.stand_at(child, regions.stood_place(child).0);
@@ -348,6 +430,6 @@ pub(crate) fn stand_on_ground(
     for child in due {
         standing.settle(ground, &mut regions, &mut driven, child, now_s, first);
     }
-    standing.step(&mut regions, &mut driven, now_s);
+    standing.carried_last = standing.step(&mut regions, &mut driven, now_s);
     standing.keep(ground);
 }

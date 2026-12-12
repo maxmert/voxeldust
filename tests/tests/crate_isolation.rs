@@ -280,6 +280,14 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "integrator_mut",
     "integrator_book",
     "stand_at",
+    // added with S1.5 (rest by law), before its run: the narrow book's doors for the stand, the integrator's rest book
+    // and its entry door, and the physics pass itself
+    "enter_law",
+    "carry_on_ground",
+    "land_on_floor",
+    "RestBook",
+    "held_mut",
+    "step_children",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).

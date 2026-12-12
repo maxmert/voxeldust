@@ -45,6 +45,8 @@ fn driven_at_rest() -> DrivenChild {
         facts: None,
         facts_at: (Fence::GENESIS, UniverseTick(0)),
         frozen: false,
+        slow_steps: 0,
+        carried: false,
     }
 }
 
