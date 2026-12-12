@@ -158,6 +158,8 @@ pub(crate) fn on_gateway_msg(
                 Dot {
                     last_stick: None,
                     walk_stick: None,
+                    // ★ THE LOGIN RECORDS (S1.6, B145): the body and the suit this shard gives a new occupant.
+                    walker: crate::stub::walker::Walker::login(ctx.config),
                     entity,
                     account,
                     session_fence: fence,
@@ -402,6 +404,8 @@ fn adopt_input_slot(
     let dot = dots.0.entry(session).or_insert_with(|| Dot {
         last_stick: None,
         walk_stick: None,
+        // The records cross with the occupant at S1.9; until then the destination gives its own login records.
+        walker: crate::stub::walker::Walker::login(config),
         entity: subject_entity, // 1c.8 ADOPT: the transferred subject id, not a fresh mint
         account,
         session_fence: fence,

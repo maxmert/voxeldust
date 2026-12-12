@@ -113,6 +113,8 @@ pub struct Standing {
     kept_changed: bool,
     /// ★ G-SCALE (S1.5): the children the ramp moved in its last pass.
     carried_last: u64,
+    /// ★ THE GROUND UNDER THE REALM'S WALKERS (S1.6): the patches each walker's footprint read at its last step.
+    walkers: BTreeMap<vd_core::EntityId, Vec<u64>>,
 }
 
 impl Standing {
@@ -163,13 +165,7 @@ impl Standing {
     /// ★ THE PATCHES UNDER A CHILD, READ AT ITS PLACE `at` (its footprint's directions; S1.5: again at its rest place): the
     /// lookup a changed patch is answered by, and the ground the realm keeps.
     fn link(&mut self, ground: &dyn Ground, child: RealmId, at: DVec3, parked: &Parked) {
-        let (half, axes) = box_of(parked.shape, parked.facing);
-        let patches: Vec<u64> = footprint(at, half, axes)
-            .iter()
-            .flat_map(|d| ground.patches(*d))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let patches = patches_under(ground, at, parked.shape, parked.facing);
         if self.patches_of.get(&child) == Some(&patches) {
             return;
         }
@@ -189,8 +185,24 @@ impl Standing {
         }
         self.kept_changed = false;
         self.on_patch.retain(|_, children| !children.is_empty());
-        let kept: Vec<u64> = self.on_patch.keys().copied().collect();
+        let kept: Vec<u64> = self
+            .on_patch
+            .keys()
+            .chain(self.walkers.values().flatten())
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         ground.keep(&kept);
+    }
+
+    /// ★ THE GROUND UNDER THE REALM'S WALKERS (S1.6): the patches every walker the realm stepped this tick reads (the
+    /// set as a whole, the last call's replaced). The realm keeps them with its children's at the next stand.
+    pub(crate) fn keep_walkers(&mut self, walkers: BTreeMap<vd_core::EntityId, Vec<u64>>) {
+        if self.walkers != walkers {
+            self.walkers = walkers;
+            self.kept_changed = true;
+        }
     }
 
     /// ★ ONE CHILD AGAINST ITS GROUND (S1.5: rest by law; rulings PH-Q3, B81 Q6): on the realm's `first` statement, or when
@@ -362,6 +374,19 @@ pub(crate) fn floor_of(
     shape: Boundary,
     facing: DQuat,
 ) -> Option<(f64, DVec3)> {
+    floor_under(ground, at, shape, facing).map(|(floor, up)| (floor + STAND_CLEARANCE_M, up))
+}
+
+/// ★ THE FLOOR UNDER A BODY WITH NO CLEARANCE (the physics track's S1.6): the highest ground under its footprint and how
+/// far it reaches below its centre along the radial "up" — [`floor_of`] without the belly's clearance. A walker stands on
+/// it: its feet on the ground, its eye its body's reach over them. `None` where some of its ground is not held, or at the
+/// realm's very centre.
+pub(crate) fn floor_under(
+    ground: &dyn Ground,
+    at: DVec3,
+    shape: Boundary,
+    facing: DQuat,
+) -> Option<(f64, DVec3)> {
     let up = at.normalize_or_zero();
     if up == DVec3::ZERO {
         return None;
@@ -371,7 +396,24 @@ pub(crate) fn floor_of(
         .iter()
         .map(|d| ground.radius_m(*d))
         .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)))?;
-    Some((highest + support(half, axes, up) + STAND_CLEARANCE_M, up))
+    Some((highest + support(half, axes, up), up))
+}
+
+/// ★ THE PATCHES UNDER A BODY (the physics track's S1.6): the units of ground its footprint reads at `at`, each once — the
+/// ground the realm keeps under a walker.
+pub(crate) fn patches_under(
+    ground: &dyn Ground,
+    at: DVec3,
+    shape: Boundary,
+    facing: DQuat,
+) -> Vec<u64> {
+    let (half, axes) = box_of(shape, facing);
+    footprint(at, half, axes)
+        .iter()
+        .flat_map(|d| ground.patches(*d))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// A bound as a box in this realm's frame: its half extents and its three axes (a shell its enclosing cube).

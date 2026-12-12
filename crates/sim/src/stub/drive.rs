@@ -65,6 +65,17 @@ pub fn drive_from_stick(
     )
 }
 
+/// ★ A PUSH ON THE DRIVE'S GRID (the physics track's S1.6): the push a walker's legs or suit make, in the realm's own axes,
+/// as the integers a driven child's push travels in — so the one step reads a walker's push exactly as it reads a hull's.
+#[must_use]
+pub(crate) fn push_units(push: glam::DVec3) -> [i64; 3] {
+    [
+        on_grid(push.x, DRIVE_UNITS_PER_MPS2),
+        on_grid(push.y, DRIVE_UNITS_PER_MPS2),
+        on_grid(push.z, DRIVE_UNITS_PER_MPS2),
+    ]
+}
+
 /// A stick vector, never longer than one, with its direction kept. Monomorphic: the branch is here
 /// (HR5), and both arms are named by tests.
 fn clamp_to_unit(v: glam::DVec3) -> glam::DVec3 {

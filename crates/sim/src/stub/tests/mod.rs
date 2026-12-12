@@ -49,6 +49,8 @@ mod rest;
 mod stand;
 /// The whole D-7 transient/debris batched-crossing machinery: status tiers, re-advance of held items, emit/adopt/release/promote/complete, discard/abandon poisoning, re-drive and re-solicit, and the inbound dispatch arms.
 mod transients;
+/// ★ THE WALKER'S BODY UNDER THE LAW (S1.6): G-LEGS, G-SUIT, the cases of the suit's rule and G-IDENTICAL.
+mod walker;
 /// The Q2 window-relay lane and THE WINDOW LANE Slice A (banner 15096): sealed batches held verbatim with fail-closed admission, forwarded send-on-change and TTL-pruned, byte-identical across two hops, egress and union over-draw measured, the structural proof that production never opens a seal; the ship half (a shard sealing its own self-authored statements up to its resolved parent on resolve/change/cadence) and the read-only accessors; what a realm states about itself on a window (SL3 self-look) and the membership verdict's anti-flicker grace hold; then one frame per tick per open window, the pre-inverted hop row, self-look and point-of-light marker bodies, the send-on-change beat, the derived TTL, the Child-scope guards, the Q1 one-level fence and the membership verdict fold.
 mod window_lane;
 
@@ -76,7 +78,6 @@ use bevy_ecs::prelude::{Schedule, World};
 use glam::I64Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::entity_kind::{DurabilityClass, EntityKind};
-use vd_core::flight::{self};
 use vd_core::frame::{FrameError, FramePlacement, transfer_frame};
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::kinematics::secs_since_epoch;
@@ -139,6 +140,8 @@ fn config() -> StubConfig {
         held_realms: StubConfig::single_realm(RealmId::System(7)),
         frame: FrameRef::SystemSpace { system_seed: 7 },
         move_speed_mps: 2.0,
+        // ★ THE RIG'S SUIT (the physics track's S1.6): it reaches the rig's speed in one tick.
+        login_suit: StubConfig::rig_suit(2.0, 0.05),
         tick_dt_s: 0.05,
         time_multiplier: 1.0,
         orchestrator: ORCH,
@@ -601,6 +604,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
     Dot {
         last_stick: None,
         walk_stick: None,
+        walker: crate::stub::walker::Walker::login(&config()),
         entity,
         account: AccountId(1),
         session_fence: Fence(1),
@@ -968,6 +972,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
         Dot {
             last_stick: None,
             walk_stick: None,
+            walker: crate::stub::walker::Walker::login(&config()),
             entity,
             account: AccountId(1),
             session_fence: Fence(1),
@@ -1444,6 +1449,7 @@ fn insert_owned_dot_framed(
         Dot {
             last_stick: None,
             walk_stick: None,
+            walker: crate::stub::walker::Walker::login(&config()),
             entity,
             account: AccountId(1),
             session_fence: Fence(1),

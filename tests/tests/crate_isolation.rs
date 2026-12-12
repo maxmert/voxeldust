@@ -288,6 +288,9 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "RestBook",
     "held_mut",
     "step_children",
+    // added with S1.6 (the walker's body under the law), before its run: the walker's step and its pass
+    "step_walkers",
+    "walker_step",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
@@ -326,6 +329,7 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "use vd_core::law::split_step;\n",
         "    let k = law::drag_over(v, k, h);\n",
         "book.integrator_mut().advance_all_in(now, 5, &air, dt, &place);\n",
+        "    let moved = walker_step(dot, stick, &realm);\n",
     ] {
         assert_eq!(
             law_offending_lines(planted),

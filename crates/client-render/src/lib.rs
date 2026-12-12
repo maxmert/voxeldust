@@ -1925,7 +1925,10 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             last_movement: MovementKeys::default(),
             throttle_tier: input_map::THROTTLE_TIERS,
             throttle_now: 0.0,
-            throttle_mode: input_map::ThrottleMode::default(),
+            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, NOT RULED): the walker's legs and
+            // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
+            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`X`) before pushing a hull.
+            throttle_mode: input_map::ThrottleMode::Warp,
             last_origin: None,
             // A player starts in the chair; the mode key steps them out. See `CameraMode`.
             mode: CameraMode::FirstPerson,
@@ -2478,9 +2481,12 @@ fn input_system(
     // flies on a stick and `Q` lowers it. They ride the wire as two action bits; the shard binds the
     // bits (see `vd_core::controls`). A release is sent after a press so a key that went down and up
     // inside one frame ends CLEAR — a bit left set would hold the nose up until the next press.
+    // ★ `Shift` is the stick's boost (the physics track's S1.6): the legs run, a firing suit boosts; the same press and
+    // release edges, so a key that went down and up inside one frame ends clear.
     for (key, index) in [
         (KeyCode::KeyQ, vd_core::controls::PILOT_PITCH_DOWN_INDEX),
         (KeyCode::KeyE, vd_core::controls::PILOT_PITCH_UP_INDEX),
+        (KeyCode::ShiftLeft, vd_core::controls::BOOST_INDEX),
     ] {
         for pressed in [true, false] {
             let edge = if pressed {
@@ -3854,7 +3860,10 @@ fn run_capture(handles: RenderHandles) -> AppExit {
             last_movement: MovementKeys::default(),
             throttle_tier: input_map::THROTTLE_TIERS,
             throttle_now: 0.0,
-            throttle_mode: input_map::ThrottleMode::default(),
+            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, NOT RULED): the walker's legs and
+            // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
+            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`X`) before pushing a hull.
+            throttle_mode: input_map::ThrottleMode::Warp,
             last_origin: None,
             // A player starts in the chair; the mode key steps them out. See `CameraMode`.
             mode: CameraMode::FirstPerson,

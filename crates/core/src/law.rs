@@ -271,6 +271,45 @@ pub fn legs_push(
     )
 }
 
+/// ★ THE SUIT'S PUSH: ITS SOFTWARE HOLDS THE PULL FIRST (the physics track's S1.6, the step 1 plan's §3.24, decision 2;
+/// NOT RULED). [`push_toward`] scales the whole want, the hold included: a suit far from its target spends its rating in
+/// the stick's direction and sinks under its realm's field while it ramps. This suit first holds what else accelerates it
+/// (`hold = −other`) and spends the rest of its rating toward the stick's velocity: the push is `hold + s·stick` with the
+/// largest `s ≤ 1` that keeps it within `limit_mps2`. Where the pull alone passes the rating, the push is the hold scaled
+/// to the rating. With nothing else acting (a vacuum) it is [`push_toward`], bit for bit.
+///
+/// **Example.** A player hovers 100 m over the home planet's plain and holds `Shift` and `W`: the stick asks 500 m/s, a
+/// want of 25 000 m/s² in one step. The suit pushes 9.82 m/s² up against the pull and the rest of its 50 m/s² along the
+/// ground, so the player keeps its height while it speeds up.
+#[must_use]
+pub fn suit_push(target: DVec3, vel: DVec3, other: DVec3, limit_mps2: f64, dt_s: f64) -> DVec3 {
+    if other == DVec3::ZERO {
+        return push_toward(target, vel, other, limit_mps2, dt_s);
+    }
+    let stick = (target - vel) / dt_s;
+    let whole = stick - other;
+    if whole.length() <= limit_mps2 {
+        return whole;
+    }
+    let hold = -other;
+    let held = hold.length();
+    if held >= limit_mps2 {
+        return hold * (limit_mps2 / held);
+    }
+    // `|hold + s·stick|² = limit²`: `a·s² + 2b·s + c = 0` with `c < 0`, so one root is positive; it is under one because
+    // the whole want passes the limit. Each form below avoids the cancellation of its own sign of `b`.
+    let a = stick.length_squared();
+    let b = hold.dot(stick);
+    let c = held * held - limit_mps2 * limit_mps2;
+    let root = (b * b - a * c).sqrt();
+    let s = if b <= 0.0 {
+        (root - b) / a
+    } else {
+        -c / (b + root)
+    };
+    hold + stick * s
+}
+
 // ★★ THE PHYSICS TRACK, STEP 1, SLICE S1.1 — THE RECORD AND THE SPLIT STEP (rulings PH2, PH-Q4;
 // `docs/investigation/2026-12-11/physics_design.md` §3.3 and §5.1; the slices and the gates' tolerances:
 // `docs/investigation/2026-12-12/physics_step1_plan.md`). The functions below are pure: no shard calls them yet (S1.4
@@ -812,6 +851,62 @@ mod tests {
             0.02,
         );
         assert_eq!(lifted, DVec3::ZERO);
+    }
+
+    #[test]
+    fn the_suit_holds_the_pull_first_and_spends_the_rest_toward_the_stick() {
+        let g = DVec3::new(0.0, 0.0, -9.818);
+        // In a vacuum the suit's push is `push_toward`, bit for bit: far, near and at the target.
+        for (target, vel) in [
+            (SUIT.target(DVec3::X, true), DVec3::ZERO),
+            (DVec3::new(0.3, -0.2, 0.1), DVec3::new(0.29, -0.2, 0.1)),
+            (DVec3::new(15.0, 0.0, 0.0), DVec3::new(15.0, 0.0, 0.0)),
+        ] {
+            assert_eq!(
+                suit_push(target, vel, DVec3::ZERO, SUIT.push_mps2, 0.02),
+                push_toward(target, vel, DVec3::ZERO, SUIT.push_mps2, 0.02)
+            );
+        }
+        // A near target under a pull: the whole want, as `push_toward` gives it.
+        let near = DVec3::new(0.01, 0.0, 0.0);
+        assert_eq!(
+            suit_push(near, DVec3::ZERO, g, SUIT.push_mps2, 0.02),
+            push_toward(near, DVec3::ZERO, g, SUIT.push_mps2, 0.02)
+        );
+        // A boost along the ground under the pull: the pull held exactly, the rest along the stick, the push at the
+        // rating (`push_toward` would sink: its vertical part is the want's share).
+        let along = suit_push(
+            SUIT.target(DVec3::X, true),
+            DVec3::ZERO,
+            g,
+            SUIT.push_mps2,
+            0.02,
+        );
+        assert!((along.z + g.z).abs() < 1.0e-12, "the pull held: {along}");
+        assert!((along.length() - SUIT.push_mps2).abs() < 1.0e-9);
+        assert!(along.x > 0.0 && along.y == 0.0);
+        let sinks = push_toward(
+            SUIT.target(DVec3::X, true),
+            DVec3::ZERO,
+            g,
+            SUIT.push_mps2,
+            0.02,
+        );
+        assert!(sinks.z + g.z < -9.0, "the plain rated push sinks: {sinks}");
+        // A boost up and a boost down: both at the rating, both with the hold inside.
+        for dir in [DVec3::Z, -DVec3::Z, DVec3::new(0.6, 0.0, 0.8)] {
+            let push = suit_push(SUIT.target(dir, true), DVec3::ZERO, g, SUIT.push_mps2, 0.02);
+            assert!(
+                (push.length() - SUIT.push_mps2).abs() < 1.0e-9,
+                "{dir}: {push}"
+            );
+            let toward = push + g;
+            assert!(toward.normalize().dot(dir) > 1.0 - 1.0e-12, "{dir}: {push}");
+        }
+        // A pull past the rating: the hold scaled to the rating, whatever the stick asks.
+        let heavy = DVec3::new(0.0, 0.0, -80.0);
+        let push = suit_push(DVec3::X * 15.0, DVec3::ZERO, heavy, SUIT.push_mps2, 0.02);
+        assert_eq!(push, DVec3::new(0.0, 0.0, SUIT.push_mps2));
     }
 
     // ★ THE RECORD AND THE SPLIT STEP'S UNITS (S1.1). The gates with known answers (G-FALL, G-CORIOLIS, G-DRAG,

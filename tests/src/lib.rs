@@ -67,6 +67,8 @@ pub fn stub_config() -> StubConfig {
         held_realms: StubConfig::single_realm(RealmId::System(7)),
         frame: FrameRef::SystemSpace { system_seed: 7 },
         move_speed_mps: 2.0,
+        // ★ THE RIG'S SUIT (the physics track's S1.6): it reaches the rig's speed in one tick.
+        login_suit: StubConfig::rig_suit(2.0, 0.05),
         tick_dt_s: 0.05,
         // Realm SUBJECTIVE-time factor; 1.0 = objective universe time (byte-identical default).
         time_multiplier: 1.0,

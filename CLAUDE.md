@@ -72,6 +72,15 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     1 s under 0.977 mm/s; no pass visits it at rest; a push wakes it, facts do not; a floor change carries it over the
     ramp); G-REST −0.041/+0.153 µs against 1 µs, the rest exact; 2 400 hulls at rest cost the law nothing; the writer's row
     walk (160.7 µs at 2 400) registered; HR5's coverage and the cluster gates owed; S1.6 next, then the window (PH14).
+    ★ PH19 (2026-12-12, "Commit and proceed with the next step"): S1.6 BUILT BY ITS PLAN AND RUN — THE WALKER'S BODY UNDER
+    THE LAW (the body and login suit records in `vd_core::occupant`; `stub::walker::step_walkers`: the legs push only on
+    the floor, the suit fires on `Space` and at birth or arrival and stops at the touch, its software holds the pull
+    first; the speed law retired; the window at the full stick, `Shift` the boost bit); G-LEGS, G-SUIT, the cases and
+    G-IDENTICAL pass on the first run; FOUR DECISIONS NOT RULED (§3.24); the tangent-plane drift on a curved floor (the
+    1 µm place grid) registered; ★ A DEFECT FOUND AFTER THE RUN: THE WALKER CANNOT WALK DOWNHILL (the floor step holds a
+    body on the floor where its step starts, within 1 mm; it glides at 0.54 m/s down 10 % and never stops) — its cure
+    (a contact along the ground's slope) needs its own plan and blocks the window session; HR5's coverage and the
+    cluster gates owed.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

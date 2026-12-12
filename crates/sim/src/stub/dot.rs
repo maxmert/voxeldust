@@ -2,25 +2,22 @@
 //!
 //! Owns: the [`Dot`] record and the shard's dot table, the entity mint (ids are minted HERE, from
 //! seed-derived entropy, never from a clock), the [`InputLog`] that is the INPUT-CONSERVATION
-//! oracle's ground truth, and the integrate/govern arithmetic that turns one delivered input
-//! datagram into a new pose.
+//! oracle's ground truth, and the input arithmetic that turns one delivered input datagram into
+//! the look and the held stick. Since the physics track's S1.6 the realm's law moves the body
+//! (`stub::walker`).
 //!
 //! Does NOT own: where the dot goes next (`containment`), who is told about it (`frames`,
 //! `window`), or how it crosses a realm boundary (`conversion`, `saga_arms`). The integrator knows
 //! the realm it is inside and nothing above it — a dot's pose is measured from its own realm's
 //! centre, full stop (SL1).
 
-use super::{RealmRegions, StubConfig, flight_tuning};
 use crate::authority::Authority;
-use crate::runtime::ClockSample;
 use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, VecDeque};
 use vd_core::entity_kind::EntityKind;
-use vd_core::flight::{self, FlightTuning};
 use vd_core::glam::DVec3;
 use vd_core::kinematics::{self};
-use vd_core::placement::{PlacementBook, PlacementLedger};
-use vd_core::pose::{FrameRef, LatticePos, RealmId, StampedPose};
+use vd_core::pose::{LatticePos, StampedPose};
 use vd_core::rng::SplitMix64;
 use vd_core::{AccountId, EntityId, Fence, NodeId, SessionId};
 use vd_wire::channels::InputDatagram;
@@ -40,11 +37,14 @@ pub struct Dot {
     /// nothing rather than pushing zero.
     pub last_stick: Option<(glam::DVec3, [f32; 3])>,
     /// ★ THE STICK THIS WALKER HOLDS (2026-10-01, ruling B27's first item): the movement axes of the
-    /// newest input applied, held until a newer input replaces it — every tick the walker walks one
-    /// step on it ([`walk_held_sticks`]), the rule a pilot's stick already follows (the drive reads
-    /// [`Dot::last_stick`] every tick). `None` until a first input arrives, and again at an arrival
-    /// ([`Dot::adopt_pose`]: a new realm hears the next input before it walks anybody).
+    /// newest input applied, held until a newer input replaces it — every tick the realm steps the walker
+    /// once on it (`stub::walker::step_walkers`, the physics track's S1.6), the rule a pilot's stick already
+    /// follows (the drive reads [`Dot::last_stick`] every tick). `None` until a first input arrives, and
+    /// again at an arrival ([`Dot::adopt_pose`]: a new realm hears the next input before it steps anybody).
     pub walk_stick: Option<[f32; 3]>,
+    /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145): its body, its suit,
+    /// whether the suit fires, whether the stick holds the boost. The realm reads it; S1.9 carries it across.
+    pub walker: crate::stub::walker::Walker,
     pub entity: EntityId,
     pub account: AccountId,
     /// The Session-key fence the owning gateway holds; stale input is dropped.
@@ -307,9 +307,12 @@ pub(crate) fn apply_input(
     // The pilot's own frame stick, kept for the realm's drive producer. Built here, once, AFTER the
     // facing moved, so the push follows where the pilot looks this very tick.
     dot.last_stick = Some(stick_from_input(&input, dot.pose.orient));
-    // ★ THE FEET FOLLOW THE HELD STICK, ONE STEP A TICK (2026-10-01; [`walk_held_sticks`]): the input
-    // states what the player holds; the shard's own tick moves the body.
+    // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
+    // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
     dot.walk_stick = Some(input.movement);
+    // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
+    dot.walker.boost =
+        input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
     log.record_applied(session, input.seq);
 }
 
@@ -333,219 +336,6 @@ pub(crate) fn flies_on_a_stick(
         }
         _ => false,
     }
-}
-
-/// ★ THE HELD STICK WALKS EVERY TICK (2026-10-01; ruling B27's first item, "the walk's stepping eye").
-/// MEASURED before (the moving-eye flight's four-frame pairs): the walk ran once per INPUT, a tick's
-/// step each, so a walker moved only when an input arrived — the client sends 20 a second, the shard
-/// ticks 50 — and stood still between them: the drawn eye stood for up to 5 ticks and then moved 4–7 cm
-/// at once, while a hull's pilot, whose stick the drive reads every tick, moved every frame. Now each
-/// walker the shard simulates (not departing) walks one step a tick on the stick it holds
-/// ([`Dot::walk_stick`]); a realm that flies on its occupant's stick walks nobody.
-///
-/// Example: a player holds W on the dunes. The client states "W held" 20 times a second; the shard
-/// moves the body 2.8 cm on each of its 50 ticks a second, so the eye glides at 1.4 m/s instead of
-/// standing for two ticks and jumping 7 cm on the third.
-pub(crate) fn walk_held_sticks(
-    config: bevy_ecs::prelude::Res<StubConfig>,
-    identity: bevy_ecs::prelude::Res<crate::runtime::NodeIdentity>,
-    clock: bevy_ecs::prelude::Res<ClockSample>,
-    regions: bevy_ecs::prelude::Res<RealmRegions>,
-    placements: bevy_ecs::prelude::Res<crate::stub::Placements>,
-    own_body: bevy_ecs::prelude::Res<crate::stub::drive::OwnBody>,
-    mut dots: bevy_ecs::prelude::ResMut<Dots>,
-) {
-    if flies_on_a_stick(&identity, &own_body) {
-        return;
-    }
-    for dot in dots
-        .0
-        .values_mut()
-        .filter(|d| d.authority.simulates() & !d.departing)
-    {
-        if let Some(stick) = dot.walk_stick {
-            walk(dot, stick, &config, &clock, &regions, &placements.0);
-        }
-    }
-}
-
-/// THE APPROACH GOVERNOR's answer for one subject (§4.2(c), ★OQ-2 owner-ruled universal): the
-/// fastest speed the CONTAINING realm permits at `pos` — the realm's own ceiling, lowered toward
-/// each direct child's own ceiling as the subject nears that child's bound
-/// ([`flight::approach_ceiling_mps`]), so nothing can arrive fast or fly through anything.
-///
-/// EVERY input is something the realm lawfully holds (SL1/SL2/SL6 answer: NONE crosses): its own
-/// region's bound, its children's bounds (it authors their placements), and the placement rows it
-/// authored THIS tick — read through the ledger's head book and the ONE `child_rows` join (H2: no
-/// second position path; SL4: a book row cannot say how a child moves). The child distance is the
-/// f64 `delta_m` flatten — a CONTROL input (a speed limit), read at AoI-class precision, exactly
-/// like the AoI range test (addendum §A6.2 item 3 records the f64 posture at galaxy magnitude);
-/// the authority verdict stays integer and is untouched here.
-///
-/// Three graceful arms answer `None` — "this realm states NO ceiling here": an unhosted frame, a
-/// shard with no region forest (walk/static rigs through C-3), and a not-yet-authored ledger
-/// (pre-sync). `None` is the PRE-LAW posture and each consumer maps it to ITS OWN pre-law
-/// behaviour — the throttle to the plain foot speed (a commanded speed never exceeded it), the
-/// transient clamp to no clamp at all (a seeded velocity was never cut) — so a forestless rig is
-/// byte-identical on BOTH paths. A stated ceiling is structurally `>= v_foot` on every arm — the
-/// law can only ever RAISE the ceiling above the foot floor, never cut into it.
-pub(crate) fn governed_ceiling_for_frame(
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
-    frame: FrameRef,
-    pos: LatticePos,
-    tuning: &FlightTuning,
-    cap_mps: f64,
-) -> Option<f64> {
-    let realm = regions.realm_of_frame(frame)?;
-    let book = placements.head(realm)?;
-    governed_ceiling_in_book(regions, realm, book, pos, tuning, cap_mps)
-}
-
-/// The ceiling arithmetic over ONE authored book — split from the frame/ledger resolve so the unit
-/// tier measures it against `author_book`-built books directly (the crate's `publish` ban stands:
-/// no test mints a rival ledger history). `None` when `realm` has no region here — the same
-/// no-law answer as the outer resolve.
-/// `cap_mps` is the fastest speed the CALLER can use this tick (a walker's ramp cap): the ceiling
-/// is taken no higher than it, which also bounds the horizon the child query covers — on the
-/// galaxy the realm's own ceiling is ~170 million c, and a horizon of `that × tau` would name
-/// every child again; a walker's ramp names the few within reach. `f64::INFINITY` asks for the
-/// realm's whole ceiling (the fixture's posture).
-pub(crate) fn governed_ceiling_in_book(
-    regions: &RealmRegions,
-    realm: RealmId,
-    book: &PlacementBook,
-    pos: LatticePos,
-    tuning: &FlightTuning,
-    cap_mps: f64,
-) -> Option<f64> {
-    let own = regions.regions.iter().find(|r| r.realm == realm)?;
-    let tier = own.frame.tier();
-    // THE CRUISE CEILING — the only term the throwaway overdrive touches (see `cruise_overdrive`).
-    let lawful = flight::realm_speed_cap_mps(
-        own.shape.finite_extent(),
-        tuning.v_foot_mps,
-        tuning.traverse_s,
-    );
-    let mut v = (lawful * regions.cruise_overdrive).min(cap_mps);
-    // ★THE OUTWARD ARM (test-instrument safety, measured 2026-08-20 from a flight that left the world).
-    //
-    // The child arms below slow you INWARD. Nothing slowed you toward your OWN realm's exit, because
-    // the lawful ceiling never needed it: the bands that catch an outward crossing are sized against
-    // that same lawful ceiling. An overdriven cruise breaks exactly that assumption — a subject crosses
-    // its own exit band in a fraction of a tick, the crossing never latches, and it keeps going with
-    // nothing outside to catch it. Measured: a pilot at 64x left the universe and stuck at the domain
-    // edge.
-    //
-    // So the exit is governed like everything else, by the SAME falling-ceiling law and the SAME lawful
-    // target: your ceiling decays to the realm's own lawful cap as you near your own shell. Deep inside
-    // you cruise overdriven; at the boundary you are lawful, so the band is crossed at the speed it was
-    // sized for. A realm is centred on itself, so the distance to its own shell is its extent less your
-    // own distance from its centre — no parent, no ancestor, nothing it does not already hold (SL1).
-    //
-    // At the lawful `1.0` this arm is INERT by construction: `v` is already `lawful`, and the arm can
-    // only ever return `lawful + something non-negative`, so the `min` cannot bite.
-    let dist_to_own_shell =
-        own.shape.finite_extent() - pos.delta_m(LatticePos::ORIGIN, tier).length();
-    v = v.min(flight::approach_ceiling_mps(
-        lawful,
-        dist_to_own_shell,
-        tuning.tau_s,
-    ));
-    // ★ ONLY THE CHILDREN THE HORIZON CAN REACH (2026-09-05, the galaxy wedge: this walked all
-    // 279,380 children of the galaxy on every walk input, and the tick doubled until the shard
-    // wedged — SL9). A child lowers the ceiling only when `child_cap + dist/tau < v`, so only a
-    // child within `v × tau` of the walker (to its bound) can bind: ask the index for those, and
-    // the movers, which are always asked. Example: a pilot in a spacesuit drifting through the
-    // galaxy asks for the star systems within a few light-seconds — a handful, never the roster.
-    let horizon_m = v * tuning.tau_s;
-    let mut near: Vec<RealmId> = regions.unindexed_rows().to_vec();
-    regions
-        .child_index()
-        .candidates_within(pos, horizon_m, tier, &mut near);
-    for (child, placed) in regions.child_rows_for(realm, book, near) {
-        let child_cap = flight::realm_speed_cap_mps(
-            child.shape.finite_extent(),
-            tuning.v_foot_mps,
-            tuning.traverse_s,
-        );
-        let dist_to_bound = pos.delta_m(placed.pos, tier).length() - child.shape.finite_extent();
-        v = v.min(flight::approach_ceiling_mps(
-            child_cap,
-            dist_to_bound,
-            tuning.tau_s,
-        ));
-    }
-    Some(v)
-}
-
-/// Kinematic point integration: axes are clamped to [-1, 1], displacement is
-/// speed·dt in the dot's yaw-rotated heading. Pure f64 closed-form per tick.
-///
-/// THE SPEED LAW rides here as ONE scale factor (S3, the design's one integrator seam): the
-/// commanded speed is the geometric throttle map under the realm's GOVERNED ceiling
-/// ([`governed_ceiling_for_frame`]) further capped by the proportional RAMP
-/// ([`flight::ramp_cap_mps`], seeded from the pose's own carried velocity — no new state, and the
-/// ramp memory crosses shards with the pose). Wherever the ceiling clamps to the foot speed —
-/// every sub-45 km realm, every region-less rig — the scale is `1.0` EXACTLY and the step below is
-/// the pre-law arithmetic bit-for-bit (the inertness pin
-/// `the_speed_law_is_bit_inert_wherever_the_ceiling_clamps` measures it). Deceleration is
-/// deliberately instant (P3 "stopped means stopped"); the gradual arrival slow-down is the
-/// governor's falling ceiling, not a ramp state.
-fn walk(
-    dot: &mut Dot,
-    movement: [f32; 3],
-    config: &StubConfig,
-    clock: &ClockSample,
-    regions: &RealmRegions,
-    placements: &PlacementLedger,
-) {
-    // The movement-axis map is the ONE shared input convention (vd_core::kinematics) —
-    // the client's nav/camera invert the SAME definition (no hand-re-encoded drift).
-    let axes = kinematics::local_axes_from_movement(movement);
-    let tuning = flight_tuning(config);
-    // `None` (no stated ceiling) maps to the foot speed HERE: the throttle's pre-law commanded
-    // speed never exceeded it, and `min(v_foot, ramp) == v_foot` exactly (the ramp floor sits
-    // strictly above the foot), so the scale below is `1.0` bit-for-bit on a forestless rig.
-    let ramp = flight::ramp_cap_mps(
-        dot.pose.vel.length(),
-        tuning.v_foot_mps,
-        tuning.tick_dt_s,
-        tuning.tau_s,
-    );
-    // The ramp is the fastest this walker can go this tick, so it caps the ceiling's horizon
-    // too (2026-09-05): the children within `ramp × tau` are the only ones that can bind.
-    let v_allowed = governed_ceiling_for_frame(
-        regions,
-        placements,
-        dot.pose.frame,
-        dot.pose.pos,
-        &tuning,
-        ramp,
-    )
-    .unwrap_or(tuning.v_foot_mps);
-    let scale = flight::throttle_axes_scale(axes.length(), tuning.v_foot_mps, v_allowed.min(ramp));
-    // OCCUPANT movement runs in the realm's SUBJECTIVE time: `move_speed · dt · time_multiplier`. At the
-    // default `1.0` this is byte-identical; a slow-time realm (`< 1.0`) moves its occupants slower.
-    // The time multiplier stays OUTSIDE the speed law deliberately (§4.2's own line): the cap means
-    // GEOMETRY, the multiplier means SUBJECTIVE TIME — conflating them would make a slow-time zone
-    // also a slow-warp zone.
-    let step = dot.pose.orient
-        * axes
-        * (scale * (config.move_speed_mps * config.tick_dt_s * config.time_multiplier));
-    // Integrate through the ONE in-frame move (`translated` — displace, then re-bucket): the same
-    // two operations in the same order as the former `map_offset(..).normalize(..)` spelling, so
-    // this is byte-identical by construction (real-scale addendum §A4.5 — the map_offset foot-gun
-    // is deleted; the bounded-offset invariant can no longer be forgotten at a call site).
-    // THE FOLD. Adding the step into a raw metre triple is what made motion precision depend on how far
-    // you are from the origin: at star-system distances the result snaps to a ~2 mm grid, so walking
-    // carries a direction-dependent speed error and anything slower than ~4.9 cm/s never moves at all
-    // while still reporting the commanded speed. Folding the leftover into the whole number each tick
-    // means every tick only ever adds a ~2 cm step to a sub-millimetre leftover — the error is the same
-    // everywhere in the universe.
-    dot.pose.pos = dot.pose.pos.translated(step, dot.pose.frame.tier());
-    dot.pose.vel = step / config.tick_dt_s;
-    dot.pose.universe_tick = clock.universe_tick;
 }
 
 /// The look turns the body: the facing half of the old integrator, split out so a pilot — who does
@@ -588,6 +378,8 @@ impl Dot {
         self.prev_offset = pose.pos;
         // A stick held before the arrival is a statement about the realm left behind.
         self.walk_stick = None;
+        // The suit fires until the walker's first step here finds its floor (S1.6, decision 1).
+        self.walker.arrive();
     }
 }
 
@@ -685,6 +477,12 @@ mod stick_tests {
         let mut dot = Dot {
             last_stick: None,
             walk_stick: None,
+            walker: crate::stub::walker::Walker {
+                body: vd_core::occupant::HUMAN_BODY,
+                suit: Some(vd_core::occupant::EVA_SUIT),
+                fires: true,
+                boost: false,
+            },
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),
             account: AccountId(1),
             session_fence: Fence(1),

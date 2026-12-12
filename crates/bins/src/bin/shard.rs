@@ -386,6 +386,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             held_realms: held_realms.clone(),
             frame: own_frame,
             move_speed_mps: move_speed,
+            // ★ THE LOGIN SUIT (the physics track's S1.6, ruling B145): the EVA suit each new occupant wears here.
+            login_suit: vd_core::occupant::EVA_SUIT,
             tick_dt_s: tick_dt,
             time_multiplier,
             orchestrator: env.node_id("VD_ORCH")?,

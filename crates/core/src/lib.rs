@@ -37,6 +37,7 @@ pub mod incarnation;
 pub mod kinematics;
 pub mod law;
 pub mod look;
+pub mod occupant;
 pub mod placement;
 pub mod pose;
 pub mod realm_coord;

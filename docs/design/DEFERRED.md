@@ -14199,7 +14199,55 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   medium exists before step 2, so no code; it joins step 2.
   Found beside it, older than step 1: the `vd-bins` example `forest_bench` does not build (`Species::DwarfPine`,
   `Species::Willow`; ⬜ OPEN). ⬜ NOT RUN: HR5's coverage of S1.5's lines, the cluster, flight and render gates (B74).
-  ⬜ S1.6 NEXT (the walker's physics body: legs and the suit, PH5; then the first window session, PH14).
+  ✅ S1.6 BUILT AND RUN (2026-12-12, PH19; the plan's §3.24): THE WALKER'S BODY UNDER THE LAW (B143–B145, PH5) — the
+  body record and the login records (`vd_core::occupant`: `HUMAN_BODY` 3 m/s², 1.4 / 6 m/s, the eye 1.8 m over the feet;
+  `EVA_SUIT` 50 m/s², 15 / 500 m/s); the shard states its login suit (`StubConfig::login_suit`); the walker's state on
+  the dot (`stub::walker::Walker`); `stub::walker::step_walkers` in the old walk's slot: the legs push only on the floor
+  (`law::legs_push`, Byerlee's grip), the suit fires on an up stick and at birth or arrival and stops at the touch
+  (`law::suit_push`, the pull held first), then the one step of the driven children (`advance_driven_between`), the up
+  the reverse of the effective pull. RETIRED: the walker's speed law (`walk`, the governed ceiling, the ramp),
+  `flight_tuning`. The client starts at the full stick, and `Shift` is the boost bit (`controls::BOOST_INDEX`). THE
+  GATES: G-LEGS (1.4 m/s at step 24, 6 m/s at step 100, held within 1.6 × 10⁻⁸ and 1.2 × 10⁻⁷ m/s), G-SUIT (15 m/s at
+  step 15, 500 m/s at step 500, stopped 15 steps after the release), the cases (a fall of 72 steps off a 10 m step, a
+  hover within 6.3 × 10⁻⁸ m for 60 s, `Space`, `Ctrl`, the wait over ground not held), G-IDENTICAL bit for bit, the fence
+  with `step_walkers` and `walker_step`. FOUR DECISIONS NOT RULED (§3.24: when the suit fires, the pull held first, the
+  legs as the friction, the window's full stick); the owner sees them in the window. ⬜ REGISTERED:
+  (1) the records do not cross before S1.9: each shard gives its own login records at a birth and at an adoption (a
+  walker that wears another suit arrives in the login suit); (2) no drag on a walker before step 2; (3) a walker never
+  rests (it is stepped at each tick while it holds a stick; rest by law is the driven children's); (4) a walker that has
+  stated no stick is not stepped: it stands where its shard placed it, and the realm keeps no ground under it; (5) a
+  walker in another frame that its shard hosts (a co-hosted child realm) steps in open space: no field, no turn, no
+  ground; (6) a walker whose crossing is latched is stepped, as before S1.6, in the realm that still owns it; (7) the
+  ghost band and the area of interest's pad still read `VD_SPEED` (500 m/s in the dev cluster), not the suit's rating
+  (S1.9); (8) `RealmRegions::cruise_overdrive` and `VD_TEST_OVERDRIVE` are inert since the speed law retired, to be
+  removed; (9) the body's reach and half width (1.8 m, 0.3 m) are the moving-eye gate's height and the author's
+  footprint, owed the characters' track (B146); (10) uphill costs the walker nothing before step 3 (the contact lifts it,
+  the legs push along the floor); (11) a walker that lands at speed slides until its legs stop it (3 m/s²: 37 m from
+  15 m/s, about 42 km from the boost's 500 m/s), because the contact has no friction of its own (decision 3); (12) THE TANGENT PLANE: on a curved floor the
+  walker's place cannot follow the sphere while the bend a step is under half the record's 1 µm place grid, so its radius
+  rises `s²/2R` (0.55 mm over G-LEGS's 84 m); the reading past it measured the peak at the contact's 1 mm slop and 1 step
+  over it at 1.4 m/s over 280 m (2 steps at 0.35 m/s over 175 m), the speed unchanged within 1.6 × 10⁻⁸ m/s; G-LEGS's
+  radius clause passes because its walk ends before 113 m; the cure, a contact that holds it on its floor within the slop
+  or step 3's engine, needs the owner's word; (13) the window's full stick: a pilot at a hull's controls
+  pushes at the hull's whole rating unless the pilot lowers the tier first; (14) the stand reads each walker's patches
+  under its footprint at each tick (one small set a walker; no reading of its cost yet); (15) a realm that flies on its
+  occupant's stick (the seat's interim) steps no walker; (16) THE FLOOR UNDER AN AWAKE WALKER CHANGES WHEN A FINER TILE
+  LANDS: the realm keeps the tiles under each walker and the shard reads or solves them; until then the walker stands on
+  the coarser ground (the artifact's 8 km rows cover the whole planet, so a walker in the game never waits); when the tile
+  lands a higher floor puts the walker on it at once and a lower floor lets it fall (only a body at rest rides S1.5's
+  ramp), and between the 8 km rows and the 128 m ground the step can be large (B84's figure, not measured here: a node's
+  mean up to 1 233 m off its row) — for the window session; ★ (17) A DEFECT OF S1.6, FOUND BY A READING AFTER THE RUN:
+  THE WALKER CANNOT WALK DOWNHILL. The floor step holds a body on the floor under the place where its step starts, and a
+  body is on its floor within the 1 mm slop; downhill the walker stands `v·dt·grade` over the floor of its next place, so
+  past 1 mm it counts as in the air, its legs give no push and nothing brakes it: it glides at 0.54 m/s down 10 % and
+  0.18 m/s down 30 % (the walk and the run alike) and never stops after the release (the plan's §3.24 table). The cure,
+  a contact along the ground's own slope, changes the floor step the hulls share and needs its own plan and the owner's
+  word; IT BLOCKS THE WINDOW SESSION. Found beside it, older than step 1: the render crate's `try_trees.rs` fails clippy's
+  `-D warnings` in its tests (`int_plus_one`, `assertions_on_constants`, last changed in `1c1665f5`; ⬜ OPEN); the two
+  registered reds of `frame_conversion_e2e` stand. ⬜ NOT RUN: HR5's coverage of S1.6's lines, the cluster, flight
+  and render gates (B74; they fly the old walk or `walk_to`, and S1.7 builds the autopilot).
+  ⬜ NEXT: the cure of item 17 (its plan for the owner's word), then the first window session (PH14: S1.5's falling hull
+  and S1.6's legs and suit), then S1.7 (the autopilot).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

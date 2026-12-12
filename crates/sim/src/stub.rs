@@ -60,6 +60,7 @@ pub mod stand;
 mod stats;
 pub mod told;
 mod transient;
+pub mod walker;
 pub mod weather;
 mod window;
 

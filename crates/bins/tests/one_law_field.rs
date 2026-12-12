@@ -554,6 +554,7 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
         held_realms: vd_sim::stub::StubConfig::single_realm(realm),
         frame,
         move_speed_mps: vd_bins::DEV.move_speed,
+        login_suit: vd_core::occupant::EVA_SUIT,
         tick_dt_s: vd_bins::DEV.tick_dt,
         time_multiplier: 1.0,
         orchestrator: vd_core::ids::NodeId(1),

@@ -11,7 +11,6 @@
 
 use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, BTreeSet};
-use vd_core::flight::FlightTuning;
 use vd_core::pose::{FrameRef, RealmId, StampedPose};
 use vd_core::realm_coord::RealmCoord;
 use vd_core::realm_path::RealmPath;
@@ -111,8 +110,16 @@ pub struct StubConfig {
     /// the set is the lone `realm`).
     pub held_realms: BTreeSet<RealmId>,
     pub frame: FrameRef,
-    /// Dot walk speed, meters per second.
+    /// ★ THE BOUND OF AN OCCUPANT'S SPEED that the ghost band is sized by, metres per second (the shard binary's
+    /// `VD_SPEED`; the same number sizes the area of interest's pad through the world's config). Until the physics
+    /// track's S1.6 it was also the walker's speed; since S1.6 the walker moves by the law, on its body's legs and its
+    /// suit ([`StubConfig::login_suit`]), and this number only sizes the band (registered in D-PHYS-1: the band and the
+    /// pad read the suit's rating at S1.9).
     pub move_speed_mps: f64,
+    /// ★ THE SUIT THIS SHARD GIVES A NEW OCCUPANT (the physics track's S1.6, ruling B145): a fact of what each occupant
+    /// wears, given at its birth here until S1.9 carries it across. The shard binary gives the login EVA suit
+    /// ([`vd_core::occupant::EVA_SUIT`]); a rig states its own ([`StubConfig::rig_suit`]).
+    pub login_suit: vd_core::law::Actuator,
     /// Simulation tick length, seconds.
     pub tick_dt_s: f64,
     /// The realm's SUBJECTIVE time factor (D-45(a)): how fast time passes INSIDE this shard's realm vs
@@ -246,6 +253,21 @@ impl StubConfig {
             .expect("a one-level path has a leaf")
     }
 
+    /// ★ A RIG'S SUIT (the physics track's S1.6): a suit that reaches the rig's speed in one tick — it pushes
+    /// `move_speed / tick` and cruises and boosts at `move_speed`. With no field and no ground a step from rest covers
+    /// half a kinematic step (the split step's drift reads the half kick) and a stop covers the other half.
+    ///
+    /// Example: a rig walks at 2 m/s on 0.05 s ticks. Its suit pushes 40 m/s²: one tick of `W` from rest moves the
+    /// occupant 5 cm at 2 m/s, and each later tick 10 cm.
+    #[must_use]
+    pub fn rig_suit(move_speed_mps: f64, tick_dt_s: f64) -> vd_core::law::Actuator {
+        vd_core::law::Actuator {
+            push_mps2: move_speed_mps / tick_dt_s,
+            cruise_mps: move_speed_mps,
+            top_mps: move_speed_mps,
+        }
+    }
+
     /// The `held_realms` for a SINGLE-realm shard: exactly `{realm}`. The default co-hosting set —
     /// every single-realm construction site passes this so its behaviour is byte-identical to the
     /// pre-co-hosting `RealmAuthority(Option<Fence>)` model (the extra-realm grant/affirm/short-circuit
@@ -279,20 +301,6 @@ pub(crate) fn placement_window_ticks(config: &StubConfig) -> u32 {
             .saturating_add(1),
     )
     .unwrap_or(u32::MAX)
-}
-
-/// THE SPEED LAW's tuning for THIS shard (real-scale design §4 / addendum §A3, slice S3) —
-/// [`vd_core::flight::FlightTuning`] derived from what the shard already holds and nothing else:
-/// its foot speed, its tick, its own AoI demand beat and its measured boot p99. ONE derivation;
-/// the process gates (`warp_pixels::wake_budget_ticks`) derive the identical τ, so the ramp the
-/// integrator flies and the wake budget the gates assert are the same number by construction.
-pub(crate) fn flight_tuning(config: &StubConfig) -> FlightTuning {
-    FlightTuning::derive(
-        config.move_speed_mps,
-        config.tick_dt_s,
-        aoi_recheck_cadence(config),
-        config.boot_ticks_p99,
-    )
 }
 
 /// THE WINDOW KEEP-ALIVE TTL, a tick COUNT (owner law 3(a), `docs/design/

@@ -1,4 +1,4 @@
-//! Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog. Absorbs the one-test window-control registry run (3336-3404) by locality. Local helper clamped_forest (2836) travels.
+//! Occupant input integration plus the client-session lane: the walker under the law (the physics track's S1.6: the rig's suit reaches the rig's speed in one tick, so a step from rest covers half a kinematic step and a stop the other half), yaw/pitch-clamp, per-axis clamp and diagonal normalization, the transient's speed, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog. Absorbs the one-test window-control registry run (3336-3404) by locality. Local helper clamped_forest (2836) travels.
 //!
 //! Split out of the single `stub::tests` module in slice S10 (the file had reached 16,139 lines).
 //! The assertions are VERBATIM; only their module path changed. Every fixture they use still lives
@@ -6,17 +6,23 @@
 
 use super::*;
 
+/// ★ ONE STEP OF THE RECORD'S PLACE GRID (S1.6): the walker's place is a point of the record's grid (a micrometre in the
+/// tiered coordinate's cell, `vd_core::law::RECORD_PLACE_UNITS_PER_M`), read back as metres through the rig's system
+/// tier, so a place is exact to the grid, not to the last bit (MEASURED: 0.25 µm off at 5 cm from the origin).
+const PLACE_GRID_M: f64 = 1.0 / vd_core::law::RECORD_PLACE_UNITS_PER_M;
+
 #[test]
 fn applied_input_moves_the_dot_and_is_logged() {
     let mut rig = Rig::new();
     rig.grant_realm();
     let _ = rig.attach();
-    // Forward input, yaw 0: heading is -Z.
+    // Forward input, yaw 0: heading is -Z. ★ S1.6: the rig's suit (40 m/s², `StubConfig::rig_suit`) reaches the rig's
+    // 2 m/s in this one tick, so the step from rest is half the kinematic step: ½·a·dt² = ½·40·0.05² = 0.05 m.
     let _ = rig.tick(vec![input_msg(1, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
-    let expected_step = 2.0 * 0.05; // speed * dt
+    let expected_step = 0.5 * 2.0 * 0.05; // half of speed · dt
     assert!(
-        (total_m(&dot.pose.pos).z + expected_step).abs() < 1e-12,
+        (total_m(&dot.pose.pos).z + expected_step).abs() <= PLACE_GRID_M,
         "moved -Z"
     );
     assert_eq!(total_m(&dot.pose.pos).x, 0.0);
@@ -25,14 +31,15 @@ fn applied_input_moves_the_dot_and_is_logged() {
         rig.world.resource::<InputLog>().applied(),
         vec![(SESSION, 1)]
     );
-    // Velocity is displacement over dt.
+    // The velocity is the rig's speed after the one tick.
     assert!((dot.pose.vel.z + 2.0).abs() < 1e-12);
 }
 
-/// ★ THE HELD STICK WALKS EVERY TICK (2026-10-01; ruling B27's first item). An input sets the stick;
-/// every tick after it the walker walks one step on it, with no newer input — the client states its
-/// stick 20 times a second and the shard ticks 50, so a walk that moved only on an input arrival stood
-/// still between them. A zero stick holds the walker still.
+/// ★ THE HELD STICK MOVES THE WALKER EVERY TICK (2026-10-01; ruling B27's first item; S1.6 by the law). An input sets
+/// the stick; every tick after it the realm steps the walker once on it, with no newer input — the client states its
+/// stick 20 times a second and the shard ticks 50. ★ S1.6: the first step from rest covers half the kinematic step (the
+/// rig's suit reaches its speed in that tick), each later step the whole one, and a zero stick stops the walker in one
+/// tick over the other half; then it stands.
 #[test]
 fn a_held_stick_walks_a_step_every_tick_until_a_newer_input() {
     let mut rig = Rig::new();
@@ -44,16 +51,16 @@ fn a_held_stick_walks_a_step_every_tick_until_a_newer_input() {
     let _ = rig.tick(vec![]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
     assert!(
-        (total_m(&dot.pose.pos).z + 3.0 * step).abs() < 1e-12,
-        "three ticks, three steps, one input"
+        (total_m(&dot.pose.pos).z + 2.5 * step).abs() <= PLACE_GRID_M,
+        "three ticks, one input: half a step, then two whole steps"
     );
     assert_eq!(dot.walk_stick, Some([1.0, 0.0, 0.0]));
     let _ = rig.tick(vec![input_msg(2, Fence(1), [0.0, 0.0, 0.0], [0.0, 0.0])]);
     let _ = rig.tick(vec![]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
     assert!(
-        (total_m(&dot.pose.pos).z + 3.0 * step).abs() < 1e-12,
-        "a zero stick stands"
+        (total_m(&dot.pose.pos).z + 3.0 * step).abs() <= PLACE_GRID_M,
+        "a zero stick stops the walker over the other half step, then it stands"
     );
     assert_eq!(dot.pose.vel, DVec3::ZERO);
 }
@@ -70,7 +77,8 @@ fn two_inputs_in_one_tick_walk_one_step() {
         input_msg(2, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0]),
     ]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
-    assert!((total_m(&dot.pose.pos).z + 2.0 * 0.05).abs() < 1e-12);
+    // One step from rest (S1.6): half the kinematic step.
+    assert!((total_m(&dot.pose.pos).z + 0.5 * 2.0 * 0.05).abs() <= PLACE_GRID_M);
     assert_eq!(
         rig.world.resource::<InputLog>().applied(),
         vec![(SESSION, 1), (SESSION, 2)]
@@ -125,7 +133,7 @@ fn yaw_rotates_the_heading() {
         [half_pi, 0.0],
     )]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
-    let expected_step = 2.0 * 0.05;
+    let expected_step = 0.5 * 2.0 * 0.05; // one step from rest (S1.6): half the kinematic step
     assert!(
         (total_m(&dot.pose.pos).x + expected_step).abs() < 1e-6,
         "moved -X"
@@ -155,27 +163,26 @@ fn strafe_and_vertical_axes_integrate() {
     let mut rig = Rig::new();
     rig.grant_realm();
     let _ = rig.attach();
-    // Strafe right + up, no forward; the per-axis clamp catches the out-of-range axis, and
-    // THE SPEED LAW (S3) normalizes the over-unit diagonal to the realm's ceiling: the
-    // pre-law arithmetic commanded √2·move_speed on this stick — ABOVE the one ceiling every
-    // realm now states, which the law no longer permits (`vd_core::flight::
-    // throttle_axes_scale`'s over-unit arm — the one measured behaviour change at human
-    // scale, and it is a cure). Per axis: (move_speed·dt)/√2; the TOTAL step is exactly the
-    // ceiling's move_speed·dt.
+    // Strafe right + up, no forward; the per-axis clamp catches the out-of-range axis, and the
+    // suit's stick is no longer than one (S1.6): the over-unit diagonal asks the suit's cruise,
+    // never √2 times it. Per axis: half of (move_speed·dt)/√2 from rest; the TOTAL step is half
+    // the kinematic move_speed·dt. The tolerance is one step of the record's place grid (1 µm):
+    // the walker's place is a point of that grid, and this step is not.
     let _ = rig.tick(vec![input_msg(1, Fence(1), [0.0, 2.0, 1.0], [0.0, 0.0])]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
-    let expected_step = 2.0 * 0.05 / 2.0_f64.sqrt();
+    let expected_step = 0.5 * 2.0 * 0.05 / 2.0_f64.sqrt();
+    let grid = PLACE_GRID_M;
     assert!(
-        (total_m(&dot.pose.pos).x - expected_step).abs() < 1e-12,
-        "clamped strafe, ceiling-normalized"
+        (total_m(&dot.pose.pos).x - expected_step).abs() <= grid,
+        "clamped strafe, the stick no longer than one"
     );
     assert!(
-        (total_m(&dot.pose.pos).y - expected_step).abs() < 1e-12,
-        "vertical, ceiling-normalized"
+        (total_m(&dot.pose.pos).y - expected_step).abs() <= grid,
+        "vertical, the stick no longer than one"
     );
     assert!(
-        (total_m(&dot.pose.pos).length() - 2.0 * 0.05).abs() < 1e-12,
-        "the diagonal's TOTAL step is the ceiling exactly — never √2× it"
+        (total_m(&dot.pose.pos).length() - 0.5 * 2.0 * 0.05).abs() <= grid,
+        "the diagonal's TOTAL step is the cruise's — never √2× it"
     );
 }
 
@@ -204,125 +211,11 @@ fn the_cruise_overdrive_instrument_may_only_ever_go_faster() {
 }
 
 #[test]
-fn the_governed_ceiling_is_the_realm_cap_lowered_by_the_child_arm() {
-    // A wide own realm (cap 2·150 000/180 ≈ 1 667 m/s at foot 2) with one small child at the
-    // origin: the governor is the own cap far away, the child arm as the subject nears, and
-    // exactly the child's own cap AT the bound.
-    let t = flight_tuning(&config());
-    let own = region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 150_000.0);
-    let child = region(OTHER_REALM, Some(OWN_REALM), DVec3::ZERO, 100.0);
-    let regions = RealmRegions::new(vec![root_region(), own, child]);
-    let book = regions.author_book(OWN_REALM, 20.0, UniverseTick(10));
-    let at = |x: f64| LatticePos::from_metres(DVec3::new(x, 0.0, 0.0), Tier::Fine);
-    let own_cap = flight::realm_speed_cap_mps(150_000.0, 2.0, t.traverse_s);
-    let child_cap = flight::realm_speed_cap_mps(100.0, 2.0, t.traverse_s);
-    assert_eq!(child_cap, 2.0, "a 100 m child clamps to the foot");
-    // Far from the child (149 000 m out): the child arm is way above the own cap — the own
-    // cap binds.
-    assert_eq!(
-        governed_ceiling_in_book(&regions, OWN_REALM, &book, at(149_000.0), &t, f64::INFINITY),
-        Some(own_cap),
-    );
-    // Nearing the child, the arm binds: child_cap + (dist − extent)/τ.
-    assert_eq!(
-        governed_ceiling_in_book(&regions, OWN_REALM, &book, at(600.0), &t, f64::INFINITY),
-        Some(flight::approach_ceiling_mps(
-            child_cap,
-            600.0 - 100.0,
-            t.tau_s
-        )),
-    );
-    // AT (and inside) the child's bound: exactly the child's own ceiling — you arrive at ITS
-    // speed, never through it.
-    assert_eq!(
-        governed_ceiling_in_book(&regions, OWN_REALM, &book, at(100.0), &t, f64::INFINITY),
-        Some(child_cap),
-    );
-    assert_eq!(
-        governed_ceiling_in_book(&regions, OWN_REALM, &book, at(50.0), &t, f64::INFINITY),
-        Some(child_cap),
-    );
-    // A childless forest: the own cap alone (the loop's empty arm).
-    let bare = RealmRegions::new(vec![root_region(), own]);
-    let bare_book = bare.author_book(OWN_REALM, 20.0, UniverseTick(10));
-    assert_eq!(
-        governed_ceiling_in_book(&bare, OWN_REALM, &bare_book, at(0.0), &t, f64::INFINITY),
-        Some(own_cap),
-    );
-    // A realm absent from the forest: None — no region, no law.
-    assert_eq!(
-        governed_ceiling_in_book(&bare, OTHER_REALM, &bare_book, at(0.0), &t, f64::INFINITY),
-        None,
-    );
-}
-
-#[test]
-fn the_governed_ceiling_resolve_answers_none_off_the_law() {
-    // The outer resolve's three no-law arms: an empty forest (unhosted frame), a hosted frame
-    // with NO authored book yet (the pre-sync ledger), and the full Some path once the one
-    // writer has run.
-    let t = flight_tuning(&config());
-    let pos = LatticePos::ORIGIN;
-    let mut rig = Rig::new();
-    // Empty forest (the default resource): the frame resolves to no realm.
-    {
-        let regions = rig.world.resource::<RealmRegions>();
-        let placements = rig.world.resource::<Placements>();
-        assert_eq!(
-            governed_ceiling_for_frame(
-                regions,
-                &placements.0,
-                config().frame,
-                pos,
-                &t,
-                f64::INFINITY
-            ),
-            None,
-        );
-    }
-    // Planted forest, but the writer has not run (no tick yet): still None — never outrun
-    // your feet before the realm has authored its world.
-    rig.world.insert_resource(clamped_forest());
-    {
-        let regions = rig.world.resource::<RealmRegions>();
-        let placements = rig.world.resource::<Placements>();
-        assert_eq!(
-            governed_ceiling_for_frame(
-                regions,
-                &placements.0,
-                config().frame,
-                pos,
-                &t,
-                f64::INFINITY
-            ),
-            None,
-        );
-    }
-    // One synced tick authors the book: the ceiling exists, and at this clamped scale it IS
-    // the foot speed exactly.
-    let _ = rig.tick(vec![]);
-    let regions = rig.world.resource::<RealmRegions>();
-    let placements = rig.world.resource::<Placements>();
-    assert_eq!(
-        governed_ceiling_for_frame(
-            regions,
-            &placements.0,
-            config().frame,
-            pos,
-            &t,
-            f64::INFINITY
-        ),
-        Some(2.0),
-    );
-}
-
-#[test]
-fn the_speed_law_is_bit_inert_wherever_the_ceiling_clamps() {
-    // THE S3 INERTNESS MEASUREMENT, unit tier: the SAME input flight on a forestless rig (the
-    // pre-law posture) and on a rig with a planted CLAMPED forest (every ceiling at the foot)
-    // lands the dot at BIT-IDENTICAL poses — position, cell, velocity. This is the measured
-    // form of "every sub-45 km realm runs at exactly today's speeds"; the process battery is
-    // its world-scale twin.
+fn a_walker_moves_by_the_same_bits_with_and_without_a_forest() {
+    // ★ THE WALKER READS NO FOREST (S1.6: the speed law and its governed ceiling retired). The SAME
+    // input flight on a forestless rig and on a rig with a planted forest lands the dot at
+    // BIT-IDENTICAL poses — position, cell, velocity: the realm moves its walker by the law alone
+    // (its field, its turn, its ground and the walker's own push), never by its children's bounds.
     let fly = |plant: bool| {
         let mut rig = Rig::new();
         if plant {
@@ -342,41 +235,6 @@ fn the_speed_law_is_bit_inert_wherever_the_ceiling_clamps() {
     assert_eq!(bare.pos.offset(), planted.pos.offset());
     assert_eq!(bare.vel, planted.vel);
     assert_eq!(bare.orient, planted.orient);
-}
-
-#[test]
-fn full_throttle_rides_the_proportional_ramp_up_to_the_realm_ceiling() {
-    // A wide own realm (cap 2·1.8e6/180 = 20 000 m/s at foot 2): holding full throttle from
-    // rest compounds the speed by e^(dt/τ) per tick from the foot floor — the §4.2(c) ramp —
-    // and parks AT the ceiling, never above it.
-    let mut rig = Rig::new();
-    rig.world.insert_resource(RealmRegions::new(vec![
-        root_region(),
-        region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 1.8e6),
-    ]));
-    rig.grant_realm();
-    let _ = rig.attach();
-    let t = flight_tuning(&config());
-    let g = (t.tick_dt_s / t.tau_s).exp();
-    let cap = flight::realm_speed_cap_mps(1.8e6, 2.0, t.traverse_s);
-    assert_eq!(cap, 20_000.0);
-    let mut expected = 2.0; // the foot floor the ramp compounds from
-    for seq in 1..=40u64 {
-        let _ = rig.tick(vec![input_msg(seq, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
-        expected = (expected * g).min(cap);
-        let v = rig.world.resource::<Dots>().0[&SESSION].pose.vel.length();
-        assert!(
-            (v - expected).abs() <= expected * 1e-9,
-            "tick {seq}: v {v} vs ramp {expected}",
-        );
-    }
-    // Releasing the stick stops DEAD — deceleration is instant (P3 "stopped means stopped");
-    // the gradual arrival slow-down is the governor's falling ceiling, never a coast.
-    let _ = rig.tick(vec![input_msg(41, Fence(1), [0.0, 0.0, 0.0], [0.0, 0.0])]);
-    assert_eq!(
-        rig.world.resource::<Dots>().0[&SESSION].pose.vel,
-        DVec3::ZERO,
-    );
 }
 
 #[test]
@@ -435,7 +293,9 @@ fn a_transient_keeps_the_speed_it_arrived_with_and_is_never_re_clamped() {
 #[test]
 fn occupant_movement_dilates_with_the_realm_time_multiplier() {
     // A realm's SUBJECTIVE time factor scales OCCUPANT movement: a slow-time realm (0.5) advances the
-    // dot HALF as far per tick; the default (1.0) is byte-identical to the un-scaled `speed·dt` step.
+    // dot HALF as far per tick. ★ S1.6: the law's step length is the tick's times the factor, so the
+    // walker covers half as far per tick at the same speed; the step is read once the walker holds its
+    // speed (the rig's suit reaches it in one tick at the factor 1, in two at 0.5).
     let step_len_at = |mult: f64| {
         let mut rig = Rig::with_config(StubConfig {
             time_multiplier: mult,
@@ -443,14 +303,19 @@ fn occupant_movement_dilates_with_the_realm_time_multiplier() {
         });
         rig.grant_realm();
         let _ = rig.attach();
-        // Pure forward input (movement = [forward, strafe, up]).
+        // Pure forward input (movement = [forward, strafe, up]), held.
         let _ = rig.tick(vec![input_msg(1, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
-        total_m(&rig.world.resource::<Dots>().0[&SESSION].pose.pos).length()
+        for _ in 0..9 {
+            let _ = rig.tick(vec![]);
+        }
+        let before = total_m(&rig.world.resource::<Dots>().0[&SESSION].pose.pos);
+        let _ = rig.tick(vec![]);
+        (total_m(&rig.world.resource::<Dots>().0[&SESSION].pose.pos) - before).length()
     };
-    // Default 1.0 = the un-multiplied step (`move_speed 2.0 · dt 0.05` = 0.1) — byte-identical.
-    assert!((step_len_at(1.0) - 2.0 * 0.05).abs() < 1e-12);
-    // The 0.5-multiplier realm moved EXACTLY half as far (time dilation).
-    assert!((step_len_at(0.5) - step_len_at(1.0) * 0.5).abs() < 1e-12);
+    // The factor 1.0: the whole kinematic step (`move_speed 2.0 · dt 0.05` = 0.1), within two reads of the place grid.
+    assert!((step_len_at(1.0) - 2.0 * 0.05).abs() <= 2.0 * PLACE_GRID_M);
+    // The 0.5-multiplier realm moved half as far (time dilation), within the same two reads.
+    assert!((step_len_at(0.5) - 0.5 * 2.0 * 0.05).abs() <= 2.0 * PLACE_GRID_M);
 }
 
 #[test]
@@ -561,13 +426,18 @@ fn non_finite_input_is_discarded_and_never_poisons_the_pose() {
 
 #[test]
 fn action_bits_are_inert_two_datagrams_differing_only_in_action_bits_integrate_identically() {
-    // D-41 / D-39.1 MECHANICAL-GUARD TRIPWIRE (exists-to-be-flipped). `action_bits` is INERT in the
-    // current integrator — `integrate` reads ONLY `look` + `movement`, never `action_bits` — so two
-    // inputs identical EXCEPT for `action_bits` MUST integrate to the identical authoritative pose
-    // today. This flips RED the day the reliable client→shard discrete-action arm makes the sim
-    // consume `action_bits` (its named consumers: P6 block-edit-forward + P11 PvP fire-registration,
-    // DEFERRED D-39.1) — a hard guard that world-mutating actions (esp. PvP fire-reg) can NEVER be
-    // silently gated onto the lossy UNRELIABLE input datagram that `action_bits` rides.
+    // D-41 / D-39.1 MECHANICAL-GUARD TRIPWIRE (exists-to-be-flipped). Every action bit EXCEPT THE
+    // STICK'S OWN is INERT in the current integrator, so two inputs identical EXCEPT for those bits
+    // MUST integrate to the identical authoritative pose today. ★ The stick's own bits (the pilot's
+    // pitch keys and, since the physics track's S1.6, the boost: `vd_core::controls`) are part of the
+    // stick: a held key, latest wins, nothing in the world changes by them. This flips RED the day the
+    // reliable client→shard discrete-action arm makes the sim consume another bit (its named
+    // consumers: P6 block-edit-forward + P11 PvP fire-registration, DEFERRED D-39.1) — a hard guard
+    // that world-mutating actions (esp. PvP fire-reg) can NEVER be silently gated onto the lossy
+    // UNRELIABLE input datagram that `action_bits` rides.
+    use vd_core::controls::{BOOST_INDEX, PILOT_PITCH_DOWN_INDEX, PILOT_PITCH_UP_INDEX, mask_of};
+    let stick_bits =
+        mask_of(BOOST_INDEX) | mask_of(PILOT_PITCH_UP_INDEX) | mask_of(PILOT_PITCH_DOWN_INDEX);
     let mut inert = Rig::new();
     inert.grant_realm();
     let _ = inert.attach();
@@ -580,7 +450,13 @@ fn action_bits_are_inert_two_datagrams_differing_only_in_action_bits_integrate_i
     let movement = [1.0f32, 0.5, -0.25];
     let look = [0.3f32, 0.1];
     let _ = inert.tick(vec![input_msg_bits(1, Fence(1), movement, look, 0)]);
-    let _ = set.tick(vec![input_msg_bits(1, Fence(1), movement, look, u32::MAX)]);
+    let _ = set.tick(vec![input_msg_bits(
+        1,
+        Fence(1),
+        movement,
+        look,
+        !stick_bits,
+    )]);
 
     let dot_inert = inert.world.resource::<Dots>().0[&SESSION];
     let dot_set = set.world.resource::<Dots>().0[&SESSION];
@@ -588,8 +464,30 @@ fn action_bits_are_inert_two_datagrams_differing_only_in_action_bits_integrate_i
     // HR5-coverage-safe identical-pose check (no `matches!` false-arm, no `&&` short-circuit).
     assert_eq!(
         dot_inert, dot_set,
-        "action_bits is inert: 0 vs u32::MAX must not change the integrated pose"
+        "action_bits is inert: 0 vs every bit but the stick's must not change the integrated pose"
     );
+}
+
+/// ★ THE BOOST IS THE STICK'S (S1.6, decision 4): the `Shift` bit asks the suit's top speed, held until a newer input.
+/// In the rig the suit's top is its cruise, so the bit changes the walker's record and never its pose.
+#[test]
+fn the_boost_bit_is_held_on_the_walker_until_a_newer_input() {
+    use vd_core::controls::{BOOST_INDEX, mask_of};
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let _ = rig.attach();
+    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+    let _ = rig.tick(vec![input_msg_bits(
+        1,
+        Fence(1),
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0],
+        mask_of(BOOST_INDEX),
+    )]);
+    let _ = rig.tick(vec![]);
+    assert!(rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+    let _ = rig.tick(vec![input_msg(2, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
+    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker.boost);
 }
 
 #[test]
@@ -832,6 +730,7 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                 Dot {
                     last_stick: None,
                     walk_stick: None,
+                    walker: crate::stub::walker::Walker::login(&config()),
                     entity: EntityId::pack(EntityKind::Player, 10, n, n as u32),
                     account: AccountId(n as u128),
                     session_fence: Fence(1),

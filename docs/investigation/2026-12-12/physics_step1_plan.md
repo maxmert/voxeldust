@@ -1047,6 +1047,230 @@ The known answers come from the pinned words alone, never from `law::level_pull`
   - The privacy scan finds no private path and no address in the changed lines.
   - NOT RUN (the owner's word owed, B74): HR5's coverage of S1.5's lines, the cluster, flight and render gates.
 
+### 3.24 S1.6's build: the walker's body under the law (2026-12-12, the owner's word "Commit and proceed with the next step"; this part written before the run)
+
+The texts do not rule four points that the build needs. Each point below is the author's decision. Each one is NOT
+RULED and goes to the owner with the report. The window session after S1.6 (PH14) shows each one.
+
+**What the texts give.**
+- B143, B144: one law for every occupant; no walk mode and no fly mode; the legs push where the ground holds the
+  occupant; the suit pushes wherever it is worn.
+- B145: the legs push 3 m/s², walk 1.4 m/s and run 6 m/s; the login EVA suit pushes 50 m/s², cruises at 15 m/s and
+  boosts to 500 m/s; the stick is a fraction of the rating; the walker's speed law, the throttle ladder and `walk_to`
+  retire. Its example: "they walk … they fire the suit and rise … landing, their legs walk them again".
+- B144 item 3: an autopilot presses the stick to hold the tools' eye (S1.7).
+- The suit ruling (2026-09-05): without a suit a character cannot move in space; the suit states its rating.
+
+**Decision 1 — when the suit pushes (NOT RULED).** A rule must pass five cases: (1) G-LEGS ends at 1.4 m/s, not at the
+suit's 15 m/s; (2) a walker who steps off a ledge falls; (3) a pilot at a hull's controls does not drift through the
+hull; (4) an eye born in the air holds its place until S1.7's autopilot; (5) a released stick stops a walker in a rig
+with no field and no ground. "The suit always holds the stick's speed" fails cases 1 and 2. "A still stick pushes
+nothing" fails cases 4 and 5. The rule that passes all five:
+- The suit FIRES when the stick asks up (the `Space` key), and when the walker is born or arrives off its floor.
+- The suit STOPS when the walker lands: it touches its floor and the stick does not ask up.
+- While the suit fires, it holds the stick's velocity: at a still stick it holds the walker still against the pull (it
+  hovers); `W` asks 15 m/s; the boost asks 500 m/s.
+- While the suit does not fire, the legs push where the floor holds the walker, and nothing pushes in the air.
+- Case 3 stays as today: a realm that flies on its occupant's stick steps no walker (the seat's interim).
+- Example: a player stands on the home planet's plain. `W` walks at 1.4 m/s; `Shift` runs at 6 m/s. The player walks
+  off a 10 m step and falls for 1.43 s. In the air the player presses `Space`: the suit fires and holds. `W` flies at
+  15 m/s. `Ctrl` lowers the player to the ground; the suit stops at the touch, and the legs walk again.
+
+**Decision 2 — the suit's software holds the pull first (NOT RULED).** `push_toward` scales the whole want, the hold
+included. At the start of a boost the want is about 25 000 m/s² against the rating's 50, so a suit that ramps on the
+home planet sinks at about 9.2 m/s² while it ramps. The suit's software holds the pull first and spends the rest of its
+rating toward the stick's velocity: the largest `s ≤ 1` with `|hold + s·want| ≤ rating`, where `hold = −other`. Where
+the pull passes the rating, the push is the hold scaled to the rating. In a vacuum the rule is `push_toward`, bit for bit.
+
+**Decision 3 — the legs are the walker's friction (NOT RULED).** `legs_push` already reads the grip `μ·N` from the
+pull. The floor step's own Coulomb friction would brake the legs' push a second time (8.3 m/s² on the home planet
+against the legs' 3 m/s²: no walker could walk). So the walker's floor step gets its contact with no friction of its
+own; the legs' push is the friction, as `legs_push`'s own text says.
+
+**Decision 4 — the window's stick (NOT RULED).** The window starts at the normal ladder's tier 10, which is 10⁻⁵ of the
+rating: on the legs `W` would ask 14 µm/s. The window now starts at the full stick (the warp ladder's tier 10, which is
+1.0). The tier keys stay as a fraction of the stick for a pilot (a hull's fixture rating is 9 × 10¹² m/s²; a pilot lowers
+the tier before the push). The geometric meaning of the stick on the server retires with the walker's speed law.
+`Shift` is a new action bit (`vd_core::controls::BOOST_INDEX`): the legs' run and the suit's boost. The action bits'
+tripwire test (D-41) then covers every bit except the stick's own (the pitch and the boost bits): a held key is a stick,
+latest wins, and no world-changing action rides the lossy lane.
+
+**What S1.6 builds.**
+- `vd_core::occupant`: the body record (the legs `Actuator`, the eye's reach to the feet, the footprint's half width)
+  and the two login records: `HUMAN_BODY` (3 m/s², 1.4 m/s, 6 m/s; the eye 1.8 m over the feet, the moving-eye gate's
+  height; a half width of 0.3 m) and `EVA_SUIT` (50 m/s², 15 m/s, 500 m/s).
+- The shard's config states the login suit (`StubConfig::login_suit`): the EVA suit in the shard binary; a rig states its
+  own occupants' suit (a fact of each entity). Each shard gives the records at birth; S1.9 carries them across.
+- The dot holds its walker state: the body, the suit (or none), whether the suit fires, the held boost.
+- `stub::walker::step_walkers` replaces `walk_held_sticks`, in its slot after the inbound. For each walker that the
+  shard simulates, that does not depart, whose crossing is not latched, in the shard's own frame:
+  - the realm's facts as the driven children read them: the field, the told turn and the level (`Ambient`), no drag;
+  - the floor: in a realm with an armed ground, the floor under the walker's footprint (the ground's highest point plus
+    the eye's reach, with no clearance: `stand::floor_under`); where no ground is held there, the walker WAITS (it is not
+    stepped, as a parked hull waits at its berth);
+  - the push (decisions 1–3), put on the drive grid, then the one step of the driven children
+    (`advance_driven_between`, with the contact rule of S1.4), so the walker's place and velocity are a fixed point of
+    the record's grids;
+  - its "up" is the reverse of the effective pull (the field, its level part and the centrifugal term) where that pull
+    is not nought, and the look's facing is rebuilt on it (D-TERRAIN-4).
+- The realm keeps the ground under its walkers (`Ground::keep`, with the standing book's patches).
+- Retired: the walker's speed law (`walk`, the governed ceiling and the ramp on the walker); `move_speed_mps` stays as
+  the bound of the ghost band and the area of interest's pad (registered).
+- The client: the full stick by default and the `Shift` bit (decision 4).
+- The law's fence gains `step_walkers` and `walker_step` before its run.
+
+**The gates, with the tolerances, written before the run.** Each gate runs the walker's step at the tick (0.02 s). The
+fixtures:
+- "The home planet's floor": the home planet's field (its `G·M` word 398 512 734 331 776 m³/s²), its told turn
+  (sidereal day 259 597 s) and its level; a round ground at the level's radius; the walker at the equator on its floor.
+- "The vacuum": no field, no turn, no ground.
+- The steps are counted from the first step that reads the stick (step 1). A speed is the walker's velocity in the
+  realm's frame, along the ground where the gate says so.
+
+1. **G-LEGS** (the home planet's floor, the login records, the suit not firing):
+   - The full stick: the speed along the ground first reaches 1.4 m/s within 1 mm/s at step 24 (`⌈(1.4/3)/0.02⌉`),
+     **±1 step**. From then to step 3 000 the along-ground velocity stays within **1 mm/s** of the stick's target, and
+     the walker's radius stays within the contact's slop (1 mm) of its floor at every step.
+   - The run (the boost bit): 6 m/s within 1 mm/s at step 100, **±1 step**.
+   - A walker 100 m over its floor with no suit: the legs' push is **zero, exact**.
+   - On a floor with a weak pull (1 m/s² down: the grip 0.85 m/s² is under the legs' 3 m/s²), the push never passes
+     `μ·N` (**exact**, the push before the drive grid).
+2. **G-SUIT** (the vacuum, the suit firing): the full stick reaches 15 m/s within 1 mm/s at step 15 **±1**; the boost
+   reaches 500 m/s at step 500 **±1**; each then holds within **1 mm/s**. A released stick from 15 m/s stops the walker
+   (under 1 mm/s) at step 1 + ⌈15/1⌉ = 16 after the release, **±1**.
+   - A reading on the home planet (100 m over its floor, the suit firing, the full stick): the step at which the speed
+     first reaches 15 m/s (derived: `15/√(50² − 9.81²)/0.02` → step 16), and the change of the walker's height over
+     those steps (derived: no sink, within the record's grid). A reading, not a gate.
+3. **The cases** (decision 1): a walker that walks off a 10 m step on the home planet's floor lands on the lower floor
+   at step 72 **±2** (`√(2·10/9.81)/0.02` = 71.4), and its suit does not fire; a walker born 100 m over its floor holds
+   its place within **1.7 mm** for 60 s (G-HOVER's tolerance: the drive grid's own); `Space` on the floor fires the
+   suit and the walker leaves its floor in the next step; `Ctrl` in the air brings it down, and at the touch its suit
+   stops; a walker over ground that is not held waits (**exact**: its place does not change).
+4. **G-IDENTICAL** (HR4): one walker with the login records, the same injected field, turn, level and round ground, and
+   one stick script (walk, run, stop, fire, fly, land) of 3 000 ticks, on a planet's shard and on a star system's
+   shard: the walker's pose (place, velocity, facing) is **equal byte for byte** at every tick.
+5. **The fence** with the new names: its control fails as before, the gate passes.
+
+**The tests that change, each with its new number derived again from a known answer.** The walker's tests in `vd-sim`
+(`tests/movement.rs`) move from the speed law to the law: the rig's suit pushes `move_speed / tick` (it reaches the rig's
+speed in one step), so a step from rest covers half the kinematic step (the split step's drift reads the half kick:
+`½·a·dt²`), and a stop covers the other half. The containment and crossing scenarios keep their walks; a crossing that
+moves by one tick is reported with its cause.
+
+**Owed the owner's word (B74), with the reason.** The process and cluster tests in `crates/bins/tests` fly the kinematic
+walker or `walk_to` (`acceptance_flight`, `terrain_moving_eye`, `dev_control_nav`, `look_pixels`, `warp_pixels`,
+`node_per_realm_walk`, `rlm_demand_login`, `dual_cluster_crossing_smoke`, `render_crossing_smoke`): S1.6 changes how the
+walker moves, and S1.7 builds the autopilot that `walk_to` becomes. They are NOT RUN here.
+
+**S1.6 RUN (2026-12-12). Every gate passes on its first run. No gate's tolerance changed after its run.** The gates are
+in `crates/sim/src/stub/tests/walker.rs`; each prints its readings.
+- **G-LEGS: PASSES.**
+  - The walk: 1.4 m/s at step **24** (due 24 ± 1). After it the along-ground velocity holds within **1.617 × 10⁻⁸ m/s**
+    of the stick's target to step 3 000 (the tolerance 1 mm/s). The radius stays within **5.519 × 10⁻⁴ m** of the floor
+    (the tolerance: the contact's slop, 1 mm).
+  - The run: 6 m/s at step **100** (due 100 ± 1); then within **1.236 × 10⁻⁷ m/s**; the radius within 5.902 × 10⁻⁵ m.
+  - In the air with no suit the legs push **nought, exact**.
+  - Under the weak pull the push never passes `μ·N`. The comparison allows the length's own rounding (`μ·N·(1 + 4ε)`):
+    `push_toward` scales the push to the grip, and the length of the scaled vector can read one or two units in the last
+    place over it. The gate also asks the grip to bind (the push over 0.8 `μ·N` at each step), and it does.
+- **G-SUIT: PASSES.**
+  - 15 m/s at step **15** (due 15 ± 1), then within **1.070 × 10⁻⁸ m/s**; the boost: 500 m/s at step **500** (due
+    500 ± 1), then within **1.074 × 10⁻⁸ m/s**.
+  - The release from 15 m/s: the walker stops (under 1 mm/s) at step **15** after the release (due 16 ± 1). The plan's
+    `1 + ⌈15/1⌉` counted one step too many: the first step after the release already spends a whole 1 m/s.
+  - The reading on the home planet, 100 m up: 15 m/s at step **16** (derived 16); the height changed **+5.57 × 10⁻⁷ m**
+    over those steps (no sink: decision 2 holds the pull first).
+- **The cases: PASS.**
+  - Off a 10 m step: the walker left its floor at step 202 and landed at step 273, **a fall of 72 steps** (due 72 ± 2).
+    Its suit did not fire.
+  - Born 100 m up: the walker held its place within **6.333 × 10⁻⁸ m** for 60 s (the tolerance 1.7 mm).
+  - `Space` on the floor fires the suit, and the walker leaves its floor in the next step.
+  - `Ctrl` from 5 m up: the walker touched its floor at step 23, and its suit stopped.
+  - Over ground that is not held the walker waits: its place does not change (**exact**).
+- **G-IDENTICAL: PASSES, bit for bit.** One walker with the EVA suit, the same field, told turn, level and round ground,
+  and one stick script of 3 000 ticks (walk, run with the boost, stop, `Space`, fly, `Ctrl`, strafe) on a planet's shard
+  and on a star system's shard. At every tick the place's cell, its offset's bits, the velocity's bits, the facing's bits
+  and the suit's state are equal.
+- **The fence: PASSES** with the two new names (`step_walkers`, `walker_step`); its planted control fails as required.
+  `crate_isolation` 7 passed.
+- **Corrected after the run (the text above, not a rule):** "whose crossing is not latched" is wrong. The old walk stepped
+  a walker whose crossing was latched, and S1.6 keeps that: a walker in flight between two realms keeps moving in the
+  realm that still owns it. The build follows the old code; this line of the plan did not.
+- **The changed tests (`tests/movement.rs`).** Their numbers are derived again as the plan states: one step from rest is
+  half the kinematic step (0.05 m), a held stick reads 2.5 steps after three ticks and 3.0 steps after the stop, and
+  dilation compares the steady step (at a time factor of 0.5 the rig's suit needs two ticks to reach its speed). ★ ONE
+  TOLERANCE WAS SET AT THE RUN: the old tests compared places within 10⁻¹² m. The new places read 0.25 µm off at 5 cm
+  (MEASURED), because the walker's place is now a point of the record's 1 µm grid, read back through the rig's system
+  tier. The tests now compare within one step of that grid (`PLACE_GRID_M`, 1 µm). These are not §3.24's gates; the
+  owner sees the change here.
+- **Retired with the speed law:** three tests of the governed ceiling and of the throttle's ramp (the code they tested is
+  gone). One test was renamed (`a_walker_moves_by_the_same_bits_with_and_without_a_forest`). One test was added: the boost
+  bit stays on the walker until a newer input.
+- **FOUND BY THE RUN, REGISTERED: the walker walks the tangent plane on a curved floor.** In G-LEGS the walker's radius
+  rises with the square of its walk, up to 0.55 mm over 84 m. The cause, measured with a print (removed): the walker walks
+  south from the X axis. The sphere asks its x coordinate to fall 0.06–0.37 µm a step, which is under the record's 1 µm
+  place grid, so x never changes and the walker walks a straight line. The floor step puts it back only when it is under
+  its floor. The law: after `s` metres the bend is `s·v·dt/R` a step; while that is under half a grid step the radius
+  rises `s²/2R` (1 mm at about 113 m at any speed). At 6 m/s the place starts to bend after about 26 m, while the rise is
+  still 0.055 mm (G-LEGS's run read 0.059 mm).
+  - **A READING ADDED AFTER THE RUN (not a gate):** `reading_the_walker_on_a_curved_floor_past_the_record_grids_bend`
+    walks past 113 m. At 1.4 m/s over 279.7 m the radius stays between −5.0 × 10⁻⁷ m and **+1.000 mm** off its floor,
+    and the walker is over the slop for **1 step**; at 0.35 m/s over 175.0 m it is over the slop for **2 steps**. After
+    the pace is reached the speed stays within 1.6 × 10⁻⁸ m/s, through the hop too. So the hop is about 1 mm, once in
+    about 113 m, and the speed does not change.
+  - **What this means for G-LEGS:** its radius clause ("within the slop at every step to step 3 000") passes because
+    3 000 steps walk 84 m. A walk past about 113 m is over the slop for a step. The gate is not changed.
+  - The cure needs the owner's word: a contact that holds the walker on its floor within the slop, or step 3's engine.
+- **★ FOUND BY A READING AFTER THE RUN: A DEFECT OF S1.6 — THE WALKER CANNOT WALK DOWNHILL.** No gate walks a slope
+  (every fixture is flat or one ledge). The reading `reading_the_walker_on_a_slope_down_and_up` (not a gate; 500 steps
+  with the full stick, then the release) measured:
+
+  | Grade | Pace | Steps that start on the floor | Speed at the end | Stop after the release |
+  |---|---|---|---|---|
+  | 10 % down | 1.4 and 6 m/s | 9 of 500 | 0.54 m/s | never |
+  | 30 % down | 1.4 and 6 m/s | 3 of 500 | 0.18 m/s | never |
+  | 30 % up | 1.4 / 6 m/s | 500 of 500 | 1.4 / 6.0 m/s | 24 / 100 steps |
+
+  - **The cause (measured, then read in the code).** The floor step (`law::step_with_contact`) holds a body on the floor
+    under the place where its step STARTS, and a body is on its floor within the 1 mm slop. Downhill the walker lands on
+    the floor of the place it left; at its next place it stands `v·dt·grade` over the floor. Past 1 mm it is in the air,
+    so the legs give no push, and nothing brakes it. The speed settles where `v·dt·grade` = 1 mm: 0.54 m/s at 10 %,
+    0.18 m/s at 30 %, the walk and the run alike. On the home planet's hills a player who walks down a slope steeper than
+    about 3.6 % at the walk (or 0.8 % at the run) glides at that speed and cannot stop or turn until the ground levels.
+  - **Uphill is correct by this reading** (the contact lifts the walker; registered item 10: it costs nothing).
+  - **The cure needs its own plan and the owner's word; it blocks the window session, not the commit.** Its true form
+    is a contact along the ground's own slope: a body on the ground moves along it and leaves it only where the ground
+    falls away faster than the field can turn its path. That changes the floor step that the hulls share (S1.4, S1.5),
+    so S1.5's gates run again, and the legs' rating meets the slope's pull (at 30 % the field's pull along the slope is
+    2.8 m/s² against the legs' 3 m/s²).
+- **Checked by reading (the review's question): can a walker wait in the game?** The shard's ground
+  (`crates/bins/src/ground.rs`) reads the finest tile it holds and falls back to the artifact's 8 km rows, which cover the
+  whole planet. So once the realm's ground is armed a walker never waits; only a rig whose ground holds nothing under it
+  waits. Before the ground is armed the realm has no ground: a walker born there hovers in its suit.
+- **REGISTERED for the window session: the floor under an awake walker changes when a finer tile lands.** The realm
+  keeps the tiles under each walker, and the shard reads or solves them; until they land the walker stands on the
+  coarser ground. When a finer tile lands, a higher floor puts an awake walker on it at once (S1.5's registered item 6:
+  only a body at rest rides the ramp), and a lower floor lets it fall. Between the 8 km rows and the 128 m ground the
+  difference can be large (B84: a node's mean up to 1 233 m off its row). Example: a player lands on the 8 km ground
+  near the spawn while the 128 m tile under it solves; when the tile lands the player is lifted or drops by that tile's
+  difference.
+- **The runs, on the final code** (after fmt and clippy): `vd-sim` 718 passed, 0 failed, 4 ignored (the gates, the
+  tangent reading and every older test; the slope reading came after this run, and it passes alone with the walker's
+  other tests, 7; fmt and clippy are clean after it, so `vd-sim` holds 719 tests); `vd-core` 407; `vd-node` 211 + 5; `vd-harness` 98; `vd-client-harness`'s stick ladder
+  (`input_map`) 9; `vd-bins`'s `one_law_field` 9 passed, 2 ignored; `vd-tests`: `arrival_race` 6, `crossing_e2e` 7,
+  `crossing_nesting` 2, `crossing_same_node` 3, `hull_crossing_e2e` 1, `p0` 3, `p1` 6, `p2` 8, `p3_transient` 13,
+  `realm_lifecycle` 12, `ship_flight` 1, `three_shard` 1 + 1, `crate_isolation` 7 — the same counts as the baseline
+  (§7) and the fence's new test; `frame_conversion_e2e` 15 passed and its 2 REGISTERED reds (§7's baseline, at the same
+  lines), its 2 slow tests skipped as at the baseline.
+- Clippy (`-D warnings`) is clean on `vd-core`, `vd-sim`, `vd-tests` and `vd-harness` (all targets), `vd-bins`
+  (libraries, binaries, tests) and `vd-client-render`. It found one defect of S1.6 (`u32::MAX & !bits` in the tripwire,
+  cured). Found beside it, older than step 1: `vd-client-render`'s tests fail clippy in `try_trees.rs` (`int_plus_one`,
+  `assertions_on_constants`; the file last changed in `1c1665f5`); those two lints were allowed for that one run.
+  Fmt is clean. The window's two start literals sit in the app's setup, which no unit test reaches; the window session
+  checks them.
+- The privacy scan finds no private path and no address in the changed lines.
+- NOT RUN (the owner's word owed, B74): HR5's coverage of S1.6's lines, the cluster, flight and render gates.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
@@ -1062,7 +1286,10 @@ The known answers come from the pinned words alone, never from `law::level_pull`
   realm with ground enters the law, a station's pad too; a child within its clearance stands at once as before, then
   rests after 1 s. On the home planet the hull 200 m up lands in 6.36 s and rests 1 s later.
 - **S1.6.** The walker walks at 1.4 m/s and runs at 6 m/s by its legs; it can fall off a ledge. The suit flies
-  it anywhere. The dev walk at 500 m/s retires.
+  it anywhere. The dev walk at 500 m/s retires. ★ BUILT (§3.24's run): in the window `W` walks, `Shift` runs (or
+  boosts the suit), `Space` fires the suit and `Ctrl` lowers it; the suit stops at the touch. At login the suit fires
+  and holds the eye where its shard placed it until the eye touches its floor. The window starts at the full stick, so a
+  pilot lowers the tier before pushing a hull.
 - **S1.7.** The render stands and the flights use the autopilot. A render stand's picture is the same if its
   eye holds the stand's pose (§6, question 2).
 - **S1.9.** A walker who jumps from a hull's ramp into the planet's realm falls on with the speed that the law

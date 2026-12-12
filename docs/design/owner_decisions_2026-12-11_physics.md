@@ -817,4 +817,69 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
      written each tick (a ship is never a static row). REGISTERED in D-PHYS-1, with SL9's cure by interest.
 - Example: a tool writes hull 15's berth 200 m over the home planet's sea at the equator. The hull falls by the law,
   lands in 6.36 s, and rests 1 s later. Then the planet's shard spends nothing on it until a pilot pushes it.
-- The commit: owed the owner's word.
+- The commit: on the owner's word "Commit and proceed with the next step" (2026-12-12), one local commit (`f05ab375`), no
+  push; S1.6 next.
+
+## PH19. S1.6 BUILT BY ITS PLAN: THE WALKER'S BODY UNDER THE LAW, THE LEGS AND THE SUIT (2026-12-12)
+
+- The owner's words: "Commit and proceed with the next step" (after S1.5). The slice: the walker's body under the law
+  (B143–B145, PH5), by the plan's §3.24, each gate and each tolerance written before its run (PH-Q14).
+- The ruling: S1.6 is built as the plan states it.
+  1. The body record and the login records are facts of the occupant: the legs push 3 m/s² and walk at 1.4 m/s or run
+     at 6 m/s; the EVA suit pushes 50 m/s² and cruises at 15 m/s or boosts to 500 m/s. Each shard gives them at a birth
+     until S1.9 carries them across.
+  2. One law moves the walker: the realm's field with its level part, the told turn, the contact with its floor, and
+     the walker's own push. The legs push only where the floor holds the walker; the suit pushes anywhere.
+  3. The walker's speed law, the governed ceiling and the throttle's ramp on the walker retire.
+- Built and run the same day (the plan's §3.24): every gate passes on its first run, and no gate's tolerance changed
+  after its run. G-LEGS: 1.4 m/s at step 24 and 6 m/s at step 100 (each due ± 1), then held within 1.6 × 10⁻⁸ and
+  1.2 × 10⁻⁷ m/s against 1 mm/s. G-SUIT: 15 m/s at step 15 and 500 m/s at step 500, then within 1.1 × 10⁻⁸ m/s; stopped
+  15 steps after the release. The cases: a fall of 72 steps off a 10 m step (due 72 ± 2); a hover 100 m up within
+  6.3 × 10⁻⁸ m for 60 s (the tolerance 1.7 mm). G-IDENTICAL: bit for bit on a planet's shard and a star system's shard.
+- NOT RULED, for the owner to see. These are the author's decisions in the plan's §3.24, written before the build; the
+  owner did not see §3.24 before the build:
+  1. ★ WHEN THE SUIT FIRES. It fires when the stick asks up (`Space`) and when the walker is born or arrives; it stops
+     when the walker touches its floor and the stick does not ask up. While it fires it holds the stick's velocity: at a
+     still stick it hovers. While it does not fire, the legs push on the floor and nothing pushes in the air.
+  2. ★ THE SUIT'S SOFTWARE HOLDS THE PULL FIRST, then spends the rest of its rating toward the stick's velocity
+     (`law::suit_push`). Without it a suit that speeds up over the home planet sinks at about 9.2 m/s² while it ramps.
+     In a vacuum the rule is the old push, bit for bit.
+  3. ★ THE LEGS ARE THE WALKER'S FRICTION. The floor step's own friction would brake the legs a second time (8.3 m/s²
+     against their 3 m/s²), so the walker's contact has no friction of its own. The price: a walker that lands at speed
+     slides until its legs stop it (37 m from 15 m/s; registered).
+  4. ★ THE WINDOW'S STICK. The window starts at the full stick (the old start, the normal ladder's tier 10, asked 10⁻⁵
+     of the rating: 14 µm/s on the legs). `Shift` is the new boost bit: the legs' run and the suit's boost. A pilot at a
+     hull's controls lowers the tier before a push (registered).
+  5. One tolerance set at the run, outside §3.24's gates: the older walker tests in `tests/movement.rs` now compare a
+     place within the record's 1 µm place grid, not within 10⁻¹² m. The walker's place is a point of that grid since
+     S1.6 (MEASURED: 0.25 µm off at 5 cm).
+  6. The plan's text "whose crossing is not latched" was wrong: the old walk stepped a latched walker, and S1.6 keeps
+     that. The plan is corrected.
+  7. G-SUIT's release stopped at step 15, inside the tolerance 16 ± 1; the plan's count `1 + ⌈15/1⌉` had one step too
+     many.
+  8. The grip gate compares within `μ·N·(1 + 4ε)`, the length's own rounding; §3.24 wrote "exact". The comparison was
+     written before the gate's first run.
+  9. The orphan's re-home in `saga_arms.rs`, a module the law's fence scans, now names `Walker::login` (a birth's
+     records). The fence forbids the step's names (`step_walkers`, `walker_step`), not the walker's record.
+  10. Decision 3's price at the boost: a walker that touches its floor at 500 m/s stops its suit, and its legs need
+      about 42 km to stop it (37 m from 15 m/s).
+- FOUND BY THE RUN, REGISTERED in D-PHYS-1: on a curved floor the walker walks the tangent plane. The sphere asks its
+  place to bend by less than the record's 1 µm grid at each step, so the place moves on a straight line and rises over
+  its floor (0.55 mm over G-LEGS's 84 m). A reading added after the run walks past 113 m: the radius peaks at the
+  contact's 1 mm slop, the walker is over it for 1 step in 280 m at 1.4 m/s, and its speed does not change. G-LEGS's
+  radius clause passes because its walk ends at 84 m. The cure needs the owner's word.
+- ★ A DEFECT OF S1.6, FOUND BY A READING AFTER THE RUN (no gate walks a slope): THE WALKER CANNOT WALK DOWNHILL. The
+  floor step holds a body on the floor under the place where its step starts, within the 1 mm slop. Downhill the walker
+  stands `v·dt·grade` over the floor of its next place, so past 1 mm it counts as in the air: its legs give no push, and
+  nothing brakes it. It glides at 0.54 m/s down 10 % and at 0.18 m/s down 30 %, and it never stops after the release.
+  Uphill is correct. The cure is a contact along the ground's own slope; it changes the floor step the hulls share, so it
+  needs its own plan and the owner's word. It blocks the window session.
+- REGISTERED for the window session: the floor under an awake walker changes when a finer tile of ground lands under
+  it. A higher floor lifts the walker at once; a lower floor lets it fall. Between the 8 km rows and the 128 m ground the
+  step can be large (B84). In the game a walker never waits for ground: the 8 km rows cover the whole planet.
+- Example: a player stands on the home planet's plain and holds `W`: the planet's shard reads the player's floor, and
+  the legs push the player to 1.4 m/s in 0.47 s. The player walks off a 10 m step and falls for 1.43 s. In the air the
+  player presses `Space`: the suit fires, holds the pull and lifts the player. `Ctrl` brings the player down; the suit
+  stops at the touch, and the legs walk again.
+- Next: the cure of the downhill defect (its plan for the owner's word), then the first window session (PH14), then S1.7.
+- The commit: on the owner's word "Commit please" (2026-12-12), one local commit, no push; the downhill cure's plan next.

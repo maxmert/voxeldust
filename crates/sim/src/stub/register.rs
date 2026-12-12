@@ -213,13 +213,13 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
                 .chain()
                 .run_if(has_synced),
             request_pending_grants,
-            // ★ THE HELD STICK WALKS EVERY TICK (2026-10-01): right after this tick's inbound, so an input
-            // that arrived this tick moves its walker this tick; nested to stay within the chain's
-            // arity (the same total order).
+            // ★ THE HELD STICK MOVES ITS WALKER EVERY TICK (2026-10-01; since the physics track's S1.6 by the law,
+            // `stub::walker::step_walkers`): right after this tick's inbound, so an input that arrived this tick moves
+            // its walker this tick; nested to stay within the chain's arity (the same total order).
             // ★ B147 WA1 — the weather's wants of this inbound are answered right after it.
             (
                 process_inbound,
-                crate::stub::dot::walk_held_sticks,
+                crate::stub::walker::step_walkers,
                 crate::stub::weather::answer_weather_wants,
             )
                 .chain(),
