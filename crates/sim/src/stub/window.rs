@@ -737,7 +737,7 @@ pub(crate) fn emit_realm_frames(
 type RosterLane<'w> = (
     ResMut<'w, OpenWindows>,
     Res<'w, ChildLuma>,
-    Res<'w, crate::stub::drive::DrivenChildren>,
+    Res<'w, crate::stub::authored::MovingChildren>,
     Res<'w, ChildCharters>,
 );
 
@@ -749,7 +749,7 @@ type WindowLaneStores<'w> = (
     Res<'w, InBandVerdict>,
     // D-MOVE-2 — the driven children this realm holds. The lane split below must ask it, or a ship
     // under thrust is filed as STANDING STILL. See the split for what that costs.
-    Res<'w, crate::stub::drive::DrivenChildren>,
+    Res<'w, crate::stub::authored::MovingChildren>,
     // B140 — the charters this realm states about its bodied children (the relay carries them).
     Res<'w, ChildCharters>,
 );

@@ -409,6 +409,25 @@ pub fn split_step(
     t0: f64,
     dt: f64,
 ) -> (DVec3, DVec3) {
+    split_step_between(facts, origin, pos, vel, (t0, t0 + dt), dt)
+}
+
+/// ★ [`split_step`] BETWEEN TWO INSTANTS OF THE CLOCK (S1.4): the kicks read the accelerations at `t0` and at `t1`; the
+/// turns, the drag and the drift run over `dt`. A realm whose time runs faster than its clock (the shard's time factor)
+/// steps its bodies over the longer `dt` and reads its field at the clock's own instants: the time factor dilates the
+/// step, never the clock. With `t1 = t0 + dt` it is [`split_step`], bit for bit.
+///
+/// **Example.** A shard at a time factor of 2 steps a hull over 0.04 s each tick, and reads the planet's field at the
+/// tick's two instants, 0.02 s apart.
+#[must_use]
+pub fn split_step_between(
+    facts: &LoneFacts<'_>,
+    origin: DVec3,
+    pos: DVec3,
+    vel: DVec3,
+    (t0, t1): (f64, f64),
+    dt: f64,
+) -> (DVec3, DVec3) {
     let h = 0.5 * dt;
     let kick = |p: DVec3, t: f64| {
         let at = origin + p;
@@ -418,7 +437,7 @@ pub fn split_step(
     let v = drag_over(coriolis_turn(facts.turn, v, h), facts.drag_k, h);
     let p = pos + v * dt;
     let v = coriolis_turn(facts.turn, drag_over(v, facts.drag_k, h), h);
-    (p, v + kick(p, t0 + dt))
+    (p, v + kick(p, t1))
 }
 
 /// ★ THE LEVEL PART OF A TURNING BODY'S FIELD (ruling PH-Q2; the design's §4.2): the one quadrupole part of the body's
@@ -836,5 +855,45 @@ mod tests {
         let (p, v) = split_step(&pushed, DVec3::ZERO, DVec3::ZERO, DVec3::ZERO, 0.0, 0.02);
         assert!((p - DVec3::new(0.0, 0.5 * 0.02 * 0.02, 0.0)).length() < 1.0e-18);
         assert!((v - DVec3::new(0.0, 0.02, 0.0)).length() < 1.0e-18);
+    }
+
+    /// ★ THE STEP BETWEEN TWO INSTANTS (S1.4): its kicks read the field at the clock's two instants, and its drift runs
+    /// over the step's own length; with the second instant one step after the first, it is the split step bit for bit.
+    #[test]
+    fn the_step_between_two_instants_kicks_at_those_instants_and_drifts_over_its_own_length() {
+        // A field that is the instant itself, along x: a(t) = (t, 0, 0) m/s².
+        let the_instant = |_: DVec3, t: f64| DVec3::new(t, 0.0, 0.0);
+        let facts = LoneFacts {
+            accel_at: &the_instant,
+            turn: DVec3::ZERO,
+            drag_k: 0.0,
+        };
+        // Half a kick at 1 s (h = 0.25 s): 0.25 m/s; the drift over 0.5 s: 0.125 m; half a kick at 3 s: + 0.75 m/s.
+        let (p, v) = split_step_between(
+            &facts,
+            DVec3::ZERO,
+            DVec3::ZERO,
+            DVec3::ZERO,
+            (1.0, 3.0),
+            0.5,
+        );
+        assert_eq!(p, DVec3::new(0.125, 0.0, 0.0));
+        assert_eq!(v, DVec3::new(1.0, 0.0, 0.0));
+        // A field, a turn and drag together: one step after the first instant, the same bits as the split step.
+        let pull = |r: DVec3, t: f64| -r * 1.0e-6 + DVec3::splat(t * 1.0e-3);
+        let turning = LoneFacts {
+            accel_at: &pull,
+            turn: DVec3::new(0.0, 0.0, 7.3e-5),
+            drag_k: 1.0e-4,
+        };
+        let (origin, pos, vel) = (
+            DVec3::new(6.4e6, 0.0, 0.0),
+            DVec3::new(0.3, -2.0, 1.0 / 3.0),
+            DVec3::new(-7.0, 7_700.0, 0.1),
+        );
+        assert_eq!(
+            split_step(&turning, origin, pos, vel, 1.7, 0.02),
+            split_step_between(&turning, origin, pos, vel, (1.7, 1.7 + 0.02), 0.02)
+        );
     }
 }

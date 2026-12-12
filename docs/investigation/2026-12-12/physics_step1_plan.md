@@ -277,6 +277,33 @@ stated radius); the sea's sphere `r₀` = 6 345 330 m; the turn rate `Ω` = 2.42
 - The crossing and containment modules may not name the law's module, the integrator's state or the seam's
   trait (the design's §6.2). **Pass or fail.** A planted name in a copy of a scanned module must fail the scan
   (the observed-failing control, as `tests/tests/crate_isolation.rs:177–203`).
+- **The list, written 2026-12-12 (the owner's word "Proceed with all", PH17) before the scan's first run.**
+  - The scanned modules: the crossing and containment path in `crates/sim/src/stub/` — `containment.rs`,
+    `exterior.rs`, `aoi.rs`, `conversion.rs`, `crossing_receive.rs`, `handoff.rs`, `saga_arms.rs`,
+    `realm_head.rs`, `lineage.rs`, `transient.rs`, `regions.rs`. The placement writer (`placement.rs`) is not in
+    the list: it is the one place where the physics pass hands its result to the placements (SL4's junction).
+  - The forbidden names, each matched as a WHOLE identifier anywhere in the file (code and comments):
+    - the law's module: a path through it (`law::`);
+    - the integrator's state and its step: `DrivenChildren`, `DrivenChild`, `DrivenState`, `advance_driven`,
+      `advance_driven_at`, `advance_all_in`, `BodyFacts`, `Ambient`, `RealmField`, `MotionRecord`, `LoneFacts`,
+      `split_step`, `step_with_contact`;
+    - the narrow book's doors to the integrator's own book and its writer for the stand, which only the physics pass,
+      the up-lanes and the stand may call: `integrator_mut`, `integrator_book`, `stand_at` (★ corrected after the
+      first run and before the cut built these doors: the list first named one writer `step_each`, a name the cut never
+      built; the first run's result does not depend on it);
+    - ADDED with S1.4's parts 2 and 3, each before its run: the record's writer on the book (`motion_record`: the
+      crossing carries the record from S1.9, and S1.9 takes the name off this list in the same change), the step
+      between two instants and its driven form (`split_step_between`, `advance_driven_between`);
+    - the seam's trait: none exists before step 3. Step 3 adds its name to this list in the same change.
+  - The cut gives the crossing code ONE narrow book with private fields (`stub::authored::MovingChildren`): it reads
+    a moving child's authored motion and its keys, holds and frees a child for a hand-over, adopts and releases a
+    child. The integrator's own book (what each child states it does and is) stays in `drive.rs`, out of reach.
+  - **The control.** The scanner runs over a planted line (`fn f(book: &DrivenChildren) {}`) and must report it. A
+    lawful line (`fn f(book: &MovingChildren) {}`) and a name glued to another word (`ReDrivenChildren`, "re-driven")
+    must pass.
+  - **Expected at the first run: FAIL** in `containment.rs`, `exterior.rs`, `aoi.rs`, `saga_arms.rs`,
+    `realm_head.rs`, `lineage.rs` and `regions.rs` (counted by a script before the run). The cut must change no
+    number in any test.
 
 ### 3.17 S1.1's run (2026-12-12)
 
@@ -617,6 +644,215 @@ The known answers come from the pinned words alone, never from `law::level_pull`
     and a field that reads a fixed child from the realm's centre. Restored; all pass.
   - Run: `vd-physics` `worldgen::charter` (22), `vd-bins` `one_law_field` (8, and the seam reading); the workspace
     builds with its tests; clippy and fmt clean on `vd-physics` and `vd-bins`.
+
+### 3.22 S1.4's run (2026-12-12, the owner's word "Proceed with all", PH17)
+
+- **Part 1, the fence: BUILT AND RUN.** The scan of §3.16 FAILED at HEAD (`4316671f`) as expected: 18 lines in the seven
+  expected modules (containment 3, exterior 6, aoi 2, saga_arms 1, realm_head 1, lineage 2, regions 3). The cut gives the
+  crossing code the narrow book `stub::authored::MovingChildren`. After the cut the scan passes. `vd-sim`'s 698 tests
+  pass with no number changed (699 with the narrow book's own test), and `hull_crossing_e2e` passes.
+
+- **Part 2, the state on the record (written before its runs).**
+  - **The form.** A driven child's authored motion holds its place as the tiered coordinate in its parent's frame (an
+    integer cell and an offset, in the realm's tier; no longer an offset from its berth), its velocity, its facing and
+    its spin. One constructor puts all four on the record's grids (`MotionRecord::write`, then its reading). The fields
+    are private, so no writer can skip the grids. The writers: the crossing's adopt, the stand, the first state by a
+    drive, the first state by facts, the step.
+  - **Run 2a: the form only** (the grids not yet applied). Expected: every test number unchanged except the last bits
+    of an `f64`; no tolerance changes.
+  - **Run 2b: the grids applied. The rule for a test number that changes:** a place moves at most ½ µm on an axis at
+    each write, a velocity ½ nm/s, a facing component 2⁻³¹, a spin ½ prad/s. A number that changes more is a defect,
+    not the grid.
+  - **The tests whose tolerance lies under that bound, each with its new known answer:**
+    1. `drive::tests::a_push_becomes_speed_and_speed_becomes_distance`: the place 1.6 mm → **1.5995625 mm** (one cell of
+       2⁻¹⁰ m and 623 µm; the offset 623.4375 µm rounds to 623 µm). The velocity 0.08 m/s is on the grid.
+    2. The tests whose places are whole metres (1 m, 3 m, 5 m) with tolerances of 10⁻⁹ m: **unchanged** (1 m is
+       1 024 cells exactly, so the grid holds it).
+    3. `drive::tests::a_hull_falls_lands_rests_and_lifts_off_by_the_one_law`: the landing within 1 µm of the floor
+       **holds** (the place is off the axis only along the radial, by at most ½ µm); "it rests, exactly" **holds** (the
+       floor sets the place back at each tick, and the grid gives the same place each time).
+    4. `drive::tests::a_built_hull_flies_and_does_not_know_which_parent_holds_it`: the two parents **equal bit for
+       bit**; 98.1 m/s lies on the grid.
+    5. (added before run 2b) `stand::the_first_statement_stands_every_buried_or_touching_parked_child_on_its_ground_at_once`:
+       "its drive state at rest on that centre" — exactly nought → **within ½ µm on each axis**. The reason: the stand
+       authors the child's centre off the grid (`fold_lift`), and the state is on the grid.
+    6. (added before run 2b) `containment::a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_demote`:
+       the berth row's facing against `from_rotation_y(0.6)` — exact → **within 2⁻³¹ on each component**. The
+       destination writes the record's facing and place into its berth row, its facings and its centre, so the berth,
+       the facings and the motion agree **bit for bit** (that assert stays exact).
+    7. (added before run 2b) `drive::tests::a_childs_first_driven_state_starts_in_its_parked_attitude`: the facing
+       **equals the parked attitude on the record's grid** (exact), within 2⁻³¹ on each component of
+       `from_rotation_x(0.7)`; the place (312 m = 319 488 cells) is on the grid (exact).
+    - Every other test: the rule above.
+  - **A lawful result of the grid.** A child slower than about 25 µm/s along an axis (½ µm in a tick of 0.02 s) does
+    not move along that axis on the record. Its velocity still grows on the nanometre grid. No remainder is carried: the
+    record IS the state (the design's §3.3).
+  - **The fixed-point gate.** Every writer leaves the motion a fixed point of the grids: its record written and read
+    back gives the same motion, bit for bit.
+  - **A crossing does not change the speed.** Adopting a motion that is on the grid keeps its velocity, facing and spin
+    bit for bit. The place may move by at most ½ µm on an axis where the tier changes (reported; it is G-SEAM's at
+    S1.9). The facing crosses as the record holds it, never normalised again.
+  - **A child whose berth is not on its parent's roster.** Its first state is the frame's origin plus its lift, as
+    today's step read it (`Place::OPEN`). A test holds this branch. Unlike today, a berth that appears later does not
+    move it: the place its parent authored stands.
+  - **Run 2a: RUN.** `vd-sim`'s tests: 700 pass (699 and the stood place's own test), no number changed. The fence's
+    test and `hull_crossing_e2e` pass.
+  - **Run 2b: RUN.** 703 tests (700 and three new: the fixed-point gate for the book's writers and for drive's writers,
+    and the crossing's speed). 701 passed and 2 FAILED, both by the grid, both inside the rule:
+    - `placement::a_driven_childs_published_row_moves_and_a_still_ones_does_not`: 2.0399985 m against 2.04 m. Fifty
+      steps write the place fifty times, so the rule allows 50 × ½ µm = 25 µm; the reading is 1.5 µm off.
+    - `stand::the_realms_level_reaches_its_integrator_through_the_placement_writer`: the lean without a level is
+      0.145 nm/s off its expected value. The step writes x and z to the nanometre per second, so the sideways part
+      moves by at most √2 × ½ nm/s; the old tolerance (10⁻⁶ of the value, 0.09 nm/s) lay under the grid.
+    - ★ A MISS OF THE LIST, NOT OF THE RULE. The list above named the tests whose tolerance lies under the rule's
+      bound; it missed these two. Their new tolerances come from the rule's arithmetic (2.04 m ± 25 µm; the expected
+      lean + √2 × ½ nm/s), never from the readings. "Every other test: the rule above" stood before the run.
+    - The "on its level" part of the second test (sideways under 10⁻¹⁴ m/s) passes only because the test point has
+      x = z, so both parts round alike. It is no evidence that the level holds to 10⁻¹⁴ m/s on the record.
+    - The four listed tests pass with their new answers; the fence, `crate_isolation` (7) and `hull_crossing_e2e`
+      pass. A compile-only check of the whole workspace (every target) finds one error only: the older
+      `forest_bench` example (`Species::DwarfPine` and `Species::Willow` not matched), there before S1.4.
+
+- **Part 3, the split step (written before its runs).**
+  - **The core.** `law::split_step_between(facts, origin, pos, vel, (t0, t1), dt)`: the kicks read at the instants
+    `t0` and `t1`, the turns, the drag and the drift over `dt`. `split_step(…, t0, dt)` is
+    `split_step_between(…, (t0, t0 + dt), dt)`, so it gives the same bits. The gate: the core law tests,
+    `physics_step1_gates` and `one_law_field` print every reading the same, bit for bit, before and after (their
+    outputs are compared line by line).
+  - **The step of a driven child** (`advance_driven_between`):
+    - its accelerations at a point `p` and an instant `t`: its own push (turned by its facing at the step's start)
+      and the realm's pull there (`Ambient::pull_at_time(p, t)`: the field and its level part);
+    - the frame's turn: the realm's told turn, nought where it is told none;
+    - the drag: `k = ½·ρ·C_d·A/m`; nought with no facts, in a vacuum, and where `k` is not a finite number;
+    - ★ THE CONTACT RULE. A child that touches its floor at the step's start (`|r| ≤ floor + CONTACT_SLOP_M`, with
+      ground held under it) takes today's floor step (`step_with_contact`; the field read at `t1`). Any other child
+      takes the split step. If the split step ends under the floor, the step is done again as the floor step. So a
+      body that nothing touches moves by the split step alone (step 3's engine takes over every contact later).
+    - the spin and the facing: unchanged (the turn is integrated as today). REGISTERED: `turned()` uses a sine and a
+      cosine, so §3.10's "five operations" covers the place and the velocity, not the attitude.
+  - **The instants.** A realm steps once for each universe tick since its last step. The step `j` of `n` ends at the
+    tick `end = now − (n − 1 − j)`; its instants are `t0 = end − 1` and `t1 = end` on the clock, in seconds at the
+    tick rate. ★ THE TIME FACTOR DILATES THE STEP, NEVER THE CLOCK: the step's length is the tick's length times the
+    shard's time factor; the field is read at the clock's own instants. Example: a shard at a factor of 2 steps a hull
+    0.04 s each tick, and reads the planet's field at the tick's own two instants, 0.02 s apart.
+  - **The known answers, each derived from the law before the run.**
+    - The general rule: with a constant acceleration and no turn and no drag, the split step is exact —
+      `x = x₀ + v₀·t + ½·a·t²` and `v = v₀ + a·t` at every step (Euler added ½·a·dt·t). So a number changes only
+      where the body accelerates. The grid's bounds of part 2 apply at each write.
+    1. `drive::tests::a_push_becomes_speed_and_speed_becomes_distance`: the place 1.5995625 mm → **0.8 mm** (800 µm,
+       on the grid: exact to 10⁻¹²); the velocity 0.08 m/s unchanged.
+    2. `placement::a_driven_childs_published_row_moves_and_a_still_ones_does_not`: 2.04 m → **2.00 m ± 25 µm**
+       (fifty writes); the velocity 4 m/s unchanged.
+    3. `drive::tests::a_child_that_never_stated_its_facts_coasts_and_is_pushed_without_drag`: the place 5 m →
+       **3 m** (1 m/s for 1 s and ½ × 4 m/s² × 1 s²; one write, on the grid); the velocity 5 m/s unchanged; the drag's
+       two inequalities hold.
+    4. Unchanged: every test of a child at a constant velocity (the step count, the frozen child, containment's
+       5 000 m and 310 m), the velocities after a push (`nothing_here_caps…` 800 m/s, `a_built_hull_flies…` 98.1 m/s,
+       `a_child_with_facts_and_a_push…` 4 m/s), and the inequalities of drag.
+    5. `drive::tests::a_hull_falls_lands_rests_and_lifts_off_by_the_one_law`: **holds** (it lands within 1 µm of the
+       floor, rests exactly, and lifts off).
+    6. `drive::tests::a_hull_dropped_over_a_turning_equator_lands_east_by_the_coriolis_term`: **holds** within its
+       3 % of `(2/3)·Ω·√(2h³/g)`; the reading is reported.
+    7. `stand::the_realms_level_reaches_its_integrator_through_the_placement_writer`: the sideways part has two
+       parts, and the test reads them apart.
+       - The part along the meridian (toward the equator — the level's own question): with the level, at most
+         √2 × ½ nm/s (the grid); without it, `½·Ω²·r₀·dt` within 10⁻⁶ of it plus √2 × ½ nm/s.
+       - The east–west part: the Coriolis turn of the speed the tick gives. Euler's first tick from rest read the
+         Coriolis term at the start's velocity, nought, so it had none. The split step turns the half-kicked velocity
+         by `2Ω·dt`: `|v_east| = Ω·g_x·dt²` with `g_x = g_e/√2` the pull's part in the x–z plane's x and
+         `g_e = g − ¼·Ω²·r₀` (the pull, the whole centrifugal term and the level part, radial together at 45°).
+         With the level: `2.42 × 10⁻⁵ × 9.81706 × 0.05² / √2 = 4.1997 × 10⁻⁷ m/s`, within 10⁻³ of it plus
+         √2 × ½ nm/s.
+    8. Every other driven-hull test: the general rule. A test not on this list that fails gets its known answer
+       derived from the law, not from the run, and is judged against it; a number off its derived answer by more than
+       the grid is a defect.
+  - **A new test.** A hull that falls over held ground follows the pure split path (`split_step_between` on the record,
+    each step written) bit for bit until the tick it touches, and then stands on its floor.
+  - **Run 3: RUN.**
+    - The core gate passes. The core law tests (13 at HEAD `4316671f`; 14 after, with the new test of the instants),
+      `physics_step1_gates` (debug, and its release readings) and `one_law_field` (release, 10 tests) print every
+      reading the same, line for line, at HEAD and after. Example: G-ORBIT on the realm's field at 0.02 s reads
+      "energy 2.562e-10; node +0.46756°, perigee −0.49480°" in both runs.
+    - The new core test: with a(t) = (t, 0, 0) m/s², the instants 1 s and 3 s and a step of 0.5 s, the place is
+      0.125 m and the velocity 1.0 m/s, exact. `split_step` equals `split_step_between` bit for bit with a turn and a
+      drag.
+    - `vd-sim`: 705 passed, 0 failed, 3 ignored (703 and two new tests). Each known answer is met as written: (1) the
+      push 0.8 mm, to 10⁻¹²; (2) the row 2.00 m within 25 µm; (3) the coast 3 m; (4) unchanged; (5) holds; (6) holds
+      (its reading is in the gates' run below); (7) both parts within their bounds; (8) no other test failed.
+    - The new test: the falling hull follows the pure core loop bit for bit at each tick before it touches (more than 90
+      ticks). Then it stands within 1 µm of its floor, its velocity nought.
+    - The test of the instants (`drive::tests::each_step_reads_the_field_at_the_clocks_own_instants_over_the_dilated_length`):
+      with a(t) = (t, 0, 0) m/s², 50 ticks a second and a time factor of 2 (a step of 0.04 s), the one step at tick 9
+      gives 0.0068 m/s; the jump to tick 11 gives two steps and 0.0228 m/s, both within 10⁻¹⁵.
+    - The fence (`crate_isolation`, 7) and `hull_crossing_e2e` pass.
+
+- **Part 4, one step length (written before its run).**
+  - The occupants' re-advance (`transient.rs`: `readvance_dots` and `readvance_transients`) steps by the elapsed ticks
+    × the tick's length × the shard's time factor, as the walk (`dot.rs`) and the driven children already do. At the
+    factor 1 every number stays byte-identical (a product with 1.0 is exact).
+  - The test: a held piece of debris at 10 m/s, stamped two ticks back, in a shard at a factor of 2, moves **2 m**
+    (2 × 0.05 s × 2 × 10 m/s), exact.
+  - Not here: the crossing's ballistic gap (`exterior.rs`) is S1.9's (PH-Q6).
+  - **Run 4: RUN.** The test passes: 2 m, exact. Every other test keeps its number (the factor is 1 there).
+
+- **The gates (written before their runs).**
+  - **G-IDENTICAL (HR4).** One fixture on two shard kinds — a star system's shard and a planet's shard, under their
+    real profiles. The same realm field (a point mass: 9.818 m/s² at 6 400 km), the same told turn (the home day,
+    2π/259 597 s), the same level (6 400 km). A child berthed 100 m over the level at 45°, attested at one node. Its
+    drive each tick for 3 000 ticks: the push that holds it against the pull, the whole centrifugal term and the
+    level part at the berth (on the drive grid), and 0.05 m/s² east. The gate, with no tolerance (bit for bit):
+    - every drive is admitted (3 000, none refused);
+    - the child moves (its record changes);
+    - at every tick the two shards' records are equal, byte for byte;
+    - and both equal a pure loop of the core step (`split_step_between` on the record, with the same push and the
+      same instants), byte for byte.
+  - **G-HOVER (open loop).** On the home planet's own field (`home_realm()`: the `G·M` word, the told day, the
+    level), a hull 100 m over the sea at 45° pushes, for 3 000 ticks of 0.02 s (60 s), the push that holds it at its
+    start, written on the drive grid (at most ½ × 10⁻⁶ m/s² off on an axis), through the game's step
+    (`advance_driven_between`). The residual `a_res` (the grid push less the exact hold) is at most
+    √3 × ½ × 10⁻⁶ m/s². The gates:
+    - its place moves **under 1.7 mm** (§3.11's tolerance, accepted with the plan, unchanged: ½ × |a_res| × T² is at
+      most 1.56 mm; the model measured the record's rounding at about 0.02 mm). The record's worst case is larger
+      (½ µm at each of 3 000 writes); if the gate fails by the grid alone, that is reported, never widened;
+    - ★ corrected before any run: its velocity at the end lies, on each axis, within 1 % of `|a_res| × T` plus
+      3 000 × ½ nm/s (1.5 µm/s) of `a_res × T` — the 1 % for the Coriolis turn of 2Ω·T = 0.003 rad over the minute
+      and the field's change over the millimetres moved; the 1.5 µm/s for the velocity grid's rounding at each write
+      (the increment of a tick, about 10 nm/s on an axis, rounds the same way each tick). The first form of this
+      bullet missed the second term;
+    - READINGS: the residual, the ticks in which the place did not change (the record's dead band: a body slower than
+      about 25 µm/s on an axis does not move on the record at 0.02 s a tick), and the end velocity against `a_res × T`.
+    - The velocity gate exists because the place gate alone can pass for the wrong reason: while the velocity stays
+      under about 25 µm/s, the place cannot move on the record at all.
+- **The gates: RUN (2026-12-12).** No gate's tolerance changed after its run. (The two older tests of run 2b are the
+  only tolerances set after a run, from the rule written before it; see run 2b.)
+  - **G-IDENTICAL: PASSES, bit for bit.** Each shard admits all 3 000 drives and refuses none. The child moves. At every
+    tick the star system's shard and the planet's shard hold the same record, byte for byte, and both equal the pure loop
+    of the core step.
+  - **G-HOVER (open loop): PASSES.** The readings:
+    - the residual (3.6375 × 10⁻⁷, 0, 1.5664 × 10⁻⁷) m/s², |a_res| 3.960 × 10⁻⁷ m/s² (the bound: 8.7 × 10⁻⁷);
+    - the place moved 0.0000 mm: it stood still in 3 000 of 3 000 ticks;
+    - the end velocity (21, 0, 9) µm/s against a_res × T = (21.83, 0, 9.40) µm/s.
+  - ★ HOW TO READ G-HOVER.
+    - The place gate passes by the record's dead band, not by the law. The velocity stays under about 25 µm/s for the
+      whole minute, so the place cannot move on the record.
+    - The velocity gate carries the proof: the velocity grows by the residual alone, as the law says.
+    - The velocity reads about 4 % low (0.83 µm/s on x, 0.40 µm/s on z), inside its grid term (1.5 µm/s). Each tick adds
+      7.27 nm/s on x and 3.13 nm/s on z. The write to the nm/s grid rounds that increment to 7 and 3 nm/s at each tick:
+      3 000 × 7 nm/s = 21 µm/s and 3 000 × 3 nm/s = 9 µm/s, exactly the readings.
+    - DERIVED FROM THE SAME GRID (registered, not measured apart): a constant acceleration under 2.5 × 10⁻⁸ m/s² on an
+      axis (½ nm/s in a tick of 0.02 s) never changes the velocity on the record; a larger one is rounded at each tick.
+      The record's form is ruled (PH-Q4); this is its price at the smallest pushes. Example: a hull that coasts in the home planet's
+      realm with a net pull of 2 × 10⁻⁸ m/s² left on it keeps its velocity on the record, bit for bit.
+  - **G-CORIOLIS (the game's step, 1 ms):** east 21.910 mm against 21.979 mm (−0.31 %, inside 3 %).
+  - The runs: `vd-sim` 707 passed, 0 failed, 3 ignored; `crate_isolation` 7; `hull_crossing_e2e` 1; `one_law_field`
+    (debug) 9 passed, 2 ignored.
+  - Clippy (`-D warnings`) on `vd-core`, `vd-sim`, `one_law_field`, `crate_isolation` and `hull_crossing_e2e` found one
+    lint, in the fence's cut (`exterior.rs`: a hand-written `Option::zip`). The cure is the same lookup in one call.
+    Then clippy is clean, fmt is clean, and `vd-sim` ran again: 707 passed, 0 failed, 3 ignored; `crate_isolation` and `hull_crossing_e2e` pass.
+  - The privacy scan finds no private path and no address in the changed lines. One older committed line of
+    `CLAUDE.md` names the asset library's local path; S1.4 does not change it.
+  - NOT RUN (the owner's word owed, B74): HR5's coverage of S1.4's lines (§7: a slice that changes a file closes that
+    file's misses), the cluster, flight and render gates.
 
 ## 4. What a player and the owner see change
 

@@ -819,7 +819,7 @@ pub(crate) fn on_flush_source(
     tick: UniverseTick,
     local_tick: TickId,
     dots: &Dots,
-    driven: &mut crate::stub::drive::DrivenChildren,
+    driven: &mut crate::stub::authored::MovingChildren,
     exterior: &crate::stub::realm_head::ExteriorAuthority,
     pending: &mut PendingFlushes,
     stats: &mut StubStats,

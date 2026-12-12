@@ -141,7 +141,7 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(InterestHeld::default());
     // D-MOVE-2 — every driven child this realm holds: where each is, how it is moving, and the
     // freshest push it stated. Empty on a realm that holds none, which is most of them.
-    world.insert_resource(crate::stub::drive::DrivenChildren::default());
+    world.insert_resource(crate::stub::authored::MovingChildren::default());
     // D-MOVE-2 — what this realm IS, read from its own file at boot, and what it last told its parent.
     // Both empty on a realm the seed made, which is most of them.
     world.insert_resource(crate::stub::drive::OwnBody::default());
@@ -322,7 +322,7 @@ type VuAoiInbound<'w> = (
     ResMut<'w, RelayHeld>,
     // Look horizon slice 4 — the CHILD-side interest holder the `RealmInterest` receive writes.
     ResMut<'w, InterestHeld>,
-    ResMut<'w, crate::stub::drive::DrivenChildren>,
+    ResMut<'w, crate::stub::authored::MovingChildren>,
     // The ruler switch, slice 0 — the exterior leases this realm holds for its built children,
     // written by the `Ship` head reply arm.
     ResMut<'w, crate::stub::realm_head::ExteriorAuthority>,
@@ -380,7 +380,7 @@ fn took_child_facts(
                 own_realm,
                 integrates,
                 child_nodes,
-                (regions.facing_of(child), regions.lift_of(child)),
+                stood_parked(regions, child),
                 driven,
                 stats,
             );
@@ -419,6 +419,20 @@ fn integrates_children(identity: &NodeIdentity) -> bool {
         // realm and therefore integrates nothing. A drive reaching one is a misroute by definition.
         _ => false,
     }
+}
+
+/// Where this realm parked a child and stands it: its parked attitude, its stood place and this realm's tier — what a
+/// child's first entry opens at, by its first drive or its first facts (ruling B81 Q6; S1.4).
+fn stood_parked(
+    regions: &crate::stub::regions::RealmRegions,
+    child: vd_core::pose::RealmId,
+) -> (
+    vd_core::glam::DQuat,
+    vd_core::pose::LatticePos,
+    vd_core::pose::Tier,
+) {
+    let (stood, tier) = regions.stood_place(child);
+    (regions.facing_of(child), stood, tier)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -551,7 +565,7 @@ fn process_inbound(
                     config.realm,
                     integrates_children(&identity),
                     &child_nodes.0,
-                    &mut driven,
+                    driven.integrator_mut(),
                     &mut owed,
                     &mut regions,
                     &mut stats,
@@ -652,10 +666,7 @@ fn process_inbound(
                     );
                 }
                 Ok(InterShardFlow::ChildDrive(cd)) => {
-                    let parked = (
-                        regions.facing_of(cd.child.lowered()),
-                        regions.lift_of(cd.child.lowered()),
-                    );
+                    let parked = stood_parked(&regions, cd.child.lowered());
                     crate::stub::drive::on_child_drive(
                         cd,
                         *from,
@@ -663,7 +674,7 @@ fn process_inbound(
                         integrates_children(&identity),
                         &child_nodes.0,
                         parked,
-                        &mut driven,
+                        driven.integrator_mut(),
                         &mut stats,
                     );
                 }

@@ -231,6 +231,39 @@ fn readvance_advances_held_transients_and_skips_the_uncounted_tiers() {
     );
 }
 
+/// ★ ONE STEP LENGTH (S1.4, the plan §3.22 part 4): a held piece of debris re-advances over the elapsed ticks
+/// times the tick's length times the realm's time factor — the factor dilates the step, never the clock.
+///
+/// **Example.** Debris at 10 m/s, stamped two ticks back, in a shard whose time runs twice as fast: it moves
+/// 2 × 0.05 s × 2 × 10 m/s = 2 m.
+#[test]
+fn readvance_dilates_a_held_transients_step_by_the_realms_time_factor() {
+    let mut rig = Rig::with_config(StubConfig {
+        time_multiplier: 2.0,
+        ..config()
+    });
+    rig.grant_realm();
+    let held = EntityId::pack(EntityKind::Debris, 1, 7, 1);
+    rig.world.resource_mut::<OwnedTransients>().0.insert(
+        held,
+        Transient {
+            pose: StampedPose {
+                vel: DVec3::new(10.0, 0.0, 0.0),
+                ..StampedPose::at_rest(config().frame, DVec3::ZERO, UniverseTick(98))
+            },
+            anchor_fence: Fence(1),
+            status: TransientStatus::Held { outbound: None },
+            prev_offset: LatticePos::ORIGIN,
+        },
+    );
+    let _ = rig.tick(vec![]);
+    assert_eq!(
+        fm(rig.world.resource::<OwnedTransients>().0[&held].pose.pos),
+        DVec3::new(2.0, 0.0, 0.0),
+        "the held debris advanced by vel · elapsed · dt · factor (10 · 2 · 0.05 · 2)"
+    );
+}
+
 #[test]
 fn emit_transient_batch_ships_one_envelope_and_marks_outbound() {
     let mut rig = Rig::new();

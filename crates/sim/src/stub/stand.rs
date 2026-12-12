@@ -28,7 +28,7 @@
 
 use super::{RealmRegions, StubConfig};
 use crate::runtime::ClockSample;
-use crate::stub::drive::DrivenChildren;
+use crate::stub::authored::MovingChildren;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
 use std::collections::{BTreeMap, BTreeSet};
 use vd_core::geometry::Boundary;
@@ -159,7 +159,7 @@ impl Standing {
         &mut self,
         ground: &dyn Ground,
         regions: &mut RealmRegions,
-        driven: &mut DrivenChildren,
+        driven: &mut MovingChildren,
         child: RealmId,
         now_s: f64,
         first: bool,
@@ -168,7 +168,7 @@ impl Standing {
             self.forget(child);
             return;
         };
-        if flies(driven, child, parked.lift) {
+        if flies(regions, driven, child) {
             self.forget(child);
             return;
         }
@@ -225,10 +225,10 @@ impl Standing {
     }
 
     /// The ramps one tick on; a child that flew mid-ramp leaves the book.
-    fn step(&mut self, regions: &mut RealmRegions, driven: &mut DrivenChildren, now_s: f64) {
+    fn step(&mut self, regions: &mut RealmRegions, driven: &mut MovingChildren, now_s: f64) {
         let (mut done, mut flown) = (Vec::new(), Vec::new());
         for (&child, ramp) in &self.ramps {
-            if flies(driven, child, regions.lift_of(child)) {
+            if flies(regions, driven, child) {
                 flown.push(child);
                 continue;
             }
@@ -248,28 +248,26 @@ impl Standing {
     }
 }
 
-/// Whether `child` flies: its drive state has left the place it was stood on (`lift`), or moves.
-fn flies(driven: &DrivenChildren, child: RealmId, lift: DVec3) -> bool {
+/// Whether `child` flies: its authored motion has left the place it was stood on ([`RealmRegions::stood_place`], on the
+/// record's grid as the stand wrote it), or moves.
+fn flies(regions: &RealmRegions, driven: &MovingChildren, child: RealmId) -> bool {
+    let (stood, _) = regions.stood_place(child);
     driven
-        .state_of(child)
-        .is_some_and(|s| (s.pos_m != lift) | (s.vel_mps != DVec3::ZERO))
+        .motion_of(child)
+        .is_some_and(|s| (s.place() != s.at_place(stood).place()) | (s.vel_mps() != DVec3::ZERO))
 }
 
-/// The child stood at `lift`: the realm's lift, and its drive state at rest with it.
-fn put(regions: &mut RealmRegions, driven: &mut DrivenChildren, child: RealmId, lift: DVec3) {
+/// The child stood at `lift`: the realm's lift, and its authored motion at rest with it, at its stood place.
+fn put(regions: &mut RealmRegions, driven: &mut MovingChildren, child: RealmId, lift: DVec3) {
     regions.set_lift(child, lift);
-    if let Some(held) = driven.0.get_mut(&child) {
-        held.state.pos_m = lift;
-    }
+    driven.stand_at(child, regions.stood_place(child).0);
 }
 
-/// The stand lands: the lift folds into the child's authored centre ([`RealmRegions::fold_lift`]), and its drive state
-/// at rest stands at that centre.
-fn land(regions: &mut RealmRegions, driven: &mut DrivenChildren, child: RealmId) {
+/// The stand lands: the lift folds into the child's authored centre ([`RealmRegions::fold_lift`]), and its authored
+/// motion at rest stands at that centre (its stood place, read AFTER the fold, with no lift left).
+fn land(regions: &mut RealmRegions, driven: &mut MovingChildren, child: RealmId) {
     regions.fold_lift(child);
-    if let Some(held) = driven.0.get_mut(&child) {
-        held.state.pos_m = DVec3::ZERO;
-    }
+    driven.stand_at(child, regions.stood_place(child).0);
 }
 
 /// ★ THE FLOOR UNDER A BODY (rulings B81 Q6 and B143): the radius its centre stands at on its realm's ground — the highest
@@ -332,7 +330,7 @@ pub(crate) fn stand_on_ground(
     clock: Res<ClockSample>,
     source: Res<GroundSource>,
     mut regions: ResMut<RealmRegions>,
-    mut driven: ResMut<DrivenChildren>,
+    mut driven: ResMut<MovingChildren>,
     mut standing: ResMut<Standing>,
 ) {
     let Some(ground) = source.0.as_deref() else {

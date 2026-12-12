@@ -281,7 +281,7 @@ pub(crate) fn evaluate_realm_aoi(
     // resolves — never further, never sideways, never through the orchestrator (§2 ASK B).
     child_nodes: Res<ChildRealmNodes>,
     // The driven children: their rows change every tick, so they are always visited (R8 item 1).
-    driven: Res<crate::stub::drive::DrivenChildren>,
+    driven: Res<crate::stub::authored::MovingChildren>,
     // The chain's emit-side observability: read nowhere in the sim — a counter, never a control input.
     mut stats: ResMut<StubStats>,
 ) {
@@ -384,7 +384,7 @@ fn aoi_decide(
     interest: &mut InterestHeld,
     interest_latch: &mut BTreeSet<RealmId>,
     child_nodes: &ChildRealmNodes,
-    driven: &crate::stub::drive::DrivenChildren,
+    driven: &crate::stub::authored::MovingChildren,
     query_memo: &mut AoiQueryMemo,
     stats: &mut StubStats,
 ) {

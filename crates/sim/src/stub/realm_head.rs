@@ -539,7 +539,7 @@ pub(crate) fn on_directory_reply(
     exterior: &mut ExteriorAuthority,
     // The ruler switch, slice 2 — the driven set, the liveness table and the store the exterior arms
     // write (a flush freezes a child; an adoption seeds one and writes its berth; a release drops it).
-    driven: &mut crate::stub::drive::DrivenChildren,
+    driven: &mut crate::stub::authored::MovingChildren,
     child_liveness: &mut crate::stub::aoi::ChildLiveness,
     store: &mut crate::stub::exterior::RealmStore,
     // The ruler switch, slice 3 — the lineage stores on both sides of a statement.

@@ -1510,7 +1510,11 @@ fn a_driven_child(push: [i64; 3]) -> crate::stub::drive::DrivenChildren {
         parent,
         true,
         &nodes,
-        (DQuat::IDENTITY, glam::DVec3::ZERO),
+        (
+            DQuat::IDENTITY,
+            vd_core::pose::LatticePos::ORIGIN,
+            vd_core::pose::Tier::Fine,
+        ),
         &mut driven,
         &mut stats,
     );
@@ -1526,7 +1530,11 @@ fn a_driven_child(push: [i64; 3]) -> crate::stub::drive::DrivenChildren {
         parent,
         true,
         &nodes,
-        (DQuat::IDENTITY, glam::DVec3::ZERO),
+        (
+            DQuat::IDENTITY,
+            vd_core::pose::LatticePos::ORIGIN,
+            vd_core::pose::Tier::Fine,
+        ),
         &mut driven,
         &mut stats,
     );
@@ -1568,6 +1576,10 @@ fn a_driven_childs_published_row_moves_and_a_still_ones_does_not() {
             0.02,
         );
     }
+    let (flying, still) = (
+        crate::stub::authored::MovingChildren::from(flying),
+        crate::stub::authored::MovingChildren::from(still),
+    );
     let flown = regions.author_book_driven(OWN_REALM, tick_hz, tick, &flying);
     let stayed = regions.author_book_driven(OWN_REALM, tick_hz, tick, &still);
     let berth = regions.author_book(OWN_REALM, tick_hz, tick);
@@ -1580,19 +1592,18 @@ fn a_driven_childs_published_row_moves_and_a_still_ones_does_not() {
     };
     // One second of four metres per second, per second.
     //
-    // ★ 2.04 METRES, NOT 2.00, AND THE CODE IS RIGHT. The schoolroom formula (half a t squared) gives
-    // two metres for CONTINUOUS acceleration. A tick-by-tick integrator takes fifty discrete steps and
-    // uses each step's NEW velocity for that step's distance, which adds exactly half a step of extra
-    // travel: 2.00 + (0.5 x 4 x 0.02 x 1.0) = 2.04. Every term is exact, so this number is stable
-    // rather than approximate.
+    // ★ 2.00 METRES (S1.4, the plan §3.22 part 3 item 2): the split step — half a kick, the drift, half a
+    // kick — is exact for a constant push, so fifty steps give the schoolroom's ½ × 4 × 1² = 2.00 m. (The
+    // semi-implicit Euler step before it used each step's NEW velocity for the whole step and gave 2.04 m;
+    // the split step keeps an orbit's energy as well, which that order gave only on average.)
     //
-    // The step order is deliberate. Using the OLD velocity would lose the same 0.04 instead, and would
-    // quietly gain energy under a strong pull — which is the classic way an orbit slowly climbs out of
-    // its own system.
+    // ★ ON THE RECORD'S GRID (S1.4, the plan §3.22): each of the fifty steps writes the place to the whole
+    // micrometre, so the place may move by at most half a micrometre at each write — fifty writes, at most
+    // 25 µm.
     let moved = row_of(&flown).origin.x - row_of(&berth).origin.x;
     assert!(
-        (moved - 2.04).abs() < 1e-9,
-        "the pushing child moved 2.04 metres: {moved}"
+        (moved - 2.00).abs() <= 50.0 * 0.5e-6,
+        "the pushing child moved 2.00 metres: {moved}"
     );
     assert!(
         (row_of(&flown).velocity.x - 4.0).abs() < 1e-6,
@@ -1622,6 +1633,7 @@ fn the_velocity_a_parent_writes_travels_down_and_never_up() {
         &ambient,
         0.02,
     );
+    let driven = crate::stub::authored::MovingChildren::from(driven);
     let book = regions.author_book_driven(OWN_REALM, 50.0, UniverseTick(1), &driven);
     let row = book.rows().next().expect("one child").1;
     assert!(
@@ -1661,7 +1673,7 @@ fn a_child_that_neither_orbits_nor_is_driven_keeps_the_whole_berth_its_parent_au
     let parked = DQuat::from_rotation_y(0.3);
     let row = placement_row(
         &BTreeMap::new(),
-        &crate::stub::drive::DrivenChildren::default(),
+        &crate::stub::authored::MovingChildren::default(),
         &r,
         (parked, DVec3::ZERO),
         12.0,
@@ -1716,6 +1728,154 @@ fn a_push_arriving_on_the_wire_reaches_the_drive_lane_and_is_refused_there() {
     )]);
     assert_eq!(rig.world.resource::<StubStats>().child_drive_unattested, 1);
     assert_eq!(rig.world.resource::<StubStats>().child_drive_received, 0);
+}
+
+/// ★ G-IDENTICAL FOR THE ONE LAW (HR4; S1.4, the plan §3.22): a driven child moves by the same bits on a star
+/// system's shard and on a planet's shard, and both are the core's split step on the record — the realm states its
+/// field, its told turn and its level; the step never asks which kind of shard runs it.
+///
+/// **Example.** A hull 100 m over the level at 45° pushes, each tick for 3 000 ticks, the push that holds it against the
+/// pull, the whole centrifugal term and the level part, and 0.05 m/s² east. A star system's shard and a planet's shard
+/// author the same record at every tick, byte for byte.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn g_identical_a_driven_child_moves_by_the_same_bits_on_a_star_systems_shard_and_a_planets_shard() {
+    use crate::stub::authored::{AuthoredMotion, MovingChildren};
+    use crate::stub::drive::{RealmField, RealmLevel};
+    use crate::stub::told::{HeldRow, ToldPlacement};
+    const TICKS: u64 = 3_000;
+    let (g, r0) = (9.818_f64, 6.4e6_f64);
+    let gm = g * r0 * r0;
+    let turn = DVec3::new(0.0, 0.0, std::f64::consts::TAU / 259_597.0);
+    let berth = DVec3::new(1.0, 0.0, 1.0).normalize() * (r0 + 100.0);
+    let pull = move |p: DVec3| {
+        vd_core::law::point_mass_pull(gm, p) + vd_core::law::level_pull(turn, r0, p)
+    };
+    let hold = -(pull(berth) + vd_core::law::centrifugal(turn, berth));
+    let push = (hold + DVec3::Y * 0.05)
+        .to_array()
+        .map(|c| (c * vd_wire::intershard::DRIVE_UNITS_PER_MPS2).round() as i64);
+    let child = StubConfig::root_coord(OWN_REALM).child(level_of(OTHER_REALM));
+    let fly = |kind: NodeKind| -> (Vec<AuthoredMotion>, StubStats) {
+        let mut rig = Rig::with_config_and_kind(config(), kind);
+        rig.grant_realm();
+        *rig.world.resource_mut::<RealmRegions>() = RealmRegions::new(vec![
+            root_region(),
+            region(OWN_REALM, Some(ROOT_REALM), DVec3::ZERO, 3.0e7),
+            region(OTHER_REALM, Some(OWN_REALM), berth, 20.0),
+        ]);
+        rig.world
+            .resource_mut::<crate::stub::realm_head::ChildRealmNodes>()
+            .0
+            .insert(OTHER_REALM, NodeId(77));
+        rig.world
+            .insert_resource(RealmField(Some(vd_core::law::FieldFn(
+                std::sync::Arc::new(move |p, _| vd_core::law::point_mass_pull(gm, p)),
+            ))));
+        rig.world.insert_resource(RealmLevel(Some(r0)));
+        let mut flown = Vec::new();
+        for i in 0..TICKS {
+            let now = UniverseTick(100 + i);
+            {
+                let mut clock = rig.world.resource_mut::<ClockSample>();
+                clock.universe_tick = now;
+                clock.local_tick = TickId(2 + i);
+            }
+            // The parent's told row, fresh each tick: the realm's own turn.
+            rig.world.resource_mut::<ToldPlacement>().0 = Some(HeldRow {
+                placement: FramePlacement {
+                    angular_velocity: turn,
+                    ..FramePlacement::identity()
+                },
+                parent_fence: Fence(1),
+                at: now,
+            });
+            let _ = rig.tick(vec![wire_msg(
+                NodeId(77),
+                MsgClass::SignalDelta,
+                &InterShardFlow::ChildDrive(vd_wire::intershard::ChildDrive {
+                    child: child.clone(),
+                    child_fence: Fence(1),
+                    at: now,
+                    push,
+                    turn: [0; 3],
+                }),
+            )]);
+            flown.push(
+                rig.world
+                    .resource::<MovingChildren>()
+                    .motion_of(OTHER_REALM)
+                    .expect("the drive holds the child"),
+            );
+        }
+        (flown, rig.world.resource::<StubStats>().clone())
+    };
+    let (system, system_stats) = fly(system_kind());
+    let (planet, planet_stats) = fly(planet_kind());
+    for stats in [&system_stats, &planet_stats] {
+        assert_eq!(stats.child_drive_received, TICKS, "every drive admitted");
+        assert_eq!(stats.child_drive_misrouted, 0);
+        assert_eq!(stats.child_drive_unattested, 0);
+        assert_eq!(stats.child_drive_stale, 0);
+        assert_eq!(stats.child_drive_uncapable, 0);
+    }
+    let records = |flown: &[AuthoredMotion]| {
+        flown
+            .iter()
+            .zip(100..)
+            .map(|(m, tick)| m.motion_record(tick))
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(
+        system[0].place(),
+        system[system.len() - 1].place(),
+        "it moves"
+    );
+    assert_eq!(
+        records(&system),
+        records(&planet),
+        "the same bits on both kinds"
+    );
+    // The pure loop: the core's split step on the record, the same push and the clock's own instants. The first state
+    // is the drive's (its writer is gated by the fixed-point gate); every step after it is the core's alone.
+    let (dt, hz) = (
+        config().tick_dt_s * config().time_multiplier,
+        1.0 / config().tick_dt_s,
+    );
+    let own_push =
+        DVec3::from_array(push.map(|u| u as f64 / vd_wire::intershard::DRIVE_UNITS_PER_MPS2));
+    let mut pure = vec![system[0]];
+    for i in 1..TICKS {
+        let m = pure[pure.len() - 1];
+        let pushed = m.orient().normalize() * own_push;
+        let accel_at = |p: DVec3, _: f64| pushed + pull(p);
+        let lone = vd_core::law::LoneFacts {
+            accel_at: &accel_at,
+            turn,
+            drag_k: 0.0,
+        };
+        let end = 100 + i;
+        let (travel, vel) = vd_core::law::split_step_between(
+            &lone,
+            m.metres(),
+            DVec3::ZERO,
+            m.vel_mps(),
+            (secs_since_epoch(end - 1, hz), secs_since_epoch(end, hz)),
+            dt,
+        );
+        pure.push(AuthoredMotion::new(
+            m.place().translated(travel, m.tier()),
+            vel,
+            m.orient(),
+            m.spin_radps(),
+            m.tier(),
+        ));
+    }
+    assert_eq!(
+        records(&system),
+        records(&pure),
+        "the core's step, bit for bit"
+    );
 }
 
 /// A lineage statement that arrives on the wire reaches the lineage lane, and a statement about
@@ -1782,7 +1942,7 @@ fn a_child_stands_in_the_attitude_its_berth_parked_it_in() {
             .1
             .orientation
     };
-    let none = crate::stub::drive::DrivenChildren::default();
+    let none = crate::stub::authored::MovingChildren::default();
     let book = berthed.author_book_driven(OWN_REALM, 50.0, UniverseTick(1), &none);
     assert_eq!(orient_of(&book, OTHER_REALM), still, "a static child's row");
     assert_eq!(orient_of(&book, hull), parked, "a parked hull's row");
@@ -1824,7 +1984,7 @@ fn the_windows_rows_state_the_attitude_the_book_holds() {
             region(hull, Some(OWN_REALM), DVec3::new(500.0, 0.0, 0.0), 20.0),
         ]
     };
-    let none = crate::stub::drive::DrivenChildren::default();
+    let none = crate::stub::authored::MovingChildren::default();
     let berthed = RealmRegions::new(forest())
         .with_berthed_facings(BTreeMap::from([(OTHER_REALM, still), (hull, parked)]));
     let book = berthed.author_book_driven(OWN_REALM, 50.0, UniverseTick(1), &none);

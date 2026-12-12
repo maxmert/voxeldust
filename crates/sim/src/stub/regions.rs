@@ -429,6 +429,22 @@ impl RealmRegions {
         self.lifts.get(&child).copied().unwrap_or(DVec3::ZERO)
     }
 
+    /// ★ WHERE THIS REALM STANDS A CHILD (S1.4): its authored centre moved by its lift, as the tiered place in this realm's
+    /// frame, and this realm's tier — the ONE rule for a child's first state and for the stand, so the two never
+    /// disagree. A child not on the roster stands at the frame's origin moved by its lift (its first state, as the step
+    /// read it before S1.4). Example: hull 15 parked 280 m under its fine ground and lifted onto it stands at its
+    /// berth's centre plus the lift.
+    pub(crate) fn stood_place(&self, child: RealmId) -> (LatticePos, vd_core::pose::Tier) {
+        let tier = self
+            .own_realm
+            .map_or_else(|| self.root_frame(), |own| self.own_frame(own))
+            .tier();
+        let centre = self
+            .region_of(child)
+            .map_or(LatticePos::ORIGIN, |r| r.center.in_parents_frame());
+        (centre.translated(self.lift_of(child), tier), tier)
+    }
+
     /// Author a parked child's lift ([`crate::stub::stand`] alone writes it). A child whose row is a static row (one
     /// this realm does not author every tick) has its parent's static rows authored again, so the row carries it.
     pub(crate) fn set_lift(&mut self, child: RealmId, lift: DVec3) {
@@ -1168,7 +1184,7 @@ impl RealmRegions {
     pub(crate) fn moving_children_of(
         &self,
         own: RealmId,
-        driven: &crate::stub::drive::DrivenChildren,
+        driven: &crate::stub::authored::MovingChildren,
     ) -> BTreeSet<RealmId> {
         let mut set: BTreeSet<RealmId> = self
             .movers_of
@@ -1177,9 +1193,7 @@ impl RealmRegions {
             .unwrap_or_default();
         set.extend(
             driven
-                .0
-                .keys()
-                .copied()
+                .children()
                 .filter(|c| self.parent_of(*c) == Some(own)),
         );
         set
@@ -1382,7 +1396,7 @@ impl RealmRegions {
             anchor,
             tick_hz,
             at,
-            &crate::stub::drive::DrivenChildren::default(),
+            &crate::stub::authored::MovingChildren::default(),
         )
     }
 
@@ -1399,7 +1413,7 @@ impl RealmRegions {
         anchor: RealmId,
         tick_hz: f64,
         at: UniverseTick,
-        driven: &crate::stub::drive::DrivenChildren,
+        driven: &crate::stub::authored::MovingChildren,
     ) -> PlacementBook {
         let secs = secs_since_epoch(at.0, tick_hz);
         // ★ STATICS ONCE, MOVERS PER TICK (owner ruling 2026-09-02 R8 item 1; SL9): the overlay
@@ -1432,10 +1446,10 @@ impl RealmRegions {
                     .collect()
             })
             .unwrap_or_default();
-        for child in driven.0.keys() {
-            if let Some(ix) = self.ix_of.get(child) {
+        for child in driven.children() {
+            if let Some(ix) = self.ix_of.get(&child) {
                 let r = &self.regions[*ix];
-                if r.parent == Some(anchor) && !self.moving.contains_key(child) {
+                if r.parent == Some(anchor) && !self.moving.contains_key(&child) {
                     overlay.push((
                         r.frame,
                         placement_row(

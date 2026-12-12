@@ -23,7 +23,7 @@
 //! placement, which it authored, at its own two-metre rung; the hull sits on the galaxy's roster
 //! next tick; System 7 forgets it at the demote.
 
-use super::drive::{DrivenChild, DrivenChildren, DrivenState};
+use super::authored::{AuthoredMotion, MovingChildren};
 use super::realm_head::{ChildRealmNodes, ExteriorAuthority};
 use super::{RealmRegions, StubConfig, StubStats};
 use crate::io::{MsgClass, Store};
@@ -56,7 +56,7 @@ impl std::fmt::Debug for RealmStore {
 
 /// The destination's mutable half of an adoption, bundled so the dispatch stays legible.
 pub(crate) struct AdoptSide<'a> {
-    pub driven: &'a mut DrivenChildren,
+    pub driven: &'a mut MovingChildren,
     pub exterior: &'a mut ExteriorAuthority,
     pub store: &'a mut RealmStore,
     pub owed: &'a mut super::lineage::LineageOwed,
@@ -76,7 +76,7 @@ pub(crate) struct ChildTables<'a> {
 /// The source's mutable half of a release, bundled likewise.
 pub(crate) struct ReleaseSide<'a> {
     pub regions: &'a mut RealmRegions,
-    pub driven: &'a mut DrivenChildren,
+    pub driven: &'a mut MovingChildren,
     pub exterior: &'a mut ExteriorAuthority,
     pub child_nodes: &'a mut ChildRealmNodes,
     pub child_liveness: &'a mut super::aoi::ChildLiveness,
@@ -99,7 +99,7 @@ pub(crate) fn flush_exterior(
     regions: &RealmRegions,
     placements: &vd_core::placement::PlacementLedger,
     tick: UniverseTick,
-    driven: &mut DrivenChildren,
+    driven: &mut MovingChildren,
     exterior: &ExteriorAuthority,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
@@ -107,10 +107,7 @@ pub(crate) fn flush_exterior(
     let child = RealmId::Ship(entity);
     let held = exterior.0.contains_key(&child);
     let region = regions.direct_child(config.realm, child).copied();
-    let Some((region, state)) = region
-        .filter(|_| held)
-        .and_then(|r| driven.0.get(&child).map(|d| (r, d.state)))
-    else {
+    let Some((region, state)) = region.filter(|_| held).zip(driven.motion_of(child)) else {
         stats.exterior_flush_unheld += 1;
         tracing::warn!(
             %child,
@@ -121,12 +118,12 @@ pub(crate) fn flush_exterior(
         return;
     };
     let own_frame = regions.own_frame(config.realm);
-    let pose = super::containment::exterior_pose(&region, &state, own_frame, tick);
+    let pose = super::containment::exterior_pose(&state, own_frame, tick);
     // The one conversion every flush takes, minus the stale-exit re-validation: the early start
     // means the hull is still INSIDE at flush time by design, and that is not a departure gone stale.
     let Some((pose, spin)) = super::conversion::flush_motion_for_dest(
         pose,
-        state.spin_radps,
+        state.spin_radps(),
         to_realm,
         config,
         regions,
@@ -141,7 +138,7 @@ pub(crate) fn flush_exterior(
     // FROZEN: the drive is no longer applied, so the pose shipped stays the truth the destination
     // re-advances from — both sides coast at the same velocity until the hand-over commits, and a
     // thrust the pilot pushes in those ticks is lost rather than doubled.
-    driven.0.entry(child).and_modify(|d| d.frozen = true);
+    driven.hold(child);
     let mut row = region;
     row.center = ParentCentre::ORIGIN; // the child's placement in MY frame is not the destination's to read
     row.parent = None;
@@ -227,41 +224,31 @@ pub(crate) fn adopt_exterior(
         let gap_s = tick.0.saturating_sub(pose.universe_tick.0) as f64 * config.tick_dt_s;
         let now_pose = pose.advanced_ballistic(DVec3::ZERO, gap_s, tick);
         let tier = now_pose.frame.tier();
+        // ★ THE ARRIVAL ON THE RECORD (S1.4): the motion this realm authors from now, on the record's grids. Its place
+        // and facing are the hull's centre, its facing and its berth row below, so the four agree bit for bit; a motion
+        // already on the grid keeps its velocity, facing and spin exactly (a crossing never changes a speed).
+        let arrived = AuthoredMotion::new(now_pose.pos, now_pose.vel, now_pose.orient, spin, tier);
         let mut region = blob.region;
         region.realm = child;
         region.parent = Some(config.realm);
-        region.center = ParentCentre::authored(now_pose.pos);
+        region.center = ParentCentre::authored(arrived.place());
         regions.adopt_child(region);
-        driven.0.insert(
-            child,
-            DrivenChild {
-                state: DrivenState {
-                    pos_m: DVec3::ZERO,
-                    vel_mps: now_pose.vel,
-                    orient: now_pose.orient,
-                    spin_radps: spin,
-                },
-                drive: ([0; 3], [0; 3]),
-                drive_at: (Fence::GENESIS, tick),
-                facts: None, // the hull restates what it IS to its new parent (slice 3)
-                facts_at: (Fence::GENESIS, tick),
-                frozen: false,
-            },
-        );
+        // The hull restates what it IS to its new parent (slice 3): it is adopted with no push and no facts.
+        driven.adopt(child, arrived, tick);
         exterior.0.insert(child, fence);
         // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
         super::lineage::lineage_owed(child, owed);
         // ★ THE ATTITUDE IT STANDS IN NOW (2026-09-27), held with this realm's berthed facings —
         // the same fact the berth row below makes durable.
-        regions.set_facing(child, now_pose.orient);
+        regions.set_facing(child, arrived.orient());
         // THE BERTH ROW, durable in my own store, so a restart re-plants the hull under ME.
         if let Some(store) = store.0.as_mut() {
             let berth = Berth {
                 child,
-                offset_m: now_pose.pos.delta_m(LatticePos::ORIGIN, tier),
+                offset_m: arrived.place().delta_m(LatticePos::ORIGIN, tier),
                 // ★ ITS ATTITUDE WHEN ITS HOME CHANGED (2026-09-27), written with its offset: a
                 // restart re-plants the hull as it was adopted, never in this realm's own axes.
-                facing: now_pose.orient,
+                facing: arrived.orient(),
                 bound: region.shape,
                 look: region.look.unwrap_or(region.shape),
                 fence,
@@ -322,7 +309,7 @@ pub(crate) fn release_exterior(
         owed,
     } = side;
     let child = RealmId::Ship(entity);
-    let was_mine = driven.0.remove(&child).is_some();
+    let was_mine = driven.release(child);
     regions.release_child(child);
     exterior.0.remove(&child);
     child_nodes.0.remove(&child);

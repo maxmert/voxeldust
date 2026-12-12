@@ -206,7 +206,7 @@ pub(crate) fn on_crossing_aborted(
     in_flight: &mut RequestInFlight,
     progress: &mut CrossingProgress,
     holds: &mut HandoffHolds,
-    driven: &mut crate::stub::drive::DrivenChildren,
+    driven: &mut crate::stub::authored::MovingChildren,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
     orchestrator: NodeId,
@@ -222,9 +222,7 @@ pub(crate) fn on_crossing_aborted(
     // this realm's to drive again — and clears its latch like any subject's.
     let entity = match abort.subject {
         DirectoryKey::Ship(entity) => {
-            if let Some(d) = driven.0.get_mut(&RealmId::Ship(entity)) {
-                d.frozen = false;
-            }
+            driven.free(RealmId::Ship(entity));
             entity
         }
         other => {
@@ -272,7 +270,7 @@ pub(crate) fn evaluate_realm_boundaries(
     mut stats: ResMut<StubStats>,
     mut outbox: ResMut<OutboundBox>,
     // The ruler switch, slice 1 — the DRIVEN CHILDREN this realm authors are subjects too.
-    driven: Res<crate::stub::drive::DrivenChildren>,
+    driven: Res<crate::stub::authored::MovingChildren>,
     exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
     mut exterior_scan: ResMut<ExteriorScan>,
 ) {
@@ -292,12 +290,7 @@ pub(crate) fn evaluate_realm_boundaries(
         .values()
         .map(|d| d.entity)
         .chain(owned_transients.0.keys().copied())
-        .chain(
-            driven
-                .0
-                .keys()
-                .filter_map(|r| DirectoryKey::exterior_entity(*r)),
-        )
+        .chain(driven.children().filter_map(DirectoryKey::exterior_entity))
         .collect();
     retain_live(&mut progress.0, &live);
     retain_live(&mut membership.0, &live);
@@ -413,7 +406,7 @@ pub(crate) fn evaluate_realm_boundaries(
     //
     // Nothing here names the child's motion, drive or kind (SL4): the state read is the placement
     // the physics pass produced, and the lane is the one every subject takes.
-    if driven.0.is_empty() {
+    if driven.is_empty() {
         return; // no child of mine flies: this lane has no subjects at all
     }
     let own_frame = regions.own_frame(config.realm);
@@ -425,18 +418,18 @@ pub(crate) fn evaluate_realm_boundaries(
         .0
         .head(book_anchor(&regions.ix_of, config.realm, config.realm))
         .expect("the writer authors every held anchor before the scan runs");
-    for (child, held) in driven.0.iter() {
-        let Some(entity) = DirectoryKey::exterior_entity(*child) else {
+    for (child, motion) in driven.iter() {
+        let Some(entity) = DirectoryKey::exterior_entity(child) else {
             continue; // a driven child with no exterior key has no author to move: never a subject
         };
-        let Some(exterior_fence) = exterior.0.get(child).copied() else {
+        let Some(exterior_fence) = exterior.0.get(&child).copied() else {
             stats.exterior_scan_unleased += 1;
             continue;
         };
-        let Some(region) = regions.direct_child(config.realm, *child) else {
+        if regions.direct_child(config.realm, child).is_none() {
             continue; // authored but not on my roster this tick: nothing to measure against
-        };
-        let pose = exterior_pose(region, &held.state, own_frame, clock.universe_tick);
+        }
+        let pose = exterior_pose(&motion, own_frame, clock.universe_tick);
         let led = led_pose(&pose, lead_s);
         let prev = exterior_scan.0.get(&entity).copied().unwrap_or(led.pos);
         let eval = evaluate_one_subject(
@@ -448,7 +441,7 @@ pub(crate) fn evaluate_realm_boundaries(
             exterior_fence,
             SubjectLane::Exterior,
             // A child is always inside its own bound; the question is which OTHER region holds it.
-            Some(*child),
+            Some(child),
             &mut progress.0,
             &mut membership.0,
             &mut in_flight.0,
@@ -465,23 +458,19 @@ pub(crate) fn evaluate_realm_boundaries(
 #[derive(Resource, Debug, Default)]
 pub struct ExteriorScan(pub BTreeMap<EntityId, LatticePos>);
 
-/// A driven child's authored placement as a stamped pose in the PARENT's own frame — the same row
-/// `placement_row` writes, read as the point the scan measures: the berth cell plus the travel the
-/// physics pass produced, the velocity the parent wrote, the facing it wrote.
+/// A driven child's authored placement as a stamped pose in the PARENT's own frame — the same point
+/// `placement_row` writes, read as the point the scan measures: the place the physics pass produced (the tiered place
+/// in this realm's frame), the velocity the parent wrote, the facing it wrote.
 pub(crate) fn exterior_pose(
-    region: &vd_core::geometry::RealmRegion,
-    state: &crate::stub::drive::DrivenState,
+    state: &crate::stub::authored::AuthoredMotion,
     frame: FrameRef,
     at: vd_core::ids::UniverseTick,
 ) -> StampedPose {
     StampedPose {
         frame,
-        pos: region
-            .center
-            .in_parents_frame()
-            .translated(state.pos_m, frame.tier()),
-        vel: state.vel_mps,
-        orient: state.orient,
+        pos: state.place(),
+        vel: state.vel_mps(),
+        orient: state.orient(),
         universe_tick: at,
     }
 }

@@ -47,7 +47,7 @@ pub(crate) fn author_placements(
     clock: Res<ClockSample>,
     regions: Res<RealmRegions>,
     mut placements: ResMut<Placements>,
-    mut driven: ResMut<crate::stub::drive::DrivenChildren>,
+    mut driven: ResMut<crate::stub::authored::MovingChildren>,
     // ★ THE ONE LAW (rulings B137 Q1, B143, PH-Q2): this realm's field, its own turn, its level and its ground.
     (field, turn, level, ground): (
         Res<crate::stub::drive::RealmField>,
@@ -68,11 +68,12 @@ pub(crate) fn author_placements(
         ..ambient_of(&config)
     };
     let ground = ground.0.as_deref();
-    driven.advance_all_in(
+    driven.integrator_mut().advance_all_in(
         clock.universe_tick,
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
         &ambient,
         config.tick_dt_s * config.time_multiplier,
+        1.0 / config.tick_dt_s,
         &|child, state| place_of(&regions, ground, child, state),
     );
     let tick_hz = 1.0 / config.tick_dt_s;
@@ -99,32 +100,26 @@ fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     }
 }
 
-/// ★ WHERE A DRIVEN CHILD IS, for the one law (ruling B143): its berth's centre in this realm's frame, and the contact
-/// with this realm's ground under it — the floor the stand would stand it on ([`crate::stub::stand::floor_of`], the ONE
-/// rule), the radial up and Byerlee's rock friction (ruling B144). Open space where it has no berth here or the realm
-/// holds no ground under it.
+/// ★ WHAT IS UNDER A DRIVEN CHILD, for the one law (ruling B143): the contact with this realm's ground under its place —
+/// the floor the stand would stand it on ([`crate::stub::stand::floor_of`], the ONE rule), the radial up and Byerlee's
+/// rock friction (ruling B144). Open space where it has no berth here or the realm holds no ground under it.
 fn place_of(
     regions: &RealmRegions,
     ground: Option<&dyn crate::stub::stand::Ground>,
     child: RealmId,
-    state: &crate::stub::drive::DrivenState,
+    state: &crate::stub::authored::AuthoredMotion,
 ) -> crate::stub::drive::Place {
     let Some(parked) = regions.parked_at(child) else {
         return crate::stub::drive::Place::OPEN;
     };
     let contact = ground
-        .and_then(|g| {
-            crate::stub::stand::floor_of(g, parked.centre + state.pos_m, parked.shape, state.orient)
-        })
+        .and_then(|g| crate::stub::stand::floor_of(g, state.metres(), parked.shape, state.orient()))
         .map(|(floor_m, up)| vd_core::law::Contact {
             floor_m,
             up,
             mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
         });
-    crate::stub::drive::Place {
-        centre: parked.centre,
-        contact,
-    }
+    crate::stub::drive::Place { contact }
 }
 
 /// The anchors the writer authors for. Deterministic (forest order, then the held set), deduped.
@@ -174,23 +169,27 @@ pub(crate) fn placement_anchors(regions: &RealmRegions, config: &StubConfig) -> 
 /// nobody can see why.
 pub(crate) fn placement_row(
     moving: &BTreeMap<RealmId, MotionFn>,
-    driven: &crate::stub::drive::DrivenChildren,
+    driven: &crate::stub::authored::MovingChildren,
     r: &RealmRegion,
     (facing, lift): (DQuat, DVec3),
     secs: f64,
 ) -> FramePlacement {
-    if let Some(state) = driven.state_of(r.realm) {
+    if let Some(state) = driven.motion_of(r.realm) {
+        // Where the physics pass just put it. The row keeps its form: the cell anchor is the child's berth cell, and
+        // the offset carries the travel from it (the tiered place less that cell, S1.4).
+        let anchor = r.center.in_parents_frame().cell();
         return FramePlacement {
-            // Where the physics pass just put it. The cell anchor is the child's authored one: a
-            // driven child's motion is measured from its berth, and the offset carries the travel.
-            origin_cell: r.center.in_parents_frame().cell(),
-            origin: r.center.in_parents_frame().offset() + state.pos_m,
+            origin_cell: anchor,
+            origin: state.place().delta_m(
+                vd_core::pose::LatticePos::at(anchor, DVec3::ZERO),
+                state.tier(),
+            ),
             // ★ THE VELOCITY THE PARENT WROTE, travelling DOWNWARD where it belongs. A child never
             // states this — it is half a placement (SL1 clause 3) — but the parent authored it, and
             // the parent's own rows are exactly where an authored velocity is allowed to appear.
-            velocity: state.vel_mps,
-            orientation: state.orient,
-            angular_velocity: state.spin_radps,
+            velocity: state.vel_mps(),
+            orientation: state.orient(),
+            angular_velocity: state.spin_radps(),
         };
     }
     match moving.get(&r.realm) {

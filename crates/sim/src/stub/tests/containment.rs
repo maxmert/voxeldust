@@ -2185,19 +2185,23 @@ fn hull_child() -> (RealmId, EntityId) {
     (RealmId::Ship(entity), entity)
 }
 
+/// The hull driven at `pos_m` from its berth (its stood place in this realm's frame), moving at `vel_mps`.
 fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DVec3) {
+    let (berth, tier) = rig.world.resource::<RealmRegions>().stood_place(hull);
     rig.world
-        .resource_mut::<crate::stub::drive::DrivenChildren>()
+        .resource_mut::<crate::stub::authored::MovingChildren>()
+        .integrator_mut()
         .0
         .insert(
             hull,
             crate::stub::drive::DrivenChild {
-                state: crate::stub::drive::DrivenState {
-                    pos_m,
+                state: crate::stub::authored::AuthoredMotion::new(
+                    berth.translated(pos_m, tier),
                     vel_mps,
-                    orient: DQuat::IDENTITY,
-                    spin_radps: DVec3::ZERO,
-                },
+                    DQuat::IDENTITY,
+                    DVec3::ZERO,
+                    tier,
+                ),
                 drive: ([0; 3], [0; 3]),
                 drive_at: (Fence::GENESIS, UniverseTick(0)),
                 facts: None,
@@ -2749,13 +2753,13 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
         DVec3::new(4500.0, 0.0, 0.0),
         DVec3::new(30.0, 0.0, 0.0),
     );
-    rig.world
-        .resource_mut::<crate::stub::drive::DrivenChildren>()
-        .0
-        .get_mut(&hull)
-        .expect("held")
-        .state
-        .spin_radps = DVec3::new(0.0, 0.5, 0.0);
+    {
+        let mut book = rig
+            .world
+            .resource_mut::<crate::stub::authored::MovingChildren>();
+        let held = book.integrator_mut().0.get_mut(&hull).expect("held");
+        held.state = held.state.with_spin(DVec3::new(0.0, 0.5, 0.0));
+    }
     rig.set_local_tick(2);
     let _ = rig.tick(vec![]);
     // OUT: the destination is my parent, whose placement I never name — the pose ships in MY frame.
@@ -2795,7 +2799,11 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
         "the child's placement in my frame is not the destination's to read"
     );
     assert!(
-        rig.world.resource::<crate::stub::drive::DrivenChildren>().0[&hull].frozen,
+        rig.world
+            .resource::<crate::stub::authored::MovingChildren>()
+            .integrator_book()
+            .0[&hull]
+            .frozen,
         "frozen for the hand-over"
     );
     assert_eq!(rig.world.resource::<StubStats>().exterior_flushed, 1);
@@ -2808,7 +2816,13 @@ fn a_parent_flushes_its_hulls_exterior_verbatim_in_its_own_frame_and_freezes_its
             transfer: TransferId(41),
         }),
     )]);
-    assert!(!rig.world.resource::<crate::stub::drive::DrivenChildren>().0[&hull].frozen);
+    assert!(
+        !rig.world
+            .resource::<crate::stub::authored::MovingChildren>()
+            .integrator_book()
+            .0[&hull]
+            .frozen
+    );
     assert!(
         to_orch(&sent)
             .iter()
@@ -2893,10 +2907,13 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
         "re-advanced two ticks at 100 m/s (0.05 s each): {centre:?}"
     );
     assert_eq!(adopted.shape, row.shape);
-    let driven = rig.world.resource::<crate::stub::drive::DrivenChildren>();
+    let driven = rig
+        .world
+        .resource::<crate::stub::authored::MovingChildren>()
+        .integrator_book();
     let held = driven.0.get(&hull).expect("driven");
-    assert_eq!(held.state.vel_mps, DVec3::new(100.0, 0.0, 0.0));
-    assert_eq!(held.state.spin_radps, DVec3::new(0.0, 0.25, 0.0));
+    assert_eq!(held.state.vel_mps(), DVec3::new(100.0, 0.0, 0.0));
+    assert_eq!(held.state.spin_radps(), DVec3::new(0.0, 0.25, 0.0));
     assert_eq!(held.facts, None, "the hull restates what it is");
     assert_eq!(
         rig.world.resource::<ExteriorAuthority>().0.get(&hull),
@@ -2917,15 +2934,23 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
     assert_eq!(berth.fence, Fence(7));
     // ★ AND THE ATTITUDE IT WAS ADOPTED IN (2026-09-27), in the row and in this realm's facings —
     // the one it is driven from — so a restart re-plants it as it was.
-    assert_eq!(
-        berth.facing,
-        DQuat::from_rotation_y(0.6),
-        "the attitude it arrived in, not the parent's axes"
-    );
-    assert_eq!(berth.facing, held.state.orient);
+    // ★ ON THE RECORD'S GRID (S1.4, the plan §3.22 item 6): the attitude it arrived in, written to the
+    // record's facing grid, so within half a step (2⁻³¹) of it in each component.
+    for (got, want) in berth
+        .facing
+        .to_array()
+        .into_iter()
+        .zip(DQuat::from_rotation_y(0.6).to_array())
+    {
+        assert!(
+            (got - want).abs() <= 2f64.powi(-31),
+            "the attitude it arrived in, not the parent's axes: {got} against {want}"
+        );
+    }
+    assert_eq!(berth.facing, held.state.orient());
     assert_eq!(
         rig.world.resource::<RealmRegions>().facing_of(hull),
-        held.state.orient
+        held.state.orient()
     );
     let flows = to_orch(&sent);
     assert!(
@@ -3034,7 +3059,8 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
     );
     assert!(
         !rig.world
-            .resource::<crate::stub::drive::DrivenChildren>()
+            .resource::<crate::stub::authored::MovingChildren>()
+            .integrator_book()
             .0
             .contains_key(&hull)
     );

@@ -114,16 +114,16 @@ fn holders(topo: &mut Topology) -> Vec<NodeId> {
         .into_iter()
         .filter(|node| {
             world_of(topo, *node)
-                .resource::<vd_sim::stub::drive::DrivenChildren>()
-                .0
-                .contains_key(&hull_realm())
+                .resource::<vd_sim::stub::authored::MovingChildren>()
+                .moves(hull_realm())
         })
         .collect()
 }
 
 fn held_drive(topo: &mut Topology, node: NodeId) -> Option<([i64; 3], [i64; 3])> {
     world_of(topo, node)
-        .resource::<vd_sim::stub::drive::DrivenChildren>()
+        .resource::<vd_sim::stub::authored::MovingChildren>()
+        .integrator_book()
         .0
         .get(&hull_realm())
         .map(|c| c.drive)
@@ -299,26 +299,19 @@ fn plant(topo: &mut Topology) {
             vd_sim::stub::RealmRegions::new(vec![galaxy_root, system_7, berth])
                 .with_own_realm(RealmId::System(7));
         world
-            .resource_mut::<vd_sim::stub::drive::DrivenChildren>()
-            .0
-            .insert(
+            .resource_mut::<vd_sim::stub::authored::MovingChildren>()
+            .adopt(
                 hull,
-                vd_sim::stub::drive::DrivenChild {
-                    // The travel since the berth, not the berth itself: a parent's pose for a driven
-                    // child is the berth centre PLUS this, so a plant that repeats the berth here
-                    // doubles it (measured: the hull ran a tangent to System 8's shell at x = 1000).
-                    state: vd_sim::stub::drive::DrivenState {
-                        pos_m: DVec3::ZERO,
-                        vel_mps: DVec3::ZERO,
-                        orient: DQuat::IDENTITY,
-                        spin_radps: DVec3::ZERO,
-                    },
-                    drive: ([0; 3], [0; 3]),
-                    drive_at: (Fence::GENESIS, UniverseTick(0)),
-                    facts: None,
-                    facts_at: (Fence::GENESIS, UniverseTick(0)),
-                    frozen: false,
-                },
+                // The berth itself (S1.4): a parent's place for a driven child is its tiered place in
+                // the parent's frame, no longer the travel since the berth.
+                vd_sim::stub::authored::AuthoredMotion::new(
+                    berth.center.in_parents_frame(),
+                    DVec3::ZERO,
+                    DQuat::IDENTITY,
+                    DVec3::ZERO,
+                    vd_core::pose::Tier::Fine,
+                ),
+                UniverseTick(0),
             );
         // The berth's node, as the boot loader of a berth would learn it from the directory.
         world

@@ -63,6 +63,10 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     field, no mass of the star system's own); the step at an edge accepted (an occupant crosses only through the parent;
     inside a realm only its own pull acts); G-SEAM rewritten (no jump of place or speed past the gap's step; the step is
     exactly the uncounted pull; its size reported).
+    ★ PH17 (2026-12-12, "Proceed with all"): S1.4 BUILT AS DESCRIBED AND RUN — the fence (the law's names refused in the
+    crossing code, the narrow book `MovingChildren`), a driven child's motion on the record (`AuthoredMotion`), the split
+    step (`split_step_between`, the contact rule, the time factor dilates the step, never the clock), one step length;
+    G-IDENTICAL bit for bit, G-HOVER (open loop) and every gate passes; HR5's coverage and the cluster gates owed; S1.5 next.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

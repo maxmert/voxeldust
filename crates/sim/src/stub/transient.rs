@@ -208,8 +208,11 @@ pub(crate) fn readvance_dots(
             continue;
         }
         // Mirrors `readvance_transients`: `saturating_sub` is monotonic-forward-only (a backward
-        // target yields dt = 0), accel is ZERO (empty space through P4).
-        let dt_s = now.0.saturating_sub(dot.pose.universe_tick.0) as f64 * config.tick_dt_s;
+        // target yields dt = 0), accel is ZERO (empty space through P4). ★ ONE STEP LENGTH (S1.4): the
+        // realm's time factor dilates the step, as it does the walk and the driven children's step.
+        let dt_s = now.0.saturating_sub(dot.pose.universe_tick.0) as f64
+            * config.tick_dt_s
+            * config.time_multiplier;
         dot.pose = kinematics::advance_continuity(
             continuity_of(dot.entity),
             dot.pose,
@@ -238,7 +241,11 @@ pub(crate) fn readvance_transients(
             // monotonic-forward-only — a backward target yields dt=0 (no motion), never negative time.
             // accel = ZERO: a stub is empty space with no gravity field (P5's SphericalSpace introduces
             // the seed-derived analytic gravity — same primitive, non-zero accel, no system rewrite).
-            let dt_s = now.0.saturating_sub(t.pose.universe_tick.0) as f64 * config.tick_dt_s;
+            // ★ ONE STEP LENGTH (S1.4): the realm's time factor dilates the step, never the clock (the walk
+            // and the driven children's step take the same length).
+            let dt_s = now.0.saturating_sub(t.pose.universe_tick.0) as f64
+                * config.tick_dt_s
+                * config.time_multiplier;
             t.pose = kinematics::advance_continuity(
                 continuity_of(*entity),
                 t.pose,

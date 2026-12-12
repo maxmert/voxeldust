@@ -2979,7 +2979,7 @@ fn measure_the_home_systems_window_frame_size() {
         .with_moving_children(vd_physics::motion::motion_fns(movers))
         .with_own_realm(home);
     let book = regions.author_book(home, 50.0, UniverseTick(100));
-    let driven = crate::stub::drive::DrivenChildren::default();
+    let driven = crate::stub::authored::MovingChildren::default();
     let movers = regions.moving_children_of(home, &driven);
     let rows = regions.snaps_for(home, &book, movers.iter().copied());
     let hop = regions

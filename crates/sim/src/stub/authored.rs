@@ -1,0 +1,423 @@
+//! ★ THE AUTHORED BOOK OF THE CHILDREN A REALM MOVES (the physics track, step 1, S1.4; the design's §6.2: the law's
+//! fence).
+//!
+//! Owns: the one book a realm keeps of each child it moves — the motion it authored for the child in its own frame
+//! (place, velocity, facing, spin), read by the crossing, containment, interest and window code through a few narrow
+//! methods, and nothing more.
+//!
+//! Does NOT own: how a child moves. The integrator's own book (what each child states it does and is, and the step)
+//! sits inside, private; only the physics pass reaches it ([`MovingChildren::integrator_mut`]), and the stand alone
+//! stands a child ([`MovingChildren::stand_at`]). The law's fence (`tests/tests/crate_isolation.rs`) refuses both names,
+//! the integrator's types and the law's module in every crossing and containment module (SL4: physics produces a
+//! placement; the crossing consumes it and may never ask how a thing moves).
+//!
+//! **Example.** The home planet's shard asks if a hull leaves its bound at 30 127 km. Containment reads the hull's
+//! authored place and velocity here. It cannot reach the push the hull stated, its mass, or the step that moved it —
+//! so a rock, a hull and a station cross by the same code.
+
+use crate::stub::drive::{DrivenChild, DrivenChildren};
+use bevy_ecs::prelude::Resource;
+use vd_core::fence::Fence;
+use vd_core::glam::{DQuat, DVec3};
+use vd_core::ids::UniverseTick;
+use vd_core::law::MotionRecord;
+use vd_core::pose::{LatticePos, RealmId, Tier};
+
+/// WHERE A MOVING CHILD IS AND HOW IT IS MOVING, in its PARENT'S frame — the motion only a parent authors, and the only
+/// party entitled to write it (SL1: a child never states its own placement).
+///
+/// ★ IT IS THE RECORD (ruling PH-Q4; the design's §3.3; S1.4): the place is the tiered coordinate in the parent's frame
+/// (an integer cell and an offset, in the realm's tier), and the one constructor ([`AuthoredMotion::new`]) puts the
+/// place, the velocity, the facing and the spin on the record's grids. The fields are private, so no writer can skip
+/// the grids, and the step reads the grids, steps, and writes the grids again.
+///
+/// **Example.** A hull 400 km over the home planet: its place is a cell of 2⁻¹⁰ m and an offset of whole micrometres,
+/// its velocity whole nanometres per second, in the planet's frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuthoredMotion {
+    /// The place in the parent's frame, in the realm's tier.
+    place: LatticePos,
+    /// Velocity in the parent's frame, in metres per second. **It lives HERE and never travels upward** — a velocity
+    /// is half a placement, and only the parent writes those.
+    vel_mps: DVec3,
+    /// Which way the child is facing, in the parent's frame. The parent authored it, which is why the parent can
+    /// rotate the child's own-frame push into its own directions.
+    orient: DQuat,
+    /// How fast the child is turning, in radians per second, in the parent's frame.
+    spin_radps: DVec3,
+    /// The tier of the parent's frame, which the place's cell counts in.
+    tier: Tier,
+}
+
+impl AuthoredMotion {
+    /// ★ THE ONE WAY TO WRITE A MOTION: the place, the velocity, the facing and the spin, put on the record's grids in
+    /// the parent's `tier`.
+    #[must_use]
+    pub fn new(
+        place: LatticePos,
+        vel_mps: DVec3,
+        orient: DQuat,
+        spin_radps: DVec3,
+        tier: Tier,
+    ) -> AuthoredMotion {
+        let record = MotionRecord::write(place, vel_mps, orient, spin_radps, tier, 0);
+        AuthoredMotion {
+            place: record.place(),
+            vel_mps: record.velocity(),
+            orient: record.facing(),
+            spin_radps: record.spin(),
+            tier,
+        }
+    }
+
+    /// The same motion at another place (its velocity, facing and spin kept), on the grid.
+    #[must_use]
+    pub fn at_place(self, place: LatticePos) -> AuthoredMotion {
+        AuthoredMotion::new(place, self.vel_mps, self.orient, self.spin_radps, self.tier)
+    }
+
+    /// A test's motion with another velocity (its place, facing and spin kept), on the grid.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_velocity(self, vel_mps: DVec3) -> AuthoredMotion {
+        AuthoredMotion::new(self.place, vel_mps, self.orient, self.spin_radps, self.tier)
+    }
+
+    /// A test's motion with another spin (its place, velocity and facing kept), on the grid.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_spin(self, spin_radps: DVec3) -> AuthoredMotion {
+        AuthoredMotion::new(self.place, self.vel_mps, self.orient, spin_radps, self.tier)
+    }
+
+    /// A test's reading of this motion's record written and read back through the one constructor (the fixed-point
+    /// gate, the plan §3.22).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn read_back(self) -> AuthoredMotion {
+        let record = self.motion_record(11);
+        AuthoredMotion::new(
+            record.place(),
+            record.velocity(),
+            record.facing(),
+            record.spin(),
+            self.tier,
+        )
+    }
+
+    /// The place in the parent's frame.
+    #[must_use]
+    pub fn place(&self) -> LatticePos {
+        self.place
+    }
+
+    /// The velocity in the parent's frame, m/s.
+    #[must_use]
+    pub fn vel_mps(&self) -> DVec3 {
+        self.vel_mps
+    }
+
+    /// The facing in the parent's frame, as the record holds it (its length may differ from one by about 2⁻³⁰: a user
+    /// that turns a vector by it normalises a copy first).
+    #[must_use]
+    pub fn orient(&self) -> DQuat {
+        self.orient
+    }
+
+    /// The spin in the parent's axes, rad/s.
+    #[must_use]
+    pub fn spin_radps(&self) -> DVec3 {
+        self.spin_radps
+    }
+
+    /// The tier of the parent's frame.
+    #[must_use]
+    pub fn tier(&self) -> Tier {
+        self.tier
+    }
+
+    /// The place in metres from the parent's centre (the field and the ground read it there).
+    #[must_use]
+    pub fn metres(&self) -> DVec3 {
+        self.place.delta_m(LatticePos::ORIGIN, self.tier)
+    }
+
+    /// ★ THE RECORD of this motion at the end of `tick` (ruling PH-Q4): its place, velocity, facing and spin as the
+    /// integers they already are. The law's fence refuses this name in the crossing and containment code until the
+    /// crossing carries the record (S1.9).
+    #[must_use]
+    pub fn motion_record(&self, tick: u64) -> MotionRecord {
+        MotionRecord::write(
+            self.place,
+            self.vel_mps,
+            self.orient,
+            self.spin_radps,
+            self.tier,
+            tick,
+        )
+    }
+}
+
+/// ★ EVERY CHILD THIS REALM MOVES — the parent's own book, and the only place a moving child's velocity and facing
+/// exist (SL1: only a parent writes those).
+///
+/// **UNBOUNDED, like every other child set (SL9).** A realm may hold six ships or six hundred; nothing here is a fixed
+/// width, and a child is found by a lookup.
+#[derive(Debug, Default, Resource)]
+pub struct MovingChildren {
+    book: DrivenChildren,
+}
+
+impl MovingChildren {
+    /// The motion this realm authored for `child`, if it moves it.
+    #[must_use]
+    pub fn motion_of(&self, child: RealmId) -> Option<AuthoredMotion> {
+        self.book.state_of(child)
+    }
+
+    /// ★ DOES THIS CHILD MOVE? A child moves the moment it is held, not only when its push is not nought: a hull that
+    /// coasts still changes place every tick.
+    #[must_use]
+    pub fn moves(&self, child: RealmId) -> bool {
+        self.book.moves(child)
+    }
+
+    /// Whether this realm moves no child at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.book.0.is_empty()
+    }
+
+    /// The children this realm moves, in order.
+    pub fn children(&self) -> impl Iterator<Item = RealmId> + '_ {
+        self.book.0.keys().copied()
+    }
+
+    /// Each child this realm moves with the motion it authored for it, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (RealmId, AuthoredMotion)> + '_ {
+        self.book.0.iter().map(|(child, held)| (*child, held.state))
+    }
+
+    /// ★ A HAND-OVER HOLDS THE CHILD (the ruler switch, slice 2): its drive is no longer applied, so the motion the
+    /// flush shipped stays the truth — the child coasts until the release removes it or an abort frees it.
+    pub fn hold(&mut self, child: RealmId) {
+        if let Some(held) = self.book.0.get_mut(&child) {
+            held.frozen = true;
+        }
+    }
+
+    /// An aborted hand-over frees the child: it is this realm's to drive again.
+    pub fn free(&mut self, child: RealmId) {
+        if let Some(held) = self.book.0.get_mut(&child) {
+            held.frozen = false;
+        }
+    }
+
+    /// Whether a hand-over holds `child` (its drive withheld).
+    #[must_use]
+    pub fn is_held(&self, child: RealmId) -> bool {
+        self.book.0.get(&child).is_some_and(|held| held.frozen)
+    }
+
+    /// ★ A CROSSING'S DESTINATION ADOPTS A CHILD at the motion it placed in this realm's frame, at `tick`: no push, no
+    /// facts yet (the child restates what it IS to its new parent, slice 3).
+    pub fn adopt(&mut self, child: RealmId, motion: AuthoredMotion, tick: UniverseTick) {
+        self.book.0.insert(
+            child,
+            DrivenChild {
+                state: motion,
+                drive: ([0; 3], [0; 3]),
+                drive_at: (Fence::GENESIS, tick),
+                facts: None,
+                facts_at: (Fence::GENESIS, tick),
+                frozen: false,
+            },
+        );
+    }
+
+    /// A crossing's source releases a child at the demote: it leaves the book. Whether this realm moved it.
+    pub fn release(&mut self, child: RealmId) -> bool {
+        self.book.0.remove(&child).is_some()
+    }
+
+    /// ★ THE PHYSICS PASS'S BOOK (the integrator alone: what each child states it does and is, and the step). The law's
+    /// fence refuses this name in the crossing and containment code.
+    pub(crate) fn integrator_mut(&mut self) -> &mut DrivenChildren {
+        &mut self.book
+    }
+
+    /// The integrator's book, read (a test's or a tool's reading of what a child stated it does and is). The law's fence
+    /// refuses this name in the crossing and containment code.
+    #[must_use]
+    pub fn integrator_book(&self) -> &DrivenChildren {
+        &self.book
+    }
+
+    /// ★ THE STAND STANDS A CHILD at `place` in this realm's frame, on the grid (ruling B81 Q6; S1.5 replaces the stand
+    /// by rest by law). The law's fence refuses this name in the crossing and containment code.
+    pub(crate) fn stand_at(&mut self, child: RealmId, place: LatticePos) {
+        if let Some(held) = self.book.0.get_mut(&child) {
+            held.state = held.state.at_place(place);
+        }
+    }
+}
+
+/// A test's book, built from an integrator's book it filled through the up-lanes.
+#[cfg(test)]
+impl From<DrivenChildren> for MovingChildren {
+    fn from(book: DrivenChildren) -> MovingChildren {
+        MovingChildren { book }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vd_core::EntityId;
+    use vd_core::entity_kind::EntityKind;
+
+    fn hull() -> RealmId {
+        RealmId::Ship(EntityId::pack(EntityKind::Ship, 1, 2, 3))
+    }
+
+    fn at_x(x: f64) -> LatticePos {
+        LatticePos::from_metres(DVec3::new(x, 0.0, 0.0), Tier::Fine)
+    }
+
+    fn coasting(x: f64) -> AuthoredMotion {
+        AuthoredMotion::new(
+            at_x(x),
+            DVec3::new(0.0, 5.0, 0.0),
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            Tier::Fine,
+        )
+    }
+
+    #[test]
+    fn an_adopted_child_is_read_held_freed_and_released_through_the_narrow_methods() {
+        let mut book = MovingChildren::default();
+        assert!(book.is_empty());
+        assert_eq!(book.motion_of(hull()), None);
+        // Nothing to hold or free yet: both are quiet no-ops.
+        book.hold(hull());
+        book.free(hull());
+        assert!(!book.is_held(hull()));
+        book.adopt(hull(), coasting(1.0), UniverseTick(7));
+        assert!(book.moves(hull()));
+        assert!(!book.is_empty());
+        assert_eq!(book.motion_of(hull()), Some(coasting(1.0)));
+        assert_eq!(book.children().collect::<Vec<_>>(), vec![hull()]);
+        assert_eq!(
+            book.iter().collect::<Vec<_>>(),
+            vec![(hull(), coasting(1.0))]
+        );
+        book.hold(hull());
+        assert!(book.is_held(hull()));
+        book.free(hull());
+        assert!(!book.is_held(hull()));
+        book.stand_at(hull(), at_x(2.0));
+        assert_eq!(book.motion_of(hull()).expect("held").place(), at_x(2.0));
+        assert_eq!(
+            book.motion_of(hull()).expect("held").metres(),
+            DVec3::new(2.0, 0.0, 0.0)
+        );
+        // The integrator's book is the same book.
+        assert!(book.integrator_mut().moves(hull()));
+        assert!(book.integrator_book().moves(hull()));
+        assert!(MovingChildren::from(DrivenChildren::default()).is_empty());
+        assert!(book.release(hull()));
+        assert!(!book.release(hull()));
+        book.stand_at(hull(), LatticePos::ORIGIN);
+        assert!(!book.moves(hull()));
+    }
+
+    /// A motion with every part off the record's grids: thirds and sevenths, signs both ways, an offset a hair under the
+    /// fine cell's far edge (976.5624 µm of 976.5625 µm), a cell far from the origin, a facing of two turns.
+    fn awkward() -> AuthoredMotion {
+        AuthoredMotion::new(
+            LatticePos::at(
+                vd_core::glam::I64Vec3::new(-3, 7, 1 << 40),
+                DVec3::new(1.0 / 3.0 * 1e-3, 2.0 / 7.0 * 1e-3, 0.000_976_562_4),
+            ),
+            DVec3::new(7_712.345_678_912_3, -1.0 / 3.0, 1e-10),
+            DQuat::from_rotation_y(0.6) * DQuat::from_rotation_x(1.0 / 3.0),
+            DVec3::new(1e-13, -0.25, std::f64::consts::TAU / 86_164.1),
+            Tier::Fine,
+        )
+    }
+
+    /// ★ THE FIXED-POINT GATE (S1.4, the plan §3.22): every writer of this book leaves the motion a fixed point of the
+    /// record's grids — its record written and read back gives the same motion and the same record, bit for bit. The
+    /// step and the two first states are drive's own writers (`drive::tests`).
+    #[test]
+    fn every_writer_of_the_book_leaves_the_motion_a_fixed_point_of_the_records_grids() {
+        let fixed = |motion: AuthoredMotion| {
+            assert_eq!(motion.read_back(), motion);
+            assert_eq!(
+                motion.read_back().motion_record(11),
+                motion.motion_record(11)
+            );
+        };
+        // The one constructor, in the fine tier and in the galaxy's 2 m cells (an offset that rounds onto the cell's
+        // far edge belongs to the next cell).
+        fixed(awkward());
+        fixed(AuthoredMotion::new(
+            LatticePos::from_metres(DVec3::new(1.0e15 / 3.0, -5.0, 1.999_999_9), Tier::Galaxy),
+            DVec3::new(2.0e5 / 3.0, 0.0, -1.0 / 7.0),
+            DQuat::from_rotation_z(-2.0),
+            DVec3::ZERO,
+            Tier::Galaxy,
+        ));
+        // The same motion at another place.
+        fixed(awkward().at_place(LatticePos::from_metres(
+            DVec3::new(6_371_000.123_456_7, -0.1, 1.0 / 3.0),
+            Tier::Fine,
+        )));
+        // The crossing's adopt and the stand.
+        let mut book = MovingChildren::default();
+        book.adopt(hull(), awkward(), UniverseTick(3));
+        fixed(book.motion_of(hull()).expect("held"));
+        book.stand_at(
+            hull(),
+            LatticePos::from_metres(DVec3::splat(1.0 / 3.0), Tier::Fine),
+        );
+        fixed(book.motion_of(hull()).expect("held"));
+    }
+
+    /// ★ A CROSSING DOES NOT CHANGE THE SPEED (S1.4, the plan §3.22): a motion on the grids placed again — in the same
+    /// tier or in another — keeps its velocity, facing and spin bit for bit, and its place moves at most ½ µm on an axis.
+    /// The facing crosses as the record holds it, never normalised again.
+    #[test]
+    fn a_crossing_keeps_an_on_grid_velocity_facing_and_spin_bit_for_bit() {
+        let arriving = awkward();
+        for (place, tier) in [
+            (
+                LatticePos::from_metres(DVec3::new(-1.0 / 3.0, 4.0e6, 5.5), Tier::Fine),
+                Tier::Fine,
+            ),
+            (
+                LatticePos::from_metres(DVec3::new(1.0e12 / 7.0, 0.3, -2.0 / 3.0), Tier::Galaxy),
+                Tier::Galaxy,
+            ),
+        ] {
+            let adopted = AuthoredMotion::new(
+                place,
+                arriving.vel_mps(),
+                arriving.orient(),
+                arriving.spin_radps(),
+                tier,
+            );
+            assert_eq!(adopted.vel_mps(), arriving.vel_mps());
+            assert_eq!(adopted.orient(), arriving.orient());
+            assert_eq!(adopted.spin_radps(), arriving.spin_radps());
+            let moved = adopted.place().delta_m(place, tier);
+            assert!(moved.abs().max_element() <= 0.5e-6, "{moved:?}");
+        }
+        let elsewhere = arriving.at_place(at_x(-12.0));
+        assert_eq!(elsewhere.vel_mps(), arriving.vel_mps());
+        assert_eq!(elsewhere.orient(), arriving.orient());
+        assert_eq!(elsewhere.spin_radps(), arriving.spin_radps());
+        assert_eq!(elsewhere.place(), at_x(-12.0));
+    }
+}

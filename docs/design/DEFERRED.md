@@ -14154,7 +14154,21 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   star realm pulls its occupants by its own drawn mass, read from its own facts (a star is told no charter; the `u64`
   word has no room for a star's `G·M`); when near-star physics is built, the star's `G·M` is stated once by its star
   system, as PH15 does for a planet (SL6 then). ⬜ NOT RUN: the star system's flight tests (cluster; B74), HR5's coverage of S1.3's lines.
-  ⬜ S1.4 NEXT (it does not read the `G·M`).
+  ✅ S1.4 BUILT AND RUN (2026-12-12, PH17; the plan's §3.22): THE FENCE — a source scan refuses the law's names in
+  the crossing and containment code (`crate_isolation`, observed failing at HEAD `4316671f` on 18 lines); the crossing
+  code holds the narrow book `stub::authored::MovingChildren`. THE STATE ON THE RECORD — a driven child's motion is
+  `stub::authored::AuthoredMotion` (the tiered place in its parent's frame, nm/s, 2⁻³⁰ facing, prad/s; half to even;
+  private fields, one constructor through `MotionRecord`); every writer leaves it a fixed point of the grids; a crossing
+  keeps an on-grid velocity, facing and spin bit for bit. THE SPLIT STEP — `law::split_step_between` (the kicks at the
+  clock's own two instants), `drive::advance_driven_between` (the contact rule: a child on its floor takes the floor
+  step, every other child the split step); the time factor dilates the step, never the clock. ONE STEP LENGTH — the
+  occupants' re-advance steps by the tick × the time factor. THE GATES — G-IDENTICAL bit for bit on a star system's and a
+  planet's shard; G-HOVER (open loop) passes, its place still by the record's dead band and its velocity the residual's
+  (−4 % by the nm/s grid's rounding, inside its term); G-CORIOLIS −0.31 %; the core readings bit for bit before and
+  after; `vd-sim` 707 passed. ⬜ REGISTERED: an acceleration under 2.5 × 10⁻⁸ m/s² on an axis never moves the record's
+  velocity (the ruled grid's price); `turned()` uses a sine and a cosine (the attitude outside §3.10's five operations).
+  ⬜ NOT RUN: HR5's coverage of S1.4's lines, the cluster, flight and render gates (B74). ⬜ S1.5 NEXT (rest by law: a
+  child that nobody drives falls and rests).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

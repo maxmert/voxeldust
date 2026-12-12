@@ -4,7 +4,8 @@
 //! these pin the edges the coverage gate found bare.
 
 use super::*;
-use crate::stub::drive::{DrivenChild, DrivenChildren, DrivenState};
+use crate::stub::authored::{AuthoredMotion, MovingChildren};
+use crate::stub::drive::{DrivenChild, DrivenChildren};
 use crate::stub::reach::StatedReach;
 use crate::stub::realm_head::{ChildRealmNodes, ParentRealmNode};
 use crate::stub::regions::ReachOutcome;
@@ -32,12 +33,13 @@ fn live(realm: RealmId, centre: DVec3, r: f64) -> RealmRegion {
 
 fn driven_at_rest() -> DrivenChild {
     DrivenChild {
-        state: DrivenState {
-            pos_m: DVec3::ZERO,
-            vel_mps: DVec3::ZERO,
-            orient: DQuat::IDENTITY,
-            spin_radps: DVec3::ZERO,
-        },
+        state: AuthoredMotion::new(
+            LatticePos::ORIGIN,
+            DVec3::ZERO,
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            vd_core::pose::Tier::Fine,
+        ),
         drive: ([0; 3], [0; 3]),
         drive_at: (Fence::GENESIS, UniverseTick(0)),
         facts: None,
@@ -56,7 +58,7 @@ fn a_moving_child_adopted_at_runtime_is_never_indexed_and_always_asked() {
     assert!(!regions.child_index().answers_for(MOVER));
     assert!(!regions.aoi_index().answers_for(MOVER));
     // And it is one of the realm's moving children, driven or not.
-    let driven = DrivenChildren::default();
+    let driven = MovingChildren::default();
     assert!(
         regions
             .moving_children_of(OWN_REALM, &driven)
@@ -156,7 +158,7 @@ fn a_ships_adoption_or_release_never_copies_the_parents_static_layer() {
     );
     assert!(
         regions
-            .moving_children_of(OWN_REALM, &DrivenChildren::default())
+            .moving_children_of(OWN_REALM, &MovingChildren::default())
             .contains(&hull),
         "a ship is a mover for the placement layer"
     );
@@ -191,7 +193,7 @@ fn releasing_a_row_that_is_not_the_last_re_points_the_moved_row_and_its_movers()
     regions.adopt_child(live(STATIC_FAR, DVec3::new(30_000.0, 0.0, 0.0), 100.0));
     regions.adopt_child(live(MOVER, DVec3::new(2_000.0, 0.0, 0.0), 100.0));
     regions.adopt_child(live(STATIC_SAME, DVec3::new(0.0, 30_000.0, 0.0), 100.0));
-    let driven = DrivenChildren::default();
+    let driven = MovingChildren::default();
     regions.release_child(STATIC_FAR);
     assert!(
         regions
@@ -306,6 +308,7 @@ fn the_moving_set_and_the_book_overlay_ignore_strangers_and_other_parents_childr
     driven.0.insert(RealmId::Planet(99), driven_at_rest()); // never rostered
     driven.0.insert(STATIC_FAR, driven_at_rest()); // another parent's child
     driven.0.insert(MOVER, driven_at_rest()); // moving AND driven: the mover list wins
+    let driven = MovingChildren::from(driven);
     // The own realm's moving set: the mover once, no stranger, no grandchild.
     let set = regions.moving_children_of(OWN_REALM, &driven);
     assert_eq!(set, BTreeSet::from([MOVER]));
@@ -772,7 +775,7 @@ fn releasing_a_row_ahead_of_a_mover_re_points_the_movers_that_sat_at_the_end() {
     regions.adopt_child(live(STATIC_SAME, DVec3::new(0.0, 30_000.0, 0.0), 100.0));
     regions.adopt_child(live(MOVER, DVec3::new(2_000.0, 0.0, 0.0), 100.0));
     regions.release_child(STATIC_FAR);
-    let driven = DrivenChildren::default();
+    let driven = MovingChildren::default();
     assert!(
         regions
             .moving_children_of(OWN_REALM, &driven)
@@ -781,4 +784,48 @@ fn releasing_a_row_ahead_of_a_mover_re_points_the_movers_that_sat_at_the_end() {
     let book = regions.author_book_driven(OWN_REALM, 20.0, UniverseTick(5), &driven);
     assert!(book.of(frame_of(MOVER)).is_some(), "the overlay found it");
     assert!(regions.direct_child(OWN_REALM, STATIC_SAME).is_some());
+}
+
+/// ★ S1.4 — WHERE A REALM STANDS A CHILD (`stood_place`, the one rule for a child's first state and for the stand): its
+/// authored centre moved by its lift, in the realm's own tier; a child that is not on the roster stands at the frame's
+/// origin moved by its lift, as the step read it before S1.4 (`Place::OPEN`). Example: a hull berthed 500 m up and lifted
+/// 3 m stands 503 m up; a stranger's first drive opens it at the realm's centre.
+#[test]
+fn a_child_stands_at_its_centre_moved_by_its_lift_and_a_stranger_at_the_origin() {
+    let hull = RealmId::Ship(vd_core::EntityId::pack(
+        vd_core::entity_kind::EntityKind::Ship,
+        1,
+        1,
+        0,
+    ));
+    let mut regions =
+        RealmRegions::new(vec![root_region(), own_region()]).with_own_realm(OWN_REALM);
+    regions.adopt_child(live(hull, DVec3::new(0.0, 500.0, 0.0), 100.0));
+    let tier = regions.own_frame(OWN_REALM).tier();
+    let centre = regions
+        .direct_child(OWN_REALM, hull)
+        .expect("rostered")
+        .center
+        .in_parents_frame();
+    assert_eq!(regions.stood_place(hull), (centre, tier));
+    regions.set_lift(hull, DVec3::new(0.0, 3.0, 0.0));
+    assert_eq!(
+        regions.stood_place(hull),
+        (centre.translated(DVec3::new(0.0, 3.0, 0.0), tier), tier)
+    );
+    assert_eq!(
+        regions
+            .stood_place(hull)
+            .0
+            .delta_m(LatticePos::ORIGIN, tier),
+        DVec3::new(0.0, 503.0, 0.0)
+    );
+    let stranger = RealmId::Planet(98);
+    assert_eq!(regions.stood_place(stranger), (LatticePos::ORIGIN, tier));
+    // With no own realm named, the table's root frame gives the tier.
+    let unnamed = RealmRegions::new(vec![root_region()]);
+    assert_eq!(
+        unnamed.stood_place(stranger),
+        (LatticePos::ORIGIN, unnamed.root_frame().tier())
+    );
 }

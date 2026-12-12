@@ -2,7 +2,8 @@
 //! ground the test holds — a sphere of 1 000 m with a height for each of five patches — through the system itself.
 
 use super::*;
-use crate::stub::drive::{DrivenChild, DrivenState};
+use crate::stub::authored::AuthoredMotion;
+use crate::stub::drive::DrivenChild;
 use crate::stub::stand::{GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground};
 use bevy_ecs::system::RunSystemOnce;
 use std::sync::{Arc, Mutex};
@@ -131,7 +132,7 @@ fn world_over(sphere: &Arc<Sphere>) -> World {
     world.insert_resource(ClockSample::default());
     world.insert_resource(GroundSource(Some(Box::new(Shared(Arc::clone(sphere))))));
     world.insert_resource(Standing::default());
-    world.insert_resource(crate::stub::drive::DrivenChildren::default());
+    world.insert_resource(crate::stub::authored::MovingChildren::default());
     world.insert_resource(
         RealmRegions::new(forest())
             .with_berthed_facings(parked)
@@ -170,15 +171,12 @@ fn close(a: DVec3, b: DVec3) {
     assert!((a - b).length() < 1e-6, "{a} against {b}");
 }
 
-/// A drive state at rest on its parked place (its facts arrived; no stick yet).
+/// A drive state at rest on its parked place (its facts arrived; no stick yet): its stood place, its berth's centre
+/// moved by its lift.
 fn at_rest(world: &mut World, child: RealmId) {
+    let (stood, tier) = world.resource::<RealmRegions>().stood_place(child);
     let held = DrivenChild {
-        state: DrivenState {
-            pos_m: lift(world, child),
-            vel_mps: DVec3::ZERO,
-            orient: DQuat::IDENTITY,
-            spin_radps: DVec3::ZERO,
-        },
+        state: AuthoredMotion::new(stood, DVec3::ZERO, DQuat::IDENTITY, DVec3::ZERO, tier),
         drive: ([0; 3], [0; 3]),
         drive_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
         facts: None,
@@ -186,17 +184,26 @@ fn at_rest(world: &mut World, child: RealmId) {
         frozen: false,
     };
     world
-        .resource_mut::<crate::stub::drive::DrivenChildren>()
+        .resource_mut::<crate::stub::authored::MovingChildren>()
+        .integrator_mut()
         .0
         .insert(child, held);
 }
 
+/// The drive state's place less the child's authored centre: its lift while it stands, nought once it landed.
 fn pos_of(world: &World, child: RealmId) -> DVec3 {
-    world
-        .resource::<crate::stub::drive::DrivenChildren>()
+    let state = world
+        .resource::<crate::stub::authored::MovingChildren>()
+        .integrator_book()
         .state_of(child)
-        .expect("a drive state")
-        .pos_m
+        .expect("a drive state");
+    let centre = world
+        .resource::<RealmRegions>()
+        .direct_child(PLANET, child)
+        .expect("a rostered child")
+        .center
+        .in_parents_frame();
+    state.place().delta_m(centre, state.tier())
 }
 
 /// ★ THE FIRST STATEMENT: with no ground nothing moves; once the ground is here, hull 15 (its belly a metre in the
@@ -225,10 +232,12 @@ fn the_first_statement_stands_every_buried_or_touching_parked_child_on_its_groun
         DVec3::ZERO,
         "the stand landed in the centre"
     );
-    assert_eq!(
-        pos_of(&world, HULL),
-        DVec3::ZERO,
-        "its drive state at rest on that centre"
+    // ★ ON THE RECORD'S GRID (S1.4, the plan §3.22 item 5): the stood place is written to the whole
+    // micrometre, so it lies within half a micrometre of the centre in each axis.
+    let off = pos_of(&world, HULL);
+    assert!(
+        off.abs().max_element() <= 0.5e-6,
+        "its drive state at rest on that centre: {off:?}"
     );
     assert!(stands(&world, HULL));
     close(place(&world, PAD), DVec3::new(0.0, 0.0, 1_003.0));
@@ -333,12 +342,12 @@ fn a_child_that_flies_or_leaves_the_realm_leaves_the_standing_book() {
     sphere.raise(1, 10.0);
     tick(&mut world, 200);
     world
-        .resource_mut::<crate::stub::drive::DrivenChildren>()
+        .resource_mut::<crate::stub::authored::MovingChildren>()
+        .integrator_mut()
         .0
         .get_mut(&HULL)
-        .expect("held")
-        .state
-        .vel_mps = DVec3::new(0.0, 3.0, 0.0);
+        .map(|held| held.state = held.state.with_velocity(DVec3::new(0.0, 3.0, 0.0)))
+        .expect("held");
     tick(&mut world, 205);
     assert!(!stands(&world, HULL));
     close(place(&world, HULL), stood);
@@ -373,12 +382,12 @@ fn the_realm_keeps_the_ground_its_standing_book_reads() {
     sphere.raise(1, 10.0);
     tick(&mut world, 200);
     world
-        .resource_mut::<crate::stub::drive::DrivenChildren>()
+        .resource_mut::<crate::stub::authored::MovingChildren>()
+        .integrator_mut()
         .0
         .get_mut(&HULL)
-        .expect("held")
-        .state
-        .vel_mps = DVec3::new(0.0, 3.0, 0.0);
+        .map(|held| held.state = held.state.with_velocity(DVec3::new(0.0, 3.0, 0.0)))
+        .expect("held");
     tick(&mut world, 205);
     assert_eq!(kept(&sphere).last(), Some(&vec![2, 3, 4]));
     // The pad leaves the realm: its patch leaves too.
@@ -459,7 +468,9 @@ fn the_regions_answer_lifts_and_parked_places_only_for_their_own_direct_children
 fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
     let (r0, g, omega) = (6.4e6_f64, 9.818, 2.42e-5);
     let at = DVec3::new(1.0, 0.0, 1.0).normalize() * r0;
-    let sideways_after_one_tick = |level: Option<f64>| -> f64 {
+    // The two sideways directions at the point: toward the pole along the meridian, and east.
+    let (north, east) = (DVec3::new(-1.0, 0.0, 1.0).normalize(), DVec3::Y);
+    let sideways_after_one_tick = |level: Option<f64>| -> (f64, f64) {
         let mut world = World::new();
         world.insert_resource(config());
         world.insert_resource(ClockSample {
@@ -468,7 +479,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         });
         world.insert_resource(RealmRegions::default());
         world.insert_resource(Placements::default());
-        world.insert_resource(crate::stub::drive::DrivenChildren::default());
+        world.insert_resource(crate::stub::authored::MovingChildren::default());
         let gm = g * r0 * r0;
         world.insert_resource(crate::stub::drive::RealmField(Some(vd_core::law::FieldFn(
             Arc::new(move |p, _| vd_core::law::point_mass_pull(gm, p)),
@@ -479,12 +490,13 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         world.insert_resource(crate::stub::drive::RealmLevel(level));
         world.insert_resource(GroundSource(None));
         let held = DrivenChild {
-            state: DrivenState {
-                pos_m: at,
-                vel_mps: DVec3::ZERO,
-                orient: DQuat::IDENTITY,
-                spin_radps: DVec3::ZERO,
-            },
+            state: AuthoredMotion::new(
+                vd_core::pose::LatticePos::from_metres(at, vd_core::pose::Tier::Fine),
+                DVec3::ZERO,
+                DQuat::IDENTITY,
+                DVec3::ZERO,
+                vd_core::pose::Tier::Fine,
+            ),
             drive: ([0; 3], [0; 3]),
             drive_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
             facts: None,
@@ -492,27 +504,43 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
             frozen: false,
         };
         world
-            .resource_mut::<crate::stub::drive::DrivenChildren>()
+            .resource_mut::<crate::stub::authored::MovingChildren>()
+            .integrator_mut()
             .0
             .insert(HIGH, held);
         world
             .run_system_once(author_placements)
             .expect("the system runs");
         let v = world
-            .resource::<crate::stub::drive::DrivenChildren>()
+            .resource::<crate::stub::authored::MovingChildren>()
+            .integrator_book()
             .state_of(HIGH)
             .expect("a drive state")
-            .vel_mps;
-        let up = at.normalize();
-        (v - up * v.dot(up)).length()
+            .vel_mps();
+        (v.dot(north).abs(), v.dot(east).abs())
     };
     let dt = config().tick_dt_s * config().time_multiplier;
-    let level = sideways_after_one_tick(Some(r0));
-    assert!(level < 1.0e-14, "on its level: {level:e} m/s sideways");
-    let leaning = sideways_after_one_tick(None);
+    // ★ ON THE RECORD'S GRID (S1.4, the plan §3.22): the step writes the velocity to the whole nanometre per second,
+    // so its x and z parts each move by at most ½ nm/s, and a sideways part by at most √2 × ½ nm/s.
+    let grid = std::f64::consts::SQRT_2 * 0.5e-9;
+    let (level, turned) = sideways_after_one_tick(Some(r0));
+    assert!(
+        level <= grid,
+        "on its level: {level:e} m/s along the meridian"
+    );
+    // ★ THE EAST–WEST PART IS THE CORIOLIS TURN (S1.4, the plan §3.22 part 3 item 7): the split step turns the
+    // half-kicked velocity by 2Ω·dt, so `|v_east| = Ω·g_x·dt²` with `g_x = g_e/√2` and `g_e = g − ¼·Ω²·r₀` (the pull,
+    // the whole centrifugal term and the level part, radial together at 45°).
+    let g_e = g - 0.25 * omega * omega * r0;
+    let east_expected = omega * g_e / std::f64::consts::SQRT_2 * dt * dt;
+    assert!(
+        (turned - east_expected).abs() <= 1.0e-3 * east_expected + grid,
+        "east: {turned:e} against {east_expected:e} m/s"
+    );
+    let (leaning, _) = sideways_after_one_tick(None);
     let expected = 0.5 * omega * omega * r0 * dt;
     assert!(
-        (leaning - expected).abs() < 1.0e-6 * expected,
+        (leaning - expected).abs() < 1.0e-6 * expected + grid,
         "no level: {leaning:e} against {expected:e} m/s"
     );
 }

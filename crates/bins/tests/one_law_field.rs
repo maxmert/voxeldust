@@ -577,6 +577,84 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
     world
 }
 
+/// ★ G-HOVER, OPEN LOOP (S1.4; the plan §3.11 and §3.22): on the home planet's own field — its `G·M` word, its told
+/// day and its level — a hull 100 m over the sea at 45° that pushes the reverse of the effective pull at its start, on
+/// the drive grid, stays within 1.7 mm for 60 s through the game's step. The drive grid leaves a residual `a_res` of at
+/// most `√3 × ½ × 10⁻⁶` m/s²; the hull's end velocity is that residual's, so the place gate cannot pass only because the
+/// record's grid holds a slow body still.
+///
+/// **Example.** The tools' eye in its suit, held 100 m over the sea at 45° by a push alone: it moves about a millimetre
+/// in a minute, the drive grid's own share.
+#[test]
+fn g_hover_a_push_equal_to_the_reverse_of_the_effective_pull_holds_a_hull_on_the_game_step() {
+    use vd_sim::stub::authored::AuthoredMotion;
+    use vd_sim::stub::drive::{Place, advance_driven_between};
+    use vd_wire::intershard::DRIVE_UNITS_PER_MPS2;
+    const TICKS: u32 = 3_000;
+    let (ambient, turn) = home_realm();
+    let dt = vd_bins::DEV.tick_dt;
+    let start = AuthoredMotion::new(
+        LatticePos::from_metres(
+            on_sphere(home_level() + 100.0, 45.0_f64.to_radians(), 0.0),
+            Tier::Fine,
+        ),
+        DVec3::ZERO,
+        vd_core::glam::DQuat::IDENTITY,
+        DVec3::ZERO,
+        Tier::Fine,
+    );
+    let at = start.metres();
+    let hold = -(ambient.pull_at(at) + vd_core::law::centrifugal(turn, at));
+    let push = hold
+        .to_array()
+        .map(|c| (c * DRIVE_UNITS_PER_MPS2).round() as i64);
+    let a_res = DVec3::from_array(push.map(|u| u as f64 / DRIVE_UNITS_PER_MPS2)) - hold;
+    let (mut hull, mut still) = (start, 0_u32);
+    for tick in 0..TICKS {
+        let next = advance_driven_between(
+            &hull,
+            push,
+            [0; 3],
+            None,
+            &ambient,
+            &Place::OPEN,
+            (f64::from(tick) * dt, f64::from(tick + 1) * dt),
+            dt,
+        );
+        still += u32::from(next.place() == hull.place());
+        hull = next;
+    }
+    let t = f64::from(TICKS) * dt;
+    let moved = hull.metres() - at;
+    let expected_v = a_res * t;
+    eprintln!(
+        "G-HOVER (open loop, the game's step): residual {a_res:?} m/s2 (|a| {:.3e}); moved {:.4} mm {moved:?}; \
+         end velocity {:?} um/s against a_res*T {:?} um/s; the place still in {still} of {TICKS} ticks",
+        a_res.length(),
+        moved.length() * 1.0e3,
+        hull.vel_mps() * 1.0e6,
+        expected_v * 1.0e6
+    );
+    assert!(
+        a_res.abs().max_element() <= 0.5e-6,
+        "the drive grid's residual"
+    );
+    assert!(
+        moved.length() < 1.7e-3,
+        "held within 1.7 mm: {} mm",
+        moved.length() * 1.0e3
+    );
+    let bound = 0.01 * a_res.length() * t + f64::from(TICKS) * 0.5e-9;
+    for axis in 0..3 {
+        assert!(
+            (hull.vel_mps()[axis] - expected_v[axis]).abs() <= bound,
+            "axis {axis}: {} against {} m/s (bound {bound:e})",
+            hull.vel_mps()[axis],
+            expected_v[axis]
+        );
+    }
+}
+
 #[test]
 fn g_level_a_giant_past_the_ladders_edge_stands_level_at_its_drawn_radius() {
     let (realm, seed, look_r, charter) = a_giant();

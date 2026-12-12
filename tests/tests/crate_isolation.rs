@@ -230,6 +230,132 @@ fn sl1_the_placement_containment_and_crossing_machinery_cannot_name_a_realms_own
     }
 }
 
+/// ★ SL4 — THE LAW'S FENCE (the physics track, step 1, S1.4; the design's §6.2; the step 1 plan's §3.16, written
+/// before its first run). The dependency gate above fences ONE edge, to `vd-physics`. It cannot fence the law: the
+/// law sits in `vd-core` (the crate of the frame math) and the integrator sits in `vd-sim` (the crate of the crossing
+/// code). So the crossing and containment modules are scanned as source, as the SL1 fence scans them: they may not
+/// name the law's module, the integrator's state and step, or the writers of the authored book that only the physics
+/// pass and the stand call. They read a moving child's authored motion through ONE narrow book
+/// (`stub::authored::MovingChildren`) and nothing else.
+///
+/// **Example.** The home planet's shard asks if a hull leaves its bound at 30 127 km. The question reads the hull's
+/// authored place and velocity. It cannot name the push the hull stated, its mass, or the step that moved it — so a
+/// rock, a hull and a station cross by the same code.
+const LAW_FENCED_MODULES: &[&str] = &[
+    "crates/sim/src/stub/containment.rs",
+    "crates/sim/src/stub/exterior.rs",
+    "crates/sim/src/stub/aoi.rs",
+    "crates/sim/src/stub/conversion.rs",
+    "crates/sim/src/stub/crossing_receive.rs",
+    "crates/sim/src/stub/handoff.rs",
+    "crates/sim/src/stub/saga_arms.rs",
+    "crates/sim/src/stub/realm_head.rs",
+    "crates/sim/src/stub/lineage.rs",
+    "crates/sim/src/stub/transient.rs",
+    "crates/sim/src/stub/regions.rs",
+];
+
+/// The names the fenced modules may not hold, each a whole identifier. The seam's trait joins the list at step 3.
+const LAW_FENCED_NAMES: &[&str] = &[
+    // the integrator's state and its step
+    "DrivenChildren",
+    "DrivenChild",
+    "DrivenState",
+    "advance_driven",
+    "advance_driven_at",
+    "advance_all_in",
+    "BodyFacts",
+    "Ambient",
+    "RealmField",
+    "MotionRecord",
+    "LoneFacts",
+    "split_step",
+    "step_with_contact",
+    // added with S1.4's parts 2 and 3, each before its run: the record's writer on the book, the step between two
+    // instants and its driven form
+    "motion_record",
+    "split_step_between",
+    "advance_driven_between",
+    // the authored book's doors to the integrator's own book, and its writer for the stand
+    "integrator_mut",
+    "integrator_book",
+    "stand_at",
+];
+
+/// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
+fn holds_identifier(line: &str, word: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    line.match_indices(word).any(|(at, _)| {
+        let before = line[..at].chars().next_back();
+        let after = line[at + word.len()..].chars().next();
+        !before.is_some_and(ident) && !after.is_some_and(ident)
+    })
+}
+
+/// Whether `line` names a path through the law's module (`law::`, with no identifier character before it).
+fn names_the_law(line: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    line.match_indices("law::")
+        .any(|(at, _)| !line[..at].chars().next_back().is_some_and(ident))
+}
+
+fn law_offending_lines(source: &str) -> Vec<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            names_the_law(line) || LAW_FENCED_NAMES.iter().any(|w| holds_identifier(line, w))
+        })
+        .map(|(i, line)| (i + 1, line.trim().to_owned()))
+        .collect()
+}
+
+#[test]
+fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrator() {
+    // The control first: the scanner must catch a planted name, or nothing below means anything.
+    for planted in [
+        "fn f(book: &DrivenChildren) {}\n",
+        "use vd_core::law::split_step;\n",
+        "    let k = law::drag_over(v, k, h);\n",
+        "book.integrator_mut().advance_all_in(now, 5, &air, dt, &place);\n",
+    ] {
+        assert_eq!(
+            law_offending_lines(planted),
+            vec![(1, planted.trim().to_owned())],
+            "the law's fence is blind to a planted name: {planted}"
+        );
+    }
+    for lawful in [
+        "fn f(book: &MovingChildren) {}\n",
+        "fn f(book: &ReDrivenChildren) {}\n",
+        "// a crossing re-driven on its ttl; the one law; a flaw::x\n",
+    ] {
+        assert!(
+            law_offending_lines(lawful).is_empty(),
+            "the law's fence refuses a lawful line: {lawful}"
+        );
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the tests crate sits in the workspace root");
+    let mut offending = Vec::new();
+    for module in LAW_FENCED_MODULES {
+        let source = std::fs::read_to_string(root.join(module))
+            .unwrap_or_else(|e| panic!("the law's fence names {module}, which is unreadable: {e}"));
+        offending.extend(
+            law_offending_lines(&source)
+                .into_iter()
+                .map(|(n, line)| format!("{module}:{n}: {line}")),
+        );
+    }
+    assert_eq!(
+        offending,
+        Vec::<String>::new(),
+        "SL4 VIOLATION: a crossing or containment module names the law or the integrator. Physics produces \
+         placements; the crossing reads a moving child's authored motion through `MovingChildren` alone."
+    );
+}
+
 #[test]
 fn the_window_composer_cannot_name_a_motion_or_generate_a_world() {
     // THE WINDOW LANE's structural guard 1 (docs/design/window_lane.md §2.6.1, the T1

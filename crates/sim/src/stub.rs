@@ -31,6 +31,7 @@
 pub mod almanac;
 mod aoi;
 pub mod artifact_ship;
+pub mod authored;
 pub mod built_store;
 mod config;
 mod containment;

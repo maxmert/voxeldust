@@ -18,7 +18,7 @@
 //! hull's node; the galaxy states `Universe / Galaxy 1 / Ship hull`. The hull's next drive datagram
 //! names that coord, the galaxy admits it, and the hull's mass follows on the reliable lane.
 
-use super::drive::{DrivenChildren, StatedFacts};
+use super::drive::StatedFacts;
 use super::realm_head::{ExteriorAuthority, ParentRealmNode};
 use super::{RealmRegions, StubConfig, StubStats};
 use crate::io::MsgClass;
@@ -193,8 +193,5 @@ pub(crate) fn lineage_owed(child: RealmId, owed: &mut LineageOwed) {
     owed.0.insert(child);
 }
 
-// A driven set is what the parent authors; the type is named here so the module's doc reads whole.
-#[allow(dead_code)]
-type Authored = DrivenChildren;
 #[allow(dead_code)]
 type Lease = ExteriorAuthority;

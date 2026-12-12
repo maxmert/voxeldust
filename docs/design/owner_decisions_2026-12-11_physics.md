@@ -754,3 +754,25 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   carry over unchanged; its pull changes by 6.1 × 10⁻² m/s². Over a 4-tick crossing that is at most 4.9 mm/s and
   0.2 mm.
 
+## PH17. S1.4 BUILT AS DESCRIBED: THE FENCE, THE SPLIT STEP ON THE RECORD, ONE STEP LENGTH, THE GATES (2026-12-12)
+
+- The question as the owner saw it: "Can you describe what you will do in S1.4." The description had four parts and the
+  gates:
+  1. the fence: a source scan refuses the law's names in the crossing and containment code, with a control that fails
+     at HEAD; the crossing code gets a narrow book of the children that move;
+  2. the state on the record: a driven child's motion takes the record's form (the tiered place, nm/s, half to even);
+  3. the split step: the game's step for a driven child, with each step's two instants read on the clock;
+  4. one step length: every integrator steps by the tick's length times the realm's time factor;
+  5. the gates: the fence and its control, G-IDENTICAL, G-HOVER (open loop), and every driven-hull test whose number
+     moves judged against a known answer derived from the law.
+- The owner's words: "Proceed with all".
+- The ruling: S1.4 is built as described, in its parts and its gates, each tolerance written before its run (PH-Q14).
+- Built and run the same day (the plan's §3.22): every gate passes, and no gate's tolerance changed after its run.
+  G-IDENTICAL: the star system's shard and the planet's shard move a driven child by the same bits for 3 000 ticks.
+  G-HOVER: the hull's place stays still (the record's dead band) and its velocity grows by the residual push alone.
+- NOT RULED, for the owner to see: the tolerances of two older tests were set after run 2b. The list written before that
+  run missed them. Their new tolerances come from the rule written before the run (the grid's arithmetic: 50 × ½ µm for
+  fifty writes; √2 × ½ nm/s for a sideways velocity), never from the readings (§3.22, run 2b).
+- Example: a pilot drives a hull on the home planet's shard. The same drive on a star system's shard moves the same hull
+  by the same bits, because both shards call one step and neither knows which kind of realm it is.
+- The commit: on the owner's word "Commit and proceed" (2026-12-12), one local commit, no push; S1.5 next.

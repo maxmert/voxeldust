@@ -89,21 +89,9 @@ fn on_grid(value: f64, units_per: f64) -> i64 {
     }
 }
 
-/// WHERE A DRIVEN CHILD IS AND HOW IT IS MOVING, in its PARENT'S frame — the state only a parent
-/// holds, and the only party entitled to write it (SL1: a child never states its own placement).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DrivenState {
-    /// Position in the parent's frame, in metres.
-    pub pos_m: glam::DVec3,
-    /// Velocity in the parent's frame, in metres per second. **It lives HERE and never travels
-    /// upward** — a velocity is half a placement, and only the parent writes those.
-    pub vel_mps: glam::DVec3,
-    /// Which way the child is facing, in the parent's frame. The parent authored it, which is why the
-    /// parent can rotate the child's own-frame push into its own directions.
-    pub orient: glam::DQuat,
-    /// How fast the child is turning, in radians per second, in the parent's frame.
-    pub spin_radps: glam::DVec3,
-}
+// ★ WHERE A DRIVEN CHILD IS AND HOW IT IS MOVING, in its PARENT'S frame: the authored motion the narrow book holds
+// (S1.4: the law's fence keeps the integrator's own names out of the crossing code).
+use crate::stub::authored::AuthoredMotion;
 
 /// WHAT A REALM IS MADE OF, where its children fly — the ambient the parent adds to every child's own
 /// push (D-MOVE-1 M2a: *"the realm holds its own medium; nothing about the medium crosses in either
@@ -151,10 +139,17 @@ impl Ambient {
     /// toward the equator by the same amount — so on the sea nothing slides.
     #[must_use]
     pub fn pull_at(&self, at: glam::DVec3) -> glam::DVec3 {
+        self.pull_at_time(at, self.now_s)
+    }
+
+    /// ★ THE REALM'S PULL AT A POINT AND AN INSTANT (S1.4): [`Ambient::pull_at`] with the field read at `t` (seconds since
+    /// the universe's epoch) — the split step reads it at the two instants of its tick.
+    #[must_use]
+    pub fn pull_at_time(&self, at: glam::DVec3, t: f64) -> glam::DVec3 {
         let field = self
             .field
             .as_ref()
-            .map_or(glam::DVec3::ZERO, |f| f.at(at, self.now_s));
+            .map_or(glam::DVec3::ZERO, |f| f.at(at, t));
         let level = self
             .turn
             .zip(self.level_m)
@@ -170,22 +165,17 @@ impl Ambient {
 #[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
 pub struct RealmField(pub Option<vd_core::law::FieldFn>);
 
-/// ★ WHERE A DRIVEN CHILD IS IN ITS REALM, for the law (ruling B143): its berth's centre in the realm's frame (its drive
-/// state is an offset from it) and the contact with the realm's ground under it, if any.
+/// ★ WHAT IS UNDER A DRIVEN CHILD IN ITS REALM, for the law (ruling B143): the contact with the realm's ground under it,
+/// if any. (Its place is its own motion's: the tiered place in the realm's frame, S1.4.)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
-    /// The berth's centre, metres in the realm's own frame.
-    pub centre: glam::DVec3,
     /// The contact with the ground under the child, where the realm holds ground there.
     pub contact: Option<vd_core::law::Contact>,
 }
 
 impl Place {
-    /// Open space at the frame's origin: no ground.
-    pub const OPEN: Place = Place {
-        centre: glam::DVec3::ZERO,
-        contact: None,
-    };
+    /// Open space: no ground.
+    pub const OPEN: Place = Place { contact: None };
 }
 
 /// ★ THIS REALM'S OWN TURN (rulings B137 Q1 and B143): the angular velocity of this realm's frame in its OWN axes, read
@@ -222,13 +212,13 @@ pub struct RealmLevel(pub Option<f64>);
 /// a ten-to-one mass difference. That is the whole reason mass crosses at all.
 #[must_use]
 pub fn advance_driven(
-    state: &DrivenState,
+    state: &AuthoredMotion,
     push_units: [i64; 3],
     turn_units: [i64; 3],
     facts: Option<&BodyFacts>,
     ambient: &Ambient,
     dt_s: f64,
-) -> DrivenState {
+) -> AuthoredMotion {
     advance_driven_at(
         state,
         push_units,
@@ -240,20 +230,57 @@ pub fn advance_driven(
     )
 }
 
-/// ★ ONE TICK OF A DRIVEN CHILD AT ITS PLACE (ruling B143: the one law) — [`advance_driven`] with the child's berth and
-/// the ground under it: the field read at its true point (`centre + pos_m`), the turning terms of the realm's told turn
-/// there, and the step through the contact ([`vd_core::law::step_with_contact`], on the offset, so a child far out in a
-/// star system keeps every digit of its motion).
+/// ★ ONE TICK OF A DRIVEN CHILD AT ITS PLACE (ruling B143: the one law) — [`advance_driven_between`] from the
+/// ambient's instant to one step later.
 #[must_use]
 pub fn advance_driven_at(
-    state: &DrivenState,
+    state: &AuthoredMotion,
     push_units: [i64; 3],
     turn_units: [i64; 3],
     facts: Option<&BodyFacts>,
     ambient: &Ambient,
     place: &Place,
     dt_s: f64,
-) -> DrivenState {
+) -> AuthoredMotion {
+    advance_driven_between(
+        state,
+        push_units,
+        turn_units,
+        facts,
+        ambient,
+        place,
+        (ambient.now_s, ambient.now_s + dt_s),
+        dt_s,
+    )
+}
+
+/// ★ ONE STEP OF A DRIVEN CHILD BETWEEN TWO INSTANTS OF THE CLOCK (ruling B143: the one law; ruling PH2 and the design's
+/// §5.1: the split step; S1.4). The child's place is its tiered place; the step runs on the offset from it, which the
+/// tiered place then takes, so a child far out in a star system keeps every digit of its motion.
+///
+/// - A child that nothing touches moves by the split step ([`vd_core::law::split_step_between`]): its own push and the
+///   realm's pull (the field and its level part) read at `t0` and `t1`, the realm's told turn as an exact turn, the
+///   medium's drag exactly. The step's length `dt_s` is the tick's times the shard's time factor: the time factor dilates
+///   the step, never the clock.
+/// - ★ THE CONTACT RULE. A child that touches its floor at the step's start (within [`vd_core::law::CONTACT_SLOP_M`])
+///   takes the floor step ([`vd_core::law::step_with_contact`], every acceleration read at `t1`). A split step that ends
+///   under the floor is done again as the floor step. Before step 3 the floor is the one contact; from step 3 the engine
+///   takes every contact.
+///
+/// **Example.** A hull let go 20 m over the home planet's ground falls by the split step; the tick it would pass under
+/// its floor it lands by the floor step, and from then on it rests on the floor step.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn advance_driven_between(
+    state: &AuthoredMotion,
+    push_units: [i64; 3],
+    turn_units: [i64; 3],
+    facts: Option<&BodyFacts>,
+    ambient: &Ambient,
+    place: &Place,
+    (t0, t1): (f64, f64),
+    dt_s: f64,
+) -> AuthoredMotion {
     // 1. THE CHILD'S OWN-FRAME PUSH, ROTATED INTO MINE. The child cannot do this itself: it does not
     //    know where its nose points in my frame, and telling it would be telling it where it is.
     let own_push = glam::DVec3::new(
@@ -261,48 +288,98 @@ pub fn advance_driven_at(
         off_grid(push_units[1], DRIVE_UNITS_PER_MPS2),
         off_grid(push_units[2], DRIVE_UNITS_PER_MPS2),
     );
-    let pushed = state.orient * own_push;
-    // 2. MY OWN AMBIENT: the pull everything here feels, plus the medium's drag on THIS hull.
+    // The record holds the facing on its grid, off unit by about 2⁻³⁰: a copy is normalised before it turns a vector.
+    let facing = state.orient().normalize();
+    let pushed = facing * own_push;
+    // 2. ADVANCE ON THE OFFSET FROM THE CHILD'S OWN PLACE (its true point, in metres from my centre).
     // ★ A CHILD WITHOUT ITS FACTS STILL MOVES (2026-09-05, the twenty-third flight's trace: the hull
     // stood still for 22 ticks after every hand-over, until its body facts reached the new parent
     // through a peer lookup). The push is an acceleration and the pull cancels mass (the movement
     // ruling: gravity never needed a child's mass); only DRAG needs what the child IS. So a child
     // whose facts are not here yet coasts and is pushed, and feels drag the tick its facts land.
-    let drag = facts.map_or(glam::DVec3::ZERO, |f| {
-        drag_accel(state.vel_mps, f, ambient.density_kgpm3)
-    });
-    // ★ THE ONE LAW (B143, PH-Q2): the field and its level part at the child's true point, and the turning terms of my
-    // own told turn there.
-    let at = place.centre + state.pos_m;
-    let pull = ambient.pull_at(at);
-    let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
-        vd_core::law::turning_terms(w, at, state.vel_mps)
-    });
-    let accel = pushed + pull + frame + drag;
-    // 3. ADVANCE. Velocity first, then position from the NEW velocity (semi-implicit): it is stable
-    //    under a strong pull where the naive order quietly gains energy every tick — through the
-    //    ground's contact where there is one.
-    let (pos, vel) = vd_core::law::step_with_contact(
-        place.centre,
-        state.pos_m,
-        state.vel_mps,
-        accel,
-        place.contact,
-        dt_s,
-    );
+    let at = state.metres();
+    let lone = || {
+        // ★ THE ONE LAW (B143, PH-Q2): the push and the field with its level part at each point and instant, the
+        // frame's own told turn, the medium's drag.
+        let accel_at = |p: glam::DVec3, t: f64| pushed + ambient.pull_at_time(p, t);
+        let facts_of_step = vd_core::law::LoneFacts {
+            accel_at: &accel_at,
+            turn: ambient.turn.unwrap_or(glam::DVec3::ZERO),
+            drag_k: facts.map_or(0.0, |f| drag_k(f, ambient.density_kgpm3)),
+        };
+        vd_core::law::split_step_between(
+            &facts_of_step,
+            at,
+            glam::DVec3::ZERO,
+            state.vel_mps(),
+            (t0, t1),
+            dt_s,
+        )
+    };
+    let on_floor = || floor_step(state, pushed, facts, ambient, place, t1, dt_s);
+    let (travel, vel) = match place.contact {
+        None => lone(),
+        Some(c) if at.length() <= c.floor_m + vd_core::law::CONTACT_SLOP_M => on_floor(),
+        Some(c) => {
+            let (travel, vel) = lone();
+            if (at + travel).length() < c.floor_m {
+                on_floor()
+            } else {
+                (travel, vel)
+            }
+        }
+    };
     // The turn, by the same route: the child states it about its own axes, so the parent rotates it.
     let own_turn = glam::DVec3::new(
         off_grid(turn_units[0], TURN_UNITS_PER_RADPS2),
         off_grid(turn_units[1], TURN_UNITS_PER_RADPS2),
         off_grid(turn_units[2], TURN_UNITS_PER_RADPS2),
     );
-    let spin = state.spin_radps + (state.orient * own_turn) * dt_s;
-    DrivenState {
-        pos_m: pos,
-        vel_mps: vel,
-        orient: turned(state.orient, spin, dt_s),
-        spin_radps: spin,
-    }
+    let spin = state.spin_radps() + (facing * own_turn) * dt_s;
+    AuthoredMotion::new(
+        state.place().translated(travel, state.tier()),
+        vel,
+        turned(state.orient(), spin, dt_s),
+        spin,
+        state.tier(),
+    )
+}
+
+/// ★ THE FLOOR STEP (ruling B143; the contact rule of S1.4): today's step through the contact, for a child that touches its
+/// floor — velocity first, then position from the new velocity, every acceleration (the push, the field and its level
+/// part, the turning terms of the realm's told turn, the drag) read at the start's place and velocity and at `t1`.
+fn floor_step(
+    state: &AuthoredMotion,
+    pushed: glam::DVec3,
+    facts: Option<&BodyFacts>,
+    ambient: &Ambient,
+    place: &Place,
+    t1: f64,
+    dt_s: f64,
+) -> (glam::DVec3, glam::DVec3) {
+    let at = state.metres();
+    let drag = facts.map_or(glam::DVec3::ZERO, |f| {
+        drag_accel(state.vel_mps(), f, ambient.density_kgpm3)
+    });
+    let pull = ambient.pull_at_time(at, t1);
+    let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
+        vd_core::law::turning_terms(w, at, state.vel_mps())
+    });
+    vd_core::law::step_with_contact(
+        at,
+        glam::DVec3::ZERO,
+        state.vel_mps(),
+        pushed + pull + frame + drag,
+        place.contact,
+        dt_s,
+    )
+}
+
+/// ★ THE DRAG'S `k = ½·ρ·C_d·A/m` (1/m) for the split step's exact drag (`a = −k·|v|·v`, the same law as
+/// [`drag_accel`]). A body with no mass gives a number that is not finite: it coasts, with no drag.
+fn drag_k(facts: &BodyFacts, density: f64) -> f64 {
+    let k = 0.5 * density * facts.drag_coefficient * facts.cross_section_m2 / facts.mass_kg;
+    if k.is_finite() { k } else { 0.0 }
 }
 
 /// WHAT A CHILD IS, as the parent holds it — the arriving statement, kept.
@@ -368,8 +445,10 @@ pub const DRIVE_STALE_AFTER_TICKS: u64 = 5;
 #[derive(Debug, Default, bevy_ecs::prelude::Resource)]
 pub struct OwnBody(pub Option<vd_core::built::BuiltBody>);
 
-/// EVERY DRIVEN CHILD THIS REALM HOLDS — the parent's own book, and the only place a driven child's
-/// velocity and facing exist (SL1: only a parent writes those).
+/// EVERY DRIVEN CHILD THIS REALM HOLDS — the integrator's own book: each child's authored motion, what it states it
+/// does and is, and the step's schedule. ★ IT LIVES INSIDE THE NARROW BOOK (`stub::authored::MovingChildren`, S1.4):
+/// the crossing and containment code reads a child's authored motion there and can never reach this book (the law's
+/// fence, SL4).
 ///
 /// **UNBOUNDED, like every other child set (SL9).** A realm may hold six ships or six hundred; nothing
 /// here is a fixed width and nothing walks the whole set to find one.
@@ -380,7 +459,7 @@ pub struct OwnBody(pub Option<vd_core::built::BuiltBody>);
 /// can see the universe tick stand (+0) or jump (+2). Integrating once per LOCAL tick made the
 /// authored motion uneven per universe stamp. `advance_all` now integrates exactly as many steps
 /// as universe ticks elapsed since the last advance: none when the tick stood, two when it jumped.
-#[derive(Debug, Default, bevy_ecs::prelude::Resource)]
+#[derive(Debug, Default)]
 pub struct DrivenChildren(
     pub std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
     pub Option<vd_core::ids::UniverseTick>,
@@ -390,7 +469,7 @@ pub struct DrivenChildren(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrivenChild {
     /// Where it is and how it is moving — written only here.
-    pub state: DrivenState,
+    pub state: AuthoredMotion,
     /// The freshest push and turn it stated, and the tick it stated them for.
     pub drive: ([i64; 3], [i64; 3]),
     /// The fence and instant of the freshest drive held, for latest-wins ordering.
@@ -430,7 +509,7 @@ pub(crate) fn on_child_drive(
     own_realm: vd_core::pose::RealmId,
     integrates_children: bool,
     child_nodes: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::ids::NodeId>,
-    (parked, lifted): (glam::DQuat, glam::DVec3),
+    (parked, stood, tier): (glam::DQuat, vd_core::pose::LatticePos, vd_core::pose::Tier),
     held: &mut DrivenChildren,
     stats: &mut super::StubStats,
 ) {
@@ -447,29 +526,10 @@ pub(crate) fn on_child_drive(
         stats.child_drive_uncapable += 1;
         return;
     }
-    let entry = held.0.entry(child).or_insert_with(|| DrivenChild {
-        state: DrivenState {
-            // ★ WHERE ITS PARENT STOOD IT (ruling B81 Q6, 2026-10-13): a child lifted onto its parent's ground
-            // starts from the lifted place, never from its berth under the ground.
-            pos_m: lifted,
-            vel_mps: glam::DVec3::ZERO,
-            // ★ THE ATTITUDE IT WAS PARKED IN (2026-09-27): the first state a child's drive is
-            // integrated from starts where its berth left it, so its yaw turns about its own up.
-            orient: parked,
-            spin_radps: glam::DVec3::ZERO,
-        },
-        drive: ([0; 3], [0; 3]),
-        drive_at: (
-            vd_core::fence::Fence::GENESIS,
-            vd_core::ids::UniverseTick(0),
-        ),
-        facts: None,
-        facts_at: (
-            vd_core::fence::Fence::GENESIS,
-            vd_core::ids::UniverseTick(0),
-        ),
-        frozen: false,
-    });
+    let entry = held
+        .0
+        .entry(child)
+        .or_insert_with(|| first_state(parked, stood, tier));
     if (cd.child_fence, cd.at) < entry.drive_at {
         stats.child_drive_stale += 1;
         return;
@@ -492,7 +552,7 @@ pub(crate) fn on_child_facts(
     own_realm: vd_core::pose::RealmId,
     integrates_children: bool,
     child_nodes: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::ids::NodeId>,
-    (parked, lifted): (glam::DQuat, glam::DVec3),
+    (parked, stood, tier): (glam::DQuat, vd_core::pose::LatticePos, vd_core::pose::Tier),
     held: &mut DrivenChildren,
     stats: &mut super::StubStats,
 ) {
@@ -513,29 +573,10 @@ pub(crate) fn on_child_facts(
         stats.child_facts_unlawful += 1;
         return;
     }
-    let entry = held.0.entry(child).or_insert_with(|| DrivenChild {
-        state: DrivenState {
-            // ★ WHERE ITS PARENT STOOD IT (ruling B81 Q6, 2026-10-13): a child lifted onto its parent's ground
-            // starts from the lifted place, never from its berth under the ground.
-            pos_m: lifted,
-            vel_mps: glam::DVec3::ZERO,
-            // ★ THE ATTITUDE IT WAS PARKED IN (2026-09-27): the first state a child's drive is
-            // integrated from starts where its berth left it, so its yaw turns about its own up.
-            orient: parked,
-            spin_radps: glam::DVec3::ZERO,
-        },
-        drive: ([0; 3], [0; 3]),
-        drive_at: (
-            vd_core::fence::Fence::GENESIS,
-            vd_core::ids::UniverseTick(0),
-        ),
-        facts: None,
-        facts_at: (
-            vd_core::fence::Fence::GENESIS,
-            vd_core::ids::UniverseTick(0),
-        ),
-        frozen: false,
-    });
+    let entry = held
+        .0
+        .entry(child)
+        .or_insert_with(|| first_state(parked, stood, tier));
     if (cf.child_fence, cf.at) < entry.facts_at {
         stats.child_facts_stale += 1;
         return;
@@ -547,6 +588,33 @@ pub(crate) fn on_child_facts(
         drag_coefficient: f64::from(cf.drag_micro) / 1.0e6,
     });
     entry.facts_at = (cf.child_fence, cf.at);
+}
+
+/// ★ A CHILD'S FIRST ENTRY, opened by its first drive or its first facts: at rest at the place its parent stood it, in
+/// the attitude its berth left it, with no push and no facts yet.
+fn first_state(
+    parked: glam::DQuat,
+    stood: vd_core::pose::LatticePos,
+    tier: vd_core::pose::Tier,
+) -> DrivenChild {
+    DrivenChild {
+        // ★ WHERE ITS PARENT STOOD IT (ruling B81 Q6, 2026-10-13): a child lifted onto its parent's ground starts from
+        // the lifted place, never from its berth under the ground. ★ THE ATTITUDE IT WAS PARKED IN (2026-09-27): the
+        // first state a child's drive is integrated from starts where its berth left it, so its yaw turns about its
+        // own up.
+        state: AuthoredMotion::new(stood, glam::DVec3::ZERO, parked, glam::DVec3::ZERO, tier),
+        drive: ([0; 3], [0; 3]),
+        drive_at: (
+            vd_core::fence::Fence::GENESIS,
+            vd_core::ids::UniverseTick(0),
+        ),
+        facts: None,
+        facts_at: (
+            vd_core::fence::Fence::GENESIS,
+            vd_core::ids::UniverseTick(0),
+        ),
+        frozen: false,
+    }
 }
 
 impl DrivenChildren {
@@ -568,24 +636,41 @@ impl DrivenChildren {
         ambient: &Ambient,
         dt_s: f64,
     ) {
-        self.advance_all_in(now, stale_after_ticks, ambient, dt_s, &|_, _| Place::OPEN);
+        self.advance_all_in(
+            now,
+            stale_after_ticks,
+            ambient,
+            dt_s,
+            1.0 / dt_s,
+            &|_, _| Place::OPEN,
+        );
     }
 
     /// ★ [`advance_all`](Self::advance_all) WITH EACH CHILD'S PLACE (ruling B143): `place_of` answers where a child's
     /// berth is and what ground is under it now — read afresh every step, so a falling hull meets the ground the step it
     /// reaches it.
+    ///
+    /// ★ THE INSTANTS (S1.4): the step `j` of `n` ends at the universe tick `now − (n − 1 − j)` and starts one tick
+    /// before, each read in seconds at `tick_hz` — the clock's own instants. `dt_s` is the step's length (the tick's
+    /// times the shard's time factor): the time factor dilates the step, never the clock.
     pub(crate) fn advance_all_in(
         &mut self,
         now: vd_core::ids::UniverseTick,
         stale_after_ticks: u64,
         ambient: &Ambient,
         dt_s: f64,
-        place_of: &dyn Fn(vd_core::pose::RealmId, &DrivenState) -> Place,
+        tick_hz: f64,
+        place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place,
     ) {
         // The first advance ever is one step; after that, one step per universe tick elapsed.
         let steps = self.1.map_or(1, |last| now.0.saturating_sub(last.0));
         self.1 = Some(now);
-        for _ in 0..steps {
+        for j in 0..steps {
+            let end = now.0 - (steps - 1 - j);
+            let instants = (
+                vd_core::kinematics::secs_since_epoch(end.saturating_sub(1), tick_hz),
+                vd_core::kinematics::secs_since_epoch(end, tick_hz),
+            );
             for (realm, child) in &mut self.0 {
                 // A frozen child coasts: its drive is withheld, never its motion (the ruler switch,
                 // slice 2). A child without its facts coasts and is pushed, without drag.
@@ -595,13 +680,14 @@ impl DrivenChildren {
                     fresh_drive(child, now, stale_after_ticks)
                 };
                 let place = place_of(*realm, &child.state);
-                child.state = advance_driven_at(
+                child.state = advance_driven_between(
                     &child.state,
                     push,
                     turn,
                     child.facts.as_ref(),
                     ambient,
                     &place,
+                    instants,
                     dt_s,
                 );
             }
@@ -624,7 +710,7 @@ impl DrivenChildren {
     /// this through ONE lookup, exactly as it reads the opaque motion book beside it — it never asks
     /// what KIND of thing the child is, which SL4 forbids by name.
     #[must_use]
-    pub fn state_of(&self, child: vd_core::pose::RealmId) -> Option<DrivenState> {
+    pub fn state_of(&self, child: vd_core::pose::RealmId) -> Option<AuthoredMotion> {
         self.0.get(&child).map(|c| c.state)
     }
 }
@@ -857,19 +943,31 @@ pub(crate) fn emit_child_facts(
 #[cfg(test)]
 mod tests {
     use super::{
-        Ambient, BodyFacts, DrivenState, EngineRating, Place, advance_driven, advance_driven_at,
-        clamp_to_unit, drive_from_stick, on_grid,
+        Ambient, AuthoredMotion, BodyFacts, EngineRating, Place, advance_driven, advance_driven_at,
+        advance_driven_between, clamp_to_unit, drive_from_stick, on_grid,
     };
     use glam::{DQuat, DVec3};
+    use vd_core::pose::{LatticePos, Tier};
     use vd_wire::intershard::DRIVE_UNITS_PER_MPS2;
 
-    fn at_rest() -> DrivenState {
-        DrivenState {
-            pos_m: DVec3::ZERO,
-            vel_mps: DVec3::ZERO,
-            orient: DQuat::IDENTITY,
-            spin_radps: DVec3::ZERO,
-        }
+    fn at_rest() -> AuthoredMotion {
+        AuthoredMotion::new(
+            LatticePos::ORIGIN,
+            DVec3::ZERO,
+            DQuat::IDENTITY,
+            DVec3::ZERO,
+            Tier::Fine,
+        )
+    }
+
+    /// At rest at `at` metres from the frame's centre.
+    fn at_rest_at(at: DVec3) -> AuthoredMotion {
+        at_rest().at_place(LatticePos::from_metres(at, Tier::Fine))
+    }
+
+    /// A berth at the frame's origin, facing the frame's own axes, in the fine tier.
+    fn berth() -> (DQuat, LatticePos, Tier) {
+        (DQuat::IDENTITY, LatticePos::ORIGIN, Tier::Fine)
     }
     fn hull() -> BodyFacts {
         BodyFacts {
@@ -1007,15 +1105,16 @@ mod tests {
             0.02,
         );
         assert!(
-            (after.vel_mps.x - 0.08).abs() < 1e-12,
+            (after.vel_mps().x - 0.08).abs() < 1e-12,
             "vel {:?}",
-            after.vel_mps
+            after.vel_mps()
         );
-        // Position comes from the NEW velocity (semi-implicit), which is stable under a strong pull.
+        // ★ THE SPLIT STEP (S1.4, the plan §3.22 part 3 item 1): with a constant push it is exact —
+        // ½ × 4 m/s² × (0.02 s)² = 0.8 mm, which the record's grid holds (800 µm in the first fine cell).
         assert!(
-            (after.pos_m.x - 0.0016).abs() < 1e-12,
+            (after.metres().x - 0.000_8).abs() < 1e-12,
             "pos {:?}",
-            after.pos_m
+            after.metres()
         );
     }
 
@@ -1024,10 +1123,13 @@ mod tests {
         // The child says "push me along MY x". It is facing a quarter turn about Z, so in the
         // PARENT's frame that is +y. The child never knows this — it cannot, because knowing where its
         // nose points in the parent IS knowing where it is (SL1).
-        let facing = DrivenState {
-            orient: DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
-            ..at_rest()
-        };
+        let facing = AuthoredMotion::new(
+            LatticePos::ORIGIN,
+            DVec3::ZERO,
+            DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
+            DVec3::ZERO,
+            Tier::Fine,
+        );
         let after = advance_driven(
             &facing,
             [1_000_000, 0, 0],
@@ -1037,14 +1139,14 @@ mod tests {
             1.0,
         );
         assert!(
-            after.vel_mps.x.abs() < 1e-9,
+            after.vel_mps().x.abs() < 1e-9,
             "x should be ~0: {:?}",
-            after.vel_mps
+            after.vel_mps()
         );
         assert!(
-            (after.vel_mps.y - 1.0).abs() < 1e-9,
+            (after.vel_mps().y - 1.0).abs() < 1e-9,
             "y should be 1: {:?}",
-            after.vel_mps
+            after.vel_mps()
         );
     }
 
@@ -1108,22 +1210,18 @@ mod tests {
         let up = DVec3::Z;
         let floor = R_HOME + 5.0;
         let place = Place {
-            centre: up * (R_HOME + 25.0),
             contact: Some(vd_core::law::Contact {
                 floor_m: floor,
                 up,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
             }),
         };
-        let mut s = at_rest();
+        let mut s = at_rest_at(up * (R_HOME + 25.0));
         for _ in 0..200 {
             s = advance_driven_at(&s, [0; 3], [0; 3], Some(&hull()), &ambient, &place, 0.02);
         }
-        assert!(
-            ((place.centre + s.pos_m).length() - floor).abs() < 1.0e-6,
-            "landed"
-        );
-        assert_eq!(s.vel_mps, DVec3::ZERO, "at rest on its floor");
+        assert!((s.metres().length() - floor).abs() < 1.0e-6, "landed");
+        assert_eq!(s.vel_mps(), DVec3::ZERO, "at rest on its floor");
         let rested = s;
         for _ in 0..100 {
             s = advance_driven_at(&s, [0; 3], [0; 3], Some(&hull()), &ambient, &place, 0.02);
@@ -1141,8 +1239,8 @@ mod tests {
         for _ in 0..50 {
             s = advance_driven_at(&s, push, [0; 3], Some(&hull()), &ambient, &place, 0.02);
         }
-        assert!((place.centre + s.pos_m).length() > floor + 1.0);
-        assert!(s.vel_mps.z > 0.0);
+        assert!(s.metres().length() > floor + 1.0);
+        assert!(s.vel_mps().z > 0.0);
     }
 
     /// ★ B137 Q1 and B143 — THE TURNING TERMS IN THE INTEGRATOR: a hull dropped from rest 100 m over a turning body's
@@ -1155,26 +1253,26 @@ mod tests {
         let ambient = body_field(Some(turn));
         let r0 = DVec3::new(R_HOME + 100.0, 0.0, 0.0);
         let place = Place {
-            centre: r0,
             contact: Some(vd_core::law::Contact {
                 floor_m: R_HOME,
                 up: DVec3::X,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
             }),
         };
-        let mut s = at_rest();
+        let mut s = at_rest_at(r0);
         let dt = 0.001;
         let mut east = 0.0;
         for _ in 0..10_000 {
-            let before = (place.centre + s.pos_m).length();
+            let before = s.metres().length();
             s = advance_driven_at(&s, [0; 3], [0; 3], None, &ambient, &place, dt);
             if before > R_HOME + vd_core::law::CONTACT_SLOP_M {
-                east = s.pos_m.y;
+                east = s.metres().y;
             }
         }
         // g at the equator, lightened by the centrifugal's radial part.
         let g = G_HOME - omega * omega * R_HOME;
         let expected = 2.0 / 3.0 * omega * (2.0 * 100.0_f64.powi(3) / g).sqrt();
+        eprintln!("G-CORIOLIS (the game's step, 1 ms): east {east} m against {expected} m");
         assert!(east > 0.0, "east of the point under it: {east}");
         assert!(
             (east - expected).abs() < 0.03 * expected,
@@ -1182,12 +1280,88 @@ mod tests {
         );
     }
 
+    /// ★ THE CONTACT RULE (S1.4, the plan §3.22 part 3): a hull falling over held ground moves by the split step alone —
+    /// the core's `split_step_between` on its record, each step written — bit for bit until the tick it would pass under
+    /// its floor; that tick it lands by the floor step, and then it stands on its floor at rest.
+    #[test]
+    fn a_hull_falling_over_held_ground_moves_by_the_split_step_alone_until_it_touches() {
+        let turn = DVec3::new(0.0, 0.0, 7.292e-5);
+        let ambient = body_field(Some(turn));
+        let up = DVec3::X;
+        let floor = R_HOME + 5.0;
+        let place = Place {
+            contact: Some(vd_core::law::Contact {
+                floor_m: floor,
+                up,
+                mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+            }),
+        };
+        // The pure path: the core's step, nothing of the drive's.
+        let gm = G_HOME * R_HOME * R_HOME;
+        let pull = |p: DVec3, _: f64| vd_core::law::point_mass_pull(gm, p);
+        let lone = vd_core::law::LoneFacts {
+            accel_at: &pull,
+            turn,
+            drag_k: 0.0,
+        };
+        let pure_step = |m: AuthoredMotion, instants: (f64, f64)| {
+            let (travel, vel) = vd_core::law::split_step_between(
+                &lone,
+                m.metres(),
+                DVec3::ZERO,
+                m.vel_mps(),
+                instants,
+                0.02,
+            );
+            AuthoredMotion::new(
+                m.place().translated(travel, Tier::Fine),
+                vel,
+                m.orient(),
+                m.spin_radps(),
+                Tier::Fine,
+            )
+        };
+        let start = at_rest_at(up * (R_HOME + 25.0));
+        let (mut pure, mut held, mut alone) = (start, start, 0_u32);
+        for tick in 0..200_u32 {
+            let instants = (f64::from(tick) * 0.02, f64::from(tick + 1) * 0.02);
+            let before = pure.metres().length();
+            pure = pure_step(pure, instants);
+            held = advance_driven_between(
+                &held,
+                [0; 3],
+                [0; 3],
+                Some(&hull()),
+                &ambient,
+                &place,
+                instants,
+                0.02,
+            );
+            if before > floor + vd_core::law::CONTACT_SLOP_M && pure.metres().length() >= floor {
+                assert_eq!(
+                    held.motion_record(u64::from(tick)),
+                    pure.motion_record(u64::from(tick)),
+                    "tick {tick}: the split step alone"
+                );
+                alone += 1;
+            }
+        }
+        // About two seconds of fall at a fiftieth of a second a tick.
+        assert!(alone > 90, "{alone} ticks alone");
+        assert!(
+            (held.metres().length() - floor).abs() < 1.0e-6,
+            "it stands on its floor: {}",
+            held.metres().length() - floor
+        );
+        assert_eq!(held.vel_mps(), DVec3::ZERO, "at rest on its floor");
+    }
+
     #[test]
     fn a_realms_pull_applies_with_no_push_at_all() {
         // Gravity needs no engine and no mass: an empty ship falls exactly like a full one.
         let pulled = Ambient::uniform(DVec3::new(0.0, -9.81, 0.0), 0.0);
         let after = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &pulled, 1.0);
-        assert!((after.vel_mps.y + 9.81).abs() < 1e-12);
+        assert!((after.vel_mps().y + 9.81).abs() < 1e-12);
     }
 
     #[test]
@@ -1200,32 +1374,27 @@ mod tests {
         };
         let a = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &pulled, 1.0);
         let b = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&light), &pulled, 1.0);
-        assert_eq!(a.vel_mps, b.vel_mps, "gravity must not care about mass");
+        assert_eq!(a.vel_mps(), b.vel_mps(), "gravity must not care about mass");
 
         let air = Ambient::uniform(DVec3::ZERO, 1.225);
-        let moving = DrivenState {
-            vel_mps: DVec3::new(100.0, 0.0, 0.0),
-            ..at_rest()
-        };
+        let moving = at_rest().with_velocity(DVec3::new(100.0, 0.0, 0.0));
         let heavy_slow = advance_driven(&moving, [0; 3], [0; 3], Some(&hull()), &air, 1.0);
         let light_slow = advance_driven(&moving, [0; 3], [0; 3], Some(&light), &air, 1.0);
         assert!(
-            light_slow.vel_mps.x < heavy_slow.vel_mps.x,
+            light_slow.vel_mps().x < heavy_slow.vel_mps().x,
             "the lighter hull must slow MORE: light {} vs heavy {}",
-            light_slow.vel_mps.x,
-            heavy_slow.vel_mps.x
+            light_slow.vel_mps().x,
+            heavy_slow.vel_mps().x
         );
     }
 
     #[test]
     fn space_has_no_drag_and_needs_no_special_case() {
-        let moving = DrivenState {
-            vel_mps: DVec3::new(100.0, 0.0, 0.0),
-            ..at_rest()
-        };
+        let moving = at_rest().with_velocity(DVec3::new(100.0, 0.0, 0.0));
         let after = advance_driven(&moving, [0; 3], [0; 3], Some(&hull()), &vacuum(), 1.0);
         assert_eq!(
-            after.vel_mps, moving.vel_mps,
+            after.vel_mps(),
+            moving.vel_mps(),
             "a coasting ship in vacuum keeps its speed exactly"
         );
     }
@@ -1233,18 +1402,19 @@ mod tests {
     #[test]
     fn drag_opposes_travel_and_never_reverses_it() {
         let air = Ambient::uniform(DVec3::ZERO, 1.225);
-        let moving = DrivenState {
-            vel_mps: DVec3::new(10.0, 0.0, 0.0),
-            ..at_rest()
-        };
+        let moving = at_rest().with_velocity(DVec3::new(10.0, 0.0, 0.0));
         let after = advance_driven(&moving, [0; 3], [0; 3], Some(&hull()), &air, 0.02);
         // HR5: two facts, two asserts. `a && b` short-circuits, so the false arm of the first
         // test is a region no input can reach.
-        assert!(after.vel_mps.x < 10.0, "air slowed it: {:?}", after.vel_mps);
         assert!(
-            after.vel_mps.x > 0.0,
+            after.vel_mps().x < 10.0,
+            "air slowed it: {:?}",
+            after.vel_mps()
+        );
+        assert!(
+            after.vel_mps().x > 0.0,
             "and never pushed it backwards: {:?}",
-            after.vel_mps
+            after.vel_mps()
         );
     }
 
@@ -1257,23 +1427,20 @@ mod tests {
             mass_kg: 0.0,
             ..hull()
         };
-        let moving = DrivenState {
-            vel_mps: DVec3::new(10.0, 0.0, 0.0),
-            ..at_rest()
-        };
+        let moving = at_rest().with_velocity(DVec3::new(10.0, 0.0, 0.0));
         let after = advance_driven(&moving, [0; 3], [0; 3], Some(&broken), &air, 0.02);
         // HR5: two facts, two asserts — `&&` short-circuits and hides the first test's false arm.
         assert!(
-            after.pos_m.is_finite(),
+            after.metres().is_finite(),
             "the place stays a number: {:?}",
-            after.pos_m
+            after.metres()
         );
         assert!(
-            after.vel_mps.is_finite(),
+            after.vel_mps().is_finite(),
             "and so does the speed: {:?}",
-            after.vel_mps
+            after.vel_mps()
         );
-        assert_eq!(after.vel_mps, moving.vel_mps);
+        assert_eq!(after.vel_mps(), moving.vel_mps());
     }
 
     #[test]
@@ -1286,15 +1453,15 @@ mod tests {
             &vacuum(),
             1.0,
         );
-        assert!((after.spin_radps.x - 0.5).abs() < 1e-12);
+        assert!((after.spin_radps().x - 0.5).abs() < 1e-12);
         assert!(
-            after.orient.angle_between(DQuat::IDENTITY) > 0.4,
+            after.orient().angle_between(DQuat::IDENTITY) > 0.4,
             "it must have turned"
         );
         // The false arm: no spin returns the facing untouched rather than rotating about an
         // undefined axis.
         let still = advance_driven(&at_rest(), [0; 3], [0; 3], Some(&hull()), &vacuum(), 1.0);
-        assert_eq!(still.orient, DQuat::IDENTITY);
+        assert_eq!(still.orient(), DQuat::IDENTITY);
     }
 
     #[test]
@@ -1313,9 +1480,9 @@ mod tests {
             );
         }
         assert!(
-            (s.vel_mps.x - 800.0).abs() < 1e-6,
+            (s.vel_mps().x - 800.0).abs() < 1e-6,
             "no clamp anywhere: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
     }
 
@@ -1379,6 +1546,38 @@ mod tests {
         }
     }
 
+    /// ★ THE FIXED-POINT GATE, DRIVE'S WRITERS (S1.4, the plan §3.22): the step and the first state (by facts and by a
+    /// drive both open it here) leave the motion a fixed point of the record's grids, bit for bit.
+    #[test]
+    fn the_step_and_the_first_state_leave_the_motion_a_fixed_point_of_the_records_grids() {
+        let fixed = |motion: AuthoredMotion| {
+            assert_eq!(motion.read_back(), motion);
+            assert_eq!(motion.read_back().motion_record(5), motion.motion_record(5));
+        };
+        let first = super::first_state(
+            DQuat::from_rotation_y(1.0 / 3.0),
+            LatticePos::from_metres(DVec3::new(1.0 / 7.0, 6_341_670.037, -2.0 / 3.0), Tier::Fine),
+            Tier::Fine,
+        );
+        fixed(first.state);
+        // A spinning hull, pushed and turned off every axis, stepped a tick of a fiftieth of a second.
+        let spinning = first
+            .state
+            .with_velocity(DVec3::new(1.0 / 3.0, -7_700.0 / 7.0, 0.1))
+            .with_spin(DVec3::new(0.0, 0.01 / 3.0, -0.2));
+        fixed(spinning);
+        let stepped = advance_driven(
+            &spinning,
+            [1_234_567, -7, 333_333],
+            [11, -5, 3],
+            Some(&hull()),
+            &vacuum(),
+            0.02,
+        );
+        fixed(stepped);
+        assert_ne!(stepped, spinning, "the step moved it");
+    }
+
     /// ★ THE FIRST DRIVEN STATE STARTS AS THE CHILD WAS PARKED (2026-09-27): whichever lane opens
     /// the child's entry — its facts or its first push — seeds the attitude its berth states, so a
     /// hull parked upright yaws about its own vertical from its first tick.
@@ -1387,7 +1586,8 @@ mod tests {
         // ★ AND ON THE PLACE ITS PARENT STOOD IT (ruling B81 Q6): a hull lifted 312 m onto the fine ground starts there.
         let parked = (
             glam::DQuat::from_rotation_x(0.7),
-            glam::DVec3::new(0.0, 312.0, 0.0),
+            LatticePos::from_metres(glam::DVec3::new(0.0, 312.0, 0.0), Tier::Fine),
+            Tier::Fine,
         );
         let (mut by_facts, mut by_drive, mut stats) = (
             DrivenChildren::default(),
@@ -1415,10 +1615,24 @@ mod tests {
             &mut stats,
         );
         let child = ship_coord().lowered();
-        assert_eq!(by_facts.0[&child].state.orient, parked.0);
-        assert_eq!(by_drive.0[&child].state.orient, parked.0);
-        assert_eq!(by_facts.0[&child].state.pos_m, parked.1);
-        assert_eq!(by_drive.0[&child].state.pos_m, parked.1);
+        // ★ THE ATTITUDE ON THE RECORD'S GRID (S1.4, the plan §3.22 item 7): the berth's attitude as the
+        // record writes it, and within half a grid step (2⁻³¹) of it in each component.
+        let on_grid = AuthoredMotion::new(
+            LatticePos::ORIGIN,
+            glam::DVec3::ZERO,
+            parked.0,
+            glam::DVec3::ZERO,
+            Tier::Fine,
+        )
+        .orient();
+        assert_eq!(by_facts.0[&child].state.orient(), on_grid);
+        assert_eq!(by_drive.0[&child].state.orient(), on_grid);
+        let half_step = 2f64.powi(-31);
+        for (got, want) in on_grid.to_array().into_iter().zip(parked.0.to_array()) {
+            assert!((got - want).abs() <= half_step, "{got} against {want}");
+        }
+        assert_eq!(by_facts.0[&child].state.place(), parked.1);
+        assert_eq!(by_drive.0[&child].state.place(), parked.1);
     }
 
     #[test]
@@ -1430,7 +1644,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1449,7 +1663,7 @@ mod tests {
             stranger,
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1468,7 +1682,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1487,7 +1701,7 @@ mod tests {
             parent_realm(),
             false,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1504,7 +1718,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1516,7 +1730,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1537,7 +1751,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1560,7 +1774,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1573,7 +1787,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1591,7 +1805,7 @@ mod tests {
             stranger,
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1602,7 +1816,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1613,7 +1827,7 @@ mod tests {
             parent_realm(),
             false,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1624,7 +1838,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1634,7 +1848,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1654,24 +1868,26 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
         let child = ship_coord().lowered();
-        held.0.get_mut(&child).expect("held").state.vel_mps = DVec3::new(1.0, 0.0, 0.0);
+        let entry = held.0.get_mut(&child).expect("held");
+        entry.state = entry.state.with_velocity(DVec3::new(1.0, 0.0, 0.0));
         let air = Ambient::uniform(DVec3::ZERO, 1.2);
         held.advance_all(UniverseTick(9), 5, &air, 1.0);
         let s = held.state_of(child).expect("held");
         assert!(
-            (s.vel_mps.x - 5.0).abs() < 1e-9,
+            (s.vel_mps().x - 5.0).abs() < 1e-9,
             "one metre per second of coast plus four of push, no drag: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
+        // ★ THE SPLIT STEP (S1.4, the plan §3.22 part 3 item 3): 1 m/s for 1 s and ½ × 4 m/s² × 1 s² — 3 m.
         assert!(
-            (s.pos_m.x - 5.0).abs() < 1e-9,
+            (s.metres().x - 3.0).abs() < 1e-9,
             "…and it moved: {:?}",
-            s.pos_m
+            s.metres()
         );
         // The tick its facts land, drag applies (air, a hull's cross-section): slower than 9.
         on_child_facts(
@@ -1680,17 +1896,17 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
         held.advance_all(UniverseTick(10), 5, &air, 1.0);
         let s = held.state_of(child).expect("held");
-        assert!(s.vel_mps.x < 9.0, "drag now bites: {:?}", s.vel_mps);
+        assert!(s.vel_mps().x < 9.0, "drag now bites: {:?}", s.vel_mps());
         assert!(
-            s.vel_mps.x > 5.0,
+            s.vel_mps().x > 5.0,
             "…but the push still wins: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
     }
 
@@ -1705,27 +1921,68 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
         let child = ship_coord().lowered();
-        held.0.get_mut(&child).expect("held").state.vel_mps = DVec3::new(1.0, 0.0, 0.0);
+        let entry = held.0.get_mut(&child).expect("held");
+        entry.state = entry.state.with_velocity(DVec3::new(1.0, 0.0, 0.0));
         held.advance_all(UniverseTick(9), 5, &vacuum(), 1.0);
-        assert!((held.state_of(child).expect("held").pos_m.x - 1.0).abs() < 1e-9);
+        assert!((held.state_of(child).expect("held").metres().x - 1.0).abs() < 1e-9);
         // The universe tick stood: no step.
         held.advance_all(UniverseTick(9), 5, &vacuum(), 1.0);
         assert!(
-            (held.state_of(child).expect("held").pos_m.x - 1.0).abs() < 1e-9,
+            (held.state_of(child).expect("held").metres().x - 1.0).abs() < 1e-9,
             "+0: no step"
         );
         // The universe tick jumped by two: two steps.
         held.advance_all(UniverseTick(11), 5, &vacuum(), 1.0);
         assert!(
-            (held.state_of(child).expect("held").pos_m.x - 3.0).abs() < 1e-9,
+            (held.state_of(child).expect("held").metres().x - 3.0).abs() < 1e-9,
             "+2: two steps"
         );
         assert_eq!(held.1, Some(UniverseTick(11)));
+    }
+
+    /// ★ THE TIME FACTOR DILATES THE STEP, NEVER THE CLOCK (S1.4, the plan §3.22 part 3): each step reads the realm's
+    /// field at the clock's own two instants — the tick before its end and its end — while it runs over the dilated
+    /// length. A field that is the instant itself shows both.
+    #[test]
+    fn each_step_reads_the_field_at_the_clocks_own_instants_over_the_dilated_length() {
+        let (mut held, mut stats) = (DrivenChildren::default(), StubStats::default());
+        on_child_facts(
+            some_facts(9),
+            SHIP_NODE,
+            parent_realm(),
+            true,
+            &nodes(),
+            berth(),
+            &mut held,
+            &mut stats,
+        );
+        let child = ship_coord().lowered();
+        // a(t) = (t, 0, 0) m/s², in a vacuum.
+        let the_instant = Ambient {
+            field: Some(vd_core::law::FieldFn(std::sync::Arc::new(|_, t| {
+                DVec3::new(t, 0.0, 0.0)
+            }))),
+            ..vacuum()
+        };
+        // Fifty ticks a second, a time factor of 2: each step runs 0.04 s (h = 0.02 s).
+        let (dt_s, tick_hz) = (0.04, 50.0);
+        // The first advance (tick 9): one step, its instants 0.16 s and 0.18 s — (0.16 + 0.18) × 0.02 = 0.0068 m/s.
+        held.advance_all_in(UniverseTick(9), 5, &the_instant, dt_s, tick_hz, &|_, _| {
+            Place::OPEN
+        });
+        let v = held.state_of(child).expect("held").vel_mps().x;
+        assert!((v - 0.0068).abs() < 1e-15, "{v}");
+        // The tick jumps to 11: two steps, at (0.18, 0.20) s and (0.20, 0.22) s — 0.0076 and 0.0084 m/s more.
+        held.advance_all_in(UniverseTick(11), 5, &the_instant, dt_s, tick_hz, &|_, _| {
+            Place::OPEN
+        });
+        let v = held.state_of(child).expect("held").vel_mps().x;
+        assert!((v - 0.0228).abs() < 1e-15, "{v}");
     }
 
     #[test]
@@ -1739,7 +1996,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1749,33 +2006,34 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
         let child = ship_coord().lowered();
-        held.0.get_mut(&child).expect("held").state.vel_mps = DVec3::new(1.0, 0.0, 0.0);
+        let entry = held.0.get_mut(&child).expect("held");
+        entry.state = entry.state.with_velocity(DVec3::new(1.0, 0.0, 0.0));
         held.0.get_mut(&child).expect("held").frozen = true;
         held.advance_all(UniverseTick(9), 5, &vacuum(), 1.0);
         let s = held.state_of(child).expect("held");
         assert!(
-            (s.vel_mps.x - 1.0).abs() < 1e-9,
+            (s.vel_mps().x - 1.0).abs() < 1e-9,
             "coasting: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
         assert!(
-            (s.pos_m.x - 1.0).abs() < 1e-9,
+            (s.metres().x - 1.0).abs() < 1e-9,
             "one metre of coast: {:?}",
-            s.pos_m
+            s.metres()
         );
         // Thawed (an aborted hand-over): the same held drive applies again.
         held.0.get_mut(&child).expect("held").frozen = false;
         held.advance_all(UniverseTick(10), 5, &vacuum(), 1.0);
         let s = held.state_of(child).expect("held");
         assert!(
-            (s.vel_mps.x - 5.0).abs() < 1e-9,
+            (s.vel_mps().x - 5.0).abs() < 1e-9,
             "the push is back: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
     }
 
@@ -1788,7 +2046,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1798,16 +2056,16 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
         held.advance_all(UniverseTick(9), 5, &vacuum(), 1.0);
         let s = held.state_of(ship_coord().lowered()).expect("held");
         assert!(
-            (s.vel_mps.x - 4.0).abs() < 1e-9,
+            (s.vel_mps().x - 4.0).abs() < 1e-9,
             "four metres per second after one second: {:?}",
-            s.vel_mps
+            s.vel_mps()
         );
     }
 
@@ -1830,7 +2088,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1840,7 +2098,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1850,7 +2108,7 @@ mod tests {
         let flying = held
             .state_of(ship_coord().lowered())
             .expect("held")
-            .vel_mps
+            .vel_mps()
             .x;
         assert!(
             (flying - 8.0).abs() < 1e-9,
@@ -1863,7 +2121,7 @@ mod tests {
         let coasting = held
             .state_of(ship_coord().lowered())
             .expect("held")
-            .vel_mps
+            .vel_mps()
             .x;
         assert!(
             (coasting - flying).abs() < 1e-9,
@@ -1882,7 +2140,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1892,7 +2150,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1902,7 +2160,7 @@ mod tests {
         let v = held
             .state_of(ship_coord().lowered())
             .expect("held")
-            .vel_mps
+            .vel_mps()
             .x;
         // Six ticks of thrust at most (the window), never a thousand.
         assert!(v < 1.0, "a silent ship must stop thrusting: {v}");
@@ -1919,7 +2177,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1929,7 +2187,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1937,7 +2195,7 @@ mod tests {
         let v = held
             .state_of(ship_coord().lowered())
             .expect("held")
-            .vel_mps
+            .vel_mps()
             .x;
         assert!(
             (v - 4.0).abs() < 1e-9,
@@ -1956,7 +2214,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1966,7 +2224,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -1974,7 +2232,7 @@ mod tests {
         let v = held
             .state_of(ship_coord().lowered())
             .expect("held")
-            .vel_mps
+            .vel_mps()
             .x;
         assert!(
             (v - 4.0).abs() < 1e-9,
@@ -1999,7 +2257,7 @@ mod tests {
             parent_realm(),
             true,
             &nodes(),
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -2332,7 +2590,7 @@ mod tests {
             parent,
             true,
             &nodes,
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -2354,7 +2612,7 @@ mod tests {
             parent,
             true,
             &nodes,
-            (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+            berth(),
             &mut held,
             &mut stats,
         );
@@ -2388,14 +2646,14 @@ mod tests {
                 parent,
                 true,
                 &nodes,
-                (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+                berth(),
                 &mut held,
                 &mut stats,
             );
             held.advance_all(at, super::DRIVE_STALE_AFTER_TICKS, &vacuum(), 0.02);
         }
         let s = held.state_of(child).expect("the parent holds the hull");
-        (s.pos_m.length(), s.vel_mps.length())
+        (s.metres().length(), s.vel_mps().length())
     }
 
     #[test]
@@ -2459,7 +2717,7 @@ mod tests {
                 parent,
                 true,
                 &nodes,
-                (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+                berth(),
                 &mut held,
                 &mut stats,
             );
@@ -2480,7 +2738,7 @@ mod tests {
                 parent,
                 true,
                 &nodes,
-                (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+                berth(),
                 &mut held,
                 &mut stats,
             );
@@ -2499,13 +2757,13 @@ mod tests {
                     parent,
                     true,
                     &nodes,
-                    (glam::DQuat::IDENTITY, glam::DVec3::ZERO),
+                    berth(),
                     &mut held,
                     &mut stats,
                 );
                 held.advance_all(at, super::DRIVE_STALE_AFTER_TICKS, &air, 0.02);
             }
-            held.state_of(child).expect("held").vel_mps.length()
+            held.state_of(child).expect("held").vel_mps().length()
         };
 
         let (heavy, light) = (50_000_000, 5_000_000);
