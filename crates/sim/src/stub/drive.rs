@@ -117,6 +117,9 @@ pub struct Ambient {
     /// ★ THE REALM'S OWN TURN in its own axes (ruling B137 Q1), off the row its parent tells it ([`FrameTurn`]); `None`
     /// where it is told none, or the reading is past its bound.
     pub turn: Option<glam::DVec3>,
+    /// ★ THE REALM'S LEVEL (ruling PH-Q2, [`RealmLevel`]): the radius of the sphere on which water rests in this realm,
+    /// metres from its centre; `None` for a realm with no level surface (a hull, a station, a star system).
+    pub level_m: Option<f64>,
     /// How thick the medium is, in kilograms per cubic metre. Zero in space, which makes the drag term
     /// below exactly zero without a special case.
     pub density_kgpm3: f64,
@@ -133,9 +136,32 @@ impl Ambient {
                 pull_mps2
             }))),
             turn: None,
+            level_m: None,
             density_kgpm3,
             now_s: 0.0,
         }
+    }
+
+    /// ★ THE REALM'S PULL AT A POINT (rulings B143, PH-Q2): its field at `at` and [`Ambient::now_s`], plus the level part
+    /// that its told turn and its own level give ([`vd_core::law::level_pull`]). The turning frame's terms are NOT in it:
+    /// the step adds them. A realm told no turn, or with no level surface, adds no level part.
+    ///
+    /// **Example.** A hull at rest on the home planet's sea at 45°: the field pulls it 9.897 m/s² to the centre, the
+    /// level part pushes it 1.9 mm/s² toward the pole, and the whole centrifugal term that the step adds pushes it back
+    /// toward the equator by the same amount — so on the sea nothing slides.
+    #[must_use]
+    pub fn pull_at(&self, at: glam::DVec3) -> glam::DVec3 {
+        let field = self
+            .field
+            .as_ref()
+            .map_or(glam::DVec3::ZERO, |f| f.at(at, self.now_s));
+        let level = self
+            .turn
+            .zip(self.level_m)
+            .map_or(glam::DVec3::ZERO, |(w, r0)| {
+                vd_core::law::level_pull(w, r0, at)
+            });
+        field + level
     }
 }
 
@@ -167,6 +193,15 @@ impl Place {
 /// its bound. The turning terms read it; nothing here computes it.
 #[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameTurn(pub Option<glam::DVec3>);
+
+/// ★ THIS REALM'S LEVEL (ruling PH-Q2; `physics_design.md` §4.2): the radius of the sphere on which water rests, metres
+/// from the realm's centre — the sea level that the realm states, and the ladder's datum on a body that states no sea; on
+/// a told body with no solid surface (a gas planet, under or past the ladder's edge) or with no body definition, its own
+/// outline radius (rulings PH12, PH13). The composition root states it from what the realm IS (its told charter, its
+/// body and its solved sea), never from where it is. `None` for a realm with no level surface (a hull, a station, a
+/// star system): such a realm feels the whole centrifugal term with no level part.
+#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct RealmLevel(pub Option<f64>);
 
 /// ★ ONE TICK OF A DRIVEN CHILD — the parent's whole job, and the step the movement contract exists
 /// for (D-MOVE-2).
@@ -236,12 +271,10 @@ pub fn advance_driven_at(
     let drag = facts.map_or(glam::DVec3::ZERO, |f| {
         drag_accel(state.vel_mps, f, ambient.density_kgpm3)
     });
-    // ★ THE ONE LAW (B143): the field at the child's true point and the turning terms of my own told turn there.
+    // ★ THE ONE LAW (B143, PH-Q2): the field and its level part at the child's true point, and the turning terms of my
+    // own told turn there.
     let at = place.centre + state.pos_m;
-    let pull = ambient
-        .field
-        .as_ref()
-        .map_or(glam::DVec3::ZERO, |f| f.at(at, ambient.now_s));
+    let pull = ambient.pull_at(at);
     let frame = ambient.turn.map_or(glam::DVec3::ZERO, |w| {
         vd_core::law::turning_terms(w, at, state.vel_mps)
     });
@@ -1027,9 +1060,44 @@ mod tests {
                 vd_core::law::point_mass_pull(gm, at)
             }))),
             turn,
+            level_m: None,
             density_kgpm3: 0.0,
             now_s: 0.0,
         }
+    }
+
+    /// ★ PH-Q2 — THE REALM'S PULL: its field, plus the level part only where it is told a turn AND states a level.
+    #[test]
+    fn the_realms_pull_adds_the_level_part_only_with_a_told_turn_and_a_stated_level() {
+        let turn = DVec3::new(0.0, 0.0, 2.42e-5);
+        let level = R_HOME;
+        let at = DVec3::new(1.0, 0.0, 1.0).normalize() * (R_HOME + 1_000.0);
+        let field_only = body_field(None).pull_at(at);
+        assert_eq!(
+            field_only,
+            vd_core::law::point_mass_pull(G_HOME * R_HOME * R_HOME, at)
+        );
+        let levelled = Ambient {
+            level_m: Some(level),
+            ..body_field(Some(turn))
+        };
+        assert_eq!(
+            levelled.pull_at(at),
+            field_only + vd_core::law::level_pull(turn, level, at)
+        );
+        // No turn told, or no level stated (a turning station): the field alone.
+        let untold = Ambient {
+            level_m: Some(level),
+            ..body_field(None)
+        };
+        assert_eq!(untold.pull_at(at), field_only);
+        assert_eq!(body_field(Some(turn)).pull_at(at), field_only);
+        // No field and no level: nothing pulls.
+        let empty = Ambient {
+            field: None,
+            ..body_field(None)
+        };
+        assert_eq!(empty.pull_at(at), DVec3::ZERO);
     }
 
     /// ★ B143 — THE ONE LAW ON A BODY: a hull let go over its ground falls, lands on the floor the stand would stand it

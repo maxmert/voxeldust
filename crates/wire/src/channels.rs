@@ -1838,6 +1838,7 @@ mod tests {
             ecc_q16: 0,
             year_s: 31_557_600,
             flags: vd_core::look::CHARTER_FLAG_HAS_AIR,
+            gm_m3_s2: 398_600_441_800_000,
         };
         let units = WeatherUnits::of(&charter).expect("air");
         assert!((units.wave_speed_ms - (9.81f64 * 8_500.0).sqrt()).abs() < 1.0e-9);

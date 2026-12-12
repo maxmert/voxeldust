@@ -11,7 +11,7 @@
 //! read those from their own stores (SL1: the realm holding an occupant is the only writer of its position).
 //!
 //! **Example.** A hull resting on the home planet's plain: the field pulls it at 9.8 m/s² toward the centre, the turning
-//! terms lighten it by the centrifugal's radial part, the ground pushes back what presses into it, and Byerlee's friction
+//! terms and the field's level part lighten it and hold the level sphere level, the ground pushes back what presses into it, and Byerlee's friction
 //! holds it still against the slope; its pilot pushes up harder than the field pulls, and it lifts off.
 
 use std::sync::Arc;
@@ -39,6 +39,20 @@ impl std::fmt::Debug for FieldFn {
     }
 }
 
+/// ★ ONE `G·M` FOR ONE BODY (rulings PH-Q5, PH15): a body's standard gravitational parameter from its charter's `G·M`
+/// word (whole m³/s², `vd_core::look::BodyCharter::gm_m3_s2`). The body's own realm and its parent both read it through
+/// this one function, so the two sides of the realm's bound hold the same number, bit for bit. Exact up to 2⁵³ m³/s²;
+/// above it the word is already the parent's `f64` (the floor of a number past 2⁵³ is the number), so it reads back
+/// exactly too.
+///
+/// **Example.** The home planet's word, about 3.985 × 10¹⁴ m³/s². A hull that leaves the home planet's realm feels the
+/// same pull of the planet from the planet's realm and from the star system.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // ★ exact: see the doc (a word past 2⁵³ came from an `f64`).
+pub fn gm_of_word(gm_m3_s2: u64) -> f64 {
+    gm_m3_s2 as f64
+}
+
 /// The pull of a point mass of standard gravitational parameter `gm` (m³/s²) at `r` from its centre: `−G·M·r̂/|r|²`.
 /// Nought at the centre itself (a point there has no direction to fall).
 #[must_use]
@@ -51,20 +65,19 @@ pub fn point_mass_pull(gm: f64, r: DVec3) -> DVec3 {
     }
 }
 
-/// ★ THE TURNING FRAME'S TERMS (ruling B137 Q1 and Q5): the Coriolis `−2Ω×v` whole, and the centrifugal `−Ω×(Ω×r)`'s
-/// RADIAL part only — the sphere stands as the level (Q5 (a)): its sideways part, which would carry every loose thing
-/// toward the equator of a spherical ground, is folded away, a stated approximation consistent with the static sea on a
-/// sphere. `turn` is the frame's angular velocity in its OWN axes (as its parent tells it), `r` the point from the frame's
-/// centre, `v` the velocity in the frame.
+/// ★ THE TURNING FRAME'S TERMS (rulings B137 Q1, PH-Q2): the Coriolis `−2Ω×v` and the centrifugal `−Ω×(Ω×r)`, both
+/// WHOLE. The sphere still stands as the level (B137 Q5's aim), but by the field, not by a fold: a body realm's field
+/// carries the level part ([`level_pull`]) that holds its level sphere against the centrifugal's sideways part. A realm
+/// with no level surface (a turning station) feels the whole centrifugal term, as it must. `turn` is the frame's angular
+/// velocity in its OWN axes (as its parent tells it), `r` the point from the frame's centre, `v` the velocity in the
+/// frame.
 ///
-/// **Example.** A rock at rest on the home planet's equator feels `Ω²R` = 3.7 mm/s² outward; one dropped from rest
-/// 100 m up drifts east by the Coriolis term as it falls.
+/// **Example.** A rock at rest on the home planet's equator feels `Ω²R` = 3.7 mm/s² outward; at 45° the term leans 1.9
+/// mm/s² toward the equator, and the level part of the planet's field holds it. One dropped from rest 100 m up drifts east
+/// by the Coriolis term as it falls.
 #[must_use]
 pub fn turning_terms(turn: DVec3, r: DVec3, v: DVec3) -> DVec3 {
-    let coriolis = -2.0 * turn.cross(v);
-    let centrifugal = -turn.cross(turn.cross(r));
-    let up = r.normalize_or_zero();
-    coriolis + up * centrifugal.dot(up)
+    -2.0 * turn.cross(v) + centrifugal(turn, r)
 }
 
 /// ★ BYERLEE'S LAW (Byerlee 1978, "Friction of rocks", the rock-friction law measured across rock kinds): a shear stress of
@@ -196,6 +209,258 @@ pub fn legs_push(
     )
 }
 
+// ★★ THE PHYSICS TRACK, STEP 1, SLICE S1.1 — THE RECORD AND THE SPLIT STEP (rulings PH2, PH-Q4;
+// `docs/investigation/2026-12-11/physics_design.md` §3.3 and §5.1; the slices and the gates' tolerances:
+// `docs/investigation/2026-12-12/physics_step1_plan.md`). The functions below are pure: no shard calls them yet (S1.4
+// moves the parent's step onto them).
+
+/// ★ THE RECORD'S PLACE GRID (ruling PH-Q4): a micrometre, as the offset inside the tiered coordinate's cell. The cell is
+/// an integer, so the grid holds at any distance from the realm's centre (a bare `f64` holds a micrometre only to
+/// 9 × 10⁹ m).
+pub const RECORD_PLACE_UNITS_PER_M: f64 = 1.0e6;
+
+/// ★ THE RECORD'S VELOCITY GRID (ruling PH-Q4): a nanometre per second. The told row's micrometre per second would round
+/// away one drive unit (10⁻⁶ m/s²) held for one tick of 0.02 s (2 × 10⁻⁸ m/s), and it puts a hull at 400 km 1.2 m off
+/// its orbit after one turn.
+pub const RECORD_VELOCITY_UNITS_PER_MPS: f64 = 1.0e9;
+
+/// The record's facing grid: a quaternion's component in units of 2⁻³⁰ (the told row's grid).
+pub const RECORD_FACING_UNITS: f64 = 1_073_741_824.0;
+
+/// The record's spin grid: a picoradian per second (the told row's grid).
+pub const RECORD_SPIN_UNITS_PER_RADPS: f64 = 1.0e12;
+
+/// ★ ONE NUMBER ONTO A RECORD'S GRID: ties go to even (ruling PH-Q4). Ties away from zero add speed at each tie, so an
+/// orbit gains energy at each turn (MEASURED in the model on these grids, 256 turns at 400 km from 12 starts: every start
+/// gains energy and the median start is 80–89 m off its path, against 3–10 m with ties to even). A number that is not
+/// finite becomes nought, as on the told row: a record is never a panic.
+///
+/// **Example.** A hull's place offset of 2.5 µm reads 2 µm, and 3.5 µm reads 4 µm.
+#[must_use]
+pub fn on_record_grid(value: f64, units_per: f64) -> i64 {
+    let scaled = (value * units_per).round_ties_even();
+    if scaled.is_finite() { scaled as i64 } else { 0 }
+}
+
+/// ★ A BODY'S MOTION ON THE RECORD'S GRIDS (ruling PH-Q4; the design's §3.3): the state at the end of a tick. The
+/// integrator reads these grids, steps in `f64`, and writes the grids again, so a body's path does not depend on how long
+/// it stayed in memory in a finer form. A crossing carries it (S1.9). Nothing stores it (`WHY_NO_POSITION` stands).
+///
+/// **Example.** A hull in orbit at 400 km over the home planet: its place is a cell of 2⁻¹⁰ m and an offset of whole
+/// micrometres, its velocity whole nanometres per second, and the tick names the end of the step that wrote it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MotionRecord {
+    /// The place's integer cell, in the realm's tier.
+    pub cell: [i64; 3],
+    /// The place's offset inside the cell, in [`RECORD_PLACE_UNITS_PER_M`].
+    pub offset: [i64; 3],
+    /// The velocity in the realm's frame, in [`RECORD_VELOCITY_UNITS_PER_MPS`].
+    pub velocity: [i64; 3],
+    /// The facing quaternion `[x, y, z, w]`, in [`RECORD_FACING_UNITS`].
+    pub facing: [i32; 4],
+    /// The spin in the realm's axes, in [`RECORD_SPIN_UNITS_PER_RADPS`].
+    pub spin: [i64; 3],
+    /// The tick at whose end the record stands (ruling PH-Q6: a crossing's gap is counted from it).
+    pub tick: u64,
+}
+
+impl MotionRecord {
+    /// The record of a body's motion: its place in the realm's tier, its velocity, facing and spin, at the end of `tick`.
+    ///
+    /// The place is rounded once and normalised again: an offset that rounds onto the cell's far edge belongs to the next
+    /// cell. The result is canonical, so writing a record's own reading gives the same record.
+    #[must_use]
+    pub fn write(
+        place: crate::pose::LatticePos,
+        velocity: DVec3,
+        facing: glam::DQuat,
+        spin: DVec3,
+        tier: crate::pose::Tier,
+        tick: u64,
+    ) -> MotionRecord {
+        let on_place = |v: DVec3| {
+            v.to_array()
+                .map(|c| on_record_grid(c, RECORD_PLACE_UNITS_PER_M))
+        };
+        let first = place.normalize(tier);
+        let snapped =
+            crate::pose::LatticePos::at(first.cell(), off_place(on_place(first.offset())))
+                .normalize(tier);
+        MotionRecord {
+            cell: snapped.cell().to_array(),
+            offset: on_place(snapped.offset()),
+            velocity: velocity
+                .to_array()
+                .map(|c| on_record_grid(c, RECORD_VELOCITY_UNITS_PER_MPS)),
+            facing: [facing.x, facing.y, facing.z, facing.w]
+                .map(|c| on_record_grid(c, RECORD_FACING_UNITS) as i32),
+            spin: spin
+                .to_array()
+                .map(|c| on_record_grid(c, RECORD_SPIN_UNITS_PER_RADPS)),
+            tick,
+        }
+    }
+
+    /// The place, read back.
+    #[must_use]
+    pub fn place(&self) -> crate::pose::LatticePos {
+        crate::pose::LatticePos::at(glam::I64Vec3::from_array(self.cell), off_place(self.offset))
+    }
+
+    /// The velocity, read back, m/s.
+    #[must_use]
+    pub fn velocity(&self) -> DVec3 {
+        DVec3::from_array(
+            self.velocity
+                .map(|u| u as f64 / RECORD_VELOCITY_UNITS_PER_MPS),
+        )
+    }
+
+    /// The facing, read back exactly as the grid holds it (the grid is a power of two, so writing the reading again
+    /// gives the same record). Its length differs from one by at most about 2⁻³⁰: a user that turns a vector by it
+    /// normalises it first.
+    #[must_use]
+    pub fn facing(&self) -> glam::DQuat {
+        let f = self.facing.map(|u| f64::from(u) / RECORD_FACING_UNITS);
+        glam::DQuat::from_xyzw(f[0], f[1], f[2], f[3])
+    }
+
+    /// The spin, read back, rad/s.
+    #[must_use]
+    pub fn spin(&self) -> DVec3 {
+        DVec3::from_array(self.spin.map(|u| u as f64 / RECORD_SPIN_UNITS_PER_RADPS))
+    }
+}
+
+/// A place offset on the record's grid, read back as metres.
+fn off_place(units: [i64; 3]) -> DVec3 {
+    DVec3::from_array(units.map(|u| u as f64 / RECORD_PLACE_UNITS_PER_M))
+}
+
+/// ★ THE CENTRIFUGAL TERM, WHOLE: `−Ω×(Ω×r)`, with `turn` the frame's angular velocity in its own axes (as its parent
+/// tells it) and `r` the point from the frame's centre. The split step adds it in its kicks; the level part of the realm's
+/// own field ([`level_pull`], read with the same turn) holds the level surface against its sideways part.
+///
+/// **Example.** A rock at rest on the home planet's equator: `Ω²R` = 3.7 mm/s² outward.
+#[must_use]
+pub fn centrifugal(turn: DVec3, r: DVec3) -> DVec3 {
+    -turn.cross(turn.cross(r))
+}
+
+/// ★ THE CORIOLIS TERM AS A TURN OF THE VELOCITY over a time `h` (Boris 1970): `dv/dt = −2Ω×v` turns the velocity and
+/// keeps its speed. Boris' form uses add, subtract, multiply and divide only, and it keeps the speed exactly; its angle
+/// differs from the true one by the factor `(Ω·h)²/3` (2 × 10⁻¹⁴ on the home planet at half a tick). A frame with no turn
+/// gives the velocity back unchanged.
+///
+/// **Example.** A walker who runs east at 6 m/s on the home planet's equator turns by `2Ω·h` = 4.8 × 10⁻⁷ rad in half a
+/// tick, and keeps 6 m/s.
+#[must_use]
+pub fn coriolis_turn(turn: DVec3, v: DVec3, h: f64) -> DVec3 {
+    // dv/dt = v × b with b = 2Ω. Boris: t = b·h/2 = Ω·h, s = 2t/(1 + |t|²), v' = v + v×t, v⁺ = v + v'×s.
+    let t = turn * h;
+    let s = t * (2.0 / (1.0 + t.length_squared()));
+    let v_prime = v + v.cross(t);
+    v + v_prime.cross(s)
+}
+
+/// ★ THE DRAG OVER A TIME `h`, EXACTLY: the solution of `du/dt = −k·|u|·u` along the velocity's own line,
+/// `u(h) = u/(1 + k·|u|·h)`, with `k = ρ·C_d·A/(2m)` (1/m). It never turns a body round: an explicit step does, at
+/// `k·|u|·dt` > 2. No drag (`k` = 0) gives the velocity back unchanged.
+///
+/// **Example.** A hull meets the sea at 300 m/s with `k` = 0.25 /m: after one tick of 0.02 s it moves at 120 m/s, the
+/// same way.
+#[must_use]
+pub fn drag_over(v: DVec3, k: f64, h: f64) -> DVec3 {
+    v / (1.0 + k * v.length() * h)
+}
+
+/// ★ WHAT A REALM GIVES ITS SPLIT STEP (the design's §3.1 and §5.1): the accelerations that depend on the place, the
+/// frame's turn and the drag. The composition root builds them from the realm's told facts; the step never names a planet,
+/// a hull or a station (HR3).
+#[derive(Clone, Copy)]
+pub struct LoneFacts<'a> {
+    /// The realm's field and the body's own push at a point (metres from the frame's centre) and an instant (seconds),
+    /// m/s². The frame's terms are not in it: the step adds them from `turn`.
+    pub accel_at: &'a dyn Fn(DVec3, f64) -> DVec3,
+    /// The frame's angular velocity in its own axes, rad/s (nought for a frame that does not turn).
+    pub turn: DVec3,
+    /// The drag's `k = ρ·C_d·A/(2m)`, 1/m (nought in a vacuum or for a body whose facts have not landed).
+    pub drag_k: f64,
+}
+
+/// ★ ONE STEP OF A BODY THAT IS ALONE (ruling PH2: our code moves it; the design's §5.1): a symmetric split, each part by
+/// its exact solution — half a kick by the place's accelerations (`accel_at` and the whole centrifugal term), half the
+/// Coriolis turn, half the drag, the drift, then the drag, the turn and the kick again at the new place and the tick's end.
+/// The step is second order (MEASURED in the model: 7.83 mm after one orbit at the tick, 1.99 mm at half the tick). Its
+/// turn and its drag are exact, so no turn rate and no drag makes it unstable. It reads the field twice a tick.
+///
+/// `pos` is the body's offset from `origin` (its anchor in the frame) and stays one; the field is read at `origin + pos`.
+/// `t0` is the instant at the tick's start, `dt` the tick's length. A body that something touches is not stepped here:
+/// before step 3 the radial floor holds it ([`step_with_contact`]); from step 3 the engine does.
+///
+/// **Example.** A hull 100 m over the home planet's sea at the equator, at rest in the planet's frame, falls to the sea
+/// in 4.496715 s and lands 7.26 mm east of the point under its start.
+#[must_use]
+pub fn split_step(
+    facts: &LoneFacts<'_>,
+    origin: DVec3,
+    pos: DVec3,
+    vel: DVec3,
+    t0: f64,
+    dt: f64,
+) -> (DVec3, DVec3) {
+    let h = 0.5 * dt;
+    let kick = |p: DVec3, t: f64| {
+        let at = origin + p;
+        ((facts.accel_at)(at, t) + centrifugal(facts.turn, at)) * h
+    };
+    let v = vel + kick(pos, t0);
+    let v = drag_over(coriolis_turn(facts.turn, v, h), facts.drag_k, h);
+    let p = pos + v * dt;
+    let v = coriolis_turn(facts.turn, drag_over(v, facts.drag_k, h), h);
+    (p, v + kick(p, t0 + dt))
+}
+
+/// ★ THE LEVEL PART OF A TURNING BODY'S FIELD (ruling PH-Q2; the design's §4.2): the one quadrupole part of the body's
+/// own mass that makes a sphere of radius `r0` a level surface under the whole centrifugal term —
+/// `a₂ = Ω²·r₀·(r₀/r)⁴·[s·ω̂ − ½·(5s² − 1)·r̂]`, `s = r̂·ω̂`, the gradient of `V₂ = −(Ω²·r₀⁵/3)·P₂(s)/r³`. It is
+/// Clairaut's normal field of a level surface with no flattening (`J₂ = −m/3`), exact for a sphere. `r0` is the sphere on
+/// which water rests (the realm's stated sea, or its datum on a dry body). A frame with no turn, and the centre itself,
+/// give nought.
+///
+/// **Example.** On the home planet's sea (`r₀` = 6 345 330 m) the pull, the whole centrifugal term and this part are
+/// radial together to 10⁻¹⁵ m/s²; at the realm's bound (30 127 km) this part is at most 7.3 × 10⁻⁶ m/s².
+#[must_use]
+pub fn level_pull(turn: DVec3, r0: f64, r: DVec3) -> DVec3 {
+    let d = r.length();
+    if d > 0.0 {
+        let up = r / d;
+        let axis = turn.normalize_or_zero();
+        let s = up.dot(axis);
+        // The powers as products: the same bytes on every host (no library power).
+        let q = r0 / d;
+        let q2 = q * q;
+        turn.length_squared() * r0 * (q2 * q2) * (axis * s - up * (0.5 * (5.0 * s * s - 1.0)))
+    } else {
+        DVec3::ZERO
+    }
+}
+
+/// The potential of [`level_pull`]: `V₂ = −(Ω²·r₀⁵/3)·P₂(s)/r³` (J/kg); nought at the centre and in a frame with no
+/// turn. The orbit's gate reads the energy with it.
+#[must_use]
+pub fn level_potential(turn: DVec3, r0: f64, r: DVec3) -> f64 {
+    let d = r.length();
+    if d > 0.0 {
+        let s = (r / d).dot(turn.normalize_or_zero());
+        // `Ω²·r₀⁵/r³` as `Ω²·r₀²·(r₀/r)³`: products only, and no number near 10³⁴.
+        let q = r0 / d;
+        -(turn.length_squared() * r0 * r0 / 3.0) * (q * q * q) * 0.5 * (3.0 * s * s - 1.0)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,18 +479,43 @@ mod tests {
         assert_eq!(format!("{field:?}"), "FieldFn(..)");
     }
 
+    /// ★ PH15: a body's `G·M` is its charter's word read back exactly — a whole number under 2⁵³, and a number past 2⁵³
+    /// that an `f64` floored to itself — and its pull at a radius is that number over the radius squared.
     #[test]
-    fn the_turning_terms_keep_the_centrifugals_radial_part_and_the_coriolis_whole() {
+    fn a_bodys_gm_is_its_word_read_back_exactly() {
+        let gm = gm_of_word(398_600_441_800_000);
+        assert_eq!(gm.to_bits(), 398_600_441_800_000.0_f64.to_bits());
+        let at = DVec3::new(0.0, 6.4e6, 0.0);
+        let expected = DVec3::new(0.0, -gm / (6.4e6 * 6.4e6), 0.0);
+        assert!((point_mass_pull(gm, at) - expected).length() < 1.0e-12);
+        // A word past 2⁵³: the floor of a giant's `G × mass` is the `f64` itself, and it reads back to the same bits.
+        let giant = 1.266_865_349e17_f64.floor();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        // a positive whole number under 2⁶⁴
+        let word = giant as u64;
+        assert_eq!(gm_of_word(word).to_bits(), giant.to_bits());
+        assert_eq!(
+            gm_of_word(0),
+            0.0,
+            "a body that states no mass states no pull"
+        );
+    }
+
+    #[test]
+    fn the_turning_terms_are_the_whole_centrifugal_and_the_whole_coriolis() {
         let turn = DVec3::new(0.0, 0.0, 2.42e-5);
         // At rest on the equator: Ω²R outward, nothing sideways.
         let r = DVec3::new(6.4e6, 0.0, 0.0);
         let a = turning_terms(turn, r, DVec3::ZERO);
         assert!((a - DVec3::new(2.42e-5 * 2.42e-5 * 6.4e6, 0.0, 0.0)).length() < 1.0e-15);
-        // At 45° the full centrifugal leans toward the equator; the fold keeps its radial part alone.
+        // At 45° the whole centrifugal points away from the axis (PH-Q2: no fold); the level part of a body's field
+        // holds the level sphere against its sideways part.
         let r45 = DVec3::new(1.0, 0.0, 1.0).normalize() * 6.4e6;
         let a45 = turning_terms(turn, r45, DVec3::ZERO);
-        assert!(a45.cross(r45).length() < 1.0e-18, "radial only: {a45}");
-        assert!((a45.length() - 0.5 * 2.42e-5 * 2.42e-5 * 6.4e6).abs() < 1.0e-15);
+        assert_eq!(a45, centrifugal(turn, r45));
+        assert_eq!(a45.z, 0.0, "away from the axis: {a45}");
+        let off_axis = 6.4e6 * std::f64::consts::FRAC_1_SQRT_2;
+        assert!((a45.x - 2.42e-5 * 2.42e-5 * off_axis).abs() < 1.0e-15);
         // Moving east at 100 m/s on the equator: the Coriolis lifts.
         let east = turning_terms(turn, r, DVec3::new(0.0, 100.0, 0.0)) - a;
         assert!((east - DVec3::new(2.0 * 2.42e-5 * 100.0, 0.0, 0.0)).length() < 1.0e-15);
@@ -388,5 +678,163 @@ mod tests {
             0.02,
         );
         assert_eq!(lifted, DVec3::ZERO);
+    }
+
+    // ★ THE RECORD AND THE SPLIT STEP'S UNITS (S1.1). The gates with known answers (G-FALL, G-CORIOLIS, G-DRAG,
+    // G-ROUND, G-STEP, G-ORBIT) are in `crates/core/tests/physics_step1_gates.rs`.
+
+    #[test]
+    fn a_tie_goes_to_even_on_both_grids_and_a_number_that_is_not_finite_writes_nought() {
+        // Exact ties: each product below is exactly k + ½ (the premise is asserted first).
+        for (value, units, tie, even) in [
+            (0.5e-6, RECORD_PLACE_UNITS_PER_M, 0.5, 0),
+            (1.5e-6, RECORD_PLACE_UNITS_PER_M, 1.5, 2),
+            (2.5e-6, RECORD_PLACE_UNITS_PER_M, 2.5, 2),
+            (976.5e-6, RECORD_PLACE_UNITS_PER_M, 976.5, 976),
+            (0.5e-9, RECORD_VELOCITY_UNITS_PER_MPS, 0.5, 0),
+            (3.5e-9, RECORD_VELOCITY_UNITS_PER_MPS, 3.5, 4),
+            (
+                7_600.000_000_002_5,
+                RECORD_VELOCITY_UNITS_PER_MPS,
+                7_600_000_000_002.5,
+                7_600_000_000_002,
+            ),
+        ] {
+            assert_eq!(value * units, tie);
+            assert_eq!(on_record_grid(value, units), even);
+            assert_eq!(on_record_grid(-value, units), -even);
+        }
+        assert_eq!(on_record_grid(f64::NAN, RECORD_PLACE_UNITS_PER_M), 0);
+        assert_eq!(
+            on_record_grid(f64::INFINITY, RECORD_VELOCITY_UNITS_PER_MPS),
+            0
+        );
+    }
+
+    #[test]
+    fn the_record_is_canonical_and_an_offset_on_the_cells_far_edge_carries_into_the_next_cell() {
+        use crate::pose::{LatticePos, Tier};
+        let fine = Tier::Fine;
+        let place = LatticePos::from_metres(
+            DVec3::new(6_345_430.123_456_789, -12.345_678_9, 0.000_976_6),
+            fine,
+        );
+        let vel = DVec3::new(7_600.123_456_789_4, -0.000_000_001_4, 3.0);
+        let facing = glam::DQuat::from_rotation_z(0.3);
+        let spin = DVec3::new(0.0, 0.0, 2.420_361e-5);
+        let rec = MotionRecord::write(place, vel, facing, spin, fine, 7);
+        // Written again from its own reading, the record does not change.
+        assert_eq!(
+            MotionRecord::write(
+                rec.place(),
+                rec.velocity(),
+                rec.facing(),
+                rec.spin(),
+                fine,
+                7
+            ),
+            rec
+        );
+        // The grids' errors: half a micrometre, half a nanometre per second (and the metres' own rounding at
+        // 6 345 km, under 10⁻⁹ m).
+        assert!(rec.place().delta_m(place, fine).abs().max_element() <= 0.5e-6 + 1.0e-9);
+        assert!((rec.velocity() - vel).abs().max_element() <= 0.5e-9 + 1.0e-12);
+        assert_eq!(rec.velocity[1], -1);
+        assert!((rec.facing().normalize().dot(facing) - 1.0).abs() < 1.0e-12);
+        assert_eq!(rec.spin, [0, 0, 24_203_610]);
+        assert_eq!(rec.tick, 7);
+        // z = 0.0009766 m: past the cell's edge (0.0009765625 m) it is the next cell, offset 0.0000000375 m → 0 µm.
+        assert_eq!(rec.cell[2], 1);
+        assert_eq!(rec.offset[2], 0);
+        // 976.55 µm is inside the cell (its edge is 976.5625 µm), but it rounds to 977 µm, past the edge: the record
+        // carries it into the next cell, offset nought (the rest, 0.4375 µm, rounds to nought).
+        let near_edge =
+            LatticePos::at(glam::I64Vec3::new(5, 0, 0), DVec3::new(976.55e-6, 0.0, 0.0));
+        let still = DVec3::ZERO;
+        let carried = MotionRecord::write(near_edge, still, glam::DQuat::IDENTITY, still, fine, 0);
+        assert_eq!(carried.cell, [6, 0, 0]);
+        assert_eq!(carried.offset, [0, 0, 0]);
+        assert_eq!(carried.facing, [0, 0, 0, 1 << 30]);
+        // 976.6 µm is past the edge before any rounding: the next cell at once, offset 0.0375 µm → nought.
+        let past_edge = LatticePos::at(glam::I64Vec3::new(5, 0, 0), DVec3::new(976.6e-6, 0.0, 0.0));
+        let past = MotionRecord::write(past_edge, still, glam::DQuat::IDENTITY, still, fine, 0);
+        assert_eq!(past.cell, [6, 0, 0]);
+        assert_eq!(past.offset, [0, 0, 0]);
+    }
+
+    #[test]
+    fn the_coriolis_turn_keeps_the_speed_and_the_drag_never_turns_a_body_round() {
+        let turn = DVec3::new(0.0, 0.0, 2.420_361e-5);
+        let v = DVec3::new(6.0, 0.0, 0.0);
+        let turned = coriolis_turn(turn, v, 0.01);
+        assert!((turned.length() - 6.0).abs() < 1.0e-14);
+        // A velocity along x turns toward −y by 2Ω·h (the turn about +z).
+        assert!((turned.y / 6.0 + 2.0 * 2.420_361e-5 * 0.01).abs() < 1.0e-15);
+        assert_eq!(coriolis_turn(DVec3::ZERO, v, 0.01), v);
+        // 300 m/s into the sea, k = 0.25 /m, one tick: 120 m/s, the same way; two halves equal one whole.
+        let into = DVec3::new(0.0, 0.0, -300.0);
+        assert!((drag_over(into, 0.25, 0.02) - DVec3::new(0.0, 0.0, -120.0)).length() < 1.0e-12);
+        let halves = drag_over(drag_over(into, 0.25, 0.01), 0.25, 0.01);
+        assert!((halves - drag_over(into, 0.25, 0.02)).length() <= 1.0e-12 * 120.0);
+        assert_eq!(drag_over(into, 0.0, 0.02), into);
+        let outward = DVec3::new(2.420_361e-5 * 2.420_361e-5 * 1.0e6, 0.0, 0.0);
+        assert!((centrifugal(turn, DVec3::new(1.0e6, 0.0, 0.0)) - outward).length() < 1.0e-17);
+    }
+
+    #[test]
+    fn the_level_part_holds_the_sea_level_and_is_nought_at_the_centre_and_with_no_turn() {
+        let turn = DVec3::new(0.0, 0.0, 2.420_361e-5);
+        let sea = 6_345_330.0;
+        let gm = 3.984_775e14;
+        for lat in [0.0_f64, 0.4, 0.7, 1.2, 1.5] {
+            let at = DVec3::new(lat.cos() * 0.8, lat.cos() * 0.6, lat.sin()) * sea;
+            let a = point_mass_pull(gm, at) + centrifugal(turn, at) + level_pull(turn, sea, at);
+            assert!(
+                a.cross(at.normalize()).length() < 1.0e-12,
+                "sideways at {lat}: {a}"
+            );
+            // The field is the gradient of its potential (a central difference of 10 m).
+            let h = 10.0;
+            for axis in [DVec3::X, DVec3::Y, DVec3::Z] {
+                let grad = -(level_potential(turn, sea, at + axis * h)
+                    - level_potential(turn, sea, at - axis * h))
+                    / (2.0 * h);
+                assert!((grad - level_pull(turn, sea, at).dot(axis)).abs() < 1.0e-8);
+            }
+        }
+        assert_eq!(level_pull(turn, sea, DVec3::ZERO), DVec3::ZERO);
+        assert_eq!(level_potential(turn, sea, DVec3::ZERO), 0.0);
+        assert_eq!(level_pull(DVec3::ZERO, sea, DVec3::X * sea), DVec3::ZERO);
+        assert_eq!(level_potential(DVec3::ZERO, sea, DVec3::X * sea), 0.0);
+    }
+
+    #[test]
+    fn the_split_step_with_no_field_no_turn_and_no_drag_drifts_in_a_straight_line() {
+        let nothing = |_: DVec3, _: f64| DVec3::ZERO;
+        let facts = LoneFacts {
+            accel_at: &nothing,
+            turn: DVec3::ZERO,
+            drag_k: 0.0,
+        };
+        let (p, v) = split_step(
+            &facts,
+            DVec3::new(1.0, 2.0, 3.0),
+            DVec3::ZERO,
+            DVec3::new(10.0, 0.0, 0.0),
+            0.0,
+            0.02,
+        );
+        assert_eq!(p, DVec3::new(0.2, 0.0, 0.0));
+        assert_eq!(v, DVec3::new(10.0, 0.0, 0.0));
+        // A uniform push of 1 m/s² for one tick: the exact place and velocity.
+        let push = |_: DVec3, _: f64| DVec3::new(0.0, 1.0, 0.0);
+        let pushed = LoneFacts {
+            accel_at: &push,
+            turn: DVec3::ZERO,
+            drag_k: 0.0,
+        };
+        let (p, v) = split_step(&pushed, DVec3::ZERO, DVec3::ZERO, DVec3::ZERO, 0.0, 0.02);
+        assert!((p - DVec3::new(0.0, 0.5 * 0.02 * 0.02, 0.0)).length() < 1.0e-18);
+        assert!((v - DVec3::new(0.0, 0.02, 0.0)).length() < 1.0e-18);
     }
 }

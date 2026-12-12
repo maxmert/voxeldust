@@ -245,6 +245,7 @@ pub(crate) mod tests {
             ecc_q16: 1_130,
             year_s: 34_766_100,
             flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+            gm_m3_s2: 398_600_441_800_000,
         }
     }
 

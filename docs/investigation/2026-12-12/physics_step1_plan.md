@@ -1,0 +1,902 @@
+# THE PHYSICS, STEP 1 — the slices and each gate's tolerance
+
+Status: ACCEPTED by the owner, 2026-12-12 (ruling PH11: "Please proceed"). The owner saw this file BEFORE any gate
+of step 1 ran (ruling PH-Q14). S1.1 RUN: every gate passes (§3.17). S1.2 BUILT AND RUN: every gate passes (§3.18). S1.3 BUILT AND RUN (§3.21): one `G·M`
+bit for bit, the exact word the star system states (ruling PH15, built and run); the step at every bound owes the owner's word (§6 question 2),
+and a body past the ladder's edge stands level at its drawn radius (ruling PH12, §3.19), and so does every body with no solid
+surface (ruling PH13, §3.20). The owner wants to test the physics in the window (PH11 item 3); the first window session comes after S1.6 and shows S1.5's and S1.6's changes together (ruling PH14, §4).
+
+Step 1 puts every body of the planet realm under the one law (ruling PH6; `physics_design.md` §14). This file
+gives:
+- the order of the slices (§2);
+- each gate's known answer, its tolerance and the reason for the tolerance (§3);
+- what a player and the owner see change (§4);
+- what step 1 does not do (§5);
+- the owner's questions that come at their slices (§6).
+
+The binding inputs: the design `docs/investigation/2026-12-11/physics_design.md` (Revision 3, corrected), the
+rulings PH0–PH10 and PH-Q1–PH-Q18 in `docs/design/owner_decisions_2026-12-11_physics.md`, and the registry
+entry D-PHYS-1.
+
+The tolerances come from a model of the design's step: `step1_tolerances.c` in this folder. The model is the
+split step of the design's §5.1 in the home planet's own turning frame, with the level field of PH-Q2, the
+record's grids of PH-Q4 and Boris' turn. It runs no game code and no engine. Its output is in Appendix A.
+
+---
+
+## 1. The rule for the tolerances (PH-Q14)
+
+- Each tolerance is written here BEFORE its gate runs.
+- Each tolerance comes from one of three sources: the fine cell (1/1024 m), the step's order and the record's
+  grids (measured in the model), or the owner.
+- After a failed run, nobody widens a tolerance without the owner's word (B38 item 4).
+- Each gate runs at the tick (0.02 s) and at half the tick (the G-STEP rule of the design's §13).
+- Each gate that can fail has a control that the gate must refuse, where one exists. Example: G-ORBIT refuses
+  today's fold of the centrifugal term.
+
+---
+
+## 2. The slices, in order
+
+The slices with closed answers and no cluster come first. The walker and the tools' eye come last. The
+autopilot comes BEFORE the kinematic tools' eye retires (the design's §7), because every render stand and flight
+of the terrain track uses that eye.
+
+| Slice | Content | Where (today's code) | Gates |
+|---|---|---|---|
+| S1.1 | THE RECORD, THE STEP AND THE LEVEL FIELD'S ARITHMETIC. The body's record (PH-Q4): the place as `LatticePos` (an integer cell and a micrometre offset), the velocity on a nanometre-per-second grid, the attitude and the spin on the told row's grids, half to even. The split step (§5.1): half kick, half Boris turn, half exact drag, drift, and back. The level field's pure part (PH-Q2: `level_pull`, `level_potential`). Pure functions, no shard. RUN 2026-12-12: EVERY GATE PASSES (§3.17); nothing in the game calls them yet. | `crates/core/src/law.rs` (new functions beside `step_with_contact`; their units in its tests); the gates in `crates/core/tests/physics_step1_gates.rs` | In the suite: the units (G-ROUND part 1, G-LEVEL's two checks, the record's carry), G-FALL, G-CORIOLIS, G-DRAG. Release readings (`just physics-step1-readings`): G-STEP, G-ORBIT, G-ROUND part 2 |
+| S1.2 | THE LEVEL FIELD IN THE GAME (PH-Q2). The composition root builds each realm's field from the told turn and the realm's own level: the point mass and `V₂` on the sea's sphere. The fold leaves `law.rs` (`turning_terms` keeps the whole centrifugal term). BUILT AND RUN 2026-12-12: every gate passes (§3.18). | `crates/core/src/law.rs:63`; the composition root `crates/bins/src/lib.rs:1201` (`with_own_body`) | G-LEVEL and G-FALL on the realm's own field; a body with no level surface (a turning station) gets no `V₂` |
+| S1.3 | ONE `G·M` (PH-Q5; PH15). The star system's field for a body and the body's realm read the one `G·M` word that the star system states in the body's charter (`gm_m3_s2`; before PH15: the two charter words, the gravity word and the stated radius). The moons' tide at the home realm's bound is computed here (G-SEAM's owed number). BUILT AND RUN 2026-12-12 (§3.21): G-ONE-GM bit for bit on all 23 bodies; the bound on the change failed for 20 of them on the floored word, so the owner ruled PH15 (the exact `G·M` word, told once) — BUILT AND RUN, every bound of §3.8 passes. G-SEAM's step at every body's bound is 5.5 % to 43 % of the body's own pull (§6 question 2). | `crates/physics/src/worldgen/charter.rs:139` (`field_masses_of`), `:169` | G-ONE-GM; `home_body_pin` and `celestial_ephemeris_pin` unchanged; the change of each star-system flight test MEASURED and reported |
+| S1.4 | THE PARENT'S STEP ON THE RECORD. First the fence: the source scan of the crossing and containment modules with a planted control (§6.2); it fails today, so the slice first cuts the integrator's names from `exterior.rs:26`, `containment.rs:209`, `aoi.rs:284`. Then the integrator of driven children moves from semi-implicit Euler to the split step on the record. Each body takes the one step length (§5.4). | `crates/sim/src/stub/drive.rs:213` (`advance_driven_at`), `placement.rs:73`, `transient.rs:212`, `:241` | the fence and its control; G-IDENTICAL; G-HOVER (open loop); every `vd-sim` test of a driven hull, each changed number derived again from a known answer |
+| S1.5 | REST BY LAW (PH-Q3, PH-Q11). PARKED is deleted as a state of a body (`stand.rs:84`). Rest is derived: a support, Coulomb's hold on the radial floor, and slow for 1 s under 0.977 mm/s. A body at rest is not stepped and no pass visits it. A push, a contact or a change of its support wakes it. | `crates/sim/src/stub/stand.rs`, `drive.rs` | G-REST, G-SCALE |
+| S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
+| S1.7 | THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
+| S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+
+Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
+the owner. No slice merges into `perf` without the owner's word (PH7).
+
+---
+
+## 3. The gates: known answers and tolerances
+
+All examples use the home planet's numbers (the pinned charter): `G·M` = 3.984775 × 10¹⁴ m³/s² (`g·R²` with the
+stated radius); the sea's sphere `r₀` = 6 345 330 m; the turn rate `Ω` = 2.420361 × 10⁻⁵ rad/s; `J₂` =
+−1.2520 × 10⁻⁴ (PH-Q2's level field).
+
+### 3.1 G-FALL (S1.1, S1.2, S1.5, S1.8)
+
+- **The fixture.** A body at rest in the realm's own frame, 100 m over the sea's sphere, falls to the sphere.
+  The equator and 45° north.
+- **The known answer (CHANGED from the design's §13).** The fall under a pull that grows as the body falls:
+  `t = arcosh(1/(1 − γ·h/g₀)) / √γ`, with `g₀` the effective pull at the place on the sea's sphere (from
+  `G·M`, `r₀` and `Ω`) and `γ = 2·G·M/r₀³`.
+  - The equator: `g₀` = 9.89124 m/s², `t` = 4.496715 s. 45°: `g₀` = 9.89588 m/s², `t` = 4.495660 s.
+  - The reason for the change: the design's form `√(2h/g₀)` ignores the pull's growth over the 100 m. Its own
+    error is 59 µs (MEASURED in the model against a reference at 0.1 ms). The new form's own error is under
+    0.03 µs.
+- **The reading.** The landing time inside the last tick is read on the cubic through both ends' places and
+  velocities (Hermite). That cubic is exact under a uniform pull. A straight line between the two ends errs by
+  up to `g·dt²/(8·v)` = 11 µs.
+- **The tolerance: 1 µs**, at the tick and at half the tick. The model gives at most 0.3 µs (the record's grids
+  included).
+- **The control.** Today's fold gives `g₀` = 9.8930 m/s² at the equator: the fall then takes 423 µs less. The
+  gate refuses it.
+
+### 3.2 G-CORIOLIS (S1.1, S1.2)
+
+- **The fixture.** G-FALL's fall. The reading: the eastward place at the landing.
+- **The known answer.** `(2/3)·Ω·cos φ·√(2h³/g₀)`: 7.2557 mm at the equator, 5.1293 mm at 45°. Its own error is
+  0.1 µm (MEASURED in the model).
+- **The tolerance: 1 % of the known answer** (73 µm at the equator, 51 µm at 45°). The reason: the record rounds
+  the place to the micrometre at each tick, and that rounding walks. Its standard deviation is
+  `0.29 µm·√(ticks)`: 4.3 µm at the tick, 6.1 µm at half the tick. 1 % is eight of those deviations at 45°.
+  The model gives at most 3.4 µm (half the tick, 45°). A wrong factor in the Coriolis term gives 50 % or more.
+- The existing test (`crates/sim/src/stub/drive.rs:1083`, 3 %, a 1 ms step) moves to the game's tick and the
+  injected turn rate.
+
+### 3.3 G-STEP (S1.1)
+
+- **The fixture.** The orbit of G-ORBIT (§3.5) for one period, 6 458.30 s: a whole number of ticks.
+- **The known answer.** The same step at 1/64 of the tick. The step is second order, so the place's error
+  falls by 4 at half the tick.
+- **The tolerance: the ratio of the two errors between 3.5 and 4.5.** The model gives 7.832 mm at the tick and
+  1.986 mm at half the tick: a ratio of 3.94 (4.00 from half to a quarter of the tick).
+- **The record's rounding is OFF for this gate.** Over one period the rounding walks about 0.2 mm, so it would
+  hide the order at half the tick. The step function and the rounding are separate functions; G-ROUND gates the
+  rounding.
+
+### 3.4 G-ROUND (S1.1)
+
+- **Part 1, the unit (exact).** An exact tie rounds to even on both grids (the micrometre place and the
+  nanometre-per-second velocity), for both signs and on both sides of zero. The told row keeps its own rule
+  (half away from zero; `intershard.rs:713`).
+- **Part 2, the long reading.** A 400 km circle from the numerics review's 12 starts, 256 turns at the tick,
+  against the same step without the rounding, under the level field. Three tolerances:
+  - **the median place over the 12 starts: at most 20 m from the unrounded path;**
+  - **the energy (the Jacobi integral): every start within 6.5 × 10⁻⁹ of its start;**
+  - **the energy's sign: from 1 to 11 of the 12 starts gain energy** (an unbiased rounding gives all 12 of one
+    sign by chance in 0.05 % of runs).
+  - The worst single start is a reading, with no tolerance: the largest of 12 random walks spreads too far.
+  - The reason for each number: the model ran 24 draws of the rounding (each start moved by a few millimetres, so
+    the orbit is the same and only the rounding's draws differ). The medians were 3.1–9.9 m, the worst energies
+    1.1–3.1 × 10⁻⁹, and 2–8 of 12 starts gained energy. The place's and the energy's tolerances are twice the
+    largest draw; the sign's range is the coin's law for 12 starts.
+  - CORRECTED 2026-12-12, before any run: the first proposal ("every start within 25 m, the energy within
+    3 × 10⁻⁹") came from ONE draw of a model that rounded the place differently from the game. Over 24 draws of the
+    game's own grid, a worst start reached 29.8 m and an energy 3.1 × 10⁻⁹, so that proposal fails by chance.
+- **The control.** Ties away from zero (the spike's rule) must fail all three. In 12 draws: medians 79.9–89.1 m,
+  worst energies 1.14–1.40 × 10⁻⁸, and 12 of 12 starts gained energy in every draw.
+- Part 2 runs as a release reading on its own `just` line, not in the debug suite (about 2 × 10⁹ steps).
+
+### 3.5 G-ORBIT (S1.1 on the pure field; S1.2 again on the realm's own field)
+
+- **The fixture.** Perigee 400 km over the sea's sphere, eccentricity 0.1, 45° of inclination, engines off,
+  86 400 s at the tick, on the record's grids, under the level field.
+- **Known answer 1: the orbit's energy holds.** In the turning frame the energy is the Jacobi integral
+  `½v² − G·M/r + V₂(r) − ½|Ω × r|²`. **The tolerance: the largest relative change over the day at most
+  2 × 10⁻⁹.** The model ran 12 draws of the rounding (the start moved by a few millimetres) at the tick and at half
+  the tick: 1.1–4.8 × 10⁻¹⁰ at the tick, 1.8–6.4 × 10⁻¹⁰ at half the tick (3.9 × 10⁻¹¹ without the rounding: the
+  rounding's walk is most of it). The tolerance is three times the largest draw.
+- **Known answer 2: the plane turns.** `−(3/2)·n·J₂·(r₀/p)²·cos i` = +0.46772° in 86 400 s. **The tolerance:
+  1 % of the rate.** The model's least-squares slope of the inertial node gives +0.46758° (−0.03 %; the same at
+  half the tick, so the step is not the cause: it is the first-order theory and the fit).
+- **Known answer 3: the perigee turns.** `(3/4)·n·J₂·(r₀/p)²·(5cos²i − 1)` = −0.49609° in 86 400 s. **The
+  tolerance: 1 % of the rate.** The model gives −0.49482° (−0.26 %; the same at half the tick; the short-period
+  terms of the argument of perigee are larger at a small eccentricity).
+- **The controls.** The pure point mass (the model: the plane and the perigee do not turn, 0.00000°) fails
+  known answers 2 and 3. Today's fold fails known answer 1: it changes a circle's energy by 8 × 10⁻⁸ in ONE
+  turn and an eccentric orbit's by 1.4 × 10⁻⁵ (the design's §4.2).
+
+### 3.6 G-LEVEL (S1.1 on the pure field; S1.2 again on the realm's own field)
+
+- On the sea's sphere the pull, the whole centrifugal term and `V₂`'s part together are radial. **The
+  tolerance: a sideways rest of at most 10⁻¹² m/s²** at any point of the sphere. The model gives 10⁻¹⁵.
+- The field is the gradient of its potential. **The tolerance: 10⁻⁸ m/s²** for a central difference of 10 m.
+  The model gives 2 × 10⁻¹⁰.
+- A body whose charter gives no level surface (a station that spins) gets no `V₂` and the whole centrifugal
+  term (the design's §4.2). A unit shows it.
+
+### 3.7 G-DRAG (S1.1)
+
+- The half drag `u ← u/(1 + k·|u|·dt/2)` is the exact solution of `du/dt = −k·|u|·u` along the velocity's line.
+  Two halves equal one whole step. **The tolerance: 10⁻¹² of the speed.**
+- The fixture from the design's §5.1: a hull meets the sea at 300 m/s with `k` = 0.25 /m. Today's explicit step
+  turns the hull round at half its speed. The split step keeps the direction and gives `300/(1 + 1.5)` =
+  120 m/s after one tick (the exact solution).
+- The air's own law waits for step 2. Step 1 keeps today's density in each realm.
+
+### 3.8 G-ONE-GM (S1.3)
+
+- For the home planet and for its moon: the planet's realm and the star system read the same `G·M`, **bit for
+  bit**.
+- The celestial placements are closed forms and do not read the field: `home_body_pin` and
+  `celestial_ephemeris_pin` stay green with no change.
+- The change of each star-system flight test is MEASURED and reported to the owner (at most 10⁻⁴ of the
+  planet's pull).
+- ★ REWRITTEN FOR PH15, BEFORE ITS RUN (2026-12-12; PH-Q14). The one number is the told word `gm_m3_s2`:
+  - For each of the 23 bodies, the realm's `G·M` (its told word) and the star system's are equal **bit for bit**.
+  - The word lies within one rounding of `G × mass`: `0 ≤ G × mass − word < 1 m³/s²` for every charter (the
+    physics unit test), and for every planet with a moon against the `μ` its moons' closed forms read (the bins test).
+  - So §3.8's bound holds by construction: the star system's pull of a body changes by less than one part in its
+    `G·M` from the `G × mass` it read before S1.3.
+  - The realm's pull at its outline radius `R`: at or above its gravity word less one rounding of the `G·M` word
+    (`1 m³/s² / R²`), and under the word plus 1 mm/s² — the gravity word's own floor.
+  - `celestial_ephemeris_pin` unchanged; `home_body_pin` changes only by the new word, recorded.
+- ★ RUN (2026-12-12, §3.21's PH15 bullet): every item above PASSES with the tolerances as written; the two planted
+  controls fail.
+
+### 3.9 G-SEAM (S1.3 computes its bound; S1.9 gates it)
+
+- **The fixture.** A hull coasts out of the home planet's realm at its bound (30 127 km) and back.
+- **The acceleration's step at the bound.** **The tolerance: the sum of the registered differences** — the
+  star's tide 1.97 × 10⁻⁶ m/s², the quadrupole's rest 7.3 × 10⁻⁶ m/s² (at a pole), the two `G·M` 0 (after
+  S1.3), and the moons' tide at the bound (computed in S1.3 from the pinned words; the owner sees the number
+  before S1.9's gate runs). Without the moons: 9.3 × 10⁻⁶ m/s².
+- **The speed's step at a crossing.** **The tolerance: the acceleration's tolerance times the gap, plus 2 nm/s**
+  (one rounding onto the velocity grid on each side). Example: a gap of 4 ticks gives 9.3 × 10⁻⁶ × 0.08 =
+  7.4 × 10⁻⁷ m/s, plus 2 × 10⁻⁹ m/s.
+- **The control.** Today's gap advance with zero acceleration: at the bound it loses `g × gap` = 0.035 m/s for
+  four ticks (the design's §11). The gate refuses it.
+- ★ MEASURED AT S1.3 (2026-12-12; the tolerance above is unchanged, PH-Q14). The reading
+  `g_seam_reading_the_step_at_every_bodys_bound` reads the step at the bound of all 23 bodied children of the home
+  system. At every bound the step is 5.5 % to 43 % of the body's own pull there. The home planet's step is
+  6.09 × 10⁻² m/s², about 6 500 times the tolerance without the moons. The rows and their causes are in §3.21; the
+  question is §6 question 2.
+- ★ REWRITTEN BY PH16 (2026-12-12, before S1.9's run; PH-Q14). Inside a realm only that realm's pull acts, and the step
+  at an edge is accepted: it is the pull that the inner realm does not count. The acceleration tolerance above retires.
+  G-SEAM checks:
+  - **The step at each edge is exactly the uncounted pull.** For every bodied child of the home system, at its bound:
+    the star system's pull, less the frame's acceleration, less the body's own pull, equals the sum of its three
+    measured parts (§3.21): the star's tide, the siblings' tides, and the frame's lack at the body's centre (the
+    siblings' pull there, which the frame's closed form does not count), within 10⁻⁹ of the step plus 10⁻¹⁴ m/s² (the
+    reading's own sum check). A step from any other cause fails. The step's size is reported, never a failure.
+  - **Place and speed at a crossing.** The speed's step at a crossing: at most the measured step at that point times
+    the gap, plus 2 nm/s (one rounding onto the velocity grid on each side); the place's step: half the measured step
+    times the gap squared, plus one rounding of the place grid on each side. Example: the home planet's edge on the
+    moon's side, a gap of 4 ticks: 6.1 × 10⁻² × 0.08 = 4.9 mm/s and 0.2 mm.
+  - **The control** stays: today's gap advance with zero acceleration fails it.
+
+### 3.10 G-IDENTICAL (S1.4, S1.6, S1.8; HR4)
+
+- **The fixture.** The same body record, the same injected field and frame, 3 000 ticks (60 s), on a planet
+  shard and on a star system shard.
+- **The tolerance: the two records are equal byte for byte.** In vacuum the step uses add, subtract, multiply,
+  divide and square root only (the design's §5.1, Boris' form), so the same inputs give the same bits.
+
+### 3.11 G-HOVER (S1.4 open loop; S1.7 closed loop)
+
+- **Open loop.** A suit pushes the reverse of the effective pull at its place, on the drive grid (10⁻⁶ m/s²),
+  100 m over the sea at 45°. **The tolerance: 1.7 mm of movement in 60 s.** The reason: the drive grid leaves
+  at most `(√3/2)·10⁻⁶ m/s²`, which moves the body `½·a·t²` = 1.56 mm in 60 s; the record's rounding adds
+  about 0.02 mm; the pull's growth under a lower body grows a move by a factor 1.005 in 60 s. The model gives
+  0.6 µm (its push happened to sit near the grid).
+- **Closed loop (the autopilot).** The tolerance comes with S1.7's question (§6, question 2).
+
+### 3.12 G-REST (S1.5, S1.8)
+
+1. A hull parked 200 m over the ground with no push falls. Its landing time follows G-FALL's known answer over
+   the ground's radius at that place: **1 µs**.
+2. A body at rest on the radial floor moves **0 µm** in 10 000 ticks, and the count of its visits is **0**.
+3. A push wakes it at the tick of the push (**the same tick**).
+4. The rest test's two numbers (PH-Q11): 1 s and `(1/1024 m)/1 s` = 976 562.5 nm/s. On the velocity grid a body
+   at 976 562 nm/s for 50 ticks rests; a body at 976 563 nm/s does not (**exact**).
+5. A body whose support goes away (the tile under it changes to a lower ground, or the body under it wakes) is
+   no longer at rest at that tick (**the same tick**).
+
+### 3.13 G-SCALE (S1.5)
+
+- **The structural part (exact).** A body at rest is not stepped: a counter of the bodies stepped in a tick
+  equals the count of the bodies NOT at rest. With 600 and 2 400 hulls at rest it reads 0.
+- **The timing part (a reading for the owner).** First five runs of 1 000 ticks with no hull: the noise is the
+  spread of their medians, stated before the loaded runs. Then 600 and 2 400 hulls at rest: their medians within
+  that noise. Then 600 hulls in orbit: reported, with its growth (the registered debt of the design's §16).
+
+### 3.14 G-LEGS and G-SUIT (S1.6)
+
+- **G-LEGS.** A walker on the radial floor at a full stick: the speed rises at the rated 3 m/s² and reaches
+  1.4 m/s at tick 24 (`⌈(1.4/3)/0.02⌉`); then it holds. **The tolerance: the ramp ends within one tick of 24,
+  and the speed holds within 1 mm/s of the stick's target** (the drive grid and the tick give 2 × 10⁻⁸ m/s; the
+  Coriolis turn of 2.9 × 10⁻³ rad a minute changes the direction, and the legs correct it). With the run
+  rating: 6 m/s at tick 100.
+- A walker in the air: the legs give **zero** push (exact).
+- The legs' push never passes `μ·N` (exact; `law.rs:180`).
+- **G-SUIT.** The login suit: 15 m/s at tick 15 at 50 m/s², 500 m/s at tick 500 with the boost. The same
+  tolerances.
+
+### 3.15 G-STAND (S1.7)
+
+- The tools' eye reaches each render stand and holds it while the capture runs. The tolerance comes with
+  question 2 (§6).
+- The render stands' frozen pictures (B71): each pair beside its frozen picture; a picture that changes goes to
+  the owner, and nothing is frozen again without the owner's word.
+
+### 3.16 The fence (S1.4)
+
+- The crossing and containment modules may not name the law's module, the integrator's state or the seam's
+  trait (the design's §6.2). **Pass or fail.** A planted name in a copy of a scanned module must fail the scan
+  (the observed-failing control, as `tests/tests/crate_isolation.rs:177–203`).
+
+### 3.17 S1.1's run (2026-12-12)
+
+The owner's word: "Please proceed". No tolerance changed after this file was written. Every control failed as
+required.
+
+- **In the suite** (`cargo test -p vd-core`, debug): 401 unit tests pass (396 before S1.1, 5 new). The three fast
+  gates pass: G-FALL and G-CORIOLIS (0° and 45°; the tick and half the tick; unrounded and on the record), the
+  G-FALL control (the point mass alone and today's fold both miss by more than 1 µs), G-DRAG (the explicit
+  control turns the hull round at 150 m/s).
+- **The release readings** (`just physics-step1-readings`, 30 s on 12 threads):
+
+| Gate | Tolerance | Reading | The model (Appendix A) |
+|---|---|---|---|
+| G-ORBIT energy, the tick | ≤ 2e-9 | 4.05e-10 | 1.1–4.8e-10 |
+| G-ORBIT energy, half the tick | ≤ 2e-9 | 2.36e-10 | 1.8–6.4e-10 |
+| G-ORBIT node in 86 400 s | ±1 % of +0.46772° | +0.46758° (−0.03 %) | +0.46758° |
+| G-ORBIT perigee in 86 400 s | ±1 % of −0.49609° | −0.49482° (−0.26 %) | −0.49482° |
+| G-ORBIT control, the point mass | must fail | node 0, perigee 0 | node 0, perigee 0 |
+| G-ORBIT control, today's fold | must fail | energy 2.58e-4 | — |
+| G-STEP ratio | 3.5–4.5 | 3.944 (7.832 mm, 1.986 mm) | 3.944 (7.832 mm, 1.986 mm) |
+| G-ROUND median place | ≤ 20 m | 8.43 m | 3.1–9.9 m |
+| G-ROUND energy's worst | ≤ 6.5e-9 | 2.75e-9 | 1.1–3.1e-9 |
+| G-ROUND starts that gained energy | 1 to 11 of 12 | 5 | 2–8 |
+| G-ROUND control, ties away from zero | must fail all three | 88.71 m, 1.32e-8, 12 of 12 | 79.9–89.1 m, 1.14–1.40e-8, 12 |
+
+- **A reading only, not a gate:** G-ROUND's worst single start is 22.74 m (start 9). The model's 24 draws gave
+  worst starts up to 29.8 m. That is why §3.4 gates the median and not the worst start.
+- **What this proves.** The game's own `law::split_step` and `law::MotionRecord` give the model's numbers. G-STEP
+  runs unrounded and equals the model to the last printed digit. The node and the perigee run on the record's
+  grids: their rounding draws exist but do not show in the printed digits, so they also equal the model. The
+  energy and G-ROUND carry visible draws, and they fall inside the model's spread. Example: a hull in a 400 km orbit over the home planet, stepped by the game's
+  code and written to the record each tick for 86 400 s, keeps its energy to 4 parts in 10¹⁰, and its plane turns
+  +0.468°, the other way from Earth's, as the closed form says.
+- **What it does not prove.** Nothing in the game calls these functions yet. A hull in the window moves as before
+  until S1.4.
+- **NOT RUN: HR5's coverage of the new lines in `law.rs`.** The units were written to reach every branch, but no
+  coverage run measured them. A `vd-core` coverage run needs the owner's word (B74); it is owed before step 1
+  closes.
+
+### 3.18 S1.2's run (2026-12-12)
+
+What was built:
+- `law::turning_terms` keeps the whole centrifugal term (the fold is gone).
+- `drive::RealmLevel` holds the realm's level: the sea level that the realm states, or the ladder's datum where it
+  states no sea. `None` for a realm with no level surface (a hull, a station, a star system).
+- `drive::Ambient::pull_at` gives the realm's field plus the level part (`law::level_pull`) of its told turn. The
+  integrator (`advance_driven_at`) reads its pull there.
+- The composition root states the level: `body_start::level_of` and `state_level` at the body's start, and again
+  in the shard the tick a first solve lands.
+
+The gates (`crates/bins/tests/one_law_field.rs`), on the home planet's realm as its composition root builds it.
+The known answers come from the pinned words alone, never from `law::level_pull`:
+
+| Gate | Tolerance | Reading |
+|---|---|---|
+| G-LEVEL: the sideways rest on the realm's own level sphere (6 345 330.037 m) | ≤ 1e-12 m/s² | 3.8e-15 m/s² |
+| G-LEVEL: the pull against the pinned potential's gradient (10 m difference) | ≤ 1e-8 m/s² | 7.5e-10 m/s² |
+| G-LEVEL: a realm with no level (a turning station) | the field alone; its floor leans | yes |
+| G-FALL, 0° and 45°, the tick and half the tick | 1 µs | at most 0.17 µs |
+| G-CORIOLIS, the same four falls | 1 % | at most 0.06 % |
+| G-FALL control: the realm without its level part | must fail | −422.3 µs |
+| G-ORBIT energy, the tick / half the tick (release reading) | ≤ 2e-9 | 4.54e-10 / 1.99e-10 |
+| G-ORBIT node / perigee in 86 400 s | ±1 % of +0.46772° / −0.49609° | +0.46758° / −0.49482° |
+| G-ORBIT control: the realm without its level part | must fail | node 0, perigee 0 |
+
+- **A slip in the test code, corrected before the gates ran to the end.** The test's datum literal was rounded
+  (6 341 670 m). The realm's datum is the ladder's radius, 6 341 670.037 m (pinned in `vd_core::grid::shell`). The
+  test's own check of the level stopped the first run. The literal now holds the pinned value. No tolerance
+  changed.
+- **The wire to the integrator** (`vd-sim`, `stub::tests::stand`): one run of the placement writer with the realm's
+  field, its told turn and its level. A hull at rest on the level sphere at 45° keeps no sideways velocity after a
+  tick; with no level it gains `Ω²r/2 · dt`. The observed-failing control: with the writer's `level_m` planted as
+  `None`, the test fails (9.4e-5 m/s sideways).
+- **The tests that could move, all green:** `vd-core` 401; `vd-sim` 698 (696 before; new: `pull_at`'s branches and
+  the wire test); `vd-node` 211 + 5; `own_motion_fence` 2; `home_body_pin` 4; the 18 `vd-tests` scenario files
+  (`frame_conversion_e2e` left out: two registered reds and two slow tests, as in §7); the whole workspace compiles
+  with its tests. No existing test needed a change of its number: the drive's Coriolis test stands at the equator,
+  where the fold and the whole term agree.
+- **NOT RUN:** the `vd-bins` library tests (stopped by me: their debug moon solves do not touch S1.2), the cluster
+  and flight tests, and HR5's coverage of the new lines.
+- **RULED (PH12): a body too large for the ladder stands level at its drawn radius.** The ladder ends at a radius
+  of about 42 700 km (`N_MAX` = 2²⁶ cells a face edge). A giant over that (a Jupiter-size or a Saturn-size body)
+  gets its field and its told turn, but no body definition. Before PH12 it got no level: the fold hid the sideways
+  part before S1.2, and after S1.2 a hull at 45° in such a realm felt the whole centrifugal term's sideways part,
+  `Ω²R/2` (about 1.1 m/s² for a giant of Jupiter's size and day). Now `body_start::realm_level` gives the realm
+  its own outline radius (`look_r`) as its level. See §3.19.
+
+### 3.19 PH12's gate: G-LEVEL on a giant (written 2026-12-12, before the run)
+
+- **The realm.** The first body of the home system whose drawn radius the ladder refuses, read from THE world
+  (SL5): its region's outline radius, its told charter (gravity word, day), no body definition. If the home
+  system holds no such body, the test fails and says so; no other world is made for it.
+- **The path.** The level comes from `body_start::state_level` on a world that holds the realm's level resource,
+  with the body that `BodyDefinition::from_seed` gives (`None`) and the outline radius, as `start_body` calls it.
+- **The known answers, from the words alone** (`R` the outline radius, `Ω = 2π/day`, `s` and `c` the sine and
+  the cosine of the latitude, `r` the distance from the centre):
+  - the level is `R` exactly;
+  - on the sphere of radius `R` the pull plus the whole centrifugal term has no sideways part;
+  - at a height `h` over it the sideways part points to the equator and is `Ω²·s·c·(r − R⁵/r⁴)` (≈ `5h·Ω²·s·c`):
+    the plumb line bends with height, as over a real giant;
+  - the control (no level, as before PH12): the sideways part on the sphere is `Ω²·R·s·c`.
+- **The tolerances.**
+  - On the sphere, at every 5° of latitude and 30° of longitude: the sideways part ≤ 10⁻¹² m/s² (as G-LEVEL).
+  - At 1 000 km over the sphere at 45°: within 10⁻⁹ of the closed form, relative.
+  - The control at 45°: within 10⁻⁹ of `Ω²R/2`, relative.
+- **THE RUN (2026-12-12): EVERY TOLERANCE HOLDS, none changed.** The test
+  `g_level_a_giant_past_the_ladders_edge_stands_level_at_its_drawn_radius` (`crates/bins/tests/one_law_field.rs`).
+
+  | Reading | Tolerance | Result |
+  |---|---|---|
+  | The level | the drawn radius exactly | 44 545 347.08 m, equal |
+  | The sideways rest on the drawn sphere | ≤ 10⁻¹² m/s² | 1.87 × 10⁻¹⁷ m/s² |
+  | 1 000 km up at 45° against the closed form | 10⁻⁹ relative | 7.483606 × 10⁻⁴ m/s², equal |
+  | The control (no level) at 45° against `Ω²R/2` | 10⁻⁹ relative | 6.966467 × 10⁻³ m/s², equal |
+
+  - **The body.** The home system holds ONE body past the ladder's edge: `planet-6f7df12934403809`, the drawn radius
+    44 545 km, the day 355 271 s, the gravity word 49 mm/s², the density word 4 kg/m³. Its small numbers come from
+    its small `Ω` and its weak pull, not from the law.
+  - **The path.** The test starts the giant as the shard does (`body_start::start_body` on a world that holds the
+    realm's field, level and configuration; a giant reads no store) and reads the realm's own field and level from
+    that world. This is stronger than §3.19's written path (`state_level` alone); the tolerances are unchanged.
+  - **The planted defects.** With `realm_level` made to ignore the radius, the test fails (`None` against the radius).
+    With `None` planted in place of `look_r` at `start_body`'s call, the test fails the same way. Both restored.
+  - **The other envelope bodies (a reading, not a gate).** The home system holds three more bodies with no solid
+    surface, under the ladder's edge, so with a body definition. Their level is the ladder's datum, 0.2–0.4 % off the
+    drawn radius. On the drawn sphere at 45° the sideways part is 3.7 × 10⁻³ m/s² (`planet-57b37d222be8beb8`, drawn
+    17 081 km, datum 17 022 km), −7.3 × 10⁻⁴ m/s² (`planet-f61ccab01290a9c3`, drawn 37 922 km, datum 38 050 km) and
+    3.2 × 10⁻⁴ m/s² (`planet-c4a1b8e340311a97`). REGISTERED in D-PHYS-1; PH12 does not reach them. ★ RULED BY PH13 the same day (§3.20): they now stand
+    level at their drawn radius.
+  - **The other tests of the file** still pass (5, and G-ORBIT ignored as a release reading); the workspace compiles
+    with its tests; clippy `-D warnings` on `vd-bins` (lib, tests, bins) is clean.
+  - **FOUND: the body is not physical** (density 4 kg/m³, about a quarter of the Earth's mass in 7 Earth radii; a
+    second one, `planet-f61ccab01290a9c3`, at 19 kg/m³).
+    The taxonomy keeps an envelope on a small cold body. REGISTERED as D-TAXON-1 (a world change; the owner's word on
+    when). PH12 does not depend on it: the rule states the level of any body past the ladder's edge.
+
+- **REGISTERED (D-PHYS-1): the level moves once at a first solve.** While a body's first solve runs, the realm
+  states no sea, so its level is the datum. When the solve lands, the level moves up by the sea's height (3 660 m on
+  the home planet). The level part then changes by at most 1.1 × 10⁻⁵ m/s², once. A realm whose store holds its
+  world states the right level from its first tick.
+- **What a player sees.** Nothing. Example: a hull at rest on the home planet's sea weighs 0.019 % less at the
+  equator and 0.038 % more at the poles than before; nothing slides on the sea.
+
+---
+
+### 3.20 PH13's gate: every body with no solid surface stands level at its drawn radius (written 2026-12-12, before the run)
+
+- **The rule (ruling PH13).** A body whose told charter states no solid surface stands level at its own outline radius,
+  with or without a body definition. A body with a solid surface keeps PH-Q2's level: its datum plus its stated sea.
+- **The realms.** Every body of the home system, read from THE world (SL5): the four with no solid surface (one past
+  the ladder's edge, three under it) and every body with a solid surface.
+- **The path.** Each body with no solid surface starts as the shard starts it (`body_start::start_body`; such a body
+  reads no store). A body with a solid surface needs its first solve to start, so its level is read from
+  `body_start::realm_level` with its own body definition and its told charter.
+- **The known answers, from the words alone** (as §3.19):
+  - a body with no solid surface: the level is its outline radius `R` exactly, and on the sphere of radius `R` the
+    pull plus the whole centrifugal term has no sideways part;
+  - a body with a solid surface: the level is its datum (its body's ladder radius) plus its stated sea, as before;
+  - the control (PH12's rule, the datum, on a body with no solid surface under the edge): on its drawn sphere at 45°
+    the sideways part is `Ω²·s·c·(R − r₀⁵/R⁴)`, `r₀` the datum.
+- **The tolerances.**
+  - The level of a body with no solid surface: equal to `R`.
+  - Its sideways part on the drawn sphere, at every 5° of latitude and 30° of longitude: ≤ 10⁻¹² m/s².
+  - The level of a body with a solid surface: equal to PH-Q2's level (`level_of`).
+  - The control at 45°: within 10⁻⁹ of the closed form, relative.
+- **THE RUN (2026-12-12). EVERY TOLERANCE HOLDS.** The test:
+  `g_level_every_body_with_no_solid_surface_stands_level_at_its_drawn_radius` (`crates/bins/tests/one_law_field.rs`).
+
+  | Body | Drawn radius `R` | Datum | Level | Most sideways on the drawn sphere | The control at 45° (the datum's lean) |
+  |---|---|---|---|---|---|
+  | `planet-6f7df12934403809` | 44 545 347 m | none (past the edge) | `R` | 1.9 × 10⁻¹⁷ m/s² | none (no datum) |
+  | `planet-f61ccab01290a9c3` | 37 921 657 m | 38 050 020 m | `R` | 5.7 × 10⁻¹⁷ m/s² | 7.34 × 10⁻⁴ m/s² |
+  | `planet-57b37d222be8beb8` | 17 081 088 m | 17 022 377 m | `R` | 8.9 × 10⁻¹⁶ m/s² | 3.70 × 10⁻³ m/s² |
+  | `planet-c4a1b8e340311a97` | 28 109 645 m | 28 036 857 m | `R` | 2.9 × 10⁻¹⁴ m/s² | 3.18 × 10⁻⁴ m/s² |
+
+  - The control column is the size of the lean that PH12's rule (the datum) gave; each equals its closed form within
+    10⁻⁹. The new rule removes it.
+  - The 19 bodies with a solid surface keep PH-Q2's level (`level_of`: the datum plus the stated sea).
+  - The path: the four bodies start through `start_body`, as the shard starts them; the bodies with a solid surface
+    through `realm_level` with their own body definition (their start needs a first solve).
+  - Two defects planted, each FAILS the test: the rule that ignores the charter's word (`solid || true`: "planet-
+    f61ccab01290a9c3: the level is the drawn radius", 38 050 020.2 against 37 921 656.8), and `true` in place of the
+    charter's word at `start_body`'s call. Both restored; the test passes again.
+  - No tolerance changed. The file's other tests pass (6 in all, G-ORBIT ignored as a release reading); clippy
+    `-D warnings` on `vd-bins` and `vd-sim` (lib, tests, bins) is clean; the workspace compiles with its tests.
+  - The second call site (the shard's artifact-landed block, `shard.rs`) reads the charter's word as
+    `own_charter.is_some_and(solid_surface)`; an absent charter would read "no solid surface". It cannot be absent
+    there: the shard sets its body and its boot only in the block that first sets its charter (`shard.rs:686–706`), and
+    the artifact-landed block needs the boot. This site has NO planted control (no test runs the shard's main loop).
+  - What a player sees: nothing today (no gate or flight test visits a gas planet's cloud tops). Example: a hull
+    parked on the cloud tops of `planet-57b37d222be8beb8` at 45° got a sideways push toward the equator of 3.7 mm/s²;
+    now it feels no sideways push (what holds it up there is step 2's, the air).
+
+### 3.21 S1.3's run (2026-12-12)
+
+- **The change.** One function, `vd_core::law::gm_of_words` (`g·R²` from the gravity word and the outline radius). The
+  planet's realm reads it (`vd_bins::with_own_body`), and the star system's field reads it for every bodied child
+  (`charter.rs`, `child_gm`: the told charter's gravity word at the child's own outline radius). A child with no charter
+  or no drawn shell keeps `G × mass` (no realm reads a pull of its own; the world makes neither shape; a hand forest
+  covers both arms).
+- **G-ONE-GM PASSES, for every bodied child, not only the home planet and its moon.** The test:
+  `g_one_gm_every_child_and_the_star_system_read_one_gm` (`crates/bins/tests/one_law_field.rs`). For each of the 23
+  bodies, the radius from the child's OWN forest (its shard's `own_look_r`), the word from the charter that the star
+  system states: the two `G·M` are equal bit for bit, and the pull at 4.73 radii is the same vector on both sides. The
+  count of bodies is 23, as before.
+- **The control FAILS, as required.** `G × mass` planted back in `child_gm`: "Planet(17313999383825979787): the realm's
+  G·M 3.3733023188780744e16 against the star system's 3.3733500463171924e16". Restored; the test passes again.
+- **The pins are unchanged.** `home_body_pin` (4 tests) and `celestial_ephemeris_pin` (1 test) pass with no change; the
+  field tests pass (7, G-ORBIT ignored as a release reading).
+- **FOUND: the bound of §3.8 ("at most 10⁻⁴ of the planet's pull") FAILS for 20 of the 23 bodies.** The change is the
+  gravity word's floor to whole mm/s², up to one part in the word. MEASURED before the edit (`G × mass` against the
+  words):
+
+  | Body (gravity word) | The change of its pull in the star system |
+  |---|---|
+  | the home planet (9 818) | −8.8 × 10⁻⁵ |
+  | the four solid planets with words 5 663 to 52 258 | −1.4 × 10⁻⁵ to −4.0 × 10⁻⁵ |
+  | the gas planets: 50 837 / 2 154 / 210 / 49 | −1.4 × 10⁻⁵ / −2.3 × 10⁻⁴ / −4.5 × 10⁻³ / −2.0 × 10⁻² |
+  | a solid planet (2 757) | −2.8 × 10⁻⁴ |
+  | the 14 moons (words 110 to 726) | −2.7 × 10⁻⁵ to −4.2 × 10⁻³ |
+
+  The ruling's question (PH-Q5) stated "up to 0.01 %"; that holds for the home planet only. No tolerance is widened: the
+  owner's word is owed (PH-Q14; §6 question 1).
+- **THE TRADE, BOTH SIDES.**
+  - What S1.3 removed: at each body's bound, a step of the same fraction of the body's pull (1.4 × 10⁻⁵ to 2.0 × 10⁻²
+    of it). Example: before S1.3, a hull that left the home planet's realm felt the planet 8.8 × 10⁻⁵ stronger outside.
+  - What S1.3 moved to another place: each moon's closed-form orbit reads `μ = G × its planet's mass` (`generate.rs`,
+    `central_mass`), and the star system's field now reads the planet's floored word. So a moon's frame and a hull near
+    the moon feel their planet differently. The reading below measures it directly, as "the frame's lack" at each
+    moon's bound: 3.3 × 10⁻⁵ m/s² at the home planet's moon, 3.3 × 10⁻⁴ m/s² at the moon of the word-210 gas planet
+    (the floor's part of the planet's pull at the moon's centre).
+  - Example: a hull on the home moon's orbit, on the far side of the planet from the moon, at the moon's speed. The hull
+    is in the star system's realm. It falls a little slower than the moon's closed form, and its place along the orbit
+    parts from the moon's by about 35 km each moon orbit of 15.2 hours (`4π·ε·r`, ε = 8.8 × 10⁻⁵, r = 31 200 km; an
+    estimate for a circular orbit). The worst cases are the two gas planets with the coarsest words, and each of them
+    has a moon. On the orbit of the word-210 planet's moon the hull parts by about 3 700 km each 52-hour orbit (6 % of
+    the orbit's radius). On the orbit of the word-49 planet's moon it parts by about 54 000 km each 23.6-day orbit
+    (25 % of the radius).
+- **The star system's flight tests are NOT RUN** (cluster tests; B74, the owner's word). The candidates, found by a
+  keyword search: `acceptance_flight`, `flight_table`, `two_ships`, `warp_pixels`, `rlm_demand_login`,
+  `dual_cluster_crossing_smoke`. The size of the change is the table above.
+- **THE STEP AT EVERY BOUND (G-SEAM; §6 question 2), MEASURED.** The reading:
+  `g_seam_reading_the_step_at_every_bodys_bound` (ignored; a reading, not a gate). For each of the 23 bodies: 400
+  directions on its bound plus the bound's points nearest to and farthest from every other body; 64 instants over the
+  moons' longest period (45 days) and 64 over each moon period that the body takes part in. Each row agrees with its
+  cause's closed form at the nearest approach to the third digit.
+  - A body's realm holds its own pull in a frame that moves by its closed form. The star system holds the star, every
+    planet and every moon. So the step at a bound is exactly three parts, and the reading sums them back to the whole:
+    the star's tide across the bound, the other bodies' tides across it, and what the frame lacks of the field at the
+    body's centre (a planet's frame has no wobble toward its moons; a moon's frame reads `G × mass` for its planet).
+  - The results, as the closed form at the nearest approach (m/s², and the part of the body's own pull at its bound):
+
+    | The bodies | The largest cause | The step |
+    |---|---|---|
+    | the 2 planets with no moon (words 52 258 and 12 652; bounds 2.0 million and 0.73 million km) | the star's tide | 3.5 × 10⁻³ (43 %) and 2.4 × 10⁻⁴ (19 %) |
+    | the 7 planets with moons | one moon's WHOLE pull (its tide plus the frame's lack of it) | 2.9 × 10⁻⁴ to 7.4 × 10⁻² (5.5 % to 16 %) |
+    | the 14 moons | the host planet's tide | 9.9 × 10⁻⁵ to 2.2 × 10⁻² (15 % to 38 %) |
+
+    On a moon the largest step is on the far side from its host. There the host's tide and the frame's lack (S1.3's
+    floor part) point the same way. With that part the moons' step reaches 43 % (the moon of the word-49 gas planet:
+    a far-side tide of 9.2 × 10⁻⁵ plus a lack of 4.2 × 10⁻⁵ m/s²); §6 question 1's road (b) removes that part.
+
+  - The home planet's row: its one moon, `Planet(2918819812335288845)` (`G·M` 4.11 × 10¹⁰ m³/s², its orbit 30 949 to
+    31 487 km from the planet's centre, period 54 899 s), passes 822 km outside the bound of 30 127 km. At the bound's
+    point nearest the moon, the hull misses the moon's whole pull, 6.09 × 10⁻² m/s². That is about 6 500 times §3.9's
+    tolerance without the moons (9.3 × 10⁻⁶ m/s²), and 14 % of the planet's own pull there (0.44 m/s²). The star's tide
+    there is 2.1 × 10⁻⁶ m/s².
+  - What the parts mean. One acceleration stated down for the body's centre (PH3's form for the inside of a hull) cures
+    only the frame's lack: up to 4.3 × 10⁻⁵ m/s² on a planet, the floor's part on a moon. The tides are the change of the
+    field across the realm's volume. At a planet's bound with a moon just outside it, the tide is the moon's whole pull,
+    and no short series about the planet's centre holds it.
+  - The planet's shard is told only its own place (`ToldRow`). No code tells a realm the places or the masses of its
+    siblings, so a realm cannot add any of these pulls without new data (SL6). The plan's old question 1 said that the
+    star system states the moons' places to the planet already (B137 Q2). That was wrong; §6 is corrected.
+  - In short: S1.3 removed a step of 1.4 × 10⁻⁵ to 2.0 × 10⁻² of the body's pull from a seam whose measured step is
+    5.5 × 10⁻² to 0.43 of it.
+  - This blocks nothing through S1.6. The step is S1.9's gate (the crossing). The window session after S1.6 (PH14) is
+    near the ground, where the moon's tide is about 1.8 × 10⁻⁵ m/s² (`2·GM·R/d³` at the moon's closest approach), two
+    millionths of the planet's pull.
+
+- **★ PH15 BUILT AND RUN (2026-12-12).** The owner ruled road (b) (§6 question 1), on the condition that no realm or
+  body calculates its own place.
+  - The change: `BodyCharter::gm_m3_s2`, the body's `G·M` in whole m³/s² (`G` × its mass, floored), written by the star
+    system with the charter (`charter.rs`). One function reads it, `vd_core::law::gm_of_word`. It has two readers: the
+    star system's field (`child_gm`) and the body's realm (`with_own_body`, installed by `start_body`). No placement code
+    reads it; the body's place stays the parent's `ToldRow`. The wire's minor and floor move to 47 (a field append in the
+    charter's `TAG_CHARTER` field; 49 since the track moved onto `perf` on 2026-12-13, where 47 and 48 were taken); the widest self-look bag grows 251 → 261 bytes.
+  - G-ONE-GM PASSES on all 23 bodies, bit for bit, with §3.8's rewritten tolerances:
+    - every charter's word lies within one rounding under `G × mass` (`every_told_gm_word_lies_within_one_rounding_under_g_times_mass`);
+    - every planet's word lies within one rounding under the `μ` its moons' closed forms read (14 moons);
+    - so the star system's pull of a body is back to `G × mass` within one part in its `G·M`; the bound of 10⁻⁴ passes;
+    - every realm's pull at its outline radius lies inside its gravity word's floor. The rise over the word: +8.8 × 10⁻⁵
+      on the home planet (9.818 → 9.81887 m/s²), +2.0 % on the word-49 gas planet, at most +0.42 % on a body with ground
+      (a moon, word 219).
+  - The controls FAIL, as required: the field planted back on `G × mass` ("Planet(17782101822166660494): the realm's G·M
+    6.91517072748257e14 against the star system's 6.915170727482579e14"); the word planted 2 m³/s² over `G × mass` fails
+    both the rounding test and the moons' `μ` check; the realm's call site (`start_body`) planted 10⁹ m³/s² over the
+    word fails the gas planets' level gate, which now also reads the installed pull against the word bit for bit
+    (`one_law_field.rs`, "the realm's own pull is its told G·M word"). Restored; all pass. That gate starts only the
+    bodies with no solid surface; a solid body takes the same line of `start_body`, but no test starts one (it needs a
+    store).
+  - The pins: `celestial_ephemeris_pin` unchanged; `home_body_pin` changes only by the new word, 398 512 734 331 776
+    m³/s². S1.2's gates (`one_law_field`) pass again on the new number with their written tolerances.
+  - The seam reading again: each moon's frame now lacks at most 8.7 × 10⁻⁶ m/s² (before: up to 3.3 × 10⁻⁴ m/s²; what
+    stays is its sibling moons' pull at its centre). The moons' step is now 15 % to 38 % of their own pull (the host's
+    tide alone); the other rows move in the third digit. The step at every bound is question 2, still open.
+  - Example (DERIVED from the rounding bound; no flight run measured it): a hull on the moon's orbit of the word-49 gas
+    planet drifted 54 000 km from the moon each orbit, for a difference of 2.0 × 10⁻² in the planet's `G·M`. The drift
+    scales with that difference. Now the difference is under 1 m³/s², and the lightest planet the generator makes (one
+    Mercury mass) has a `G·M` of about 2.2 × 10¹³ m³/s². So the drift is under a millimetre each orbit on every planet.
+  - The word's room: the heaviest body the generator makes is a planet at its mass cap (one Jupiter mass), about
+    1.27 × 10¹⁷ m³/s², about 145 times under the `u64`'s limit. A star has no charter.
+  - The test modules whose charter fixtures gained the word were run too: the gateway's (228), the client's `net::`
+    (57) and `chunks::`, the clouds' (17), `look::` (15), `home_body_pin` (4). Two failures were found, both older than
+    PH15:
+    - The gateway's floor test named floor 40 while HEAD's floor was 46 (red at HEAD). It now reads the floor's own
+      constant, so the floor's move to 47 (49 on `perf`) cannot leave it behind; it passes.
+    - `chunks::tests::the_sheet_stands_on_the_grounds_own_triangles_and_cuts_only_the_deep_floor` fails on the sheet's
+      slope variance (it expects the even 7 m/s trade at every point). It fails at HEAD too, at the same assert (run
+      2026-12-12 in a detached worktree of `90303d3f`), so its cause is older than step 1 (probably the sheltered
+      water's wind, B348). Not cured here.
+  - NOT RUN: the cluster tests (B74) and HR5's coverage of these lines. Two clippy findings in test files that this
+    change does not touch (`crates/client/src/waves.rs:1347`, `crates/client-render/src/try_trees.rs:3768`) and the
+    example `forest_bench` (a non-exhaustive match over the tree species) fail as before.
+
+- **★ PH16 BUILT AND RUN (2026-12-12).** A realm counts the pull of its children only. The star system's field read the
+  star as the star system's own mass at its own centre (`central_gm`, from the star system's own light); now the star is
+  its own realm's mass, a child fixed at the place the star system authors for it (`FieldMasses::children` carries each
+  child's fixed place; `FieldMasses::own_gm` holds only a star realm's own star). The star system counts nothing of its
+  own; a galaxy counts none of its star systems (a region carries its star's light, no mass).
+  - The home system's numbers do not move: the star sits at the centre (`at − 0 = at`), and the field sums the fixed
+    children first, so the star stays first in the sum. S1.2's gates, G-ONE-GM and the seam reading pass unchanged.
+  - New checks: the star system holds no mass of its own and its star is a fixed child at the centre; the star realm's
+    own pull equals the mass its star system counts, bit for bit; a fixed child pulls from its authored place (a star
+    1 AU off a hand-made realm's centre).
+  - The controls FAIL, as required: the star system's own light planted back as its mass ("a star system is no body"),
+    and a field that reads a fixed child from the realm's centre. Restored; all pass.
+  - Run: `vd-physics` `worldgen::charter` (22), `vd-bins` `one_law_field` (8, and the seam reading); the workspace
+    builds with its tests; clippy and fmt clean on `vd-physics` and `vd-bins`.
+
+## 4. What a player and the owner see change
+
+- **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
+  (+0.47° a day at 400 km and 45°). The game's integrator stays today's until S1.4, so the orbit's energy is held
+  only from S1.4. On the ground nothing visible changes (the weight at the sea changes by 0.019 % at the equator
+  and 0.038 % at the poles).
+- **S1.4.** A driven hull's path differs by millimetres from today's (a second-order step), and an orbit keeps its
+  energy.
+- **S1.5.** A hull whose berth stands in the air and that nobody drove since its realm started falls and lands
+  (PH-Q3). Today it hovers (`stand.rs:199–200`). Example: a tool writes a hull's berth 200 m over the spaceport
+  valley; after S1.5 the hull falls and then rests at no cost. A hull that a pilot drove already falls today: its
+  driven entry stays until it leaves the realm (`exterior.rs:325`).
+- **S1.6.** The walker walks at 1.4 m/s and runs at 6 m/s by its legs; it can fall off a ledge. The suit flies
+  it anywhere. The dev walk at 500 m/s retires.
+- **S1.7.** The render stands and the flights use the autopilot. A render stand's picture is the same if its
+  eye holds the stand's pose (§6, question 2).
+- **S1.9.** A walker who jumps from a hull's ramp into the planet's realm falls on with the speed that the law
+  gives. No hitch at the crossing.
+
+---
+
+## 5. What step 1 does not do
+
+- No contact between two bodies: that is the engine, step 3. Before step 3 the contact is the radial floor with
+  rock friction (REGISTERED: uphill costs nothing until step 3).
+- No new air law: step 2. Step 1 keeps each realm's density as today.
+- The upright actuator's rated torque comes from a published source at step 3 (PH-Q13). In step 1 no contact
+  makes a torque on the walker, so its upright actuator holds "up" against nothing and its rating never binds
+  (REGISTERED as a fact of step 1, not an exemption: the actuator and its "up" are the law's from S1.6).
+- No stored row of a body (`WHY_NO_POSITION` stands; correction C1).
+- No ghost collider (PH-Q16).
+
+---
+
+## 6. The owner's questions, each at its slice
+
+Each question comes to the owner alone, simply, with a recommendation, when its slice needs the answer.
+
+1. **At S1.3: the price of one `G·M`.** ★ RULED BY PH15 (2026-12-12): road (b), on the owner's condition that no
+   realm or body calculates its own place (it holds: the word is what a body IS). MEASURED (§3.21): the floored gravity word moves the star system's pull of
+   20 of the 23 bodies by more than §3.8's 10⁻⁴ (up to 2 %), and a hull on a moon's orbit parts from the moon. The
+   three roads:
+   - (a) Keep it as built. The floored word is the one number for the realm and for the star system's field. Nothing
+     more moves. The price: the measured changes are accepted, and a hull on a moon's orbit parts from the moon (35 km
+     each orbit at the home planet's moon; 6 % and 25 % of the orbit's radius each orbit at the moons of the two
+     coarsest gas planets).
+   - (b) RECOMMENDED. The star system states each child's exact `G·M` once, as one more charter word in whole m³/s²
+     (an integer, 8 bytes, in the charter that it states already; SL6). The planet's realm and the star system's field
+     read it, bit for bit; the moons' closed forms keep `G × mass` (the two differ by less than 10⁻¹⁴).
+     - The star system's side: its field returns to `G × mass` within 10⁻¹⁴, so §3.8's bound passes by construction and
+       no star-system flight test moves. A hull on a moon's orbit keeps the moon's period.
+     - The realm's side, where the change goes: each body's own pull rises by the floor's part. On the home planet's
+       surface 9.8180 → 9.8189 m/s². The worst case is the word-49 gas planet: its word says 49 mm/s², its physics
+       pulls 49.99 mm/s² (+2.0 %). On a body with ground the worst case is a moon: +0.42 %. There the terrain's laws
+       read the word and the physics reads the exact number. The bound for this side, written before any run: each
+       realm's pull at its outline radius lies at or above its gravity word and under the word plus 1 mm/s² (the floor's
+       own definition), on all 23 bodies.
+     - Why the realm cannot compute the number itself (SL6): it holds only its told words. The gravity word gives `G·M`
+       to 1 part in 9 818 on the home planet; the escape-velocity word (11 185 m/s) and the density word (5 513 kg/m³)
+       give it to about 1.8 parts in 10 000, coarser. And a planet does not compute its own physical facts from the seed
+       (B140).
+     - What does not move, CHECKED: the word is outside the solve words (their digest folds `SolveWords` only, so no
+       body solves again, B141), outside the far shares' input word, and outside the fine tiles' and the disk cache's
+       keys (the artifact's digest and the fine versions). No key folds the charter's bag. The terrain keeps the gravity
+       word.
+     - The price: the charter's bag gains one field (a new tag or a new charter word; the wire's version moves if the
+       bag's form changes), `home_body_pin`'s charters gain the word, and S1.2's gates run again on the new number with
+       their written tolerances. It amends PH-Q5's "the gravity word and the stated radius" to "the `G·M` word".
+   - (c) The moons' closed forms read the floored word. No new data. The price: the periods of the 14 moons change (by
+     up to 1 %). A moon's charter reads its own orbit about its planet (`charter_in_forest`, B137 Q2), so its year word
+     (and a locked moon's day word) changes, and each moon's world solves again (B141; CHECKED in the code, not run).
+     The moon's pin moves. PH-Q5's "the closed-form orbits do not move" breaks.
+2. **At S1.3, after question 1 (ruled, PH15): the step at every bound.** ★ RULED BY PH16 (2026-12-12): road (a) — a realm
+   counts the pull of its children only; inside a realm only its own pull acts; an occupant crosses only through the
+   parent; the step is accepted and G-SEAM is rewritten (§3.9). The star became a child in the star system's field (it
+   had been the star system's own mass at its centre). MEASURED (§3.21): 5.5 % to 43 % of the body's own pull at
+   every bound of the home system — the star's tide, a moon's whole pull, or the host planet's tide. The question: does
+   a body's realm read the other bodies' pull (new data, SL6; one generic rule for every realm, PH1), or is the step
+   registered? It comes to the owner alone, with its roads and a recommendation, after question 1. It blocks nothing
+   before S1.9. (Corrected 2026-12-12: the old text said that the star system states the moons' places to the planet
+   already, B137 Q2. It does not: a realm is told only its own place.)
+3. **At S1.7: how the tools' eye reaches a stand.** RECOMMENDED: the realm that contains the stand creates the
+   eye at the stand's pose (a spawn: a tool states the pose, which the movement ruling allows; the realm writes
+   the placement, SL1), and the suit's autopilot pushes the reverse of the effective pull from the first tick.
+   Then the eye stays within 1 mm of the stand for 80 s (G-HOVER's open loop gives 1.56 mm in 60 s; the autopilot
+   corrects the rest through the stick). The frozen pictures keep their poses. The other road: the autopilot
+   flies the eye from a start to each stand; the pose at the capture then differs by the autopilot's error, and
+   every frozen picture moves.
+4. **At S1.9: A0's measured size** (the body record and the suit record at a crossing), with SL6's four
+   answers (the design's §12).
+
+---
+
+## 7. B142's owed gates — the baseline of HEAD before step 1
+
+The owner's word: "Commit and proceed with all the required steps please" (2026-12-11). The runs record the
+state of HEAD `90303d3f` (the star system's physics, D-SPIN-1 steps 4a–5, and everything before it on `perf`).
+They are a record, not a gate expected green: the suites and coverage were deferred on `perf` several times
+(B102, B177, B273).
+
+Run 2026-12-11 and 2026-12-12 on this Mac, from this worktree at HEAD `90303d3f` with no source changed (the
+coverage from an exported copy of the same commit). No pin was recorded again, and no red of another track was
+cured. Each red below is outside step 1's code (`law.rs`, `drive.rs`, `stand.rs`, `placement.rs`, `transient.rs`).
+
+**The suites (debug).**
+
+| Set | Result |
+|---|---|
+| `vd-core`, `vd-node`, `vd-physics`, `vd-sim`, `vd-weather-shard`, `vd-wire` (their libraries and test files) | GREEN: 396, 211 + 5, 233 + 1 (9 ignored), 696 (3 ignored), 14, 109 + 7 |
+| `vd-connection-plane` | 292 of 293. RED: `gateway::tests::a_peer_below_the_protocol_floor_is_closed_with_the_floor_named` — the test states the protocol floor 40, the code states 46 (a stale number in the test, `gateway/tests.rs:269`) |
+| `vd-client` | 535 of 536. RED: `chunks::tests::the_sheet_stands_on_the_grounds_own_triangles_and_cuts_only_the_deep_floor` (`chunks.rs:5755`) — the water's slope variance reads 0.003 everywhere, not Cox–Munk's at 7 m/s (likely B348's sheltered-water law; the water track's) |
+| `vd-terrain` | 463 passed, 5 RED, 111 UNFINISHED. The reds are the retired cap-rock bench's own tests (B202, B248: `body::tests::half_the_home_planets_bed_tops_cap…` and four more `the_bench_…` tests). The 111 waited on a shared moon solve in the debug build that did not land in 88 minutes (the 2-hour bound stopped the run) |
+| the client harness and the other library crates | GREEN |
+| `vd-tests` | GREEN (`arrival_race` 6, `crate_isolation` 6, `crossing_e2e` 7, `crossing_nesting` 2, `crossing_same_node` 3, `galaxy_adopt_measure` 1, `hull_crossing_e2e` 1, `p0` 3, `p1` 6, `p2` 8, `p3_crash_matrix` 6, `p3_orch_kill` 5, `p3_transient` 13, `realm_lifecycle` 12, `ship_flight` 1, `three_shard` 1 + 1, `voxel_pins` 1), except `frame_conversion_e2e`: 2 REGISTERED reds (`no_level_of_the_chain_can_place_itself…`, `the_picture_does_not_compound_staleness…`; DEFERRED's pre-existing reds), 1 passed, 2 slow tests stopped after 44 minutes (they build the whole 3.5-million-body world in debug) |
+| `vd-bins`, each test file alone with a 20-minute bound | GREEN: `home_body_pin` 4, `one_law_field` 2, `own_motion_fence` 2, `one_containment_answer` 7, `boot_counter_crashloop` 1, `boot_mesh_and_replay` 1, `probe_endpoints` 4, `process_parity` 1, `rlm_proc_spawn_smoke` 1, `sigterm_drain` 1. RED: `flight_table` 2 (REGISTERED: they measure the deleted governor). No test in this build: `gpu_no_drift`, `gpu_self_check_refused`, `orchestrator_crash`, `outbox_sigkill_restart`, `rlm_kill9_spawn`, `render_scale`. Stopped: the `vd-bins` library's own tests (a moon solve in the debug build) |
+
+**The coverage (HR5).** The subset `vd-core`, `vd-physics`, `vd-weather-shard`, `vd-devproto`, `vd-wire`,
+`vd-sim`, `vd-node`, `vd-connection-plane`, `vd-harness` (the terrain, recipe, seed and client crates wait for the
+base freeze: B102, B177). Two parts, 13 and 5 minutes. Every test passed except the gateway's floor test above.
+**The gate FAILS: at most 309 real misses (203 lines, 106 branch sides) in 23 files.** ("At most": the full recipe
+also merges the client and terrain crates' runs, which may reach some of these lines.) `git blame` at `90303d3f`
+names the commit that wrote each missed line:
+
+| Commit | Misses | What it built |
+|---|---|---|
+| `1c436e17` (2026-10-28, B136–B152) | 90 | 45 in the weather's own files (the weather shard's `list.rs` 26, `season.rs` 9, `laws.rs` 3; the sim's `weather.rs` 4; the gateway's `weather.rs` 3) and 45 in the star system's and shared files (`placement.rs` 22, `charter.rs` 7, `mem.rs` 3, `almanac.rs` 2, `body.rs` 2, `told.rs` 2, `channels.rs` 2, `stand.rs` 2, `frame.rs` 1, `window.rs` 1, `artifact.rs` 1) |
+| `e7a5298e` (2026-10-19, lakes and rivers) | 57 | the gateway's artifact relay 51, `fine_ship.rs` 6 |
+| `74c51aa8` (2026-10-12, the fine ground's delivery) | 49 | the gateway's artifact relay 48, `client.rs` 1 |
+| `d90adb25` (2026-11-20, the world move's S1–S4a) | 41 | `built_store.rs` 31, the artifact relay 8, `artifact_ship.rs` 2 |
+| `48e2a7c1` (2026-10-18, the sea) | 29 | the artifact relay |
+| 9 more commits | 43 | 2–11 each (the Bevy 0.20 move's `node/src/app.rs` 9 among them) |
+
+So the star system's steps 4a–5, which B142 names, owe at most 45 real misses (the second group; the almanac and
+the channels there may be the weather's too); the weather's own files owe 45; the other 219 belong to the terrain
+and water delivery and older work.
+
+Example: the gateway's artifact relay holds 160 misses. In these nine crates' tests, no test reaches two arms of its
+cache: the arm that holds a sea-wind part (B109, lines 435–487) and the arm that holds a fine record's part (B87,
+lines 543–585). The lakes' list's send (lines 1222–1262) is a third.
+
+**Not run, and still owed:** the release pin of the whole home-planet solve (`just artifact-pin`), the cluster and
+render gates (`look-pixels`, `acceptance-flight`, `render-crossing-smoke`, `rlm-demand-login`, `warp-pixels`,
+`terrain-pictures`) and the owner's window look. This worktree's slot holds no realm store, so a cluster here starts
+a home-planet first solve.
+
+**For step 1.** Step 1 changes `law.rs` (no miss), `drive.rs` (no miss), `stand.rs` (3 lines, 2 branch sides),
+`placement.rs` (22 lines, 2 branch sides) and `transient.rs` (no miss). A slice that changes a file closes that
+file's misses in the same change.
+
+---
+
+## Appendix A. The model's output
+
+Built and run with `cc -O2 -o step1_tolerances step1_tolerances.c -lm && ./step1_tolerances` (2026-12-12, this
+Mac, single thread). The record's grids are the game's own: the place as an integer cell of 2⁻¹⁰ m and a micrometre
+offset inside it, each number multiplied onto its grid, rounded and divided back (`law::MotionRecord::write`).
+CORRECTED 2026-12-12: the first run rounded the place in whole metres from the realm's centre onto a micrometre
+grid; the game rounds the offset inside the cell. The two differ only in the rounding's draws; G-ROUND's tolerance
+moved with it (§3.4).
+
+```
+G*M 3.984775e+14, Om 2.420361e-05, sea 6345330 m, J2 -1.2520e-04
+field check: sideways on the sea's sphere 9.93e-16 m/s2; gradient against the field 1.99e-10 m/s2
+
+== G-FALL and G-CORIOLIS, 100 m onto the sea's sphere
+lat  0: g_eff 9.89124; closed form t 4.496656 s, east 7.2557 mm; reference (RK4, 0.1 ms) t 4.496715 s, east 7.2558 mm
+        the closed form's own error: 59.1 us, 0.0001 mm (0.001 %)
+        with the pull's gradient (gamma = 2GM/r0^3 = 3.1194e-06 /s2): t 4.496715 s; its own error -0.00 us
+        split step dt 0.02 unrounded            : t 4.496715 s (+0.0 us from the reference), east 7.2558 mm (+0.0001 mm)
+        split step dt 0.02 on the record's grids: t 4.496715 s (-0.0 us from the reference), east 7.2550 mm (-0.0008 mm)
+        split step dt 0.01 unrounded            : t 4.496715 s (+0.0 us from the reference), east 7.2558 mm (+0.0000 mm)
+        split step dt 0.01 on the record's grids: t 4.496716 s (+0.3 us from the reference), east 7.2551 mm (-0.0006 mm)
+lat 45: g_eff 9.89588; closed form t 4.495600 s, east 5.1293 mm; reference (RK4, 0.1 ms) t 4.495660 s, east 5.1294 mm
+        the closed form's own error: 59.1 us, 0.0000 mm (0.001 %)
+        with the pull's gradient (gamma = 2GM/r0^3 = 3.1194e-06 /s2): t 4.495660 s; its own error 0.02 us
+        split step dt 0.02 unrounded            : t 4.495660 s (-0.0 us from the reference), east 5.1294 mm (+0.0001 mm)
+        split step dt 0.02 on the record's grids: t 4.495660 s (+0.0 us from the reference), east 5.1300 mm (+0.0006 mm)
+        split step dt 0.01 unrounded            : t 4.495660 s (-0.0 us from the reference), east 5.1294 mm (+0.0000 mm)
+        split step dt 0.01 on the record's grids: t 4.495660 s (+0.2 us from the reference), east 5.1260 mm (-0.0034 mm)
+
+== G-ORBIT: perigee 400 km over the sea, e 0.1, 45 deg, 86 400 s, the level field
+closed forms: node +0.46772 deg, perigee -0.49609 deg in 86 400 s; period 6458.3 s
+dt 0.02 unrounded            : Jacobi max |dC/C| 3.92e-11; node +0.46758 deg (-0.030 %), perigee -0.49482 deg (-0.258 %)
+dt 0.02 on the record's grids: Jacobi max |dC/C| 4.83e-10; node +0.46758 deg (-0.030 %), perigee -0.49482 deg (-0.258 %)
+dt 0.01 unrounded            : Jacobi max |dC/C| 1.07e-11; node +0.46758 deg (-0.030 %), perigee -0.49482 deg (-0.258 %)
+the pure point mass on the grids (a control: no turn of the plane): Jacobi 1.24e-10, node +0.00000 deg, perigee -0.00000 deg
+G-STEP, the place after one period against dt/64: 7.832 mm at 0.02 s, 1.986 mm at 0.01 s, 0.496 mm at 0.005 s; ratios 3.944, 4.000
+
+== the rounding over 16 turns of a 400 km circle at 45 deg (the bias gate)
+unrounded           : Jacobi after 16 turns +1.207e-13
+half to even        : Jacobi after 16 turns +4.056e-10
+half away from zero : Jacobi after 16 turns +6.439e-10
+
+== G-ROUND: 256 turns of a 400 km circle from 12 starts (the numerics review's starts), the level field
+half to even        : the place against the unrounded path, median 6.96 m, worst 13.82 m; Jacobi worst 1.09e-09
+half away from zero : the place against the unrounded path, median 88.29 m, worst 96.52 m; Jacobi worst 1.29e-08
+
+== G-HOVER: the push equal to the reverse of the effective pull, on the drive grid (1e-6 m/s2)
+after 60 s: height change -0.0004 mm; the largest move from the start 0.0006 mm
+the bound from the drive grid alone: 0.5 * (sqrt(3)/2 * 1e-6) * 60^2 = 1.5588 mm
+```
+
+G-ORBIT's spread over the rounding's draws (§3.5), run with
+`for v in $(seq 0 11); do echo "orbit $v 0.02"; echo "orbit $v 0.01"; done | xargs -P 12 -n 3 ./step1_tolerances`:
+
+```
+orbit exit=0 secs=1
+orbit variant  0 dt 0.01 on the record's grids: Jacobi max |dC/C| 3.737e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  1 dt 0.01 on the record's grids: Jacobi max |dC/C| 4.547e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  2 dt 0.01 on the record's grids: Jacobi max |dC/C| 1.766e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  3 dt 0.01 on the record's grids: Jacobi max |dC/C| 3.048e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  4 dt 0.01 on the record's grids: Jacobi max |dC/C| 5.281e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  5 dt 0.01 on the record's grids: Jacobi max |dC/C| 4.836e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  6 dt 0.01 on the record's grids: Jacobi max |dC/C| 4.369e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  7 dt 0.01 on the record's grids: Jacobi max |dC/C| 6.418e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  8 dt 0.01 on the record's grids: Jacobi max |dC/C| 5.083e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  9 dt 0.01 on the record's grids: Jacobi max |dC/C| 4.086e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant 10 dt 0.01 on the record's grids: Jacobi max |dC/C| 2.964e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant 11 dt 0.01 on the record's grids: Jacobi max |dC/C| 5.456e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  0 dt 0.02 on the record's grids: Jacobi max |dC/C| 4.834e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  1 dt 0.02 on the record's grids: Jacobi max |dC/C| 2.453e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  2 dt 0.02 on the record's grids: Jacobi max |dC/C| 1.404e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  3 dt 0.02 on the record's grids: Jacobi max |dC/C| 3.673e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  4 dt 0.02 on the record's grids: Jacobi max |dC/C| 2.095e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  5 dt 0.02 on the record's grids: Jacobi max |dC/C| 1.142e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  6 dt 0.02 on the record's grids: Jacobi max |dC/C| 3.358e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  7 dt 0.02 on the record's grids: Jacobi max |dC/C| 2.501e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  8 dt 0.02 on the record's grids: Jacobi max |dC/C| 1.706e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant  9 dt 0.02 on the record's grids: Jacobi max |dC/C| 2.920e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant 10 dt 0.02 on the record's grids: Jacobi max |dC/C| 1.210e-10, node +0.46758 deg, perigee -0.49482 deg
+orbit variant 11 dt 0.02 on the record's grids: Jacobi max |dC/C| 1.822e-10, node +0.46758 deg, perigee -0.49482 deg
+```
+
+G-ROUND's spread over the rounding's draws (§3.4), run with
+`(for v in $(seq 0 23); do echo "$v 1"; done; for v in $(seq 0 11); do echo "$v 2"; done) | xargs -P 12 -n 2 ./step1_tolerances spread`
+(186 s on 12 cores). Mode 1 rounds half to even, mode 2 half away from zero (the control):
+
+```
+exit=0 secs=186
+mode 1 variant  0: median 6.96 m, worst 13.82 m, energy worst 1.095e-09, gained 7 of 12
+mode 1 variant  1: median 7.75 m, worst 19.29 m, energy worst 1.746e-09, gained 5 of 12
+mode 1 variant  2: median 7.74 m, worst 22.15 m, energy worst 2.428e-09, gained 7 of 12
+mode 1 variant  3: median 7.97 m, worst 17.96 m, energy worst 2.402e-09, gained 8 of 12
+mode 1 variant  4: median 4.46 m, worst 19.84 m, energy worst 2.019e-09, gained 5 of 12
+mode 1 variant  5: median 3.95 m, worst 15.81 m, energy worst 1.483e-09, gained 8 of 12
+mode 1 variant  6: median 7.00 m, worst 14.60 m, energy worst 1.875e-09, gained 8 of 12
+mode 1 variant  7: median 3.48 m, worst 11.01 m, energy worst 1.686e-09, gained 5 of 12
+mode 1 variant  8: median 7.15 m, worst 19.06 m, energy worst 1.269e-09, gained 5 of 12
+mode 1 variant  9: median 4.98 m, worst 27.70 m, energy worst 3.132e-09, gained 2 of 12
+mode 1 variant 10: median 3.10 m, worst 9.84 m, energy worst 1.672e-09, gained 7 of 12
+mode 1 variant 11: median 4.66 m, worst 11.90 m, energy worst 2.025e-09, gained 5 of 12
+mode 1 variant 12: median 8.48 m, worst 19.83 m, energy worst 1.949e-09, gained 7 of 12
+mode 1 variant 13: median 4.48 m, worst 17.03 m, energy worst 1.776e-09, gained 7 of 12
+mode 1 variant 14: median 6.49 m, worst 24.72 m, energy worst 2.926e-09, gained 4 of 12
+mode 1 variant 15: median 5.33 m, worst 17.79 m, energy worst 1.834e-09, gained 8 of 12
+mode 1 variant 16: median 5.91 m, worst 14.33 m, energy worst 1.357e-09, gained 5 of 12
+mode 1 variant 17: median 9.93 m, worst 18.74 m, energy worst 2.149e-09, gained 4 of 12
+mode 1 variant 18: median 7.64 m, worst 29.84 m, energy worst 2.135e-09, gained 6 of 12
+mode 1 variant 19: median 6.22 m, worst 13.59 m, energy worst 2.008e-09, gained 4 of 12
+mode 1 variant 20: median 6.30 m, worst 19.05 m, energy worst 1.657e-09, gained 5 of 12
+mode 1 variant 21: median 6.25 m, worst 20.80 m, energy worst 2.425e-09, gained 6 of 12
+mode 1 variant 22: median 4.87 m, worst 22.89 m, energy worst 2.520e-09, gained 6 of 12
+mode 1 variant 23: median 4.34 m, worst 17.96 m, energy worst 1.619e-09, gained 2 of 12
+mode 2 variant  0: median 88.29 m, worst 96.52 m, energy worst 1.291e-08, gained 12 of 12
+mode 2 variant  1: median 87.68 m, worst 95.58 m, energy worst 1.217e-08, gained 12 of 12
+mode 2 variant  2: median 80.08 m, worst 101.14 m, energy worst 1.222e-08, gained 12 of 12
+mode 2 variant  3: median 84.71 m, worst 114.26 m, energy worst 1.402e-08, gained 12 of 12
+mode 2 variant  4: median 83.16 m, worst 98.01 m, energy worst 1.176e-08, gained 12 of 12
+mode 2 variant  5: median 82.54 m, worst 101.87 m, energy worst 1.323e-08, gained 12 of 12
+mode 2 variant  6: median 88.80 m, worst 108.51 m, energy worst 1.335e-08, gained 12 of 12
+mode 2 variant  7: median 89.06 m, worst 100.30 m, energy worst 1.237e-08, gained 12 of 12
+mode 2 variant  8: median 85.80 m, worst 103.10 m, energy worst 1.257e-08, gained 12 of 12
+mode 2 variant  9: median 79.88 m, worst 98.42 m, energy worst 1.291e-08, gained 12 of 12
+mode 2 variant 10: median 83.85 m, worst 99.80 m, energy worst 1.143e-08, gained 12 of 12
+mode 2 variant 11: median 84.06 m, worst 92.41 m, energy worst 1.280e-08, gained 12 of 12
+```
+
+How to read it:
+- "field check": the level field is radial on the sea's sphere, and it is the gradient of its potential.
+- G-FALL's lines: "the closed form" is the design's `√(2h/g₀)`; "with the pull's gradient" is the known answer
+  of §3.1; "split step" lines are the step at the tick and at half the tick, with and without the record's grids.
+- G-STEP's distances are the places after one period against the same step at 1/64 of the tick.

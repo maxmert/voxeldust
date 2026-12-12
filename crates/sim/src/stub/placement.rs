@@ -48,10 +48,11 @@ pub(crate) fn author_placements(
     regions: Res<RealmRegions>,
     mut placements: ResMut<Placements>,
     mut driven: ResMut<crate::stub::drive::DrivenChildren>,
-    // ★ THE ONE LAW (rulings B137 Q1, B143): this realm's field, its own turn and its ground.
-    (field, turn, ground): (
+    // ★ THE ONE LAW (rulings B137 Q1, B143, PH-Q2): this realm's field, its own turn, its level and its ground.
+    (field, turn, level, ground): (
         Res<crate::stub::drive::RealmField>,
         Res<crate::stub::drive::FrameTurn>,
+        Res<crate::stub::drive::RealmLevel>,
         Res<crate::stub::stand::GroundSource>,
     ),
 ) {
@@ -62,6 +63,7 @@ pub(crate) fn author_placements(
     let ambient = crate::stub::drive::Ambient {
         field: field.0.clone(),
         turn: turn.0,
+        level_m: level.0,
         now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
         ..ambient_of(&config)
     };
@@ -91,6 +93,7 @@ fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     crate::stub::drive::Ambient {
         field: None,
         turn: None,
+        level_m: None,
         density_kgpm3: 0.0,
         now_s: 0.0,
     }

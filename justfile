@@ -860,6 +860,12 @@ terrain-cost:
 # against the committed digest — a minute of one core, red on one differing byte.
 artifact-pin:
     cargo test --release -p vd-bins --test home_artifact_pin
+# ★ THE PHYSICS TRACK, STEP 1, SLICES S1.1–S1.2: the long readings of the step's gates (G-STEP, G-ORBIT, G-ROUND part 2;
+# S1.2's G-ORBIT again on the home planet's own field; the
+# tolerances in docs/investigation/2026-12-12/physics_step1_plan.md §3). Ignored in the debug suite; release, all cores.
+physics-step1-readings:
+    cargo test --release -p vd-core --test physics_step1_gates -- --include-ignored --nocapture
+    cargo test --release -p vd-bins --test one_law_field -- --include-ignored --nocapture
 # ★ THE GOLDEN FIELDS' RECORDER (slice 8c stage C4c): after a deliberate change of the solve, re-record the
 # world identity's fields and pin the measured word it prints (`HOME_IDENTITY_MEASURED`), with a
 # `GENERATOR_VERSION` bump.

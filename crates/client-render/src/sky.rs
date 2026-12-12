@@ -578,6 +578,7 @@ mod tests {
             ecc_q16: 1_094,
             year_s: 31_558_150,
             flags: CHARTER_FLAG_HAS_AIR | CHARTER_FLAG_HAS_SEA | 2,
+            gm_m3_s2: 398_600_441_800_000,
         };
         laws::sky_terms(&charter, 6.371e6, 9_500.0).expect("an airy charter")
     }

@@ -1157,53 +1157,61 @@ pub fn home_orbit(universe_seed: u64) -> Option<vd_physics::celestial::OrbitalEl
     })
 }
 
-/// ★ A PARENT'S GRAVITY FIELD (ruling B143; the design §3.3): the mass at its own origin and each child body at the place
-/// its own motion puts it at the instant — Newton's superposition of point masses, the integrators read it at an
-/// occupant's point. `None` where the parent holds no mass at all (the galaxy today, a hull). The walk over the parent's
-/// BODIES each read is registered beside the per-tick mover walk (SL9; a star system's few bodies).
+/// ★ A PARENT'S GRAVITY FIELD (rulings B143, PH16; the design §3.3): ★ A REALM COUNTS THE PULL OF ITS CHILDREN ONLY —
+/// each child body at the place its parent authors for it at the instant (a fixed child at its static offset, a moving
+/// one where its own motion puts it) — plus, for a realm that IS a body told no charter (a star's), that body at its own
+/// centre. Never a mass of a region of space and never the realm's own position. Newton's superposition of point
+/// masses; the integrators read it at an occupant's point. `None` where the realm holds no mass at all (the galaxy today,
+/// a hull). The fixed children are summed first, then the moving ones, so the home system's sum keeps its order (the
+/// star first). The walk over the parent's BODIES each read is registered beside the per-tick mover walk (SL9; a star
+/// system's few bodies).
 ///
-/// **Example.** A hull in the home system between two planets feels the star's pull and both planets', each from where
-/// its orbit puts it now.
+/// **Example.** A hull in the home system between two planets feels the star (the realm `Star(…)`, a child fixed at the
+/// system's centre) and both planets, each from where its orbit puts it now. The star system itself adds nothing.
 #[must_use]
 pub fn field_of_parent(
     masses: &vd_physics::worldgen::FieldMasses,
     movers: &std::collections::BTreeMap<vd_core::pose::RealmId, vd_physics::motion::Motion>,
 ) -> Option<vd_core::law::FieldFn> {
-    let bodies: Vec<(f64, vd_physics::motion::Motion)> = masses
+    let fixed: Vec<(f64, vd_core::glam::DVec3)> = masses
         .children
         .iter()
-        .filter_map(|(realm, gm)| movers.get(realm).map(|motion| (*gm, motion.clone())))
+        .filter_map(|(_, gm, at)| at.map(|at| (*gm, at)))
         .collect();
-    if masses.central_gm.is_none() && bodies.is_empty() {
+    let moving: Vec<(f64, vd_physics::motion::Motion)> = masses
+        .children
+        .iter()
+        .filter(|(_, _, at)| at.is_none())
+        .filter_map(|(realm, gm, _)| movers.get(realm).map(|motion| (*gm, motion.clone())))
+        .collect();
+    if masses.own_gm.is_none() && fixed.is_empty() && moving.is_empty() {
         return None;
     }
-    let central = masses.central_gm.unwrap_or(0.0);
+    let own = masses.own_gm.unwrap_or(0.0);
     Some(vd_core::law::FieldFn(std::sync::Arc::new(
         move |at, secs| {
-            bodies.iter().fold(
-                vd_core::law::point_mass_pull(central, at),
-                |pull, (gm, motion)| {
-                    let centre = motion
-                        .state_at(secs)
-                        .anchor()
-                        .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
-                    pull + vd_core::law::point_mass_pull(*gm, at - centre)
-                },
-            )
+            let still = fixed.iter().fold(
+                vd_core::law::point_mass_pull(own, at),
+                |pull, (gm, centre)| pull + vd_core::law::point_mass_pull(*gm, at - *centre),
+            );
+            moving.iter().fold(still, |pull, (gm, motion)| {
+                let centre = motion
+                    .state_at(secs)
+                    .anchor()
+                    .delta_m(vd_core::pose::LatticePos::ORIGIN, vd_core::pose::Tier::Fine);
+                pull + vd_core::law::point_mass_pull(*gm, at - centre)
+            })
         },
     )))
 }
 
-/// ★ A BODY'S OWN PULL ADDED TO ITS REALM'S FIELD (rulings B140, B143): `G·M = g·R²` from the gravity word of the charter
-/// its parent told it and its own radius, at its centre — the field its occupants fall in — over whatever field its
-/// children already make.
+/// ★ A BODY'S OWN PULL ADDED TO ITS REALM'S FIELD (rulings B140, B143, PH15): the `G·M` word of the charter its parent
+/// told it, at its centre — the field its occupants fall in — over whatever field its children already make. The word
+/// is what the body IS; nothing here reads or writes where the body is (its place is its parent's statement, SL1).
 #[must_use]
-pub fn with_own_body(
-    field: Option<vd_core::law::FieldFn>,
-    gravity_mm_s2: u32,
-    radius_m: f64,
-) -> vd_core::law::FieldFn {
-    let gm = f64::from(gravity_mm_s2) / 1000.0 * radius_m * radius_m;
+pub fn with_own_body(field: Option<vd_core::law::FieldFn>, gm_m3_s2: u64) -> vd_core::law::FieldFn {
+    // ★ ONE `G·M` (PH-Q5, PH15): the star system reads this body's pull through the same function on the same word.
+    let gm = vd_core::law::gm_of_word(gm_m3_s2);
     vd_core::law::FieldFn(std::sync::Arc::new(move |at, secs| {
         vd_core::law::point_mass_pull(gm, at)
             + field

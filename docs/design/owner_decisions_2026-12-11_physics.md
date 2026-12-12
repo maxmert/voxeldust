@@ -596,3 +596,161 @@ ROCKS IN THE FENCED INTEGER FORM.**
 **After the eighteen answers.** PH9's items are closed: item 1 by PH-Q18, item 2 by PH-Q2, item 3 by PH-Q10,
 items 4 and 5 withdrawn (C4, PH-Q15), items 6 and 7 by PH-Q15. The corrections C1–C6 above stay the owner's to
 confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
+
+---
+
+## PH11. STEP 1'S PLAN ACCEPTED; THE OWNER WANTS TO TEST THE PHYSICS IN THE WINDOW (2026-12-12)
+
+- The question as the owner saw it: step 1's slices S1.1–S1.9 and each gate's tolerance
+  (`docs/investigation/2026-12-12/physics_step1_plan.md`, written before any gate ran, PH-Q14), and the word to
+  run S1.1's tests.
+- The owner's words: "Please proceed. Also I'd like to be able to test somehow when possible and some physics will
+  be in-game already. Maybe window?"
+- The ruling: (1) step 1's plan stands as written: its slices, its order and its tolerances. (2) S1.1's tests run
+  (the units and the fast gates in the suite, the release readings). (3) THE OWNER WANTS TO TEST THE PHYSICS IN THE
+  WINDOW as soon as some of it is in the game.
+- ★ RULED BY PH14 (it was PROPOSED here): the slices that change what a player sees end with a window session for the
+  owner, beside their gates — first S1.5 (a hull that nobody drives falls and rests) and S1.6 (the walker's legs and
+  the suit). A slice that changes no picture (S1.2–S1.4) gets no session of its own.
+- What can be tried TODAY: a hull that a pilot drives already falls by the law and rests on the ground with rock
+  friction (`physics_design.md` §2): its driven entry stays until it leaves the realm (`exterior.rs:325`).
+- Example: S1.5's visible change is a hull whose BERTH stands in the air and that nobody drove since its realm
+  started. Today it stays there (`stand.rs:199–200`). After S1.5 it falls and comes to rest on the ground. A tool
+  that writes a berth 200 m over the spaceport valley makes such a hull for the window session.
+
+
+## PH12. A BODY PAST THE LADDER'S EDGE STANDS LEVEL AT ITS DRAWN RADIUS (2026-12-12)
+
+- The question as the owner saw it (S1.2's open point, explained step by step after the owner's "Would hull drift in
+  real life?"): the terrain's grid (the ladder) ends at a radius of about 42 700 km. A larger body (the size of
+  Jupiter or Saturn) gets no body definition, so no datum, no sea and no level. Without a level its realm adds no
+  level part, and a still hull at 45° slides toward the equator (`Ω²R/2`, about 1.1 m/s² at Jupiter's size and day).
+  A real giant gives no such push: its cloud tops are level. The recommendation: such a body's level is the radius
+  its realm draws itself at (its own outline radius). The other choice: register the gap and accept the drift until
+  giants get their own physics.
+- The owner's word: "Agree".
+- The ruling: a body realm with no body definition states its own outline radius as its level
+  (`vd_bins::body_start::realm_level`). Its drawn sphere stands level: a hull that rests on it at 45° feels no
+  sideways push. Over the sphere the plumb line bends a little with height, as over a real giant. No data crosses a
+  realm boundary (the shard holds its own outline radius).
+- The rule's reach: `BodyDefinition::from_seed` refuses a body for two causes — the ladder refuses its radius, or a
+  told fact is zero. The ruling's reason holds for both, so the code states the outline radius for both.
+- A CORRECTION to the question's example: the owner was told that the hull parked 1 000 km over a Jupiter-size giant
+  "then stays still". It stays still ON the drawn sphere. 1 000 km up, the plumb line bends with height, as over a real
+  giant: about 0.075 m/s² sideways at Jupiter's size and day (1.1 m/s² with no level). The choice does not change.
+- Built and gated the same day (`physics_step1_plan.md` §3.19): every tolerance holds, through the shard's own start
+  path (`start_body`); a defect planted in `realm_level`, and one planted at `start_body`'s call, each fail the test.
+- ★ RULED BY PH13 the same day (it was NOT RULED here): a body with no solid surface UNDER the ladder's edge has a body definition, so
+  its level is the ladder's datum, not its drawn radius (the datum stands 0.2–0.4 % off the drawn radius). Reading on
+  its drawn sphere at 45°: at most 0.0037 m/s² sideways. Whether such a body also stands level at its drawn radius is
+  the owner's word.
+- FOUND by its gate: the home system's only body past the ladder's edge has the density 4 kg/m³ (a quarter of the
+  Earth's mass in 7 Earth radii) — a taxonomy defect, REGISTERED as D-TAXON-1; the owner's word owed on when.
+
+## PH13. EVERY BODY WITH NO SOLID SURFACE STANDS LEVEL AT ITS DRAWN RADIUS (2026-12-12)
+
+- The question as the owner saw it (after PH12): the home system holds four planets with no solid surface (gas
+  planets). PH12 gives the one past the ladder's edge its drawn radius as its level. The other three are under the
+  edge, so they have a body definition, and their level is the ladder's datum, 0.2–0.4 % off the radius they are drawn
+  at. On a gas planet the datum is only a number of the terrain's grid; the cloud tops a player sees are the drawn
+  sphere. A still hull on that sphere at 45° slides at up to 0.0037 m/s². The question: "Do you agree that every planet
+  with no solid surface uses its drawn radius as its level, including the three smaller gas planets?" The
+  recommendation: yes, one rule for every body with no solid surface, whatever its size.
+- The owner's word: "Agree".
+- The ruling: a body realm whose told charter states no solid surface (`CHARTER_FLAG_SOLID_SURFACE` clear) states its
+  own outline radius as its level, with or without a body definition (`vd_bins::body_start::solid_surface`,
+  `realm_level`). A body with a solid surface keeps PH-Q2's level (its datum plus its stated sea), and PH12 still
+  covers a body with no body definition. The charter's word decides, not the ladder's edge. No data crosses a realm
+  boundary: the shard holds its told charter and its own outline radius.
+- Example: a hull parked on the cloud tops of `planet-57b37d222be8beb8` (drawn at 17 081 km, its datum 17 022 km) at
+  45°. Before, it got a sideways push toward the equator of 3.7 mm/s². Now it feels no sideways push, as on a real gas
+  planet's cloud tops. (The gate proves the push is zero on the drawn sphere; what holds a hull up there is step 2's.)
+- Built and gated the same day (`physics_step1_plan.md` §3.20): every tolerance holds; the four bodies start through
+  the shard's own start path (`start_body`); a defect planted in the rule, and one planted at `start_body`'s call,
+  each fail the test.
+- What it does not do: it gives a gas planet no air, wind or buoyancy of its own (step 2, the air). D-TAXON-1 stays:
+  two of the four (4 and 19 kg/m³) are not physical.
+
+## PH14. THE FIRST WINDOW SESSION COMES AFTER S1.6; THE PLAN CONTINUES WITH S1.3 (2026-12-12)
+
+- The question as the owner saw it: which slices end with a window session (PH11's proposal: S1.5 and S1.6 first),
+  and whether step 1 continues with S1.3 (one `G·M`).
+- The owner's words: "Proceed with the plan. Agree on the window after 1.6".
+- The ruling:
+  1. Step 1 continues in the plan's order: S1.3 next, then S1.4, S1.5 and S1.6.
+  2. The first window session for the owner comes after S1.6. It shows S1.5's change (a hull that nobody drives falls
+     and rests) and S1.6's change (the walker's legs and the suit) together. S1.5 alone gets no session.
+  3. Before that session the worktree needs a solved world: this worktree's slot holds no realm store yet.
+- Example: after S1.6 the owner logs in on the home planet, walks on legs at 1.4 m/s, and sees a hull whose berth
+  stands 200 m over the valley fall and come to rest.
+
+## PH15. ONE EXACT `G·M` FOR EACH BODY, STATED ONCE BY ITS PARENT (2026-12-12)
+
+- The question as the owner saw it: S1.3 built one `G·M` (PH-Q5) from the floored gravity word. For 20 of the 23
+  bodies of the home system this moves the star system's pull by more than the plan's 10⁻⁴ (up to 2 %), and a hull
+  on a moon's orbit drifts away from the moon (up to 25 % of the orbit's radius each orbit; the plan's §3.21). The
+  three roads (the plan's §6 question 1): (a) keep it as built; (b) the star system states each child's exact `G·M`
+  once, as one more whole-number charter word (SL6); (c) the moons' closed forms read the floored word.
+- The owner's words: "If in your recommendation the realm or body doesn't calculate it's own position, then I'd agree
+  with your recommendations".
+- The condition holds:
+  - The star system computes the word from the body's mass and states it once, in the charter that it states already
+    (B140). The word is a fact about what the body IS, never about where it is.
+  - The word has two readers. The star system's field reads it for the pull on the star system's own free occupants;
+    the star system's children move by the closed forms that it authors, and those keep `G × mass`. The body's realm
+    reads it for the pull on its own occupants, at its centre. Neither reader reads or writes the body's place: the
+    place stays the parent's statement (`ToldRow`, SL1).
+- The ruling:
+  1. Road (b). SL6 YES: `BodyCharter::gm_m3_s2`, the body's `G·M` in whole m³/s² (G × the body's mass, floored),
+     stated by the star system with the charter. 8 bytes for each body, once. The wire's minor and floor move (a
+     field append in the charter's bag).
+  2. The body's realm and the star system's field read the word bit for bit (amends PH-Q5's "the gravity word and the
+     stated radius"). The closed forms keep `G × mass`, within one rounding of the word.
+  3. The terrain keeps the gravity word. No solve word, tile key or store key moves.
+  4. The realm's own pull rises by the gravity word's floor: on the home planet's outline radius 9.8180 → 9.8189 m/s².
+- Example: a hull on the home moon's orbit, on the far side of the planet from the moon, keeps pace with the moon. A
+  hull that leaves the home planet's realm feels the same planet pull on both sides of the bound.
+- Built and run the same day (the plan's §3.21): G-ONE-GM passes on all 23 bodies bit for bit, every bound of the plan's
+  §3.8 passes, the controls fail; the word's only product readers are the star system's field and the body's realm.
+
+## PH16. A REALM COUNTS THE PULL OF ITS CHILDREN ONLY; THE STEP AT AN EDGE IS ACCEPTED (2026-12-12)
+
+- The question as the owner saw it: the plan's §6 question 2. A hull that crosses into a planet's realm loses the pull
+  of the star and of the planet's siblings (the moons), so its pull steps at the edge by 5.5 % to 43 % of the body's own
+  pull there (2.4 × 10⁻⁴ to 7.4 × 10⁻² m/s²). The roads offered: (a) register the step; (b) the parent states the
+  pull of everything else down, as a field; (c) each realm told its siblings' places. (b) was recommended.
+- The owner's words, in order:
+  - "The occupant is always transfered from one realm to another. And forces working inside this realm are handling the
+    physics. If there are mapped forces (start + planet + moon) we should not count them, as when hull exiting SOI of
+    the planet (Planet or moon SOI should be the edge of the passing the occupant), then it goes to the star system
+    first, and then when hull reached the moon, it also can be transfered there. IMO that will exclude very complex
+    calculations, gravity of big objects fighting for the hull, etc. … And occupant cant be transfered from one sibling
+    realm to another. First it's always transfered to the parent".
+  - On the restated rule "a realm counts the pull of what it holds: its own body and its children": "that's WRONG.
+    Realm counts only it's children. Star System should not count it's position".
+  - On "a planet's realm pulls its occupants with its own `G·M` toward its own centre, and the star system counts only
+    its children (the star, the planets and the moons)": "Yes, why did you ask if all works like that already?"
+- The ruling:
+  1. A REALM COUNTS THE PULL OF ITS CHILDREN ONLY, each at the place it authors for that child. It never counts a mass
+     of its own as a region of space, and never its own position (SL1).
+  2. A body's realm (a planet's, a moon's, a star's) pulls its occupants with the body it IS, at its own centre: a
+     planet or a moon by its told `G·M` word (PH15), a star by its own drawn mass (a star is told no charter; registered,
+     D-PHYS-1).
+  3. A star system is empty space. Its star is its own realm (`RealmId::Star`), a child like its planets and moons, so
+     the star system counts the star, the planets and the moons and nothing of its own. ★ BUILT the same day: the
+     star system's field read the star as the star system's own mass at its own centre, from the star system's own
+     light (`central_gm`); now the star is a fixed child at the place the star system authors for it
+     (`FieldMasses::children`, `field_of_parent`). The home system's numbers do not move (the star sits at the centre,
+     and the sum keeps its order).
+  4. Road (a) for the step at an edge: inside a realm only that realm's pull acts; an occupant crosses only through the
+     parent (SL2); the step is the pull that the inner realm does not count (the star's tide, the siblings' pull) and is
+     accepted. Roads (b) and (c) are not taken.
+  5. G-SEAM (the plan's §3.9) is rewritten: (i) at a crossing, place and speed do not jump by more than the crossing's
+     own gap step; (ii) the step at each edge is exactly the pull that the inner realm does not count — any other cause
+     fails; (iii) the step's size is reported, never a failure. (The owner's "Yes" answered the message that carried
+     this change; recorded here so the owner can see it.)
+- Example: a hull leaves the home planet's realm on the moon's side. In the planet's realm it felt only the planet. In the
+  star system it feels the star, every planet and the moon, each from where the star system puts it. Its place and speed
+  carry over unchanged; its pull changes by 6.1 × 10⁻² m/s². Over a 4-tick crossing that is at most 4.9 mm/s and
+  0.2 mm.
+

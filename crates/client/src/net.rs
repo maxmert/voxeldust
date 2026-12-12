@@ -3731,6 +3731,7 @@ mod tests {
             ecc_q16: 1_017,
             year_s: 34_727_239,
             flags: 1_027,
+            gm_m3_s2: 398_600_441_800_000,
         };
         let chartered_row = vd_wire::channels::SceneRow {
             realm: RealmId::Planet(11),

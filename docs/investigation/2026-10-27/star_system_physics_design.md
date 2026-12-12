@@ -201,7 +201,10 @@ ruling.
 **Q5 — The centrifugal on a spherical ground.** (a) The sphere stands for the equipotential: the effective gravity is
 normal to the ground (the centrifugal's sideways part folded away, a stated approximation consistent with the static sea
 on a sphere) — **recommended**; (b) the sideways part kept (loose things drift to the equator, the sea stays a sphere —
-inconsistent); (c) the bodies become oblate (a world change: the recipe, the sea, every first solve).
+inconsistent); (c) the bodies become oblate (a world change: the recipe, the sea, every first solve). ★ AMENDED 2026-12-12
+by PH-Q2 (built at the physics track's slice S1.2): (a)'s aim stays, by a field and not a fold — the centrifugal term is
+whole, and the planet's field carries one quadrupole part that makes the sea's sphere level (`law::level_pull`,
+`drive::RealmLevel`). The fold named below in §13–§14 is gone.
 
 (Q4 of revision 1 is settled by the design: the two new draws on a salted parent-side stream move no existing value.)
 

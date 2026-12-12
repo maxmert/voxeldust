@@ -1476,6 +1476,7 @@ fn a_parent_states_its_in_range_childs_charter_and_says_it_once() {
             ecc_q16: 1_130,
             year_s: 34_766_100,
             flags: vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+            gm_m3_s2: 398_600_441_800_000,
         })
     };
     let quiet = RealmId::Planet(43);

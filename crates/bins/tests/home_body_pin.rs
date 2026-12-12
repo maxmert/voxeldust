@@ -347,6 +347,9 @@ fn the_home_bodys_charter_is_the_forests_charter() {
             year_s: 34_727_239,
             // 1027 = air (1) + solid ground (2) + the G-class sun (4 << 8).
             flags: 1_027,
+            // ★ PH15: G × the home planet's mass, floored — 9.818 87 m/s² at its outline radius (the gravity word's
+            // floor below it is 9 818 mm/s²).
+            gm_m3_s2: 398_512_734_331_776,
         },
         "the home body's charter moved"
     );

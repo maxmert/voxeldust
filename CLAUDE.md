@@ -41,6 +41,28 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ghost collider; the client's laws moved, THE TREES' AND ROCKS' LAWS IN INTEGER FORM; one medium:
     `docs/investigation/2026-12-11/physics_design.md`; the reviews: `docs/investigation/2026-12-11/reviews/`; the
     spike: `docs/design/spikes/physics-rapier/` (the engine's determinism feature OFF); the registry: D-PHYS-1.
+    ★ PH11 (2026-12-12, "Please proceed … Maybe window?"): STEP 1's PLAN ACCEPTED as written
+    (`docs/investigation/2026-12-12/physics_step1_plan.md`); S1.1 run, every gate green; S1.2 built (the level field in
+    the game); THE OWNER WANTS TO TEST THE PHYSICS IN THE WINDOW — which slices end with a window session is PROPOSED
+    (S1.5 and S1.6 first), the owner's word owed.
+    ★ PH12 (2026-12-12, "Agree"): A BODY PAST THE LADDER'S EDGE (radius over ~42 700 km) STANDS LEVEL AT ITS DRAWN
+    RADIUS (`body_start::realm_level`; a still hull on a giant's drawn sphere feels no sideways push); built and gated;
+    its gate found the home system's only such body at 4 kg/m³ — a taxonomy defect, D-TAXON-1, the owner's word owed.
+    ★ PH13 (2026-12-12, "Agree"): EVERY BODY WITH NO SOLID SURFACE STANDS LEVEL AT ITS DRAWN RADIUS, under the ladder's
+    edge too (the told charter's solid-surface word decides, `body_start::solid_surface`; the three smaller gas planets
+    no longer lean up to 3.7 mm/s² on their cloud tops); built and gated.
+    ★ PH14 (2026-12-12, "Proceed with the plan. Agree on the window after 1.6"): STEP 1 CONTINUES IN ITS ORDER (S1.3
+    next); THE FIRST WINDOW SESSION COMES AFTER S1.6 and shows S1.5's falling hull and S1.6's legs and suit together.
+    ★ PH15 (2026-12-12, "If in your recommendation the realm or body doesn't calculate it's own position, then I'd
+    agree"): ONE EXACT `G·M` FOR EACH BODY — the star system states it once as a charter word (`gm_m3_s2`, whole m³/s²,
+    SL6 YES); the body's realm and the star system's field read it bit for bit; the closed forms keep `G × mass`; the
+    terrain keeps the gravity word; the word is what a body IS, never where it is (its place stays the parent's).
+    ★ PH16 (2026-12-12, "Realm counts only it's children. Star System should not count it's position"): A REALM COUNTS
+    THE PULL OF ITS CHILDREN ONLY, each at the place it authors for it; a body's realm pulls its occupants with the body
+    it IS at its own centre; a star system is empty space — its star is a child (built: the star a fixed child in the
+    field, no mass of the star system's own); the step at an edge accepted (an occupant crosses only through the parent;
+    inside a realm only its own pull acts); G-SEAM rewritten (no jump of place or speed past the gap's step; the step is
+    exactly the uncounted pull; its size reported).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to
@@ -674,7 +696,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     physics READS its spin rate FROM ITS PARENT (the told angular velocity) for the turning frame's terms, never generates it
     and never applies a spin to itself; Q2 THE STAR SYSTEM AUTHORS THE MOONS (the moon the planet's sibling, a PRIMARY relation
     apart from the realm parent keeps every charter); Q3 THE WEATHER READS ITS TOLD PLACEMENT through a NEW DOWN ARM (SL6 YES,
-    per tick to running children, D-SL1-2's fences); Q5 THE SPHERE STANDS AS THE LEVEL (the centrifugal's sideways part folded).
+    per tick to running children, D-SL1-2's fences); Q5 THE SPHERE STANDS AS THE LEVEL (the centrifugal's sideways part folded; ★ AMENDED by PH-Q2, built at S1.2 on
+    2026-12-12: the sphere stands as the level by the field's level part, the centrifugal term whole, the fold gone).
     ★ B138 (2026-10-27, owner: "By law, now"): A MOON ORBITS OUTSIDE ITS PLANET — the satellite disc's inner edge is the larger
     of the Roche radius and the planet's surface (12 815 of 935 224 moons had orbited inside their planet); CORRECTED: the ladder
     moves on every planet whose Roche radius lies under its surface (141 130 planets; moons 935 224 → 910 358), "as ruled".

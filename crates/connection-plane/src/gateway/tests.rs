@@ -271,8 +271,12 @@ fn a_peer_below_the_protocol_floor_is_closed_with_the_floor_named() {
         vec![ServerControlMsg::Close {
             // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this still named 36; restated 2026-12-09 at
             // 47 (the run-on fold's forms, ruling B377), past 45 and 46 it never followed.
-            reason: "protocol minor below the floor (47): the scene is server-composed from v1.47"
-                .to_owned()
+            // ★ 2026-12-12 (PH15): the reason now reads the floor itself, so a later floor (here 49, the charter's G·M word)
+            // cannot leave it behind again.
+            reason: format!(
+                "protocol minor below the floor ({PROTO_MINOR_FLOOR}): the scene is server-composed from \
+                 v{PROTO_MAJOR}.{PROTO_MINOR_FLOOR}"
+            )
         }]
     );
     assert_eq!(rig.stats().version_rejected, 1);
@@ -12134,6 +12138,7 @@ fn a_viewers_tiles_are_wanted_by_its_view_cached_once_and_served_within_its_reac
         ecc_q16: 1_130,
         year_s: 34_766_100,
         flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+        gm_m3_s2: 398_600_441_800_000,
     };
     let bag = vd_core::look::surface_look_bag_with(
         &vd_core::geometry::Boundary::Shell { r: 1.0e6 },
@@ -12850,6 +12855,7 @@ fn a_drawn_realm_whose_surface_is_not_a_planets_is_served_no_tiles() {
         ecc_q16: 1_130,
         year_s: 34_766_100,
         flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+        gm_m3_s2: 398_600_441_800_000,
     };
     let bag = vd_core::look::surface_look_bag_with(
         &vd_core::geometry::Boundary::Shell { r: 1.0e6 },
@@ -14443,6 +14449,7 @@ fn planet_charter_bag() -> Vec<u8> {
         ecc_q16: 1_130,
         year_s: 34_766_100,
         flags: vd_core::look::CHARTER_FLAG_HAS_AIR | vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+        gm_m3_s2: 398_600_441_800_000,
     })
 }
 

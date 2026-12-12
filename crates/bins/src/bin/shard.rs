@@ -550,9 +550,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .map(|(child, charter)| (child, vd_core::look::charter_bag(&charter)))
         .collect();
-    // ★ THIS REALM'S GRAVITY FIELD (ruling B143): the mass at its own origin (a star system's star) and each child body at
-    // the place its own motion puts it — the masses it authors places for; a body adds its own pull when its charter is
-    // told (`body_start`). From the same subtree, before the boot caches go.
+    // ★ THIS REALM'S GRAVITY FIELD (rulings B143, PH16): its children only — each child body (a star system's star, its
+    // planets, its moons) at the place this realm authors for it; never a mass of its own as a region of space. A body
+    // adds its own pull when its charter is told (`body_start`). From the same subtree, before the boot caches go.
     let own_field = vd_bins::field_of_parent(
         &vd_physics::worldgen::field_masses_of(
             universe_seed,
@@ -784,6 +784,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .as_ref()
                         .and_then(|charter| vd_bins::body_start::told_sea_mm(charter, sea));
                     config.artifact = Some(artifact.digest());
+                    let told_sea = config.sea_mm;
+                    // ★ THE LEVEL (PH-Q2) moves onto the solved sea the tick it lands.
+                    let solid = own_charter
+                        .as_ref()
+                        .is_some_and(vd_bins::body_start::solid_surface);
+                    vd_bins::body_start::state_level(
+                        node.world_mut(),
+                        own_body.as_ref(),
+                        own_look_r,
+                        solid,
+                        told_sea,
+                    );
                 }
                 // ★ THE SOURCES THE WORLD FEEDS are armed the same tick (the artifact ship, the fine tiles, the ground).
                 if let Some(body) = own_body.as_ref() {

@@ -36,6 +36,58 @@ pub fn told_sea_mm(charter: &BodyCharter, sea_m: Option<i32>) -> Option<i32> {
     crate::charter_with_sea(*charter, sea_m).sea_offset_mm
 }
 
+/// ★ THE REALM'S LEVEL (ruling PH-Q2; `physics_design.md` §4.2): the sphere on which water rests — the sea level the
+/// realm states (`told_sea_mm`, millimetres over the ladder's datum), and the ladder's datum on a body that states no sea
+/// (a dry body, a frozen one, and a body whose first solve has not landed yet). What the body IS, never where it is.
+///
+/// **Example.** The home planet: the datum 6 341 670.037 m and its stated sea 3 660 m over it give the level
+/// 6 345 330.037 m.
+#[must_use]
+pub fn level_of(body: &vd_terrain::BodyDefinition, told_sea_mm: Option<i32>) -> f64 {
+    body.radius_m() + told_sea_mm.map_or(0.0, |mm| f64::from(mm) / 1_000.0)
+}
+
+/// Whether the told charter states a solid surface (`CHARTER_FLAG_SOLID_SURFACE`).
+#[must_use]
+pub fn solid_surface(charter: &BodyCharter) -> bool {
+    charter.flags & vd_core::look::CHARTER_FLAG_SOLID_SURFACE != 0
+}
+
+/// ★ THE LEVEL A BODY REALM STATES (rulings PH-Q2, PH12 and PH13): a body with a solid surface stands level at its
+/// body's level ([`level_of`]: its datum plus its stated sea); a body with NO solid surface (a gas planet: its told
+/// charter clears `CHARTER_FLAG_SOLID_SURFACE`) — and a told body the recipe defines no body for (a giant past the
+/// ladder's edge, a radius of about 42 700 km, or a body whose told facts carry a zero) — at the radius the realm draws
+/// itself at (`look_r`, its own outline radius), so its drawn sphere stands level as a real giant's cloud tops do; `None`
+/// where the realm has neither (it has no level surface: a hull, a station).
+///
+/// **Example.** A giant of Jupiter's size and day, drawn at 71 492 km, stands level at 71 492 km: a hull that rests on its
+/// drawn sphere at 45° feels no sideways push, where with no level it was pushed toward the equator at about 1.1 m/s².
+/// Over the sphere the plumb line bends a little with height, as over a real giant (about 0.075 m/s² sideways 1 000 km
+/// up). A gas planet drawn at 17 081 km whose ladder datum is 17 022 km stands level at 17 081 km, not at its datum.
+#[must_use]
+pub fn realm_level(
+    body: Option<&vd_terrain::BodyDefinition>,
+    look_r: Option<f64>,
+    solid: bool,
+    told_sea_mm: Option<i32>,
+) -> Option<f64> {
+    body.filter(|_| solid)
+        .map(|b| level_of(b, told_sea_mm))
+        .or(look_r)
+}
+
+/// States the realm's level ([`realm_level`]) to its integrator.
+pub fn state_level(
+    world: &mut World,
+    body: Option<&vd_terrain::BodyDefinition>,
+    look_r: Option<f64>,
+    solid: bool,
+    told_sea_mm: Option<i32>,
+) {
+    world.resource_mut::<vd_sim::stub::drive::RealmLevel>().0 =
+        realm_level(body, look_r, solid, told_sea_mm);
+}
+
 /// ★ START THE BODY from its told charter: define it (`look_r`, the realm's own outline radius, and the told gravity and
 /// density), state its surface, begin its first solve (read from the realm's store or solved off the tick), and arm the
 /// sources at once when the store held the world.
@@ -64,7 +116,7 @@ pub fn start_body(
         _ => None,
     };
     // A body with no solid surface states no surface (slice 8c stage C4, the owner's answer to ask F).
-    let solid = charter.flags & vd_core::look::CHARTER_FLAG_SOLID_SURFACE != 0;
+    let solid = solid_surface(charter);
     let surface = body
         .as_ref()
         .filter(|_| solid)
@@ -104,15 +156,12 @@ pub fn start_body(
         .and_then(ArtifactBoot::artifact)
         .and_then(|a| a.sea());
     let body = body.map(|b| b.with_sea_m(sea));
-    // ★ THE BODY'S OWN PULL (rulings B140, B143): `g·R²` from its told charter at its centre, over whatever field its
-    // children make — the field every occupant of this realm falls in.
-    if let Some(radius_m) = look_r {
+    // ★ THE BODY'S OWN PULL (rulings B140, B143, PH15): the `G·M` word of its told charter at its centre, over whatever
+    // field its children make — the field every occupant of this realm falls in. Only a body that draws itself (a shell)
+    // holds occupants on a body of its own.
+    if look_r.is_some() {
         let mut field = world.resource_mut::<vd_sim::stub::drive::RealmField>();
-        field.0 = Some(crate::with_own_body(
-            field.0.take(),
-            charter.gravity_mm_s2,
-            radius_m,
-        ));
+        field.0 = Some(crate::with_own_body(field.0.take(), charter.gm_m3_s2));
     }
     {
         let mut config = world.resource_mut::<vd_sim::stub::StubConfig>();
@@ -123,6 +172,16 @@ pub fn start_body(
             .and_then(ArtifactBoot::artifact)
             .map(|a| a.digest());
     }
+    // ★ THE LEVEL (PH-Q2): the stated sea over the datum, or the datum while no sea is stated (a first solve running:
+    // the level moves by the sea's height when it lands; REGISTERED in D-PHYS-1); a giant past the ladder's edge stands
+    // level at its drawn radius (PH12), and so does every body with no solid surface (PH13).
+    state_level(
+        world,
+        body.as_ref(),
+        look_r,
+        solid,
+        told_sea_mm(charter, sea),
+    );
     match boot.as_ref().map(ArtifactBoot::solving) {
         Some(true) => {
             let reason = boot.as_ref().and_then(|b| b.solving);

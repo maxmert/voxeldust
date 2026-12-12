@@ -223,7 +223,9 @@ field 0.91 % weaker than the star system's field for the same planet, and it ope
 the realm's bound. The question is withdrawn.
 
 **Found by the code review: the planet's realm and the star system read two different `G·M` for one planet
-(ESTIMATED, M7).** The planet's field reads the charter's gravity word, which is floored to whole mm/s²
+(ESTIMATED, M7).** ★ BUILT AT S1.3 (2026-12-12, PH-Q5) from the gravity word; its measured price was larger than
+this estimate for small bodies (up to 2 % on a gas planet), so ★ RULED PH15 AND BUILT: both read the exact `G·M` word
+that the star system states once (`BodyCharter::gm_m3_s2`, `vd_core::law::gm_of_word`); `physics_step1_plan.md` §3.21. The planet's field reads the charter's gravity word, which is floored to whole mm/s²
 (`crates/physics/src/worldgen/charter.rs:56–57`). The star system's field reads `G × mass`
 (`charter.rs:169`). From the pinned words the two differ by 6.6 × 10⁻⁵ to 1.0 × 10⁻⁴ of the pull. At the home
 realm's bound that is a step of 2.9 × 10⁻⁵ to 4.4 × 10⁻⁵ m/s², 15 to 22 times the star's tide there.
@@ -235,9 +237,14 @@ closed forms and do not move; a test that flies a hull in the star system can mo
 REGISTERED approximations:
 - The star's tide inside the planet's realm: 1.97 × 10⁻⁶ m/s² at the bound (`2n²r` with the charter's year,
   34 727 239 s; 2.07 × 10⁻⁶ at the orbit's closest point). Revision 2's 2.4 × 10⁻⁶ was the Sun's tide at
-  Earth's distance (numerics review, minor 8).
+  Earth's distance (numerics review, minor 8). ★ MEASURED at S1.3 (2026-12-12): at the far bounds of the two planets
+  with no moon, the star's tide is 43 % and 19 % of the planet's own pull (`physics_step1_plan.md` §3.21).
 - The moons' pull inside the planet's realm (the moons are the star system's children, B137 Q2). G-SEAM's bound
-  counts it; its number is OWED at step 1.
+  counts it; its number is OWED at step 1. ★ MEASURED at S1.3 (2026-12-12) at every bound of the home
+  system: 5.5 % to 43 % of the body's own pull — the star's tide at the 2 planets with no moon, a moon's WHOLE pull at
+  the 7 planets with moons (6.1 × 10⁻² m/s² at the home planet's bound: the planet's closed form has no wobble toward
+  its moon), the host planet's tide at the 14 moons; no realm is told its siblings' places or masses (SL6);
+  `physics_step1_plan.md` §3.21 and §6 question 2.
 - The pull under the ground: the point mass law also under the reference radius. At 10 km of depth it reads
   0.32 % over the surface's pull and 0.47 % over a uniform sphere's. Earth's own pull stays near 9.8 m/s²
   through its crust.
@@ -278,7 +285,9 @@ a₂(r) = Ω²·r₀·(r₀/r)⁴ · [ s·ω̂ − ½·(5s² − 1)·r̂ ]      
 ```
 
 **Which sphere.** `r₀` is the sphere on which water rests: the sea level that the realm states, and the
-ladder's datum on a dry body. It is the same zero as the air column's (§4.3; B25 item 1). For the home planet
+ladder's datum on a dry body. ★ AMENDED by PH12 (2026-12-12): a told body with no body definition (a giant past the
+ladder's edge, about 42 700 km) stands level at its own outline radius. ★ AMENDED by PH13 (2026-12-12): so does every
+body whose told charter states no solid surface, under the ladder's edge too. It is the same zero as the air column's (§4.3; B25 item 1). For the home planet
 `r₀` = 6 341 670 + 3 660 = 6 345 330 m.
 
 The published form: this is the normal gravity field of a level surface, Clairaut's theory. Its first-order

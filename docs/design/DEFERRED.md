@@ -14010,12 +14010,22 @@ the foundations that turn nothing (no world moves, no pin moves):
 - 🟨 **STEP (5) — ONE LAW FOR EVERY OCCUPANT** (rulings B143–B145; the design §13–§15): 🟩 BUILT — the LIVE told row
   (`Told::Row`, mesh minor 43, per tick on the unreliable carrier to each running child; D-SL1-2's THIRD fence: the drive's
   stale bound, a lapse counted and said; the frame's turn `q⁻¹·ω` into `drive::FrameTurn`); the law's parts
-  (`vd_core::law`: the field, the turning terms with Q5's fold, Byerlee's 0.85, the contact on the berth's offset, the
+  (`vd_core::law`: the field, the turning terms with Q5's fold — ★ the fold GONE at the physics track's S1.2, 2026-12-12,
+  PH-Q2: the centrifugal whole and the realm's level part —, Byerlee's 0.85, the contact on the berth's offset, the
   actuators' rated push); the parent's integrator on the law for driven hulls (`advance_driven_at`, the ONE floor rule of the
   stand); the fields (`worldgen::field_masses_of`, `vd_bins::field_of_parent`, `with_own_body`). MEASURED headless: every
   running child holds its parent's row, no lapse, the home planet's turn its sidereal day exactly, its moon's its locked
   orbit. 🟥 OWED: the walker under the law (B145: its body and suit records, the speed law and the throttle ladder retired),
-  loose things under the law, the tools' eye in a suit, G-ORBIT / G-HOVER / G-IDENTICAL, B142's gates. REGISTERED: a PARKED
+  loose things under the law, the tools' eye in a suit, G-ORBIT / G-HOVER / G-IDENTICAL. ⬜ B142's GATES RUN AS A RECORD
+  (2026-12-11/12, HEAD `90303d3f`, on the owner's word "Commit and proceed with all the required steps"; the record in
+  `docs/investigation/2026-12-12/physics_step1_plan.md` §7): the suites GREEN in core, node, physics, sim, weather-shard,
+  wire, `vd-tests` and the in-process `vd-bins` files, with REDS outside this step (the gateway's stale floor number 40
+  against 46; the client's sea-sheet slope test; the five retired cap-rock bench tests; `flight_table` 2 and
+  `frame_conversion_e2e` 2, registered); 111 terrain tests did not end in debug (a moon solve); HR5 over nine crates
+  FAILS on at most 309 real misses — by `git blame`, 90 on lines of `1c436e17` (45 in the weather's own files, at most
+  45 of the steps 4a–5: `placement.rs` 22, `charter.rs` 7, …), 219 on older terrain and water delivery (the gateway's
+  artifact relay 160); NOT RUN:
+  `just artifact-pin`, the cluster and render gates, the owner's window look. REGISTERED: a PARKED
   child states no drive and is not integrated (a child parked high hovers); the contact's normal is the radial (the slope's
   own normal owed with the solid cells: uphill costs a walker nothing); the field walks a star system's bodies each read
   (beside the per-tick mover walk, SL9); the galaxy's own field; a binary's second star; ~10 % of told rows refused as
@@ -14099,7 +14109,52 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   the level field (Q2), rest as a derived state in place of PARKED (a child parked in the air falls), the walker's
   physics body with legs and suit, loose things, the record's carrier at a crossing (D-31) and the gap's law (Q6), the
   autopilot BEFORE the kinematic eye retires, a source scan that fences the crossing code off the law (the SL4 gate
-  fences only a crate edge today). Before it: the answers to Q2–Q6 and Q11; B142's owed gates on the owner's word.
+  fences only a crate edge today). Before it: the answers to Q2–Q6 and Q11 (GIVEN); B142's owed gates (RUN AS A RECORD,
+  D-SPIN-1). ★ THE SLICES AND EACH GATE'S TOLERANCE: `docs/investigation/2026-12-12/physics_step1_plan.md` (ACCEPTED by
+  the owner 2026-12-12 before any gate ran, PH-Q14), with the model behind the tolerances (`step1_tolerances.c`).
+  ✅ S1.1 RUN, EVERY GATE PASSES (2026-12-12; the plan's §3.17: G-FALL, G-CORIOLIS, G-DRAG in the suite; G-ORBIT energy
+  4.05e-10, G-STEP ratio 3.944, G-ROUND median 8.43 m; every control fails as required; no tolerance changed; ⬜ HR5's
+  coverage of the new lines NOT RUN, owed before step 1 closes; the owner's first window session after S1.6, showing
+  S1.5's and S1.6's changes together, ruling PH14): the record (`law::MotionRecord`, `on_record_grid`), the split step
+  (`law::split_step` with `coriolis_turn`, `drag_over`, `centrifugal`) and the level field's pure part (`law::level_pull`,
+  `level_potential`); the units in `law.rs`, the gates in `crates/core/tests/physics_step1_gates.rs` (the long readings:
+  `just physics-step1-readings`); nothing in the game calls them yet (S1.4). ✅ S1.2 BUILT AND RUN (2026-12-12; the plan's
+  §3.18): the fold is gone (`law::turning_terms` whole), the realm's level (`drive::RealmLevel`, stated by
+  `body_start::level_of`), its pull with the level part (`drive::Ambient::pull_at`); G-LEVEL 3.8e-15 m/s², G-FALL ≤ 0.17 µs,
+  G-CORIOLIS ≤ 0.06 %, the control −422 µs; G-ORBIT on the realm's field 4.54e-10 (release); the wire to the integrator
+  proved with an observed-failing control. ⬜ REGISTERED: while a first solve runs the level is the datum, and it moves
+  once by the sea's height when the solve lands (≤ 1.1e-5 m/s² in the level part). ✅ RULED (PH12) AND BUILT (2026-12-12): a
+  body too large for the ladder (radius over ~42 700 km) has a field and a told turn but no body definition; its realm
+  now states its own outline radius as its level (`body_start::realm_level`, both call sites pass `look_r`). The plan's
+  §3.19 gate on the home system's only such body (`planet-6f7df12934403809`): the sideways rest on its drawn sphere
+  1.9e-17 m/s², the bend 1 000 km up equal to the closed form, the control (no level) leans by `Ω²R/2` exactly; the
+  test runs the shard's own start path (`start_body`), and a defect planted in `realm_level` or at `start_body`'s call
+  fails it. ✅ RULED (PH13) AND BUILT (2026-12-12): every body whose
+  told charter states no solid surface stands level at its own outline radius, under the ladder's edge too
+  (`body_start::solid_surface`, read by `realm_level`); the plan's §3.20 gate on the home system's four gas planets:
+  the sideways rest on each drawn sphere ≤ 2.9e-14 m/s² (before: up to 3.7e-3 m/s² on `planet-57b37d222be8beb8`), the
+  19 bodies with a solid surface keep PH-Q2's level; a defect planted in the rule or at `start_body`'s call fails it. The
+  shard's artifact-landed call has no planted control; its charter cannot be absent there (`shard.rs:686–706`). ⬜ NOT RUN: the `vd-bins` library
+  tests, the cluster and flight tests, HR5's coverage of S1.2's, PH12's and PH13's lines. ✅ S1.3 BUILT AND RUN (2026-12-12;
+  the plan's §3.21): ONE `G·M` — first `vd_core::law::gm_of_words` (the floored gravity word; replaced by PH15's word below), read by the planet's realm (`with_own_body`) and by the
+  star system's field (`charter.rs`, `child_gm`); G-ONE-GM bit for bit on all 23 bodies, its control fails; the pins
+  unchanged. ✅ RULED (PH15) AND BUILT (2026-12-12; the plan's §3.21): the floored word failed the plan's bound for 20 of 23
+  bodies and parted a hull on a moon's orbit from the moon, so the star system states each body's exact `G·M` once
+  (`BodyCharter::gm_m3_s2`, whole m³/s², SL6 yes; the wire's minor and floor 47, renumbered 49 when the track moved onto `perf`, 2026-12-13); the body's realm and the star system's
+  field read it bit for bit; the closed forms' `G × mass` within one rounding (14 moons checked); each realm's pull inside
+  its gravity word's floor (+2.0 % at most, +0.42 % on a body with ground); the controls fail (the field, the word, and
+  the realm's call site in `start_body`); `home_body_pin` gains the
+  word, the ephemeris pin unchanged. No placement code reads the word. Found beside it, older than PH15: the gateway's floor
+  test named floor 40 (cured: it reads the floor's constant); the client's water-sheet test fails on its slope variance,
+  at HEAD `90303d3f` too (`chunks.rs`, the sheltered wind's change probably; ⬜ OPEN, older than step 1). ✅ RULED BY PH16 (§6 question 2; road (a): a realm counts the pull of its children only, the step accepted, G-SEAM
+  rewritten; the star became a fixed child in the star system's field — BUILT, the numbers unchanged). It was: G-SEAM's step at every bound of the home system is 5.5 % to 43 % of the body's own pull (the star's
+  tide at the 2 planets with no moon, a moon's whole pull at the 7 planets with moons — 6.1 × 10⁻² m/s² at the home
+  planet —, the host planet's tide at the 14 moons); no realm is told its siblings' places or masses (SL6); it blocks
+  nothing before S1.9. After PH15 the moons' rows are 15 % to 38 % (the host's tide alone). ⬜ INTERIM (PH16 item 2): a
+  star realm pulls its occupants by its own drawn mass, read from its own facts (a star is told no charter; the `u64`
+  word has no room for a star's `G·M`); when near-star physics is built, the star's `G·M` is stated once by its star
+  system, as PH15 does for a planet (SL6 then). ⬜ NOT RUN: the star system's flight tests (cluster; B74), HR5's coverage of S1.3's lines.
+  ⬜ S1.4 NEXT (it does not read the `G·M`).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
@@ -14145,7 +14200,8 @@ before each run; Q15 each SL6 row with its measured size; Q16 no ghost collider,
 laws moved by the physics track, THE TREES' AND THE ROCKS' LAWS IN THE FENCED INTEGER FORM (judged side by side, B71,
 before step 3); Q18 one medium function.
 
-**Found beside the design, OWED:** ★ THE LEVEL RULE (B137 Q5's fold in `law.rs`) IS UNCONDITIONAL: it acts on a hull in
+**Found beside the design, OWED:** ★ THE LEVEL RULE (B137 Q5's fold in `law.rs`; ✅ REPLACED at S1.2 by the level field,
+PH-Q2) IS UNCONDITIONAL: it acts on a hull in
 orbit too, so no orbit keeps its energy, and at the home realm's bound it steps the acceleration by 8.8 × 10⁻³ m/s² (2 %
 of the local pull) against the star system — the design's Q2 proposes the field that makes the sea's sphere level (the
 point mass and one quadrupole part; `docs/investigation/2026-12-11/level_field_check.py`). ★ TWO `G·M` FOR ONE PLANET:
@@ -14176,6 +14232,28 @@ freely for 5 to 10 ticks (the seam avoids it); the spike runs again before any u
 ground (the spike's ground is the recipe's raw relief) and any friction on real relief; a second machine or target; the
 build inside the workspace and the dev profile; joints, wheels, a hull's true shape; many awake bodies on a mesh; the
 tick's whole budget; the hand-over in a running shard; the designed tick of G-SCALE.
+
+### D-TAXON-1 🟥 A SMALL COLD BODY KEEPS A GIANT'S ENVELOPE — its density 4 kg/m³ (found 2026-12-12 by the physics track's PH12 gate)
+
+- **WHAT.** The home system's only body past the ladder's edge, `planet-6f7df12934403809`, has the drawn radius
+  44 545 km (7.0 Earth radii), the gravity word 49 mm/s² and the density word 4 kg/m³: about a quarter of the Earth's
+  mass (1.46 × 10²⁴ kg) inside a radius larger than Neptune's. A second one in the same system:
+  `planet-f61ccab01290a9c3`, drawn 37 922 km, gravity word 210 mm/s², density word 19 kg/m³ (about 0.76 Earth masses). No known planet is so light (the lightest measured
+  "super-puffs" are tens of kg/m³ at a few Earth masses). Example: a hull on its drawn sphere weighs half a percent of
+  its weight on the Earth, while its look is a giant's.
+- **WHERE (read, and checked by the charters' insolation words).** `vd_physics::taxonomy`: the class rule keeps an H/He envelope where the rocky
+  core's radius passes the radius valley (`kept_envelope = core_rearth > valley_rearth`). The valley `1.121·S^0.11`
+  Earth radii is a law for close-in planets (Lopez & Rice 2018; Martinez et al. 2019); far beyond the frost line `S` is
+  small, the valley falls under a small core's radius, and the body is classed with an envelope. The numbers: the
+  first body's insolation word 15/4096 (0.0037 of the Earth's) puts the valley at 0.60 Earth radii, under its ice-rock
+  core's 0.85; the second's 366/4096 puts it at 0.86, under its core's 1.15. The envelope's
+  thickness (Lopez & Fortney 2014, `R_env = 2.06·M^−0.21·(f_env/0.05)^0.59·…`) is then read at 0.24 Earth masses, far
+  outside its fit's range (about 1–20 Earth masses), where `M^−0.21` grows the envelope.
+- **THE PROPER SOLUTION (OWED, researched at source first).** A body keeps or gains an H/He envelope only where a law of
+  its formation lets it (a core massive enough to hold gas), and the envelope's law is read only inside its fit's range.
+- **WHEN.** A world change (the body's radius, its look and its charter move): the owner's word on when, with the queued
+  generator items. Not measured: how many bodies of the galaxy carry the same defect. Nothing in the physics track's
+  step 1 waits for it (PH12 states the level of any body past the ladder's edge, light or heavy).
 
 ### D-BEVY-020 🟨 THE MOVE TO BEVY 0.20.1 — what is done, what is owed (rulings B70, B174, B175; `docs/investigation/2026-10-09/bevy_020_migration_design.md` §12)
 

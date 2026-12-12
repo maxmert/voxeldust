@@ -174,6 +174,17 @@ pub struct BodyCharter {
     /// condensable) is NOT a bit of this word yet, because a clear bit would be read as a fact
     /// nobody set.
     pub flags: u32,
+    /// ★ THE BODY'S `G·M`, whole m³/s² (ruling PH15): `G` × the body's mass, floored — the one number the body's realm
+    /// (the pull on its occupants) and its parent's field read, bit for bit. What the body IS, never where it is: no
+    /// reader reads or writes the body's place. The terrain reads [`Self::gravity_mm_s2`], never this word.
+    /// The word's room: a `u64` holds up to about 1.8 × 10¹⁹ m³/s²; the generator's heaviest body is a planet at its
+    /// mass cap (one Jupiter mass, `M_JUP_MEARTH`), about 1.27 × 10¹⁷ m³/s² — about 145 times under the limit. A star
+    /// has no charter (the census gives no facts for a body with no taxonomy row), so the Sun-sized `G·M` (about
+    /// 1.3 × 10²⁰ m³/s², over the limit) never reaches this word.
+    ///
+    /// **Example.** The home planet: about 3.985 × 10¹⁴ m³/s², so its pull at its outline radius is 9.8189 m/s² while
+    /// its gravity word says 9 818 mm/s².
+    pub gm_m3_s2: u64,
 }
 
 /// The charter flag: the body holds an atmosphere (the census's own shoreline-and-envelope verdict).
@@ -809,6 +820,7 @@ mod surface_tests {
             flags: CHARTER_FLAG_HAS_AIR
                 | CHARTER_FLAG_SOLID_SURFACE
                 | (4 << CHARTER_STAR_CLASS_SHIFT),
+            gm_m3_s2: 398_600_441_800_000,
         }
     }
 
@@ -973,6 +985,7 @@ mod surface_tests {
             ecc_q16: u32::MAX,
             year_s: u64::MAX,
             flags: u32::MAX,
+            gm_m3_s2: u64::MAX,
         };
         let bag = surface_look_bag(&outline, Some((u8::MAX, f64::MAX)), &widest, Some(&charter));
         println!("[surface] the widest self-look bag is {} bytes", bag.len());
@@ -993,7 +1006,9 @@ mod surface_tests {
         // stay free. The pin was red at 124 before the charter landed, which is what makes this a
         // measurement and not an estimate. A bag with NO charter is still 124 bytes, asserted
         // beside it: nothing that was on the lane yesterday moved a byte.
-        assert_eq!(len, 251, "the widest self-look bag moved");
+        // ★ MEASURED 2026-12-12 (ruling PH15): 251 → 261 bytes — the charter's `gm_m3_s2` at its widest varint (10 bytes);
+        // the charter-less bag unmoved.
+        assert_eq!(len, 261, "the widest self-look bag moved");
         assert_eq!(
             surface_look_bag(&outline, Some((u8::MAX, f64::MAX)), &widest, None).len(),
             124,

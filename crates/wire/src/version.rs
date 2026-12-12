@@ -421,7 +421,13 @@ pub const PROTO_MAJOR: u16 = 1;
 /// by shard", each piece's size measured — the plants' design §7a): a new `BulkMsg::PlantsPart` (disc 12) carries one part of one
 /// piece of a 16 m tile's plants record (a plane level, or the standing plants). APPENDED, so the floor does not move: a gateway
 /// relays the parts only to a session that negotiated 48, and an older client makes its plants as before.
-pub const PROTO_MINOR: u16 = 48;
+/// **49** — THE BODY'S `G·M` (owner-approved 2026-12-12 under SL6, ruling PH15: "If in your recommendation the realm or body
+/// doesn't calculate it's own position, then I'd agree"): `vd_core::look::BodyCharter` gains `gm_m3_s2`, the body's `G·M` in
+/// whole m³/s² (8 bytes), APPENDED after `flags` in the charter's `TAG_CHARTER` field — the one number the body's realm and
+/// its parent's field read. No arm changes, but a minor-48 charter lacks the word and a newer reader refuses it, so
+/// [`PROTO_MINOR_FLOOR`] moves to 49: a minor-48 peer is refused at the handshake. (Built as 47 on the physics track before
+/// it moved onto `perf`, where 47 and 48 were taken: renumbered at the move, 2026-12-13.)
+pub const PROTO_MINOR: u16 = 49;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -458,9 +464,11 @@ pub const PROTO_MINOR: u16 = 48;
 /// minor-44 peer would decode the head's bytes one field short. The ledger entry above names it.
 /// **46**: the fine records' river forms (rulings B338 Q3, B342) — a minor-45 peer refuses the records it would be sent. The
 /// ledger entry above names it.
-/// **47** (the current floor): the 128 m records' run-on forms (ruling B377) — a minor-46 peer refuses the records it would be
-/// sent. The ledger entry above names it.
-pub const PROTO_MINOR_FLOOR: u16 = 47;
+/// **47**: the 128 m records' run-on forms (ruling B377) — a minor-46 peer refuses the records it would be sent. The ledger
+/// entry above names it.
+/// **49** (the current floor): the charter's `gm_m3_s2` (ruling PH15) — a field append inside the charter's field, so a
+/// minor-48 charter decodes one word short. The ledger entry above names it.
+pub const PROTO_MINOR_FLOOR: u16 = 49;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtoVersion {
@@ -616,10 +624,10 @@ mod tests {
         // hunting a version generation mismatch when the real answer is "your client is stale".
         // Restated 2026-10-27: the floor reached 40 at minor 40 (the sea's wind) and this sentence still named 36; restated
         // 2026-11-19 at 45 (the rock record's flag, ruling B263); 2026-12-02 at 46 (the river list's forms, ruling B342); 2026-12-09
-        // at 47 (the run-on fold's forms, ruling B377).
+        // at 47 (the run-on fold's forms, ruling B377); 2026-12-13 at 49 (the charter's G·M word, ruling PH15).
         assert_eq!(
             ours.refusal_reason(below),
-            "protocol minor below the floor (47): the scene is server-composed from v1.47"
+            "protocol minor below the floor (49): the scene is server-composed from v1.49"
         );
         assert_eq!(
             ours.refusal_reason(ProtoVersion::speaking(PROTO_MAJOR + 1, PROTO_MINOR)),
@@ -696,8 +704,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 48,
-            "minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
+            PROTO_MINOR, 49,
+            "minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
+             minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
              minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
              minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
              minor 45 is THE ROCK RECORD IN PARTS (owner-approved 2026-11-19 under SL6, ruling B263): ArtifactRecordPart (disc 11) on BulkMsg and ArtifactHead carries records, a field append, the floor at 45; \
@@ -808,8 +817,10 @@ mod tests {
              minor 2 OwnEntity, minor 1 UniverseRate"
         );
         assert_eq!(
-            PROTO_MINOR_FLOOR, 47,
-            "the floor tracks the last break a peer cannot be served across, and minor 47 IS one \
+            PROTO_MINOR_FLOOR, 49,
+            "the floor tracks the last break a peer cannot be served across, and minor 49 IS one \
+             (owner-approved 2026-12-12, ruling PH15): the charter's gm_m3_s2, which a minor-48 charter \
+             lacks. Minor 47 was one too \
              (owner-approved 2026-12-09, ruling B377): the 128 m records' run-on forms, which a \
              minor-46 peer refuses. Minor 46 was one too \
              (owner-approved 2026-12-01, rulings B338 Q3 and B342): the fine records' river forms, \
@@ -836,7 +847,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.48");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.49");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

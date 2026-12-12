@@ -451,3 +451,68 @@ fn the_regions_answer_lifts_and_parked_places_only_for_their_own_direct_children
         DVec3::new(0.0, GROUND_R + 4.0 + STAND_CLEARANCE_M, 0.0),
     );
 }
+
+/// ★ PH-Q2 — THE REALM'S LEVEL REACHES ITS INTEGRATOR through the one placement writer (`author_placements`): a hull at
+/// rest in open air on the level sphere at 45° keeps no sideways velocity after one tick; with no level stated (a
+/// turning station's case) the whole centrifugal term's sideways part, `Ω²r/2` at 45°, pushes it toward the equator.
+#[test]
+fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
+    let (r0, g, omega) = (6.4e6_f64, 9.818, 2.42e-5);
+    let at = DVec3::new(1.0, 0.0, 1.0).normalize() * r0;
+    let sideways_after_one_tick = |level: Option<f64>| -> f64 {
+        let mut world = World::new();
+        world.insert_resource(config());
+        world.insert_resource(ClockSample {
+            universe_tick: UniverseTick(1),
+            ..ClockSample::default()
+        });
+        world.insert_resource(RealmRegions::default());
+        world.insert_resource(Placements::default());
+        world.insert_resource(crate::stub::drive::DrivenChildren::default());
+        let gm = g * r0 * r0;
+        world.insert_resource(crate::stub::drive::RealmField(Some(vd_core::law::FieldFn(
+            Arc::new(move |p, _| vd_core::law::point_mass_pull(gm, p)),
+        ))));
+        world.insert_resource(crate::stub::drive::FrameTurn(Some(DVec3::new(
+            0.0, 0.0, omega,
+        ))));
+        world.insert_resource(crate::stub::drive::RealmLevel(level));
+        world.insert_resource(GroundSource(None));
+        let held = DrivenChild {
+            state: DrivenState {
+                pos_m: at,
+                vel_mps: DVec3::ZERO,
+                orient: DQuat::IDENTITY,
+                spin_radps: DVec3::ZERO,
+            },
+            drive: ([0; 3], [0; 3]),
+            drive_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
+            facts: None,
+            facts_at: (vd_core::fence::Fence::GENESIS, UniverseTick(0)),
+            frozen: false,
+        };
+        world
+            .resource_mut::<crate::stub::drive::DrivenChildren>()
+            .0
+            .insert(HIGH, held);
+        world
+            .run_system_once(author_placements)
+            .expect("the system runs");
+        let v = world
+            .resource::<crate::stub::drive::DrivenChildren>()
+            .state_of(HIGH)
+            .expect("a drive state")
+            .vel_mps;
+        let up = at.normalize();
+        (v - up * v.dot(up)).length()
+    };
+    let dt = config().tick_dt_s * config().time_multiplier;
+    let level = sideways_after_one_tick(Some(r0));
+    assert!(level < 1.0e-14, "on its level: {level:e} m/s sideways");
+    let leaning = sideways_after_one_tick(None);
+    let expected = 0.5 * omega * omega * r0 * dt;
+    assert!(
+        (leaning - expected).abs() < 1.0e-6 * expected,
+        "no level: {leaning:e} against {expected:e} m/s"
+    );
+}

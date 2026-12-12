@@ -4200,6 +4200,7 @@ mod tests {
             ecc_q16: 1_130,
             year_s: 34_766_100,
             flags: vd_core::look::CHARTER_FLAG_SOLID_SURFACE,
+            gm_m3_s2: 398_600_441_800_000,
         };
         let own =
             vd_core::look::surface_look_bag_told(&outline, None, &surface, Some([1, 2]), None);

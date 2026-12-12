@@ -3321,7 +3321,10 @@ answered: the ground laws, the code and the physics) asked four questions.
    terms; never passed on (one hop).
 4. **Q5 — THE CENTRIFUGAL ON A SPHERE** (*"Sphere as the level (Recommended)"*): the sphere stands for the equipotential —
    the effective gravity is normal to the ground, the centrifugal's sideways part folded away (a stated approximation,
-   consistent with the spherical sea).
+   consistent with the spherical sea). ★ AMENDED by PH-Q2 (`owner_decisions_2026-12-11_physics.md`; built at step 1's
+   slice S1.2, 2026-12-12): the aim stays (the sphere stands as the level; nothing slides on the sea), the mechanism
+   changes — the centrifugal term is whole and the planet's field carries the one level part that makes its sea's
+   sphere level; the fold is gone.
 
 **Example.** A hull in a low orbit over the home planet keeps its orbit under the Coriolis and centrifugal terms its
 planet's physics computes from the angular velocity the star system told the planet; the planet never names its own rate

@@ -128,13 +128,18 @@ pub fn charters_of_children(
     charters_of_children_in_forest(&realm_subtree(seed_universe, config, held, lineage), parent)
 }
 
-/// ★ THE MASSES A PARENT'S GRAVITY FIELD IS MADE OF (ruling B143; the design §3.3): the mass at the parent's own origin —
-/// a star system's star (a body lit by its own light, with no taxonomy row), `G·M` from its drawn mass — and each child
-/// body's `G·M` from its taxonomy mass, by realm: the masses the parent authors places for. A body's OWN mass is not here:
-/// a body is told what it is (ruling B140), and its realm reads its pull off its told charter.
+/// ★ THE MASSES A PARENT'S GRAVITY FIELD IS MADE OF (rulings B143, PH16): ★ A REALM COUNTS THE PULL OF ITS CHILDREN ONLY,
+/// each at the place it authors for that child — never a mass of its own and never its own position. A region of space (a
+/// star system, a galaxy) is no body: its star is its own realm, a child like its planets and moons. A body's realm (a
+/// planet's, a moon's, a star's) adds the body it IS at its own centre (PH16 item 2): a planet or a moon from its told
+/// charter (`body_start`), a star from its own facts ([`FieldMasses::own_gm`]). ★ ONE `G·M` FOR ONE BODY (rulings PH-Q5,
+/// PH15): a child's `G·M` is the one its own realm reads — the `G·M` word of the charter the parent states to it
+/// (`vd_core::law::gm_of_word`) — so a hull feels the same pull on both sides of the child realm's bound, and the closed
+/// forms' `G × mass` lies within one rounding of it.
 ///
-/// **Example.** The home system: its star's `G·M` at its origin and its planets' and moons' — the home planet's
-/// 3.98 × 10¹⁴ m³/s² among them.
+/// **Example.** The home system: its star (the realm `Star(…)`, fixed at the system's centre), its planets and its moons
+/// — the home planet's 3.985 127 × 10¹⁴ m³/s² among them, the very number the home planet's realm reads. The star system
+/// itself adds nothing.
 #[must_use]
 pub fn field_masses_of(
     seed_universe: u64,
@@ -149,32 +154,62 @@ pub fn field_masses_of(
 /// What [`field_masses_of`] answers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldMasses {
-    /// `G·M` at the parent's own origin (m³/s²), where its own light is a star's.
-    pub central_gm: Option<f64>,
-    /// Each child body's `G·M` (m³/s²), by realm.
-    pub children: Vec<(RealmId, f64)>,
+    /// ★ THE BODY THE REALM IS, at its own centre (m³/s², ruling PH16 item 2): a star realm's star, from its own facts (a
+    /// star is told no charter). `None` for a region of space (a star system, a galaxy) and for a body whose realm reads
+    /// its own pull off its told charter (a planet, a moon).
+    pub own_gm: Option<f64>,
+    /// Each child body: its realm, its `G·M` (m³/s²), and its place in the parent's frame when it does not move (the
+    /// parent's static offset for it: a star system's star at its centre). A moving child's place is its own motion's.
+    pub children: Vec<(RealmId, f64, Option<glam::DVec3>)>,
 }
 
 /// The arithmetic of [`field_masses_of`] over a forest already in hand.
 pub(crate) fn field_masses_in_forest(bodies: &[GeneratedBody], parent: RealmId) -> FieldMasses {
-    let central_gm = bodies
-        .iter()
-        .find(|b| b.realm == parent)
-        .filter(|b| b.taxon.is_none())
-        .and_then(|b| b.photometrics)
-        .map(|star| crate::celestial::G * star.mass_msun * M_SUN_KG);
+    let own_gm = bodies.iter().find(|b| b.realm == parent).and_then(star_gm);
     let children = bodies
         .iter()
         .filter(|b| b.parent == Some(parent))
-        .filter_map(|b| b.taxon.map(|t| (b.realm, crate::celestial::G * t.mass_kg)))
+        .filter_map(|b| {
+            b.taxon
+                .map(|t| child_gm(bodies, b, t.mass_kg))
+                .or_else(|| star_gm(b))
+                .map(|gm| (b.realm, gm, fixed_at(b.placement)))
+        })
         .collect();
-    FieldMasses {
-        central_gm,
-        children,
+    FieldMasses { own_gm, children }
+}
+
+/// ★ A STAR'S `G·M` (ruling PH16): the star realm's drawn mass, `G × mass`. A region of space carries its star's light as
+/// its look (a star system seen from its galaxy) but no mass of its own, so only the realm that IS the star has one.
+fn star_gm(body: &GeneratedBody) -> Option<f64> {
+    matches!(body.realm, RealmId::Star(_))
+        .then_some(body.photometrics)
+        .flatten()
+        .map(|star| crate::celestial::G * star.mass_msun * M_SUN_KG)
+}
+
+/// A child's place when it does not move: the static offset its parent authors for it.
+fn fixed_at(placement: super::Placement) -> Option<glam::DVec3> {
+    match placement {
+        super::Placement::StaticOffset(at) => Some(at),
+        super::Placement::Orbital(_) | super::Placement::Satellite { .. } => None,
     }
 }
 
-/// The arithmetic of [`charters_of_children`] over a forest already in hand./// The arithmetic of [`charters_of_children`] over a forest already in hand.
+/// ★ A CHILD BODY'S `G·M` AS ITS OWN REALM READS IT (rulings PH-Q5, PH15): the `G·M` word of its charter. A body whose
+/// charter is not derivable (a body on no orbit, a fact that will not fit its unit) has no told charter and no realm that
+/// reads a pull of its own; its parent then keeps its taxonomy mass, `G × mass`. The world produces no such bodied child
+/// of a star system.
+///
+/// **Example.** The home planet: its word 398 512 734 331 776 m³/s² (`G × mass` floored), so a hull feels 9.8189 m/s² at
+/// its outline radius on both sides of its realm's bound.
+fn child_gm(bodies: &[GeneratedBody], body: &GeneratedBody, mass_kg: f64) -> f64 {
+    charter_in_forest(bodies, body.realm).map_or(crate::celestial::G * mass_kg, |charter| {
+        vd_core::law::gm_of_word(charter.gm_m3_s2)
+    })
+}
+
+/// The arithmetic of [`charters_of_children`] over a forest already in hand.
 pub(crate) fn charters_of_children_in_forest(
     bodies: &[GeneratedBody],
     parent: RealmId,
@@ -705,6 +740,8 @@ pub fn charter_of(
         ecc_q16,
         year_s: quantise_u64(orbit.period(), 1.0)?,
         flags: charter_flags(facts) | lock_bit,
+        // ★ PH15: the body's own `G·M`, floored to whole m³/s² — the number its realm and this field read.
+        gm_m3_s2: quantise_u64(crate::celestial::G * taxon.mass_kg, 1.0)?,
     })
 }
 
@@ -1025,10 +1062,25 @@ mod tests {
             None,
             "a body on no orbit states no year"
         );
+        // ★ PH-Q5: a child with no charter keeps its taxonomy mass in its parent's field (no realm reads a pull of its own).
+        let mass_gm = crate::celestial::G * taxon(PlanetType::Rocky, true).mass_kg;
+        assert_eq!(
+            field_masses_in_forest(&bodies, system).children,
+            vec![(planet, mass_gm, Some(glam::DVec3::ZERO))]
+        );
         // The same body ON an orbit does state one — the true arm of both refusals.
         let mut orbiting = bodies;
         orbiting[1].placement = Placement::Orbital(orbit());
-        assert!(charter_in_forest(&orbiting, planet).is_some());
+        let charter = charter_in_forest(&orbiting, planet).expect("a charter on an orbit");
+        // ★ PH15: a charter states the body's `G·M` word, and the field reads the one number its own realm reads — within
+        // one rounding under the taxonomy mass's `G × mass`.
+        let word_gm = vd_core::law::gm_of_word(charter.gm_m3_s2);
+        assert_eq!(
+            field_masses_in_forest(&orbiting, system).children,
+            vec![(planet, word_gm, None)]
+        );
+        assert!(mass_gm - word_gm >= 0.0, "{mass_gm} against {word_gm}");
+        assert!(mass_gm - word_gm < 1.0, "{mass_gm} against {word_gm}");
     }
 
     /// THE SIGNED DOOR: the tilt's cosine is the one word that may be negative.
@@ -1526,8 +1578,9 @@ mod tests {
         assert_eq!(spin_of(&body(HOME_PLANET, on_orbit), &no_tilt), None);
     }
 
-    /// ★ B143: the home system's field masses — its star at its origin, each of its bodies by its taxonomy mass; a
-    /// planet holds no central mass of the generator's (its own pull is its told charter's) and no generated child.
+    /// ★ B143: the home system's field masses — its star at its origin, each of its bodies by the one `G·M` its own realm
+    /// reads (PH-Q5); a planet holds no central mass of the generator's (its own pull is its told charter's) and no
+    /// generated child.
     #[test]
     fn a_star_system_holds_its_star_and_its_bodies_masses_for_its_field() {
         use vd_core::worldgen::{GALAXY, HOME_PLANET, HOME_SYSTEM};
@@ -1540,14 +1593,26 @@ mod tests {
             &std::collections::BTreeSet::from([GALAXY]),
             HOME_SYSTEM,
         );
-        let star_gm = system.central_gm.expect("a star at the system's origin");
+        // ★ PH16: the star system counts no mass of its own; its star is a child, fixed at its centre.
+        assert_eq!(system.own_gm, None, "a star system is no body");
+        let (star_gm, star_at) = system
+            .children
+            .iter()
+            .find_map(|(r, gm, at)| matches!(r, RealmId::Star(_)).then_some((*gm, *at)))
+            .expect("the star, a child");
         assert!((1.0e19..1.0e21).contains(&star_gm), "{star_gm}");
+        assert_eq!(
+            star_at,
+            Some(glam::DVec3::ZERO),
+            "the star fixed at the system's centre"
+        );
         let home_gm = system
             .children
             .iter()
-            .find_map(|(r, gm)| (*r == HOME_PLANET).then_some(*gm))
-            .expect("the home planet's mass");
-        // The charter's own gravity word at the planet's radius states the same mass to its rounding.
+            .find_map(|(r, gm, at)| (*r == HOME_PLANET && at.is_none()).then_some(*gm))
+            .expect("the home planet's mass, on its orbit");
+        // ★ PH15: the very number the home planet's realm reads — the `G·M` word of the charter its parent states, bit for
+        // bit.
         let charter = charters_of_children(
             seed,
             &config,
@@ -1558,8 +1623,11 @@ mod tests {
         .into_iter()
         .find_map(|(r, c)| (r == HOME_PLANET).then_some(c))
         .expect("the home planet's charter");
+        assert_eq!(
+            home_gm.to_bits(),
+            vd_core::law::gm_of_word(charter.gm_m3_s2).to_bits()
+        );
         assert!(home_gm > 3.0e14 && home_gm < 5.0e14, "{home_gm}");
-        assert!(f64::from(charter.gravity_mm_s2) > 0.0);
         assert!(system.children.len() > 1, "its planets and moons");
         let planet = field_masses_of(
             seed,
@@ -1569,5 +1637,58 @@ mod tests {
             HOME_PLANET,
         );
         assert_eq!(planet, FieldMasses::default());
+        // ★ PH16: the star's own realm IS the star — it pulls from its own centre with the mass its star system counts.
+        let star_realm = system
+            .children
+            .iter()
+            .find_map(|(r, _, _)| matches!(r, RealmId::Star(_)).then_some(*r))
+            .expect("the star realm");
+        let star = field_masses_of(
+            seed,
+            &config,
+            &std::collections::BTreeSet::from([star_realm]),
+            &std::collections::BTreeSet::from([GALAXY, HOME_SYSTEM]),
+            star_realm,
+        );
+        assert_eq!(star.own_gm.map(f64::to_bits), Some(star_gm.to_bits()));
+        assert!(star.children.is_empty(), "a star realm holds no body");
+    }
+
+    /// ★ PH15's ROUNDING (the plan's §3.8, written before the run): every charter the home system states carries its
+    /// body's `G·M` word within one rounding under `G × mass` — the number the closed forms read — so the star system's
+    /// pull of a body moves by less than one part in its `G·M` from the `G × mass` it read before S1.3.
+    #[test]
+    fn every_told_gm_word_lies_within_one_rounding_under_g_times_mass() {
+        use vd_core::worldgen::{GALAXY, HOME_SYSTEM};
+        let config = UniverseConfig::world(1.0, 0.05);
+        let bodies = realm_subtree(
+            crate::worldgen::HOME_SEED,
+            &config,
+            &std::collections::BTreeSet::from([HOME_SYSTEM]),
+            &std::collections::BTreeSet::from([GALAXY]),
+        );
+        let mut checked = 0;
+        // The star system's bodied children (a child with no taxonomy row states no mass and no charter).
+        for (body, taxon) in bodies
+            .iter()
+            .filter(|b| b.parent == Some(HOME_SYSTEM))
+            .filter_map(|b| b.taxon.map(|t| (b, t)))
+        {
+            let mass_gm = crate::celestial::G * taxon.mass_kg;
+            let charter = charter_in_forest(&bodies, body.realm).expect("a told charter");
+            let word_gm = vd_core::law::gm_of_word(charter.gm_m3_s2);
+            assert!(
+                mass_gm - word_gm >= 0.0,
+                "{:?}: {mass_gm} against {word_gm}",
+                body.realm
+            );
+            assert!(
+                mass_gm - word_gm < 1.0,
+                "{:?}: {mass_gm} against {word_gm}",
+                body.realm
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 23, "the home system's bodied children");
     }
 }
