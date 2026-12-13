@@ -476,6 +476,68 @@ shard's threads (`par::map_in_turn`, sibling fields: the same bytes on any numbe
 - **Still open:** the 15 records not yet made when the eye came (their tiles placed by the client or drawn by the stand-in); the
   record's next speed (the seed shadows' sums); the far view's look from 1–2 km; the builders' backlog.
 
+### B395: the plants design finished — the disk cache, the first visit (2026-12-13)
+
+- **The record's next speed, looked at and left.** What remains of a record is mostly the seed shadows' sums, each term a fenced
+  `exp` of 13 chained divisions. Any faster form moves a tree's last bits (a world change). The near list could be read in any order
+  (the exact sums are integers), but most of a bucket's entries lie within reach, so a window gains little. Left as it stands.
+- **The plants' pieces in the player's disk cache** (`vd_bins::disk_cache`). Each `BulkMsg::PlantsPart` piece is kept whole as it
+  passes, in the artifact's directory under a name holding the climate record's digest and `PLANTS_VERSION`. A record is made from
+  the climate the shard computes, which a new law changes under the same artifact.
+  - **Read back by need**, after the ground's own records in a step's budget: each 16 m tile the eyes name, its plane at the
+    finest kept level at or under what they read, and its standing trees where an eye stands within their reach (the gateway's one
+    call).
+  - **Nothing before the climate record is whole** this run.
+  - Tested: `the_plants_pieces_are_kept_under_the_climate_and_read_back_by_need`, a new climate naming none.
+  - Owed: the gateway still sends the pieces a client holds (no acknowledgement for them; an SL6 ask if the bytes matter).
+- **The first-visit descent (step 5's gate).** `plants_field_check --survey` lists the 16 m tiles round a direction that stand on
+  land, can hold trees and are not stored. Round today's stand every tile within ~80 km is stored (1 106 tiles); the first unvisited
+  spruce is NegY (1076, 109), 80 km off, 1 226 m over the sea. The film `first27` flies from the same login to it with the fine
+  solves live (`wr1_live.sh`): the 16 m ground, its rings and the records all made while the eye comes.
+- **first27, MEASURED: the first visit is bound by the 16 m solve, not the plants.**
+  - The shard named 40–43 unfinished 16 m tiles and solved four at a time. From 11:30:29 its four solves (NegY 1075–1077, 107) never
+    ended in the 9.5 minutes left, and no record could start: a record needs its tile and two rings finished.
+  - **The same tile alone on the bench** (`l2_speed 3:1076:107`): 46.9 s on one thread, digest `88f5551932d420f4`, at the
+    180-pass bound.
+  - So in the session the solves were starved about twelvefold. The machine swapped ~10 GB beside the window's client; the solves
+    run at the lowest priority (B117).
+  - **What it means for step 5:** the arrival-time field would order work that cannot be done in time. A first visit needs the 16 m
+    solve made fast (the owed D-SOLVE-SPEED, B358; its rounds stop at the pass bound unsettled) and the machine's memory room before
+    any lead helps. The SL6 ask is not brought: no measured gain without them.
+
+### B395: the rocks by the shard's field and one shared code (B389, 2026-12-13)
+
+- **The law moved under the fence** (`vd_terrain::plants::rocks`, the client's `vd_client::rocks` its source, unchanged): Verdian's
+  Weibull clasts, Jaboyedoff's energy line and the shadow line (their tangents written once), Lamb's competence, the Lanczos Γ, the
+  normal's distribution, each transcendental through `Gf`.
+- **The field** (`rock_field`, the shard's, with the plants record). Each 16 m cell of a finished tile gets:
+  - its clasts' cover (`1 − e^(−Λ)`, a byte): the joint blocks on gentle bare rock and the talus traced down from the steep bare
+    cells within 1 km;
+  - its rock kind (its strongest land node's province rock);
+  - its channel share (a byte);
+  - its channel's least kept clast (mm).
+  The bare share is the tile's own plane's ([`P_BARE`], a byte where the client read the soil law's float). The channel share and
+  run-on come from the field's soil ranking and run-on plane (`LawField::river_cell`), the runoff from the node's law.
+- **The clasts** (`cell_clasts`, both hosts): each rung-0 cell's clasts from the field read at it (`RockFields::at`: the cover
+  between the cells' centres, the rest at the nearest cell). Integer hash draws (the client's `mix`, the same words) and the fenced
+  Weibull and Poisson give the count, place, size, turn, rank, pick and dither, with the least size the reader's (a mesh
+  library's, physics' later).
+- **The record**: `PLANTS_VERSION` 3, the rocks' piece `0xF1` (four rasters through the coder). It crosses as the standing trees
+  do (within 8 km of a view, the shard's and the gateway's one call), is kept by the disk cache with them, and is held by the client
+  (`TilePlants::rocks`).
+- **The client** (`try_rocks`): a cell's clasts from the shard's field where it is held round the cell; today's law only where none
+  has come. The clasts' placing on the drawn ground, the river and dry tests and the frame are one step for both (`place`). A
+  field's arrival remakes the rocks tile (`rocks_word` in its fingerprint).
+- **MEASURED** (`plants_field_check --record`): NegY (1081, 127), above the treeline, has its rock field in 5.2 s on one thread,
+  55 % of its cells over 5 % cover (granite), 9 637 channel cells, a 476 KB piece (the record 4.8 MB). The forest tile's ring is
+  short on the bench's stored tiles (no field there; the shard makes records only with two rings finished).
+- **Tested**: the law's values (the client's own tests carried), the clasts' sameness and cover, the field's reading between
+  cells, the record's round trip with and without rocks; the gateway's 294, the disk cache's 8, the client's artifact book.
+- **The fence's breach found and cured**: `trees_within_of_head` (6b374048) used `f64::hypot` and `f64::max`; now the root of the
+  sum and a written comparison.
+- **Owed**: the rock field on the record's threads (one thread today); the water tests (`in_river`, `dry_at`) into the shared code
+  for physics; the client's old law retired once every tile comes with a field.
+
 ## 10. Questions — all ruled
 
 Q6, the rocks: **"Field + shared code"** (B389). The shard's rock field crosses; the client and the shard compute the same rocks

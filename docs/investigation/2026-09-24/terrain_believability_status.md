@@ -6585,3 +6585,15 @@ B392–B393 THE PLANTS' STEPS 4–6 BEGUN (2026-12-12/13, the plants' design §9
   2.2× faster with the same digest (the field read once a point) on four threads.
 - **desc26 against desc24.** Every near tree tile from a record; at 600 m trees fill the view where the stand-in stood.
 - **NEXT:** the records still unmade when the eye comes, the record's next speed, the far look from 1–2 km, the builders' backlog.
+
+B395 THE PLANTS DESIGN FINISHED, ITEM BY ITEM (2026-12-13; the mountain forms stay a switch):
+- **The disk cache.** The plants' pieces are kept by the player's disk cache under the climate record's digest and read back by
+  need.
+- **The first visit** (`first27`, onto unsolved spruce 80 km from the stand) is bound by the 16 m solve. A tile solves in 46.9 s alone,
+  but in the session four made no progress in 9.5 minutes (swap ~10 GB, the lowest priority). So the lead's arrival-time ask is not
+  brought; the fast world solve (D-SOLVE-SPEED) comes first.
+- **THE ROCKS BY THE SHARD'S FIELD AND ONE SHARED CODE** (`vd_terrain::plants::rocks`, B389): the shard's rock field per 16 m cell
+  in the record (`PLANTS_VERSION` 3, piece `0xF1`; 476 KB on a rocky tile). The clasts come from it by the generator's
+  `cell_clasts` on both hosts; the client keeps today's law only where no field has come.
+- **The fence's breach** in `trees_within_of_head` (`hypot`, `max`) cured.
+- **NEXT:** desc28/desc29, the rocks' pairs at the landing against desc26.

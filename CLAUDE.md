@@ -1502,6 +1502,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     step 5's lead (the landing view), then step 6's one source; old films may go.
     ★ B394 (2026-12-13, "Commit all and push. Looks good!"): THE DESCENT'S TREES FROM THE SHARD ACCEPTED (desc26: the standing trees
     within 8 km of a view, `trees_within_of_head` on both hosts; the records by distance, 2.2× faster, the same digest, four threads).
+    ★ B395 (2026-12-13, "2. im not sure it's needed for now. It looks good now. Start with 1 please"): THE MOUNTAIN FORMS STAY A
+    SWITCH (B214's try, not in the game's ground for now); THE PLANTS DESIGN FINISHED NOW (step 5's lead, step 6's one source, the
+    disk cache, the record's speed).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

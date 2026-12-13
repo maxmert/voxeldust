@@ -187,7 +187,112 @@ struct Clast {
 
 type TileId = (u8, i32, i32);
 
-/// ★ A TILE'S CLASTS by the law ([`vd_client::rocks`]).
+/// One clast's draws, as either reader gives them: its b-axis, its place in its rung-0 cell, its rank, its pick among the meshes,
+/// its turn as a share of a whole one, its dither, whether in the cell's channel, its kind and the ground's slope under it
+/// (metres a metre along the face's two axes).
+struct Draws {
+    size: f64,
+    at: (f64, f64),
+    rank: f64,
+    pick: f64,
+    turn: f64,
+    dither: f64,
+    channel: bool,
+    kind: u8,
+    slope: (f64, f64),
+}
+
+/// ★ ONE CLAST PLACED on the drawn ground (`None` where its rank leaves it past its band — `complete` cleared —, in a river's water
+/// or off dry ground).
+#[allow(clippy::too_many_arguments)]
+fn place(
+    (body, cache): (
+        &vd_terrain::BodyDefinition,
+        &vd_client::artifact_book::ArtifactCache,
+    ),
+    infos: &[Info],
+    (cu, cv): (f64, f64),
+    (eu, ev): (DVec3, DVec3),
+    dir_at: &dyn Fn(f64, f64) -> DVec3,
+    (eye, sea): (DVec3, f64),
+    d: Draws,
+    complete: &mut bool,
+) -> Option<Clast> {
+    let cells_rung0 = body.ladder().cells_per_edge(0);
+    let up = dir_at(cu + d.at.0, cv + d.at.1);
+    if d.rank
+        >= rock_keep(
+            ((up * eye.length() - eye).length() - RANK_MARGIN_M).max(0.0),
+            d.size,
+        )
+    {
+        *complete = false;
+        return None;
+    }
+    let ground = vd_client::chunks::drawn_between_m(body, Some(cache), up.to_array())?;
+    // ★ B344: a hillslope's rock never stands in a river's own water; a channel's boulders are the river's own (Lamb's
+    // competence, B330) and stay in its bed.
+    if !d.channel && vd_client::ecotone::in_river(cache, up.to_array(), cells_rung0) {
+        return None;
+    }
+    match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
+        Some(dry) if dry < 0.5 => return None,
+        Some(_) => {}
+        None if ground <= sea => return None,
+        None => {}
+    }
+    let pick = eligible(infos, d.size);
+    let v = pick[((d.pick * pick.len() as f64) as usize).min(pick.len() - 1)];
+    let scale = d.size / infos[v].b_m;
+    let (tu, tv) = (eu.normalize(), ev.normalize());
+    let normal = (up - tu * d.slope.0 - tv * d.slope.1).normalize();
+    let east = (tu - normal * tu.dot(normal)).normalize();
+    let north = normal.cross(east);
+    let angle = d.turn * std::f64::consts::TAU;
+    let x = east * angle.cos() + north * angle.sin();
+    let sink = infos[v].bottom_m * scale + EMBED_SHARE * infos[v].height_m * scale;
+    Some(Clast {
+        pos: up * ground - normal * sink,
+        turn: DQuat::from_mat3(&DMat3::from_cols(x, normal, x.cross(normal))),
+        variant: v as u16,
+        scale: scale as f32,
+        keep: d.rank as f32,
+        size_m: d.size as f32,
+        dither: d.dither as f32,
+        tint: {
+            let law = vd_client::substance::LAW_COLOUR[usize::from(d.kind)];
+            let m = infos[v].mean;
+            [0, 1, 2].map(|c| {
+                if m[c].is_finite() {
+                    (law[c] / m[c]) as f32
+                } else {
+                    1.0
+                }
+            })
+        },
+    })
+}
+
+/// ★ The finest level's ground's slope at its cell `(x, y)` (metres a metre along the face's two axes, central over its four
+/// neighbours, `cell_m` a cell), nought where a neighbour is not held.
+fn slope_at(
+    book: &vd_terrain::fine::read::FineBook,
+    face: vd_seed::bend::Face,
+    (x, y): (i64, i64),
+    cell_m: f64,
+) -> (f64, f64) {
+    let z = |x: i64, y: i64| book.sample_at(face, 0, x, y).map(|s| f64::from(s) / 4.0);
+    match (z(x + 1, y), z(x - 1, y), z(x, y + 1), z(x, y - 1)) {
+        (Some(e), Some(w), Some(n), Some(s)) => {
+            ((e - w) / (2.0 * cell_m), (n - s) / (2.0 * cell_m))
+        }
+        _ => (0.0, 0.0),
+    }
+}
+
+/// ★ A TILE'S CLASTS: where the shard's rock field is held round a cell (B389, `vd_terrain::plants::rocks`), the cell's clasts by
+/// the generator's one code ([`vd_terrain::plants::rocks::cell_clasts`]) — the very rocks the shard holds —; elsewhere today's law
+/// ([`vd_client::rocks`], the client's own field) until the field comes.
 fn tile_clasts(
     realm: RealmId,
     (body, cache, words): (
@@ -199,6 +304,7 @@ fn tile_clasts(
     infos: &[Info],
     eye: DVec3,
 ) -> Option<(Vec<Clast>, bool, f64)> {
+    use vd_terrain::gf::Gf;
     let face_id = vd_seed::bend::Face::from_index(face)?;
     let lattice = body.macro_lattice()?;
     let mut field = vd_client::ecotone::Field::new(body, cache, realm, &lattice, words)?;
@@ -209,9 +315,9 @@ fn tile_clasts(
         sea_m: cache.head.sea_m,
         words,
     };
-    let cell = f64::from(1u32 << field.book()?.level().rung());
+    let book = cache.finer()?;
+    let cell = f64::from(1u32 << book.level().rung());
     let n0 = f64::from(body.ladder().cells_per_edge(0));
-    let cells_rung0 = body.ladder().cells_per_edge(0);
     let radius = body.radius_m();
     let sea = radius + f64::from(cache.head.sea_m);
     let dir_at = |cu: f64, cv: f64| {
@@ -222,6 +328,26 @@ fn tile_clasts(
         ))
     };
     let floor = d_floor(infos);
+    // ★ The shard's fields, as one ground.
+    let plants = cache.plants();
+    let get = |tx: i32, ty: i32| {
+        plants
+            .as_deref()
+            .and_then(|b| {
+                b.get(&vd_terrain::fine::l1::TileKey {
+                    face: face_id,
+                    tx,
+                    ty,
+                })
+            })
+            .and_then(|t| t.rocks.as_deref())
+    };
+    let shipped = vd_terrain::plants::rocks::RockFields {
+        side: book.side() as i64,
+        cell0: cell as i64,
+        face: face_id,
+        get: &get,
+    };
     // (The regions kept by the artifact's digest: one world's.)
     let realm_word = cache.head.digest[0];
     let mut regions: std::collections::BTreeMap<
@@ -233,12 +359,60 @@ fn tile_clasts(
     let mut out = Vec::new();
     let mut complete = true;
     let mut talus = 0.0;
-    let eye_r = eye.length();
     for j in 0..TILE_CELLS {
         for i in 0..TILE_CELLS {
             let (cu, cv) = (f64::from(i0 + i), f64::from(j0 + j));
-            // The cell's place on the finest level and its region.
+            let corners = [dir_at(cu, cv), dir_at(cu + 1.0, cv), dir_at(cu, cv + 1.0)];
+            let (eu, ev) = (
+                (corners[1] - corners[0]) * radius,
+                (corners[2] - corners[0]) * radius,
+            );
+            let area = eu.cross(ev).length();
             let (fx, fy) = ((cu + 0.5) / cell, (cv + 0.5) / cell);
+            let place_one = |d: Draws, complete: &mut bool| {
+                place(
+                    (body, cache),
+                    infos,
+                    (cu, cv),
+                    (eu, ev),
+                    &dir_at,
+                    (eye, sea),
+                    d,
+                    complete,
+                )
+            };
+            // ★ THE SHARD'S FIELD: the generator's clasts of this cell (B389).
+            if let Some((cover, kind, river, dc)) =
+                shipped.at((i64::from(i0 + i), i64::from(j0 + j)))
+            {
+                let slope = slope_at(
+                    book,
+                    face_id,
+                    (fx.floor() as i64, fy.floor() as i64),
+                    eu.length() * cell,
+                );
+                for c in vd_terrain::plants::rocks::cell_clasts(
+                    (face, i64::from(i0 + i), i64::from(j0 + j)),
+                    Gf::from_f64(area),
+                    (cover, kind, river, dc),
+                    Gf::from_f64(floor),
+                ) {
+                    let d = Draws {
+                        size: c.size_m.to_f64(),
+                        at: (c.at.0.to_f64(), c.at.1.to_f64()),
+                        rank: c.rank.to_f64(),
+                        pick: c.pick.to_f64(),
+                        turn: c.turn.to_f64(),
+                        dither: c.dither.to_f64(),
+                        channel: c.channel,
+                        kind: c.kind,
+                        slope,
+                    };
+                    out.extend(place_one(d, &mut complete));
+                }
+                continue;
+            }
+            // Today's law where the field has not come: the cell's place on the finest level and its region.
             let (rx, ry) = ((fx / r).floor() as i64, (fy / r).floor() as i64);
             let region = match regions.get(&(rx, ry)) {
                 Some(g) => std::sync::Arc::clone(g),
@@ -256,8 +430,7 @@ fn tile_clasts(
                     g
                 }
             };
-            let (lam, kind, (sx, sy), (river, dc)) =
-                region.at(fx - rx as f64 * r, fy - ry as f64 * r);
+            let (lam, kind, slope, (river, dc)) = region.at(fx - rx as f64 * r, fy - ry as f64 * r);
             // (A bench's check of the drawing alone, `VD_ROCKS_LAMBDA=<Λ>`: that intensity on every cell, never a default.)
             let lam = lambda_held().unwrap_or(lam);
             if lam <= 1.0e-4 {
@@ -266,22 +439,12 @@ fn tile_clasts(
             // (A bench's check, `VD_ROCKS_KIND=<0–4>`: one rock kind's clasts everywhere, never a default.)
             let kind = kind_held().unwrap_or(kind);
             let clasts = vd_client::rocks::Clasts::of(usize::from(kind));
-            let corners = [dir_at(cu, cv), dir_at(cu + 1.0, cv), dir_at(cu, cv + 1.0)];
-            let (eu, ev) = (
-                (corners[1] - corners[0]) * radius,
-                (corners[2] - corners[0]) * radius,
-            );
-            let area = eu.cross(ev).length();
             let words = [
                 u64::from(face),
                 (i0 + i) as u32 as u64,
                 (j0 + j) as u32 as u64,
             ];
-            // ★ THE SURFACE SHOWS ITS TOP LAYER: the clasts seen on a cover `c = 1 − e^(−Λ)` are the ones whose plan areas fill
-            // it, `c/E[A]` a square metre — `Λ/E[A]` where the cover is thin, one closed layer where a deposit is deep (a talus
-            // a hundred clasts thick shows one layer of them, not a hundred).
-            // ★ A CHANNEL KEEPS ONLY WHAT ITS FLOW CANNOT MOVE (B329, Lamb et al. 2008): the cell's channel share draws its clasts
-            // past its competence, the rest of the cell its hillslope's past the least drawn.
+            // ★ THE SURFACE SHOWS ITS TOP LAYER (`c/E[A]` a square metre) and A CHANNEL KEEPS ONLY WHAT ITS FLOW CANNOT MOVE.
             let cover = area * (1.0 - (-lam).exp()) / clasts.mean_area_m2();
             let in_channel = floor.max(dc);
             let n_hill = poisson(
@@ -294,65 +457,53 @@ fn tile_clasts(
             );
             for k in 1..=n_hill + n_channel {
                 let rr = |s: u64| unit(mix([words[0], words[1], words[2], u64::from(k) * 8 + s]));
-                let size = clasts.sample_above(if k > n_hill { in_channel } else { floor }, rr(3));
-                let up = dir_at(cu + rr(1), cv + rr(2));
-                let rank = rr(5);
-                if rank >= rock_keep(((up * eye_r - eye).length() - RANK_MARGIN_M).max(0.0), size) {
-                    complete = false;
-                    continue;
-                }
-                let Some(ground) =
-                    vd_client::chunks::drawn_between_m(body, Some(cache), up.to_array())
-                else {
-                    continue;
+                let channel = k > n_hill;
+                let d = Draws {
+                    size: clasts.sample_above(if channel { in_channel } else { floor }, rr(3)),
+                    at: (rr(1), rr(2)),
+                    rank: rr(5),
+                    pick: rr(4),
+                    turn: rr(6),
+                    dither: rr(7),
+                    channel,
+                    kind,
+                    slope,
                 };
-                // ★ B344: a hillslope's rock never stands in a river's own water; a channel's boulders are the river's own
-                // (Lamb's competence, B330) and stay in its bed.
-                if (k <= n_hill) && vd_client::ecotone::in_river(cache, up.to_array(), cells_rung0)
-                {
-                    continue;
-                }
-                match vd_client::ecotone::dry_at(cache, up.to_array(), cells_rung0) {
-                    Some(dry) if dry < 0.5 => continue,
-                    Some(_) => {}
-                    None if ground <= sea => continue,
-                    None => {}
-                }
-                let pick = eligible(infos, size);
-                let v = pick[((rr(4) * pick.len() as f64) as usize).min(pick.len() - 1)];
-                let scale = size / infos[v].b_m;
-                // The ground's normal off the region's slope (metres a metre along the face's x and y).
-                let (tu, tv) = (eu.normalize(), ev.normalize());
-                let normal = (up - tu * sx - tv * sy).normalize();
-                let east = (tu - normal * tu.dot(normal)).normalize();
-                let north = normal.cross(east);
-                let angle = rr(6) * std::f64::consts::TAU;
-                let x = east * angle.cos() + north * angle.sin();
-                let sink = infos[v].bottom_m * scale + EMBED_SHARE * infos[v].height_m * scale;
-                out.push(Clast {
-                    pos: up * ground - normal * sink,
-                    turn: DQuat::from_mat3(&DMat3::from_cols(x, normal, x.cross(normal))),
-                    variant: v as u16,
-                    scale: scale as f32,
-                    keep: rank as f32,
-                    size_m: size as f32,
-                    dither: rr(7) as f32,
-                    tint: {
-                        let law = vd_client::substance::LAW_COLOUR[usize::from(kind)];
-                        let m = infos[v].mean;
-                        [0, 1, 2].map(|c| {
-                            if m[c].is_finite() {
-                                (law[c] / m[c]) as f32
-                            } else {
-                                1.0
-                            }
-                        })
-                    },
-                });
+                out.extend(place_one(d, &mut complete));
             }
         }
     }
     Some((out, complete, talus))
+}
+
+/// ★ Whether the shard's rock field is held for the 16 m tiles round the direction `d` (the 3 × 3 a rocks tile can read), as a
+/// word for the tile's fingerprint: a field's arrival makes the tile's clasts again from it.
+fn rocks_word(cache: &vd_client::artifact_book::ArtifactCache, d: DVec3) -> u64 {
+    let (Some(book), Some(plants)) = (cache.finer(), cache.plants()) else {
+        return 0;
+    };
+    let d = d.normalize().to_array();
+    let face = vd_seed::bend::face_of(d);
+    let (t, s) = vd_seed::bend::face_coords(face, d);
+    let n = i64::from(book.edge_cells());
+    let side = book.side() as i64;
+    let at = |c: f64| ((vd_seed::bend::unbend(c) + 1.0) / 2.0 * n as f64).floor() as i64;
+    let (tx, ty) = (at(t).div_euclid(side), at(s).div_euclid(side));
+    let mut w = 0u64;
+    for (b, (dy, dx)) in (-1i64..=1)
+        .flat_map(|dy| (-1i64..=1).map(move |dx| (dy, dx)))
+        .enumerate()
+    {
+        let key = vd_terrain::fine::l1::TileKey {
+            face,
+            tx: (tx + dx) as i32,
+            ty: (ty + dy) as i32,
+        };
+        if plants.get(&key).is_some_and(|p| p.rocks.is_some()) {
+            w |= 1 << (40 + b);
+        }
+    }
+    w
 }
 
 /// A tile's clasts asked of the worker.
@@ -601,7 +752,7 @@ pub(crate) fn place_rocks(
             let Some(c) = tile_centre(body, t) else {
                 continue;
             };
-            let sig = tile_sig(cache, c);
+            let sig = tile_sig(cache, c) ^ rocks_word(cache, c);
             let held = state.tiles.get(&t).is_some_and(|s| {
                 s.sig == sig && (s.complete || s.eye.distance(eye) < RANK_MARGIN_M / 2.0)
             });

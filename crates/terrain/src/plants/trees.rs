@@ -19,6 +19,9 @@ const P_SHRUBS: usize = 4;
 const P_SHRUB_H: usize = 5;
 const P_WET: usize = 6;
 
+/// Each face cell's own reading kept by the shrubs' pass: whether held, and its share.
+type OwnShares = std::collections::BTreeMap<(u8, i32, i32), (bool, f64)>;
+
 /// ★ THE PLANTS OF THE RECTANGLE `(i0, i1, j0, j1)` of the trees' level on `face`: its trees (the trees' level's candidates)
 /// and its shrubs (the shrubs' level's, each shrub's kind and height its own point's), each standing on dry ground out of a
 /// river's water. `None` where the body's levels do not read.
@@ -149,8 +152,7 @@ fn rect_shrubs(
         return Some(Vec::new());
     }
     let field = std::cell::RefCell::new(field);
-    let own: std::cell::RefCell<std::collections::BTreeMap<(u8, i32, i32), (bool, f64)>> =
-        Default::default();
+    let own: std::cell::RefCell<OwnShares> = Default::default();
     let mut stands_at = |c: crate::fine::points::CellId| {
         let f = Face::from_index(c.face).unwrap_or(face);
         forest::nodes_around(lattice, f, forest::SHRUB_RUNG, (c.i, c.j))

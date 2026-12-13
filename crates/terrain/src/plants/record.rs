@@ -4,18 +4,20 @@
 //! candidates: the trees on the trees' level with their layer, the shrubs on the shrubs' level (B390: every other fact is
 //! computed again on each host by the same fenced code).
 //!
-//! THE BYTES: the record is its [`pieces`] — each plane level, then the plants — each sent on its own by distance.
+//! THE BYTES: the record is its [`pieces`] — each plane level, then the plants, then the rocks' field (B389) — each sent on its own
+//! by distance.
 
 use crate::fine::coder;
 use crate::fine::l1::TileKey;
 use crate::fine::read::FineBook;
 use crate::forest::{self, Tree};
 use crate::plants::field::{LawField, PLANE_BYTES, Plane};
+use crate::plants::rocks::RockField;
 
 /// The record's first byte.
 pub const PLANTS_FORM: u8 = 0x50;
-/// ★ THE PLANTS' LAW'S VERSION: a record made under another is made again.
-pub const PLANTS_VERSION: u32 = 2;
+/// ★ THE PLANTS' LAW'S VERSION: a record made under another is made again (3: the rocks' field joins the record, B389).
+pub const PLANTS_VERSION: u32 = 3;
 
 /// One standing plant: its cell on its level, counted from the tile's first cell there, and its candidate; a tree's layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,6 +38,8 @@ pub struct TileRecord {
     pub plane0: Vec<[u8; PLANE_BYTES]>,
     pub trees: Vec<Standing>,
     pub shrubs: Vec<Standing>,
+    /// ★ The tile's rock field (B389; [`crate::plants::rocks::rock_field`]), where its ring's ground reads.
+    pub rocks: Option<RockField>,
 }
 
 impl TileRecord {
@@ -67,7 +71,7 @@ pub fn make(
     }
     let side = book.side() as i32;
     let n_tree = body.ladder().cells_per_edge(forest::TREE_RUNG);
-    let ratio = (i64::from(n_tree) / i64::from(book.edge_cells())) as i32;
+    let ratio = i64::from(n_tree).div_euclid(i64::from(book.edge_cells())) as i32;
     let cells = side * ratio;
     let (i_base, j_base) = (key.tx * cells, key.ty * cells);
     let shrub_k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
@@ -115,12 +119,14 @@ pub fn make(
     }
     trees.sort();
     shrubs.sort();
+    let rocks = super::rocks::rock_field(field, body, book, key);
     Some(TileRecord {
         side: side as u32,
         ratio: ratio as u32,
         plane0: plane.levels[0].clone(),
         trees,
         shrubs,
+        rocks,
     })
 }
 
@@ -136,6 +142,8 @@ fn standing(t: &Tree, (i0, j0): (i32, i32)) -> Standing {
 
 /// A piece's kind byte for the plants (every smaller kind a plane level).
 pub const PLANTS_PIECE: u8 = 0xF0;
+/// ★ A piece's kind byte for the rocks' field (B389): it crosses as the plants do, within their reach.
+pub const ROCKS_PIECE: u8 = 0xF1;
 
 /// ★ WHAT A PIECE HOLDS: one level of the tile's plane, or its plants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +152,8 @@ pub enum Piece {
     Plane(u8),
     /// The trees and the shrubs.
     Plants,
+    /// The rocks' field.
+    Rocks,
 }
 
 /// ★ A RECORD'S PIECES, each sent on its own by distance (the plants' design §5, §9a step 3): the plane's levels finest first
@@ -175,6 +185,21 @@ pub fn pieces(r: &TileRecord) -> Option<Vec<Vec<u8>>> {
         push(&mut piece, &coder::encode(&layers, layers.len(), 1)?);
     }
     out.push(piece);
+    // ★ The rocks' field: its cover, kind, channel share and least kept clast (mm), each a raster through the coder.
+    if let Some(rocks) = &r.rocks {
+        let side = rocks.side as usize;
+        let mut piece = head(r, ROCKS_PIECE)?;
+        let rasters: [Vec<i32>; 4] = [
+            rocks.cover.iter().map(|&v| i32::from(v)).collect(),
+            rocks.kind.iter().map(|&v| i32::from(v)).collect(),
+            rocks.river.iter().map(|&v| i32::from(v)).collect(),
+            rocks.dc_mm.iter().map(|&v| i32::from(v)).collect(),
+        ];
+        for q in &rasters {
+            push(&mut piece, &coder::encode(q, side, side)?);
+        }
+        out.push(piece);
+    }
     Some(out)
 }
 
@@ -198,10 +223,10 @@ pub fn piece_of(bytes: &[u8]) -> Option<(Piece, u32, u32)> {
     let kind = at.byte()?;
     let side = u32::from(u16::from_le_bytes([at.byte()?, at.byte()?]));
     let ratio = u32::from(at.byte()?);
-    let piece = if kind == PLANTS_PIECE {
-        Piece::Plants
-    } else {
-        Piece::Plane(kind)
+    let piece = match kind {
+        PLANTS_PIECE => Piece::Plants,
+        ROCKS_PIECE => Piece::Rocks,
+        k => Piece::Plane(k),
     };
     Some((piece, side, ratio))
 }
@@ -273,6 +298,36 @@ pub fn plants(bytes: &[u8]) -> Option<(Vec<Standing>, Vec<Standing>)> {
     Some((trees, shrubs))
 }
 
+/// ★ THE ROCKS' FIELD from its piece (B389); `None` where it is not one.
+#[must_use]
+pub fn rocks(bytes: &[u8]) -> Option<RockField> {
+    let (Piece::Rocks, side, _) = piece_of(bytes)? else {
+        return None;
+    };
+    let mut at = Reader {
+        bytes,
+        at: HEAD_BYTES,
+    };
+    let n = side as usize;
+    let mut next = || coder::decode(at.stream()?, n, n);
+    let (cover, kind, river, dc) = (next()?, next()?, next()?, next()?);
+    let bytes = |q: Vec<i32>| {
+        q.into_iter()
+            .map(|v| u8::try_from(v).ok())
+            .collect::<Option<Vec<u8>>>()
+    };
+    Some(RockField {
+        side,
+        cover: bytes(cover)?,
+        kind: bytes(kind)?,
+        river: bytes(river)?,
+        dc_mm: dc
+            .into_iter()
+            .map(|v| u16::try_from(v).ok())
+            .collect::<Option<Vec<u16>>>()?,
+    })
+}
+
 /// ★ THE RECORD'S BYTES as the shard stores them: its pieces' count (u16 LE), then each piece behind its length.
 #[must_use]
 pub fn encode(r: &TileRecord) -> Option<Vec<u8>> {
@@ -326,13 +381,15 @@ pub fn decode(bytes: &[u8]) -> Option<TileRecord> {
     if k != 0 {
         return None;
     }
-    let (trees, shrubs) = plants(list.last()?)?;
+    let (trees, shrubs) = list.iter().find_map(|p| plants(p))?;
+    let rocks = list.iter().find_map(|p| rocks(p));
     Some(TileRecord {
         side,
         ratio,
         plane0,
         trees,
         shrubs,
+        rocks,
     })
 }
 
@@ -419,24 +476,47 @@ mod tests {
             k: 0,
             canopy: false,
         }];
+        let field = RockField {
+            side,
+            cover: (0..16u8).map(|c| c.wrapping_mul(17)).collect(),
+            kind: (0..16u8).map(|c| c % 5).collect(),
+            river: (0..16u8)
+                .map(|c| if c % 3 == 0 { c * 9 } else { 0 })
+                .collect(),
+            dc_mm: (0..16u16).map(|c| c * 1_000).collect(),
+        };
         let r = TileRecord {
             side,
             ratio: 8,
             plane0,
             trees,
             shrubs,
+            rocks: Some(field.clone()),
         };
         let bytes = encode(&r).expect("bytes");
         assert_eq!(decode(&bytes), Some(r.clone()));
+        // A record without its rocks reads back without them.
+        let bare = TileRecord {
+            rocks: None,
+            ..r.clone()
+        };
+        assert_eq!(decode(&encode(&bare).expect("bytes")), Some(bare));
         let mut wrong = bytes.clone();
         wrong[1] ^= 1;
         assert_eq!(decode(&wrong), None, "another version");
         assert_eq!(decode(&bytes[..bytes.len() - 1]), None, "cut short");
         assert_eq!(decode(&[0]), None, "not a record");
         let list = pieces(&r).expect("pieces");
-        assert_eq!(list.len(), 4, "three plane levels and the plants");
+        assert_eq!(
+            list.len(),
+            5,
+            "three plane levels, the plants and the rocks"
+        );
         assert_eq!(piece_of(&list[1]).map(|p| p.0), Some(Piece::Plane(1)));
         assert_eq!(piece_of(&list[3]).map(|p| p.0), Some(Piece::Plants));
+        assert_eq!(piece_of(&list[4]).map(|p| p.0), Some(Piece::Rocks));
+        assert_eq!(rocks(&list[4]), Some(field));
+        assert_eq!(rocks(&list[3]), None, "the plants are no rocks");
         assert_eq!(plane_level(&list[3]), None, "the plants are no plane level");
         assert_eq!(plants(&list[0]), None, "a plane level holds no plants");
         assert_eq!(

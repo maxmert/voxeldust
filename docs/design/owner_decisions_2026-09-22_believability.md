@@ -6987,3 +6987,12 @@ threads). Cured: the standing trees cross within 8 km of a view (`vd_terrain::ar
 the shard wants its records by distance nearest first, a record 2.2× faster with the same digest (the field read once a point) on four
 threads. desc26 against desc24 at the same heights: every near tree tile from a record; at 600 m trees fill the view where the stand-in
 stood. **Ruling** (the owner: **"Commit all and push. Looks good!"**): THE LOOK GIVEN on desc26; everything committed and pushed.
+
+## B395 — THE MOUNTAIN FORMS NOT NOW; FINISH THE PLANTS DESIGN FIRST (2026-12-13)
+
+**Context**: asked what is next in the terrain plan ("Terrain: What's Left", Step 4), the list given: (1) finish the plants design
+(step 5's lead, step 6's one source with grass and rocks from the shard's fields, the client's disk cache of the records, the record's
+next speed), (2) the mountain forms in the game's ground (B214's try, today a shard switch only), (3) the weather step, (4) the rest of
+Step 4, (5) the base freeze. **Ruling** (the owner: **"2. im not sure it's needed for now. It looks good now. Start with 1 please"**):
+THE MOUNTAIN FORMS STAY A SWITCH (not in the game's ground for now; the ground as it is looks good); ITEM 1 NOW — the plants design
+finished.

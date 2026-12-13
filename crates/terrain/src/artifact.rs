@@ -1575,7 +1575,13 @@ pub fn trees_within_of_head(
             .1;
     views.iter().any(|&(dir, radial_m)| {
         let ground = tile_least_m(&lattice, tile, tile_nodes, dir) * radius_m;
-        ground.hypot((radial_m - top_m).max(0.0)) <= PLANTS_TREES_REACH_M
+        // (The fence's own forms: no platform `hypot`, no `max`.)
+        let high = if radial_m > top_m {
+            radial_m - top_m
+        } else {
+            0.0
+        };
+        (ground * ground + high * high).sqrt() <= PLANTS_TREES_REACH_M
     })
 }
 
@@ -3776,12 +3782,11 @@ mod tests {
         let body = crate::home::home_planet();
         let band = (-6_000, 8_000, 0i16);
         let r = body.radius_m();
-        let top = r + f64::from(band.1).max(
-            body.with_fine_band_m(band.0, band.1, band.2)
-                .unwrap_or(body)
-                .ground_range_m()
-                .1,
-        );
+        let top = r + body
+            .with_fine_band_m(band.0, band.1, band.2)
+            .unwrap_or(body)
+            .ground_range_m()
+            .1;
         let dir = [0.6, 0.0, 0.8];
         let needs = fine_needs_of_head(
             FineLevel::L2,

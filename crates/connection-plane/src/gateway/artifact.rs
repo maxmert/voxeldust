@@ -1418,7 +1418,9 @@ pub(crate) fn serve_plants(
         }
         for (key, record) in plants.range((face, tx, ty, 0)..=(face, tx, ty, u8::MAX)) {
             let kind = key.3;
-            let wanted = if kind == vd_terrain::plants::record::PLANTS_PIECE {
+            let wanted = if kind == vd_terrain::plants::record::PLANTS_PIECE
+                || kind == vd_terrain::plants::record::ROCKS_PIECE
+            {
                 // (Its standing trees where the tile is served whole, or a view stands within their reach of it.)
                 h == 0 || near.contains(&(face, tx, ty))
             } else {

@@ -192,6 +192,59 @@ impl<'a> LawField<'a> {
         s
     }
 
+    /// ★ A 16 m CELL'S CHANNEL SHARE AND ITS RUN-ON (the rocks' channels, B329; [`crate::plants::rocks`]): the share of the cell
+    /// that is its river's ground (the steady soil law's split, `crate::soil::tile_ground`) and its upslope area in cells (the
+    /// run-on plane, at least the cell itself); `None` where its tile is not held.
+    pub fn river_cell(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        (x, y): (i64, i64),
+    ) -> Option<(f64, f64)> {
+        let n = i64::from(book.edge_cells());
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let (tx, ty) = ((x >> s) as i32, (y >> s) as i32);
+        let c = (((y & mask) << s) | (x & mask)) as usize;
+        let rank = self.rank(book, face, tx, ty)?;
+        let river = (1.0 - f64::from(*rank.hill.get(c)?)).clamp(0.0, 1.0);
+        let runon = self.runon_plane(book, face, tx, ty)?;
+        Some((river, f64::from(*runon.get(c)?).fmax(1.0)))
+    }
+
+    /// ★ A NODE'S RUNOFF, mm a year (the game's Turc–Pike law on its rain and demand; the rocks' channels).
+    pub fn node_runoff_mm(&mut self, node: u32) -> Option<f64> {
+        self.node_input(node).map(|(input, _)| input.runoff)
+    }
+
+    /// ★ A 16 m CELL'S BARE ROCK SHARE as its tile's plane holds it ([`P_BARE`]; the rocks' sources): `None` where the plane or the
+    /// cell is not held.
+    pub fn bare_cell(&mut self, book: &FineBook, face: Face, (x, y): (i64, i64)) -> Option<f64> {
+        let n = i64::from(book.edge_cells());
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return None;
+        }
+        let s = book.side_shift();
+        let mask = (1i64 << s) - 1;
+        let plane = self.plane_of(book, face, (x >> s) as i32, (y >> s) as i32)?;
+        let (p, h) = plane.at(0, (x & mask) as usize, (y & mask) as usize);
+        (h > 0.0).then_some(p[P_BARE])
+    }
+
+    /// The node law's context on this field's ground (`crate::substance::node`).
+    #[must_use]
+    pub fn substance_context(&self) -> crate::substance::Context<'a> {
+        crate::substance::Context {
+            lattice: self.lattice,
+            rows: self.rows,
+            sea_m: self.sea_m,
+            words: self.words,
+        }
+    }
+
     /// ★ A TILE'S PLANE AS SENT (rulings B386–B392): the planet's shard's plane of the tile held as this field's own, so a reading
     /// takes it and the law is never run again for it on this host.
     pub fn hold_plane(&mut self, face: Face, tx: i32, ty: i32, plane: Arc<Plane>) {
@@ -467,6 +520,8 @@ impl<'a> LawField<'a> {
 pub const PLANE_BYTES: usize = PLANE_PARTS + 1;
 /// The shrubs' height × share part (its whole [`SHRUB_H_SCALE_M`]).
 pub const P_SHRUB_H: usize = 5;
+/// The bare rock's share part (the soil law's placed rock, B373–B376).
+pub const P_BARE: usize = 8;
 /// The held share's byte in a square.
 pub const P_HELD: usize = PLANE_PARTS;
 /// The shrubs' height × share part's whole, m (the shrub law's heights stand under it).

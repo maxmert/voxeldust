@@ -4,4 +4,5 @@
 pub mod facts;
 pub mod field;
 pub mod record;
+pub mod rocks;
 pub mod trees;

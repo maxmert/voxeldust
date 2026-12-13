@@ -2572,6 +2572,10 @@ impl FineTiles for FineWork {
                 vd_terrain::plants::record::Piece::Plants => {
                     (trees, vd_terrain::plants::record::PLANTS_PIECE)
                 }
+                // ★ (The rocks' field crosses as the plants do, B389.)
+                vd_terrain::plants::record::Piece::Rocks => {
+                    (trees, vd_terrain::plants::record::ROCKS_PIECE)
+                }
             };
             if !wanted {
                 continue;

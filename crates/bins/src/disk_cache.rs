@@ -41,6 +41,15 @@
 //! **The bound** is the player's own setting (`VD_FINE_CACHE_MB`; the default stated below, the owner's word owed): at the
 //! start the oldest artifacts' directories leave until the cache is under it, and a run that fills it writes no more.
 //!
+//! **The plants' pieces** (rulings B386–B395; the plants' design §9a step 3): each piece of a 16 m tile's plants record
+//! (`BulkMsg::PlantsPart` — its plane's levels and its standing trees) is kept whole as it passes, in the artifact's directory
+//! under a name holding the realm's CLIMATE RECORD's digest and the plants' law version — a record is made from the climate the
+//! shard computes, which a new law changes under the same artifact (the note above), so a new climate names files nothing has
+//! written. They are read back BY NEED as the fine tiles are: each 16 m tile the eyes name, its plane at the level they read
+//! (the coarser ones its folds) and its standing trees where an eye stands within their reach (the one call the gateway serves
+//! them by, `vd_terrain::artifact::trees_within_of_head`), after the ground's own records in a step's budget. Nothing is read
+//! before the climate record is whole this run.
+//!
 //! **Example.** The second login at the walker's stand: the home planet's head lands and its artifact follows from the
 //! disk in the same step; the renderer's first eye names the 128 m ring and the 16 m tiles under it, and the disk brings
 //! them, the nearest first, at 1 MiB a step — about five seconds for the stand's 100 MB — while the gateway, told the 128 m
@@ -112,6 +121,8 @@ pub struct CacheCounts {
     pub plan_ms: f64,
     /// Reads held back a step by a wire record on its way.
     pub held_back: u64,
+    /// Plants' pieces read back by need.
+    pub plants_read: u64,
 }
 
 /// ★ THE CACHE: where it lives, its bound, the bytes it holds, and what it knows of this run's stream.
@@ -140,7 +151,22 @@ pub struct DiskCache {
     planned_at: BTreeMap<RealmId, (Vec<[f64; 3]>, u64)>,
     step: u64,
     counts: CacheCounts,
+    /// Each realm's climate record this run: each part's digest as it passes, and the whole record's once every part came.
+    climate_parts: BTreeMap<RealmId, Vec<Option<u64>>>,
+    climate: BTreeMap<RealmId, u64>,
+    /// A plants piece on its way, by realm, tile and piece: its parts by index.
+    plants_join: BTreeMap<(RealmId, PlantsTile, u8), Vec<Option<Vec<u8>>>>,
+    /// What the stream carried of each 16 m tile's plants this run: its finest plane level and whether its standing trees.
+    plants_held: BTreeMap<(RealmId, PlantsTile), (u8, bool)>,
+    /// The plants' pieces to read, by realm, in order.
+    plants_planned: BTreeMap<RealmId, VecDeque<(PlantsTile, u8)>>,
 }
+
+/// A 16 m tile's name in the plants' stream: its face and tile.
+type PlantsTile = (u8, u32, u32);
+
+/// The most parts a plants piece may come in ([`vd_client::artifact_book::MAX_PLANTS_PARTS`]): a count past it is no piece.
+const MAX_PLANTS_PARTS: u32 = vd_client::artifact_book::MAX_PLANTS_PARTS;
 
 impl DiskCache {
     /// A cache in `root` bounded by `budget_mb` mebibytes, the oldest artifacts' directories let go until it stands under
@@ -168,6 +194,11 @@ impl DiskCache {
             planned_at: BTreeMap::new(),
             step: 0,
             counts: CacheCounts::default(),
+            climate_parts: BTreeMap::new(),
+            climate: BTreeMap::new(),
+            plants_join: BTreeMap::new(),
+            plants_held: BTreeMap::new(),
+            plants_planned: BTreeMap::new(),
         })
     }
 
@@ -236,6 +267,29 @@ impl DiskCache {
                 }
                 Vec::new()
             }
+            // ★ THE CLIMATE RECORD names the plants' files (the module's note); it is never kept itself.
+            BulkMsg::ArtifactWind {
+                realm,
+                part: index,
+                parts,
+                bytes,
+            } => {
+                self.climate_part(realm, (index, parts), &bytes);
+                Vec::new()
+            }
+            BulkMsg::PlantsPart {
+                realm,
+                face,
+                tx,
+                ty,
+                piece,
+                part: index,
+                parts,
+                bytes,
+            } => {
+                self.plants_part(realm, ((face, tx, ty), piece), (index, parts), bytes);
+                Vec::new()
+            }
             other => {
                 if let Some(realm) = realm_of(&other)
                     && !self.is_far_shares(&other)
@@ -256,6 +310,8 @@ impl DiskCache {
             self.held.retain(|(r, _), _| *r != realm);
             self.planned.remove(&realm);
             self.planned_at.remove(&realm);
+            self.plants_held.retain(|(r, _), _| *r != realm);
+            self.plants_planned.remove(&realm);
         }
         self.heads.insert(realm, (digest, dir.clone()));
         if !self.read.insert(dir.clone()) {
@@ -267,6 +323,9 @@ impl DiskCache {
         for name in &names {
             if let Some((tile, first)) = parse_record_name(name) {
                 records.entry(tile).or_default().insert(first);
+                continue;
+            }
+            if name.starts_with(PLANTS_PREFIX) {
                 continue;
             }
             if let Ok(bytes) = std::fs::read(dir.join(name)) {
@@ -321,11 +380,13 @@ impl DiskCache {
             }
             let started = std::time::Instant::now();
             let needs = needs_of(eye);
+            let plants = self.plants_needs(eye, &needs);
             self.counts.plan_ms += started.elapsed().as_secs_f64() * 1e3;
             self.counts.plans += 1;
             self.planned_at
                 .insert(eye.realm, (eye.eyes.clone(), self.step));
             self.plan(eye.realm, needs);
+            self.plants_planned.insert(eye.realm, plants);
         }
     }
 
@@ -380,7 +441,203 @@ impl DiskCache {
             }
         }
         self.planned.retain(|_, q| !q.is_empty());
+        // ★ THE PLANTS' PIECES after the ground's own, in what the step's budget leaves.
+        let realms: Vec<RealmId> = self.plants_planned.keys().copied().collect();
+        for realm in realms {
+            while bytes < budget {
+                let Some((tile, piece)) = self
+                    .plants_planned
+                    .get_mut(&realm)
+                    .and_then(VecDeque::pop_front)
+                else {
+                    break;
+                };
+                bytes += self.read_plants(realm, tile, piece, &mut out);
+            }
+        }
+        self.plants_planned.retain(|_, q| !q.is_empty());
         out
+    }
+
+    /// ★ The plants' pieces an eye's needs read from the disk, in the needs' order: each 16 m tile's plane at the finest kept level
+    /// at or under what the needs read and finer than the stream carried, and its standing trees where an eye stands within their
+    /// reach — none before the realm's climate record is whole this run.
+    fn plants_needs(
+        &mut self,
+        eye: &vd_client::artifact_book::FineEye,
+        needs: &[(FineTile, u8)],
+    ) -> VecDeque<(PlantsTile, u8)> {
+        let mut out = VecDeque::new();
+        let (Some(&climate), Some((_, dir))) =
+            (self.climate.get(&eye.realm), self.heads.get(&eye.realm))
+        else {
+            return out;
+        };
+        let dir = dir.clone();
+        if !self.names.contains_key(&dir) {
+            let found = names_in(&dir);
+            self.names.insert(dir.clone(), found);
+        }
+        let Some(names) = self.names.get(&dir) else {
+            return out;
+        };
+        let at: Vec<([f64; 3], f64)> = eye
+            .eyes
+            .iter()
+            .filter_map(|e| {
+                let r = distance(*e, [0.0; 3]);
+                (r.is_finite() && r > 0.0).then(|| ([e[0] / r, e[1] / r, e[2] / r], r))
+            })
+            .collect();
+        let l2 = vd_terrain::fine::level::FineLevel::L2.id();
+        for &((level, face, tx, ty), k) in needs {
+            if level != l2 {
+                continue;
+            }
+            let tile = (face, tx, ty);
+            let (finest, trees) = self
+                .plants_held
+                .get(&(eye.realm, tile))
+                .copied()
+                .unwrap_or((u8::MAX, false));
+            if let Some(j) = (k..finest).find(|&j| names.contains(&plants_name(climate, tile, j))) {
+                out.push_back((tile, j));
+            }
+            if !trees
+                && (k == 0
+                    || vd_terrain::artifact::trees_within_of_head(&eye.body, eye.band, tile, &at))
+            {
+                // (The rocks' field crosses with the standing trees, B389.)
+                for piece in [
+                    vd_terrain::plants::record::PLANTS_PIECE,
+                    vd_terrain::plants::record::ROCKS_PIECE,
+                ] {
+                    if names.contains(&plants_name(climate, tile, piece)) {
+                        out.push_back((tile, piece));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// One plants piece from the disk into `out` as one whole part; the bytes read.
+    fn read_plants(
+        &mut self,
+        realm: RealmId,
+        tile: PlantsTile,
+        piece: u8,
+        out: &mut Vec<Vec<u8>>,
+    ) -> u64 {
+        let (Some(&climate), Some((_, dir))) = (self.climate.get(&realm), self.heads.get(&realm))
+        else {
+            return 0;
+        };
+        let Ok(bytes) = std::fs::read(dir.join(plants_name(climate, tile, piece))) else {
+            return 0;
+        };
+        let len = bytes.len() as u64;
+        self.counts.plants_read += 1;
+        self.counts.read_bytes += len;
+        let (face, tx, ty) = tile;
+        let msg = BulkMsg::PlantsPart {
+            realm,
+            face,
+            tx,
+            ty,
+            piece,
+            part: 0,
+            parts: 1,
+            bytes,
+        };
+        if let Ok(encoded) = postcard::to_allocvec(&msg) {
+            out.push(encoded);
+        }
+        self.note_plants(realm, tile, piece);
+        len
+    }
+
+    /// What the stream now carries of a tile's plants: a plane level, or its standing trees.
+    fn note_plants(&mut self, realm: RealmId, tile: PlantsTile, piece: u8) {
+        let held = self
+            .plants_held
+            .entry((realm, tile))
+            .or_insert((u8::MAX, false));
+        if piece == vd_terrain::plants::record::PLANTS_PIECE {
+            held.1 = true;
+        } else {
+            held.0 = held.0.min(piece);
+        }
+    }
+
+    /// A part of a realm's climate record: its digest noted; the whole record's digest once every part came — a new one asks the
+    /// eyes' needs again, so the plants' pieces it names are read.
+    fn climate_part(&mut self, realm: RealmId, (index, parts): (u32, u32), bytes: &[u8]) {
+        if parts == 0 || parts > MAX_PLANTS_PARTS {
+            return;
+        }
+        let slots = self.climate_parts.entry(realm).or_default();
+        if slots.len() != parts as usize {
+            *slots = vec![None; parts as usize];
+        }
+        let Some(slot) = slots.get_mut(index as usize) else {
+            return;
+        };
+        *slot = Some(vd_seed::digest::fnv1a(vd_seed::digest::FNV_OFFSET, bytes));
+        if slots.iter().any(Option::is_none) {
+            return;
+        }
+        let digest = slots
+            .iter()
+            .flatten()
+            .fold(vd_seed::digest::FNV_OFFSET, |h, d| {
+                vd_seed::digest::fnv1a(h, &d.to_le_bytes())
+            });
+        if self.climate.insert(realm, digest) != Some(digest) {
+            self.planned_at.remove(&realm);
+        }
+    }
+
+    /// A plants part joined to its piece; the whole piece noted as carried and kept under the climate's name once it is known.
+    fn plants_part(
+        &mut self,
+        realm: RealmId,
+        (tile, piece): (PlantsTile, u8),
+        (index, parts): (u32, u32),
+        bytes: Vec<u8>,
+    ) {
+        if parts == 0 || parts > MAX_PLANTS_PARTS {
+            return;
+        }
+        let key = (realm, tile, piece);
+        let slots = self
+            .plants_join
+            .entry(key)
+            .or_insert_with(|| vec![None; parts as usize]);
+        if slots.len() != parts as usize {
+            *slots = vec![None; parts as usize];
+        }
+        let Some(slot) = slots.get_mut(index as usize) else {
+            return;
+        };
+        *slot = Some(bytes);
+        if slots.iter().any(Option::is_none) {
+            return;
+        }
+        let whole: Vec<u8> = self
+            .plants_join
+            .remove(&key)
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        self.note_plants(realm, tile, piece);
+        if let (Some(&climate), Some((_, dir))) =
+            (self.climate.get(&realm), self.heads.get(&realm).cloned())
+        {
+            self.keep(&dir, &plants_name(climate, tile, piece), &whole);
+        }
     }
 
     /// One tile's records from under what the stream carried down to level `k`, the coarsest first, as fine parts into
@@ -601,6 +858,17 @@ fn parse_record_name(name: &str) -> Option<(FineTile, u8)> {
     it.next()
         .is_none()
         .then_some(((level, face, tx, ty), first))
+}
+
+/// The plants' files' first word.
+const PLANTS_PREFIX: &str = "plants-";
+
+/// A plants piece's file: the climate record's digest, the plants' law version, its tile and its piece.
+fn plants_name(climate: u64, (face, tx, ty): PlantsTile, piece: u8) -> String {
+    format!(
+        "{PLANTS_PREFIX}{climate:016x}-{}-{face}-{tx}-{ty}-{piece}.pp",
+        vd_terrain::plants::record::PLANTS_VERSION
+    )
 }
 
 /// An artifact part's file: its bytes' digest.
@@ -1015,6 +1283,121 @@ mod tests {
     /// ★ THE EYES' NEEDS ARE THE GATEWAY'S CALL: on the home planet's body, the drawn eye's needs are the one call's for
     /// each level, the 128 m level first; a lead within [`SAME_EYE_M`] names nothing more; a body whose artifact the head
     /// does not name plans nothing, and one it names plans once until its eye moves [`REPLAN_M`].
+    /// ★ THE PLANTS' PIECES (B395): kept whole as they pass once the realm's climate record is whole, under its name; read back
+    /// by need on the next run — the plane at the level the needs read and the standing trees within their reach — after the
+    /// climate record came again; a new climate names none of them.
+    #[test]
+    fn the_plants_pieces_are_kept_under_the_climate_and_read_back_by_need() {
+        use vd_terrain::fine::level::FineLevel;
+        use vd_terrain::plants::record::PLANTS_PIECE;
+        let body = crate::home_body(vd_physics::worldgen::HOME_SEED).expect("the home body");
+        let band = (-6_000, 5_000, 0);
+        let r = body.radius_m() + 2_000.0;
+        let at = [r * 0.6, r * 0.0, r * 0.8];
+        let eye = vd_client::artifact_book::FineEye {
+            realm: R,
+            digest: [1, 2],
+            body: std::sync::Arc::new(body),
+            band,
+            eyes: vec![at],
+        };
+        let pixel = vd_core::geometry::drawable_theta_min_rad();
+        let ((face, tx, ty), k) = vd_terrain::artifact::fine_needs_of_head(
+            FineLevel::L2,
+            &body,
+            band,
+            [0.6, 0.0, 0.8],
+            r,
+            pixel,
+        )[0];
+        let wind = |part: u32, bytes: Vec<u8>| {
+            postcard::to_allocvec(&BulkMsg::ArtifactWind {
+                realm: R,
+                part,
+                parts: 2,
+                bytes,
+            })
+            .expect("encode")
+        };
+        let plants = |piece: u8, part: u32, parts: u32, bytes: Vec<u8>| {
+            postcard::to_allocvec(&BulkMsg::PlantsPart {
+                realm: R,
+                face,
+                tx,
+                ty,
+                piece,
+                part,
+                parts,
+                bytes,
+            })
+            .expect("encode")
+        };
+        let root = temp_root("plants");
+        {
+            let mut cache = DiskCache::open(&root, 64).expect("a cache");
+            let _ = cache.pass(&head(R, [1, 2]));
+            let _ = cache.pass(&plants(k, 0, 1, vec![1, 1]));
+            assert_eq!(cache.counts().written, 0, "no climate yet: not kept");
+            let _ = cache.pass(&wind(0, vec![5]));
+            let _ = cache.pass(&wind(1, vec![6]));
+            let _ = cache.pass(&plants(k, 0, 2, vec![3, 1]));
+            let _ = cache.pass(&plants(k, 1, 2, vec![4]));
+            let _ = cache.pass(&plants(PLANTS_PIECE, 0, 1, vec![9, 9, 9]));
+            assert_eq!(
+                cache.counts().written,
+                2,
+                "the plane and the trees, each whole"
+            );
+        }
+        let read = |climate: Vec<u8>| -> Vec<BulkMsg> {
+            let mut cache = DiskCache::open(&root, 64).expect("a cache");
+            let _ = cache.pass(&head(R, [1, 2]));
+            cache.plan_eyes(std::slice::from_ref(&eye));
+            assert!(
+                cache.read_planned(READ_BYTES_A_STEP).is_empty(),
+                "no climate this run yet: nothing read"
+            );
+            let _ = cache.pass(&wind(0, climate));
+            let _ = cache.pass(&wind(1, vec![6]));
+            cache.plan_eyes(std::slice::from_ref(&eye));
+            cache
+                .read_planned(READ_BYTES_A_STEP)
+                .iter()
+                .map(|b| postcard::from_bytes::<BulkMsg>(b).expect("a part"))
+                .collect()
+        };
+        assert_eq!(
+            read(vec![5]),
+            vec![
+                BulkMsg::PlantsPart {
+                    realm: R,
+                    face,
+                    tx,
+                    ty,
+                    piece: k,
+                    part: 0,
+                    parts: 1,
+                    bytes: vec![3, 1, 4]
+                },
+                BulkMsg::PlantsPart {
+                    realm: R,
+                    face,
+                    tx,
+                    ty,
+                    piece: PLANTS_PIECE,
+                    part: 0,
+                    parts: 1,
+                    bytes: vec![9, 9, 9]
+                },
+            ]
+        );
+        assert!(
+            read(vec![7]).is_empty(),
+            "another climate names none of them"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_eyes_needs_are_the_one_call_and_are_named_again_only_when_the_eye_moves() {
         use vd_terrain::fine::level::FineLevel;

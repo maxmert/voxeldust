@@ -727,6 +727,8 @@ pub struct TilePlants {
     /// levels, the very folds of the shard's finest, read by the far rungs ([`vd_terrain::plants::field::Plane::from_level`]);
     /// let go when the whole plane lands.
     pub coarse: Option<Arc<vd_terrain::plants::field::Plane>>,
+    /// ★ The tile's rock field as the shard made it (B389; `vd_terrain::plants::rocks`): the clasts are read from it.
+    pub rocks: Option<Arc<vd_terrain::plants::rocks::RockField>>,
     /// The plane's side in 16 m cells and the trees' level's cells to a 16 m cell (the piece's head).
     pub side: u32,
     pub ratio: u32,
@@ -1356,13 +1358,17 @@ impl ArtifactReceiver {
         };
         let decoded = match kind {
             vd_terrain::plants::record::Piece::Plane(k) => {
-                vd_terrain::plants::record::plane_level(&whole).map(|(_, q)| (Some((k, q)), None))
+                vd_terrain::plants::record::plane_level(&whole)
+                    .map(|(_, q)| (Some((k, q)), None, None))
             }
             vd_terrain::plants::record::Piece::Plants => {
-                vd_terrain::plants::record::plants(&whole).map(|lists| (None, Some(lists)))
+                vd_terrain::plants::record::plants(&whole).map(|lists| (None, Some(lists), None))
+            }
+            vd_terrain::plants::record::Piece::Rocks => {
+                vd_terrain::plants::record::rocks(&whole).map(|field| (None, None, Some(field)))
             }
         };
-        let Some((plane, standing)) = decoded else {
+        let Some((plane, standing, rocks)) = decoded else {
             return ArtifactIngest::Shape;
         };
         let tile = TileKey {
@@ -1396,6 +1402,9 @@ impl ArtifactReceiver {
         }
         if let Some(lists) = standing {
             held.standing = Some(Arc::new(lists));
+        }
+        if let Some(field) = rocks {
+            held.rocks = Some(Arc::new(field));
         }
         cache.epoch += 1;
         ArtifactIngest::PlantsPiece

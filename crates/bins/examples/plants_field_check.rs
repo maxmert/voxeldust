@@ -174,6 +174,50 @@ fn main() {
     let book = cache.finer().expect("a 16 m book");
     let wholes = [1.0, 1.0, 1.0, 1.0, 1.0, 32.0, 1.0, 1.0, 1.0];
     let byte = |v: f64, k: usize| ((v / wholes[k]).clamp(0.0, 1.0) * 255.0).round() as i32;
+    // ★ (B395, step 5's first-visit descent: `--survey dx,dy,dz` lists the 16 m tiles 40–100 km round a direction that stand on land,
+    // can hold trees and are NOT stored — a place no session has solved — the nearest first, with each one's centre direction.)
+    if let Some(v) = flag("--survey") {
+        let d: Vec<f64> = v.split(',').map(|x| x.parse().expect("dx,dy,dz")).collect();
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let dir = [d[0] / len, d[1] / len, d[2] / len];
+        let r = body.radius_m();
+        let mut shown = 0;
+        for (f, tx, ty) in vd_terrain::artifact::tiles_within_of(&lattice, dir, 100_000.0, 1) {
+            let away = vd_terrain::artifact::tile_least_m(&lattice, (f, tx, ty), 1, dir) * r;
+            let face = Face::from_index(f).expect("a face");
+            let key = TileKey {
+                face,
+                tx: tx as i32,
+                ty: ty as i32,
+            };
+            if !(40_000.0..=100_000.0).contains(&away) || stored.binary_search(&key).is_ok() {
+                continue;
+            }
+            let node = lattice.index(face, tx as i32, ty as i32);
+            let Some(row) = vd_terrain::substance::Rows::row(&**cache.tiles(), node) else {
+                continue;
+            };
+            let over_sea = f64::from(row.z_m) - f64::from(cache.head.sea_m);
+            let stand = law.water_stand(node);
+            if over_sea < 50.0 || stand.is_none() {
+                continue;
+            }
+            let c = vd_terrain::seasons::grid::unit(lattice.direction(node));
+            println!(
+                "unvisited land with trees: {face:?} {tx} {ty}, {:.0} km off, {over_sea:.0} m over the sea, stand {:?}, dir [{:.6}, {:.6}, {:.6}]",
+                away / 1000.0,
+                stand.map(|s| s.species),
+                c[0].to_f64(),
+                c[1].to_f64(),
+                c[2].to_f64()
+            );
+            shown += 1;
+            if shown >= 12 {
+                break;
+            }
+        }
+        return;
+    }
     // ★ (B391 step 2: `--record` makes each named tile's plants record by the generator — its plane and its plants by the law,
     // in blocks — and prints its time and its coded bytes by part.)
     if args.iter().any(|a| a == "--record") {
@@ -291,6 +335,28 @@ fn main() {
                     / 1024
             };
             println!("  resident before the record: {} MB", resident_mb());
+            // ★ (B389: the rocks' field alone, its time, its cells under cover, its channels and its kinds.)
+            let t_rocks = Instant::now();
+            if let Some(f) = vd_terrain::plants::rocks::rock_field(&mut law, &body, book, key) {
+                let covered = f.cover.iter().filter(|&&c| c > 12).count();
+                let channels = f.river.iter().filter(|&&c| c > 0).count();
+                let kinds: Vec<usize> = (0..5u8)
+                    .map(|k| {
+                        f.kind
+                            .iter()
+                            .zip(&f.cover)
+                            .filter(|(kk, c)| **kk == k && **c > 12)
+                            .count()
+                    })
+                    .collect();
+                println!(
+                    "  the rocks' field in {:.1} s: {covered} of {} cells over 5 % cover, {channels} channel cells, by kind {kinds:?}",
+                    t_rocks.elapsed().as_secs_f64(),
+                    f.cover.len()
+                );
+            } else {
+                println!("  the rocks' field: not held (the ring short)");
+            }
             let t = Instant::now();
             // (`VD_RECORD_THREADS=<n>`: the record's threads, the shard's cap measured; all cores by default.)
             let cores = std::env::var("VD_RECORD_THREADS")
@@ -312,13 +378,26 @@ fn main() {
                 vd_terrain::plants::record::encode(&vd_terrain::plants::record::TileRecord {
                     trees: Vec::new(),
                     shrubs: Vec::new(),
+                    rocks: None,
                     ..rec.clone()
                 })
                 .expect("bytes")
                 .len();
+            let no_rocks =
+                vd_terrain::plants::record::encode(&vd_terrain::plants::record::TileRecord {
+                    rocks: None,
+                    ..rec.clone()
+                })
+                .expect("bytes")
+                .len();
+            println!(
+                "  the rocks' piece {:.1} KB",
+                (bytes.len() - no_rocks) as f64 / 1024.0
+            );
             let no_shrubs =
                 vd_terrain::plants::record::encode(&vd_terrain::plants::record::TileRecord {
                     shrubs: Vec::new(),
+                    rocks: None,
                     ..rec.clone()
                 })
                 .expect("bytes")
