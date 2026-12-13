@@ -140,6 +140,12 @@ fn start_share(tag: u32) -> f32 {
     return select(1.0, 0.0, (tag & OWN_HEIGHT_FLAG) != 0u);
 }
 
+// ★ A REBUILT PIECE'S WEIGHT at an age (`vd_client::arrival::rebuild_weight`, step for step): the age for a rebuilt tag (the
+// covered flag without the stand-in's), one for every other.
+fn rebuilt_at(tag: u32, age: f32) -> f32 {
+    return select(1.0, age, (tag & (COVERED_FLAG | STAND_IN_FLAG)) == COVERED_FLAG);
+}
+
 // THE FOURTH BYTE'S BITS (`vd_client_harness::probe::PROBE_BIT_STILL` and `PROBE_BIT_OLD`): each is set
 // on 255 and cleared by its mark.
 const BIT_STILL: f32 = 128.0;
@@ -199,6 +205,14 @@ fn risen_in(b: vec4<f32>, d: f32) -> f32 {
     return clamp((d - b.x) / (b.y - b.x), 0.0, 1.0);
 }
 
+// ★ THE OLD BUILD'S OFFSET of a rebuilt piece's vertex (`ladder_fade.wesl`'s, step for step).
+fn vertex_previous_m(vertex: ProbeVertex) -> f32 {
+    @if(QUARTERS)
+    return unpack2x16float(u32(round(vertex.quarter.z * 255.0)) | (u32(round(vertex.quarter.w * 255.0)) << 8u)).x;
+    @if(!QUARTERS)
+    return 0.0;
+}
+
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
 fn vertex_quarter(vertex: ProbeVertex) -> u32 {
     @if(QUARTERS)
@@ -226,9 +240,12 @@ fn vertex(vertex: ProbeVertex) -> ProbeOutput {
     let ramp = arrival(vertex.instance_index);
     let quarter = vertex_quarter(vertex);
     let weight = sink_weight_at(tag, age_now(tag), quarter);
+    // ★ A REBUILT PIECE rises from its old build's surface as the picture's does.
+    let rebuilt = rebuilt_at(tag, age_now(tag));
+    let own_place = own.xyz + radial * vertex_previous_m(vertex) * (1.0 - rebuilt);
     let morphed = mix(
         coarser - radial * probe.sink.y * whole(d) * start_share(tag),
-        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * weight,
+        mix(coarser, own_place, whole(d)) - sink * (1.0 - risen(d)) * weight,
         ramp,
     );
     // THE SPLAT: the vertex as a camera-facing square one cell wide, spread in view space after
@@ -257,7 +274,8 @@ fn vertex(vertex: ProbeVertex) -> ProbeOutput {
     // A covered stand-in sinking under its finer ground moves as its ramp does.
     let moving = inside(whole(d)) || inside(risen(d)) || inside(whole_in(last_b, last_d))
         || inside(risen_in(last_b, last_d)) || (ramp != last_arrival(vertex.instance_index))
-        || (weight != sink_weight_at(tag, age_last(tag), quarter));
+        || (weight != sink_weight_at(tag, age_last(tag), quarter))
+        || ((rebuilt != rebuilt_at(tag, age_last(tag))) && (vertex_previous_m(vertex) != 0.0));
     out.moving = select(0.0, 1.0, moving);
     // ★ THE NEW MARK: the chunk appeared in this very frame, landing or rebuilt (its tag's clock is the
     // table's clock; `vd_client::arrival::appeared_at`), the design's new-chunk rows, which the motion

@@ -438,6 +438,9 @@ struct TileState {
     grouped: Option<DVec3>,
     batches: Vec<Entity>,
     batched: usize,
+    /// ★ The ramp's clock when it was first made (2026-12-12, `try_trees::tile_fade`): its clasts fade in from it; a tile made
+    /// again keeps its first.
+    shown_at: Option<u32>,
 }
 
 #[derive(Default)]
@@ -636,6 +639,10 @@ pub(crate) fn place_rocks(
         };
         state.talus = talus;
         let anchor = tile_centre(body, tile).unwrap_or(DVec3::Z) * ground;
+        let shown_at = state
+            .tiles
+            .get(&tile)
+            .map_or(Some(terrain.frame_ticks), |old| old.shown_at);
         let frame = (1u64 << 62)
             ^ (state.generation << 48)
             ^ (u64::from(tile.0) << 40)
@@ -653,6 +660,7 @@ pub(crate) fn place_rocks(
                 grouped: None,
                 batches: Vec::new(),
                 batched: 0,
+                shown_at,
             },
         ) {
             for e in old.batches {
@@ -783,6 +791,7 @@ pub(crate) fn place_rocks(
                     gust: [bevy::math::Vec4::ZERO; 4],
                     reach_m: 0.0,
                     own: None,
+                    fade: crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks),
                 })
                 .id();
             tile.batches.push(e);
@@ -792,11 +801,13 @@ pub(crate) fn place_rocks(
         let o = centre + facing * tile.anchor;
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
         let up = (facing * tile.anchor.normalize()).as_vec3();
+        let fade = crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks);
         for &e in &tile.batches {
             if let Ok(mut b) = batches.get_mut(e) {
                 b.origin = origin;
                 b.facing = facing.as_quat();
                 b.up = up;
+                b.fade = fade;
             }
         }
     }

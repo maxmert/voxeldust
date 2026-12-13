@@ -54,6 +54,10 @@ pub const FINE_BYTES_PER_TICK: usize = 256 * 1024;
 /// the 16 m level), its face and its index there (ruling B95: one machinery for every level).
 pub type FineName = (u8, u8, u32, u32);
 
+/// ★ The plants' pieces' bytes a gateway is sent a tick at most (B386–B391): as much as the ground's own ([`FINE_BYTES_PER_TICK`]),
+/// at least one part.
+pub const PLANTS_BYTES_PER_TICK: usize = FINE_BYTES_PER_TICK;
+
 /// The level a gateway holds nothing of a tile from: past the coarsest.
 pub const NONE_HELD: u8 = u8::MAX;
 
@@ -77,6 +81,14 @@ pub trait FineTiles: Send + Sync {
     /// ★ THE FAR LAKES' PARTS (ruling B116 part 2): the realm's far lake list, each part encoded as the wire's
     /// `BulkMsg::ArtifactLakes`; `None` until the provider has folded every lake's tiles.
     fn far_lakes(&self) -> Option<Arc<[Bytes]>>;
+    /// ★ THE PLANTS' PIECES (rulings B386–B391): the pieces of the tile's plants record a view reading it at its finest level
+    /// `need` takes — its plane's levels from `need` up, and its standing trees wherever one of the gateway's `views` stands
+    /// within the trees' reach of it (the plants' design §5: the standing candidates to 8 km) — each piece's kind and its parts,
+    /// encoded as the wire's `BulkMsg::PlantsPart`; none where the tile has no record held (yet) or is not of the plants' level.
+    fn plants(&self, tile: FineName, need: u8, views: &[ArtifactView]) -> Vec<(u8, Arc<[Bytes]>)> {
+        let _ = (tile, need, views);
+        Vec::new()
+    }
 }
 
 /// The injected provider: `None` until the artifact is here and the fine level applies (a dry body, a body still
@@ -105,6 +117,8 @@ pub struct FineGateway {
     pub current: Option<(FineName, u8, usize)>,
     /// ★ Whether the realm's far lake list went to this gateway (ruling B116 part 2): once, when it exists.
     pub far_sent: bool,
+    /// ★ THE PLANTS' PIECES this gateway was sent (B386–B391), each the next part to send — a piece whole past its parts.
+    pub plants_sent: BTreeMap<(FineName, u8), usize>,
 }
 
 impl FineGateway {
@@ -219,6 +233,7 @@ pub(crate) fn emit_fine(
             // A tile no view reads any more is let go on both sides: the gateway drops it from its cache by the same
             // views, and answers it again when a view reads it later.
             g.sent.retain(|t, _| merged.contains_key(t));
+            g.plants_sent.retain(|(t, _), _| merged.contains_key(t));
             g.fresh = false;
         } else {
             source.hold(&g.named);
@@ -249,6 +264,31 @@ pub(crate) fn emit_fine(
                 send(part.clone());
             }
             g.far_sent = true;
+        }
+        // ★ THE PLANTS' PIECES (B386–B391): after the ground's own answers, each named tile's pieces its need reads, the nearest
+        // first, up to [`PLANTS_BYTES_PER_TICK`] a gateway a tick, each piece's parts in order.
+        let mut budget = PLANTS_BYTES_PER_TICK;
+        'tiles: for &(tile, need) in &g.named {
+            for (piece, parts) in source.plants(tile, need, &g.views) {
+                let next = g.plants_sent.entry((tile, piece)).or_insert(0);
+                while *next < parts.len() {
+                    if budget == 0 {
+                        break 'tiles;
+                    }
+                    let part = parts[*next].clone();
+                    budget = budget.saturating_sub(part.len());
+                    send(part);
+                    *next += 1;
+                    if *next == parts.len() {
+                        tracing::info!(
+                            ?tile,
+                            piece,
+                            parts = parts.len(),
+                            "a plants piece sent to a gateway (B386–B391)"
+                        );
+                    }
+                }
+            }
         }
         stats.fine_tiles_sent += finished;
     }

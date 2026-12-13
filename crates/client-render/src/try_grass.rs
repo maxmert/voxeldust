@@ -869,6 +869,9 @@ struct TileState {
     wind: Option<(Option<i64>, bevy::math::Vec4)>,
     /// Its clumps' mean height (m; its grass wind's).
     h_mean: f64,
+    /// ★ The ramp's clock when it was first made (2026-12-12, `try_trees::tile_fade`): its clumps fade in from it; a tile made
+    /// again keeps its first.
+    shown_at: Option<u32>,
 }
 
 /// The grass's state: its variants, their table, its tiles.
@@ -1114,6 +1117,10 @@ pub(crate) fn place_grass(
         } else {
             clumps.iter().map(|c| f64::from(c.height_m)).sum::<f64>() / clumps.len() as f64
         };
+        let shown_at = state
+            .tiles
+            .get(&tile)
+            .map_or(Some(terrain.frame_ticks), |old| old.shown_at);
         let frame = (1u64 << 63)
             ^ (state.generation << 48)
             ^ (u64::from(tile.0) << 40)
@@ -1133,6 +1140,7 @@ pub(crate) fn place_grass(
                 batched: 0,
                 wind: None,
                 h_mean,
+                shown_at,
             },
         ) {
             for e in old.batches {
@@ -1342,6 +1350,7 @@ pub(crate) fn place_grass(
                     gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
                     reach_m: 0.0,
                     own,
+                    fade: crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks),
                 })
                 .id();
             tile.batches.push(e);
@@ -1353,6 +1362,7 @@ pub(crate) fn place_grass(
         let o = centre + facing * tile.anchor;
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
         let up = (facing * tile.anchor.normalize()).as_vec3();
+        let fade = crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks);
         for &e in &tile.batches {
             if let Ok(mut b) = batches.get_mut(e) {
                 b.origin = origin;
@@ -1360,6 +1370,7 @@ pub(crate) fn place_grass(
                 b.up = up;
                 b.season = season_now;
                 b.gust = gust_words;
+                b.fade = fade;
             }
         }
     }

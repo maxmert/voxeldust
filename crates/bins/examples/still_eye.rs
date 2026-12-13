@@ -54,6 +54,7 @@ fn main() {
     let mut seen = [(0usize, 0usize); 2];
     let mut worst: Option<(f64, f64, f64, &'static str)> = None;
     let mut strongest: Vec<Seen> = Vec::new();
+    let mut step_max: Vec<(usize, f64)> = Vec::new();
     for k in 0..frames.len().saturating_sub(3) {
         let (f0, f1, f2, f3) = (
             &frames[k].0,
@@ -103,6 +104,15 @@ fn main() {
         let wins = windows(&pair, &reads);
         let sightings: Vec<_> = found.iter().map(|(s, _)| s.clone()).collect();
         let popped = pops(&sightings, &wins, apx);
+        // (2026-12-12, rung_blend.md §7: each step's strongest change, patch or window, for the counts over a level.)
+        step_max.push((
+            k + 2,
+            sightings
+                .iter()
+                .chain(wins.iter().map(|(s, _)| s))
+                .map(|s| s.visibility)
+                .fold(0.0, f64::max),
+        ));
         steps += 1;
         if !popped.is_empty() {
             steps_seen += 1;
@@ -158,6 +168,19 @@ fn main() {
             100.0 * c
         );
     }
+    // ★ THE STEPS OVER A LEVEL (2026-12-12): how many steps' strongest change passes 10, 30 and 100, and the frames over 30.
+    let over = |l: f64| step_max.iter().filter(|(_, v)| *v >= l).count();
+    println!(
+        "  steps whose strongest change passes level 10: {}, 30: {}, 100: {}; over 30 at frames {:?}",
+        over(10.0),
+        over(30.0),
+        over(100.0),
+        step_max
+            .iter()
+            .filter(|(_, v)| *v >= 30.0)
+            .map(|(f, v)| (*f, (v * 10.0).round() / 10.0))
+            .collect::<Vec<_>>()
+    );
     let n = strongest.len().max(1) as f64;
     let small = strongest.iter().filter(|s| s.3 < 20.0).count() as f64;
     println!(

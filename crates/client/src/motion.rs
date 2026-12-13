@@ -122,6 +122,14 @@ pub fn previous_ramp_weight(clock: u32, tag: u32, ramp: u32) -> f64 {
     f64::from(1 - ramps) + f64::from(ramps) * previous_age(clock, tag, ramp)
 }
 
+/// ★ THE REBUILD'S WEIGHT AT LAST FRAME'S CLOCK ([`crate::arrival::rebuild_weight`], the age read SIGNED): a piece rebuilt
+/// after that clock reads nought there, its old build's surface.
+#[must_use]
+pub fn previous_rebuild_weight(clock: u32, tag: u32, ramp: u32) -> f64 {
+    let rebuilt = u8::from(crate::arrival::tag_rebuilt(tag));
+    f64::from(1 - rebuilt) + f64::from(rebuilt) * previous_age(clock, tag, ramp)
+}
+
 /// ★ THE SINK'S WEIGHT AT LAST FRAME'S CLOCK ([`crate::arrival::sink_weight`], the age read SIGNED):
 /// a stand-in covered after that clock read nought there — it still stood at its own height.
 #[must_use]
@@ -172,6 +180,31 @@ mod tests {
     fn row(rung: u8) -> [f32; 4] {
         let (fade_in, fade_out) = fade_bands(rung, RUNGS);
         band_row((fade_in, fade_out), fade_in[1])
+    }
+
+    /// ★ A REBUILT PIECE AT LAST FRAME'S CLOCK: one rebuilt after it reads nought (its old surface), its age over the ramp
+    /// after; every other tag reads one.
+    #[test]
+    fn a_rebuilt_piece_reads_its_old_surface_before_its_landing() {
+        use crate::arrival::{covered_stamp, rebuilt_stamp};
+        let ramp = ramp_ticks();
+        assert_eq!(
+            previous_rebuild_weight(5_000, rebuilt_stamp(5_017), ramp),
+            0.0
+        );
+        assert_eq!(
+            previous_rebuild_weight(5_256, rebuilt_stamp(5_000), ramp),
+            0.5
+        );
+        assert_eq!(
+            previous_rebuild_weight(9_000, rebuilt_stamp(5_000), ramp),
+            1.0
+        );
+        assert_eq!(
+            previous_rebuild_weight(5_000, covered_stamp(5_017), ramp),
+            1.0
+        );
+        assert_eq!(previous_rebuild_weight(5_000, RAMP_FLAG | 5_017, ramp), 1.0);
     }
 
     /// Two drawn placements of one realm a frame apart: the planet turned a little and slid under

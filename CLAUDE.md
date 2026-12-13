@@ -1457,6 +1457,51 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     change: side views for the owner's look); the study's playable target (`docs/investigation/2026-12-04/world_solve_speed.md` §5). THE CUTS COMMITTED AND PUSHED
     ("Commit and push"; §8: every digest kept at both fine levels, a land tile −16 %, one tile 2.3–2.5× on its own threads); the owner:
     no lever that compromises the quality.
+    ★ B382 (2026-12-12, "Let's try"): the materials' blending in time (`VD_WORDS_RAMP=1`) measured — no seen pop was a material switch;
+    THE TWO CURES BUILT BEHIND SWITCHES: A REBUILT PIECE RISES FROM ITS OLD BUILD'S SURFACE with its light and paint fading from the old
+    (`VD_REBUILD_RAMP=1`; the offset in the quarter word's spare bytes, `vd_client::arrival::REBUILT_FLAG`) and THE OBJECTS FADE IN over
+    the ramp with the canopy term giving way (`VD_OBJECT_FADE=1`); judged by three runs a side at the 2 km stop before the default.
+    ★ B383 (2026-12-12, "Agreed, but make all generic, so the cure works on every planet, not only on home"): the films from an EMPTY
+    tile cache (a first visit) showed the descent bare and stepped — pieces without their own tile drawn in plain colours beside
+    textured ones; NO PLAIN PAINT (a piece paints from the coarser words it holds: the same look, only coarser), THE TILES FETCHED AHEAD
+    along the path (never extra pieces), judged by a first-visit and a return film; ONE GENERIC RULE FOR EVERY BODY.
+    ★ B384 (2026-12-12, "Agree with the order. Again, should be generic and work for any worlds and planets"): the steps were FINISHED
+    pieces drawing the vegetation's stand-in (B372) in a flat tone unlike the finished trees and floor, square by plant tile; THE ORDER —
+    (1) the stand-in matches the finished look at every distance (measured from the game's own drawing, as B314), (2) the far forest's
+    edge from the ground's fields (B233), (3) plant tiles built ahead and the gateway's tile lead by the measured delivery time, (4) a
+    first-visit and a return film; generic for every body.
+    ★ B385 (2026-12-12, "fully seamless … we don't see any tiles loading at all" → "Write the design … the placement law will be used by
+    physics later, so this law should be readable and reusable"): THE PLANTS' PLACEMENT AS ONE STATELESS FUNCTION of place and the
+    ground's data (every plant answerable anywhere at once; the far pattern on the GPU and the near meshes on the CPU from the same
+    function — B301's very trees kept; the cache an invisible speed-up), ONE READABLE LIBRARY both hosts compute (SL10) for physics
+    later; a design with reviews before any code, the laws' outputs shown against today's forest.
+    ★ B386 (2026-12-12, the design rev 2's answers: "All should be computed by shard - we also will use those for interaction and
+    collisions" / "Optimise for server use if it will be transferred to client" / "Yes, take it on" / "Discuss first"): THE PLANET'S
+    SHARD COMPUTES the law's fields (the run-on over its whole neighbourhood, the planes) AND THE PLANTS (trees, shrubs, rocks), stored
+    with the ground, for drawing, interaction and collisions; the law optimised for the server, its results sent to the client, which
+    draws (no client placement, no GPU copy); each crossing's size measured first (SL6 approved in principle); B86 item 6 (the shard
+    solving the predicted path ahead) JOINS the design; the float fence (Q4) discussed first.
+    ★ B387 (2026-12-12, "Field + client hash" / "We agreed on integers only, right?"): GRASS AND LITTER CROSS AS THE SHARD'S FIELD,
+    the client drawing the clumps by its per-cell hash (decoration); the fence's question answered by the rules — rev 3's "keep the
+    native floats" was out of line with F7 and the generator's fence: the plants' laws under the fence (`Gf`), every decision in
+    integers (design §8), the owner's word on it owed.
+    ★ B388 (2026-12-12, "Agree"): THE PLANTS' LAWS UNDER THE GENERATOR'S FENCE (`Gf`), EVERY DECISION IN INTEGERS (draws, thresholds,
+    kernel sums, positions) — the same plants on every machine and core count; the forest's last bits move once, shown in pairs.
+    ★ B389 (2026-12-12, "Field + shared code"): THE ROCKS CROSS AS THE SHARD'S FIELD, the client and the shard computing the same rocks
+    from it by the same fenced code (SL10's byte gate; physics collides with the rocks drawn); the plants' design (rev 4) ruled whole,
+    P0 the bench next.
+    ★ B390 (2026-12-12, "What if we will cut the trees later?" → "Computed on both" / "Yes, now"): THE TREES' FACTS COMPUTED ON BOTH
+    HOSTS by the same fenced code from each standing candidate's draws and the shipped field — only which candidates stand crosses
+    (~2.9 MB a forested 16 m tile against 17 MB); every cut, stump, log, regrowth or planted tree the shard's live diff by identity;
+    THE SHRUBS' WASTED PASS (69 % of today's placement in forests) CURED NOW in today's client, exactly, the bench proving the same plants.
+    ★ B391 (2026-12-12, "And again steps are visible. But trees were ok loading. Let's do a proper implementation please"): THE PLANTS'
+    DESIGN BUILT WHOLE (the shard's fields and plants per finished 16 m tile, the exact sums, stored, sent by distance ahead, the client
+    drawing), NOT INTERIM CURES; THE STEPS BY ONE SOURCE AT EVERY RUNG (the fields and the very trees' pattern folded from the finest).
+    ★ B392 (2026-12-12, "Go"): STEP 4 — the client's trees from the shard's standing lists, each plant's facts by the generator's one
+    code; today's placement only where no record has come. ★ B393 ("Proceed. You can remove old films"): the memory's cause, then
+    step 5's lead (the landing view), then step 6's one source; old films may go.
+    ★ B394 (2026-12-13, "Commit all and push. Looks good!"): THE DESCENT'S TREES FROM THE SHARD ACCEPTED (desc26: the standing trees
+    within 8 km of a view, `trees_within_of_head` on both hosts; the records by distance, 2.2× faster, the same digest, four threads).
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

@@ -1081,6 +1081,7 @@ impl ClientState {
                 // ★ THE FINE TILES (B2): parts in, tiles whole, and each realm's book.
                 fine_parts: self.artifacts.counters.fine_parts,
                 fine_tiles: self.artifacts.counters.fine_tiles,
+                plants_pieces: self.artifacts.counters.plants_pieces,
                 fine_held: self
                     .artifacts
                     .book()

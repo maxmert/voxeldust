@@ -198,3 +198,9 @@ THE LIMIT NOW: the least-height walk stays on one thread (its order at quarter-m
 is about half a mountain tile's time; then the tree's donor order and the triangulation (~6 % each). OWED: the shard's pool still solves
 a tile on one thread (`fine_source::solve_game`) — a view's own tiles on more threads when the queue is short is a scheduling change
 (the arrival case); the 16 m solve has no within-tile threads yet; the rounds' convergence (a world change) next.
+
+MEASURED AFTER (2026-12-10): THE BUFFER'S RIVER LAWS — of the 53 land tiles' 7.59 million channel points, 1.76 million (23 %; 14–63 % a
+tile) lie outside the tile's raster (its square and half its buffer, which the finish reads to stitch) padded by 1 km and are no point's
+downstream: skipping their laws would cut ~8 % of a land tile (the laws are 38 %), the finished tiles' bytes kept. Exactness asks more
+than the downstream paths: the backwater hold (B342) reads the largest donor's channel upstream, chain by chain, so the needed set grows
+upstream at every backwater reach. Not built: its price against ~8 %.

@@ -14,7 +14,12 @@ fn main() {
     )
     .expect("the store opens")
     .expect("VD_REALM_STORE names a file");
-    for form in [FineForm::Raw, FineForm::Finished, FineForm::Far] {
+    for form in [
+        FineForm::Raw,
+        FineForm::Finished,
+        FineForm::Far,
+        FineForm::Plants,
+    ] {
         let words = fine_words(&store, form).expect("the words read");
         println!(
             "{form:?}: {}",

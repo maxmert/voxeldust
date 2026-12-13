@@ -674,7 +674,7 @@ pub fn shrub_stand(cover: Gf, height_m: Gf, climate: &PlantClimate, willow: Gf) 
 /// crowns overlap as the Boolean law counts, never held apart).
 pub const TREE_RUNG: u8 = 1;
 /// 2⁸⁰ exactly (a Matérn radius's fraction bits).
-const TWO_POW_80: f64 = 1_208_925_819_614_629_174_706_176.0;
+pub const TWO_POW_80: f64 = 1_208_925_819_614_629_174_706_176.0;
 /// The trees' level byte in the points' hash (apart from every fine level's rung).
 pub const TREE_LEVEL_ID: u8 = 0x81;
 
@@ -692,6 +692,9 @@ pub struct Tree {
     pub crown_m: Gf,
     pub dead: bool,
     pub turn: Gf,
+    /// ★ Whether it stands in the canopy (else beneath it): its size, and in a clumped stand its stand, are drawn by its layer
+    /// (B390: a record names the standing candidates and their layer; every other fact is computed again on each host).
+    pub canopy: bool,
 }
 
 /// The draw a shrub candidate is kept on ([`shrubs_in`]), apart from [`tree_at`]'s own draws.
@@ -907,6 +910,7 @@ pub fn tree_at(
         },
         dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
         turn: draw(c.priority, 5),
+        canopy,
     })
 }
 
@@ -918,12 +922,82 @@ pub fn tree_at(
 /// Every host, every tile, the same trees: the points are the level's (B83), the draws the candidate's own priority.
 #[must_use]
 pub fn trees_in(
+    level: (&crate::fine::points::Level, Gf),
+    face: vd_seed::bend::Face,
+    rect: (i32, i32, i32, i32),
+    stands_at: &mut dyn FnMut(crate::fine::points::CellId) -> [(Option<Stand>, Gf); 4],
+    local: (&mut dyn FnMut([Gf; 3]) -> Gf, Edge),
+    clump: bool,
+) -> Vec<Tree> {
+    trees_with(level, face, rect, stands_at, local, (clump, Sums::Today))
+}
+
+/// ★ THE TREES OF A RECTANGLE BY THE RULED SUMS (ruling B388; the plants' design `docs/investigation/2026-12-12/
+/// stateless_plants_design.md` §3): [`trees_in`]'s law, its answer the same for any rectangle, split, order or face — the
+/// clumping's margin the widest shadow ANY stand can cast ([`widest_shadow_bound_m`]), never the rectangle's own; the seed
+/// shadows found across the twelve face edges; each kernel term floored to an integer before it is summed, so a canopy tree in
+/// one rectangle's margin has the existence its own rectangle gives it. The forest's last bits move once (trees on a decision's
+/// boundary), shown in pairs before it replaces [`trees_in`].
+#[must_use]
+pub fn trees_in_exact(
+    level: (&crate::fine::points::Level, Gf),
+    face: vd_seed::bend::Face,
+    rect: (i32, i32, i32, i32),
+    stands_at: &mut dyn FnMut(crate::fine::points::CellId) -> [(Option<Stand>, Gf); 4],
+    local: (&mut dyn FnMut([Gf; 3]) -> Gf, Edge),
+    clump: bool,
+) -> Vec<Tree> {
+    trees_with(level, face, rect, stands_at, local, (clump, Sums::Exact))
+}
+
+/// How a rectangle's clumping reads its neighbourhood ([`trees_in`], [`trees_in_exact`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sums {
+    /// Today's: the margin the rectangle's own widest shadow, the shadows on the asker's face, the sums in their order.
+    Today,
+    /// Ruling B388's: the widest any stand can cast, across the face edges, each term an integer.
+    Exact,
+}
+
+/// ★ THE WIDEST SEED SHADOW ANY STAND CAN CAST, m (ruling B388): every tree stands at most its stand's top (a canopy tree at it,
+/// a tree beneath under it on the Korf curve) and a top is Klein's height over his domain, so the widest scale is the largest of
+/// each class's at the tallest top — the wind class's `0.67·H`, or a measured median's.
+#[must_use]
+pub fn widest_shadow_bound_m() -> Gf {
+    static BOUND: std::sync::OnceLock<Gf> = std::sync::OnceLock::new();
+    *BOUND.get_or_init(|| {
+        let d = KLEIN_DOMAIN_MM as i64;
+        let tallest = (-d..=d)
+            .map(|x| top_height_m(Gf::from_i64(x)).0)
+            .fold(Gf::ZERO, Gf::greater);
+        [
+            Species::Spruce,
+            Species::Fir,
+            Species::Pine,
+            Species::Beech,
+            Species::HolmOak,
+            Species::TropicalEvergreen,
+            Species::TropicalPioneer,
+            Species::DwarfPine,
+            Species::Willow,
+        ]
+        .into_iter()
+        .map(|s| seed_shadow_sigma_m(s, tallest))
+        .fold(Gf::ZERO, Gf::greater)
+    })
+}
+
+/// The kernel sums' integer unit (ruling B388): a term floored to `2⁻⁴⁰` before it is summed — the sums order-free, each under
+/// the real one, so a group's ceiling ([`Shadows::ceilings`]) still bounds it.
+const SUM_SCALE: f64 = 1_099_511_627_776.0;
+
+fn trees_with(
     (level, radius_m): (&crate::fine::points::Level, Gf),
     face: vd_seed::bend::Face,
     (i0, i1, j0, j1): (i32, i32, i32, i32),
     stands_at: &mut dyn FnMut(crate::fine::points::CellId) -> [(Option<Stand>, Gf); 4],
     (local_at, edge): (&mut dyn FnMut([Gf; 3]) -> Gf, Edge),
-    clump: bool,
+    (clump, sums): (bool, Sums),
 ) -> Vec<Tree> {
     let mut other: std::collections::BTreeMap<
         crate::fine::points::CellId,
@@ -932,6 +1006,8 @@ pub fn trees_in(
     let n = level.cells_per_edge() as i32;
     // The points Matérn keeps a cell, `1 − e^(−4)` at four candidates.
     let kept_share = Gf::ONE - Gf::from_i64(-4).exp();
+    // The rectangle's distinct stands (each gathered point names its four by index).
+    let table: std::cell::RefCell<Vec<Stand>> = std::cell::RefCell::new(Vec::new());
     // Every kept point of a rectangle with its stands, its share and its area.
     let mut gather = |(a0, a1, b0, b1): (i32, i32, i32, i32),
                       skip: Option<(i32, i32, i32, i32)>,
@@ -984,7 +1060,7 @@ pub fn trees_in(
                         c,
                         dir,
                         area,
-                        stands,
+                        stands: interned(&table, stands),
                         local,
                     });
                 }
@@ -996,22 +1072,36 @@ pub fn trees_in(
     if !clump {
         return inner
             .iter()
-            .filter_map(|s| tree_at(&s.c, &s.stands, (s.local, edge), s.area))
+            .filter_map(|s| {
+                tree_at(
+                    &s.c,
+                    &held(&table.borrow(), &s.stands),
+                    (s.local, edge),
+                    s.area,
+                )
+            })
             .collect();
     }
     // THREE PASSES (B295–B296): the hashed parents over the rectangle and TWO margins of the widest shadow (the parents of the
     // canopy trees beside it), the drawn canopy trees over the rectangle and ONE margin (the centres the young trees gather
     // round), then the rectangle's trees.
-    let widest = inner
-        .iter()
-        .flat_map(|s| s.stands.iter().filter_map(|(st, _)| *st))
-        .map(|st| {
-            st.mix[..st.count]
-                .iter()
-                .map(|m| seed_shadow_sigma_m(m.0, st.top_m))
-                .fold(seed_shadow_sigma_m(st.species, st.top_m), Gf::greater)
-        })
-        .fold(Gf::ZERO, Gf::greater);
+    let widest = match sums {
+        Sums::Today => inner
+            .iter()
+            .flat_map(|s| {
+                held(&table.borrow(), &s.stands)
+                    .into_iter()
+                    .filter_map(|(st, _)| st)
+            })
+            .map(|st| {
+                st.mix[..st.count]
+                    .iter()
+                    .map(|m| seed_shadow_sigma_m(m.0, st.top_m))
+                    .fold(seed_shadow_sigma_m(st.species, st.top_m), Gf::greater)
+            })
+            .fold(Gf::ZERO, Gf::greater),
+        Sums::Exact => widest_shadow_bound_m(),
+    };
     let cell_m = radius_m * Gf::from_f64(std::f64::consts::FRAC_PI_2) / Gf::from_i64(i64::from(n));
     let margin = (Gf::from_f64(KERNEL_CUT_SIGMA) * widest / cell_m)
         .to_f64()
@@ -1033,9 +1123,19 @@ pub fn trees_in(
         Some((i0 - margin, i1 + margin, j0 - margin, j1 + margin)),
         &mut ring2,
     );
-    let mut parents = Shadows::default();
+    let made = || Shadows {
+        across: (sums == Sums::Exact).then_some(n),
+        exact: sums == Sums::Exact,
+        ..Shadows::default()
+    };
+    let mut parents = made();
     for s in inner.iter().chain(&ring1).chain(&ring2) {
-        if let Some(p) = canopy_parent(&s.c, &s.stands, (s.local, edge), s.area) {
+        if let Some(p) = canopy_parent(
+            &s.c,
+            &held(&table.borrow(), &s.stands),
+            (s.local, edge),
+            s.area,
+        ) {
             parents.add(&s.c, p);
         }
     }
@@ -1053,10 +1153,11 @@ pub fn trees_in(
     );
     let first: Vec<&Seen> = inner.iter().chain(&ring1).collect();
     let ceil_p = parents.ceilings(&first, (radius_m, cell_m), reach, &mut near_p);
-    let mut canopies = Shadows::default();
+    let mut canopies = made();
     let mut k_inner = Vec::with_capacity(inner.len());
     for (n, s) in first.iter().enumerate() {
-        let coefs = layer_coefs(&s.stands, (s.local, edge), s.area);
+        let stands = held(&table.borrow(), &s.stands);
+        let coefs = layer_coefs(&stands, (s.local, edge), s.area);
         let u = draw(s.c.priority, 0);
         let k_c = coefs
             .filter(|&(c_c, _)| u < c_c * ceil_p[n])
@@ -1066,8 +1167,8 @@ pub fn trees_in(
         }
         if let (Some((c_c, _)), Some(k)) = (coefs, k_c)
             && u < c_c * k.greater(Gf::ZERO)
-            && let Some(t) = layered_tree(&s.c, &s.stands, true)
-            && let Some(kappa) = canopy_density(&s.stands, (s.local, edge))
+            && let Some(t) = layered_tree(&s.c, &stands, true)
+            && let Some(kappa) = canopy_density(&stands, (s.local, edge))
         {
             canopies.add(
                 &s.c,
@@ -1086,7 +1187,8 @@ pub fn trees_in(
         .zip(k_inner)
         .zip(ceil_p.iter().zip(&ceil_c))
         .filter_map(|((s, k_c), (&top_p, &top_q))| {
-            let (c_c, c_b) = layer_coefs(&s.stands, (s.local, edge), s.area)?;
+            let stands = held(&table.borrow(), &s.stands);
+            let (c_c, c_b) = layer_coefs(&stands, (s.local, edge), s.area)?;
             let (top_c, top_b) = (c_c * top_p, c_b * top_q);
             let u = draw(s.c.priority, 0);
             if u >= top_c + top_b {
@@ -1097,7 +1199,7 @@ pub fn trees_in(
                 // (A canopy tree is possible: its sum was read above.)
                 let canopy = c_c * k_c.unwrap_or(Gf::ZERO).greater(Gf::ZERO);
                 if u < canopy {
-                    return layered_tree(&s.c, &s.stands, true);
+                    return layered_tree(&s.c, &stands, true);
                 }
                 if u >= canopy + top_b {
                     return None;
@@ -1108,7 +1210,7 @@ pub fn trees_in(
             let k_b = canopies.intensity(s, (radius_m, cell_m), reach, &mut near_c);
             let beneath = c_b * k_b.greater(Gf::ZERO);
             if u < beneath {
-                return layered_tree(&s.c, &s.stands, false);
+                return layered_tree(&s.c, &stands, false);
             }
             if u >= top_c + beneath {
                 return None;
@@ -1117,7 +1219,7 @@ pub fn trees_in(
                 parents.intensity(s, (radius_m, cell_m), reach, &mut near_p)
             });
             if u < c_c * k.greater(Gf::ZERO) + beneath {
-                layered_tree(&s.c, &s.stands, false)
+                layered_tree(&s.c, &stands, false)
             } else {
                 None
             }
@@ -1249,8 +1351,37 @@ struct Seen {
     c: crate::fine::points::Candidate,
     dir: [Gf; 3],
     area: Gf,
-    stands: [(Option<Stand>, Gf); 4],
+    /// Its four nodes' stands as indices into the rectangle's distinct stands ([`NO_STAND`] where a node holds none) with
+    /// their weights (B391: a stand is ~170 bytes, and a 1 km rectangle with its margins gathers ~500 000 points — four whole
+    /// stands each held ~0.4 GB a rectangle; the few distinct stands are held once).
+    stands: [(u16, Gf); 4],
     local: Gf,
+}
+
+/// A gathered point's node with no stand.
+const NO_STAND: u16 = u16::MAX;
+
+/// A cell's four stands as indices into `table` (each distinct stand once).
+fn interned(
+    table: &std::cell::RefCell<Vec<Stand>>,
+    stands: [(Option<Stand>, Gf); 4],
+) -> [(u16, Gf); 4] {
+    stands.map(|(s, w)| {
+        let Some(s) = s else {
+            return (NO_STAND, w);
+        };
+        let mut t = table.borrow_mut();
+        let at = t.iter().position(|x| *x == s).unwrap_or_else(|| {
+            t.push(s);
+            t.len() - 1
+        });
+        (u16::try_from(at).unwrap_or(NO_STAND), w)
+    })
+}
+
+/// A gathered point's four stands again, from the rectangle's distinct stands.
+fn held(table: &[Stand], stands: &[(u16, Gf); 4]) -> [(Option<Stand>, Gf); 4] {
+    stands.map(|(i, w)| (table.get(usize::from(i)).copied(), w))
 }
 
 /// The shadows' buckets: 16 cells of the trees' level a side.
@@ -1268,14 +1399,21 @@ fn group_of(c: &crate::fine::points::CellId) -> (u8, i32, i32) {
 
 /// Seed-shadow centres by bucket: each its direction, its shadow's scale and its layer's density there (per m²).
 #[derive(Default)]
-struct Shadows(std::collections::BTreeMap<(u8, i32, i32), Vec<Shadow>>);
+struct Shadows {
+    map: std::collections::BTreeMap<(u8, i32, i32), Vec<Shadow>>,
+    /// ★ B388: the trees' cells to a face edge, so a bucket past it is its partner face's ([`Shadows::bucket_key`]); `None`
+    /// for today's lookups, on the asker's face only.
+    across: Option<i32>,
+    /// ★ B388: each kernel term floored to an integer of [`SUM_SCALE`] before it is summed; else today's sums in their order.
+    exact: bool,
+}
 
 /// One seed shadow's centre: its direction, its scale (m) and its layer's density there (per m²).
 type Shadow = ([Gf; 3], Gf, Gf);
 
 impl Shadows {
     fn add(&mut self, c: &crate::fine::points::Candidate, centre: ([Gf; 3], Gf, Gf)) {
-        self.0
+        self.map
             .entry((
                 c.cell.face,
                 c.cell.i >> SHADOW_BUCKET_BITS,
@@ -1297,9 +1435,17 @@ impl Shadows {
     ) -> Near {
         let mass = Gf::ONE - Gf::from_f64(-KERNEL_CUT_SIGMA * KERNEL_CUT_SIGMA / 2.0).exp();
         let mut out = Vec::new();
+        // (A bucket met twice — past a face's corner two neighbours can name one partner — is read once.)
+        let mut met = std::collections::BTreeSet::new();
         for dj in -reach..=reach {
             for di in -reach..=reach {
-                let Some(list) = self.0.get(&(face, bi + di, bj + dj)) else {
+                let Some(key) = self.bucket_key((face, bi + di, bj + dj)) else {
+                    continue;
+                };
+                if !met.insert(key) {
+                    continue;
+                }
+                let Some(list) = self.map.get(&key) else {
                     continue;
                 };
                 for &(q, sigma, kappa) in list {
@@ -1329,6 +1475,23 @@ impl Shadows {
         out
     }
 
+    /// The bucket at `(face, bi, bj)`: itself inside its face; past a face edge, where [`Shadows::across`] names the face's
+    /// cells, the partner face's bucket holding its middle cell (the buckets' grid meets itself across every edge: a face's
+    /// cells are a whole number of buckets); else itself (today's: nothing stored there).
+    fn bucket_key(&self, (face, bi, bj): (u8, i32, i32)) -> Option<(u8, i32, i32)> {
+        let Some(n) = self.across else {
+            return Some((face, bi, bj));
+        };
+        let side = 1i32 << SHADOW_BUCKET_BITS;
+        let c = crate::fine::points::chart_cell(
+            vd_seed::bend::Face::from_index(face)?,
+            bi * side + (side >> 1),
+            bj * side + (side >> 1),
+            n,
+        )?;
+        Some((c.face, c.i >> SHADOW_BUCKET_BITS, c.j >> SHADOW_BUCKET_BITS))
+    }
+
     /// The intensity at a point: `Σ k_σ(d)/(κ·m)` over the centres within three of their scales (`m` the cut Gaussian's mass),
     /// its bucket's neighbourhood kept in `cache` ([`Shadows::near`]).
     fn intensity(
@@ -1351,6 +1514,7 @@ impl Shadows {
             .entry(key)
             .or_insert_with(|| self.near(key, reach, (s.dir, radius_m, diag_m)));
         let mut k = Gf::ZERO;
+        let mut whole = 0i128;
         for &(q, cut2, two_s2, norm) in near.iter() {
             let d2 = ((s.dir[0] - q[0]) * (s.dir[0] - q[0])
                 + (s.dir[1] - q[1]) * (s.dir[1] - q[1])
@@ -1360,9 +1524,18 @@ impl Shadows {
             if d2 > cut2 {
                 continue;
             }
-            k += (-(d2 / two_s2)).exp() / norm;
+            let term = (-(d2 / two_s2)).exp() / norm;
+            if self.exact {
+                whole += i128::from((term * Gf::from_f64(SUM_SCALE)).floor().to_i64_floor());
+            } else {
+                k += term;
+            }
         }
-        k
+        if self.exact {
+            Gf::from_f64(whole as f64) / Gf::from_f64(SUM_SCALE)
+        } else {
+            k
+        }
     }
 
     /// ★ THE CEILING OF THE INTENSITY OVER EACH GROUP of `points`, one for each point in their order (2026-11-28; the owner:
@@ -1509,7 +1682,8 @@ fn layer_coefs(
 
 /// The layered tree once its layer is known ([`layer_coefs`]): the stand, the kind, the size, the snag and the turn by
 /// [`tree_at`]'s own draws.
-fn layered_tree(
+#[must_use]
+pub fn layered_tree(
     c: &crate::fine::points::Candidate,
     stands: &[(Option<Stand>, Gf); 4],
     canopy: bool,
@@ -1568,6 +1742,7 @@ fn layered_tree(
         },
         dead: draw(c.priority, 4) < stand.snags_ha / stand.stems_ha,
         turn: draw(c.priority, 5),
+        canopy,
     })
 }
 
@@ -2302,5 +2477,140 @@ mod tests {
         x.sort();
         y.sort();
         assert_eq!(x, y);
+    }
+
+    /// The sorted identities and facts of a rectangle's trees (a whole answer, compared whole).
+    fn answer(trees: &[Tree]) -> Vec<String> {
+        let mut out: Vec<String> = trees.iter().map(|t| format!("{t:?}")).collect();
+        out.sort();
+        out
+    }
+
+    /// ★ B388: the ruled sums give one answer for any split, though the rectangle's two sides stand under stands of different
+    /// heights — today's margin, the rectangle's own widest shadow, is the narrower side's in one half.
+    #[test]
+    fn the_exact_trees_split_alike_under_stands_of_two_heights() {
+        let (level, radius) = (level().0, level().1);
+        let low = a_stand();
+        let tall = stand(
+            Gf::from_f64(0.8),
+            (&boreal(), COOL_TEMPERATE_CONIFER_BIT | BOREAL_EVERGREEN_BIT),
+            Gf::from_f64(0.8),
+            (Gf::from_f64(2_000.0), PAR),
+        )
+        .expect("a stand");
+        assert!(tall.top_m > low.top_m);
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let (i0, j0) = (1_000_000, 2_000_000);
+        let mut stands = |c: crate::fine::points::CellId| {
+            [
+                (Some(if c.i >= i0 + 120 { tall } else { low }), Gf::ONE),
+                (None, Gf::ZERO),
+                (None, Gf::ZERO),
+                (None, Gf::ZERO),
+            ]
+        };
+        let mut fifth = |_d: [Gf; 3]| Gf::from_f64(0.2);
+        let whole = trees_in_exact(
+            (&level, radius),
+            face,
+            (i0, i0 + 160, j0, j0 + 60),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        );
+        let mut halves = trees_in_exact(
+            (&level, radius),
+            face,
+            (i0, i0 + 100, j0, j0 + 60),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        );
+        halves.extend(trees_in_exact(
+            (&level, radius),
+            face,
+            (i0 + 100, i0 + 160, j0, j0 + 60),
+            &mut stands,
+            (&mut fifth, Edge::Nodes),
+            true,
+        ));
+        assert!(!whole.is_empty());
+        assert_eq!(answer(&whole), answer(&halves));
+    }
+
+    /// ★ B388: a rectangle on a face's edge reads the seed shadows of the parents across it (today's reads its own face's only).
+    #[test]
+    fn the_exact_shadows_cross_a_face_edge() {
+        let (level, radius) = (level().0, level().1);
+        let n = level.cells_per_edge() as i32;
+        let s = a_stand();
+        let face = vd_seed::bend::Face::from_index(2).expect("a face");
+        let j0 = 2_000_000;
+        let rect = (n - 40, n, j0, j0 + 40);
+        let run = |exact: bool, beyond: bool| {
+            let mut stands = |c: crate::fine::points::CellId| {
+                let here = beyond || c.face == face.index();
+                [
+                    (here.then_some(s), Gf::ONE),
+                    (None, Gf::ZERO),
+                    (None, Gf::ZERO),
+                    (None, Gf::ZERO),
+                ]
+            };
+            let mut fifth = |_d: [Gf; 3]| Gf::from_f64(0.2);
+            let f = if exact { trees_in_exact } else { trees_in };
+            answer(&f(
+                (&level, radius),
+                face,
+                rect,
+                &mut stands,
+                (&mut fifth, Edge::Nodes),
+                true,
+            ))
+        };
+        assert_eq!(
+            run(false, true),
+            run(false, false),
+            "today's: the other face unread"
+        );
+        assert_ne!(
+            run(true, true),
+            run(true, false),
+            "the ruled: the other face's parents count"
+        );
+    }
+
+    /// ★ B388: a bucket past a face edge is its partner face's, none past a corner; today's names itself.
+    #[test]
+    fn a_bucket_past_a_face_edge_is_its_partners() {
+        let n = 1 << 22;
+        let across = Shadows {
+            across: Some(n),
+            exact: true,
+            ..Shadows::default()
+        };
+        let inside = across.bucket_key((2, 5, 7));
+        assert_eq!(inside, Some((2, 5, 7)));
+        let past = across.bucket_key((2, -1, 7)).expect("a partner");
+        assert_ne!(past.0, 2);
+        assert_eq!(across.bucket_key((2, -1, -1)), None);
+        assert_eq!(Shadows::default().bucket_key((2, -1, 7)), Some((2, -1, 7)));
+        assert_eq!(Shadows::default().bucket_key((9, 0, 0)), Some((9, 0, 0)));
+        assert_eq!(across.bucket_key((9, 0, 0)), None, "no such face");
+    }
+
+    /// ★ B388: the widest shadow any stand casts is the vertebrate-dispersed class's median over √(2 ln 2) — wider than the
+    /// wind class at Klein's tallest top.
+    #[test]
+    fn the_widest_shadow_bounds_every_class() {
+        let bound = widest_shadow_bound_m();
+        assert!(
+            (bound.to_f64() - VERTEBRATE_SHADOW_MEDIAN_M / (2.0 * std::f64::consts::LN_2).sqrt())
+                .abs()
+                < 1e-9
+        );
+        let (tallest, _) = top_height_m(Gf::from_f64(KLEIN_DOMAIN_MM));
+        assert!(seed_shadow_sigma_m(Species::Spruce, tallest) <= bound);
     }
 }

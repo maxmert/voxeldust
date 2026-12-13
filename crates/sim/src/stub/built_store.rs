@@ -182,6 +182,9 @@ const FAR_SHARES: u8 = 18;
 /// ★ THE ROCK RECORD'S PARTS (the world move's S2): a row tile whose rows and rock record together pass the field cap keeps
 /// its rows in its tile row and its record cut into parts under the cap, one row a part. Append-only numbering.
 const ARTIFACT_RECORD_PART: u8 = 19;
+/// ★ THE PLANTS' RECORDS (rulings B386–B391; the plants' design §2): a finished 16 m tile's plants record
+/// (`vd_terrain::plants::record`), each a tile's parts, under the plants' own input word. Append-only numbering: 21 is next.
+const FINE_PLANTS: u8 = 20;
 /// The weather family's sub-tags.
 const WEATHER_EPOCH: u8 = 1;
 const WEATHER_EDITED: u8 = 2;
@@ -227,6 +230,8 @@ pub enum FineForm {
     Raw,
     Finished,
     Far,
+    /// ★ A finished 16 m tile's plants record (B386–B391).
+    Plants,
 }
 
 /// ★ A FINE TILE's place in the store (B2): its form, the INPUT WORD it was solved from (the artifact's digest and the
@@ -256,6 +261,7 @@ fn fine_family(form: FineForm) -> u8 {
         FineForm::Raw => FINE_RAW,
         FineForm::Finished => FINE_FINISHED,
         FineForm::Far => FINE_FAR,
+        FineForm::Plants => FINE_PLANTS,
     }
 }
 
@@ -1456,6 +1462,10 @@ mod tests {
         );
         assert_eq!(fine_words(&store, FineForm::Far), Ok(vec![7]));
         assert_eq!(fine_word_range(FineForm::Far, 7).0[0], super::FINE_FAR);
+        assert_eq!(
+            fine_word_range(FineForm::Plants, 7).0[0],
+            super::FINE_PLANTS
+        );
         let (from, to) = fine_word_range(FineForm::Raw, 7);
         assert_eq!(store.range(&from, &to, 10).len(), 2);
         assert_eq!(

@@ -1539,6 +1539,46 @@ pub fn tile_least_m(
     2.0 * (s1 * c2 - c1 * s2)
 }
 
+/// ★ THE STANDING TREES' REACH (the plants' design §5: the standing candidates to 8 km), metres: the far trees' pictures' (the
+/// client's `try_trees::OCT_FAR_M`) — a 16 m tile's standing trees cross where a view stands within it of the tile.
+pub const PLANTS_TREES_REACH_M: f64 = 8_000.0;
+
+/// ★ WHETHER ONE OF `views` (each a unit direction and a radial distance) STANDS WITHIN [`PLANTS_TREES_REACH_M`] OF THE 16 m TILE
+/// `tile` OF `body`, from the three numbers its artifact's head states (the band): the least distance over the sphere from the
+/// view's direction to any point of the tile ([`tile_least_m`], a lower bound) with the view's height over the band's highest
+/// ground, as one distance. The ONE call the realm's shard sends a tile's standing trees by and the gateway serves them by, so
+/// the two never disagree (desc23, 2026-12-12, MEASURED: sent only where a view read the tile at its finest level, the landing's
+/// trees reached the client ~10 m up). `false` on a body with no fine level.
+///
+/// **Example.** An eye 2 km over the middle of a tile: zero over the sphere, 2 km high — within. A tile 9 km off along the
+/// ground from an eye on it: past.
+#[must_use]
+pub fn trees_within_of_head(
+    body: &crate::BodyDefinition,
+    (low_m, high_m, sea_m): (i32, i32, i16),
+    tile: (u8, u32, u32),
+    views: &[([f64; 3], f64)],
+) -> bool {
+    let Some(lattice) = body
+        .macro_lattice()
+        .filter(|_| crate::fine::read::applies(sea_m))
+    else {
+        return false;
+    };
+    let tile_nodes = 1u32 << crate::fine::level::FineLevel::L2.tile_nodes_shift();
+    let radius_m = body.radius_m();
+    let top_m = radius_m
+        + body
+            .with_fine_band_m(low_m, high_m, sea_m)
+            .unwrap_or(*body)
+            .ground_range_m()
+            .1;
+    views.iter().any(|&(dir, radial_m)| {
+        let ground = tile_least_m(&lattice, tile, tile_nodes, dir) * radius_m;
+        ground.hypot((radial_m - top_m).max(0.0)) <= PLANTS_TREES_REACH_M
+    })
+}
+
 /// ★ THE FINE TILES A VIEW OF `body` READS, from the three numbers its artifact's head states — the drawn ground's lowest
 /// and highest metres and the sea (ruling B87): the ONE call the realm's shard and the gateway both make, so both name
 /// the same tiles at the same levels for the same view, and no session ever waits on a level the shard never answers.
@@ -3726,6 +3766,81 @@ mod tests {
             fine_reach_least_of_head(&body, (band.0, band.1, DRY_M), low_eye, pixel),
             None
         );
+    }
+
+    #[test]
+    fn the_standing_trees_reach_a_tile_within_eight_kilometres_of_a_view() {
+        // ★ THE STANDING TREES BY DISTANCE (the plants' design §5; desc23): the tile under a view 2 km over the band's top is within,
+        // the same view 20 km up is not, a tile far along the ground is not, and a dry body names none.
+        use crate::fine::level::FineLevel;
+        let body = crate::home::home_planet();
+        let band = (-6_000, 8_000, 0i16);
+        let r = body.radius_m();
+        let top = r + f64::from(band.1).max(
+            body.with_fine_band_m(band.0, band.1, band.2)
+                .unwrap_or(body)
+                .ground_range_m()
+                .1,
+        );
+        let dir = [0.6, 0.0, 0.8];
+        let needs = fine_needs_of_head(
+            FineLevel::L2,
+            &body,
+            band,
+            dir,
+            top + 2_000.0,
+            0.828_427_124_746_190_1 / 720.0,
+        );
+        let (under, _) = *needs.first().expect("a tile under the view");
+        assert!(trees_within_of_head(
+            &body,
+            band,
+            under,
+            &[(dir, top + 2_000.0)]
+        ));
+        assert!(!trees_within_of_head(
+            &body,
+            band,
+            under,
+            &[(dir, top + 20_000.0)]
+        ));
+        let lattice = body.macro_lattice().expect("a lattice");
+        let tile_nodes = 1u32 << FineLevel::L2.tile_nodes_shift();
+        let far = needs
+            .iter()
+            .map(|&(t, _)| t)
+            .find(|&t| tile_least_m(&lattice, t, tile_nodes, dir) * r > PLANTS_TREES_REACH_M)
+            .expect("a tile past the reach");
+        assert!(!trees_within_of_head(&body, band, far, &[(dir, top)]));
+        assert!(trees_within_of_head(
+            &body,
+            band,
+            far,
+            &[(dir, top), (lattice_dir(&lattice, far, tile_nodes), top)]
+        ));
+        assert!(!trees_within_of_head(
+            &body,
+            (band.0, band.1, DRY_M),
+            under,
+            &[(dir, top)]
+        ));
+        assert!(!trees_within_of_head(&body, band, under, &[]));
+    }
+
+    /// A tile's centre direction (the trees' reach test's second view), as [`tile_least_m`] reads it.
+    fn lattice_dir(
+        lattice: &MacroLattice,
+        (f, tx, ty): (u8, u32, u32),
+        tile_nodes: u32,
+    ) -> [f64; 3] {
+        let face = Face::from_index(f).expect("a face");
+        let mid = |t: u32| {
+            let lo = t * tile_nodes;
+            let hi = (lo + tile_nodes).min(lattice.edge);
+            0.5 * (vd_seed::ladder::corner_param(lo as i32, lattice.edge)
+                + vd_seed::ladder::corner_param(hi as i32, lattice.edge))
+        };
+        vd_seed::bend::direction(face, mid(tx), mid(ty))
     }
 
     #[test]

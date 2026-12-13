@@ -6548,3 +6548,40 @@ B381 THE SOLVE'S BYTE-KEEPING CUTS (2026-12-10, `world_solve_speed.md` §8): eve
 tiles; the new `l2_speed`: nine 16 m tiles); a 128 m land tile −16 % on ten tiles at once (631 → 533 s), one tile 2.3–2.5× on ten
 threads of its own; the 16 m solve the same (125 s); the tree's one-thread flood at the first pit restored (it had cost the 16 m solve
 13.5 %). No world change, no fine version. NEXT the rounds' convergence (a world change: side views for the owner's look).
+B382 THE RUNGS' BLENDING IN TIME (2026-12-11/12, `docs/investigation/2026-12-11/rung_blend.md`): the materials' ramp (`VD_WORDS_RAMP=1`)
+measured at the descent's 2 km and 63 m stops — no seen pop was a material switch; the pops were a piece drawn in plain paint on the
+coarser ground rebuilt in one frame and trees appearing with their batch. "Let's try": BOTH CURES BUILT BEHIND SWITCHES (§7) — a rebuilt
+piece rises from its old build's surface and fades from its old light and paint (`VD_REBUILD_RAMP=1`), the objects fade in with the canopy
+term giving way (`VD_OBJECT_FADE=1`); being judged by three runs a side at the 2 km stop (`wr_chain4.sh`). The words' ramp stays off.
+B383–B384 THE DESCENT'S STEPS AND THE PLAIN STAND-IN (2026-12-12, `docs/investigation/2026-12-12/loading_stand_in.md`): the bare,
+stepped first-visit descent is FINISHED pieces drawing the vegetation's stand-in without its far tile (a flat mean), square by plant
+tile; the stand-in's tone where its far tile is held matches the finished look (1.01 at the 2 km stop); building the far tiles first was
+worse near the ground (reverted). The rebuild ramp never acted in the descents (no piece rebuilt from its own coarser ground).
+B385–B389 THE PLANTS COMPUTED BY THE SHARD (2026-12-12, `docs/investigation/2026-12-12/stateless_plants_design.md` rev 4, three
+reviews): the owner's bar "we don't see any tiles loading at all"; RULED — the planet's shard computes the plants' fields and the
+plants (trees, shrubs) per finished 16 m tile, stored as their own fine form, sent by distance ahead of the eye (B86 item 6 taken on),
+the client only draws (B386); grass and rocks cross as the shard's field, the client drawing them by the same fenced code (B387, B389);
+the plants' laws under the generator's fence, every decision in integers (B388). P0, THE BENCH, running (`examples/plants_p0.rs`:
+today's placement over whole 16 m tiles — the cost, the counts, the records' and the fields' coded sizes).
+B390 P0's FIRST NUMBERS AND THE SHRUBS' CURE (2026-12-12, the plants' design §7a): a forested 16 m tile 4.36 M trees, 1 385 core-s
+today, 17 MB as full records (83 % the facts — RULED computed on both hosts, only which candidates stand crosses, ~2.9 MB); 69 % of
+today's placement was the shrubs' pass reading shares of nought in forests — CURED in today's client (`Field::shrubs_nought_in`),
+every plant's digest the same on three tiles, the trees' tiles 3.1–4.0× faster.
+B391 THE PLANTS BY THE SHARD, END TO END (2026-12-12, the plants' design §9a steps 1–3): the canopy law moved into the generator
+(`vd_terrain::plants::field`, byte for byte the client's plane on the stored stands); the law's placement and the plants record
+(`plants::trees`, `plants::record`, `plants::facts`: 99.997 % the client's plants, the facts named again exactly); the shard's
+`Job::Plants`, `FineForm::Plants`, the tiles' two rings in its reasons; `BulkMsg::PlantsPart` (minor 48); the gateway's cache and
+paced serve; the client's receiver and its canopy on a shipped plane — 154 pieces landed in a live session. A record's memory 7.7 →
+3.0 GB peak (the points' stands by index), the gateway's pieces part by part (a 4.4 MB piece passed the link's buffer). NEXT: step 4
+(the client draws the trees from the standing lists; its own placement retired), then the lead (step 5) and one source (step 6).
+
+B392–B393 THE PLANTS' STEPS 4–6 BEGUN (2026-12-12/13, the plants' design §9a, its dated sections):
+- **Step 4.** The client's trees come from the shard's standing lists (median ~12 ms a tile against ~1 s placed).
+- **Memory.** The client folds each shipped plane once; the shard makes one record at a time.
+- **Step 5.** The gateway states a landing view (2 km over where a descent's straight line meets the ground).
+- **Step 6, first part.** Every rung reads the shard's shipped plane levels where its 16 m tile is not held.
+- **The descent's low blocks.** Their cause was the trees' supply. The standing trees now cross within 8 km of a view (one call on
+  both hosts, `vd_terrain::artifact::trees_within_of_head`). The shard wants records by distance, nearest first. A record runs
+  2.2× faster with the same digest (the field read once a point) on four threads.
+- **desc26 against desc24.** Every near tree tile from a record; at 600 m trees fill the view where the stand-in stood.
+- **NEXT:** the records still unmade when the eye comes, the record's next speed, the far look from 1–2 km, the builders' backlog.

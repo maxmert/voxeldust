@@ -66,6 +66,7 @@ pub mod lattice;
 pub mod macro_lattice;
 pub mod noise;
 pub mod par;
+pub mod plants;
 pub mod position;
 pub mod river;
 pub mod sea_wind;

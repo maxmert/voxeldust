@@ -213,6 +213,24 @@ fn gust_hash(c: vec3<i32>, salt: u32) -> f32 {
     return f32(v.x >> 8u) * (2.0 / 16777215.0) - 1.0;
 }
 
+// ★ THE FADE IN (the rungs' blending in time, 2026-12-12; the owner: "Let's try"; `VD_OBJECT_FADE=1`, `tree_pass::TreeBatch::fade`):
+// a batch's tile first drew less than the arrival ramp ago — its frame's fade, the origin's fourth word (one once settled) — so a
+// pixel of it is kept only where the hash of its place in the frame (a cell of FADE_CELL_M, fixed on the plant: the pattern only
+// grows) stands under the fade. One rule in every pass (the depth, the shadows, the surface), so a plant and its shadow come in
+// together; the reconstruction sees a share of each plant's pixels kept that grows over half a second.
+const FADE_CELL_M: f32 = 0.04;
+const FADE_SALT: u32 = 7u;
+
+fn faded_out(frame_p: vec3<f32>) -> bool {
+    let fade = placement.origin.w;
+    return fade < 1.0 && gust_hash(vec3<i32>(floor(frame_p / FADE_CELL_M)), FADE_SALT) * 0.5 + 0.5 >= fade;
+}
+
+// The same at a point in render space: its place in the batch's frame.
+fn faded_out_at(world: vec3<f32>) -> bool {
+    return faded_out(unturned(placement.facing, world - placement.origin.xyz));
+}
+
 // The value noise at `q` (cells) and its gradient (per cell): quintic interpolation, the gradient exact.
 fn gust_noise(q: vec3<f32>, salt: u32) -> vec4<f32> {
     let fl = floor(q);
@@ -925,6 +943,9 @@ fn fragment(in: Varyings) -> DepthOut {
         discard;
     }
     let frame_p = oct_in_frame(in, sfc.point);
+    if faded_out(frame_p) {
+        discard;
+    }
     let world = placement.origin.xyz + turned(placement.facing, frame_p);
     var out: DepthOut;
     out.depth = oct_depth(world);
@@ -942,7 +963,11 @@ fn fragment(in: Varyings) -> DepthOnly {
     if sfc.cover < CUTOFF {
         discard;
     }
-    let world = placement.origin.xyz + turned(placement.facing, oct_in_frame(in, sfc.point));
+    let frame_p = oct_in_frame(in, sfc.point);
+    if faded_out(frame_p) {
+        discard;
+    }
+    let world = placement.origin.xyz + turned(placement.facing, frame_p);
     var out: DepthOnly;
     out.depth = oct_depth(world);
     return out;
@@ -955,6 +980,9 @@ fn fragment(in: Varyings) -> DepthOut {
     if textureSampleBias(base_texture, look_sampler, in.uv, view.mip_bias).a < CUTOFF {
         discard;
     }
+    if faded_out_at(in.world_position.xyz) {
+        discard;
+    }
     var out: DepthOut;
     out.motion_vector = motion_of(in);
     return out;
@@ -965,6 +993,9 @@ fn fragment(in: Varyings) -> DepthOut {
 fn fragment(in: Varyings) {
     @if(CUTOUT)
     if textureSampleBias(base_texture, look_sampler, in.uv, view.mip_bias).a < CUTOFF {
+        discard;
+    }
+    if faded_out_at(in.world_position.xyz) {
         discard;
     }
 }
@@ -989,6 +1020,9 @@ fn fragment(in: Varyings) -> GbufferOut {
         discard;
     }
     let frame_p = oct_in_frame(in, sfc.point);
+    if faded_out(frame_p) {
+        discard;
+    }
     let world = placement.origin.xyz + turned(placement.facing, frame_p);
     let across = vec3<f32>(in.oct_size.x, in.oct_size.y, in.oct_size.x);
     let n = normalize(turned(placement.facing, turned(in.oct_turn, sfc.normal / across)));
@@ -1040,6 +1074,11 @@ fn fragment(in: Varyings, @builtin(front_facing) front: bool) -> GbufferOut {
     // The foliage drawn ONCE (the default, `DIRECT`): its cutout here; depth first, the depth pass did it.
     @if(DIRECT && CUTOUT)
     if base.a < CUTOFF {
+        discard;
+    }
+    // ★ The fade in (`faded_out`); depth first, the depth pass did it.
+    @if(DIRECT)
+    if faded_out_at(in.world_position.xyz) {
         discard;
     }
     // The pack's mask map repacked as glTF's: occlusion (r), roughness (g), metallic (b); a part with none a rough

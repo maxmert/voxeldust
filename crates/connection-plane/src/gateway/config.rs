@@ -338,6 +338,11 @@ pub struct FineLead {
     pub lead_s: f64,
     /// The most views ahead a session states for one realm in one beat.
     pub views_max: usize,
+    /// ★ THE LANDING VIEW (rulings B386–B393, the plants' design §6 item 2): how far ahead (s) the eye's straight line is followed
+    /// to the ground, and how high (m) over the ground the view is stated there — the landing's tiles named whole (their
+    /// ground solved, their plants' records made) while the eye is still far; `0` none.
+    pub landing_horizon_s: f64,
+    pub landing_view_m: f64,
 }
 
 impl FineLead {
@@ -346,11 +351,16 @@ impl FineLead {
     pub const STATED: FineLead = FineLead {
         lead_s: 4.0,
         views_max: 8,
+        // (Fifteen minutes: a descent from orbit; two kilometres: the 16 m tiles within ~18 km read whole round the landing.)
+        landing_horizon_s: 900.0,
+        landing_view_m: 2_000.0,
     };
     /// No lead: the session's own view alone.
     pub const NONE: FineLead = FineLead {
         lead_s: 0.0,
         views_max: 0,
+        landing_horizon_s: 0.0,
+        landing_view_m: 0.0,
     };
 }
 

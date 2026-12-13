@@ -161,6 +161,12 @@ struct Plain {
     raw: Option<(Arc<RawTile>, Option<Vec<u8>>)>,
 }
 
+/// ★ A plants record's threads at most (B392, MEASURED on the forest tile: one thread 90 s and +1.65 GB over its reader, ten
+/// 41 s and +4.45 GB — two such records beside the window's client swapped this 24 GB machine and stopped the films). ★ B393, the
+/// field's reads once a point and each block cut to its standing words in its thread: 45.9 s and +1.7 GB on two, 25.8 s and +2.2 GB
+/// on four, 17.1 s and +3.0 GB on ten (the same record's digest) — four.
+const PLANTS_RECORD_THREADS: usize = 4;
+
 /// One piece of work.
 enum Job {
     /// Solve a raw tile (a 16 m tile with the finished 128 m book it refines), each named lake at its fine level.
@@ -176,6 +182,9 @@ enum Job {
     Finish(LKey, Block),
     /// Read a stored finished record back.
     LoadFinished(LKey, Vec<u8>),
+    /// ★ A finished 16 m tile's plants record (rulings B386–B391): its plane and its plants by the law, on the 16 m book holding
+    /// the tile and the tiles round it.
+    Plants(TileKey, Arc<FineBook>, usize),
 }
 
 /// A 128 m final solve's check (the lakes together): the levels it named and every lake's spill in its raster.
@@ -207,6 +216,8 @@ enum Answer {
         Vec<FarNode>,
         Option<TileRivers>,
     ),
+    /// ★ A 16 m tile's plants record's bytes (B386–B391), none where the tile did not read.
+    Plants(TileKey, Option<Vec<u8>>),
 }
 
 /// What a worker reads: the body, its lattice, its artifact, and each level's numbers.
@@ -229,6 +240,15 @@ struct Ctx {
     smooth: bool,
     /// ★ THE RIVERS' LAWS' INPUTS (the rivers' bench, B341): the climate record, its wet climate, the node law's words and the year.
     rivers: Option<RiversCtx>,
+    /// ★ THE PLANTS' LAWS (rulings B386–B391): their laws read once from the climate record and the charter, and the substance
+    /// words the client's reads too (the census's one system age, B179 Q1's named interim).
+    plants: Option<PlantsCtx>,
+}
+
+/// What the plants' records read (B386–B391).
+struct PlantsCtx {
+    laws: Arc<vd_terrain::plants::field::FieldLaws>,
+    words: vd_terrain::substance::SubstanceWords,
 }
 
 /// The climate record and what the rivers' seasons read from it (B341).
@@ -417,6 +437,7 @@ fn work(ctx: &Ctx, job: Job) -> Answer {
     // ★ B246's bench switch read (and the generator's set) before the first solve on this host.
     let _ = crate::asset_forms::structure_bench();
     match job {
+        Job::Plants(key, book, threads) => plants_work(ctx, (key, threads), &book),
         Job::Round(lake, level, key, others) => {
             let mut levels = (*others).clone();
             levels.insert(lake, level);
@@ -593,6 +614,9 @@ pub struct FineMeter {
     pub finish_nanos: AtomicU64,
     /// Finished records read back from the store since the last read.
     pub finished_loaded: AtomicU64,
+    /// ★ The plants' records made since the last read, and their wall nanoseconds summed (B386–B391).
+    pub plants_made: AtomicU64,
+    pub plants_nanos: AtomicU64,
     /// Now: the tiles the reasons name, those a view reads whole with no finished record yet (the backlog: a far copy
     /// never starts a solve, so it is never in it), the jobs in flight.
     pub reasons: AtomicU64,
@@ -626,6 +650,21 @@ fn refresh_stale(store: &mut dyn Store, at: &FineAt, fresh: &[u8]) -> bool {
 }
 
 /// [`work`], timed into `meter` by the job's kind.
+/// ★ A 16 m TILE'S PLANTS RECORD (B386–B391): its plane and its plants by the law (`vd_terrain::plants::record`), coded.
+fn plants_work(ctx: &Ctx, (key, threads): (TileKey, usize), book: &FineBook) -> Answer {
+    let bytes = ctx.plants.as_ref().and_then(|p| {
+        let mut field = vd_terrain::plants::field::LawField::new(
+            Arc::clone(&p.laws),
+            (&ctx.lattice, &*ctx.artifact),
+            p.words,
+            ctx.artifact.sea_m,
+        );
+        vd_terrain::plants::record::make(&mut field, &ctx.body, book, (key, threads))
+            .and_then(|r| vd_terrain::plants::record::encode(&r))
+    });
+    Answer::Plants(key, bytes)
+}
+
 fn timed_work(ctx: &Ctx, job: Job, meter: &FineMeter) -> Answer {
     let (done, nanos) = match &job {
         Job::Solve(..) | Job::Round(..) | Job::Plain(..) => {
@@ -634,6 +673,7 @@ fn timed_work(ctx: &Ctx, job: Job, meter: &FineMeter) -> Answer {
         Job::LoadRaw(..) => (&meter.raw_loaded, None),
         Job::Finish(..) => (&meter.finished_made, Some(&meter.finish_nanos)),
         Job::LoadFinished(..) => (&meter.finished_loaded, None),
+        Job::Plants(..) => (&meter.plants_made, Some(&meter.plants_nanos)),
     };
     // (A run's reading, `VD_DEBUG_FINE_JOBS=1`: each job's kind and tile as it starts, its seconds as it ends.)
     let label = debug_fine_jobs().then(|| job_label(&job));
@@ -667,6 +707,7 @@ fn job_label(job: &Job) -> String {
         Job::LoadRaw(k, ..) => format!("load raw {k:?}"),
         Job::Finish(k, _) => format!("finish {k:?}"),
         Job::LoadFinished(k, _) => format!("load finished {k:?}"),
+        Job::Plants(k, ..) => format!("plants {k:?}"),
     }
 }
 
@@ -693,6 +734,23 @@ struct State {
     wire: BTreeMap<(LKey, u8, u8), Arc<[Bytes]>>,
     /// The 128 m book and the 16 m book.
     books: [Arc<FineBook>; 2],
+    /// ★ THE PLANTS' RECORDS HELD (B386–B391): a finished 16 m tile's record's bytes, the tiles whose record is being made, and
+    /// those the store does not hold (made again, never read back).
+    plants: BTreeMap<TileKey, Arc<Vec<u8>>>,
+    plants_flight: BTreeSet<TileKey>,
+    plants_unstored: BTreeSet<TileKey>,
+    /// The 16 m tiles whose plants are wanted, the nearest first — those a view names whole and those within the standing trees'
+    /// reach of a view (B393) — and the tiles two rings round them (held for their planes).
+    plants_want: Vec<TileKey>,
+    /// This tick's 16 m tiles within the standing trees' reach, by view, each list the nearest first ([`FineWork::want`]); and
+    /// the last tick's merged list, kept while no view is stated anew.
+    plants_named: Vec<Vec<TileKey>>,
+    plants_near: Vec<TileKey>,
+    plants_ring: BTreeSet<LKey>,
+    /// The last logged reading: wanted, held, making, short of their ring, short of a thread.
+    plants_reading: (usize, usize, usize, usize, usize),
+    /// Each held record's pieces as the wire's parts, made once (dropped with the record).
+    plants_wire: BTreeMap<(TileKey, u8), Arc<[Bytes]>>,
     /// The tiles that joined or left a book since the realm's ground last read it (ruling B81 Q6).
     book_changed: BTreeSet<LKey>,
     /// Work in flight: `(tile, finished?)`.
@@ -854,6 +912,21 @@ impl FineWork {
         // ★ The rivers' bench (B341): its switches set before the first solve; the record's seasons where the law is asked.
         let rivers_on =
             crate::lowland_fill::rivers_bench() & vd_terrain::fine::carve::RIVERS_HYDRAULICS != 0;
+        let plants = climate.as_ref().and_then(|(record, words)| {
+            let sub = vd_terrain::substance::SubstanceWords {
+                age_yr: vd_terrain::home::HOME_SYSTEM_AGE_YR,
+                ..vd_terrain::substance::SubstanceWords::of(words)
+            };
+            vd_terrain::plants::field::FieldLaws::new(&body, record, (words, &sub), artifact.sea_m)
+                .map(|laws| PlantsCtx {
+                    laws: Arc::new(laws),
+                    words: sub,
+                })
+        });
+        tracing::info!(
+            plants = plants.is_some(),
+            "the plants' laws: read for the 16 m tiles' records (B386–B391)"
+        );
         let rivers = climate.filter(|_| rivers_on).and_then(|(record, words)| {
             let sub = vd_terrain::substance::SubstanceWords::of(&words);
             vd_terrain::substance::WetClimate::new(&record, &sub).map(|wet| RiversCtx {
@@ -873,6 +946,7 @@ impl FineWork {
             fill,
             smooth,
             rivers,
+            plants,
         });
         let meter = Arc::new(FineMeter::default());
         let pool = if threads == 0 {
@@ -929,6 +1003,15 @@ impl FineWork {
                 finished: BTreeMap::new(),
                 wire: BTreeMap::new(),
                 books: [Arc::new(book), Arc::new(finer)],
+                plants: BTreeMap::new(),
+                plants_flight: BTreeSet::new(),
+                plants_unstored: BTreeSet::new(),
+                plants_want: Vec::new(),
+                plants_named: Vec::new(),
+                plants_near: Vec::new(),
+                plants_ring: BTreeSet::new(),
+                plants_reading: (0, 0, 0, 0, 0),
+                plants_wire: BTreeMap::new(),
                 book_changed: BTreeSet::new(),
                 in_flight: BTreeSet::new(),
                 unstored: BTreeSet::new(),
@@ -1006,6 +1089,34 @@ impl FineWork {
             },
             input: self.inputs[slot(level)],
             level: level.id(),
+            face: key.face.index(),
+            tx: key.tx as u32,
+            ty: key.ty as u32,
+        }
+    }
+
+    /// ★ A 16 m tile's plants record's place in the store (B386–B391): [`FineForm::Plants`] under the plants' input word — the 16 m
+    /// level's with the plants' law's version folded, so a new law never serves an old record.
+    /// ★ WHETHER ONE OF `views` STANDS WITHIN THE STANDING TREES' REACH OF THE 16 m TILE `key` (the one call the gateway serves
+    /// them by, [`vd_terrain::artifact::trees_within_of_head`]).
+    fn trees_within(&self, key: TileKey, views: &[vd_wire::session_flow::ArtifactView]) -> bool {
+        let views: Vec<([f64; 3], f64)> = views.iter().map(|v| (v.dir, v.radial_m)).collect();
+        vd_terrain::artifact::trees_within_of_head(
+            &self.ctx.body,
+            self.head_band,
+            (key.face.index(), key.tx as u32, key.ty as u32),
+            &views,
+        )
+    }
+
+    fn plants_at(&self, key: TileKey) -> FineAt {
+        FineAt {
+            form: FineForm::Plants,
+            input: vd_seed::digest::fnv1a_u64(
+                self.inputs[slot(FineLevel::L2)],
+                u64::from(vd_terrain::plants::record::PLANTS_VERSION),
+            ),
+            level: FineLevel::L2.id(),
             face: key.face.index(),
             tx: key.tx as u32,
             ty: key.ty as u32,
@@ -1203,6 +1314,30 @@ impl FineWork {
             .collect()
     }
 
+    /// A plants record's piece as the wire's parts (`BulkMsg::PlantsPart`, [`FINE_PART_BYTES`] a part at most).
+    fn plants_parts(&self, key: TileKey, piece: u8, bytes: &[u8]) -> Arc<[Bytes]> {
+        let parts = bytes.len().div_ceil(FINE_PART_BYTES).max(1);
+        (0..parts)
+            .map(|part| {
+                let start = (part * FINE_PART_BYTES).min(bytes.len());
+                let end = (start + FINE_PART_BYTES).min(bytes.len());
+                let msg = BulkMsg::PlantsPart {
+                    realm: self.realm,
+                    face: key.face.index(),
+                    tx: key.tx as u32,
+                    ty: key.ty as u32,
+                    piece,
+                    part: part as u32,
+                    parts: parts as u32,
+                    bytes: bytes[start..end].to_vec(),
+                };
+                vd_sim::io::bytes(
+                    postcard::to_allocvec(&msg).expect("a closed wire enum serializes"),
+                )
+            })
+            .collect()
+    }
+
     /// A lake's fine level's place in the store (ruling B115; [`LAKE_LEVEL_AT`]).
     fn lake_at(&self, lake: u32) -> FineAt {
         FineAt {
@@ -1280,8 +1415,26 @@ impl FineWork {
     }
 
     /// The jobs in flight: raw and finished work, the lakes' rounds and the plain solves.
+    /// Whether `book` holds every tile within `rings` of `key` on its face (a place past the face's edge is not asked).
+    fn ring_held(book: &FineBook, key: TileKey, rings: i32) -> bool {
+        let side = book.side() as i64;
+        let n = i64::from(book.edge_cells());
+        (-rings..=rings).all(|dy| {
+            (-rings..=rings).all(|dx| {
+                let (cx, cy) = (
+                    (i64::from(key.tx) + i64::from(dx)) * side + side / 2,
+                    (i64::from(key.ty) + i64::from(dy)) * side + side / 2,
+                );
+                cx < 0 || cy < 0 || cx >= n || cy >= n || book.sample0(key.face, cx, cy).is_some()
+            })
+        })
+    }
+
     fn busy(state: &State) -> usize {
-        state.in_flight.len() + state.round_flight.len() + state.plain_flight.len()
+        state.in_flight.len()
+            + state.round_flight.len()
+            + state.plain_flight.len()
+            + state.plants_flight.len()
     }
 
     /// ★ A LAKE'S ROUND IS IN (ruling B115, form (a′)): once every tile of the lake has answered, the lowest spill lowers
@@ -1409,6 +1562,27 @@ impl FineWork {
             state.raw.remove(&k);
             state.unstored.insert((k, false));
             finished.insert(k);
+        }
+        // ★ (B386–B391: a 16 m tile made again remakes the plants records two rings round it — its plane and its neighbours'
+        // read it; the store's older records are never read back, the new ones overwrite them.)
+        let plants_gone: Vec<TileKey> = state
+            .plants
+            .keys()
+            .chain(state.plants_unstored.iter())
+            .copied()
+            .filter(|p| {
+                finished.iter().any(|&(level, k)| {
+                    level == FineLevel::L2
+                        && k.face == p.face
+                        && (k.tx - p.tx).abs() <= 2
+                        && (k.ty - p.ty).abs() <= 2
+                })
+            })
+            .collect();
+        for p in plants_gone {
+            state.plants.remove(&p);
+            state.plants_wire.retain(|(k, _), _| *k != p);
+            state.plants_unstored.insert(p);
         }
         for key in finished {
             if state.finished.remove(&key).is_some() || state.unstored.contains(&(key, true)) {
@@ -1789,6 +1963,18 @@ impl FineTiles for FineWork {
                         }
                     }
                 }
+                // ★ A PLANTS RECORD LANDS (B386–B391): stored, then held.
+                Answer::Plants(key, bytes) => {
+                    state.plants_flight.remove(&key);
+                    if let Some(bytes) = bytes {
+                        if let Some(store) = store.as_deref_mut() {
+                            write_fine_record(store, &self.plants_at(key), &bytes);
+                            state.plants_unstored.remove(&key);
+                            wrote = true;
+                        }
+                        state.plants.insert(key, Arc::new(bytes));
+                    }
+                }
             }
         }
         if let Some(store) = store.as_deref_mut().filter(|_| wrote) {
@@ -1815,6 +2001,57 @@ impl FineTiles for FineWork {
             .filter(|key| seen.insert(*key))
             .collect();
         state.reasons.extend(kept);
+        // ★ THE PLANTS' RINGS (B386–B391; the plants' design §4: "the 3×3 ring is part of the tile's work"): each 16 m tile a view
+        // names whole wants its plants record, which reads the 16 m tiles two rings round it — they join the reasons after the
+        // views' own tiles and are held whole; their own plants are made only where a view names them.
+        // ★ (B393, the descents' films: wanted only where a view read a tile whole, the records a descent's trees read came after its
+        // eye — so the tiles within the standing trees' reach of each view, the nearest first and the views in turn, then the
+        // tiles a view names whole; one record at a time, so this order is the order they are made in.)
+        let fresh = std::mem::take(&mut state.plants_named);
+        if !fresh.is_empty() {
+            let longest = fresh.iter().map(Vec::len).max().unwrap_or(0);
+            state.plants_near = (0..longest)
+                .flat_map(|rank| fresh.iter().filter_map(move |list| list.get(rank).copied()))
+                .collect();
+        }
+        state.plants_want = if self.ctx.plants.is_some() {
+            let mut once = BTreeSet::new();
+            state
+                .plants_near
+                .iter()
+                .copied()
+                .chain(
+                    named
+                        .iter()
+                        .flatten()
+                        .filter(|&&((level, _), k)| level == FineLevel::L2 && k == 0)
+                        .map(|&((_, key), _)| key),
+                )
+                .filter(|key| once.insert(*key))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let edge = i64::from(state.books[slot(FineLevel::L2)].edge_cells())
+            / state.books[slot(FineLevel::L2)].side() as i64;
+        let rings: Vec<LKey> = state
+            .plants_want
+            .iter()
+            .flat_map(|k| {
+                (-2..=2).flat_map(move |dy| {
+                    (-2..=2).map(move |dx| TileKey {
+                        tx: k.tx + dx,
+                        ty: k.ty + dy,
+                        ..*k
+                    })
+                })
+            })
+            .filter(|k| k.tx >= 0 && k.ty >= 0 && i64::from(k.tx) < edge && i64::from(k.ty) < edge)
+            .map(|k| (FineLevel::L2, k))
+            .filter(|key| seen.insert(*key))
+            .collect();
+        state.plants_ring = rings.iter().copied().collect();
+        state.reasons.extend(rings);
         // ★ THE FAR LAKES' TILES LAST (ruling B116 part 2): the list begins on the first tick with the store; a lake tile
         // whose finish or block was refused leaves the list; the rest follow every tile a view names, as idle work.
         self.far_begin(state, store.as_deref());
@@ -1846,6 +2083,7 @@ impl FineTiles for FineWork {
             .flatten()
             .filter_map(|&(key, k)| (k == 0).then_some(key))
             .chain(state.kept.iter().copied())
+            .chain(state.plants_ring.iter().copied())
             .collect();
         state.viewed = named.iter().flatten().map(|&(key, _)| key).collect();
         state.finest.clear();
@@ -1855,6 +2093,9 @@ impl FineTiles for FineWork {
         }
         for &key in &state.kept {
             state.finest.insert(key, 0);
+        }
+        for &key in &state.plants_ring {
+            state.finest.entry(key).or_insert(0);
         }
         let threads = match &state.pool {
             Pool::Threads { threads, .. } => *threads,
@@ -2091,6 +2332,75 @@ impl FineTiles for FineWork {
                 );
             }
         }
+        // ★ THE PLANTS (rulings B386–B391; the plants' design §9a step 2): each finished 16 m tile the shard holds, once the 16 m
+        // tiles two rings round it are held (its plane and its neighbours' read their own rings), gets its plants record — read
+        // back where stored, else made on a thread the ground's own work leaves free.
+        if self.ctx.plants.is_some() {
+            let wanted: Vec<TileKey> = state
+                .plants_want
+                .iter()
+                .copied()
+                .filter(|k| state.finished.contains_key(&(FineLevel::L2, *k)))
+                .filter(|k| !state.plants.contains_key(k) && !state.plants_flight.contains(k))
+                .collect();
+            let (mut ring_short, mut busy_short) = (0usize, 0usize);
+            for key in wanted {
+                if !state.plants_unstored.contains(&key)
+                    && let Some(bytes) = store
+                        .as_deref()
+                        .and_then(|s| read_fine_record(s, &self.plants_at(key)).ok().flatten())
+                {
+                    state.plants.insert(key, Arc::new(bytes));
+                    continue;
+                }
+                state.plants_unstored.insert(key);
+                if !Self::ring_held(&state.books[slot(FineLevel::L2)], key, 2) {
+                    ring_short += 1;
+                    continue;
+                }
+                // ★ ONE RECORD AT A TIME (B392, MEASURED: a record's blocks on ten threads peak at 5.8 GB, 3.0 GB on one; two at
+                // once beside the client swapped the machine) — its blocks on the pool's threads, so it is no slower.
+                if !state.plants_flight.is_empty()
+                    || Self::busy(state) >= threads.div_ceil(IDLE_THREADS_DIVISOR)
+                {
+                    busy_short += 1;
+                    continue;
+                }
+                state.plants_flight.insert(key);
+                let book = Arc::clone(&state.books[slot(FineLevel::L2)]);
+                // (A record's blocks on at most [`PLANTS_RECORD_THREADS`] of the pool's threads, B392: the same bytes on any
+                // number.)
+                Self::submit(
+                    state,
+                    &self.ctx,
+                    &self.meter,
+                    Job::Plants(key, book, threads.min(PLANTS_RECORD_THREADS)),
+                );
+            }
+            state
+                .plants
+                .retain(|k, _| state.finished.contains_key(&(FineLevel::L2, *k)));
+            let held: BTreeSet<TileKey> = state.plants.keys().copied().collect();
+            state.plants_wire.retain(|(k, _), _| held.contains(k));
+            let reading = (
+                state.plants_want.len(),
+                state.plants.len(),
+                state.plants_flight.len(),
+                ring_short,
+                busy_short,
+            );
+            if reading != state.plants_reading {
+                state.plants_reading = reading;
+                tracing::info!(
+                    want = reading.0,
+                    held = reading.1,
+                    making = reading.2,
+                    ring_short = reading.3,
+                    busy_short = reading.4,
+                    "the plants' records (B386–B391)"
+                );
+            }
+        }
         // ★ THE FAR LAKES WHOLE (ruling B116 part 2): the last lake tile folded, the list is coded, kept and offered.
         if state.far_started && state.far_parts.is_none() && state.advance.is_empty() {
             let rows: Vec<FarNode> = state.far_rows.values().copied().collect();
@@ -2179,6 +2489,23 @@ impl FineTiles for FineWork {
             .chain(needs(FineLevel::L2))
             .collect();
         self.hold(&named);
+        // ★ The 16 m tiles within the standing trees' reach of this view, the nearest first (B393: their plants wanted).
+        if self.ctx.plants.is_some() {
+            let near: Vec<TileKey> = named
+                .iter()
+                .filter(|((level, ..), _)| *level == FineLevel::L2.id())
+                .filter_map(|&((_, f, tx, ty), _)| {
+                    let key = TileKey {
+                        face: Face::from_index(f)?,
+                        tx: tx as i32,
+                        ty: ty as i32,
+                    };
+                    let view = vd_wire::session_flow::ArtifactView { dir, radial_m };
+                    self.trees_within(key, &[view]).then_some(key)
+                })
+                .collect();
+            self.lock().plants_named.push(near);
+        }
         named
     }
 
@@ -2208,6 +2535,55 @@ impl FineTiles for FineWork {
 
     fn far_lakes(&self) -> Option<Arc<[Bytes]>> {
         self.lock().far_parts.clone()
+    }
+
+    /// ★ THE PLANTS' PIECES a view reading a 16 m tile at `need` takes (B386–B391): every plane level from `need` (a level
+    /// crosses where the tile's own does; the plane's coarser levels are small and go with the coarsest), and the plants where
+    /// the tile is read whole — each piece's parts made once and kept with the record.
+    fn plants(
+        &self,
+        tile: FineName,
+        need: u8,
+        views: &[vd_wire::session_flow::ArtifactView],
+    ) -> Vec<(u8, Arc<[Bytes]>)> {
+        if tile.0 != FineLevel::L2.id() {
+            return Vec::new();
+        }
+        let Some(face) = Face::from_index(tile.1) else {
+            return Vec::new();
+        };
+        let key = TileKey {
+            face,
+            tx: tile.2 as i32,
+            ty: tile.3 as i32,
+        };
+        let mut state = self.lock();
+        let Some(record) = state.plants.get(&key).cloned() else {
+            return Vec::new();
+        };
+        let trees = need == 0 || self.trees_within(key, views);
+        let mut out = Vec::new();
+        for piece in vd_terrain::plants::record::stored_pieces(&record).unwrap_or_default() {
+            let Some((kind, _, _)) = vd_terrain::plants::record::piece_of(piece) else {
+                continue;
+            };
+            let (wanted, byte) = match kind {
+                vd_terrain::plants::record::Piece::Plane(k) => (k >= need, k),
+                vd_terrain::plants::record::Piece::Plants => {
+                    (trees, vd_terrain::plants::record::PLANTS_PIECE)
+                }
+            };
+            if !wanted {
+                continue;
+            }
+            let parts = state
+                .plants_wire
+                .entry((key, byte))
+                .or_insert_with(|| self.plants_parts(key, byte, piece))
+                .clone();
+            out.push((byte, parts));
+        }
+        out
     }
 
     fn parts(&self, tile: FineName, lo: u8, hi: u8) -> Option<Arc<[Bytes]>> {

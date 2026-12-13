@@ -619,6 +619,8 @@ fn pixel_over_ladder(q: vec3<f32>) -> f32 {
 const DETAIL_SLOTS_ROW: u32 = 8u;
 const DETAIL_FINE_TEXELS: f32 = 128.0;
 const DETAIL_OWN_TEXELS: f32 = 64.0;
+// A piece's columns a side (`vd_terrain::chunk::CHUNK_EDGE`): the words' ramp maps a piece's place into its cover's by it.
+const CHUNK_EDGE_CELLS: f32 = 62.0;
 
 // ★ THE MATERIAL WORDS (`vd_client::substance`, the node laws on both hosts; `detail.rs`): per slot a grid of
 // MATERIAL_TEXELS a side — sixteen over the piece's columns, one MATERIAL_STEP of them a texel, and a margin texel each
@@ -1507,7 +1509,7 @@ fn crown_impostor_at(uv: vec2<f32>) -> vec4<f32> {
     let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
                    + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
     let s = crown_table.slots[slot];
-    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+    if crown_table.origin.w != 1 || (s.w & 3) != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
         return vec4<f32>(0.0);
     }
     let cell = uv - t * CROWN_TILE;
@@ -1535,7 +1537,7 @@ fn crown_texel(uv: vec2<f32>) -> CrownTexel {
     let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
                    + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
     let s = crown_table.slots[slot];
-    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+    if crown_table.origin.w != 1 || (s.w & 3) != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
         return CrownTexel(vec3<f32>(0.0), 0u, 0u, false);
     }
     let cell = uv - t * CROWN_TILE;
@@ -1572,7 +1574,7 @@ fn crown_shell_near(uv: vec2<f32>, keep: f32) -> vec4<f32> {
     let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
                    + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
     let s = crown_table.slots[slot];
-    if crown_table.origin.w != 1 || s.w != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
+    if crown_table.origin.w != 1 || (s.w & 3) != 1 || s.x != ti || s.y != tj || s.z != crown_table.origin.x {
         return vec4<f32>(0.0);
     }
     let cell = uv - t * CROWN_TILE;
@@ -1685,17 +1687,22 @@ fn crown_sun(uv: vec2<f32>, h: f32, up: vec3<f32>, s: vec3<f32>, keep: f32) -> f
     return lit;
 }
 
-// ★ WHETHER THE NEAR TREES' TILE AT CHART CELLS `uv` IS BUILT (B372): its slot marked (one with its crowns' raster, two without —
-// `try_trees::crown_table_bytes`) — the tile whose trees draw the place within the crowns' pattern's reach (the meshes, the near
-// pictures and the pattern all come from it). The raster's readers take one alone.
-fn near_tile_built(uv: vec2<f32>) -> bool {
+// ★ HOW FAR THE NEAR TREES' TILE AT CHART CELLS `uv` HAS COME IN (B372; 2026-12-12): nought where it is not built, else its fade —
+// its slot marked one with its crowns' raster, two without, and ★ four times its fade's remainder over SLOT_FADE_STEPS on top
+// (`try_trees::crown_table_bytes`, `try_trees::tile_fade`: the trees come in over the arrival ramp), one once settled — the tile
+// whose trees draw the place within the crowns' pattern's reach (the meshes, the near pictures and the pattern all come from it).
+// The raster's readers take one alone (its two low bits).
+const SLOT_FADE_STEPS: f32 = 1023.0;
+
+fn near_tile_fade(uv: vec2<f32>) -> f32 {
     let t = floor(uv / CROWN_TILE);
     let ti = crown_table.origin.y + i32(t.x);
     let tj = crown_table.origin.z + i32(t.y);
     let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
                    + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
     let sl = crown_table.slots[slot];
-    return crown_table.origin.w == 1 && sl.w >= 1 && sl.x == ti && sl.y == tj && sl.z == crown_table.origin.x;
+    let built = crown_table.origin.w == 1 && sl.w >= 1 && sl.x == ti && sl.y == tj && sl.z == crown_table.origin.x;
+    return select(0.0, 1.0 - f32(sl.w >> 2u) / SLOT_FADE_STEPS, built);
 }
 
 // Whether a raster cell at chart cells `uv` holds a crown, by its nearest texel (or a neighbour's filtered edge: one read).
@@ -1706,7 +1713,7 @@ fn crown_cell_held(uv: vec2<f32>) -> bool {
     let slot = u32(((ti % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE * CROWN_RING_SIDE
                    + ((tj % CROWN_RING_SIDE) + CROWN_RING_SIDE) % CROWN_RING_SIDE);
     let sl = crown_table.slots[slot];
-    if crown_table.origin.w != 1 || sl.w != 1 || sl.x != ti || sl.y != tj || sl.z != crown_table.origin.x {
+    if crown_table.origin.w != 1 || (sl.w & 3) != 1 || sl.x != ti || sl.y != tj || sl.z != crown_table.origin.x {
         return false;
     }
     let cell = uv - t * CROWN_TILE;
@@ -2831,6 +2838,18 @@ fn start_share(tag: u32) -> f32 {
     return select(1.0, 0.0, (tag & OWN_HEIGHT_FLAG) != 0u);
 }
 
+// ★ A REBUILT PIECE (the rungs' blending in time, 2026-12-12; `vd_client::arrival::REBUILT_FLAG`): the covered flag without the
+// stand-in's — a key the picture showed, built again, rising from its old build's drawn surface over the ramp.
+fn tag_rebuilt(tag: u32) -> bool {
+    return (tag & (COVERED_FLAG | STAND_IN_FLAG)) == COVERED_FLAG;
+}
+
+// ★ THE REBUILD'S WEIGHT (`vd_client::arrival::rebuild_weight`, step for step): a rebuilt piece's age over the ramp, one for
+// every other tag.
+fn rebuilt_now(tag: u32) -> f32 {
+    return select(1.0, age_now(tag), tag_rebuilt(tag));
+}
+
 // The forward pass under a motion prepass defines the motion's switch too: the previous place is the deferred prepass's.
 // ★ LAST FRAME (the one geometry pass, T3): the motion prepass's own words (`ladder_fade_prepass.wesl`, step for step) —
 // last frame's band row, the realm's step into last frame's render space, and the tag's age, ramp and sink at last
@@ -2875,6 +2894,12 @@ fn last_sink_weight_at(tag: u32, quarter: u32) -> f32 {
     let covered = select(0.0, age_last(tag), (tag & COVERED_FLAG) != 0u);
     let weight = select(1.0, covered, (tag & STAND_IN_FLAG) != 0u);
     return select(weight, 0.0, quarter_open(tag, quarter));
+}
+
+// ★ THE REBUILD'S WEIGHT AT LAST FRAME'S CLOCK (`vd_client::motion::previous_rebuild_weight`): a piece rebuilt after it reads nought.
+@if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+fn rebuilt_last(tag: u32) -> f32 {
+    return select(1.0, age_last(tag), tag_rebuilt(tag));
 }
 
 @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
@@ -3875,7 +3900,7 @@ fn kinds_blend(words: MaterialWords, rock: f32, cover: f32, snow: f32, slot: u32
     return out;
 }
 
-fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
+fn detail_shade_words(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>, wa: WordsAt) -> DetailShade {
     @if(DETAIL_MAP)
     let place = in.world_tangent;
     @if(DETAIL_MAP)
@@ -3890,14 +3915,21 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     let corner = vec2<f32>(f32(cell % DETAIL_SLOTS_ROW), f32(cell / DETAIL_SLOTS_ROW));
     @if(DETAIL_MAP)
     let rows = f32(DETAIL_SLOTS_ROW);
+    // ★ (The words' ramp: a rebuild's older build reads its normals' texels from its own slot too — the same footprint.)
     @if(DETAIL_MAP)
-    let fine_uv = (corner * DETAIL_FINE_TEXELS + 2.0 * place.xy + 3.0) / (rows * DETAIL_FINE_TEXELS);
+    let n_corner = select(corner, wa.corner, wa.normals);
     @if(DETAIL_MAP)
-    let own_uv = (corner * DETAIL_OWN_TEXELS + place.xy + 1.5) / (rows * DETAIL_OWN_TEXELS);
+    let n_page = select(page, wa.page, wa.normals);
     @if(DETAIL_MAP)
-    let fine = textureSampleLevel(detail_fine, detail_sampler, fine_uv, page, 0.0);
+    let n_place = select(place.xy, wa.place, wa.normals);
     @if(DETAIL_MAP)
-    let own = textureSampleLevel(detail_own, detail_sampler, own_uv, page, 0.0);
+    let fine_uv = (n_corner * DETAIL_FINE_TEXELS + 2.0 * n_place + 3.0) / (rows * DETAIL_FINE_TEXELS);
+    @if(DETAIL_MAP)
+    let own_uv = (n_corner * DETAIL_OWN_TEXELS + n_place + 1.5) / (rows * DETAIL_OWN_TEXELS);
+    @if(DETAIL_MAP)
+    let fine = textureSampleLevel(detail_fine, detail_sampler, fine_uv, n_page, 0.0);
+    @if(DETAIL_MAP)
+    let own = textureSampleLevel(detail_own, detail_sampler, own_uv, n_page, 0.0);
     @if(DETAIL_MAP && !RELIEF)
     let w = whole(length(in.world_position.xyz)) * arrival(in.instance_index);
     // A relief node's tag is its record (`relief.rs`), never an arrival stamp: its ground is whole.
@@ -3924,12 +3956,12 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     @if(DETAIL_MAP)
     let over_ladder = pixel_over_ladder(in.world_position.xyz);
     @if(DETAIL_MAP)
-    var words = material_words(corner, place.xy, page, over_ladder);
+    var words = material_words(wa.corner, wa.place, wa.page, over_ladder);
     // ★ THE GRASS'S FOLD ([`grass_fold`]; the bench's `VD_GRASS` draws the clumps — without it the ground keeps today's).
     @if(DETAIL_MAP)
     if fade.splat.z > 0.5 {
         let to_eye = view.world_position.xyz - in.world_position.xyz;
-        words.cover = grass_fold(words.cover, grass_word(corner, place.xy, page), length(to_eye),
+        words.cover = grass_fold(words.cover, grass_word(wa.corner, wa.place, wa.page), length(to_eye),
                                  abs(dot(normalize(to_eye), n)));
     }
     // ★ THE SNOW OVER THE FACET'S OWN LINE (ruling B279, [`snow_line_at`]): the pixel's height over the line its latitude
@@ -3951,7 +3983,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // the pixel's own, `G·(z − line) + extra` on the pixel's own line and height — the line's law the case of no extra, the
     // deposit's edge the ground's own contour.
     @if(DETAIL_MAP)
-    let deposit = select(0.0, snow_deposit_m(corner, place.xy, page), line_drawn && band_gain > 0.0);
+    let deposit = select(0.0, snow_deposit_m(wa.corner, wa.place, wa.page), line_drawn && band_gain > 0.0);
     @if(DETAIL_MAP)
     let snow = snow_held_share(tan2, above_line + deposit / max(band_gain, 1e-6), band_gain);
     // ★ The bench's switch 1048576 (`VD_SURFACE_PARTS_OFF`; the blotch note's option (a), with `VD_BENCH_SOIL_ROCK=1`): no
@@ -3966,7 +3998,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // place of its colour — whose mean IS that colour (the import tool normalised it), so where the texture's last mip
     // stands the picture is today's paint. The pixel's place and derivatives in its piece's own frame, the body's axes.
     @if(DETAIL_MAP)
-    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0, 1.0, canopy_word(corner, place.xy, page), 0.0);
+    var shade = DetailShade(n, ground, 0.0, 0.0, 1.0, 1.0, canopy_word(wa.corner, wa.place, wa.page), 0.0);
     // The bench's switch 128: the textured ground on for four seconds and off for four, by the band table's clock (1 024
     // ticks a second, `vd_client::arrival::CLOCK_TICKS_PER_S`) — the price read inside one login (the same pieces, view).
     @if(DETAIL_MAP)
@@ -4131,7 +4163,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     // seen through them), so the far grass is the clumps' own look and the band hands over with no tone step.
     @if(DETAIL_MAP)
     if fade.splat.z > 0.5 && fade.grass[0].x > 0.5 {
-        let gw = grass_word(corner, place.xy, page);
+        let gw = grass_word(wa.corner, wa.place, wa.page);
         let q = clamp(gw.x, 0.0, 1.0);
         let g = clamp(gw.y, 0.0, 0.999);
         if q > 1.0e-3 && g > 1.0e-3 {
@@ -4174,7 +4206,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
                 let sw = crown_table.far_off.w;
                 if sw > 0.5 {
                     let n_seasons = floor(sw / 1000.0);
-                    green_now = grass_green_at(grass_bits(corner, place.xy, page), sw - 1000.0 * n_seasons, n_seasons);
+                    green_now = grass_green_at(grass_bits(wa.corner, wa.place, wa.page), sw - 1000.0 * n_seasons, n_seasons);
                 }
                 let straw = 1.0 + GRASS_LEAFY_SHARE * (GRASS_DRY_OVER_GREEN - 1.0) * (1.0 - green_now);
                 let blades = look.albedo * straw * look.cover;
@@ -4262,7 +4294,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         // tree draws the place, so the term draws its whole cover (the trees' own fold) until they come — never bare floor.
         let d_eye = length(in.world_position.xyz);
         let near_reach = crown_table.head.z;
-        let built_near = near_tile_built(crown_uv(in.world_position.xyz));
+        let near_fade = near_tile_fade(crown_uv(in.world_position.xyz));
         var far_held = false;
         if fade.crowns[0].w > 1.5 && !shrub {
             let rel0 = vec2<f32>(dot(crown_table.jac_u.xyz, in.world_position.xyz),
@@ -4278,15 +4310,18 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
         }
         // (Within the near tiles' reach a place whose near tile is not built is drawn by its far tile's pictures only past the
         // near ring's band's start — `try_trees`: a far tile's trees where no near tile is, past the band — and by nothing nearer.)
-        if d_eye < near_reach && !built_near && !(far_held && d_eye >= OCT_NEAR_FROM_M) {
-            dropped = 1.0;
+        // ★ (2026-12-12: and while its trees come in, the term gives way to them over the same ramp — its whole cover at their
+        // first frame, their split half a second later.)
+        if d_eye < near_reach && !(far_held && d_eye >= OCT_NEAR_FROM_M) {
+            dropped = mix(1.0, dropped, near_fade);
         }
         if shrub {
             let d1 = SHRUB_PX_PER_H_OVER_D * shade.canopy.w / SHRUB_LAST_PX;
             dropped = smoothstep(SHRUB_HANDOVER_FROM * d1, d1, length(in.world_position.xyz));
-            // (B372: the shrubs are their near tile's too — the term whole where it is not built yet.)
-            if d_eye < near_reach && !built_near {
-                dropped = 1.0;
+            // (B372: the shrubs are their near tile's too — the term whole where it is not built yet; ★ 2026-12-12: giving way to
+            // them over the ramp they come in over.)
+            if d_eye < near_reach {
+                dropped = mix(1.0, dropped, near_fade);
             }
             // (The bench's `VD_SHRUB_TERM_ONLY=1`, the head's z two: the term whole at every distance.)
             if fade.crowns[0].z > 1.5 {
@@ -4325,7 +4360,7 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
             let cover = 1.0 - pow(1.0 - clamp(c_here, 0.0, 0.999), dropped);
             // ★ THE KINDS BLENDED ACROSS THEIR TEXELS (B233; `canopy_kinds`): the term for the heavier code, and where a second
             // holds part of the texels' weight, for it too — the two mixed by their weights (one evaluation off the kinds' edges).
-            let kinds = canopy_kinds(corner, place.xy, page, shade.canopy);
+            let kinds = canopy_kinds(wa.corner, wa.place, wa.page, shade.canopy);
             let lit_term = shade.lit * mix(1.0, far_sun, 1.0 - dropped);
             var term = canopy_term(vec3<f32>(cover, kinds.ya, kinds.a), shade.canopy.x, shade.paint,
                                    shade.occlusion, lit_term, shade.normal, radial,
@@ -4428,6 +4463,148 @@ fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
     return shade;
     @if(!DETAIL_MAP)
     return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec4<f32>(0.0), 0.0);
+}
+
+// ★ WHERE A PIXEL'S WORDS ARE READ (the rungs' blending in time, 2026-12-11): a slot's square corner and page, the place on its
+// map, and whether the normals' texels are read there too (else the piece's own).
+struct WordsAt {
+    corner: vec2<f32>,
+    page: u32,
+    place: vec2<f32>,
+    normals: bool,
+}
+
+fn words_at(slot: u32, place: vec2<f32>, normals: bool) -> WordsAt {
+    let per_page = DETAIL_SLOTS_ROW * DETAIL_SLOTS_ROW;
+    let cell = slot % per_page;
+    return WordsAt(vec2<f32>(f32(cell % DETAIL_SLOTS_ROW), f32(cell / DETAIL_SLOTS_ROW)), slot / per_page, place, normals);
+}
+
+// ★ THE WORDS' RAMP'S RECORD of a slot (`detail::DetailAtlas::words_ramp`): past every slot's lattice block, one `vec4` a slot —
+// the older words' slot plus one (nought: none), the place's mapping into them (`vd_client::arrival::ramp_mapping`), the clock
+// the fade began.
+@if(WORDS_RAMP)
+fn words_ramp_record(slot: u32) -> vec4<u32> {
+    let layers = u32(fade.layers.x);
+    let slots = DETAIL_SLOTS_ROW * DETAIL_SLOTS_ROW * textureNumLayers(detail_own);
+    return ground_lattice[(2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + slots * layers * 3u + slot];
+}
+
+// ★ THE RECORD'S FOURTH WORD FOR AN OLD BUILD PAINTED PLAIN (`detail::WORDS_PLAIN`, 2026-12-12).
+const WORDS_PLAIN: u32 = 1u;
+
+// ★ THE PIECES' STATE TINT, a run's reading (B383, `VD_DEBUG_PIECE_STATE=1`, `detail::piece_state_bits`): a piece's paint tinted
+// by the ground its map's fine level stood on — the whole ground untinted, the 128 m ground yellow, the rough ground red, its own
+// level spread blue — incomplete pieces magenta, words waiting for canopy planes green.
+fn piece_tint(s: DetailShade, w: u32) -> DetailShade {
+    @if(!PIECE_STATE_DEBUG)
+    return s;
+    @if(PIECE_STATE_DEBUG)
+    {
+        if (w & 0x8000u) == 0u {
+            return s;
+        }
+        let ground = (w >> 8u) & 3u;
+        var tint = vec3<f32>(1.0);
+        if ground == 1u {
+            tint = vec3<f32>(1.0, 0.85, 0.15);
+        } else if ground == 2u {
+            tint = vec3<f32>(1.0, 0.2, 0.15);
+        } else if ground == 3u {
+            tint = vec3<f32>(0.25, 0.45, 1.0);
+        }
+        if ((w >> 12u) & 1u) == 1u {
+            tint = tint * vec3<f32>(1.0, 0.3, 1.0);
+        }
+        if ((w >> 13u) & 1u) == 1u {
+            tint = tint * vec3<f32>(0.3, 1.0, 0.3);
+        }
+        var o = s;
+        let luma = dot(s.paint, vec3<f32>(0.2126, 0.7152, 0.0722));
+        o.paint = select(s.paint, mix(s.paint, tint * (0.15 + luma), 0.7), any(tint != vec3<f32>(1.0)));
+        return o;
+    }
+}
+
+// ★ AN OLD BUILD'S PLAIN LOOK (the rungs' blending in time, 2026-12-12; a rebuilt piece's fade, `detail::WORDS_PLAIN`): the old
+// build drew no detail map, so it showed its vertices' law paint (the vertex stage's: the bare rock by the slope's law, the snow
+// over the realm's line, the soil the rest) under its smooth light. Drawn here on the rebuild's own shape at the pixel, which at
+// its landing IS the old build's surface (`vd_client::arrival::rebuilt_own`): the light by the drawn facet's own normal, the
+// rock by the slope's law at it, the snow by the vertex stage's line word (its height the drawn one), no river share.
+@if(DETAIL_MAP)
+fn plain_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
+    let radial = normalize(in.world_position.xyz - table.centre.xyz);
+    let facet = normalize(cross(dp, dq));
+    let n = select(facet, -facet, dot(facet, radial) < 0.0);
+    let c = clamp(dot(n, radial), 0.0, 1.0);
+    let tan2 = (1.0 - c * c) / max(c * c, 1e-6);
+    let rock = 1.0 - clamp(1.0 - tan2 / (SOIL_CRITICAL_SLOPE * SOIL_CRITICAL_SLOPE), 0.0, 1.0);
+    let snow = (1.0 - rock) * clamp(in.world_tangent.w, 0.0, 1.0);
+    let paint = ROCK_ALBEDO * rock + SNOW_ALBEDO * snow + SOIL_ALBEDO * (1.0 - rock - snow);
+    return DetailShade(n, paint, 0.0, 1.0, 1.0, 1.0, vec4<f32>(0.0), 0.0);
+}
+
+// ★ THE DETAIL MAP SHADES AND PAINTS a pixel (ruling B124) from its piece's own words — ★ and under the words' ramp (the rungs'
+// blending in time, 2026-12-11; `VD_WORDS_RAMP=1`) a piece that landed less than the arrival ramp ago is shaded from the words
+// drawn at its place before it too (its cover's, or its old build's), the two mixed by the ramp's age: the materials fade in
+// over half a second as the shape rises, never in one frame. One evaluation a pass of a loop (one copy of the code).
+fn detail_shade(in: VertexOutput, dp: vec3<f32>, dq: vec3<f32>) -> DetailShade {
+    @if(DETAIL_MAP)
+    let slot = u32(round(in.world_tangent.z));
+    @if(DETAIL_MAP)
+    let own_at = words_at(slot, in.world_tangent.xy, false);
+    @if(DETAIL_MAP && WORDS_RAMP && !RELIEF)
+    {
+        let r = words_ramp_record(slot);
+        let age = clamp(f32((table.clock.x - r.z) & CLOCK_MASK) / f32(max(table.clock.y, 1u)), 0.0, 1.0);
+        // ★ A REBUILT PIECE whose old build drew no map fades from that build's plain look (`plain_shade`, 2026-12-12).
+        let plain = (r.w & 0xffu) == WORDS_PLAIN;
+        if (r.x > 0u || plain) && age < 1.0 {
+            let k = r.y & 15u;
+            let o = vec2<f32>(f32((r.y >> 4u) & 0x3fffu), f32(r.y >> 18u));
+            let older_at = words_at(max(r.x, 1u) - 1u, (in.world_tangent.xy + CHUNK_EDGE_CELLS * o) / f32(1u << k), k == 0u);
+            var sum = DetailShade(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0), 0.0);
+            for (var i = 0u; i < 2u; i++) {
+                var at = older_at;
+                var wt = 1.0 - age;
+                if i == 1u {
+                    at = own_at;
+                    wt = age;
+                }
+                var s: DetailShade;
+                if i == 0u && plain {
+                    s = plain_shade(in, dp, dq);
+                } else {
+                    s = detail_shade_words(in, dp, dq, at);
+                }
+                sum.normal += wt * s.normal;
+                sum.paint += wt * s.paint;
+                sum.textured += wt * s.textured;
+                sum.rough += wt * s.rough;
+                sum.occlusion += wt * s.occlusion;
+                sum.lit += wt * s.lit;
+                sum.canopy = vec4<f32>(sum.canopy.xy + wt * s.canopy.xy, select(sum.canopy.z, s.canopy.z, wt >= 0.5),
+                                       sum.canopy.w + wt * s.canopy.w);
+                sum.river += wt * s.river;
+            }
+            sum.normal = normalize(sum.normal);
+            return piece_tint(sum, r.w);
+        }
+        return piece_tint(detail_shade_words(in, dp, dq, own_at), r.w);
+    }
+    @if(DETAIL_MAP && (!WORDS_RAMP || RELIEF))
+    return detail_shade_words(in, dp, dq, own_at);
+    @if(!DETAIL_MAP)
+    return DetailShade(in.world_normal, vec3<f32>(0.0), 0.0, 0.0, 1.0, 1.0, vec4<f32>(0.0), 0.0);
+}
+
+// ★ THE OLD BUILD'S OFFSET of a rebuilt piece's vertex (`vd_client::arrival::previous_bytes`): the half float in the quarter
+// word's two spare bytes, metres along the radial to the surface its old build drew there; nought on every other piece.
+fn vertex_previous_m(vertex: FadeVertex) -> f32 {
+    @if(QUARTERS)
+    return unpack2x16float(u32(round(vertex.quarter.z * 255.0)) | (u32(round(vertex.quarter.w * 255.0)) << 8u)).x;
+    @if(!QUARTERS)
+    return 0.0;
 }
 
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
@@ -4556,6 +4733,11 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     let radial = normalize(own.xyz - table.centre.xyz);
     let coarser = own.xyz + radial * vertex.morph_m;
     let sink = radial * fade.sink.x;
+    // ★ A REBUILT PIECE'S OWN PLACE (the rungs' blending in time, 2026-12-12; `vd_client::arrival::rebuilt_own`): its old
+    // build's surface on the radial at its landing, its own place half a second later — the place the band's rule morphs and
+    // sinks; every other piece's own place.
+    let previous_m = vertex_previous_m(vertex);
+    let own_place = own.xyz + radial * previous_m * (1.0 - rebuilt_now(mesh_functions::get_tag(vertex.instance_index)));
     // ★ THE ARRIVAL RAMP (slice R1c; `vd_client::arrival::RampVertex::placed`): a chunk that landed
     // late starts on its stand-in's drawn surface — the coarser surface on its radial, sunk by the
     // stand-in's sink (`fade.sink.y`) times this rung's wholeness, which IS the stand-in's unrisen
@@ -4567,7 +4749,7 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     let ramp = arrival(vertex.instance_index);
     let morphed = mix(
         coarser - radial * fade.sink.y * whole(d) * start_share(tag),
-        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, vertex_quarter(vertex)),
+        mix(coarser, own_place, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, vertex_quarter(vertex)),
         ramp,
     );
     // THE SPLAT: the vertex as a camera-facing square one cell wide, spread in view space after
@@ -4615,7 +4797,8 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     @if(GROUND_SURFACE)
     let rock = mix(vertex.surface.y, vertex.surface.x, w);
     @if(GROUND_SURFACE)
-    let over_line = snow_over(vertex.height_m + vertex.morph_m * (1.0 - w), dot(radial, table.pole.xyz));
+    let over_line = snow_over(vertex.height_m + vertex.morph_m * (1.0 - w) + dot(own_place - own.xyz, radial) * w,
+                              dot(radial, table.pole.xyz));
     // ★ THE DETAIL MAP (ruling B124): the fragment stage paints from the map; it takes the place and the slot in the
     // tangent's slot, and the snow line's word in its fourth. ★ NO COLOUR OUT (the speed step, part ten): every output
     // of a vertex goes through memory on a tiled GPU, and MEASURED at the walker's stand the main pass's vertex stage
@@ -4709,9 +4892,11 @@ fn vertex(vertex: FadeVertex) -> GroundOutput {
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
     let last_coarser = last_own + last_radial * vertex.morph_m;
     @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
+    let last_own_place = last_own + last_radial * previous_m * (1.0 - rebuilt_last(tag));
+    @if(PREPASS_PIPELINE && MOTION_VECTOR_PREPASS)
     let last_placed = mix(
         last_coarser - last_radial * fade.sink.y * whole_in(last_b, last_d) * start_share(tag),
-        mix(last_coarser, last_own, whole_in(last_b, last_d))
+        mix(last_coarser, last_own_place, whole_in(last_b, last_d))
             - last_radial * fade.sink.x * (1.0 - risen_in(last_b, last_d))
                 * last_sink_weight_at(tag, vertex_quarter(vertex)),
         last_arrival(vertex.instance_index),
@@ -4952,6 +5137,23 @@ fn fragment_with(in: VertexOutput, is_front: bool, river: vec4<f32>) -> Fragment
     // the look of a mesh with no surface.
     @if(GROUND_SURFACE && !DETAIL_MAP)
     pbr_input.material.base_color = vec4<f32>(in.color.rgb, 1.0);
+    // ★ (B383's reading, `VD_DEBUG_PIECE_STATE=1`: a piece with no map draws cyan.)
+    @if(GROUND_SURFACE && !DETAIL_MAP && !WATER_SURFACE && PIECE_STATE_DEBUG)
+    {
+        pbr_input.material.base_color = vec4<f32>(mix(in.color.rgb, vec3<f32>(0.1, 0.9, 0.9), 0.75), 1.0);
+    }
+    // ★ A REBUILT PIECE PAINTED BY ITS VERTICES (the rungs' blending in time, 2026-12-12): its light fades from its old build's —
+    // the drawn surface's own facet, which at its landing is the old build's surface (`plain_shade`'s rule) — over the ramp.
+    @if(GROUND_SURFACE && !DETAIL_MAP && !WATER_SURFACE && WORDS_RAMP)
+    {
+        let rebuilt = rebuilt_now(mesh_functions::get_tag(in.instance_index));
+        if rebuilt < 1.0 {
+            let radial = normalize(in.world_position.xyz - table.centre.xyz);
+            let facet = normalize(cross(bench_dp, bench_dq));
+            let n = select(facet, -facet, dot(facet, radial) < 0.0);
+            pbr_input.N = normalize(mix(n, pbr_input.N, rebuilt));
+        }
+    }
     @if(DETAIL_MAP)
     pbr_input.N = detail.normal;
     @if(DETAIL_MAP)

@@ -1036,6 +1036,17 @@ fn ground_vertex_layout(
     {
         fragment.shader_defs.push("CANOPY_DEBUG".into());
     }
+    // ★ THE WORDS' RAMP (the rungs' blending in time, 2026-12-11; `VD_WORDS_RAMP=1`, `detail::words_ramp_on`): a landing
+    // piece's materials fade in from the words drawn there before it.
+    if detail::words_shader_on()
+        && let Some(fragment) = descriptor.fragment.as_mut()
+    {
+        fragment.shader_defs.push("WORDS_RAMP".into());
+        // ★ (B383's reading, `VD_DEBUG_PIECE_STATE=1`: each piece tinted by its state.)
+        if detail::piece_state_debug() {
+            fragment.shader_defs.push("PIECE_STATE_DEBUG".into());
+        }
+    }
     descriptor.vertex.buffers = vec![layout.0.get_layout(&attributes)?];
     Ok(())
 }
@@ -1296,6 +1307,58 @@ mod try_assets;
 mod try_grass;
 mod try_rocks;
 mod try_trees;
+
+/// ★ P0's BENCH DOOR (rulings B385–B389, `docs/investigation/2026-12-12/stateless_plants_design.md` §9): today's plant
+/// placement read from a bench (`examples/plants_p0.rs`) — never drawn, never kept.
+#[doc(hidden)]
+pub mod plants_bench {
+    /// One placed plant named by its candidate, with the facts a record would carry.
+    #[derive(Clone, Copy, Debug)]
+    pub struct BenchPlant {
+        pub shrub: bool,
+        pub face: u8,
+        pub i: i32,
+        pub j: i32,
+        pub k: u8,
+        /// The foot's distance from its candidate's direction, m (a check: nought).
+        pub miss: f64,
+        pub species: u8,
+        pub height_m: f64,
+        pub stem_cm: f64,
+        pub crown_m: f64,
+        pub dead: bool,
+        pub canopy: f64,
+        pub variant: Option<u16>,
+    }
+
+    /// Today's plants of a rectangle of the trees' level (`face`, cells `i0..i1` × `j0..j1`), shrubs too when asked.
+    #[must_use]
+    pub fn plants_of_rect(
+        realm: vd_core::pose::RealmId,
+        ground: (
+            &vd_terrain::BodyDefinition,
+            &vd_client::artifact_book::ArtifactCache,
+            vd_terrain::substance::SubstanceWords,
+        ),
+        face: vd_seed::bend::Face,
+        rect: (i32, i32, i32, i32),
+        with_shrubs: bool,
+    ) -> Option<Vec<BenchPlant>> {
+        crate::try_trees::bench_plants(realm, ground, face, rect, with_shrubs)
+    }
+
+    /// The last rectangle's stages on this thread (setup, placement, ground and turn), nanoseconds.
+    #[must_use]
+    pub fn last_stages() -> (u64, u64, u64) {
+        crate::try_trees::bench_last_stages()
+    }
+
+    /// The last rectangle's time in the points' canopy shares and in the stands (nanoseconds) and the shares' calls.
+    #[must_use]
+    pub fn last_split() -> (u64, u64, u64) {
+        crate::try_trees::bench_last_split()
+    }
+}
 
 struct StarSkyShaderPlugin;
 

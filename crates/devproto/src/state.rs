@@ -198,6 +198,9 @@ pub struct DevArtifacts {
     pub fine_tiles: u64,
     #[serde(default)]
     pub fine_held: Vec<(String, u64)>,
+    /// ★ THE PLANTS' PIECES (rulings B386–B391): the pieces of the 16 m tiles' plants records landed whole, summed over realms.
+    #[serde(default)]
+    pub plants_pieces: u64,
     /// ★ THE FAR LAKE LISTS FOLDED (ruling B116 part 2): the realms whose far lake list the book folded into its far
     /// levels, as `{:?}` with the list's row count — a far view whose lakes vanish at rung 13 says at once whether the
     /// list was there.

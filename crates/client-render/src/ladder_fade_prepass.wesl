@@ -824,6 +824,12 @@ fn start_share(tag: u32) -> f32 {
     return select(1.0, 0.0, (tag & OWN_HEIGHT_FLAG) != 0u);
 }
 
+// ★ A REBUILT PIECE (the rungs' blending in time, 2026-12-12; `vd_client::arrival::REBUILT_FLAG`, `ladder_fade.wesl`'s): its
+// weight at an age — the age for a rebuilt tag (the covered flag without the stand-in's), one for every other.
+fn rebuilt_at(tag: u32, age: f32) -> f32 {
+    return select(1.0, age, (tag & (COVERED_FLAG | STAND_IN_FLAG)) == COVERED_FLAG);
+}
+
 struct FadeVertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
@@ -916,6 +922,14 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
+// ★ THE OLD BUILD'S OFFSET of a rebuilt piece's vertex (`ladder_fade.wesl`'s, step for step).
+fn vertex_previous_m(vertex: FadeVertex) -> f32 {
+    @if(QUARTERS)
+    return unpack2x16float(u32(round(vertex.quarter.z * 255.0)) | (u32(round(vertex.quarter.w * 255.0)) << 8u)).x;
+    @if(!QUARTERS)
+    return 0.0;
+}
+
 // The vertex's quarter (`qx + 2·qy`), or four (never open) for a mesh that carries none.
 fn vertex_quarter(vertex: FadeVertex) -> u32 {
     @if(QUARTERS)
@@ -987,10 +1001,15 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     let tag = mesh_functions::get_tag(vertex.instance_index);
     @if(!LIGHT_CASTER)
     let ramp = arrival(vertex.instance_index);
+    // ★ A REBUILT PIECE'S OWN PLACE (`ladder_fade.wesl`'s, step for step): its shadow and its depth rise with it.
+    @if(!LIGHT_CASTER)
+    let previous_m = vertex_previous_m(vertex);
+    @if(!LIGHT_CASTER)
+    let own_place = own.xyz + radial * previous_m * (1.0 - rebuilt_at(tag, age_now(tag)));
     @if(!LIGHT_CASTER)
     let morphed = mix(
         coarser - radial * fade.sink.y * whole(d) * start_share(tag),
-        mix(coarser, own.xyz, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, age_now(tag), vertex_quarter(vertex)),
+        mix(coarser, own_place, whole(d)) - sink * (1.0 - risen(d)) * sink_weight_at(tag, age_now(tag), vertex_quarter(vertex)),
         ramp,
     );
     // THE SPLAT: the vertex as a camera-facing square one cell wide, spread in view space after
@@ -1093,9 +1112,11 @@ fn vertex(vertex: FadeVertex) -> FadeOutput {
     @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !LIGHT_CASTER)
     let last_tag = mesh_functions::get_tag(vertex.instance_index);
     @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !LIGHT_CASTER)
+    let last_own_place = last_own + last_radial * previous_m * (1.0 - rebuilt_at(last_tag, age_last(last_tag)));
+    @if(MOTION_VECTOR_PREPASS && !MOTION_CONTROL_ENGINE && !LIGHT_CASTER)
     let last_placed = mix(
         last_coarser - last_radial * fade.sink.y * whole_in(last_b, last_d) * start_share(last_tag),
-        mix(last_coarser, last_own, whole_in(last_b, last_d))
+        mix(last_coarser, last_own_place, whole_in(last_b, last_d))
             - last_radial * fade.sink.x * (1.0 - risen_in(last_b, last_d))
                 * sink_weight_at(last_tag, age_last(last_tag), vertex_quarter(vertex)),
         last_arrival(vertex.instance_index),

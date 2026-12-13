@@ -417,7 +417,11 @@ pub const PROTO_MAJOR: u16 = 1;
 /// texel reads the canopy law over the distribution of the upslope areas under its cell (`vd_terrain::fine::runon`). No arm and no
 /// field changes, but a minor-46 client refuses the new forms and would hold no 128 m ground, so [`PROTO_MINOR_FLOOR`] moves to 47:
 /// it is refused at the handshake.
-pub const PROTO_MINOR: u16 = 47;
+/// **48** — THE PLANTS' RECORDS (rulings B386–B391; the data owner-approved under SL6 in principle by B386, "All should be computed
+/// by shard", each piece's size measured — the plants' design §7a): a new `BulkMsg::PlantsPart` (disc 12) carries one part of one
+/// piece of a 16 m tile's plants record (a plane level, or the standing plants). APPENDED, so the floor does not move: a gateway
+/// relays the parts only to a session that negotiated 48, and an older client makes its plants as before.
+pub const PROTO_MINOR: u16 = 48;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -692,8 +696,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 47,
-            "minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
+            PROTO_MINOR, 48,
+            "minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
+             minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
              minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
              minor 45 is THE ROCK RECORD IN PARTS (owner-approved 2026-11-19 under SL6, ruling B263): ArtifactRecordPart (disc 11) on BulkMsg and ArtifactHead carries records, a field append, the floor at 45; \
              minor 44 is THE WEATHER'S LANE (owner-approved 2026-10-27 under SL6, ruling B147 WA1): WeatherStatement (disc 10) on BulkMsg and WeatherWant (disc 9) on GatewayToShard, appended, the floor unmoved; \
@@ -831,7 +836,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.47");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.48");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

@@ -41,6 +41,8 @@ use super::{GatewayConfig, GatewaySessions, GatewayStats, Session, SessionPhase}
 
 /// ★ The minor a session must have negotiated to read a fine record (the levels' record, minor 38; ruling B86 item 3).
 pub(crate) const FINE_MINOR: u16 = 38;
+/// ★ The minor from which a session is served the plants' pieces (rulings B386–B391; `BulkMsg::PlantsPart`, minor 48).
+pub(crate) const PLANTS_MINOR: u16 = 48;
 /// ★ The minor a session must have negotiated to read the far lake list (`BulkMsg::ArtifactLakes`, ruling B116 part 2).
 pub(crate) const LAKES_MINOR: u16 = 41;
 /// The levels a finished tile of the fine level `level` (its number) carries — its square and its mean levels: a session
@@ -174,6 +176,7 @@ pub(crate) fn forget_for_session(session: &mut Session, realm: RealmId) {
     session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
     session.fine_sent.remove(&realm);
     session.fine_acked.remove(&realm);
+    session.plants_sent.remove(&realm);
     session.artifact_redrive.repass.remove(&realm);
     // The far lake list too (ruling B116 part 2): the client forgets it with the realm, so the realm's return serves it
     // again.
@@ -241,6 +244,10 @@ pub(crate) struct GatewayArtifact {
     /// (its level, read off its first part, and its parts so far).
     pub(crate) fine: BTreeMap<(FineTile, u8), Vec<Vec<u8>>>,
     fine_assembling: BTreeMap<FineTile, FineAssembling>,
+    /// ★ THE PLANTS' PIECES HELD (rulings B386–B391): each 16 m tile's pieces (`vd_terrain::plants::record`), as the wire's own
+    /// part messages in order, shared by every session drawing the realm; and those assembling.
+    pub(crate) plants: BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
+    plants_assembling: BTreeMap<PlantsPiece, Vec<Option<Vec<u8>>>>,
     /// ★ THE FAR LAKES (ruling B116 part 2): the realm's far lake list's parts as the wire's own messages, by index — late
     /// and unannounced by the head, so outside [`GatewayArtifact::whole`]; served once it is whole.
     pub(crate) lakes: Vec<Option<Vec<u8>>>,
@@ -248,6 +255,9 @@ pub(crate) struct GatewayArtifact {
 
 /// A fine tile's name: its fine level's number (ruling B95), its face and its index there.
 pub(crate) type FineTile = (u8, u8, u32, u32);
+
+/// A 16 m tile's plants piece (B386–B391): its face, its index there and the piece's kind (a plane level, or the plants' `0xF0`).
+pub(crate) type PlantsPiece = (u8, u32, u32, u8);
 
 /// One fine record assembling on the gateway: its level once its first part is here, and its parts so far.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -360,6 +370,8 @@ pub(crate) fn cache_artifact_part(
                             band: (low_m, high_m, sea_m),
                             fine: BTreeMap::new(),
                             fine_assembling: BTreeMap::new(),
+                            plants: BTreeMap::new(),
+                            plants_assembling: BTreeMap::new(),
                             lakes: Vec::new(),
                         },
                     );
@@ -370,6 +382,7 @@ pub(crate) fn cache_artifact_part(
                         session.artifact_tile_parts.retain(|(r, _), _| *r != realm);
                         session.fine_sent.remove(&realm);
                         session.fine_acked.remove(&realm);
+                        session.plants_sent.remove(&realm);
                         session.artifact_redrive.repass.remove(&realm);
                     }
                 }
@@ -581,6 +594,42 @@ pub(crate) fn cache_artifact_part(
             cache.last_part_at = now;
             stats.artifact_parts_cached += 1;
         }
+        // ★ A PLANTS PIECE'S PART (B386–B391): joined by its tile and kind; a piece whole is held for every session.
+        Ok(BulkMsg::PlantsPart {
+            realm: named,
+            face,
+            tx,
+            ty,
+            piece,
+            part,
+            parts,
+            ..
+        }) if named == realm => {
+            let Some(cache) = sessions.artifacts.get_mut(&realm) else {
+                stats.artifact_parts_stray += 1;
+                return;
+            };
+            if cache.shard != from || parts == 0 || part >= parts {
+                stats.artifact_parts_stray += 1;
+                return;
+            }
+            let key = (face, tx, ty, piece);
+            let assembling = cache.plants_assembling.entry(key).or_default();
+            if assembling.len() != parts as usize || part == 0 {
+                *assembling = vec![None; parts as usize];
+            }
+            assembling[part as usize] = Some(bytes);
+            if assembling.iter().all(Option::is_some) {
+                let done = std::mem::take(assembling);
+                cache.plants_assembling.remove(&key);
+                cache
+                    .plants
+                    .insert(key, done.into_iter().flatten().collect());
+                tracing::info!(?realm, piece = ?key, "a plants piece whole in the gateway's cache (B386–B391)");
+            }
+            cache.last_part_at = now;
+            stats.artifact_parts_cached += 1;
+        }
         // ★ THE WEATHER'S STATEMENT (ruling B147 WA1): kept apart from the artifact, newest per realm (`weather.rs`).
         Ok(BulkMsg::WeatherStatement(statement)) if statement.realm == realm => {
             super::weather::cache_statement(from, &statement, bytes, sessions, stats);
@@ -717,20 +766,52 @@ pub(crate) fn lead_views(
         .collect()
 }
 
+/// ★ THE LANDING VIEW (rulings B386–B393; the plants' design §6 item 2): where the eye's straight line `view + vel·t` meets the
+/// ground's sphere of radius `ground_r` within the lead's horizon, a view `landing_view_m` over that place — its tiles named whole
+/// (their ground solved and their plants' records made by the realm's shard) minutes before the eye comes; none for an eye on or
+/// under the ground, moving away from it, passing it by or reaching it past the horizon.
+///
+/// **Example.** An eye 400 km over a 2 670 km body falling at 2 km/s: the ground in ~200 s, a view 2 km over the place under it.
+pub(crate) fn landing_view(
+    view: ArtifactView,
+    vel: DVec3,
+    lead: super::FineLead,
+    ground_r: f64,
+) -> Option<ArtifactView> {
+    let eye = DVec3::from_array(view.dir) * view.radial_m;
+    let a = vel.length_squared();
+    let b = 2.0 * eye.dot(vel);
+    let c = eye.length_squared() - ground_r * ground_r;
+    let disc = b * b - 4.0 * a * c;
+    if a <= 0.0 || c <= 0.0 || disc < 0.0 {
+        return None;
+    }
+    let t = (-b - disc.sqrt()) / (2.0 * a);
+    if !(t > 0.0 && t <= lead.landing_horizon_s) {
+        return None;
+    }
+    let at = eye + vel * t;
+    let length = at.length();
+    (length > 0.0).then(|| ArtifactView {
+        dir: (at / length).to_array(),
+        radial_m: ground_r + lead.landing_view_m,
+    })
+}
+
 /// ★ THE VIEWS A SESSION STATES OF A DRAWN REALM THIS BEAT: its own ([`session_view`]) first, then the views ahead with its
-/// speed ([`lead_views`]) one `step_m` apart where the realm's fine levels name tiles (`None`: no views ahead); none until
-/// its own view stands.
+/// speed ([`lead_views`]) one `step_m` apart where the realm's fine levels name tiles (`None`: no views ahead), then the landing
+/// view where its straight line meets the ground (radius `ground_r`, [`landing_view`]); none until its own view stands.
 pub(crate) fn session_views(
     session: &Session,
     realm: RealmId,
     lead: super::FineLead,
-    step_m: Option<f64>,
+    (step_m, ground_r): (Option<f64>, Option<f64>),
 ) -> Vec<ArtifactView> {
     session_view(session, realm).map_or_else(Vec::new, |view| {
-        let ahead = step_m.map_or_else(Vec::new, |step| {
-            lead_views(view, session_motion(session, realm), lead, step)
-        });
-        std::iter::once(view).chain(ahead).collect()
+        let vel = session_motion(session, realm);
+        let ahead = step_m.map_or_else(Vec::new, |step| lead_views(view, vel, lead, step));
+        let landing = ground_r.and_then(|r| landing_view(view, vel, lead, r));
+        std::iter::once(view).chain(ahead).chain(landing).collect()
     })
 }
 
@@ -755,16 +836,20 @@ fn beat_views(
             else {
                 continue;
             };
+            let body = session_view(session, *realm)
+                .and_then(|_| composed_look_in(&sessions.windows, *realm))
+                .and_then(|bag| body_of_bag(&bag));
             let step_m = session_view(session, *realm).and_then(|view| {
-                let bag = composed_look_in(&sessions.windows, *realm)?;
                 vd_terrain::artifact::fine_reach_least_of_head(
-                    &body_of_bag(&bag)?,
+                    body.as_ref()?,
                     cache.band,
                     view.radial_m,
                     pixel_rad,
                 )
             });
-            let views = session_views(session, *realm, config.fine_lead, step_m);
+            // (The ground's highest: a straight line meets it first.)
+            let ground_r = body.map(|b| b.radius_m() + f64::from(cache.band.1));
+            let views = session_views(session, *realm, config.fine_lead, (step_m, ground_r));
             if !views.is_empty() {
                 out.insert((*sid, *realm), views);
             }
@@ -1022,6 +1107,10 @@ pub(crate) fn serve_artifacts(
     let pixel_rad = vd_core::geometry::drawable_theta_min_rad();
     let mut fine_needs: BTreeMap<(vd_core::SessionId, RealmId), Vec<(FineTile, u8)>> =
         BTreeMap::new();
+    // ★ The 16 m tiles each session's views stand within the standing trees' reach of (the plants' design §5), by the one call
+    // the shard sends them by ([`vd_terrain::artifact::trees_within_of_head`]).
+    let mut trees_near: BTreeMap<(vd_core::SessionId, RealmId), BTreeSet<(u8, u32, u32)>> =
+        BTreeMap::new();
     for (sid, session) in &sessions.by_session {
         if !matches!(session.phase, SessionPhase::Active { .. }) {
             continue;
@@ -1068,6 +1157,18 @@ pub(crate) fn serve_artifacts(
                         .into_iter()
                         .chain(of(view, vd_terrain::fine::level::FineLevel::L2))
                 }));
+                let at: Vec<([f64; 3], f64)> = seen.iter().map(|v| (v.dir, v.radial_m)).collect();
+                let near: BTreeSet<(u8, u32, u32)> = needs
+                    .iter()
+                    .filter(|((level, ..), _)| {
+                        *level == vd_terrain::fine::level::FineLevel::L2.id()
+                    })
+                    .map(|((_, f, tx, ty), _)| (*f, *tx, *ty))
+                    .filter(|&tile| {
+                        vd_terrain::artifact::trees_within_of_head(&body, cache.band, tile, &at)
+                    })
+                    .collect();
+                trees_near.insert((*sid, *realm), near);
                 fine_needs.insert((*sid, *realm), needs);
             }
         }
@@ -1081,6 +1182,15 @@ pub(crate) fn serve_artifacts(
     let viewed: BTreeSet<RealmId> = fine_needs.keys().map(|(_, realm)| *realm).collect();
     for (realm, cache) in sessions.artifacts.iter_mut() {
         trim_fine_cache(*realm, &mut cache.fine, &read, &viewed);
+        // ★ (B386–B391: a tile's plants pieces go with its fine records.)
+        if viewed.contains(realm) {
+            cache.plants.retain(|(face, tx, ty, _), _| {
+                read.contains(&(
+                    *realm,
+                    (vd_terrain::fine::level::FineLevel::L2.id(), *face, *tx, *ty),
+                ))
+            });
+        }
     }
     // The serve: each session that draws a realm whose artifact is whole here, and has not stated
     // it holds it, gets the head then the parts, paced, each once — within ONE budget a beat for the
@@ -1260,9 +1370,76 @@ pub(crate) fn serve_artifacts(
                     );
                     stats.artifact_parts_served += 1;
                 });
+                // ★ THE PLANTS' PIECES (B386–B391): each 16 m tile's pieces its served level reads — the plane's levels from
+                // it, the plants where it is served whole — from the realm's cache, after the ground's own in the beat.
+                if session.negotiated_minor >= PLANTS_MINOR {
+                    let held: Vec<(FineTile, u8)> = session
+                        .fine_sent
+                        .get(&realm)
+                        .map(|m| m.iter().map(|(t, l)| (*t, *l)).collect())
+                        .unwrap_or_default();
+                    let sent = session.plants_sent.entry(realm).or_default();
+                    sent.retain(|(f, x, y, _), _| {
+                        held.iter()
+                            .any(|((_, hf, hx, hy), _)| (hf, hx, hy) == (f, x, y))
+                    });
+                    let near = trees_near.get(&(*sid, realm)).cloned().unwrap_or_default();
+                    budget =
+                        serve_plants(&held, (sent, &near), &cache.plants, budget, &mut |bytes| {
+                            push_control(
+                                outbox,
+                                client,
+                                &ServerControlMsg::ArtifactPart {
+                                    bytes: bytes.to_vec(),
+                                },
+                            );
+                            stats.artifact_parts_served += 1;
+                        });
+                }
             }
         }
     }
+}
+
+/// ★ THE PLANTS' PIECES A SESSION TAKES (B386–B391): for each 16 m tile it holds at level `h` (its fine records served), every
+/// cached piece of that tile it was not sent whole — a plane level `k ≥ h`, the plants where `h` is 0 or `near` holds it — PART BY PART in the
+/// beat's budget, a piece's next part kept for the next beat (MEASURED 2026-12-12: a forested tile's plants piece, 4.4 MB sent in
+/// one beat, passed the client link's 4 MB retry buffer — shed and served again every beat, never whole at the client).
+pub(crate) fn serve_plants(
+    held: &[(FineTile, u8)],
+    (sent, near): (&mut BTreeMap<PlantsPiece, usize>, &BTreeSet<(u8, u32, u32)>),
+    plants: &BTreeMap<PlantsPiece, Vec<Vec<u8>>>,
+    mut budget: usize,
+    send: &mut dyn FnMut(&[u8]),
+) -> usize {
+    for &((level, face, tx, ty), h) in held {
+        if level != vd_terrain::fine::level::FineLevel::L2.id() {
+            continue;
+        }
+        for (key, record) in plants.range((face, tx, ty, 0)..=(face, tx, ty, u8::MAX)) {
+            let kind = key.3;
+            let wanted = if kind == vd_terrain::plants::record::PLANTS_PIECE {
+                // (Its standing trees where the tile is served whole, or a view stands within their reach of it.)
+                h == 0 || near.contains(&(face, tx, ty))
+            } else {
+                kind >= h
+            };
+            let next = sent.entry(*key).or_insert(0);
+            if !wanted || *next >= record.len() {
+                continue;
+            }
+            while *next < record.len() {
+                if budget == 0 {
+                    return 0;
+                }
+                send(&record[*next]);
+                budget = budget.saturating_sub(record[*next].len());
+                *next += 1;
+            }
+            tracing::info!(piece = ?key, held = h, "a plants piece served to a session (B386–B391)");
+        }
+    }
+    budget
 }
 
 /// ★ THE RE-DRIVE, ONCE (2026-09-27): a shed toward the session's client came a beat or more ago.
@@ -1277,6 +1454,8 @@ fn redrive(
     // ★ The fine levels served go out again from the realms' caches (ruling B87) — only those the client has not
     // stated it holds (ruling B81 Q3): the levels it acknowledged stand.
     session.fine_sent = session.fine_acked.clone();
+    // ★ (B386–B391: the plants' pieces go out again too; the client drops a piece it holds.)
+    session.plants_sent.clear();
     let held = &session.artifact_held;
     let owed: Vec<RealmId> = session
         .artifact_parts_sent

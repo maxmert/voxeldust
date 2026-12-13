@@ -616,6 +616,8 @@ mod tests {
             coarse: false,
             coarse_ground: false,
             canopy_wait: Vec::new(),
+            own_ground: None,
+            previous_m: Vec::new(),
             sea: crate::chunks::SeaSheet::default(),
             dry: false,
             far: false,

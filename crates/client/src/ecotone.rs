@@ -567,7 +567,7 @@ fn w_col(k: usize) -> f64 {
 #[derive(Default)]
 struct Store {
     id: Option<(RealmId, [u64; 2])>,
-    laws: Option<Arc<Laws>>,
+    laws: Option<(Arc<Laws>, Arc<vd_terrain::plants::field::FieldLaws>)>,
     tables: BTreeMap<u32, Arc<NodeShares>>,
     points: BTreeMap<u32, Forms>,
     planes: BTreeMap<(u8, TileKey), Option<Arc<Vec<f32>>>>,
@@ -601,43 +601,24 @@ const KEPT_RUNON: usize = 64;
 /// missed — as blotches where the finer rungs drew ribbons (ruling B227: a coarser rung the fold of the finer). Now a point
 /// reads the cells by the cubic B-spline (C², no lattice mark; its integral the cells' sum, so the fold of the smooth field
 /// IS the cells' mean) and a far texel reads the planes' means over its own footprint.
-struct CanopyPlane {
-    /// Level `k`: `(side >> k)²` squares, each its cells' parts (the held cells' means, the held share last).
-    levels: Vec<Vec<[u8; PARTS]>>,
-}
+type CanopyPlane = vd_terrain::plants::field::Plane;
 
 /// The parts a cell holds: the trees' canopy, the open green between the crowns, the herbs, the grass, the shrubs, the shrubs'
-/// share times their height (m, over [`SHRUB_H_SCALE_M`]), the place's wet mark (`water ≥ PET`), the wet shrubs' mark, the bare
-/// rock's share by the 16 m soil law ([`one_soil`], B362) and the held share.
-const PARTS: usize = 10;
+/// share times their height (m, over the generator's `SHRUB_H_SCALE_M`), the place's wet mark (`water ≥ PET`), the wet shrubs'
+/// mark, the bare rock's share by the 16 m soil law ([`one_soil`], B362) and the held share
+/// (`vd_terrain::plants::field::PLANE_BYTES`).
+const PARTS: usize = vd_terrain::plants::field::PLANE_BYTES;
 const P_SHRUBS: usize = 4;
 const P_SHRUB_H: usize = 5;
 const P_WET: usize = 6;
 const P_WET_SHRUB: usize = 7;
 const P_BARE: usize = 8;
-const P_HELD: usize = 9;
-/// The shrubs' height×share word's whole, m (the shrub law's heights stand under it).
-const SHRUB_H_SCALE_M: f64 = 32.0;
 /// The canopy planes kept at the least (a 16 m tile's is 512² cells of nine bytes with its means, ~3.1 MB) — and never fewer
 /// than the 16 m tiles the book holds and a margin (MEASURED: 24 kept against a view's 44 tiles rebuilt each plane ~45 times,
 /// 50 minutes of the builders' time, and the view's ground never landed).
 const KEPT_CANOPY: usize = 32;
 /// The planes kept past the book's own tiles.
 const KEPT_CANOPY_MARGIN: usize = 8;
-
-/// A part's byte (the ground's words are bytes: `crate::substance::pack`).
-fn part_word(v: f64, whole: f64) -> u8 {
-    ((v / whole).clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-fn part_value(w: u8, whole: f64) -> f64 {
-    f64::from(w) / 255.0 * whole
-}
-
-/// A part's whole (the shrubs' height word's metres, else one).
-fn part_whole(k: usize) -> f64 {
-    if k == P_SHRUB_H { SHRUB_H_SCALE_M } else { 1.0 }
-}
 
 /// The cubic B-spline's four weights at the fraction `t` past the second cell's centre (Σ = 1, C²; the approximating spline:
 /// a one-cell spike spreads over three cells and keeps its sum).
@@ -650,67 +631,6 @@ fn bspline(t: f64) -> [f64; 4] {
         (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
         t3 / 6.0,
     ]
-}
-
-impl CanopyPlane {
-    /// The plane of a tile's cells (`side²`, row by row; `None` a cell not held) with its means.
-    fn new(side: usize, cells: &[Option<[f64; PARTS - 1]>]) -> CanopyPlane {
-        let mut level0 = Vec::with_capacity(side * side);
-        for c in cells {
-            let mut w = [0u8; PARTS];
-            if let Some(p) = c {
-                for (k, v) in p.iter().enumerate() {
-                    w[k] = part_word(*v, part_whole(k));
-                }
-                w[P_HELD] = u8::MAX;
-            }
-            level0.push(w);
-        }
-        let mut levels = vec![level0];
-        let mut s = side;
-        while s > 1 {
-            let prev = levels.last().expect("a level");
-            let h = s / 2;
-            let mut next = Vec::with_capacity(h * h);
-            for y in 0..h {
-                for x in 0..h {
-                    let kids = [
-                        prev[2 * y * s + 2 * x],
-                        prev[2 * y * s + 2 * x + 1],
-                        prev[(2 * y + 1) * s + 2 * x],
-                        prev[(2 * y + 1) * s + 2 * x + 1],
-                    ];
-                    let held: f64 = kids.iter().map(|k| f64::from(k[P_HELD])).sum();
-                    let mut w = [0u8; PARTS];
-                    if held > 0.0 {
-                        for k in 0..P_HELD {
-                            let v: f64 = kids
-                                .iter()
-                                .map(|c| f64::from(c[k]) * f64::from(c[P_HELD]))
-                                .sum();
-                            w[k] = (v / held).round() as u8;
-                        }
-                        w[P_HELD] = (held / 4.0).round() as u8;
-                    }
-                    next.push(w);
-                }
-            }
-            levels.push(next);
-            s = h;
-        }
-        CanopyPlane { levels }
-    }
-
-    /// The square `(x, y)` of level `k`: its parts and its held share.
-    fn at(&self, k: usize, x: usize, y: usize) -> ([f64; PARTS - 1], f64) {
-        let side = (self.levels[0].len() as f64).sqrt() as usize >> k;
-        let w = self.levels[k][y * side + x];
-        let mut p = [0.0; PARTS - 1];
-        for (i, v) in p.iter_mut().enumerate() {
-            *v = part_value(w[i], part_whole(i));
-        }
-        (p, f64::from(w[P_HELD]) / 255.0)
-    }
 }
 
 /// ★ THE CANOPY LAW TABULATED (ruling B379, the owner: "Tabulate + ahead"): `VD_CANOPY_TABLE=0` reads the law at every cell of a
@@ -1304,6 +1224,9 @@ pub struct Field<'a> {
     /// ★ The canopy planes this reader ahead found missing (`true`) or built before a neighbour landed (`false`).
     canopy_wait: BTreeMap<TileKey, bool>,
     laws: Arc<Laws>,
+    /// ★ The generator's laws of this ground (ruling B391: the canopy planes made by `vd_terrain::plants::field`, one code with
+    /// the planet's shard).
+    field_laws: Arc<vd_terrain::plants::field::FieldLaws>,
     lattice: &'a MacroLattice,
     artifact: &'a ArtifactCache,
     tables: BTreeMap<u32, Option<Arc<NodeShares>>>,
@@ -1366,6 +1289,16 @@ type RunonFold = Vec<Vec<[u32; CLASSES]>>;
 /// The far copies' levels the run-on fold covers (ruling B377 §2: levels 2–5 of a 128 m tile, 512 m to 4 km cells).
 const FOLD_LO: u8 = vd_terrain::fine::tile::RUNON_FOLD_LO as u8;
 const FOLD_TOP: u8 = vd_terrain::fine::read::MEAN_LEVELS as u8;
+
+/// A fold's square for the far texels ([`Field::fold_square`]).
+enum Fold {
+    /// Its parts and held share.
+    Held(([f64; PARTS - 1], f64)),
+    /// Its tile's shipped plane holds only coarser levels.
+    Coarser,
+    /// Nothing held there.
+    None,
+}
 
 /// The bench's sources of a place's ground ([`Field::src_last`]).
 pub const SOURCES: usize = 6;
@@ -2594,8 +2527,14 @@ impl Field<'_> {
         }
         let mask = Self::held_mask(book, face, tx, ty);
         if mask & (1 << 4) == 0 {
-            self.canopy_planes.insert(key, None);
-            return None;
+            // ★ THE SHARD'S PLANE WHERE THE 16 m TILE IS NOT HELD (the plants' design §9a step 6, one source at every rung): the
+            // tile's record's whole plane is the field the planet's shard made on its finished ring, whole without the ground
+            // tile — so a piece drawn before that tile lands reads it, not the coarser level's law (the descent's 128 m blocks).
+            let shipped = self
+                .shipped_plane(key, book.side())
+                .filter(|p| p.finest() == 0);
+            self.canopy_planes.insert(key, shipped.clone());
+            return shipped;
         }
         if self.ahead {
             let kept = {
@@ -2655,6 +2594,25 @@ impl Field<'_> {
         drop(s);
         let making = Making(key);
         let side = book.side();
+        // ★ THE SHARD'S PLANE WHERE IT CAME (rulings B386–B391): the tile's plants record's level 0, its means folded by the one
+        // rule — the plane the planet's shard computed, never made here again.
+        if let Some(plane) = self
+            .artifact
+            .plants()
+            .and_then(|b| b.get(&key))
+            .and_then(|t| t.whole.clone())
+            .filter(|p| p.side() == side)
+        {
+            {
+                let mut s = store();
+                if s.canopy.insert(key, (mask, Arc::clone(&plane))).is_none() {
+                    s.canopy_order.push_back(key);
+                }
+            }
+            drop(making);
+            self.canopy_planes.insert(key, Some(Arc::clone(&plane)));
+            return Some(plane);
+        }
         // (The bench's fold reading, `VD_BENCH_CANOPY_FOLD`: each 8 × 8 block's trees' canopy before the bare rock, summed.)
         let fold_bench = debug_on(&DEBUG_FOLD, "VD_BENCH_CANOPY_FOLD");
         let mut fold_acc: Vec<(f64, u32)> = vec![
@@ -2665,7 +2623,21 @@ impl Field<'_> {
                 0
             }
         ];
-        let cells = self.plane_cells(book, face, (tx, ty), PlaneLaw::game(), &mut fold_acc);
+        // ★ THE GAME'S PLANE BY THE GENERATOR'S LAW (ruling B391, the plants' design §9a step 1): one code with the planet's
+        // shard (`vd_terrain::plants::field`, under the float fence — byte for byte the client's own on the stored stands but the
+        // shrubs' wet mark, now decided on the drawn byte); the client's own law stays for the benches (the law at every cell,
+        // the fold's reading) until the client draws only what it is sent.
+        let cells = if PlaneLaw::game() == PlaneLaw::Table && !fold_bench {
+            vd_terrain::plants::field::LawField::new(
+                Arc::clone(&self.field_laws),
+                (self.lattice, &**self.artifact.tiles()),
+                self.words,
+                self.artifact.head.sea_m,
+            )
+            .tile_plane(book, face, (tx, ty))
+        } else {
+            self.plane_cells(book, face, (tx, ty), PlaneLaw::game(), &mut fold_acc)
+        };
         let plane = Arc::new(CanopyPlane::new(side, &cells));
         if fold_bench {
             self.fold_reading(book, face, (tx, ty), &fold_acc);
@@ -3213,6 +3185,87 @@ impl Field<'_> {
         Some(plane.at(k as usize, (x & m) as usize, (y & m) as usize))
     }
 
+    /// The tile's plants record's plane as shipped: its whole plane, else the one from its finest level held
+    /// ([`crate::artifact_book::TilePlants::coarse`]), of the level's `side`.
+    fn shipped_plane(&self, key: TileKey, side: usize) -> Option<Arc<CanopyPlane>> {
+        let t = self.artifact.plants()?.get(&key)?;
+        t.whole
+            .clone()
+            .or_else(|| t.coarse.clone())
+            .filter(|p| p.side() == side)
+    }
+
+    /// ★ A FOLD'S SQUARE FOR THE FAR TEXELS ([`Field::mean_parts`], step 6): [`Field::square`]'s, else the shipped plane's from its
+    /// finest level held — [`Fold::Coarser`] where that plane holds only coarser levels than `k`, so the reading goes coarser.
+    fn fold_square(&mut self, book: &FineBook, face: Face, k: u32, (x, y): (i64, i64)) -> Fold {
+        if let Some(got) = self.square(book, face, k, (x, y)) {
+            return Fold::Held(got);
+        }
+        let s = book.side_shift();
+        let n = i64::from(book.edge_cells()) >> k;
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return Fold::None;
+        }
+        let per = s - k;
+        let key = TileKey {
+            face,
+            tx: (x >> per) as i32,
+            ty: (y >> per) as i32,
+        };
+        let Some(plane) = self.shipped_plane(key, book.side()) else {
+            return Fold::None;
+        };
+        if (k as usize) < plane.finest() {
+            return Fold::Coarser;
+        }
+        let m = (1i64 << per) - 1;
+        Fold::Held(plane.at(k as usize, (x & m) as usize, (y & m) as usize))
+    }
+
+    /// ★ Whether the 16 m plane under `(cu, cv)` (rung-0 cells) of `face` reads whole ([`Field::canopy_plane`]): `false` where
+    /// only the shipped coarser levels or nothing stand there.
+    fn whole_at(&mut self, face: Face, (cu, cv): (f64, f64)) -> bool {
+        let Some(book) = self.artifact.finer() else {
+            return false;
+        };
+        let book: &FineBook = book;
+        let cell = f64::from(1u32 << book.level().rung());
+        let s = book.side_shift();
+        let (x, y) = ((cu / cell).floor() as i64, (cv / cell).floor() as i64);
+        let n = i64::from(book.edge_cells());
+        if x < 0 || y < 0 || x >= n || y >= n {
+            return false;
+        }
+        self.canopy_plane(book, face, (x >> s) as i32, (y >> s) as i32)
+            .is_some()
+    }
+
+    /// ★ NO SHRUB CAN STAND IN A RECTANGLE (ruling B390: the shrubs' pass spent 69 % of a forest tile's placement reading
+    /// shares of nought): `true` where every 16 m square the cubic B-spline of [`Field::shrub_at`] can read for a point of the
+    /// rung-0 cells `cu0..cu1` × `cv0..cv1` of `face` is held at half or more with no shrub ([`no_shrub`]). There each point's
+    /// reading is the smooth one (its held weight at least a half) and its share an average of noughts, so no shrub is kept —
+    /// the rectangle's shrubs are none, exactly. `false` wherever a point could read the law instead (the switch off, no 16 m
+    /// book, a square not held).
+    pub fn shrubs_nought_in(
+        &mut self,
+        face: Face,
+        (cu0, cu1): (f64, f64),
+        (cv0, cv1): (f64, f64),
+    ) -> bool {
+        if !canopy_on() || canopy_coarse() {
+            return false;
+        }
+        let Some(book) = self.artifact.finer() else {
+            return false;
+        };
+        let book: &FineBook = book;
+        let ((x0, x1), (y0, y1)) = (
+            spline_squares(book, cu0, cu1),
+            spline_squares(book, cv0, cv1),
+        );
+        (y0..=y1).all(|y| (x0..=x1).all(|x| no_shrub(self.square(book, face, 0, (x, y)))))
+    }
+
     /// ★ THE CANOPY'S PARTS AT A POINT `(cu, cv)` (rung-0 cells) of `face`: the 16 m cells round it by the cubic B-spline,
     /// their held weights renormalised; with the weight held. `None` where under half the weight is held (the law at the
     /// point then) or the switch is off.
@@ -3398,31 +3451,45 @@ impl Field<'_> {
         let book = self.artifact.finer()?;
         let book: &FineBook = book;
         let cell = f64::from(1u32 << book.level().rung());
-        let k = (span / cell)
+        let top = book.side_shift();
+        let mut k = (span / cell)
             .max(1.0)
             .log2()
             .round()
-            .clamp(0.0, f64::from(book.side_shift())) as u32;
-        let size = cell * f64::from(1u32 << k);
-        let (u, v) = (cu / size - 0.5, cv / size - 0.5);
-        let (i0, j0) = (u.floor(), v.floor());
-        let (fu, fv) = (u - i0, v - j0);
-        let (mut sum, mut held, mut weight) = ([0.0; PARTS - 1], 0.0, 0.0);
-        for (dx, dy, w) in [
-            (0, 0, (1.0 - fu) * (1.0 - fv)),
-            (1, 0, fu * (1.0 - fv)),
-            (0, 1, (1.0 - fu) * fv),
-            (1, 1, fu * fv),
-        ] {
-            if let Some((p, h)) = self.square(book, face, k, (i0 as i64 + dx, j0 as i64 + dy)) {
-                for (o, x) in sum.iter_mut().zip(p) {
-                    *o += w * h * x;
+            .clamp(0.0, f64::from(top)) as u32;
+        // ★ (Step 6: where a corner's shipped plane holds only coarser levels, the whole reading one level coarser — the same field
+        // between the four squares, never a finer square beside a coarser one.)
+        loop {
+            let size = cell * f64::from(1u32 << k);
+            let (u, v) = (cu / size - 0.5, cv / size - 0.5);
+            let (i0, j0) = (u.floor(), v.floor());
+            let (fu, fv) = (u - i0, v - j0);
+            let (mut sum, mut held, mut weight) = ([0.0; PARTS - 1], 0.0, 0.0);
+            let mut coarser = false;
+            for (dx, dy, w) in [
+                (0, 0, (1.0 - fu) * (1.0 - fv)),
+                (1, 0, fu * (1.0 - fv)),
+                (0, 1, (1.0 - fu) * fv),
+                (1, 1, fu * fv),
+            ] {
+                match self.fold_square(book, face, k, (i0 as i64 + dx, j0 as i64 + dy)) {
+                    Fold::Held((p, h)) => {
+                        for (o, x) in sum.iter_mut().zip(p) {
+                            *o += w * h * x;
+                        }
+                        held += w * h;
+                        weight += w;
+                    }
+                    Fold::Coarser => coarser = true,
+                    Fold::None => {}
                 }
-                held += w * h;
-                weight += w;
             }
+            if coarser && k < top {
+                k += 1;
+                continue;
+            }
+            return (held > 0.0).then(|| (sum.map(|x| x / held), held / weight.max(1.0e-12)));
         }
-        (held > 0.0).then(|| (sum.map(|x| x / held), held / weight.max(1.0e-12)))
     }
 }
 
@@ -3485,7 +3552,7 @@ impl<'a> Field<'a> {
             let s = store();
             (s.id == Some(id)).then(|| s.laws.clone()).flatten()
         };
-        let laws = match held {
+        let (laws, field_laws) = match held {
             Some(l) => l,
             None => {
                 let solve = *charters().get(&realm)?;
@@ -3504,6 +3571,12 @@ impl<'a> Field<'a> {
                     age: Gf::from_i64(words.age_yr as i64),
                     sea_m: f64::from(artifact.head.sea_m),
                 });
+                let field_laws = Arc::new(vd_terrain::plants::field::FieldLaws::new(
+                    body,
+                    record,
+                    (&solve, &words),
+                    artifact.head.sea_m,
+                )?);
                 let mut s = store();
                 if s.id != Some(id) {
                     *s = Store {
@@ -3511,8 +3584,8 @@ impl<'a> Field<'a> {
                         ..Store::default()
                     };
                 }
-                s.laws = Some(Arc::clone(&laws));
-                laws
+                s.laws = Some((Arc::clone(&laws), Arc::clone(&field_laws)));
+                (laws, field_laws)
             }
         };
         Some(Field {
@@ -3521,6 +3594,7 @@ impl<'a> Field<'a> {
             ahead: false,
             canopy_wait: BTreeMap::new(),
             laws,
+            field_laws,
             lattice,
             artifact,
             tables: BTreeMap::new(),
@@ -3556,6 +3630,12 @@ impl<'a> Field<'a> {
 
     fn dir(&self, node: u32) -> [Gf; 3] {
         vd_terrain::seasons::grid::unit(self.lattice.direction(node))
+    }
+
+    /// ★ The generator's laws of this ground (B391–B392): what a `vd_terrain::plants::field::LawField` on it reads.
+    #[must_use]
+    pub fn field_laws(&self) -> Arc<vd_terrain::plants::field::FieldLaws> {
+        Arc::clone(&self.field_laws)
     }
 
     /// A node's land inputs (`None` for a row not held, or a water node with no land beside it). ★ A WATER NODE'S LAND (B303, the
@@ -4172,7 +4252,10 @@ impl<'a> Field<'a> {
             let far = self
                 .artifact
                 .finer()
-                .is_some_and(|b| span / f64::from(1u32 << b.level().rung()) > 4.5);
+                .is_some_and(|b| span / f64::from(1u32 << b.level().rung()) > 4.5)
+                // ★ (Step 6: a nearer texel over a tile whose 16 m plane is not whole reads the shard's shipped folds too, never
+                // the coarser level's own law where those stand.)
+                || !self.whole_at(face, (cu, cv));
             for b in 0..k {
                 for a in 0..k {
                     let pu = cu + span * ((a as f64 + 0.5) / k as f64 - 0.5);
@@ -4422,6 +4505,21 @@ impl<'a> Field<'a> {
     }
 }
 
+/// The 16 m squares the cubic B-spline ([`Field::smooth_parts`]) reads for any point of the rung-0 cells `c0..c1`: from the
+/// square under the lowest point's spline origin less one to the highest's plus two.
+fn spline_squares(book: &FineBook, c0: f64, c1: f64) -> (i64, i64) {
+    let cell = f64::from(1u32 << book.level().rung());
+    (
+        (c0 / cell - 0.5).floor() as i64 - 1,
+        (c1 / cell - 0.5).floor() as i64 + 2,
+    )
+}
+
+/// A square the shrubs' smooth reading takes with no shrub: held at half or more, its shrub share nought.
+fn no_shrub(square: Option<([f64; PARTS - 1], f64)>) -> bool {
+    square.is_some_and(|(p, h)| h >= 0.5 && p[P_SHRUBS] <= 0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4630,6 +4728,24 @@ mod tests {
             Field::held_mask(cache.finer().expect("a book"), Face::PosX, 0, 0) & (1 << 4),
             1 << 4
         );
+    }
+
+    /// ★ B390: a square the shrubs' reading takes is shrub-free only held at half or more with no shrub; the squares a
+    /// rectangle's spline reads reach one square before its lowest point's origin and two past its highest's.
+    #[test]
+    fn a_rectangle_reads_no_shrub_only_where_every_square_says_so() {
+        let mut p = [0.0; PARTS - 1];
+        assert!(no_shrub(Some((p, 1.0))));
+        assert!(no_shrub(Some((p, 0.5))));
+        assert!(!no_shrub(Some((p, 0.4))), "under half held");
+        assert!(!no_shrub(None), "not held");
+        p[P_SHRUBS] = 1.0 / 255.0;
+        assert!(!no_shrub(Some((p, 1.0))), "a shrub");
+        let book =
+            FineBook::with_side(vd_terrain::fine::level::FineLevel::L2, 2, 3, 0).expect("a book");
+        // 16 m squares of 16 rung-0 cells: a point at 40 reads origin floor(40/16 − ½) = 2, squares 1..4.
+        assert_eq!(spline_squares(&book, 40.0, 40.0), (1, 4));
+        assert_eq!(spline_squares(&book, 0.0, 100.0), (-2, 7));
     }
 
     #[test]

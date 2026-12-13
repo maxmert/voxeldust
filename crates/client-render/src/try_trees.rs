@@ -157,6 +157,13 @@ fn isolated_share(canopy: f64) -> f64 {
 
 /// Whether a tree is drawn as itself out to the pattern's reach: its own draw under its stand's share standing alone.
 /// The bench's `VD_SHRUB_TERM_ONLY=1` (B322): the shrubs by the ground's term alone (no meshes), read once.
+/// ★ B388's ruled sums for the trees, THE DEFAULT (B392: the tiles the shard's records name use them, so the tiles the client still
+/// places itself use them too — one answer at every tile's edge); `VD_BENCH_TREES_EXACT=0` today's sums, a run's control.
+pub(crate) fn trees_exact_bench() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_BENCH_TREES_EXACT").is_ok_and(|v| v.trim() == "0"))
+}
+
 pub(crate) fn shrub_term_only() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("VD_SHRUB_TERM_ONLY").is_ok_and(|v| v.trim() == "1"))
@@ -1183,6 +1190,7 @@ pub(crate) fn place_trees(
         &mut commands,
         &mut batches,
         (&mut uploads, &mut far),
+        terrain.frame_ticks,
     );
 }
 
@@ -1383,6 +1391,8 @@ fn tree_cell_m(body: &vd_terrain::BodyDefinition) -> f64 {
 }
 
 thread_local! {
+    /// (A reading: whether the last tile's trees came from the shard's record, B392.)
+    static FROM_RECORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The last rectangle's mean canopy share over its points (the crowns' raster's reading against it).
     static LAST_MEAN_C: std::cell::Cell<f64> = const { std::cell::Cell::new(f64::NAN) };
     /// (A reading: the last rectangle's time in the points' own shares and in the stands, nanoseconds, and the shares' calls.)
@@ -1517,7 +1527,14 @@ pub(crate) fn rect_trees(
     };
     let placed = std::time::Instant::now();
     let setup_ns = placed.duration_since(set_up).as_nanos() as u64;
-    let mut trees = forest::trees_in(
+    // ★ B388's RULED SUMS (`VD_BENCH_TREES_EXACT=1`, a bench's switch until the owner's pairs): the margin the widest shadow
+    // any stand casts, the shadows across the face edges, each kernel term an integer (`forest::trees_in_exact`).
+    let place = if trees_exact_bench() {
+        forest::trees_in_exact
+    } else {
+        forest::trees_in
+    };
+    let mut trees = place(
         (&level, Gf::from_f64(radius)),
         face,
         (i0, i1, j0, j1),
@@ -1569,11 +1586,156 @@ pub(crate) fn rect_trees(
             "B293: the canopy's stands and the points' shares"
         );
     }
+    let spots = spots_of((body, cache), &trees, &|d| {
+        shares
+            .borrow()
+            .get(&dir_key(d))
+            .copied()
+            .unwrap_or(f64::NAN)
+    });
+    LAST_STAGES.with(|m| m.set((setup_ns, place_ns, spotted.elapsed().as_nanos() as u64)));
+    Some(spots)
+}
+
+/// ★ THE TREES FROM THE SHARD'S RECORD (rulings B386–B392; the plants' design §9a step 4): where the 16 m tile under the rectangle
+/// `(i0, i1, j0, j1)` of the trees' level on `face` has its standing plants here (`ArtifactCache::plants`), its trees and — when
+/// asked — its shrubs in the rectangle, each named again from its candidate and layer by the generator's one code
+/// (`vd_terrain::plants::facts`, B390) on the planes the shard sent, then drawn as [`rect_trees`]' are ([`spots_of`]); the law's
+/// mean canopy share over the rectangle beside them ([`LAST_MEAN_C`], the far raster's). `None` where no record is here (the
+/// client places them itself meanwhile).
+pub(crate) fn record_trees(
+    realm: vd_core::pose::RealmId,
+    (body, cache, words): (
+        &vd_terrain::BodyDefinition,
+        &vd_client::artifact_book::ArtifactCache,
+        vd_terrain::substance::SubstanceWords,
+    ),
+    face: vd_seed::bend::Face,
+    (i0, i1, j0, j1): (i32, i32, i32, i32),
+    with_shrubs: bool,
+) -> Option<Vec<Spot>> {
+    use vd_terrain::fine::l1::TileKey;
+    use vd_terrain::plants::{facts, field::LawField};
+    let book = cache.finer()?;
+    let n_tree = body.ladder().cells_per_edge(forest::TREE_RUNG);
+    let per = (i64::from(n_tree) / i64::from(book.edge_cells())) as i32 * book.side() as i32;
+    let (tx, ty) = (i0.div_euclid(per), j0.div_euclid(per));
+    let plants = cache.plants()?;
+    let lists = plants.get(&TileKey { face, tx, ty })?.standing.clone()?;
+    let lattice = body.macro_lattice()?;
+    let field = vd_client::ecotone::Field::new(body, cache, realm, &lattice, words)?;
+    let mut law = LawField::new(
+        field.field_laws(),
+        (&lattice, &**cache.tiles()),
+        words,
+        cache.head.sea_m,
+    );
+    // The planes the shard sent for the tile and its neighbours, held as the field's own (no law run again here).
+    let side = book.side();
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let key = TileKey {
+                face,
+                tx: tx + dx,
+                ty: ty + dy,
+            };
+            if let Some(plane) = plants
+                .get(&key)
+                .and_then(|t| t.whole.clone())
+                .filter(|p| p.side() == side)
+            {
+                law.hold_plane(face, key.tx, key.ty, plane);
+            }
+        }
+    }
+    let level = vd_terrain::fine::points::Level::new(body.seed(), forest::TREE_LEVEL_ID, n_tree)?;
+    let base = (tx * per, ty * per);
+    let mut trees: Vec<forest::Tree> = lists
+        .0
+        .iter()
+        .filter(|s| {
+            let (i, j) = (base.0 + s.x as i32, base.1 + s.y as i32);
+            (i0..i1).contains(&i) && (j0..j1).contains(&j)
+        })
+        .filter_map(|s| facts::tree(&mut law, &level, face, base, s))
+        .collect();
+    if with_shrubs && !shrub_term_only() {
+        let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
+        let shrub_level = vd_terrain::fine::points::Level::new(
+            body.seed(),
+            forest::SHRUB_LEVEL_ID,
+            body.ladder().cells_per_edge(forest::SHRUB_RUNG),
+        )?;
+        let sbase = (base.0 * k, base.1 * k);
+        let radius = Gf::from_f64(body.radius_m());
+        trees.extend(
+            lists
+                .1
+                .iter()
+                .filter(|s| {
+                    let (i, j) = (sbase.0 + s.x as i32, sbase.1 + s.y as i32);
+                    (i0 * k..i1 * k).contains(&i) && (j0 * k..j1 * k).contains(&j)
+                })
+                .filter_map(|s| {
+                    facts::shrub(&mut law, (book, radius), &shrub_level, face, sbase, s)
+                }),
+        );
+    }
+    // The law's mean canopy share over the rectangle's 16 m cells (each 16 m cell `per/side` trees' cells a side).
+    let cells16 = per / side as i32;
+    let (mut sum, mut n) = (0.0, 0.0);
+    if let Some(plane) = law.plane_of(book, face, tx, ty) {
+        let (x0, x1) = (
+            (i0 - base.0) / cells16,
+            (i1 - base.0 + cells16 - 1) / cells16,
+        );
+        let (y0, y1) = (
+            (j0 - base.1) / cells16,
+            (j1 - base.1 + cells16 - 1) / cells16,
+        );
+        for y in y0.max(0)..y1.min(side as i32) {
+            for x in x0.max(0)..x1.min(side as i32) {
+                let (p, h) = plane.at(0, x as usize, y as usize);
+                if h > 0.0 {
+                    sum += p[0];
+                    n += 1.0;
+                }
+            }
+        }
+    }
+    if n > 0.0 {
+        LAST_MEAN_C.with(|m| m.set(sum / n));
+    }
+    FROM_RECORD.with(|m| m.set(true));
+    let n0 = f64::from(body.ladder().cells_per_edge(0));
+    let law = std::cell::RefCell::new(law);
+    Some(spots_of((body, cache), &trees, &|d| {
+        let f = vd_seed::bend::face_of(d);
+        let (t, u) = vd_seed::bend::face_coords(f, d);
+        let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * n0;
+        law.borrow_mut()
+            .smooth_parts(book, f, (at(t), at(u)))
+            .map_or(f64::NAN, |(p, _)| p[0])
+    }))
+}
+
+/// ★ THE LAW'S TREES AS DRAWN SPOTS: each on the drawn ground over the sea, out of a river's water and off mostly wet ground, turned
+/// by its draw, its variant chosen by its height, crown and canopy share (`canopy_of` its point's) — one rule for the trees the client
+/// places ([`rect_trees`]) and those the shard's records name ([`record_trees`], B392).
+fn spots_of(
+    (body, cache): (
+        &vd_terrain::BodyDefinition,
+        &vd_client::artifact_book::ArtifactCache,
+    ),
+    trees: &[forest::Tree],
+    canopy_of: &dyn Fn([f64; 3]) -> f64,
+) -> Vec<Spot> {
+    let radius = body.radius_m();
     let sea = radius + f64::from(cache.head.sea_m);
     let cells_rung0 = body.ladder().cells_per_edge(0);
     let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
     let table = variant_table();
-    let spots: Vec<Spot> = trees
+    trees
         .iter()
         .filter_map(|t| {
             let up = DVec3::from_array(t.dir.map(|x| x.raw() as f64 / unit)).normalize();
@@ -1604,11 +1766,7 @@ pub(crate) fn rect_trees(
                 species: t.species,
                 crown_m: t.crown_m.to_f64(),
                 stem_cm: t.stem_cm.to_f64(),
-                canopy: shares
-                    .borrow()
-                    .get(&dir_key(up.to_array()))
-                    .copied()
-                    .unwrap_or(f64::NAN),
+                canopy: canopy_of(up.to_array()),
                 choice: None,
             })
             .map(|mut s| {
@@ -1616,9 +1774,93 @@ pub(crate) fn rect_trees(
                 s
             })
         })
-        .collect();
-    LAST_STAGES.with(|m| m.set((setup_ns, place_ns, spotted.elapsed().as_nanos() as u64)));
-    Some(spots)
+        .collect()
+}
+
+/// ★ P0's BENCH DOOR (rulings B385–B389, `docs/investigation/2026-12-12/stateless_plants_design.md` §9): today's placement of a
+/// rectangle ([`rect_trees`], the game's own path), each plant named by its candidate — its level's cell and index, found as the
+/// candidate whose direction its foot stands on — with the facts a record would carry. A reading only: nothing drawn or kept.
+pub(crate) fn bench_plants(
+    realm: vd_core::pose::RealmId,
+    (body, cache, words): (
+        &vd_terrain::BodyDefinition,
+        &vd_client::artifact_book::ArtifactCache,
+        vd_terrain::substance::SubstanceWords,
+    ),
+    face: vd_seed::bend::Face,
+    rect: (i32, i32, i32, i32),
+    with_shrubs: bool,
+) -> Option<Vec<crate::plants_bench::BenchPlant>> {
+    let mut stands = std::collections::BTreeMap::new();
+    let spots = rect_trees(
+        realm,
+        (body, cache, words),
+        face,
+        rect,
+        &mut stands,
+        (false, with_shrubs),
+    )?;
+    let unit = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
+    let level_of = |rung: u8, id: u8| {
+        let n = body.ladder().cells_per_edge(rung);
+        vd_terrain::fine::points::Level::new(body.seed(), id, n).map(|l| (l, n))
+    };
+    let trees = level_of(forest::TREE_RUNG, forest::TREE_LEVEL_ID)?;
+    let shrubs = level_of(forest::SHRUB_RUNG, forest::SHRUB_LEVEL_ID)?;
+    Some(
+        spots
+            .iter()
+            .filter_map(|s| {
+                let shrub = is_shrub(s.species);
+                let (level, n) = if shrub { &shrubs } else { &trees };
+                let d = s.pos.normalize();
+                let f = vd_seed::bend::face_of(d.to_array());
+                let (t, u) = vd_seed::bend::face_coords(f, d.to_array());
+                let cell = |c: f64| {
+                    ((vd_seed::bend::unbend(c) + 1.0) / 2.0 * f64::from(*n)).floor() as i32
+                };
+                let id = vd_terrain::fine::points::CellId {
+                    face: f.index(),
+                    i: cell(t),
+                    j: cell(u),
+                };
+                let k = (0..4u8)
+                    .map(|k| {
+                        let c = level.candidate(id, k);
+                        let e =
+                            DVec3::from_array(c.dir.map(|x| x.raw() as f64 / unit)).normalize() - d;
+                        (e.length_squared(), k)
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0))?;
+                Some(crate::plants_bench::BenchPlant {
+                    shrub,
+                    face: f.index(),
+                    i: id.i,
+                    j: id.j,
+                    k: k.1,
+                    miss: k.0.sqrt() * body.radius_m(),
+                    species: s.species as u8,
+                    height_m: s.height_m,
+                    stem_cm: s.stem_cm,
+                    crown_m: s.crown_m,
+                    dead: s.dead,
+                    canopy: s.canopy,
+                    variant: s.choice.map(|c| c.0),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// (P0's reading: the last rectangle's stages — its setup, the law's placement, the trees' ground and turn — nanoseconds.)
+pub(crate) fn bench_last_stages() -> (u64, u64, u64) {
+    LAST_STAGES.with(std::cell::Cell::get)
+}
+
+/// (P0's reading: the last rectangle's time in the points' own canopy shares and in the stands, nanoseconds, and the shares'
+/// calls.)
+pub(crate) fn bench_last_split() -> (u64, u64, u64) {
+    LAST_SPLIT.with(std::cell::Cell::get)
 }
 
 /// ★ THE SHRUBS OF A RECTANGLE of the trees' level (ruling B319; [`rect_trees`]'s shrub pass): the shrubs' points over the same
@@ -1644,6 +1886,23 @@ fn rect_shrubs(
         return Vec::new();
     };
     let k = 1i32 << (forest::TREE_RUNG - forest::SHRUB_RUNG);
+    // ★ NONE WHERE THE FIELD HOLDS NONE (ruling B390): where every square the shrubs' smooth reading can take over the
+    // rectangle (a cell's margin round it, the points' own places) is held with a share of nought, no shrub is kept — the pass
+    // is skipped, the same shrubs (none). Only well inside a face (a point's face is then the rectangle's).
+    let (a0, a1, b0, b1) = (i0 * k, i1 * k, j0 * k, j1 * k);
+    let inside = |a: i32, b: i32| a >= 1 && f64::from(b) <= n0 - 1.0;
+    if inside(a0, a1)
+        && inside(b0, b1)
+        && field.borrow_mut().as_mut().is_some_and(|f| {
+            f.shrubs_nought_in(
+                face,
+                (f64::from(a0) - 1.0, f64::from(a1) + 1.0),
+                (f64::from(b0) - 1.0, f64::from(b1) + 1.0),
+            )
+        })
+    {
+        return Vec::new();
+    }
     // Each cell's own reading (its wet ground and its shrubs' height), by the cell.
     let own: std::cell::RefCell<ShrubCells> = Default::default();
     let seen_covers: std::cell::RefCell<Vec<(f64, f64)>> = Default::default();
@@ -2600,6 +2859,9 @@ fn crown_slot((_, ti, tj): TileId) -> u32 {
 /// pattern's reach, the cell's metres; (1, 2) the chart's cells a metre of the drawn world's three axes (the chart's local
 /// linear map round the eye: over 2 km under half a metre off on this body); (3) the face, the eye's tile, one; then each
 /// slot's tile (ti, tj, face, one where written).
+/// ★ The steps of a slot's fade remainder in its mark (2026-12-12; `ladder_fade.wesl`'s `near_tile_fade`).
+const SLOT_FADE_STEPS: f32 = 1023.0;
+
 fn crown_table_bytes(
     body: &vd_terrain::BodyDefinition,
     (eye, facing): (DVec3, DQuat),
@@ -2609,6 +2871,7 @@ fn crown_table_bytes(
     ),
     fold: f64,
     season_word: f32,
+    now: u32,
 ) -> Vec<u8> {
     let n_l = f64::from(body.ladder().cells_per_edge(forest::TREE_RUNG));
     let face = vd_seed::bend::face_of(eye.normalize().to_array());
@@ -2666,15 +2929,18 @@ fn crown_table_bytes(
     let mut slots = vec![[0i32; 4]; CROWN_SLOTS as usize];
     // ★ (B372, "Canopy stands in": every near tile whose trees are made marks its slot — one where its crowns' raster is held, two
     // where none is (with the far pictures no near tile keeps one) — so the ground knows where the trees draw a place and draws the
-    // canopy term whole where they do not yet; only the tiles within the ring's span round the eye's, so no two share a slot.)
+    // canopy term whole where they do not yet; only the tiles within the ring's span round the eye's, so no two share a slot.
+    // ★ 2026-12-12: and four times its fade's remainder over [`SLOT_FADE_STEPS`] on top ([`tile_fade`]): the term gives way to its
+    // trees over the ramp they come in over; a settled tile's mark is today's.)
     let span = CROWN_RING / 2 - 1;
     for (id, t) in tiles {
         if id.0 == face.index() && (id.1 - ti).abs() <= span && (id.2 - tj).abs() <= span {
+            let unfaded = ((1.0 - tile_fade(t.shown_at, now)) * SLOT_FADE_STEPS).round() as i32;
             slots[crown_slot(*id) as usize] = [
                 id.1,
                 id.2,
                 i32::from(id.0),
-                if t.raster.is_some() { 1 } else { 2 },
+                if t.raster.is_some() { 1 } else { 2 } + 4 * unfaded,
             ];
         }
     }
@@ -2708,6 +2974,25 @@ fn crown_table_bytes(
     }
     words
 }
+/// ★ THE OBJECTS' FADE IN's switch (the rungs' blending in time, 2026-12-12; the owner on the measured pops: "Let's try";
+/// `VD_OBJECT_FADE=1`): a tile's trees, shrubs, grass and rocks come in over the arrival ramp from the frame they first draw,
+/// and the ground's canopy term gives way to its trees over the same ramp; off, they appear with their batches as today. A bench
+/// switch until the loading records and the owner's look judge it.
+pub(crate) fn object_fade_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_OBJECT_FADE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ A TILE'S FADE IN at the ramp's clock `now` (`crate::terrain::Terrain::frame_ticks`, the ground's arrival ramp's): its age over
+/// the arrival ramp since its objects first drew (`shown_at`, that clock's ticks) — nought in that frame, one half a second later —
+/// and one where none is recorded or the switch is off.
+pub(crate) fn tile_fade(shown_at: Option<u32>, now: u32) -> f32 {
+    match shown_at.filter(|_| object_fade_on()) {
+        Some(at) => vd_client::arrival::ramp_age(now, at, vd_client::arrival::ramp_ticks()) as f32,
+        None => 1.0,
+    }
+}
+
 /// ★ The trees' worker threads (the owner: every calculation on all cores): half the machine's cores, at least two — the
 /// terrain's builders keep their own share (5 on this M4's 10, 7 on the owner's M4 Pro's 14).
 fn tree_workers() -> usize {
@@ -2798,16 +3083,28 @@ fn workers() -> &'static Workers {
                         let face = face & !FAR_FLAG;
                         let side = tile_cells(job.tile);
                         let started = std::time::Instant::now();
+                        FROM_RECORD.with(|m| m.set(false));
                         let trees = vd_seed::bend::Face::from_index(face).and_then(|f| {
                             let (i0, j0) = (ti * side, tj * side);
-                            rect_trees(
+                            // ★ THE SHARD'S RECORD FIRST (rulings B386–B392): where the tile's standing plants came, they are
+                            // drawn; the client places them itself only where none has come.
+                            record_trees(
                                 job.realm,
                                 (&job.body, &job.cache, job.words),
                                 f,
                                 (i0, i0 + side, j0, j0 + side),
-                                &mut std::collections::BTreeMap::new(),
-                                (false, job.shrubs),
+                                job.shrubs,
                             )
+                            .or_else(|| {
+                                rect_trees(
+                                    job.realm,
+                                    (&job.body, &job.cache, job.words),
+                                    f,
+                                    (i0, i0 + side, j0, j0 + side),
+                                    &mut std::collections::BTreeMap::new(),
+                                    (false, job.shrubs),
+                                )
+                            })
                         });
                         // (A far tile keeps its crowns' raster alone, [`far_raster`].)
                         // ★ B360's probe (`VD_DEBUG_FAR_CANOPY=1`): a far tile's canopy read both ways at the same places
@@ -2882,6 +3179,7 @@ fn workers() -> &'static Workers {
                             tile = ?job.tile,
                             trees = made.as_ref().map_or(0, |m| m.0.len()),
                             ms = started.elapsed().as_millis() as u64,
+                            record = FROM_RECORD.with(std::cell::Cell::get),
                             raster_cover = cover,
                             law_c = LAST_MEAN_C.with(std::cell::Cell::get),
                             setup_ms = LAST_STAGES.with(std::cell::Cell::get).0 / 1_000_000,
@@ -2965,6 +3263,9 @@ struct TileState {
     /// ★ A far tile's chunks in the far store and its trees by variant ([`FarStore`]).
     far_chunks: Vec<u32>,
     far_counts: Vec<(usize, u32)>,
+    /// ★ THE RAMP'S CLOCK WHEN IT WAS FIRST MADE (2026-12-12, [`tile_fade`]): its trees and its place in the ground's crown table
+    /// fade in from it; a tile made again keeps its first.
+    shown_at: Option<u32>,
 }
 
 /// The trees' tiles of one realm.
@@ -3144,6 +3445,8 @@ impl FarStore {
                                 gust: [bevy::prelude::Vec4::ZERO; 4],
                                 reach_m: 0.0,
                                 own: v.own_shade.clone(),
+                                // (The far trees on the GPU: one draw for every far tile, no tile's fade.)
+                                fade: 1.0,
                             })
                             .id();
                         self.draws[k] = Some(e);
@@ -3388,6 +3691,7 @@ fn tiled_trees(
     commands: &mut Commands,
     batches: &mut Query<&mut crate::tree_pass::TreeBatch>,
     (uploads, far): (&mut CrownUploads, &mut crate::far_trees::FarUploads),
+    now: u32,
 ) {
     let w = workers();
     // (Last frame's rasters and far chunks were extracted at its end.)
@@ -3548,6 +3852,7 @@ fn tiled_trees(
                     asked_eye: eye,
                     far_chunks: chunks,
                     far_counts: counts,
+                    shown_at: None,
                 },
             );
             if let Some(old) = old {
@@ -3604,6 +3909,7 @@ fn tiled_trees(
             ^ (u64::from(tile.0) << 40)
             ^ ((tile.1 as u32 as u64) << 20)
             ^ (tile.2 as u32 as u64 & 0xF_FFFF);
+        let shown_at = tiled.tiles.get(&tile).map_or(Some(now), |old| old.shown_at);
         let old = tiled.tiles.insert(
             tile,
             TileState {
@@ -3623,6 +3929,7 @@ fn tiled_trees(
                 asked_eye,
                 far_chunks: Vec::new(),
                 far_counts: Vec::new(),
+                shown_at,
             },
         );
         // The old batches stay until the new ones are made below (no frame without the tile's trees).
@@ -3907,6 +4214,7 @@ fn tiled_trees(
                     gust: [bevy::prelude::Vec4::ZERO; 4],
                     reach_m: 0.0,
                     own: variants[k].own_shade.clone(),
+                    fade: tile_fade(tile.shown_at, now),
                 })
                 .id();
             tile.batches.push(e);
@@ -3918,12 +4226,14 @@ fn tiled_trees(
         let origin = Vec3::new(o.x as f32, o.y as f32, o.z as f32);
         let up = (facing * tile.anchor.normalize()).as_vec3();
         let wind = tile_wind(tile, cache, season);
+        let fade = tile_fade(tile.shown_at, now);
         for &e in &tile.batches {
             if let Ok(mut b) = batches.get_mut(e) {
                 b.origin = origin;
                 b.facing = facing.as_quat();
                 b.up = up;
                 b.wind = wind;
+                b.fade = fade;
             }
         }
     }
@@ -3933,6 +4243,7 @@ fn tiled_trees(
         (&tiled.tiles, &mut tiled.far.keys()),
         far_fold(&tiled.far_fold),
         season_word(cache, season),
+        now,
     );
     if tiled.frames.is_multiple_of(240) {
         tracing::info!(

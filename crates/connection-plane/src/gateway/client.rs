@@ -142,6 +142,7 @@ pub(crate) fn on_client_control(
                     sky_parts_sent: 0,
                     artifact_held: std::collections::BTreeMap::new(),
                     lakes_sent: std::collections::BTreeMap::new(),
+                    plants_sent: std::collections::BTreeMap::new(),
                     artifact_parts_sent: std::collections::BTreeMap::new(),
                     artifact_tiles_sent: std::collections::BTreeMap::new(),
                     artifact_tile_parts: std::collections::BTreeMap::new(),

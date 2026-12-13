@@ -195,6 +195,15 @@ pub struct ChunkGeometry {
     /// made ([`ChunkLane::upgradable`]). Never a reason for the login's loading screen to wait, nor an incomplete piece. Empty
     /// for a piece that read every plane it needed.
     pub canopy_wait: Vec<vd_terrain::fine::l1::TileKey>,
+    /// ★ THE GROUND ITS OWN FIELD STOOD ON (the rungs' blending in time, 2026-12-12): the rough view (a fine tile it reads had
+    /// not landed) or the coarse one (a 16 m tile had not), `None` on the whole ground. Its rebuild on a finer ground rises from
+    /// the surface that view gives it ([`ChunkJob::before`], [`ChunkGeometry::previous_m`]).
+    pub own_ground: Option<OldGround>,
+    /// ★ THE OLD BUILD'S OFFSET AT EACH VERTEX (the rungs' blending in time, 2026-12-12; the owner: "Let's try"): for a rebuild of
+    /// a key drawn on a coarser ground ([`ChunkJob::before`]), where each vertex's radial meets the surface that old build drew,
+    /// as metres along the radial from the vertex ([`old_offsets`]) — the rebuild rises from there over the ramp
+    /// (`crate::arrival::rebuilt_own`). Empty for every other build.
+    pub previous_m: Vec<f32>,
     /// THE BOX that holds every vertex, its morph target and its sunk position — wherever the
     /// vertex stage can put a vertex, so the engine culls by it. Built by the worker (refutation
     /// P-8: on the main thread it cost two square roots a vertex in the harvest loop). Zero for an
@@ -362,8 +371,18 @@ impl ChunkGeometry {
         [t[0] - s.x as f32, t[1] - s.y as f32, t[2] - s.z as f32]
     }
 
-    /// The box over every vertex, its morph target, its sunk position and its ramp's deepest
-    /// start, as the worker builds it into `bounds`. Zero for an empty geometry.
+    /// ★ THE VERTEX ON ITS OLD BUILD'S SURFACE (the rungs' blending in time, 2026-12-12; [`ChunkGeometry::previous_m`]): its own
+    /// place moved along its radial by the old offset, where a rebuild starts it — its own place where the build carries none.
+    #[must_use]
+    pub fn previous_start(&self, i: usize) -> [f32; 3] {
+        let m = self.previous_m.get(i).copied().unwrap_or(0.0);
+        let v = self.vertices[i];
+        let r = self.radials.get(i).copied().unwrap_or([0.0; 3]);
+        [v[0] + r[0] * m, v[1] + r[1] * m, v[2] + r[2] * m]
+    }
+
+    /// The box over every vertex, its morph target, its sunk position, its ramp's deepest start and a rebuild's start on
+    /// its old build's surface, as the worker builds it into `bounds`. Zero for an empty geometry.
     #[must_use]
     pub fn measure_bounds(&self) -> ([f32; 3], [f32; 3]) {
         let mut lo = [f32::INFINITY; 3];
@@ -384,6 +403,10 @@ impl ChunkGeometry {
             take(self.morph_target(i));
             take([v[0] - s[0], v[1] - s[1], v[2] - s[2]]);
             take(self.ramp_start(i));
+            // ★ A REBUILD'S START on its old build's surface, and sunk there by the band's sink.
+            let old = self.previous_start(i);
+            take(old);
+            take([old[0] - s[0], old[1] - s[1], old[2] - s[2]]);
             i += 1;
         }
         if self.vertices.is_empty() {
@@ -419,6 +442,50 @@ pub const THINNING_PRIORITY: u32 = 3 << 30;
 /// ground never waits behind them — the queue takes every other class first — only behind those already building.
 pub const THINNING_IN_FLIGHT: usize = 16;
 
+/// ★ THE GROUND A KEY'S OLD BUILD STOOD ON (the rungs' blending in time, 2026-12-12; [`ChunkGeometry::own_ground`]): the
+/// rough view (its fine tiles had not landed) or the coarse view (its 16 m tiles had not).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldGround {
+    Rough,
+    Coarse,
+}
+
+impl OldGround {
+    /// The view of `artifact` the old build read: the same cache with the fine level off, or with the 16 m level off.
+    #[must_use]
+    pub fn view_of(self, artifact: &ArtifactCache) -> ArtifactCache {
+        match self {
+            OldGround::Rough => artifact.rough_view(),
+            OldGround::Coarse => artifact.coarse_view(),
+        }
+    }
+
+    /// ★ Whether a rebuild standing on `now` (`None`: the whole ground) stands on a finer ground than this old one: the rough
+    /// ground gives way to the coarse or the whole, the coarse to the whole — the rebuild then rises from the old surface.
+    #[must_use]
+    pub fn finer(self, now: Option<OldGround>) -> bool {
+        now.is_none_or(|now| (now == OldGround::Coarse) & (self == OldGround::Rough))
+    }
+
+    /// The ground a build on `artifact` stands on at `key`: rough where a fine tile its stencils read has not landed,
+    /// coarse where a 16 m tile has not, `None` on the whole ground (or the recipe's own relief).
+    #[must_use]
+    pub fn of(
+        body: &BodyDefinition,
+        artifact: Option<&ArtifactCache>,
+        key: ChunkKey,
+    ) -> Option<OldGround> {
+        let (a, lattice) = artifact.zip(body.macro_lattice())?;
+        if a.is_rough(&lattice, key) {
+            Some(OldGround::Rough)
+        } else if a.is_coarse(&lattice, key) {
+            Some(OldGround::Coarse)
+        } else {
+            None
+        }
+    }
+}
+
 /// A job for the workers: one chunk of one body.
 #[derive(Clone, Debug)]
 pub struct ChunkJob {
@@ -446,6 +513,10 @@ pub struct ChunkJob {
     /// ★ THE SEASON'S STEP on the realm's climate record ([`ChunkLane::season_step`], ruling B157): the waves' wind each
     /// water vertex carries; `None` where none is read.
     pub season: Option<i64>,
+    /// ★ THE GROUND THE KEY'S RESIDENT BUILD STOOD ON (the rungs' blending in time, 2026-12-12): a rebuild of a key drawn on
+    /// a coarser ground than it now stands on carries each vertex's offset to that old surface ([`ChunkGeometry::previous_m`],
+    /// [`job_geometry`]); `None` for a key not resident, or resident on the whole ground.
+    pub before: Option<OldGround>,
 }
 
 impl ChunkJob {
@@ -528,6 +599,157 @@ pub struct BuildCount {
     pub peak_key: Option<ChunkKey>,
 }
 
+/// ★ A JOB'S GEOMETRY on the ground `view` it starts on ([`ParentCache::view_for`]): [`geometry_with_thin`], and for a
+/// rebuild of a key whose resident build stood on a coarser ground than this build's ([`ChunkJob::before`]) each vertex's
+/// offset to that old build's surface ([`old_offsets`]) — the rebuild rises from it (the rungs' blending in time,
+/// 2026-12-12). Every worker runs a job through it.
+#[must_use]
+pub fn job_geometry(job: &ChunkJob, view: Option<&ArtifactCache>) -> Option<ChunkGeometry> {
+    let mut geometry = geometry_with_thin(
+        &job.body,
+        view,
+        job.realm,
+        job.key,
+        &job.parents,
+        job.thin,
+        job.words(),
+    )?;
+    let finer = job.before.filter(|old| old.finer(geometry.own_ground));
+    let offsets = finer.zip(view).and_then(|(old, view)| {
+        old_offsets(
+            &job.body,
+            view,
+            job.realm,
+            job.key,
+            job.parents.columns(),
+            old,
+            &geometry,
+        )
+    });
+    // (A run's reading, `VD_DEBUG_REBUILD=1`: each rebuild that names its old ground, and what its old surface gave.)
+    if job.before.is_some() && std::env::var_os("VD_DEBUG_REBUILD").is_some() {
+        eprintln!(
+            "REBUILD {:?} rung {} before {:?} now {:?} offsets {:?} largest {:.1} m",
+            job.key.face,
+            job.key.rung,
+            job.before,
+            geometry.own_ground,
+            offsets.as_ref().map(Vec::len),
+            offsets
+                .as_ref()
+                .map_or(0.0, |o| o.iter().fold(0.0f32, |m, x| m.max(x.abs())))
+        );
+    }
+    if let Some(offsets) = offsets {
+        geometry.previous_m = offsets;
+        geometry.bounds = geometry.measure_bounds();
+    }
+    Some(geometry)
+}
+
+/// ★ THE OLD BUILD'S OFFSETS of a rebuild's vertices (the rungs' blending in time, 2026-12-12): the key's surface made again on
+/// the ground its old build stood on (`old`'s view of `artifact`) as a finer piece's morph reads a parent's
+/// ([`ParentMesh::build_in`]: every crossed edge of its box, its sealed hollows rock, on its top), and each vertex's radial met
+/// with it in the vertex's own lattice cell, then in the eight around it where that cell holds no crossing — the crossing
+/// nearest the vertex's own radius, less that radius, in metres. Nought where no old triangle stands on the radial there
+/// (the vertex enters at its own place). `None` where the old ground's box cannot be built (its field not whole).
+#[must_use]
+pub fn old_offsets(
+    body: &BodyDefinition,
+    artifact: &ArtifactCache,
+    realm: RealmId,
+    key: ChunkKey,
+    columns: &ColumnCache,
+    old: OldGround,
+    geometry: &ChunkGeometry,
+) -> Option<Vec<f32>> {
+    let crossings = old_crossings(body, artifact, realm, key, columns, old, geometry)?;
+    Some(
+        filled_from_neighbours(&crossings, &geometry.triangles)
+            .iter()
+            .map(|c| c.unwrap_or(0.0) as f32)
+            .collect(),
+    )
+}
+
+/// ★ A VERTEX WITHOUT A CROSSING TAKES ITS NEIGHBOURS' (2026-12-12): the mean offset of the vertices it shares a triangle with
+/// that have one — a skirt (never cast: its old place is its old skirt's) moves with the edge it hangs from. Still `None` where
+/// no neighbour has one.
+fn filled_from_neighbours(crossings: &[Option<f64>], triangles: &[[u32; 3]]) -> Vec<Option<f64>> {
+    let mut sum = vec![(0.0, 0u32); crossings.len()];
+    for t in triangles {
+        for (a, b) in [
+            (t[0], t[1]),
+            (t[1], t[2]),
+            (t[2], t[0]),
+            (t[1], t[0]),
+            (t[2], t[1]),
+            (t[0], t[2]),
+        ] {
+            let (a, b) = (a as usize, b as usize);
+            if let (None, Some(h)) = (crossings[a], crossings[b]) {
+                sum[a].0 += h;
+                sum[a].1 += 1;
+            }
+        }
+    }
+    crossings
+        .iter()
+        .zip(sum)
+        .map(|(c, (s, n))| c.or_else(|| (n > 0).then(|| s / f64::from(n))))
+        .collect()
+}
+
+/// [`old_offsets`]' crossings, each `None` where no old triangle stands on the vertex's radial there.
+fn old_crossings(
+    body: &BodyDefinition,
+    artifact: &ArtifactCache,
+    realm: RealmId,
+    key: ChunkKey,
+    columns: &ColumnCache,
+    old: OldGround,
+    geometry: &ChunkGeometry,
+) -> Option<Vec<Option<f64>>> {
+    let old_view = old.view_of(artifact);
+    let surface = ParentMesh::build_in(body, Some(&old_view), realm, key, columns)?;
+    let q = vd_terrain::VERTEX_QUANTUM;
+    let origin = DVec3::from_array(geometry.origin_m);
+    // (A skirt hangs under its edge: it is never cast, and takes its edge's offset, `filled_from_neighbours`.)
+    let surface_vertices = geometry.skirt_start as usize;
+    let offsets = geometry
+        .vertices
+        .iter()
+        .zip(&geometry.detail_uv)
+        .enumerate()
+        .map(|(i, (v, uv))| {
+            if i >= surface_vertices {
+                return None;
+            }
+            let p = origin + DVec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2]));
+            let len = p.length();
+            let dir = p / len;
+            let (a, b) = (
+                (i32::from(uv[0]) - q).div_euclid(q),
+                (i32::from(uv[1]) - q).div_euclid(q),
+            );
+            let nearest = |cells: &mut dyn Iterator<Item = (i32, i32)>| {
+                cells
+                    .filter_map(|(a, b)| surface.radial_hit_m(a, b, dir, len))
+                    .min_by(|x, y| {
+                        ((x - len).abs(), *x)
+                            .partial_cmp(&((y - len).abs(), *y))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+            };
+            let hit = nearest(&mut std::iter::once((a, b))).or_else(|| {
+                nearest(&mut (-1..=1).flat_map(|da| (-1..=1).map(move |db| (a + da, b + db))))
+            });
+            hit.map(|h| h - len)
+        })
+        .collect();
+    Some(offsets)
+}
+
 /// The inline workers: a job runs on the calling thread at `submit`, and waits in a queue for
 /// `drain`. The Tier-A implementation, and a correct one for a single-threaded host.
 #[derive(Default)]
@@ -544,16 +766,7 @@ impl ChunkWorkers for InlineWorkers {
             .parents
             .view_for(job.realm, &job.body, job.artifact.as_ref(), job.key);
         self.done.extend(
-            geometry_with_thin(
-                &job.body,
-                view.as_deref(),
-                job.realm,
-                job.key,
-                &job.parents,
-                job.thin,
-                job.words(),
-            )
-            .map(|geometry| ChunkReady::of(job.realm, geometry)),
+            job_geometry(&job, view.as_deref()).map(|geometry| ChunkReady::of(job.realm, geometry)),
         );
         self.built += 1;
     }
@@ -2109,6 +2322,7 @@ pub fn geometry_with_thin(
         .zip(body.macro_lattice())
         .is_some_and(|(a, lattice)| a.is_rough(&lattice, key));
     mark_own_ground(&mut geometry, own_ground_coarse(body, artifact, key));
+    geometry.own_ground = OldGround::of(body, artifact, key);
     // (A bench's reading, `VD_DEBUG_PLANTS_NONE`, B373's stair-steps: each piece's build and the words that build it again.)
     if std::env::var_os("VD_DEBUG_PLANTS_NONE").is_some() {
         eprintln!(
@@ -2641,6 +2855,8 @@ fn geometry_on(
         // Its own ground's word is the whole build's (`geometry_with_thin`); the geometry step alone reads no view.
         coarse_ground: false,
         canopy_wait: Vec::new(),
+        own_ground: None,
+        previous_m: Vec::new(),
         sea,
         dry,
         far: false,
@@ -4107,6 +4323,9 @@ pub struct ChunkLane {
     rough: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ THE RESIDENT CHUNKS BUILT ON THE 128 m GROUND UNDER THE 16 m LEVEL (ruling B95).
     coarse: BTreeSet<(RealmId, ChunkKey)>,
+    /// ★ THE GROUND EACH RESIDENT PIECE'S OWN FIELD STOOD ON where it is not the whole ground (the rungs' blending in time,
+    /// 2026-12-12; [`ChunkGeometry::own_ground`]): its rebuild's job carries it ([`ChunkJob::before`]).
+    old_ground: BTreeMap<(RealmId, ChunkKey), OldGround>,
     /// ★ THE CHUNKS BUILT BEFORE THEIR REALM'S COAST MASK LANDED (slice S1): no sea yet; built again once it is here.
     dry: BTreeSet<(RealmId, ChunkKey)>,
     /// ★ The far pieces built before their realm's far lakes landed (ruling B116 part 2).
@@ -4173,6 +4392,7 @@ impl ChunkLane {
             empty_frame: Vec::new(),
             rough: BTreeSet::new(),
             coarse: BTreeSet::new(),
+            old_ground: BTreeMap::new(),
             dry: BTreeSet::new(),
             far: BTreeSet::new(),
             unthinned: BTreeSet::new(),
@@ -4453,6 +4673,7 @@ impl ChunkLane {
         self.parents.forget(realm);
         self.resident.retain(|(r, _)| *r != realm);
         self.empty_resident.retain(|(r, _), _| *r != realm);
+        self.old_ground.retain(|(r, _), _| *r != realm);
         self.asked_at.retain(|(r, _), _| *r != realm);
         let pending: Vec<ChunkKey> = self
             .pending
@@ -4765,6 +4986,11 @@ impl ChunkLane {
             thin: false,
             snow: None,
             season: self.season_step(realm),
+            before: self
+                .old_ground
+                .get(&(realm, key))
+                .copied()
+                .filter(|_| crate::arrival::rebuild_ramp_on()),
         });
     }
 
@@ -4911,6 +5137,11 @@ impl ChunkLane {
             thin,
             snow: self.snow_line(realm),
             season: self.season_step(realm),
+            before: self
+                .old_ground
+                .get(&(realm, key))
+                .copied()
+                .filter(|_| crate::arrival::rebuild_ramp_on()),
         });
     }
 
@@ -5084,6 +5315,12 @@ impl ChunkLane {
             } else {
                 self.coarse.remove(&(ready.realm, ready.geometry.key));
             }
+            match ready.geometry.own_ground {
+                Some(old) => self
+                    .old_ground
+                    .insert((ready.realm, ready.geometry.key), old),
+                None => self.old_ground.remove(&(ready.realm, ready.geometry.key)),
+            };
             if ready.geometry.dry {
                 self.dry.insert((ready.realm, ready.geometry.key));
             } else {
@@ -5137,6 +5374,7 @@ impl ChunkLane {
         self.empty_resident.remove(&(realm, key));
         self.rough.remove(&(realm, key));
         self.coarse.remove(&(realm, key));
+        self.old_ground.remove(&(realm, key));
         self.dry.remove(&(realm, key));
         self.far.remove(&(realm, key));
         self.canopy.remove(&(realm, key));
@@ -7502,6 +7740,7 @@ mod tests {
             thin: false,
             snow: None,
             season: None,
+            before: None,
         };
         assert!(format!("{:?}", job.clone()).contains("ChunkJob"));
         let mut inline = InlineWorkers::default();
@@ -8368,6 +8607,8 @@ mod tests {
             coarse: false,
             coarse_ground: false,
             canopy_wait: Vec::new(),
+            own_ground: None,
+            previous_m: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,
@@ -8630,6 +8871,8 @@ mod tests {
             coarse: false,
             coarse_ground: false,
             canopy_wait: Vec::new(),
+            own_ground: None,
+            previous_m: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,
@@ -8831,6 +9074,8 @@ mod tests {
                 coarse: false,
                 coarse_ground: false,
                 canopy_wait: Vec::new(),
+                own_ground: None,
+                previous_m: Vec::new(),
                 sea: SeaSheet::default(),
                 dry: false,
                 far: false,
@@ -8901,6 +9146,8 @@ mod tests {
             coarse: false,
             coarse_ground: false,
             canopy_wait: Vec::new(),
+            own_ground: None,
+            previous_m: Vec::new(),
             sea: SeaSheet::default(),
             dry: false,
             far: false,
@@ -9104,6 +9351,77 @@ mod tests {
             0
         );
         assert!(LadderView::default().wanted(&moon, eye, None).rung_min > 0);
+    }
+
+    /// ★ A REBUILD'S OLD SURFACE (2026-12-12): on a body whose fine level holds nothing the rough view is the same ground, so a
+    /// piece built on it meets its own surface at every vertex — every crossing found, each within a micrometre of the vertex —
+    /// and a rebuild rises from nowhere. The old ground gives way only to a finer one.
+    #[test]
+    fn a_rebuild_finds_its_old_surface_on_the_same_ground() {
+        use crate::ladder_view::{EYE_HEIGHT_M, LadderView};
+        let (moon, [_, _, whole]) = moon_caches();
+        let up = vd_seed::bend::normalize(MOON_DIR);
+        let on = drawn_surface_m(&moon, Some(&whole), up);
+        let eye = up.map(|c| c * (on + EYE_HEIGHT_M + 400.0));
+        let wanted = LadderView::default().wanted(&moon, eye, Some(&whole));
+        let realm = RealmId::Planet(vd_terrain::home::HOME_MOON_SEED);
+        let parents = ParentCache::default();
+        let (key, g) = wanted
+            .keys
+            .iter()
+            .filter(|k| k.rung == 2)
+            .find_map(|k| {
+                geometry_with(&moon, Some(&whole), realm, *k, &parents)
+                    .filter(|g| g.vertices.len() > 100)
+                    .map(|g| (*k, g))
+            })
+            .expect("a rung-2 piece with ground");
+        let crossings = old_crossings(
+            &moon,
+            &whole,
+            realm,
+            key,
+            parents.columns(),
+            OldGround::Rough,
+            &g,
+        )
+        .expect("the old ground's box");
+        assert_eq!(crossings.len(), g.vertices.len());
+        let surface = g.skirt_start as usize;
+        let worst = crossings[..surface]
+            .iter()
+            .map(|c| c.expect("a crossing at every surface vertex").abs())
+            .fold(0.0, f64::max);
+        assert!(
+            worst < 1e-3,
+            "the farthest crossing stands {worst} m off its vertex"
+        );
+        assert!(crossings[surface..].iter().all(Option::is_none));
+        // (A skirt takes its edge's offset.)
+        let filled = filled_from_neighbours(&crossings, &g.triangles);
+        let worst = filled
+            .iter()
+            .map(|c| c.expect("an offset at every vertex").abs())
+            .fold(0.0, f64::max);
+        assert!(worst < 1e-3, "the farthest offset is {worst} m");
+        assert_eq!(
+            filled_from_neighbours(&[None, Some(2.0), Some(4.0), None], &[[0, 1, 2]]),
+            vec![Some(3.0), Some(2.0), Some(4.0), None]
+        );
+        assert!(OldGround::Rough.finer(None) & OldGround::Rough.finer(Some(OldGround::Coarse)));
+        assert!(OldGround::Coarse.finer(None));
+        assert!(!OldGround::Coarse.finer(Some(OldGround::Coarse)));
+        assert!(!OldGround::Coarse.finer(Some(OldGround::Rough)));
+        assert!(!OldGround::Rough.finer(Some(OldGround::Rough)));
+        // The box takes the start on the old surface: a vertex lifted along its radial stays inside it.
+        let mut lifted = g.clone();
+        lifted.previous_m = vec![5_000.0; lifted.vertices.len()];
+        let (lo, hi) = lifted.measure_bounds();
+        assert!((0..lifted.vertices.len()).all(|i| {
+            let p = lifted.previous_start(i);
+            (0..3).all(|k| (lo[k]..=hi[k]).contains(&p[k]))
+        }));
+        assert_ne!((lo, hi), g.bounds);
     }
 
     #[test]

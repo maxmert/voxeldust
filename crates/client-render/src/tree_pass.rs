@@ -152,6 +152,11 @@ pub(crate) struct TreeBatch {
     pub(crate) reach_m: f32,
     /// ★ Its variant's crowns' own shade (B367, `try_trees::own_shade_table`; `None`: one — the grass, the rocks).
     pub(crate) own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
+    /// ★ THE FADE IN (the rungs' blending in time, 2026-12-12; the owner: "Let's try"; `VD_OBJECT_FADE=1`): its tile's age over the
+    /// arrival ramp since its objects first drew — a pixel of it is kept only where its place's hash is under it
+    /// (`tree_pass.wesl`'s `faded_out`), so a tile's trees, shrubs, grass and rocks come in over half a second; one when settled.
+    /// The same for every batch of its frame.
+    pub(crate) fade: f32,
 }
 
 /// The render world's copy of a batch.
@@ -180,6 +185,7 @@ pub(crate) struct ExtractedTreeBatch {
     gust: [Vec4; 4],
     reach_m: f32,
     own: Option<Arc<[f32; crate::try_trees::OWN_SHADE_WORDS]>>,
+    fade: f32,
 }
 
 impl bevy::render::sync_component::SyncComponent<RenderApp> for TreeBatch {
@@ -216,6 +222,7 @@ impl ExtractComponent<RenderApp> for TreeBatch {
             gust: batch.gust,
             reach_m: batch.reach_m,
             own: batch.own.clone(),
+            fade: batch.fade,
         })
     }
 }
@@ -480,8 +487,10 @@ impl SpecializedMeshPipeline for TreePipeline {
                 (Vec::new(), true, CompareFunction::GreaterEqual)
             }
         };
-        // (An impostor writes its surface's own depth: a fragment in every pass.)
-        let fragment_needed = !targets.is_empty() || key.cutout || key.impostor;
+        // (An impostor writes its surface's own depth: a fragment in every pass. ★ Under the fade in, every pass's fragment
+        // keeps its share of the plant's pixels, the bark's and the rocks' shadows too: `tree_pass.wesl`'s `faded_out`.)
+        let fragment_needed =
+            !targets.is_empty() || key.cutout || key.impostor || crate::try_trees::object_fade_on();
         // (A cascade's or the depth prepass's cutout needs its fragment; the G-buffer always has one.)
         Ok(RenderPipelineDescriptor {
             label: Some(format!("vd_tree_pass_{:?}", key.kind).into()),
@@ -654,7 +663,7 @@ fn instance_bytes(instances: &[TreeInstance]) -> Vec<u8> {
 /// The placement uniform's words: this frame's origin and facing, last frame's, ★ the wind at the crowns' tops in the frame's
 /// axes with its turbulence's intensity (T3), and the sway's clocks ([`sway_clocks`]) this frame and last frame.
 fn placement_words(
-    now: (Vec3, Quat),
+    (now, fade): ((Vec3, Quat), f32),
     last: (Vec3, Quat),
     wind: Vec4,
     clock: (f64, f64),
@@ -673,7 +682,8 @@ fn placement_words(
         o.x,
         o.y,
         o.z,
-        0.0,
+        // ★ (The frame's fade in, `TreeBatch::fade`: the origin's fourth word.)
+        fade,
         f.x,
         f.y,
         f.z,
@@ -769,7 +779,7 @@ fn prepare_tree_batches(
                         buffer,
                         0,
                         &le_bytes(&placement_words(
-                            now,
+                            (now, batch.fade),
                             *last,
                             batch.wind,
                             clock,
@@ -791,7 +801,7 @@ fn prepare_tree_batches(
                         &buffer,
                         0,
                         &le_bytes(&placement_words(
-                            now,
+                            (now, batch.fade),
                             now,
                             batch.wind,
                             clock,

@@ -106,16 +106,47 @@ pub fn covered_stamp(now: u32) -> u32 {
     STAND_IN_FLAG | COVERED_FLAG | (now & CLOCK_MASK)
 }
 
+/// ★ A REBUILT PIECE (the rungs' blending in time, 2026-12-12; the owner on the measured pops: "Let's try"): a key the
+/// picture shows, built again (its final ground after a rough or coarse one, its plants' planes, its sea), lands at its
+/// own place but RISES FROM ITS OLD BUILD'S DRAWN SURFACE over the ramp, as an arrival rises from its stand-in — each
+/// vertex starts its old build's offset along its radial ([`rebuilt_own`]; `crate::chunks::ChunkGeometry::previous_m`) —
+/// and its light and paint fade from the old build's (`ladder_fade.wesl`'s `detail_shade`). The tag's mark is
+/// [`COVERED_FLAG`] WITHOUT [`STAND_IN_FLAG`], a pair no other tag carries (a covered stamp is always a stand-in's), and no
+/// [`RAMP_FLAG`]: it rises from no stand-in.
+pub const REBUILT_FLAG: u32 = COVERED_FLAG;
+
+/// ★ THE REBUILD'S RAMP'S SWITCH (`VD_REBUILD_RAMP=1`; the rungs' blending in time, 2026-12-12): a rebuilt piece rises from
+/// its old build's surface and fades from its old build's light and paint ([`REBUILT_FLAG`]); off, a rebuild enters as today.
+/// A bench switch until the loading records and the owner's look judge it.
+#[must_use]
+pub fn rebuild_ramp_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_REBUILD_RAMP").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ THE TAG A REBUILT PIECE LANDS WITH from clock `now` ([`REBUILT_FLAG`]).
+#[must_use]
+pub fn rebuilt_stamp(now: u32) -> u32 {
+    REBUILT_FLAG | (now & CLOCK_MASK)
+}
+
+/// Whether a tag's piece is a rebuild rising from its old build ([`REBUILT_FLAG`]).
+#[must_use]
+pub fn tag_rebuilt(tag: u32) -> bool {
+    tag & (COVERED_FLAG | STAND_IN_FLAG) == REBUILT_FLAG
+}
+
 /// Whether a tag's chunk is drawn as a stand-in.
 #[must_use]
 pub fn tag_stand_in(tag: u32) -> bool {
     tag & STAND_IN_FLAG != 0
 }
 
-/// Whether a tag's stand-in is covered (its finer ground has all arrived).
+/// Whether a tag's stand-in is covered (its finer ground has all arrived) — a stand-in's flag pair, never a rebuild's
+/// ([`REBUILT_FLAG`]).
 #[must_use]
 pub fn tag_covered(tag: u32) -> bool {
-    tag & COVERED_FLAG != 0
+    tag & (COVERED_FLAG | STAND_IN_FLAG) == COVERED_FLAG | STAND_IN_FLAG
 }
 
 /// The clock of the frame a tag's chunk appeared in.
@@ -193,6 +224,38 @@ pub fn covering_column(
         }
     }
     None
+}
+
+/// ★ THE WORDS' RAMP (the rungs' blending in time, 2026-12-11, `docs/investigation/2026-12-11/rung_blend.md`): a piece's
+/// materials fade in over the arrival ramp from the words drawn at its place before it — its stand-in's, `k` rungs coarser,
+/// or, for a rebuild, its own old build's (`k` nought). The record's mapping word: `k` in four bits, then the piece's footprint
+/// in the older one's, `(ox, oy)` pieces, fourteen bits each; the fragment stage reads the older words at
+/// `(place + CHUNK_EDGE·o) / 2^k` ([`ramp_place`]). `None` past fourteen rungs up (the piece's words enter at once there).
+#[must_use]
+pub fn ramp_mapping(
+    cover: crate::ladder_view::Column,
+    key: vd_terrain::chunk::ChunkKey,
+) -> Option<u32> {
+    let k = cover.rung.checked_sub(key.rung).filter(|k| *k <= 14)?;
+    let ox = key.x - (cover.x << k);
+    let oy = key.y - (cover.y << k);
+    let span = 1_i32 << k;
+    ((cover.face == key.face) & (0..span).contains(&ox) & (0..span).contains(&oy))
+        .then(|| u32::from(k) | ((ox as u32) << 4) | ((oy as u32) << 18))
+}
+
+/// ★ THE OLDER WORDS' PLACE of a piece's `place` (columns from its origin, `ladder_fade.wesl`'s map place) under `mapping`
+/// ([`ramp_mapping`]) — the shader's rule, step for step.
+#[must_use]
+pub fn ramp_place(place: [f64; 2], mapping: u32) -> [f64; 2] {
+    let k = mapping & 15;
+    let o = [f64::from((mapping >> 4) & 0x3fff), f64::from(mapping >> 18)];
+    let edge = vd_terrain::chunk::CHUNK_EDGE as f64;
+    let scale = f64::from(1_u32 << k);
+    [
+        (place[0] + edge * o[0]) / scale,
+        (place[1] + edge * o[1]) / scale,
+    ]
 }
 
 /// One held slice of a covering column, as the hold reads it (B373).
@@ -320,6 +383,79 @@ pub fn ramp_weight(now: u32, tag: u32, ramp: u32) -> f64 {
     f64::from(1 - ramps) + f64::from(ramps) * ramp_age(now, tag, ramp)
 }
 
+/// ★ THE REBUILD'S WEIGHT `b` (the shaders' `rebuilt`, step for step): a rebuilt piece's age over the ramp
+/// ([`REBUILT_FLAG`]), one for every other tag.
+#[must_use]
+pub fn rebuild_weight(now: u32, tag: u32, ramp: u32) -> f64 {
+    let rebuilt = u8::from(tag_rebuilt(tag));
+    f64::from(1 - rebuilt) + f64::from(rebuilt) * ramp_age(now, tag, ramp)
+}
+
+/// ★ THE OWN PLACE A REBUILT PIECE'S VERTEX STANDS AT under the rebuild's weight `b` ([`rebuild_weight`]; the vertex stage's,
+/// before the band's morph and sink, step for step): its own place moved along its radial by its old build's offset
+/// `previous_m` times `1 − b` — the old build's surface on the radial at `b = 0`, its own at `b = 1`. Every other piece
+/// carries a nought offset and stands at its own place.
+#[must_use]
+pub fn rebuilt_own(own: DVec3, radial: DVec3, previous_m: f64, b: f64) -> DVec3 {
+    own + radial * previous_m * (1.0 - b)
+}
+
+/// ★ THE OLD BUILD'S OFFSET AS A VERTEX CARRIES IT (the quarter word's two spare bytes, `ATTRIBUTE_QUARTER`'s third and
+/// fourth): the IEEE half float of the offset in metres, its low byte first — 0.1 m at 300 m, the largest half (65 504 m)
+/// past it. The shader reads it back with `unpack2x16float` ([`previous_of_bytes`]).
+#[must_use]
+pub fn previous_bytes(previous_m: f32) -> [u8; 2] {
+    half_bits(previous_m).to_le_bytes()
+}
+
+/// The offset the shader reads from the quarter word's two spare bytes ([`previous_bytes`]), in metres.
+#[must_use]
+pub fn previous_of_bytes(bytes: [u8; 2]) -> f32 {
+    half_value(u16::from_le_bytes(bytes))
+}
+
+/// IEEE binary16's bits of `x`, rounded to the nearest (ties to even): a magnitude past the largest half reads the largest
+/// half (the format's own bound, never a law's), not-a-number reads nought.
+fn half_bits(x: f32) -> u16 {
+    if x.is_nan() {
+        return 0;
+    }
+    let bits = x.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xff) as i32 - 127;
+    if exp < -25 {
+        return sign;
+    }
+    // The 24-bit significand, shifted right by 13 into a normal half's 11 bits, or by more into a subnormal's.
+    let significand = (bits & 0x7f_ffff) | 0x80_0000;
+    let shift = 13 + (-14 - exp).max(0) as u32;
+    let kept = significand >> shift;
+    let rest = significand & ((1 << shift) - 1);
+    let half = 1 << (shift - 1);
+    let rounded = kept + u32::from((rest > half) | ((rest == half) & (kept & 1 == 1)));
+    // A normal half: its exponent field plus the significand less its leading bit (a carry steps the exponent); a
+    // subnormal's significand is its bits (one that rounds up to 0x400 is the least normal).
+    let magnitude = if exp >= -14 {
+        ((exp + 15) as u32) * 0x400 + rounded - 0x400
+    } else {
+        rounded
+    };
+    sign | magnitude.min(0x7bff) as u16
+}
+
+/// The value of IEEE binary16's bits `h`, as the shader's `unpack2x16float` reads them (finite halves only).
+fn half_value(h: u16) -> f32 {
+    let sign = if h & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let exp = i32::from((h >> 10) & 0x1f);
+    let mantissa = f32::from(h & 0x3ff);
+    let magnitude = if exp == 0 {
+        mantissa * (2.0f32).powi(-24)
+    } else {
+        (1024.0 + mantissa) * (2.0f32).powi(exp - 25)
+    };
+    sign * magnitude
+}
+
 /// ★ THE SINK'S WEIGHT (the shaders' `sink_weight`, step for step): one for a chunk of its own ring
 /// (its band sinks it as before), nought for a stand-in at its own height, and for a covered
 /// stand-in its age over the ramp — so it sinks under its finer ground over half a second.
@@ -422,6 +558,48 @@ mod tests {
     fn row(rung: u8) -> [f32; 4] {
         let (fade_in, fade_out) = fade_bands(rung, RUNGS);
         band_row((fade_in, fade_out), fade_in[1])
+    }
+
+    /// ★ THE WORDS' RAMP MAPPING: a rebuild reads its own footprint; a piece two rungs under its cover reads the quarter of a
+    /// quarter its offset names, at a quarter of its columns; a key outside the cover's footprint, on another face, finer
+    /// than itself or past fourteen rungs has none.
+    #[test]
+    fn the_words_ramp_maps_a_piece_into_the_older_words() {
+        use crate::ladder_view::Column;
+        use vd_seed::bend::Face;
+        use vd_terrain::chunk::{CHUNK_EDGE, ChunkKey};
+        let key = ChunkKey {
+            face: Face::from_index(2).expect("a face"),
+            rung: 3,
+            x: 13,
+            y: 6,
+            z: 0,
+        };
+        let col = |rung: u8, x: i32, y: i32| Column {
+            face: key.face,
+            rung,
+            x,
+            y,
+        };
+        assert_eq!(ramp_mapping(col(3, 13, 6), key), Some(0));
+        assert_eq!(ramp_place([10.5, 7.0], 0), [10.5, 7.0]);
+        // Two rungs up: x 13 = 3·4 + 1, y 6 = 1·4 + 2.
+        let m = ramp_mapping(col(5, 3, 1), key).expect("inside");
+        assert_eq!(m, 2 | (1 << 4) | (2 << 18));
+        let edge = CHUNK_EDGE as f64;
+        assert_eq!(ramp_place([0.0, 0.0], m), [edge / 4.0, edge / 2.0]);
+        assert_eq!(ramp_place([edge, edge], m), [edge / 2.0, 3.0 * edge / 4.0]);
+        assert_eq!(ramp_mapping(col(5, 2, 1), key), None);
+        assert_eq!(ramp_mapping(col(5, 3, 0), key), None);
+        assert_eq!(ramp_mapping(col(2, 26, 12), key), None);
+        let other = Column {
+            face: Face::from_index(1).expect("a face"),
+            ..col(5, 3, 1)
+        };
+        assert_eq!(ramp_mapping(other, key), None);
+        assert_eq!(ramp_mapping(col(18, 0, 0), key), None);
+        let far = ChunkKey { x: 0, y: 0, ..key };
+        assert_eq!(ramp_mapping(col(17, 0, 0), far), Some(14));
     }
 
     /// THE CLOCK: ticks of 1/1024 s, never nought, 24 bits wrapping; the ramp is 512 ticks.
@@ -848,5 +1026,93 @@ mod tests {
             assert!(!appeared_at(tag, 7_017));
         }
         assert!(!appeared_at(0, clock_ticks(0.0)));
+    }
+
+    /// ★ A REBUILT PIECE'S TAG (2026-12-12): its mark is a pair no other tag carries — never a stand-in, never covered, never a
+    /// ramp from a stand-in — so a stand-in's and an arrival's words read as before; its weight runs from nought at its landing
+    /// to one over the ramp, one for every other tag; its sink is its own ring's.
+    #[test]
+    fn a_rebuilt_piece_is_marked_apart_and_weighs_its_age() {
+        let ramp = ramp_ticks();
+        let rebuilt = rebuilt_stamp(7_000);
+        assert_eq!(tag_clock(rebuilt), 7_000);
+        assert!(tag_rebuilt(rebuilt));
+        assert!(!(tag_covered(rebuilt) | tag_stand_in(rebuilt) | tag_ramps(rebuilt)));
+        assert_eq!(sink_weight(7_000, rebuilt, ramp), 1.0);
+        assert_eq!(ramp_weight(7_000, rebuilt, ramp), 1.0);
+        assert_eq!(start_sink_share(rebuilt), 1.0);
+        assert_eq!(rebuild_weight(7_000, rebuilt, ramp), 0.0);
+        assert_eq!(rebuild_weight(7_000 + ramp / 2, rebuilt, ramp), 0.5);
+        assert_eq!(rebuild_weight(7_000 + 3 * ramp, rebuilt, ramp), 1.0);
+        // A covered stand-in is covered, never rebuilt; every landing stamp is neither.
+        let covered = covered_stamp(7_000);
+        assert!(tag_covered(covered) & !tag_rebuilt(covered));
+        assert_eq!(rebuild_weight(7_000, covered, ramp), 1.0);
+        for drawn in [false, true] {
+            for own in [false, true] {
+                for stand_in in [false, true] {
+                    let tag = landing_stamp(drawn, (9, RUNGS), 7_000, own, stand_in);
+                    assert!(!tag_rebuilt(tag) & !tag_covered(tag));
+                    assert_eq!(rebuild_weight(7_000, tag, ramp), 1.0);
+                }
+            }
+        }
+        // Its open quarters leave the mark alone.
+        let quartered = with_quarters(rebuilt, 0b0101);
+        assert!(tag_rebuilt(quartered) & quarter_open(quartered, 2));
+        // A covered cover slice is sinking away; a rebuilt one stands complete.
+        let slice = |tag: u32| CoverSlice {
+            draws: true,
+            incomplete: false,
+            held: false,
+            tag,
+        };
+        assert!(!cover_complete(&[slice(covered)]));
+        assert!(cover_complete(&[slice(rebuilt)]));
+    }
+
+    /// ★ A REBUILT VERTEX STANDS ON ITS OLD BUILD'S SURFACE AT FIRST: its own place moved by the old offset along its radial,
+    /// the straight line to its own place over the ramp; a nought offset stands at its own place throughout.
+    #[test]
+    fn a_rebuilt_vertex_rises_from_its_old_surface() {
+        let own = DVec3::new(10.0, 6_400_000.0, -3.0);
+        let radial = own.normalize();
+        let start = rebuilt_own(own, radial, -42.5, 0.0);
+        assert!((start - (own - radial * 42.5)).length() < 1e-9);
+        let mid = rebuilt_own(own, radial, -42.5, 0.5);
+        assert!((mid - (start + own) * 0.5).length() < 1e-6);
+        assert_eq!(rebuilt_own(own, radial, -42.5, 1.0), own);
+        assert_eq!(rebuilt_own(own, radial, 0.0, 0.0), own);
+    }
+
+    /// ★ THE OLD OFFSET'S HALF FLOAT: IEEE binary16's known bits, the nearest half (ties to even) within half its step, the
+    /// largest half past it, nought for nought and not-a-number; the shader's read gives the half back.
+    #[test]
+    fn the_old_offset_rides_two_bytes_as_a_half() {
+        let bits = |x: f32| u16::from_le_bytes(previous_bytes(x));
+        assert_eq!(bits(1.0), 0x3c00);
+        assert_eq!(bits(-2.0), 0xc000);
+        assert_eq!(bits(0.5), 0x3800);
+        assert_eq!(bits(65_504.0), 0x7bff);
+        assert_eq!(bits(1.0e6), 0x7bff);
+        assert_eq!(bits(-1.0e6), 0xfbff);
+        assert_eq!(bits(0.0), 0);
+        assert_eq!(bits(f32::NAN), 0);
+        assert_eq!(bits((2.0f32).powi(-14)), 0x0400);
+        assert_eq!(bits((2.0f32).powi(-24)), 0x0001);
+        assert_eq!(bits((2.0f32).powi(-25)), 0x0000);
+        // 1 + 2^-11 lies halfway between 1 and 1 + 2^-10: ties to the even one; a touch more rounds up.
+        assert_eq!(bits(1.0 + (2.0f32).powi(-11)), 0x3c00);
+        assert_eq!(bits(1.0 + 3.0 * (2.0f32).powi(-11)), 0x3c02);
+        assert_eq!(bits(2047.5), 0x6800);
+        for x in [
+            0.013_f32, -0.75, 3.3, -42.5, 131.17, -300.4, 1_234.5, -9_876.0, 40_000.0,
+        ] {
+            let back = previous_of_bytes(previous_bytes(x));
+            let step = (2.0f32).powi((x.abs().log2().floor() as i32) - 10);
+            assert!((back - x).abs() <= 0.5 * step, "{x} → {back} (step {step})");
+            assert_eq!(previous_bytes(back), previous_bytes(x));
+        }
+        assert_eq!(previous_of_bytes([0, 0]), 0.0);
     }
 }

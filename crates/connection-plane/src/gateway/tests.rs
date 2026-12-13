@@ -4060,6 +4060,7 @@ fn freshest_session_confirmed_maxes_over_active_and_selffenced() {
             sky_parts_sent: 0,
             artifact_held: std::collections::BTreeMap::new(),
             lakes_sent: std::collections::BTreeMap::new(),
+            plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
@@ -4156,6 +4157,7 @@ fn one_active_session() -> (GatewaySessions, SessionId, OutboundBox) {
             sky_parts_sent: 0,
             artifact_held: std::collections::BTreeMap::new(),
             lakes_sent: std::collections::BTreeMap::new(),
+            plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
@@ -4423,6 +4425,7 @@ fn sweep_keeps_a_shared_reverse_index_entry_with_a_surviving_subscriber() {
             sky_parts_sent: 0,
             artifact_held: std::collections::BTreeMap::new(),
             lakes_sent: std::collections::BTreeMap::new(),
+            plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
@@ -5508,6 +5511,7 @@ fn active_session() -> Session {
         sky_parts_sent: 0,
         artifact_held: std::collections::BTreeMap::new(),
         lakes_sent: std::collections::BTreeMap::new(),
+        plants_sent: std::collections::BTreeMap::new(),
         artifact_parts_sent: std::collections::BTreeMap::new(),
         artifact_tiles_sent: std::collections::BTreeMap::new(),
         artifact_tile_parts: std::collections::BTreeMap::new(),
@@ -10915,6 +10919,7 @@ fn g_compose_load_p99_ingest_and_fold_under_one_tick() {
             sky_parts_sent: 0,
             artifact_held: std::collections::BTreeMap::new(),
             lakes_sent: std::collections::BTreeMap::new(),
+            plants_sent: std::collections::BTreeMap::new(),
             artifact_parts_sent: std::collections::BTreeMap::new(),
             artifact_tiles_sent: std::collections::BTreeMap::new(),
             artifact_tile_parts: std::collections::BTreeMap::new(),
@@ -14241,6 +14246,57 @@ fn the_view_of_every_drawn_realm_comes_from_one_formula() {
 /// with a lead of 4 s and a 16 km step states two, 16 and 32 km along its velocity; a faster one at most `views_max`, spread
 /// evenly over the whole line (a bound on the views, never on the speed); a velocity or a step that is not a number, a step
 /// of no length, a lead of none and a point ahead at the realm's centre state nothing there.
+/// ★ THE LANDING VIEW (B393): an eye falling to the ground states a view over the place its straight line meets it, within the
+/// lead's horizon; none rising, passing by, past the horizon, on the ground, or still.
+#[test]
+fn a_falling_eye_states_a_view_over_its_landing() {
+    use super::artifact::landing_view;
+    use vd_wire::session_flow::ArtifactView;
+    let ground = 2_670_000.0;
+    let view = ArtifactView {
+        dir: [0.0, 0.0, 1.0],
+        radial_m: ground + 400_000.0,
+    };
+    let lead = FineLead::STATED;
+    let land = landing_view(view, DVec3::new(0.0, 0.0, -2_000.0), lead, ground).expect("a landing");
+    assert_eq!(land.dir, [0.0, 0.0, 1.0]);
+    assert!((land.radial_m - (ground + lead.landing_view_m)).abs() < 1e-6);
+    // Slanting down: the place ahead along the line, not under the eye.
+    let slant =
+        landing_view(view, DVec3::new(500.0, 0.0, -2_000.0), lead, ground).expect("a landing");
+    assert!(slant.dir[0] > 0.0);
+    assert_eq!(
+        landing_view(view, DVec3::new(0.0, 0.0, 2_000.0), lead, ground),
+        None,
+        "rising"
+    );
+    assert_eq!(
+        landing_view(view, DVec3::new(2_000.0, 0.0, 0.0), lead, ground),
+        None,
+        "passing by"
+    );
+    assert_eq!(
+        landing_view(view, DVec3::new(0.0, 0.0, -100.0), lead, ground),
+        None,
+        "past the horizon"
+    );
+    assert_eq!(landing_view(view, DVec3::ZERO, lead, ground), None, "still");
+    let under = ArtifactView {
+        radial_m: ground - 1.0,
+        ..view
+    };
+    assert_eq!(
+        landing_view(under, DVec3::new(0.0, 0.0, -1.0), lead, ground),
+        None,
+        "under the ground"
+    );
+    assert_eq!(
+        landing_view(view, DVec3::new(0.0, 0.0, -2_000.0), FineLead::NONE, ground),
+        None,
+        "no lead"
+    );
+}
+
 #[test]
 fn the_views_ahead_follow_the_eyes_velocity_over_the_lead() {
     use super::artifact::lead_views;
@@ -14330,11 +14386,11 @@ fn the_eyes_velocity_comes_from_the_avatar_or_the_realms_row() {
         session_motion(&session, home),
         DVec3::new(8_192.0, 0.0, 0.0)
     );
-    let views = session_views(&session, home, FineLead::STATED, Some(16_384.0));
+    let views = session_views(&session, home, FineLead::STATED, (Some(16_384.0), None));
     assert_eq!(views.len(), 3, "the own view and two ahead: {views:?}");
     assert_eq!((views[0].dir, views[0].radial_m), ([0.0, 0.0, 1.0], 6.4e6));
     assert_eq!(
-        session_views(&session, home, FineLead::STATED, None).len(),
+        session_views(&session, home, FineLead::STATED, (None, None)).len(),
         1,
         "no step, no view ahead"
     );
@@ -14342,7 +14398,7 @@ fn the_eyes_velocity_comes_from_the_avatar_or_the_realms_row() {
     session.eye.at = Some((far, [0.0, 0.0, 6.4e6]));
     assert_eq!(session_motion(&session, home), DVec3::ZERO);
     assert_eq!(
-        session_views(&session, home, FineLead::STATED, Some(16_384.0)),
+        session_views(&session, home, FineLead::STATED, (Some(16_384.0), None)),
         Vec::new()
     );
     assert_eq!(session_motion(&session, RealmId::Planet(9)), DVec3::ZERO);

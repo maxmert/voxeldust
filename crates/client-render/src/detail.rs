@@ -189,6 +189,8 @@ pub(crate) struct DetailAtlas {
     macros: [Option<u32>; KINDS],
     variants: [Option<u32>; KINDS],
     pub(crate) pending_words: Vec<(u32, Vec<u32>)>,
+    /// ★ THE WORDS' RAMPS waiting for their upload ([`DetailAtlas::words_ramp`]): each slot's record.
+    pub(crate) pending_ramps: Vec<(u32, [u32; 4])>,
     lattice: Option<Buffer>,
 }
 
@@ -244,6 +246,7 @@ impl DetailAtlas {
             macros: [None; KINDS],
             variants: [None; KINDS],
             pending_words: Vec::new(),
+            pending_ramps: Vec::new(),
             lattice: None,
         }
     }
@@ -370,12 +373,28 @@ impl DetailAtlas {
             + u64::from(slot) * layers * 3)
     }
 
-    /// ★ THE LATTICE BUFFER every ground material binds, made once with the first material (its header written then).
+    /// ★ The byte offset of a slot's WORDS' RAMP record ([`DetailAtlas::words_ramp`]): past every slot's block, one `vec4` a
+    /// slot (`ladder_fade.wesl`'s `words_ramp_record`, which counts the slots from the own array's pages).
+    fn ramp_offset(&self, slot: u32) -> u64 {
+        self.block_offset(self.capacity) + 16 * u64::from(slot)
+    }
+
+    /// ★ THE WORDS' RAMP of the piece in `slot` (the rungs' blending in time, 2026-12-11; `VD_WORDS_RAMP=1`): `record` is
+    /// the previous words' slot plus one (nought: none, the piece's own words at once), the place's mapping into that slot
+    /// (`vd_client::arrival::ramp_mapping`) and the clock the ramp began — the fragment stage fades the piece's words in
+    /// from the slot's over the arrival ramp. Written with every lease while the switch is on, so a slot never keeps a
+    /// record of the piece that held it before.
+    pub(crate) fn words_ramp(&mut self, slot: u32, record: [u32; 4]) {
+        self.pending_ramps.push((slot, record));
+    }
+
+    /// ★ THE LATTICE BUFFER every ground material binds, made once with the first material (its header written then); the
+    /// words' ramps after its slots' blocks.
     pub(crate) fn lattice_buffer(&mut self, device: &RenderDevice, queue: &RenderQueue) -> Buffer {
         if let Some(buffer) = &self.lattice {
             return buffer.clone();
         }
-        let size = self.block_offset(self.capacity).max(16);
+        let size = self.ramp_offset(self.capacity).max(16);
         let buffer = device.create_buffer(&BufferDescriptor {
             label: Some("vd ground lattice"),
             size,
@@ -419,8 +438,10 @@ impl DetailAtlas {
                         .push((slot, slot_words(origin_m, &self.periods)));
                 }
                 Some(DetailLease {
-                    slot,
-                    free: Arc::clone(&self.free),
+                    hold: Arc::new(SlotHold {
+                        slot,
+                        free: Arc::clone(&self.free),
+                    }),
                 })
             }
             None => {
@@ -441,9 +462,59 @@ fn lock(free: &Mutex<Vec<u32>>) -> std::sync::MutexGuard<'_, Vec<u32>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// ★ A PIECE'S SLOT, held by its entity: dropped with the entity, it frees the slot.
-#[derive(Component)]
+/// ★ THE WORDS' RAMP'S SWITCH (the rungs' blending in time, 2026-12-11, `docs/investigation/2026-12-11/rung_blend.md`):
+/// `VD_WORDS_RAMP=1` fades each landing piece's materials in from the words drawn at its place before it, over the arrival
+/// ramp (the shader's `WORDS_RAMP` define); off, the shader is today's. A bench switch until the loading records judge it.
+pub(crate) fn words_ramp_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_WORDS_RAMP").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ THE WORDS' RAMP IN THE SHADER (the `WORDS_RAMP` define and every lease's record): on for the arrivals' words
+/// ([`words_ramp_on`]) and for a rebuilt piece's fade from its old build's paint (`VD_REBUILD_RAMP=1`,
+/// `vd_client::arrival::rebuild_ramp_on`; 2026-12-12).
+pub(crate) fn words_shader_on() -> bool {
+    words_ramp_on() | vd_client::arrival::rebuild_ramp_on() | piece_state_debug()
+}
+
+/// ★ THE PIECES' STATE TINT, a run's reading (`VD_DEBUG_PIECE_STATE=1`; B383, the loading's plain paint and steps): each piece's
+/// record carries the ground its map's fine level stood on, whether it is incomplete, whether its words wait for canopy planes,
+/// and the shader tints it by them (`ladder_fade.wesl`'s `piece_tint`); a piece with no map draws cyan. Never a picture's path.
+pub(crate) fn piece_state_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("VD_DEBUG_PIECE_STATE").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// ★ A PIECE'S STATE IN ITS RECORD'S FOURTH WORD (`piece_state_debug`), past the words' own flags: the mark (bit 15), the
+/// map's fine ground (bits 8–9: whole, coarse, rough, own), incomplete (bit 12), its words waiting for canopy planes (bit 13).
+pub(crate) fn piece_state_bits(map: &vd_client::detail::DetailMap, incomplete: bool) -> u32 {
+    let ground = match map.fine_ground {
+        vd_client::detail::FineGround::Whole => 0,
+        vd_client::detail::FineGround::Coarse => 1,
+        vd_client::detail::FineGround::Rough => 2,
+        vd_client::detail::FineGround::Own => 3,
+    };
+    0x8000
+        | (ground << 8)
+        | (u32::from(incomplete) << 12)
+        | (u32::from(!map.material.canopy_wait.is_empty()) << 13)
+}
+
+/// ★ THE RECORD'S FOURTH WORD FOR AN OLD BUILD PAINTED PLAIN (2026-12-12): a rebuilt piece whose old build drew no detail map
+/// (its vertices' law paint) fades from that plain look (`ladder_fade.wesl`'s `plain_shade`).
+pub(crate) const WORDS_PLAIN: u32 = 1;
+
+/// ★ A PIECE'S SLOT, held by its entity: dropped with the entity, it frees the slot. ★ SHARED (the rungs' blending in time,
+/// 2026-12-11): a piece fading in from the words drawn before it holds that slot too until its ramp ends
+/// ([`DetailAtlas::words_ramp`]), so the atlas never writes another map into a slot a ramp still reads; the slot is freed when
+/// the last holder lets go.
+#[derive(Component, Clone)]
 pub(crate) struct DetailLease {
+    hold: Arc<SlotHold>,
+}
+
+/// The slot itself, freed when its last [`DetailLease`] is dropped.
+struct SlotHold {
     slot: u32,
     free: Arc<Mutex<Vec<u32>>>,
 }
@@ -451,11 +522,11 @@ pub(crate) struct DetailLease {
 impl DetailLease {
     /// The slot leased.
     pub(crate) fn slot(&self) -> u32 {
-        self.slot
+        self.hold.slot
     }
 }
 
-impl Drop for DetailLease {
+impl Drop for SlotHold {
     fn drop(&mut self) {
         lock(&self.free).push(self.slot);
     }
@@ -563,6 +634,12 @@ pub(crate) fn extract_detail_uploads(
                 .pending_words
                 .iter()
                 .map(|(slot, words)| (detail.block_offset(*slot), words_bytes(words))),
+        );
+        uploads.words.extend(
+            detail
+                .pending_ramps
+                .iter()
+                .map(|(slot, record)| (detail.ramp_offset(*slot), words_bytes(record))),
         );
     }
 }
@@ -752,6 +829,13 @@ mod tests {
             // ★ A slot's block where `block_offset` writes it (the header's every vec4 a layer, then three planes a layer).
             "    return (2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + (slot * layers + layer) * 3u + plane;"
                 .to_owned(),
+            // ★ A slot's words' ramp where `ramp_offset` writes it (past every slot's block; the slots the own array's pages).
+            "    return ground_lattice[(2u + CURVE_VEC4S + RELIEF_VEC4S + CDF_VEC4S) * layers + slots * layers * 3u + slot];"
+                .to_owned(),
+            format!(
+                "const CHUNK_EDGE_CELLS: f32 = {}.0;",
+                vd_terrain::chunk::CHUNK_EDGE
+            ),
             format!("const RELIEF_SLOTS: u32 = {}u;", crate::relief::SLOTS),
             format!(
                 "const RELIEF_MAX_NODES: u32 = {}u;",
@@ -803,6 +887,37 @@ mod tests {
         }
         assert_eq!(vd_client::detail::FINE_FIRST, -2);
         assert_eq!(vd_client::detail::OWN_FIRST, -1);
+    }
+
+    /// ★ THE WORDS' RAMP (the rungs' blending in time): a shared lease keeps its slot until its last holder lets go (a piece
+    /// fading in holds its older words' slot past that piece's own release), and a slot's ramp record lies past every slot's
+    /// block, one `vec4` a slot.
+    #[test]
+    fn a_shared_lease_holds_its_slot_and_a_ramp_lies_past_the_blocks() {
+        let mut atlas = DetailAtlas::new(1);
+        let map = Arc::new(DetailMap {
+            fine: vec![[0; 4]; FINE_TEXELS * FINE_TEXELS],
+            own: vec![[0; 4]; OWN_TEXELS * OWN_TEXELS],
+            fine_ground: vd_client::detail::FineGround::Whole,
+            material: vd_client::substance::MaterialMap::today(),
+            structure: None,
+        });
+        let first = atlas.lease(&map, [0.0; 3]).expect("a free slot");
+        let held = first.clone();
+        drop(first);
+        assert_eq!(atlas.held(), 1, "the fade still holds the slot");
+        assert_ne!(
+            atlas.lease(&map, [0.0; 3]).map(|l| l.slot()),
+            Some(held.slot())
+        );
+        drop(held);
+        assert_eq!(atlas.held(), 0);
+        atlas.words_ramp(3, [1, 2, 3, 0]);
+        assert_eq!(atlas.pending_ramps, vec![(3, [1, 2, 3, 0])]);
+        assert_eq!(
+            atlas.ramp_offset(3),
+            atlas.block_offset(atlas.capacity) + 48
+        );
     }
 
     #[test]

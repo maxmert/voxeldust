@@ -187,3 +187,8 @@ required-features = ["render"]
 [[example]]
 name = "integer_bench"
 required-features = ["render"]
+
+# ★ THE PLANTS' P0 BENCH (rulings B385–B389): today's placement over whole 16 m tiles, timed and coded.
+[[example]]
+name = "plants_p0"
+required-features = ["render"]

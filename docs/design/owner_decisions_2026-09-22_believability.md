@@ -6842,3 +6842,148 @@ one tile 2.3–2.5× on its own threads, the 16 m solve unchanged after the tree
 **"Commit and push"** — B381's byte-keeping cuts committed and pushed. On the next lever the owner asked: *"What would result in the
 best possible quality, while being performant? I don't want to compromise on quality"* — answered in the session (no lever that lowers
 the quality; the levers that keep every finished byte first).
+
+## B382 — THE RUNGS' BLENDING IN TIME: THE TWO CURES THE MEASUREMENT FOUND (2026-12-12)
+
+**Context**: the owner after B381: *"Please continue with the terrain plan, don't compromise quality, make sure that we have seamless
+experience. Maybe we should include rungs blending, so the change even more seamless?"* The materials' blending in time was built behind
+`VD_WORDS_RAMP=1` and measured at two still stops after the glacier valley's descent (`docs/investigation/2026-12-11/rung_blend.md` §6;
+the report "Rung Blending Results"): no strongest jump was a material switch. The seen pops at the 2 km stop were (1) a piece drawn on
+the coarser ground in plain paint rebuilt on its final ground in one frame — a rebuild enters whole, its shape and paint at once — and (2)
+trees along a ridge appearing with their batch. **Ruling** (the owner, on the proposal to keep the words' ramp off and build both cures):
+**"Let's try"** — (1) A REBUILT PIECE RISES FROM ITS OLD BUILD'S DRAWN SURFACE over the arrival ramp, as an arrival rises from its
+stand-in, its light and paint fading from the old build's; (2) THE OBJECTS (trees, shrubs, grass, rocks) FADE IN over the same half
+second when their tile first draws, the ground's canopy term giving way to them; the words' ramp stays behind its switch, off; judged by
+three runs a side at the 2 km stop (the jumps the eye's rule reads over level 30) with the descent's frame cost, before either becomes
+the default.
+
+## B383 — THE LOADING'S PLAIN PAINT AND ITS STEPS; TILES AHEAD (2026-12-12)
+
+**Context**: the films of B382 (desc16on/desc16off: the same descent as desc15 on one build, the cures on and off, each from an EMPTY
+tile cache — a first visit; desc15 had read every tile from the disk cache of earlier runs). The owner: *"Why we didn't have the adaptive
+preloading? Do we have it turned off? During descent in both cases we didn't have any assets or details loaded till first vegetation
+blended. Maybe we should blend it earlier? Also there are areas visually different and not blended into each other which look like
+steps."* Answered: B380's speed-aware loading prunes the passed pieces and asks the path first; asking ahead is off (measured worse);
+until a place's own tile lands its pieces stand on the coarser ground drawn in PLAIN law colours (no texture map, no vegetation term),
+and a textured piece beside a plain one meets it at the piece's straight edge with another surface — steps (against B227 and B233).
+**Ruling** (the owner): **"Agreed, but make all generic, so the cure works on every planet, not only on home"** — (1) NO PLAIN PAINT:
+a piece without its own level's tile paints from the coarser words it holds — the same look, only coarser (B227); (2) THE TILES FETCHED
+AHEAD along the eye's path (tiles, never extra pieces to build); (3) judged by two films, a first visit (empty cache) and a return
+(warm cache). EVERY PART GENERIC: one rule for every body with ground — planet or moon, wet or dry — from the data every realm ships,
+never a home-planet case.
+
+## B384 — THE LOADING'S STEPS DIAGNOSED: THE STAND-IN MATCHES THE FINISHED LOOK (2026-12-12)
+
+**Context**: B383's first-visit descent filmed with every piece tinted by its state (`VD_DEBUG_PIECE_STATE=1`): the flat, bare
+areas and the square-edged steps were FINISHED pieces (their maps on the whole ground), drawing the vegetation's STAND-IN (B372: the
+canopy term whole where a place's plant tiles are not built yet) — one flat mean of trees and floor, its tone not the finished
+drawing's, so each tile's square edge shows; the plant tiles are built only within ~2.5 km of the eye, nearest first; high up, a bare
+patch inside forest steps like a grid (the far levels' cover read from coarse cells). Of 12 759 pieces the descent built, 956 rough,
+1 941 without a map — none of those in the frames. **Ruling** (the owner): **"Agree with the order. Again, should be generic and work
+for any worlds and planets"** — (1) THE STAND-IN MATCHES THE FINISHED LOOK at every distance (its mean the finished trees' and floor's
+as the game draws them, measured from the game's own drawing as B314 measured the far grass; its detail from the textures), (2) THE FAR
+FOREST'S EDGE FROM THE GROUND'S OWN FIELDS, smoothly (B233), (3) THE PLANT TILES BUILT AHEAD along the eye's path and THE GATEWAY'S TILE
+LEAD BY THE MEASURED DELIVERY TIME (not a fixed 4 s), (4) judged by a first-visit and a return film. EVERY PART GENERIC: the plants'
+own assets and each body's own laws, any world and any body.
+
+## B385 — NO PLANT TILE EVER SEEN LOADING: THE PLACEMENT LAW AS ONE STATELESS, READABLE FUNCTION (2026-12-12)
+
+**Context**: B384's measurements — the vegetation stand-in's tone matches the finished look (1.01× at the 2 km stop) where its far
+tile is held, but the client places every tree of every tile itself (~1 s a 256 m tile on half the cores), so on a first visit the
+pattern arrives tile by tile and the far tiles come last; ordering them first was worse near the ground (reverted). The disk cache holds
+the ground's tiles (B86), never the placed plants. **Ruling** (the owner): *"I need a fully seamless experience, so we don't see any
+tiles loading at all. If we need to use cache - go for it, but it should not be a seam - all generic and reusable"*; then **"Write the
+design. Also think that the placement law will be used by physics later, so this law should be readable and reusable"** — A DESIGN
+(with reviews, before any code) of THE PLANTS' PLACEMENT AS ONE STATELESS FUNCTION of place and the ground's own data: every tree,
+shrub, grass clump and rock answerable anywhere at once, the far pattern drawn from the same function on the GPU and the near meshes on
+the CPU (the very same plants — B301's "the very trees only" kept), the disk cache only an invisible speed-up; the law READABLE AND
+REUSABLE — one library the server's physics can read later (SL10: one generator, both hosts, no drift); the laws' measured outputs
+(density, sizes, kinds, clumping, young trees round their parents) kept and shown against today's forest in renders.
+
+## B386 — THE SHARD COMPUTES THE PLANTS; THE CLIENT DRAWS WHAT IT IS SENT (2026-12-12)
+
+**Context**: the B385 design's revision 2 (`docs/investigation/2026-12-12/stateless_plants_design.md`, two reviews answered) asked
+four questions. **Rulings** (the owner):
+1. Q1 (the run-on, an SL6 ask): *"All should be computed by shard - we also will use those for interaction and collisions"* — THE
+   PLANET'S SHARD COMPUTES the plants' law's fields (the run-on routed over its whole neighbourhood, the canopy planes) AND THE PLANTS
+   THEMSELVES (trees, shrubs, rocks), stored with the solved ground; the same records serve interaction and collisions later. The
+   crossing to the client is approved in principle; each part's size measured and stated before it is built (B342's form).
+2. Q2 (where a plant's existence is decided): *"Optimise for server use if it will be transferred to client"* — the law runs on the
+   shard's CPU, optimised for the server's use; its results cross to the client, which draws them (no client placement, no GPU copy of
+   the law; SL10 untouched).
+3. Q3: **"Yes, take it on"** — B86 item 6 joins this design: the shard solves the eye's predicted path's 16 m tiles (and their plants)
+   ahead of it, on any body, by the measured delivery time.
+4. Q4 (the law's inputs under the float fence, a small world change): **"Discuss first"**.
+
+## B387 — GRASS AND LITTER CROSS AS THE SHARD'S FIELD; THE FENCE'S QUESTION ANSWERED BY THE RULES (2026-12-12)
+
+**Context**: the B385 design's revision 3 (the shard computes the plants, B386). **Rulings** (the owner):
+1. Q5: **"Field + client hash"** — grass and litter (~10⁷–10⁸ clumps a 16 m tile) cross as the shard's field (share, season, kinds per
+   cell); the client draws the clumps from it by today's per-cell hash, as decoration (never collided; trampling, if it comes, is live
+   state as a diff).
+2. Q4 (the float fence): the owner asked *"We agreed on integers only, right? Or I misunderstood?"* — revision 3 had recommended
+   keeping the plants' native floats because the shard stores its results; that was out of line with F7 (the recipe integer-only)
+   and the generator's float fence (`crates/terrain/clippy.toml`), which every law inside `vd_terrain` obeys. Corrected (design §8):
+   the plants' continuous laws under the fence (`Gf`), every decision in integers; the owner's word on that plan owed.
+
+## B388 — THE PLANTS' LAWS UNDER THE GENERATOR'S FENCE, EVERY DECISION IN INTEGERS (2026-12-12)
+
+**Ruling** (the owner, on B387 item 2's corrected plan: **"Agree"**): the plants' continuous laws (Walter's two layers, Cai's green, the
+root zone, the run-on, the stands' allometry, the rocks' size law) move into `vd_terrain` under its float fence (`Gf`; no platform
+transcendental, no `min`/`max`, no `mul_add`); every decision is an integer (the draws and candidates, the thresholds against shares
+quantised once, the clumping's kernel sums, the positions and feet) — the same plants on every machine and core count, read from the
+store or computed again; the forest's last bits move once (trees on decision boundaries), shown in before/after pairs; no per-process
+switch changes stored content.
+
+## B389 — THE ROCKS CROSS AS THE SHARD'S FIELD, COMPUTED BY THE SAME FENCED CODE ON BOTH HOSTS (2026-12-12)
+
+**Ruling** (the owner, the design's revision 4 Q6: **"Field + shared code"**): the rocks (a Poisson count per 1 m cell from a hash,
+sizes by the measured Weibull law) are not sent one by one — the shard's rock field (bare rock, talus, channel stones per cell) crosses,
+and the client and the shard compute the same rocks from it by the same fenced generator code (B388), checked byte for byte (SL10);
+the physics collides with exactly the rocks drawn. The design (`docs/investigation/2026-12-12/stateless_plants_design.md` rev 4) has
+no question left; P0 (the bench) next.
+
+## B390 — THE TREES' FACTS COMPUTED ON BOTH HOSTS; THE SHRUBS' WASTED PASS CURED NOW (2026-12-12)
+
+**Context**: P0's first numbers (the design §7a): a forested 16 m tile holds 4.36 M trees, 17 MB as full records, 83 % of it each tree's
+facts; today's placement spends 69 % of its time in the shrubs' pass over forest cells whose shrub share is nought. The owner asked
+*"What if we will cut the trees later? Would it be better to compute only on the shard?"* — answered: a cut, a stump, a fallen log,
+regrowth or a planted tree is always the shard's live state, sent as a diff by the tree's identity, in either option. **Rulings**:
+1. Q7 **"Computed on both"** — the shard decides which candidates stand (the clumping) and only that crosses (~2.9 MB a forested tile);
+   each standing tree's static facts (kind, height, stem, crown, dead, turn) are computed by the client and the shard from the tree's own
+   candidate draws and the shipped field by the same fenced code (SL10's byte gate); every change is the shard's diff.
+2. **"Yes, now"** — the shrubs' pass is cured in today's client now: skipped exactly where the field's shrub share is nought, the bench
+   proving the same plants before and after; the same cure carries into the shard's law.
+
+## B391 — THE PROPER IMPLEMENTATION: THE PLANTS' DESIGN BUILT WHOLE, THE STEPS BY ONE SOURCE (2026-12-12)
+
+**Context**: the first-visit descent film with the shrubs' cure (desc19on): the trees' tiles 2.8× faster (median 936 → 339 ms) but the
+far view still flat in places and stepped — the owner: *"In the far view part of the green was not loaded"*, then **"And again steps are
+visible. But trees were ok loading. Let's do a proper implementation please"**. **Ruling**: BUILD THE DESIGN
+(`docs/investigation/2026-12-12/stateless_plants_design.md`, B385–B390) PROPERLY, NOT INTERIM CURES — the shard computes the plants'
+fields and the plants per finished 16 m tile under the fence with the exact sums (B388), stores them, sends them by distance ahead of the
+eye (B86 item 6), the client draws; THE STEPS CURED BY ONE SOURCE AT EVERY RUNG — the canopy's fields and the very trees' pattern made
+once by the shard and folded coarser from the finest (B227), never a piece's own mix of whatever sources it holds.
+
+## B392 — STEP 4 NOW: THE CLIENT DRAWS THE TREES FROM THE SHARD'S RECORDS (2026-12-12)
+
+**Context**: steps 1–3 of the plants' design built and proven end to end (154 pieces landed in a live session; a record's memory 7.7
+→ 3.0 GB; the gateway's pieces paced); the shard's records 3–5 min a tile live. **Ruling** (the owner: **"Go"**): step 4 — the client's
+trees, shrubs and their pictures from the tiles' standing lists, each plant's facts by the generator's one code (B390); today's
+placement only where no record has come (the fallback until the lead, step 5).
+
+## B393 — PROCEED TO THE LEAD; OLD FILMS MAY GO (2026-12-12)
+
+**Context**: desc20 (the first-visit descent with the shard's records) looked as desc19 — the record tiles' trees 25 ms against 1.3 s,
+the far squares still there (steps 5–6 owed); the film's last segment cut by the memory watcher (swap ~11 GB, disk 7 GB). **Ruling**
+(the owner: **"Proceed. You can remove old films to clean the space"**): the build continues (the memory's cause, then step 5's lead,
+then step 6's one source); old films and their frames may be deleted for room.
+
+## B394 — THE DESCENT'S TREES FROM THE SHARD ACCEPTED; COMMIT AND PUSH (2026-12-13)
+
+**Context**: desc23 showed the descent's low blocks unchanged by step 6's far-rung cure; desc24 traced them to the trees' supply (the
+standing trees sent only where a view read a tile whole; the shard wanting records only there, in key order, one at a time on two
+threads). Cured: the standing trees cross within 8 km of a view (`vd_terrain::artifact::trees_within_of_head`, one call on both hosts),
+the shard wants its records by distance nearest first, a record 2.2× faster with the same digest (the field read once a point) on four
+threads. desc26 against desc24 at the same heights: every near tree tile from a record; at 600 m trees fill the view where the stand-in
+stood. **Ruling** (the owner: **"Commit all and push. Looks good!"**): THE LOOK GIVEN on desc26; everything committed and pushed.

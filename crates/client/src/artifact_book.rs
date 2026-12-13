@@ -156,6 +156,9 @@ pub struct ArtifactCache {
     /// record after the mask — `None` until the coast lands, or where the shard folded none (a far texel then reads its
     /// nodes, today's paint where none is held).
     far_shares: Option<Arc<vd_terrain::far_shares::FarShares>>,
+    /// ★ THE PLANTS' PIECES (rulings B386–B391): each 16 m tile's pieces of its plants record the realm's shard computed — its
+    /// plane's levels as they come, its standing plants — `None` until the first lands. Shared by pointer.
+    plants: Option<Arc<PlantsBook>>,
     /// Bumped on every accepted change, so a reader tells a changed cache from the one it read.
     pub epoch: u64,
 }
@@ -219,6 +222,12 @@ impl ArtifactCache {
     #[must_use]
     pub fn finer(&self) -> Option<&Arc<FineBook>> {
         self.finer.as_ref()
+    }
+
+    /// ★ The plants' pieces held (B386–B391), `None` before the first lands.
+    #[must_use]
+    pub fn plants(&self) -> Option<&Arc<PlantsBook>> {
+        self.plants.as_ref()
     }
 
     /// ★ THE FINE GROUND OVER A PICKED FIELD (B2; ruling B95): on a body where the fine levels apply, a chunk at rungs
@@ -347,6 +356,7 @@ impl ArtifactCache {
             far: None,
             far_rows: None,
             far_shares: None,
+            plants: None,
             epoch: first_epoch(),
         }
     }
@@ -608,6 +618,10 @@ pub enum ArtifactIngest {
     NotArtifact,
     /// ★ A fine tile's part kept; the tile is not whole yet (B2).
     FinePart,
+    /// ★ A plants piece's part kept (B386–B391); the piece is not whole yet.
+    PlantsPart,
+    /// A plants piece whole and held in its realm's cache.
+    PlantsPiece,
     /// A fine tile made whole and held: the chunks over it may build.
     FineTile,
     /// A whole fine tile parked until its realm's head arrives.
@@ -644,6 +658,9 @@ pub struct ArtifactCounters {
     pub not_artifact: u64,
     /// ★ Fine parts kept, fine tiles held, and fine tiles parked before their head (B2).
     pub fine_parts: u64,
+    /// ★ The plants' parts and the plants' pieces whole (B386–B391).
+    pub plants_parts: u64,
+    pub plants_pieces: u64,
     pub fine_tiles: u64,
     pub fine_parked: u64,
     /// ★ Rock record parts kept, tiles' rows waiting for their record, and records refused past the bound (ruling B263).
@@ -693,8 +710,39 @@ pub struct ArtifactReceiver {
     records: BTreeMap<RecordKey, Vec<Option<Vec<u8>>>>,
     /// The tiles' rows waiting for their record (a realm whose head states `records`).
     waiting: BTreeMap<RecordKey, Vec<Row>>,
+    /// ★ THE PLANTS' PIECES ASSEMBLING (B386–B391): each piece's parts, `None` for a part not here.
+    plants_parts: BTreeMap<PlantsPartsKey, Vec<Option<Vec<u8>>>>,
     pub counters: ArtifactCounters,
 }
+
+/// ★ A 16 m TILE'S PLANTS AS SENT (B386–B391): its plane's levels as they came (each level's squares, row by row; `None` for
+/// a level not here) and its standing trees and shrubs, `None` until their piece comes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TilePlants {
+    pub standing: Option<Arc<StandingLists>>,
+    /// ★ The plane folded whole once its level 0 is here (its means by the one rule), shared by every reader — never folded
+    /// again per job (B392, MEASURED: each tree job and canopy build folding its own copies swapped the machine).
+    pub whole: Option<Arc<vd_terrain::plants::field::Plane>>,
+    /// ★ THE PLANE FROM ITS FINEST LEVEL HELD while level 0 is not here (the plants' design §9a step 6): a far tile's coarser
+    /// levels, the very folds of the shard's finest, read by the far rungs ([`vd_terrain::plants::field::Plane::from_level`]);
+    /// let go when the whole plane lands.
+    pub coarse: Option<Arc<vd_terrain::plants::field::Plane>>,
+    /// The plane's side in 16 m cells and the trees' level's cells to a 16 m cell (the piece's head).
+    pub side: u32,
+    pub ratio: u32,
+}
+
+/// A tile's standing trees and shrubs (B390: their facts computed again by the generator's one code).
+pub type StandingLists = (
+    Vec<vd_terrain::plants::record::Standing>,
+    Vec<vd_terrain::plants::record::Standing>,
+);
+
+/// A realm's plants' pieces, by 16 m tile.
+pub type PlantsBook = BTreeMap<TileKey, TilePlants>;
+
+/// A plants piece's parts are kept by its realm, its tile and its kind.
+type PlantsPartsKey = (RealmId, u8, u32, u32, u8);
 
 /// A tile's rock record is kept by its realm and its `(face, tx, ty)`.
 type RecordKey = (RealmId, u8, u32, u32);
@@ -840,6 +888,16 @@ impl ArtifactReceiver {
                 parts,
                 bytes,
             } => self.accept_fine(realm, level, (face, tx, ty), (part, parts), bytes),
+            BulkMsg::PlantsPart {
+                realm,
+                face,
+                tx,
+                ty,
+                piece,
+                part,
+                parts,
+                bytes,
+            } => self.accept_plants((realm, face, tx, ty, piece), (part, parts), bytes),
             _ => ArtifactIngest::NotArtifact,
         };
         self.count(result);
@@ -878,6 +936,11 @@ impl ArtifactReceiver {
             ArtifactIngest::Shape => c.shape += 1,
             ArtifactIngest::NotArtifact => c.not_artifact += 1,
             ArtifactIngest::FinePart => c.fine_parts += 1,
+            ArtifactIngest::PlantsPart => c.plants_parts += 1,
+            ArtifactIngest::PlantsPiece => {
+                c.plants_parts += 1;
+                c.plants_pieces += 1;
+            }
             ArtifactIngest::FineTile => {
                 c.fine_parts += 1;
                 c.fine_tiles += 1;
@@ -1253,6 +1316,91 @@ impl ArtifactReceiver {
         ArtifactIngest::LakesWhole
     }
 
+    /// ★ A PLANTS PIECE'S PART (B386–B391): joined by its realm, tile and kind; a piece whole is decoded (a plane level, or the
+    /// standing plants) and held in the realm's cache. A part for a realm with no head, out of its count, or a piece that does
+    /// not read is refused.
+    fn accept_plants(
+        &mut self,
+        key: PlantsPartsKey,
+        (part, parts): (u32, u32),
+        bytes: Vec<u8>,
+    ) -> ArtifactIngest {
+        let (realm, face, tx, ty, _) = key;
+        if !self.book.realms.contains_key(&realm) {
+            return ArtifactIngest::NoHead;
+        }
+        if parts == 0 || part >= parts || parts > MAX_PLANTS_PARTS {
+            return ArtifactIngest::Shape;
+        }
+        let slot = self.plants_parts.entry(key).or_default();
+        if slot.len() != parts as usize || part == 0 {
+            *slot = vec![None; parts as usize];
+        }
+        slot[part as usize] = Some(bytes);
+        if !slot.iter().all(Option::is_some) {
+            return ArtifactIngest::PlantsPart;
+        }
+        let whole: Vec<u8> = self
+            .plants_parts
+            .remove(&key)
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        let Some(face) = vd_seed::bend::Face::from_index(face) else {
+            return ArtifactIngest::Shape;
+        };
+        let Some((kind, side, ratio)) = vd_terrain::plants::record::piece_of(&whole) else {
+            return ArtifactIngest::Shape;
+        };
+        let decoded = match kind {
+            vd_terrain::plants::record::Piece::Plane(k) => {
+                vd_terrain::plants::record::plane_level(&whole).map(|(_, q)| (Some((k, q)), None))
+            }
+            vd_terrain::plants::record::Piece::Plants => {
+                vd_terrain::plants::record::plants(&whole).map(|lists| (None, Some(lists)))
+            }
+        };
+        let Some((plane, standing)) = decoded else {
+            return ArtifactIngest::Shape;
+        };
+        let tile = TileKey {
+            face,
+            tx: tx as i32,
+            ty: ty as i32,
+        };
+        let Some(cache) = Arc::make_mut(&mut self.book).realms.get_mut(&realm) else {
+            return ArtifactIngest::NoHead;
+        };
+        let book = Arc::make_mut(cache.plants.get_or_insert_with(Default::default));
+        let held = book.entry(tile).or_default();
+        held.side = side;
+        held.ratio = ratio;
+        if let Some((k, squares)) = plane {
+            let k = usize::from(k);
+            let plane = || {
+                Some(Arc::new(vd_terrain::plants::field::Plane::from_level(
+                    side as usize,
+                    k,
+                    squares,
+                )))
+            };
+            if k == 0 {
+                held.whole = plane();
+                held.coarse = None;
+            } else if held.whole.is_none() && held.coarse.as_ref().is_none_or(|c| k < c.finest()) {
+                // (A finer level than the one held: its folds are the coarser ones, so it replaces them.)
+                held.coarse = plane();
+            }
+        }
+        if let Some(lists) = standing {
+            held.standing = Some(Arc::new(lists));
+        }
+        cache.epoch += 1;
+        ArtifactIngest::PlantsPiece
+    }
+
     fn accept_tile(
         &mut self,
         realm: RealmId,
@@ -1579,6 +1727,9 @@ impl ArtifactReceiver {
 /// How many parts one fine tile may be cut into: the coder's worst case (four bytes a sample) over a 512 × 512 tile and
 /// its means is under 1.5 MB, 46 parts of 32 KiB; a count far past it is no tile.
 pub const MAX_FINE_PARTS: u32 = 64;
+
+/// ★ A plants piece's parts at most (B386–B391): a forested tile's plants ~4.4 MB, 32 KiB a part — room for twice it.
+pub const MAX_PLANTS_PARTS: u32 = 320;
 
 /// ★ WHERE THE PICTURE'S EYES STAND ON A BODY (ruling B86 item 7, the player's disk cache: "on arrival the client reads
 /// its disk first"): the renderer states, each frame, every body it builds ground for — the artifact it builds on, the
@@ -3144,6 +3295,8 @@ mod tests {
                 far_refused: 0,
                 // No fine part rides this statement.
                 fine_parts: 0,
+                plants_parts: 0,
+                plants_pieces: 0,
                 fine_tiles: 0,
                 fine_parked: 0,
                 // Nor a rock record's part (ruling B263): this head states none.

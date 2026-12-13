@@ -1,0 +1,1664 @@
+//! ★ THE PLANTS' FIELDS (rulings B385–B391; the design `docs/investigation/2026-12-12/stateless_plants_design.md` §4 and §9a step 1):
+//! the canopy law's parts of each 16 m cell of a finished tile — Walter's two layers (the trees' canopy, the open green), the herbs
+//! and the grass under them by the floor's light (LPJ-GUESS), the shrubs past the treeline, the wet marks and the bare rock by the
+//! landslides' law — as a function of the stored world alone: the body's rows, its climate record, its charter's words and the
+//! finished 16 m tiles round it. ONE CODE for the planet's shard (which computes and stores them, B386) and the client (until it
+//! draws only what it is sent), under the generator's float fence (B388): every transcendental `Gf`'s own, no platform `min`/`max`.
+//!
+//! The law is the client's `vd_client::ecotone` plane, moved here whole with the game's defaults (the canopy law on, the floor's
+//! light LPJ-GUESS's, the landslides' rock, the soil's own rock); its bench switches stay with the client. Two cures the move
+//! makes (the plants' design §4): a node's placing threshold reads its OWN tile on its own face (a node across a face edge was
+//! refused), and the caller hands the finished tiles a plane reads (the tile and its eight neighbours).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use vd_seed::bend::Face;
+
+use crate::fine::l1::TileKey;
+use crate::fine::read::FineBook;
+use crate::gf::Gf;
+use crate::macro_lattice::MacroLattice;
+use crate::soil::RIVER_WHOLE;
+use crate::solve::SolveWords;
+use crate::substance::ecotone::{self as eco, CellAir, Place};
+use crate::substance::{
+    CoverClimate, PlantClimate, Rows, SubstanceWords, WetClimate, kept_types, plant_climate,
+};
+
+/// The parts a plane cell holds: the trees' canopy, the open green, the herbs, the grass, the shrubs, the shrubs' height times
+/// their share, the wet mark, the shrubs' wet mark, the bare rock.
+pub const PLANE_PARTS: usize = 9;
+
+/// The law's values a table entry keeps (Walter's split, the share of the years, Cai's water and light limits).
+const LAW_VALUES: usize = 6;
+
+/// A node's alpine belt: the shrub law read up its relief in these steps (m) to this reach over its row.
+pub const SHRUB_BELT_STEP_M: f64 = 100.0;
+/// See [`SHRUB_BELT_STEP_M`].
+pub const SHRUB_BELT_REACH_M: f64 = 3_000.0;
+
+/// A tile's raster of one value a cell (the run-on, the topsoil's capacity), `None` where the tile is not held.
+type Raster = Option<Arc<Vec<f32>>>;
+/// A cascade's key: the node, the topsoil's and the water's buckets, the frozen seasons' mask with its air, the store below.
+type PhiKey = (u32, i64, i64, (u64, i64), i64);
+/// A cell's ground: its height (m), its run-on cells, its topsoil's capacity (mm; `None` where its soil's window is not whole)
+/// and its dry share.
+type CellGround = (f64, f64, Option<f64>, f64);
+/// A cell's canopy parts (trees, open, herbs, grass) and its shrubs (share, wet, height).
+type CellParts = ((f64, f64, f64, f64), (f64, bool, f64));
+
+/// THE FENCE'S FLOAT HELPERS (B388): `min` and `max` as two comparisons (the standard library's are not fixed on `±0`), and the
+/// transcendentals through `Gf`'s own.
+trait Fenced: Sized {
+    fn fmin(self, other: Self) -> Self;
+    fn fmax(self, other: Self) -> Self;
+    fn ln_g(self) -> Self;
+    fn exp_g(self) -> Self;
+}
+
+impl Fenced for f64 {
+    fn fmin(self, other: f64) -> f64 {
+        if self.is_nan() || other < self {
+            other
+        } else {
+            self
+        }
+    }
+    fn fmax(self, other: f64) -> f64 {
+        if self.is_nan() || other > self {
+            other
+        } else {
+            self
+        }
+    }
+    fn ln_g(self) -> f64 {
+        Gf::from_f64(self).ln().to_f64()
+    }
+    fn exp_g(self) -> f64 {
+        Gf::from_f64(self).exp().to_f64()
+    }
+}
+
+/// THE LAW'S FIELD OF ONE REALM'S GROUND: its laws, its rows and the nodes and tiles it has read (kept for its life).
+pub struct LawField<'a> {
+    laws: Arc<FieldLaws>,
+    lattice: &'a MacroLattice,
+    rows: &'a (dyn Rows + Sync),
+    sea_m: i16,
+    words: SubstanceWords,
+    nodes_in: BTreeMap<u32, Option<Arc<NodeIn>>>,
+    inputs: BTreeMap<u32, Option<(f64, f64)>>,
+    stands: BTreeMap<u32, Option<crate::forest::Stand>>,
+    shrub_stands: BTreeMap<u32, Option<crate::forest::Stand>>,
+    shrub_laws: BTreeMap<(u32, i64), Option<(PlantClimate, Gf)>>,
+    colds: BTreeMap<(u32, i64), f64>,
+    roots: BTreeMap<u32, f64>,
+    greens: BTreeMap<(u32, i64, i64), (Gf, Gf, Gf)>,
+    phis: BTreeMap<PhiKey, f64>,
+    slide_e: BTreeMap<u32, f64>,
+    thresholds: BTreeMap<u32, Option<f32>>,
+    runon: BTreeMap<(u8, Face, i32, i32), Raster>,
+    planes: BTreeMap<(u8, Face, i32, i32), Raster>,
+    ranks: BTreeMap<(Face, i32, i32), Option<Arc<Rank>>>,
+    lights: BTreeMap<u32, Vec<(u64, Gf)>>,
+    canopy: BTreeMap<(Face, i32, i32), Option<Arc<Plane>>>,
+}
+
+impl FieldLaws {
+    /// The laws of a body's ground, read once: its climate record, its charter's solve and substance words and its sea's datum
+    /// (m); `None` where the record does not read.
+    #[must_use]
+    pub fn new(
+        body: &crate::BodyDefinition,
+        record: &crate::sea_wind::SeaWind,
+        (solve, words): (&SolveWords, &SubstanceWords),
+        sea_m: i16,
+    ) -> Option<FieldLaws> {
+        let lapse = crate::climate::lapse_rate_k_m(body.facts().gravity_mm_s2, solve.mu_q8);
+        Some(FieldLaws {
+            air: CellAir::new(record, lapse, Gf::ZERO)?,
+            cover: CoverClimate::new(record, words, sea_m)?,
+            wet: WetClimate::new(record, words)?,
+            year_days: Gf::from_i64(words.year_s as i64) / Gf::from_i64(86_400),
+            age: Gf::from_i64(words.age_yr as i64),
+            sea_m: f64::from(sea_m),
+        })
+    }
+}
+
+impl<'a> LawField<'a> {
+    /// The field of a body's ground on its laws ([`FieldLaws`]), its lattice and rows, its substance words and its sea's datum (m).
+    #[must_use]
+    pub fn new(
+        laws: Arc<FieldLaws>,
+        (lattice, rows): (&'a MacroLattice, &'a (dyn Rows + Sync)),
+        words: SubstanceWords,
+        sea_m: i16,
+    ) -> LawField<'a> {
+        LawField {
+            laws,
+            lattice,
+            rows,
+            sea_m,
+            words,
+            nodes_in: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            stands: BTreeMap::new(),
+            shrub_stands: BTreeMap::new(),
+            shrub_laws: BTreeMap::new(),
+            colds: BTreeMap::new(),
+            roots: BTreeMap::new(),
+            greens: BTreeMap::new(),
+            phis: BTreeMap::new(),
+            slide_e: BTreeMap::new(),
+            thresholds: BTreeMap::new(),
+            runon: BTreeMap::new(),
+            planes: BTreeMap::new(),
+            ranks: BTreeMap::new(),
+            lights: BTreeMap::new(),
+            canopy: BTreeMap::new(),
+        }
+    }
+
+    /// ★ THE CANOPY PLANE OF A FINISHED 16 m TILE (the plants' design §4): each cell's parts ([`PLANE_PARTS`]), `None` for a cell
+    /// with no ground or no node answering — the law tabulated per node as the client's `PlaneLaw::Table` (B379).
+    pub fn tile_plane(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        (tx, ty): (i32, i32),
+    ) -> Vec<Option<[f64; PLANE_PARTS]>> {
+        self.plane_cells(book, face, (tx, ty))
+    }
+
+    /// The body's lattice this field reads.
+    #[must_use]
+    pub fn lattice(&self) -> &'a MacroLattice {
+        self.lattice
+    }
+
+    /// ★ A SIBLING FIELD (B392: a record's blocks on several threads): the same laws, lattice, rows and words, the planes this
+    /// field holds shared, its own nodes read afresh.
+    #[must_use]
+    pub fn sibling(&self) -> LawField<'a> {
+        let mut s = LawField::new(
+            Arc::clone(&self.laws),
+            (self.lattice, self.rows),
+            self.words,
+            self.sea_m,
+        );
+        s.canopy = self.canopy.clone();
+        s
+    }
+
+    /// ★ A TILE'S PLANE AS SENT (rulings B386–B392): the planet's shard's plane of the tile held as this field's own, so a reading
+    /// takes it and the law is never run again for it on this host.
+    pub fn hold_plane(&mut self, face: Face, tx: i32, ty: i32, plane: Arc<Plane>) {
+        self.canopy.insert((face, tx, ty), Some(plane));
+    }
+
+    /// ★ A TILE'S PLANE ([`Plane`]), made once ([`LawField::tile_plane`]); `None` where the 16 m book does not hold the tile.
+    pub fn plane_of(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        tx: i32,
+        ty: i32,
+    ) -> Option<Arc<Plane>> {
+        if let Some(p) = self.canopy.get(&(face, tx, ty)) {
+            return p.clone();
+        }
+        let side = book.side();
+        let n = i64::from(book.edge_cells());
+        let (cx, cy) = (i64::from(tx) * side as i64, i64::from(ty) * side as i64);
+        let held = tx >= 0 && ty >= 0 && cx < n && cy < n && book.sample0(face, cx, cy).is_some();
+        let plane =
+            held.then(|| Arc::new(Plane::new(side, &self.tile_plane(book, face, (tx, ty)))));
+        self.canopy.insert((face, tx, ty), plane.clone());
+        plane
+    }
+
+    /// ★ THE CANOPY'S PARTS AT A POINT `(cu, cv)` (rung-0 cells) of `face`: the 16 m cells round it by the cubic B-spline, their
+    /// held weights renormalised; with the weight held. `None` where under half the weight is held.
+    pub fn smooth_parts(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        (cu, cv): (f64, f64),
+    ) -> Option<([f64; PLANE_PARTS], f64)> {
+        let cell = f64::from(1u32 << book.level().rung());
+        let (u, v) = (cu / cell - 0.5, cv / cell - 0.5);
+        let (i0, j0) = (u.floor(), v.floor());
+        let (wu, wv) = (bspline(u - i0), bspline(v - j0));
+        let s = book.side_shift();
+        let n = i64::from(book.edge_cells());
+        let m = (1i64 << s) - 1;
+        let (mut sum, mut held) = ([0.0; PLANE_PARTS], 0.0);
+        // ★ (The speed for the server, B386 — MEASURED, the forest tile's record: this read and its plane lookups half the work):
+        // the 4 × 4 squares fall in at most 2 × 2 tiles, so each tile's plane is read once a point, never once a square — the
+        // same squares, weights and sums in the same order, so the same bits.
+        let (x0, y0) = (i0 as i64 - 1, j0 as i64 - 1);
+        let (tx0, ty0) = (x0 >> s, y0 >> s);
+        let mut planes: [[Option<Arc<Plane>>; 2]; 2] = Default::default();
+        let mut asked = [[false; 2]; 2];
+        for (b, wb) in wv.iter().enumerate() {
+            for (a, wa) in wu.iter().enumerate() {
+                let (x, y) = (x0 + a as i64, y0 + b as i64);
+                if x < 0 || y < 0 || x >= n || y >= n {
+                    continue;
+                }
+                let (dx, dy) = (((x >> s) - tx0) as usize, ((y >> s) - ty0) as usize);
+                if !asked[dy][dx] {
+                    planes[dy][dx] = self.plane_of(book, face, (x >> s) as i32, (y >> s) as i32);
+                    asked[dy][dx] = true;
+                }
+                let Some(plane) = planes[dy][dx].as_deref() else {
+                    continue;
+                };
+                let (p, h) = plane.at(0, (x & m) as usize, (y & m) as usize);
+                let w = wa * wb * h;
+                for (o, q) in sum.iter_mut().zip(p) {
+                    *o += w * q;
+                }
+                held += w;
+            }
+        }
+        (held >= 0.5).then(|| (sum.map(|q| q / held), held))
+    }
+
+    fn dir(&self, node: u32) -> [Gf; 3] {
+        crate::seasons::grid::unit(self.lattice.direction(node))
+    }
+
+    /// A node's datum air (K) and its row's height over the sea (m).
+    fn node_air(&mut self, node: u32) -> Option<(f64, f64)> {
+        if let Some(v) = self.inputs.get(&node) {
+            return *v;
+        }
+        let v = self.rows.row(node).map(|row| {
+            (
+                self.laws.air.sea_air_k(self.dir(node)).to_f64(),
+                f64::from(row.z_m) - self.laws.sea_m,
+            )
+        });
+        self.inputs.insert(node, v);
+        v
+    }
+
+    /// The run-on plane of the tile `(tx, ty)` of `book` on `face`: each cell's multiple-flow upslope cells
+    /// ([`crate::fine::runon::inner_areas`], the one implementation the shard's fold reads: B377) over the tile and a halo of
+    /// [`crate::fine::runon::HALO`] cells from the tiles beside it.
+    fn runon_plane(&mut self, book: &FineBook, face: Face, tx: i32, ty: i32) -> Raster {
+        let level = book.level().id();
+        if let Some(p) = self.runon.get(&(level, face, tx, ty)) {
+            return p.clone();
+        }
+        let halo = crate::fine::runon::HALO as i64;
+        let side = book.side() as i64;
+        let n = i64::from(book.edge_cells());
+        let w = side + 2 * halo;
+        let (x0, y0) = (i64::from(tx) * side - halo, i64::from(ty) * side - halo);
+        let mut h = Vec::with_capacity((w * w) as usize);
+        let mut held = 0usize;
+        for y in 0..w {
+            for x in 0..w {
+                let (cx, cy) = (x0 + x, y0 + y);
+                let z = if cx < 0 || cy < 0 || cx >= n || cy >= n {
+                    None
+                } else {
+                    book.sample0(face, cx, cy)
+                };
+                if z.is_some()
+                    && (halo..halo + side).contains(&x)
+                    && (halo..halo + side).contains(&y)
+                {
+                    held += 1;
+                }
+                h.push(z.map_or(f64::NAN, |q| f64::from(q) / 4.0));
+            }
+        }
+        let plane = (held > 0)
+            .then(|| crate::fine::runon::inner_areas(&h, side as usize, halo as usize))
+            .flatten()
+            .map(|area| Arc::new(area.iter().map(|&a| a as f32).collect()));
+        self.runon.insert((level, face, tx, ty), plane.clone());
+        plane
+    }
+
+    /// The topsoil's capacity plane of a tile (mm a cell; `NaN` where its soil's window is not whole): the steady soil's depth
+    /// on the hillslope, the gathered depth on the river's ground (`crate::soil::tile_ground`).
+    fn plane(&mut self, book: &FineBook, face: Face, tx: i32, ty: i32) -> Raster {
+        let level = book.level().id();
+        if let Some(p) = self.planes.get(&(level, face, tx, ty)) {
+            return p.clone();
+        }
+        let gathered = eco::capacity_mm(eco::gathered_depth_m(self.laws.age)).to_f64();
+        let age = self.laws.age;
+        let made = crate::soil::tile_ground(book, TileKey { face, tx, ty }).map(|ground| {
+            Arc::new(
+                ground
+                    .iter()
+                    .map(|g| match g {
+                        None => f32::NAN,
+                        Some(g) => {
+                            let hill = f64::from(RIVER_WHOLE - g.river) / f64::from(RIVER_WHOLE);
+                            let own = g.soil.map_or(gathered, |s| {
+                                eco::capacity_mm(eco::cell_depth_m(&s, age)).to_f64()
+                            });
+                            (hill * own + (1.0 - hill) * gathered) as f32
+                        }
+                    })
+                    .collect::<Vec<f32>>(),
+            )
+        });
+        self.planes.insert((level, face, tx, ty), made.clone());
+        made
+    }
+
+    /// A tile's cells as the placing reads them ([`Rank`]).
+    fn rank(&mut self, book: &FineBook, face: Face, tx: i32, ty: i32) -> Option<Arc<Rank>> {
+        if let Some(r) = self.ranks.get(&(face, tx, ty)) {
+            return r.clone();
+        }
+        let rank = (|| {
+            let ground = crate::soil::tile_ground(book, TileKey { face, tx, ty })?;
+            let sc2 = crate::surface::SOIL_CRITICAL_SLOPE * crate::surface::SOIL_CRITICAL_SLOPE;
+            let n = ground.len();
+            let mut r = Rank {
+                potential: Vec::with_capacity(n),
+                hill: Vec::with_capacity(n),
+                off_slope: Vec::with_capacity(n),
+            };
+            for g in &ground {
+                let (p, h, a) = match g {
+                    None => (f32::NAN, 0.0, 0.0),
+                    Some(g) => {
+                        let hill = f64::from(RIVER_WHOLE - g.river) / f64::from(RIVER_WHOLE);
+                        match g.soil {
+                            Some(c) => {
+                                let s = c.slope.to_f64();
+                                let off = 1.0 - (s * s / sc2).fmin(1.0);
+                                (c.potential.to_f64() as f32, hill as f32, off as f32)
+                            }
+                            None => (f32::NAN, 0.0, 1.0),
+                        }
+                    }
+                };
+                r.potential.push(p);
+                r.hill.push(h);
+                r.off_slope.push(a);
+            }
+            Some(Arc::new(r))
+        })();
+        self.ranks.insert((face, tx, ty), rank.clone());
+        rank
+    }
+
+    /// A node's landslides' bare share (rulings B375–B376: the node law's own rock shares, `crate::substance::node`).
+    fn landslide_e(&mut self, node: u32) -> f64 {
+        if let Some(&e) = self.slide_e.get(&node) {
+            return e;
+        }
+        let ctx = crate::substance::Context {
+            lattice: self.lattice,
+            rows: self.rows,
+            sea_m: self.sea_m,
+            words: self.words,
+        };
+        let e = match crate::substance::node(&ctx, node, None) {
+            Some(crate::substance::Ground::Land(n)) => Some(
+                n.shares[..crate::substance::ROCK_MATERIALS]
+                    .iter()
+                    .map(|&x| f64::from(x))
+                    .sum::<f64>()
+                    / f64::from(crate::substance::SHARE_ONE),
+            ),
+            _ => None,
+        };
+        if let Some(e) = e {
+            self.slide_e.insert(node, e);
+        }
+        e.unwrap_or(0.0)
+    }
+
+    /// ★ A NODE'S PLACING THRESHOLD (B376): the soil potential under which its own tile's cells (on its own face: a node across a
+    /// face edge reads its tile there, the plants' design §4) reach its landslides' share; `None` while that tile is not held.
+    fn node_threshold(&mut self, book: &FineBook, node: u32, e: f64) -> Option<f32> {
+        if let Some(t) = self.thresholds.get(&node) {
+            return *t;
+        }
+        let (face, i, j) = self.lattice.split(node);
+        let rank = self.rank(book, face, i, j)?;
+        let side = book.side();
+        let (mut cells, mut all) = (Vec::with_capacity(side * side), 0.0);
+        for y in 1..side - 1 {
+            for x in 1..side - 1 {
+                let c = y * side + x;
+                all += 1.0;
+                let p = rank.potential[c];
+                if !p.is_nan() {
+                    cells.push((p, rank.hill[c]));
+                }
+            }
+        }
+        let t = threshold(cells, e.clamp(0.0, 1.0) * all);
+        // The soil law's own bare cells (a potential at or under nought) are bare whatever the exposure.
+        let t = Some(if t < f32::MIN_POSITIVE {
+            f32::MIN_POSITIVE
+        } else {
+            t
+        });
+        self.thresholds.insert(node, t);
+        t
+    }
+
+    /// ★ THE HERBS' SHARE OF THE FLOOR at a node's place (B324–B325, [`eco::herb_floor`]): under its woody layer's green `shade`,
+    /// at the air `t_k` under `water`, by the light LPJ-GUESS's floor passes (the game's law).
+    fn herb(&mut self, node: u32, input: &NodeIn, t_k: f64, water: f64, shade: f64) -> f64 {
+        let (_, wl, _) = self.green_parts(node, input, t_k, water);
+        let kept = self.lights.entry(node).or_default();
+        let t_c = lpj_light(&input.place, Gf::from_f64(t_k), Some(kept));
+        eco::herb_floor(wl, Gf::from_f64(shade.clamp(0.0, 0.999)), t_c).to_f64()
+    }
+}
+
+/// A plane square's bytes: the [`PLANE_PARTS`] parts, then the held share.
+pub const PLANE_BYTES: usize = PLANE_PARTS + 1;
+/// The shrubs' height × share part (its whole [`SHRUB_H_SCALE_M`]).
+pub const P_SHRUB_H: usize = 5;
+/// The held share's byte in a square.
+pub const P_HELD: usize = PLANE_PARTS;
+/// The shrubs' height × share part's whole, m (the shrub law's heights stand under it).
+pub const SHRUB_H_SCALE_M: f64 = 32.0;
+
+/// A part's byte (the ground's words are bytes).
+fn part_word(v: f64, whole: f64) -> u8 {
+    ((v / whole).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// A part's value of its byte.
+fn part_value(w: u8, whole: f64) -> f64 {
+    f64::from(w) / 255.0 * whole
+}
+
+/// A part's whole (the shrubs' height word's metres, else one).
+fn part_whole(k: usize) -> f64 {
+    if k == P_SHRUB_H { SHRUB_H_SCALE_M } else { 1.0 }
+}
+
+/// ★ A TILE'S CANOPY PLANE WITH ITS MEANS (ruling B379; the plants' design §5 item 1 and step 6): level 0 its cells' parts as
+/// bytes, each coarser level its four squares' held means — the field every rung reads, a coarser one the fold of the finer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plane {
+    /// Level `k`: `(side >> k)²` squares, each its cells' parts (the held cells' means, the held share last).
+    pub levels: Vec<Vec<[u8; PLANE_BYTES]>>,
+    /// The level-0 side in cells (kept: every square's read takes it).
+    side: usize,
+}
+
+impl Plane {
+    /// The plane of a tile's cells (`side²`, row by row; `None` a cell not held) with its means.
+    #[must_use]
+    pub fn new(side: usize, cells: &[Option<[f64; PLANE_PARTS]>]) -> Plane {
+        let mut level0 = Vec::with_capacity(side * side);
+        for c in cells {
+            let mut w = [0u8; PLANE_BYTES];
+            if let Some(p) = c {
+                for (k, v) in p.iter().enumerate() {
+                    w[k] = part_word(*v, part_whole(k));
+                }
+                w[P_HELD] = u8::MAX;
+            }
+            level0.push(w);
+        }
+        Plane::from_level0(side, level0)
+    }
+
+    /// The plane of its level 0's squares (`side²` cells' bytes, row by row) with its means: each coarser square the held mean
+    /// of its four (the one fold every host makes of a record's level 0).
+    #[must_use]
+    pub fn from_level0(side: usize, level0: Vec<[u8; PLANE_BYTES]>) -> Plane {
+        Plane::from_level(side, 0, level0)
+    }
+
+    /// ★ THE PLANE FROM ITS LEVEL `k` (the plants' design §9a step 6, one source at every rung): `level`'s `(side >> k)²` squares
+    /// and their means by the same fold, the finer levels not held (empty) — a far tile's coarser levels, sent before (or without)
+    /// its finer ones, are the very folds of the finest the planet's shard made, so every rung reads the same field, only coarser.
+    ///
+    /// **Example.** A 256-cell tile's level 3 (32² squares) gives levels 3–8 held and 0–2 empty: [`Plane::finest`] 3.
+    #[must_use]
+    pub fn from_level(side: usize, k: usize, level: Vec<[u8; PLANE_BYTES]>) -> Plane {
+        let mut levels = vec![Vec::new(); k];
+        levels.push(level);
+        let full = side;
+        let mut s = side >> k;
+        while s > 1 {
+            let prev = levels.last().expect("a level");
+            let h = s >> 1;
+            let mut next = Vec::with_capacity(h * h);
+            for y in 0..h {
+                for x in 0..h {
+                    let kids = [
+                        prev[2 * y * s + 2 * x],
+                        prev[2 * y * s + 2 * x + 1],
+                        prev[(2 * y + 1) * s + 2 * x],
+                        prev[(2 * y + 1) * s + 2 * x + 1],
+                    ];
+                    let held: f64 = kids.iter().map(|k| f64::from(k[P_HELD])).sum();
+                    let mut w = [0u8; PLANE_BYTES];
+                    if held > 0.0 {
+                        for k in 0..P_HELD {
+                            let v: f64 = kids
+                                .iter()
+                                .map(|c| f64::from(c[k]) * f64::from(c[P_HELD]))
+                                .sum();
+                            w[k] = (v / held).round() as u8;
+                        }
+                        w[P_HELD] = (held / 4.0).round() as u8;
+                    }
+                    next.push(w);
+                }
+            }
+            levels.push(next);
+            s = h;
+        }
+        Plane { levels, side: full }
+    }
+
+    /// The level-0 side in cells.
+    #[must_use]
+    pub fn side(&self) -> usize {
+        self.side
+    }
+
+    /// The finest level held ([`Plane::from_level`]; 0 for a whole plane).
+    #[must_use]
+    pub fn finest(&self) -> usize {
+        self.levels
+            .iter()
+            .position(|l| !l.is_empty())
+            .unwrap_or(self.levels.len())
+    }
+
+    /// The square `(x, y)` of level `k`: its parts and its held share.
+    #[must_use]
+    pub fn at(&self, k: usize, x: usize, y: usize) -> ([f64; PLANE_PARTS], f64) {
+        let side = self.side >> k;
+        let w = self.levels[k][y * side + x];
+        let mut p = [0.0; PLANE_PARTS];
+        for (i, v) in p.iter_mut().enumerate() {
+            *v = part_value(w[i], part_whole(i));
+        }
+        (p, f64::from(w[P_HELD]) / 255.0)
+    }
+}
+
+/// The cubic B-spline's four weights at the fraction `t` past the second cell's centre (Σ = 1, C²).
+#[must_use]
+pub fn bspline(t: f64) -> [f64; 4] {
+    let (t2, t3) = (t * t, t * t * t);
+    let u = 1.0 - t;
+    [
+        u * u * u / 6.0,
+        (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+        (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+        t3 / 6.0,
+    ]
+}
+
+/// LPJ-GUESS's floor light at a place's air `t_k`, kept by the thawed seasons' mask (it reads the air only through them).
+fn lpj_light(place: &Place, t_k: Gf, kept: Option<&mut Vec<(u64, Gf)>>) -> Gf {
+    let zero_c = Gf::from_f64(273.15);
+    let Some(kept) = kept.filter(|_| place.anomaly_k.len() <= 64) else {
+        return eco::lpj_floor_light(place, t_k);
+    };
+    let mask = place
+        .anomaly_k
+        .iter()
+        .enumerate()
+        .fold(0u64, |m, (s, a)| m | (u64::from(t_k + *a > zero_c) << s));
+    if let Some(&(_, l)) = kept.iter().find(|(m, _)| *m == mask) {
+        return l;
+    }
+    let l = eco::lpj_floor_light(place, t_k);
+    kept.push((mask, l));
+    l
+}
+
+/// ★ What the plants' laws read on one realm's ground, made once from its climate record ([`FieldLaws::new`]).
+pub struct FieldLaws {
+    air: CellAir,
+    cover: CoverClimate,
+    wet: WetClimate,
+    year_days: Gf,
+    age: Gf,
+    sea_m: f64,
+}
+
+/// One node's inputs.
+struct NodeIn {
+    place: Place,
+    rain: f64,
+    pet: f64,
+    /// ★ Its runoff, mm a year (the game's Turc–Pike law on its rain and demand), read once a node (ruling B379: every cell's water
+    /// read it — [`point_water`]).
+    runoff: f64,
+}
+
+const L_TREES: usize = 0;
+
+const L_OPEN: usize = 1;
+
+const L_WOODY: usize = 2;
+
+const L_COLD: usize = 3;
+
+const L_WATER: usize = 4;
+
+/// ★ ONE NODE'S CANOPY LAW TABULATED OVER A PLANE (ruling B379): the law's values ([`Field::walter_bucket`], Cai's limits) at the
+/// law's own buckets of the air (0.25 K) and the water (5 % of its logarithm) — the very points the law blends between, read in
+/// its order and weights, so a cell reads the law's own blend — and at the very topsoil bucket (2 mm) each cell reads (the law
+/// takes its nearest; never read between: MEASURED, the capacity read linearly between every 2nd to 8th bucket missed the law
+/// by 0.07–0.13 of the crowns at single cells of thin soil on the steep tiles, `examples/canopy_table_bench.rs`). The air's rows
+/// each hold the water's buckets their cells reach, each slot the topsoil buckets read there. Filled lazily: an entry is the
+/// law's once a cell reads it. What the law reads after its blend (the herbs' floor, the shrubs' woody share past the trees'
+/// years) is read at the cell, as the law reads it; the shrubs' law by the air's nearest bucket (as the law reads it), kept a
+/// row, and the herbs' floor light by the seasons the air thaws, kept by them.
+struct LawTable {
+    /// The first row's air bucket (`tq`, the air `tq/4` K).
+    tq0: i64,
+    /// Each row's water buckets `lo..=hi` and its first slot.
+    rows: Vec<(i64, i64, usize)>,
+    /// Each (air, water) slot's entries: the topsoil bucket and the law's values there.
+    slots: Vec<Vec<(i64, [f64; LAW_VALUES])>>,
+    /// Each row's shrub law: `None` until read, then the shrubs' height (m) where the shrub tundra stands.
+    shrub: Vec<Option<Option<f64>>>,
+    /// The herbs' floor light by the thawed seasons' mask (LPJ-GUESS's: [`eco::lpj_floor_light`] reads the air only through them).
+    light: Vec<(u64, Gf)>,
+}
+
+/// One node's reach over a plane, gathered before its table is made: each air row's water buckets.
+#[derive(Default)]
+struct LawReach {
+    rows: BTreeMap<i64, (i64, i64)>,
+}
+
+impl LawReach {
+    /// A cell's reading at the air `tq` bucket and the water `wq` (and the next of each: the law blends the two).
+    fn add(&mut self, tq: i64, wq: i64) {
+        for t in [tq, tq + 1] {
+            let r = self.rows.entry(t).or_insert((wq, wq + 1));
+            r.0 = r.0.min(wq);
+            r.1 = r.1.max(wq + 1);
+        }
+    }
+}
+
+impl LawTable {
+    /// The table over a node's reach; `None` for a reach of no cell.
+    fn new(reach: &LawReach) -> Option<LawTable> {
+        let (&tq0, _) = reach.rows.first_key_value()?;
+        let (&tq1, _) = reach.rows.last_key_value()?;
+        let mut rows = Vec::with_capacity((tq1 - tq0 + 1) as usize);
+        let mut at = 0usize;
+        for tq in tq0..=tq1 {
+            let (lo, hi) = reach.rows.get(&tq).copied().unwrap_or((0, -1));
+            rows.push((lo, hi, at));
+            at += (hi - lo + 1).max(0) as usize;
+        }
+        Some(LawTable {
+            tq0,
+            shrub: vec![None; rows.len()],
+            rows,
+            slots: vec![Vec::new(); at],
+            light: Vec::new(),
+        })
+    }
+
+    /// The slot of the air bucket `tq` and the water bucket `wq`; `None` off the table.
+    fn index(&self, tq: i64, wq: i64) -> Option<usize> {
+        let (lo, hi, at) = *self.rows.get(usize::try_from(tq - self.tq0).ok()?)?;
+        (lo..=hi).contains(&wq).then(|| at + (wq - lo) as usize)
+    }
+}
+
+/// ★ ONE 16 m TILE'S CELLS AS THE PLACING READS THEM (the steady soil law, `crate::soil::tile_ground`): each cell's soil
+/// potential (`NaN` where its soil's window is not whole or the cell is all river), its hillslope's share (the river's ground
+/// is never the hillslope's rock) and its ground off the slope's own rock, `1 − (S/S_c)²` held to `[0, 1]` (the shader's
+/// `slope_rock`, which the placed rock joins as the node's exposure does: `slope + (1 − slope)·placed`).
+struct Rank {
+    potential: Vec<f32>,
+    hill: Vec<f32>,
+    off_slope: Vec<f32>,
+}
+
+/// The law's blend of one place on a node's table: the four slots round its air `x_t = 4t` and its water `x_w = 20·ln w`, in
+/// the law's own order and weights ([`buckets`]), each at the topsoil bucket `q` — its entry made by `fill(tq, wq, q)` the first
+/// time it is read; `None` off the table.
+fn table_read(
+    table: &mut LawTable,
+    (x_t, x_w): (f64, f64),
+    q: i64,
+    fill: &mut dyn FnMut(i64, i64, i64) -> [f64; LAW_VALUES],
+) -> Option<[f64; LAW_VALUES]> {
+    let (t0, w0) = (x_t.floor(), x_w.floor());
+    let (a, b) = (x_t - t0, x_w - w0);
+    let (t0, w0) = (t0 as i64, w0 as i64);
+    let mut out = [0.0; LAW_VALUES];
+    for ((tq, wq), w) in [
+        ((t0, w0), (1.0 - a) * (1.0 - b)),
+        ((t0 + 1, w0), a * (1.0 - b)),
+        ((t0, w0 + 1), (1.0 - a) * b),
+        ((t0 + 1, w0 + 1), a * b),
+    ] {
+        // (A slot of no weight is never filled: the law at a bucket the place does not read.)
+        if w == 0.0 {
+            continue;
+        }
+        let i = table.index(tq, wq)?;
+        let slot = &mut table.slots[i];
+        let v = match slot.iter().find(|(c, _)| *c == q) {
+            Some((_, v)) => *v,
+            None => {
+                let v = fill(tq, wq, q);
+                // (Most slots hold one topsoil: held at one entry until a second comes.)
+                slot.reserve_exact(1);
+                slot.push((q, v));
+                v
+            }
+        };
+        for (o, x) in out.iter_mut().zip(v) {
+            *o += w * x;
+        }
+    }
+    Some(out)
+}
+
+/// ★ A 16 m CELL'S BARE ROCK BY ITS OWN STEADY-SOIL LAW ([`one_soil`], B362): its hillslope's share where the soil potential
+/// stands at or under nought (no steady soil: sharply convex, or past the creep's critical slope); none where the potential is not
+/// known or the cell is all river — the rule [`Field::bare_cell`] reads when one soil decides.
+fn fine_bare(rank: &Rank, c: usize) -> f64 {
+    let p = rank.potential[c];
+    if p.is_nan() || p >= f32::MIN_POSITIVE {
+        0.0
+    } else {
+        f64::from(rank.hill[c]).clamp(0.0, 1.0)
+    }
+}
+
+/// ★ A NODE'S PLACING THRESHOLD: the potential under which its cells' weights `(potential, weight)` reach `want` — the cells
+/// taken lowest potential first (the steep spurs and the sharp crests the law strips first, the hollows last). Bare where
+/// the potential stands under the threshold; minus infinity places nothing, plus infinity every cell.
+///
+/// **Example.** Potentials 3, 1, 2, 4 of weight one each and `want` 2: the cells at 1 and 2 bare, the threshold 3.
+fn threshold(mut cells: Vec<(f32, f32)>, want: f64) -> f32 {
+    if want <= 0.0 {
+        return f32::NEG_INFINITY;
+    }
+    cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut acc = 0.0;
+    for (p, w) in &cells {
+        if acc >= want {
+            return *p;
+        }
+        acc += f64::from(*w);
+    }
+    f32::INFINITY
+}
+
+/// ★ THE FOUR BUCKETS ROUND A PLACE'S AIR AND WATER (B359): the air in 0.25 K buckets, the water in 5 % of its logarithm, each
+/// bucket's law at its centre; the place blends the four centres round it bilinearly (the law continuous; one bucket's value
+/// alone stepped the plants by height and water).
+fn buckets(t_k: f64, water: f64) -> [((i64, i64), f64); 4] {
+    let (ft, fw) = (t_k * 4.0, water.fmax(1.0).ln_g() * 20.0);
+    let (t0, w0) = (ft.floor(), fw.floor());
+    let (a, b) = (ft - t0, fw - w0);
+    let (t0, w0) = (t0 as i64, w0 as i64);
+    [
+        ((t0, w0), (1.0 - a) * (1.0 - b)),
+        ((t0 + 1, w0), a * (1.0 - b)),
+        ((t0, w0 + 1), (1.0 - a) * b),
+        ((t0 + 1, w0 + 1), a * b),
+    ]
+}
+
+/// The grasses' whole root depth's capacity, mm ([`eco::GRASS_ROOT_M`]).
+fn grass_cap_mm() -> f64 {
+    eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64()
+}
+
+/// ★ A PLACE'S TOPSOIL BUCKET (ruling B379; [`Field::walter_bucket`]'s, 2 mm): its capacity — the grasses' whole root depth where
+/// none is held — held to that depth.
+fn cap_bucket(cap: Option<f64>) -> i64 {
+    let grass = grass_cap_mm();
+    (cap.unwrap_or(grass).clamp(0.0, grass) / 2.0).round() as i64
+}
+
+/// A 16 m cell's ground ([`Field::cell_ground`]'s) on its tile's run-on and capacity planes read once (`at` its index in them):
+/// its height (m), its run-on cells, its topsoil's capacity (mm; `None` where its soil's window is not whole) and its dry share.
+fn tile_cell_ground(
+    book: &FineBook,
+    face: Face,
+    (gx, gy): (i64, i64),
+    at: usize,
+    (runon, capacity): (&[f32], Option<&[f32]>),
+) -> Option<(f64, f64, Option<f64>, f64)> {
+    let z = f64::from(book.sample0(face, gx, gy)?) / 4.0;
+    let upslope = f64::from(*runon.get(at)?).fmax(1.0);
+    let cap = capacity
+        .and_then(|p| p.get(at))
+        .and_then(|c| c.is_finite().then(|| f64::from(*c)));
+    let full = f64::from(crate::fine::tile::WET_FULL);
+    let dry = 1.0
+        - book
+            .wet0(face, gx, gy)
+            .map_or(0.0, |m| (f64::from(m) / full).clamp(0.0, 1.0));
+    Some((z, upslope, cap, dry))
+}
+
+/// A place's water a year, mm: its node's rain and the run-on of its upslope area `upslope` (in its own cells; each upslope
+/// cell's runoff by the game's Turc–Pike law).
+fn point_water(input: &NodeIn, upslope: f64) -> f64 {
+    input.rain + input.runoff * (upslope - 1.0).fmax(0.0)
+}
+
+/// ★ THE CASCADE'S AIR KEY (ruling B379): the frozen seasons as a mask (season `s` the bit `s`), the air's bucket `tq` aside —
+/// or, past 64 seasons, the bucket itself (a mask cannot hold them; the key then as fine as the air's).
+fn frozen_key(frozen: &[bool], tq: i64) -> (u64, i64) {
+    if frozen.len() > 64 {
+        return (u64::MAX, tq);
+    }
+    let mask = frozen
+        .iter()
+        .enumerate()
+        .fold(0u64, |m, (s, f)| m | (u64::from(*f) << s));
+    (mask, i64::MIN)
+}
+
+impl LawField<'_> {
+    /// A node's land inputs (`None` for a row not held, or a water node with no land beside it). ★ A WATER NODE'S LAND (B303, the
+    /// pink 8 km blocks from orbit: a lake or sea node's row refused every plant, yet the finer levels draw most of such a node as
+    /// land — its shore — so whole node squares stood as bare soil): its land neighbours' mean rain and demand, the air its own
+    /// place's; where the finer levels draw water, the water covers the plants.
+    fn node_in(&self, node: u32) -> Option<NodeIn> {
+        let tiles = self.rows;
+        let row = crate::substance::Rows::row(tiles, node)?;
+        let land = |r: crate::artifact::Row| {
+            !(crate::substance::is_sea(r) || crate::substance::is_lake(r))
+        };
+        let water = |r: crate::artifact::Row| {
+            let rain = crate::substance::rain_mm_yr(r).to_f64();
+            (
+                rain,
+                crate::substance::pet_ratio(r).map_or(0.0, |x| x.to_f64() * rain),
+            )
+        };
+        let (rain, pet) = if land(row) {
+            water(row)
+        } else {
+            let (mut rain, mut pet, mut n) = (0.0, 0.0, 0.0);
+            for m in self.lattice.neighbours(node) {
+                if let Some(r) = crate::substance::Rows::row(tiles, m).filter(|r| land(*r)) {
+                    let (a, b) = water(r);
+                    rain += a;
+                    pet += b;
+                    n += 1.0;
+                }
+            }
+            if n == 0.0 {
+                return None;
+            }
+            (rain / n, pet / n)
+        };
+        let place = Place::at(
+            &self.laws.cover,
+            &self.laws.wet,
+            &self.laws.air,
+            self.dir(node),
+        )?;
+        let runoff = crate::climate::runoff_mm_yr(Gf::from_f64(rain), Gf::from_f64(pet)).to_f64();
+        Some(NodeIn {
+            place,
+            rain,
+            pet,
+            runoff,
+        })
+    }
+
+    /// A node's input (kept) and its datum air, K.
+    fn node_input(&mut self, n: u32) -> Option<(Arc<NodeIn>, f64)> {
+        let input = match self.nodes_in.get(&n) {
+            Some(v) => v.clone(),
+            None => {
+                let v = self.node_in(n).map(Arc::new);
+                self.nodes_in.insert(n, v.clone());
+                v
+            }
+        }?;
+        let (sea_air, _) = self.node_air(n)?;
+        Some((input, sea_air))
+    }
+
+    /// The share of the years whose air at `t_k` lets a tree stand at node `node`'s place (any of BIOME1's tree types passing
+    /// its temperature limits — its water aside — over the years' spread of the air, Huybers & Curry's σ, nine strata).
+    fn cold_share(&mut self, node: u32, place: &Place, t_k: f64) -> f64 {
+        // (The air in 0.25 K buckets, the law at the bucket's centre: B297's cost, one value a place.)
+        let tq = (t_k * 4.0).round() as i64;
+        let t_k = tq as f64 / 4.0;
+        let key = (node, tq);
+        if let Some(v) = self.colds.get(&key) {
+            return *v;
+        }
+        let sigma = eco::annual_sigma_k(place.a1_k).to_f64();
+        let year_days = self.laws.year_days;
+        let passes = |z: f64| {
+            plant_climate(Gf::from_f64(t_k + sigma * z), &place.anomaly_k, year_days).is_some_and(
+                |c| {
+                    let kept = kept_types(&c, Gf::ONE).1;
+                    (0..eco::ROOT_RETURN_BY_TYPE.len())
+                        .any(|k| kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
+                },
+            )
+        };
+        // ★ THE YEARS' SHARE EXACT (B359): the nine strata bracket where the air's spread crosses the trees' limits, each
+        // crossing found by halving, and the normal law's mass on the passing side summed — the share continuous in the air (the
+        // strata's count stepped it by ninths: the treeline drawn in terraces, the gullies' lobes).
+        let strata = 9;
+        let zs: Vec<f64> = (0..strata)
+            .map(|j| eco::normal_quantile(Gf::from_f64((j as f64 + 0.5) / strata as f64)).to_f64())
+            .collect();
+        let states: Vec<bool> = zs.iter().map(|&z| passes(z)).collect();
+        let cdf = |z: f64| eco::normal_cdf(Gf::from_f64(z)).to_f64();
+        let (mut v, mut from, mut state) = (0.0, 0.0, states[0]);
+        for j in 0..strata - 1 {
+            if states[j] == states[j + 1] {
+                continue;
+            }
+            let (mut lo, mut hi) = (zs[j], zs[j + 1]);
+            for _ in 0..12 {
+                let mid = 0.5 * (lo + hi);
+                if passes(mid) == states[j] {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let at = cdf(0.5 * (lo + hi));
+            if state {
+                v += at - from;
+            }
+            from = at;
+            state = states[j + 1];
+        }
+        if state {
+            v += 1.0 - from;
+        }
+        self.colds.insert(key, v);
+        v
+    }
+
+    /// The node's deepest root zone of the tree kinds its air at `t_k` allows, mm (B294; [`eco::root_zone_mm`] at each kind's
+    /// return period), kept by node.
+    fn root_zone(&mut self, node: u32, input: &NodeIn, t_k: f64) -> f64 {
+        if let Some(r) = self.roots.get(&node) {
+            return *r;
+        }
+        let g = Gf::from_f64;
+        let kept = plant_climate(g(t_k), &input.place.anomaly_k, self.laws.year_days)
+            .map_or(0, |c| kept_types(&c, Gf::ONE).1);
+        let mut s_r = 0.0f64;
+        for k in 0..eco::ROOT_RETURN_BY_TYPE.len() {
+            if let Some(l) = eco::ROOT_RETURN_BY_TYPE[k].filter(|_| kept & (1 << k) != 0) {
+                s_r = s_r.fmax(
+                    eco::root_zone_mm(
+                        g(input.rain),
+                        g(input.pet),
+                        (&input.place.rain_share, &input.place.pet_share),
+                        g(l),
+                    )
+                    .to_f64(),
+                );
+            }
+        }
+        self.roots.insert(node, s_r);
+        s_r
+    }
+
+    /// ★ WALTER'S SPLIT AT A PLACE (B294; the two-layer study §3): node `node`'s climate at the place's air `t_k`, its topsoil
+    /// `w1` mm and its water `water` mm a year (rain and run-on) — Cai's green and its limits under that water, the cascade's
+    /// deep share over the node's root zone, the trees' share — returns the trees' canopy (times the years its air allows a
+    /// tree), the open ground's green between the crowns, ★ the woody share before the years' (B319: past the treeline the
+    /// shrubs' — the canopy law continues) and the share of the years the air lets a tree stand.
+    /// Cai's green with its two limits at a node's place, at the air `t_k` under `water` mm a year (`(G, W, L)`,
+    /// [`eco::green_parts_at`]) — kept by the bucket (0.25 K, 5 % of the water in its logarithm), the law at its centre.
+    fn green_parts(&mut self, node: u32, input: &NodeIn, t_k: f64, water: f64) -> (Gf, Gf, Gf) {
+        // ★ BETWEEN THE BUCKETS (B359): the four buckets' centres round the air and the water, blended — the law continuous in
+        // height and water (a bucket's value alone stepped the forest every 0.25 K, ~38 m of height: the gullies' lobes).
+        let mut out = [0.0; 3];
+        for ((tq, wq), w) in buckets(t_k, water) {
+            let v = self.green_bucket(node, input, tq, wq);
+            for (o, x) in out.iter_mut().zip([v.0, v.1, v.2]) {
+                *o += w * x.to_f64();
+            }
+        }
+        (
+            Gf::from_f64(out[0]),
+            Gf::from_f64(out[1]),
+            Gf::from_f64(out[2]),
+        )
+    }
+
+    /// Cai's green and its limits at the bucket `(tq, wq)`'s centre (the air `tq/4` K, the water `e^(wq/20)` mm), kept.
+    fn green_bucket(&mut self, node: u32, input: &NodeIn, tq: i64, wq: i64) -> (Gf, Gf, Gf) {
+        let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp_g());
+        if let Some(v) = self.greens.get(&(node, tq, wq)) {
+            return *v;
+        }
+        let g = Gf::from_f64;
+        let height = self.laws.air.height_of_k(input.place.sea_air_k, g(t_k));
+        let v = eco::green_parts_at(&self.laws.cover, &input.place, g(t_k), g(water), height);
+        self.greens.insert((node, tq, wq), v);
+        v
+    }
+
+    fn walter(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        t_k: f64,
+        (w1, water): (f64, f64),
+        below: Option<f64>,
+    ) -> (f64, f64, f64, f64) {
+        // ★ BETWEEN THE BUCKETS (B359): the four buckets' centres round the air and the water, blended (see `green_parts`).
+        let mut out = [0.0; 4];
+        for ((tq, wq), w) in buckets(t_k, water) {
+            let v = self.walter_bucket(node, input, (tq, wq), w1, below);
+            for (o, x) in out.iter_mut().zip(v) {
+                *o += w * x;
+            }
+        }
+        (out[0], out[1], out[2], out[3])
+    }
+
+    /// Walter's split at the bucket `(tq, wq)`'s centre (the air `tq/4` K, the water `e^(wq/20)` mm), the topsoil `w1` mm.
+    fn walter_bucket(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        (tq, wq): (i64, i64),
+        w1: f64,
+        below: Option<f64>,
+    ) -> [f64; 4] {
+        let g = Gf::from_f64;
+        // Each cache's key a bucket, its value the law AT THE BUCKET'S CENTRE (the air 0.25 K, the water 5 % in its
+        // logarithm, the topsoil 2 mm).
+        let (green, wl, ll) = self.green_bucket(node, input, tq, wq);
+        let (t_k, water) = (tq as f64 / 4.0, (wq as f64 / 20.0).exp_g());
+        let w1q = (w1 / 2.0).round() as i64;
+        let w1 = w1q as f64 * 2.0;
+        let cold = self.cold_share(node, &input.place, t_k);
+        let s_r = self.root_zone(node, input, t_k);
+        // (The bench's store below the grasses' roots, 2 mm buckets as the topsoil's; −1 none.)
+        let bq = below.map_or(-1, |b| (b / 2.0).round() as i64);
+        let deep = (s_r - w1)
+            .fmax(0.0)
+            .fmin(below.map_or(f64::INFINITY, |_| bq as f64 * 2.0));
+        // ★ THE CASCADE KEYED BY ITS FROZEN SEASONS (ruling B379's exact half): the deep share reads the air only through which
+        // seasons stand frozen, so the seasons' mask keys it in place of the air's bucket — the same value, the law run once a
+        // mask (MEASURED: the plane's cost was the cascade run again at every 0.25 K of a mountain tile's air).
+        let frozen: Vec<bool> = input
+            .place
+            .anomaly_k
+            .iter()
+            .map(|a| g(t_k) + *a <= g(273.15))
+            .collect();
+        let key = (node, w1q, wq, frozen_key(&frozen, tq), bq);
+        let phi = match self.phis.get(&key) {
+            Some(v) => *v,
+            None => {
+                let rain: Vec<Gf> = input
+                    .place
+                    .rain_share
+                    .iter()
+                    .map(|r| *r * g(water))
+                    .collect();
+                let demand: Vec<Gf> = input
+                    .place
+                    .pet_share
+                    .iter()
+                    .map(|r| *r * g(input.pet))
+                    .collect();
+                let v = eco::deep_share(&rain, &demand, &frozen, (g(w1), g(deep))).to_f64();
+                self.phis.insert(key, v);
+                v
+            }
+        };
+        let gr = green.to_f64().clamp(0.0, 1.0);
+        let woody = (eco::tree_share(green, (wl, ll), g(phi)).to_f64() * gr).clamp(0.0, 0.999);
+        let c_t = (woody * cold).clamp(0.0, 0.999);
+        let g_open = ((gr - c_t) / (1.0 - c_t)).clamp(0.0, 1.0);
+        [c_t, g_open, woody, cold]
+    }
+
+    /// The canopy law's parts on a place's ground `(z, upslope, cap, dry)` ([`Field::point_ground`]) under its nodes.
+    pub fn parts_on(
+        &mut self,
+        (z, upslope, cap, dry): (f64, f64, Option<f64>, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, f64, f64, f64)> {
+        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let (mut trees, mut open, mut herbs, mut grass, mut weight) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(n) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let water = point_water(&input, upslope);
+            let (c_t, g_open, woody, _) = self.walter(n, &input, t, (w1, water), None);
+            trees += w * c_t;
+            open += w * g_open;
+            // ★ The herbs' floor (B324): under the woody layer — the trees, and past the treeline the shrubs where their law
+            // stands them (the woody share whole) — by the light it passes; without the bench's law the open green between the
+            // crowns (today's: no herb under them).
+            // ★ …and the grass's part of them by its own floor light (B324's split): the shade herbs (the ferns) the rest.
+            let shade = if self.shrub_law(n, &input, t).is_some() {
+                woody
+            } else {
+                c_t
+            };
+            let h = self.herb(n, &input, t, water, shade);
+            let gr = eco::grass_of_herbs(Gf::from_f64(h), Gf::from_f64(shade)).to_f64();
+            herbs += w * h;
+            grass += w * gr;
+            weight += w;
+        }
+        (weight > 0.0).then(|| {
+            (
+                dry * trees / weight,
+                dry * open / weight,
+                dry * herbs / weight,
+                dry * grass / weight,
+            )
+        })
+    }
+
+    /// The shrubs' share, the wet mark and the shrubs' height on a place's ground `(z, upslope, cap, dry)` under its nodes.
+    pub fn shrub_on(
+        &mut self,
+        (z, upslope, cap, dry): (f64, f64, Option<f64>, f64),
+        nodes: &[(f64, u32)],
+    ) -> Option<(f64, bool, f64)> {
+        let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+        let w1 = cap.unwrap_or(grass_cap).clamp(0.0, grass_cap);
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let (mut shrubs, mut wet, mut weight, mut height, mut held) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(n) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let water = point_water(&input, upslope);
+            if let Some((_, h)) = self.shrub_law(n, &input, t) {
+                let (_, _, woody, cold) = self.walter(n, &input, t, (w1, water), None);
+                shrubs += w * woody * (1.0 - cold);
+                height += w * h.to_f64();
+                held += w;
+            }
+            if water >= input.pet {
+                wet += w;
+            }
+            weight += w;
+        }
+        (weight > 0.0).then(|| {
+            (
+                dry * shrubs / weight,
+                wet >= 0.5 * weight,
+                if held > 0.0 { height / held } else { 0.0 },
+            )
+        })
+    }
+
+    /// The shrub law at a node's climate at the air `t_k` (kept by node and 0.25 K): BIOME4's shrub tundra and the shrubs'
+    /// height (CAVM's under the snow; [`crate::substance::shrub`]), with the plants' climate; `None` where no shrub
+    /// tundra stands.
+    fn shrub_law(&mut self, node: u32, input: &NodeIn, t_k: f64) -> Option<(PlantClimate, Gf)> {
+        use crate::substance::shrub;
+        let key = (node, (t_k * 4.0).round() as i64);
+        if let Some(v) = self.shrub_laws.get(&key) {
+            return *v;
+        }
+        let t = Gf::from_f64(key.1 as f64 / 4.0);
+        let v = (|| {
+            let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+            let cold = self.cold_share(node, &input.place, t.to_f64());
+            let got = shrub::shrubs_of(
+                &climate,
+                (t, &input.place.anomaly_k),
+                (Gf::from_f64(input.rain), &input.place.rain_share),
+                self.laws.year_days,
+                Gf::from_f64(cold),
+            );
+            // (A bench's reading, `VD_DEBUG_SHRUB`: the first reads' parts.)
+            if std::env::var("VD_DEBUG_SHRUB").is_ok() {
+                static SEEN: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
+                    eprintln!(
+                        "SHRUB node {node} t_c {:.1} gdd0 {:.0} gdd5 {:.0} tw {:.1} tc {:.1} freezes {} snow_mm {:.0} cold {cold:.2} got {:?}",
+                        t.to_f64() - 273.15,
+                        climate.gdd0.to_f64(),
+                        climate.gdd5.to_f64(),
+                        climate.tw_c.to_f64(),
+                        climate.tc_c.to_f64(),
+                        shrub::freezes(t, &input.place.anomaly_k),
+                        shrub::snowpack_mm(
+                            t,
+                            &input.place.anomaly_k,
+                            (Gf::from_f64(input.rain), &input.place.rain_share)
+                        )
+                        .to_f64(),
+                        got.map(|(f, h)| (f, h.to_f64()))
+                    );
+                }
+            }
+            // (The meshes stand the low and tall shrubs; the dwarf and prostrate forms wait for their own.)
+            let (form, height) = got?;
+            (form == shrub::ShrubForm::Shrub).then_some((climate, height))
+        })();
+        self.shrub_laws.insert(key, v);
+        v
+    }
+
+    /// ★ A NODE'S SHRUB STAND (B319; [`crate::forest::shrub_stand`]): its ALPINE BELT — the law read up the node's relief
+    /// from its row's air, in [`SHRUB_BELT_STEP_M`] steps to [`SHRUB_BELT_REACH_M`] over it, at the first air where BIOME4's rule
+    /// names the shrub tundra and the woody share past the years a tree stands is held (a forest node's summits keep their
+    /// shrubs) — its cover that share, its shrubs' height the shrub law's, the evergreen kind; each placed shrub's own point then
+    /// sets its share, height and kind ([`Field::shrub_at`]). Kept by node.
+    pub fn shrub_stand(&mut self, node: u32) -> Option<crate::forest::Stand> {
+        if let Some(s) = self.shrub_stands.get(&node) {
+            return *s;
+        }
+        let made = (|| {
+            let (input, sea_air) = self.node_input(node)?;
+            let (_, z) = self.node_air(node)?;
+            let lapse = self.laws.air.lapse_k_m.to_f64();
+            let grass_cap = eco::capacity_mm(Gf::from_f64(eco::GRASS_ROOT_M)).to_f64();
+            (0..=(SHRUB_BELT_REACH_M / SHRUB_BELT_STEP_M) as i64).find_map(|k| {
+                let t = sea_air - lapse * (z + k as f64 * SHRUB_BELT_STEP_M);
+                let (climate, height) = self.shrub_law(node, &input, t)?;
+                let (_, _, woody, cold) =
+                    self.walter(node, &input, t, (grass_cap, input.rain), None);
+                crate::forest::shrub_stand(
+                    Gf::from_f64(woody * (1.0 - cold)),
+                    height,
+                    &climate,
+                    Gf::ZERO,
+                )
+            })
+        })();
+        self.shrub_stands.insert(node, made);
+        made
+    }
+
+    /// ★ A NODE'S STAND BY THE WATER (B293): every tree kind whose TEMPERATURE limits the node's own air passes (BIOME1 decides
+    /// the ground's form and the kinds, never whether a tree stands — the canopy study §4 B: in a grass-dominated biome the
+    /// trees stand at the cover the water allows), the stand law ([`crate::forest::stand`]) on the node's green share,
+    /// those kinds, the largest α their own root zones give ([`eco::root_zone_mm`] at their return periods: the mix's drought
+    /// rank) and its year's `P − PET`; `None` where the air lets no tree stand. MEASURED before: the root zone's α as a gate
+    /// left 94 % of the nodes round a treeline with no stand and the forest ended along the node grid.
+    pub fn water_stand(&mut self, node: u32) -> Option<crate::forest::Stand> {
+        if let Some(s) = self.stands.get(&node) {
+            return *s;
+        }
+        let made = (|| {
+            let input = self.node_in(node)?;
+            let row = crate::substance::Rows::row(self.rows, node)?;
+            let (sea_air, z) = self.node_air(node)?;
+            let t = Gf::from_f64(sea_air - self.laws.air.lapse_k_m.to_f64() * z);
+            let climate = plant_climate(t, &input.place.anomaly_k, self.laws.year_days)?;
+            let g = Gf::from_f64;
+            let rain: Vec<Gf> = input
+                .place
+                .rain_share
+                .iter()
+                .map(|r| *r * g(input.rain))
+                .collect();
+            let demand: Vec<Gf> = input
+                .place
+                .pet_share
+                .iter()
+                .map(|r| *r * g(input.pet))
+                .collect();
+            let frozen: Vec<bool> = input
+                .place
+                .anomaly_k
+                .iter()
+                .map(|a| t + *a <= g(273.15))
+                .collect();
+            // The kinds the air allows (BIOME1 at no want of water), the trees among them.
+            let air_kept = kept_types(&climate, Gf::ONE).1;
+            let trees: u16 = (0..eco::ROOT_RETURN_BY_TYPE.len())
+                .filter(|&k| air_kept & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k].is_some())
+                .fold(0, |b, k| b | (1 << k));
+            if trees == 0 {
+                return None;
+            }
+            let mut alpha = Gf::ZERO;
+            for l in [
+                eco::ROOT_RETURN_SUMMERGREEN_YR,
+                eco::ROOT_RETURN_NEEDLELEAF_YR,
+                eco::ROOT_RETURN_EVERGREEN_BROADLEAF_YR,
+            ] {
+                let cap = eco::root_zone_mm(
+                    g(input.rain),
+                    g(input.pet),
+                    (&input.place.rain_share, &input.place.pet_share),
+                    g(l),
+                );
+                let a = eco::bucket_alpha(&rain, &demand, &frozen, cap);
+                if (0..eco::ROOT_RETURN_BY_TYPE.len())
+                    .any(|k| trees & (1 << k) != 0 && eco::ROOT_RETURN_BY_TYPE[k] == Some(l))
+                {
+                    alpha = alpha.greater(a);
+                }
+            }
+            // The stand's cover: the node's own tree canopy by Walter's split (its row's air, rain and the grass's full root
+            // depth); the points re-tile it at their own share.
+            let grass_cap = eco::capacity_mm(g(eco::GRASS_ROOT_M)).to_f64();
+            let (c_t, _, _, _) =
+                self.walter(node, &input, t.to_f64(), (grass_cap, input.rain), None);
+            let dir = self.dir(node);
+            crate::forest::stand(
+                g(c_t.fmax(1.0e-3)),
+                (&climate, trees),
+                alpha,
+                (
+                    crate::forest::p_minus_pet_mm(row)?,
+                    crate::forest::growing_par_mj(&self.laws.cover, dir, row),
+                ),
+            )
+        })();
+        self.stands.insert(node, made);
+        made
+    }
+
+    /// ★ THE CANOPY PLANE'S CELLS (ruling B379): each 16 m cell of the tile `(tx, ty)` on `face` — its ground, its four nodes and
+    /// the canopy law's parts on them by `law` (the law at the cell, or each node's [`LawTable`]), the shrubs, the wet marks and
+    /// the bare rock as [`CanopyPlane`] holds them — and, into `fold` (8 × 8 blocks, when it holds them), each block's trees'
+    /// canopy before the rock.
+    fn plane_cells(
+        &mut self,
+        book: &FineBook,
+        face: Face,
+        (tx, ty): (i32, i32),
+    ) -> Vec<Option<[f64; PLANE_PARTS]>> {
+        let side = book.side();
+        let n = i64::from(book.edge_cells());
+        let rung = book.level().rung();
+        // ★ ONE SOIL (B362): the tile's cells' bare rock by its own steady-soil law ([`Rank`]), the crowns on what it leaves.
+        let slide = true;
+        let soil_rank = if false || slide {
+            self.rank(book, face, tx, ty)
+        } else {
+            None
+        };
+        // (The tile's own run-on and capacity planes, read once: every cell is the tile's own.)
+        let runon = self.runon_plane(book, face, tx, ty);
+        let capacity = self.plane(book, face, tx, ty);
+        let lattice = self.lattice;
+        let at_cell = |x: i64, y: i64| -> Option<(CellGround, [(f64, u32); 4])> {
+            let (gx, gy) = (
+                i64::from(tx) * side as i64 + x,
+                i64::from(ty) * side as i64 + y,
+            );
+            if gx >= n || gy >= n {
+                return None;
+            }
+            let ground = tile_cell_ground(
+                book,
+                face,
+                (gx, gy),
+                (y as usize) * side + x as usize,
+                (
+                    runon.as_deref().map(Vec::as_slice)?,
+                    capacity.as_deref().map(Vec::as_slice),
+                ),
+            )?;
+            let nodes = crate::forest::nodes_around(lattice, face, rung, (gx as i32, gy as i32))
+                .map(|(nd, w)| (w.to_f64(), nd));
+            Some((ground, nodes))
+        };
+        // ★ THE LAW TABULATED (ruling B379): each node's reach over the tile's cells first, then its table.
+        let mut tables: BTreeMap<u32, Option<LawTable>>;
+        {
+            let lapse = self.laws.air.lapse_k_m.to_f64();
+            let mut reach: BTreeMap<u32, LawReach> = BTreeMap::new();
+            for y in 0..side as i64 {
+                for x in 0..side as i64 {
+                    let Some(((z, upslope, _, _), nodes)) = at_cell(x, y) else {
+                        continue;
+                    };
+                    for &(w, nd) in &nodes {
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        let Some((input, sea_air)) = self.node_input(nd) else {
+                            continue;
+                        };
+                        let t = sea_air - lapse * z;
+                        let water = point_water(&input, upslope);
+                        if !reach.contains_key(&nd) {
+                            // (The node's root zone is the law's at the first air it reads — its first cell's lower bucket, as the
+                            // law at the cells reads it first: the same plane either way.)
+                            let _ = self.root_zone(nd, &input, (t * 4.0).floor() / 4.0);
+                        }
+                        reach.entry(nd).or_default().add(
+                            (t * 4.0).floor() as i64,
+                            (water.fmax(1.0).ln_g() * 20.0).floor() as i64,
+                        );
+                    }
+                }
+            }
+            tables = reach
+                .iter()
+                .map(|(nd, r)| (*nd, LawTable::new(r)))
+                .collect();
+        }
+        let mut cells = Vec::with_capacity(side * side);
+        for y in 0..side as i64 {
+            for x in 0..side as i64 {
+                let Some((ground, nodes)) = at_cell(x, y) else {
+                    cells.push(None);
+                    continue;
+                };
+                let got = self.table_parts(&mut tables, ground, &nodes);
+                let Some(((c, o, h, g), (sh, wet, sh_h))) = got else {
+                    cells.push(None);
+                    continue;
+                };
+                let wet = if wet { 1.0 } else { 0.0 };
+                let c_ix = (y as usize) * side + x as usize;
+                let bare = match soil_rank.as_deref() {
+                    // ★ (B375's bench: the nodes' landslides' shares placed over the cells by the soil's potential — each node's
+                    // threshold its share's, blended by the nodes' weights as `bare_cell` does; the crowns on what it leaves.)
+                    Some(r) if slide => {
+                        let (pot, hill) = (r.potential[c_ix], f64::from(r.hill[c_ix]));
+                        if pot.is_nan() {
+                            0.0
+                        } else {
+                            let (mut sum, mut tot) = (0.0, 0.0);
+                            for &(w, nd) in &nodes {
+                                let e = self.landslide_e(nd);
+                                sum += w * match self.node_threshold(book, nd, e) {
+                                    Some(t) if pot < t => hill,
+                                    Some(_) => 0.0,
+                                    None => e,
+                                };
+                                tot += w;
+                            }
+                            (sum / tot.fmax(1.0e-12)).clamp(0.0, 1.0)
+                        }
+                    }
+                    Some(r) => fine_bare(r, c_ix),
+                    None => 0.0,
+                };
+                let (c, sh) = (c * (1.0 - bare), sh * (1.0 - bare));
+                cells.push(Some([
+                    c,
+                    o,
+                    h,
+                    g,
+                    sh,
+                    sh * sh_h,
+                    wet,
+                    // ★ The shrubs' wet mark only where a shrub share is drawn (its byte one or more, B388: a decision on the
+                    // drawn integer, never on a float's last bits at nought).
+                    if (sh * 255.0).round() >= 1.0 {
+                        wet
+                    } else {
+                        0.0
+                    },
+                    bare,
+                ]));
+            }
+        }
+        cells
+    }
+
+    /// ★ A CELL'S PARTS FROM ITS NODES' TABLES (ruling B379): [`Field::parts_on`]'s and [`Field::shrub_on`]'s blends of the nodes,
+    /// each node's law read from its [`LawTable`] (the law at the cell where a node has none), the shrubs' law by the air's
+    /// nearest bucket as the law reads it, the wet mark the cell's own; `None` where no node answers.
+    fn table_parts(
+        &mut self,
+        tables: &mut BTreeMap<u32, Option<LawTable>>,
+        (z, upslope, cap, dry): CellGround,
+        nodes: &[(f64, u32)],
+    ) -> Option<CellParts> {
+        let lapse = self.laws.air.lapse_k_m.to_f64();
+        let q = cap_bucket(cap);
+        let (mut trees, mut open, mut herbs, mut grass, mut weight) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        let (mut shrubs, mut wet, mut height, mut held) = (0.0, 0.0, 0.0, 0.0);
+        for &(w, n) in nodes {
+            if w <= 0.0 {
+                continue;
+            }
+            let Some((input, sea_air)) = self.node_input(n) else {
+                continue;
+            };
+            let t = sea_air - lapse * z;
+            let water = point_water(&input, upslope);
+            let reading = (t * 4.0, water.fmax(1.0).ln_g() * 20.0);
+            let (v, shrub, light) = match tables.get_mut(&n).and_then(Option::as_mut) {
+                Some(table) => {
+                    let v = table_read(table, reading, q, &mut |tq, wq, cq| {
+                        self.law_point(n, &input, (tq, wq), cq)
+                    });
+                    let row = usize::try_from((t * 4.0).round() as i64 - table.tq0).ok();
+                    let shrub = match row.and_then(|r| table.shrub.get(r).copied().flatten()) {
+                        Some(s) => s,
+                        None => {
+                            let s = self.shrub_law(n, &input, t).map(|(_, h)| h.to_f64());
+                            if let Some(slot) = row.and_then(|r| table.shrub.get_mut(r)) {
+                                *slot = Some(s);
+                            }
+                            s
+                        }
+                    };
+                    (v, shrub, Some(&mut table.light))
+                }
+                None => (
+                    None,
+                    self.shrub_law(n, &input, t).map(|(_, h)| h.to_f64()),
+                    None,
+                ),
+            };
+            // (Off the table — never, by its reach — the law at the cell.)
+            let v = match v {
+                Some(v) => v,
+                None => self.node_law(n, &input, (t, water), cap),
+            };
+            trees += w * v[L_TREES];
+            open += w * v[L_OPEN];
+            // ★ The herbs' floor under the woody layer's blended shade, as [`Field::parts_on`] reads it (B324).
+            let shade = if shrub.is_some() {
+                v[L_WOODY]
+            } else {
+                v[L_TREES]
+            };
+            let t_c = lpj_light(&input.place, Gf::from_f64(t), light);
+            let h = eco::herb_floor(
+                Gf::from_f64(v[L_WATER]),
+                Gf::from_f64(shade.clamp(0.0, 0.999)),
+                t_c,
+            )
+            .to_f64();
+            let gr = eco::grass_of_herbs(Gf::from_f64(h), Gf::from_f64(shade)).to_f64();
+            herbs += w * h;
+            grass += w * gr;
+            weight += w;
+            if let Some(hgt) = shrub {
+                shrubs += w * v[L_WOODY] * (1.0 - v[L_COLD]);
+                height += w * hgt;
+                held += w;
+            }
+            if water >= input.pet {
+                wet += w;
+            }
+        }
+        (weight > 0.0).then(|| {
+            (
+                (
+                    dry * trees / weight,
+                    dry * open / weight,
+                    dry * herbs / weight,
+                    dry * grass / weight,
+                ),
+                (
+                    dry * shrubs / weight,
+                    wet >= 0.5 * weight,
+                    if held > 0.0 { height / held } else { 0.0 },
+                ),
+            )
+        })
+    }
+
+    /// ★ ONE TABLE ENTRY (ruling B379): node `node`'s law at the air bucket `tq` (`tq/4` K), the water bucket `wq` (`e^(wq/20)`
+    /// mm) and the topsoil's bucket `cq` (`2·cq` mm) — Walter's split there ([`Field::walter_bucket`]) and Cai's water and light
+    /// limits ([`Field::green_bucket`]).
+    fn law_point(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        (tq, wq): (i64, i64),
+        cq: i64,
+    ) -> [f64; LAW_VALUES] {
+        let [c_t, g_open, woody, cold] =
+            self.walter_bucket(node, input, (tq, wq), cq as f64 * 2.0, None);
+        let (_, wl, ll) = self.green_bucket(node, input, tq, wq);
+        [c_t, g_open, woody, cold, wl.to_f64(), ll.to_f64()]
+    }
+
+    /// The table's values for one node at a place read by the law itself (`t` K, `water` mm a year, the topsoil `cap`): the
+    /// fallback off a table, never reached by its reach.
+    fn node_law(
+        &mut self,
+        node: u32,
+        input: &NodeIn,
+        (t, water): (f64, f64),
+        cap: Option<f64>,
+    ) -> [f64; LAW_VALUES] {
+        let w1 = cap.unwrap_or(grass_cap_mm()).clamp(0.0, grass_cap_mm());
+        let (c_t, g_open, woody, cold) = self.walter(node, input, t, (w1, water), None);
+        let (_, wl, ll) = self.green_parts(node, input, t, water);
+        [c_t, g_open, woody, cold, wl.to_f64(), ll.to_f64()]
+    }
+}

@@ -579,6 +579,26 @@ pub enum BulkMsg {
         parts: u32,
         bytes: Vec<u8>,
     },
+    /// ★ ONE PART OF ONE PIECE OF A 16 m TILE'S PLANTS RECORD (rulings B386–B391; the data owner-approved under SL6 in principle by
+    /// B386, its size measured — the plants' design §7a): `bytes` holds part `part` of `parts` of the piece `piece` of the tile
+    /// `(face, tx, ty)`'s record (`vd_terrain::plants::record`'s pieces: a plane level `k` below `0xF0` — the canopy law's parts
+    /// of each square, sent where the tile's own level `k` is — or `0xF0`, the standing trees and shrubs named by their
+    /// candidates, sent where the tile is read whole), at most 32 KiB a part (the fine tiles' own). The planet's shard computes the record once from the
+    /// stored world; the client draws what it is sent and computes each standing plant's facts by the generator's one code
+    /// (B390). APPENDED (discriminant 12, minor 48).
+    ///
+    /// **Example.** A forested home-planet tile: its plane's level 0 ~1.2 MB in three parts, its level 3 ~25 KB, its plants
+    /// ~4.4 MB in nine parts.
+    PlantsPart {
+        realm: RealmId,
+        face: u8,
+        tx: u32,
+        ty: u32,
+        piece: u8,
+        part: u32,
+        parts: u32,
+        bytes: Vec<u8>,
+    },
 }
 
 /// ★ ONE WEATHER STEP OF A REALM'S BODY (ruling B147 WA1; the weather design §4.1–§4.2).
@@ -1770,6 +1790,19 @@ mod tests {
                     bytes: vec![7, 8],
                 },
                 11,
+            ),
+            (
+                BulkMsg::PlantsPart {
+                    realm: RealmId::Planet(7),
+                    face: 3,
+                    tx: 12,
+                    ty: 2,
+                    piece: 0xF0,
+                    part: 0,
+                    parts: 9,
+                    bytes: vec![0x50, 2],
+                },
+                12,
             ),
         ];
         for (msg, index) in bulk {

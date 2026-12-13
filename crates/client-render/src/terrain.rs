@@ -210,6 +210,11 @@ pub struct TerrainConfig {
     /// column the nearer ground hides (ruling B89), so a hole that vanishes under it is the occlusion's. A measurement's
     /// switch.
     pub no_occlusion: bool,
+    /// ★ THE RAMP'S RECORDING CLOCK (the rung blending's measurement, 2026-12-11): `VD_RAMP_CLOCK_FPS=60` steps the arrival
+    /// ramp's clock by one frame of that rate per drawn frame instead of by the client's own seconds, so a consecutive
+    /// record — whose frames are seconds apart while the files are written — shows every ramp over the frames the player's
+    /// display draws it in. A measurement's switch: the lane's clock and every other clock keep their seconds.
+    pub ramp_clock_fps: Option<f64>,
     /// ★ THE DRAW-COUNT ABLATIONS (ruling B22 step 2, before the draw batches are built):
     /// `VD_TERRAIN_SPLIT_DRAWS=<n>` draws every drawn chunk as `n` meshes, each with an `n`-th of
     /// its triangles and only the vertices they use (the same triangles and nearly the same
@@ -494,6 +499,10 @@ impl TerrainConfig {
                 .and_then(|v| v.parse::<u8>().ok()),
             no_cull: std::env::var(NO_CULL_ENV).is_ok_and(|v| v == "1"),
             no_occlusion: std::env::var("VD_TERRAIN_NO_OCCLUSION").is_ok_and(|v| v == "1"),
+            ramp_clock_fps: std::env::var("VD_RAMP_CLOCK_FPS")
+                .ok()
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|fps| *fps > 0.0),
             split_draws: env_or(SPLIT_DRAWS_ENV, 1usize).max(1),
             thin: env_or(THIN_ENV, 1usize).max(1),
             covered: std::env::var(COVERED_ENV).is_ok_and(|v| v == "1"),
@@ -900,15 +909,7 @@ impl ThreadedWorkers {
                             job.artifact.as_ref(),
                             job.key,
                         );
-                        let geometry = vd_client::chunks::geometry_with_thin(
-                            &job.body,
-                            view.as_deref(),
-                            job.realm,
-                            job.key,
-                            &job.parents,
-                            job.thin,
-                            job.words(),
-                        );
+                        let geometry = vd_client::chunks::job_geometry(&job, view.as_deref());
                         let took = started.elapsed().as_nanos() as u64;
                         nanos_by_me.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
                         {
@@ -1949,6 +1950,12 @@ struct Drawn {
     /// shadow of its own — held, its entity and twin `Visibility::Hidden` ([`Terrain::show_or_hide`]). ★ Or HELD BACK
     /// (B373, [`Terrain::held_back`]).
     hidden: bool,
+    /// ★ ITS DETAIL SLOT AND MAP (the rungs' blending in time, 2026-12-11): the words a finer piece landing under it, or its
+    /// own rebuild, fades in from (`VD_WORDS_RAMP=1`; the entity holds the same lease).
+    detail: Option<(
+        crate::detail::DetailLease,
+        Arc<vd_client::detail::DetailMap>,
+    )>,
 }
 
 /// ★ WHAT A HELD-BACK PIECE KEEPS ASIDE while it is out of the picture (B373): its relief base mesh and its detail slot at
@@ -1996,6 +2003,62 @@ fn cover_of(
         })
         .collect();
     Some((cover, vd_client::arrival::cover_complete(&slices)))
+}
+
+/// ★ HOW LONG THE OLDER WORDS ARE HELD (the rungs' blending in time): two ramps from the clock a fade began, so the frames the
+/// card still draws past the ramp never read a slot written again.
+const WORDS_HOLD_RAMPS: u32 = 2;
+
+/// ★ THE WORDS DRAWN AT A LANDING PIECE'S PLACE BEFORE IT (the rungs' blending in time, 2026-12-11): its own old build's where
+/// that is in the picture and its words differ from `map`'s (a rebuild; the same words fade nothing), else its cover's — a
+/// slice of the nearest coarser column in the picture that holds a slot — with the mapping of the piece's place into it
+/// (`vd_client::arrival::ramp_mapping`); `None` where nothing was drawn there (an empty place, a login's first ground).
+fn older_words(
+    entities: &BTreeMap<(RealmId, ChunkKey), Drawn>,
+    held_back: &BTreeMap<(RealmId, ChunkKey), HeldAside>,
+    (realm, key, rungs): (RealmId, ChunkKey, u8),
+    map: &Arc<vd_client::detail::DetailMap>,
+) -> Option<(crate::detail::DetailLease, u32)> {
+    let shown = |k: &ChunkKey| !held_back.contains_key(&(realm, *k));
+    if let Some((lease, old)) = entities
+        .get(&(realm, key))
+        .filter(|_| shown(&key))
+        .and_then(|d| d.detail.as_ref())
+    {
+        let same = Arc::ptr_eq(old, map) || **old == **map;
+        return (!same).then(|| (lease.clone(), 0));
+    }
+    let (cover, _) = cover_of(entities, held_back, realm, key, rungs)?;
+    let mapping = vd_client::arrival::ramp_mapping(cover, key)?;
+    column_slices(entities, realm, cover)
+        .filter(|(k, _)| shown(k))
+        .find_map(|(_, d)| d.detail.as_ref())
+        .map(|(lease, _)| (lease.clone(), mapping))
+}
+
+/// ★ THE WORDS A PIECE FADES FROM (the rungs' blending in time): a slot's words held for the ramp with the place's mapping
+/// into them, or (2026-12-12) a rebuilt piece's old build's plain paint.
+enum OlderWords {
+    Words(crate::detail::DetailLease, u32),
+    Plain,
+}
+
+/// ★ THE WORDS A REBUILT PIECE FADES FROM (2026-12-12): its old build's own where that build drew ground with a map unlike
+/// the new one (the same footprint, no mapping), its plain paint where it drew ground with none; `None` where it drew no
+/// ground or the same words.
+fn rebuilt_words(
+    entities: &BTreeMap<(RealmId, ChunkKey), Drawn>,
+    (realm, key): (RealmId, ChunkKey),
+    map: &Arc<vd_client::detail::DetailMap>,
+) -> Option<OlderWords> {
+    let old = entities.get(&(realm, key)).filter(|d| d.entity.is_some())?;
+    match &old.detail {
+        Some((lease, old_map)) => {
+            let same = Arc::ptr_eq(old_map, map) || **old_map == **map;
+            (!same).then(|| OlderWords::Words(lease.clone(), 0))
+        }
+        None => Some(OlderWords::Plain),
+    }
 }
 
 /// ★ A WANTED PIECE HAS ARRIVED IN THE PICTURE (B373): resident and not held back. The release hold keeps the complete
@@ -2343,6 +2406,9 @@ pub struct Terrain {
     /// landed with no next-rung chunk drawn under them (the ground there was missing until they landed), and fine builds
     /// of keys drawn on the rough ground; logged once a second.
     landings: [u64; 4],
+    /// ★ THE REBUILT PIECES since the start (2026-12-12, `VD_REBUILD_RAMP=1`): landed with the rebuild's stamp, and of them those
+    /// that rose from their old build's surface.
+    rebuilt_landings: [u64; 2],
     landings_logged_s: f64,
     /// ★ THE CHUNKS DRAWN WITH AN OPEN QUARTER this frame (`vd_client::arrival::QUARTERS_SHIFT`): the next frame clears
     /// the quarters of those it does not open again.
@@ -2364,6 +2430,10 @@ pub struct Terrain {
     /// built again complete, or their cover goes. Each keeps its relief base and detail slot aside meanwhile. MEASURED
     /// before (the owner's fast descents): such pieces replaced their complete parent and drew stair-stepped flat patches.
     held_back: BTreeMap<(RealmId, ChunkKey), HeldAside>,
+    /// ★ THE OLDER WORDS HELD FOR THEIR RAMPS (the rungs' blending in time, 2026-12-11): each piece fading in from another's
+    /// slot holds that slot until the clock it began at is past the ramp ([`WORDS_HOLD_RAMPS`] ramps), so no other map is
+    /// written into it while the fragment stage still reads it.
+    word_holds: Vec<(u32, crate::detail::DetailLease)>,
     /// How many pieces were held back since the start (the landing log's).
     held_total: u64,
     /// ★ PENDING PIECES WITHDRAWN AS PASSED (ruling B380): still building when the eye ahead stopped wanting them and drawn
@@ -2531,6 +2601,7 @@ impl Terrain {
             covered: BTreeMap::new(),
             covered_logged_s: 0.0,
             landings: [0; 4],
+            rebuilt_landings: [0; 2],
             quartered: BTreeSet::new(),
             descents_by_realm: BTreeMap::new(),
             release_walked: BTreeMap::new(),
@@ -2538,6 +2609,7 @@ impl Terrain {
             dropped: 0,
             landings_logged_s: 0.0,
             held_back: BTreeMap::new(),
+            word_holds: Vec::new(),
             held_total: 0,
             passed_withdrawn: 0,
             eye_grounds: BTreeMap::new(),
@@ -3250,7 +3322,7 @@ fn sea_mesh_of(sea: &vd_client::chunks::SeaSheet) -> Mesh {
     .with_inserted_attribute(super::ATTRIBUTE_WIND, sea.wind.clone())
     // ★ R3 (B346): each point's river word (nought off a river's own water).
     .with_inserted_attribute(super::ATTRIBUTE_RIVER, river_words(sea))
-    .with_inserted_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&sea.quarters))
+    .with_inserted_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&sea.quarters, &[]))
     .with_inserted_indices(bevy::mesh::Indices::U32(indices))
 }
 
@@ -3322,6 +3394,12 @@ fn geometry_part(
         coarse: geometry.coarse,
         coarse_ground: geometry.coarse_ground,
         canopy_wait: geometry.canopy_wait.clone(),
+        own_ground: geometry.own_ground,
+        previous_m: if geometry.previous_m.is_empty() {
+            Vec::new()
+        } else {
+            pick(&geometry.previous_m, &kept)
+        },
         bounds: geometry.bounds,
         thinned: geometry.thinned,
         floor: None,
@@ -3501,12 +3579,18 @@ fn detail_words(uv: &[[u16; 2]], slot: u32) -> bevy::mesh::VertexAttributeValues
     bevy::mesh::VertexAttributeValues::Uint16x4(uv.iter().map(|p| [p[0], p[1], slot, 1]).collect())
 }
 
-/// ★ THE QUARTERS AS THE MESH CARRIES THEM (`super::ATTRIBUTE_QUARTER`): each vertex's two halves as bytes, nought or full.
-fn quarter_bytes(quarters: &[u8]) -> bevy::mesh::VertexAttributeValues {
+/// ★ THE QUARTERS AS THE MESH CARRIES THEM (`super::ATTRIBUTE_QUARTER`): each vertex's two halves as bytes, nought or full —
+/// ★ and in the two spare bytes a rebuild's old offset (`vd_client::arrival::previous_bytes`; nought where it carries none).
+fn quarter_bytes(quarters: &[u8], previous_m: &[f32]) -> bevy::mesh::VertexAttributeValues {
     bevy::mesh::VertexAttributeValues::Unorm8x4(
         quarters
             .iter()
-            .map(|q| [(q & 1) * 255, ((q >> 1) & 1) * 255, 0, 0])
+            .enumerate()
+            .map(|(i, q)| {
+                let old =
+                    vd_client::arrival::previous_bytes(previous_m.get(i).copied().unwrap_or(0.0));
+                [(q & 1) * 255, ((q >> 1) & 1) * 255, old[0], old[1]]
+            })
             .collect(),
     )
 }
@@ -3546,7 +3630,10 @@ fn mesh_of(
     .with_inserted_indices(packed_indices(geometry, drawn));
     // ★ THE QUARTERS (the speed work, 2026-10-22): which finer column each vertex stands over.
     if geometry.quarters.len() == geometry.vertices.len() {
-        mesh.insert_attribute(super::ATTRIBUTE_QUARTER, quarter_bytes(&geometry.quarters));
+        mesh.insert_attribute(
+            super::ATTRIBUTE_QUARTER,
+            quarter_bytes(&geometry.quarters, &geometry.previous_m),
+        );
     }
     // ★ THE DETAIL MAP (ruling B124): each vertex's place on its piece's map and the piece's slot in the atlas.
     if let Some(slot) = detail_slot.filter(|_| geometry.detail_uv.len() == geometry.vertices.len())
@@ -3854,6 +3941,7 @@ pub(crate) fn sync_terrain(
     // ★ THE DETAIL MAPS LEASED LAST FRAME were extracted with it (ruling B124): this frame's list starts empty.
     terrain.detail.pending.clear();
     terrain.detail.pending_words.clear();
+    terrain.detail.pending_ramps.clear();
     terrain
         .frame_meter
         .frames
@@ -3882,7 +3970,20 @@ pub(crate) fn sync_terrain(
         terrain.stamp = None;
         return;
     };
-    terrain.frame_ticks = vd_client::arrival::clock_ticks(now_s);
+    terrain.frame_ticks = vd_client::arrival::clock_ticks(
+        terrain
+            .config
+            .ramp_clock_fps
+            .map_or(now_s, |fps| terrain.frames as f64 / fps),
+    );
+    // ★ THE OLDER WORDS LET GO past their ramps (the rungs' blending in time).
+    let (now_ticks, hold_ticks) = (
+        terrain.frame_ticks,
+        WORDS_HOLD_RAMPS * vd_client::arrival::ramp_ticks(),
+    );
+    terrain.word_holds.retain(|(began, _)| {
+        now_ticks.wrapping_sub(*began) & vd_client::arrival::CLOCK_MASK < hold_ticks
+    });
     // ★ THE LANE'S CLOCK (ruling B380): this frame's requests and harvest are stamped at the frame's moment.
     let latency_window_s = terrain.config.land_latency_window_s;
     terrain.lane.set_clock(now_s, latency_window_s);
@@ -5308,6 +5409,58 @@ pub(crate) fn sync_terrain(
             .filter(|_| detail_on & !splat & !ready.geometry.triangles.is_empty())
             .and_then(|map| terrain.detail.lease(map, ready.geometry.origin_m));
         let detail_slot = detail_lease.as_ref().map(crate::detail::DetailLease::slot);
+        // ★ A REBUILT PIECE (the rungs' blending in time, 2026-12-12; `VD_REBUILD_RAMP=1`, `vd_client::arrival::REBUILT_FLAG`): a
+        // key the picture shows, built again and drawn as no stand-in, rises from its old build's drawn surface and fades from
+        // its old build's light and paint over the ramp.
+        let rebuilt_shown = vd_client::arrival::rebuild_ramp_on()
+            & terrain.entities.contains_key(&(realm, key))
+            & !was_held
+            & !held
+            & !(!wanted & stand_in);
+        // ★ THE WORDS' RAMP (the rungs' blending in time, 2026-12-11; `VD_WORDS_RAMP=1`): the piece's words fade in from the
+        // words drawn at its place before it — its old build's where it is drawn (a rebuild with other words), else its cover's
+        // (the nearest coarser column in the picture) — whose slot it holds for the ramp; every lease writes its record. ★ A
+        // REBUILT PIECE (`VD_REBUILD_RAMP=1`) fades from its old build's words, or from its plain paint where that build drew
+        // no map (`detail::WORDS_PLAIN`).
+        if let (true, Some(lease), Some(map)) = (
+            crate::detail::words_shader_on(),
+            detail_lease.as_ref(),
+            ready.geometry.detail.as_ref(),
+        ) {
+            let began = terrain.frame_ticks;
+            let older = if rebuilt_shown {
+                rebuilt_words(&terrain.entities, (realm, key), map)
+            } else if crate::detail::words_ramp_on() {
+                older_words(
+                    &terrain.entities,
+                    &terrain.held_back,
+                    (realm, key, body.ladder().rungs),
+                    map,
+                )
+                .map(|(held, mapping)| OlderWords::Words(held, mapping))
+            } else {
+                None
+            };
+            let record = match older {
+                Some(OlderWords::Words(held, mapping)) => {
+                    let record = [held.slot() + 1, mapping, began, 0];
+                    terrain.word_holds.push((began, held));
+                    record
+                }
+                Some(OlderWords::Plain) => [0, 0, began, crate::detail::WORDS_PLAIN],
+                None => [0; 4],
+            };
+            // (B383's reading: the piece's state past the words' own flags.)
+            let mut record = record;
+            if crate::detail::piece_state_debug() {
+                record[3] |= crate::detail::piece_state_bits(map, ready.geometry.incomplete());
+            }
+            terrain.detail.words_ramp(lease.slot(), record);
+        }
+        let kept_detail = detail_lease
+            .clone()
+            .zip(ready.geometry.detail.clone())
+            .filter(|_| crate::detail::words_shader_on());
         let relief_slot = detail_slot.filter(|_| key.rung == 0);
         if held {
             terrain
@@ -5436,13 +5589,23 @@ pub(crate) fn sync_terrain(
         row[1] += u64::from(orphan);
         row[2] += u64::from(whole);
         row[3] += u64::from(ready.geometry.morph_fallbacks) * u64::from(orphan);
-        let stamp = vd_client::arrival::landing_stamp(
-            whole,
-            (key.rung, body.ladder().rungs),
-            terrain.frame_ticks,
-            own_height,
-            drawn_as_stand_in,
-        );
+        // ★ A REBUILT PIECE'S STAMP (2026-12-12): it rises from its old build's surface where the worker found it
+        // (`ChunkGeometry::previous_m`), and where it carries none it enters at its own shape as before — the fine build of a
+        // rough key without its old surface keeping its ramp from the coarser surface — fading from its old paint either way.
+        let rebuilt = rebuilt_shown & (!ready.geometry.previous_m.is_empty() | !upgrade);
+        let stamp = if rebuilt {
+            vd_client::arrival::rebuilt_stamp(terrain.frame_ticks)
+        } else {
+            vd_client::arrival::landing_stamp(
+                whole,
+                (key.rung, body.ladder().rungs),
+                terrain.frame_ticks,
+                own_height,
+                drawn_as_stand_in,
+            )
+        };
+        terrain.rebuilt_landings[0] += u64::from(rebuilt);
+        terrain.rebuilt_landings[1] += u64::from(rebuilt & !ready.geometry.previous_m.is_empty());
         if drawn_as_stand_in {
             terrain.drawn_stand_ins.insert((realm, key));
         } else {
@@ -5657,6 +5820,7 @@ pub(crate) fn sync_terrain(
                 rough: ready.geometry.rough,
                 incomplete,
                 hidden: born_hidden | held,
+                detail: kept_detail,
             },
         ) {
             // A key drawn twice (refutation of the ladder, finding 2): the old entity, its twin,
@@ -5738,8 +5902,11 @@ pub(crate) fn sync_terrain(
         // ★ SPEED-AWARE LOADING (ruling B380): the pending pieces withdrawn as passed since the start, and the latency now.
         let passed_withdrawn = terrain.passed_withdrawn;
         let land_latency_s = terrain.lane.land_latency_s().unwrap_or(0.0);
+        let [rebuilt, rebuilt_risen] = terrain.rebuilt_landings;
         tracing::info!(
             late,
+            rebuilt,
+            rebuilt_risen,
             late_own,
             dropped,
             discarded,
@@ -5752,7 +5919,8 @@ pub(crate) fn sync_terrain(
             "THE LANDINGS since the start: rose from sunk ground, rose from ground at its own height (a stand-in or an \
              open quarter), built and dropped as no longer wanted (at the harvest; released while building), landed over no drawn ground, fine builds of rough keys; \
              B373: incomplete pieces held back under complete ground now, and since the start; B380: pending pieces withdrawn \
-             as passed since the start, and the land latency now (s)"
+             as passed since the start, and the land latency now (s); 2026-12-12: rebuilt pieces (VD_REBUILD_RAMP=1) and of them \
+             those that rose from their old surface"
         );
     }
     // THE COVERED SHARE, logged (the owner's question of 2026-09-28; `TerrainConfig::covered`):
@@ -7440,6 +7608,7 @@ mod worker_tests {
             thin: false,
             snow: None,
             season: None,
+            before: None,
         }
     }
 
