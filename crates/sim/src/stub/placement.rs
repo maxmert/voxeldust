@@ -133,27 +133,30 @@ fn ambient_of(_config: &StubConfig) -> crate::stub::drive::Ambient {
     }
 }
 
-/// ★ WHAT IS UNDER A DRIVEN CHILD, for the one law (ruling B143): the contact with this realm's ground under its place —
-/// the floor the stand would stand it on ([`crate::stub::stand::floor_of`], the ONE rule), the radial up and Byerlee's
-/// rock friction (ruling B144). Open space where it has no berth here or the realm holds no ground under it.
-fn place_of(
+/// ★ WHAT IS UNDER A DRIVEN CHILD, for the one law (ruling B143): its floor on this realm's ground — the floor the stand
+/// would stand it on ([`crate::stub::stand::floor_of`], the ONE rule) as a function of its place, at its own facing, with
+/// the grip the ground states (ruling B144 item 2 as the cure amends it; the cure of S1.6's downhill defect, part D: the
+/// hulls share the walker's floor step). Open space where it has no berth here or the realm holds no ground.
+fn place_of<'g>(
     regions: &RealmRegions,
-    ground: Option<&dyn crate::stub::stand::Ground>,
+    ground: Option<&'g dyn crate::stub::stand::Ground>,
     child: RealmId,
     state: &crate::stub::authored::AuthoredMotion,
-) -> crate::stub::drive::Place {
+) -> crate::stub::drive::Place<'g> {
     let Some(parked) = regions.parked_at(child) else {
         return crate::stub::drive::Place::OPEN;
     };
-    let contact = ground
-        .and_then(|g| crate::stub::stand::floor_of(g, state.metres(), parked.shape, state.orient()))
-        .map(|(floor_m, up)| vd_core::law::Contact {
-            floor_m,
-            up,
-            mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
-        });
+    let floor = ground.map(|ground| {
+        Box::new(crate::stub::stand::BodyFloor {
+            ground,
+            shape: parked.shape,
+            facing: Some(state.orient()),
+            clearance_m: crate::stub::stand::STAND_CLEARANCE_M,
+            friction: true,
+        }) as Box<dyn vd_core::law::ContactFloor + 'g>
+    });
     crate::stub::drive::Place {
-        contact,
+        floor,
         reach_m: parked.shape.circumscribed_extent(),
     }
 }

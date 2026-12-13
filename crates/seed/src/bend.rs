@@ -274,6 +274,104 @@ pub fn normalize(v: [f64; 3]) -> [f64; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+/// ★ THE SIXTEEN CELLS ROUND A DIRECTION (the physics track's cure of S1.6's downhill defect, part A; the step 1 plan's
+/// §3.25): the directions of the centres of the 4 × 4 rung-0 cells round `dir` (`n0` cells along a face's edge), from one
+/// cell before the point to two after along each of the face's axes (rows along the second axis, columns along the first,
+/// as the fine level's [`vd_recipe`] curve reads its words), and the point's fractions between the middle centres.
+///
+/// A centre off the face (the point within a cell and a half of a face's edge) lies on the bend's own continuation past
+/// the edge: a direction on the next face. A ground that answers one height a cell reads there the cell that holds that
+/// direction (registered: the floor at a face's edge reads the next face's cells off this face's grid).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellStencil {
+    /// The sixteen centres' directions, `dirs[row * 4 + column]`.
+    pub dirs: [[f64; 3]; 16],
+    /// The point's fraction from the second column's centre to the third's, in `[0, 1)`.
+    pub ta: f64,
+    /// The point's fraction from the second row's centre to the third's, in `[0, 1)`.
+    pub tb: f64,
+}
+
+/// ★ THE STENCIL OF [`between_cells`]: the sixteen cells round `dir` and its fractions (see [`CellStencil`]).
+#[must_use]
+pub fn cell_stencil(dir: [f64; 3], n0: u32) -> CellStencil {
+    let face = face_of(dir);
+    let (t, s) = face_coords(face, dir);
+    let n = f64::from(n0);
+    let cu = (unbend(t) + 1.0) * 0.5 * n - 0.5;
+    let cv = (unbend(s) + 1.0) * 0.5 * n - 0.5;
+    let (i, j) = (cu.floor(), cv.floor());
+    let mut dirs = [[0.0; 3]; 16];
+    for row in 0..4_u8 {
+        for column in 0..4_u8 {
+            let a = (i + f64::from(column) - 0.5) / n * 2.0 - 1.0;
+            let b = (j + f64::from(row) - 0.5) / n * 2.0 - 1.0;
+            dirs[usize::from(row * 4 + column)] = direction(face, a, b);
+        }
+    }
+    CellStencil {
+        dirs,
+        ta: cu - i,
+        tb: cv - j,
+    }
+}
+
+/// The four Catmull–Rom weights at the fraction `t` (the fine level's curve, `vd_recipe::macro_field::weights`, in
+/// floating point): `(−t³ + 2t² − t)/2`, `(3t³ − 5t² + 2)/2`, `(−3t³ + 4t² + t)/2`, `(t³ − t²)/2`.
+fn curve_weights(t: f64) -> [f64; 4] {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    [
+        (2.0 * t2 - t3 - t) * 0.5,
+        (3.0 * t3 - 5.0 * t2 + 2.0) * 0.5,
+        (4.0 * t2 - 3.0 * t3 + t) * 0.5,
+        (t3 - t2) * 0.5,
+    ]
+}
+
+/// ★ THE CURVE OVER SIXTEEN HEIGHTS (part A): the Catmull–Rom value of `h[row * 4 + column]` at the fractions `ta` (along
+/// the columns) and `tb` (along the rows), summed row by row as the fine level's curve is. The heights are read from the
+/// second row's second height, so a radius of millions of metres keeps its fine digits. The curve passes through every
+/// height, its slope is continuous across every centre, and it gives a quadratic exactly.
+///
+/// **Example.** Sixteen heights that rise 0.1 m a cell along the columns read at `ta = 0.25` 0.025 m over the second
+/// column's height: a 10 % ramp read between its cells is the ramp.
+#[must_use]
+pub fn catmull_rom(h: &[f64; 16], ta: f64, tb: f64) -> f64 {
+    let base = h[5];
+    let (wa, wb) = (curve_weights(ta), curve_weights(tb));
+    let mut out = 0.0;
+    for (row, w_row) in wb.iter().enumerate() {
+        let mut along = 0.0;
+        for (column, w) in wa.iter().enumerate() {
+            along += (h[row * 4 + column] - base) * w;
+        }
+        out += along * w_row;
+    }
+    base + out
+}
+
+/// ★ THE FLOOR BETWEEN THE CELLS (the physics track's cure of S1.6's downhill defect, part A; the step 1 plan's §3.25;
+/// the owner's word "Proceed with the cure", 2026-12-13): the ground at `dir` from a ground that answers one height a
+/// rung-0 cell (`cell`, read at a cell's centre's direction): the Catmull–Rom curve over the 4 × 4 cells round the point
+/// ([`cell_stencil`], [`catmull_rom`]) — the form the fine level itself uses one level up. `None` where any of the sixteen
+/// cells is not held. ONE function: the realm's shard reads its floor through it, and the sim's fixtures with it.
+///
+/// **Example.** A walker on a 10 % slope of the home planet: the shard's ground answers one height a metre, a staircase of
+/// 0.1 m steps. Read through this function the walker's floor is the slope itself, with no step at a cell's edge.
+pub fn between_cells(
+    dir: [f64; 3],
+    n0: u32,
+    cell: &mut dyn FnMut([f64; 3]) -> Option<f64>,
+) -> Option<f64> {
+    let stencil = cell_stencil(dir, n0);
+    let mut h = [0.0; 16];
+    for (k, d) in stencil.dirs.iter().enumerate() {
+        h[k] = cell(*d)?;
+    }
+    Some(catmull_rom(&h, stencil.ta, stencil.tb))
+}
+
 #[cfg(test)]
 mod tests {
     //! ★ A TEST MAY DIVIDE (ruling F7's rule is about the SHIPPED path, not the measurement): a test
@@ -535,5 +633,135 @@ mod tests {
             );
             assert_eq!(r, vd_recipe::bend::BASIS[face.index() as usize], "{face:?}");
         }
+    }
+
+    /// The larger of two numbers, by the comparison the fence asks for (no `f64::max`).
+    fn larger(a: f64, b: f64) -> f64 {
+        if a >= b { a } else { b }
+    }
+
+    /// The home planet's rung-0 cells along a face's edge (its level's radius `2N/π`), for part A's gate.
+    const HOME_N0: u32 = 9_967_266;
+    /// The home planet's level, metres: the base every fixture height stands on.
+    const HOME_R: f64 = 6_345_330.037;
+
+    /// A point's cell coordinates on `face` (the centres at whole numbers): the stencil's own coordinate.
+    fn cell_coords(d: [f64; 3]) -> (f64, f64) {
+        let (t, s) = face_coords(face_of(d), d);
+        let n = f64::from(HOME_N0);
+        (
+            (unbend(t) + 1.0) * 0.5 * n - 0.5,
+            (unbend(s) + 1.0) * 0.5 * n - 0.5,
+        )
+    }
+
+    /// The direction of the point at cell coordinates `(cu, cv)` on the face `+X`.
+    fn at_cells(cu: f64, cv: f64) -> [f64; 3] {
+        let n = f64::from(HOME_N0);
+        direction(
+            Face::PosX,
+            (cu + 0.5) / n * 2.0 - 1.0,
+            (cv + 0.5) / n * 2.0 - 1.0,
+        )
+    }
+
+    /// The cell a centre's direction names: its two indices.
+    fn cell_of(d: [f64; 3]) -> (f64, f64) {
+        let (cu, cv) = cell_coords(d);
+        ((cu + 0.5).floor(), (cv + 0.5).floor())
+    }
+
+    /// A fixture of one height a cell from a function of the cell's two indices.
+    fn read(f: &dyn Fn(f64, f64) -> f64, cu: f64, cv: f64) -> f64 {
+        between_cells(at_cells(cu, cv), HOME_N0, &mut |d| {
+            let (i, j) = cell_of(d);
+            Some(f(i, j))
+        })
+        .expect("every cell is held")
+    }
+
+    /// ★ PART A's GATE (the step 1 plan's §3.25 item 5, the tolerances written before the run): cells from a linear ramp
+    /// and from a parabola read between their centres give the ramp and the parabola within 10⁻⁷ m.
+    #[test]
+    fn part_a_the_floor_between_the_cells_gives_a_ramp_and_a_parabola() {
+        let c0 = f64::from(HOME_N0 / 2) - 0.5;
+        let ramp = |i: f64, j: f64| HOME_R + 0.1 * (i - c0) - 0.3 * (j - c0);
+        let bowl =
+            |i: f64, j: f64| HOME_R + 0.05 * (i - c0) * (i - c0) + 0.02 * (i - c0) * (j - c0);
+        let (mut worst_ramp, mut worst_bowl) = (0.0_f64, 0.0_f64);
+        for k in 0..400_u32 {
+            let cu = c0 - 7.0 + f64::from(k) * 0.0371;
+            let cv = c0 + 3.0 - f64::from(k) * 0.0173;
+            let (u, v) = cell_coords(at_cells(cu, cv));
+            worst_ramp = larger(
+                worst_ramp,
+                (read(&ramp, cu, cv) - (HOME_R + 0.1 * (u - c0) - 0.3 * (v - c0))).abs(),
+            );
+            let want = HOME_R + 0.05 * (u - c0) * (u - c0) + 0.02 * (u - c0) * (v - c0);
+            worst_bowl = larger(worst_bowl, (read(&bowl, cu, cv) - want).abs());
+        }
+        eprintln!(
+            "PART A READING: the ramp within {worst_ramp:.3e} m, the parabola within {worst_bowl:.3e} m"
+        );
+        assert!(worst_ramp <= 1.0e-7, "the ramp: {worst_ramp}");
+        assert!(worst_bowl <= 1.0e-7, "the parabola: {worst_bowl}");
+        // The curve passes through each height at its cell's centre.
+        assert!((read(&bowl, c0 + 2.0, c0 - 1.0) - bowl(c0 + 2.0, c0 - 1.0)).abs() <= 1.0e-7);
+    }
+
+    /// ★ PART A's GATE, CONTINUITY (§3.25 item 5): on rough cells (a hashed height in a metre's range each) the read and its
+    /// slope are continuous where the curve's pieces join (the cells' centres) and at the cells' edges — two points
+    /// 2⁻²⁰ of a cell apart differ in height by no more than the slope times their distance plus 10⁻⁷ m, and the slopes on
+    /// the two sides (by second-order one-sided differences over steps of 2⁻¹⁰ of a cell) differ by under 10⁻⁴.
+    #[test]
+    fn part_a_the_floor_between_the_cells_and_its_slope_are_continuous() {
+        let rough = |i: f64, j: f64| {
+            let k = (i as i64).wrapping_mul(0x9E37_79B9) ^ (j as i64).wrapping_mul(0x85EB_CA6B);
+            HOME_R + f64::from((k.rem_euclid(1_000)) as u32) / 1_000.0
+        };
+        let c0 = f64::from(HOME_N0 / 2);
+        let (h, tiny) = (1.0 / 1024.0, 1.0 / 1_048_576.0);
+        let (mut worst_jump, mut worst_kink) = (0.0_f64, 0.0_f64);
+        for k in 0..40_u32 {
+            for offset in [0.0, 0.5] {
+                let edge = c0 + f64::from(k) + offset;
+                let cv = c0 + 0.37 + 0.11 * f64::from(k);
+                let f = |cu: f64| read(&rough, cu, cv);
+                let left = (3.0 * f(edge) - 4.0 * f(edge - h) + f(edge - 2.0 * h)) / (2.0 * h);
+                let right = (-3.0 * f(edge) + 4.0 * f(edge + h) - f(edge + 2.0 * h)) / (2.0 * h);
+                let slope = larger(left.abs(), right.abs());
+                let jump = (f(edge + tiny * 0.5) - f(edge - tiny * 0.5)).abs() - slope * tiny;
+                worst_jump = larger(worst_jump, jump);
+                worst_kink = larger(worst_kink, (left - right).abs());
+            }
+        }
+        eprintln!(
+            "PART A READING: a jump over the slope's {worst_jump:.3e} m, a kink {worst_kink:.3e}"
+        );
+        assert!(worst_jump <= 1.0e-7, "the read is continuous: {worst_jump}");
+        assert!(worst_kink < 1.0e-4, "its slope is continuous: {worst_kink}");
+    }
+
+    /// The read answers nothing where one of its sixteen cells is not held; near a face's edge its stencil reads the next
+    /// face's cells, and the read stays finite.
+    #[test]
+    fn the_floor_between_the_cells_needs_all_sixteen_and_reads_past_a_faces_edge() {
+        let c0 = f64::from(HOME_N0 / 2);
+        let mut count = 0;
+        let none = between_cells(at_cells(c0, c0), HOME_N0, &mut |_| {
+            count += 1;
+            (count < 9).then_some(HOME_R)
+        });
+        assert_eq!(none, None);
+        assert_eq!(count, 9, "it stops at the first cell it lacks");
+        let n = f64::from(HOME_N0);
+        let stencil = cell_stencil(at_cells(n - 1.2, c0), HOME_N0);
+        assert_ne!(
+            face_of(stencil.dirs[3]),
+            Face::PosX,
+            "past the edge: the next face"
+        );
+        let edge = between_cells(at_cells(n - 1.2, c0), HOME_N0, &mut |_| Some(HOME_R));
+        assert_eq!(edge, Some(HOME_R), "a level ground reads level at the edge");
     }
 }

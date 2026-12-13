@@ -883,3 +883,67 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   stops at the touch, and the legs walk again.
 - Next: the cure of the downhill defect (its plan for the owner's word), then the first window session (PH14), then S1.7.
 - The commit: on the owner's word "Commit please" (2026-12-12), one local commit, no push; the downhill cure's plan next.
+- The cure's plan (2026-12-12, the owner's word "Ok, go"): the step 1 plan's §3.25, a document only, NOT RULED. A second
+  cause found for it: the shard reads its ground as a staircase of 1 m cells (one height a rung-0 cell), so on the
+  game's ground the walker falls off each cell's edge going down, and the floor step lifts it at each edge going up and
+  up a whole wall in one step. Four parts: (A) the floor between the cells (a smooth curve over the cells, the fine
+  level's own Catmull–Rom form, in the leaf; the shard reads it); (B) the contact along the ground (the floor's own
+  normal, the floor read at the step's end, the follow rule: a pressed body follows a ground that falls no faster than a
+  free fall over the step, the law `v²·κ ≤ g`); (C) the legs hold the slope's pull first within the grip, and their
+  rating is the change of speed along the ground; (D) the hulls share it (a hull slides past Byerlee's 40.4°). Three
+  questions, one at a time: C, then A and B, then D.
+
+## PH20. THE CURE OF THE DOWNHILL DEFECT: THE LEGS HOLD THE SLOPE FIRST, THE GRIP IS THE GROUND'S FACT; BUILT AND GATED (2026-12-13)
+
+- The owner on the plan's §3.25 question 1 (part C, the legs on a slope): *"Agree, but can we do that depends on the
+  type of the ground? So when it's wet mud it should be different, etc"*.
+  - ★ RULED: THE LEGS HOLD THE SLOPE'S PULL FIRST, within the grip, and their rating is the change of speed along the
+    ground. A walker stands on a slope to the grip's 40.4° and walks and stops there as on the flat.
+  - The owner's ask: the grip by the ground's kind. The plan's question 1a answers it: the grip is a fact of the ground
+    under the foot and of the foot's sole (rock, soil, sand, snow, ice and their water; mud shears by its own
+    strength), and every occupant reads the same grip.
+- The owner: *"Proceed with the cure"*. The word is taken as the recommendations of questions 1a, 2 and 3 (the owner
+  can correct this reading):
+  1. ★ THE GRIP IS THE GROUND'S FACT (amends B144 item 2): the ground states its grip at a place (`Ground::grip`); every
+     ground states Byerlee's 0.85 now. THE GRIP BY THE GROUND'S KIND is its own slice AFTER THE FIRST WINDOW SESSION:
+     the sources first, the wet law and the snow on both hosts (they are the client's look today), the sole's grip in
+     the body record, the gates and the owner's look.
+  2. ★ PARTS A AND B: the floor between the cells (the Catmull–Rom curve over the 4 × 4 rung-0 cells in the leaf,
+     `vd_seed::bend::between_cells`; the shard reads its ground through it; no byte of the world moves) and the contact
+     along it (the floor's own normal, the floor read at the step's end, the follow rule).
+  3. ★ PART D: one floor step for every occupant; a hull slides past 40.4°, and a hull that lands on a slope slides
+     until the friction stops it, until step 3.
+- BUILT AND RUN (the step 1 plan's §3.25 item 8). EVERY GATE PASSES:
+  - G-SLOPE 1: on a smooth slope and on cells read by part A, 10 % and 30 %, down, up and along, at the walk and the
+    run, every step starts on the floor and the radius stays within 0.65 µm of it (gate 1 µm).
+  - G-SLOPE 2: the pace and the stop at step 24 / 100, as on the flat; on 70 % the climb and the stop down at step
+    58 / 247, as the law gives.
+  - G-SLOPE 3: a still walker stands on 30 %, 50 % and 70 % (it moves under 0.2 µm in 20 s); on 100 % it slides at the
+    law's 1.0492 m/s² within 0.0003 %.
+  - G-SLOPE 4: a crest of 10 m holds the walker at the walk and the run; a crest of 3 m throws it at the run where the
+    law says, and it lands at the closed form's step.
+  - G-SLOPE 5: the ledge's fall 72 steps; a 10 m wall stops the walker 0.39 m up at the walk and 1.75 m up at the run
+    (S1.6 lifted it the whole 10 m in one step).
+  - G-SLOPE 6: the tangent-plane finding of PH19 is cured (the radius within ±0.50 µm over 280 m).
+  - G-SLOPE 7, G-REST-SLOPE (a hull rests on 50 % and slides on 100 % at the law's rate), G-IDENTICAL on cells, and
+    every older gate again.
+- Corrections written before a run, each with its cause: the wall's bound (the legs push up the face past 40.4°), the
+  due steps from the field (9.894 m/s², not 9.82), the lift-off's step (the semi-implicit step). The crest gate's
+  first run failed by its measurement (it read the curvature at each step's start only), not by the law; it now reads
+  along each step, its tolerances unchanged.
+- REGISTERED: part A's curve rises about 3 mm before a sharp fall (it is not monotone); at a cube face's edge the
+  curve reads the next face's cells at this face's places; no test reads the shard's ground through part A on the
+  stored home planet (the window session is its first reading).
+- THE COST (release readings): a walker step on the plain 0.370 → 1.919 µs, on a 30 % ramp of fixture cells 19.8 µs;
+  600 hulls at rest with 7 pushed 2.50 → 13.2 µs a tick. ★ DERIVED, NOT MEASURED: on the shard's real ground a walker
+  step reads 2 160 cells (135 ground reads, 9 floor reads × 15 points, × 16 cells; counted; one floor read of 15 cells
+  before the cure), at 41–255 ns a cell and two locks of the fine book, so about 0.1–0.9 ms a step against a tick of
+  about 20 ms. A DEVIATION: the plan's memo of the cells one step reads is NOT built and not measured; the window
+  session reads the cost first, and if it is too high the memo comes first (no bit changes). One step reads one
+  version of the ground (the books change only in the fine source's tick, on the shard's one schedule thread).
+- ⬜ NOT RUN (B74): HR5's coverage of the cure's lines, the cluster, flight and render gates.
+- Example: a player walks down a 20 % side of the spaceport valley at 1.4 m/s, lets go of the stick and stands on the
+  slope, then walks back up at the same pace. On a 45° rock face the player slides down at about 1 m/s². Hull 15 lands
+  on a 50 % slope and rests 1 s later.
+- Next: the first window session (PH14: S1.5's falling hull, S1.6's legs and suit, now on slopes), then S1.7; the grip
+  by kind after the window. ★ COMMITTED on the owner's word ("Please commit", 2026-12-13): one local commit, no push.

@@ -68,6 +68,9 @@ impl Sphere {
 struct Shared(Arc<Sphere>);
 
 impl crate::stub::stand::Ground for Shared {
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         let p = Sphere::patch(dir);
         let dark = (p == 4) & !*self.0.lit.lock().expect("the ground's lock");

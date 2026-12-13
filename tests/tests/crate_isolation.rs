@@ -291,6 +291,18 @@ const LAW_FENCED_NAMES: &[&str] = &[
     // added with S1.6 (the walker's body under the law), before its run: the walker's step and its pass
     "step_walkers",
     "walker_step",
+    // added with the cure of S1.6's downhill defect (the step 1 plan's §3.25), before its run: the one floor, its read at a
+    // place, the touch test, the floor's own normal, the step's floor and the legs' hold
+    "ContactFloor",
+    "FloorAt",
+    "SphereFloor",
+    "BodyFloor",
+    "OnFloor",
+    "touches_floor",
+    "contact_at",
+    "contact_with",
+    "hold_first",
+    "NORMAL_STEP_M",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
@@ -330,6 +342,7 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "    let k = law::drag_over(v, k, h);\n",
         "book.integrator_mut().advance_all_in(now, 5, &air, dt, &place);\n",
         "    let moved = walker_step(dot, stick, &realm);\n",
+        "    let floor = BodyFloor { ground, shape, facing, clearance_m, friction };\n",
     ] {
         assert_eq!(
             law_offending_lines(planted),

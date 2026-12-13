@@ -14242,12 +14242,38 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   past 1 mm it counts as in the air, its legs give no push and nothing brakes it: it glides at 0.54 m/s down 10 % and
   0.18 m/s down 30 % (the walk and the run alike) and never stops after the release (the plan's §3.24 table). The cure,
   a contact along the ground's own slope, changes the floor step the hulls share and needs its own plan and the owner's
-  word; IT BLOCKS THE WINDOW SESSION. Found beside it, older than step 1: the render crate's `try_trees.rs` fails clippy's
+  word; IT BLOCKS THE WINDOW SESSION. THE PLAN IS WRITTEN (2026-12-12, the owner's "Ok, go"; the step 1 plan's §3.25,
+  NOT RULED): a second cause found for it — the shard's ground (`ShardGround::radius_m`) is a staircase of 1 m cells
+  (one height a rung-0 cell; B329 cured it for the client's objects only), so on the game's ground the walker falls
+  0.10 m off each cell's edge down 10 %, and the floor step lifts it 0.10 m at each edge up 10 % and up a whole wall in one
+  step; the cure's four parts — (A) the floor between the cells (a smooth curve over the cells, the fine level's own
+  Catmull–Rom form, in the leaf; the shard reads it), (B) the contact along the ground (the floor's own normal, the
+  floor read at the step's end, the follow rule `v²·κ ≤ g`), (C) the legs hold the slope's pull first within the grip,
+  their rating the change of speed along the ground (today's rule: no standing past 32 %), (D) the hulls share it (a
+  hull slides past Byerlee's 40.4°; a landing on a slope slides until the friction stops it, until step 3) — and its
+  gates G-SLOPE 1–7 and G-REST-SLOPE, each tolerance written before the build. Found beside it, older than step 1:
+  the render crate's `try_trees.rs` fails clippy's
   `-D warnings` in its tests (`int_plus_one`, `assertions_on_constants`, last changed in `1c1665f5`; ⬜ OPEN); the two
   registered reds of `frame_conversion_e2e` stand. ⬜ NOT RUN: HR5's coverage of S1.6's lines, the cluster, flight
   and render gates (B74; they fly the old walk or `walk_to`, and S1.7 builds the autopilot).
-  ⬜ NEXT: the cure of item 17 (its plan for the owner's word), then the first window session (PH14: S1.5's falling hull
-  and S1.6's legs and suit), then S1.7 (the autopilot).
+  🟩 ITEM 17 CURED (2026-12-13, PH20; the step 1 plan's §3.25 item 8): the owner ruled part C ("Agree", the legs hold the
+  slope first) and asked for the grip by the ground's kind; "Proceed with the cure" took questions 1a, 2 and 3 as
+  recommended. Built: part A (`vd_seed::bend::between_cells`, read by `ShardGround::radius_m`), part B (`law::ContactFloor`,
+  the floor's own normal, the end read and the follow rule; `stand::BodyFloor`), part C (`law::legs_push` with
+  `hold_first`), part D (the hulls through `placement::place_of`), the grip as the ground's fact (`Ground::grip`, 0.85 on
+  every ground). Every gate passes: G-SLOPE 1–7, G-REST-SLOPE, G-IDENTICAL on cells, part A's gate and every older gate;
+  the tangent-plane finding is cured (G-SLOPE 6). ⬜ OPEN, registered by the build: (a) THE GRIP BY THE GROUND'S KIND
+  (question 1a: the sources, the wet law and the snow on both hosts, the sole's grip in the body record) after the
+  first window session, with the rest rule's wet-season case; (b) part A's curve is not monotone (about 3 mm over a
+  plain before a sharp fall); (c) at a cube face's edge the stencil reads the next face's cells at this face's places;
+  (d) no test reads `ShardGround` through part A on the stored home planet (the window session reads it first), and its
+  cost there is DERIVED, NOT MEASURED: a walker step reads 2 160 cells (135 ground reads × 16; counted), about 0.1–0.9 ms
+  a step against a tick of about 20 ms; THE PLAN'S MEMO OF THE CELLS ONE STEP READS IS NOT BUILT (a deviation); if the
+  window's reading is too high, the memo comes first (no bit changes); (e) the
+  vd-bins bench examples `column_bench.rs` and `l1_speed.rs` fail clippy (older, untouched). ⬜ NOT RUN: HR5's coverage
+  of the cure's lines, the cluster, flight and render gates (B74).
+  ⬜ NEXT: the first window session (PH14: S1.5's falling hull and S1.6's legs and suit, now on slopes), then S1.7 (the
+  autopilot); the grip by kind after the window.
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

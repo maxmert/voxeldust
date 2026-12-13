@@ -176,23 +176,32 @@ impl Ambient {
 #[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
 pub struct RealmField(pub Option<vd_core::law::FieldFn>);
 
-/// ★ WHAT IS UNDER A DRIVEN CHILD IN ITS REALM, for the law (ruling B143): the contact with the realm's ground under it,
-/// if any. (Its place is its own motion's: the tiered place in the realm's frame, S1.4.)
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place {
-    /// The contact with the ground under the child, where the realm holds ground there.
-    pub contact: Option<vd_core::law::Contact>,
+/// ★ WHAT IS UNDER A DRIVEN CHILD IN ITS REALM, for the law (ruling B143): its floor on the realm's ground, if the realm
+/// holds ground — a function of its place, read at the step's start and at its end (the cure of S1.6's downhill defect,
+/// part B, B3). (Its place is its own motion's: the tiered place in the realm's frame, S1.4.)
+pub struct Place<'a> {
+    /// The child's floor, where the realm holds ground.
+    pub floor: Option<Box<dyn vd_core::law::ContactFloor + 'a>>,
     /// ★ HOW FAR THE CHILD REACHES FROM ITS CENTRE (S1.5): the circumscribed radius of its bound, metres — the rest test
     /// reads its spin against it ([`vd_core::law::spin_slow`]). Nought in open space, where nothing rests.
     pub reach_m: f64,
 }
 
-impl Place {
+impl Place<'_> {
     /// Open space: no ground.
-    pub const OPEN: Place = Place {
-        contact: None,
+    pub const OPEN: Place<'static> = Place {
+        floor: None,
         reach_m: 0.0,
     };
+}
+
+impl std::fmt::Debug for Place<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Place")
+            .field("floor", &self.floor.is_some())
+            .field("reach_m", &self.reach_m)
+            .finish()
+    }
 }
 
 /// ★ THIS REALM'S OWN TURN (rulings B137 Q1 and B143): the angular velocity of this realm's frame in its OWN axes, read
@@ -280,9 +289,9 @@ pub fn advance_driven_at(
 ///   medium's drag exactly. The step's length `dt_s` is the tick's times the shard's time factor: the time factor dilates
 ///   the step, never the clock.
 /// - ★ THE CONTACT RULE. A child that touches its floor at the step's start (within [`vd_core::law::CONTACT_SLOP_M`])
-///   takes the floor step ([`vd_core::law::step_with_contact`], every acceleration read at `t1`). A split step that ends
-///   under the floor is done again as the floor step. Before step 3 the floor is the one contact; from step 3 the engine
-///   takes every contact.
+///   takes the floor step ([`vd_core::law::step_with_contact`], every acceleration read at `t1`, the floor's own normal at
+///   the start and the floor read again at the end). A split step that ends under the floor at its end place is done
+///   again as the floor step. Before step 3 the floor is the one contact; from step 3 the engine takes every contact.
 ///
 /// **Example.** A hull let go 20 m over the home planet's ground falls by the split step; the tick it would pass under
 /// its floor it lands by the floor step, and from then on it rests on the floor step.
@@ -333,18 +342,32 @@ pub fn advance_driven_between(
             dt_s,
         )
     };
-    let on_floor = || floor_step(state, pushed, facts, ambient, place, t1, dt_s);
-    let (travel, vel) = match place.contact {
-        None => lone(),
-        Some(c) if at.length() <= c.floor_m + vd_core::law::CONTACT_SLOP_M => on_floor(),
-        Some(c) => {
+    let on_floor = |on| floor_step(state, pushed, facts, ambient, on, t1, dt_s);
+    let floor = place.floor.as_deref();
+    let (travel, vel) = match (floor, floor.and_then(|f| f.floor_at(at))) {
+        (Some(f), Some(here)) if vd_core::law::touches_floor(at, here.floor_m) => {
+            on_floor(vd_core::law::OnFloor {
+                start: vd_core::law::contact_with(f, at, here),
+                floor: f,
+            })
+        }
+        (Some(f), Some(here)) => {
             let (travel, vel) = lone();
-            if (at + travel).length() < c.floor_m {
-                on_floor()
+            let end = at + travel;
+            let floor_m = f.floor_at(end).map_or(here.floor_m, |r| r.floor_m);
+            if end.length() < floor_m {
+                // Not touching at the start: the start's contact is read only for the touch, so its normal is the radial.
+                let start = vd_core::law::Contact {
+                    floor_m: here.floor_m,
+                    up: at.normalize_or_zero(),
+                    mu: here.mu,
+                };
+                on_floor(vd_core::law::OnFloor { start, floor: f })
             } else {
                 (travel, vel)
             }
         }
+        _ => lone(),
     };
     // The turn, by the same route: the child states it about its own axes, so the parent rotates it.
     let own_turn = glam::DVec3::new(
@@ -370,7 +393,7 @@ fn floor_step(
     pushed: glam::DVec3,
     facts: Option<&BodyFacts>,
     ambient: &Ambient,
-    place: &Place,
+    on: vd_core::law::OnFloor<'_>,
     t1: f64,
     dt_s: f64,
 ) -> (glam::DVec3, glam::DVec3) {
@@ -387,7 +410,7 @@ fn floor_step(
         glam::DVec3::ZERO,
         state.vel_mps(),
         pushed + pull + frame + drag,
-        place.contact,
+        Some(on),
         dt_s,
     )
 }
@@ -703,14 +726,14 @@ impl DrivenChildren {
     /// ★ THE INSTANTS (S1.4): the step `j` of `n` ends at the universe tick `now − (n − 1 − j)` and starts one tick
     /// before, each read in seconds at `tick_hz` — the clock's own instants. `dt_s` is the step's length (the tick's
     /// times the shard's time factor): the time factor dilates the step, never the clock.
-    pub(crate) fn advance_all_in(
+    pub(crate) fn advance_all_in<'g>(
         &mut self,
         now: vd_core::ids::UniverseTick,
         stale_after_ticks: u64,
         ambient: &Ambient,
         dt_s: f64,
         tick_hz: f64,
-        place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place,
+        place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place<'g>,
     ) -> Vec<vd_core::pose::RealmId> {
         // The first advance ever is one step; after that, one step per universe tick elapsed.
         let steps = self.1.map_or(1, |last| now.0.saturating_sub(last.0));
@@ -897,10 +920,15 @@ impl DrivenChildren {
 /// (ruling PH-Q11), its spin under the rest speed at its reach, and no hand-over holding it. Its own push and turn are
 /// tested by the caller.
 fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -> bool {
-    let Some(contact) = place.contact else {
+    let at = child.state.metres();
+    let Some(contact) = place
+        .floor
+        .as_deref()
+        .and_then(|f| vd_core::law::contact_at(f, at))
+    else {
         return false; // nothing supports it: it never rests in open space
     };
-    let (at, vel) = (child.state.metres(), child.state.vel_mps());
+    let vel = child.state.vel_mps();
     let drag = child.facts.map_or(glam::DVec3::ZERO, |f| {
         drag_accel(vel, &f, ambient.density_kgpm3)
     });
@@ -910,7 +938,7 @@ fn passes_rest(child: &DrivenChild, ambient: &Ambient, place: &Place, t1: f64) -
     let accel = ambient.pull_at_time(at, t1) + frame + drag;
     let record = child.state.motion_record(0);
     !child.frozen
-        & (at.length() <= contact.floor_m + vd_core::law::CONTACT_SLOP_M)
+        & vd_core::law::touches_floor(at, contact.floor_m)
         & vd_core::law::held_by(&contact, accel)
         & vd_core::law::slow_on_record(record.velocity)
         & vd_core::law::spin_slow(child.state.spin_radps(), place.reach_m)
@@ -1411,11 +1439,10 @@ mod tests {
         let up = DVec3::Z;
         let floor = R_HOME + 5.0;
         let place = Place {
-            contact: Some(vd_core::law::Contact {
+            floor: Some(Box::new(vd_core::law::SphereFloor {
                 floor_m: floor,
-                up,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
-            }),
+            })),
             reach_m: 0.0,
         };
         let mut s = at_rest_at(up * (R_HOME + 25.0));
@@ -1455,11 +1482,10 @@ mod tests {
         let ambient = body_field(Some(turn));
         let r0 = DVec3::new(R_HOME + 100.0, 0.0, 0.0);
         let place = Place {
-            contact: Some(vd_core::law::Contact {
+            floor: Some(Box::new(vd_core::law::SphereFloor {
                 floor_m: R_HOME,
-                up: DVec3::X,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
-            }),
+            })),
             reach_m: 0.0,
         };
         let mut s = at_rest_at(r0);
@@ -1493,11 +1519,10 @@ mod tests {
         let up = DVec3::X;
         let floor = R_HOME + 5.0;
         let place = Place {
-            contact: Some(vd_core::law::Contact {
+            floor: Some(Box::new(vd_core::law::SphereFloor {
                 floor_m: floor,
-                up,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
-            }),
+            })),
             reach_m: 0.0,
         };
         // The pure path: the core's step, nothing of the drive's.
@@ -2993,12 +3018,15 @@ mod tests {
         let floor = 1_000.0;
         let at = DVec3::new(0.0, floor, 0.0);
         let place = Place {
-            contact: Some(vd_core::law::Contact {
+            floor: Some(Box::new(vd_core::law::SphereFloor {
                 floor_m: floor,
-                up: DVec3::Y,
                 mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
-            }),
+            })),
             reach_m: 21.1,
+        };
+        let sphere = vd_core::law::SphereFloor {
+            floor_m: floor,
+            mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
         };
         let pull = Ambient::uniform(DVec3::new(0.0, -0.5, 0.0), 0.0);
         let book = || {
@@ -3050,7 +3078,10 @@ mod tests {
                     &pull,
                     dt,
                     1.0 / dt,
-                    &|_, _| place,
+                    &|_, _| Place {
+                        floor: Some(Box::new(sphere)),
+                        reach_m: place.reach_m,
+                    },
                 );
             }
             let (a, b) = (

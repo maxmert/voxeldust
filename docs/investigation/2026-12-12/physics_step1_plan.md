@@ -1271,6 +1271,435 @@ in `crates/sim/src/stub/tests/walker.rs`; each prints its readings.
 - The privacy scan finds no private path and no address in the changed lines.
 - NOT RUN (the owner's word owed, B74): HR5's coverage of S1.6's lines, the cluster, flight and render gates.
 
+### 3.25 The cure of S1.6's downhill defect: the walker on a slope (a plan, 2026-12-12, the owner's word "Ok, go"; written before any build)
+
+This part is a document only. It changes no code and adds no test. Nothing new crosses a realm boundary: the ground, the
+field and the walker are the realm's own, so there is no SL6 ask. The owner's word is owed on the three questions of
+item 7, one at a time.
+
+**1. The defect has two causes.**
+
+- **The floor step** (§3.24): the floor step holds a body on the floor under the place where its step STARTS, within the
+  1 mm slop. On a smooth slope the walker moves level and leaves its floor.
+- **★ The shard's ground is a staircase (read in the code for this plan).** `ShardGround::radius_m`
+  (`crates/bins/src/ground.rs`) answers one height for each rung-0 cell, about 1 m of arc (a face edge holds N cells, and
+  the radius is 2N/π). The client's own text on `drawn_field_m` calls this read a staircase. B329 gave the client's plants
+  and rocks a cure: `drawn_between_m` blends the four cells round a point, as the mesh draws them. The shard did not get
+  that cure. `stand::floor_under` takes the highest of 15 samples under the footprint. So on the game's ground a 10 %
+  slope is a flight of 0.1 m steps, one in each metre.
+- **What the slope reading did not see.** The reading walked a smooth fixture (`Slope`), and the game does not have that
+  ground. A contact along the slope on today's staircase reads a level floor inside each cell and a wall at each cell's
+  edge. So the cure must first give the shard a smooth ground read. Then the contact can follow that ground.
+- **Derived for today's game** (the build's step 0 reads it, item 4):
+  - Down 10 % at the walk, the walker walks level on each cell. It falls 0.10 m off the cell's edge (0.143 s, 7 steps in
+    the air) once in each 36 steps. Down 30 % it falls 0.30 m (12 steps) once in each 36 steps. At the run a cell passes
+    in about 8 steps, so the walker is in the air for most of its run.
+  - Up 10 %, the floor step lifts the walker 0.10 m in one step at each cell's edge. The eye jumps.
+  - Into a wall, the floor step lifts the walker up the whole wall in one step. Example: a player walks into a 10 m cliff
+    on the home planet and stands on its top one step later.
+
+**2. The cure has four parts.**
+
+**A. The floor between the cells** (it lasts: step 3's collider must stand on the same surface, SL10).
+
+- **The read: a smooth curve over the cells.** The floor at a point is the Catmull–Rom curve over the 4 × 4 cells round
+  the point (their centres' heights). This is the form the fine level itself uses one level up: `fine/read.rs:775`
+  (`catmull_rom_16`) carries a 16 m or 128 m tile to each 1 m cell on that curve. The read lives in the leaf crate
+  `vd-seed`, beside the face bend. `vd-core` re-exports the bend (`vd_core::grid::bend`, a glob), so the sim's fixtures
+  reach the read with no new crate edge. The leaf's float fence (`crates/seed/clippy.toml`) allows its operations (add,
+  multiply, floor, clamp).
+- **Why not B329's bilinear blend** (`drawn_between_m`, the client's plants and rocks): a bilinear blend runs straight
+  from cell to cell, so it puts a crease at each cell line. The crease is the curve's change of slope over one cell. On a
+  crest of 10 m radius it is 10 % at each metre. Part B's follow rule (B3) leaves the floor at a convex crease where
+  `v·Δgrade > ½·g·dt`: 7.0 % at the walk, 1.6 % at the run. So at the run the walker flies about 6 steps of each 8 over
+  that crest (`2·v·Δgrade/g` = 0.12 s at each crease), and the smooth law keeps it on the ground (`v²/ρ` = 3.6 m/s²,
+  under g). The Catmull–Rom read has no crease (its slope is continuous), and it gives a quadratic exactly, so a crest read
+  through the cells keeps its own curvature.
+- **The footprint adds no crest.** F takes the highest of 15 samples. Where the highest sample changes, the new one rises
+  faster, so the slope of F increases there: a valley crease, never a crest. A valley crease only puts the body back onto
+  its floor.
+- The shard's `ShardGround::radius_m` calls the read with its own cell read (the 16 m tile, the 128 m tile, the 8 km
+  rows, each cell on its own). `ShardGround::patches` names the patches of the 16 cells, so the realm keeps every tile
+  that its floor reads.
+- The client does not change. Its plants and rocks keep B329's blend, and the client never computes a floor (no
+  prediction). Part A edits `crates/seed` (one new function) and `crates/bins`; no byte of the world changes.
+- What moves: every reader of the shard's ground.
+  - A walker's floor.
+  - A parked hull's stand (`floor_of`): the hull stands on the curve's highest point under its footprint, not on the
+    highest cell. The change is at most about half a cell's rise: 5 cm at 10 %, 15 cm at 30 %, 0.45 m at 42°. At the
+    shard's next start the stand's first statement puts each parked hull on its new floor at once (`stand.rs`, `settle`):
+    the change is under the 1 m clearance on every slope under 63°. A drop over the clearance would let the hull fall.
+  - The sim's tests read their own fixture grounds, so part A changes none of them.
+  - Registered item 16 (the floor changes when a finer tile lands) and S1.5's ramp stay as they are.
+- The cost: 16 cell reads for each ground read, and a floor read is 15 ground reads. A memo of the cells that one step
+  reads holds about 25 cells for a walker; the build measures it (item 5's readings).
+- The residual: the client draws a mesh (surface nets) that runs straight between the cells, not the curve. The curve
+  stands off that chord by about `κ·(0.5 m)²/2`: 1.25 cm on a crest of 10 m radius, 0.1 mm on a plain (κ ≈ 10⁻³ /m). The
+  window session measures the eye's height over the drawn ground on a slope.
+
+**B. The contact along the ground** (interim: from step 3 the engine takes every contact).
+
+- **B1. One floor function.** `F(p)` is today's floor (`floor_under` for a walker, `floor_of` for a hull): the highest
+  ground under the footprint plus the support. The touch test (`|p| ≤ F(p) + 1 mm`), the normal and the put-back all read
+  F. The seven places that test the radial floor today (`law.rs:187` and `:201`; `drive.rs:339`, `:342` and `:913`;
+  `walker.rs:137`; `stand.rs:258`) call one function.
+- **B2. The normal is the floor's own.** `n ∝ p̂ − ∇F`, with `∇F` from forward differences of F along two directions
+  across the radial, over one fine cell (2⁻¹⁰ m). This costs two more floor reads. On a round fixture floor the
+  differences are nought, so `n` is the radial exactly, bit for bit. In the game the differences carry the read's
+  rounding over 2⁻¹⁰ m: a grade noise of about 2 × 10⁻⁵, which Byerlee's grip holds. Example: hull 15 at rest on the home
+  planet's plain feels a contact within 2 × 10⁻⁵ rad of today's.
+- **B3. The step reads its floor at its end place too** (one more floor read; the drive's `Place` carries the floor
+  function, not one radius).
+  - A body that ends under its floor goes back onto it along the end place's normal (the gap along the normal), and it
+    loses its velocity into the floor along that normal. On a round floor this is today's radial put-back. On steep
+    ground it is a wall, so the body goes back sideways. Example: a player who walks into a 10 m cliff stops near its
+    foot.
+  - **★ THE FOLLOW RULE.** A body that touches its floor at the step's start, that the whole acceleration of its step
+    presses into the floor (`−a·n > 0`, with `a` the push, the field, the turning terms and the drag: the floor step's own
+    `pressing` today), and that ends over its floor by no more than a free fall over the step (`½·(−a·p̂)·dt²`, 1.96 mm
+    on the home planet at 0.02 s) goes onto its floor along the end place's normal. A body that ends higher leaves its
+    floor. The follow moves the place only; it never changes the velocity. Example: a hull whose engines lift it at a net
+    0.1 m/s² is not pressed, so the rule never holds it down; it leaves its floor at its first step.
+  - **The law behind it.** A body on a convex crest of curvature κ stays on it while `v²·κ ≤ g·cos θ` (the field's part
+    into the ground), and leaves it where `v²·κ > g·cos θ`. Over one step the crest falls `½·κ·(v·dt)²` under the body's
+    path, and a free fall drops `½·g·dt²`. So the rule is that law, step by step. Example: a player who runs at 6 m/s
+    over a crest of 3 m radius leaves the ground (12 m/s², over g); at the walk the player stays on it (0.65 m/s²).
+  - The follow rule also cures registered item 12 (the tangent plane): a walker on the round plain stays within the
+    record's 1 µm grid of its floor.
+- **Why not less (each refuted with numbers):**
+  - Wait for step 3's engine: that is weeks of work, and the window session waits.
+  - Keep the radial normal and add the follow rule: the walker still moves level. The floor falls `v·dt·grade` under it
+    in each step, and a free fall drops only `½·g·dt²` in a step. So the walker leaves where `v·grade > ½·g·dt`
+    (0.098 m/s): at 10 % above 0.98 m/s, at 30 % above 0.33 m/s. It still glides at the walk.
+  - The start place's plane only (no read at the end place): it cures a straight slope with one floor read less. It
+    leaves item 12 and the crest to the 1 mm slop, and it lets a body stand inside a wall's footprint for one step. It is
+    the fallback if part B's cost reading is too high.
+
+**C. The legs on a slope** (it lasts: the walker's push law; from step 3 the engine gives the contact, and the legs still
+push). ★ THE OWNER'S FIRST QUESTION.
+
+- **What part B brings.** With the normal along the slope, the field pulls the walker along the slope (`g·sin θ`). Today
+  `legs_push` spends one rating (3 m/s²) on the hold and on the pace together, and the floor step gives the walker no
+  friction (decision 3). So:
+  - The walker cannot stand on a slope steeper than asin(3/9.82) = 17.8° (32 %); it slides down. The 16 m ground holds
+    soil to tan 35° (70 %, B97), so the slopes from 32 % to 70 % are ground that a walker cannot stand on.
+  - Down 30 %, the walker stops from the walk in 7.9 s (393 steps) and from the run in 33.7 s.
+- **RECOMMENDED: THE LEGS HOLD THE SLOPE'S PULL FIRST, WITHIN THE GRIP, AND THEIR RATING IS THE CHANGE OF SPEED ALONG THE
+  GROUND.** This is the suit's form (decision 2):
+  - the push is the hold (the other accelerations along the ground, reversed) plus the stick's change of speed, which is
+    at most the rating (3 m/s²);
+  - the whole push stays within the grip `μ·N` (Byerlee's 0.85);
+  - the stick's pace is a speed along the ground: the stick's level direction is laid onto the ground's plane, and its
+    length is kept.
+- **The results (derived):**
+  - The walker stands on every slope to atan 0.85 = 40.4° (85 %). Past it, it slides as a block of rock does.
+  - It reaches the pace in 24 / 100 steps and stops in 24 / 100 steps, up and down, on every slope to 26.9° (51 %). There
+    the grip covers the hold and the rating (`μ·g·cos θ ≥ g·sin θ + 3`).
+  - On a steeper slope the grip limits the start up the slope and the stop down it. On 70 % (35°) the change of speed is
+    1.21 m/s², so 59 / 249 steps. The start down the slope and the stop up it stay at 24 / 100 steps.
+  - On the flat it is today's walk, with the same steps (G-LEGS).
+- **Registered with it:**
+  - The climb costs no power. The rating is a change of speed, so a walker of 80 kg runs up 30 % at 6 m/s (1.35 kW).
+    The legs' power is a fact of the body, for the characters' track (B146). Registered item 10 takes this form.
+  - The grip is Byerlee's rock law on every ground until the ground's substances state their own (soil, ice, mud).
+
+**D. The hulls share it** (interim until step 3; B143: one floor step for every occupant).
+
+- A hull's floor is `floor_of` (with its clearance). Its normal and its end place come from part B. Its friction stays
+  Byerlee's, in the floor step.
+- **What changes:**
+  - A hull rests on a slope while Byerlee's grip holds it (to 40.4°), and it slides past that. Today it rests on any
+    slope, because the field presses straight into its radial floor.
+  - The rest test (`held_by`) reads the slope's normal: it is Coulomb's test on the slope.
+  - A hull that lands on a slope keeps its speed along the slope, and it slides until the friction stops it. Example:
+    S1.5's hull let go 200 m over a 10 % slope touches at 62.7 m/s and slides 2.7 m. The impulse form of Coulomb's law
+    stops it at the touch; step 3's engine brings that form (registered).
+  - A hull parked on ground steeper than 40.4° slides at its realm's next start. Which hulls stand on such ground is a
+    reading of the stored world, for the window session (this slot holds no realm store).
+
+**3. What lasts and what is interim.** Part A lasts (step 3's collider stands on the same surface). Part C lasts (the
+walker's push law). Parts B and D are interim: from step 3 the engine takes every contact, with its normals from the
+collider, Coulomb's impulse form and tipping.
+
+**4. The order of the build (after the owner's word).**
+
+0. **A reading on today's code (no change).** A fixture `Cells`: one height for each rung-0 cell on a straight 10 % and
+   30 % ramp, read as the shard reads it (the cell's height at every point in the cell). The derived result is item 1's:
+   the falls down the ramp and the one-step lifts up it. The reading prints the steps in the air, each fall and each
+   lift.
+1. Part A: the read in the leaf; the shard calls it.
+2. Part B: the one floor function, the normal, the end read, the put-back along the normal and the follow rule. The fence
+   gets the new names before its run.
+3. Part C: the legs' rule.
+4. Part D: nothing more to build (the hulls take part B through `place_of`).
+5. The gates (item 5), the readings, then the records: PH20 on the owner's rulings, D-PHYS-1 and this section's run.
+
+**5. The gates, each tolerance written now (PH-Q14).**
+
+The fixtures:
+- `Slope`: the smooth ramp of §3.24's reading;
+- `Cells`: the per-cell ramp, read through part A's read, as the shard will read it;
+- `Round`: the plain;
+- `Crest`: a level plain that rounds over into a 60 % slope down (31°) along a circle arc of radius ρ, read as cells
+  through part A's read; ρ = 10 m (an arc of 5.4 m) and ρ = 3 m (1.6 m). A crest under about 3 m is finer than the 1 m
+  cells can hold;
+- S1.6's 10 m ledge, and a 10 m wall: cells from a smooth rise of 10 m over 4 m (`3t² − 2t³`; its steepest part 75°).
+  The read rings over a sudden riser (a 0.74 m ditch at the foot of a 10 m step between two cells), so the wall rises
+  over several cells, as the game's ground does.
+
+The home planet's field and told turn apply (g ≈ 9.82 m/s² at the level; each gate computes its g from the charter's
+`G·M`, as the slope reading does).
+
+- **G-SLOPE 1, on the ground.** On `Slope` and `Cells`, 10 % and 30 %, down, up and along the contour, at the walk and the
+  run: 500 steps with the stick, then 500 steps after the release. **Every step starts on the floor, and the radius stays
+  within 1 µm of the floor** (the record's place grid: a put-back lands within √3/2 µm). This is derived, not hoped: on a
+  straight ramp the floor's plane is the path, and the follow rule puts the body back at each step. Along the contour the
+  radius changes less than 1 mm over the 500 steps.
+- **G-SLOPE 2, the pace and the stop.** The same runs. The speed along the ground reaches the pace (1.4 / 6 m/s) at step
+  24 / 100, within one step, and holds within 1 mm/s (G-LEGS's tolerance). After the release it falls under 1 mm/s at
+  step 24 / 100, within one step. On a 70 % `Slope`: up, the pace at step 59 / 249; down, the stop at step 59 / 249; the
+  start down and the stop up at step 24 / 100; each within one step.
+- **G-SLOPE 3, the still stick.** On 30 %, 50 % and 70 % slopes, a walker with a still stick stands: its place moves less
+  than 1 µm over 1 000 steps. On 100 % (45°, past the grip) it slides down at `g·(sin θ − μ·cos θ)` = 1.042 m/s², within
+  0.1 % over 50 steps.
+- **G-SLOPE 4, the crest.** The law: a body leaves where `v²·κ > g·cos θ`. With ρ = 10 m, every step starts on the
+  floor at the walk and at the run (`v²/ρ` = 0.20 and 3.6 m/s², under `g·cos θ` ≥ 8.4 m/s²). With ρ = 3 m, every step
+  starts on the floor at the walk (0.65 m/s²). At the run (12 m/s², over g) the walker leaves its floor within one step
+  of the first place where F's curvature passes `g·cos θ/v²` (the test reads that curvature off F by differences, so the
+  known answer reads the floor as the shard reads it). It lands within two steps of the step that the closed-form flight
+  gives: a projectile from that place against F, solved by bisection in the test.
+- **G-SLOPE 5, the ledge and the wall.** S1.6's 10 m ledge: the fall takes 72 steps, as before, within one step. At the
+  10 m wall, 500 steps with a full stick into it, at the walk and at the run, the walker does not climb it. Its radius
+  never rises over the floor before the wall by more than `h₄₀ + v²/(2g)` + 5 cm: `h₄₀` is the height where the face
+  passes the grip's 40.4° (0.10 m), `v²/(2g)` is the most its speed can carry it higher, and the put-back along the face's
+  normal leaves it at most `v·dt·s/(1 + s²)` up the face (0.7 cm at the walk, 3.0 cm at the run, at the steepest
+  `s` = 3.75). Derived: 0.25 m at the walk, 2.0 m at the run, against today's lift of the whole 10 m in one step.
+  - ★ CORRECTED BEFORE ITS RUN (2026-12-13, at the build, by a model of the walker on the wall; no gate ran). The bound
+    above forgets the legs: past 40.4° part C's legs still push up the face with the whole grip, so the walker slows at
+    `g·(sin θ − μ·cos θ)`, not at `g`. The energy bound is `½v² = ∫ g·(1 − μ·cot θ) dh` from `h₄₀` (the legs' most work,
+    no loss at the put-back): 0.42 m at the walk and 2.96 m at the run. A model of the step (the put-back's loss
+    included) reaches 0.419 m and 2.43 m. **The gate's bound: 0.47 m at the walk, 3.0 m at the run** (the energy bound
+    plus the plan's 5 cm), against today's 10 m.
+- ★ **THE BUILD'S READING OF THE GATES, WRITTEN BEFORE ANY RUN (2026-12-13; no tolerance changes):**
+  - The due steps and the slide come from the field at the walker's place, as the rule above says. The home planet's
+    field with its turn gives 9.894 m/s² at the level, not 9.82. So on 70 % the change up the slope is 1.216 m/s²: the
+    pace up and the stop down at step **58 / 247** (the plan's 59 / 249 read g as 9.82). On 100 % the slide is
+    **1.049 m/s²** (the plan's 1.042 read g as 9.82). Each within one step and 0.1 %, as written.
+  - "The pace" in G-SLOPE 2: the walker's velocity within 1 mm/s of the stick's pace laid on the floor's plane (the
+    legs' own target: the stick's level direction on the plane, its length kept). "The stop": its speed under 1 mm/s.
+  - G-SLOPE 3's still stick and G-SLOPE 1 run on `Slope` and on `Cells` (part A's read).
+  - G-SLOPE 4's curvature is F's second difference over ±5 cm along the walker's level direction of motion; θ is F's
+    slope there; g is the field with the turn at the place. The landing step is the first step after the take-off that
+    starts on the floor; the closed form's step is `⌈t/dt⌉` after the take-off's step.
+  - G-SLOPE 7, the hull: its height over its floor is over nought after its first step and grows at every step (the
+    follow rule never puts it back). For its first 6 steps it stays within the slop, where the start's friction presses
+    nothing: the semi-implicit step lifts it `a·dt²·k(k+1)/2` in k steps, 0.84 mm at step 6 and 1.12 mm at step 7
+    (corrected before the run: a first note read `½·a·t²` and said 7 steps). The walker's suit lifts it 3 mm in its first step, past the slop.
+  - G-REST-SLOPE on 50 %: as on the flat (G-REST item 1), the hull rests at the end of its N-th passing step in a row
+    (N = 50) on its floor within the slop; the steps of its slide before its first passing step are a reading.
+- **G-SLOPE 6, the plain (the cure of item 12).** On `Round`: 10 000 steps at 1.4 m/s (280 m) and 25 000 steps at
+  0.35 m/s. Every step starts on the floor, and the radius stays within 1 µm of the floor. Today the peak is 1.000 mm,
+  with 1 and 2 steps over the slop.
+- **G-SLOPE 7, the lift-off.** A hull on its floor whose engines push it up at a net 0.1 m/s², and a walker whose suit
+  fires at a small up stick (0.01), leave the floor at their first step and never touch it again in 500 steps (derived:
+  neither is pressed, so the follow rule never applies).
+- **G-REST-SLOPE (new).** A hull let go 1 cm over a 50 % `Slope` rests 1 s after it touches, as on the flat. On 100 % it
+  never rests, and it slides at 1.042 m/s², within 0.1 %.
+- **Again, with their tolerances unchanged:** G-REST and G-SCALE (§3.12, §3.13), G-LEGS, G-SUIT and the cases (§3.14,
+  §3.24), the fence, the core law's contact tests (`law.rs:689`–`807`) and the drive's contact tests (`drive.rs:1415`–
+  `2997`, `grid.rs:77`). These build `Contact { floor_m }` today, so their code changes with the contact's form.
+  Derived: on a round floor the normal is the radial exactly, and the end place's floor is the same radius. So a body at
+  rest and a straight fall keep their bits. A body that slides or walks on a round floor can change its last bits (the
+  follow rule, the legs' new rule), but its steps do not change.
+- **G-IDENTICAL:** S1.6's script, plus 1 000 steps on `Cells` at 30 % (down, up, along the contour, still), bit for bit
+  on a planet's shard and on a star system's shard.
+- **Part A's gate:** a test of the leaf's read on cells from a linear ramp and from a parabola gives the ramp and the
+  parabola within 10⁻⁷ m (sixteen rounded products at the planet's radius; the curve gives a quadratic exactly). Across a
+  cell's edge the read and its slope are continuous: two points 2⁻²⁰ of a cell apart differ in height by no more than
+  the slope times their distance plus 10⁻⁷ m, and the slopes on the two sides of the edge (by differences over 2⁻¹⁰ m)
+  differ by under 10⁻⁴. The client's tests do not change (the client does not change).
+- **Readings, not gates:**
+  - the cost of one walker's step in a release build, today's against the cure's (up to six floor reads in a step against
+    one; each floor read is 15 ground reads; each ground read in the shard is 16 cell reads after part A, through a memo
+    of the step's cells);
+  - the same cost for G-SCALE's seven pushed hulls;
+  - the eye's height over the ground under the walker's centre on a slope (the box's footprint puts the eye
+    `0.3 m × grade` higher: 9 cm at 30 %).
+  - If the cost is too high, a memo of the cells that one step reads comes first, then the fallback of part B.
+- **Registered, for the build to check:** a fixture with a true step (the stand's and the rest's patch grounds) reads a
+  wall in F's differences where the footprint's last sample on the upper side stands within 2⁻¹⁰ m of the step. No gate
+  stands a body at rest there; the build checks this. The walker of the ledge's case passes that place in one step, and
+  the follow rule then lets it fall (its floor falls 10 m). The game's ground after part A has no true step.
+
+**6. What a player and the owner see change** (in the window session after the cure):
+
+- A player walks down and up slopes at the pace, stands still on a slope to 40°, and slides on steeper rock.
+- The eye no longer jumps 10 cm at each metre of a slope (part A).
+- A wall stops the player near its foot (a run carries the player a little way up). Today the floor step lifts the
+  player onto it in one step.
+- A hull on steep ground slides.
+- Example: a player walks down a 20 % side of the spaceport valley at 1.4 m/s, stops on the slope when the stick is
+  released, and walks back up at the same pace.
+
+**7. The owner's questions, one at a time, each with a recommendation.**
+
+1. **The legs on a slope (part C).** The legs hold the slope's pull first, within the grip, and their rating is the
+   change of speed along the ground. RECOMMENDED. The other way is today's rule: no standing past 32 %, and a 7.9 s stop
+   down 30 %.
+   - ★ ANSWERED (2026-12-13, the owner: "Agree, but can we do that depends on the type of the ground? So when it's wet
+     mud it should be different, etc"): the rule is agreed; the owner asks for the grip by the ground's kind
+     (question 1a).
+1a. **The grip by the ground's kind** (the owner's ask with question 1). The grip is a fact of the ground under the foot
+   and of the foot's sole: rock, soil, sand, snow, ice, and their water (dry, wet, mud). On rock the grip grows with the
+   weight (`μ·N`). In mud the mud itself shears under the sole, and the grip is the mud's own strength over the sole's
+   area. Every occupant reads the same grip (B143): a hull that lands in a wet hollow also slides farther than on rock.
+   It amends B144 item 2 (Byerlee's 0.85 on every ground). What it needs:
+   - The shard knows the ground's kind at the foot. The rock at a point (`structure::outcrop::rock_at`) and the soil
+     (`vd_terrain::soil`) are on both hosts today. The wet hollows (`vd_client::wet`, B221) and the snow (the client's
+     snow line and gully deposit, B277–B283) are the client's look only. They move into the shared terrain crate (one
+     function, both hosts; SL10, B233), so the walker slips where the player sees mud. No new data crosses: the shard
+     holds the 16 m ground, the climate record's seasons and the season's angle. The wet law reads 1 km round its cell,
+     so the shard holds the tiles round the walker's tile too (to be measured at the slice).
+   - Each kind's grip comes from published measurements, read at source first (no number from memory; T9, B38).
+   - The sole's grip is a fact of the body record (B145), as the legs' rating is.
+   - The weather's live water (rain on the ground, lying snow) waits for the weather step; the season's wetness first.
+   - Registered: a new case for the rest rule. A hull rests on a slope, and its ground's grip falls when the wet season
+     comes. Facts do not wake a resting body (PH18).
+   - A correction: the soil's own grip is its friction angle (the 16 m ground holds soil to 35°, B97). With it, a walker
+     only just stands on the steepest soil and cannot start or stop there. The reading "a walker stands on every soil
+     slope" holds only for the cure's Byerlee grip.
+   RECOMMENDED: the cure carries the grip as the ground's fact (one function of the ground gives the grip at the foot
+   with the floor; Byerlee's 0.85 on every ground now; each fixture states its own 0.85, so the gates' tolerances
+   stand). The grip by the ground's kind is its own slice after the first window session: the sources first, the wet
+   law and the snow on both hosts, the grip by kind, its gates and the owner's look.
+   - ★ ANSWERED (2026-12-13, the owner: "Proceed with the cure"): the build starts. The word is taken as the
+     recommendations of questions 1a, 2 and 3 (the grip the ground's fact, 0.85 on every ground now; parts A and B; part
+     D); the grip by the ground's kind after the first window session.
+2. **The cure's extent (parts A and B).** The floor between the cells (a smooth curve over the cells, the fine level's
+   own form), and the contact along it with the end read and the follow rule. RECOMMENDED. The fallback is the start
+   place's plane only. Part A edits the shared leaf crate `vd-seed` (one new function, no byte of the world moves) and
+   `vd-bins` from this physics worktree (PH7).
+3. **The hulls (part D).** One floor step for every occupant: a hull slides past 40.4°, and a hull that lands on a slope
+   slides until the friction stops it (2.7 m in the example), until step 3. RECOMMENDED.
+
+**8. ★ THE BUILD AND ITS RUN (2026-12-13, the owner's word "Proceed with the cure").** No commit until the owner asks.
+
+What is built:
+- **Part A** (`vd_seed::bend`): `cell_stencil` (the 4 × 4 cell centres round a direction and the place between the
+  middle cells), `catmull_rom` (the curve, rows first, the middle cell's height taken out first so that the sums stay
+  small at the planet's radius) and `between_cells` (the read: `None` where any cell is not held). The shard's ground
+  (`vd_bins::ground::ShardGround::radius_m`) reads its ground through it, each cell its finest ground held; its patches
+  are the sixteen cells' patches. The client does not change.
+- **Part B** (`vd_core::law`): the floor as a function of the place (`ContactFloor`, `FloorAt`; `SphereFloor` for a
+  round floor), the one touch test (`touches_floor`), the floor's own normal by its differences over 2⁻¹⁰ m
+  (`contact_with`, `contact_at`; a missing read counts as level), and the step's end read with the put-back along the
+  end place's normal and the follow rule (`step_with_contact` takes `OnFloor`). The realm's floor under a body is
+  `stand::BodyFloor` (the highest ground under the footprint, the body's reach below its centre, its clearance and the
+  ground's grip). The driven children's `Place` holds that floor.
+- **Part C** (`law::legs_push`): the legs hold the slope's pull first, the rating is the change of speed along the
+  ground, the whole push within the grip (`hold_first`, the suit's rule shared); the stick's pace is laid on the floor's
+  plane, its length kept.
+- **Part D**: the hulls take part B through `placement::place_of` (their own facing, the clearance, the grip).
+- **The grip** (B144 item 2 as question 1a's recommendation amends it): the ground states it at a place
+  (`Ground::grip`); every ground states Byerlee's 0.85 now.
+- The fence: the ten new names joined the law's list before its run.
+
+Corrections written before a run, each with its cause (no tolerance widened after a run):
+- G-SLOPE 5's wall bound: 0.47 m at the walk, 3.0 m at the run (the legs push up the face past 40.4°; item 5).
+- The due steps and the slide from the field (9.894 m/s², not 9.82): 58 / 247 and 1.049 m/s² (item 5).
+- G-SLOPE 7's hull passes the slop at its 7th step (the semi-implicit step; item 5).
+
+The gates, every one PASSES:
+- **Part A's gate:** the ramp and the parabola within 1.9 nm; across a cell's edge a jump of 1.6 nm and a kink of
+  7.2 × 10⁻⁶ (gates 10⁻⁷ m and 10⁻⁴).
+- **G-SLOPE 1:** on `Slope` and `Cells`, 10 % and 30 %, down, up and along, at the walk and the run: every step starts
+  on the floor; the radius within 0.65 µm of the floor at worst (gate 1 µm); along the contour the radius changed at
+  most 0.42 µm (gate 1 mm).
+- **G-SLOPE 2:** the pace at step 24 / 100 and the stop at step 24 / 100 on every run, as due; the pace held within
+  10.6 µm/s (gate 1 mm/s). On 70 %: up, the pace at step 58 / 247 and the stop down at step 58 / 247, as due; the legs'
+  rate up the slope 1.2156 m/s².
+- **G-SLOPE 3:** the still walker moved at most 0.19 µm on 30 %, 0.13 µm on 50 % and 0.001 µm on 70 % in 1 000 steps
+  (gate 1 µm). On 100 % it slides at 1.049213 m/s² on `Slope` and 1.049214 on `Cells` against the law's 1.049216
+  (−0.0003 %; gate 0.1 %).
+- **G-SLOPE 4:** with ρ = 10 m at the walk and the run, and ρ = 3 m at the walk, every step starts on the floor. With
+  ρ = 3 m at the run, F's curvature passes `g·cos θ/v²` in step 135, the walker leaves at step 136 and lands at step
+  140, the closed form's step 140.
+  - ★ ITS FIRST RUN FAILED BY THE TEST'S MEASUREMENT, NOT THE LAW: the test read F's curvature only at each step's
+    start (0.260 at step 135 against the bound 0.275), and the place where it passes lies inside step 135. The plan says
+    "the first place": the test now reads it at eight places along each step. The tolerances did not change.
+  - A reading from the trace: the walker hops 4 steps (the gap at most 6 mm), touches for two steps, then flies 23 steps
+    from 0.98 m to 3.7 m past the crest's start onto the 60 % slope. The crest's 3 m is near the law's radius at the run
+    (`v²/g` = 3.64 m), so the read's small waves decide where it touches.
+- **G-SLOPE 5:** the ledge's fall 72 steps (gate 72 ± 1). At the wall the walker rose at most 0.389 m at the walk and
+  1.751 m at the run (bounds 0.47 m and 3.0 m), against S1.6's lift of the whole 10 m in one step.
+- **G-SLOPE 6:** on the plain, 10 000 steps at 1.4 m/s (279.7 m) and 25 000 at 0.35 m/s (175 m): every step starts on
+  the floor; the radius within ±0.50 µm (gate 1 µm). Before the cure: the peak 1.000 mm and steps in the air.
+- **G-SLOPE 7:** the walker's suit lifts it 3.0 mm in its first step, and it never touches again; the hull passes the
+  slop at its 7th pushed step and its height grows at every step (5.0 m after 500 steps).
+- **G-REST-SLOPE:** on 50 % the hull lands at its first tick and rests 49 ticks later (the fence-post: 50 passing steps),
+  0.12 µm off its floor. On 100 % it never rests and slides at 1.049270 m/s² against the law's 1.049267 (+0.0003 %).
+- **G-IDENTICAL:** S1.6's script and the new 1 000 ticks on `Cells` at 30 % (down, up, along, still): bit for bit on a
+  star system's shard and a planet's shard.
+- **Again, unchanged:** G-LEGS, G-SUIT, the cases, G-REST, G-SCALE, the core law's tests (408 in `vd-core`) and the
+  drive's tests (the whole `vd-sim` lib below).
+- A new core test: the floor's own normal on a tilted floor, a missing read counted as level, the follow rule (the
+  velocity bit for bit the free step's), the put-back under a valley's floor, a floor the end place cannot read, and the
+  legs' target along the normal (no push). Its first run failed by the test: it read the normal after the put-back, and
+  the law reads it at the end place before the put-back (as part B says); the test now reads it there.
+
+Readings:
+- Step 0 (S1.6's code, before the cure; `Cells` as a staircase): item 1's derived falls and lifts, confirmed — down 10 %
+  at the walk 396 of 500 steps start on the floor (13 stretches in the air, the longest 8 steps); down 30 % at the run 64
+  of 500 (the longest 241 steps) and 34.4 m walked; up, lifts of 0.10 m and 0.30 m in one step (14 at the walk, 54 at
+  the run). The same reading now runs the cured law over the staircase (the game's ground is no longer one): up, the
+  lifts stand (0.100 m and 0.300 m: a staircase has true steps); down, the walker still falls off each step's edge.
+- The eye on a slope: 3.0 cm, 9.0 cm and 21.0 cm over the reach on 10 %, 30 % and 70 %, as derived (`0.3 m × grade`).
+- The cost of a step (release builds on this Mac; the median of five runs of 2 000 steps; the code before the cure
+  against the cure):
+  - a walker on the plain: 0.370 µs → 1.919 µs;
+  - a walker on `Slope` at 30 %: 0.387 µs → 1.873 µs;
+  - a walker on `Cells` at 30 %: 19.8 µs with part A's read, 4.04 µs over the staircase (the fixture's cell read is a
+    closure of a few nanoseconds);
+  - 600 hulls at rest and 7 pushed on their floor: 2.50 µs → 13.2 µs a tick.
+- ★ THE COST ON THE REAL GROUND, DERIVED, NOT MEASURED (no realm store in this worktree's slot):
+  - One walker step makes 135 ground reads, walking or still: 9 floor reads × 15 footprint points (counted on
+    `Ground::radius_m` with a temporary counter, then removed). The plan expected up to 6 floor reads (90 ground reads).
+    Part A reads 16 cells for each ground read, so a step reads 2 160 cells. Before the cure a step made one floor read:
+    15 cells.
+  - One rung-0 cell read of a held 128 m tile costs 41 ns in the terrain crate's book alone, and 110 ns with the rivers'
+    cut (a temporary release reading, then removed). A cell with no fine tile reads the octaves: `height_m` at rung 0
+    costs 255 ns. The shard's `cell_m` also takes the fine book's lock twice for each cell (the 16 m book, then the
+    128 m book).
+  - So one walker step on the shard's real ground costs about 0.1 to 0.9 ms. A hull pushed on its floor costs about the
+    same. The tick is about 20 ms. Example: one walker on the home planet's shard takes up to about 5 % of a tick; ten
+    walkers can take about half of it.
+  - ★ A DEVIATION FROM THIS PLAN: THE MEMO IS NOT BUILT. Part A's text says the build measures a memo of the cells one
+    step reads (about 25 cells for a walker), and item 5's readings say a ground read goes through it. The build has no
+    memo, did not measure one, and did not measure the shard's own read. The window session reads the real step's cost
+    first. If it is too high, the memo comes first (item 5's order): the 2 160 reads fall in about 16 to 36 cells, and
+    the memo changes no bit (the same cells give the same heights).
+  - One step reads one version of the ground: the fine books change only in the fine source's tick
+    (`fine_source::FineWork::tick`; the solve threads only send answers), and the shard's schedule runs on one thread.
+    Example: a 16 m tile that lands under the walker at login joins the book between two steps, never inside one, so
+    part A's curve never mixes the old cells with the new ones.
+
+Registered (found or kept by the build):
+- **The curve is not monotone.** Part A's curve (Catmull–Rom) rises a little over a level plain just before a sharp
+  fall: derived 3.1 mm before the crest of ρ = 3 m (the cell before the edge). Step 3's collider stands on the same
+  surface. A walker meets it only at the edge of a sharp change.
+- **The face's edge.** At a cube face's edge the stencil reads the next face's cells at this face's grid places
+  (`bend::direction` past ±1), not the next face's own cells: there the curve is not the 1 m cells' own. To be checked
+  at the window's first face edge.
+- **A true step's brink** (item 5's registered case): no gate stands a body at rest there; the game's ground after part
+  A has no true step.
+- **The shard's ground on the real world**: no test reads `ShardGround` through part A on the stored home planet; the
+  window session is its first reading.
+- The rest rule's wet-season case and the grip by kind (question 1a): after the first window session.
+- The vd-bins bench examples `column_bench.rs` and `l1_speed.rs` fail clippy's `-D warnings` (older than this track;
+  untouched).
+
+⬜ NOT RUN (B74): HR5's coverage of the cure's lines, the cluster, flight and render gates.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

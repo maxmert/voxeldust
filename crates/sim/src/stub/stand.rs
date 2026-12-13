@@ -57,6 +57,11 @@ pub trait Ground: Send + Sync {
     fn radius_m(&self, dir: DVec3) -> Option<f64>;
     /// The patches the read along `dir` depends on: opaque ids of the units the ground changes in.
     fn patches(&self, dir: DVec3) -> Vec<u64>;
+    /// ★ THE GROUND'S GRIP along the unit direction `dir` (ruling B144 item 2, as the cure of S1.6's downhill defect amends
+    /// it; the owner's word "Proceed with the cure", 2026-12-13): the friction coefficient of its surface there, stated by
+    /// the ground. Every ground states Byerlee's rock law until the grip by the ground's kind (the step 1 plan's §3.25
+    /// question 1a, after the first window session).
+    fn grip(&self, dir: DVec3) -> f64;
     /// The patches whose ground changed since the last call.
     fn changed(&self) -> Vec<u64>;
     /// ★ THE GROUND THE REALM'S CHILDREN STAND ON, KEPT (2026-11-23, the stand's cure): `patches` are every patch a child in
@@ -387,6 +392,17 @@ pub(crate) fn floor_under(
     shape: Boundary,
     facing: DQuat,
 ) -> Option<(f64, DVec3)> {
+    highest_under(ground, at, shape, facing).map(|(highest, below, up)| (highest + below, up))
+}
+
+/// The highest ground under a body's footprint, how far it reaches below its centre along the radial "up", and that up;
+/// `None` where some of its ground is not held, or at the realm's very centre.
+fn highest_under(
+    ground: &dyn Ground,
+    at: DVec3,
+    shape: Boundary,
+    facing: DQuat,
+) -> Option<(f64, f64, DVec3)> {
     let up = at.normalize_or_zero();
     if up == DVec3::ZERO {
         return None;
@@ -396,7 +412,45 @@ pub(crate) fn floor_under(
         .iter()
         .map(|d| ground.radius_m(*d))
         .try_fold(f64::NEG_INFINITY, |hi, r| r.map(|r| hi.max(r)))?;
-    Some((highest + support(half, axes, up), up))
+    Some((highest, support(half, axes, up), up))
+}
+
+/// ★ A BODY'S FLOOR ON ITS REALM'S GROUND, AS A FUNCTION OF ITS PLACE (the cure of S1.6's downhill defect, part B, B1;
+/// the step 1 plan's §3.25): at any place, the highest ground under the body's footprint plus how far it reaches below its
+/// centre and its clearance ([`floor_of`] for a parked hull, [`floor_under`] for a walker), the grip the ground states
+/// there. The law reads it at the step's start, at the normal's two neighbours and at the step's end.
+///
+/// **Example.** Hull 15 on the home planet: its facing is its own, its clearance a metre, and the ground holds it by its
+/// grip. A walker stands up along the radial wherever it is, with no clearance, and its legs are its friction.
+pub(crate) struct BodyFloor<'a> {
+    /// The realm's ground.
+    pub ground: &'a dyn Ground,
+    /// The body's bound.
+    pub shape: Boundary,
+    /// The body's facing; `None` for a body that stands up along the radial wherever it is (a walker).
+    pub facing: Option<DQuat>,
+    /// The belly's clearance over the ground, metres.
+    pub clearance_m: f64,
+    /// Whether the floor holds the body by its grip; a walker's legs are its friction (§3.24 decision 3): nought.
+    pub friction: bool,
+}
+
+impl vd_core::law::ContactFloor for BodyFloor<'_> {
+    fn floor_at(&self, at: DVec3) -> Option<vd_core::law::FloorAt> {
+        let facing = self
+            .facing
+            .unwrap_or_else(|| vd_core::kinematics::frame_from_up(at.normalize_or_zero()));
+        let (highest, below, up) = highest_under(self.ground, at, self.shape, facing)?;
+        Some(vd_core::law::FloorAt {
+            floor_m: highest + below + self.clearance_m,
+            ground_m: highest,
+            mu: if self.friction {
+                self.ground.grip(up)
+            } else {
+                0.0
+            },
+        })
+    }
 }
 
 /// ★ THE PATCHES UNDER A BODY (the physics track's S1.6): the units of ground its footprint reads at `at`, each once — the

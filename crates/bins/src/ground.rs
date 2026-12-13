@@ -76,9 +76,10 @@ fn key_of(id: u64) -> Option<(FineLevel, TileKey)> {
     ))
 }
 
-impl vd_sim::stub::stand::Ground for ShardGround {
-    fn radius_m(&self, dir: DVec3) -> Option<f64> {
-        let d = dir.to_array();
+impl ShardGround {
+    /// ★ ONE CELL'S GROUND (today's read before the cure's part A): the height of the rung-0 cell `d` falls in — the
+    /// finest ground held there, one height a cell.
+    fn cell_m(&self, d: [f64; 3]) -> Option<f64> {
         if let Some(fine) = &self.fine {
             // ★ THE FINEST GROUND HELD (ruling B95): the 16 m tiles where held, else the 128 m tiles; a missing tile
             // answers nothing, and the next coarser ground stands.
@@ -96,11 +97,9 @@ impl vd_sim::stub::stand::Ground for ShardGround {
         height_field_m(&self.body, &*self.artifact, d, 0)
     }
 
-    fn patches(&self, dir: DVec3) -> Vec<u64> {
-        let Some(fine) = &self.fine else {
-            return Vec::new();
-        };
-        let (face, i, j) = self.cell0(dir.to_array());
+    /// The patches one cell's read depends on: the tiles of both fine levels over the cell's chunk.
+    fn cell_patches(&self, fine: &GroundBook, d: [f64; 3]) -> Vec<u64> {
+        let (face, i, j) = self.cell0(d);
         let edge = CHUNK_EDGE as i32;
         let (x, y) = (i.div_euclid(edge), j.div_euclid(edge));
         [fine.book(), fine.finer()]
@@ -112,6 +111,37 @@ impl vd_sim::stub::stand::Ground for ShardGround {
                     .map(move |key| patch_id((level, key)))
             })
             .collect()
+    }
+}
+
+impl vd_sim::stub::stand::Ground for ShardGround {
+    /// ★ THE FLOOR BETWEEN THE CELLS (the physics track's cure of S1.6's downhill defect, part A; the step 1 plan's
+    /// §3.25): the Catmull–Rom curve over the 4 × 4 cells round `dir` (`vd_seed::bend::between_cells`), each cell its own
+    /// finest ground ([`Self::cell_m`]) — never one height a cell, a staircase.
+    fn radius_m(&self, dir: DVec3) -> Option<f64> {
+        let n0 = self.body.ladder().cells_per_edge(0);
+        vd_seed::bend::between_cells(dir.to_array(), n0, &mut |d| self.cell_m(d))
+    }
+
+    /// The patches of the sixteen cells the read takes, each once.
+    fn patches(&self, dir: DVec3) -> Vec<u64> {
+        let Some(fine) = &self.fine else {
+            return Vec::new();
+        };
+        let n0 = self.body.ladder().cells_per_edge(0);
+        vd_seed::bend::cell_stencil(dir.to_array(), n0)
+            .dirs
+            .iter()
+            .flat_map(|d| self.cell_patches(fine, *d))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// ★ THE GROUND'S GRIP (ruling B144 item 2, as the cure amends it): the ground states its grip at a place — Byerlee's
+    /// rock law on every ground until the grip by the ground's kind (the step 1 plan's §3.25 question 1a).
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
     }
 
     fn changed(&self) -> Vec<u64> {

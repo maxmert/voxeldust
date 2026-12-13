@@ -81,12 +81,124 @@ pub fn turning_terms(turn: DVec3, r: DVec3, v: DVec3) -> DVec3 {
 }
 
 /// ★ BYERLEE'S LAW (Byerlee 1978, "Friction of rocks", the rock-friction law measured across rock kinds): a shear stress of
-/// 0.85 times the normal stress under 200 MPa. The stress under a hull or a foot is far below 200 MPa, so the one contact
-/// reads the law's low-stress coefficient (ruling B144 item 2) until the ground's substances state their own.
+/// 0.85 times the normal stress under 200 MPa. The stress under a hull or a foot is far below 200 MPa, so the ground states
+/// the law's low-stress coefficient as its grip on every ground (ruling B144 item 2, as the cure of S1.6's downhill defect
+/// amends it: the ground states its grip at a place; the owner's word "Proceed with the cure", 2026-12-13) until the
+/// ground's substances state their own (the step 1 plan's §3.25 question 1a: after the first window session).
 pub const BYERLEE_FRICTION_LOW_STRESS: f64 = 0.85;
 
 /// How near its floor an occupant counts as touching it, metres: the world's finest ruler, the millimetre.
 pub const CONTACT_SLOP_M: f64 = 1.0e-3;
+
+/// ★ THE STEP OF THE FLOOR'S OWN NORMAL (the cure of S1.6's downhill defect, part B, B2; the step 1 plan's §3.25): the
+/// floor's differences are read over one fine cell, 2⁻¹⁰ m.
+pub const NORMAL_STEP_M: f64 = 1.0 / 1024.0;
+
+/// ★ WHAT A FLOOR ANSWERS AT A PLACE (part B, B1): the radius the body's origin may not go under along the radial through
+/// the place, the highest ground under the body there (the floor less how far the body reaches below its origin and its
+/// clearance: what the floor's normal reads), and the grip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloorAt {
+    /// The floor's radius for the body's origin, metres from the frame's centre.
+    pub floor_m: f64,
+    /// The highest ground under the body, metres from the frame's centre.
+    pub ground_m: f64,
+    /// The friction coefficient there.
+    pub mu: f64,
+}
+
+/// ★ ONE FLOOR (part B, B1): the floor under a body as a function of where its origin is. The touch test, the normal and
+/// the put-back all read it, at the step's start and at its end.
+pub trait ContactFloor {
+    /// The floor for a body whose origin stands at `at` (metres from the frame's centre); `None` where it is not held.
+    fn floor_at(&self, at: DVec3) -> Option<FloorAt>;
+}
+
+/// A floor at one radius everywhere, with one grip: a sphere. Its normal is the radial.
+///
+/// **Example.** A hull's floor on a level plain of radius 6 345 335 m: `SphereFloor { floor_m: 6 345 335.0, mu: 0.85 }`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SphereFloor {
+    /// The floor's radius, metres from the frame's centre.
+    pub floor_m: f64,
+    /// The friction coefficient.
+    pub mu: f64,
+}
+
+impl ContactFloor for SphereFloor {
+    fn floor_at(&self, _: DVec3) -> Option<FloorAt> {
+        Some(FloorAt {
+            floor_m: self.floor_m,
+            ground_m: self.floor_m,
+            mu: self.mu,
+        })
+    }
+}
+
+/// ★ THE ONE TOUCH TEST (part B, B1): whether an origin at `at` touches a floor of radius `floor_m` (within
+/// [`CONTACT_SLOP_M`]).
+#[must_use]
+pub fn touches_floor(at: DVec3, floor_m: f64) -> bool {
+    at.length() <= floor_m + CONTACT_SLOP_M
+}
+
+/// ★ THE CONTACT AT A PLACE (part B, B2): the floor's read at `at` ([`contact_with`]); `None` where the floor is not held
+/// there.
+#[must_use]
+pub fn contact_at(floor: &dyn ContactFloor, at: DVec3) -> Option<Contact> {
+    floor.floor_at(at).map(|here| contact_with(floor, at, here))
+}
+
+/// ★ THE FLOOR'S OWN NORMAL (part B, B2): `n ∝ p̂ − ∇G`, with `∇G` the highest ground's forward differences along two
+/// directions across the radial over [`NORMAL_STEP_M`] (two more reads; a difference whose read is not held counts as
+/// level). On a round ground the differences are nought and the normal is the radial, bit for bit. `here` is the floor's
+/// read at `at`. At the frame's very centre (no radial) a round floor's normal is nought: it presses nothing.
+///
+/// **Example.** A walker on a 30 % slope: the ground rises 0.3 mm over the step uphill, so the normal leans 16.7° from the
+/// radial, away from the rise.
+#[must_use]
+pub fn contact_with(floor: &dyn ContactFloor, at: DVec3, here: FloorAt) -> Contact {
+    let up = at.normalize_or_zero();
+    let (e1, e2) = up.any_orthonormal_pair();
+    let grade = |e: DVec3| {
+        floor
+            .floor_at(at + e * NORMAL_STEP_M)
+            .map_or(0.0, |r| (r.ground_m - here.ground_m) / NORMAL_STEP_M)
+    };
+    let (g1, g2) = (grade(e1), grade(e2));
+    let normal = if (g1 == 0.0) & (g2 == 0.0) {
+        up
+    } else {
+        (up - e1 * g1 - e2 * g2).normalize()
+    };
+    Contact {
+        floor_m: here.floor_m,
+        up: normal,
+        mu: here.mu,
+    }
+}
+
+/// ★ A BODY ON ITS FLOOR FOR ONE STEP (part B, B3): its contact at the step's start place and the floor it reads again at
+/// the step's end.
+#[derive(Clone, Copy)]
+pub struct OnFloor<'a> {
+    /// The contact at the step's start place.
+    pub start: Contact,
+    /// The floor, read again at the end place.
+    pub floor: &'a dyn ContactFloor,
+}
+
+/// The body at `origin + p` put onto the floor of the contact `c` along its normal (the gap along the normal); on a radial
+/// normal exactly today's radial put-back, bit for bit.
+fn onto(origin: DVec3, p: DVec3, c: &Contact) -> DVec3 {
+    let at = origin + p;
+    let up = at.normalize_or_zero();
+    if c.up == up {
+        up * c.floor_m - origin
+    } else {
+        p - c.up * ((at.length() - c.floor_m) * c.up.dot(up))
+    }
+}
 
 /// ★ THE REST RULE'S TIME (ruling PH-Q11): a body rests after it passes the rest test for this long, seconds.
 pub const REST_TIME_S: f64 = 1.0;
@@ -151,8 +263,8 @@ pub fn rest_clock(count: u32, passes: bool, need: u32) -> (u32, bool) {
 }
 
 /// ★ THE ONE CONTACT: the radius from the frame's centre the occupant's own origin may not go under (its ground's highest
-/// point under its footprint plus how far it reaches below its origin along `up`), the outward normal there (the radial:
-/// the sphere stands as the level, Q5), and the friction coefficient.
+/// point under its footprint plus how far it reaches below its origin along the radial), the outward normal there (the
+/// floor's own normal, [`contact_with`]: the radial on a round ground), and the friction coefficient.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Contact {
     /// The floor's radius for the occupant's origin, metres from the frame's centre.
@@ -166,25 +278,39 @@ pub struct Contact {
 /// ★ ONE STEP OF THE LAW: velocity first, then position from the new velocity (semi-implicit, stable under a strong
 /// pull), through the contact when there is one — touching its floor, the occupant keeps no velocity into the ground and
 /// its sliding is held by Coulomb's friction (`μ` times what presses it into the ground, an impulse a step: what it does
-/// not cover still slides); a step that would carry its origin under the floor is set back on it. What lifts the
-/// occupant (its push beating the field) presses nothing, so nothing holds it.
+/// not cover still slides). What lifts the occupant (its push beating the field) presses nothing, so nothing holds it.
+///
+/// ★ THE END READ (the cure of S1.6's downhill defect, part B, B3; the step 1 plan's §3.25): the step reads its floor at
+/// its end place too.
+/// - A body that ends under its floor goes back onto it along the end place's normal, and it loses its velocity into the
+///   floor along that normal (on a round ground: today's radial put-back).
+/// - ★ THE FOLLOW RULE. A body that touches its floor at the step's start, that the whole acceleration presses into the
+///   floor (`−a·n > 0`), and that ends over its floor by no more than a free fall over the step (`½·(−a·p̂)·dt²`) goes onto
+///   its floor along the end place's normal. It moves the place only, never the velocity. This is the crest's law step by
+///   step: a body stays on a crest of curvature κ while `v²·κ ≤ g·cos θ`.
 ///
 /// `pos` is the occupant's offset from `origin` (its berth's place in the frame) and stays one: the step adds to the
 /// offset, never to the absolute point, so a body far out in a star system keeps every digit of its motion; the absolute
-/// point `origin + pos` is read only against the contact's floor. `accel` is everything but the contact (push, field,
-/// turning terms, drag).
+/// point `origin + pos` is read only against the floor. `accel` is everything but the contact (push, field, turning terms,
+/// drag).
+///
+/// **Example.** A player walks down a 30 % slope at 1.4 m/s: the step runs along the slope's plane and ends on the floor,
+/// so the player stays on the ground. At a ledge's brink the floor falls 10 m, the step ends far over it, and the player
+/// falls.
 #[must_use]
 pub fn step_with_contact(
     origin: DVec3,
     pos: DVec3,
     vel: DVec3,
     accel: DVec3,
-    contact: Option<Contact>,
+    on: Option<OnFloor<'_>>,
     dt_s: f64,
 ) -> (DVec3, DVec3) {
     let mut v = vel + accel * dt_s;
-    if let Some(c) = contact
-        && (origin + pos).length() <= c.floor_m + CONTACT_SLOP_M
+    let start = on.map(|f| f.start);
+    let touching = start.is_some_and(|c| touches_floor(origin + pos, c.floor_m));
+    if let Some(c) = start
+        && touching
     {
         let pressing = (-accel.dot(c.up)).max(0.0);
         v -= c.up * v.dot(c.up).min(0.0);
@@ -197,12 +323,24 @@ pub fn step_with_contact(
         };
     }
     let mut p = pos + v * dt_s;
-    if let Some(c) = contact
-        && (origin + p).length() < c.floor_m
-    {
-        let up = (origin + p).normalize_or_zero();
-        p = up * c.floor_m - origin;
-        v -= up * v.dot(up).min(0.0);
+    let Some(f) = on else {
+        return (p, v);
+    };
+    let at = origin + p;
+    let Some(end) = f.floor.floor_at(at) else {
+        return (p, v);
+    };
+    let gap = at.length() - end.floor_m;
+    let fall = -0.5 * accel.dot(at.normalize_or_zero()) * dt_s * dt_s;
+    let pressed = start.is_some_and(|c| -accel.dot(c.up) > 0.0);
+    let under = gap < 0.0;
+    let follows = touching & pressed & (gap > 0.0) & (gap <= fall);
+    if under | follows {
+        let c = contact_with(f.floor, at, end);
+        p = onto(origin, p, &c);
+        if under {
+            v -= c.up * v.dot(c.up).min(0.0);
+        }
     }
     (p, v)
 }
@@ -247,10 +385,19 @@ pub fn push_toward(target: DVec3, vel: DVec3, other: DVec3, limit_mps2: f64, dt_
     }
 }
 
-/// ★ THE LEGS' PUSH (ruling B145): only while the ground holds the occupant, only ALONG it (the tangent plane of the
-/// contact's up), toward the stick's pace relative to the ground (the frame's own: the ground stands still in it), no harder
-/// than the legs' rating nor than the ground's grip — `μ` times what presses the occupant into it (a foot cannot push more
-/// than its friction holds). The legs' push IS the contact's friction while they stand on it.
+/// ★ THE LEGS' PUSH (ruling B145; the cure of S1.6's downhill defect, part C, the owner's answer to question 1: "Agree"):
+/// only while the ground holds the occupant, only ALONG it (the tangent plane of the contact's normal).
+/// - The legs HOLD THE SLOPE'S PULL FIRST (the other accelerations along the ground, reversed), and their rating
+///   (`legs.push_mps2`) is the CHANGE OF SPEED along the ground toward the stick's pace.
+/// - The whole push stays within the ground's grip, `μ` times what presses the occupant into it (a foot cannot push more
+///   than its friction holds): where the hold and the change pass it, the hold comes first ([`hold_first`]).
+/// - The stick's pace is a speed along the ground: the stick's level direction laid onto the ground's plane, its length
+///   kept.
+///
+/// The legs' push IS the contact's friction while they stand on it.
+///
+/// **Example.** A player on the home planet stands on a 30 % slope and lets go of the stick: the legs hold the slope's
+/// 2.8 m/s² and the player stands. Down the slope at a walk, the player stops in 24 steps, as on the flat.
 #[must_use]
 pub fn legs_push(
     legs: &Actuator,
@@ -260,23 +407,66 @@ pub fn legs_push(
     contact: &Contact,
     dt_s: f64,
 ) -> DVec3 {
-    let along = |v: DVec3| v - contact.up * v.dot(contact.up);
-    let grip = contact.mu * (-other.dot(contact.up)).max(0.0);
-    push_toward(
-        along(target),
-        along(vel),
-        along(other),
-        legs.push_mps2.min(grip),
-        dt_s,
-    )
+    let n = contact.up;
+    let along = |v: DVec3| v - n * v.dot(n);
+    let grip = contact.mu * (-other.dot(n)).max(0.0);
+    let change = (laid_on(target, n) - along(vel)) / dt_s;
+    let length = change.length();
+    let change = if length > legs.push_mps2 {
+        change * (legs.push_mps2 / length)
+    } else {
+        change
+    };
+    hold_first(-along(other), change, grip)
+}
+
+/// A velocity's direction laid onto the plane of the normal `n`, its length kept (nought where it stands along `n`).
+fn laid_on(v: DVec3, n: DVec3) -> DVec3 {
+    let flat = v - n * v.dot(n);
+    let length = flat.length();
+    if length > 0.0 {
+        flat * (v.length() / length)
+    } else {
+        DVec3::ZERO
+    }
+}
+
+/// ★ THE HOLD FIRST, THEN THE STICK (S1.6's suit, decision 2; the legs, part C): the push `hold + s·stick` with the largest
+/// `s ≤ 1` that keeps it within `limit`. Where the hold alone passes the limit, the push is the hold scaled to the limit
+/// (nought where the limit is nought).
+fn hold_first(hold: DVec3, stick: DVec3, limit: f64) -> DVec3 {
+    let whole = hold + stick;
+    if whole.length() <= limit {
+        return whole;
+    }
+    let held = hold.length();
+    if held >= limit {
+        return if held > 0.0 {
+            hold * (limit / held)
+        } else {
+            DVec3::ZERO
+        };
+    }
+    // `|hold + s·stick|² = limit²`: `a·s² + 2b·s + c = 0` with `c < 0`, so one root is positive; it is under one because
+    // the whole want passes the limit. Each form below avoids the cancellation of its own sign of `b`.
+    let a = stick.length_squared();
+    let b = hold.dot(stick);
+    let c = held * held - limit * limit;
+    let root = (b * b - a * c).sqrt();
+    let s = if b <= 0.0 {
+        (root - b) / a
+    } else {
+        -c / (b + root)
+    };
+    hold + stick * s
 }
 
 /// ★ THE SUIT'S PUSH: ITS SOFTWARE HOLDS THE PULL FIRST (the physics track's S1.6, the step 1 plan's §3.24, decision 2;
 /// NOT RULED). [`push_toward`] scales the whole want, the hold included: a suit far from its target spends its rating in
 /// the stick's direction and sinks under its realm's field while it ramps. This suit first holds what else accelerates it
 /// (`hold = −other`) and spends the rest of its rating toward the stick's velocity: the push is `hold + s·stick` with the
-/// largest `s ≤ 1` that keeps it within `limit_mps2`. Where the pull alone passes the rating, the push is the hold scaled
-/// to the rating. With nothing else acting (a vacuum) it is [`push_toward`], bit for bit.
+/// largest `s ≤ 1` that keeps it within `limit_mps2` ([`hold_first`]). Where the pull alone passes the rating, the push is
+/// the hold scaled to the rating. With nothing else acting (a vacuum) it is [`push_toward`], bit for bit.
 ///
 /// **Example.** A player hovers 100 m over the home planet's plain and holds `Shift` and `W`: the stick asks 500 m/s, a
 /// want of 25 000 m/s² in one step. The suit pushes 9.82 m/s² up against the pull and the rest of its 50 m/s² along the
@@ -286,28 +476,7 @@ pub fn suit_push(target: DVec3, vel: DVec3, other: DVec3, limit_mps2: f64, dt_s:
     if other == DVec3::ZERO {
         return push_toward(target, vel, other, limit_mps2, dt_s);
     }
-    let stick = (target - vel) / dt_s;
-    let whole = stick - other;
-    if whole.length() <= limit_mps2 {
-        return whole;
-    }
-    let hold = -other;
-    let held = hold.length();
-    if held >= limit_mps2 {
-        return hold * (limit_mps2 / held);
-    }
-    // `|hold + s·stick|² = limit²`: `a·s² + 2b·s + c = 0` with `c < 0`, so one root is positive; it is under one because
-    // the whole want passes the limit. Each form below avoids the cancellation of its own sign of `b`.
-    let a = stick.length_squared();
-    let b = hold.dot(stick);
-    let c = held * held - limit_mps2 * limit_mps2;
-    let root = (b * b - a * c).sqrt();
-    let s = if b <= 0.0 {
-        (root - b) / a
-    } else {
-        -c / (b + root)
-    };
-    hold + stick * s
+    hold_first(-other, (target - vel) / dt_s, limit_mps2)
 }
 
 // ★★ THE PHYSICS TRACK, STEP 1, SLICE S1.1 — THE RECORD AND THE SPLIT STEP (rulings PH2, PH-Q4;
@@ -701,10 +870,17 @@ mod tests {
     fn the_contact_holds_a_resting_body_and_lets_a_pushed_one_go() {
         let up = DVec3::Z;
         let floor = 6.4e6;
-        let c = Some(Contact {
+        let sphere = SphereFloor {
             floor_m: floor,
-            up,
             mu: BYERLEE_FRICTION_LOW_STRESS,
+        };
+        let c = Some(OnFloor {
+            start: Contact {
+                floor_m: floor,
+                up,
+                mu: BYERLEE_FRICTION_LOW_STRESS,
+            },
+            floor: &sphere,
         });
         let at = up * floor;
         let g = DVec3::new(0.0, 0.0, -9.818);
@@ -756,6 +932,107 @@ mod tests {
         assert_eq!(
             step_with_contact(DVec3::ZERO, high, DVec3::ZERO, g, c, 0.02),
             step_with_contact(DVec3::ZERO, high, DVec3::ZERO, g, None, 0.02)
+        );
+    }
+
+    /// A floor over the pole `+Z` whose radius is `base − grade·x + bend·x²` (metres along the frame's `x`), with no
+    /// grip; it answers nothing past `held_to` along `x`.
+    struct Curved {
+        base: f64,
+        grade: f64,
+        bend: f64,
+        held_to: f64,
+    }
+
+    impl ContactFloor for Curved {
+        fn floor_at(&self, at: DVec3) -> Option<FloorAt> {
+            let r = self.base - self.grade * at.x + self.bend * at.x * at.x;
+            (at.x <= self.held_to).then_some(FloorAt {
+                floor_m: r,
+                ground_m: r,
+                mu: 0.0,
+            })
+        }
+    }
+
+    /// A floor that answers only at one place.
+    struct OnlyAt(DVec3);
+
+    impl ContactFloor for OnlyAt {
+        fn floor_at(&self, at: DVec3) -> Option<FloorAt> {
+            (at == self.0).then_some(FloorAt {
+                floor_m: at.length(),
+                ground_m: at.length(),
+                mu: 0.0,
+            })
+        }
+    }
+
+    /// ★ THE ONE FLOOR (the cure of S1.6's downhill defect, part B; the step 1 plan's §3.25): the floor's own normal by its
+    /// differences, a missing read counted as level, the end read's put-back along the end's normal (the velocity into the
+    /// floor removed under it, untouched by the follow rule), and a floor the end place cannot read.
+    #[test]
+    fn the_floor_reads_its_own_normal_and_the_step_follows_it_or_is_put_back_along_it() {
+        let base = 6.4e6;
+        let at = DVec3::Z * base;
+        let ramp = |bend: f64, held_to: f64| Curved {
+            base,
+            grade: 0.3,
+            bend,
+            held_to,
+        };
+        // The normal leans away from the rise: the floor rises toward −x, so it leans toward +x.
+        let plane = ramp(0.0, f64::INFINITY);
+        let c = contact_at(&plane, at).expect("held");
+        assert!(
+            (c.up - DVec3::new(0.3, 0.0, 1.0).normalize()).length() < 1.0e-6,
+            "{}",
+            c.up
+        );
+        assert_eq!(c.floor_m, base);
+        // A floor with no read beside the place: level, the radial.
+        assert_eq!(contact_at(&OnlyAt(at), at).expect("held").up, DVec3::Z);
+        assert_eq!(contact_at(&OnlyAt(at), DVec3::X), None);
+        // A body slides down a floor that bends over (a crest): the step ends over the floor within a free fall's drop, and
+        // the follow rule puts it back along the end's normal; the velocity is the free step's, bit for bit.
+        let g = DVec3::new(0.0, 0.0, -9.818);
+        let down = DVec3::new(1.0, 0.0, -0.3).normalize() * 2.0;
+        let crest = ramp(-0.5, f64::INFINITY);
+        let unread = ramp(-0.5, 0.01);
+        fn on<'a>(floor: &'a dyn ContactFloor, at: DVec3) -> Option<OnFloor<'a>> {
+            Some(OnFloor {
+                start: contact_at(floor, at).expect("held"),
+                floor,
+            })
+        }
+        let (p, v) = step_with_contact(DVec3::ZERO, at, down, g, on(&crest, at), 0.02);
+        let (p_free, v_free) = step_with_contact(DVec3::ZERO, at, down, g, on(&unread, at), 0.02);
+        let gap = p_free.length() - crest.floor_at(p_free).expect("held").floor_m;
+        assert!((gap > 0.0) & (gap < 0.5 * 9.818 * 0.02 * 0.02), "{gap}");
+        assert_eq!(v, v_free, "the follow rule moves the place only");
+        assert!((p.length() - crest.floor_at(p).expect("held").floor_m).abs() < 1.0e-6);
+        // A floor that bends up (a valley): the step ends under it, goes back onto it along the normal read at the end
+        // place, and loses its velocity into it along that normal.
+        let valley = ramp(2.0, f64::INFINITY);
+        let (p, v) = step_with_contact(DVec3::ZERO, at, down, g, on(&valley, at), 0.02);
+        let (p_free, _) =
+            step_with_contact(DVec3::ZERO, at, down, g, on(&ramp(2.0, 0.01), at), 0.02);
+        let end = contact_at(&valley, p_free).expect("held");
+        assert!(
+            p_free.length() < end.floor_m,
+            "the free step ends under the valley's floor"
+        );
+        assert!((p.length() - valley.floor_at(p).expect("held").floor_m).abs() < 1.0e-6);
+        assert!(v.dot(end.up).abs() < 1.0e-12, "{}", v.dot(end.up));
+        // The legs' target straight along the floor's normal lies on no direction of the ground: no push.
+        let flat = Contact {
+            floor_m: base,
+            up: DVec3::Z,
+            mu: BYERLEE_FRICTION_LOW_STRESS,
+        };
+        assert_eq!(
+            legs_push(&LEGS, DVec3::Z * 1.4, DVec3::ZERO, g, &flat, 0.02),
+            DVec3::ZERO
         );
     }
 

@@ -27,13 +27,13 @@ use super::{Dot, Dots, StubConfig};
 use crate::runtime::{ClockSample, NodeIdentity};
 use crate::stub::authored::AuthoredMotion;
 use crate::stub::drive::{Ambient, FrameTurn, OwnBody, Place, RealmField, RealmLevel};
-use crate::stub::stand::{GroundSource, Standing};
+use crate::stub::stand::{BodyFloor, GroundSource, Standing};
 use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::BTreeMap;
 use vd_core::geometry::Boundary;
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::kinematics;
-use vd_core::law::{self, Actuator, Contact};
+use vd_core::law::{self, Actuator, Contact, ContactFloor};
 use vd_core::occupant::{BodyRecord, HUMAN_BODY};
 
 /// ★ WHAT A WALKER IS AND WHAT IT DOES WITH ITS SUIT: the body record, the suit it wears (or none), whether the suit fires
@@ -117,41 +117,48 @@ pub(crate) fn walker_step(
     let at = motion.metres();
     let vel = motion.vel_mps();
     let radial = at.normalize_or_zero();
-    // THE FLOOR: the realm's ground under the footprint, the eye the body's reach over it.
-    let floor = match realm.ground {
-        Some(ground) if radial != DVec3::ZERO => {
-            let Some(found) = crate::stub::stand::floor_under(
-                ground,
-                at,
-                shape_of(&dot.walker.body),
-                kinematics::frame_from_up(radial),
-            ) else {
+    // THE FLOOR: the realm's ground under the footprint, the eye the body's reach over it — a function of the place (the
+    // cure of S1.6's downhill defect, part B), the legs its friction.
+    let floor = realm
+        .ground
+        .filter(|_| radial != DVec3::ZERO)
+        .map(|ground| BodyFloor {
+            ground,
+            shape: shape_of(&dot.walker.body),
+            facing: None,
+            clearance_m: 0.0,
+            friction: false,
+        });
+    let here = match &floor {
+        Some(f) => {
+            let Some(here) = f.floor_at(at) else {
                 return None; // the realm holds no ground under it yet: it waits
             };
-            Some(found)
+            Some(here)
         }
-        _ => None,
+        None => None,
     };
     let (t1, turn) = (realm.instants.1, realm.ambient.turn.unwrap_or(DVec3::ZERO));
     let other = realm.ambient.pull_at_time(at, t1) + law::turning_terms(turn, at, vel);
-    let on_floor = floor.is_some_and(|(floor_m, _)| at.length() <= floor_m + law::CONTACT_SLOP_M);
+    let on_floor = here.is_some_and(|h| law::touches_floor(at, h.floor_m));
     // THE SUIT FIRES on an up stick, STOPS on its floor (decision 1).
     let asks_up = movement[2] > 0.0;
     let walker = &mut dot.walker;
     walker.fires = walker.suit.is_some() & (asks_up | (walker.fires & !on_floor));
     let axes = kinematics::local_axes_from_movement(movement);
-    let push = match (walker.suit, walker.fires, floor) {
-        (Some(suit), true, _) => {
+    let push = match (walker.suit, walker.fires, &floor, here) {
+        (Some(suit), true, _, _) => {
             let target = suit.target(dot.pose.orient * unit_stick(axes), walker.boost);
             law::suit_push(target, vel, other, suit.push_mps2, realm.dt_s)
         }
-        (_, _, Some((floor_m, up))) if on_floor => {
+        (_, _, Some(f), Some(here)) if on_floor => {
             let flat = kinematics::local_axes_from_movement([movement[0], movement[1], 0.0]);
             let along = kinematics::orient_in_frame(dot.up, dot.yaw, 0.0) * unit_stick(flat);
+            // THE LEGS' GRIP: the floor's own normal (part B) and the grip the ground states under the walker (B144 item 2
+            // as the cure amends it).
             let grip = Contact {
-                floor_m,
-                up,
-                mu: law::BYERLEE_FRICTION_LOW_STRESS,
+                mu: f.ground.grip(radial),
+                ..law::contact_with(f, at, here)
             };
             law::legs_push(
                 &walker.body.legs,
@@ -165,13 +172,10 @@ pub(crate) fn walker_step(
         _ => DVec3::ZERO,
     };
     // THE ONE STEP of the driven children, on the drive's grid; the legs are the friction (decision 3).
+    let reach_m = walker.body.reach_m;
     let place = Place {
-        contact: floor.map(|(floor_m, up)| Contact {
-            floor_m,
-            up,
-            mu: 0.0,
-        }),
-        reach_m: walker.body.reach_m,
+        floor: floor.map(|f| Box::new(f) as Box<dyn law::ContactFloor + '_>),
+        reach_m,
     };
     let next = crate::stub::drive::advance_driven_between(
         &motion,

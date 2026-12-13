@@ -79,8 +79,17 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     G-IDENTICAL pass on the first run; FOUR DECISIONS NOT RULED (§3.24); the tangent-plane drift on a curved floor (the
     1 µm place grid) registered; ★ A DEFECT FOUND AFTER THE RUN: THE WALKER CANNOT WALK DOWNHILL (the floor step holds a
     body on the floor where its step starts, within 1 mm; it glides at 0.54 m/s down 10 % and never stops) — its cure
-    (a contact along the ground's slope) needs its own plan and blocks the window session; HR5's coverage and the
+    (a contact along the ground's slope) needs its own plan and blocks the window session — THE PLAN WRITTEN (§3.25 of the
+    step 1 plan, NOT RULED: the shard's ground is also a staircase of 1 m cells; the floor between the cells, the contact
+    along it, the legs hold the slope first, the hulls share it; three questions owed); HR5's coverage and the
     cluster gates owed.
+    ★ PH20 (2026-12-13, "Agree, but can we do that depends on the type of the ground?" → "Proceed with the cure"): THE
+    LEGS HOLD THE SLOPE'S PULL FIRST, their rating the change of speed along the ground; THE GRIP IS THE GROUND'S FACT
+    (`Ground::grip`, Byerlee's 0.85 on every ground now; amends B144 item 2) — THE GRIP BY THE GROUND'S KIND (mud, snow,
+    ice, the sole) its own slice AFTER THE FIRST WINDOW SESSION; THE CURE BUILT AND RUN (§3.25 item 8): the floor between
+    the cells (`vd_seed::bend::between_cells`, read by the shard's ground), the contact along it (the floor's own normal,
+    the end read, the follow rule), the hulls share it; G-SLOPE 1–7, G-REST-SLOPE, G-IDENTICAL and every older gate pass;
+    HR5's coverage and the cluster gates owed; committed locally ("Please commit"); the window session next (PH14).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

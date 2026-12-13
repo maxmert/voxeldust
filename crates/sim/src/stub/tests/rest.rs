@@ -5,12 +5,14 @@
 use super::*;
 use crate::stub::authored::{AuthoredMotion, MovingChildren};
 use crate::stub::drive::{Ambient, FrameTurn, Place, RealmField, RealmLevel};
-use crate::stub::stand::{Ground, GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground};
+use crate::stub::stand::{
+    BodyFloor, Ground, GroundSource, STAND_CLEARANCE_M, Standing, stand_on_ground,
+};
 use bevy_ecs::schedule::Schedule;
 use bevy_ecs::system::{Res, ResMut};
 use std::sync::{Arc, Mutex};
 use vd_core::ids::EntityId;
-use vd_core::law::CONTACT_SLOP_M;
+use vd_core::law::{BYERLEE_FRICTION_LOW_STRESS, CONTACT_SLOP_M, ContactFloor};
 
 const PLANET: RealmId = RealmId::Planet(9);
 /// Hull 15, with its bound (half extents 6, 3, 20 m) in the realm's own axes.
@@ -108,6 +110,9 @@ impl Ball {
 struct Shared(Arc<Ball>);
 
 impl Ground for Shared {
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         let dropped = self.0.dropped.lock().expect("the ground's lock");
         Some(HOME_LEVEL_M - dropped.get(&Ball::patch(dir)).copied().unwrap_or(0.0))
@@ -158,17 +163,27 @@ impl Rig {
     /// The home planet's realm: the point mass of its `G·M` word, its told turn about z, its level, a ground that is the
     /// level's sphere and the game's tick; each hull berthed with its centre at its place, in the realm's own axes.
     fn home(hulls: &[(RealmId, DVec3)]) -> Rig {
+        let ball = Arc::new(Ball::default());
+        let faced: Vec<_> = hulls
+            .iter()
+            .map(|&(hull, at)| (hull, at, DQuat::IDENTITY))
+            .collect();
+        Rig::home_on(&faced, Box::new(Shared(Arc::clone(&ball))), ball)
+    }
+
+    /// The home planet's realm on `ground`, each hull berthed with its centre at its place and its own facing (the cure of
+    /// S1.6's downhill defect: the hulls on a slope).
+    fn home_on(hulls: &[(RealmId, DVec3, DQuat)], ground: Box<dyn Ground>, ball: Arc<Ball>) -> Rig {
         let mut forest = vec![region(PLANET, None, DVec3::ZERO, 2.0 * HOME_LEVEL_M)];
         forest.extend(
             hulls
                 .iter()
-                .map(|&(hull, at)| region_box(hull, Some(PLANET), at, HULL_HALF)),
+                .map(|&(hull, at, _)| region_box(hull, Some(PLANET), at, HULL_HALF)),
         );
         let facings: BTreeMap<RealmId, DQuat> = hulls
             .iter()
-            .map(|&(hull, _)| (hull, DQuat::IDENTITY))
+            .map(|&(hull, _, facing)| (hull, facing))
             .collect();
-        let ball = Arc::new(Ball::default());
         let mut world = World::new();
         world.insert_resource(StubConfig {
             tick_dt_s: GAME_DT,
@@ -185,7 +200,7 @@ impl Rig {
         world.insert_resource(RealmField(Some(home_field())));
         world.insert_resource(FrameTurn(Some(home_turn())));
         world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
-        world.insert_resource(GroundSource(Some(Box::new(Shared(Arc::clone(&ball))))));
+        world.insert_resource(GroundSource(Some(ground)));
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),
@@ -653,5 +668,204 @@ fn g_scale_timing_the_law_and_the_stand_cost_nothing_for_hulls_at_rest() {
          the law stepped {}",
         (pass - base) / 600.0,
         rig.stepped()
+    );
+}
+
+/// ★ THE CURE OF S1.6's DOWNHILL DEFECT, PART D: THE HULLS ON A SLOPE (the step 1 plan's §3.25 item 5; every tolerance
+/// written before the build). A straight ramp through the equator's `+X`: it falls `grade` metres a metre along the
+/// realm's `+Y`, so the turn's terms push nothing across a slide along it.
+struct Ramp {
+    grade: f64,
+}
+
+impl Ground for Ramp {
+    fn grip(&self, _: DVec3) -> f64 {
+        BYERLEE_FRICTION_LOW_STRESS
+    }
+    fn radius_m(&self, dir: DVec3) -> Option<f64> {
+        Some(HOME_LEVEL_M - self.grade * dir.y * HOME_LEVEL_M)
+    }
+    fn patches(&self, _: DVec3) -> Vec<u64> {
+        vec![0]
+    }
+    fn changed(&self) -> Vec<u64> {
+        Vec::new()
+    }
+    fn keep(&self, _: &[u64]) {}
+}
+
+/// Hull 15 standing up along the equator's radial: its `+Y` the radial `+X`, its length along the ramp's contour.
+fn upright() -> DQuat {
+    vd_core::kinematics::frame_from_up(DVec3::X)
+}
+
+/// Hull 15's floor on `ramp` as the realm reads it for a parked child (`placement::place_of`).
+fn hull_floor(ramp: &Ramp) -> BodyFloor<'_> {
+    BodyFloor {
+        ground: ramp,
+        shape: vd_core::geometry::Boundary::Aabb { half: HULL_HALF },
+        facing: Some(upright()),
+        clearance_m: STAND_CLEARANCE_M,
+        friction: true,
+    }
+}
+
+/// The home planet's realm with hull 15 upright on a ramp of `grade`, its centre `over_m` over its floor at the equator.
+fn on_ramp(grade: f64, over_m: f64) -> Rig {
+    let ramp = Ramp { grade };
+    let floor = hull_floor(&ramp)
+        .floor_at(DVec3::X * HOME_LEVEL_M)
+        .expect("held")
+        .floor_m;
+    Rig::home_on(
+        &[(HULL, DVec3::X * (floor + over_m), upright())],
+        Box::new(Ramp { grade }),
+        Arc::new(Ball::default()),
+    )
+}
+
+/// ★ G-REST-SLOPE (§3.25 item 5, written before the build; the build's reading of the gates). Hull 15 let go 1 cm over a
+/// 50 % ramp rests as on the flat: at the end of its N-th passing step in a row (N = 50), on its floor within the slop.
+/// On a 100 % ramp it never rests in 300 ticks, and it slides at `g·(sin θ − μ·cos θ)` from the field at its place
+/// (1.049 m/s²), within 0.1 %.
+#[test]
+fn g_rest_slope_a_hull_rests_on_a_slope_it_can_hold_and_slides_on_one_it_cannot() {
+    let first = 1_000_u64;
+    for grade in [0.5_f64, 1.0] {
+        let ramp = Ramp { grade };
+        let floor = hull_floor(&ramp);
+        let floor_m = |p: DVec3| floor.floor_at(p).expect("held").floor_m;
+        let mut rig = on_ramp(grade, 0.01);
+        let mut landed = None;
+        for now in first..first + 100 {
+            rig.tick(now);
+            let at = rig.motion(HULL).metres();
+            if at.length() <= floor_m(at) + CONTACT_SLOP_M {
+                landed = Some(now);
+                break;
+            }
+        }
+        let landed = landed.expect("the hull lands");
+        if grade < 1.0 {
+            let rested = rig.rests_after_n_passing_steps(HULL, landed + 1, 500);
+            let at = rig.motion(HULL).metres();
+            let off_floor = at.length() - floor_m(at);
+            let slid = (at - DVec3::X * at.length()).length();
+            println!(
+                "G-REST-SLOPE READING: 50 %: landed at tick {landed}, rested at tick {rested} ({} ticks later), \
+                 {off_floor:+.3e} m off its floor, slid {slid:.4} m across the radial of its berth",
+                rested - landed
+            );
+            assert!(
+                off_floor.abs() <= CONTACT_SLOP_M,
+                "{off_floor} m off its floor"
+            );
+            continue;
+        }
+        let mut speeds = Vec::new();
+        for now in landed + 1..=landed + 300 {
+            rig.tick(now);
+            assert!(!rig.book().rests(HULL), "tick {now}: it never rests");
+            speeds.push((now, rig.motion(HULL)));
+        }
+        let (a, b) = (&speeds[49].1, &speeds[99].1);
+        let rate = (b.vel_mps().length() - a.vel_mps().length()) / (50.0 * GAME_DT);
+        let (mid, vel) = (speeds[74].1.metres(), speeds[74].1.vel_mps());
+        let n = vd_core::law::contact_at(&floor, mid).expect("held").up;
+        let other =
+            home_ambient().pull_at(mid) + vd_core::law::turning_terms(home_turn(), mid, vel);
+        let due =
+            (other - n * other.dot(n)).length() - BYERLEE_FRICTION_LOW_STRESS * (-other.dot(n));
+        println!(
+            "G-REST-SLOPE READING: 100 %: landed at tick {landed}; slides at {rate:.6} m/s², the law {due:.6} m/s² \
+             ({:+.4} %)",
+            (rate / due - 1.0) * 100.0
+        );
+        assert!(
+            (rate / due - 1.0).abs() <= 1.0e-3,
+            "the slide {rate} m/s², the law {due} m/s²"
+        );
+    }
+}
+
+/// ★ G-SLOPE 7, THE LIFT-OFF, THE HULL (§3.25 item 5, written before the build; the build's reading of the gates). Hull 15
+/// on its floor on a 50 % ramp; from tick k its engines push it up along its own `+Y` at its realm's pull plus 0.1 m/s².
+/// Its height over its floor is over nought after its first pushed step and grows at every step for 500 steps (nothing
+/// presses it, so the follow rule never puts it back); it passes the slop at its 7th step (the semi-implicit step lifts it
+/// `a·dt²·k(k+1)/2`: 0.84 mm at step 6, 1.12 mm at step 7).
+#[test]
+fn g_slope_7_a_hull_whose_engines_lift_it_leaves_its_floor_and_is_never_put_back() {
+    let ramp = Ramp { grade: 0.5 };
+    let floor = hull_floor(&ramp);
+    let floor_m = |p: DVec3| floor.floor_at(p).expect("held").floor_m;
+    let mut rig = on_ramp(0.5, 0.0);
+    let k = 1_000_u64;
+    rig.tick(k - 1);
+    let at = rig.motion(HULL).metres();
+    let lift = -(home_ambient().pull_at(at)
+        + vd_core::law::turning_terms(home_turn(), at, DVec3::ZERO))
+    .dot(DVec3::X)
+        + 0.1;
+    let units = (lift * vd_wire::intershard::DRIVE_UNITS_PER_MPS2).round() as i64;
+    let (mut last, mut past_slop) = (0.0_f64, None);
+    for now in k..k + 500 {
+        {
+            let mut driven = rig.world.resource_mut::<MovingChildren>();
+            let book = driven.integrator_mut();
+            let held = book.held_mut(HULL).expect("held");
+            held.drive = ([0, units, 0], [0; 3]);
+            held.drive_at = (vd_core::fence::Fence(1), UniverseTick(now));
+            book.wake(HULL);
+        }
+        rig.tick(now);
+        let at = rig.motion(HULL).metres();
+        let over = at.length() - floor_m(at);
+        assert!(
+            over > last,
+            "tick {now}: {over} m over its floor, {last} m the step before"
+        );
+        if over > CONTACT_SLOP_M && past_slop.is_none() {
+            past_slop = Some(now - k + 1);
+        }
+        last = over;
+    }
+    println!(
+        "G-SLOPE 7 READING: the hull passed the slop at its pushed step {past_slop:?}; {last:.4} m over its floor after \
+         500 steps"
+    );
+    assert_eq!(past_slop, Some(7), "past the slop at its 7th pushed step");
+}
+
+/// ★ THE COST OF SEVEN PUSHED HULLS ON THEIR FLOOR, A READING (the cure of S1.6's downhill defect; the step 1 plan's §3.25
+/// item 5; NOT A GATE; a release build on this Mac): 600 hulls at rest on the test ground, seven of them pushed each tick
+/// (1 m/s² along their own `+Y`, held by their friction); the stand and the law's pass, the median of 1 000 ticks.
+/// `cargo test --release -p vd-sim --lib reading_the_cost_of_seven_pushed_hulls -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+// The reading times its own run: the wall clock is the reading, never the law's input.
+#[allow(clippy::disallowed_methods)]
+fn reading_the_cost_of_seven_pushed_hulls_on_their_floor() {
+    let hulls = many_hulls(600, 5.0);
+    let mut rig = Rig::home(&hulls);
+    let quiet = settle_all(&mut rig, 1_000, 1_000);
+    let mut times = Vec::new();
+    for now in quiet..quiet + 1_000 {
+        for &(hull, _) in hulls.iter().take(7) {
+            admit_push(&mut rig, hull, now);
+        }
+        rig.world.resource_mut::<ClockSample>().universe_tick = UniverseTick(now);
+        let start = std::time::Instant::now();
+        rig.stand.run(&mut rig.world);
+        rig.pass.run(&mut rig.world);
+        times.push(start.elapsed().as_secs_f64() * 1.0e6);
+        assert_eq!(
+            rig.stepped(),
+            7,
+            "tick {now}: the law steps the seven pushed hulls"
+        );
+    }
+    println!(
+        "HULL COST READING: 600 hulls at rest, seven pushed on their floor: the stand and the law {:.3} µs a tick",
+        median_us(times)
     );
 }

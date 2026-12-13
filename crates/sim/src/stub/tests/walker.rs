@@ -73,6 +73,9 @@ impl Round {
 }
 
 impl Ground for Round {
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         let past = dir.dot(self.ahead) * HOME_LEVEL_M > self.edge_m;
         self.held
@@ -215,28 +218,36 @@ fn g_legs_the_legs_walk_and_run_on_the_home_planets_floor_within_their_rating() 
     }
 }
 
-/// ★ THE TANGENT PLANE, A READING (NOT A GATE; added after S1.6's run, 2026-12-12, for the finding in D-PHYS-1). The
-/// sphere bends the walker's place by `s·v·dt/R` a step after `s` metres; while that is under half the record's 1 µm place
-/// grid the place moves on a straight line and its radius rises `s²/2R` over the floor (1 mm at about 113 m). Past the
-/// contact's slop the walker is in the air for a step, and the floor step puts it back. G-LEGS's walk ended at 84 m, before
-/// that; this reading walks past it at the walk and at a quarter stick, and prints the excursion, the steps in the air and
-/// the worst along-ground speed after the pace is reached. It asserts only that the pace is reached.
+/// ★ G-SLOPE 6, THE PLAIN (the cure of S1.6's tangent-plane finding; the step 1 plan's §3.25 item 5, written before the
+/// build). The sphere bends the walker's place by `s·v·dt/R` a step after `s` metres; while that is under half the
+/// record's 1 µm place grid the place moves on a straight line and its radius rises `s²/2R` over the floor (1 mm at about
+/// 113 m). Before the cure the walker passed the contact's slop and was in the air for a step. The follow rule now puts
+/// it back at every step: on `Round`, 10 000 steps at 1.4 m/s (280 m) and 25 000 steps at 0.35 m/s, every step starts
+/// on the floor, and the radius stays within 1 µm of the floor.
 #[test]
-fn reading_the_walker_on_a_curved_floor_past_the_record_grids_bend() {
+fn g_slope_6_the_walker_stays_on_a_curved_plain_past_the_record_grids_bend() {
     let ground = Round::PLAIN;
     let start = DVec3::X * floor_at(&ground, DVec3::X * HOME_LEVEL_M);
     for (stick, steps) in [(1.0_f32, 10_000_u64), (0.25, 25_000)] {
         let mut dot = walker_at(start, login());
         let pace = 1.4 * f64::from(stick);
         let (mut reached, mut worst_off) = (false, 0.0_f64);
-        let (mut high, mut low, mut aloft) = (0.0_f64, 0.0_f64, 0_u64);
+        let (mut high, mut low) = (0.0_f64, 0.0_f64);
         for k in 1..=steps {
+            let before = at_of(&dot);
+            assert!(
+                before.length() <= floor_at(&ground, before) + CONTACT_SLOP_M,
+                "{pace} m/s: step {k} starts on the floor"
+            );
             step(&mut dot, k, [stick, 0.0, 0.0], &home(), Some(&ground));
             let at = at_of(&dot);
             let dr = at.length() - floor_at(&ground, at);
             high = high.max(dr);
             low = low.min(dr);
-            aloft += u64::from(dr > CONTACT_SLOP_M);
+            assert!(
+                dr.abs() <= 1.0e-6,
+                "{pace} m/s: step {k} ends {dr} m off its floor"
+            );
             let target = forward(&dot) * pace;
             let off =
                 (along(&dot) - (target - at.normalize() * target.dot(at.normalize()))).length();
@@ -247,8 +258,8 @@ fn reading_the_walker_on_a_curved_floor_past_the_record_grids_bend() {
         }
         let walked = at_of(&dot).angle_between(start) * HOME_LEVEL_M;
         eprintln!(
-            "TANGENT READING: {pace} m/s over {walked:.1} m: the radius {low:+.3e} to {high:+.3e} m off the floor, \
-             {aloft} steps over the slop; after the pace the speed within {worst_off:.3e} m/s"
+            "G-SLOPE 6 READING: {pace} m/s over {walked:.1} m: the radius {low:+.3e} to {high:+.3e} m off the floor; \
+             after the pace the speed within {worst_off:.3e} m/s"
         );
         assert!(reached, "the legs reach {pace} m/s");
     }
@@ -262,6 +273,9 @@ struct Slope {
 }
 
 impl Ground for Slope {
+    fn grip(&self, _: DVec3) -> f64 {
+        vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
     fn radius_m(&self, dir: DVec3) -> Option<f64> {
         Some(HOME_LEVEL_M - self.grade * dir.dot(self.ahead) * HOME_LEVEL_M)
     }
@@ -539,6 +553,92 @@ fn the_suit_fires_on_an_up_stick_and_at_birth_and_stops_on_the_floor() {
     );
 }
 
+/// ★ ONE WALKER FLOWN ON A SHARD OF `kind` (G-IDENTICAL's flight): the login records on the home planet's field, its told
+/// turn, its level and `ground`, spawned at `start` facing the fixture's forward, flown by `script` for `ticks` ticks
+/// through the realm's own system; the pose and the suit's state at every tick.
+fn fly_walker(
+    kind: NodeKind,
+    ground: &dyn Fn() -> Box<dyn Ground>,
+    start: DVec3,
+    script: &dyn Fn(u64) -> ([f32; 3], u32),
+    ticks: u64,
+) -> Vec<(StampedPose, bool)> {
+    let mut rig = Rig::with_config_and_kind(
+        StubConfig {
+            login_suit: EVA_SUIT,
+            tick_dt_s: GAME_DT,
+            ..config()
+        },
+        kind,
+    );
+    rig.grant_realm();
+    rig.world.insert_resource(RealmField(Some(home_field())));
+    rig.world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
+    rig.world.insert_resource(GroundSource(Some(ground())));
+    let mut spawn = StampedPose::at_rest(config().frame, start, UniverseTick(100));
+    spawn.orient = kinematics::orient_in_frame(start.normalize(), 0.0, 0.0);
+    let _ = rig.attach_request_with(SESSION, GATEWAY, Some(spawn));
+    let _ = rig.confirm_entity_grant(SESSION);
+    let mut flown = Vec::new();
+    for i in 0..ticks {
+        let now = UniverseTick(100 + i);
+        {
+            let mut clock = rig.world.resource_mut::<ClockSample>();
+            clock.universe_tick = now;
+            clock.local_tick = TickId(10 + i);
+        }
+        rig.world.resource_mut::<ToldPlacement>().0 = Some(HeldRow {
+            placement: FramePlacement {
+                angular_velocity: home_turn(),
+                ..FramePlacement::identity()
+            },
+            parent_fence: Fence(1),
+            at: now,
+        });
+        let (stick, bits) = script(i);
+        let _ = rig.tick(vec![input_msg_bits(
+            i + 1,
+            Fence(1),
+            stick,
+            [0.0, 0.0],
+            bits,
+        )]);
+        assert_eq!(
+            rig.world.resource::<FrameTurn>().0,
+            Some(home_turn()),
+            "the realm reads its told turn"
+        );
+        let dot = rig.world.resource::<Dots>().0[&SESSION];
+        flown.push((dot.pose, dot.walker.fires));
+    }
+    flown
+}
+
+/// G-IDENTICAL's check: two flights equal byte for byte at every tick (the place's cell and offset, the velocity, the
+/// facing, the suit's state).
+fn same_bits(system: &[(StampedPose, bool)], planet: &[(StampedPose, bool)]) {
+    assert_eq!(system.len(), planet.len());
+    for (i, (a, b)) in system.iter().zip(planet).enumerate() {
+        assert_eq!(a.0.pos.cell(), b.0.pos.cell(), "tick {i}");
+        assert_eq!(
+            a.0.pos.offset().to_array().map(f64::to_bits),
+            b.0.pos.offset().to_array().map(f64::to_bits),
+            "tick {i}"
+        );
+        assert_eq!(
+            a.0.vel.to_array().map(f64::to_bits),
+            b.0.vel.to_array().map(f64::to_bits),
+            "tick {i}"
+        );
+        assert_eq!(
+            a.0.orient.to_array().map(f64::to_bits),
+            b.0.orient.to_array().map(f64::to_bits),
+            "tick {i}"
+        );
+        assert_eq!(a.1, b.1, "tick {i}");
+    }
+}
+
 /// ★ G-IDENTICAL (HR4; §3.24 gate 4): one walker with the login records on the home planet's field, turn, level and round
 /// ground, flown by one stick script of 3 000 ticks (walk, run, stop, fire, fly, land, walk), on a star system's shard
 /// and on a planet's shard: the walker's pose is equal byte for byte at every tick.
@@ -558,59 +658,10 @@ fn g_identical_a_walker_moves_by_the_same_bits_on_a_star_systems_shard_and_a_pla
             _ => ([0.0, 1.0, 0.0], 0),
         }
     };
-    let fly = |kind: NodeKind| -> Vec<(StampedPose, bool)> {
-        let mut rig = Rig::with_config_and_kind(
-            StubConfig {
-                login_suit: EVA_SUIT,
-                tick_dt_s: GAME_DT,
-                ..config()
-            },
-            kind,
-        );
-        rig.grant_realm();
-        rig.world.insert_resource(RealmField(Some(home_field())));
-        rig.world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
-        rig.world
-            .insert_resource(GroundSource(Some(Box::new(Round::PLAIN))));
-        let mut spawn = StampedPose::at_rest(config().frame, DVec3::X * floor, UniverseTick(100));
-        spawn.orient = kinematics::orient_in_frame(DVec3::X, 0.0, 0.0);
-        let _ = rig.attach_request_with(SESSION, GATEWAY, Some(spawn));
-        let _ = rig.confirm_entity_grant(SESSION);
-        let mut flown = Vec::new();
-        for i in 0..TICKS {
-            let now = UniverseTick(100 + i);
-            {
-                let mut clock = rig.world.resource_mut::<ClockSample>();
-                clock.universe_tick = now;
-                clock.local_tick = TickId(10 + i);
-            }
-            rig.world.resource_mut::<ToldPlacement>().0 = Some(HeldRow {
-                placement: FramePlacement {
-                    angular_velocity: home_turn(),
-                    ..FramePlacement::identity()
-                },
-                parent_fence: Fence(1),
-                at: now,
-            });
-            let (stick, bits) = script(i);
-            let _ = rig.tick(vec![input_msg_bits(
-                i + 1,
-                Fence(1),
-                stick,
-                [0.0, 0.0],
-                bits,
-            )]);
-            assert_eq!(
-                rig.world.resource::<FrameTurn>().0,
-                Some(home_turn()),
-                "the realm reads its told turn"
-            );
-            let dot = rig.world.resource::<Dots>().0[&SESSION];
-            flown.push((dot.pose, dot.walker.fires));
-        }
-        flown
-    };
-    let (system, planet) = (fly(system_kind()), fly(planet_kind()));
+    let ground = || -> Box<dyn Ground> { Box::new(Round::PLAIN) };
+    let start = DVec3::X * floor;
+    let system = fly_walker(system_kind(), &ground, start, &script, TICKS);
+    let planet = fly_walker(planet_kind(), &ground, start, &script, TICKS);
     // The script did what it says: it walked, it fired, it flew, it landed.
     let radius = |p: &StampedPose| p.pos.delta_m(LatticePos::ORIGIN, p.frame.tier()).length();
     assert!(!system[100].1 && system[920].1 && system[1_400].1 && !system[2_999].1);
@@ -620,23 +671,41 @@ fn g_identical_a_walker_moves_by_the_same_bits_on_a_star_systems_shard_and_a_pla
         "it landed and walks"
     );
     assert!(system[599].0.vel.length() > 5.9, "it ran");
-    for (i, (a, b)) in system.iter().zip(&planet).enumerate() {
-        assert_eq!(a.0.pos.cell(), b.0.pos.cell(), "tick {i}");
-        assert_eq!(
-            a.0.pos.offset().to_array().map(f64::to_bits),
-            b.0.pos.offset().to_array().map(f64::to_bits),
-            "tick {i}"
+    same_bits(&system, &planet);
+}
+
+mod slope;
+
+/// ★ THE COST OF A WALKER'S STEP, A READING (the cure of S1.6's downhill defect; the step 1 plan's §3.25 item 5; NOT A
+/// GATE; a release build on this Mac): the median of five runs of 2 000 walker steps at the walk, on the plain and on a
+/// 30 % slope, a step's time each.
+/// `cargo test --release -p vd-sim --lib reading_the_cost_of_a_walker_step -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing reading: run in a release build on the owner's word"]
+// The reading times its own run: the wall clock is the reading, never the law's input.
+#[allow(clippy::disallowed_methods)]
+fn reading_the_cost_of_a_walker_step() {
+    let ahead = kinematics::orient_in_frame(DVec3::X, 0.0, 0.0) * DVec3::NEG_Z;
+    let grounds: [(&str, Box<dyn Ground>); 2] = [
+        ("the plain", Box::new(Round::PLAIN)),
+        ("a 30 % slope", Box::new(Slope { ahead, grade: 0.3 })),
+    ];
+    let ambient = home();
+    for (name, ground) in grounds {
+        let mut runs = Vec::new();
+        for _ in 0..5 {
+            let start = DVec3::X * floor_at(&*ground, DVec3::X * HOME_LEVEL_M);
+            let mut dot = walker_at(start, login());
+            let t0 = std::time::Instant::now();
+            for k in 1..=2_000_u64 {
+                step(&mut dot, k, [1.0, 0.0, 0.0], &ambient, Some(&*ground));
+            }
+            runs.push(t0.elapsed().as_secs_f64() * 1.0e6 / 2_000.0);
+        }
+        runs.sort_by(f64::total_cmp);
+        println!(
+            "WALKER COST READING: {name}: a step {:.3} µs (the median of five runs: {runs:.3?})",
+            runs[2]
         );
-        assert_eq!(
-            a.0.vel.to_array().map(f64::to_bits),
-            b.0.vel.to_array().map(f64::to_bits),
-            "tick {i}"
-        );
-        assert_eq!(
-            a.0.orient.to_array().map(f64::to_bits),
-            b.0.orient.to_array().map(f64::to_bits),
-            "tick {i}"
-        );
-        assert_eq!(a.1, b.1, "tick {i}");
     }
 }
