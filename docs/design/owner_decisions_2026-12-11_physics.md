@@ -841,12 +841,21 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   1. ★ WHEN THE SUIT FIRES. It fires when the stick asks up (`Space`) and when the walker is born or arrives; it stops
      when the walker touches its floor and the stick does not ask up. While it fires it holds the stick's velocity: at a
      still stick it hovers. While it does not fire, the legs push on the floor and nothing pushes in the air.
+     ★ PH26 (2026-12-13): the hold at a still stick RULED ((a)); the fire rule NOT RULED again (`Space` on the floor
+     would jump); the suit's behaviour moves onto the suit's own record. ★ PH27 (2026-12-13): a separate switch (the
+     key `X`, the track's choice) turns on the self-support (its reading of the switched-on behaviour CORRECTED BY PH28).
+     ★ PH28 (2026-12-13): THE SWITCH IS THE ENGAGEMENT — off, the suit does nothing and `Space` jumps; on, the suit holds
+     the walker's level at once and `Space` lifts (no jump); on the floor the legs walk (the track's reading, NOT
+     RULED); only the login suit's switch stays OPEN.
   2. ★ THE SUIT'S SOFTWARE HOLDS THE PULL FIRST, then spends the rest of its rating toward the stick's velocity
      (`law::suit_push`). Without it a suit that speeds up over the home planet sinks at about 9.2 m/s² while it ramps.
-     In a vacuum the rule is the old push, bit for bit.
+     In a vacuum the rule is the old push, bit for bit. ★ RULED BY PH28 (2026-12-13): the hold-first is the suit's own
+     ("keep on the same level"), and it acts while the switch is on.
   3. ★ THE LEGS ARE THE WALKER'S FRICTION. The floor step's own friction would brake the legs a second time (8.3 m/s²
      against their 3 m/s²), so the walker's contact has no friction of its own. The price: a walker that lands at speed
-     slides until its legs stop it (37 m from 15 m/s; registered).
+     slides until its legs stop it (37 m from 15 m/s; registered). ★ RULED BY PH29 (2026-12-13): this holds only while
+     the feet hold. Above the legs' run speed the feet slide, and the floor step's Coulomb friction brakes the walker at
+     the ground's grip (about 8.35 m/s² on the home planet). The 37 m price retires: about 17 m from 15 m/s.
   4. ★ THE WINDOW'S STICK. The window starts at the full stick (the old start, the normal ladder's tier 10, asked 10⁻⁵
      of the rating: 14 µm/s on the legs). `Shift` is the new boost bit: the legs' run and the suit's boost. A pilot at a
      hull's controls lowers the tier before a push (registered).
@@ -862,7 +871,8 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   9. The orphan's re-home in `saga_arms.rs`, a module the law's fence scans, now names `Walker::login` (a birth's
      records). The fence forbids the step's names (`step_walkers`, `walker_step`), not the walker's record.
   10. Decision 3's price at the boost: a walker that touches its floor at 500 m/s stops its suit, and its legs need
-      about 42 km to stop it (37 m from 15 m/s).
+      about 42 km to stop it (37 m from 15 m/s). ★ RETIRED BY PH29 (2026-12-13): the ground's friction brakes the
+      sliding walker, so about 15 km from 500 m/s and about 17 m from 15 m/s on the home planet's plain.
 - FOUND BY THE RUN, REGISTERED in D-PHYS-1: on a curved floor the walker walks the tangent plane. The sphere asks its
   place to bend by less than the record's 1 µm grid at each step, so the place moves on a straight line and rises over
   its floor (0.55 mm over G-LEGS's 84 m). A reading added after the run walks past 113 m: the radius peaks at the
@@ -1028,9 +1038,10 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   1. ★ THE WALKER'S CLAUSE READS THE WALKER RULE'S OWN FLOOR: the eye stands 1.80 ± 0.10 m over the highest ground
      under its footprint. It amends G-FINAL 5's third clause, which was written before the run against the surface
      under the centre (`vdctl`'s surface). The clause's other part stays as written: once the loading screen is gone,
-     the height does not change by more than 0.10 m while the stick is still. NOT RULED (the track's reading, the
-     owner's word owed): "the ground" is the ground the walker rule reads, the shard's curve between the cells (PH20),
-     not the cell's own height that `vdctl`'s surface reads; at the window stand the two are 0.075 m apart.
+     the height does not change by more than 0.10 m while the stick is still. NOT RULED here (the track's reading;
+     ★ RULED BY PH25 the same day, "(a)"): "the ground" is the ground the walker rule reads, the shard's curve between
+     the cells (PH20), not the cell's own height that `vdctl`'s surface reads; at the window stand the two are 0.075 m
+     apart.
   2. ★ THE OWNER'S CONDITION ON EVERY BUILD AND DECISION: fully lawful, generic, and never a sim. PH21's order stays:
      the open items come to the owner one at a time.
 - Example: a walker stands on a valley side. The highest point under its feet, at a corner of its footprint 0.42 m
@@ -1086,4 +1097,303 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   float over ground that does not exist. In a run without the hold, the planet solves its ground, the 16 m tile under
   the walker comes, and the walker moves onto it.
 - Still NOT RULED from PH23 item 1: "the ground" of the walker's clause is the shard's curve between the cells, not the
-  cell's own height that `vdctl`'s surface reads (0.075 m apart at the window stand). It is the next item.
+  cell's own height that `vdctl`'s surface reads (0.075 m apart at the window stand). It is the next item. ★ RULED BY
+  PH25 the same day.
+
+## PH25. THE WALKER'S CLAUSE MEASURES FROM THE GROUND THE WALKER STANDS ON (2026-12-13)
+
+- The question (after PH24; PH23 item 1's open reading): G-FINAL 5's walker clause asks that the eye stands
+  1.80 ± 0.10 m over the highest ground under the walker's footprint. Which ground does the test measure from?
+  - (a) The ground the walker stands on: the shard's curve between the cells (`vd_seed::bend::between_cells`, PH20),
+    the floor that the walker rule reads (`stand::floor_under`). The author recommended it. At the fifth run it reads
+    1.8000 m. Its weak side: the bench (`floor_levels --walker`) copies the walker rule, so its reading is not an
+    independent check of the rule.
+  - (b) One height for each cell, the read of `vdctl`'s surface. It is independent, but nothing stands on it: it is a
+    staircase. At the fifth run it reads 1.706 m. On a steep valley side the cells' steps could put it about 0.29 m
+    off (by the cells' shape, not measured), and the test would fail with no fault in the game.
+- The owner: *"(a)"*
+  1. ★ THE WALKER'S CLAUSE MEASURES FROM THE SHARD'S CURVE BETWEEN THE CELLS: the eye stands 1.80 ± 0.10 m over the
+     highest point of the curve under its footprint, the floor the walker stands on. `vdctl`'s cell height is a reading,
+     never the clause's ground. The tolerance does not change.
+- The track's record, not the owner's word: the clause at the fifth run reads 1.8000 m, PASS (the reading does not
+  change). The clause's other part (no change of more than 0.10 m after the loading screen) stays FAILED: the loader
+  closes at frame 1 (the terrain track's item). The owner asked for no commit of PH25.
+- Told with the question, a fact and not a ruling (DEFERRED D-PHYS-1 (f), NOT MEASURED): the client stands its trees and
+  rocks on `vd_client::chunks::drawn_between_m`, a straight blend of the four nearest cells; the shard stands its walkers
+  and hulls on the curve through 4 × 4 cells. On ground of one slope the two agree; on curved ground they differ by an
+  amount not measured. SL10's "collision on the same shape" owes one function or a measured bound.
+- Example: a walker stands on a valley side. The curve under its uphill foot stands 0.07 m over the curve under its
+  centre. Its eye stands 1.80 m over that point, and the test reads 1.80 m: PASS. The cell's own height under the same
+  foot is one step of the staircase; nobody stands on it, and the test does not read it.
+- Next, by PH21's order: S1.6's decision 1, when the suit pushes (the step 1 plan's §3.24), brought to the owner as one
+  question.
+
+## PH26. DECISION 1: THE SUIT HOLDS STILL AT A RELEASED KEY; ITS BEHAVIOUR BELONGS TO THE SUIT; A JUMP WHERE THE SUIT DOES NOT SUPPORT (2026-12-13)
+
+- The question (S1.6's decision 1, the step 1 plan's §3.24, after PH25): while the suit fires and the player holds no
+  key, what does the suit do?
+  - (a) It holds the walker still: it brakes the walker to a stop and holds it against the pull. This is the build
+    today, and the author recommended it (B145: a key asks a fraction of the rating, so no key asks zero speed).
+  - (b) It pushes nothing: the walker falls over a planet and drifts in open space.
+  - The question named "`Space` fires the suit; a landing stops it" as not in question.
+- The owner: *"I think (a), but the problem is that today we just building the game. Later there can be different suite
+  types, player can be without one, etc. Meaning this behaviour should be attached to the suite object, which we don't
+  even have today. That means that all suit's physics and behaviour that you implemented should be transferrable.
+  Ideally we should have jump, and as soon as the suite self-support functionality is not engaged, player will just
+  jump."*
+  1. ★ (a): a suit whose self-support is engaged holds the walker still when no key is held.
+  2. ★ THE BEHAVIOUR BELONGS TO THE SUIT: the self-support (the hold, when it engages, when it lets go) is a part of the
+     suit object, not of the walker's step and not of a shard. Suits will differ, and a player may wear none.
+  3. ★ WHAT S1.6 BUILT FOR THE SUIT MUST MOVE ONTO THAT OBJECT ("transferrable"). The track's reading, NOT RULED: the
+     suit's facts, its software and its state move from the walker's step onto the suit's own record, so they go wherever
+     the suit goes. The crossing between realms is B144's and S1.9's (already ruled); a suit that changes hands is the
+     characters' track (B146).
+  4. A DIRECTION, not a build order ("Ideally"): A JUMP — where the suit's self-support is not engaged, or no suit is
+     worn, `Space` makes the walker jump.
+- What item 4 reopens: decision 1's fire rule ("`Space` fires the suit") is NOT RULED again, because `Space` on the
+  floor would jump. ★ ANSWERED BY PH27 the same day in option (a)'s words, under a switch: switched on, the suit fires
+  when `Space` is held after the feet leave the ground, and a landing ends it. ★ CORRECTED BY PH28 the same day: the
+  switch IS the engagement. Switched off, `Space` jumps and the suit does nothing. Switched on, the suit holds the
+  walker's level at once and `Space` lifts. Only the login suit's switch stays OPEN.
+- The gap today (the track's reading of the code, 2026-12-13):
+  - The suit is a bare rating (`Walker::suit: Option<Actuator>`). Its software lives in the walker's step
+    (`walker_step`: the fire rule keyed on `suit.is_some()`; the hold `law::suit_push` with decision 2's hold-first).
+    A suit without the hold software cannot be stated.
+  - The suit's state (`Walker::fires`, `Walker::boost`) sits on the walker, and the crossing path sets it
+    (`Dot::adopt_pose` calls `Walker::arrive`).
+  - Every birth and adoption gives the shard's login records (`Walker::login`), so a walker with no suit gains the
+    shard's EVA suit at a crossing. This is already registered (DEFERRED D-PHYS-1, S1.6's item (1), owed S1.9).
+  - With no suit, `Space` does nothing; the legs state no jump.
+- Not built: the owner did not ask for a build. The track's proposal, on the owner's word:
+  1. The suit's own record holds its facts, its software (the hold, the hold-first) and its state, with no kind of suit
+     named (PH1, HR3); G-IDENTICAL proves it bit for bit.
+  2. The jump is a fact of the body (it must work with no suit). The realm's pull sets its height; its figure comes from
+     a published human measure; its gate is written before its run.
+  3. Decision 2 (the hold-first) becomes a fact of the same record, so it is the next question after the switch.
+- The next question (one): what switches the suit's self-support on and off once `Space` jumps. ★ RULED BY PH27 the
+  same day: (b), a separate switch that turns on option (a)'s behaviour; the key `X`, the track's choice.
+- Example: a player wears the EVA suit and stands on the home planet's plain. The player presses `Space`, and the legs
+  jump. A player whose suit's self-support is engaged hangs 30 m over a valley with no key held. A player with no suit
+  presses `Space` and jumps; in the air nothing pushes, and the player falls back to the plain.
+
+## PH27. A SWITCH TURNS ON THE SUIT'S SELF-SUPPORT; THE KEY IS `X`, THE TRACK'S CHOICE (2026-12-13)
+
+- The question (after PH26), as asked: what turns the suit's self-support on and off, now that `Space` jumps?
+  - (a) `Space` itself, by where you are (the author recommended it). On the ground, a tap of `Space` jumps. If you
+    hold `Space` after your feet leave the ground, the self-support turns on and the suit lifts you. If you walk off a
+    ledge, you press `Space` in the air to catch yourself. A landing turns it off. No new key.
+  - (b) A separate key, like a jetpack switch. Switched on, `Space` lifts you, and with no key held the suit holds you
+    still. Switched off, `Space` jumps and in the air you fall. You can switch it off in the air to drop. Its cost, as
+    asked: the window sends keys as held states over a lane that can lose messages, so the on/off state would belong to
+    the window, not to the suit.
+- The owner: *"(b), which turns on (a) behaviour. Which key I don't know. Take the best possible key combination,
+  considering future on foot controls"*.
+  1. ★ (b): A SEPARATE SWITCH turns the suit's self-support on and off.
+  2. ★ THE SWITCH TURNS ON "(a) behaviour". ★ CORRECTED BY PH28 the same day: the track read "(a)" as the switch
+     question's option (a) (`Space` by where you are). Read with PH26 ("as soon as the suite self-support functionality
+     is not engaged, player will just jump") and with PH28, the switch IS the engagement, and "(a)" is PH26's hold.
+  3. ★ THE KEY IS THE TRACK'S CHOICE, with the future on-foot controls considered.
+- The track's reading of items 1 and 2, NOT RULED — ★ CORRECTED BY PH28 (kept for the record; PH28 states the
+  reading that replaces it):
+  - Switched on: on the floor, a tap of `Space` jumps. `Space` held after the feet leave the floor engages the
+    self-support, and the suit lifts the walker. At a released key the engaged suit holds the walker still (PH26 (a)).
+    Off a ledge, `Space` in the air catches the walker. A landing ends the firing, and the legs walk. The switch stays on.
+  - Switched off: `Space` jumps. In the air nothing pushes, as with no suit. A switch turned off in the air drops the
+    walker.
+  - With no suit, the switch does nothing.
+- THE KEY: `X`, the track's choice under item 3. The tests, in this order:
+  1. Free in the window today. `X` FAILS this test: the window's throwaway throttle ladder swap (normal and warp,
+     owner 2026-09-02, `vd_client_render`'s key handler) uses it, and that ladder scales every stick, the walker's too.
+     The taken keys are `W`, `A`, `S`, `D`, `Space`, left `Ctrl`, left `Shift`, `Q`, `E`, `V`, `X`, `L`, `[`, `]` and
+     `Esc`.
+  2. The future on-foot controls do not need it. The track's list, NOT a design: `C` crouch, `F` interact, `R` reload,
+     `G` throw or drop, `T` chat, `Tab` inventory, `1`–`9` the belt. `Z` stays free for a later hold switch (the
+     "inertia dampeners" of the genre, the same idea as PH26's hold).
+  3. The left hand reaches it from `W`, `A`, `S`, `D`.
+  4. The genre's convention. Space Engineers' wiki table of the default keys (an alpha tutorial page of 2013) binds the
+     jetpack switch to `X`, the inertia dampeners to `Z`, and down or crouch to `C`. Other games: NOT checked.
+  - The result: `X` passes tests 2–4 and fails test 1 only, on a throwaway instrument. At the build the throttle swap
+    moves to `\`, beside `[` and `]` (the tier keys), so the three throttle keys stand together. No key means two
+    things by where the player is: the `V` key's own rule refuses a kind test in the window.
+  - Why one key and not a combination: the switch is a quick action (on a cliff's edge, in a fall). A combination with
+    `Ctrl` collides with "down". A double tap of `Space` collides with the jump and with the hold that lifts.
+- THE LANE'S FORM, the track's proposal, NOT RULED, not built:
+  - `X` is a held action bit on the existing mask: a new index beside `BOOST_INDEX`, with the same press and release
+    edges as `Shift`. Every input message carries the whole mask (`take_frame`), and the latest wins.
+  - The suit's software turns the switch over on the bit's rising edge, as the realm's shard reads it. The switch's
+    state is on the suit's own record (PH26 item 2), so it goes where the suit goes (S1.9).
+  - No new wire arm, no new field, and no new data between realms: the bit is the player's input on the connection
+    plane, so SL6 is not touched (unless the second way out below is taken).
+  - Two edges for the build:
+    - The first input after an arrival sets the previous level and turns nothing over (`Dot::adopt_pose` clears the
+      held stick). Without this rule a key held over a crossing turns the switch again.
+    - `ResetInput` clears the whole mask. That is a release, and it turns nothing over.
+  - Its cost: a press shorter than one input message, or a press whose every message is lost, does nothing, and the
+    player presses again. Today a tap inside one frame is lost: the window's key loop sends the release, so a quick tap
+    ends clear, and `take_frame` reads the level only when it sends. A build item: the window keeps a tap's bit set until
+    one input message carries it.
+  - ★ THE TENSION WITH THE LANE'S RULE: an action bit is part of the stick ("a held key, latest wins"), and "no
+    world-changing action rides the lossy lane" (`vd_core::controls`; the plan's decision 4; the tripwire test
+    `action_bits` inert in `stub/tests/movement.rs`). A switch that turns the suit's stored state over is more than a held
+    key. Two ways out, the owner's word owed at the build:
+    - The owner accepts the switch's bit as part of the stick. Its only failure is a missed turn: the player sees the
+      wrong state and presses again. The input's sequence guard (`stub::dot`: an input not newer than the last applied
+      is discarded) keeps a late message from making a false edge. The tripwire test then names the switch's bit beside
+      the boost.
+    - The switch rides the reliable client-to-shard action arm (owed by DEFERRED D-39.1 for the block edit and the fire
+      registration). That is a new wire arm, so it is an SL6 ask.
+  - The form refused: the window keeps the switch's state and sends its level. That puts the suit's state in the window,
+    against PH26 item 2 and against the server-authoritative client.
+- OPEN, NOT RULED (the owner may take it before decision 2; ★ NARROWED BY PH28 to the login suit's switch): THE
+  SWITCH'S STATE AT LOGIN AND AT AN ARRIVAL. PH19 built
+  and gated "the suit fires at birth or arrival". The track's proposal: the login suit starts switched on, and an arrival
+  engages a switched-on suit, as today; a switched-off suit at an arrival does not push.
+  - Example: a player leaves a hull into the star system with the switch off. The player drifts away from the hull and
+    must press `X`, then `Space`.
+- Not built: the owner did not ask for a build. No commit asked. PH26's build proposal gains the switch: the suit's
+  record holds the switch's state; the window binds `X`; the throttle swap moves to `\`.
+- The next question (one): decision 2, the suit's software holds the pull first, as a fact of the same suit record.
+  ★ RULED BY PH28 the same day.
+- Example (★ CORRECTED BY PH28: with the switch on, `Space` lifts at once and the legs do not jump; kept for the
+  record): a player in the EVA suit stands on the home planet's plain with the switch off. The player taps `Space`,
+  jumps, and lands. The player presses `X`, and the switch is on. The player holds `Space`: the legs jump, the feet leave
+  the plain, and the suit lifts the player. The player releases `Space` 30 m up, and the suit holds the player there.
+  The player presses `X` again. The suit lets go, and the player falls to the plain.
+
+## PH28. THE SWITCH IS THE SUIT'S ENGAGEMENT: OFF, THE SUIT DOES NOTHING; ON, IT HOLDS THE LEVEL AT ONCE; THE HOLD-FIRST IS THE SUIT'S (2026-12-13)
+
+- The question (S1.6's decision 2, after PH27): does the suit hold the walker against the pull before it speeds the
+  walker up?
+  - (a) Yes, and the rule is a fact of the suit's own record (the author recommended it). The suit pushes against the
+    pull first and spends the rest of its 50 m/s² on the speed. This is the build today.
+  - (b) No. The suit pushes straight toward the asked speed, and while it speeds up the pull drags the walker down.
+  - The example as asked (a model of one step, not a gate): 100 m over the plain with `Shift` and `W` held, (a) keeps
+    the height up to 500 m/s; (b) reaches the plain after about 5 s; at the cruise, (b) sinks 0.22 m.
+- The owner: *"Let's do the same for the suite. When the switch is off - while in the jump or holding the space, then
+  nothing happens. When switch is on, the suite immediately pull and keep on the same level."*
+  1. ★ SWITCHED OFF, THE SUIT DOES NOTHING: in a jump, or with `Space` held, nothing pushes.
+  2. ★ SWITCHED ON, THE SUIT ACTS AT ONCE AND KEEPS THE WALKER ON THE SAME LEVEL.
+  3. ★ DECISION 2: THE SUIT HOLDS THE PULL FIRST ("keep on the same level"), as the suit's own ("the same for the
+     suite"), and it acts while the switch is on. "The same" may mean option (a) or "under the same switch"; both give
+     one build, so the record does not choose.
+- ★ WHAT PH28 CORRECTS: PH27 item 2's reading (switched on, a tap jumps, `Space` in the air engages the suit, a walker
+  off a ledge falls until `Space`). Three words of the owner agree on one model: PH26 ("as soon as the suite
+  self-support functionality is not engaged, player will just jump"), PH27 ("(b), which turns on (a) behaviour") and
+  PH28. THE SWITCH IS THE ENGAGEMENT.
+- The track's reading of items 1–3, NOT RULED (the build waits for the owner's word on it):
+  - Switched off: `Space` jumps (the body's jump, PH26 item 4). Holding `Space` adds nothing. In the air nothing
+    pushes. A walker who steps off a ledge falls.
+  - Switched on, in the air: the suit holds the walker's level at once. `Space` lifts, `Ctrl` lowers, `W`, `A`, `S` and
+    `D` move the walker by the suit's rating, and `Shift` boosts. At a released key the suit holds the walker still
+    (PH26 (a)). A walker who steps off a ledge does not fall.
+  - Switched on, on the floor: the floor holds the walker, so the legs walk (G-LEGS: 1.4 m/s, not the suit's 15 m/s).
+    `Space` lifts at once; there is no jump. The suit takes over when the floor no longer holds the walker.
+  - "The same level": the hold brakes the walker to a stop and holds it where it stops (today's hold). It does not
+    bring the walker back to its height at the switch. Example: a walker falls at 10 m/s and turns the switch on. The
+    suit pushes its 50 m/s² up against the 9.82 m/s² pull, stops the walker about 1.2 m lower, and holds it there.
+- What PH28 changes in the S1.6 build (registered for the build; no gate changes now):
+  - Decision 1's case 2 ("a walker who steps off a ledge falls") and S1.6's fall of 72 steps off a 10 m step hold with
+    the switch off only.
+  - The fire rule at birth and at an arrival narrows to one fact: THE LOGIN SUIT'S SWITCH. Decision 1's case 4 (an eye
+    born in the air holds its place) needs it on. The track's proposal, NOT RULED: the login suit starts switched on,
+    and the switch's state crosses with the suit (S1.9); until S1.9 an arrival takes the login records, so it is on.
+  - The hold-first is the suit's software on the suit's own record (PH26 item 3). The track's remark, NOT RULED: a
+    cheaper suit may lack it.
+- What stands: PH27's key `X`, its lane's form and that form's tension (the owner's word owed at the build).
+- Not built: the owner did not ask for a build. No commit asked.
+- The next question (one): decision 3, the legs are the walker's friction.
+- Example: a player in the EVA suit stands on the home planet's plain with the switch off. The player presses `Space`,
+  jumps, and lands; holding `Space` adds nothing. The player presses `X`. The player walks to a cliff's edge at
+  1.4 m/s and steps off; the suit holds the player at the edge's level. The player holds `Space` and rises 30 m,
+  releases it, and the suit holds the player there. The player presses `X` again; the suit lets go, and the player
+  falls.
+
+## PH29. THE GROUND'S FRICTION BRAKES A SLIDING WALKER: ONE CONTACT LAW FOR A WALKER AND A HULL (2026-12-13)
+
+- The question (S1.6's decision 3): what stops a player who touches the ground faster than the legs can run?
+  - (a) Only the legs brake, at their 3 m/s². A touch at 15 m/s on the home planet's plain stops in 37.5 m. This is
+    S1.6 as built.
+  - (b) The ground's friction also brakes a sliding player, as it brakes a hull (the author recommended it). While the
+    player moves faster than the run (6 m/s), the feet slide, and the ground brakes the player at its grip:
+    0.85 × 9.82 ≈ 8.35 m/s² on the home planet. Below the run, the legs walk as today. A touch at 15 m/s stops in
+    about 17 m. The question said that one part is the author's own rule, not a published law ("faster than the run
+    speed means the feet slide"), and that its test limit is written before the first run.
+- The owner: *"Agree with your recommendation"*.
+  1. ★ ONE CONTACT LAW FOR A WALKER AND A HULL (B143, PH1). A walker whose feet slide is braked by the floor step's
+     Coulomb friction: `μ` times what presses the walker into the ground, the ground's grip (`Ground::grip`; Byerlee's
+     0.85 on every ground now, PH20). On the home planet that is about 8.35 m/s².
+  2. ★ BELOW THE RUN, THE LEGS WALK AS TODAY. While the feet hold, the legs' push IS the contact's friction
+     (`legs_push`). The floor step adds no friction of its own there, so nothing brakes the legs a second time (PH19
+     item 3's reason stays true for feet that hold).
+- The track's own rule, stated in the question, NOT a published law (the owner agreed to the recommendation that named
+  it):
+  - THE SLIDE RULE: the feet slide while the walker moves faster than the run (6 m/s). Its gate and tolerance are
+    written before the gate's first run (PH-Q14).
+- The track's reading, NOT RULED (the question did not state these; the build waits for the owner's word on them):
+  - The run is the body record's top speed (6 m/s for `HUMAN_BODY`), a fact of the body. The rule never reads the held
+    `Shift`.
+  - The speed is the walker's speed over its floor.
+  - While the feet slide, the legs give no push; the friction alone brakes. At the run speed the legs take over again.
+    (The question's 17 m assumed this. With the legs' push added, the stop is about 14 m.)
+- ★ A BUILD ITEM: the slide threshold sits on the 6 m/s that G-LEGS holds within 1.2 × 10⁻⁷ m/s. One step of friction
+  removes about 0.17 m/s (at G-LEGS's 0.02 s step). So the threshold's comparison and its margin are stated before the run, or G-LEGS's run at
+  the top speed can slide.
+- What changes in the build (S1.6's walker step):
+  - The walker's floor step reads the contact's friction (the ground's grip) while the feet slide. Below the run it
+    keeps the legs' path.
+  - S1.6's registered price retires: 37.5 m from 15 m/s and about 42 km from the boost's 500 m/s become about 17 m and
+    about 15 km on the home planet's plain (a model: 11.3 m at 8.35 m/s², then 6 m at the legs' 3 m/s²).
+  - The code text "the legs ARE the walker's friction" (`walker.rs`) changes at the build. `legs_push`'s own text stays
+    true for feet that hold.
+- What stands: the grip by the ground's kind (PH21: mud, snow, ice, the sole) stays its own slice after the window
+  session. On ice it gives a lower `μ` and a longer slide.
+- NOT BUILT (no word to build). No commit asked. The next question: S1.6's decision 4, the window's stick.
+- Example: a player with the suit's switch on flies low over the home planet's plain at 15 m/s and presses `X`. The suit
+  lets go, and the player drops a metre onto the plain at 15 m/s. The feet slide, and the ground brakes the player at
+  8.35 m/s² for 11.3 m. At 6 m/s the legs take over and stop the player in 6 m more: about 17 m in all, against 37.5 m
+  before PH29.
+
+## PH30. THE TRACK BUILDS BY ITS OWN RECOMMENDATIONS, FOR THE BEST PLAYABILITY (2026-12-13)
+
+- The question asked (S1.6's decision 4, the window's speed keys): (a) keep the ladder (`[`, `]` and the ladder switch) as
+  a temporary test tool until a hull has its own controls (the author recommended it; this amends B145's "the client's
+  throttle ladder … retire[s]" for that time); (b) remove the ladder now, as B145 said.
+- The owner: *"Don't ask me each step build with your recommendations. Keys are not that important at that point. Just
+  think about the best playability"*.
+  1. ★ THE TRACK BUILDS BY ITS OWN RECOMMENDATIONS. It does not ask a question at each step.
+  2. ★ KEYS ARE NOT IMPORTANT NOW. THE BEST PLAYABILITY DECIDES.
+  3. ★ DECISION 4: (a), by the recommendation. The window starts at the full stick; `Shift` is the boost bit; the
+     ladder stays a temporary test tool for a hull's pilot until a hull has its own controls (amends B145 for that
+     time).
+- What stands (PH30 does not change these): PH23's condition on every build and decision (fully lawful, generic, never
+  a sim); the hard rules and the standing laws (SL6 still asks before new data crosses a realm boundary and before a
+  new wire arm); no commit and no push without the owner's word; B74 (no suite, gate or coverage run without the
+  owner's word; targeted tests of the touched crates only); PH-Q14 (each tolerance written before its run).
+- The track's decisions under PH30 are recorded with the build (each one marked "the track's decision under PH30").
+- Example: the track meets the question "is the login suit's switch on or off?". It does not ask the owner. It chooses
+  the answer that plays best and is lawful, builds it, and records the choice and its reason here.
+
+### PH30's first build: the suit's record, its switch, the jump and the slide (2026-12-13; NOT A RULING)
+
+The track built PH26–PH29 under PH30. Each item below is the track's decision under PH30; the owner did not rule it one by
+one. The plan's §3.27 holds the decisions and the gates (written before the run); §3.28 holds the run.
+1. THE SUIT'S RECORD (PH26): `vd_core::occupant::Suit` — its rating, its switch and its software (when it pushes, how
+   it pushes, a press turns the switch over). The walker's step reads only the record.
+2. THE SWITCH AT A LOGIN AND AN ARRIVAL: the suit's first step sets it from its contact — off on a floor, on in the air.
+   Reason: a player born on the ground walks, jumps and falls off a ledge; a player born or arriving in the air is
+   held. This closes PH28's open item (the login suit's switch) by the track's decision. An arrival on the same shard
+   keeps its switch; an arrival that takes the login records (until S1.9) sets it at its first step.
+3. THE SWITCH'S LANE: one action bit, the parity of the switch key's presses (`SUIT_SWITCH_INDEX`, 3). Every datagram
+   carries it, so a lost datagram loses no press. No wire arm and no new data across a realm boundary, so no SL6 ask.
+   PH27 left this form to the owner's word at the build; the track took it under PH30.
+4. THE KEYS: `X` the switch; the ladder's swap moves to `\`.
+5. THE JUMP: the body's take-off speed, 2.906 m/s — a NAMED EARTH CALIBRATION from Yingling et al. 2018's flight-time
+   jump (43.05 cm, 135 adults; a reliability study, not a norm). It comes in one step; the push-off's own time is not
+   modelled (registered).
+6. THE SLIDE (PH29): the feet slide past the legs' top speed plus one step of their push (6.06 m/s at 0.02 s, 6.15 m/s
+   at 0.05 s). ★ CORRECTED with it: PH29's brake "about 8.35 m/s²" is 8.41 m/s² at the walker's place (the press there
+   is 9.894 m/s², not 9.82).
+- The run: every gate passed (G-JUMP, G-SLIDE, G-SWITCH 1–8, G-IDENTICAL, and the older gates in the touched crates).
+  The jump's apex reading is 0.485 m at 0.02 s; the plan's model was CORRECTED after the run. No commit was asked.
+- Example: a player logs in on the home planet's plain with the switch off. The player jumps about half a metre with
+  `Space`, falls off a 10 m step, then presses `X`. Off the next ledge the suit holds the player's level.

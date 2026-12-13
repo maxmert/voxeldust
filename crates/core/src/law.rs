@@ -420,6 +420,32 @@ pub fn legs_push(
     hold_first(-along(other), change, grip)
 }
 
+/// ★ WHETHER THE FEET SLIDE (ruling PH29; the track's slide rule under PH30, NOT a published law; the step 1 plan's
+/// §3.27 item 6): the speed along the floor (the tangent plane of the contact's normal `n`, as [`legs_push`] reads it)
+/// passes the legs' top speed plus one step of their push. The margin keeps the legs' own run from sliding: a step of
+/// their push never carries them past it. While the feet slide the legs push nothing, and the floor step's Coulomb
+/// friction brakes the occupant at the ground's grip.
+///
+/// **Example.** A player touches down on the home planet's plain at 15 m/s along the ground. At the game's step (0.05 s)
+/// the margin is 6 m/s plus 0.15 m/s: the feet slide, and the ground's grip brakes the player at 8.4 m/s² until the speed
+/// falls under 6.15 m/s. Then the legs stop the player at their 3 m/s².
+#[must_use]
+pub fn feet_slide(legs: &Actuator, vel: DVec3, n: DVec3, dt_s: f64) -> bool {
+    (vel - n * vel.dot(n)).length() > legs.top_mps + legs.push_mps2 * dt_s
+}
+
+/// ★ THE JUMP (ruling PH26 item 4; the track's decision under PH30, the step 1 plan's §3.27 item 5): the legs' push along
+/// the occupant's `up` that brings its speed along `up` to the body's take-off speed in one step, given what else
+/// accelerates it (`other`). The legs push and never pull: where the occupant already rises at the take-off speed or
+/// faster, the push is nought. The push-off's own time is not modelled (registered).
+///
+/// **Example.** A player stands on the home planet's plain with the suit's switch off and presses `Space`. In one step
+/// the legs push the player up at 2.906 m/s against the pull, and the player rises about 0.4 m.
+#[must_use]
+pub fn jump_push(take_off_mps: f64, vel: DVec3, other: DVec3, up: DVec3, dt_s: f64) -> DVec3 {
+    up * ((take_off_mps - vel.dot(up)) / dt_s - other.dot(up)).max(0.0)
+}
+
 /// A velocity's direction laid onto the plane of the normal `n`, its length kept (nought where it stands along `n`).
 fn laid_on(v: DVec3, n: DVec3) -> DVec3 {
     let flat = v - n * v.dot(n);
@@ -462,8 +488,9 @@ fn hold_first(hold: DVec3, stick: DVec3, limit: f64) -> DVec3 {
 }
 
 /// ★ THE SUIT'S PUSH: ITS SOFTWARE HOLDS THE PULL FIRST (the physics track's S1.6, the step 1 plan's §3.24, decision 2;
-/// NOT RULED). [`push_toward`] scales the whole want, the hold included: a suit far from its target spends its rating in
-/// the stick's direction and sinks under its realm's field while it ramps. This suit first holds what else accelerates it
+/// RULED BY PH28: the hold-first is the suit's own, and it acts while the suit's switch is on). [`push_toward`] scales
+/// the whole want, the hold included: a suit far from its target spends its rating in the stick's direction and sinks
+/// under its realm's field while it ramps. This suit first holds what else accelerates it
 /// (`hold = −other`) and spends the rest of its rating toward the stick's velocity: the push is `hold + s·stick` with the
 /// largest `s ≤ 1` that keeps it within `limit_mps2` ([`hold_first`]). Where the pull alone passes the rating, the push is
 /// the hold scaled to the rating. With nothing else acting (a vacuum) it is [`push_toward`], bit for bit.
@@ -1128,6 +1155,34 @@ mod tests {
             0.02,
         );
         assert_eq!(lifted, DVec3::ZERO);
+    }
+
+    /// ★ PH29's slide rule: the feet slide only past the legs' top speed plus one step of their push, along the floor.
+    #[test]
+    fn the_feet_slide_only_past_the_legs_top_and_one_step_of_their_push_along_the_floor() {
+        let n = DVec3::Z;
+        // The margin at 0.02 s is 6.06 m/s.
+        assert!(!feet_slide(&LEGS, DVec3::new(6.059, 0.0, 0.0), n, 0.02));
+        assert!(feet_slide(&LEGS, DVec3::new(6.061, 0.0, 0.0), n, 0.02));
+        // At 0.05 s the margin is 6.15 m/s.
+        assert!(!feet_slide(&LEGS, DVec3::new(6.1, 0.0, 0.0), n, 0.05));
+        // The speed along the normal is not a speed over the floor.
+        assert!(!feet_slide(&LEGS, DVec3::new(0.0, 0.0, -50.0), n, 0.02));
+    }
+
+    /// ★ The jump: one step brings the speed along the up to the take-off speed; the legs never pull down.
+    #[test]
+    fn the_jump_reaches_its_take_off_speed_in_one_step_and_never_pulls() {
+        let (up, g, dt) = (DVec3::Z, DVec3::new(0.0, 0.0, -9.894), 0.02);
+        let push = jump_push(2.906, DVec3::new(1.4, 0.0, 0.0), g, up, dt);
+        let after = DVec3::new(1.4, 0.0, 0.0) + (push + g) * dt;
+        assert!((after.dot(up) - 2.906).abs() < 1.0e-12, "{after}");
+        assert_eq!(push.x, 0.0);
+        // Already rising faster than the take-off: nought.
+        assert_eq!(
+            jump_push(2.906, DVec3::new(0.0, 0.0, 10.0), DVec3::ZERO, up, dt),
+            DVec3::ZERO
+        );
     }
 
     #[test]

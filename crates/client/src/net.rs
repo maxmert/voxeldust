@@ -810,14 +810,15 @@ impl ClientState {
 
     /// Apply ONE decoded dev-control [`InputAction`] (the pure seam from `vd-devproto`)
     /// onto the SAME input setters the keyboard drives — agent input is byte-identical
-    /// to real input (HR6). `ResetInput` clears all held input (the one privileged arm).
+    /// to real input (HR6). `ResetInput` clears all held input (the one privileged arm) and keeps the suit's switch bit
+    /// ([`InputState::reset_held`]).
     pub fn apply_input_action(&mut self, action: InputAction) {
         match action {
             InputAction::Move(movement) => self.set_movement(movement),
             InputAction::Look(delta) => self.add_look(delta),
             InputAction::Action { bit, pressed } => self.set_action_bit(bit, pressed),
             InputAction::Close => self.request_close(),
-            InputAction::ResetInput => self.input = InputState::default(),
+            InputAction::ResetInput => self.input.reset_held(),
         }
     }
 

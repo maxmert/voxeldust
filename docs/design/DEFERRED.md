@@ -14211,7 +14211,17 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   step 15, 500 m/s at step 500, stopped 15 steps after the release), the cases (a fall of 72 steps off a 10 m step, a
   hover within 6.3 × 10⁻⁸ m for 60 s, `Space`, `Ctrl`, the wait over ground not held), G-IDENTICAL bit for bit, the fence
   with `step_walkers` and `walker_step`. FOUR DECISIONS NOT RULED (§3.24: when the suit fires, the pull held first, the
-  legs as the friction, the window's full stick); the owner sees them in the window. ⬜ REGISTERED:
+  legs as the friction, the window's full stick); the owner sees them in the window. ★ PH26 (2026-12-13): decision 1's
+  hold at a released key RULED ((a)); its fire rule NOT RULED again (a jump on `Space`); the suit's behaviour owed on the
+  suit's own record (item (g) below). ★ PH27 (2026-12-13): a separate switch (the key `X`, the track's choice) turns on
+  the self-support (its reading of the switched-on behaviour CORRECTED BY PH28). ★ PH28 (2026-12-13): THE SWITCH IS THE
+  ENGAGEMENT — off, the suit does nothing and `Space` jumps; on, the suit holds the walker's level at once and `Space`
+  lifts (on the floor the legs walk: the track's reading); decision 2 RULED (the hold-first is the suit's own, acting
+  while the switch is on); decision 1's case 2 and the 72-step fall hold with the switch off only (owed at the build);
+  the login suit's switch OPEN (item (g)). ★ PH29 (2026-12-13): decision 3 RULED — a walker whose feet slide (over its
+  floor faster than its legs' run, the track's own rule) is braked by the floor step's Coulomb friction at the ground's
+  grip (about 8.35 m/s² on the home planet); below the run the legs walk as today; owed at the build with its gate (the
+  tolerance written first). ⬜ REGISTERED:
   (1) the records do not cross before S1.9: each shard gives its own login records at a birth and at an adoption (a
   walker that wears another suit arrives in the login suit); (2) no drag on a walker before step 2; (3) a walker never
   rests (it is stepped at each tick while it holds a stick; rest by law is the driven children's); (4) a walker that has
@@ -14223,7 +14233,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   removed; (9) the body's reach and half width (1.8 m, 0.3 m) are the moving-eye gate's height and the author's
   footprint, owed the characters' track (B146); (10) uphill costs the walker nothing before step 3 (the contact lifts it,
   the legs push along the floor); (11) a walker that lands at speed slides until its legs stop it (3 m/s²: 37 m from
-  15 m/s, about 42 km from the boost's 500 m/s), because the contact has no friction of its own (decision 3); (12) THE TANGENT PLANE: on a curved floor the
+  15 m/s, about 42 km from the boost's 500 m/s), because the contact has no friction of its own (decision 3; ★ RETIRED
+  BY PH29 at the build: the ground's friction brakes the sliding walker, about 17 m and about 15 km); (12) THE TANGENT PLANE: on a curved floor the
   walker's place cannot follow the sphere while the bend a step is under half the record's 1 µm place grid, so its radius
   rises `s²/2R` (0.55 mm over G-LEGS's 84 m); the reading past it measured the peak at the contact's 1 mm slop and 1 step
   over it at 1.4 m/s over 280 m (2 steps at 0.35 m/s over 175 m), the speed unchanged within 1.6 × 10⁻⁸ m/s; G-LEGS's
@@ -14287,11 +14298,54 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   flight over ground whose fine tiles are not held meets the rows, and where the ground comes and is not here it meets no
   floor; (b) a solve the run holds (`VD_WORLD_SOLVES`), one that ends with nothing, a charter that never comes, or a
   refused tile leaves a waiting body waiting for the whole run (a login walker there never moves, its suit included); (c) the shard's curve between the cells and the client's cell height (`vdctl`'s
-  surface) differ by some centimetres on a slope (0.075 m at the window stand); (d) the loader closes at frame 1, the
+  surface) differ by some centimetres on a slope (0.075 m at the window stand) — ★ PH25 (2026-12-13, "(a)"): the walker's
+  clause measures from the shard's curve, the cell height is a reading only; (d) the loader closes at frame 1, the
   planet's start holds one tick of 47–71 s (61.5 s in the fifth run) after "the advance calculation begins", and the hull's first shard stops
   inside it (the terrain track's items); (e) vd-bins: `the_moons_artifact_as_a_source` and
-  `the_control_is_the_games_own_solve` FAIL in terrain code the track does not change (not run on the base). ⬜ NOT RUN:
+  `the_control_is_the_games_own_solve` FAIL in terrain code the track does not change (not run on the base); (f) found
+  2026-12-13 after PH24, NOT MEASURED: the client stands its trees and rocks on `vd_client::chunks::drawn_between_m` (the
+  four nearest rung-0 cells blended in a straight line), and the shard stands its walkers and hulls on
+  `vd_seed::bend::between_cells` (a Catmull–Rom curve through 4 × 4 cells) — two blends of the same cells; on ground of one
+  slope they agree, on curved ground they differ by an amount not measured; SL10's "collision on the same shape" owes one
+  function or a measured bound; (g) PH26 (2026-12-13), NOT BUILT: the suit's behaviour belongs to the suit object — its
+  facts, its software (the hold, the hold-first, when it engages and lets go) and its state (`Walker::fires`, `boost`)
+  move from `walker_step` and `Walker` onto the suit's own record, with no kind of suit named; THE JUMP (a fact of the
+  body, its height by the realm's pull, a published human figure) where the self-support is not engaged or no suit is
+  worn; ★ PH27 (2026-12-13): A SEPARATE SWITCH turns the self-support on (its switched-on reading ★ CORRECTED BY PH28:
+  the switch IS the engagement — off, nothing pushes and `Space` jumps; on, the suit holds the level at once, `Space`
+  lifts, the legs walk on the floor, and the hold-first acts); THE KEY `X` (the track's
+  choice; the window's throwaway throttle swap leaves `X` for `\`); the lane's form proposed (a held bit on the
+  existing mask, the state on the suit's record, turned over on the rising edge; the first input after an arrival and
+  `ResetInput` turn nothing over; its tension with "no world-changing action rides the lossy lane" — the bit accepted
+  as part of the stick, or the reliable arm D-39.1 (an SL6 ask) — owed the owner's word at the build); OPEN: the
+  login suit's switch (narrowed by PH28; the track proposes on); built on the owner's word. ⬜ NOT RUN:
   HR5's coverage of PH22's and the decision's lines, the cluster gates (B74).
+  ✅ PH30's FIRST BUILD (2026-12-13, the owner's "Don't ask me each step build with your recommendations"; the step 1
+  plan's §3.27, written before the run, and §3.28, the run; each choice the track's decision under PH30, NOT A RULING):
+  ITEM (g) BUILT — the suit's own record (`vd_core::occupant::Suit`: its rating, its switch `engaged`, its software
+  `pushes` and `push`, `turn_over`); THE SWITCH SET BY THE SUIT'S FIRST STEP (off on a floor, on in the air; this closes
+  PH28's open item); THE SWITCH'S LANE one action bit, the parity of the `X` presses (`controls::SUIT_SWITCH_INDEX`, 3;
+  read by `Walker::read_switch`, the first read only notes the bit; no wire arm, no SL6 ask: PH27's lossy-lane form taken
+  under PH30); the ladder's swap on `\`; THE JUMP (`BodyRecord::jump_mps`, 2.906 m/s, a NAMED EARTH CALIBRATION:
+  Yingling et al. 2018's flight-time rise 43.05 cm; `law::jump_push`, in one step); THE SLIDE (PH29: `law::feet_slide`
+  past `top + push·dt`, the floor step's Coulomb friction; ★ PH29's brake CORRECTED to 8.41 m/s² by the run's model);
+  item (11) RETIRED as built (a touch at 15 m/s stops in 16.99 m). G-JUMP, G-SLIDE, G-SWITCH 1–8, G-IDENTICAL and the
+  older gates of vd-core (413) and vd-sim (747, 7 ignored) PASS; the clauses a review added after the run (§3.28: the
+  switch stays unset while a login walker waits for its ground and is set off on its floor; the take-off at 0.05 s)
+  PASS; the crossing fence's test passes (7 of 7). ⬜ REGISTERED by the build: (h) an arrival keeps its
+  switch, but an adoption that takes the login records (item (1)) sets the switch at its first step: a walker that
+  crosses switched off in the air arrives switched on, until S1.9 carries the records; (i) a press of `X` before the
+  suit's first step is dropped (the switch is not set yet); (j) THE ONE-STEP TAKE-OFF: the push-off's own time is not
+  modelled, so the apex grows with the step (0.485 m at 0.02 s and 0.572 m at the game's 0.05 s, both measured), until
+  the characters' track or step 3; (k) a lost input datagram that carries a switch change is not resent,
+  but the client sends its held bits at every net step, so the next datagram carries the same parity and the switch
+  turns over one step late; a press the channel refuses is dropped whole and counted (the lossy lane, PH27's tension,
+  taken under PH30; D-39.1's reliable arm stays the SL6 road); (l) vd-client's
+  `the_sheet_stands_on_the_grounds_own_triangles_and_cuts_only_the_deep_floor` FAILS (the water sheet reads the
+  terrain track's calm river wind, B348–B349) and clippy's `-D warnings` stops in `chunks.rs`, `ecotone.rs`,
+  `waves.rs`, `try_trees.rs` and vd-terrain's `artifact.rs` and `plants` — all the terrain track's code from the
+  remote `perf`, untouched by this build. ⬜ NOT RUN: HR5's coverage of PH30's lines, the cluster gates (B74), a window
+  session to judge the jump, the switch and the slide (on the owner's word).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

@@ -657,12 +657,13 @@ fn g_slope_5_the_walker_falls_off_a_ledge_and_a_wall_stops_it_near_its_foot() {
 /// ★ G-SLOPE 7, THE LIFT-OFF, THE WALKER (§3.25 item 5, written before the build; the build's reading of the gates): a
 /// walker on a 30 % slope of cells whose suit fires at a small up stick (0.01) leaves the floor at its first step and never
 /// touches it again in 500 steps — the suit holds the pull and lifts it, so nothing presses it and the follow rule never
-/// applies. (The hull's half is in the rest tests.)
+/// applies. (The hull's half is in the rest tests.) ★ Since §3.27 the suit pushes only with its switch on: the fixture
+/// sets it on (with the switch off an up stick jumps).
 #[test]
 fn g_slope_7_a_walker_whose_suit_lifts_it_leaves_its_floor_and_is_never_put_back() {
     let ground = Cells::read(start_ahead(), ramp(0.3));
     let start = DVec3::X * floor_at(&ground, DVec3::X * HOME_LEVEL_M);
-    let mut dot = walker_at(start, login());
+    let mut dot = walker_at(start, switched_on());
     let mut first = None;
     for k in 1..=500_u64 {
         step(&mut dot, k, [0.0, 0.0, 0.01], &home(), Some(&ground));
@@ -678,6 +679,101 @@ fn g_slope_7_a_walker_whose_suit_lifts_it_leaves_its_floor_and_is_never_put_back
     eprintln!(
         "G-SLOPE 7 READING: the suit lifted the walker {:.4} m over its floor in its first step",
         first.expect("a step")
+    );
+}
+
+/// ★ G-SWITCH 7, THE HANDOVER (the step 1 plan's §3.27, written before the run): with the switch on, any loss of contact
+/// gives the stick to the suit. 500 steps with a full stick on the walks of G-SLOPE 1–2 (`Slope` and `Cells`, 10 % and
+/// 30 %, down, up and along, at the walk and at the run) and on the round crests of G-SLOPE 4 (ρ 10 m at both paces,
+/// ρ 3 m at the walk): every step starts on the floor and the suit never pushes, at 0.02 s and at 0.05 s. On the sharp
+/// crest (ρ 3 m at the run) a reading: the step at which the suit catches the walker and where it then stands.
+#[test]
+fn g_switch_7_the_switched_on_suit_never_takes_a_walk_from_the_legs_on_a_slope_or_a_round_crest() {
+    let walk = |ground: &dyn Ground, stick: [f32; 3], boost: bool, dt: f64, label: &str| {
+        let start = DVec3::X * floor_at(ground, DVec3::X * HOME_LEVEL_M);
+        let mut dot = walker_at(
+            start,
+            Walker {
+                boost,
+                ..switched_on()
+            },
+        );
+        for k in 1..=500_u64 {
+            let at = at_of(&dot);
+            assert!(
+                at.length() <= floor_at(ground, at) + CONTACT_SLOP_M,
+                "{label}: step {k} starts on the floor ({} m over it)",
+                at.length() - floor_at(ground, at)
+            );
+            step_at(&mut dot, k, stick, &home(), Some(ground), false, dt);
+            assert!(!dot.walker.fires, "{label}: step {k}: the suit pushes");
+        }
+    };
+    let mut runs = 0_u32;
+    for dt in [GAME_DT, 0.05] {
+        for grade in [0.1_f64, 0.3] {
+            for (ground_name, ground) in both_grounds(grade) {
+                for (stick_name, stick) in STICKS {
+                    for boost in [false, true] {
+                        let label =
+                            format!("{dt} s, {ground_name} {grade}, {stick_name}, boost {boost}");
+                        walk(&*ground, stick, boost, dt, &label);
+                        runs += 1;
+                    }
+                }
+            }
+        }
+        for (rho, boost, start_m) in [
+            (10.0_f64, false, 3.0_f64),
+            (10.0, true, 10.0),
+            (3.0, false, 3.0),
+        ] {
+            let ground = Cells::read(start_ahead(), crest(start_m, rho));
+            let label = format!("{dt} s, the crest ρ {rho} m, boost {boost}");
+            walk(&ground, [1.0, 0.0, 0.0], boost, dt, &label);
+            runs += 1;
+        }
+        // The reading: the sharp crest at the run throws the walker by the law, and the suit catches it.
+        let ground = Cells::read(start_ahead(), crest(10.0, 3.0));
+        let start = DVec3::X * floor_at(&ground, DVec3::X * HOME_LEVEL_M);
+        let mut dot = walker_at(
+            start,
+            Walker {
+                boost: true,
+                ..switched_on()
+            },
+        );
+        let mut caught = None;
+        for k in 1..=500_u64 {
+            step_at(
+                &mut dot,
+                k,
+                [1.0, 0.0, 0.0],
+                &home(),
+                Some(&ground),
+                false,
+                dt,
+            );
+            if caught.is_none() && dot.walker.fires {
+                let at = at_of(&dot);
+                caught = Some((
+                    k,
+                    at.length() - start.length(),
+                    at.length() - floor_at(&ground, at),
+                ));
+            }
+        }
+        let at = at_of(&dot);
+        eprintln!(
+            "G-SWITCH 7 READING: {dt} s, the sharp crest at the run: the suit caught the walker at step, radius over the \
+             plain, height over the floor: {caught:?}; at step 500 the radius {:+.3} m from the plain's and {:.3} m over \
+             the floor",
+            at.length() - start.length(),
+            at.length() - floor_at(&ground, at)
+        );
+    }
+    eprintln!(
+        "G-SWITCH 7 READING: {runs} walks, the suit never pushed and every step started on the floor"
     );
 }
 

@@ -377,9 +377,12 @@ struct CameraState {
     throttle_tier: u8,
     /// THROWAWAY: the eased commanded magnitude the wire actually carries (see `THROTTLE_EASE_TAU_S`).
     throttle_now: f32,
-    /// THROWAWAY: which end of the rating the ten tiers cover (owner, 2026-09-02). `X` swaps it.
-    /// See [`input_map::ThrottleMode`].
+    /// THROWAWAY: which end of the rating the ten tiers cover (owner, 2026-09-02). `\` swaps it (a pilot's test tool,
+    /// PH30 item 3; `X` before the step 1 plan's §3.27). See [`input_map::ThrottleMode`].
     throttle_mode: input_map::ThrottleMode,
+    /// ★ THE SUIT'S SWITCH BIT AS THE WINDOW LAST SENT IT (PH27, PH28; the track's decision under PH30, the step 1 plan's
+    /// §3.27 items 3–4): the parity of the `X` presses. The shard turns the suit's switch over when the bit changes.
+    suit_switch: bool,
     /// ★ THE REALM THE PICTURE LAST STOOD IN (owner, 2026-09-02: the facing crosses with the body and
     /// the view follows it). When it changes — a scene swap — the camera takes its yaw and pitch from
     /// the DELIVERED facing instead of keeping a local number that now lives in another realm's frame.
@@ -1925,10 +1928,11 @@ fn run_windowed(handles: RenderHandles) -> AppExit {
             last_movement: MovementKeys::default(),
             throttle_tier: input_map::THROTTLE_TIERS,
             throttle_now: 0.0,
-            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, NOT RULED): the walker's legs and
+            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, RULED BY PH30): the walker's legs and
             // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
-            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`X`) before pushing a hull.
+            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`\`) before pushing a hull.
             throttle_mode: input_map::ThrottleMode::Warp,
+            suit_switch: false,
             last_origin: None,
             // A player starts in the chair; the mode key steps them out. See `CameraMode`.
             mode: CameraMode::FirstPerson,
@@ -2391,11 +2395,28 @@ fn input_system(
         tracing::info!(mode = ?camera.mode, "view switched");
         net.camera_mode.store(camera.mode.code(), Ordering::Relaxed);
     }
-    // THROWAWAY: `X` swaps the throttle between its two ladders — normal for a star system, warp for
-    // the run between stars (owner, 2026-09-02). The tier is kept; only what it means changes.
-    if keys.just_pressed(KeyCode::KeyX) {
+    // THROWAWAY: `\` swaps the throttle between its two ladders — normal for a star system, warp for
+    // the run between stars (owner, 2026-09-02). The tier is kept; only what it means changes. ★ `X` swapped it before
+    // the step 1 plan's §3.27; the ladder is a pilot's test tool until a hull has its own controls (PH30 item 3).
+    if keys.just_pressed(KeyCode::Backslash) {
         camera.throttle_mode = camera.throttle_mode.toggled();
         tracing::info!(mode = ?camera.throttle_mode, tier = camera.throttle_tier, "throttle mode");
+    }
+    // ★ THE SUIT'S SWITCH (PH27, PH28; the track's decision under PH30, the step 1 plan's §3.27 items 3–4): `X` flips the
+    // switch bit, the parity of its presses. Every datagram carries the bit, and the shard turns the suit's switch over
+    // when it changes. A press whose action the channel refuses is dropped whole, so the window's parity and the wire's
+    // stay one.
+    if keys.just_pressed(KeyCode::KeyX) {
+        let next = !camera.suit_switch;
+        match input_map::action(vd_core::controls::SUIT_SWITCH_INDEX, next) {
+            Some(action) if net.input.try_send(action).is_ok() => {
+                camera.suit_switch = next;
+                tracing::info!(parity = next, "the suit's switch pressed");
+            }
+            _ => {
+                net.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
     if keys.just_pressed(KeyCode::KeyL) {
         camera.locked = !camera.locked;
@@ -3611,7 +3632,7 @@ fn draw_pilot_panel(
                 }
             }
             ui.label(format!(
-                "throttle:          {:?} (X swaps)  tier {}/{}  →  {:.2e} of the rated push",
+                "throttle:          {:?} (\\ swaps)  tier {}/{}  →  {:.2e} of the rated push",
                 camera.throttle_mode,
                 camera.throttle_tier,
                 input_map::THROTTLE_TIERS,
@@ -3860,10 +3881,11 @@ fn run_capture(handles: RenderHandles) -> AppExit {
             last_movement: MovementKeys::default(),
             throttle_tier: input_map::THROTTLE_TIERS,
             throttle_now: 0.0,
-            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, NOT RULED): the walker's legs and
+            // ★ THE FULL STICK AT THE START (the physics track's S1.6, decision 4, RULED BY PH30): the walker's legs and
             // suit read the stick as a fraction of their rating (B145), so the window starts at the warp ladder's top
-            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`X`) before pushing a hull.
+            // tier, a stick of one. A pilot lowers the tier (`[`) or swaps the ladder (`\`) before pushing a hull.
             throttle_mode: input_map::ThrottleMode::Warp,
+            suit_switch: false,
             last_origin: None,
             // A player starts in the chair; the mode key steps them out. See `CameraMode`.
             mode: CameraMode::FirstPerson,

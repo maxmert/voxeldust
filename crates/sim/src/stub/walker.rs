@@ -6,12 +6,16 @@
 //! stick) and what it IS (its body and its suit, [`Walker`]); no kind of occupant and no kind of realm is named here.
 //!
 //! - **THE LEGS** push only where the ground holds the walker, only along the ground, toward the stick's pace, no harder
-//!   than their rating nor than the ground's grip (`vd_core::law::legs_push`). The legs ARE the walker's friction, so
-//!   its floor step reads no friction of its own (§3.24, decision 3, NOT RULED).
-//! - **THE SUIT** fires when the stick asks up, and when the walker is born or arrives; it stops when the walker touches
-//!   its floor and the stick does not ask up. While it fires, its software holds the realm's pull first and spends the
-//!   rest of its rating toward the stick's velocity (`vd_core::law::suit_push`); at a still stick it hovers (§3.24,
-//!   decisions 1 and 2, NOT RULED).
+//!   than their rating nor than the ground's grip (`vd_core::law::legs_push`). While the feet hold, the legs ARE the
+//!   walker's friction, so its floor step reads no friction of its own. ★ PAST THE LEGS' RUN THE FEET SLIDE (PH29; the
+//!   slide rule, `vd_core::law::feet_slide`, the track's own under PH30): the legs push nothing, and the floor step's
+//!   Coulomb friction brakes the walker at the ground's grip.
+//! - **THE JUMP** (PH26 item 4; the step 1 plan's §3.27 item 5): where the feet hold and the suit does not push, an up
+//!   stick makes the legs push the walker up to its body's take-off speed in one step (`vd_core::law::jump_push`).
+//! - **THE SUIT** is its own record (`vd_core::occupant::Suit`, PH26), with its switch (PH27, PH28). Its switch on, it
+//!   pushes where the walker stands on no floor or the stick asks up: its software holds the realm's pull first and
+//!   spends the rest of its rating toward the stick's velocity; at a still stick it holds the walker still. Its switch
+//!   off, it does nothing. Its first step sets the switch from the contact (the track's decision under PH30).
 //! - **THE FLOOR** is the realm's own ground under the walker's footprint, its eye the body's reach over it
 //!   (`stub::stand::floor_under`). Where the realm holds ground but not under the walker, the walker WAITS: it is not
 //!   stepped, as a parked hull waits at its berth. The realm keeps the ground under its walkers. ★ A walker born at a
@@ -22,9 +26,10 @@
 //!   that pull is not nought; the look's facing is rebuilt on it (D-TERRAIN-4).
 //!
 //! **Example.** A player stands on the home planet's plain and holds `W`. The planet's shard reads the player's floor,
-//! the field and the told turn, and the legs push 3 m/s² along the ground until the player walks at 1.4 m/s. The player
-//! walks off a 10 m step and falls under the field. In the air the player presses `Space`: the suit fires, holds the
-//! pull and lifts the player.
+//! the field and the told turn, and the legs push 3 m/s² along the ground until the player walks at 1.4 m/s. The suit's
+//! switch is off: the player presses `Space` and jumps, then walks off a 10 m step and falls under the field. The player
+//! presses `X`, and the switch is on: off the next ledge the suit holds the player's level, and `Space` lifts the
+//! player.
 
 use super::{Dot, Dots, StubConfig};
 use crate::runtime::{ClockSample, NodeIdentity};
@@ -36,21 +41,25 @@ use std::collections::BTreeMap;
 use vd_core::geometry::Boundary;
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::kinematics;
-use vd_core::law::{self, Actuator, Contact, ContactFloor};
-use vd_core::occupant::{BodyRecord, HUMAN_BODY};
+use vd_core::law::{self, Contact, ContactFloor};
+use vd_core::occupant::{BodyRecord, HUMAN_BODY, Suit};
 
-/// ★ WHAT A WALKER IS AND WHAT IT DOES WITH ITS SUIT: the body record, the suit it wears (or none), whether the suit fires
-/// now, and whether the stick holds the boost (the legs' run, the suit's boost).
+/// ★ WHAT A WALKER IS AND WHAT IT DOES WITH ITS SUIT: the body record, the suit it wears (or none, PH26), a reading of
+/// whether the suit pushed, and the state of its stick (the boost held, the switch bit read last).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
-    /// The body: the legs and the shape the ground reads under the walker.
+    /// The body: the legs, the jump and the shape the ground reads under the walker.
     pub body: BodyRecord,
-    /// The suit the walker wears; `None` for a walker with no suit, which cannot move off its ground.
-    pub suit: Option<Actuator>,
-    /// Whether the suit fires now.
+    /// The suit the walker wears, with its switch; `None` for a walker with no suit, which cannot move off its ground.
+    pub suit: Option<Suit>,
+    /// A reading: whether the suit pushed in the walker's last step. The step never reads it.
     pub fires: bool,
     /// Whether the stick holds the boost.
     pub boost: bool,
+    /// ★ The suit's switch bit as the stick last stated it (`vd_core::controls::SUIT_SWITCH_INDEX`, the parity of the
+    /// switch key's presses; the step 1 plan's §3.27 item 3); `None` until the first input after a login or an arrival,
+    /// which only notes it. The stick's state, not the suit's record.
+    pub switch_seen: Option<bool>,
     /// ★ WHETHER IT WAITS FOR ITS FINAL GROUND (ruling PH22): `true` only from a login's birth ([`Walker::born`]) until
     /// its first step over a ground that answers final; a realm that holds no ground yet does not end it (G-FINAL 5's
     /// first run: the walker was born before its planet's body started); an arrival never waits.
@@ -58,15 +67,17 @@ pub struct Walker {
 }
 
 impl Walker {
-    /// ★ THE LOGIN RECORDS (B145): the human body and the suit this shard gives a new occupant, the suit firing — a walker
-    /// born in the air holds its place, and a walker born on its floor stops its suit at its first step.
+    /// ★ THE LOGIN RECORDS (B145): the human body and the suit this shard gives a new occupant, its switch not set yet —
+    /// the suit's first step sets it from the contact (the track's decision under PH30): a walker born in the air holds
+    /// its place, and a walker born on its floor walks with the switch off.
     #[must_use]
     pub fn login(config: &StubConfig) -> Walker {
         Walker {
             body: HUMAN_BODY,
-            suit: Some(config.login_suit),
-            fires: true,
+            suit: Some(Suit::worn(config.login_suit)),
+            fires: false,
             boost: false,
+            switch_seen: None,
             waits: false,
         }
     }
@@ -75,7 +86,8 @@ impl Walker {
     /// the walker waits — not stepped, its place held bit for bit — until the ground under its footprint is final.
     ///
     /// **Example.** A player logs in at a stand on the home planet before the planet's shard holds the 16 m tile there:
-    /// the player holds still under the loading screen, and when the tile is held the suit's first step finds its floor.
+    /// the player holds still under the loading screen, and when the tile is held the walker's first step finds its floor
+    /// and the suit's switch is set off.
     #[must_use]
     pub fn born(config: &StubConfig) -> Walker {
         Walker {
@@ -84,12 +96,27 @@ impl Walker {
         }
     }
 
-    /// ★ AN ARRIVAL (decision 1): the suit fires until the walker's first step here finds its floor; the boost held in
-    /// the realm left behind is dropped with the stick. An arrival keeps its speed, so it never waits (PH22).
+    /// ★ AN ARRIVAL ON THIS SHARD: the suit keeps its switch (the same record); the boost held in the realm left behind is
+    /// dropped with the stick, and the switch bit read there is forgotten (the next input only notes it: the track's
+    /// decision under PH30). An arrival keeps its speed, so it never waits (PH22).
     pub(crate) fn arrive(&mut self) {
-        self.fires = true;
         self.boost = false;
+        self.switch_seen = None;
         self.waits = false;
+    }
+
+    /// ★ THE SWITCH BIT FROM THE STICK (the step 1 plan's §3.27 item 3): where the bit differs from the bit read last, the
+    /// suit turns its switch over once; the first read after a login or an arrival only notes the bit.
+    ///
+    /// **Example.** A player on the home planet's plain presses `X`. The window flips the bit; this read finds it changed
+    /// and the suit's switch turns on. The next datagrams carry the same bit and change nothing.
+    pub(crate) fn read_switch(&mut self, bit: bool) {
+        if let (Some(seen), Some(suit)) = (self.switch_seen, self.suit.as_mut())
+            && seen != bit
+        {
+            suit.turn_over();
+        }
+        self.switch_seen = Some(bit);
     }
 }
 
@@ -167,8 +194,8 @@ pub(crate) fn walker_step(
         tracing::info!(entity = ?dot.entity, "a newborn walker moves on its final ground (PH22)");
     }
     // THE FLOOR: the realm's ground under the footprint, the eye the body's reach over it — a function of the place (the
-    // cure of S1.6's downhill defect, part B), the legs its friction.
-    let floor = realm
+    // cure of S1.6's downhill defect, part B), the legs its friction while the feet hold (the slide below sets it).
+    let mut floor = realm
         .ground
         .filter(|_| radial != DVec3::ZERO)
         .map(|ground| BodyFloor {
@@ -190,37 +217,56 @@ pub(crate) fn walker_step(
     let (t1, turn) = (realm.instants.1, realm.ambient.turn.unwrap_or(DVec3::ZERO));
     let other = realm.ambient.pull_at_time(at, t1) + law::turning_terms(turn, at, vel);
     let on_floor = here.is_some_and(|h| law::touches_floor(at, h.floor_m));
-    // THE SUIT FIRES on an up stick, STOPS on its floor (decision 1).
+    // THE SUIT (its own record, PH26–PH28): its switch on, it pushes where the walker stands on no floor or the stick asks
+    // up; its first step sets the switch from the contact (the track's decision under PH30).
     let asks_up = movement[2] > 0.0;
+    let stick = dot.pose.orient * unit_stick(kinematics::local_axes_from_movement(movement));
+    let up = dot.up;
     let walker = &mut dot.walker;
-    walker.fires = walker.suit.is_some() & (asks_up | (walker.fires & !on_floor));
-    let axes = kinematics::local_axes_from_movement(movement);
-    let push = match (walker.suit, walker.fires, &floor, here) {
-        (Some(suit), true, _, _) => {
-            let target = suit.target(dot.pose.orient * unit_stick(axes), walker.boost);
-            law::suit_push(target, vel, other, suit.push_mps2, realm.dt_s)
-        }
-        (_, _, Some(f), Some(here)) if on_floor => {
-            let flat = kinematics::local_axes_from_movement([movement[0], movement[1], 0.0]);
-            let along = kinematics::orient_in_frame(dot.up, dot.yaw, 0.0) * unit_stick(flat);
+    let boost = walker.boost;
+    let suit_push = walker.suit.as_mut().and_then(|suit| {
+        suit.pushes(on_floor, asks_up)
+            .then(|| suit.push(stick, boost, vel, other, realm.dt_s))
+    });
+    walker.fires = suit_push.is_some();
+    let (push, slides) = match (suit_push, &floor, here) {
+        (Some(push), _, _) => (push, false),
+        (None, Some(f), Some(here)) if on_floor => {
             // THE LEGS' GRIP: the floor's own normal (part B) and the grip the ground states under the walker (B144 item 2
             // as the cure amends it).
             let grip = Contact {
                 mu: f.ground.grip(radial),
                 ..law::contact_with(f, at, here)
             };
-            law::legs_push(
-                &walker.body.legs,
-                walker.body.legs.target(along, walker.boost),
-                vel,
-                other,
-                &grip,
-                realm.dt_s,
-            )
+            if law::feet_slide(&walker.body.legs, vel, grip.up, realm.dt_s) {
+                // ★ THE FEET SLIDE (PH29): the legs push nothing; the floor's friction brakes the walker.
+                (DVec3::ZERO, true)
+            } else {
+                let flat = kinematics::local_axes_from_movement([movement[0], movement[1], 0.0]);
+                let along = kinematics::orient_in_frame(up, dot.yaw, 0.0) * unit_stick(flat);
+                let legs = law::legs_push(
+                    &walker.body.legs,
+                    walker.body.legs.target(along, walker.boost),
+                    vel,
+                    other,
+                    &grip,
+                    realm.dt_s,
+                );
+                // ★ THE JUMP (PH26 item 4): an up stick where the suit does not push.
+                let jump = if asks_up {
+                    law::jump_push(walker.body.jump_mps, vel, other, up, realm.dt_s)
+                } else {
+                    DVec3::ZERO
+                };
+                (legs + jump, false)
+            }
         }
-        _ => DVec3::ZERO,
+        _ => (DVec3::ZERO, false),
     };
-    // THE ONE STEP of the driven children, on the drive's grid; the legs are the friction (decision 3).
+    if let Some(f) = floor.as_mut() {
+        f.friction = slides;
+    }
+    // THE ONE STEP of the driven children, on the drive's grid; while the feet hold, the legs are the friction.
     let reach_m = walker.body.reach_m;
     let place = Place {
         floor: floor.map(|f| Box::new(f) as Box<dyn law::ContactFloor + '_>),

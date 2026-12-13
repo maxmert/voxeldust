@@ -456,7 +456,8 @@ fn highest_under(
 /// there. The law reads it at the step's start, at the normal's two neighbours and at the step's end.
 ///
 /// **Example.** Hull 15 on the home planet: its facing is its own, its clearance a metre, and the ground holds it by its
-/// grip. A walker stands up along the radial wherever it is, with no clearance, and its legs are its friction.
+/// grip. A walker stands up along the radial wherever it is, with no clearance; its legs are its friction while its feet
+/// hold, and the ground's grip brakes it while they slide (PH29).
 pub(crate) struct BodyFloor<'a> {
     /// The realm's ground.
     pub ground: &'a dyn Ground,
@@ -466,7 +467,8 @@ pub(crate) struct BodyFloor<'a> {
     pub facing: Option<DQuat>,
     /// The belly's clearance over the ground, metres.
     pub clearance_m: f64,
-    /// Whether the floor holds the body by its grip; a walker's legs are its friction (§3.24 decision 3): nought.
+    /// Whether the floor holds the body by its grip. A hull: always. A walker: only in a step in which its feet slide
+    /// (PH29, the step 1 plan's §3.27); while they hold, its legs' push is the contact's friction and this is nought.
     pub friction: bool,
 }
 

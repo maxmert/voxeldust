@@ -76,7 +76,9 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     THE LAW (the body and login suit records in `vd_core::occupant`; `stub::walker::step_walkers`: the legs push only on
     the floor, the suit fires on `Space` and at birth or arrival and stops at the touch, its software holds the pull
     first; the speed law retired; the window at the full stick, `Shift` the boost bit); G-LEGS, G-SUIT, the cases and
-    G-IDENTICAL pass on the first run; FOUR DECISIONS NOT RULED (§3.24); the tangent-plane drift on a curved floor (the
+    G-IDENTICAL pass on the first run; FOUR DECISIONS NOT RULED (§3.24; decision 1's hold RULED BY PH26, its fire rule
+    reopened, then answered by PH27–PH28: the switch is the engagement — the login suit's switch OPEN; decision 2 RULED
+    BY PH28; decision 3 RULED BY PH29; decision 4 RULED BY PH30); the tangent-plane drift on a curved floor (the
     1 µm place grid) registered; ★ A DEFECT FOUND AFTER THE RUN: THE WALKER CANNOT WALK DOWNHILL (the floor step holds a
     body on the floor where its step starts, within 1 mm; it glides at 0.54 m/s down 10 % and never stops) — its cure
     (a contact along the ground's slope) needs its own plan and blocks the window session — THE PLAN WRITTEN (§3.25 of the
@@ -108,8 +110,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     between the cells over the cell's own height).
     ★ PH23 (2026-12-13, "Agree and proceed. In your builds and decisions make sure we are fully lawful and generic and
     don't building the sim"): THE WALKER'S CLAUSE READS THE WALKER RULE'S OWN FLOOR (the eye 1.80 ± 0.10 m over the
-    highest ground under its footprint; NOT RULED: that ground is the shard's curve, not `vdctl`'s cell height, 0.075 m
-    apart at the stand) — re-read on the fourth run: 1.8000 m over the curve, 1.706 m over the highest cell, PASS; the
+    highest ground under its footprint; ★ RULED BY PH25: that ground is the shard's curve, not `vdctl`'s cell height,
+    0.075 m apart at the stand) — re-read on the fourth run: 1.8000 m over the curve, 1.706 m over the highest cell, PASS; the
     clause's other part (no change after the loading screen) stays FAILED (the loader at frame 1); THE OWNER'S CONDITION
     ON EVERY BUILD AND DECISION: fully lawful, generic, never a sim (PH21's one-by-one order stays).
     THE GROUND THAT COMES (the track's decision under PH23's condition; RULED AS BUILT BY PH24): a body realm holds `GroundComing`
@@ -120,7 +122,59 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     walker by PH23 PASS; the loading-screen clause FAILED again (the loader at frame 1); the stand came first again.
     ★ PH24 (2026-12-13, "(a) and please commit. What is next?"): THE GROUND THAT COMES IS RULED AS BUILT; A HELD SOLVE
     IS GROUND THAT COMES (the run's hold never states "no ground comes"; a login walker and a parked hull there wait for
-    the whole run, the cost accepted); one local commit of PH22–PH24; NEXT the clause's ground (PH23 item 1, NOT RULED).
+    the whole run, the cost accepted); one local commit of PH22–PH24; NEXT the clause's ground (PH23 item 1, RULED BY PH25).
+    ★ PH25 (2026-12-13, "(a)"): THE WALKER'S CLAUSE MEASURES FROM THE GROUND THE WALKER STANDS ON — the shard's curve
+    between the cells (`vd_seed::bend::between_cells`, the floor `stand::floor_under` reads); `vdctl`'s cell height a
+    reading only; the tolerance unchanged; the fifth run 1.8000 m, PASS; the loading-screen part stays FAILED; told with
+    it, NOT MEASURED: the client's trees and rocks stand on a straight four-cell blend (`drawn_between_m`, D-PHYS-1 (f));
+    no commit asked; NEXT S1.6's decision 1, when the suit pushes (§3.24).
+    ★ PH26 (2026-12-13, "I think (a), but … this behaviour should be attached to the suite object … should be
+    transferrable. Ideally we should have jump"): DECISION 1's HOLD RULED — an engaged suit holds the walker still at a
+    released key; THE BEHAVIOUR BELONGS TO THE SUIT (not the walker's step, not a shard; suits differ, a player may wear
+    none); WHAT S1.6 BUILT FOR THE SUIT MOVES ONTO ITS OWN RECORD (facts, software, state; the track's reading of
+    "transferrable", NOT RULED); A JUMP where the self-support is not engaged or no suit is worn (a direction, not a build
+    order); the fire rule NOT RULED again; NOT BUILT (no word to build); no commit asked; NEXT what switches the
+    self-support on and off (★ RULED BY PH27), then decision 2 (the hold-first, a fact of the same record).
+    ★ PH27 (2026-12-13, "(b), which turns on (a) behaviour … Take the best possible key combination, considering future
+    on foot controls"): A SEPARATE SWITCH TURNS ON THE SUIT'S SELF-SUPPORT (the track's reading of the switched-on
+    behaviour — `Space` by where the walker is — ★ CORRECTED BY PH28); THE KEY `X` (the track's choice: Space Engineers' jetpack switch, free of the
+    on-foot set; today the throwaway throttle swap, which moves to `\` at the build; `Z` kept for a hold switch); the
+    lane's form proposed, NOT RULED (a held bit on the existing mask, the suit's software turns its own state over on the
+    rising edge; against "no world-changing action rides the lossy lane" — the bit accepted as part of the stick, or the
+    reliable arm D-39.1, an SL6 ask — the owner's word at the build); OPEN: the switch's state at login and at an arrival (PH19 fires the suit there);
+    NOT BUILT; no commit asked; NEXT decision 2 (★ RULED BY PH28).
+    ★ PH28 (2026-12-13, "Let's do the same for the suite. When the switch is off … nothing happens. When switch is on, the
+    suite immediately pull and keep on the same level"): THE SWITCH IS THE SUIT'S ENGAGEMENT (PH26, PH27 and PH28 read
+    together; CORRECTS PH27's reading) — OFF, THE SUIT DOES NOTHING (`Space` jumps, holding it adds nothing, off a ledge
+    the walker falls); ON, THE SUIT HOLDS THE WALKER'S LEVEL AT ONCE (`Space` lifts, no jump; a released key holds still;
+    off a ledge the walker does not fall; on the floor the legs walk — the track's reading, NOT RULED; the hold stops the
+    walker where it stops, it does not return it); DECISION 2 RULED — THE HOLD-FIRST IS THE SUIT'S OWN, acting while the
+    switch is on; registered for the build: decision 1's case 2 and S1.6's 72-step fall hold with the switch off only;
+    OPEN: the login suit's switch (the track proposes on; case 4 needs it); NOT BUILT; no commit asked; NEXT decision 3
+    (★ RULED BY PH29).
+    ★ PH29 (2026-12-13, "Agree with your recommendation"): DECISION 3 RULED — ONE CONTACT LAW FOR A WALKER AND A HULL: a
+    walker whose feet slide is braked by the floor step's Coulomb friction at the ground's grip (`Ground::grip`, about
+    8.35 m/s² on the home planet); below the legs' run the legs walk as today (their push IS the contact's friction while
+    the feet hold: no double brake); THE SLIDE RULE the track's own, NOT a published law (the feet slide above the run,
+    6 m/s), its tolerance written before its run (it sits on G-LEGS's 6 m/s: the margin stated first); the track's reading,
+    NOT RULED: the run is the body's fact, never the held `Shift`, and the legs give no push while they slide; a touch at
+    15 m/s on the plain stops in about 17 m (37.5 m before); NOT BUILT; no commit asked; NEXT decision 4 (the window's
+    stick; ★ RULED BY PH30).
+    ★★ PH30 (2026-12-13, "Don't ask me each step build with your recommendations. Keys are not that important at that
+    point. Just think about the best playability"): THE TRACK BUILDS BY ITS OWN RECOMMENDATIONS, no question at each
+    step; THE BEST PLAYABILITY DECIDES (keys not important now); DECISION 4 (a) — the full stick at start, `Shift` the
+    boost bit, the ladder a temporary test tool for a hull's pilot until a hull has its own controls (amends B145 for that
+    time); STANDS: PH23's condition, the hard rules and standing laws (SL6 still asks), no commit or push without the
+    owner's word, B74's targeted tests only, PH-Q14; each choice recorded as "the track's decision under PH30".
+    ★ PH30's FIRST BUILD (2026-12-13; the step 1 plan's §3.27–§3.28; NOT A RULING; no commit asked): THE SUIT'S OWN
+    RECORD (`vd_core::occupant::Suit`: rating, switch, software); THE SWITCH SET BY THE SUIT'S FIRST STEP — off on a
+    floor, on in the air (closes PH28's open item by the track's decision); THE SWITCH'S LANE one action bit, the parity
+    of the `X` presses (`SUIT_SWITCH_INDEX`; no wire arm, no SL6 ask; PH27's form taken under PH30); the ladder's swap on
+    `\`; THE JUMP the body's take-off speed 2.906 m/s (a named Earth calibration, Yingling et al. 2018's flight-time
+    43.05 cm), in one step; THE SLIDE past `top + push·dt` (PH29's brake CORRECTED to 8.41 m/s²); G-JUMP, G-SLIDE,
+    G-SWITCH 1–8, G-IDENTICAL and the older gates of vd-core and vd-sim PASS; vd-client's one failing test (the water
+    sheet's glint, the terrain track's shelter law) and the clippy lints in untouched files are the terrain track's;
+    owed: HR5's coverage, the cluster gates, the owner's window session.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

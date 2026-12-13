@@ -430,14 +430,20 @@ fn action_bits_are_inert_two_datagrams_differing_only_in_action_bits_integrate_i
     // STICK'S OWN is INERT in the current integrator, so two inputs identical EXCEPT for those bits
     // MUST integrate to the identical authoritative pose today. ★ The stick's own bits (the pilot's
     // pitch keys and, since the physics track's S1.6, the boost: `vd_core::controls`) are part of the
-    // stick: a held key, latest wins, nothing in the world changes by them. This flips RED the day the
+    // stick: a held key, latest wins, nothing in the world changes by them. ★ The suit's switch bit
+    // (the step 1 plan's §3.27 item 3) is excepted too: it is the parity of the switch key's presses, a
+    // level that every datagram carries, so a lost datagram cannot lose a press. This flips RED the day the
     // reliable client→shard discrete-action arm makes the sim consume another bit (its named
     // consumers: P6 block-edit-forward + P11 PvP fire-registration, DEFERRED D-39.1) — a hard guard
     // that world-mutating actions (esp. PvP fire-reg) can NEVER be silently gated onto the lossy
     // UNRELIABLE input datagram that `action_bits` rides.
-    use vd_core::controls::{BOOST_INDEX, PILOT_PITCH_DOWN_INDEX, PILOT_PITCH_UP_INDEX, mask_of};
-    let stick_bits =
-        mask_of(BOOST_INDEX) | mask_of(PILOT_PITCH_UP_INDEX) | mask_of(PILOT_PITCH_DOWN_INDEX);
+    use vd_core::controls::{
+        BOOST_INDEX, PILOT_PITCH_DOWN_INDEX, PILOT_PITCH_UP_INDEX, SUIT_SWITCH_INDEX, mask_of,
+    };
+    let stick_bits = mask_of(BOOST_INDEX)
+        | mask_of(PILOT_PITCH_UP_INDEX)
+        | mask_of(PILOT_PITCH_DOWN_INDEX)
+        | mask_of(SUIT_SWITCH_INDEX);
     let mut inert = Rig::new();
     inert.grant_realm();
     let _ = inert.attach();
@@ -488,6 +494,90 @@ fn the_boost_bit_is_held_on_the_walker_until_a_newer_input() {
     assert!(rig.world.resource::<Dots>().0[&SESSION].walker.boost);
     let _ = rig.tick(vec![input_msg(2, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
     assert!(!rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+}
+
+/// ★ G-SWITCH 8, THE SWITCH'S LANE (the step 1 plan's §3.27 item 3, written before the run): the first datagram notes the
+/// switch bit and turns nothing; a changed bit turns the suit's switch over once; the same bit again changes nothing; two
+/// presses inside lost datagrams change nothing; the seq gate refuses an older datagram; an arrival forgets the bit, and
+/// the next datagram only notes it.
+#[test]
+fn g_switch_8_the_switch_bit_turns_the_suit_over_once_per_change_and_its_first_read_only_notes_it()
+{
+    use vd_core::controls::{SUIT_SWITCH_INDEX, mask_of};
+    use vd_core::occupant::{EVA_SUIT, Suit};
+    let on = mask_of(SUIT_SWITCH_INDEX);
+    let mut rig = Rig::new();
+    rig.grant_realm();
+    let _ = rig.attach();
+    rig.world
+        .resource_mut::<Dots>()
+        .0
+        .get_mut(&SESSION)
+        .expect("the dot")
+        .walker
+        .suit = Some(Suit {
+        engaged: Some(false),
+        ..Suit::worn(EVA_SUIT)
+    });
+    let engaged = |rig: &Rig| {
+        rig.world.resource::<Dots>().0[&SESSION]
+            .walker
+            .suit
+            .and_then(|s| s.engaged)
+    };
+    let send = |rig: &mut Rig, seq: u64, bits: u32| {
+        let _ = rig.tick(vec![input_msg_bits(
+            seq,
+            Fence(1),
+            [0.0; 3],
+            [0.0, 0.0],
+            bits,
+        )]);
+    };
+    // The first read notes the bit.
+    send(&mut rig, 1, on);
+    assert_eq!(
+        engaged(&rig),
+        Some(false),
+        "the first read only notes the bit"
+    );
+    send(&mut rig, 2, on);
+    assert_eq!(engaged(&rig), Some(false), "the same bit changes nothing");
+    // A press: the bit changes, the switch turns on once.
+    send(&mut rig, 3, 0);
+    assert_eq!(
+        engaged(&rig),
+        Some(true),
+        "a changed bit turns the switch over"
+    );
+    send(&mut rig, 4, 0);
+    assert_eq!(engaged(&rig), Some(true), "and only once");
+    // Two presses inside the lost datagrams 5 and 6: datagram 7 carries the same parity.
+    send(&mut rig, 7, 0);
+    assert_eq!(engaged(&rig), Some(true), "two presses change nothing");
+    // An older datagram is refused by the seq gate.
+    send(&mut rig, 6, on);
+    assert_eq!(engaged(&rig), Some(true), "an older datagram turns nothing");
+    // An arrival forgets the bit: the next datagram only notes it.
+    {
+        let mut dots = rig.world.resource_mut::<Dots>();
+        let dot = dots.0.get_mut(&SESSION).expect("the dot");
+        let pose = dot.pose;
+        dot.adopt_pose(pose);
+        assert_eq!(dot.walker.switch_seen, None);
+    }
+    send(&mut rig, 8, on);
+    assert_eq!(
+        engaged(&rig),
+        Some(true),
+        "after an arrival the first read only notes the bit"
+    );
+    send(&mut rig, 9, 0);
+    assert_eq!(
+        engaged(&rig),
+        Some(false),
+        "then a changed bit turns the switch over"
+    );
 }
 
 #[test]

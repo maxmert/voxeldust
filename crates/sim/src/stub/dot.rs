@@ -42,8 +42,9 @@ pub struct Dot {
     /// follows (the drive reads [`Dot::last_stick`] every tick). `None` until a first input arrives, and
     /// again at an arrival ([`Dot::adopt_pose`]: a new realm hears the next input before it steps anybody).
     pub walk_stick: Option<[f32; 3]>,
-    /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145): its body, its suit,
-    /// whether the suit fires, whether the stick holds the boost. The realm reads it; S1.9 carries it across.
+    /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145, PH26–PH30): its body,
+    /// its suit with its switch, whether the suit pushed, the stick's boost and switch bit. The realm reads it; S1.9
+    /// carries its records across.
     pub walker: crate::stub::walker::Walker,
     pub entity: EntityId,
     pub account: AccountId,
@@ -313,6 +314,11 @@ pub(crate) fn apply_input(
     // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
     dot.walker.boost =
         input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
+    // ★ THE SUIT'S SWITCH (PH27, PH28; the step 1 plan's §3.27 item 3): the parity of the switch key's presses; a changed
+    // bit turns the suit's switch over once, latest wins, and the seq gate above refuses an older datagram.
+    dot.walker.read_switch(
+        input.action_bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX) != 0,
+    );
     log.record_applied(session, input.seq);
 }
 
@@ -378,7 +384,7 @@ impl Dot {
         self.prev_offset = pose.pos;
         // A stick held before the arrival is a statement about the realm left behind.
         self.walk_stick = None;
-        // The suit fires until the walker's first step here finds its floor (S1.6, decision 1).
+        // The suit keeps its switch; the boost and the switch bit read in the realm left behind are dropped (§3.27).
         self.walker.arrive();
     }
 }
@@ -479,9 +485,10 @@ mod stick_tests {
             walk_stick: None,
             walker: crate::stub::walker::Walker {
                 body: vd_core::occupant::HUMAN_BODY,
-                suit: Some(vd_core::occupant::EVA_SUIT),
-                fires: true,
+                suit: Some(vd_core::occupant::Suit::worn(vd_core::occupant::EVA_SUIT)),
+                fires: false,
                 boost: false,
+                switch_seen: None,
                 waits: false,
             },
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),

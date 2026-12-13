@@ -39,6 +39,21 @@ impl InputState {
         }
     }
 
+    /// ★ CLEAR THE HELD INPUT (the stick, the look, every held bit) AND KEEP THE SUIT'S SWITCH BIT (the step 1 plan's
+    /// §3.27 item 3): the bit is the parity of the switch key's presses, not a held key, and a cleared bit would turn the
+    /// suit's switch over on the shard.
+    ///
+    /// Example: a dev tool resets the input of a player who flies on the home planet with the switch on. The stick goes
+    /// still and the suit holds the player; the switch stays on.
+    pub fn reset_held(&mut self) {
+        let switch =
+            self.action_bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX);
+        *self = InputState {
+            action_bits: switch,
+            ..InputState::default()
+        };
+    }
+
     #[must_use]
     pub fn movement(&self) -> [f32; 3] {
         self.movement
@@ -84,6 +99,29 @@ mod tests {
         let (movement, look, _) = input.take_frame();
         assert_eq!(movement, [1.0, 0.0, 0.0]);
         assert_eq!(look, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_reset_clears_the_held_input_and_keeps_the_suits_switch_bit() {
+        let switch = vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX);
+        let mut input = InputState::default();
+        input.set_movement([1.0, 0.0, 1.0]);
+        input.add_look([0.1, 0.2]);
+        input.set_action_bit(0b101, true);
+        input.set_action_bit(switch, true);
+        input.reset_held();
+        assert_eq!(
+            input,
+            InputState {
+                action_bits: switch,
+                ..InputState::default()
+            }
+        );
+        // With the switch bit clear, a reset is the default state.
+        input.set_action_bit(switch, false);
+        input.set_action_bit(0b1, true);
+        input.reset_held();
+        assert_eq!(input, InputState::default());
     }
 
     #[test]
