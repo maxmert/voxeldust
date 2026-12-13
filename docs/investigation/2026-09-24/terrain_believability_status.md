@@ -6596,4 +6596,9 @@ B395 THE PLANTS DESIGN FINISHED, ITEM BY ITEM (2026-12-13; the mountain forms st
   in the record (`PLANTS_VERSION` 3, piece `0xF1`; 476 KB on a rocky tile). The clasts come from it by the generator's
   `cell_clasts` on both hosts; the client keeps today's law only where no field has come.
 - **The fence's breach** in `trees_within_of_head` (`hypot`, `max`) cured.
-- **NEXT:** desc28/desc29, the rocks' pairs at the landing against desc26.
+- **The landing's freezes (B396).** Every film with the rocks read by intensity froze 3–7 s on the GPU at the touchdown. With the rocks
+  off: 84–350 ms frames under 300 m. Cured by law with the look kept: every level of the pack's rock meshes by the clast's pixels (the
+  third under 8 px, never drawn before), and no rocks batch casting into a cascade whose texel is wider than its largest clast.
+  desc37 landed right, its frames under 300 m 123–489 ms (were 1.2–2.0 s), the stand's pairs against desc26 alike.
+- **The shrubs' facts cured** (`facts::shrub` charting the law's unit direction: 0 differ on the shrub tiles).
+- **NEXT:** the near ground's remaining frame cost at a landing (trees, grass), the touchdown's last 1.8 s frame.

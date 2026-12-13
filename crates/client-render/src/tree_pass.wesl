@@ -403,6 +403,9 @@ const ROCK_PX_PER_D_OVER_D: f32 = 869.1;
 const ROCK_LAST_PX: f32 = 3.0;
 const ROCK_BAND_FROM: f32 = 0.4;
 const ROCK_LEVEL_PX: f32 = 24.0;
+// ★ The coarsest level under `ROCK_LEVEL2_PX` pixels (B396: the pack's third level, a tenth of the first's triangles, never drawn
+// before — the landing's GPU cost; a NAMED INTERIM as the first switch).
+const ROCK_LEVEL2_PX: f32 = 8.0;
 
 @if(ROCKS)
 fn rock_drawn(d: f32, stretch: vec4<f32>, size: f32) -> bool {
@@ -413,11 +416,23 @@ fn rock_drawn(d: f32, stretch: vec4<f32>, size: f32) -> bool {
     if rank >= keep {
         return false;
     }
-    if level >= 2.0 {
+    // (The level's code: 0 near, 1 between the switches, 2 past the second, 3 a mesh of one level, 4 a second level of two.)
+    if level >= 2.5 && level < 3.5 {
         return true;
     }
-    let switch_d = ROCK_PX_PER_D_OVER_D * size / ROCK_LEVEL_PX * (1.0 + 0.2 * (fract(stretch.y) - 0.5));
-    return (level < 0.5) == (d < switch_d);
+    let jitter = 1.0 + 0.2 * (fract(stretch.y) - 0.5);
+    let s01 = ROCK_PX_PER_D_OVER_D * size / ROCK_LEVEL_PX * jitter;
+    let s12 = ROCK_PX_PER_D_OVER_D * size / ROCK_LEVEL2_PX * jitter;
+    if level < 0.5 {
+        return d < s01;
+    }
+    if level < 1.5 {
+        return d >= s01 && d < s12;
+    }
+    if level < 2.5 {
+        return d >= s12;
+    }
+    return d >= s01;
 }
 
 @if(GRASS)

@@ -1349,6 +1349,7 @@ pub(crate) fn place_grass(
                     season: season_now,
                     gust: gust.map_or([bevy::math::Vec4::ZERO; 4], |g| g.words(tile.anchor)),
                     reach_m: 0.0,
+                    size_max_m: 0.0,
                     own,
                     fade: crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks),
                 })

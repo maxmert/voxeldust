@@ -537,6 +537,63 @@ shard's threads (`par::map_in_turn`, sibling fields: the same bytes on any numbe
   sum and a written comparison.
 - **Owed**: the rock field on the record's threads (one thread today); the water tests (`in_river`, `dry_at`) into the shared code
   for physics; the client's old law retired once every tile comes with a field.
+- **desc28** (the first film at version 3) ran whole, but the session remade only 3 of the 12 wanted records (96 s and 168 s each
+  against 26 s on the bench). The records starve beside the window's client as the first visit's solves did, so the stand drew the
+  old law's rocks.
+- **The landing's records made ahead** (`plants_field_check --near x,y,z,r --record --write`, the cluster down). Every stored tile
+  within 8.5 km of the landing whose two rings are stored got its record from the shard's own code, stored under the shard's own key
+  (the 16 m input word mixed with `PLANTS_VERSION`): 25 records, 12–27 s each on ten cores.
+- **The port against the old law** (`--rocks-old`, the same tile): cells over 5 % cover 135 544 old against 134 975 new on NegY
+  (1075, 120); 143 684 against 143 138 on NegY (1081, 127) — within 0.4 %. The high share (~half the cells) is the law's own: the
+  talus spreads from the bare cells.
+- **The shrubs' facts cured.** The check named 2 401–56 324 shrubs differing on the shrub tiles, by their heights in the 11th–13th
+  digit. `facts::shrub` charted the candidate's direction unnormalised, where the law's pass charts `forest::unit_dir`'s. Now the
+  same: 0 differ on NegY (1075, 122) and (1077, 121), 45 610 and 125 231 plants. The records do not change (they hold no facts).
+- **desc29** (the landing's records stored): every rock from the shard's field (the old law's talus share 0.0), but 45 594 clasts
+  against the old law's 59 696 at the same stand, and two boulders by the trunk missing in the pairs. The cause: the reader read the
+  cover between the cells' centres as the cover. Now it reads it as the intensity `Λ = −ln(1 − c)`, as the old law did:
+  **desc30: 64 946 clasts, 36 246 drawn (the old law 59 696 and 37 715).**
+- **desc30 and desc31 landed under the ground** (−33.6 m, −87.5 m; desc26, desc28 and desc29 at +2.5 m, their eyes within 0.2 m of
+  each other).
+  - **The pilot log:** at 160 m up the eye came in at 81 m/s (desc29 37 m/s). The readings then froze for ~5 s, and the next one had
+    the pilot 3 m from its target with the drawn ground 88 m above it.
+  - **The client log:** one frame 6.8 s late at 14:44:29 with 1 908 pieces pending, the terrain's own work 0.1 s of it — the eye kept
+    flying through the stall into the hillside.
+  - The film's pilot is fragile against such a stall. Its cause at the touchdown (the machine swapping at the landing's memory peak,
+    or a main-thread build) is a defect of its own; desc32 runs the previous client to see whether the landing depends on the client.
+- **The landing depends on the client: 5 of 5 under the ground with the reading by intensity (desc30, desc31, desc33 with gentler
+  braking, desc34 with the rocks' regrouping budgeted, desc35), 2 of 2 right with the previous one (desc29, desc32).**
+  - Every bad run froze 3–7 s at the touchdown (1 500–1 900 pieces pending).
+  - The rocks drawn at the stand are alike in both (21–31 k against 27 k).
+  - The shared reader is cheap: `rocks_speed`, 0.12 µs a cell, 0.89 µs with the clasts, on the rock workers.
+- **The profile of the touchdown** (desc35, a symbol build `client-v22-rb15s`, `sample` 20 s from 199 m):
+  - The main thread is parked in the pipelined rendering's scope (4 111 of 7 674 samples), waiting on the render thread.
+  - The render thread is parked on its systems (6 359).
+  - Those systems — the film's own readbacks (`receive_image_from_buffer`, `motion_capture::receive_motion`) — wait in wgpu's
+    `device_poll` → Metal's `Device::wait`. **The frame is GPU-bound at the touchdown.**
+  - The good run (desc32) also drew 1.2–2.0 s frames from 285 m down; the intensity's denser rock at the cliffs pushes them to 3–7 s.
+- **The registered defect: the near ground's GPU frame at a landing is seconds long under the film's capture.** Its passes are not yet
+  read (a GPU-side reading owed). The rocks' reading by intensity is the law's (the old law's counts); the rocks' regrouping budget
+  stays (bounded work a frame).
+- **B396: the GPU cost found.** desc36, the newest client with the rocks off (`VD_ROCKS=off`), landed right (+2.5 m) with no stall
+  at the touchdown: its frames under 300 m 84–350 ms, against 1.2–2.0 s in desc32 and 3–7 s in the bad runs. **The rocks' drawing
+  is the landing's GPU cost.**
+  - Each rock runs its whole mesh's vertices in the vertex stage (its keep and level tested there) in the view and in every cascade
+    whose slice its batch's shadow reaches.
+  - The meshes hold up to ~6 000 triangles at their first level, and the third level (a tenth of them) was never drawn: a clast
+    stood at its second level from 24 px down to its 3 px.
+- **The two cuts by law (the look kept):**
+  - **Every level by the clast's pixels:** the first to 24 px, the second to 8 px (`ROCK_LEVEL2_PX`, a NAMED INTERIM as the first
+    switch), the third under it. In the shader the level's code is 0 near, 1 between, 2 far, 3 one level, 4 a second of two; a test
+    holds the constants equal.
+  - **A rocks batch casts into no cascade whose texel is wider than its largest clast** (`TreeBatch::size_max_m`; the texel off the
+    cascade's own orthographic width over its picture's): a shadow under one texel shows in none of the map's.
+- **desc37 judged them.** It landed right (+2.6 m). Its frames under 300 m ran 123–489 ms, one 1.8 s frame at 1 271 pending (before:
+  1.2–2.0 s, and 3–7 s stalls with the intensity's denser rock; the rocks off 84–350 ms). The stand's pairs against desc26 (the old
+  law) are alike, the boulders by the trunk back. 62 406 clasts, 42 571 instances drawn (a clast between two switches stands in both
+  levels' batches).
+- **Owed:** the near ground's remaining frames (123–489 ms under the film's capture; the trees' and the grass's share read the same
+  way); the 1.8 s frame at the touchdown.
 
 ## 10. Questions — all ruled
 

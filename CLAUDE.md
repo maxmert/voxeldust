@@ -1505,6 +1505,8 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     ★ B395 (2026-12-13, "2. im not sure it's needed for now. It looks good now. Start with 1 please"): THE MOUNTAIN FORMS STAY A
     SWITCH (B214's try, not in the game's ground for now); THE PLANTS DESIGN FINISHED NOW (step 5's lead, step 6's one source, the
     disk cache, the record's speed).
+    ★ B396 (2026-12-13, "Find the GPU cost (Recommended)"): THE NEAR GROUND'S GPU COST AT A LANDING FOUND FIRST (5 of 5 films froze
+    3–7 s at the touchdown on the GPU; the good runs 1–2 s frames under 300 m) — which passes, then cut by law, the look kept.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

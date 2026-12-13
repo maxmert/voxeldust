@@ -6996,3 +6996,12 @@ next speed), (2) the mountain forms in the game's ground (B214's try, today a sh
 Step 4, (5) the base freeze. **Ruling** (the owner: **"2. im not sure it's needed for now. It looks good now. Start with 1 please"**):
 THE MOUNTAIN FORMS STAY A SWITCH (not in the game's ground for now; the ground as it is looks good); ITEM 1 NOW — the plants design
 finished.
+
+## B396 — THE NEAR GROUND'S GPU COST AT A LANDING FOUND FIRST (2026-12-13)
+
+**Context**: the rocks by the shard's field and one shared code built (B389), their count read by intensity matching the old law
+(~65 k clasts against ~60 k); every film with it (5 of 5) froze 3–7 s at the touchdown and the film's eye flew into the hill. The
+profile (a symbol build, `sample`) shows the frame waiting on the GPU (the capture's readbacks in Metal's `Device::wait`); the
+earlier good runs already drew 1–2 s frames under 300 m. **Ruling** (the owner: **"Find the GPU cost (Recommended)"**): MEASURE WHICH
+DRAWING PASSES TAKE THE SECONDS AT A LANDING (trees, rocks, grass, ground) AND CUT THEM BY LAW WITHOUT LOSING THE LOOK — the freeze
+is the game's, not the films'.

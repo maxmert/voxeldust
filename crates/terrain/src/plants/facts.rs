@@ -85,10 +85,10 @@ fn stands(
     })
 }
 
-/// A candidate's direction's face and its rung-0 cell coordinates (`n0` rung-0 cells to a face's edge).
+/// A candidate's direction's face and its rung-0 cell coordinates (`n0` rung-0 cells to a face's edge): the unit direction the
+/// law's own shrub pass reads (`forest::unit_dir`, B395 — the unnormalised one rounded the shrubs' heights 10⁻¹¹ m apart).
 fn point(d: [vd_recipe::Gi; 3], n0: f64) -> (Face, f64, f64) {
-    let scale = (1u64 << vd_recipe::bend::DIR_BITS) as f64;
-    let v = d.map(|x| x.raw() as f64 / scale);
+    let v = forest::unit_dir(d).map(Gf::to_f64);
     let face = vd_seed::bend::face_of(v);
     let (t, s) = vd_seed::bend::face_coords(face, v);
     let at = |c: f64| (vd_seed::bend::unbend(c) + 1.0) / 2.0 * n0;

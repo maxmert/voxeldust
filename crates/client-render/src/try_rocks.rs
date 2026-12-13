@@ -75,8 +75,12 @@ const PX_PER_D_OVER_D: f64 = 869.1;
 const LAST_PX: f64 = 3.0;
 const BAND_FROM: f64 = 0.4;
 const LEVEL_PX: f64 = 24.0;
+/// ★ The coarsest level under these pixels (B396; the shader's `ROCK_LEVEL2_PX`, a test holds them equal).
+const LEVEL2_PX: f64 = 8.0;
 /// How far a tile's rank cut looks ahead, and how far the eye moves before its batches are cut again, metres.
 const RANK_MARGIN_M: f64 = 32.0;
+/// ★ The rocks tiles regrouped a frame at most, the nearest first (B395: the touchdown's freezes).
+const REGROUP_TILES_A_FRAME: usize = 24;
 const BATCH_MARGIN_M: f64 = 6.0;
 /// ★ The share of a clast's height under the ground (a NAMED INTERIM: no law for a resting clast's embedding was read).
 const EMBED_SHARE: f64 = 0.25;
@@ -833,11 +837,26 @@ pub(crate) fn place_rocks(
         }
     }
     let variants = &state.variants;
-    for tile in state.tiles.values_mut() {
-        if tile
-            .grouped
-            .is_some_and(|g| g.distance(eye) < BATCH_MARGIN_M / 2.0)
-        {
+    // ★ THE REGROUPING'S BUDGET (B395, MEASURED: desc30, desc31 and desc33 froze 3.4–7.1 s at the touchdown with every rocks tile
+    // regrouped each frame — the eye moving ~3 m a frame — and their batches despawned and spawned again): at most
+    // [`REGROUP_TILES_A_FRAME`] tiles a frame, the nearest first; the rest keep their batches (cut with a margin) a few frames more.
+    let mut due: Vec<(f64, TileId)> = state
+        .tiles
+        .iter()
+        .filter(|(_, t)| {
+            t.grouped
+                .is_none_or(|g| g.distance(eye) >= BATCH_MARGIN_M / 2.0)
+        })
+        .map(|(id, t)| ((t.anchor - eye).length(), *id))
+        .collect();
+    due.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let due: std::collections::BTreeSet<TileId> = due
+        .into_iter()
+        .take(REGROUP_TILES_A_FRAME)
+        .map(|(_, id)| id)
+        .collect();
+    for (id, tile) in state.tiles.iter_mut() {
+        if !due.contains(id) {
             continue;
         }
         tile.grouped = Some(eye);
@@ -855,17 +874,28 @@ pub(crate) fn place_rocks(
                 continue;
             }
             let v = usize::from(c.variant);
-            let levels = variants[v].parts.len().min(2);
+            // ★ ALL THE PACK'S LEVELS BY THE CLAST'S PIXELS (B396: the third level, a tenth of the first's triangles, was never
+            // drawn — the landing's GPU cost): the first to `LEVEL_PX`, the second to `LEVEL2_PX`, the third under it.
+            let levels = variants[v].parts.len().min(3);
             let foot = (c.pos - tile.anchor).as_vec3();
             let turn = c.turn.as_quat();
-            let switch_d = PX_PER_D_OVER_D * size / LEVEL_PX;
-            let near = d - BATCH_MARGIN_M < 1.1 * switch_d;
-            let far = d + BATCH_MARGIN_M > 0.9 * switch_d;
+            let s01 = PX_PER_D_OVER_D * size / LEVEL_PX;
+            let s12 = PX_PER_D_OVER_D * size / LEVEL2_PX;
+            let (lo, hi) = (d - BATCH_MARGIN_M, d + BATCH_MARGIN_M);
             for lod in 0..levels {
-                if levels == 2 && ((lod == 0 && !near) || (lod == 1 && !far)) {
+                // (Each level's band with the jitter's and the margin's room; its code for the shader's test.)
+                let (wanted, code) = match (levels, lod) {
+                    (1, _) => (true, 3.0),
+                    (2, 0) => (lo < 1.1 * s01, 0.0),
+                    (2, _) => (hi > 0.9 * s01, 4.0),
+                    (_, 0) => (lo < 1.1 * s01, 0.0),
+                    (_, 1) => (hi > 0.9 * s01 && lo < 1.1 * s12, 1.0),
+                    _ => (hi > 0.9 * s12, 2.0),
+                };
+                if !wanted {
                     continue;
                 }
-                let word = c.keep.min(0.9999) + 2.0 * if levels == 1 { 2.0 } else { lod as f32 };
+                let word = c.keep.min(0.9999) + 2.0 * code;
                 for i in 0..variants[v].parts[lod].as_ref().map_or(0, Vec::len) {
                     groups
                         .entry((v, lod, i))
@@ -927,6 +957,7 @@ pub(crate) fn place_rocks(
                 hi = hi.max(f + Vec3::splat(reach));
             }
             let o = centre + facing * tile.anchor;
+            let size_max_m = instances.iter().map(|t| t.sway[2]).fold(0.0f32, f32::max);
             let e = commands
                 .spawn(crate::tree_pass::TreeBatch {
                     mesh,
@@ -941,6 +972,7 @@ pub(crate) fn place_rocks(
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::math::Vec4::ZERO; 4],
                     reach_m: 0.0,
+                    size_max_m,
                     own: None,
                     fade: crate::try_trees::tile_fade(tile.shown_at, terrain.frame_ticks),
                 })
@@ -1012,6 +1044,7 @@ mod tests {
         assert_eq!(read("ROCK_LAST_PX"), LAST_PX);
         assert_eq!(read("ROCK_BAND_FROM"), BAND_FROM);
         assert_eq!(read("ROCK_LEVEL_PX"), LEVEL_PX);
+        assert_eq!(read("ROCK_LEVEL2_PX"), LEVEL2_PX);
         // Whole to the band's start, nought at its 3 px, half midway.
         let d1 = PX_PER_D_OVER_D * 0.5 / LAST_PX;
         assert_eq!(rock_keep(0.3 * d1, 0.5), 1.0);

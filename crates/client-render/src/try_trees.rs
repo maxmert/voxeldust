@@ -3444,6 +3444,7 @@ impl FarStore {
                                 season: bevy::math::Vec2::ZERO,
                                 gust: [bevy::prelude::Vec4::ZERO; 4],
                                 reach_m: 0.0,
+                                size_max_m: 0.0,
                                 own: v.own_shade.clone(),
                                 // (The far trees on the GPU: one draw for every far tile, no tile's fade.)
                                 fade: 1.0,
@@ -4213,6 +4214,7 @@ fn tiled_trees(
                     season: bevy::math::Vec2::ZERO,
                     gust: [bevy::prelude::Vec4::ZERO; 4],
                     reach_m: 0.0,
+                    size_max_m: 0.0,
                     own: variants[k].own_shade.clone(),
                     fade: tile_fade(tile.shown_at, now),
                 })

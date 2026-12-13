@@ -21,7 +21,8 @@
 //!   22° a channel is colluvial, Prancevic et al. 2014).
 //!
 //! **What moved with the move** (a world change for the rocks, shown in pairs): the bare share is the plane's byte (1/255) where
-//! the client read the soil law's float; the cover is read between the cells' centres as the cover where the client read `Λ`.
+//! the client read the soil law's float; the cover crosses as a byte, and is read between the cells' centres as its intensity
+//! `Λ = −ln(1 − c)` as the client read it (desc29: read as the cover itself it thinned the talus's sharp edges, 24 % fewer clasts).
 
 use std::collections::BTreeMap;
 
@@ -483,8 +484,9 @@ pub struct RockFields<'a> {
 }
 
 impl RockFields<'_> {
-    /// ★ THE FIELD AT RUNG-0 CELL `(i, j)`: its cover read between the 16 m cells' centres, its kind, channel share and least kept
-    /// clast at the nearest cell. `None` where a cell it reads is not held.
+    /// ★ THE FIELD AT RUNG-0 CELL `(i, j)`: its cover read between the 16 m cells' centres as their intensity `Λ = −ln(1 − c)`
+    /// (each cover under 0.999, the law's own cap for a resting cover), its kind, channel share and least kept clast at the nearest
+    /// cell. `None` where a cell it reads is not held.
     #[must_use]
     pub fn at(&self, (i, j): (i64, i64)) -> Option<(Gf, u8, Gf, Gf)> {
         let c = self.cell0 as f64;
@@ -507,10 +509,19 @@ impl RockFields<'_> {
             cell(fi + 1, fj + 1)?,
         );
         let (ga, gb) = (Gf::from_f64(a), Gf::from_f64(b));
-        let cover = c00.0 * (Gf::ONE - ga) * (Gf::ONE - gb)
-            + c10.0 * ga * (Gf::ONE - gb)
-            + c01.0 * (Gf::ONE - ga) * gb
-            + c11.0 * ga * gb;
+        let lam = |c: Gf| {
+            let c = if c > Gf::from_f64(0.999) {
+                Gf::from_f64(0.999)
+            } else {
+                c
+            };
+            -(Gf::ONE - c).ln()
+        };
+        let l = lam(c00.0) * (Gf::ONE - ga) * (Gf::ONE - gb)
+            + lam(c10.0) * ga * (Gf::ONE - gb)
+            + lam(c01.0) * (Gf::ONE - ga) * gb
+            + lam(c11.0) * ga * gb;
+        let cover = Gf::ONE - (-l).exp();
         let near = [[c00, c10], [c01, c11]][usize::from(b >= 0.5)][usize::from(a >= 0.5)];
         Some((cover, near.1, near.2, near.3))
     }
@@ -716,7 +727,7 @@ mod tests {
 
     #[test]
     fn the_fields_are_read_between_their_cells() {
-        // A 2 × 2 tile of covers 0, 255 / 0, 255: half way between the two columns' centres reads half; the kind at the nearest.
+        // A 2 × 2 tile of covers 0, 255 / 0, 255: between the two columns' centres the intensity's share; the kind at the nearest.
         let f = RockField {
             side: 2,
             cover: vec![0, 255, 0, 255],
@@ -731,8 +742,11 @@ mod tests {
             face: vd_seed::bend::Face::from_index(3).expect("a face"),
             get: &get,
         };
+        // (Read as the intensity: `a` of the way from cover 0 to cover 1 (capped 0.999) reads `1 − 0.001^a`.)
         let (c, k, _, _) = fields.at((15, 8)).expect("held");
-        assert!((c.to_f64() - 0.5).abs() < 0.04, "{c:?}");
+        let a: f64 = 15.5 / 16.0 - 0.5;
+        let want = 1.0 - Gf::from_f64(0.001).powf(Gf::from_f64(a)).to_f64();
+        assert!((c.to_f64() - want).abs() < 1e-12, "{c:?} {want}");
         assert_eq!(k, 1);
         let (_, k, _, d) = fields.at((22, 22)).expect("held");
         assert_eq!((k, d), (4, Gf::from_f64(1.5)));

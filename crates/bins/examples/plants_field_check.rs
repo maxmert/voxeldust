@@ -50,7 +50,7 @@ fn main() {
     let lattice = body.macro_lattice().expect("a lattice");
     let realm = RealmId::Planet(body.seed());
     let env = vd_bins::process_env();
-    let store = vd_bins::open_realm_store(&env, realm)
+    let mut store = vd_bins::open_realm_store(&env, realm)
         .expect("the store opens")
         .expect("VD_REALM_STORE names the home planet's store file");
     let artifact = vd_bins::artifact_store::read_artifact(
@@ -120,7 +120,37 @@ fn main() {
         "THE CANOPY LAW TABULATED (ruling B379): {} finished 16 m tiles stored under the world's input word {input:#x}",
         stored.len(),
     );
-    let candidates: Vec<TileKey> = match &named {
+    // ★ (B395: `--near x,y,z,r` names every stored 16 m tile within `r` m of the direction `x,y,z` whose two rings are stored too —
+    // a place's records made ahead, as the shard would make them.)
+    let near: Option<Vec<TileKey>> = flag("--near").map(|v| {
+        let d: Vec<f64> = v.split(',').map(|x| x.parse().expect("x,y,z,r")).collect();
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let dir = [d[0] / len, d[1] / len, d[2] / len];
+        vd_terrain::artifact::tiles_within_of(&lattice, dir, d[3], 1)
+            .into_iter()
+            .filter_map(|(f, tx, ty)| {
+                let face = Face::from_index(f)?;
+                let key = TileKey {
+                    face,
+                    tx: tx as i32,
+                    ty: ty as i32,
+                };
+                let rings = (-2..=2).all(|dy| {
+                    (-2..=2).all(|dx| {
+                        stored
+                            .binary_search(&TileKey {
+                                face,
+                                tx: key.tx + dx,
+                                ty: key.ty + dy,
+                            })
+                            .is_ok()
+                    })
+                });
+                rings.then_some(key)
+            })
+            .collect()
+    });
+    let candidates: Vec<TileKey> = match near.as_ref().or(named.as_ref()) {
         Some(t) => t.clone(),
         None => {
             let every = (stored.len() / screen.max(1)).max(1);
@@ -335,6 +365,39 @@ fn main() {
                     / 1024
             };
             println!("  resident before the record: {} MB", resident_mb());
+            // ★ (B395: the client's old rocks' law over the same tile — its regions' covers over 5 % — beside the port's.)
+            if args.iter().any(|a| a == "--rocks-old") {
+                let ctx = vd_terrain::substance::Context {
+                    lattice: &lattice,
+                    rows: &**cache.tiles(),
+                    sea_m: cache.head.sea_m,
+                    words,
+                };
+                let mut old_field =
+                    Field::new(&body, cache, realm, &lattice, words).expect("the laws read");
+                let per = (book.side() as i64) / vd_client::rocks::REGION_CELLS;
+                let (mut covered, mut cells, mut short) = (0usize, 0usize, 0usize);
+                for ry in 0..per {
+                    for rx in 0..per {
+                        let r = (i64::from(key.tx) * per + rx, i64::from(key.ty) * per + ry);
+                        match vd_client::rocks::region(&mut old_field, &ctx, &body, 7, key.face, r)
+                        {
+                            Some(g) => {
+                                cells += g.lam.len();
+                                covered += g
+                                    .lam
+                                    .iter()
+                                    .filter(|&&l| 1.0 - (-f64::from(l)).exp() > 12.0 / 255.0)
+                                    .count();
+                            }
+                            None => short += 1,
+                        }
+                    }
+                }
+                println!(
+                    "  the client's old law: {covered} of {cells} cells over 5 % cover ({short} regions short)"
+                );
+            }
             // ★ (B389: the rocks' field alone, its time, its cells under cover, its channels and its kinds.)
             let t_rocks = Instant::now();
             if let Some(f) = vd_terrain::plants::rocks::rock_field(&mut law, &body, book, key) {
@@ -372,6 +435,24 @@ fn main() {
             };
             let made_s = t.elapsed().as_secs_f64();
             let bytes = vd_terrain::plants::record::encode(&rec).expect("bytes");
+            // ★ (B395: `--write` stores the record as the planet's shard stores it — its form, the 16 m level's input word with the
+            // plants' law's version, its tile — so a session reads it back instead of making it. The cluster DOWN, the real store.)
+            if args.iter().any(|a| a == "--write") {
+                let at = FineAt {
+                    form: FineForm::Plants,
+                    input: vd_seed::digest::fnv1a_u64(
+                        input,
+                        u64::from(vd_terrain::plants::record::PLANTS_VERSION),
+                    ),
+                    level: FineLevel::L2.id(),
+                    face: key.face.index(),
+                    tx: key.tx as u32,
+                    ty: key.ty as u32,
+                };
+                vd_sim::stub::built_store::write_fine_record(&mut store, &at, &bytes);
+                store.commit();
+                println!("  stored under the shard's key");
+            }
             let back = vd_terrain::plants::record::decode(&bytes).expect("reads back");
             assert_eq!(back, rec, "the record reads back");
             let plane_only =
