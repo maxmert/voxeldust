@@ -130,6 +130,7 @@ fn login() -> Walker {
         suit: Some(EVA_SUIT),
         fires: true,
         boost: false,
+        waits: false,
     }
 }
 
@@ -154,9 +155,22 @@ fn step(
     ambient: &Ambient,
     ground: Option<&dyn Ground>,
 ) -> Option<DVec3> {
+    step_in(dot, k, stick, ambient, ground, false)
+}
+
+/// [`step`] in a realm whose ground comes (`coming`) or does not.
+fn step_in(
+    dot: &mut Dot,
+    k: u64,
+    stick: [f32; 3],
+    ambient: &Ambient,
+    ground: Option<&dyn Ground>,
+    coming: bool,
+) -> Option<DVec3> {
     let realm = WalkerRealm {
         ambient,
         ground,
+        coming,
         instants: (
             kinematics::secs_since_epoch(99 + k, GAME_HZ),
             kinematics::secs_since_epoch(100 + k, GAME_HZ),
@@ -672,6 +686,290 @@ fn g_identical_a_walker_moves_by_the_same_bits_on_a_star_systems_shard_and_a_pla
     );
     assert!(system[599].0.vel.length() > 5.9, "it ran");
     same_bits(&system, &planet);
+}
+
+/// A ground whose answer is the inner ground's, final only while `final_` holds (PH22's gates).
+struct Final<'a> {
+    inner: &'a dyn Ground,
+    final_: std::sync::atomic::AtomicBool,
+}
+
+impl Final<'_> {
+    fn set(&self, final_: bool) {
+        self.final_
+            .store(final_, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Ground for Final<'_> {
+    fn grip(&self, dir: DVec3) -> f64 {
+        self.inner.grip(dir)
+    }
+    fn radius_m(&self, dir: DVec3) -> Option<f64> {
+        self.inner.radius_m(dir)
+    }
+    fn patches(&self, dir: DVec3) -> Vec<u64> {
+        self.inner.patches(dir)
+    }
+    fn final_at(&self, _: DVec3) -> bool {
+        self.final_.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn changed(&self) -> Vec<u64> {
+        self.inner.changed()
+    }
+    fn keep(&self, patches: &[u64]) {
+        self.inner.keep(patches);
+    }
+}
+
+/// ★ G-FINAL 3 (PH22; the step 1 plan's §3.26, written before the run). A walker born at login (`waits`) on the home
+/// planet's floor and 3 m over it, its ground answering but not final: for 120 steps it is not stepped (no push, its
+/// pose bit for bit). When the ground is final it moves by the law: at each of 120 more steps its pose equals a walker born
+/// on final ground at that instant, bit for bit, and its wait has ended. In a realm with no ground, and at the frame's
+/// centre, a newborn walker is stepped bit for bit as a walker that does not wait, and its wait stays (CORRECTED after
+/// G-FINAL 5's first run: the absence of a ground never ends the wait).
+#[test]
+fn g_final_3_a_walker_born_at_login_waits_for_its_final_ground_then_moves_by_the_law() {
+    let round = Round::PLAIN;
+    let ground = Final {
+        inner: &round,
+        final_: std::sync::atomic::AtomicBool::new(false),
+    };
+    let born = Walker {
+        waits: true,
+        ..login()
+    };
+    for over in [0.0, 3.0] {
+        let start = DVec3::X * (floor_at(&round, DVec3::X * HOME_LEVEL_M) + over);
+        let mut waiting = walker_at(start, born);
+        ground.set(false);
+        let pose = waiting.pose;
+        for k in 1..=120_u64 {
+            assert_eq!(
+                step(&mut waiting, k, [0.0; 3], &home(), Some(&ground)),
+                None,
+                "{over} m: step {k} waits"
+            );
+            assert_eq!(waiting.pose, pose, "{over} m: step {k}");
+            assert!(waiting.walker.waits, "{over} m: step {k}");
+        }
+        ground.set(true);
+        let mut reference = walker_at(start, born);
+        for k in 121..=240_u64 {
+            let a = step(&mut waiting, k, [0.0; 3], &home(), Some(&ground));
+            let b = step(&mut reference, k, [0.0; 3], &home(), Some(&ground));
+            assert_eq!(a, b, "{over} m: step {k}");
+            assert_eq!(waiting.pose, reference.pose, "{over} m: step {k}");
+            assert!(!waiting.walker.waits, "{over} m: step {k}: the wait ended");
+        }
+        let off = at_of(&waiting).length() - floor_at(&round, at_of(&waiting));
+        println!(
+            "G-FINAL 3 at {over} m: waited 120 steps, then {off:+.3e} m over its floor after 120 steps, bit for bit"
+        );
+    }
+    // No ground (three steps), and the frame's centre (its one step there: the up stick then carries it off the centre,
+    // over the ground that is not final): stepped as a walker that does not wait, bit for bit; the wait stays.
+    ground.set(false);
+    for (at, with, steps) in [
+        (DVec3::new(10.0, 20.0, 30.0), None, 3_u64),
+        (DVec3::ZERO, Some(&ground as &dyn Ground), 1),
+    ] {
+        let mut newborn = walker_at(at, born);
+        let mut reference = walker_at(at, login());
+        for k in 1..=steps {
+            let a = step(&mut newborn, k, [0.0, 0.0, 1.0], &vacuum(), with);
+            let b = step(&mut reference, k, [0.0, 0.0, 1.0], &vacuum(), with);
+            assert!(a.is_some(), "{at}: step {k}: stepped");
+            assert_eq!(a, b, "{at}: step {k}");
+            assert_eq!(newborn.pose, reference.pose, "{at}: step {k}");
+            assert!(newborn.walker.waits, "{at}: step {k}: the wait stays");
+        }
+    }
+}
+
+/// ★ G-FINAL 6, THE RUN'S ORDER (PH22; the step 1 plan's §3.26, written after G-FINAL 5's first run and before this
+/// test's run). A walker born at login on the home planet's floor: 60 steps in a realm with no field and no ground, then
+/// 60 steps with the field and no ground — at each step its push and its pose equal those of the same walker with no
+/// wait, bit for bit, and its wait stays; then 120 steps over a ground that answers but is not final — no push, its pose
+/// bit for bit; then the ground is final — at each of 120 more steps its push and its pose equal those of the same walker
+/// with no wait from that instant, bit for bit, and its wait ends at the first of them. ★ After the track's decision "the
+/// ground that comes" (§3.26, NOT RULED): this is the realm whose ground does not come; a body realm before its charter or
+/// its first solve is G-FINAL 11's case.
+#[test]
+fn g_final_6_a_walker_born_before_its_realm_holds_ground_waits_for_the_final_ground() {
+    let round = Round::PLAIN;
+    let ground = Final {
+        inner: &round,
+        final_: std::sync::atomic::AtomicBool::new(false),
+    };
+    let start = DVec3::X * floor_at(&round, DVec3::X * HOME_LEVEL_M);
+    let mut newborn = walker_at(
+        start,
+        Walker {
+            waits: true,
+            ..login()
+        },
+    );
+    let mut reference = walker_at(start, login());
+    // The realm before its body starts (no field, no ground), then with its field and no ground yet.
+    for k in 1..=120_u64 {
+        let ambient = if k <= 60 { vacuum() } else { home() };
+        let a = step(&mut newborn, k, [0.0; 3], &ambient, None);
+        let b = step(&mut reference, k, [0.0; 3], &ambient, None);
+        assert_eq!(a, b, "no ground: step {k}");
+        assert_eq!(newborn.pose, reference.pose, "no ground: step {k}");
+        assert!(newborn.walker.waits, "no ground: step {k}: the wait stays");
+    }
+    let drift = (at_of(&newborn) - start).length();
+    // The realm's ground armed, not final.
+    ground.set(false);
+    let pose = newborn.pose;
+    for k in 121..=240_u64 {
+        assert_eq!(
+            step(&mut newborn, k, [0.0; 3], &home(), Some(&ground)),
+            None,
+            "not final: step {k} waits"
+        );
+        assert_eq!(newborn.pose, pose, "not final: step {k}");
+        assert!(newborn.walker.waits, "not final: step {k}");
+    }
+    // The ground final: the same walker with no wait from that instant.
+    ground.set(true);
+    let mut from_here = Dot {
+        walker: Walker {
+            waits: false,
+            ..newborn.walker
+        },
+        ..newborn
+    };
+    for k in 241..=360_u64 {
+        let a = step(&mut newborn, k, [0.0; 3], &home(), Some(&ground));
+        let b = step(&mut from_here, k, [0.0; 3], &home(), Some(&ground));
+        assert!(a.is_some(), "final: step {k}: stepped");
+        assert_eq!(a, b, "final: step {k}");
+        assert_eq!(newborn.pose, from_here.pose, "final: step {k}");
+        assert!(!newborn.walker.waits, "final: step {k}: the wait ended");
+    }
+    let off = at_of(&newborn).length() - floor_at(&round, at_of(&newborn));
+    println!(
+        "G-FINAL 6: {drift:.3e} m off its birth place after 120 steps with no ground; held 120 steps; then {off:+.3e} m \
+         over its floor after 120 steps on final ground, bit for bit"
+    );
+}
+
+/// ★ G-FINAL 11, THE WALKER WHERE THE GROUND COMES (the track's decision after PH22; §3.26, written before the run). A
+/// walker born at login on the home planet's floor, its realm's ground coming and not here: 60 steps with the told turn and
+/// no field, then 60 steps with the field — no push, its pose bit for bit, its wait stays. Then the ground answers (it no
+/// longer comes), not final, 60 steps: the same. Then final: at each of 120 more steps its push and its pose equal those of
+/// the same walker with no wait from that instant, bit for bit, and its wait ends at the first. An arriving walker, in the
+/// same realm with no ground: stepped bit for bit as in a realm whose ground does not come.
+#[test]
+fn g_final_11_a_walker_born_at_login_waits_while_its_realms_ground_comes() {
+    let round = Round::PLAIN;
+    let ground = Final {
+        inner: &round,
+        final_: std::sync::atomic::AtomicBool::new(false),
+    };
+    let start = DVec3::X * floor_at(&round, DVec3::X * HOME_LEVEL_M);
+    let born = Walker {
+        waits: true,
+        ..login()
+    };
+    let mut newborn = walker_at(start, born);
+    let pose = newborn.pose;
+    // Before the charter: the told turn alone (`start_body` states the field and the level).
+    let no_field = Ambient {
+        field: None,
+        level_m: None,
+        ..home()
+    };
+    for k in 1..=120_u64 {
+        let ambient = if k <= 60 { no_field.clone() } else { home() };
+        assert_eq!(
+            step_in(&mut newborn, k, [0.0; 3], &ambient, None, true),
+            None,
+            "coming: step {k} waits"
+        );
+        assert_eq!(newborn.pose, pose, "coming: step {k}");
+        assert!(newborn.walker.waits, "coming: step {k}: the wait stays");
+    }
+    ground.set(false);
+    for k in 121..=180_u64 {
+        assert_eq!(
+            step_in(&mut newborn, k, [0.0; 3], &home(), Some(&ground), false),
+            None,
+            "not final: step {k} waits"
+        );
+        assert_eq!(newborn.pose, pose, "not final: step {k}");
+        assert!(newborn.walker.waits, "not final: step {k}");
+    }
+    ground.set(true);
+    let mut from_here = Dot {
+        walker: Walker {
+            waits: false,
+            ..newborn.walker
+        },
+        ..newborn
+    };
+    for k in 181..=300_u64 {
+        let a = step_in(&mut newborn, k, [0.0; 3], &home(), Some(&ground), false);
+        let b = step_in(&mut from_here, k, [0.0; 3], &home(), Some(&ground), false);
+        assert!(a.is_some(), "final: step {k}: stepped");
+        assert_eq!(a, b, "final: step {k}");
+        assert_eq!(newborn.pose, from_here.pose, "final: step {k}");
+        assert!(!newborn.walker.waits, "final: step {k}: the wait ended");
+    }
+    let off = at_of(&newborn).length() - floor_at(&round, at_of(&newborn));
+    // The arrival: no wait, as where no ground comes.
+    let over = DVec3::X * (start.length() + 3.0);
+    let (mut arrived, mut reference) = (walker_at(over, born), walker_at(over, born));
+    for dot in [&mut arrived, &mut reference] {
+        let pose = dot.pose;
+        dot.adopt_pose(pose);
+    }
+    for k in 1..=60_u64 {
+        let a = step_in(&mut arrived, k, [0.0; 3], &home(), None, true);
+        let b = step_in(&mut reference, k, [0.0; 3], &home(), None, false);
+        assert!(a.is_some(), "the arrival: step {k}: stepped");
+        assert_eq!(a, b, "the arrival: step {k}");
+        assert_eq!(arrived.pose, reference.pose, "the arrival: step {k}");
+    }
+    println!(
+        "G-FINAL 11: held its place 180 steps while its ground came and was not final; then {off:+.3e} m over its floor \
+         after 120 steps on final ground, bit for bit; the arrival stepped bit for bit"
+    );
+}
+
+/// ★ G-FINAL 4, THE ARRIVAL (PH22; §3.26). A walker that arrives (`Dot::adopt_pose`) over ground that is not final is
+/// stepped as today: its wait ends with the arrival, and its pose equals a walker that never waited on final ground,
+/// bit for bit, for 120 steps.
+#[test]
+fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
+    let round = Round::PLAIN;
+    let ground = Final {
+        inner: &round,
+        final_: std::sync::atomic::AtomicBool::new(false),
+    };
+    let start = DVec3::X * (floor_at(&round, DVec3::X * HOME_LEVEL_M) + 3.0);
+    let mut arrived = walker_at(
+        start,
+        Walker {
+            waits: true,
+            ..login()
+        },
+    );
+    let pose = arrived.pose;
+    arrived.adopt_pose(pose);
+    assert!(!arrived.walker.waits, "an arrival never waits");
+    let mut reference = walker_at(start, login());
+    reference.adopt_pose(pose);
+    for k in 1..=120_u64 {
+        let a = step(&mut arrived, k, [0.0; 3], &home(), Some(&ground));
+        let b = step(&mut reference, k, [0.0; 3], &home(), Some(&round));
+        assert!(a.is_some(), "step {k}: stepped");
+        assert_eq!(a, b, "step {k}");
+        assert_eq!(arrived.pose, reference.pose, "step {k}");
+    }
 }
 
 mod slope;

@@ -34,6 +34,16 @@ use vd_core::pose::{LatticePos, RealmId, StampedPose};
 #[derive(Resource, Debug, Default)]
 pub struct Placements(pub PlacementLedger);
 
+/// ★ WHAT THE ONE LAW READS OF ITS REALM (rulings B137 Q1, B143, PH-Q2; the track's decision after PH22): the realm's field,
+/// its own turn, its level, its ground and whether its ground comes — the placement writer's pass and the walkers' pass.
+pub(crate) type RealmFacts<'w> = (
+    Res<'w, crate::stub::drive::RealmField>,
+    Res<'w, crate::stub::drive::FrameTurn>,
+    Res<'w, crate::stub::drive::RealmLevel>,
+    Res<'w, crate::stub::stand::GroundSource>,
+    Res<'w, crate::stub::stand::GroundComing>,
+);
+
 /// THE ONE PLACEMENT WRITER (the placement arc S2): at the head of every synced tick, author a
 /// [`PlacementBook`] for every anchor this shard can be asked about — every region with a direct
 /// child in its forest (its own realm, each co-hosted realm, and each ancestor whose visible child
@@ -50,13 +60,7 @@ pub(crate) fn author_placements(
     mut driven: ResMut<crate::stub::authored::MovingChildren>,
     // ★ REST BY LAW (S1.5): the standing book reads a child's ground again at the tick it rests.
     mut standing: ResMut<crate::stub::stand::Standing>,
-    // ★ THE ONE LAW (rulings B137 Q1, B143, PH-Q2): this realm's field, its own turn, its level and its ground.
-    (field, turn, level, ground): (
-        Res<crate::stub::drive::RealmField>,
-        Res<crate::stub::drive::FrameTurn>,
-        Res<crate::stub::drive::RealmLevel>,
-        Res<crate::stub::stand::GroundSource>,
-    ),
+    (field, turn, level, ground, coming): RealmFacts,
 ) {
     // ★ THE PHYSICS PASS RUNS FIRST, AND ONLY THEN IS THE ROW WRITTEN (D-MOVE-2).
     step_children(
@@ -65,7 +69,7 @@ pub(crate) fn author_placements(
         &mut regions,
         &mut driven,
         &mut standing,
-        (&field, &turn, &level, &ground),
+        (&field, &turn, &level, &ground, &coming),
     );
     let tick_hz = 1.0 / config.tick_dt_s;
     for anchor in placement_anchors(&regions, &config) {
@@ -86,11 +90,12 @@ pub(crate) fn step_children(
     regions: &mut RealmRegions,
     driven: &mut crate::stub::authored::MovingChildren,
     standing: &mut crate::stub::stand::Standing,
-    (field, turn, level, ground): (
+    (field, turn, level, ground, coming): (
         &crate::stub::drive::RealmField,
         &crate::stub::drive::FrameTurn,
         &crate::stub::drive::RealmLevel,
         &crate::stub::stand::GroundSource,
+        &crate::stub::stand::GroundComing,
     ),
 ) {
     let ambient = crate::stub::drive::Ambient {
@@ -105,8 +110,13 @@ pub(crate) fn step_children(
         clock.universe_tick,
         crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
         &ambient,
-        config.tick_dt_s * config.time_multiplier,
-        1.0 / config.tick_dt_s,
+        (
+            config.tick_dt_s * config.time_multiplier,
+            1.0 / config.tick_dt_s,
+        ),
+        // ★ THE REALM HOLDS GROUND where its ground is here or comes (the track's decision after PH22): while it comes, an
+        // entry that only its facts or a nought drive opened is not stepped, as over ground that is not final.
+        ground.is_some() | coming.0,
         &|child, state| place_of(regions, ground, child, state),
     );
     // ★ A CHILD RESTS AT THIS TICK (S1.5; the plan §3.23): its rest place folds into its authored centre BEFORE the books

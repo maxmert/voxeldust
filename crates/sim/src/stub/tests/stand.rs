@@ -188,6 +188,7 @@ fn held_at_berth(world: &mut World, child: RealmId) {
         frozen: false,
         slow_steps: 0,
         carried: false,
+        in_law: false,
     };
     world
         .resource_mut::<crate::stub::authored::MovingChildren>()
@@ -569,6 +570,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
         ))));
         world.insert_resource(crate::stub::drive::RealmLevel(level));
         world.insert_resource(GroundSource(None));
+        world.insert_resource(crate::stub::stand::GroundComing::default());
         world.insert_resource(crate::stub::stand::Standing::default());
         let held = DrivenChild {
             state: AuthoredMotion::new(
@@ -585,6 +587,7 @@ fn the_realms_level_reaches_its_integrator_through_the_placement_writer() {
             frozen: false,
             slow_steps: 0,
             carried: false,
+            in_law: true,
         };
         world
             .resource_mut::<crate::stub::authored::MovingChildren>()

@@ -2210,6 +2210,7 @@ fn drive_hull(rig: &mut Rig, hull: RealmId, pos_m: DVec3, vel_mps: DVec3) {
                 frozen: false,
                 slow_steps: 0,
                 carried: false,
+                in_law: true,
             },
         );
 }

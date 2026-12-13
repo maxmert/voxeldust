@@ -14,7 +14,10 @@
 //!   decisions 1 and 2, NOT RULED).
 //! - **THE FLOOR** is the realm's own ground under the walker's footprint, its eye the body's reach over it
 //!   (`stub::stand::floor_under`). Where the realm holds ground but not under the walker, the walker WAITS: it is not
-//!   stepped, as a parked hull waits at its berth. The realm keeps the ground under its walkers.
+//!   stepped, as a parked hull waits at its berth. The realm keeps the ground under its walkers. ★ A walker born at a
+//!   login also waits until the ground under it is final (PH22: the 16 m tile is held), so it never stands on a ground
+//!   that a later tile moves; only a ground that answers final ends its wait, never a realm that holds no ground yet; an
+//!   arrival never waits.
 //! - **THE UP** is the reverse of the realm's effective pull (its field, the level part and the centrifugal term) where
 //!   that pull is not nought; the look's facing is rebuilt on it (D-TERRAIN-4).
 //!
@@ -26,8 +29,8 @@
 use super::{Dot, Dots, StubConfig};
 use crate::runtime::{ClockSample, NodeIdentity};
 use crate::stub::authored::AuthoredMotion;
-use crate::stub::drive::{Ambient, FrameTurn, OwnBody, Place, RealmField, RealmLevel};
-use crate::stub::stand::{BodyFloor, GroundSource, Standing};
+use crate::stub::drive::{Ambient, OwnBody, Place};
+use crate::stub::stand::{BodyFloor, Standing};
 use bevy_ecs::prelude::{Res, ResMut};
 use std::collections::BTreeMap;
 use vd_core::geometry::Boundary;
@@ -48,6 +51,10 @@ pub struct Walker {
     pub fires: bool,
     /// Whether the stick holds the boost.
     pub boost: bool,
+    /// ★ WHETHER IT WAITS FOR ITS FINAL GROUND (ruling PH22): `true` only from a login's birth ([`Walker::born`]) until
+    /// its first step over a ground that answers final; a realm that holds no ground yet does not end it (G-FINAL 5's
+    /// first run: the walker was born before its planet's body started); an arrival never waits.
+    pub waits: bool,
 }
 
 impl Walker {
@@ -60,14 +67,29 @@ impl Walker {
             suit: Some(config.login_suit),
             fires: true,
             boost: false,
+            waits: false,
+        }
+    }
+
+    /// ★ A LOGIN'S BIRTH (ruling PH22, 2026-12-13: "We wait for the final ground to be loaded"): the login records, and
+    /// the walker waits — not stepped, its place held bit for bit — until the ground under its footprint is final.
+    ///
+    /// **Example.** A player logs in at a stand on the home planet before the planet's shard holds the 16 m tile there:
+    /// the player holds still under the loading screen, and when the tile is held the suit's first step finds its floor.
+    #[must_use]
+    pub fn born(config: &StubConfig) -> Walker {
+        Walker {
+            waits: true,
+            ..Walker::login(config)
         }
     }
 
     /// ★ AN ARRIVAL (decision 1): the suit fires until the walker's first step here finds its floor; the boost held in
-    /// the realm left behind is dropped with the stick.
+    /// the realm left behind is dropped with the stick. An arrival keeps its speed, so it never waits (PH22).
     pub(crate) fn arrive(&mut self) {
         self.fires = true;
         self.boost = false;
+        self.waits = false;
     }
 }
 
@@ -91,6 +113,9 @@ pub(crate) struct WalkerRealm<'a> {
     pub ambient: &'a Ambient,
     /// The realm's own ground; `None` in a realm with no ground (open space).
     pub ground: Option<&'a dyn crate::stub::stand::Ground>,
+    /// ★ Whether the realm's ground comes ([`crate::stub::stand::GroundComing`]; the track's decision after PH22): where
+    /// it comes and is not here, a walker born at login waits.
+    pub coming: bool,
     /// The step's two instants, seconds since the universe's epoch.
     pub instants: (f64, f64),
     /// The step's length, seconds: the tick's times the realm's time factor.
@@ -100,7 +125,8 @@ pub(crate) struct WalkerRealm<'a> {
 /// ★ ONE STEP OF ONE WALKER (S1.6): its push from its stick, its body and its suit, then the one step of the driven
 /// children, then its up. `movement` is the stick it holds (`[forward, strafe, up]`). Returns the push the legs or the
 /// suit made (in the realm's axes, before the drive's grid), or `None` where the walker WAITS (its realm holds ground,
-/// but not under it): it is not stepped.
+/// but not under it; or, born at a login, its ground is not final yet, PH22, or its ground comes and is not here, the
+/// track's decision after PH22): it is not stepped.
 pub(crate) fn walker_step(
     dot: &mut Dot,
     movement: [f32; 3],
@@ -117,6 +143,29 @@ pub(crate) fn walker_step(
     let at = motion.metres();
     let vel = motion.vel_mps();
     let radial = at.normalize_or_zero();
+    // ★ A NEWBORN WALKER WAITS FOR ITS FINAL GROUND (PH22): not stepped while its realm's ground under its footprint is not
+    // final; its first step over a ground that answers final ends the wait for good. The absence of a ground is never a
+    // final ground (G-FINAL 5's first run: the walker was released 4 s before its planet's body started and stood 362 m up
+    // on the rows when the tiles came). ★ WHERE THE GROUND COMES AND IS NOT HERE (the track's decision after PH22; the step
+    // 1 plan's §3.26: a body realm before its charter, or with its first solve running) it waits as over ground that is
+    // not final. Where no ground comes (open space) it is stepped as before PH22, and the wait stays.
+    if dot.walker.waits & realm.coming & realm.ground.is_none() {
+        return None;
+    }
+    if dot.walker.waits
+        && let Some(ground) = realm.ground.filter(|_| radial != DVec3::ZERO)
+    {
+        if !crate::stub::stand::final_under(
+            ground,
+            at,
+            shape_of(&dot.walker.body),
+            kinematics::frame_from_up(radial),
+        ) {
+            return None;
+        }
+        dot.walker.waits = false;
+        tracing::info!(entity = ?dot.entity, "a newborn walker moves on its final ground (PH22)");
+    }
     // THE FLOOR: the realm's ground under the footprint, the eye the body's reach over it — a function of the place (the
     // cure of S1.6's downhill defect, part B), the legs its friction.
     let floor = realm
@@ -210,12 +259,7 @@ pub(crate) fn step_walkers(
     identity: Res<NodeIdentity>,
     clock: Res<ClockSample>,
     own_body: Res<OwnBody>,
-    (field, turn, level, source): (
-        Res<RealmField>,
-        Res<FrameTurn>,
-        Res<RealmLevel>,
-        Res<GroundSource>,
-    ),
+    (field, turn, level, source, coming): crate::stub::placement::RealmFacts,
     mut standing: ResMut<Standing>,
     mut dots: ResMut<Dots>,
 ) {
@@ -257,6 +301,7 @@ pub(crate) fn step_walkers(
         let realm = WalkerRealm {
             ambient: if home { &own } else { &open },
             ground: ground.filter(|_| home),
+            coming: coming.0 & home,
             instants,
             dt_s,
         };

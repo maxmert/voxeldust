@@ -90,6 +90,37 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     the cells (`vd_seed::bend::between_cells`, read by the shard's ground), the contact along it (the floor's own normal,
     the end read, the follow rule), the hulls share it; G-SLOPE 1–7, G-REST-SLOPE, G-IDENTICAL and every older gate pass;
     HR5's coverage and the cluster gates owed; committed locally ("Please commit"); the window session next (PH14).
+    ★ PH21 (2026-12-13, "Works. What's next in our plan?"): THE FIRST WINDOW SESSION GIVEN (the stored home planet, the
+    track rebased onto the remote `perf`); the next items ONE BY ONE — the floor's cure first; the four S1.6 decisions
+    discussed one at a time; ★ S1.7 NOT NOW ("Autopilot should be part of the ship, so we don't touch it for now at
+    all"); THE GRIP BY THE GROUND'S KIND agreed; S1.8, S1.9 and step 2 discussed before any build.
+    ★ PH22 (2026-12-13, "We wait for the final ground to be loaded"): A BODY WAITS FOR THE FINAL GROUND — a parked child
+    stands or enters the law, and a walker born at login moves, only where the ground under its footprint is final (the
+    16 m tile; the rows on a body with no fine level); the loader stays until the fine ground is held; during play the
+    fine ground loads fast enough where the player is; a body in flight and an arrival never wait (the rows its safety
+    net, registered). Measured first (the step 1 plan's §3.26): the rows' octaves stood ~420 m over the row; a body on
+    the rows moved 301 m at the median when the fine ground came, on the far copy 4.8 m, on the 128 m tile 0.3 m.
+    BUILT AND RUN: `Ground::final_at`, the waits, a body in the law only when the stand entered it, a push woke it, a
+    crossing brought it or the law moved it (`DrivenChild::in_law`); G-FINAL 1–4 and 6–9 pass in vd-sim; in the game the
+    hull fell once and rests (runs 3 and 4), but the stand came first in both (the planet's long start tick), so the
+    facts-first order is shown in vd-sim only; the walker's two clauses FAIL as written (the loader at frame 1; the
+    footprint rule on a slope — CORRECTED by PH23's re-read: half of the step is the footprint, half the shard's curve
+    between the cells over the cell's own height).
+    ★ PH23 (2026-12-13, "Agree and proceed. In your builds and decisions make sure we are fully lawful and generic and
+    don't building the sim"): THE WALKER'S CLAUSE READS THE WALKER RULE'S OWN FLOOR (the eye 1.80 ± 0.10 m over the
+    highest ground under its footprint; NOT RULED: that ground is the shard's curve, not `vdctl`'s cell height, 0.075 m
+    apart at the stand) — re-read on the fourth run: 1.8000 m over the curve, 1.706 m over the highest cell, PASS; the
+    clause's other part (no change after the loading screen) stays FAILED (the loader at frame 1); THE OWNER'S CONDITION
+    ON EVERY BUILD AND DECISION: fully lawful, generic, never a sim (PH21's one-by-one order stays).
+    THE GROUND THAT COMES (the track's decision under PH23's condition; RULED AS BUILT BY PH24): a body realm holds `GroundComing`
+    from its boot until its charter says it has no solid surface or its ground is armed; while it comes a facts-opened
+    body and a newborn walker wait (the told turn before the charter moved a hull 2.7 mm into the law); G-FINAL 10–12 pass;
+    its cost: where the ground never comes (a held solve), a login walker never moves. G-FINAL 5's fifth run in the
+    game: the three lines in order, the walker bit for bit at its login pose until its release, the hull and the
+    walker by PH23 PASS; the loading-screen clause FAILED again (the loader at frame 1); the stand came first again.
+    ★ PH24 (2026-12-13, "(a) and please commit. What is next?"): THE GROUND THAT COMES IS RULED AS BUILT; A HELD SOLVE
+    IS GROUND THAT COMES (the run's hold never states "no ground comes"; a login walker and a parked hull there wait for
+    the whole run, the cost accepted); one local commit of PH22–PH24; NEXT the clause's ground (PH23 item 1, NOT RULED).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

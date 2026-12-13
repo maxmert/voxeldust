@@ -549,6 +549,8 @@ fn body_world(realm: RealmId, frame: vd_core::pose::FrameRef) -> bevy_ecs::world
     let mut world = bevy_ecs::world::World::new();
     world.insert_resource(vd_sim::stub::drive::RealmField::default());
     world.insert_resource(vd_sim::stub::drive::RealmLevel::default());
+    // The boot's fact (the track's decision after PH22): a body's frame with an outline radius.
+    world.insert_resource(vd_sim::stub::stand::GroundComing(true));
     world.insert_resource(vd_sim::stub::StubConfig {
         realm,
         held_realms: vd_sim::stub::StubConfig::single_realm(realm),
@@ -681,6 +683,10 @@ fn g_level_a_giant_past_the_ladders_edge_stands_level_at_its_drawn_radius() {
     assert!(
         started.boot.is_none(),
         "a giant has no solid surface to solve"
+    );
+    assert!(
+        !world.resource::<vd_sim::stub::stand::GroundComing>().0,
+        "G-FINAL 12: no ground comes for a giant past the ladder's edge"
     );
     let level = world.resource::<vd_sim::stub::drive::RealmLevel>().0;
     assert_eq!(level, Some(look_r), "the giant's level is its drawn radius");
@@ -819,6 +825,10 @@ fn g_level_every_body_with_no_solid_surface_stands_level_at_its_drawn_radius() {
         )
         .expect("a gas planet starts");
         assert!(started.boot.is_none(), "{realm}: no solid surface to solve");
+        assert!(
+            !world.resource::<vd_sim::stub::stand::GroundComing>().0,
+            "G-FINAL 12, {realm}: no ground comes for a body with no solid surface"
+        );
         let level = world.resource::<vd_sim::stub::drive::RealmLevel>().0;
         assert_eq!(
             level,

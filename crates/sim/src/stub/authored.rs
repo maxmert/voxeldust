@@ -188,15 +188,16 @@ impl MovingChildren {
         self.book.rests(child)
     }
 
-    /// Whether this realm moves no child at all (every child it holds is at rest, or it holds none).
+    /// Whether this realm moves no child at all (every child it holds is at rest or waits for the stand, or it holds none).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.book.0.is_empty()
+        self.book.moving().next().is_none()
     }
 
-    /// The children this realm moves (the awake), in order. A child at rest is not among them (S1.5).
+    /// The children this realm moves (the awake), in order. A child at rest is not among them (S1.5), nor a child that
+    /// waits for the stand on its final ground (PH22).
     pub fn children(&self) -> impl Iterator<Item = RealmId> + '_ {
-        self.book.0.keys().copied()
+        self.book.moving().map(|(child, _)| child)
     }
 
     /// ★ EVERY CHILD THIS REALM HOLDS A MOTION FOR (S1.5): the awake and the children at rest, in order — the subjects whose
@@ -205,9 +206,9 @@ impl MovingChildren {
         self.book.0.keys().copied().chain(self.book.at_rest())
     }
 
-    /// Each child this realm moves (the awake) with the motion it authored for it, in order.
+    /// Each child this realm moves (the awake, not waiting for the stand) with the motion it authored for it, in order.
     pub fn iter(&self) -> impl Iterator<Item = (RealmId, AuthoredMotion)> + '_ {
-        self.book.0.iter().map(|(child, held)| (*child, held.state))
+        self.book.moving().map(|(child, held)| (child, held.state))
     }
 
     /// ★ A HAND-OVER HOLDS THE CHILD (the ruler switch, slice 2): its drive is no longer applied, so the motion the
@@ -248,6 +249,7 @@ impl MovingChildren {
                 frozen: false,
                 slow_steps: 0,
                 carried: false,
+                in_law: true,
             },
         );
     }
@@ -306,6 +308,20 @@ impl MovingChildren {
     #[must_use]
     pub fn carried(&self, child: RealmId) -> bool {
         self.book.carried(child)
+    }
+
+    /// ★ DOES THE LAW STEP IT IN A REALM WITH GROUND (PH22)? Awake, in the law and not carried by its ground.
+    #[must_use]
+    pub fn law_steps(&self, child: RealmId) -> bool {
+        self.book.law_steps(child)
+    }
+
+    /// ★ IS THIS CHILD IN THE LAW (PH22; the step 1 plan §3.26 item 4)? The stand entered it, a push that is not nought woke
+    /// it, a crossing brought it, or the law moved it — never its facts or a nought drive alone. A child at rest is in the
+    /// law.
+    #[must_use]
+    pub fn in_law(&self, child: RealmId) -> bool {
+        self.book.in_law(child)
     }
 }
 

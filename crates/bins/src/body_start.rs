@@ -53,6 +53,26 @@ pub fn solid_surface(charter: &BodyCharter) -> bool {
     charter.flags & vd_core::look::CHARTER_FLAG_SOLID_SURFACE != 0
 }
 
+/// ★ WHETHER THE REALM'S GROUND COMES, AT ITS BOOT (the track's decision after ruling PH22, under PH23's condition; NOT
+/// RULED; the step 1 plan's §3.26 "the ground that comes"): a realm that draws itself (it has an outline radius) in a body's
+/// frame — the condition [`start_body`] defines a body by — does not know yet whether its body has a solid surface, so its
+/// ground comes until its told charter says otherwise. It reads the realm's frame, never a kind of shard.
+///
+/// **Example.** The home planet's shard boots before the star system tells it its charter: its ground comes, so a hull
+/// whose facts come first holds its berth. A hull's shard, a station's and a star system's hold no ground that comes.
+#[must_use]
+pub fn ground_comes_at_boot(own_frame: FrameRef, look_r: Option<f64>) -> bool {
+    matches!(own_frame, FrameRef::PlanetCentered { .. }) & look_r.is_some()
+}
+
+/// ★ WHETHER THE REALM'S GROUND COMES, BY ITS TOLD CHARTER: a body the recipe defines (`body`) with a solid surface — its
+/// first solve begins, or its world is read from the store and its ground armed in the same call. A gas planet, and a giant
+/// past the ladder's edge, hold no ground that comes.
+#[must_use]
+pub fn ground_comes(body: Option<&vd_terrain::BodyDefinition>, solid: bool) -> bool {
+    body.is_some() & solid
+}
+
 /// ★ THE LEVEL A BODY REALM STATES (rulings PH-Q2, PH12 and PH13): a body with a solid surface stands level at its
 /// body's level ([`level_of`]: its datum plus its stated sea); a body with NO solid surface (a gas planet: its told
 /// charter clears `CHARTER_FLAG_SOLID_SURFACE`) — and a told body the recipe defines no body for (a giant past the
@@ -182,6 +202,15 @@ pub fn start_body(
         solid,
         told_sea_mm(charter, sea),
     );
+    // ★ THE GROUND THAT COMES (the track's decision after PH22): from now by the charter; `arm_sources` ends it when the
+    // ground is here (below, at once, where the store held the world).
+    let coming = ground_comes(body.as_ref(), solid);
+    world.resource_mut::<vd_sim::stub::stand::GroundComing>().0 = coming;
+    tracing::info!(
+        %own_realm,
+        coming,
+        "the realm's ground by its told charter (the ground that comes, the track's decision after PH22)"
+    );
     match boot.as_ref().map(ArtifactBoot::solving) {
         Some(true) => {
             let reason = boot.as_ref().and_then(|b| b.solving);
@@ -272,6 +301,9 @@ pub fn arm_sources(
             Arc::clone(artifact),
             ground_book,
         ))));
+    // The ground is here: it no longer comes.
+    world.resource_mut::<vd_sim::stub::stand::GroundComing>().0 = false;
+    tracing::info!(%own_realm, "the realm's ground is here: it no longer comes");
     arm_weather(world, body, boot);
 }
 
@@ -333,4 +365,51 @@ pub fn arm_weather(world: &mut World, body: &vd_terrain::BodyDefinition, boot: &
         seasons = rows.seasons,
         "the live weather is armed"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ★ G-FINAL 12 (the track's decision after PH22; §3.26, written before the run): the boot's fact is `true` for a body's
+    /// frame with an outline radius and `false` for every other frame, or with no outline radius; the charter's fact is
+    /// `true` for a solid surface the recipe defines and `false` for a body with no solid surface and for no body.
+    #[test]
+    fn g_final_12_the_ground_comes_for_a_body_realm_until_its_charter_says_otherwise() {
+        let r = Some(6_345_330.0);
+        assert!(ground_comes_at_boot(
+            FrameRef::PlanetCentered { planet_seed: 9 },
+            r
+        ));
+        assert!(!ground_comes_at_boot(
+            FrameRef::PlanetCentered { planet_seed: 9 },
+            None
+        ));
+        for frame in [
+            FrameRef::ShipLocal {
+                ship: vd_core::ids::EntityId::pack(
+                    vd_core::entity_kind::EntityKind::Player,
+                    1,
+                    1,
+                    1,
+                ),
+            },
+            FrameRef::SystemSpace { system_seed: 7 },
+            FrameRef::GalaxySpace { galaxy_seed: 2 },
+            FrameRef::StationLocal { station_seed: 5 },
+            FrameRef::AreaLocal {
+                planet_seed: 9,
+                area_seed: 1,
+            },
+            FrameRef::StarCentered { star_seed: 3 },
+            FrameRef::UniverseSpace,
+        ] {
+            assert!(!ground_comes_at_boot(frame, r), "{frame:?}");
+        }
+        let home = vd_terrain::home::home_planet();
+        assert!(ground_comes(Some(&home), true));
+        assert!(!ground_comes(Some(&home), false));
+        assert!(!ground_comes(None, true));
+        assert!(!ground_comes(None, false));
+    }
 }

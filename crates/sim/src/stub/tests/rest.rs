@@ -74,11 +74,13 @@ fn spread(n: usize) -> Vec<DVec3> {
         .collect()
 }
 
-/// The test's ground: the level's sphere, its patches the stand rig's five, each patch dropped by a stated depth.
+/// The test's ground: the level's sphere, its patches the stand rig's five, each patch dropped by a stated depth; a patch
+/// held "not final" answers its radius but is not the final ground (PH22's gates).
 #[derive(Default)]
 struct Ball {
     dropped: Mutex<BTreeMap<u64, f64>>,
     changed: Mutex<Vec<u64>>,
+    not_final: Mutex<std::collections::BTreeSet<u64>>,
 }
 
 impl Ball {
@@ -105,6 +107,24 @@ impl Ball {
             .or_default() += by;
         self.changed.lock().expect("the ground's lock").push(patch);
     }
+
+    /// The patch's ground answers but is not final from now (a change of the patch).
+    fn hold_not_final(&self, patch: u64) {
+        self.not_final
+            .lock()
+            .expect("the ground's lock")
+            .insert(patch);
+        self.changed.lock().expect("the ground's lock").push(patch);
+    }
+
+    /// The patch's final ground joins (a change of the patch).
+    fn make_final(&self, patch: u64) {
+        self.not_final
+            .lock()
+            .expect("the ground's lock")
+            .remove(&patch);
+        self.changed.lock().expect("the ground's lock").push(patch);
+    }
 }
 
 struct Shared(Arc<Ball>);
@@ -120,6 +140,14 @@ impl Ground for Shared {
     fn patches(&self, dir: DVec3) -> Vec<u64> {
         vec![Ball::patch(dir)]
     }
+    fn final_at(&self, dir: DVec3) -> bool {
+        !self
+            .0
+            .not_final
+            .lock()
+            .expect("the ground's lock")
+            .contains(&Ball::patch(dir))
+    }
     fn changed(&self) -> Vec<u64> {
         std::mem::take(&mut *self.0.changed.lock().expect("the ground's lock"))
     }
@@ -133,12 +161,7 @@ fn law_pass(
     mut regions: ResMut<RealmRegions>,
     mut driven: ResMut<MovingChildren>,
     mut standing: ResMut<Standing>,
-    (field, turn, level, ground): (
-        Res<RealmField>,
-        Res<FrameTurn>,
-        Res<RealmLevel>,
-        Res<GroundSource>,
-    ),
+    (field, turn, level, ground, coming): crate::stub::placement::RealmFacts,
 ) {
     crate::stub::placement::step_children(
         &config,
@@ -146,7 +169,7 @@ fn law_pass(
         &mut regions,
         &mut driven,
         &mut standing,
-        (&field, &turn, &level, &ground),
+        (&field, &turn, &level, &ground, &coming),
     );
 }
 
@@ -201,6 +224,7 @@ impl Rig {
         world.insert_resource(FrameTurn(Some(home_turn())));
         world.insert_resource(RealmLevel(Some(HOME_LEVEL_M)));
         world.insert_resource(GroundSource(Some(ground)));
+        world.insert_resource(crate::stub::stand::GroundComing::default());
         world.insert_resource(Standing::default());
         let (mut stand, mut writer, mut pass) = (
             Schedule::default(),
@@ -459,6 +483,645 @@ fn g_rest_the_ground_drops_under_a_resting_hull_the_ramp_carries_it_and_it_rests
         again - landed + 1,
         need,
         "it rests again N passing steps later"
+    );
+}
+
+/// ★ G-FINAL 1 (PH22; the step 1 plan's §3.26, written before the run). Hull 15 berthed 200 m over its floor at the
+/// equator, its ground answering but not final: for 120 ticks it is not in the law, not on a ramp, and its berth stays the
+/// same bit for bit. When its ground becomes final (its patch changes) it enters the law and falls exactly as a hull whose
+/// first statement is on that ground: its record bit for bit at each of 120 more ticks.
+#[test]
+fn g_final_1_a_parked_hull_waits_at_its_berth_until_its_ground_is_final_then_falls_as_on_a_first_statement()
+ {
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let mut waiting = Rig::home(&[(HULL, berth)]);
+    waiting.ball.hold_not_final(1);
+    let start = waiting.berth(HULL);
+    let first = 1_000_u64;
+    for now in first..first + 120 {
+        waiting.tick(now);
+        assert_eq!(
+            waiting.book().motion_of(HULL),
+            None,
+            "tick {now}: not in the law"
+        );
+        assert!(
+            !waiting.world.resource::<Standing>().ramps(HULL),
+            "tick {now}: not on a ramp"
+        );
+        assert_eq!(waiting.berth(HULL), start, "tick {now}: its berth");
+    }
+    assert!(
+        waiting.world.resource::<Standing>().stands(HULL),
+        "its ground is still read"
+    );
+    let k = first + 120;
+    waiting.ball.make_final(1);
+    let mut reference = Rig::home(&[(HULL, berth)]);
+    for now in k..k + 120 {
+        waiting.tick(now);
+        reference.tick(now);
+        assert!(reference.book().moves(HULL), "tick {now}: it falls");
+        assert_eq!(
+            waiting.motion(HULL).motion_record(0),
+            reference.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+    }
+    let fell = start.length() - waiting.motion(HULL).metres().length();
+    println!(
+        "G-FINAL 1: waited 120 ticks at its berth, then fell {fell:.6} m in 120 ticks, bit for bit"
+    );
+}
+
+/// ★ G-FINAL 2 (PH22; §3.26). Hull 15 at rest on its floor; the patch under it drops 2 m and is not final: for 120 ticks
+/// it stays at rest, is not carried, and its record stays the same bit for bit. When the patch is final again, the ramp
+/// carries it to its new floor within 1 µm (G-REST item 5's bound).
+#[test]
+fn g_final_2_a_resting_hull_whose_ground_stops_being_final_is_not_carried_until_it_is_final_again()
+{
+    let r_f = floor_along(DVec3::X);
+    let mut rig = Rig::home(&[(HULL, DVec3::X * (r_f - 1.0))]);
+    rig.tick(1_000);
+    let rested = rig.rests_after_n_passing_steps(HULL, 1_001, 500);
+    let record = rig.motion(HULL).motion_record(0);
+    rig.ball.hold_not_final(1);
+    rig.ball.drop_patch(1, 2.0);
+    for now in rested + 1..rested + 121 {
+        rig.tick(now);
+        assert!(rig.book().rests(HULL), "tick {now}: at rest");
+        assert!(!rig.book().carried(HULL), "tick {now}: not carried");
+        assert_eq!(rig.motion(HULL).motion_record(0), record, "tick {now}");
+    }
+    let k = rested + 121;
+    rig.ball.make_final(1);
+    rig.stand_at(k);
+    assert!(rig.book().carried(HULL), "its final ground carries it");
+    rig.writer.run(&mut rig.world);
+    let ramp_ticks = (crate::stub::stand::STAND_RAMP_S / GAME_DT).round() as u64;
+    let mut landed = None;
+    for now in k + 1..k + 2 * ramp_ticks {
+        rig.stand_at(now);
+        if !rig.book().carried(HULL) {
+            landed = Some(now);
+            break;
+        }
+        rig.writer.run(&mut rig.world);
+    }
+    assert_eq!(landed.expect("the ramp landed") - k, ramp_ticks);
+    let off = rig.motion(HULL).metres().length() - (r_f - 2.0);
+    println!(
+        "G-FINAL 2: not carried for 120 ticks; then the ramp landed {off:+.3e} m off its new floor"
+    );
+    assert!(off.abs() <= 1.0e-6, "{off} m off its new floor");
+}
+
+/// ★ G-FINAL 4, THE HULL (PH22; §3.26). Hull 15 falls from 200 m over its floor; 10 ticks into the fall its ground stops
+/// being final. An awake hull does not wait: its record equals the record of the same fall on final ground, bit for bit,
+/// at every tick until it has rested for 10 ticks.
+#[test]
+fn g_final_4_an_awake_hull_does_not_wait_for_its_final_ground() {
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let (mut a, mut b) = (Rig::home(&[(HULL, berth)]), Rig::home(&[(HULL, berth)]));
+    let mut rested = None;
+    for now in 1_000_u64..4_000 {
+        if now == 1_010 {
+            a.ball.hold_not_final(1);
+        }
+        a.tick(now);
+        b.tick(now);
+        assert_eq!(
+            a.motion(HULL).motion_record(0),
+            b.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+        if b.book().rests(HULL) {
+            let at = *rested.get_or_insert(now);
+            if now >= at + 10 {
+                break;
+            }
+        }
+    }
+    let at = rested.expect("it rested");
+    assert!(
+        a.book().rests(HULL),
+        "it rests on the ground that is not final"
+    );
+    println!(
+        "G-FINAL 4 (the hull): fell, landed and rested at tick {at}, bit for bit with the fall on final ground"
+    );
+}
+
+/// The node that hosts hull 15 (its up-lanes' attested sender).
+const HULL_NODE: NodeId = NodeId(77);
+
+/// Hull 15's coordinate: a ship inside the planet 9 — the sender's name on its up-lanes.
+fn hull_coord() -> RealmCoord {
+    RealmCoord::from_path(RealmPath::from_levels(vec![
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Universe, 0),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Galaxy, 2),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::System, 7),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Planet, 9),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Ship, 15),
+    ]))
+    .expect("a five-level path has a leaf")
+}
+
+/// ★ HULL 15 STATES WHAT IT IS AND WHAT IT DOES AT `at` (PH22; §3.26 G-FINAL 7): its facts (50 t, 12 m², 0.82) and its
+/// drive `push`, admitted through the realm's own up-lanes (`drive::on_child_facts`, `drive::on_child_drive`) as the
+/// tick's inbound admits them after the tick's pass.
+fn admit_up(rig: &mut Rig, at: u64, push: [i64; 3]) {
+    let berth = {
+        let regions = rig.world.resource::<RealmRegions>();
+        let (stood, tier) = regions.stood_place(HULL);
+        (regions.facing_of(HULL), stood, tier)
+    };
+    let nodes = BTreeMap::from([(HULL, HULL_NODE)]);
+    let mut stats = crate::stub::StubStats::default();
+    let mut driven = rig.world.resource_mut::<MovingChildren>();
+    let book = driven.integrator_mut();
+    crate::stub::drive::on_child_facts(
+        vd_wire::intershard::ChildFacts {
+            child: hull_coord(),
+            child_fence: Fence(3),
+            at: UniverseTick(at),
+            mass_g: 50_000_000,
+            cross_section_mm2: 12_000_000,
+            drag_micro: 820_000,
+            declared: vd_wire::intershard::DeclaredStates::default(),
+        },
+        HULL_NODE,
+        PLANET,
+        true,
+        &nodes,
+        berth,
+        book,
+        &mut stats,
+    );
+    crate::stub::drive::on_child_drive(
+        vd_wire::intershard::ChildDrive {
+            child: hull_coord(),
+            child_fence: Fence(3),
+            at: UniverseTick(at),
+            push,
+            turn: [0; 3],
+        },
+        HULL_NODE,
+        PLANET,
+        true,
+        &nodes,
+        berth,
+        book,
+        &mut stats,
+    );
+    assert_eq!(
+        (stats.child_facts_received, stats.child_drive_received),
+        (1, 1),
+        "tick {at}: both admitted"
+    );
+}
+
+/// ★ G-FINAL 7, THE HULL'S ORDER (PH22; §3.26, written before the run). Hull 15 berthed 200 m over its floor at the
+/// equator, its ground answering but not final; its facts and a nought drive admitted every tick, (a) from before the
+/// stand's first statement and (b) from after it. For 120 ticks its berth and its record stay bit for bit, it is not in
+/// the law, the law steps no body and it is on no ramp. When its ground becomes final it enters the law at its berth
+/// and falls: its record at each of 120 more ticks equals, bit for bit, that of a hull given the same facts and drive at
+/// the same ticks whose ground is final from its first statement.
+#[test]
+fn g_final_7_a_hull_whose_facts_come_first_waits_for_its_final_ground_then_falls_as_on_a_first_statement()
+ {
+    assert_eq!(hull_coord().lowered(), HULL);
+    assert_eq!(hull_coord().parent().expect("a parent").lowered(), PLANET);
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let first = 1_000_u64;
+    let k = first + 120;
+    for (case, from) in [("(a) before", first - 1), ("(b) after", first)] {
+        let mut waiting = Rig::home(&[(HULL, berth)]);
+        waiting.ball.hold_not_final(1);
+        let start = waiting.berth(HULL);
+        if from < first {
+            admit_up(&mut waiting, from, [0; 3]);
+        }
+        let mut record = None;
+        for now in first..k {
+            waiting.tick(now);
+            admit_up(&mut waiting, now, [0; 3]);
+            let held = waiting.motion(HULL).motion_record(0);
+            assert_eq!(
+                *record.get_or_insert(held),
+                held,
+                "{case}, tick {now}: its record"
+            );
+            assert!(
+                !waiting.book().in_law(HULL) & !waiting.book().rests(HULL),
+                "{case}, tick {now}: not in the law"
+            );
+            assert_eq!(
+                waiting.stepped(),
+                0,
+                "{case}, tick {now}: the law steps no body"
+            );
+            assert!(
+                !waiting.world.resource::<Standing>().ramps(HULL),
+                "{case}, tick {now}: on no ramp"
+            );
+            assert_eq!(waiting.berth(HULL), start, "{case}, tick {now}: its berth");
+        }
+        waiting.ball.make_final(1);
+        let mut reference = Rig::home(&[(HULL, berth)]);
+        admit_up(&mut reference, k - 1, [0; 3]);
+        for now in k..k + 120 {
+            waiting.tick(now);
+            reference.tick(now);
+            admit_up(&mut waiting, now, [0; 3]);
+            admit_up(&mut reference, now, [0; 3]);
+            assert!(reference.book().moves(HULL), "{case}, tick {now}: it falls");
+            assert_eq!(
+                waiting.motion(HULL).motion_record(0),
+                reference.motion(HULL).motion_record(0),
+                "{case}, tick {now}"
+            );
+        }
+        let fell = start.length() - waiting.motion(HULL).metres().length();
+        println!(
+            "G-FINAL 7 {case}: its facts admitted, it waited 120 ticks at its berth, then fell {fell:.6} m in 120 ticks, \
+             bit for bit"
+        );
+    }
+}
+
+/// ★ G-FINAL 7, THE PUSH AND THE REALM WITH NO GROUND (PH22; §3.26, written before the run). A push that is not nought,
+/// admitted while hull 15 waits, puts it in the law at that tick: from then its record equals, bit for bit, that of a
+/// hull over the same ground whose facts and push first arrive at that tick. In a realm with no ground, a hull opened by
+/// its facts and a nought drive alone is stepped by the law bit for bit as a hull a push put in the law at that tick.
+#[test]
+fn g_final_7_a_push_puts_a_waiting_hull_in_the_law_and_a_realm_with_no_ground_steps_it() {
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let up = [20 * vd_wire::intershard::DRIVE_UNITS_PER_MPS2 as i64, 0, 0];
+    let (first, p) = (1_000_u64, 1_060_u64);
+    let (mut waiting, mut late) = (Rig::home(&[(HULL, berth)]), Rig::home(&[(HULL, berth)]));
+    for rig in [&mut waiting, &mut late] {
+        rig.ball.hold_not_final(1);
+    }
+    admit_up(&mut waiting, first - 1, [0; 3]);
+    for now in first..p {
+        waiting.tick(now);
+        late.tick(now);
+        admit_up(&mut waiting, now, [0; 3]);
+    }
+    for now in p..p + 120 {
+        waiting.tick(now);
+        late.tick(now);
+        admit_up(&mut waiting, now, up);
+        admit_up(&mut late, now, up);
+        assert!(waiting.book().in_law(HULL), "tick {now}: in the law");
+        assert_eq!(
+            waiting.motion(HULL).motion_record(0),
+            late.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+    }
+    let rose = waiting.motion(HULL).metres().length() - berth.length();
+    println!(
+        "G-FINAL 7 (the push): in the law at its push, rose {rose:.6} m in 119 ticks, bit for bit"
+    );
+    // The realm with no ground.
+    let (mut opened, mut pushed) = (Rig::home(&[(HULL, berth)]), Rig::home(&[(HULL, berth)]));
+    for rig in [&mut opened, &mut pushed] {
+        rig.world.resource_mut::<GroundSource>().0 = None;
+        admit_up(rig, first - 1, [0; 3]);
+    }
+    pushed
+        .world
+        .resource_mut::<MovingChildren>()
+        .integrator_mut()
+        .wake(HULL);
+    for now in first..first + 120 {
+        opened.tick(now);
+        pushed.tick(now);
+        admit_up(&mut opened, now, [0; 3]);
+        admit_up(&mut pushed, now, [0; 3]);
+        assert_eq!(opened.stepped(), 1, "tick {now}: the law steps it");
+        assert_eq!(
+            opened.motion(HULL).motion_record(0),
+            pushed.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+    }
+    let fell = berth.length() - opened.motion(HULL).metres().length();
+    println!(
+        "G-FINAL 7 (no ground): stepped by the law, fell {fell:.6} m in 120 ticks, bit for bit"
+    );
+}
+
+/// ★ G-FINAL 8, THE HULL'S ORDER WITH NO GROUND FIRST (PH22; §3.26, written before the run). Hull 15 berthed 200 m over
+/// its floor; its facts and a nought drive admitted every tick. (1) 60 ticks with no field and no ground: its record bit
+/// for bit, not in the law. (2) The field told, no ground, 60 ticks: it falls, in the law from its first step that moves
+/// it, bit for bit with a hull put in the law at the field's tick. (3) The ground comes, not final, 60 ticks; then final,
+/// 60 ticks: it does not wait (a body in flight), bit for bit with that hull at every tick.
+#[test]
+fn g_final_8_a_hull_the_field_moves_before_its_ground_comes_is_in_the_law_and_does_not_wait() {
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let (mut opened, mut pushed) = (Rig::home(&[(HULL, berth)]), Rig::home(&[(HULL, berth)]));
+    let first = 1_000_u64;
+    for rig in [&mut opened, &mut pushed] {
+        rig.world.resource_mut::<GroundSource>().0 = None;
+        rig.world.resource_mut::<RealmField>().0 = None;
+        rig.world.resource_mut::<FrameTurn>().0 = None;
+        admit_up(rig, first - 1, [0; 3]);
+    }
+    let record = opened.motion(HULL).motion_record(0);
+    for now in first..first + 60 {
+        opened.tick(now);
+        admit_up(&mut opened, now, [0; 3]);
+        assert_eq!(
+            opened.motion(HULL).motion_record(0),
+            record,
+            "(1) tick {now}"
+        );
+        assert!(
+            !opened.book().in_law(HULL),
+            "(1) tick {now}: not in the law"
+        );
+    }
+    let f = first + 60;
+    for now in first..f {
+        pushed.tick(now);
+        admit_up(&mut pushed, now, [0; 3]);
+    }
+    for rig in [&mut opened, &mut pushed] {
+        rig.world.resource_mut::<RealmField>().0 = Some(home_field());
+        rig.world.resource_mut::<FrameTurn>().0 = Some(home_turn());
+    }
+    pushed
+        .world
+        .resource_mut::<MovingChildren>()
+        .integrator_mut()
+        .wake(HULL);
+    let g = f + 60;
+    for now in f..g + 120 {
+        if now == g {
+            for rig in [&mut opened, &mut pushed] {
+                let ground = Shared(Arc::clone(&rig.ball));
+                rig.ball.hold_not_final(1);
+                rig.world.resource_mut::<GroundSource>().0 = Some(Box::new(ground));
+            }
+        }
+        if now == g + 60 {
+            for rig in [&mut opened, &mut pushed] {
+                rig.ball.make_final(1);
+            }
+        }
+        opened.tick(now);
+        pushed.tick(now);
+        admit_up(&mut opened, now, [0; 3]);
+        admit_up(&mut pushed, now, [0; 3]);
+        assert!(opened.book().in_law(HULL), "tick {now}: in the law");
+        assert_eq!(
+            opened.motion(HULL).motion_record(0),
+            pushed.motion(HULL).motion_record(0),
+            "tick {now}"
+        );
+    }
+    let fell = berth.length() - opened.motion(HULL).metres().length();
+    println!(
+        "G-FINAL 8: still for 60 ticks with no field; then in the law from its first moving step, fell {fell:.6} m in 180 \
+         ticks, bit for bit"
+    );
+}
+
+/// ★ G-FINAL 9, A WAITING HULL IS NOT A MOVER (PH22; §3.26, written before the run). While a child waits (G-FINAL 7's
+/// order (a)), it is not among the realm's moving children, nor in the book's children or its iteration, and the book is
+/// empty. At the tick the stand enters it, it is among them. ★ THE FIRST RUN FAILED its first clause for hull 15: a ship
+/// is always among the moving children by the 2026-09-05 placement rule (`RealmRegions`: a ship's row is always the
+/// overlay's, at rest too), which the cure does not change. So the first clause is checked on station 5 (a lawful driven
+/// child, as the pad's test does), and the book's clauses on both.
+#[test]
+fn g_final_9_a_waiting_hull_is_not_a_mover() {
+    const PAD: RealmId = RealmId::Station(5);
+    let r_f = floor_along(DVec3::X);
+    for child in [HULL, PAD] {
+        let mut rig = Rig::home(&[(child, DVec3::X * (r_f + 200.0))]);
+        rig.ball.hold_not_final(1);
+        let movers = |rig: &Rig| {
+            rig.world
+                .resource::<RealmRegions>()
+                .moving_children_of(PLANET, rig.book())
+        };
+        let first = 1_000_u64;
+        admit_child(&mut rig, child, first - 1);
+        for now in first..first + 120 {
+            rig.tick(now);
+            admit_child(&mut rig, child, now);
+            if child == PAD {
+                assert!(
+                    !movers(&rig).contains(&child),
+                    "{child:?}, tick {now}: not a mover"
+                );
+            }
+            assert_eq!(
+                rig.book().children().count(),
+                0,
+                "{child:?}, tick {now}: children"
+            );
+            assert_eq!(rig.book().iter().count(), 0, "{child:?}, tick {now}: iter");
+            assert!(rig.book().is_empty(), "{child:?}, tick {now}: empty");
+        }
+        let k = first + 120;
+        rig.ball.make_final(1);
+        rig.tick(k);
+        assert!(
+            movers(&rig).contains(&child),
+            "{child:?}, tick {k}: a mover"
+        );
+        assert_eq!(rig.book().children().collect::<Vec<_>>(), vec![child]);
+        assert!(!rig.book().is_empty());
+    }
+}
+
+/// ★ G-FINAL 10, THE GROUND THAT COMES (the track's decision after PH22; §3.26, written before the run). Hull 15 berthed
+/// 200 m over its floor; its facts and a nought drive admitted every tick; the realm's ground comes and is not here. (1) 60
+/// ticks with the told turn and no field (before the charter): its record bit for bit, not in the law, not among the
+/// book's children or its iteration, the book empty, the law steps no body. (2) 60 ticks with the field (the body started,
+/// its solve running): the same. (3) The ground armed (it no longer comes), not final, 60 ticks: the same. (4) The ground
+/// final: at each of 120 more ticks its record equals, bit for bit, that of a hull with the same facts and drive whose
+/// ground is final from its first statement, and that hull falls. (5) The control: with the ground not coming, phase 1
+/// moves the hull by the turn alone, and it is in the law from its first moving step (the hole the decision closes).
+#[test]
+fn g_final_10_a_hull_waits_while_its_realms_ground_comes() {
+    let r_f = floor_along(DVec3::X);
+    let berth = DVec3::X * (r_f + 200.0);
+    let first = 1_000_u64;
+    // Before the charter the shard holds no field and no level (`start_body` states both), only the told turn (CORRECTED
+    // after the first run: the first fixture kept the level, whose part at the equator adds half the centrifugal term).
+    let before_the_charter = |rig: &mut Rig, coming: bool| {
+        rig.world.resource_mut::<GroundSource>().0 = None;
+        rig.world.resource_mut::<RealmField>().0 = None;
+        rig.world.resource_mut::<RealmLevel>().0 = None;
+        rig.world
+            .resource_mut::<crate::stub::stand::GroundComing>()
+            .0 = coming;
+    };
+    let mut rig = Rig::home(&[(HULL, berth)]);
+    before_the_charter(&mut rig, true);
+    let start = rig.berth(HULL);
+    admit_up(&mut rig, first - 1, [0; 3]);
+    let record = rig.motion(HULL).motion_record(0);
+    let still = |rig: &Rig, phase: &str, now: u64| {
+        assert_eq!(
+            rig.motion(HULL).motion_record(0),
+            record,
+            "{phase}, tick {now}: its record"
+        );
+        assert!(
+            !rig.book().in_law(HULL) & !rig.book().rests(HULL),
+            "{phase}, tick {now}: not in the law"
+        );
+        assert_eq!(
+            rig.book().children().count(),
+            0,
+            "{phase}, tick {now}: children"
+        );
+        assert_eq!(rig.book().iter().count(), 0, "{phase}, tick {now}: iter");
+        assert!(rig.book().is_empty(), "{phase}, tick {now}: empty");
+        assert_eq!(
+            rig.stepped(),
+            0,
+            "{phase}, tick {now}: the law steps no body"
+        );
+        assert_eq!(rig.berth(HULL), start, "{phase}, tick {now}: its berth");
+    };
+    let (f, g, k) = (first + 60, first + 120, first + 180);
+    for now in first..k {
+        if now == f {
+            rig.world.resource_mut::<RealmField>().0 = Some(home_field());
+            rig.world.resource_mut::<RealmLevel>().0 = Some(HOME_LEVEL_M);
+        }
+        if now == g {
+            let ground = Shared(Arc::clone(&rig.ball));
+            rig.ball.hold_not_final(1);
+            rig.world.resource_mut::<GroundSource>().0 = Some(Box::new(ground));
+            rig.world
+                .resource_mut::<crate::stub::stand::GroundComing>()
+                .0 = false;
+        }
+        rig.tick(now);
+        admit_up(&mut rig, now, [0; 3]);
+        let phase = match now {
+            n if n < f => "(1) the turn, no field",
+            n if n < g => "(2) the field, no ground",
+            _ => "(3) the ground, not final",
+        };
+        still(&rig, phase, now);
+    }
+    rig.ball.make_final(1);
+    let mut reference = Rig::home(&[(HULL, berth)]);
+    admit_up(&mut reference, k - 1, [0; 3]);
+    for now in k..k + 120 {
+        rig.tick(now);
+        reference.tick(now);
+        admit_up(&mut rig, now, [0; 3]);
+        admit_up(&mut reference, now, [0; 3]);
+        assert!(reference.book().moves(HULL), "(4) tick {now}: it falls");
+        assert_eq!(
+            rig.motion(HULL).motion_record(0),
+            reference.motion(HULL).motion_record(0),
+            "(4) tick {now}"
+        );
+    }
+    let fell = start.length() - rig.motion(HULL).metres().length();
+    // (5) The control: the same order with no ground coming.
+    let mut open = Rig::home(&[(HULL, berth)]);
+    before_the_charter(&mut open, false);
+    admit_up(&mut open, first - 1, [0; 3]);
+    let mut moved_at = None;
+    for now in first..f {
+        open.tick(now);
+        admit_up(&mut open, now, [0; 3]);
+        if moved_at.is_none() && open.motion(HULL).motion_record(0) != record {
+            moved_at = Some(now);
+        }
+        assert_eq!(
+            open.book().in_law(HULL),
+            moved_at.is_some(),
+            "(5) tick {now}: in the law from its first moving step"
+        );
+    }
+    let moved_at = moved_at.expect("(5) the turn alone moves it");
+    let rose = open.motion(HULL).metres().length() - start.length();
+    println!(
+        "G-FINAL 10: held its berth 180 ticks while its ground came, then fell {fell:.6} m in 120 ticks, bit for bit; the \
+         control (no ground coming) moved at tick {moved_at} by the turn alone and rose {rose:.3e} m in 60 ticks"
+    );
+}
+
+/// `child`'s facts and a nought drive admitted at `at` through the realm's own up-lanes (a hull through [`admit_up`]; the
+/// station by its own coordinate).
+fn admit_child(rig: &mut Rig, child: RealmId, at: u64) {
+    if child == HULL {
+        admit_up(rig, at, [0; 3]);
+        return;
+    }
+    let coord = RealmCoord::from_path(RealmPath::from_levels(vec![
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Universe, 0),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Galaxy, 2),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::System, 7),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Planet, 9),
+        vd_core::realm_path::RealmLevel::new(vd_core::realm_path::RealmKindTag::Station, 5),
+    ]))
+    .expect("a five-level path has a leaf");
+    assert_eq!(coord.lowered(), child);
+    let berth = {
+        let regions = rig.world.resource::<RealmRegions>();
+        let (stood, tier) = regions.stood_place(child);
+        (regions.facing_of(child), stood, tier)
+    };
+    let nodes = BTreeMap::from([(child, HULL_NODE)]);
+    let mut stats = crate::stub::StubStats::default();
+    let mut driven = rig.world.resource_mut::<MovingChildren>();
+    let book = driven.integrator_mut();
+    crate::stub::drive::on_child_facts(
+        vd_wire::intershard::ChildFacts {
+            child: coord.clone(),
+            child_fence: Fence(3),
+            at: UniverseTick(at),
+            mass_g: 50_000_000,
+            cross_section_mm2: 12_000_000,
+            drag_micro: 820_000,
+            declared: vd_wire::intershard::DeclaredStates::default(),
+        },
+        HULL_NODE,
+        PLANET,
+        true,
+        &nodes,
+        berth,
+        book,
+        &mut stats,
+    );
+    crate::stub::drive::on_child_drive(
+        vd_wire::intershard::ChildDrive {
+            child: coord,
+            child_fence: Fence(3),
+            at: UniverseTick(at),
+            push: [0; 3],
+            turn: [0; 3],
+        },
+        HULL_NODE,
+        PLANET,
+        true,
+        &nodes,
+        berth,
+        book,
+        &mut stats,
+    );
+    assert_eq!(
+        (stats.child_facts_received, stats.child_drive_received),
+        (1, 1)
     );
 }
 

@@ -47,6 +47,7 @@ fn driven_at_rest() -> DrivenChild {
         frozen: false,
         slow_steps: 0,
         carried: false,
+        in_law: true,
     }
 }
 

@@ -50,7 +50,7 @@ of the terrain track uses that eye.
 | S1.4 | THE PARENT'S STEP ON THE RECORD. First the fence: the source scan of the crossing and containment modules with a planted control (§6.2); it fails today, so the slice first cuts the integrator's names from `exterior.rs:26`, `containment.rs:209`, `aoi.rs:284`. Then the integrator of driven children moves from semi-implicit Euler to the split step on the record. Each body takes the one step length (§5.4). | `crates/sim/src/stub/drive.rs:213` (`advance_driven_at`), `placement.rs:73`, `transient.rs:212`, `:241` | the fence and its control; G-IDENTICAL; G-HOVER (open loop); every `vd-sim` test of a driven hull, each changed number derived again from a known answer |
 | S1.5 | REST BY LAW (PH-Q3, PH-Q11). PARKED is deleted as a state of a body (`stand.rs:84`). Rest is derived: a support, Coulomb's hold on the radial floor, and slow for 1 s under 0.977 mm/s. A body at rest is not stepped and no pass visits it. A push, a contact or a change of its support wakes it. | `crates/sim/src/stub/stand.rs`, `drive.rs` | G-REST, G-SCALE |
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
-| S1.7 | THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
+| S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
 | S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
 | S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
@@ -1699,6 +1699,462 @@ Registered (found or kept by the build):
   untouched).
 
 ⬜ NOT RUN (B74): HR5's coverage of the cure's lines, the cluster, flight and render gates.
+
+### 3.26 The floor before the final ground: a body waits for it (the window session's finding; PH21, PH22; written 2026-12-13 before any build or run)
+
+**The finding.** In the first window session (the owner's stored home planet, slot 34) a parked hull 100 m over the
+stand fell at the shard's start onto a floor 360 m over the drawn valley, rested there, and the ramp carried it 455 m
+down in 0.5 s when the fine tile came (the shard's log: `floor_m=6345250.09`; the drawn ground 6 344 886.8 m). In the
+owner's first look the hull hung over the surface, and a walker born at login stood on the same false floor and fell
+361 m when the fine tile came.
+
+**The cause, measured** (`crates/bins/examples/floor_levels.rs`, bench only, the store read and nothing written). The
+shard's floor (`vd_bins::ground::ShardGround::cell_m`) reads the 16 m tile, then the whole 128 m tile, and where neither
+is held the artifact at rung 0: the 8 km rows WITH THEIR OCTAVES. At the hull's berth, at the walker's stand and at the
+hull's rest place:
+
+| the level | radius over the 16 m ground |
+|---|---|
+| the rows with their octaves, rung 0 (the floor before the fine tile) | +351.5 / +364.3 / +360.0 m |
+| the node's row alone, rung 13 | −65.2 / −55.7 / −58.5 m |
+| the 128 m tile's far copy, rung 9 (512 m cells) | +1.1 / +5.7 / +4.7 m |
+| the far copy, rung 12 | −21.6 / −11.9 / −14.8 m |
+| the whole 128 m tile, rung 0 | −0.19 / −0.29 / −0.03 m |
+
+The octaves stand about 420 m over the row here. Over the store's whole tiles (`floor_levels --scan`, every interior
+point of an 8 × 8 grid of each tile):
+
+| a body that stands first on | its later move when the final ground comes: median | p90 | p99 | p99.9 | max |
+|---|---|---|---|---|---|
+| the rows with their octaves (4 327 tiles, 276 928 points; to the 128 m tile) | 301 m | 608 m | 982 m | 2 223 m | 4 240 m |
+| the far copy, rung 9 (the same points) | 4.8 m | 45 m | 89 m | 118 m | 938 m |
+| the whole 128 m tile (1 192 16 m tiles, 71 456 points; to the 16 m tile) | 0.33 m | 7.1 m | 16 m | 23 m | 269 m |
+| the 16 m tile | 0 | 0 | 0 | 0 | 0 |
+
+**The ruling (PH22, road (a)).** A body waits for the final ground. What the build does:
+
+1. **The ground states its final ground.** `stub::stand::Ground` gains `final_at(dir) -> bool`: whether its answer
+   along `dir` is the final ground. Its default is `true` (a ground that has one level only). The shard's ground answers
+   `true` where the body has no fine level (its rows are final), and else only where each of the sixteen cells its read
+   takes (the curve between the cells, PH20 part A) is answered by the 16 m tile. Its radius read does not change: the
+   rows stay its answer where no fine tile is held (the safety net below).
+2. **The stand waits.** `settle` stands a parked child or carries a resting one only where every point of its footprint
+   is on final ground (`stand::final_under`); elsewhere the child waits, as it waits today where the ground is not held.
+   Its patches stay kept (both levels' tiles under its footprint), so the shard reads or solves them. When they join,
+   their patches change and `settle` runs again: the child stands, or (higher than the clearance) it enters the law and
+   falls (PH-Q3), once, onto the final ground.
+3. **A walker born at login waits.** `stub::walker::Walker` gains `waits`: `true` only at the birth of a login
+   (`Walker::born`); while it is `true` and its realm's ground under its footprint is not final, the walker is not
+   stepped (it holds its place bit for bit); at the first step over final ground it becomes `false` for good. ★
+   CORRECTED after G-FINAL 5's first run (below): the first text added "or in a realm with no ground", and that ended
+   the wait of a walker born before its planet's body started. Where the realm holds no ground the walker is stepped
+   as before PH22 and the wait stays. An arrival never waits (`Walker::arrive` sets it `false`): it keeps its speed (the movement
+   ruling: a transfer never changes a speed).
+4. **What does not wait.** An awake body (a pilot's hull, a falling body, a walker after its birth) reads the floor as
+   today: the finest ground held, the rows as a safety net, so it never passes through the ground. REGISTERED: such a
+   body that meets ground whose fine tiles are not held yet meets the rows.
+5. **The log for the gates**: one line when a child waits for its final ground, one when a resting child's support
+   changes and the ground carries it (its two radii), one when a newborn walker's final ground is held.
+
+**The tolerances, written before any run (PH-Q14).**
+
+- **G-FINAL 1 (vd-sim, a test ground whose final flag the test sets).** A parked child over ground that is not final
+  keeps its centre and its lift bit for bit for 120 ticks, is not in the law and is not on a ramp. When the ground
+  becomes final (its patches change), a child higher than its clearance enters the law and falls exactly as a child
+  whose first statement is on that ground: its record bit for bit at each of 120 more ticks. (A child within its
+  clearance is stood by the ramp, the existing rule that G-REST item 5 bounds; corrected before any run.)
+- **G-FINAL 2.** A resting child whose ground stops being final is not carried (its place bit for bit) until its ground
+  is final again.
+- **G-FINAL 3.** A walker born at login over ground that is not final keeps its place bit for bit for 120 ticks while
+  its patches stay kept; when the ground becomes final, it moves by the law (its suit fires at birth, holds the pull and
+  stops at the touch: its place after 120 more ticks equals a walker born at that instant on final ground, bit for bit).
+- **G-FINAL 4.** An arriving walker and an awake hull over ground that is not final are stepped as today: their places
+  equal today's path bit for bit (the default `final_at` keeps every older test unchanged, bit for bit).
+- **G-FINAL 5 (the window reproduction on the stored world, slot 34).** Hull 21's berth set back 100 m over the
+  window stand (`vd-build-ship`), the walker at its stand of the third run, the cluster started cold:
+  - the hull's fall line names a floor at most 30 m over the 16 m ground at its berth's centre (6 344 893.24 m; the
+    hull's support, its clearance and the footprint's relief; today's line said +357 m), and it comes only after the
+    hull's wait line;
+  - after the hull rests, no carry line for it over 0.10 m in 5 minutes;
+  - the walker's body stands 1.80 m ± 0.10 m over the drawn surface (`vdctl state`) once the loading screen is gone,
+    and its height over it never changed by more than 0.10 m after that while the stick was still.
+- The cost: `final_at` reads the same sixteen cells as the radius (16 ground reads more a footprint point). Measured
+  in the release build on the cell fixture and reported; no tolerance (a reading, PH20's memo still owed).
+
+**★ G-FINAL 5's FIRST RUN (2026-12-13, the release build, slot 34, the cluster started cold): THE HULL PASSES, THE WALKER
+FAILS.** G-FINAL 1–4 passed on their first run (vd-sim; 735 tests of the crate pass).
+- **Hull 21: PASS — ★ BY THE ARRIVAL ORDER ONLY (the second run below fails it).** Its wait line at 13:56:39.27 (radius
+  6 345 350.09 m: its berth, 100 m over the rows' floor). Its fall line at 13:57:24.64, after its wait
+  line, onto the floor 6 344 901.45 m: 8.21 m over the 16 m ground at its berth's centre (the bound 30 m; the first
+  session's line said +357 m). No carry line for it in the next 14 minutes (the bound: none over 0.10 m in 5 minutes).
+  It rests 49.4 m from the walker at the radius 6 344 894.78 m (`vdctl state`).
+- **The walker: FAILED.** The client's eye probe (one reading a second) read the walker at 6 344 885.53 m from the login
+  to 13:57:24, at 6 345 247.82 m at 13:57:25 (362 m up: on the rows with their octaves), and back at 6 344 880.03 m at
+  13:57:47: 368 m of motion after the loading screen went (the bound 0.10 m). Its end state is right (1.865 m over the
+  drawn surface); its path is not. THE CAUSE: the line "a newborn walker moves on its final ground" came at
+  13:56:32.76, 4 s before the body started from its told charter (13:56:36.71) and 6 s before the shard armed its ground
+  (13:56:39.17). Item 3's words "or in a realm with no ground" ended the wait while the realm had no ground YET.
+- **Item 3 CORRECTED (before the second run).** Only a ground that answers final ends the wait. Where the realm holds no
+  ground (its body not started, its world not in hand, open space) the walker is stepped as before PH22 and the wait
+  stays. So G-FINAL 3's last clause ("in a realm with no ground, and at the frame's centre, a newborn walker does not
+  wait") is wrong by this finding. It is replaced: there the walker is stepped bit for bit as a walker that does not
+  wait, and its wait stays.
+- **G-FINAL 6, THE RUN'S ORDER (vd-sim; written before its run).** A walker born at login on the home planet's floor:
+  60 steps in a realm with no field and no ground, then 60 steps with the field and no ground — at each step its push
+  and its pose equal those of the same walker with no wait, bit for bit, and its wait stays; then 120 steps over a ground
+  that answers but is not final — no push, its pose bit for bit; then the ground is final — at each of 120 more steps its
+  push and its pose equal those of the same walker with no wait from that instant, bit for bit, and its wait ends at the
+  first of them.
+- **What the run found besides (not this track's work; reported).** (1) The client's loading screen went at its first
+  frame (13:56:35, `wanted=0`): it judged the ground complete before it wanted any piece, about 50 s before the hull's
+  16 m ground was held (B86's and B383's judge, the terrain track's). (2) The planet's tick stalled 51.6 s at its start
+  (`tick pace slowest_ms=51567`, 13:56:39–13:57:24, after "the advance calculation begins"). The first session (before
+  the cure) stalled 47.3 s in the same place, so the cure does not cause it. Most of the hull's 45 s wait is this stall.
+  (3) The second stored hull (`…541996544`, radius 6 347 774.42 m) still waited for its final ground after 14 minutes.
+
+**★ G-FINAL 5's SECOND RUN (2026-12-13, 14:25–14:38 UTC, the walker's cure in the release build, the cluster started
+cold): THE WALKER'S PATH IS CURED, THE HULL FAILS.**
+- **Hull 21: FAILED.** The hull's own shard started at 14:25:32.5, 7 s before the planet's body (14:25:39.20); its facts
+  and its nought drive reached the planet first. Its wait line came at 14:25:41.53 (radius 6 345 350.09 m), but no fall
+  line came. The planet's tick then stalled 71.0 s (`slowest_ms=70998.8`, 14:25:41–14:26:45). At 14:26:46.33 a carry
+  line: from 6 345 250.05 m (the rows' floor) to 6 344 901.56 m, a ramp of 348.49 m (the bound: none over 0.10 m). THE
+  CAUSE: the up-lanes open a child's entry AWAKE when its facts or drive arrive (`drive::DrivenChildren::held_or_open`),
+  and the law steps every awake entry (`advance_all_in`). The stand's wait withheld only the stand's own entry into the
+  law. So the law dropped the hull 100 m onto the rows, it rested there, and the 16 m tile's change carried it down.
+  The first run passed only because there the stand's first statement came before the hull's facts.
+- **The walker: its path is cured; the clause as written FAILS by 0.044 m.** Its release line came at 14:26:46.33,
+  after the ground was armed and after the stall. The eye probe read 6 344 885.527 m from the login (14:25:36.8) to
+  14:26:46, then 6 344 885.671 m at 14:26:47: a step of +0.144 m at the release, then no motion with a still stick
+  (the bound 0.10 m "once the loading screen is gone"). Two causes: the loading screen went at its first frame again
+  (so the bound reads from the login), and the login's height comes from the client's drawn surface, not from the
+  shard's final floor. From 14:31 the stick moved the walker (up to +27 m); the window closed at about 14:35.
+- **Item 4's word "awake" DEFINED (after this run).** A body is awake when a push that is not nought woke it, when the
+  stand entered it into the law, or when it arrived by a crossing — never because its facts or a nought drive arrived.
+  In a realm that holds ground, facts and a nought drive are recorded and do not put a parked child into the law; the
+  stand does that on final ground. In a realm that holds no ground the law steps such a child as before PH22.
+- **G-FINAL 7, THE HULL'S ORDER (vd-sim; written before its run).** A parked child in a realm with ground that is not
+  final, whose facts and nought drive are admitted (a) before the stand's first statement and (b) after it: for 120
+  ticks its centre, its lift and its record stay bit for bit, it is not in the law, the law steps no body, and it is on
+  no ramp. When the ground becomes final (its patches change), it enters the law at its berth and falls: its record at
+  each of 120 more ticks equals, bit for bit, that of a child given the same facts and drive at the same ticks whose
+  ground was final from its first statement. A push that is not nought, admitted while it waits, puts it in the law at
+  that tick: its record then equals, bit for bit, that of a child over the same ground whose facts and push first arrive
+at that tick (the up-lane opens its entry with the push, today's path). In a realm
+  with no ground, a child opened by its facts alone is stepped bit for bit as before PH22.
+- **The cure (built after the tolerance; G-FINAL 7 FAILED on the code before it, both tests).** `drive::DrivenChild`
+  gains `in_law`. An entry that the up-lanes open (facts, a drive) starts out of the law; `DrivenChildren::enter` (the
+  stand), `wake` (a push that is not nought) and `MovingChildren::adopt` (a crossing) put it in the law. `advance_all_in`
+  takes `holds_ground` (the realm's ground source is present) and, with it, does not step an entry out of the law.
+  `stand::settle` asks `in_law` and `law_steps` in place of today's `still` test (folded in: a child out of the law is
+  parked at its berth until the stand enters it). `moves` answers false for an entry that waits.
+- **The run of the tests (2026-12-13).** G-FINAL 1–4, 6 and 7 pass: (a) and (b) waited 120 ticks at the berth with the
+  law stepping no body, then fell 28.487469 m in 120 ticks bit for bit; the push put the hull in the law at once (it rose
+  28.629431 m in 119 ticks, bit for bit); in a realm with no ground the hull fell 28.487469 m, bit for bit with a hull in
+  the law. vd-sim's library: 738 tests pass, 7 ignored, none fail; fmt and clippy (`--no-deps`, vd-sim, vd-bins) clean.
+
+**★ G-FINAL 5's THIRD RUN (2026-12-13, 14:55–15:04 UTC, the in-law cure in the release build, the cluster started
+cold): THE HULL PASSES; IT IS NOT SHOWN THAT ITS FACTS CAME FIRST. THE WALKER'S CLAUSES FAIL BY THE LOADING SCREEN.**
+- **The order is not shown.** The hull's shard started at 14:57:09.47, the planet's body at 14:57:12.59 and its fine
+  tiles were armed at 14:57:15.34. But the hull's shard started first in run 1 too (13:56:32.80 against 13:56:36.71),
+  and run 1 passed on the code before the cure; so the shards' start order does not show when the facts arrived. No
+  line of the planet's log names the facts' arrival, and the stand prints the same fall line in both cases. Run 2's
+  failure is explained by the stall: the pass after a 71.0 s stall steps every awake child through about 3 550 ticks at
+  once, so the hull fell 100 m onto the rows and rested inside one pass.
+- **Hull 21: PASS.** Its wait line at 14:57:15.34 (radius 6 345 350.09 m, its berth). It came inside one planet tick of
+  63.3 s (from about 14:57:09.6 to 14:58:12.9; the tick also holds the body's start and the fine tiles' arm), 57.6 s
+  before the tick's end (corrected after the fourth run: this record first read "the tick then stalled 63.3 s"). Its
+  fall line at 14:58:12.95, after the wait line, onto the floor 6 344 901.45 m: 8.21 m over the 16 m ground
+  at its berth's centre (the bound 30 m). No carry line for it to the end of the watch (15:04:09, more than 5 minutes
+  after its fall). It rests at the radius 6 344 894.78 m, the same place as in run 1 (`vdctl state`).
+- **The walker: its path holds; two clauses FAIL as written.** The release line came at 14:58:14.13, after the hull's
+  fall. The eye probe read 6 344 885.527 m from the login (14:57:11.9) to the release, then 6 344 885.671 m, and no
+  change to the end (15:04): one step of +0.144 m (0.146 m in all) at its release, as in run 2. (1) The release step
+  passes the bound of 0.10 m after the loading screen, which went at its first frame again (14:57:11.94, `wanted=0`).
+  (2) At 15:04 the body stood 1.944 m over the drawn surface (the bound 1.80 ± 0.10 m), but the window had drawn 123
+  pieces with 4 549 pending, and its drawn surface rose 0.29 m between two readings 6 minutes apart; so this reading is
+  not of the final drawn ground. ★ MEASURED AFTER THE RUN (`floor_levels`, the store only): the 16 m ground at the
+  walker's point is 6 344 883.73 m — the drawn surface at 15:04 (6 344 883.727 m; the first reading, 6 344 883.43 m,
+  was the 128 m ground). So the drawn surface and the shard's ground agree here. Around the walker's footprint (0.6 m
+  wide) the 16 m ground stands 0.00 to 0.24 m over the ground at its centre (a slope of about 30° at the steepest
+  corner). The walker's rule stands the eye 1.8 m over the highest ground under its footprint (`walker.rs`, clearance
+  0): 6 344 885.671 − 1.8 = 6 344 883.871 m, 0.144 m over the centre. So the login's pose, 1.80 m over the ground at the
+  centre, was 0.144 m low by the footprint rule; the release step is that, and the 1.944 m reading is the footprint
+  rule on a slope (the clause's band reads the centre's surface). ★ CORRECTED by PH23's re-read (below): the 0.00 to
+  0.24 m (and the 30°) were the CELLS' own heights at the footprint's edge points (one height a cell), not the shard's
+  read. By the shard's read (the curve between the cells, PH20) the footprint's relief is 0.069 m at a corner 0.424 m
+  from the centre (about 9°), and the curve stands 0.075 m over the cell's height at the centre. The 0.144 m is the two
+  together; the footprint rule is half of it.
+- **Not this cure's (reported).** The loading screen at frame 1 (B86's and B383's judge, the terrain track's); the
+  planet's boot stall (63.3 s here, 71.0 s and 51.6 s before); the second stored hull still waits (no 16 m tile in the
+  store under it).
+- **The review after the run found two holes in the cure and one gap in its evidence (written before their fixes and
+  runs).**
+  1. *The fold dropped half of `still`.* The old test also asked "has not moved". An entry that its facts opened in a
+     realm whose field is told but whose ground is not yet armed is stepped by the law and falls; when the ground comes
+     it is still out of the law, so the pass freezes it where it fell, with its speed kept, and the stand treats it as
+     parked at its berth. On a stored world no tick runs between the field's statement and the ground's arm (one call,
+     `body_start::start_body`); on a first solve the ground comes when the solve lands (hours).
+  2. *A waiting hull still counted as a mover.* `MovingChildren::children`, `iter` and `is_empty` read the whole awake
+     map, so the window's lane split, the area of interest and the containment sweep saw a waiting hull every tick.
+  3. *The evidence.* A log line is owed where an up-lane opens an entry, and G-FINAL 5 runs again with it.
+- **G-FINAL 8, THE HULL'S ORDER WITH NO GROUND FIRST (vd-sim; written before its run).** Hull 15 berthed 200 m over its
+  floor; its facts and a nought drive admitted every tick. (1) 60 ticks in a realm with no field and no ground: its
+  record stays bit for bit and it is not in the law (the law steps it and it does not move). (2) The field is told, no
+  ground, 60 ticks: it falls, in the law from its first step that moves it, its record bit for bit with a hull put in
+  the law at the field's tick. (3) The ground comes, not final, 60 ticks; then final, 60 ticks: it does not wait (a body
+  in flight, item 4), its record bit for bit with that hull at every tick.
+- **G-FINAL 9, A WAITING HULL IS NOT A MOVER (vd-sim; written before its run).** While hull 15 waits (G-FINAL 7's
+  order), it is not among the realm's moving children (`RealmRegions::moving_children_of`), nor in
+  `MovingChildren::children` or `iter`, and the book `is_empty`. At the tick the stand enters it, it is among them.
+- **The fixes (after G-FINAL 8 and 9 FAILED on the code before them: G-FINAL 8 at its tick 1060, "in the law"; G-FINAL 9
+  at its first tick, "not a mover").** (1) `advance_all_in`: an entry out of the law that a step moves is in the law from
+  that step (a body in flight never waits); with no field it does not move, so it stays out (G-FINAL 8's first phase held
+  on the code before the fix too). (2) `MovingChildren::children`, `iter` and `is_empty` read the entries that move
+  (`DrivenChildren::moving`: in the law, or the realm held no ground at the last pass). (3) `drive::lane_entry` logs one
+  line when an up-lane opens a child's entry.
+- **G-FINAL 9's first run FAILED its first clause for hull 15 by an older rule, not the cure's**: every ship is among the
+  moving children by the 2026-09-05 placement rule (`RealmRegions`: a ship's row is always the overlay's, at rest too),
+  so a waiting ship is a mover there as a resting ship is. The clause's text is kept; it is checked on station 5 (a
+  lawful driven child, as the pad's test checks rest), the book's clauses on both. The owner's word on the ship rule is
+  not asked: a ship at rest costs the same row today.
+- **The run after the fixes (2026-12-13).** G-FINAL 1–4 and 6–9 pass: G-FINAL 8 stood still 60 ticks with no field, then
+  was in the law from its first moving step and fell 64.096925 m in 180 ticks, bit for bit with a hull put in the law at
+  the field's tick, through the ground's arrival (not final) and its final change; G-FINAL 9 on station 5 and on hull 15's
+  book. vd-sim's library: 740 tests pass, 7 ignored, none fail (the G-IDENTICAL tests of the walker and the driven child
+  among them).
+- **vd-bins's library after the fixes: two tests FAIL in the terrain's code.** The run with the other test targets
+  stopped at its 30-minute bound: 131 tests passed, 9 ignored, 2 failed, and one did not finish
+  (`artifact_boot::tests::a_shard_solves_once_then_reads_and_refuses_a_lying_store`). The two failed tests, run alone
+  (550.6 s), FAIL again:
+  1. `artifact_source::tests::the_moons_artifact_as_a_source`: the artifact's head states `records: true`; the test
+     expects `false`.
+  2. `solve_copy::tests::the_control_is_the_games_own_solve`: the copy's report differs from the game's solve.
+  Both tests read the moon's terrain solve and nothing that this track changes. Against its base (`6b374048`, the
+  remote `perf` at the rebase; the remote has one newer commit now, `0e30ec77`, which does not change the two test
+  files and does not name the head's `records`), the track changes in vd-bins only the field's code (`lib.rs`),
+  `ground.rs` (`final_at`) and its tests, and in vd-seed it only adds `bend::between_cells`; vd-terrain depends on
+  vd-recipe and vd-seed only. The two tests did not run on the base, so the cause is not proven; it is the terrain
+  track's to read. After the fixes and the format: clippy (`--no-deps`, vd-sim, vd-bins, `-D warnings`) is clean, and
+  `one_law_field` passes (9 tests; its 2 readings ignored).
+
+**★ G-FINAL 5's FOURTH RUN (2026-12-13, 15:54–16:04 UTC; the fixes and the up-lane's log line in the release build;
+the cluster started cold; a second cluster from another worktree ran on the same machine): THE HULL PASSES AGAIN. THE
+STAND CAME FIRST, SO THE ORDER THAT THE CURE IS FOR DID NOT OCCUR.**
+- **No up-lane opened the hull's entry.** The new line ("an up-lane opens a child's entry") is in no realm's log.
+  The planet's 51 ticks to 15:58:19.20 hold one tick of 52.6 s; the other 50 together take a few milliseconds of work.
+  So that tick ran from about 15:57:26.6 to 15:58:19.2. It holds the body's start (15:57:30.02), the fine tiles' arm
+  (15:57:31.82), the wait line (15:57:31.82) and the start of the advance calculation (15:57:31.92); then no line for
+  47.3 s. Hull 21's first shard started at 15:57:26.36 and took its first tick at about 15:57:27.7, 1.06 s after the
+  planet's long tick began. The cluster stopped it at 15:57:40.24 ("drained on shutdown signal"), inside that tick; no
+  log line gives the cause. The planet reads its inbound lanes only in a tick, after the stand. So at the next tick
+  (15:58:19.25) the stand put the hull in the law first, and any queued facts or drive found its entry open. The
+  hull's second shard started at 15:58:20.48, after the fall line.
+- **The same timing in every run (read in the saved logs after this run).** The hull's first tick against the start of
+  the planet's long tick:
+
+  | Run | The planet's long tick | The hull's first tick | The result |
+  |---|---|---|---|
+  | before PH22 (13:07 UTC; no wait) | 47.3 s, from about 13:07:51.6 | 13:07:52.69 (+1.09 s) | — |
+  | 1 (the code before the in-law cure) | 51.6 s, from about 13:56:33.0 | 13:56:34.17 (+1.16 s) | PASS |
+  | 2 (the code before the in-law cure) | 71.0 s, from about 14:25:35.0 | 14:25:34.75 (−0.24 s) | FAIL |
+  | 3 (the cure) | 63.3 s, from about 14:57:09.6 | 14:57:10.87 (+1.30 s) | PASS |
+  | 4 (the cure and the fixes) | 52.6 s, from about 15:57:26.6 | 15:57:27.68 (+1.06 s) | PASS |
+
+  In every run the hull's first shard stopped inside the long tick, and its second shard started after it. Only in
+  run 2 did the hull tick before the planet's long tick began, so only there could its facts or a drive open its entry
+  before the stand. That is run 2's likely mechanism in the game; it is inferred from the timing and not shown (no
+  up-lane line in that build). In runs 1 and 3 the timing and the tick's order put the stand first; the line shows it
+  in run 4 only. So the cure of run 2's order is shown in vd-sim alone (G-FINAL 7 and 8); in the game the cure passes in
+  the order "the stand first".
+- **Hull 21: PASS.** Its wait line came at 15:57:31.82 (radius 6 345 350.09 m, the berth). Its fall line came at
+  15:58:19.25, onto the floor at 6 344 901.45 m (8.21 m over the 16 m ground at the berth's centre; the bound is
+  30 m). No carry line came to 16:03:48, 5 min 29 s after the fall. The hull rests at the radius 6 344 894.78 m
+  (`vdctl state`), as in runs 1 and 3. The second stored hull still waits.
+- **The walker: as in run 3.** Its release line came at 15:58:20.39, after the hull's fall. The eye stood at
+  6 344 885.671 m to the end. The loading screen went at frame 1 (15:57:28.31, `wanted=0`). At 16:03:48 the body stood
+  1.944 m over the drawn surface (6 344 883.727 m, the 16 m ground), with 1 514 pieces drawn and 3 397 pending. This is
+  the footprint rule on the slope (above). ★ CORRECTED by PH23's re-read (below): half of it is the footprint rule,
+  half the shard's curve over the cell's height.
+- **The planet's start stall is not PH22's.** The run before PH22 (13:07 UTC) had a long tick of 47.3 s with the same
+  lines (the body's start, the arm, the stand, the advance calculation's start). In every run the long part follows the
+  line "the advance calculation begins" (B217, the terrain track's); which call takes it is not read. The stop of the
+  hull's first shard inside that tick (in every run) is its own item: a demand that lapses while the planet does not
+  tick is a likely cause, not shown.
+
+**★ THE WALKER'S CLAUSE BY PH23 (the owner's word "Agree", 2026-12-13): RE-READ ON THE FOURTH RUN.** The clause now
+reads the eye 1.80 ± 0.10 m over the highest ground under the walker's footprint. NOT RULED: the track reads "the
+ground" as the walker rule reads it, the shard's curve between the cells (PH20). `vdctl`'s surface (`surface_m`) is a
+different read: `vd_client::chunks::drawn_surface_m`, the height of the rung-0 cell under the eye, one height a cell. The
+bench `floor_levels --walker` (the store only) reads both at the fifteen points of the human body's footprint. Its
+footprint is a copy of the sim's rule (five points along, three across, the walker's frame from the radial up), because
+that rule is private to the sim. So the bench does not check the rule a second time: it shows that the walker rests on
+its floor and that this floor is the store's final 16 m ground.
+
+| the place | the curve under the centre | the curve's highest under the footprint | the cell under the centre | the highest cell under the footprint | final | the eye by the rule | the eye read |
+|---|---|---|---|---|---|---|---|
+| the login's pose (`VD_SPAWN_POSES`) | 6 344 883.8066 m | 6 344 883.8759 m (+0.0693 m, 0.424 m from the centre) | 6 344 883.7271 m | 6 344 883.9654 m | yes | 6 344 885.6759 m | 6 344 885.5271 m (−0.1488 m) |
+| the walker's final place (`vdctl state`, 16:03) | 6 344 883.8016 m | 6 344 883.8709 m (+0.0693 m, 0.424 m from the centre) | 6 344 883.7271 m | 6 344 883.9654 m | yes | 6 344 885.6709 m | 6 344 885.6709 m (0.0000 m) |
+
+- **The clause's first part: PASS by the shard's read and by the cells' read.** At its final place the eye stands
+  1.8000 m over the curve's highest ground under its footprint, and 1.706 m over the highest cell under it. Both are
+  inside 1.80 ± 0.10 m. Over the cell under its centre (the clause as first written) it stands 1.944 m.
+- **The release step, decomposed.** The login's pose stood 1.80 m over the cell's height at the centre. The rule stands
+  the eye 0.0796 m higher by the curve over the cell at the centre, and 0.0693 m higher by the footprint's relief:
+  0.1488 m in all. The release moved the walker 0.1437 m up and 0.0269 m along the ground (the contact along the slope,
+  PH20).
+- **The clause's second part: FAILED as written.** The release step came after the loading screen went at the first
+  frame. The cause is the loader (the terrain track's item) and the login's hand-set pose.
+- **The reference changes by 0.075 m here.** The shard's curve and the cells' own heights are two reads of one ground.
+  A walker's feet stand on the curve; the client's `surface_m` reads the cell. On a slope the two differ by some
+  centimetres. Registered with PH20's curve; the owner's word on the clause's ground owed.
+
+**★ THE GROUND THAT COMES (PH22's open item; the track's decision under PH23's condition, NOT RULED here; written
+2026-12-13 before any build or run). ★ RULED AS BUILT BY PH24 (2026-12-13, "(a)"): a solve the run holds is ground that
+comes; the cost below is accepted.**
+
+*The finding.* On a first solve the realm's field is told when its charter comes, but its ground is armed only when the
+solve lands (minutes to hours; never in a run that holds the solve). In that time a body that its facts or a nought
+drive opened is stepped as in open space: it falls and meets no floor. The same is true in the ticks before the charter
+comes, where the told turn alone can move it (the charter and the told row are two statements; either can come first).
+A body the law moved is in the law for good (PH22's in-law rule), so it does not wait when the ground comes. A walker
+born at login is stepped as in open space too.
+
+*The decision (lawful, generic, never a sim).* The realm holds one fact: whether its ground comes
+(`stub::stand::GroundComing`).
+1. A realm whose frame is a body's frame and that draws itself (a shell: it has an outline radius) holds `true` from its
+   boot, because it does not know yet whether its body has a solid surface. This is the condition `start_body` uses to
+   define a body; it reads the realm's frame, never a kind of shard.
+2. When its told charter starts the body, it holds `true` only where the body has a solid surface the recipe defines
+   (`body_start::solid_surface`, PH13; its first solve begins). A gas planet and a giant past the ladder's edge then hold
+   `false`. A hull, a station and a star system hold `false` from their boot.
+3. When the ground is armed, it holds `false`: the ground is here.
+
+While the ground comes and is not here:
+1. an entry that its facts or a nought drive opened is not stepped (as over ground that is not final, G-FINAL 7) and is
+   not a mover (G-FINAL 9);
+2. a walker born at login waits (as over ground that is not final, G-FINAL 3);
+3. a body in flight (a push woke it, a crossing brought it, the law moved it) and an arriving walker are stepped as
+   before: they meet no floor. REGISTERED with PH22's "a body in flight meets the rows". To stop a body in flight would
+   be a sim.
+4. A solve that the run holds (`VD_WORLD_SOLVES`), or that ends with nothing, leaves the ground coming for the whole run,
+   and a waiting body waits for the whole run. REGISTERED beside the refused tile.
+
+It amends item 3's correction above ("where the realm holds no ground … the walker is stepped as before PH22") for a
+realm whose ground comes. G-FINAL 6 stays as written and as passed: it is now the case of a realm whose ground does not
+come.
+
+*Example.* A player logs in on a moon whose first solve runs. Its hull's berth is 100 m over the moon's surface-to-be.
+The hull's facts come before the moon's charter. The hull holds its berth and is not stepped. When the 16 m tile under
+the hull is held, it falls once onto it. The player's walker holds its place until the same moment.
+
+*The tolerances, written before any run (PH-Q14).*
+- **G-FINAL 10 (vd-sim, the hull).** Hull 15 berthed 200 m over its floor; its facts and a nought drive admitted every
+  tick; the realm's ground comes and is not here.
+  1. 60 ticks with the told turn and no field (before the charter): its record bit for bit; not in the law; not among
+     `MovingChildren::children` or `iter`, and the book `is_empty`; the law steps no body.
+  2. 60 ticks with the field and the turn (the body started, its solve running): the same.
+  3. The ground armed (it no longer comes), not final, 60 ticks: the same.
+  4. The ground final: at each of 120 more ticks its record equals, bit for bit, the record of a hull with the same facts
+     and drive at the same ticks whose ground is final from its first statement, and that hull falls.
+  5. The control: with the ground not coming, phase 1 moves the hull by the turn alone, and it is in the law from its
+     first moving step (the hole this decision closes). G-FINAL 8 passes unchanged.
+- **G-FINAL 11 (vd-sim, the walker).** A walker born at login on the home planet's floor, its realm's ground coming and
+  not here: 60 steps with no field, then 60 steps with the field — no push, its pose bit for bit, its wait stays. Then
+  the ground answers, not final, 60 steps: the same. Then final: at each of 120 more steps its push and its pose equal
+  those of the same walker with no wait from that instant, bit for bit, and its wait ends at the first. An arriving
+  walker, in the same realm with no ground: stepped bit for bit as in a realm whose ground does not come.
+- **G-FINAL 12 (vd-bins).** The boot's fact is `true` for a body's frame with an outline radius and `false` for every
+  other frame, or with no outline radius. The charter's fact is `true` for a solid surface the recipe defines and
+  `false` for a body with no solid surface and for no body.
+
+*The build and the run (2026-12-13).*
+- **The build.** `stub::stand::GroundComing` (a resource, `false` by default); the placement writer's pass reads the
+  realm "holds ground" where its ground is here or comes (`step_children`); the walker's step waits for a newborn walker
+  where its ground comes and is not here (`WalkerRealm::coming`); the law's five realm facts are one type
+  (`placement::RealmFacts`). In vd-bins: `body_start::ground_comes_at_boot` (the shard's boot), `ground_comes` (the
+  charter, in `start_body`), and `arm_sources` ends it. No wire change, no new data across a boundary (SL6), no match on a
+  kind of shard (HR3).
+- **G-FINAL 10: PASS on the first run.** The hull held its berth 180 ticks (the turn with no field, the field with no
+  ground, the ground not final), then fell 28.487469 m in 120 ticks, bit for bit with a hull on final ground from its
+  first statement. The control (no ground coming) moved at tick 1 000, its first tick, and was in the law from that step:
+  the hole is real, and the decision closes it. ★ CORRECTED after the first run (a review): the first fixture kept the
+  realm's level before the charter, but the shard states the level only with the field (`start_body`); the level's part
+  at the equator adds half the centrifugal term, so the first control rose 4.014 mm (1.5 × ½·ω²·r·t²). With no level the
+  control rises 2.679 mm in 60 ticks, ½·ω²·r·t² (the turn alone); the walker's no-field fixture lost its level too. The
+  tolerances did not move; G-FINAL 10 and 11 pass again.
+- **G-FINAL 11: PASS on the first run (and again on the corrected fixture).** The walker held its place 180 steps, then moved bit for bit with a walker with
+  no wait (6.3 × 10⁻⁸ m over its floor after 120 steps); the arrival was stepped bit for bit as where no ground comes.
+- **G-FINAL 12: PASS on the first run**, and `one_law_field`'s giant and gas planets hold no ground that comes.
+- **The other tests.** vd-sim's library: 742 pass, 7 ignored, none fail (G-FINAL 1–4 and 6–9 among them, G-FINAL 6 and 8
+  unchanged). `one_law_field`: 9 pass, 2 ignored. `crate_isolation` (the law's fence): 7 pass. fmt clean; clippy
+  (`--no-deps`, vd-sim and vd-bins, the libraries, binaries, tests and `floor_levels`, `-D warnings`) clean.
+- **The game changes on a stored world too (CORRECTED after a review; the first text said it changed nothing there).**
+  The boot's fact holds from the shard's boot, and the body starts only when its charter comes (about 4 s after the login
+  in run 1). In those seconds a newborn walker now holds its place (before, it was stepped and its suit held it), and a
+  hull whose facts come first is not stepped (before, the told turn moved it into the law where the told row came before
+  the charter; in run 4 the charter came first). Three log lines show the fact: at the boot, by the charter, and when the
+  ground is here. G-FINAL 5's fifth run (below) shows them in the game. HR5's coverage and the cluster gates are not run
+  (B74).
+- **The cost (registered).** Where the ground comes and is never armed, a walker born at login never moves, its suit
+  included; before this decision it could fly. That is so on every planet whose solve the run holds
+  (`VD_WORLD_SOLVES=held`, the owner's standing control, B269), on a solve that ends with nothing, and where the charter
+  never comes. A parked hull there waits for the whole run.
+
+**★ G-FINAL 5's FIFTH RUN (the stored world, slot 34, the same reproduction as runs 1–4; its clauses written
+2026-12-13 before the run).**
+- The clauses of runs 1–4 stand: the hull's fall line at most 30 m over the 16 m ground at its berth's centre, after its
+  wait line; no carry line for it over 0.10 m in 5 minutes after it rests; the walker's eye 1.80 ± 0.10 m over the
+  highest ground under its footprint (PH23; read by `floor_levels --walker`), and its height not changed by more than
+  0.10 m after the loading screen goes while the stick is still.
+- New: the planet's log states the ground at its boot (`coming=true`), then by its told charter (`coming=true`), then
+  "the ground is here", in that order, all before the hull's wait line. A hull's shard and the star system's shard state
+  `coming=false` at their boot.
+- New: the client's eye probe reads the walker at its login pose, bit for bit (6 344 885.527 m), from the login to its
+  release line.
+
+**Registered with it.** The octaves under the rows stand hundreds of metres off the solved ground (B179 Q7: they retire
+once a body's fine levels apply, after the owner's look — the terrain track's). A body in flight over ground whose
+fine tiles are not held meets them (item 4). A tile whose finish is refused (`fine_source`'s `refused`) never comes, so
+a body over it waits at its berth for good.
+
+**★ G-FINAL 5's FIFTH RUN: THE RESULT (2026-12-13, 16:58–17:09 UTC; the release build of the ground that comes; the
+cluster started cold; the same berth reset, spawn pose and window client as runs 1–4).**
+- **The ground's three lines: PASS.** The home planet (`planet-37edd5324e685aed`) stated `coming=true` at its boot
+  (17:00:56.246), `coming=true` by its told charter (17:01:01.942), then "the ground is here" (17:01:04.057). All three
+  came before the hulls' wait lines (17:01:04.096).
+- **The other realms' boot: PASS.** Hull 21's two shards (17:00:58.52 and 17:02:01.96), the star system, the star, the
+  galaxy and the universe stated `coming=false` at their boot. Each of the eight body realms that started stated
+  `coming=true` at its boot. By their told charters, three stated `coming=false`; each of the three logged "it has no
+  solid surface to solve". The other four far planets stated `coming=true`; their solves were held by the run's control
+  (`VD_WORLD_SOLVES=held`), so their ground came for the whole run. That is the registered cost. ★ CORRECTED after a
+  review: the first text also said no walker and no hull was there to wait; no log line can show that (the stand logs
+  nothing where a realm holds no ground), so it is deleted.
+- **The walker before its release: PASS.** The client's eye probe read the walker at its login pose bit for bit
+  (`own_world` = the spawn pose; 6 344 885.527 m) in each of its 54 readings from the login (17:01:00.23) to the
+  release line (17:02:00.16). In run 4, before this decision, its 44 readings held one value, 0.33 µm from the login
+  pose. ★ CORRECTED after a review (the first text said the suit held the walker within 0.33 µm): run 4's place in its
+  cell was (0.000228, 0.000307, 0.000567) m, exact micrometres, so a step rounded the pose to the 1 µm place grid; in
+  this run no step ran before the release, and the pose kept the spawn's full precision.
+- **Hull 21: PASS.** Its wait line came at 17:01:04.10 (radius 6 345 350.09 m, the berth). Its fall line came at
+  17:01:58.92, after the wait line, onto the floor at 6 344 901.45 m (8.21 m over the 16 m ground at the berth's centre;
+  the bound is 30 m). It fell about 455 m from its berth. No carry line came to 17:08:51, 6 min 52 s after the fall. The
+  hull stood at the radius 6 344 894.7818 m in both `vdctl` states (17:02:48 and 17:07:07), bit for bit with each other
+  and with run 4's state; runs 1 and 3 recorded the same radius to the centimetre. The second stored hull still waits.
+- **The walker after its release.** Its release line came at 17:02:00.16, after the hull's fall. The release moved the
+  eye 0.1462 m to the radius 6 344 885.6709 m, and the eye stood there to the end (both `vdctl` states), bit for bit at
+  run 4's final place.
+- **The walker's floor by PH23: PASS.** `floor_levels --walker` at the final place (the store, after the cluster went
+  down) read the same numbers as on run 4: the eye 1.8000 m over the curve's highest ground under the footprint
+  (6 344 883.8709 m), 1.706 m over the highest cell under it, and the ground final. Both reads are inside
+  1.80 ± 0.10 m.
+- **The clause "no change over 0.10 m after the loading screen": FAILED, as in runs 3 and 4.** The loading screen went
+  at frame 1 (17:01:00.23, `wanted=0`), before the planet held its ground. The cause is the loader (the terrain track's
+  item) and the login's hand-set pose.
+- **The order did not change.** The planet's long tick took 61.5 s (from about 17:00:57.39 to 17:01:58.86), after the
+  line "the advance calculation begins". Hull 21's first shard ticked first at about 17:00:58.5 (+1.1 s), just after its boot line, and stopped at
+  17:01:11.07 ("drained on shutdown signal"), inside that tick. No up-lane opened the hull's entry. So the stand came
+  first again, as in runs 1, 3 and 4. The case that the ground that comes closes (a hull's facts before the charter)
+  is shown in vd-sim alone (G-FINAL 10).
 
 ## 4. What a player and the owner see change
 

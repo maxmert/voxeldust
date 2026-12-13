@@ -14274,6 +14274,24 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   of the cure's lines, the cluster, flight and render gates (B74).
   ⬜ NEXT: the first window session (PH14: S1.5's falling hull and S1.6's legs and suit, now on slopes), then S1.7 (the
   autopilot); the grip by kind after the window.
+  ✅ THE FIRST WINDOW SESSION GIVEN (PH21, 2026-12-13; S1.7 NOT NOW: the autopilot is the ship's). ✅ PH22 BUILT AND RUN
+  (2026-12-13, the plan's §3.26): A BODY WAITS FOR THE FINAL GROUND (`Ground::final_at`; the stand and a walker born at
+  login wait; `DrivenChild::in_law`; G-FINAL 1–4 and 6–9 pass; G-FINAL 5 in the game: the hull passes, the stand came
+  first). ✅ PH23 (2026-12-13): the walker's clause reads the walker rule's own floor (re-read: 1.8000 m, PASS; the clause's
+  other part FAILED by the loader at frame 1). ✅ THE GROUND THAT COMES (the track's decision, RULED AS BUILT BY PH24: a held solve is ground that comes; the plan's §3.26):
+  a body realm holds `stand::GroundComing` from its boot until its charter says it has no solid surface or its ground is
+  armed; while it comes, a facts-opened body and a newborn walker wait (G-FINAL 10–12 pass; the control showed the hole:
+  the told turn alone moved a hull 2.7 mm and put it in the law; G-FINAL 5's fifth run in the game: the three lines in
+  order, the walker bit for bit at its login pose until its release, the hull and PH23's walker PASS, the loading-screen
+  clause FAILED again, the stand first again). ⬜ REGISTERED by PH22 and the decision: (a) a body in
+  flight over ground whose fine tiles are not held meets the rows, and where the ground comes and is not here it meets no
+  floor; (b) a solve the run holds (`VD_WORLD_SOLVES`), one that ends with nothing, a charter that never comes, or a
+  refused tile leaves a waiting body waiting for the whole run (a login walker there never moves, its suit included); (c) the shard's curve between the cells and the client's cell height (`vdctl`'s
+  surface) differ by some centimetres on a slope (0.075 m at the window stand); (d) the loader closes at frame 1, the
+  planet's start holds one tick of 47–71 s (61.5 s in the fifth run) after "the advance calculation begins", and the hull's first shard stops
+  inside it (the terrain track's items); (e) vd-bins: `the_moons_artifact_as_a_source` and
+  `the_control_is_the_games_own_solve` FAIL in terrain code the track does not change (not run on the base). ⬜ NOT RUN:
+  HR5's coverage of PH22's and the decision's lines, the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

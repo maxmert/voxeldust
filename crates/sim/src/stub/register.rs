@@ -113,6 +113,8 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
     world.insert_resource(crate::stub::fine_ship::FineSource::default());
     // Ruling B81 Q6 — the realm's ground and the children it stands on it; inert until the host injects a ground.
     world.insert_resource(crate::stub::stand::GroundSource::default());
+    // The track's decision after PH22: whether the realm's ground comes; `false` until the host states it.
+    world.insert_resource(crate::stub::stand::GroundComing::default());
     world.insert_resource(crate::stub::stand::Standing::default());
     world.insert_resource(crate::stub::lineage::LineageOwed::default());
     world.insert_resource(crate::stub::lineage::PendingLineage::default());

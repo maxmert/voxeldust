@@ -947,3 +947,143 @@ confirm; PH-Q2 answers C6 and PH-Q15 confirms C4.
   on a 50 % slope and rests 1 s later.
 - Next: the first window session (PH14: S1.5's falling hull, S1.6's legs and suit, now on slopes), then S1.7; the grip
   by kind after the window. ★ COMMITTED on the owner's word ("Please commit", 2026-12-13): one local commit, no push.
+
+## PH21. THE FIRST WINDOW SESSION IS GIVEN; THE NEXT ITEMS ONE BY ONE; S1.7 NOT NOW (2026-12-13)
+
+- The session ran on the stored home planet (the owner's solved store, slot 9, cloned into slot 34), on the track
+  rebased onto the remote `perf` (the base since the owner's word "Please rebase, we will use perf as a base"). The
+  owner's word after the window: *"Works. What's next in our plan?"* ★ THE FIRST WINDOW SESSION (PH14) IS GIVEN.
+- Found in the session, with its cause measured (the step 1 plan's §3.26): before the fine ground under a body is held,
+  the shard's floor reads the 8 km rows with their octaves, and there the octaves stand about 420 m over the row. A
+  parked hull fell onto that floor 360 m over the drawn valley, and the ramp carried it 455 m down in 0.5 s when the
+  fine tile came. In the owner's first look the hull hung over the surface.
+- The owner on the next items, one by one:
+  1. *"Do the cure."* — the floor before the fine ground comes (PH22).
+  2. *"Let's discuss one by one, as I might not fully understand the questions."* — the four S1.6 decisions (the step 1
+     plan's §3.24) come to the owner one at a time, each simply, with an example.
+  3. ★ *"Autopilot should be part of the ship, so we don't touch it for now at all. It will be way complex, almost like
+     in real life."* — S1.7 (the autopilot and the tools' eye) IS NOT BUILT NOW. The autopilot belongs to the ship, a
+     later work of its own. `walk_to`, the kinematic spawn and the tools' eye stay as they are.
+  4. ★ *"Agree, needs to be different."* — THE GRIP BY THE GROUND'S KIND is agreed (PH20 item 1): mud, snow, ice and
+     the sole each have their own grip.
+  5. *"Need to discuss, I don't think I fully understand."* — S1.8 (loose things) is discussed first.
+  6. *"Need to discuss"* — S1.9 (the crossing) is discussed first.
+  7. *"Also need to discuss. So let's do one by one and start with item 1"* — step 2 (the air) is discussed first.
+
+## PH22. A BODY WAITS FOR THE FINAL GROUND (2026-12-13)
+
+- The measured roads (the step 1 plan's §3.26): a body that stands first on the rows with their octaves moves later by
+  301 m at the median (982 m at p99); on the 128 m tile's far copy by 4.8 m (89 m); on the whole 128 m tile by 0.3 m
+  (16 m); on the 16 m tile not at all.
+- The owner: *"We wait for the final ground to be loaded. More of that we will have the loader, till the fine ground is
+  loaded in the beginning of the game. During the gameplay it should be fast enough to load the fine ground in the
+  places where player is."*
+  1. ★ A BODY WAITS FOR THE FINAL GROUND (road (a)): a parked child stands or enters the law only where the ground
+     under its footprint is the final ground (the 16 m tile, where the body has the fine level; the rows where it has
+     none). A walker born at login holds its place until the final ground under it is held. Then each stands or falls
+     once, by the law, onto the final ground. It is PH18's rule ("a parked child enters the law when its realm can
+     answer its support") with the final ground as the answer, and B86's "the final ground from the first frame".
+     It amends B81 Q6 for the first stand: the ground.rs design stood a hull on the 8 km ground at boot and moved it to
+     the fine ground over half a second.
+  2. ★ THE LOADER: at the start of the game the loading screen stays until the fine ground is held (B86 item 5's
+     loading screen; the client judges "complete" from what it holds).
+  3. ★ DURING PLAY the fine ground must load fast enough in the places where the player is (B86 item 4's send-ahead,
+     B380's speed-aware ask).
+- What does not wait: an awake body in flight (a pilot's hull, a falling walker) and a walker that arrives from another
+  realm keep their speed (the movement ruling: a transfer never changes a speed). They read the finest ground held,
+  with the rows as a safety net, so they never pass through the ground. REGISTERED: where such a body meets ground whose
+  fine tiles are not held yet, it meets the rows.
+- Example: the hull of this session waits at its berth, 100 m over the valley, for a few seconds after the shard starts.
+  When the 16 m tile under it is held, it falls by the law onto the valley floor and rests there; no later tile moves it.
+- BUILT AND RUN (2026-12-13; NOT RULED beyond PH22; the step 1 plan's §3.26): the ground states its final ground
+  (`Ground::final_at`); the stand and a walker born at login wait for it; ★ "awake" DEFINED by the second run's failure:
+  a body is in the law when the stand entered it, a push that is not nought woke it, a crossing brought it, or the law
+  moved it (a body in flight never waits) — never because only its facts or a nought drive opened its entry
+  (`DrivenChild::in_law`; in a realm with no ground the law steps it as before); a waiting body is not a mover
+  (`DrivenChildren::moving`). G-FINAL 1–4 and 6–9 pass in vd-sim (G-FINAL 7 and 8: the facts or the field before the
+  ground). G-FINAL 5's third and fourth runs in the game: the hull PASSES (it fell once, 8.21 m over the 16 m ground,
+  and no later tile moved it), but in both THE STAND CAME FIRST: the planet's start holds one long tick (47–71 s, the
+  same before PH22), the hull's first shard began to tick 1.06–1.30 s after it began and stopped inside it, and the
+  stand runs before the inbound lanes in a tick (the up-lane's log line shows it in the fourth run). Only in the second
+  run did the hull tick first (0.24 s before the long tick), so the order that failed there is shown in vd-sim only.
+  The walker's two clauses FAIL as written: the loading screen goes at its first frame, and the release step of
+  +0.144 m is the footprint rule on a slope (the eye 1.8 m over the highest ground under the 0.6 m footprint, 0.144 m
+  over the ground at its centre). ★ CORRECTED by PH23's re-read: that cause is half right. The 0.144 m is over the
+  CELL's own height at the centre (one height a cell, the read of the login's pose and of `vdctl`'s surface). By the
+  shard's read (the curve between the cells, PH20) the footprint's relief is 0.069 m, and the curve stands 0.075 m
+  over the cell's height at the centre; the step is the two together. vd-bins: two terrain tests FAIL (`the_moons_artifact_as_a_source`,
+  `the_control_is_the_games_own_solve`) in code the track does not change, not run on the base. OPEN, for the owner one
+  at a time: a realm whose field is told before its ground (a first solve) lets such a body fall with no floor; the
+  loader; the start's long tick (after "the advance calculation begins", the terrain track's) and the hull's shard it
+  stops; the walker's clause against the footprint rule. (Later the same day: the last item ruled by PH23; the first
+  answered by the track's decision "the ground that comes", NOT RULED, under PH23's condition.)
+
+## PH23. THE WALKER'S CLAUSE READS THE WALKER RULE'S OWN FLOOR; THE NEXT ITEMS BY THE OWNER'S DIRECTION (2026-12-13)
+
+- The question (after G-FINAL 5's fourth run, the step 1 plan's §3.26): G-FINAL 5's walker clause read the body
+  1.80 ± 0.10 m over the drawn surface under the body's centre. The walker rule stands the eye 1.8 m over the HIGHEST
+  ground under its footprint (0.6 m wide). On a slope the two are not the same point.
+- The owner: *"Agree and proceed. In your builds and decisions make sure we are fully lawful and generic and don't
+  building the sim."*
+  1. ★ THE WALKER'S CLAUSE READS THE WALKER RULE'S OWN FLOOR: the eye stands 1.80 ± 0.10 m over the highest ground
+     under its footprint. It amends G-FINAL 5's third clause, which was written before the run against the surface
+     under the centre (`vdctl`'s surface). The clause's other part stays as written: once the loading screen is gone,
+     the height does not change by more than 0.10 m while the stick is still. NOT RULED (the track's reading, the
+     owner's word owed): "the ground" is the ground the walker rule reads, the shard's curve between the cells (PH20),
+     not the cell's own height that `vdctl`'s surface reads; at the window stand the two are 0.075 m apart.
+  2. ★ THE OWNER'S CONDITION ON EVERY BUILD AND DECISION: fully lawful, generic, and never a sim. PH21's order stays:
+     the open items come to the owner one at a time.
+- Example: a walker stands on a valley side. The highest point under its feet, at a corner of its footprint 0.42 m
+  from its centre, is 0.07 m over the point under its centre (a slope of about 9°). Its eye stands 1.8 m over the
+  highest point, so 1.87 m over the point under its centre.
+- RE-READ ON THE FOURTH RUN (2026-12-13; `floor_levels --walker`, the store only): at the walker's final place
+  (`vdctl state`) the eye stands 1.8000 m over the highest ground under its footprint by the shard's read
+  (6 344 883.8709 m), 1.706 m over the highest cell under it (one height a cell, the read of `vdctl`'s surface), and
+  1.944 m over the cell under its centre (the clause as first written). The first two are inside 1.80 ± 0.10 m. The
+  bench copies the walker rule, so 1.8000 m shows that the walker rests on its floor and that this floor is the store's
+  final 16 m ground; it is not a second check of the rule. The release step (0.144 m up, 0.027 m along the ground) is
+  the login's hand-set pose (1.80 m over the cell's height at the centre) that meets the rule. It came after the loading
+  screen went at the first frame, so the clause's other part stays FAILED as written (the loader, the terrain track's).
+- THE GROUND THAT COMES (2026-12-13; the track's decision under item 2's condition, NOT RULED here; ★ RULED AS BUILT BY
+  PH24 the same day; the step 1 plan's §3.26): PH22's first open item ("a realm whose field is told before its ground lets such a body fall with
+  no floor"). A body realm states whether its ground comes (`stub::stand::GroundComing`): from its boot (it does not know
+  yet whether its body has a solid surface) until its told charter says it has none, or its ground is armed. While the
+  ground comes and is not here, a body that only its facts or a nought drive opened is not stepped, and a walker born at
+  login waits; a body in flight is stepped and meets no floor (registered: to stop it would be a sim). It reads the
+  realm's frame and its told charter, never a kind of shard, and sends no new data. The control found a second hole:
+  where the told row comes before the charter, the told turn alone moved a hull at its berth (2.7 mm in 60 ticks, ½·ω²·r·t²;
+  the first fixture read 4.0 mm with a level the shard does not hold before the charter, CORRECTED) and put
+  it in the law for good. G-FINAL 10–12 pass on their first run. Example: a hull berthed over a moon whose first solve runs
+  holds its berth until the 16 m tile under it is held, then falls onto it once. G-FINAL 5's FIFTH RUN in the game (the
+  plan's §3.26): the home planet stated the ground at its boot, by its charter, then here, all before the hulls' wait
+  lines; the hull's and the star system's shards stated none; the three bodies with no solid surface stated none by their
+  charters; the walker stood at its login pose bit for bit until its release (54 readings; in run 4 a step had rounded
+  it to the 1 µm place grid, 0.33 µm off); hull 21's fall line named a floor 8.21 m over the 16 m ground at its berth's
+  centre, and it rests bit for bit at run 4's place (runs 1 and 3 the same to the centimetre); the walker by PH23
+  1.8000 m, PASS; the clause "no change after the loading screen" FAILED again (the loader at frame 1); the stand
+  came first again, so the facts-first case is shown in vd-sim only.
+
+## PH24. THE GROUND THAT COMES IS RULED AS BUILT; A HELD SOLVE IS GROUND THAT COMES (2026-12-13)
+
+- The question (after G-FINAL 5's fifth run, the step 1 plan's §3.26): is the track's decision "the ground that comes"
+  (PH23, NOT RULED) right as built? Its cost: where a body's ground never comes, a walker born at login and a parked
+  hull wait for the whole run, and the walker cannot fly its suit there. That is so on a planet whose solve the run holds
+  (`VD_WORLD_SOLVES=held`; the four far planets of the fifth run), on a solve that ends with nothing, and where the
+  charter never comes. The other way, (b): a held solve states at the charter that no ground comes (the shard knows the
+  hold there and logs it on the same line). Then a walker there flies its suit as before PH22, but a parked hull there
+  can drift with the planet's turn into the law and fall with no floor. (b) was not built.
+- The owner: *"(a) and please commit. What is next?"*
+  1. ★ THE GROUND THAT COMES IS RULED AS BUILT (option (a)). A body realm states that its ground comes from its boot
+     until its told charter says that its body has no solid surface, or until its ground is armed
+     (`stub::stand::GroundComing`; `body_start::ground_comes_at_boot`, `ground_comes`, `arm_sources`). While the ground
+     comes and is not here, a parked body that only its facts or a nought drive opened is not stepped, and a walker born
+     at login waits. A body in flight and an arriving walker are stepped as before (they meet no floor; registered).
+  2. ★ A HELD SOLVE IS GROUND THAT COMES. The run's control never makes a realm state that no ground comes: the hold is a
+     control of a run on this machine, not a fact of the world. The cost is accepted: where a body's ground never comes,
+     a walker born at login and a parked hull wait for the whole run.
+  3. One local commit of PH22–PH24, no push.
+- Example: a walker logs in on a far planet whose solve the run holds. It stands still at its login pose; it does not
+  float over ground that does not exist. In a run without the hold, the planet solves its ground, the 16 m tile under
+  the walker comes, and the walker moves onto it.
+- Still NOT RULED from PH23 item 1: "the ground" of the walker's clause is the shard's curve between the cells, not the
+  cell's own height that `vdctl`'s surface reads (0.075 m apart at the window stand). It is the next item.

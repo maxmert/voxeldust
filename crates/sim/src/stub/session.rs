@@ -158,8 +158,9 @@ pub(crate) fn on_gateway_msg(
                 Dot {
                     last_stick: None,
                     walk_stick: None,
-                    // ★ THE LOGIN RECORDS (S1.6, B145): the body and the suit this shard gives a new occupant.
-                    walker: crate::stub::walker::Walker::login(ctx.config),
+                    // ★ THE LOGIN RECORDS (S1.6, B145): the body and the suit this shard gives a new occupant; it waits
+                    // for its final ground (PH22).
+                    walker: crate::stub::walker::Walker::born(ctx.config),
                     entity,
                     account,
                     session_fence: fence,

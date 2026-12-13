@@ -678,6 +678,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pace_window_wall = tick_budget * u32::try_from(pace_window_ticks).unwrap_or(u32::MAX);
     let mut pace_started = std::time::Instant::now();
     let mut fine_tiles_sent_before = 0u64;
+    // ★ THE GROUND THAT COMES (the track's decision after PH22): a realm that draws itself in a body's frame holds its
+    // ground as coming from its boot, until its told charter says whether its body has a solid surface.
+    let coming = vd_bins::body_start::ground_comes_at_boot(own_frame, own_look_r);
+    node.world_mut()
+        .resource_mut::<vd_sim::stub::stand::GroundComing>()
+        .0 = coming;
+    tracing::info!(
+        coming,
+        "the realm's ground at its boot (the ground that comes, the track's decision after PH22)"
+    );
     {
         let (world, schedule) = node.parts_mut();
         vd_bins::order_record::write_if_asked("shard", world, schedule);

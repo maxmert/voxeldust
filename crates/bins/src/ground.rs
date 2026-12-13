@@ -4,10 +4,16 @@
 //! where it holds none. The read is the one the client's chunks make (`vd_terrain::height::height_field_m` at rung 0),
 //! so a hull stands on the surface the player sees under it.
 //!
-//! **Example.** Hull 15's berth over the home planet: at boot the shard holds no fine tile, so the hull is stood on the
-//! 8 km ground; the realm keeps the patches under it ([`vd_sim::stub::stand::Ground::keep`], 2026-11-23), the shard reads
-//! their tiles back from the store (or solves them) with or without a viewer, the tiles join the book, their patches
-//! change, and the hull follows the fine ground over half a second.
+//! ★ THE FINAL GROUND (ruling PH22, 2026-12-13; amends B81 Q6's first stand): the ground states where its answer is final
+//! ([`vd_sim::stub::stand::Ground::final_at`]) — the 16 m tile answers there, or the body has no fine level. Where only the
+//! 128 m tile or the rows answer, a parked child and a walker born at login wait. MEASURED (the step 1 plan's §3.26): the
+//! rows with their octaves stood ~420 m over the node's row at the first window session's stand, and a body stood on them
+//! moved 301 m at the median when the fine ground came.
+//!
+//! **Example.** Hull 15's berth over the home planet: at boot the shard holds no fine tile, so the hull waits at its
+//! berth; the realm keeps the patches under it ([`vd_sim::stub::stand::Ground::keep`], 2026-11-23), the shard reads their
+//! tiles back from the store (or solves them) with or without a viewer, the tiles join the book, their patches change,
+//! and when the 16 m tile is held the hull stands on it (or falls onto it) once.
 
 use std::sync::Arc;
 
@@ -19,7 +25,7 @@ use vd_terrain::artifact::{Artifact, ZField};
 use vd_terrain::chunk::CHUNK_EDGE;
 use vd_terrain::fine::l1::TileKey;
 use vd_terrain::fine::level::FineLevel;
-use vd_terrain::fine::read::FineField;
+use vd_terrain::fine::read::{FineField, FineZ};
 use vd_terrain::height::height_field_m;
 
 use crate::fine_source::GroundBook;
@@ -142,6 +148,23 @@ impl vd_sim::stub::stand::Ground for ShardGround {
     /// rock law on every ground until the grip by the ground's kind (the step 1 plan's §3.25 question 1a).
     fn grip(&self, _: DVec3) -> f64 {
         vd_core::law::BYERLEE_FRICTION_LOW_STRESS
+    }
+
+    /// ★ THE FINAL GROUND (ruling PH22): every one of the sixteen cells the read takes answered by the 16 m tile; a body
+    /// with no fine level is final wherever its rows answer.
+    fn final_at(&self, dir: DVec3) -> bool {
+        let Some(fine) = &self.fine else {
+            return true;
+        };
+        let finer = fine.finer();
+        let n0 = self.body.ladder().cells_per_edge(0);
+        vd_seed::bend::cell_stencil(dir.to_array(), n0)
+            .dirs
+            .iter()
+            .all(|d| {
+                let (face, i, j) = self.cell0(*d);
+                matches!(finer.z(face, 0, 0, i, j), FineZ::Held(_))
+            })
     }
 
     fn changed(&self) -> Vec<u64> {

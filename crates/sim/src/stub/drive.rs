@@ -516,6 +516,8 @@ pub struct DrivenChildren(
 pub struct RestBook {
     at_rest: std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
     stepped: u64,
+    /// ★ ITS REALM HELD GROUND AT THE LAST PASS (PH22): there an entry not in the law waits for the stand.
+    holds_ground: bool,
 }
 
 impl RestBook {
@@ -553,6 +555,13 @@ pub struct DrivenChild {
     /// ★ CARRIED BY ITS GROUND (S1.5; ruling B81 Q6): its ground changed under it at rest, and the realm moves it with
     /// the ground over the ramp; the law does not step it until the ramp lands.
     pub carried: bool,
+    /// ★ IN THE LAW (PH22; the step 1 plan §3.26 item 4): the stand entered it, a push that is not nought woke it, it
+    /// arrived by a crossing, or the law moved it. An entry that its facts or a nought drive opened is not in the law: in a
+    /// realm that holds ground the law does not step it (it waits for the stand, on its final ground); in a realm that
+    /// holds no ground the law steps it as before PH22, and at its first step that moves it, it is in the law (a body in
+    /// flight never waits). Example: hull 21's facts reach the planet before the 16 m tile under its berth; the
+    /// hull stays at its berth until the tile comes, then falls once onto the valley floor.
+    pub in_law: bool,
 }
 
 /// ★ A CHILD'S DRIVE ARRIVES — admitted, or refused and counted (D-MOVE-2).
@@ -596,7 +605,7 @@ pub(crate) fn on_child_drive(
         stats.child_drive_uncapable += 1;
         return;
     }
-    let entry = held.held_or_open(child, first_state(parked, stood, tier));
+    let entry = lane_entry(held, child, first_state(parked, stood, tier), "drive");
     if (cd.child_fence, cd.at) < entry.drive_at {
         stats.child_drive_stale += 1;
         return;
@@ -647,7 +656,7 @@ pub(crate) fn on_child_facts(
         return;
     }
     // Facts that arrive never wake a child at rest: what it IS changes no force on a body at rest.
-    let entry = held.held_or_open(child, first_state(parked, stood, tier));
+    let entry = lane_entry(held, child, first_state(parked, stood, tier), "facts");
     if (cf.child_fence, cf.at) < entry.facts_at {
         stats.child_facts_stale += 1;
         return;
@@ -659,6 +668,26 @@ pub(crate) fn on_child_facts(
         drag_coefficient: f64::from(cf.drag_micro) / 1.0e6,
     });
     entry.facts_at = (cf.child_fence, cf.at);
+}
+
+/// The entry an up-lane admits into: the held one, or `first` opened for it — ★ with one log line when the lane opens it
+/// (PH22; §3.26: the evidence of when a child's facts or drive came, against the stand's lines). Example: hull 21's facts
+/// reach the planet before its 16 m tile; this line comes before the stand's "waits for its final ground".
+fn lane_entry<'a>(
+    held: &'a mut DrivenChildren,
+    child: vd_core::pose::RealmId,
+    first: DrivenChild,
+    lane: &'static str,
+) -> &'a mut DrivenChild {
+    if held.held_mut(child).is_none() {
+        tracing::info!(
+            ?child,
+            lane,
+            "an up-lane opens a child's entry: it is in the law once the stand enters it, a push wakes it or the law \
+             moves it (PH22)"
+        );
+    }
+    held.held_or_open(child, first)
 }
 
 /// ★ A CHILD'S FIRST ENTRY, opened by its first drive or its first facts: at rest at the place its parent stood it, in
@@ -687,6 +716,7 @@ fn first_state(
         frozen: false,
         slow_steps: 0,
         carried: false,
+        in_law: false,
     }
 }
 
@@ -713,8 +743,8 @@ impl DrivenChildren {
             now,
             stale_after_ticks,
             ambient,
-            dt_s,
-            1.0 / dt_s,
+            (dt_s, 1.0 / dt_s),
+            false,
             &|_, _| Place::OPEN,
         );
     }
@@ -726,18 +756,24 @@ impl DrivenChildren {
     /// ★ THE INSTANTS (S1.4): the step `j` of `n` ends at the universe tick `now − (n − 1 − j)` and starts one tick
     /// before, each read in seconds at `tick_hz` — the clock's own instants. `dt_s` is the step's length (the tick's
     /// times the shard's time factor): the time factor dilates the step, never the clock.
+    ///
+    /// ★ ONLY THE CHILDREN IN THE LAW WHERE THE REALM HOLDS GROUND (PH22; the step 1 plan §3.26 item 4): with
+    /// `holds_ground`, an entry that its facts or a nought drive opened is not stepped — the stand enters it on its final
+    /// ground, or a push that is not nought puts it in the law. Where the realm holds no ground, the law steps it as
+    /// before PH22.
     pub(crate) fn advance_all_in<'g>(
         &mut self,
         now: vd_core::ids::UniverseTick,
         stale_after_ticks: u64,
         ambient: &Ambient,
-        dt_s: f64,
-        tick_hz: f64,
+        (dt_s, tick_hz): (f64, f64),
+        holds_ground: bool,
         place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place<'g>,
     ) -> Vec<vd_core::pose::RealmId> {
         // The first advance ever is one step; after that, one step per universe tick elapsed.
         let steps = self.1.map_or(1, |last| now.0.saturating_sub(last.0));
         self.1 = Some(now);
+        self.2.holds_ground = holds_ground;
         let need = vd_core::law::rest_steps(dt_s);
         let (mut stepped, mut rested) = (0_u64, Vec::new());
         for j in 0..steps {
@@ -749,8 +785,9 @@ impl DrivenChildren {
             let mut now_at_rest = Vec::new();
             // ★ ONLY THE AWAKE (S1.5): the children at rest are in the rest book, so this loop never reaches them (SL9).
             for (realm, child) in &mut self.0 {
-                if child.carried {
-                    continue; // its ground carries it over the ramp (the stand), never the law
+                if child.carried | (holds_ground & !child.in_law) {
+                    // Its ground carries it over the ramp (the stand), never the law; or it waits for the stand (PH22).
+                    continue;
                 }
                 stepped += 1;
                 // A frozen child coasts: its drive is withheld, never its motion (the ruler switch,
@@ -761,6 +798,7 @@ impl DrivenChildren {
                     fresh_drive(child, now, stale_after_ticks)
                 };
                 let place = place_of(*realm, &child.state);
+                let before = child.state;
                 child.state = advance_driven_between(
                     &child.state,
                     push,
@@ -771,6 +809,11 @@ impl DrivenChildren {
                     instants,
                     dt_s,
                 );
+                // ★ A BODY THE LAW MOVES IS IN THE LAW (PH22; §3.26, the review's item 1): where the realm holds no ground
+                // yet and its field is told, an entry its facts opened falls — from that step it is a body in flight, and
+                // it does not wait when the ground comes. Example: a first solve tells the planet's field hours before its
+                // ground; a hull whose facts came first falls, and meets the ground by the contact when it is armed.
+                child.in_law |= child.state != before;
                 let passes = (push == [0; 3])
                     & (turn == [0; 3])
                     & passes_rest(child, ambient, &place, instants.1);
@@ -806,10 +849,12 @@ impl DrivenChildren {
     }
 
     /// ★ THE CHILD WAKES (S1.5): out of the rest book into the awake set, its rest clock at nought; a child its ground
-    /// carries is carried no more (a push ends the ramp). Whether it was at rest.
+    /// carries is carried no more (a push ends the ramp); ★ a child not in the law enters it (PH22: its push). Whether it
+    /// was at rest.
     pub(crate) fn wake(&mut self, child: vd_core::pose::RealmId) -> bool {
         if let Some(held) = self.0.get_mut(&child) {
             held.carried = false;
+            held.in_law = true;
             return false;
         }
         let Some(mut held) = self.2.at_rest.remove(&child) else {
@@ -817,6 +862,7 @@ impl DrivenChildren {
         };
         held.slow_steps = 0;
         held.carried = false;
+        held.in_law = true;
         self.0.insert(child, held);
         true
     }
@@ -858,13 +904,15 @@ impl DrivenChildren {
     }
 
     /// ★ THE REALM ENTERS A PARKED CHILD INTO THE LAW (S1.5; ruling PH-Q3): awake at its stood place, in its parked attitude,
-    /// with no push and no facts — once its realm can answer its support. A child already held keeps its entry.
+    /// with no push and no facts — once its realm can answer its support. A child already held keeps its entry (its facts,
+    /// its drive, its motion) and is in the law from now (PH22).
     pub(crate) fn enter(
         &mut self,
         child: vd_core::pose::RealmId,
         (parked, stood, tier): (glam::DQuat, vd_core::pose::LatticePos, vd_core::pose::Tier),
     ) {
-        let _ = self.held_or_open(child, first_state(parked, stood, tier));
+        self.held_or_open(child, first_state(parked, stood, tier))
+            .in_law = true;
     }
 
     /// ★ DOES THIS CHILD MOVE? The question the window lane's two-lane split asks, answered from the
@@ -873,10 +921,39 @@ impl DrivenChildren {
     /// A driven child moves the moment it is HELD, not only when its push is non-zero: a ship coasting
     /// at speed still changes place every tick, and a ship that stops pushing keeps its velocity. A
     /// zero-push test here would file a coasting hull as static and flood the reliable lane exactly as
-    /// the missing test did. ★ A CHILD AT REST DOES NOT MOVE (S1.5): it is held, but not in the awake set.
+    /// the missing test did. ★ A CHILD AT REST DOES NOT MOVE (S1.5): it is held, but not in the awake set. ★ NOR DOES
+    /// A CHILD THAT WAITS FOR THE STAND (PH22): not in the law, in a realm that held ground at the last pass.
     #[must_use]
     pub fn moves(&self, child: vd_core::pose::RealmId) -> bool {
-        self.0.contains_key(&child)
+        self.0
+            .get(&child)
+            .is_some_and(|held| held.in_law | !self.2.holds_ground)
+    }
+
+    /// ★ THE CHILDREN THAT MOVE (PH22): the awake entries [`moves`](Self::moves) answers for — never a child at rest, nor
+    /// one that waits for the stand.
+    pub fn moving(&self) -> impl Iterator<Item = (vd_core::pose::RealmId, &DrivenChild)> + '_ {
+        self.0
+            .iter()
+            .filter(|(_, held)| held.in_law | !self.2.holds_ground)
+            .map(|(child, held)| (*child, held))
+    }
+
+    /// ★ DOES THE LAW STEP IT IN A REALM WITH GROUND (PH22)? Awake, in the law and not carried by its ground: a pilot's
+    /// hull, a body that falls or settles. The stand asks this before any pass of the tick.
+    #[must_use]
+    pub fn law_steps(&self, child: vd_core::pose::RealmId) -> bool {
+        self.0
+            .get(&child)
+            .is_some_and(|held| held.in_law & !held.carried)
+    }
+
+    /// ★ IS THIS CHILD IN THE LAW (PH22; the step 1 plan §3.26 item 4)? The stand entered it, a push that is not nought
+    /// woke it, a crossing brought it, or the law moved it — never its facts or a nought drive alone. A child at rest is
+    /// in the law.
+    #[must_use]
+    pub fn in_law(&self, child: vd_core::pose::RealmId) -> bool {
+        self.0.get(&child).is_some_and(|held| held.in_law) | self.rests(child)
     }
 
     /// ★ IS THIS CHILD AT REST (S1.5)? Held in the rest book: no pass steps it.
@@ -2201,15 +2278,25 @@ mod tests {
         // Fifty ticks a second, a time factor of 2: each step runs 0.04 s (h = 0.02 s).
         let (dt_s, tick_hz) = (0.04, 50.0);
         // The first advance (tick 9): one step, its instants 0.16 s and 0.18 s — (0.16 + 0.18) × 0.02 = 0.0068 m/s.
-        held.advance_all_in(UniverseTick(9), 5, &the_instant, dt_s, tick_hz, &|_, _| {
-            Place::OPEN
-        });
+        held.advance_all_in(
+            UniverseTick(9),
+            5,
+            &the_instant,
+            (dt_s, tick_hz),
+            false,
+            &|_, _| Place::OPEN,
+        );
         let v = held.state_of(child).expect("held").vel_mps().x;
         assert!((v - 0.0068).abs() < 1e-15, "{v}");
         // The tick jumps to 11: two steps, at (0.18, 0.20) s and (0.20, 0.22) s — 0.0076 and 0.0084 m/s more.
-        held.advance_all_in(UniverseTick(11), 5, &the_instant, dt_s, tick_hz, &|_, _| {
-            Place::OPEN
-        });
+        held.advance_all_in(
+            UniverseTick(11),
+            5,
+            &the_instant,
+            (dt_s, tick_hz),
+            false,
+            &|_, _| Place::OPEN,
+        );
         let v = held.state_of(child).expect("held").vel_mps().x;
         assert!((v - 0.0228).abs() < 1e-15, "{v}");
     }
@@ -3033,11 +3120,14 @@ mod tests {
             let mut held = DrivenChildren::default();
             held.0.insert(
                 child,
-                super::first_state(
-                    DQuat::IDENTITY,
-                    LatticePos::from_metres(at, Tier::Fine),
-                    Tier::Fine,
-                ),
+                super::DrivenChild {
+                    in_law: true,
+                    ..super::first_state(
+                        DQuat::IDENTITY,
+                        LatticePos::from_metres(at, Tier::Fine),
+                        Tier::Fine,
+                    )
+                },
             );
             held.1 = Some(UniverseTick(k));
             held
@@ -3076,8 +3166,8 @@ mod tests {
                     UniverseTick(now),
                     super::DRIVE_STALE_AFTER_TICKS,
                     &pull,
-                    dt,
-                    1.0 / dt,
+                    (dt, 1.0 / dt),
+                    true,
                     &|_, _| Place {
                         floor: Some(Box::new(sphere)),
                         reach_m: place.reach_m,

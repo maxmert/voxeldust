@@ -62,6 +62,16 @@ pub trait Ground: Send + Sync {
     /// the ground. Every ground states Byerlee's rock law until the grip by the ground's kind (the step 1 plan's §3.25
     /// question 1a, after the first window session).
     fn grip(&self, dir: DVec3) -> f64;
+    /// ★ WHETHER THE GROUND ALONG `dir` IS THE FINAL GROUND (ruling PH22, 2026-12-13: "We wait for the final ground to be
+    /// loaded"): the finest level the body has there is held, so no later tile moves it. A parked child stands, and a
+    /// walker born at login moves, only on final ground. A ground with one level only is final wherever it answers.
+    ///
+    /// **Example.** The home planet's shard holds the 128 m tile under a hull's berth but not yet the 16 m tile: its radius
+    /// answers, its ground is not final, and the hull waits at its berth until the 16 m tile is held.
+    fn final_at(&self, dir: DVec3) -> bool {
+        let _ = dir;
+        true
+    }
     /// The patches whose ground changed since the last call.
     fn changed(&self) -> Vec<u64>;
     /// ★ THE GROUND THE REALM'S CHILDREN STAND ON, KEPT (2026-11-23, the stand's cure): `patches` are every patch a child in
@@ -75,6 +85,19 @@ pub trait Ground: Send + Sync {
 /// rig).
 #[derive(Resource, Default)]
 pub struct GroundSource(pub Option<Box<dyn Ground>>);
+
+/// ★ WHETHER THE REALM'S GROUND COMES (the track's decision after ruling PH22, under PH23's condition; NOT RULED; the step
+/// 1 plan's §3.26 "the ground that comes"): `true` while the realm will hold a ground that it does not hold yet. The
+/// composition root states it: from the boot of a realm that draws itself in a body's frame (it does not know yet whether
+/// its body has a solid surface), then by its told charter (a solid surface the recipe defines: its first solve begins),
+/// and `false` when the ground is armed. While it is `true` and no ground is here, a body that only its facts or a nought
+/// drive opened is not stepped, and a walker born at login waits, as over ground that is not final. A body in flight is
+/// stepped and meets no floor (registered): to stop it would be a sim.
+///
+/// **Example.** A moon's first solve runs for an hour. A hull berthed over the moon states its facts before the moon's
+/// charter comes: it holds its berth, is not a mover, and falls once onto the 16 m tile under it when that tile is held.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GroundComing(pub bool);
 
 impl std::fmt::Debug for GroundSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -217,10 +240,14 @@ impl Standing {
     ///   at each step: the stand only reads its patches on the first statement.
     /// - A child AT REST whose floor moved by more than the contact's slop leaves the rest set at this tick, and the ramp
     ///   carries it to its new floor; a child the ramp carries follows the newest ground.
-    /// - A child not yet in the law (its realm could not answer its support before): over ground that is not held it
-    ///   waits; in its ground or within the clearance over it, it stands — at once on the first statement, else over the
+    /// - A child not yet in the law (its realm could not answer its support before; ★ PH22: or only its facts or a nought
+    ///   drive opened its entry): over ground that is not held it waits; in its ground or within the clearance over it, it stands — at once on the first statement, else over the
     ///   ramp — and enters the law awake; ★ HIGHER, NOTHING SUPPORTS IT: it enters the law awake at its berth and falls
     ///   (PH-Q3; today's "parked high, it hovers" is deleted).
+    /// - ★ ONLY ON FINAL GROUND (PH22): a child at rest or not yet in the law whose footprint is not all on final ground
+    ///   ([`Ground::final_at`]) waits — it is not stood, not carried and does not enter the law — until the change that
+    ///   brings its final ground. Example: at the shard's start a hull parked 100 m over a valley waits at its berth until
+    ///   the 16 m tile under it is held, then falls once onto the valley floor.
     fn settle(
         &mut self,
         ground: &dyn Ground,
@@ -242,18 +269,21 @@ impl Standing {
         if first {
             self.link(ground, child, at, &parked);
         }
-        let held = driven.motion_of(child).is_some();
-        let law_moves = driven.moves(child) & !driven.carried(child);
-        // ★ STILL AT ITS BERTH ON THE FIRST STATEMENT: a child whose facts or drive opened its entry before its ground was
-        // here, and that has not moved since, stands as a parked child does (the old ground's berth may lie under the new).
-        let still = first
-            & law_moves
-            & driven.motion_of(child).is_some_and(|m| {
-                (m.vel_mps() == DVec3::ZERO)
-                    & (m.place() == m.at_place(regions.stood_place(child).0).place())
-            });
-        if law_moves & !still {
+        // ★ IN THE LAW (PH22; the step 1 plan §3.26 item 4): the stand entered it, a push woke it, or a crossing brought it.
+        // A child whose facts or nought drive alone opened its entry is not: it is parked at its berth, as a child with no
+        // entry, until this stand enters it on its final ground (the old ground's berth may lie under the new).
+        let in_law = driven.in_law(child);
+        if driven.law_steps(child) {
             return; // the law moves it, and meets its ground by the contact
+        }
+        if !final_under(ground, at, parked.shape, parked.facing) {
+            // ★ IT WAITS FOR ITS FINAL GROUND (PH22): its patches stay kept, and their change brings it here again.
+            tracing::info!(
+                ?child,
+                radius_m = at.length(),
+                "a child waits for its final ground (PH22)"
+            );
+            return;
         }
         let Some((need, _)) = floor_of(ground, at, parked.shape, parked.facing) else {
             return; // some of its ground is not held: it waits for the change that brings it
@@ -264,9 +294,15 @@ impl Standing {
                 return; // its floor did not move: it rests on
             }
             // ★ ITS SUPPORT CHANGED (S1.5): it leaves the rest set at this tick; its ground carries it (B81 Q6).
+            tracing::info!(
+                ?child,
+                from_radius_m = at.length(),
+                to_radius_m = need,
+                "a resting child's support changed: its ground carries it"
+            );
             driven.carry_on_ground(child);
         }
-        if held & !still {
+        if in_law {
             self.ramp(child, parked.lift, to, now_s);
             return;
         }
@@ -308,7 +344,7 @@ impl Standing {
     fn step(&mut self, regions: &mut RealmRegions, driven: &mut MovingChildren, now_s: f64) -> u64 {
         let (mut done, mut flown, mut moved) = (Vec::new(), Vec::new(), 0_u64);
         for (&child, ramp) in &self.ramps {
-            if driven.moves(child) & !driven.carried(child) {
+            if driven.law_steps(child) {
                 flown.push(child);
                 continue;
             }
@@ -322,8 +358,7 @@ impl Standing {
         for child in done {
             self.ramps.remove(&child);
             land(regions, driven, child);
-            let entered = driven.motion_of(child).is_some();
-            if entered {
+            if driven.in_law(child) {
                 driven.land_on_floor(child);
             } else {
                 driven.enter_law(child, regions.facing_of(child), regions.stood_place(child));
@@ -451,6 +486,14 @@ impl vd_core::law::ContactFloor for BodyFloor<'_> {
             },
         })
     }
+}
+
+/// ★ WHETHER A BODY'S WHOLE FOOTPRINT AT `at` IS ON FINAL GROUND (ruling PH22): every point of it ([`Ground::final_at`]).
+pub(crate) fn final_under(ground: &dyn Ground, at: DVec3, shape: Boundary, facing: DQuat) -> bool {
+    let (half, axes) = box_of(shape, facing);
+    footprint(at, half, axes)
+        .iter()
+        .all(|d| ground.final_at(*d))
 }
 
 /// ★ THE PATCHES UNDER A BODY (the physics track's S1.6): the units of ground its footprint reads at `at`, each once — the

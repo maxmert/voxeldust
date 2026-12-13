@@ -482,6 +482,7 @@ mod stick_tests {
                 suit: Some(vd_core::occupant::EVA_SUIT),
                 fires: true,
                 boost: false,
+                waits: false,
             },
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),
             account: AccountId(1),
