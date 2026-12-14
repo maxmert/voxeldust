@@ -388,6 +388,132 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
     );
 }
 
+/// ★ HR2 — THE KINDS' FENCE (PH33, 2026-12-14; the step 1 plan's §3.33 item 4, gate G-KIND-FENCE, written before the
+/// build and its first run). The owner: "the player should be just an any other object that we're passing between
+/// realms, and those mechanisms should not really care what that it, as there are too many variations". So the modules
+/// that receive, ship, re-home and slot a crossing thing are scanned as source, as the law's fence scans them: they may
+/// not name a kind of thing (an `EntityKind` variant, a hull test), a kind's own state (`Records`, `Walker`,
+/// `ExteriorState`, the hull's spin read) or an occupant's own state field (`.walker`). They ask the table of kinds
+/// (`stub::kinds`), the one per-kind surface. The modules: the law's fence's list without `exterior.rs` (the hull's row),
+/// with `session.rs` (the input slot and the login). The saga's subject key (`DirectoryKey::Ship`, `RealmId::Ship`) is the
+/// transfer's core, registered and not in this step.
+///
+/// **Example.** A dropped block's row comes later: the table gains one row, and no line of these modules changes.
+const KIND_FENCED_MODULES: &[&str] = &[
+    "crates/sim/src/stub/containment.rs",
+    "crates/sim/src/stub/aoi.rs",
+    "crates/sim/src/stub/conversion.rs",
+    "crates/sim/src/stub/crossing_receive.rs",
+    "crates/sim/src/stub/handoff.rs",
+    "crates/sim/src/stub/saga_arms.rs",
+    "crates/sim/src/stub/realm_head.rs",
+    "crates/sim/src/stub/lineage.rs",
+    "crates/sim/src/stub/transient.rs",
+    "crates/sim/src/stub/regions.rs",
+    "crates/sim/src/stub/session.rs",
+];
+
+/// The names the kinds' fence refuses, each a whole identifier: a kind's own state and its readers, the hull test, the
+/// stand-in, and each `EntityKind` variant by its path.
+const KIND_FENCED_NAMES: &[&str] = &[
+    "Records",
+    "Walker",
+    "ExteriorState",
+    "is_ship",
+    "placeholder",
+    "shipped_spin",
+    "EntityKind::Player",
+    "EntityKind::Ship",
+    "EntityKind::NamedConstruction",
+    "EntityKind::Debris",
+    "EntityKind::DroppedBlock",
+    "EntityKind::Projectile",
+    "EntityKind::Rocket",
+];
+
+/// Whether `line` names a kind or a thing's own state: a fenced name, a glob or a list of `EntityKind`'s variants, or the
+/// occupant's own state field (`.walker` with no identifier character after it).
+fn names_a_kind(line: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let field = line
+        .match_indices(".walker")
+        .any(|(at, w)| !line[at + w.len()..].chars().next().is_some_and(ident));
+    let variants = line.contains("EntityKind::{") | line.contains("EntityKind::*");
+    field | variants | KIND_FENCED_NAMES.iter().any(|w| holds_identifier(line, w))
+}
+
+fn kind_offending_lines(source: &str) -> Vec<(usize, String)> {
+    source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| names_a_kind(line))
+        .map(|(i, line)| (i + 1, line.trim().to_owned()))
+        .collect()
+}
+
+#[test]
+fn hr2_the_crossing_modules_cannot_name_a_kind_or_a_things_own_state() {
+    // The control first: the scanner must catch each planted name, or nothing below means anything.
+    for planted in [
+        "use vd_core::occupant::Records;\n",
+        "    let records = Records::from_blob(entity, &state)?;\n",
+        "    walker: crate::stub::walker::Walker::born(ctx.config),\n",
+        "    let blob = ExteriorState::decode(state);\n",
+        "    let is_ship = kind == Some(k);\n",
+        "    walker: stand_in.placeholder(),\n",
+        "    let spin = shipped_spin(&state, true);\n",
+        "    let k = vd_core::entity_kind::EntityKind::Ship;\n",
+        "    if kind == EntityKind::Player {\n",
+        "use vd_core::entity_kind::EntityKind::{Debris, Rocket};\n",
+        "use vd_core::entity_kind::EntityKind::*;\n",
+        "    dot.walker.hands_over = true;\n",
+        "    let state = dot.walker;\n",
+        "    let records = self.walker.map(|w| w.records());\n",
+    ] {
+        assert_eq!(
+            kind_offending_lines(planted),
+            vec![(1, planted.trim().to_owned())],
+            "the kinds' fence is blind to a planted name: {planted}"
+        );
+    }
+    for lawful in [
+        "        walker: None,\n",
+        "    let kind = EntityKind::from_tag(entity.kind_tag());\n",
+        "    restored.land_on(dot);\n",
+        "    super::kinds::land(arrival, side);\n",
+        "    let Some(state) = super::kinds::hand_over(dot) else {\n",
+        "// the walker's records cross; crate::stub::walker::step_walkers; a walkers' pass\n",
+        "    let key = DirectoryKey::Ship(child);\n",
+        "    let child = RealmId::Ship(entity);\n",
+        "    let records_seen = dot.walkers_seen;\n",
+    ] {
+        assert!(
+            kind_offending_lines(lawful).is_empty(),
+            "the kinds' fence refuses a lawful line: {lawful}"
+        );
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the tests crate sits in the workspace root");
+    let mut offending = Vec::new();
+    for module in KIND_FENCED_MODULES {
+        let source = std::fs::read_to_string(root.join(module)).unwrap_or_else(|e| {
+            panic!("the kinds' fence names {module}, which is unreadable: {e}")
+        });
+        offending.extend(
+            kind_offending_lines(&source)
+                .into_iter()
+                .map(|(n, line)| format!("{module}:{n}: {line}")),
+        );
+    }
+    assert_eq!(
+        offending,
+        Vec::<String>::new(),
+        "HR2 VIOLATION (PH33): a crossing module names a kind or a thing's own state. The crossing does not know what it \
+         carries; it asks the table of kinds (`stub::kinds`)."
+    );
+}
+
 #[test]
 fn the_window_composer_cannot_name_a_motion_or_generate_a_world() {
     // THE WINDOW LANE's structural guard 1 (docs/design/window_lane.md §2.6.1, the T1

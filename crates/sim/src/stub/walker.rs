@@ -42,7 +42,7 @@ use vd_core::geometry::Boundary;
 use vd_core::glam::{DQuat, DVec3};
 use vd_core::kinematics;
 use vd_core::law::{self, Contact, ContactFloor};
-use vd_core::occupant::{BodyRecord, HUMAN_BODY, Suit};
+use vd_core::occupant::{BodyRecord, HUMAN_BODY, Records, Suit};
 
 /// ★ WHAT A WALKER IS AND WHAT IT DOES WITH ITS SUIT: the body record, the suit it wears (or none, PH26), a reading of
 /// whether the suit pushed, and the state of its stick (the boost held, the switch bit read last).
@@ -57,8 +57,9 @@ pub struct Walker {
     /// Whether the stick holds the boost.
     pub boost: bool,
     /// ★ The suit's switch bit as the stick last stated it (`vd_core::controls::SUIT_SWITCH_INDEX`, the parity of the
-    /// switch key's presses; the step 1 plan's §3.27 item 3); `None` until the first input after a login or an arrival,
-    /// which only notes it. The stick's state, not the suit's record.
+    /// switch key's presses; the step 1 plan's §3.27 item 3); `None` until the first input after a login, which only notes
+    /// it. The stick's state, not the suit's record. ★ It crosses with the records (S1.9 part 2; §3.31 item 4), so a press
+    /// during a crossing is applied once.
     pub switch_seen: Option<bool>,
     /// ★ WHETHER IT WAITS FOR ITS FINAL GROUND (ruling PH22): `true` only from a login's birth ([`Walker::born`]) until
     /// its first step over a ground that answers final; a realm that holds no ground yet does not end it (G-FINAL 5's
@@ -74,12 +75,19 @@ pub struct Walker {
     /// ★ WHETHER ITS NEXT STEP HERE STEPS THE GAP (S1.9 part 1, §3.29 item 3): set by an arrival. Its first step takes one
     /// ordinary step for each tick from its record's tick to the realm's tick.
     pub catches_up: bool,
+    /// ★ WHETHER ITS NEXT STEP HERE TAKES THE REALM'S UP (S1.9 part 2, cure 4; the step 1 plan's §3.31 item 2; V11: "UP
+    /// is the server's"): set by an arrival. Its first step here reads the up from this realm's effective pull at its place
+    /// and derives the look's angles from the crossed facing in that frame.
+    pub takes_up: bool,
 }
 
 impl Walker {
-    /// ★ THE LOGIN RECORDS (B145): the human body and the suit this shard gives a new occupant, its switch not set yet —
-    /// the suit's first step sets it from the contact (the track's decision under PH30): a walker born in the air holds
-    /// its place, and a walker born on its floor walks with the switch off.
+    /// ★ THE LOGIN RECORDS, B145's INTERIM ("one EVA suit with today's figures"): a new player starts with the human
+    /// body and the EVA suit, its switch not set yet — the suit's first step sets it from the contact (the track's
+    /// decision under PH30): a walker born in the air holds its place, and a walker born on its floor walks with the
+    /// switch off. The records belong to the player: until the characters' own records come (the player's items, B146),
+    /// the login is the one place that makes them (`stub::kinds::born_at_login`). A shard never builds a player for an
+    /// arrival or for a re-homed occupant (PH32, PH33): they bring their own records in their bytes, or they do not land.
     #[must_use]
     pub fn login(config: &StubConfig) -> Walker {
         Walker {
@@ -92,6 +100,7 @@ impl Walker {
             hands_over: false,
             arrives: false,
             catches_up: false,
+            takes_up: false,
         }
     }
 
@@ -109,26 +118,60 @@ impl Walker {
         }
     }
 
-    /// ★ AN ARRIVAL ON THIS SHARD: the suit keeps its switch (the same record); the boost held in the realm left behind is
-    /// dropped with the stick, and the switch bit read there is forgotten (the next input only notes it: the track's
-    /// decision under PH30). An arrival keeps its speed, so it never waits (PH22). ★ Its first step here steps the gap from
-    /// its record's tick, and its own push holds its speed until its first stick here (S1.9 part 1; the step 1 plan's
-    /// §3.29 items 2 and 3).
+    /// ★ A WALKER RESTORED FROM ITS RECORDS (PH33; the step 1 plan's §3.33 item 2): the body, the suit with its switch and
+    /// the switch key's parity, all from the records its bytes carried; the state of its stick and its steps starts
+    /// clear. A shard builds no walker in any other way, except at the login (B145's interim).
+    ///
+    /// **Example.** A player walks off a hull's deck into the home planet's realm. Until the crossing lands, the planet's
+    /// shard holds the player's slot with no state; then this walker, from the player's own 104 bytes, is the player's.
+    #[must_use]
+    pub(crate) fn from_records(records: Records) -> Walker {
+        Walker {
+            body: records.body,
+            suit: records.suit,
+            fires: false,
+            boost: false,
+            switch_seen: records.switch_seen,
+            waits: false,
+            hands_over: false,
+            arrives: false,
+            catches_up: false,
+            takes_up: false,
+        }
+    }
+
+    /// ★ THE WALKER'S RECORDS (S1.9 part 2; the step 1 plan's §3.31 item 4): its body, its suit with the switch, and the
+    /// switch key's parity — what crosses with it.
+    #[must_use]
+    pub fn records(&self) -> Records {
+        Records {
+            body: self.body,
+            suit: self.suit,
+            switch_seen: self.switch_seen,
+        }
+    }
+
+    /// ★ AN ARRIVAL ON THIS SHARD: the suit keeps its switch and the stick's parity crosses with the records (S1.9 part
+    /// 2; §3.31 item 4 CORRECTS §3.27's rule that the switch bit read there is forgotten: a press during a crossing is
+    /// applied once, and a re-home onto the same shard keeps its own); the boost held in the realm left behind is dropped
+    /// with the stick. An arrival keeps its speed, so it never waits (PH22). ★ Its first step here steps the gap from its
+    /// record's tick and takes this realm's up, and its own push holds its speed until its first stick here (S1.9; the
+    /// step 1 plan's §3.29 items 2 and 3, §3.31 item 2).
     ///
     /// **Example.** A player cruises at 15 m/s out of a hull's realm into the home planet's realm. The planet's shard takes
     /// the record four ticks after its tick, steps the player four times by its own field, the suit holding the speed,
     /// and the player cruises on at 15 m/s until the first stick that this shard reads.
     pub(crate) fn arrive(&mut self) {
         self.boost = false;
-        self.switch_seen = None;
         self.waits = false;
         self.hands_over = false;
         self.arrives = true;
         self.catches_up = true;
+        self.takes_up = true;
     }
 
     /// ★ THE SWITCH BIT FROM THE STICK (the step 1 plan's §3.27 item 3): where the bit differs from the bit read last, the
-    /// suit turns its switch over once; the first read after a login or an arrival only notes the bit.
+    /// suit turns its switch over once; the first read after a login only notes the bit.
     ///
     /// **Example.** A player on the home planet's plain presses `X`. The window flips the bit; this read finds it changed
     /// and the suit's switch turns on. The next datagrams carry the same bit and change nothing.
@@ -186,8 +229,11 @@ pub(crate) enum Intent {
 /// children, then its up. `intent` is the stick it holds or the hold of a hand-over (S1.9 part 1). Returns the push the
 /// legs or the suit made (in the realm's axes, before the drive's grid), or `None` where the walker WAITS (its realm holds
 /// ground, but not under it; or, born at a login, its ground is not final yet, PH22, or its ground comes and is not here,
-/// the track's decision after PH22): it is not stepped.
+/// the track's decision after PH22; or its own state has not landed, PH33): it is not stepped.
 pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>) -> Option<DVec3> {
+    // ★ NO THING BEFORE ITS BYTES (PH33; the step 1 plan's §3.33 item 2): an occupant whose own state has not landed is
+    // not stepped; the law never moves a stand-in.
+    let walker = dot.walker.as_mut()?;
     let (movement, holds) = match intent {
         Intent::Stick(movement) => (movement, false),
         Intent::Hold => ([0.0; 3], true),
@@ -203,27 +249,42 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
     let at = motion.metres();
     let vel = motion.vel_mps();
     let radial = at.normalize_or_zero();
+    // ★ AN ARRIVAL TAKES THE REALM'S UP (S1.9 part 2, cure 4; the step 1 plan's §3.31 item 2; V11: "UP is the
+    // server's"): its first step here reads the up from this realm's effective pull at its place and at the step's first
+    // instant (the function that sets the up at the end of a step), and derives the look's angles from the crossed facing
+    // in that frame, the pitch clamped as the look clamps it. The facing is rebuilt at the step's end, as at every step.
+    // In a realm with no pull the arrival keeps the up of its facing.
+    if std::mem::take(&mut walker.takes_up) {
+        let level = realm.ambient.pull_at_time(at, realm.instants.0)
+            + law::centrifugal(realm.ambient.turn.unwrap_or(DVec3::ZERO), at);
+        if level != DVec3::ZERO {
+            dot.up = -level.normalize();
+            let (yaw, pitch) = kinematics::yaw_pitch_in_frame(dot.up, dot.pose.orient);
+            dot.yaw = yaw;
+            dot.pitch = kinematics::clamp_pitch(pitch);
+        }
+    }
     // ★ A NEWBORN WALKER WAITS FOR ITS FINAL GROUND (PH22): not stepped while its realm's ground under its footprint is not
     // final; its first step over a ground that answers final ends the wait for good. The absence of a ground is never a
     // final ground (G-FINAL 5's first run: the walker was released 4 s before its planet's body started and stood 362 m up
     // on the rows when the tiles came). ★ WHERE THE GROUND COMES AND IS NOT HERE (the track's decision after PH22; the step
     // 1 plan's §3.26: a body realm before its charter, or with its first solve running) it waits as over ground that is
     // not final. Where no ground comes (open space) it is stepped as before PH22, and the wait stays.
-    if dot.walker.waits & realm.coming & realm.ground.is_none() {
+    if walker.waits & realm.coming & realm.ground.is_none() {
         return None;
     }
-    if dot.walker.waits
+    if walker.waits
         && let Some(ground) = realm.ground.filter(|_| radial != DVec3::ZERO)
     {
         if !crate::stub::stand::final_under(
             ground,
             at,
-            shape_of(&dot.walker.body),
+            shape_of(&walker.body),
             kinematics::frame_from_up(radial),
         ) {
             return None;
         }
-        dot.walker.waits = false;
+        walker.waits = false;
         tracing::info!(entity = ?dot.entity, "a newborn walker moves on its final ground (PH22)");
     }
     // THE FLOOR: the realm's ground under the footprint, the eye the body's reach over it — a function of the place (the
@@ -233,7 +294,7 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
         .filter(|_| radial != DVec3::ZERO)
         .map(|ground| BodyFloor {
             ground,
-            shape: shape_of(&dot.walker.body),
+            shape: shape_of(&walker.body),
             facing: None,
             clearance_m: 0.0,
             friction: false,
@@ -255,12 +316,22 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
     let asks_up = movement[2] > 0.0;
     let stick = dot.pose.orient * unit_stick(kinematics::local_axes_from_movement(movement));
     let up = dot.up;
-    let walker = &mut dot.walker;
+    // ★ THE HOLD FOLLOWS THE LEVEL (S1.9 part 2, cure 3; the step 1 plan's §3.31 item 3): the hold's target is the
+    // velocity turned by the smallest turn between the up at the walker's place and the up at the place the velocity
+    // reaches in the step, both from the realm's effective pull at the step's last instant. So the hold turns with the
+    // level as the stick's target turns with the facing. In a realm with no pull the target is the velocity.
+    let level_at = |p: DVec3| -(realm.ambient.pull_at_time(p, t1) + law::centrifugal(turn, p));
+    let hold_target = || {
+        level_at(at)
+            .try_normalize()
+            .zip(level_at(at + vel * realm.dt_s).try_normalize())
+            .map_or(vel, |(here, ahead)| kinematics::carry(here, ahead) * vel)
+    };
     let boost = walker.boost;
     let suit_push = walker.suit.as_mut().and_then(|suit| {
         suit.pushes(on_floor, asks_up).then(|| {
             if holds {
-                suit.hold(vel, other, realm.dt_s)
+                suit.hold(hold_target(), vel, other, realm.dt_s)
             } else {
                 suit.push(stick, boost, vel, other, realm.dt_s)
             }
@@ -322,11 +393,15 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
     );
     dot.pose.pos = next.place();
     dot.pose.vel = next.vel_mps();
-    // THE UP: the reverse of the effective pull, where it is not nought (D-TERRAIN-4).
+    // THE UP: the reverse of the effective pull, where it is not nought (D-TERRAIN-4). ★ THE FACING IS CARRIED BY THE
+    // SMALLEST TURN OF THE UP (S1.9 part 2, cure 2; the step 1 plan's §3.31 item 1): the look's yaw takes the twist that
+    // the up's frame adds, so a still look walks a great circle at every place, near the frame's pole too.
     let there = next.metres();
     let effective = realm.ambient.pull_at_time(there, t1) + law::centrifugal(turn, there);
     if effective != DVec3::ZERO {
-        dot.up = -effective.normalize();
+        let up = -effective.normalize();
+        dot.yaw += kinematics::twist_between(dot.up, up);
+        dot.up = up;
         dot.pose.orient = kinematics::orient_in_frame(dot.up, dot.yaw, dot.pitch);
     }
     Some(push)
@@ -335,9 +410,9 @@ pub(crate) fn walker_step(dot: &mut Dot, intent: Intent, realm: &WalkerRealm<'_>
 /// ★ THE INTENT OF A WALKER'S STEP THIS TICK, or `None` where it is not stepped (S1.6; S1.9 part 1, the step 1 plan's
 /// §3.29 item 2): a walker that hands over or arrived holds its speed (the hold rule); one that holds a stick follows it;
 /// one that never stated a stick stands where its shard placed it (registered: its suit would hold that place).
-fn intent_of(dot: &Dot) -> Option<Intent> {
-    let holds = dot.walker.arrives | dot.walker.hands_over;
-    match (dot.walk_stick, holds) {
+fn intent_of(walker: &Walker, walk_stick: Option<[f32; 3]>) -> Option<Intent> {
+    let holds = walker.arrives | walker.hands_over;
+    match (walk_stick, holds) {
         (_, true) => Some(Intent::Hold),
         (Some(movement), false) => Some(Intent::Stick(movement)),
         (None, false) => None,
@@ -357,6 +432,8 @@ fn intent_of(dot: &Dot) -> Option<Intent> {
 ///   to the realm's tick, each at its own instants, by this realm's own law; the steps of the gap hold, and the last step
 ///   holds or follows a stick that came before it. A record ahead of the realm takes no step; a gap past the ledger's
 ///   window takes the one step of the tick. Each is counted. Until its first stick here the arrival holds its speed.
+/// - **No thing before its bytes (PH33; the step 1 plan's §3.33 item 2).** An occupant whose own state has not landed is
+///   not stepped, and each tick of it is counted (`occupants_without_state`).
 ///
 /// **Example.** A player falls from a hovering hull's ramp into the home planet's realm with the suit's switch on. The
 /// planet's shard takes the record three ticks old: the player's first step here takes three steps of the planet's field,
@@ -401,22 +478,28 @@ pub(crate) fn step_walkers(
         .values_mut()
         .filter(|d| d.authority.simulates() & !d.departing)
     {
-        // ★ THE SOURCE'S HOLD ENDS WITH ITS CROSSING'S FLIGHT (a commit or an abort clears the latch).
-        dot.walker.hands_over &= in_flight.0.contains_key(&dot.entity);
-        let Some(last) = intent_of(dot) else {
+        // ★ NO THING BEFORE ITS BYTES (PH33; the step 1 plan's §3.33 item 2): an occupant whose own state has not landed is
+        // not stepped, and each tick of it is counted.
+        let Some(walker) = dot.walker.as_mut() else {
+            stats.occupants_without_state += 1;
             continue;
         };
+        // ★ THE SOURCE'S HOLD ENDS WITH ITS CROSSING'S FLIGHT (a commit or an abort clears the latch).
+        walker.hands_over &= in_flight.0.contains_key(&dot.entity);
+        let Some(last) = intent_of(walker, dot.walk_stick) else {
+            continue;
+        };
+        let body = walker.body;
         let home = dot.pose.frame == config.frame;
         // ★ THE GAP (§3.29 item 3): an arrival's first step here steps from its record's tick; any other walker takes the
         // one step of this tick.
-        let steps = if dot.walker.catches_up {
+        let steps = if std::mem::take(&mut walker.catches_up) {
             let gap = crate::stub::drive::Gap::of(dot.pose.universe_tick, now, bound);
             gap.count(&mut stats);
             gap.steps.max(u64::from(gap.refused))
         } else {
             1
         };
-        dot.walker.catches_up = false;
         for j in 0..steps {
             let end = now.0 - (steps - 1 - j);
             let realm = WalkerRealm {
@@ -448,7 +531,7 @@ pub(crate) fn step_walkers(
                     crate::stub::stand::patches_under(
                         g,
                         at,
-                        shape_of(&dot.walker.body),
+                        shape_of(&body),
                         kinematics::frame_from_up(radial),
                     ),
                 );

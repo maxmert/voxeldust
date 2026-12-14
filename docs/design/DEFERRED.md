@@ -18,6 +18,35 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
 ### D-31 🟧 HR2's `TransferableKind` trait (the per-kind serialize/spawn/precondition/rebind_refs seam) is unbuilt — only the static `KindDef` half landed
 - **LANDED (the static half):** `core/src/entity_kind.rs` has `EntityKind` + `KindDef` (DurabilityClass/GhostPolicy/
   ContinuityModel/LossBudget/blob_schema) + the registry data, fully tested. This is HR2's data half.
+- ★ **AN OCCUPANT'S BLOB LANDED (the physics track's S1.9 part 2, 2026-12-14, PH32):** a player's crossing now carries its
+  records in `state` (`vd_core::occupant::Records`: the body, the suit with its switch, the switch key's parity; the
+  kind's TLV schema and cap; 104 bytes with a suit, 78 without). The source ships them in `SourceFlushed.state`; the
+  destination reads them whole or REFUSES the crossing (counted `crossing_records_refused`, never a default). So the live
+  path no longer produces `vec![]` for a player, and "a Player's entire transferable state is its pose" below is
+  outdated. STILL OWED HERE: the version FLOOR at PREPARE — today the destination reads the floor at the crossing, AFTER
+  the directory's commit, so a refusal strands the player on no shard; the floor at PREPARE makes it the hard abort that
+  HR2 rules (the player stays alive on the source). No shard link negotiates a wire minor today (only the client's
+  link does), so this floor is the mesh's only version stop; the ledger records the change as minor 50 on the owner's
+  word (D-PHYS-1 part 2's (r)). The trait itself stays unbuilt; the re-home's records ride no arm yet
+  (`ReHomeState::PoseOnly`; an SL6 ask). ★ ANSWERED BY PH33 (below).
+- ★ **THE TABLE OF KINDS, THE STUB'S INTERIM FORM OF THE TRAIT (the physics track, 2026-12-14, PH33: "those mechanisms
+  should not really care what that it, as there are too many variations"):** `crates/sim/src/stub/kinds.rs` is the stub's
+  ONE per-kind surface for a thing that crosses. The receiver makes one call (`kinds::land`); the table finds the row by
+  the thing's id: a player lands as an occupant from its records (`Records::from_blob`), a hull as its new parent's child
+  from its exterior bytes (its spin by `kinds::spin_of`). A kind with no row is refused and counted
+  (`crossing_kind_refused`), never read as a default. The other rows: `kinds::restore` (a re-home's bytes),
+  `kinds::hand_over` (the source's bytes and the start of the hold), `kinds::born_at_login` (B145's interim). A fence test
+  (`tests/tests/crate_isolation.rs` `hr2_the_crossing_modules_cannot_name_a_kind_or_a_things_own_state`, with its
+  control) refuses a kind's name and a thing's own state in the eleven crossing modules. NO SHARD BUILDS A THING: the
+  input slot holds no state (`Dot.walker` is `None`) until the bytes land. THE RE-HOME CARRIES THE BYTES:
+  `ReHomeState::PoseAndState { pose, state }` (index 1, wire minor 50 cited to PH33, the floor 49), shipped verbatim by
+  the orchestrator when its saga holds flushed bytes. STILL OWED HERE: the trait's own form (the rows take the stub's
+  `Dots` and the moving children's book, not a `World` and an `Entity`), `rebind_refs`, `precondition`, the
+  `kind_blob_evolution` gate, the version floor at PREPARE. ★ THE REFUSAL OF A KIND WITH NO ROW COMES AFTER THE COMMIT
+  (found by PH33's second review): the crossing rides the commit's batch, so the destination refuses the kind after the
+  directory's commit; the source has demoted the thing and the saga re-drives the promote without end, so the thing
+  strands. The table refuses loudly, but the thing does not stay whole at its source until the refusal moves to PREPARE.
+  The step 1 plan's §3.33–§3.34 hold the design and the run.
 - **MISSING (the behavior half):** the `TransferableKind` TRAIT itself — the per-kind `serialize` / `spawn` /
   `precondition` / `rebind_refs` methods (+ the `register!` macro + the `kind_blob_evolution` writer-N+1/reader-N CI
   gate) — does NOT exist. `grep -rn TransferableKind crates/` returns only doc-comments. Consequently the transfer
@@ -220,6 +249,24 @@ Status legend: 🟥 not started · 🟧 interim shipped (proper owed) · 🟩 pr
     `A::ReHomeAdopt → target` (re-read from `flushed_pose`, idempotent at the target) instead of `A::Promote →
     ctx.dest` (the confirmed-dead original dest). So the re-home adopt no longer depends on transport at-least-once —
     `scan_deadlines` drives the re-solicit. Closes the SECOND producer-less phase [[D-6]] precondition 1 named.
+- ★ **THE FORWARD RE-HOME RESTORES THE THING FROM ITS BYTES (the physics track, 2026-12-14, PH33; the step 1 plan's
+  §3.33–§3.34):** the orchestrator ships `ReHomeState::PoseAndState { pose, state }` (the saga's flushed bytes verbatim,
+  any kind) when its saga holds bytes, else `PoseOnly` (`rehome::rehome_state`). The stub's target lands the thing from
+  the bytes where it holds nothing of it (this CHANGES Slice 2c's "CREATES an Owned dot from the pose at a FRESH target":
+  a pose alone builds nothing now, counted `re_home_without_state`, not journaled); a holder takes the bytes' state or
+  keeps its own with a pose alone; bytes that do not restore are refused (`re_home_state_refused`). Every re-home lands
+  as a crossing's promote does, bit for bit (G-REHOME-RESTORE f and g): within the ledger's window (52 ticks at the
+  game's step) the law steps its gap; past it the gap is refused and the thing resumes from its flushed place. STILL
+  OWED: a hull's re-home (its saga's key is its realm, `DirectoryKey::Ship`; the stub re-homes only an entity key,
+  `re_home_no_entity`); the standing re-home's state (Slice 4, P7's saved record); A REFUSED RE-HOME STRANDS THE THING —
+  the re-home's commit names the target before the adopt, a refusing target acks nothing, and Slice 2d's re-drive sends
+  the adopt again at each timeout without end (in a one-build cluster only a saga with no bytes or bad bytes reaches
+  it; before PH33 the same path built a stand-in player); and a real re-home's gap: the re-home fires only after the
+  death's confirmation (three failed dials, a run spread of 60 ticks at 50 Hz) and the saga's abort budget (24 ticks by
+  default), so a death after the flush gives a gap of at least 84 ticks, past the window (52 ticks, or 77 under a
+  demand orchestrator), and the thing resumes from its flushed place and speed (NOT MEASURED in a process cluster). The
+  crash matrix's reading (the death before the flush): the live source flipped the player's ghost with the bytes, and the
+  gap of 38 ticks lay inside the rig's window and was stepped.
 - **✅ Slice 3a LANDED — the STANDING re-home CONTROL PATH (kill SOURCE pre-freeze, CELL 3):** the freeze timeout
   aborts (`abort_with_thaw`, gateway-acked, fence-neutral `abort_clear`) + tombstones, leaving the directory at the
   now-DEAD source, UNLOCKED, with NO live saga. The expiry reaper (`reap_lapsed_leases`) now, on a confirmed-dead +
@@ -14223,7 +14270,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   grip (about 8.35 m/s² on the home planet); below the run the legs walk as today; owed at the build with its gate (the
   tolerance written first). ⬜ REGISTERED:
   (1) the records do not cross before S1.9: each shard gives its own login records at a birth and at an adoption (a
-  walker that wears another suit arrives in the login suit); (2) no drag on a walker before step 2; (3) a walker never
+  walker that wears another suit arrives in the login suit) — ★ RETIRED FOR A CROSSING BY S1.9 PART 2 (the records cross;
+  a shard gives no suit, PH32); a re-home's orphan wears no suit until the re-home's records (part 2's (q)); (2) no drag on a walker before step 2; (3) a walker never
   rests (it is stepped at each tick while it holds a stick; rest by law is the driven children's); (4) a walker that has
   stated no stick is not stepped: it stands where its shard placed it, and the realm keeps no ground under it; (5) a
   walker in another frame that its shard hosts (a co-hosted child realm) steps in open space: no field, no turn, no
@@ -14334,7 +14382,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   switch stays unset while a login walker waits for its ground and is set off on its floor; the take-off at 0.05 s)
   PASS; the crossing fence's test passes (7 of 7). ⬜ REGISTERED by the build: (h) an arrival keeps its
   switch, but an adoption that takes the login records (item (1)) sets the switch at its first step: a walker that
-  crosses switched off in the air arrives switched on, until S1.9 carries the records; (i) a press of `X` before the
+  crosses switched off in the air arrives switched on, until S1.9 carries the records (★ RETIRED BY S1.9 PART 2: G-SEAM-FALL,
+  bit for bit); (i) a press of `X` before the
   suit's first step is dropped (the switch is not set yet); (j) THE ONE-STEP TAKE-OFF: the push-off's own time is not
   modelled, so the apex grows with the step (0.485 m at 0.02 s and 0.572 m at the game's 0.05 s, both measured), until
   the characters' track or step 3; (k) a lost input datagram that carries a switch change is not resent,
@@ -14368,17 +14417,18 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   CORRECTED as named. The
   fence, the crossing e2e binaries, vd-core (414) and vd-sim (754, and the one red) are as §3.30 states.
   ⬜ REGISTERED:
-  (a) The records cross in part 2 (A0; the SL6 word is owed). Until then a faller whose switch is off is NOT seamless:
+  (a) ★ RETIRED BY PART 2 (G-SEAM-FALL passes bit for bit). The records cross in part 2 (A0; the SL6 word is owed). Until then a faller whose switch is off is NOT seamless:
   the destination's login suit switches on in the air and holds the walker still, so the walker hovers (the reading at
   k = 4: 0.41 m/s, the suit's full rating for one step plus the pull, less the pull over the gap; the cause found).
   (b) A hull's own push is nought over the gap: a hull that held itself drops by g × gap (0.78 m/s in 4 ticks). Its
   drive across the gap is part 2's question.
-  (c) THE FACING'S TWIST (`orient_in_frame`, the shortest arc from the realm's +Y): a walker with a fixed yaw does not
+  (c) ★ CURED BY PART 2 (cure 2, PH32 item 2; G-HEADING passes). THE FACING'S TWIST (`orient_in_frame`, the shortest arc from the realm's +Y): a walker with a fixed yaw does not
   walk a great circle. Its heading turns by tan(α/2)·v⊥/r at every step, with no bound near the realm's −Y. Measured at
   a walk with a still look: 0.16°/s at 1 km, 1.6°/s at 100 m and 16.3°/s at 10 m from the realm's −Y point (on the
   home planet the equator at 90° W). The window's camera keeps its frame from the scene swap, so there the walk turns
   away from the view; the cure is the shard's alone (§3.30).
-  (d) The hold flies straight, but PH28's engaged suit holds the level: 2.1 cm at the boost over the window's 52 ticks.
+  (d) ★ CURED BY PART 2 (cure 3, PH32 item 3; G-SEAM-LEVEL passes). The hold flies straight, but PH28's engaged suit
+  holds the level: 2.1 cm at the boost over the window's 52 ticks.
   (e) An arrival over a realm that holds no ground yet loses its gap: `readvance_dots` carries it straight with no pull.
   (f) A latched walker with no stick is now stepped and stamped from the flush to the commit. (`readvance_dots` freezes
   a latched dot's stamp, so that the client's track does not flip between the two spaces. The crossing e2e binaries
@@ -14396,6 +14446,72 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   (p) A hull's hand-over through the real flow on two shard kinds: OWED (argued only, from G-SEAM-GAP 1 and S1.4's
   G-IDENTICAL; `live_arrivals` runs in the one common schedule).
   ⬜ NOT RUN: HR5's coverage of part 1's lines, and the cluster gates (B74).
+  ✅ S1.9 PART 2 BUILT AND RUN, EVERY GATE GREEN (2026-12-14, PH32: "shard should not give the suit to a player", "We
+  definitely need to fix this", "fixing the law to make proper calculations, do it"; the step 1 plan's §3.31, written
+  before the build, and §3.32, the runs; each choice the track's decision under PH30, NOT A RULING; committed locally
+  with PH33, not pushed):
+  (1) THE RECORDS CROSS (`vd_core::occupant::Records`: the body, the suit with its switch, the switch key's parity) in the
+  existing `state` bytes, by the kind's TLV schema — 104 bytes with a suit, 78 without, once a crossing; no new wire arm.
+  The destination REFUSES records that it cannot read (`crossing_records_refused`; never a default, HR2). A shard gives
+  no suit: the input slot and a re-home's orphan hold `Walker::placeholder` (the human body, no suit); the login stays
+  B145's interim. The parity crosses (it CORRECTS §3.27's arrival rule): a press of `X` during a crossing is applied
+  once. (2) THE TWIST CURED: the yaw takes `kinematics::twist_between` at each step's end, so a still look walks a great
+  circle everywhere. (3) THE HOLD FOLLOWS THE LEVEL: its target is the velocity turned by `kinematics::carry` between the
+  up here and the up one step ahead, both from the realm's field. (4) AN ARRIVAL TAKES THE REALM'S UP (`takes_up`; V11),
+  so a pitched look keeps its pitch. THE GATES: G-HEADING, G-LOOK-ARRIVAL, G-SEAM-LEVEL, G-SEAM-FALL (bit for bit),
+  G-RECORDS (the flow, no suit given, eight refusals) and G-SEAM PASS; G-IDENTICAL passes with a fourth case; the 15
+  older tests named before the run CORRECTED as named; vd-sim 762, vd-core 418, vd-node 211, the fence 7, the six crossing
+  e2e binaries, fmt and clippy clean; outside the list vd-wire 109 + 7, `physics_step1_gates` 3, `spike0a_virtual` 5 and
+  seven more e2e binaries pass, `frame_conversion_e2e` 16 pass with item (o)'s two reds unchanged. ⬜ REGISTERED:
+  (q) ★ RETIRED BY PH33 (the re-home carries the bytes; a fresh target lands the player from them as a crossing's
+  promote does, its gap stepped within the ledger's window; a pose alone builds nothing). THE RE-HOME'S RECORDS: the re-home's command carries a pose only (`ReHomeState::PoseOnly`), so where the target holds
+  nothing of the player it mints the human body with no suit (a player who hovered with the switch on falls; in a star
+  system it cannot push; a re-home back onto the source keeps its own records; today the rebuilt player has no client
+  until D-36/D-37's session path). The orchestrator already holds the flushed records (`LiveSaga.flushed_state`); one
+  new generic `ReHomeState` arm carries the pose and the flushed bytes verbatim for every kind (SL6, a wire arm) — THE
+  ONE QUESTION TO THE OWNER, with the size of the crossing's records (A0) and the ledger's minor 50. The orphan also does
+  not arrive (no gap stepped, no speed held, its up from its facing).
+  (r) A crossing refused for its records AFTER the directory's commit strands the occupant (the source has demoted): HR2's
+  letter is not met yet, and ANY refusal strands (in a one-build cluster only bad bytes, a defect). The version floor at
+  PREPARE (D-31) makes it HR2's hard abort. No shard link negotiates a wire minor (the ledger's note at minor 3: one
+  cluster runs one build; only the client's link negotiates), so a `PROTO_MINOR_FLOOR` move would stop no old shard and
+  stays unmoved. The meaning change of the occupant's `state` is a mesh change that the ledger records as minor 50, on
+  the owner's word (the rule of 2026-08-15); `PROTO_MINOR` stays 49 until then. ★ PH33: the ledger records minor 50
+  with PH33's citation (the floor stays 49); the strand stays OWED (D-31's floor at PREPARE).
+  (s) `kinematics::carry` gives no number for two opposite ups (a step across the height where the pull and the
+  centrifugal balance, 88 000 km from the home planet's centre).
+  (t) At the promote's tick a look that comes with the promote turns about the crossed facing's own up, before the first
+  step takes the level's up.
+  (u) An e2e G-SEAM across two fields, and a hull's hand-over G-IDENTICAL: OWED (part 1's (p)).
+  ⬜ NOT RUN: HR5's coverage of part 2's lines, the cluster gates (B74), `process_parity` (the real-process tier) and
+  `terrain_moving_eye` (it needs the solved world).
+  ★ PH33's BUILD (2026-12-14; the step 1 plan's §3.33–§3.34; COMMITTED LOCALLY with part 2, not pushed): THE TABLE OF KINDS (`vd_sim::stub::kinds`,
+  D-31's interim; the receiver's one call; a kind with no row refused and counted); NO SHARD BUILDS A THING (`Dot.walker`
+  an `Option`; `Walker::placeholder` deleted; the law never steps a thing with no state; a flush with no state ships
+  nothing); THE RE-HOME RESTORES FROM THE BYTES (`ReHomeState::PoseAndState`, minor 50; D-37). THE GATES: G-KIND-FENCE,
+  G-NO-BUILT-THING a–e, G-REHOME-RESTORE a–g (f and g added after the first run, their tolerances written before their
+  run: a re-home equals a crossing's promote bit for bit, within the window and past it), G-KIND-ROUTE and G-IDENTICAL
+  PASS; three tests FAILED at the first run and were CORRECTED (G-REHOME-RESTORE a, and d's rows d1 and d2, expected
+  `catches_up` true, but the walker system takes it in the same tick; the wire's display pin "v1.49"). After a second
+  review, rows f and g run on two shard kinds, equal bit for bit (G-IDENTICAL, PASS at its first run), and the crash
+  matrix's forward re-home prints a reading: the live source flipped the player's ghost with the bytes, and the gap of
+  38 ticks lay inside the rig's window and was stepped. vd-sim 771, vd-core 418, vd-node 212, vd-wire
+  109 + 7 and 16 scenario files pass; `frame_conversion_e2e` 16 pass with item (o)'s two reds unchanged; fmt and clippy
+  clean on the touched crates. ⬜ REGISTERED: (v) a hull's re-home
+  uses no bytes (its saga's realm key; D-37); (w) the login still makes a player (B145) until P7's saved record; (x) an
+  input before the bytes sets the stick and the look only (the boost and the switch's parity wait for the state; the
+  parity's change is applied once at the first input after the landing); (y) a re-home's gap past the ledger's window
+  (52 ticks, 1.04 s) is not stepped (a walk 1.5 m and a cruise 16.2 m behind at 55 ticks); a real forward re-home fires
+  only after the death's confirmation (a run spread of 60 ticks) and the saga's abort budget (24 ticks by default), so a
+  death after the flush gives a gap of at least 84 ticks, past the window (52 ticks, or 77 under a demand orchestrator),
+  and the player resumes from the flush's place and speed (NOT MEASURED in a process cluster);
+  (z) a re-home that its target refuses strands the thing, re-driven without end (D-37);
+  (aa) ★ a kind with no row strands after the commit: the crossing rides the commit's batch, so the destination refuses
+  it after the directory's commit; the source has demoted the thing and the saga re-drives the promote without end. A
+  third kind needs its row, or the refusal at PREPARE (D-31's floor), before it can cross;
+  (bb) wire minor 50 rests on the track's reading of PH33's point 1 as the SL6 YES; the owner's "Commit and proceed"
+  committed it with the rest, which is not a ruling on the minor; a later word can reverse it.
+  ⬜ NOT RUN: HR5's coverage of PH33's lines, the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).
@@ -14411,7 +14527,8 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
 - 🟥 **LATER**: contact in the star system (docking, impacts), the galaxy's field, Areas, the asteroid's realm.
 
 **SL6 asks, each OWED the owner's word on its measured size** (the design §12): A0 the body's record at a crossing (ruled
-in principle by PH2 and B144; the carrier and its size before step 1 ends); A1 a hull's centre of mass and inertia, for
+in principle by PH2 and B144; ★ BUILT BY S1.9 PART 2 under PH32 item 1: the carrier the existing `state` bytes, the size
+MEASURED 104 bytes with a suit and 78 without, once a crossing; the owner's word on the size owed); A1 a hull's centre of mass and inertia, for
 the BUILT STRUCTURE only, never the crew (PH4, agreed in principle; the size before step 3); A3 its true outer shape with
 a substance for each face (with the block system); A6 the felt acceleration (R-20's gate, the quantum). WITHDRAWN after
 the laws review: a hull's volume up (R-21 stands; the parent computes it), an air force table up, a medium sample down

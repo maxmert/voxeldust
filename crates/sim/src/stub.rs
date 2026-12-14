@@ -47,6 +47,7 @@ mod greeting;
 pub mod grid;
 mod handoff;
 pub mod interest;
+mod kinds;
 pub mod lineage;
 mod placement;
 pub mod reach;

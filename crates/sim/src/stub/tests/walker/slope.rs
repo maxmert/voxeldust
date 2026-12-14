@@ -667,7 +667,7 @@ fn g_slope_7_a_walker_whose_suit_lifts_it_leaves_its_floor_and_is_never_put_back
     let mut first = None;
     for k in 1..=500_u64 {
         step(&mut dot, k, [0.0, 0.0, 0.01], &home(), Some(&ground));
-        assert!(dot.walker.fires, "step {k}: the suit fires");
+        assert!(dot.walker().fires, "step {k}: the suit fires");
         let at = at_of(&dot);
         let over = at.length() - floor_at(&ground, at);
         first.get_or_insert(over);
@@ -706,7 +706,7 @@ fn g_switch_7_the_switched_on_suit_never_takes_a_walk_from_the_legs_on_a_slope_o
                 at.length() - floor_at(ground, at)
             );
             step_at(&mut dot, k, stick, &home(), Some(ground), false, dt);
-            assert!(!dot.walker.fires, "{label}: step {k}: the suit pushes");
+            assert!(!dot.walker().fires, "{label}: step {k}: the suit pushes");
         }
     };
     let mut runs = 0_u32;
@@ -754,7 +754,7 @@ fn g_switch_7_the_switched_on_suit_never_takes_a_walk_from_the_legs_on_a_slope_o
                 false,
                 dt,
             );
-            if caught.is_none() && dot.walker.fires {
+            if caught.is_none() && dot.walker().fires {
                 let at = at_of(&dot);
                 caught = Some((
                     k,

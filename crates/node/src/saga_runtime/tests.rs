@@ -3128,16 +3128,16 @@ fn rehome_adopt_is_a_loud_no_op_for_a_non_entity_subject_or_missing_pose() {
         ..ctx(DurabilityClass::Durable, Fence(1))
     };
     assert!(
-        build_rehome(&realm_ctx, Fence(2), Some(flushed_pose()), EpochId(1)).is_none(),
+        build_rehome(&realm_ctx, Fence(2), Some(flushed_pose()), &[], EpochId(1)).is_none(),
         "non-Entity subject ⇒ None"
     );
     let entity_ctx = ctx(DurabilityClass::Durable, Fence(1)); // subject() is an Entity
     assert!(
-        build_rehome(&entity_ctx, Fence(2), None, EpochId(1)).is_none(),
+        build_rehome(&entity_ctx, Fence(2), None, &[], EpochId(1)).is_none(),
         "missing flushed pose ⇒ None"
     );
     assert!(
-        build_rehome(&entity_ctx, Fence(2), Some(flushed_pose()), EpochId(1)).is_some(),
+        build_rehome(&entity_ctx, Fence(2), Some(flushed_pose()), &[], EpochId(1)).is_some(),
         "Entity subject + a stashed pose ⇒ Some"
     );
     // emit_rehome's None arm: a non-Entity re-home adopt emits NOTHING (the LOUD no-op).
@@ -3147,12 +3147,97 @@ fn rehome_adopt_is_a_loud_no_op_for_a_non_entity_subject_or_missing_pose() {
         Fence(2),
         NodeId(9),
         Some(flushed_pose()),
+        &[],
         EpochId(1),
         &mut outbox,
     );
     assert!(
         outbox.0.is_empty(),
         "a non-Entity re-home adopt emits no envelope"
+    );
+}
+
+/// ★ G-REHOME-RESTORE e (ruling PH33; the step 1 plan's §3.33 gate 3e, written before the run): the re-home carries the
+/// thing's own bytes. A saga that holds the source's flushed bytes ships `PoseAndState` with the pose and the bytes
+/// verbatim, whatever they hold (the orchestrator never reads them); a saga that holds none ships `PoseOnly`.
+#[test]
+fn g_rehome_restore_e_the_re_home_carries_the_flushed_bytes_verbatim_or_the_pose_alone() {
+    let entity_ctx = ctx(DurabilityClass::Durable, Fence(1));
+    let bytes = vec![0x01, 0x00, 0x68, 0xff, 0x2a];
+    let whole = build_rehome(
+        &entity_ctx,
+        Fence(2),
+        Some(flushed_pose()),
+        &bytes,
+        EpochId(1),
+    )
+    .expect("an Entity subject with a pose");
+    let InterShardFlow::ReHome(cmd) = whole else {
+        panic!("the dedicated ReHome arm");
+    };
+    assert_eq!(
+        cmd.state,
+        ReHomeState::PoseAndState {
+            pose: flushed_pose(),
+            state: bytes.clone(),
+        },
+        "the pose and the flushed bytes, verbatim"
+    );
+    assert_eq!(
+        crate::saga_runtime::rehome::rehome_state(flushed_pose(), &[]),
+        ReHomeState::PoseOnly(flushed_pose()),
+        "no flushed bytes: the pose alone"
+    );
+    // End to end through the executor: the saga's stashed bytes ride the emitted re-home.
+    let mut runtime = SagaRuntimeRes::with_tuning(SagaTuning::default());
+    let mut dir = DirectoryCore::new(DirectoryTuning {
+        lease_ttl_ticks: 10_000,
+        ..DirectoryTuning::default()
+    });
+    let _ = dir.grant(
+        subject(),
+        AuthorityRef::Shard(DEST),
+        Fence(1),
+        UniverseTick(0),
+    );
+    inject_saga(
+        &mut runtime,
+        SagaState::Promoting {
+            new_fence: Fence(1),
+            promote_acked: false,
+            dest_delivered: false,
+            rehome_target: None,
+        },
+        UniverseTick(0),
+    );
+    stash_flush(&mut runtime, XFER, flushed_pose(), bytes.clone());
+    let target = NodeId(9);
+    let mut outbox = OutboundBox::default();
+    deliver(
+        &mut runtime,
+        &mut dir,
+        &mut outbox,
+        EpochId(1),
+        UniverseTick(5),
+        XFER,
+        SagaEvent::ReHomeTo { target },
+    );
+    let expected = InterShardFlow::ReHome(ReHomeCmd {
+        transfer: XFER,
+        universe_epoch: EpochId(1),
+        subject: subject(),
+        new_fence: Fence(2),
+        step_id: RE_HOME_STEP,
+        state: ReHomeState::PoseAndState {
+            pose: flushed_pose(),
+            state: bytes,
+        },
+        source: SOURCE,
+    });
+    assert!(
+        flows_to_node(&outbox, target).contains(&expected),
+        "the re-home carries the saga's flushed bytes: {:?}",
+        outbox.0
     );
 }
 

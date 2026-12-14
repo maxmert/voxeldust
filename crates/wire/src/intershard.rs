@@ -1790,15 +1790,33 @@ pub struct ReHomeCmd {
     pub source: NodeId,
 }
 
-/// The re-home adopt payload (D-37). POSE-ONLY today (the stub tier — every realm is points in empty
-/// space); the P7 checkpoint slice grows a `Snapshot(Vec<u8>)` TLV-blob arm ADDITIVELY (the new owner
-/// opens the RealmId-keyed redb, loads the snapshot, replays the WAL `> up_to_lsn`, restores the player
-/// checkpoint honoring durable freeze markers). The typed enum IS the P7 state-reload SEAM — never an
-/// opaque escape hatch; only the blob FILL is deferred, so P7 is not painted into a corner.
+/// The re-home adopt payload (D-37). The P7 checkpoint slice grows a `Snapshot(Vec<u8>)` TLV-blob arm ADDITIVELY (the new
+/// owner opens the RealmId-keyed redb, loads the snapshot, replays the WAL `> up_to_lsn`, restores the player checkpoint
+/// honoring durable freeze markers). The typed enum IS the P7 state-reload SEAM — never an opaque escape hatch.
+///
+/// ★ A THING IS RESTORED FROM ITS OWN BYTES (ruling PH33, 2026-12-14: "The player should be transferred or restored … We
+/// can't build the player and give something to it"; the step 1 plan's §3.33): the forward re-home carries the pose AND
+/// the bytes the source flushed, verbatim, for any kind ([`ReHomeState::PoseAndState`]). The target lands the thing from
+/// them, or it refuses; it never builds a default. Minor 50, a mesh change (the floor stays).
+///
+/// **Example.** A player hovers with the suit's switch on and flies into a hull's realm; the hull's shard dies after the
+/// directory's commit. The orchestrator re-homes the player to the home planet's shard with the pose and the player's own
+/// 104 bytes, and the player lands with the suit and its switch on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReHomeState {
-    /// The subject's authoritative pose (the source's flushed pose, carried verbatim).
+    /// The subject's authoritative pose (the source's flushed pose, carried verbatim), with no bytes: a saga a build
+    /// before minor 50 wrote, or a saga that holds no flushed bytes. The target lands no thing from it; only a thing that
+    /// it already holds whole takes the pose.
     PoseOnly(StampedPose),
+    /// ★ The subject's authoritative pose AND its own bytes (`SourceFlushed.state`, kept by the saga beside the pose),
+    /// both carried verbatim. The bytes are the kind's own (a player's records today: 104 bytes with a suit, 78 without),
+    /// bounded by the kind's cap; the target reads them by the kind's schema or refuses (HR2). APPENDED (minor 50).
+    PoseAndState {
+        /// The source's flushed pose.
+        pose: StampedPose,
+        /// The source's flushed bytes, verbatim.
+        state: Vec<u8>,
+    },
 }
 
 /// The ONE shape carried by the three TRANSIENT structural drop-before-promote command arms (D-7b):
@@ -2082,8 +2100,10 @@ pub enum TransferAck {
         drained_seq: u64,
         /// ★ THE EXTERIOR BLOB (the ruler switch, slice 2; owner-approved 2026-09-03, ask 3): what the
         /// old parent authored about a driven child beyond its pose — an [`ExteriorState`], postcard
-        /// encoded — carried through the saga verbatim onto `StubCrossing.state`. EMPTY for an
-        /// occupant's flush (the per-entity blob is still owed under D-31). APPENDED (a mesh flag day,
+        /// encoded — carried through the saga verbatim onto `StubCrossing.state`. ★ For an occupant's
+        /// flush, ITS RECORDS (S1.9 part 2, PH32: the body, the suit with its switch, the switch key's
+        /// parity) as the kind's TLV blob (`vd_core::occupant::Records`, 104 bytes with a suit, 78
+        /// without); the version floor at PREPARE stays owed under D-31. APPENDED (a mesh flag day,
         /// minor 25).
         state: Vec<u8>,
     },
@@ -2697,6 +2717,25 @@ mod tests {
             decoded,
             rehome.clone(),
             "ReHome survives a postcard roundtrip"
+        );
+        // ★ PH33 (minor 50): the pose with the thing's own bytes survives the roundtrip verbatim.
+        let whole = InterShardFlow::ReHome(ReHomeCmd {
+            transfer: TransferId(11),
+            universe_epoch: EpochId(1),
+            subject: DirectoryKey::Entity(eid(EntityKind::Player)),
+            new_fence: Fence(6),
+            step_id: RE_HOME_STEP,
+            state: ReHomeState::PoseAndState {
+                pose: pose(),
+                state: vec![1, 0, 2, 3, 5, 8],
+            },
+            source: NodeId(2),
+        });
+        let bytes = postcard::to_allocvec(&whole).expect("encode");
+        let decoded: InterShardFlow = postcard::from_bytes(&bytes).expect("decode");
+        assert_eq!(
+            decoded, whole,
+            "the pose and the bytes survive a postcard roundtrip"
         );
         assert!(
             format!("{rehome:?}").contains("ReHome"),

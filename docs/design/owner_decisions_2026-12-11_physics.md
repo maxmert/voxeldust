@@ -1455,9 +1455,190 @@ track's decision under PH30.
 - NOT SEAMLESS UNTIL PART 2 (the records cross; SL6, A0): a faller whose switch is off (the destination's login suit
   switches on in the air and holds the walker still, so the walker hovers), and a hull that holds itself against the
   pull (it drops by `g × gap`).
-- No commit was asked.
+- ★ COMMITTED LOCALLY on the owner's word (PH32: "Commit before you proceed"), `70d877c3`, with G-SEAM red. Not pushed.
 - Example: a player cruises in the suit at 15 m/s from one realm into the next. The destination's shard takes the
   player's record four ticks late. It steps the player four times by its own field and turn, and the suit holds the
   speed. In the gate (vd-sim rigs, the same field on both sides) the destination's first row is one ordinary step from
   the source's last row. A crossing between two realms with different fields is NOT MEASURED yet (an e2e G-SEAM is
   owed).
+
+## PH32. THE SUIT IS THE PLAYER'S OWN ITEM, A SHARD NEVER GIVES ONE; THE TWIST AND THE HOLD'S TURN ARE CURED BY LAW (2026-12-14)
+
+- The owner: *"Commit before you proceed. 1. Can you make sure that we have all set correct baseline. "the planet's shard
+  gives the player a new login suit" In the future there will be ECS also for the player, which will contain the items in
+  the inventory and items that are on the player, that will give certain abilities, for example the suit that can hover
+  over the ground. But shard should not give the suit to a player. Maybe those were wrong wording? But anyhow we should be
+  very lawful, meaning if player jumps from the hull with suit on, but it was not switched on and player didn't press
+  space, then player should just fall. 2. We definitely need to fix this. 3. I didn't understand it, but if it's a problem
+  and we are don't building the sim, but fixing the law to make proper calculations, do it."*
+  0. ★ THE COMMIT: S1.9 part 1, local, `70d877c3`, with G-SEAM red. Not pushed.
+  1. ★ THE SUIT IS THE PLAYER'S OWN ITEM. A SHARD NEVER GIVES A SUIT TO A PLAYER. What a player wears belongs to the
+     player and crosses with the player unchanged (B144). Later the characters' ECS holds the inventory and the worn items
+     that give abilities (for example a suit that holds its level over the ground).
+     ★ THE LAWFUL FALL: a player jumps from a hull with the suit on and its switch off, and does not press `Space`. The
+     player falls by the law, also through a crossing.
+  2. ★ THE TWIST IS CURED (the report's item: near one point of each planet a walk turns by itself, 16.3°/s at 10 m).
+  3. ★ THE HOLD'S TURN IS CURED BY THE LAW, NOT BY A SIM (the report's item: the cruise's step over a crossing, at most
+     10 µm/s at 15 m/s). The owner's condition: *"if it's a problem and we are don't building the sim, but fixing the law
+     to make proper calculations, do it"*.
+- THE CHECK OF THE BASELINE (the track's reading; told to the owner with the build). It was NOT only the wording. Three
+  places in the code gave a new login suit:
+  1. THE CROSSING'S ADOPT (`stub::session`, the destination's input slot): every walker that crossed to another shard
+     took the destination's login records. This is a DEFECT against item 1. S1.9 part 2 cures it: the records cross.
+  2. THE RE-HOME OF A KILLED OWNER (`stub::saga_arms`, the orphan's mint): the re-home's command carries a pose only
+     (`ReHomeState::PoseOnly`). The records need a new wire arm (SL6). Registered and asked.
+  3. THE LOGIN (`Walker::login`): a new player takes the human body and one EVA suit. This stays B145's interim until
+     the characters' ECS (B146): today nothing else holds a player's items. The per-shard `StubConfig::login_suit` stays
+     the interim's knob, and a new suit still sets its switch at its first step (PH30's first build, item 2).
+  - The wording in `vd_core::occupant` ("what every shard gives a new player") and on `Walker::login` is corrected with
+    the build.
+- ★ THE RECORDS' CROSSING AND SL6 (the track's reading under PH30). B144 and B145 ruled that the body and suit records
+  cross with the occupant unchanged; item 1's lawful fall needs them at the destination. So the track reads item 1, with
+  B144 and B145, as the SL6 answer for the records. They ride the crossing's existing per-entity blob (`state`, D-31's
+  insertion point): no new wire arm. Their size is measured and told with the build. If the owner reads it otherwise, the
+  records go back behind the ask.
+- THE PITCH DEFECT, found with the check (not in the report). At an arrival the destination took the body's up from the
+  crossed facing (`adopt_pose`: the up is the facing's +Y). For a pitched look that is the head's up, not the realm's.
+  So the arriving walker lost its pitch, and its first step turned its forward by 0.535 rad for a look pitched 0.4 rad
+  (measured on `70d877c3`). The cure reads the up from the realm's own field (ruling V11: *"UP is the server's"*).
+- What stands: PH30 (the track builds by its own recommendations), PH23's condition, SL6 (a new wire arm still asks), no
+  commit and no push without the owner's word, B74, PH-Q14. The step 1 plan's §3.31 holds the design and the gates
+  (written before the build and the run).
+- Example: a player stands on a hull's deck in the home planet's air with the suit on and its switch off. The player
+  walks off the edge and presses nothing. The player falls, and mid-fall crosses from the hull's realm into the planet's
+  realm. The planet's shard takes the player's own suit with its switch off, and the player falls on.
+
+### PH32's build: S1.9 part 2, the records cross; the facing and the hold follow the level (2026-12-14; NOT A RULING)
+
+The track built S1.9 part 2 under PH30. The plan's §3.31 holds the design and the gates (written before the build and the
+run); §3.32 holds the runs. Each item below is the track's decision under PH30. No tolerance changed. COMMITTED
+LOCALLY in one commit with PH33 on the owner's word ("Commit and proceed", 2026-12-14); not pushed.
+1. ★ THE RECORDS CROSS WITH THE OCCUPANT (PH32 item 1, B144). `vd_core::occupant::Records` holds the body, the suit with
+   its switch, and the switch key's parity. The source ships them in the crossing's existing `state` bytes, by the
+   kind's TLV schema. The destination reads them whole, or it REFUSES the crossing: it adopts nothing, acks nothing, and
+   counts the refusal (`crossing_records_refused`). It never reads a default (HR2).
+   - A SHARD GIVES NO SUIT. The destination's input slot holds `Walker::placeholder` (the human body, no suit) until the
+     crossing lands; the promote waits for the crossing, so the placeholder never moves. A re-home's orphan wears the
+     placeholder too. ★ CHANGED BY PH33: no stand-in at all (the slot holds no state; a re-home lands from the bytes).
+   - THE LOGIN stays B145's interim: a new player starts with the human body and the login suit, and from then they are
+     the player's records.
+   - THE PARITY CROSSES. This CORRECTS §3.27's arrival rule ("the switch bit read there is forgotten"): a press of `X`
+     while the crossing flies is applied once.
+   - THE SIZE (SL6, measured): 104 bytes with a suit, 78 without; one message for each crossing; no new wire arm.
+   - THE MEANING OF THE BYTES CHANGES (before part 2 an occupant's `state` was empty). No shard link negotiates a wire
+     minor (the ledger's note at minor 3: one cluster runs one build), so the floor stays unmoved. The ledger records
+     the mesh change as minor 50, and its rule needs the owner's word: `PROTO_MINOR` stays 49 until then. ★ CHANGED BY
+     PH33: minor 50 recorded with PH33's citation; the floor stays 49.
+   - HR2's LETTER IS NOT MET YET: the destination reads the records after the directory's commit, so any refusal strands
+     the player (in a one-build cluster only bad bytes, a defect). D-31's floor at PREPARE is the cure.
+   - THE RE-HOME'S COST: where a re-home's target holds nothing of the player, it mints the human body with no suit (a
+     player who hovered with the switch on falls; in a star system it cannot push). The orchestrator already holds the
+     flushed records.
+2. ★ THE TWIST IS CURED (PH32 item 2). At each step's end the look's yaw takes the twist of the up's smallest turn
+   (`kinematics::twist_between`). A still look now walks a great circle at every place: 2.2 × 10⁻¹¹ m off the plane at
+   10 m from the realm's −Y point (9.59 m before).
+3. ★ THE HOLD'S TURN IS CURED BY THE LAW (PH32 item 3). Over a hand-over the suit holds the walker's velocity at its angle
+   to the realm's level: the target is the velocity turned by the smallest turn (`kinematics::carry`) between the up at
+   the walker's place and the up one step ahead, both from the realm's own field. The hold keeps no state and moves
+   nothing by a model. The cruise's step over the gap at 15 m/s: 0.028–0.085 µm/s, the velocity's grid only (with the
+   twist cured and before this cure: 1.42–7.14 µm/s).
+4. ★ AN ARRIVAL TAKES THE REALM'S UP (V11, "UP is the server's"). Its first step reads the up from the realm's field and
+   keeps the crossed look in that frame: a look pitched 0.4 rad keeps 0.400000000000 rad (before: the forward turned
+   0.535 rad).
+- The run: G-HEADING, G-LOOK-ARRIVAL, G-SEAM-LEVEL, G-SEAM-FALL (bit for bit, the switch off in every row), G-RECORDS
+  (the flow at 104, 104 and 78 bytes; no suit given; eight refusals) and G-SEAM PASS. G-IDENTICAL passes with a fourth
+  case. The 15 older tests named before the run are CORRECTED as named. vd-sim (762), vd-core (418), vd-node (211), the
+  fence and the six crossing e2e binaries pass; fmt and clippy are clean. Outside the list: vd-wire, vd-node's
+  `spike0a_virtual` and seven more e2e binaries pass; `frame_conversion_e2e` keeps its two reds from before part 1, with
+  the same numbers.
+- ★ THE ONE QUESTION TO THE OWNER (SL6 and the wire ledger): may the records cross as measured (104 bytes, 78 with no
+  suit) — once at each crossing (built), and once at each re-home through one new generic arm that carries the pose and
+  the flushed bytes of any kind (to build) — recorded as wire minor 50 for the shards only (no client is refused)? The
+  track recommends yes; the owner can take the crossing alone.
+- REGISTERED: the orphan's arrival; a crossing refused after the directory's commit strands the player (D-31's version
+  floor at PREPARE); `carry` for two opposite ups; the first look at the promote; an e2e G-SEAM across two fields; a
+  hull's hand-over G-IDENTICAL; HR5's coverage; the cluster gates; `process_parity` and `terrain_moving_eye` (not run).
+- Example: a player stands on a hull's deck in the home planet's air with the suit on and its switch off. The player
+  walks off the edge and presses nothing. The planet's shard reads the player's own suit with its switch off, and the
+  player falls on, bit for bit as a player who never crossed.
+
+## PH33. A THING CROSSES AS ITS OWN BYTES; THE CROSSING DOES NOT KNOW WHAT IT CARRIES; NO SHARD BUILDS A PLAYER (2026-12-14)
+
+- The owner: *"1. The player should be transferred or restored, because in the future each player should have the
+  invetory, skills, etc. We can't build the player and give something to it. So the player should be just an any other
+  object that we're passing between realms, and those mechanisms should not really care what that it, as there are too
+  many variations. 3. Is it generic enough to support anything, not just a player (look the comments for point 1.)"*
+  1. ★ A PLAYER IS TRANSFERRED OR RESTORED, NEVER BUILT AND GIVEN THINGS. Later a player holds an inventory, skills and
+     more, so a shard cannot make one. A player is one more thing that passes between realms.
+  2. ★ THE TRANSFER MECHANISMS DO NOT CARE WHAT A THING IS ("there are too many variations"). This is HR2's own text
+     (`docs/design/generic_transfer.md`: the registry is the only per-kind surface; D-31).
+  3. The question: is it generic enough to support anything, not just a player?
+- ★ THE TRACK'S READING (told to the owner first, with no new question, under PH30): item 1 answers PH32's one question.
+  The answer is YES: a thing's own bytes cross at each crossing and at each re-home, through one field for any kind. The
+  condition is item 2. So SL6 is answered for the re-home's new field. The wire ledger records the field as minor 50 for
+  the shards only, and it cites this entry. The owner can stop the reading.
+- THE ANSWER TO THE QUESTION (told to the owner): the turn by the level is generic (`carry` and `twist_between` take any
+  ups and any velocity); it acts only in the walker's step, and a hull carries its whole attitude. THE TRANSFER IS NOT YET
+  GENERIC: the saga's subject (a hull by its realm key, an occupant by its entity key), the two ends (the receiver asks
+  whether a thing is a hull and reads a player's records by name; the source writes them by name; a shard builds a
+  stand-in player at the input slot and at a re-home's orphan) and the gap (a walker's suit holds; a hull gets no push).
+- ★ THE ONE PLACE THAT STILL MAKES A PLAYER: the login (B145's interim, kept by PH32). It goes against item 1's words until
+  P7's saved player record (`player_ckpt`, `docs/design/identity_persistence.md` §5.1) restores a player at each login.
+- What stands: PH30, PH23's condition, SL6 (each other new data still asks), no commit and no push without the owner's
+  word, B74, PH-Q14. The step 1 plan's §3.33 holds the design and the gates (written before the build and the run).
+- Example: a player hovers over the home planet's sea with the suit's switch on and flies into a hull's realm. The hull's
+  shard dies after the directory's commit. The orchestrator re-homes the player to the planet's shard with the pose and
+  the player's own bytes. The planet's shard lands the player with the suit and its switch on, and nothing is built for
+  the player.
+
+### PH33's build: a thing crosses as its own bytes; the table of kinds (2026-12-14; NOT A RULING)
+
+The track built PH33 under PH30. The plan's §3.33 holds the design and the gates (written before the build and the run);
+§3.34 holds the run. Each item below is the track's decision under PH30. No tolerance changed. COMMITTED LOCALLY in
+one commit with part 2 on the owner's word ("Commit and proceed", 2026-12-14); not pushed.
+1. ★ ONE TABLE OF KINDS (`vd_sim::stub::kinds`). The receiver makes one call (`kinds::land`), and the table finds the
+   thing's row by its id: a player lands as an occupant from its records, a hull as its new parent's child from its
+   exterior bytes. A kind with no row is refused and counted (`crossing_kind_refused`); its bytes are never read as a
+   default. A new kind is one new row; the crossing code does not change. A fence test (G-KIND-FENCE) refuses any kind's
+   name and any thing's own state in the eleven crossing modules. This is the stub's interim form of HR2's
+   `TransferableKind` (D-31).
+2. ★ NO SHARD BUILDS A THING. The destination's input slot holds no state (`Dot.walker` is `None`) until the crossing's
+   bytes land; the stand-in player (`Walker::placeholder`) is deleted. The law never steps a thing with no state. A
+   flush of a thing with no state ships nothing.
+3. ★ THE RE-HOME RESTORES THE THING FROM ITS BYTES. The orchestrator ships the pose and the flushed bytes of any kind
+   (`ReHomeState::PoseAndState`, wire minor 50 with this ruling's citation, the floor unmoved). A fresh target lands the
+   thing from the bytes; a holder takes the bytes' state, or keeps its own with a pose alone; any other re-home is
+   refused and counted, and nothing is built. Every re-home now lands as an arrival, as a crossing does at its promote
+   (part 2's registered orphan, which did not arrive, is cured): within the ledger's window the law steps its gap, bit
+   for bit as a crossing (G-REHOME-RESTORE f); past the window the gap is refused and the thing resumes from its flushed
+   place (G-REHOME-RESTORE g).
+- The run: G-KIND-FENCE, G-NO-BUILT-THING a–e, G-REHOME-RESTORE b–g, G-KIND-ROUTE and G-IDENTICAL PASS (rows f and g
+  added after the first run, their tolerances written before their run). G-REHOME-RESTORE a, d1 and d2 FAILED at the
+  first run on one flag (`catches_up` false, expected true; every other field equal): a re-homed thing is Owned at once,
+  so the walker system takes the flag in the same tick (in those rigs the record lay ahead of the rig's tick, so no step
+  ran). The gates' expected state was wrong, not the code: CORRECTED (the tolerance exact), then PASS. The wire's display
+  pin ("v1.49") FAILED at the first run, CORRECTED to "v1.50". vd-sim 771, vd-core 418, vd-node 212, vd-wire 109 + 7 and
+  16 scenario test files (the crash matrix with its re-homes too) pass; `frame_conversion_e2e` keeps its two reds from
+  before part 1, with the same numbers (16 pass); fmt and clippy are clean on the touched crates.
+- After a second review: rows f and g run on a star system's shard and on a planet's shard, and the two kinds are equal
+  bit for bit (G-IDENTICAL; its tolerance written before its run; PASS at its first run). A reading of the real flow (the
+  crash matrix's forward re-home): the live source held the player's ghost and flipped it with the bytes (flipped 1,
+  without state 0, state refused 0); the saga re-drove the adopt 9 more times, each a journal-gated redelivery; the gap
+  was 38 ticks, inside the rig's window, and the law stepped it.
+- REGISTERED: a hull's re-home (its saga's key is its realm; the stub re-homes only an entity key: D-37); the rows take
+  the stub's stores, not the trait's `World` (D-31); the login still makes a player until P7; ★ A KIND WITH NO ROW
+  STRANDS: the crossing rides the commit's batch, so the destination refuses the kind after the directory's commit, the
+  source has demoted the thing, and the saga re-drives the promote without end (the refusal belongs at PREPARE, D-31's
+  floor); a re-home's gap past the ledger's window (52 ticks, 1.04 s) is not stepped, and a real forward re-home fires
+  only after the death's confirmation (a run spread of 60 ticks) and the saga's abort budget (24 ticks), so a death
+  after the flush gives a gap of at least 84 ticks, past the window (52, or 77 under a demand orchestrator): the player
+  resumes from the flush's place and speed (NOT MEASURED in a process cluster); a re-home that its target refuses
+  strands the thing (the saga re-drives the adopt without end; it needs a defect in a one-build cluster); HR5's
+  coverage and the cluster gates.
+- Wire minor 50 rests on the track's reading of PH33's point 1 as the SL6 YES to PH32's one question. The owner's word
+  "Commit and proceed" (2026-12-14) committed it with the rest; that word is not a ruling on the minor. A later word can
+  reverse the reading; the re-home then carries the pose alone, as in part 2.
+- Example: a player hovers over the home planet's sea with the switch on and crosses into a hull's realm. The hull's
+  shard dies after the directory's commit. The re-home goes to the shard that owns the realm of the pose: the planet's
+  shard. The planet's shard receives the pose and the player's own 104 bytes and lands the player with the switch on.
+  The player hovers on. No shard built anything for the player.

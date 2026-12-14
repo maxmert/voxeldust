@@ -119,7 +119,7 @@ fn walker_at(at: DVec3, walker: Walker) -> Dot {
     dot.pose = StampedPose::at_rest(config().frame, at, UniverseTick(100));
     dot.pose.orient = kinematics::orient_in_frame(up, 0.0, 0.0);
     dot.up = up;
-    dot.walker = walker;
+    dot.walker = Some(walker);
     dot
 }
 
@@ -135,6 +135,7 @@ fn login() -> Walker {
         hands_over: false,
         arrives: false,
         catches_up: false,
+        takes_up: false,
     }
 }
 
@@ -221,11 +222,11 @@ fn g_legs_the_legs_walk_and_run_on_the_home_planets_floor_within_their_rating() 
     let start = DVec3::X * floor_at(&ground, DVec3::X * HOME_LEVEL_M);
     for (boost, pace, due) in [(false, 1.4, 24_u64), (true, 6.0, 100)] {
         let mut dot = walker_at(start, login());
-        dot.walker.boost = boost;
+        dot.walker_mut().boost = boost;
         let (mut reached, mut worst_off, mut worst_r) = (None, 0.0_f64, 0.0_f64);
         for k in 1..=3_000_u64 {
             step(&mut dot, k, [1.0, 0.0, 0.0], &home(), Some(&ground));
-            assert!(!dot.walker.fires, "the suit does not push on the floor");
+            assert!(!dot.walker().fires, "the suit does not push on the floor");
             let at = at_of(&dot);
             let dr = (at.length() - floor_at(&ground, at)).abs();
             worst_r = worst_r.max(dr);
@@ -398,7 +399,7 @@ fn g_legs_the_legs_push_nothing_in_the_air_and_never_past_the_grip() {
             Some(DVec3::ZERO),
             "step {k}: no legs' push in the air"
         );
-        assert!(!high.walker.fires);
+        assert!(!high.walker().fires);
     }
     // A weak pull, 1 m/s² down: the grip 0.85 m/s² binds before the legs' 3 m/s².
     let weak = Ambient {
@@ -515,7 +516,7 @@ fn the_suit_fires_on_an_up_stick_and_at_birth_and_stops_on_the_floor() {
         }
         step(&mut dot, k, [1.0, 0.0, 0.0], &home(), Some(&ledge));
         assert!(
-            !dot.walker.fires,
+            !dot.walker().fires,
             "step {k}: the suit does not fire on a fall"
         );
         let after = at_of(&dot);
@@ -550,10 +551,10 @@ fn the_suit_fires_on_an_up_stick_and_at_birth_and_stops_on_the_floor() {
     // suit push, and the walker leaves its floor in the step.
     let mut jump = walker_at(DVec3::X * floor, login());
     step(&mut jump, 1, [0.0; 3], &home(), Some(&plain));
-    assert!(!jump.walker.fires, "on the floor the suit does not push");
-    assert_eq!(jump.walker.suit.and_then(|s| s.engaged), Some(false));
+    assert!(!jump.walker().fires, "on the floor the suit does not push");
+    assert_eq!(jump.walker().suit.and_then(|s| s.engaged), Some(false));
     step(&mut jump, 2, [0.0, 0.0, 1.0], &home(), Some(&plain));
-    assert!(!jump.walker.fires, "the switch off: Space jumps");
+    assert!(!jump.walker().fires, "the switch off: Space jumps");
     let at = at_of(&jump);
     assert!(
         at.length() > floor_at(&plain, at) + CONTACT_SLOP_M,
@@ -562,12 +563,12 @@ fn the_suit_fires_on_an_up_stick_and_at_birth_and_stops_on_the_floor() {
     let mut lift = walker_at(DVec3::X * floor, switched_on());
     step(&mut lift, 1, [0.0; 3], &home(), Some(&plain));
     assert!(
-        !lift.walker.fires,
+        !lift.walker().fires,
         "on the floor the switched-on suit does not push"
     );
     step(&mut lift, 2, [0.0, 0.0, 1.0], &home(), Some(&plain));
     assert!(
-        lift.walker.fires,
+        lift.walker().fires,
         "the switch on: Space makes the suit push"
     );
     let at = at_of(&lift);
@@ -585,7 +586,7 @@ fn the_suit_fires_on_an_up_stick_and_at_birth_and_stops_on_the_floor() {
             touched = Some(k);
         } else if touched.is_some() {
             assert!(
-                !down.walker.fires,
+                !down.walker().fires,
                 "step {k}: after the touch the suit stops"
             );
             assert!(
@@ -625,10 +626,10 @@ fn g_jump_the_legs_jump_at_the_bodys_take_off_speed_where_the_suit_does_not_push
     // (a) The first step on the floor sets the switch off; then one up step.
     let mut dot = walker_at(start, login());
     step(&mut dot, 1, [0.0; 3], &home(), Some(&plain));
-    assert_eq!(dot.walker.suit.and_then(|s| s.engaged), Some(false));
+    assert_eq!(dot.walker().suit.and_then(|s| s.engaged), Some(false));
     let up = dot.up;
     step(&mut dot, 2, [0.0, 0.0, 1.0], &home(), Some(&plain));
-    assert!(!dot.walker.fires, "the suit does not push");
+    assert!(!dot.walker().fires, "the suit does not push");
     let take_off = dot.pose.vel.dot(up);
     assert!(
         (take_off - HUMAN_BODY.jump_mps).abs() <= SPEED_TOL,
@@ -644,7 +645,7 @@ fn g_jump_the_legs_jump_at_the_bodys_take_off_speed_where_the_suit_does_not_push
     let (mut apex, mut touch) = (0.0_f64, None);
     for k in 3..=200_u64 {
         step(&mut dot, k, [0.0; 3], &home(), Some(&plain));
-        assert!(!dot.walker.fires, "step {k}: the suit does not push");
+        assert!(!dot.walker().fires, "step {k}: the suit does not push");
         let at = at_of(&dot);
         let over = at.length() - floor_at(&plain, at);
         apex = apex.max(over);
@@ -671,7 +672,7 @@ fn g_jump_the_legs_jump_at_the_bodys_take_off_speed_where_the_suit_does_not_push
     for k in 1..=200_u64 {
         step(&mut held, k, [0.0, 0.0, 1.0], &home(), Some(&plain));
         step(&mut bare, k, [0.0, 0.0, 1.0], &home(), Some(&plain));
-        assert!(!held.walker.fires, "step {k}: the suit never pushes");
+        assert!(!held.walker().fires, "step {k}: the suit never pushes");
         assert_eq!(held.pose, bare.pose, "step {k}: the walker with no suit");
         let at = at_of(&held);
         let on = at.length() <= floor_at(&plain, at) + CONTACT_SLOP_M;
@@ -684,7 +685,7 @@ fn g_jump_the_legs_jump_at_the_bodys_take_off_speed_where_the_suit_does_not_push
     let mut lifted = walker_at(start, switched_on());
     let up = lifted.up;
     step(&mut lifted, 1, [0.0, 0.0, 1.0], &home(), Some(&plain));
-    assert!(lifted.walker.fires, "the switch on: the suit pushes");
+    assert!(lifted.walker().fires, "the switch on: the suit pushes");
     assert!(
         lifted.pose.vel.dot(up) < HUMAN_BODY.jump_mps - 1.0,
         "no jump: {} m/s up",
@@ -729,7 +730,7 @@ fn g_jump_the_legs_jump_at_the_bodys_take_off_speed_where_the_suit_does_not_push
             game_dt,
         );
         assert!(
-            !slow.walker.fires,
+            !slow.walker().fires,
             "{game_dt} s: step {k}: the suit does not push"
         );
         let at = at_of(&slow);
@@ -761,7 +762,7 @@ fn g_slide_a_walker_whose_feet_slide_is_braked_by_the_grounds_grip() {
                 + vd_core::law::turning_terms(home_turn(), at, dot.pose.vel);
             let push =
                 step_at(&mut dot, k, [0.0; 3], &home(), Some(&plain), false, dt).expect("stepped");
-            assert!(!dot.walker.fires, "step {k}: the suit does not push");
+            assert!(!dot.walker().fires, "step {k}: the suit does not push");
             if before > margin {
                 slid += 1;
                 assert_eq!(
@@ -820,11 +821,11 @@ fn g_switch_6_the_switched_on_suit_holds_the_walkers_level_off_a_ledge() {
         step(&mut dot, k, [1.0, 0.0, 0.0], &home(), Some(&ledge));
         if brink.is_some() {
             assert!(
-                dot.walker.fires,
+                dot.walker().fires,
                 "step {k}: the suit pushes after the brink"
             );
         } else {
-            assert!(!dot.walker.fires, "step {k}: on the plain the legs walk");
+            assert!(!dot.walker().fires, "step {k}: on the plain the legs walk");
         }
         let sink = start.length() - at_of(&dot).length();
         lowest = lowest.max(sink);
@@ -894,7 +895,7 @@ fn fly_walker(
             "the realm reads its told turn"
         );
         let dot = rig.world.resource::<Dots>().0[&SESSION];
-        flown.push((dot.pose, dot.walker.fires));
+        flown.push((dot.pose, dot.walker().fires));
     }
     flown
 }
@@ -1033,9 +1034,9 @@ fn g_final_3_a_walker_born_at_login_waits_for_its_final_ground_then_moves_by_the
                 "{over} m: step {k} waits"
             );
             assert_eq!(waiting.pose, pose, "{over} m: step {k}");
-            assert!(waiting.walker.waits, "{over} m: step {k}");
+            assert!(waiting.walker().waits, "{over} m: step {k}");
             assert_eq!(
-                waiting.walker.suit.and_then(|s| s.engaged),
+                waiting.walker().suit.and_then(|s| s.engaged),
                 None,
                 "{over} m: step {k}: the switch unset while it waits"
             );
@@ -1047,14 +1048,17 @@ fn g_final_3_a_walker_born_at_login_waits_for_its_final_ground_then_moves_by_the
             let b = step(&mut reference, k, [0.0; 3], &home(), Some(&ground));
             if k == 121 {
                 assert_eq!(
-                    waiting.walker.suit.and_then(|s| s.engaged),
+                    waiting.walker().suit.and_then(|s| s.engaged),
                     Some(over > 0.0),
                     "{over} m: the first step on final ground sets the switch from the contact"
                 );
             }
             assert_eq!(a, b, "{over} m: step {k}");
             assert_eq!(waiting.pose, reference.pose, "{over} m: step {k}");
-            assert!(!waiting.walker.waits, "{over} m: step {k}: the wait ended");
+            assert!(
+                !waiting.walker().waits,
+                "{over} m: step {k}: the wait ended"
+            );
         }
         let off = at_of(&waiting).length() - floor_at(&round, at_of(&waiting));
         println!(
@@ -1076,7 +1080,7 @@ fn g_final_3_a_walker_born_at_login_waits_for_its_final_ground_then_moves_by_the
             assert!(a.is_some(), "{at}: step {k}: stepped");
             assert_eq!(a, b, "{at}: step {k}");
             assert_eq!(newborn.pose, reference.pose, "{at}: step {k}");
-            assert!(newborn.walker.waits, "{at}: step {k}: the wait stays");
+            assert!(newborn.walker().waits, "{at}: step {k}: the wait stays");
         }
     }
 }
@@ -1112,7 +1116,10 @@ fn g_final_6_a_walker_born_before_its_realm_holds_ground_waits_for_the_final_gro
         let b = step(&mut reference, k, [0.0; 3], &ambient, None);
         assert_eq!(a, b, "no ground: step {k}");
         assert_eq!(newborn.pose, reference.pose, "no ground: step {k}");
-        assert!(newborn.walker.waits, "no ground: step {k}: the wait stays");
+        assert!(
+            newborn.walker().waits,
+            "no ground: step {k}: the wait stays"
+        );
     }
     let drift = (at_of(&newborn) - start).length();
     // The realm's ground armed, not final.
@@ -1125,15 +1132,15 @@ fn g_final_6_a_walker_born_before_its_realm_holds_ground_waits_for_the_final_gro
             "not final: step {k} waits"
         );
         assert_eq!(newborn.pose, pose, "not final: step {k}");
-        assert!(newborn.walker.waits, "not final: step {k}");
+        assert!(newborn.walker().waits, "not final: step {k}");
     }
     // The ground final: the same walker with no wait from that instant.
     ground.set(true);
     let mut from_here = Dot {
-        walker: Walker {
+        walker: Some(Walker {
             waits: false,
-            ..newborn.walker
-        },
+            ..newborn.walker()
+        }),
         ..newborn
     };
     for k in 241..=360_u64 {
@@ -1142,7 +1149,7 @@ fn g_final_6_a_walker_born_before_its_realm_holds_ground_waits_for_the_final_gro
         assert!(a.is_some(), "final: step {k}: stepped");
         assert_eq!(a, b, "final: step {k}");
         assert_eq!(newborn.pose, from_here.pose, "final: step {k}");
-        assert!(!newborn.walker.waits, "final: step {k}: the wait ended");
+        assert!(!newborn.walker().waits, "final: step {k}: the wait ended");
     }
     let off = at_of(&newborn).length() - floor_at(&round, at_of(&newborn));
     println!(
@@ -1188,9 +1195,9 @@ fn g_final_11_a_walker_born_at_login_waits_while_its_realms_ground_comes() {
             "coming: step {k} waits"
         );
         assert_eq!(newborn.pose, pose, "coming: step {k}");
-        assert!(newborn.walker.waits, "coming: step {k}: the wait stays");
+        assert!(newborn.walker().waits, "coming: step {k}: the wait stays");
         assert_eq!(
-            newborn.walker.suit.and_then(|s| s.engaged),
+            newborn.walker().suit.and_then(|s| s.engaged),
             None,
             "coming: step {k}: the switch unset"
         );
@@ -1203,19 +1210,19 @@ fn g_final_11_a_walker_born_at_login_waits_while_its_realms_ground_comes() {
             "not final: step {k} waits"
         );
         assert_eq!(newborn.pose, pose, "not final: step {k}");
-        assert!(newborn.walker.waits, "not final: step {k}");
+        assert!(newborn.walker().waits, "not final: step {k}");
         assert_eq!(
-            newborn.walker.suit.and_then(|s| s.engaged),
+            newborn.walker().suit.and_then(|s| s.engaged),
             None,
             "not final: step {k}: the switch unset"
         );
     }
     ground.set(true);
     let mut from_here = Dot {
-        walker: Walker {
+        walker: Some(Walker {
             waits: false,
-            ..newborn.walker
-        },
+            ..newborn.walker()
+        }),
         ..newborn
     };
     for k in 181..=300_u64 {
@@ -1223,7 +1230,7 @@ fn g_final_11_a_walker_born_at_login_waits_while_its_realms_ground_comes() {
         let b = step_in(&mut from_here, k, [0.0; 3], &home(), Some(&ground), false);
         if k == 181 {
             assert_eq!(
-                newborn.walker.suit.and_then(|s| s.engaged),
+                newborn.walker().suit.and_then(|s| s.engaged),
                 Some(false),
                 "final: the first step on its floor sets the switch off"
             );
@@ -1231,7 +1238,7 @@ fn g_final_11_a_walker_born_at_login_waits_while_its_realms_ground_comes() {
         assert!(a.is_some(), "final: step {k}: stepped");
         assert_eq!(a, b, "final: step {k}");
         assert_eq!(newborn.pose, from_here.pose, "final: step {k}");
-        assert!(!newborn.walker.waits, "final: step {k}: the wait ended");
+        assert!(!newborn.walker().waits, "final: step {k}: the wait ended");
     }
     let off = at_of(&newborn).length() - floor_at(&round, at_of(&newborn));
     // The arrival: no wait, as where no ground comes.
@@ -1274,7 +1281,7 @@ fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
     );
     let pose = arrived.pose;
     arrived.adopt_pose(pose);
-    assert!(!arrived.walker.waits, "an arrival never waits");
+    assert!(!arrived.walker().waits, "an arrival never waits");
     let mut reference = walker_at(start, login());
     reference.adopt_pose(pose);
     for k in 1..=120_u64 {
@@ -1286,6 +1293,7 @@ fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
     }
 }
 
+mod facing;
 mod seam;
 mod slope;
 

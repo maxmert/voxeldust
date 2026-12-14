@@ -137,8 +137,9 @@ pub(crate) struct SagaSnapshot {
     pub(crate) gateway: NodeId,
     pub(crate) since: UniverseTick,
     pub(crate) flushed_pose: Option<StampedPose>,
-    /// The ruler switch, slice 2 — the exterior blob beside the pose (empty for an occupant), so a
-    /// restart between the flush and the envelope re-emits the whole exterior, never a poseless one.
+    /// The ruler switch, slice 2 — the exterior blob beside the pose (an occupant's records since S1.9
+    /// part 2), so a restart between the flush and the envelope re-emits the whole state, never a
+    /// poseless one.
     pub(crate) flushed_state: Vec<u8>,
 }
 

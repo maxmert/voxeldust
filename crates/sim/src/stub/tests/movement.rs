@@ -497,7 +497,7 @@ fn the_boost_bit_is_held_on_the_walker_until_a_newer_input() {
     let mut rig = Rig::new();
     rig.grant_realm();
     let _ = rig.attach();
-    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker().boost);
     let _ = rig.tick(vec![input_msg_bits(
         1,
         Fence(1),
@@ -506,15 +506,17 @@ fn the_boost_bit_is_held_on_the_walker_until_a_newer_input() {
         mask_of(BOOST_INDEX),
     )]);
     let _ = rig.tick(vec![]);
-    assert!(rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+    assert!(rig.world.resource::<Dots>().0[&SESSION].walker().boost);
     let _ = rig.tick(vec![input_msg(2, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
-    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker.boost);
+    assert!(!rig.world.resource::<Dots>().0[&SESSION].walker().boost);
 }
 
 /// ★ G-SWITCH 8, THE SWITCH'S LANE (the step 1 plan's §3.27 item 3, written before the run): the first datagram notes the
 /// switch bit and turns nothing; a changed bit turns the suit's switch over once; the same bit again changes nothing; two
-/// presses inside lost datagrams change nothing; the seq gate refuses an older datagram; an arrival forgets the bit, and
-/// the next datagram only notes it.
+/// presses inside lost datagrams change nothing; the seq gate refuses an older datagram. ★ CORRECTED by S1.9 part 2 (the
+/// step 1 plan's §3.31 item 4 and gate 8, named before the run): an arrival KEEPS the bit (the parity crosses with the
+/// records, and the window keeps its parity over the scene swap), so a press made while the crossing flew turns the
+/// switch over once; before, an arrival forgot the bit and that press was lost.
 #[test]
 fn g_switch_8_the_switch_bit_turns_the_suit_over_once_per_change_and_its_first_read_only_notes_it()
 {
@@ -529,14 +531,14 @@ fn g_switch_8_the_switch_bit_turns_the_suit_over_once_per_change_and_its_first_r
         .0
         .get_mut(&SESSION)
         .expect("the dot")
-        .walker
+        .walker_mut()
         .suit = Some(Suit {
         engaged: Some(false),
         ..Suit::worn(EVA_SUIT)
     });
     let engaged = |rig: &Rig| {
         rig.world.resource::<Dots>().0[&SESSION]
-            .walker
+            .walker()
             .suit
             .and_then(|s| s.engaged)
     };
@@ -573,25 +575,25 @@ fn g_switch_8_the_switch_bit_turns_the_suit_over_once_per_change_and_its_first_r
     // An older datagram is refused by the seq gate.
     send(&mut rig, 6, on);
     assert_eq!(engaged(&rig), Some(true), "an older datagram turns nothing");
-    // An arrival forgets the bit: the next datagram only notes it.
+    // An arrival keeps the bit: a press made while the crossing flew turns the switch over once.
     {
         let mut dots = rig.world.resource_mut::<Dots>();
         let dot = dots.0.get_mut(&SESSION).expect("the dot");
         let pose = dot.pose;
         dot.adopt_pose(pose);
-        assert_eq!(dot.walker.switch_seen, None);
+        assert_eq!(dot.walker().switch_seen, Some(false));
     }
     send(&mut rig, 8, on);
     assert_eq!(
         engaged(&rig),
-        Some(true),
-        "after an arrival the first read only notes the bit"
+        Some(false),
+        "after an arrival a press made in flight turns the switch over"
     );
-    send(&mut rig, 9, 0);
+    send(&mut rig, 9, on);
     assert_eq!(
         engaged(&rig),
         Some(false),
-        "then a changed bit turns the switch over"
+        "and the same bit again changes nothing"
     );
 }
 
@@ -835,7 +837,7 @@ fn a_large_world_partitions_into_multiple_under_budget_frames() {
                 Dot {
                     last_stick: None,
                     walk_stick: None,
-                    walker: crate::stub::walker::Walker::login(&config()),
+                    walker: Some(crate::stub::walker::Walker::login(&config())),
                     entity: EntityId::pack(EntityKind::Player, 10, n, n as u32),
                     account: AccountId(n as u128),
                     session_fence: Fence(1),

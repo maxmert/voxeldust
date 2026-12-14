@@ -103,6 +103,36 @@ pub fn yaw_pitch_in_frame(up: DVec3, orient: DQuat) -> (f64, f64) {
     forward_to_yaw_pitch(frame_from_up(up).inverse() * (orient * DVec3::NEG_Z))
 }
 
+/// ★ THE SMALLEST TURN FROM ONE DIRECTION TO ANOTHER (the physics track's S1.9 part 2; the step 1 plan's §3.31 item 3):
+/// the quaternion `(from × to, 1 + from·to)`, normalized. Both directions are unit vectors. Unlike glam's
+/// `from_rotation_arc`, it has no floor: glam's turn is the identity under 3 × 10⁻⁸ rad, and in one tick a 15 m/s cruise
+/// turns the home planet's up by 4.7 × 10⁻⁸ rad. For two opposite directions it is not a number (no turn is the
+/// smallest); for one direction it is the identity.
+///
+/// **Example.** A player cruises at 15 m/s over the home planet's plain. In one tick the planet's up under the player
+/// turns 4.7 × 10⁻⁸ rad, and this turn carries the suit's held velocity with the level.
+#[must_use]
+pub fn carry(from: DVec3, to: DVec3) -> DQuat {
+    let c = from.cross(to);
+    DQuat::from_xyzw(c.x, c.y, c.z, 1.0 + from.dot(to)).normalize()
+}
+
+/// ★ THE TWIST OF THE UP'S FRAME (the physics track's S1.9 part 2; the step 1 plan's §3.31 item 1): the turn about the
+/// new up that [`frame_from_up`] adds when the up moves from `from` to `to`, beyond the smallest turn of the up. With it,
+/// `frame_from_up(to) · Ry(twist_between(from, to)) = carry(from, to) · frame_from_up(from)`: a look's yaw that takes the
+/// twist keeps the facing that the smallest turn of the up carries. `q = frame_from_up(to)⁻¹ · frame_from_up(from)` is a
+/// turn about `+Y` (the twist) after a turn about a level axis (the swing), and the twist's half angle is
+/// `atan2(q.y, q.w)`. For an up that does not move the twist is nought, exactly (the frame's `y` part is nought).
+///
+/// **Example.** A player walks 10 m from the home planet's point on the equator at 90° W (the realm's −Y). In one tick
+/// the up moves 4.4 × 10⁻⁹ rad, and the frame of [`frame_from_up`] turns 5.6 × 10⁻³ rad about the up. The look's yaw
+/// takes that twist, so the player walks straight on.
+#[must_use]
+pub fn twist_between(from: DVec3, to: DVec3) -> f64 {
+    let q = frame_from_up(to).inverse() * frame_from_up(from);
+    2.0 * q.y.atan2(q.w)
+}
+
 /// The LOCAL-frame motion axes for an input `movement = [forward, strafe, vertical]`
 /// (each clamped to `[-1, 1]`): `(strafe, vertical, -forward)`. The sim applies
 /// `orient · these · speed·dt`.
@@ -383,6 +413,93 @@ mod tests {
         assert_eq!(secs_since_epoch(10, 10.0), 1.0);
     }
 }
+
+#[cfg(test)]
+mod the_level_carried {
+    use super::*;
+
+    /// The angle of the turn between two facings, radians.
+    fn apart(a: DQuat, b: DQuat) -> f64 {
+        let d = (a * b.inverse()).normalize();
+        2.0 * d.xyz().length().atan2(d.w.abs())
+    }
+
+    /// ★ The twist (§3.31 gate 6): a yaw that takes `twist_between` rebuilds the facing that the smallest turn of the up
+    /// carries, within 10⁻⁹ rad, for ups at least 10⁻⁶ rad from −Y and turns over 3 × 10⁻⁸ rad; an up that does not move
+    /// takes no twist.
+    #[test]
+    fn a_yaw_that_takes_the_twist_keeps_the_facing_that_the_smallest_turn_carries() {
+        let ups = [
+            DVec3::new(0.3, 0.9, -0.2),
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(-0.6, -0.7, 0.4),
+            // 10⁻³ rad and 10⁻⁶ rad from the frame's pole at −Y
+            DVec3::new(1.0e-3, -1.0, 0.0),
+            DVec3::new(0.0, -1.0, 1.0e-6),
+            // and 10⁻⁷ rad from +Y, just outside glam's floor (below)
+            DVec3::new(1.0e-7, 1.0, 0.0),
+        ];
+        // No side lies along an up, so each pair gives a direction to turn toward.
+        let sides = [
+            DVec3::new(0.0, 0.0, 1.0),
+            DVec3::new(0.0, 1.0, 0.3),
+            DVec3::new(0.5, 0.5, -0.7),
+        ];
+        let mut cases = 0;
+        for up in ups.map(DVec3::normalize) {
+            for side in sides {
+                let across = up.cross(side).normalize();
+                for turn in [3.1e-8_f64, 4.7e-8, 1.0e-5, 0.2, 1.3] {
+                    let to = (up * turn.cos() + across * turn.sin()).normalize();
+                    for (yaw, pitch) in [(0.0, 0.0), (2.5, 0.4), (-1.1, -1.2)] {
+                        let carried = carry(up, to) * orient_in_frame(up, yaw, pitch);
+                        let rebuilt = orient_in_frame(to, yaw + twist_between(up, to), pitch);
+                        let off = apart(carried, rebuilt);
+                        assert!(
+                            off <= 1.0e-9,
+                            "up {up}, to {to}: the facing is off by {off} rad"
+                        );
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(cases, 6 * 3 * 5 * 3);
+        for up in ups.map(DVec3::normalize) {
+            assert_eq!(twist_between(up, up), 0.0, "an up that does not move: {up}");
+        }
+        // Inside glam's floor (an up under 3 × 10⁻⁸ rad from +Y) the frame is the identity, so the facing is off by at
+        // most that floor; the error does not add up, because the frame outside the floor is the arc again.
+        let inside = DVec3::new(2.0e-8, 1.0, 1.0e-8).normalize();
+        let to = (inside * 1.0e-5_f64.cos() + DVec3::Z * 1.0e-5_f64.sin()).normalize();
+        let carried = carry(inside, to) * orient_in_frame(inside, 2.5, 0.4);
+        let rebuilt = orient_in_frame(to, 2.5 + twist_between(inside, to), 0.4);
+        assert!(apart(carried, rebuilt) <= 3.0e-8);
+    }
+
+    /// ★ The smallest turn (§3.31 gate 6): it takes `from` to `to` within 10⁻¹⁵, keeps a vector's length within 10⁻¹⁵
+    /// relative, turns about `from × to`, and is the identity for one direction.
+    #[test]
+    fn the_smallest_turn_takes_one_up_to_the_other_and_keeps_a_length() {
+        let from = DVec3::new(0.2, -0.9, 0.3).normalize();
+        for to in [
+            DVec3::new(0.2 + 4.7e-8, -0.9, 0.3).normalize(),
+            DVec3::new(0.25, -0.88, 0.31).normalize(),
+            DVec3::new(-0.7, 0.1, 0.7).normalize(),
+        ] {
+            let q = carry(from, to);
+            assert!((q * from - to).length() <= 1.0e-15, "{from} to {to}");
+            let v = DVec3::new(15.0, -2.0, 0.5);
+            assert!(((q * v).length() - v.length()).abs() <= 1.0e-15 * v.length());
+            // The axis is the cross product's: the turn moves no vector along it.
+            let axis = from.cross(to).normalize();
+            assert!((q * axis - axis).length() <= 1.0e-15);
+        }
+        assert_eq!(carry(from, from).xyz(), DVec3::ZERO);
+        assert!((carry(from, from).w - 1.0).abs() <= f64::EPSILON);
+    }
+}
+
 #[cfg(test)]
 mod facing_round_trip {
     use super::*;

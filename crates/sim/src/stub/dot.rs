@@ -44,8 +44,10 @@ pub struct Dot {
     pub walk_stick: Option<[f32; 3]>,
     /// ★ WHAT THIS WALKER IS AND WHAT ITS SUIT DOES (the physics track's S1.6, rulings B143–B145, PH26–PH30): its body,
     /// its suit with its switch, whether the suit pushed, the stick's boost and switch bit. The realm reads it; S1.9
-    /// carries its records across.
-    pub walker: crate::stub::walker::Walker,
+    /// carries its records across. ★ `None` UNTIL THE THING'S OWN BYTES LAND (PH33; the step 1 plan's §3.33 item 2): a
+    /// destination's input slot holds no state, a crossing or a re-home lands it from the bytes
+    /// (`stub::kinds::Restored`), and only the login makes one (B145's interim).
+    pub walker: Option<crate::stub::walker::Walker>,
     pub entity: EntityId,
     pub account: AccountId,
     /// The Session-key fence the owning gateway holds; stale input is dropped.
@@ -311,16 +313,22 @@ pub(crate) fn apply_input(
     // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
     // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
     dot.walk_stick = Some(input.movement);
-    // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
-    dot.walker.arrives = false;
-    // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
-    dot.walker.boost =
-        input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
-    // ★ THE SUIT'S SWITCH (PH27, PH28; the step 1 plan's §3.27 item 3): the parity of the switch key's presses; a changed
-    // bit turns the suit's switch over once, latest wins, and the seq gate above refuses an older datagram.
-    dot.walker.read_switch(
-        input.action_bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX) != 0,
-    );
+    // ★ AN INPUT BEFORE THE THING'S BYTES STATES THE STICK AND THE LOOK ONLY (PH33; the step 1 plan's §3.33 item 2): the
+    // state it would set is the thing's own, and it has not landed yet. The switch's parity crosses with the bytes, so a
+    // press made meanwhile turns the switch over at the first input after they land.
+    if let Some(walker) = dot.walker.as_mut() {
+        // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
+        walker.arrives = false;
+        // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
+        walker.boost =
+            input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
+        // ★ THE SUIT'S SWITCH (PH27, PH28; the step 1 plan's §3.27 item 3): the parity of the switch key's presses; a
+        // changed bit turns the suit's switch over once, latest wins, and the seq gate above refuses an older datagram.
+        walker.read_switch(
+            input.action_bits & vd_core::controls::mask_of(vd_core::controls::SUIT_SWITCH_INDEX)
+                != 0,
+        );
+    }
     log.record_applied(session, input.seq);
 }
 
@@ -374,9 +382,16 @@ impl Dot {
     /// (2026-08-21, the owner flying: *"the direction I look and the direction W moves me are not
     /// aligned"*); this is that same rule, in ONE place both arms call.
     ///
-    /// `up` is the pose's own up (ruling V11 — it crosses with the pose), the pair is derived from
-    /// the converted orientation, and the swept prior is re-seeded at the arrival point (an arrival
-    /// is a discontinuity, not a movement).
+    /// `up` starts as the pose's own up and the pair is derived from the converted orientation; the
+    /// walker's first step here then takes THIS realm's up at the arrival point and keeps the look on
+    /// it (S1.9 part 2, the step 1 plan's §3.31 item 2: an up from the realm left behind is not this
+    /// realm's level). The swept prior is re-seeded at the arrival point (an arrival is a
+    /// discontinuity, not a movement). The occupant's own state comes with its bytes, not here: it
+    /// lands first (`stub::kinds::Restored::land_on`), and this write makes it an arrival.
+    ///
+    /// **Example.** A player steps off a hull's tilted deck into the home planet's realm, looking 0.4
+    /// rad down. The first step on the planet's shard turns the player's up to the planet's level and
+    /// keeps the look 0.4 rad down from that level.
     pub(crate) fn adopt_pose(&mut self, pose: StampedPose) {
         self.pose = pose;
         self.up = pose.orient * DVec3::Y;
@@ -386,9 +401,37 @@ impl Dot {
         self.prev_offset = pose.pos;
         // A stick held before the arrival is a statement about the realm left behind.
         self.walk_stick = None;
-        // The suit keeps its switch; the boost and the switch bit read in the realm left behind are dropped (§3.27). ★ The
-        // walker holds its speed until its first stick here, and its first step here steps the gap (S1.9 part 1, §3.29).
-        self.walker.arrive();
+        // The suit keeps its switch and the parity crosses with the records (§3.31 item 4); the boost held in the realm left
+        // behind is dropped. ★ The walker holds its speed until its first stick here, its first step here steps the gap
+        // (S1.9 part 1, §3.29), and it takes this realm's up (S1.9 part 2, §3.31 item 2). An occupant whose own state has
+        // not landed has nothing to arrive (PH33).
+        if let Some(walker) = self.walker.as_mut() {
+            walker.arrive();
+        }
+    }
+
+    /// ★ WHETHER THE THING'S OWN STATE HAS LANDED HERE (PH33; the step 1 plan's §3.33 item 2): from its login, a
+    /// crossing's bytes or a re-home's bytes. A destination's input slot holds none until the bytes land.
+    #[must_use]
+    pub(crate) fn landed(&self) -> bool {
+        self.walker.is_some()
+    }
+}
+
+/// The tests' two reads of a thing's own state (PH33: `None` until its bytes land). A test that reads them knows its
+/// thing landed; one whose thing has not landed fails loudly here.
+#[cfg(test)]
+impl Dot {
+    /// The thing's own state, a copy.
+    pub(crate) fn walker(&self) -> crate::stub::walker::Walker {
+        self.walker.expect("the thing's own state has landed")
+    }
+
+    /// The thing's own state, to change.
+    pub(crate) fn walker_mut(&mut self) -> &mut crate::stub::walker::Walker {
+        self.walker
+            .as_mut()
+            .expect("the thing's own state has landed")
     }
 }
 
@@ -486,7 +529,7 @@ mod stick_tests {
         let mut dot = Dot {
             last_stick: None,
             walk_stick: None,
-            walker: crate::stub::walker::Walker {
+            walker: Some(crate::stub::walker::Walker {
                 body: vd_core::occupant::HUMAN_BODY,
                 suit: Some(vd_core::occupant::Suit::worn(vd_core::occupant::EVA_SUIT)),
                 fires: false,
@@ -496,7 +539,8 @@ mod stick_tests {
                 hands_over: false,
                 arrives: false,
                 catches_up: false,
-            },
+                takes_up: false,
+            }),
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),
             account: AccountId(1),
             session_fence: Fence(1),

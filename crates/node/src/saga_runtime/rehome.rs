@@ -27,12 +27,15 @@ use vd_wire::seams::directory::DirectoryKey;
 
 /// Build the `ReHome` adopt envelope the saga ships to a re-home `target` (D-37). Returns `None` (a
 /// no-op) for a non-Entity subject or a missing flushed pose. A DEDICATED arm (NOT `Promote`): the target
-/// RECONSTRUCTS the subject from `ReHomeState::PoseOnly`, having no pre-existing ghost. `new_fence` is the
+/// RECONSTRUCTS the subject from the carried [`ReHomeState`], having no pre-existing ghost. `new_fence` is the
 /// post-CAS authority fence (fence rule 1). Monomorphic helper so the executor arm stays branchless (HR5).
+/// ★ THE THING'S OWN BYTES RIDE WITH ITS POSE (ruling PH33; the step 1 plan's §3.33 item 3): the bytes the source
+/// flushed, kept by the saga beside the pose, verbatim, whatever the thing's kind ([`rehome_state`]).
 pub(crate) fn build_rehome(
     ctx: &SagaCtx,
     new_fence: Fence,
     flush_pose: Option<StampedPose>,
+    flush_state: &[u8],
     epoch: EpochId,
 ) -> Option<InterShardFlow> {
     let _entity = ctx.subject.transfer_subject_entity()?;
@@ -45,9 +48,27 @@ pub(crate) fn build_rehome(
         subject: ctx.subject,
         new_fence,
         step_id: RE_HOME_STEP,
-        state: ReHomeState::PoseOnly(pose),
+        state: rehome_state(pose, flush_state),
         source: ctx.source,
     }))
+}
+
+/// ★ THE RE-HOME'S PAYLOAD (ruling PH33; the step 1 plan's §3.33 item 3): the flushed pose with the thing's own flushed bytes,
+/// verbatim, when the saga holds bytes; the pose alone when it holds none (a saga an older build wrote). The orchestrator
+/// never reads the bytes: it cannot tell a player's records from any other kind's.
+///
+/// **Example.** A player hovers into a hull's realm and the hull's shard dies after the commit: the saga holds the player's
+/// pose and its 104 bytes, and the re-home carries both to the home planet's shard.
+#[must_use]
+pub(crate) fn rehome_state(pose: StampedPose, flush_state: &[u8]) -> ReHomeState {
+    if flush_state.is_empty() {
+        ReHomeState::PoseOnly(pose)
+    } else {
+        ReHomeState::PoseAndState {
+            pose,
+            state: flush_state.to_vec(),
+        }
+    }
 }
 
 /// Push the re-home adopt to `target` if one can be built (Entity subject + a stashed pose), else a LOUD
@@ -58,10 +79,11 @@ pub(crate) fn emit_rehome(
     new_fence: Fence,
     target: NodeId,
     flush_pose: Option<StampedPose>,
+    flush_state: &[u8],
     epoch: EpochId,
     outbox: &mut OutboundBox,
 ) {
-    match build_rehome(ctx, new_fence, flush_pose, epoch) {
+    match build_rehome(ctx, new_fence, flush_pose, flush_state, epoch) {
         Some(rehome) => outbox.push_flow(target, MsgClass::Saga, &rehome),
         None => tracing::warn!(
             transfer = ctx.transfer.0,

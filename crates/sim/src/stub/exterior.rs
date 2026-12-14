@@ -195,12 +195,10 @@ pub(crate) fn flush_exterior(
 }
 
 /// ★ THE SPIN A HULL'S EXTERIOR SHIPS (the star system's physics, design §3.7), stated for the shipped pose's frame, for
-/// the receiver to place with the pose (`place_arriving_motion`); nothing else that crosses turns (zero), and an unreadable
-/// blob reads zero here and is refused by [`adopt_exterior`].
-pub(crate) fn shipped_spin(state: &[u8], is_ship: bool) -> DVec3 {
-    if !is_ship {
-        return DVec3::ZERO;
-    }
+/// the receiver to place with the pose (`place_arriving_motion`). The hull's row of the table of kinds reads it
+/// (`stub::kinds::spin_of`, PH33); a kind that states no spin reads nought there. An unreadable blob reads nought here and
+/// is refused by [`adopt_exterior`].
+pub(crate) fn shipped_spin(state: &[u8]) -> DVec3 {
     ExteriorState::decode(state).map_or(DVec3::ZERO, |blob| blob.spin)
 }
 

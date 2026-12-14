@@ -36,6 +36,8 @@ mod fine_ship;
 /// The ownership hand-off machinery end to end (banner 3581): the dest-side OpenInputSlot adopt, the applied-steps idempotency journal, the ordered saga Demote/Promote/ReHome consumers including source==dest re-own and the retained-ghost collision, the source-ghost lifecycle (take-over proof, hold closure, band-exit Despawn), then the remaining saga-Promote no-op/defer arms, the deferred promote re-driven after the crossing lands, post-marker input at the resume watermark, the idle re-stamp and the slot's fence/watermark guards.
 mod handoff;
 mod interest;
+/// ★ PH33's GATES: a thing crosses as its own bytes, no shard builds a thing, the re-home restores it, a kind with no row is refused.
+mod kinds;
 /// Occupant input integration and THE SPEED LAW (banner 2831) plus the client-session lane: walk/yaw/pitch-clamp, per-axis clamp and diagonal normalization, the governed ceiling and its ramp, the ceiling applied to a transient, the realm time multiplier; then input-discard reasons, the finite gate, action_bits inertness, session-fence upgrade and stale-fence detach, per-tick snapshot frames and budget partitioning, entity minting and the bounded InputLog.
 mod movement;
 /// The ONE WRITER: a parent authoring its direct children's placements and every SL1 conversion built on it.
@@ -604,7 +606,7 @@ fn slice6_dot(entity: EntityId, frame: FrameRef, authority: Authority) -> Dot {
     Dot {
         last_stick: None,
         walk_stick: None,
-        walker: crate::stub::walker::Walker::login(&config()),
+        walker: Some(crate::stub::walker::Walker::login(&config())),
         entity,
         account: AccountId(1),
         session_fence: Fence(1),
@@ -672,8 +674,40 @@ fn adopted_head(fence: Fence) -> Inbound {
     )
 }
 
-/// A `StubCrossing` envelope for `SUBJECT` at `fence` carrying `pose`.
+/// A `StubCrossing` envelope for `SUBJECT` at `fence` carrying `pose` and the records of a walker that logged in on
+/// [`config`]. ★ CORRECTED by S1.9 part 2 (the step 1 plan's §3.31 gate 8, named before the run): the destination reads
+/// an occupant's records from the crossing, so the crossing carries the records a source ships; before, it carried none
+/// and the destination gave its own login records — the same records, so every arrival here holds what it held before.
 fn crossing_msg(transfer: TransferId, fence: Fence, pose: StampedPose) -> Inbound {
+    crossing_msg_with(
+        transfer,
+        fence,
+        pose,
+        crate::stub::walker::Walker::login(&config())
+            .records()
+            .blob(SUBJECT),
+    )
+}
+
+/// ★ A `StubCrossing` envelope for `SUBJECT` at `fence` carrying `pose` and the entity's state bytes `state` (the step 1
+/// plan's §3.31 item 4: an occupant's records, as its source ships them, or any bytes a refusal gate sends).
+fn crossing_msg_with(
+    transfer: TransferId,
+    fence: Fence,
+    pose: StampedPose,
+    state: Vec<u8>,
+) -> Inbound {
+    crossing_msg_of(SUBJECT, transfer, fence, pose, state)
+}
+
+/// [`crossing_msg_with`] for the subject `entity`.
+fn crossing_msg_of(
+    entity: EntityId,
+    transfer: TransferId,
+    fence: Fence,
+    pose: StampedPose,
+    state: Vec<u8>,
+) -> Inbound {
     wire_msg(
         ORCH,
         MsgClass::Saga,
@@ -685,11 +719,11 @@ fn crossing_msg(transfer: TransferId, fence: Fence, pose: StampedPose) -> Inboun
             step_id: STUB_CROSSING_STEP,
             class: vd_core::entity_kind::DurabilityClass::Durable,
             payload: TransitionPayload::StubCrossing {
-                entity: SUBJECT,
+                entity,
                 from_realm: FROM_REALM,
                 to_realm: TO_REALM,
                 pose,
-                state: vec![],
+                state,
             },
         }),
     )
@@ -740,6 +774,10 @@ fn promote_msg(new_fence: Fence, source: NodeId) -> Inbound {
     )
 }
 
+/// A forward re-home of `subject` at `new_fence` from `source`. ★ CORRECTED by PH33 (the step 1 plan's §3.33 item 3 and
+/// gate 7, named before the run): it carries the thing's own bytes beside the pose, as the orchestrator ships them when its
+/// saga holds them (wire minor 50) — the records of a walker that logged in on this shard, as [`crossing_msg`] carries them
+/// — in place of the pose alone, which since PH33 lands nothing on a target that does not hold the thing whole.
 fn re_home_msg(new_fence: Fence, source: NodeId, subject: DirectoryKey) -> Inbound {
     wire_msg(
         ORCH,
@@ -750,7 +788,12 @@ fn re_home_msg(new_fence: Fence, source: NodeId, subject: DirectoryKey) -> Inbou
             subject,
             new_fence,
             step_id: RE_HOME_STEP,
-            state: ReHomeState::PoseOnly(crossing_pose()),
+            state: ReHomeState::PoseAndState {
+                pose: crossing_pose(),
+                state: crate::stub::walker::Walker::login(&config())
+                    .records()
+                    .blob(SUBJECT),
+            },
             source,
         }),
     )
@@ -972,7 +1015,7 @@ fn insert_owned_dot(rig: &mut Rig, session: SessionId, entity: EntityId, offset:
         Dot {
             last_stick: None,
             walk_stick: None,
-            walker: crate::stub::walker::Walker::login(&config()),
+            walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),
             session_fence: Fence(1),
@@ -1449,7 +1492,7 @@ fn insert_owned_dot_framed(
         Dot {
             last_stick: None,
             walk_stick: None,
-            walker: crate::stub::walker::Walker::login(&config()),
+            walker: Some(crate::stub::walker::Walker::login(&config())),
             entity,
             account: AccountId(1),
             session_fence: Fence(1),

@@ -407,13 +407,15 @@ fn register_and_spawn_source_ghost(
 
 /// D-37 forward re-home ADOPT (the journal gate + the ack, modelled on `on_saga_promote`). The fresh
 /// target RECEIVES a `ReHome` after the orchestrator re-homed a permanently-killed owner's committed
-/// entity here; it CREATES the entity as an Owned dot from the carried pose (no pre-existing ghost to
-/// flip — unlike `Promote`'s `Ghost→Owned`).
+/// entity here; ★ it RESTORES the entity as an Owned dot from the carried pose and the thing's own
+/// bytes (PH33; wire minor 50) — no pre-existing ghost to flip, unlike `Promote`'s `Ghost→Owned`, and
+/// no thing built from a pose alone.
 ///
 /// THE ACK IS THE CLAIM "IT LANDED", so it is pushed only where that is true: a FIRST apply that
 /// succeeded, or a REDELIVERY of a step that already succeeded (the saga's `Promoting` release gate needs
 /// the ack again on a redelivery, else it wedges). A REFUSED adopt — a pose this shard cannot place, a
-/// non-Entity subject — acks NOTHING and journals NOTHING, so the saga times out and aborts and the
+/// non-Entity subject, bytes that do not restore the thing, a pose with no bytes for a thing this
+/// target does not hold whole — acks NOTHING and journals NOTHING, so the saga times out and aborts and the
 /// source keeps the entity.
 ///
 /// Both used to sit OUTSIDE the match, unconditionally. That is strictly worse than a misplacement: the
@@ -474,20 +476,26 @@ pub(crate) fn on_re_home(
 }
 
 /// The D-37 re-home effect (monomorphic so every branch is covered ONCE here — HR5). DIVERGES from
-/// `promote_apply` by taking the pose from the PAYLOAD rather than a crossing journal, and it has TWO
-/// landing shapes: the target usually holds NOTHING for the subject (the killed dest was elsewhere)
-/// and a fresh Owned dot is BUILT; but when the flushed pose's frame realm resolved the re-home right
+/// `promote_apply` by taking the pose (and, since PH33, the thing's own bytes) from the PAYLOAD rather
+/// than a crossing journal, and it has TWO landing shapes: the target usually holds NOTHING for the
+/// subject (the killed dest was elsewhere) and a fresh Owned dot is RESTORED from the bytes; but when
+/// the flushed pose's frame realm resolved the re-home right
 /// back to the SOURCE shard (an upward hand-off ships the pose verbatim in the source's own frame),
 /// the target still holds the subject's RETAINED GHOST — and that dot is FLIPPED in place, never
 /// doubled (the batch-review MAJOR: a second dot for one EntityId left an orphan ghost whose expiring
 /// hold broadcast `EntityRemoved` for a live entity). A non-Entity subject is a counted no-op
-/// (`re_home_no_entity`). A FRESH-built dot is clientless (no session route — the client re-subscribes
+/// (`re_home_no_entity`). ★ THE THING COMES FROM ITS BYTES (PH33; the step 1 plan's §3.33 item 3): the
+/// flip takes the bytes' state where they came (the saga's record, as the pose is) and keeps its own
+/// where only the pose came; a pose alone for a thing this target does not hold whole is refused
+/// (`re_home_without_state`), and bytes that do not restore it are refused (`re_home_state_refused`).
+/// A FRESH-restored dot is clientless (no session route — the client re-subscribes
 /// via the D-37/D-36 connection-plane path, owed): `AccountId(0)` + the orchestrator as an inert reply
 /// sentinel, `granted` so it simulates + emits frames, born `Owned` at `cmd.new_fence`; a FLIPPED dot
 /// keeps the client linkage it retained.
 ///
 /// Returns whether the entity is ACTUALLY HERE NOW. `false` means this shard refused the adopt and holds
-/// nothing — the caller must not journal it and must not ack it (see [`on_re_home`]).
+/// nothing — the caller must not journal it and must not ack it (see [`on_re_home`]). ★ A refusal strands the thing: the
+/// saga re-drives the adopt at each timeout and never aborts (D-37 Slice 2d; registered, the step 1 plan's §3.34).
 #[allow(clippy::too_many_arguments)]
 fn re_home_apply(
     cmd: ReHomeCmd,
@@ -504,9 +512,29 @@ fn re_home_apply(
         stats.re_home_no_entity += 1;
         return false;
     };
-    // Never trust the network: sanitize the carried pose to finite at this ingress. (P7 grows
-    // `ReHomeState::Snapshot` — this `let` becomes a `match` whose new arm needs its own coverage. TODO.)
-    let ReHomeState::PoseOnly(raw) = cmd.state;
+    // ★ THE THING'S OWN BYTES, WHERE THE SAGA HELD THEM (PH33; the step 1 plan's §3.33 item 3; wire minor 50), read whole
+    // by the thing's row of the table of kinds before anything lands: bytes that do not restore it refuse the re-home
+    // (HR2: never a default). A saga that held no bytes ships the pose alone.
+    let (raw, bytes) = match cmd.state {
+        ReHomeState::PoseOnly(raw) => (raw, None),
+        ReHomeState::PoseAndState { pose, state } => (pose, Some(state)),
+    };
+    let restored = match bytes
+        .map(|state| super::kinds::restore(entity, &state))
+        .transpose()
+    {
+        Ok(restored) => restored,
+        Err(err) => {
+            stats.re_home_state_refused += 1;
+            tracing::error!(
+                %err,
+                %entity,
+                "refusing a re-home whose bytes this shard cannot restore — the entity is NOT reconstructed"
+            );
+            return false;
+        }
+    };
+    // Never trust the network: sanitize the carried pose to finite at this ingress.
     // THE RECEIVER'S CONVERSION — the SAME helper the crossing ingress uses, because there is ONE rule
     // and this is the second place a pose enters a shard (see `place_arriving_pose`). A pose this shard
     // cannot measure means NO dot is created: reconstructing an entity at an unplaceable position is the
@@ -538,43 +566,50 @@ fn re_home_apply(
     // for an entity this shard now OWNS and emits, and a later stale band-exit `Despawn` tears out
     // whichever ghost-shaped dot it finds. So the held dot is FLIPPED in place — same session key,
     // keeping the client linkage it retained — and AUTHORITY-UNIQUE stays ≤ 1 dot per entity.
-    if let Some(session) = dots
+    // ★ A HELD THING FLIPS WHERE IT CAN STAND WHOLE (PH33): with the bytes' state, or with its own where it holds one; a held
+    // slot with no state and no bytes cannot, and falls to the refusal below.
+    let held = dots
         .0
         .iter()
         .find(|(_, d)| d.entity == entity)
-        .map(|(s, _)| *s)
-    {
-        let dot = dots
-            .0
-            .get_mut(&session)
-            .expect("the same-entity dot was just found");
-        // The directory CAS committed THIS shard as the owner at `cmd.new_fence`, so re-own the held
-        // dot at that exact fence — the same direct re-own the source==dest Promote arm performs
-        // (a strict-newer FSM Promote would `StaleFence` against the demote that landed this fence).
-        dot.authority = Authority::Owned {
-            fence: cmd.new_fence,
-        };
-        dot.entity_fence = cmd.new_fence;
-        dot.granted = true;
-        dot.departing = false;
-        dot.adopting = false;
-        // The whole arriving pose (2026-09-14): position, the facing the conversion computed, and
-        // the swept prior — ONE write, the same the crossing ingress uses. The held dot this flips
-        // may carry the angle pair of the realm it LEFT, and the look rebuilds the orientation from
-        // that pair every tick; deriving the pair here is what the fresh-mint arm below already
-        // does for the orphan case (★THE RE-HOME FACING).
-        dot.adopt_pose(pose);
-        stats.re_home_flipped += 1;
-    } else {
-        // Deterministic clientless session key (entity id ↦ session) so seed-replay stays byte-identical and
-        // the oracle held-set sees exactly one Owned dot for this entity.
-        let session = SessionId(entity.0);
-        dots.0.insert(
-            session,
-            Dot {
+        .map(|(s, _)| *s);
+    match (held, restored) {
+        (Some(session), restored) if restored.is_some() | dots.0[&session].landed() => {
+            let dot = dots
+                .0
+                .get_mut(&session)
+                .expect("the same-entity dot was just found");
+            // The directory CAS committed THIS shard as the owner at `cmd.new_fence`, so re-own the held
+            // dot at that exact fence — the same direct re-own the source==dest Promote arm performs
+            // (a strict-newer FSM Promote would `StaleFence` against the demote that landed this fence).
+            dot.authority = Authority::Owned {
+                fence: cmd.new_fence,
+            };
+            dot.entity_fence = cmd.new_fence;
+            dot.granted = true;
+            dot.departing = false;
+            dot.adopting = false;
+            // The whole arriving pose (2026-09-14): position, the facing the conversion computed, and
+            // the swept prior — ONE write, the same the crossing ingress uses. The held dot this flips
+            // may carry the angle pair of the realm it LEFT, and the look rebuilds the orientation from
+            // that pair every tick; deriving the pair here is what the fresh-mint arm below already
+            // does for the orphan case (★THE RE-HOME FACING). ★ The bytes' state lands first (PH33): the saga's record, as
+            // the pose is; with the pose alone the held thing keeps its own.
+            if let Some(restored) = restored {
+                restored.land_on(dot);
+            }
+            dot.adopt_pose(pose);
+            stats.re_home_flipped += 1;
+        }
+        (None, Some(restored)) => {
+            // Deterministic clientless session key (entity id ↦ session) so seed-replay stays byte-identical and
+            // the oracle held-set sees exactly one Owned dot for this entity.
+            let session = SessionId(entity.0);
+            let mut dot = Dot {
                 last_stick: None,
                 walk_stick: None,
-                walker: crate::stub::walker::Walker::login(config),
+                // ★ NO THING BUILT (PH32 item 1, PH33): the slot holds no state; the bytes land on it below.
+                walker: None,
                 entity,
                 account: AccountId(0), // orphan: no client account until the session re-homes (D-37/D-36)
                 session_fence: Fence::GENESIS,
@@ -616,8 +651,26 @@ fn re_home_apply(
                 // Seed to the re-homed pose offset: this tick's swept segment is degenerate.
                 look_extent_m: vd_core::look::OCCUPANT_FIGURE_EXTENT_M,
                 prev_offset: pose.pos,
-            },
-        );
+            };
+            // ★ THE THING LANDS FROM ITS BYTES, THEN AS AN ARRIVAL (PH33; the track's decision under PH30): the one landing of
+            // the crossing and the flip — its own state from the bytes, then the whole arriving pose through the one write,
+            // which steps the gap from the record's tick by this realm's law and takes this realm's up (S1.9, §3.29, §3.31).
+            restored.land_on(&mut dot);
+            dot.adopt_pose(pose);
+            dots.0.insert(session, dot);
+        }
+        _ => {
+            // ★ A POSE ALONE BUILDS NOTHING (PH33; §3.33 item 3): no bytes came (a saga that held none), and this target
+            // holds no landed state for the thing. Nothing lands, nothing is journaled or acked. The saga never aborts a
+            // re-homed promote (D-37 Slice 2d): it re-drives the adopt at each timeout, and the thing is held nowhere
+            // whole (registered, the step 1 plan's §3.34).
+            stats.re_home_without_state += 1;
+            tracing::error!(
+                %entity,
+                "refusing a re-home with a pose and no bytes for a thing this shard does not hold whole — nothing is built"
+            );
+            return false;
+        }
     }
     stats.re_home_adopted += 1;
     // Register the (re-home) source as a ghost-neighbor + spawn its ghost — the target (owner) now drives
@@ -685,8 +738,9 @@ enum FlushAttempt {
 
 /// One attempt to ship the held subject's pose for `flush` (the occupant's path of
 /// [`ship_due_flushes`], shared with the retry). Monomorphic; every arm is a test's. ★ A shipped flush starts the
-/// walker's hand-over (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): while its crossing stays in flight,
-/// its own push holds its speed, as the destination's does over the gap.
+/// thing's hand-over (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): while its crossing stays in flight,
+/// its own push holds its speed, as the destination's does over the gap. ★ The bytes come from the table of kinds
+/// (`stub::kinds::hand_over`, PH33); an occupant whose own state has not landed hands over nothing, and nothing ships.
 #[allow(clippy::too_many_arguments)]
 fn ship_occupant_flush(
     flush: &FlushSource,
@@ -725,6 +779,17 @@ fn ship_occupant_flush(
         const REFUSED: [FlushAttempt; 2] = [FlushAttempt::Never, FlushAttempt::Stale];
         return REFUSED[usize::from(stale_now > stale_before)];
     };
+    // ★ THE THING'S OWN BYTES (PH33; §3.33 item 2), with the start of its hold. No state, nothing to hand over: nothing
+    // ships, and the saga times out and aborts with the source still holding the thing.
+    let Some(state) = super::kinds::hand_over(dot) else {
+        stats.flush_without_state += 1;
+        tracing::error!(
+            %entity,
+            transfer = ?flush.transfer,
+            "a flush for an occupant whose own state has not landed — nothing to hand over, nothing shipped"
+        );
+        return FlushAttempt::Never;
+    };
     // THE B-1 MEASUREMENT (placement arc S0→S2): the instant the shipped pose SPEAKS AT against this
     // shard's clock at the flush. Before the fix the pose shipped at its frozen latch stamp and this
     // measured 1 tick in the in-process cluster; the flush now re-reads the world at the head book's
@@ -742,10 +807,12 @@ fn ship_occupant_flush(
             // The source's own input drain watermark (observability; the saga's CAS watermark is
             // the GATEWAY's SourceFrozen seq, not this).
             drained_seq: dot.last_applied_seq.unwrap_or(0),
-            state: vec![],
+            // ★ THE THING'S OWN BYTES CROSS WITH IT (S1.9 part 2; §3.31 item 4; PH32 item 1; PH33): for a player its
+            // body, its suit with the switch, and the switch key's parity, by the kind's schema (104 bytes with a suit,
+            // 78 without).
+            state,
         }),
     );
-    dot.walker.hands_over = true;
     FlushAttempt::Shipped
 }
 

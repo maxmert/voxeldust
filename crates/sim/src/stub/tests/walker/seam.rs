@@ -7,6 +7,8 @@
 
 use super::*;
 use crate::stub::stand::GroundComing;
+use vd_core::occupant::Records;
+use vd_core::tlv::TlvWriter;
 
 /// The universe tick of the first tick of every rig here.
 const T0: u64 = 100;
@@ -121,10 +123,14 @@ fn same_walker(a: &Dot, b: &Dot, label: &str) {
         b.up.to_array().map(f64::to_bits),
         "{label}: the up"
     );
-    assert_eq!(a.walker.fires, b.walker.fires, "{label}: the suit fires");
     assert_eq!(
-        a.walker.suit.map(|s| s.engaged),
-        b.walker.suit.map(|s| s.engaged),
+        a.walker().fires,
+        b.walker().fires,
+        "{label}: the suit fires"
+    );
+    assert_eq!(
+        a.walker().suit.map(|s| s.engaged),
+        b.walker().suit.map(|s| s.engaged),
         "{label}: the switch"
     );
 }
@@ -188,7 +194,7 @@ fn g_seam_gap_2_an_arrival_takes_one_ordinary_step_for_each_tick_of_its_gap() {
                 "{label}: the gap"
             );
             assert!(
-                after.walker.arrives & !after.walker.catches_up,
+                after.walker().arrives & !after.walker().catches_up,
                 "{label}: it holds until its first stick here, and it steps its gap once"
             );
         }
@@ -224,12 +230,13 @@ fn g_seam_gap_3_the_source_ships_the_walkers_state_after_its_step_at_the_flushs_
                 step_id: FLUSH_SOURCE_STEP,
                 pose: after.pose,
                 drained_seq: N - T0 + 1,
-                state: vec![],
+                // ★ CORRECTED by S1.9 part 2 (§3.31 gate 8, named before the run): the walker's records, not no bytes.
+                state: after.walker().records().blob(after.entity),
             })),
             "{name}: the source ships the walker's state after its step at N"
         );
         assert!(
-            after.walker.hands_over,
+            after.walker().hands_over,
             "{name}: the hand-over starts at the flush"
         );
         // The control: before the step, the walker stood one step's travel from the shipped place.
@@ -361,6 +368,7 @@ fn hand_over_on(
     log_in(&mut b, start);
     let mut seam = Seam::default();
     let mut record = None;
+    let mut shipped_state = Vec::new();
     for t in T0..=promote + 20 {
         let _ = tick_at(&mut a, t, vec![stick_at(t, script(t))]);
         let walker = walker_on(&a);
@@ -371,16 +379,20 @@ fn hand_over_on(
             let entity = walker_on(&b).entity;
             super::super::crossing::plant_crossing_in_flight(&mut b, entity);
             let sent = tick_at(&mut b, t, vec![stick_at(t, script(t)), flush_msg(entity)]);
-            let shipped = walker_on(&b).pose;
+            let source = walker_on(&b);
+            let shipped = source.pose;
+            // The source ships its record at N with the walker's records (★ CORRECTED by §3.31 gate 8, named before the
+            // run: before cure 1 it shipped no bytes). The destination's crossing carries the bytes the source shipped.
+            shipped_state = records_of(&source.walker()).blob(entity);
             assert!(
                 to_orch(&sent).contains(&InterShardFlow::TransferAck(TransferAck::SourceFlushed {
                     transfer_id: TransferId(7),
                     step_id: FLUSH_SOURCE_STEP,
                     pose: shipped,
                     drained_seq: N - T0 + 1,
-                    state: vec![],
-                })),
-                "the source ships its record at N"
+                    state: shipped_state.clone(),
+                },)),
+                "the source ships its record at N with its records"
             );
             assert_eq!(shipped, walker.pose, "the record is A's state at N");
             seam.rows.push(walker_on(&b));
@@ -390,7 +402,7 @@ fn hand_over_on(
         } else if t <= promote {
             let _ = tick_at(&mut b, t, vec![]);
             let source = walker_on(&b);
-            assert!(source.walker.hands_over, "tick {t}: the source holds");
+            assert!(source.walker().hands_over, "tick {t}: the source holds");
             seam.source = worst(seam.source, step_between(&source, &walker));
             seam.rows.push(source);
         }
@@ -403,10 +415,11 @@ fn hand_over_on(
         } else if t == N - 1 {
             vec![adopted_head(Fence(2))]
         } else if t == N + 1 {
-            vec![crossing_msg(
+            vec![crossing_msg_with(
                 TransferId(7),
                 Fence(2),
                 record.expect("shipped at N"),
+                shipped_state.clone(),
             )]
         } else if t == promote {
             let stick = [script(t), [0.0; 3]][usize::from(still_at_promote)];
@@ -556,6 +569,83 @@ fn g_seam_a_walker_crosses_with_no_step_in_its_speed_or_its_place() {
     );
 }
 
+/// The rows of a seam gate: for each of G-SEAM's cases at k = 2, 4 and 10, the reading and whether it is within
+/// `seam_tolerance` (the level's turn counted where the case turns and `count_turn` holds); and the controls (a still
+/// stick at the promote, k = 4, the walk and the cruise), the reading and whether it fails that tolerance.
+type SeamRows = (Vec<(String, bool)>, Vec<(String, bool)>);
+
+fn seam_rows(gate: &str, count_turn: bool) -> SeamRows {
+    let rows = seam_cases()
+        .into_iter()
+        .flat_map(|(name, start, stick, turns)| {
+            [2_u64, 4, 10].map(move |k| {
+                let seam = hand_over(start, &|_| stick, k, false);
+                let tolerance = seam_tolerance(k, &seam, turns & count_turn);
+                let row = format!(
+                    "{name}, k {k}: the destination {:.3e} m/s, {:.3e} m (at the promote {:.3e} m/s, {:.3e} m); the \
+                     source {:.3e} m/s, {:.3e} m; the tolerance {:.3e} m/s, {:.3e} m; the speed {:.3} m/s",
+                    seam.dest.0,
+                    seam.dest.1,
+                    seam.promote.0,
+                    seam.promote.1,
+                    seam.source.0,
+                    seam.source.1,
+                    tolerance.0,
+                    tolerance.1,
+                    seam.speed
+                );
+                eprintln!("{gate} READING: {row}");
+                let within = (seam.dest.0 <= tolerance.0)
+                    & (seam.dest.1 <= tolerance.1)
+                    & (seam.source.0 <= tolerance.0)
+                    & (seam.source.1 <= tolerance.1);
+                (row, within)
+            })
+        })
+        .collect();
+    let controls = [seam_cases()[0], seam_cases()[2]]
+        .into_iter()
+        .map(|(name, start, stick, turns)| {
+            let seam = hand_over(start, &|_| stick, 4, true);
+            let tolerance = seam_tolerance(4, &seam, turns & count_turn);
+            let row = format!(
+                "{name}, k 4, a still stick at the promote: {:.3e} m/s against {:.3e} m/s",
+                seam.promote.0, tolerance.0
+            );
+            eprintln!("{gate} CONTROL: {row}");
+            (row, seam.promote.0 > tolerance.0)
+        })
+        .collect();
+    (rows, controls)
+}
+
+/// The rows of `rows` whose flag is false.
+fn failing(rows: &[(String, bool)]) -> Vec<&String> {
+    rows.iter()
+        .filter(|(_, flag)| !flag)
+        .map(|(row, _)| row)
+        .collect()
+}
+
+/// ★ G-SEAM-LEVEL (§3.31 gate 4; cure 3; the tolerance written before the build and the run). G-SEAM's flow and cases at
+/// k = 2, 4 and 10, against G-SEAM's tolerance WITHOUT the level's turn (`seam_tolerance(k, seam, false)`) in every case:
+/// the source over the gap, and the destination at its promote and for twenty steps after it. The control: a still stick
+/// at the promote fails the walk and the cruise. Every row and the control are read before one assertion each.
+#[test]
+fn g_seam_level_a_walker_crosses_with_no_step_and_no_turn_of_its_level() {
+    let (rows, controls) = seam_rows("G-SEAM-LEVEL", false);
+    assert_eq!(
+        failing(&controls),
+        Vec::<&String>::new(),
+        "the control: a still stick at the promote fails the tolerance"
+    );
+    assert_eq!(
+        failing(&rows),
+        Vec::<&String>::new(),
+        "G-SEAM-LEVEL: the rows past the tolerance"
+    );
+}
+
 /// ★ G-SEAM-PICTURE, THE HAND-OVER'S OWN JUMP (§3.30: a new exact gate, added after G-SEAM's first run; its tolerance
 /// written before its run). For each of G-SEAM's cases and k = 2, 4 and 10: the destination's walker at its promote
 /// equals, bit for bit, one ordinary stick step from the source's last row (the place's cell and offset, the velocity
@@ -605,12 +695,13 @@ fn g_seam_picture_the_destination_takes_up_the_sources_last_row_by_one_ordinary_
                 "{label}: the up"
             );
             assert_eq!(
-                dest.walker.fires, one.walker.fires,
+                dest.walker().fires,
+                one.walker().fires,
                 "{label}: the suit fires"
             );
             assert_eq!(
-                dest.walker.suit.map(|s| s.engaged),
-                one.walker.suit.map(|s| s.engaged),
+                dest.walker().suit.map(|s| s.engaged),
+                one.walker().suit.map(|s| s.engaged),
                 "{label}: the switch"
             );
         }
@@ -622,38 +713,599 @@ fn g_seam_picture_the_destination_takes_up_the_sources_last_row_by_one_ordinary_
 /// planets' shards, at every tick: the source's walker from N to the promote and the destination's walker from the
 /// promote to twenty ticks after it (the place's cell and offset, the velocity, the facing, the up, the suit's fire and
 /// switch). G-SEAM's three cases at k = 4.
+/// ★ §3.31 gate 7 adds G-SEAM-FALL's case at k = 4 as its fourth case.
 #[test]
 fn g_identical_a_hand_over_runs_by_the_same_bits_on_a_star_systems_shard_and_a_planets_shard() {
     for (name, start, stick, _) in seam_cases() {
-        let system = hand_over_on(system_kind(), start, &|_| stick, 4, false);
-        let planet = hand_over_on(planet_kind(), start, &|_| stick, 4, false);
-        assert_eq!(system.rows.len(), planet.rows.len(), "{name}: the rows");
-        assert_eq!(
-            planet.rows.len(),
-            1 + 4 + 21,
-            "{name}: the source at N and over the gap, then the destination from the promote"
-        );
-        for (i, (a, b)) in system.rows.iter().zip(&planet.rows).enumerate() {
-            same_walker(a, b, &format!("{name}, row {i}"));
-        }
+        identical_hand_over(name, start, &|_| stick);
+    }
+    identical_hand_over(
+        "a fall with the switch off (G-SEAM-FALL)",
+        on_the_floor(),
+        &fall_at_the_jump,
+    );
+}
+
+/// One G-IDENTICAL case of the hand-over at k = 4: the rows on a star system's shard and on planets' shards, bit for bit.
+fn identical_hand_over(name: &str, start: DVec3, script: &dyn Fn(u64) -> [f32; 3]) {
+    let system = hand_over_on(system_kind(), start, script, 4, false);
+    let planet = hand_over_on(planet_kind(), start, script, 4, false);
+    assert_eq!(system.rows.len(), planet.rows.len(), "{name}: the rows");
+    assert_eq!(
+        planet.rows.len(),
+        1 + 4 + 21,
+        "{name}: the source at N and over the gap, then the destination from the promote"
+    );
+    for (i, (a, b)) in system.rows.iter().zip(&planet.rows).enumerate() {
+        same_walker(a, b, &format!("{name}, row {i}"));
     }
 }
 
-/// ★ THE FALL THROUGH A CROSSING, A READING (§3.29; NOT A GATE in part 1). A walker with its switch off jumps and crosses
-/// while it rises. The destination gives it the login suit, whose first step sets the switch on in the air. Part 2 (the
-/// records cross, SL6) makes it a gate. ★ CORRECTED after the run (§3.30, the fall's cause): the model `g·k·dt` was wrong,
-/// because it counted the hold only. The destination's last catch-up step reads the still stick that came with the
-/// promote, and with the switch on a still stick holds still: the suit brakes at its full rating for one step. So the
-/// step is the rating's step plus the pull's, less the pull over the gap: 1.0 + 0.198 − 4 × 0.198 = 0.406 m/s at
-/// k = 4 (the pull 9.892 m/s² at the place). After the promote the walker hovers.
+/// The tick of the jump in G-SEAM-FALL: five ticks before the record.
+const JUMP: u64 = N - 5;
+
+/// G-SEAM-FALL's script: a walk on the floor, `Space` at the jump only, then a still stick.
+fn fall_at_the_jump(t: u64) -> [f32; 3] {
+    [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]][usize::from(t >= JUMP) + usize::from(t > JUMP)]
+}
+
+/// A stick script: the stick at each tick.
+type Script = fn(u64) -> [f32; 3];
+
+/// G-SEAM-FALL's variant: a walk on the floor, then `Space` held from the jump on.
+fn fall_with_space_held(t: u64) -> [f32; 3] {
+    [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]][usize::from(t >= JUMP)]
+}
+
+/// ★ G-SEAM-FALL (§3.31 gate 5; cure 1; it replaces part 1's reading `reading_a_walker_falls_through_a_crossing_with_its_
+/// switch_off`; the tolerances written before the build and the run). A walk on the floor with the switch off; `Space` at
+/// N − 5 only (the jump); then a still stick. The source ships its records, and the destination's crossing carries the
+/// shipped bytes. k = 2, 4 and 10; a variant holds `Space` from the jump on. THE TOLERANCES: G-SEAM's tolerance without
+/// the level's turn, for the source and the destination (the speed and the place); at every row of the source and the
+/// destination the switch reads off and the suit does not fire. Every row is read before one assertion.
 #[test]
-fn reading_a_walker_falls_through_a_crossing_with_its_switch_off() {
-    const JUMP: u64 = N - 5;
-    let script = |t: u64| -> [f32; 3] { if t == JUMP { [0.0, 0.0, 1.0] } else { [0.0; 3] } };
-    let k = 4;
-    let seam = hand_over(on_the_floor(), &script, k, false);
-    eprintln!(
-        "THE FALL READING: k {k}: the destination's speed step at the promote {:.4} m/s, its place step {:.4} m",
-        seam.promote.0, seam.promote.1
+fn g_seam_fall_a_walker_with_its_switch_off_falls_on_through_a_crossing() {
+    let scripts: [(&str, Script); 2] = [
+        ("Space at the jump only", fall_at_the_jump),
+        ("Space held from the jump", fall_with_space_held),
+    ];
+    let rows: Vec<(String, bool)> = scripts
+        .into_iter()
+        .flat_map(|(name, script)| {
+            [2_u64, 4, 10].map(move |k| {
+                let seam = hand_over(on_the_floor(), &script, k, false);
+                let tolerance = seam_tolerance(k, &seam, false);
+                let on = seam
+                    .rows
+                    .iter()
+                    .filter(|d| (d.walker().suit.map(|s| s.engaged) != Some(Some(false))) | d.walker().fires)
+                    .count();
+                let row = format!(
+                    "{name}, k {k}: the destination {:.3e} m/s, {:.3e} m (at the promote {:.3e} m/s, {:.3e} m); the \
+                     source {:.3e} m/s, {:.3e} m; the tolerance {:.3e} m/s, {:.3e} m; rows with the switch on or the suit \
+                     firing {on} of {}",
+                    seam.dest.0,
+                    seam.dest.1,
+                    seam.promote.0,
+                    seam.promote.1,
+                    seam.source.0,
+                    seam.source.1,
+                    tolerance.0,
+                    tolerance.1,
+                    seam.rows.len()
+                );
+                eprintln!("G-SEAM-FALL READING: {row}");
+                let within = (seam.dest.0 <= tolerance.0)
+                    & (seam.dest.1 <= tolerance.1)
+                    & (seam.source.0 <= tolerance.0)
+                    & (seam.source.1 <= tolerance.1)
+                    & (on == 0);
+                (row, within)
+            })
+        })
+        .collect();
+    assert_eq!(
+        failing(&rows),
+        Vec::<&String>::new(),
+        "G-SEAM-FALL: the rows past the tolerance"
     );
+}
+
+/// A source rig whose walker logged in on the plain and stood with a still stick from the first tick to N − 1, each input
+/// carrying the switch bit `bits(t)`; `fit` changes its records first (a fixture: the characters' records are not built).
+fn standing_source(bits: &dyn Fn(u64) -> u32, fit: &dyn Fn(&mut Dot)) -> Rig {
+    let mut rig = home_rig(planet_kind());
+    log_in(&mut rig, on_the_floor());
+    fit(rig
+        .world
+        .resource_mut::<Dots>()
+        .0
+        .get_mut(&SESSION)
+        .expect("the walker"));
+    for t in T0..N {
+        let _ = tick_at(
+            &mut rig,
+            t,
+            vec![input_msg_bits(
+                t - T0 + 1,
+                Fence(1),
+                [0.0; 3],
+                [0.0, 0.0],
+                bits(t),
+            )],
+        );
+    }
+    rig
+}
+
+/// The walker's records as the codec reads them.
+fn records_of(walker: &Walker) -> Records {
+    Records {
+        body: walker.body,
+        suit: walker.suit,
+        switch_seen: walker.switch_seen,
+    }
+}
+
+/// ★ G-RECORDS, THE FLOW (§3.31 gate 6; cure 1; written before the build and the run). Through the real flow (the
+/// source's flush at N, the shipped bytes, the destination's crossing at N + 1), three walkers: the switch off (born on
+/// the floor, its first input read), the switch on (`X` pressed) and no suit. Each arrives with the source's body, suit,
+/// switch and parity, and with the state that an arrival sets (no boost, no wait, no hand-over; it holds, steps its gap
+/// and takes the realm's up; its suit's fire a reading not taken yet). THE SIZE: the shipped blobs are 104, 104 and 78
+/// bytes exactly, each within the kind's cap.
+#[test]
+fn g_records_a_walker_arrives_with_the_records_its_source_shipped() {
+    use vd_core::controls::{SUIT_SWITCH_INDEX, mask_of};
+    let press = |t: u64| mask_of(SUIT_SWITCH_INDEX) * u32::from(t >= N - 10);
+    let cases: [(&str, Rig, usize); 3] = [
+        ("the switch off", standing_source(&|_| 0, &|_| {}), 104),
+        ("the switch on", standing_source(&press, &|_| {}), 104),
+        (
+            "no suit",
+            standing_source(&|_| 0, &|dot| dot.walker_mut().suit = None),
+            78,
+        ),
+    ];
+    for (name, mut b, size) in cases {
+        let entity = walker_on(&b).entity;
+        super::super::crossing::plant_crossing_in_flight(&mut b, entity);
+        let bits = press(N) * u32::from(name == "the switch on");
+        let sent = tick_at(
+            &mut b,
+            N,
+            vec![
+                input_msg_bits(N - T0 + 1, Fence(1), [0.0; 3], [0.0, 0.0], bits),
+                flush_msg(entity),
+            ],
+        );
+        let source = walker_on(&b);
+        let blob = records_of(&source.walker()).blob(entity);
+        let shipped =
+            to_orch(&sent).contains(&InterShardFlow::TransferAck(TransferAck::SourceFlushed {
+                transfer_id: TransferId(7),
+                step_id: FLUSH_SOURCE_STEP,
+                pose: source.pose,
+                drained_seq: N - T0 + 1,
+                state: blob.clone(),
+            }));
+        eprintln!(
+            "G-RECORDS READING: {name}: the records {:?}; the blob {} bytes (the forecast {size}); shipped {shipped}",
+            records_of(&source.walker()),
+            blob.len()
+        );
+        let mut d = home_rig(planet_kind());
+        for t in T0..=N + 1 {
+            let inbound = if t == N - 2 {
+                vec![open_input_slot(SESSION, GATEWAY, 5)]
+            } else if t == N - 1 {
+                vec![adopted_head(Fence(2))]
+            } else if t == N + 1 {
+                vec![crossing_msg_with(
+                    TransferId(7),
+                    Fence(2),
+                    source.pose,
+                    blob.clone(),
+                )]
+            } else {
+                vec![]
+            };
+            let _ = tick_at(&mut d, t, inbound);
+        }
+        let arrived = walker_on(&d).walker();
+        let expected = Walker {
+            fires: false,
+            boost: false,
+            waits: false,
+            hands_over: false,
+            arrives: true,
+            catches_up: true,
+            takes_up: true,
+            ..source.walker()
+        };
+        assert_eq!(
+            (shipped, blob.len(), arrived),
+            (true, size, expected),
+            "{name}: the shipped records, their size, and the walker that arrives"
+        );
+        assert_eq!(d.world.resource::<StubStats>().crossings_applied, 1);
+    }
+}
+
+/// ★ G-RECORDS, A SHARD GIVES NO SUIT (§3.31 item 4; PH32 item 1). ★ CORRECTED by PH33 (the step 1 plan's §3.33 item 2
+/// and gate 3b, named before the run): part 2 read the human body with no suit in the destination's input slot and in a
+/// re-home's orphan; since PH33 the slot holds no state at all until the crossing lands, and a re-home with a pose alone
+/// builds no orphan.
+#[test]
+fn g_records_a_shard_gives_no_suit_to_an_input_slot_or_an_orphan() {
+    let mut d = home_rig(planet_kind());
+    let _ = tick_at(&mut d, T0, vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    let slot = walker_on(&d).walker;
+    let mut orphan = Rig::new();
+    orphan.grant_realm();
+    let _ = orphan.tick(vec![wire_msg(
+        ORCH,
+        MsgClass::Saga,
+        &InterShardFlow::ReHome(ReHomeCmd {
+            transfer: TransferId(7),
+            universe_epoch: vd_core::EpochId(1),
+            subject: DirectoryKey::Entity(SUBJECT),
+            new_fence: Fence(2),
+            step_id: RE_HOME_STEP,
+            state: ReHomeState::PoseOnly(crossing_pose()),
+            source: NodeId(99),
+        }),
+    )]);
+    let minted = orphan
+        .world
+        .resource::<Dots>()
+        .0
+        .get(&SessionId(SUBJECT.0))
+        .copied();
+    assert_eq!(
+        (slot, minted),
+        (None, None),
+        "the slot holds no state, and a pose alone builds no orphan"
+    );
+}
+
+/// ★ G-RECORDS, THE REFUSALS (§3.31 gate 6; cure 1; written before the build and the run). On a destination whose input
+/// slot holds the placeholder: an empty blob; the ship's schema; a blob without the suit's tag; a NaN in the legs' push; a
+/// negative reach; a blob that requires a tag 4; a blob one byte over the kind's cap (an unknown optional tag fills it);
+/// good records under an id of no kind (tag 99). THE TOLERANCE: each refusal counts one, acks nothing, applies nothing,
+/// and leaves the placeholder. The controls: a crossing with the same transfer and good records then applies; on another
+/// destination, an unknown optional tag under the cap is read and skipped. ★ CORRECTED by PH33 (the step 1 plan's §3.33
+/// items 1 and 2 and gate 4, named before the run): the slot holds no state (the placeholder's place), and the id of no
+/// kind finds no row on the table of kinds, so its refusal counts on `crossing_kind_refused` in place of
+/// `crossing_records_refused`; each refusal still counts one, acks nothing and applies nothing.
+#[test]
+fn g_records_the_destination_refuses_a_crossing_whose_records_it_cannot_read() {
+    let good = Records {
+        body: HUMAN_BODY,
+        suit: Some(Suit {
+            rating: EVA_SUIT,
+            engaged: Some(false),
+        }),
+        switch_seen: Some(false),
+    };
+    let writer = |records: &Records| {
+        TlvWriter::new(vd_core::entity_kind::SchemaId(1))
+            .required(1, &records.body)
+            .expect("the body")
+            .required(2, &records.suit)
+            .expect("the suit")
+            .required(3, &records.switch_seen)
+            .expect("the parity")
+    };
+    let cap = usize::from(EntityKind::Player.def().max_state_bytes);
+    let filled = |total: usize| {
+        writer(&good)
+            .optional(9, &vec![0u8; total - good.blob(SUBJECT).len() - 6 - 2])
+            .expect("an unknown optional tag")
+            .finish()
+    };
+    let no_kind = EntityId(99u128 << 120);
+    let ship = EntityId::pack(EntityKind::Ship, 1, 2, 3);
+    let mut nan = good;
+    nan.body.legs.push_mps2 = f64::NAN;
+    let mut reach = good;
+    reach.body.reach_m = -1.8;
+    let refusals: [(&str, EntityId, Vec<u8>); 8] = [
+        ("an empty blob", SUBJECT, Vec::new()),
+        ("the ship's schema", SUBJECT, good.blob(ship)),
+        (
+            "no suit's tag",
+            SUBJECT,
+            TlvWriter::new(vd_core::entity_kind::SchemaId(1))
+                .required(1, &good.body)
+                .expect("the body")
+                .required(3, &good.switch_seen)
+                .expect("the parity")
+                .finish(),
+        ),
+        ("a NaN in the legs' push", SUBJECT, nan.blob(SUBJECT)),
+        ("a negative reach", SUBJECT, reach.blob(SUBJECT)),
+        (
+            "a required tag 4",
+            SUBJECT,
+            writer(&good).required(4, &0u8).expect("tag 4").finish(),
+        ),
+        ("one byte over the cap", SUBJECT, filled(cap + 1)),
+        (
+            "good records under an id of no kind",
+            no_kind,
+            good.blob(SUBJECT),
+        ),
+    ];
+    let mut d = home_rig(planet_kind());
+    let _ = tick_at(&mut d, T0, vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    let _ = tick_at(&mut d, T0 + 1, vec![adopted_head(Fence(2))]);
+    let placeholder = walker_on(&d);
+    let at = on_the_floor() + DVec3::X * 10.0;
+    let mut rows = Vec::new();
+    for (i, (name, entity, state)) in refusals.into_iter().enumerate() {
+        let t = T0 + 2 + i as u64;
+        let pose = StampedPose::at_rest(config().frame, at, UniverseTick(t - 1));
+        let sent = tick_at(
+            &mut d,
+            t,
+            vec![crossing_msg_of(
+                entity,
+                TransferId(7),
+                Fence(2),
+                pose,
+                state,
+            )],
+        );
+        let stats = d.world.resource::<StubStats>();
+        let now = walker_on(&d);
+        let row = (
+            name,
+            stats.crossing_records_refused + stats.crossing_kind_refused,
+            stats.crossing_kind_refused,
+            acked(&sent, TransferId(7)),
+            stats.crossings_applied,
+            stats.crossings_buffered,
+            (now.walker == placeholder.walker) & (now.pose == placeholder.pose),
+        );
+        eprintln!("G-RECORDS REFUSAL READING: {row:?}");
+        rows.push(row);
+    }
+    let expected: Vec<(&str, u64, u64, bool, u64, u64, bool)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.0, i as u64 + 1, u64::from(i == 7), false, 0, 0, true))
+        .collect();
+    assert_eq!(
+        rows, expected,
+        "each refusal counts one, acks nothing, applies nothing"
+    );
+    // The control: the same transfer with good records then applies.
+    let t = T0 + 10;
+    let pose = StampedPose::at_rest(config().frame, at, UniverseTick(t - 1));
+    let sent = tick_at(
+        &mut d,
+        t,
+        vec![crossing_msg_with(
+            TransferId(7),
+            Fence(2),
+            pose,
+            good.blob(SUBJECT),
+        )],
+    );
+    let arrived = walker_on(&d).walker();
+    assert_eq!(
+        (
+            acked(&sent, TransferId(7)),
+            d.world.resource::<StubStats>().crossings_applied,
+            records_of(&arrived)
+        ),
+        (true, 1, good),
+        "the control: good records apply"
+    );
+    // The control: an unknown optional tag under the cap is read and skipped.
+    let mut other = home_rig(planet_kind());
+    let _ = tick_at(&mut other, T0, vec![open_input_slot(SESSION, GATEWAY, 5)]);
+    let _ = tick_at(&mut other, T0 + 1, vec![adopted_head(Fence(2))]);
+    let pose = StampedPose::at_rest(config().frame, at, UniverseTick(T0 + 1));
+    let sent = tick_at(
+        &mut other,
+        T0 + 2,
+        vec![crossing_msg_with(
+            TransferId(7),
+            Fence(2),
+            pose,
+            filled(cap),
+        )],
+    );
+    assert_eq!(
+        (
+            filled(cap).len(),
+            acked(&sent, TransferId(7)),
+            records_of(&walker_on(&other).walker())
+        ),
+        (cap, true, good),
+        "the control: an unknown optional tag under the cap is skipped"
+    );
+}
+
+/// A target's walker of `entity`: a re-home's fresh walker sits under the entity's own session key.
+fn walker_of(rig: &Rig, entity: EntityId) -> Dot {
+    *rig.world
+        .resource::<Dots>()
+        .0
+        .values()
+        .find(|d| d.entity == entity)
+        .expect("the walker")
+}
+
+/// One re-home against one crossing (PH33's rows f and g): the re-homed walker, the crossed walker, the walker that never
+/// crossed, and each target's gap counters (`arrival_gap_ticks_max`, `arrival_gap_refused`), the re-home's target first.
+struct ReHomed {
+    re_homed: Dot,
+    crossed: Dot,
+    never: Dot,
+    counters: [(u64, u64); 2],
+}
+
+/// ★ A RE-HOME AGAINST A CROSSING (PH33's rows f and g; the step 1 plan's §3.34). Walker A walks on by `stick` with no
+/// crossing. Walker B is the same walker on a source rig: it ships its record and its bytes at N (the real flush). Target
+/// R takes the re-home with them at `at`. Target C takes the input slot at N − 2, the head at N − 1, the crossing at
+/// N + 1 and the promote at `at` (no stick). Every rig is a shard of `kind` on the home planet.
+fn re_home_against_crossing(kind: NodeKind, start: DVec3, stick: [f32; 3], at: u64) -> ReHomed {
+    let (mut a, mut b) = (home_rig(kind), home_rig(kind));
+    let (mut r, mut c) = (home_rig(kind), home_rig(kind));
+    log_in(&mut a, start);
+    log_in(&mut b, start);
+    let mut shipped: Option<(StampedPose, Vec<u8>)> = None;
+    for t in T0..=at {
+        let _ = tick_at(&mut a, t, vec![stick_at(t, stick)]);
+        if t < N {
+            let _ = tick_at(&mut b, t, vec![stick_at(t, stick)]);
+        } else if t == N {
+            let entity = walker_on(&b).entity;
+            super::super::crossing::plant_crossing_in_flight(&mut b, entity);
+            let sent = tick_at(&mut b, t, vec![stick_at(t, stick), flush_msg(entity)]);
+            let source = walker_on(&b);
+            let bytes = records_of(&source.walker()).blob(entity);
+            assert!(
+                to_orch(&sent).contains(&InterShardFlow::TransferAck(TransferAck::SourceFlushed {
+                    transfer_id: TransferId(7),
+                    step_id: FLUSH_SOURCE_STEP,
+                    pose: source.pose,
+                    drained_seq: N - T0 + 1,
+                    state: bytes.clone(),
+                })),
+                "the source ships its record and its bytes at N"
+            );
+            shipped = Some((source.pose, bytes));
+        }
+        let shipment = || shipped.clone().expect("shipped at N");
+        let crossing = if t == N - 2 {
+            vec![open_input_slot(SESSION, GATEWAY, 5)]
+        } else if t == N - 1 {
+            vec![adopted_head(Fence(2))]
+        } else if t == N + 1 {
+            let (pose, bytes) = shipment();
+            vec![crossing_msg_with(TransferId(7), Fence(2), pose, bytes)]
+        } else if t == at {
+            vec![promote_msg(Fence(2), NodeId(99))]
+        } else {
+            vec![]
+        };
+        let _ = tick_at(&mut c, t, crossing);
+        let re_home = if t == at {
+            let (pose, state) = shipment();
+            vec![wire_msg(
+                ORCH,
+                MsgClass::Saga,
+                &InterShardFlow::ReHome(ReHomeCmd {
+                    transfer: TransferId(7),
+                    universe_epoch: vd_core::EpochId(1),
+                    subject: DirectoryKey::Entity(SUBJECT),
+                    new_fence: Fence(2),
+                    step_id: RE_HOME_STEP,
+                    state: ReHomeState::PoseAndState { pose, state },
+                    source: NodeId(99),
+                }),
+            )]
+        } else {
+            vec![]
+        };
+        let _ = tick_at(&mut r, t, re_home);
+    }
+    let counters = [&r, &c].map(|rig| {
+        let stats = rig.world.resource::<StubStats>();
+        (stats.arrival_gap_ticks_max, stats.arrival_gap_refused)
+    });
+    ReHomed {
+        re_homed: walker_of(&r, SUBJECT),
+        crossed: walker_on(&c),
+        never: walker_on(&a),
+        counters,
+    }
+}
+
+/// ★ G-REHOME-RESTORE f and g (PH33; the step 1 plan's §3.34, the rows added after the first run, their tolerances written
+/// before their run). For G-SEAM's three cases, a re-home to a fresh target with the shipped pose and bytes lands the
+/// walker as a crossing and its promote do, bit for bit. (f) Within the ledger's window (k = 3 and 9) both step the gap
+/// in the same tick. (g) Past the window (w + 3) both refuse the gap and take one step from now. Each tolerance is exact.
+/// ★ On a star system's shard and on a planet's shard (HR4; added after the second review, its tolerance written before
+/// its run): the two kinds' re-homed walkers are equal bit for bit (G-IDENTICAL).
+/// The reading (not a gate): the re-homed walker against the walker that never crossed.
+#[test]
+fn g_rehome_restore_f_g_a_re_home_lands_and_steps_its_gap_as_a_crossing_does() {
+    let window_of = |kind: NodeKind| {
+        u64::from(crate::stub::placement_window_ticks(
+            home_rig(kind).world.resource::<StubConfig>(),
+        ))
+    };
+    for (name, start, stick, _) in seam_cases() {
+        for row in 0..3 {
+            let kinds = [
+                (system_kind(), "a star system's shard"),
+                (planet_kind(), "a planet's shard"),
+            ];
+            let runs = kinds.map(|(kind, shard)| {
+                let window = window_of(kind);
+                let (k, refused) = [(3_u64, 0_u64), (9, 0), (window + 3, 1)][row];
+                let at = N + k;
+                let run = re_home_against_crossing(kind, start, stick, at);
+                let label = format!("{name}, k {k}, {shard}");
+                same_walker(&run.re_homed, &run.crossed, &label);
+                assert_eq!(
+                    (
+                        run.re_homed.walker(),
+                        [run.re_homed.yaw.to_bits(), run.re_homed.pitch.to_bits()],
+                        run.re_homed.pose.universe_tick,
+                        run.crossed.pose.universe_tick,
+                        run.counters,
+                        run.re_homed.walker().takes_up,
+                    ),
+                    (
+                        run.crossed.walker(),
+                        [run.crossed.yaw.to_bits(), run.crossed.pitch.to_bits()],
+                        UniverseTick(at),
+                        UniverseTick(at),
+                        [(k * (1 - refused), refused); 2],
+                        false,
+                    ),
+                    "{label}: the re-home lands as the crossing does"
+                );
+                let (speed, place) = step_between(&run.re_homed, &run.never);
+                eprintln!(
+                    "G-REHOME-RESTORE {}: {label}: against the walker that never crossed {speed:.3e} m/s, {place:.3e} m",
+                    ["f", "g"][usize::from(refused == 1)]
+                );
+                (window, run)
+            });
+            // ★ G-IDENTICAL (HR4): the same row on two shard kinds gives the same walker, bit for bit.
+            let [(window_s, system), (window_p, planet)] = &runs;
+            let label =
+                format!("{name}, row {row}: a star system's shard against a planet's shard");
+            same_walker(&system.re_homed, &planet.re_homed, &label);
+            assert_eq!(
+                (
+                    window_s,
+                    system.re_homed.walker(),
+                    [
+                        system.re_homed.yaw.to_bits(),
+                        system.re_homed.pitch.to_bits()
+                    ],
+                    system.re_homed.pose.universe_tick,
+                    system.counters,
+                ),
+                (
+                    window_p,
+                    planet.re_homed.walker(),
+                    [
+                        planet.re_homed.yaw.to_bits(),
+                        planet.re_homed.pitch.to_bits()
+                    ],
+                    planet.re_homed.pose.universe_tick,
+                    planet.counters,
+                ),
+                "{label}: G-IDENTICAL"
+            );
+        }
+    }
 }

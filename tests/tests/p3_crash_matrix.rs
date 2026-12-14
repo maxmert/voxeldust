@@ -13,7 +13,10 @@
 
 use vd_core::entity_kind::DurabilityClass;
 use vd_harness::fabric::CrashWhen;
-use vd_tests::{DEST, EndState, Fault, SHARD, Scenario, assert_end_state, run_fault_scenario};
+use vd_tests::{
+    DEST, EndState, Fault, SHARD, Scenario, assert_end_state, run_fault_scenario, shard_stats,
+    shard_subject_has_state,
+};
 
 const SEED: u64 = 909;
 
@@ -121,6 +124,22 @@ fn p3_kill_dest_pre_freeze_forward_rehomes_to_a_live_shard() {
         entity,
         &dead,
         EndState::EntityRecoveredRealmOrphaned { entity_at: SHARD },
+    );
+    // ★ A READING (PH33; the step 1 plan's §3.34; not a gate): the re-home's arm on the live source, and the gap
+    // its arrival carried, in the real flow.
+    let stats = shard_stats(&mut topo, SHARD);
+    eprintln!(
+        "PH33 reading, the forward re-home on SHARD: flipped {}, adopted {}, without state {}, state refused {}, \
+         redelivered {}; the arrival: gap max {} ticks, gap refused {}, ahead {}; the subject's state held: {:?}",
+        stats.re_home_flipped,
+        stats.re_home_adopted,
+        stats.re_home_without_state,
+        stats.re_home_state_refused,
+        stats.re_home_redelivered,
+        stats.arrival_gap_ticks_max,
+        stats.arrival_gap_refused,
+        stats.arrival_ahead,
+        shard_subject_has_state(&mut topo, SHARD, entity),
     );
 }
 

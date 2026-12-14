@@ -116,8 +116,10 @@ pub struct StubConfig {
     /// suit ([`StubConfig::login_suit`]), and this number only sizes the band (registered in D-PHYS-1: the band and the
     /// pad read the suit's rating at S1.9).
     pub move_speed_mps: f64,
-    /// ★ THE SUIT THIS SHARD GIVES A NEW OCCUPANT (the physics track's S1.6, ruling B145): a fact of what each occupant
-    /// wears, given at its birth here until S1.9 carries it across. The shard binary gives the login EVA suit
+    /// ★ THE LOGIN SUIT'S FIGURES (the physics track's S1.6, ruling B145's interim "one EVA suit with today's figures"):
+    /// the suit a NEW PLAYER starts with at a login on this shard. It is the player's record from that moment: it crosses
+    /// with the player (S1.9 part 2; PH32 item 1), and a shard never gives it to an arrival or a re-homed occupant. The
+    /// characters' own records (the player's items, B146) replace this figure. The shard binary states the EVA suit
     /// ([`vd_core::occupant::EVA_SUIT`]); a rig states its own ([`StubConfig::rig_suit`]).
     pub login_suit: vd_core::law::Actuator,
     /// Simulation tick length, seconds.

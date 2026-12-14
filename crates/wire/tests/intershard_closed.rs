@@ -323,6 +323,20 @@ fn every_arm() -> Vec<InterShardFlow> {
             state: vd_wire::intershard::ReHomeState::PoseOnly(pose()),
             source: NodeId(2),
         }),
+        // ★ PH33 (minor 50): the same arm with the pose AND the thing's own bytes (a nested variant, represented here as
+        // `rehome_state_tripwire` below demands).
+        InterShardFlow::ReHome(vd_wire::intershard::ReHomeCmd {
+            transfer: TransferId(10),
+            universe_epoch: EpochId(1),
+            subject: DirectoryKey::Entity(eid(EntityKind::Player)),
+            new_fence: Fence(6),
+            step_id: vd_wire::intershard::RE_HOME_STEP,
+            state: vd_wire::intershard::ReHomeState::PoseAndState {
+                pose: pose(),
+                state: vec![1, 2, 3],
+            },
+            source: NodeId(2),
+        }),
         // R-6d3c arm: the orch→dest DISCARD-poison (SIDE-EFFECTING, TransferStep-keyed by
         // TRANSIENT_DISCARD_STEP; shares `TransientHandoff` — classified ReDriven, NOT producer-less,
         // so the golden pin below still asserts exactly TWO producer-less arms).
@@ -801,6 +815,16 @@ fn transfer_control_ack_tripwire(a: &TransferControlAck) {
         | TransferControlAck::DemoteAck { .. }
         | TransferControlAck::PromoteAck { .. }
         | TransferControlAck::DeliveredToObservers { .. } => {}
+    }
+}
+
+/// ★ NESTED-VARIANT tripwire for the re-home's payload (PH33, minor 50): a new `ReHomeState` arm must be enumerated here,
+/// and so represented in `every_arm`, or fail to compile. Never called.
+#[allow(dead_code)]
+fn rehome_state_tripwire(s: &vd_wire::intershard::ReHomeState) {
+    use vd_wire::intershard::ReHomeState;
+    match s {
+        ReHomeState::PoseOnly(_) | ReHomeState::PoseAndState { .. } => {}
     }
 }
 

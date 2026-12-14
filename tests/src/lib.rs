@@ -1219,6 +1219,36 @@ pub fn set_shard_subject_frame(
     })
 }
 
+/// ★ A SHARD'S COUNTERS (PH33's reading of a forward re-home in the real flow; not a gate): the whole
+/// [`vd_sim::stub::StubStats`] of shard `node`.
+///
+/// **Example.** After the crash matrix kills the destination, the reading shows which re-home arm the live
+/// source ran (`re_home_flipped` or `re_home_adopted`) and the gap its arrival carried.
+#[must_use]
+pub fn shard_stats(topo: &mut Topology, node: NodeId) -> vd_sim::stub::StubStats {
+    with_node(topo, node, |s| {
+        s.world_mut().resource::<vd_sim::stub::StubStats>().clone()
+    })
+}
+
+/// ★ WHETHER SHARD `node` HOLDS THE SUBJECT WITH ITS OWN STATE (PH33's reading; not a gate): `None` when the shard
+/// holds no dot for the subject, else whether that dot holds the thing's state (a player's records).
+#[must_use]
+pub fn shard_subject_has_state(
+    topo: &mut Topology,
+    node: NodeId,
+    subject: EntityId,
+) -> Option<bool> {
+    with_node(topo, node, |s| {
+        s.world_mut()
+            .resource::<vd_sim::stub::Dots>()
+            .0
+            .values()
+            .find(|d| d.entity == subject)
+            .map(|d| d.walker.is_some())
+    })
+}
+
 /// State, on the SOURCE shard, the pre-conversion a real source would have computed — the one thing a
 /// HAND-FED transfer cannot do for itself.
 ///

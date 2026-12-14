@@ -336,8 +336,14 @@ fn flush_source_ships_the_held_dots_pose() {
     let entity = rig.world.resource::<Dots>().0[&SESSION].entity;
 
     // (a) BEFORE any input: the dot is at origin with NO applied seq → drained_seq defaults 0.
+    // ★ CORRECTED by S1.9 part 2 (the step 1 plan's §3.31 gate 8, named before the run): the flush ships the walker's
+    // records after its step in the flush's tick, in place of no bytes.
     let dot0 = rig.world.resource::<Dots>().0[&SESSION];
     let sent0 = rig.tick(vec![flush_msg(entity)]);
+    let records0 = rig.world.resource::<Dots>().0[&SESSION]
+        .walker()
+        .records()
+        .blob(entity);
     assert_eq!(
         to_orch(&sent0),
         vec![InterShardFlow::TransferAck(TransferAck::SourceFlushed {
@@ -345,7 +351,7 @@ fn flush_source_ships_the_held_dots_pose() {
             step_id: FLUSH_SOURCE_STEP,
             pose: dot0.pose,
             drained_seq: 0,
-            state: vec![],
+            state: records0,
         })],
         "ships the held dot's pose; an unset watermark defaults to 0"
     );
@@ -369,7 +375,7 @@ fn flush_source_ships_the_held_dots_pose() {
             step_id: FLUSH_SOURCE_STEP,
             pose: dot2.pose,
             drained_seq: 1,
-            state: vec![],
+            state: dot2.walker().records().blob(entity),
         })],
         "ships the pose after the flush tick's step + the real drain watermark"
     );
@@ -439,6 +445,11 @@ fn a_flush_refused_as_stale_is_kept_and_ships_when_it_becomes_true() {
         .pos = LatticePos::from_metres(DVec3::new(260.0, 0.0, 0.0), vd_core::pose::Tier::Fine);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
     let sent = rig.tick(vec![]);
+    // ★ CORRECTED by S1.9 part 2 (§3.31 gate 8, named before the run): the walker's records after its step, not no bytes.
+    let records = rig.world.resource::<Dots>().0[&SESSION]
+        .walker()
+        .records()
+        .blob(entity);
     assert_eq!(
         to_orch(&sent),
         vec![InterShardFlow::TransferAck(TransferAck::SourceFlushed {
@@ -446,7 +457,7 @@ fn a_flush_refused_as_stale_is_kept_and_ships_when_it_becomes_true() {
             step_id: FLUSH_SOURCE_STEP,
             pose: dot.pose,
             drained_seq: 0,
-            state: vec![],
+            state: records,
         })],
         "the kept flush ships the tick the departure is true"
     );

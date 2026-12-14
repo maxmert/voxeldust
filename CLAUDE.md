@@ -180,7 +180,7 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     (POSE-CONTINUITY, M-A, PH-Q6, PH16's G-SEAM); THE CHECK: the crossing's machinery works, but the law does not cross
     with the body (the source shipped a walker one tick old, the gap was not stepped by the law, an arrival with no stick
     hung). ★ PH31's BUILD — S1.9 PART 1, THE GAP BY THE LAW (2026-12-14; the step 1 plan's §3.29–§3.30; NOT A RULING; no
-    new data, no wire arm; no commit asked): the source ships after its step; THE HOLD RULE (amends the design's §11 for a
+    new data, no wire arm; COMMITTED LOCALLY on PH32's word, `70d877c3`, not pushed): the source ships after its step; THE HOLD RULE (amends the design's §11 for a
     walker: over a hand-over the suit holds the speed and the pull, the legs the pace; a hull's push stays nought); the
     destination steps the gap tick by tick by its own law (`step_walkers`, `placement::live_arrivals`), bounded by the
     ledger's window; G-SEAM-GAP 1–4, G-SEAM-PICTURE (no jump at the promote, bit for bit) and the hand-over's
@@ -191,6 +191,44 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     planet the equator at 90° W); NOT seamless until part 2 (the records cross, an SL6 ask): a faller with the switch
     off (the destination's suit holds it: it hovers), a hull that holds itself; owed: HR5's coverage, the cluster
     gates, a hull's hand-over G-IDENTICAL.
+    ★ PH32 (2026-12-14, "Commit before you proceed … shard should not give the suit to a player … if player jumps from
+    the hull with suit on, but it was not switched on and player didn't press space, then player should just fall. 2. We
+    definitely need to fix this. 3. … fixing the law to make proper calculations, do it"): THE SUIT IS THE PLAYER'S OWN
+    ITEM, A SHARD NEVER GIVES ONE (the characters' ECS will hold the items; the login stays B145's interim); THE LAWFUL
+    FALL through a crossing; THE TWIST AND THE HOLD'S TURN CURED BY THE LAW. ★ PH32's BUILD — S1.9 PART 2 (2026-12-14;
+    the step 1 plan's §3.31–§3.32; NOT A RULING; COMMITTED LOCALLY with PH33, not pushed): THE RECORDS CROSS (`vd_core::occupant::Records`: the
+    body, the suit with its switch, the switch key's parity; the existing `state` bytes, the kind's TLV schema, 104 bytes
+    with a suit and 78 without, once a crossing, no wire arm; the destination refuses unreadable records, never a
+    default; the input slot and a re-home's orphan hold `Walker::placeholder`, no suit — CHANGED BY PH33: no stand-in; the parity crosses, CORRECTING
+    §3.27); THE TWIST CURED (the yaw takes `kinematics::twist_between`); THE HOLD FOLLOWS THE LEVEL (`kinematics::carry`
+    between the up here and one step ahead); AN ARRIVAL TAKES THE REALM'S UP (V11); G-HEADING, G-LOOK-ARRIVAL,
+    G-SEAM-LEVEL, G-SEAM-FALL (bit for bit), G-RECORDS and G-SEAM PASS, G-IDENTICAL with a fourth case; the 15 named
+    older tests CORRECTED; ★ THE ONE QUESTION OWED (SL6 and the wire ledger): the records as measured (104 / 78 bytes)
+    at each crossing (built) and at each re-home through one new generic arm (the pose and the flushed bytes of any kind;
+    today a re-homed player on a fresh target wears no suit), recorded as wire minor 50 for the shards only — no shard
+    link negotiates a minor (the ledger's note at minor 3), so the floor stays and `PROTO_MINOR` stays 49 until the
+    owner's word (CHANGED BY PH33: minor 50); registered: D-31's floor at PREPARE (HR2's letter: any refusal after the commit strands), `carry` for
+    opposite ups, an e2e G-SEAM across two fields, HR5's coverage, the cluster gates. ★ ANSWERED BY PH33.
+    ★ PH33 (2026-12-14, "The player should be transferred or restored … We can't build the player and give something to
+    it. So the player should be just an any other object that we're passing between realms, and those mechanisms should
+    not really care what that it, as there are too many variations"): A PLAYER IS TRANSFERRED OR RESTORED, NEVER BUILT; THE
+    TRANSFER DOES NOT CARE WHAT A THING IS (HR2's own text); read by the track as the YES to PH32's one question on that
+    condition (the re-home's new field; wire minor 50 cited to PH33, the floor 49). ★ PH33's BUILD (2026-12-14; the step 1
+    plan's §3.33–§3.34; NOT A RULING; COMMITTED LOCALLY with part 2, not pushed): ONE TABLE OF KINDS (`vd_sim::stub::kinds`: the receiver's one call
+    `kinds::land`; a player lands from its records, a hull from its exterior bytes; a kind with no row refused and counted,
+    `crossing_kind_refused`; the interim form of HR2's `TransferableKind`, D-31); NO SHARD BUILDS A THING (`Dot.walker` an
+    `Option`, `None` at the input slot until the bytes land; `Walker::placeholder` deleted; the law never steps a thing with
+    no state); THE RE-HOME RESTORES FROM THE BYTES (`ReHomeState::PoseAndState`; a pose alone onto a thing with no state
+    refused; every re-home lands as a crossing's promote does, bit for bit: within the ledger's window it steps its gap,
+    past it the thing resumes from its flushed place); G-KIND-FENCE (the eleven crossing modules name no kind and no
+    thing's own state), G-NO-BUILT-THING, G-REHOME-RESTORE a–g (f and g on two shard kinds), G-KIND-ROUTE and
+    G-IDENTICAL PASS (three tests FAILED at the first run, CORRECTED, §3.34); vd-sim 771, vd-core 418, vd-node 212, vd-wire
+    109 + 7, 16 scenario files pass; the crash matrix's real re-home read (the source flipped its ghost with the bytes, a
+    38-tick gap stepped); the login still makes a player (B145) until P7; registered: a hull's re-home (its realm key,
+    D-37), A KIND WITH NO ROW STRANDS (refused after the commit; the refusal belongs at PREPARE, D-31), a real re-home's
+    gap past the window when the death comes after the flush (60 ticks of confirmation + a 24-tick abort budget, not
+    measured in a process cluster), a refused re-home strands the thing (re-driven without end); minor 50 rests on the
+    track's reading of PH33 point 1 as the SL6 YES (committed on "Commit and proceed", not a ruling on the minor).
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

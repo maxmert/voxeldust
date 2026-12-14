@@ -351,7 +351,7 @@ pub fn step_with_contact(
 ///
 /// **Example.** A human's legs: a 3 m/s² start, a 1.4 m/s walk, a 6 m/s run. The login EVA suit: 50 m/s², a 15 m/s
 /// cruise, a 500 m/s boost.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Actuator {
     /// The hardest it pushes, m/s².
     pub push_mps2: f64,

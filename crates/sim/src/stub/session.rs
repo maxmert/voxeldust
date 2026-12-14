@@ -158,9 +158,11 @@ pub(crate) fn on_gateway_msg(
                 Dot {
                     last_stick: None,
                     walk_stick: None,
-                    // ★ THE LOGIN RECORDS (S1.6, B145): the body and the suit this shard gives a new occupant; it waits
-                    // for its final ground (PH22).
-                    walker: crate::stub::walker::Walker::born(ctx.config),
+                    // ★ THE LOGIN RECORDS (S1.6, B145's interim until the characters' records, B146): a new player starts
+                    // with the human body and the login suit; from here they are the player's and cross with it (PH32
+                    // item 1). It waits for its final ground (PH22). The table of kinds makes them (PH33): the one place
+                    // that makes a player, until P7's saved record restores one.
+                    walker: super::kinds::born_at_login(ctx.config),
                     entity,
                     account,
                     session_fence: fence,
@@ -338,7 +340,7 @@ pub(crate) fn on_gateway_msg(
         // A SESSION's WORLD ACTION (the voxel foundation, slice 4 plant; R-5): the arm is on the wire
         // so its index is fixed, and the placement path that consumes it is slice 10's. Until then it
         // is COUNTED, never silently dropped, and the client hears nothing: a refusal it could act on
-        // needs the placement rule to name a reason, and inventing one here would be a placeholder.
+        // needs the placement rule to name a reason, and inventing one here would be a stand-in.
         GatewayToShard::SessionAction { .. } => {
             stats.session_actions_unrouted += 1;
         }
@@ -405,8 +407,10 @@ fn adopt_input_slot(
     let dot = dots.0.entry(session).or_insert_with(|| Dot {
         last_stick: None,
         walk_stick: None,
-        // The records cross with the occupant at S1.9; until then the destination gives its own login records.
-        walker: crate::stub::walker::Walker::login(config),
+        // ★ NO THING BEFORE ITS BYTES (PH32 item 1, PH33; the step 1 plan's §3.33 item 2): the slot holds no state until
+        // the crossing lands the thing from its own bytes; the promote waits for the crossing, and the law steps no thing
+        // with no state.
+        walker: None,
         entity: subject_entity, // 1c.8 ADOPT: the transferred subject id, not a fresh mint
         account,
         session_fence: fence,

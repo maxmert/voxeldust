@@ -2732,6 +2732,629 @@ until then.
 2. **Count the twist in the tolerance** (the formula above). Not recommended: the allowance depends on the place and has
    no bound near −Y.
 
+### 3.31 S1.9 part 2: the records cross; the facing and the hold follow the level (2026-12-14; PH32; written before the build and before any run)
+
+**The owner's word (PH32).** "Commit before you proceed. 1. … shard should not give the suit to a player … if player
+jumps from the hull with suit on, but it was not switched on and player didn't press space, then player should just
+fall. 2. We definitely need to fix this. 3. … if it's a problem and we are don't building the sim, but fixing the law to
+make proper calculations, do it." The commit is `70d877c3` (local). Each choice below is the track's decision under PH30.
+
+**What this part cures.**
+1. **The suit is the player's own item.** A shard never gives one. Three places gave a login suit (PH32's check): the
+   crossing's input slot, the re-home's orphan and the login. A walker that crosses in a fall with its switch off
+   hovers at the destination (§3.30, the fall's cause).
+2. **The twist.** Near the realm's −Y point of each planet a walk with a still look turns by itself (§3.30: 16.3°/s at
+   10 m).
+3. **The hold's turn.** Over a hand-over the suit's hold flies straight, while the stick's target follows the level
+   (§3.30: the cruise's step over the gap, 7.14 µm/s at 15 m/s and ten ticks).
+4. **The pitch at an arrival (PH32).** The destination takes the walker's up from the crossed facing, which is the
+   head's up for a pitched look. The first step levels the look: the forward turns 0.535 rad for a look pitched 0.4 rad
+   (measured on `70d877c3`).
+
+**The design.** No new wire arm. No tolerance of an older gate changes.
+1. **The facing is carried by the smallest turn of the up (cure 2).**
+   - A new pure function, `vd_core::kinematics::twist_between(from, to)`: the turn about the new up that the frame of
+     `frame_from_up` adds when the up moves from `from` to `to`. It is `2·atan2(q.y, q.w)` with
+     `q = frame_from_up(to)⁻¹ · frame_from_up(from)`, and it has no branch.
+   - The identity: `frame_from_up(to) · Ry(twist_between(from, to)) = carry(from, to) · frame_from_up(from)`, where
+     `carry` is the smallest turn from `from` to `to` (item 3). The reason: `q` is a turn about `+Y` (the twist) after a
+     turn about a level axis (the swing), and the twist's half angle is `atan2(q.y, q.w)`.
+   - At the end of each walker step, where the up moves, the look's yaw takes the twist: `yaw += twist_between(old up,
+     new up)`. Then the step rebuilds the facing from the new up, the yaw and the pitch, as today. So the new facing is
+     the old facing turned by the smallest turn of the up, and a still look walks a great circle at every place.
+   - For an up that does not move, the twist is nought, exactly (the frame's `y` part is nought, so `q.y` is a product
+     minus the same product).
+   - `Dot::face` does not change, and the facing keeps its two stores (the look's angles and the quaternion). This
+     CORRECTS §3.30's option 1, which named a carried frame on the dot and a change to `Dot::face`: the yaw takes the
+     twist, so no new store is needed.
+   - The window's camera does not change: it keeps the frame of its scene swap (§3.30).
+   - Example: a player walks at 1.4 m/s with a still look, 10 m from the home planet's point on the equator at 90° W.
+     Before the cure the walk turns 16.3°/s; after the cure the player walks straight on.
+2. **An arrival takes the realm's up (V11: "UP is the server's"; cure 4).**
+   - `Walker::arrive` sets a new flag, `takes_up`. The walker's first step on this shard reads the up from the realm's
+     effective pull at the walker's place and at the step's first instant (the same function that sets the up at the
+     end of a step). Then it derives the look's yaw and pitch from the crossed facing in that frame, the pitch clamped
+     as `Dot::face` clamps it. The step's end rebuilds the facing, as at every step.
+   - The step's first instant is the source's last instant, and the place is the record's place. So the destination's
+     up is the source's up, bit for bit.
+   - In a realm with no pull, the arrival keeps the up of its facing (as today).
+   - A login does not take the up: its first step carries the spawn's radial up to the realm's up by the twist (the
+     facing turns by the centrifugal's tilt only, 1.9 × 10⁻⁴ rad at 45° on the home planet).
+   - REGISTERED: at the promote's tick the inbound runs before the walker's step, so a look that comes with the promote
+     turns about the crossed facing's own up. The first step then derives the angles again. For a pitched look, that
+     one look's turn is not exactly about the level's up.
+   - Example: a player crosses from a hull's realm into the home planet's realm and looks 0.4 rad down at the ground.
+     Before the cure the first step levels the look and turns the forward by 0.535 rad. After the cure the look keeps
+     its 0.4 rad.
+3. **The hold follows the level (cure 3).**
+   - Over a hand-over the suit's software keeps the walker's velocity at its angle to the realm's level. The hold's
+     target is the velocity at the step's start, turned by the smallest turn between two ups: the up at the walker's
+     place and the up at the place that the velocity reaches in the step. Both ups come from the realm's effective pull
+     at the step's last instant, the same function that sets the up at the end of a step. In a realm with no pull the
+     target is the velocity (as in part 1).
+   - A new pure function, `vd_core::kinematics::carry(from, to)`: the smallest turn from `from` to `to`, the quaternion
+     `(from × to, 1 + from·to)` normalized; no branch. It is exact for small turns. (glam's `from_rotation_arc` gives the
+     identity under 3 × 10⁻⁸ rad, and on the home planet a 15 m/s cruise turns the up 4.7 × 10⁻⁸ rad in one step, a
+     5 m/s cruise 1.6 × 10⁻⁸ rad.)
+   - `Suit::hold` takes the hold's target as an argument: `hold(target, vel, other, dt)` is the law's suit push toward
+     `target`.
+   - The hold keeps no state: it reads the velocity at each step, as part 1's hold does.
+   - WHY THE PLACE AHEAD, AND NOT A HELD VELOCITY. The stick's own flight reads its target from the facing at the step's
+     start, so its velocity at a step's end is one step's turn behind the level. A hold that kept the velocity and turned
+     it after each step would stay one step's turn behind the stick: `v²/r × dt`, 0.71 µm/s at 15 m/s, for the whole
+     gap. The turn over the step ahead is the turn that the stick's facing made over the step before, to the second
+     order. So the hold and the stick turn alike.
+   - This is not a sim. The hold moves nothing by a model. It reads the realm's own field at two places, as the step's
+     end reads it, and it turns its target with the level, as the stick's target turns with the facing.
+   - The legs' hold on the floor does not change: the floor's contact keeps a walk on the level.
+   - REGISTERED: two opposite ups give no turn (`carry` is not a number). That needs a step across the height where the
+     pull and the centrifugal balance (88 000 km from the home planet's centre).
+   - Example: a player cruises at 15 m/s, 10 m over the home planet's plain, and crosses. Over a gap of ten ticks the
+     hold of part 1 flew straight, and the speed's step was 7.14 µm/s. After the cure the hold turns with the level as
+     the stick does.
+4. **The records cross with the occupant (cure 1; B144, B145).**
+   - THE RECORDS: a new type, `vd_core::occupant::Records`: the body (`BodyRecord`), the suit (`Option<Suit>`, with its
+     switch) and the switch key's parity last read (`Option<bool>`).
+   - The parity crosses, so that a press of `X` during a crossing is applied once (P2's INPUT-CONSERVATION). The window
+     keeps its parity across a scene swap (`CameraState::suit_switch`), and the gateway gives the destination the inputs
+     after the source's last one. This CORRECTS §3.27's arrival rule ("the switch bit read there is forgotten"): an
+     arrival keeps the parity that it brings, and a re-home onto the same shard keeps its own.
+   - THE BLOB: the kind's TLV form (`vd_core::tlv`), with the schema and the cap of the entity's kind (`EntityKind::def`:
+     the player's `SchemaId(1)` and 4 096 bytes). Three required tags: 1 the body, 2 the suit, 3 the parity. The types
+     `Actuator`, `BodyRecord` and `Suit` take serde's derives.
+   - THE SOURCE ships the blob in its flush (`SourceFlushed.state`: empty for an occupant until now; D-31's insertion
+     point). The orchestrator copies it into the crossing, as it copies a hull's exterior.
+   - THE DESTINATION reads the blob at the crossing's envelope, after the pose is placed and before it finds or buffers
+     the walker. It REFUSES a crossing whose records it cannot read: the walker is not adopted, the crossing is not
+     buffered and not acked, the refusal is counted (`crossing_records_refused`) and logged as an error. This is the
+     rule for a pose that the shard cannot place and for an exterior that it cannot read. The reasons:
+     - the entity's id names no kind;
+     - the blob is longer than its kind's cap;
+     - the blob does not parse under its kind's schema, or a record is missing;
+     - the blob requires a tag that this shard does not know (the reader's version floor, `TlvReader::floor_ok`);
+     - a figure is not a finite number of at least nought.
+   - HR2: never a default. The price: such a refusal after the commit strands the player, as the two older refusals do.
+     D-31's version floor at PREPARE makes it the hard abort that HR2 rules (the player stays alive on the source).
+     REGISTERED with D-31.
+   - A buffered crossing carries the records that were read (`PendingCrossing`). The walker takes them with its pose at
+     the crossing's first apply.
+   - THE PLACEHOLDER: before the crossing lands, the destination's input slot holds the human body with no suit
+     (`Walker::placeholder`). The promote waits for the crossing's apply (pose before promote), so the placeholder never
+     moves.
+   - THE RE-HOME'S ORPHAN (the re-home of a killed owner): its command carries a pose only (`ReHomeState::PoseOnly`). It
+     now takes the placeholder, so it wears no suit (PH32 item 1: a shard never gives a suit). Its records need a new
+     wire arm (SL6): this is the one question to the owner. Also registered there: the orphan does not arrive (it steps
+     no gap, holds no speed and takes its up from its facing).
+   - THE LOGIN stays B145's interim (`Walker::login`, `StubConfig::login_suit`) until the characters' ECS (B146).
+   - THE SIZE (the SL6 row; the forecast, written before the run): the header 9 bytes; the body 6 + 48; the suit 6 + 27
+     (its switch set), 6 + 26 (not set yet) or 6 + 1 (no suit); the parity 6 + 2 (read) or 6 + 1 (none yet). A login
+     walker after its first input, its switch set: 104 bytes. A walker with no suit: 78 bytes. Each is under the kind's
+     cap of 4 096 bytes.
+   - Example: a player stands on a hull's deck in the home planet's air with the suit on and its switch off. The player
+     walks off the edge and presses nothing. The hull's shard ships the player's records with the pose. The planet's
+     shard reads the suit with its switch off, and the player falls on.
+5. **The wording (PH32 item 1).** The docs of `vd_core::occupant`, `Suit`, `Walker::login` and `Dot::adopt_pose` (it
+   said: "`up` is the pose's own up") state what the code does.
+
+**The gates (the tolerances written here, before any run; each new gate runs red before its cure).**
+1. **G-HEADING (new; cure 2).** The home planet's floor (the field, the turn and the level) and the plain. The stands:
+   `d` = 10 m, 100 m and 1 km from the realm's −Y point, on the equator of the turn's axis: the direction
+   `(sin θ, −cos θ, 0)` with `θ = d / R`, on the floor (`floor_at`). The facing toward −Z: the yaw derived in the up's
+   frame, the pitch nought.
+   - The walks: the full stick forward with the switch off, 500 steps (10 s, 14 m), at each stand.
+   - The look turned: at 100 m, the yaw 0.7 rad more and the pitch 0.3 rad, the same walk.
+   - The cruise: at 100 m and 10 m over the floor with the switch on, the yaw 0.7 rad more and the pitch 0.3 rad, the
+     full stick forward, 100 steps (2 s).
+   - The plane: through the realm's centre, the place after the first step and the velocity after the first step.
+   - THE TOLERANCES: every place within 1 mm of the plane (the place grid alone moves a place at most √3/2 µm a step,
+     0.43 mm in 500 steps); the look's pitch against the level, `asin(gaze · up)`, within 10⁻⁹ rad of its first value
+     at every step.
+   - THE FORECAST: before the cure (§3.30's model, a curvature of about `2/d`) the 1 km walk leaves the plane by about
+     0.19 m and the 100 m walk by about 2 m; the 10 m walk and the 100 m cruise leave it by metres. After the cure: within
+     the tolerance. The pitch holds before and after (the step rebuilds the facing on the level): it is the cure's
+     control.
+2. **G-LOOK-ARRIVAL (new; cure 4).** A walker hovers 10 m over the plain at the gate's place (`+X`), its switch on and
+   still. It adopts the facing `orient_in_frame(level_up, 2.5, 0.4)` by `Dot::adopt_pose` (`level_up` is the realm's up
+   at the step's first instant) and takes one hold step.
+   - THE TOLERANCES: the forward turns by at most 10⁻⁹ rad; the pitch against the level is 0.4 rad within 10⁻⁹ rad.
+   - THE FORECAST: before cure 4 the forward turns 0.535 rad and the pitch reads nought (cure 2 alone does not change
+     that: the twist carries the head's up onto the level). After cure 4: within the tolerance.
+3. **G-SEAM as written (§3.29).** THE FORECAST: it passes after cure 2 (the cruise as along the meridian, §3.30: 1.44,
+   2.86 and 7.14 µm/s against 1.460, 2.919 and 7.294 µm/s), and with a wide margin after cure 3.
+4. **G-SEAM-LEVEL (new; cure 3).** G-SEAM's flow and cases at k = 2, 4 and 10, against G-SEAM's tolerance WITHOUT the
+   level's turn (`seam_tolerance(k, seam, false)`) in every case: the source over the gap, and the destination at its
+   promote and for twenty steps after it. The control: a still stick at the promote fails the walk and the cruise.
+   THE FORECAST: red after cure 2 and before cure 3, in the cruise (the source 1.44, 2.86 and 7.14 µm/s against 0.042,
+   0.082 and 0.202 µm/s); after cure 3 it passes (the steps are the drive's grid only).
+5. **G-SEAM-FALL (new; cure 1; it replaces the reading `reading_a_walker_falls_through_a_crossing_with_its_switch_off`).**
+   A walk on the floor with the switch off; `Space` at N − 5 only (the jump); then a still stick. The source ships its
+   records, and the destination's crossing carries the shipped bytes. k = 2, 4 and 10. A variant holds `Space` from the
+   jump on.
+   - THE TOLERANCES: G-SEAM's tolerance without the level's turn, for the source and the destination (the speed and the
+     place); at every row of the source and the destination the switch reads off and the suit does not fire.
+   - THE FORECAST: bit for bit. Before cure 1 the destination hovers (the step 0.406 m/s at k = 4, §3.30) and its switch
+     turns on.
+6. **G-RECORDS (new; cure 1).**
+   - Through the real flow (the source's flush, the shipped bytes, the destination's crossing), three walkers: the switch
+     off (born on the floor, its first input read), the switch on (`X` pressed) and no suit. Each arrives with the
+     source's body, suit, switch and parity, and with the other state that `Walker::arrive` sets.
+   - THE SIZE: the shipped blobs are 104, 104 and 78 bytes exactly (the forecast above), each within the kind's cap.
+   - THE REFUSALS, each on a destination whose input slot holds the placeholder: an empty blob; the ship's schema; a blob
+     without the suit's tag; a NaN in the legs' push; a negative reach; a blob that requires a tag 4 (the version floor);
+     a blob one byte over the kind's cap (an unknown optional tag fills it); good records under an id of no kind
+     (tag 99). THE TOLERANCE: each refusal counts one, acks nothing, applies nothing (`crossings_applied` stays), and
+     leaves the placeholder. The controls: a crossing with the same transfer and good records then applies; an unknown
+     optional tag under the cap is read and skipped (the forward skip of `vd_core::tlv`).
+   - vd-core's unit tests: the codec's round trip and every refusal; `twist_between` (the identity within 10⁻⁹ rad for
+     ups at least 10⁻⁶ rad from −Y and turns over 3 × 10⁻⁸ rad, and nought for an up that does not move); `carry` (it
+     takes `from` to `to` within 10⁻¹⁵ and keeps a vector's length within 10⁻¹⁵ relative).
+7. **G-IDENTICAL (HR4).** The hand-over's G-IDENTICAL (§3.30) takes G-SEAM-FALL's case at k = 4 as its fourth case:
+   byte for byte, a star system's shard against planets' shards.
+8. **The re-runs (their tolerances unchanged).** G-SEAM-GAP 1–4, G-SEAM-PICTURE, the walker's gates (G-LEGS, G-SUIT,
+   decision 1's cases, G-SLOPE, G-REST-SLOPE, G-JUMP, G-SLIDE, G-SWITCH, G-FINAL, the walker's G-IDENTICAL), the
+   crossing, movement, containment and hand-off tests, the fence (`crate_isolation`), vd-core's library and vd-sim's
+   library; the e2e binaries `crossing_e2e`, `crossing_nesting_e2e`, `crossing_same_node_e2e`, `hull_crossing_e2e`,
+   `p2_transfer_gates` and `arrival_race_e2e`. THE FORECAST: they pass.
+   - NAMED BEFORE THE RUN, to be CORRECTED (their text states what this part cures or moves):
+     - the flush's `state: vec![]` for an occupant: G-SEAM-GAP 3, `hand_over_on` and the three flush tests in
+       `tests/crossing.rs` (the records' blob);
+     - the helper `crossing_msg` (it carries the login records' blob, as a source ships them; a new helper carries any
+       bytes);
+     - `Suit::hold`'s unit test (the target is an argument);
+     - every full `Walker` literal in the tests (the new field `takes_up`);
+     - a test that expects an arrival to forget the parity, or a slot's or an orphan's walker to wear the login suit.
+
+**What stays registered.** The hull's push over the gap (a hovering hull drops `g` × the gap: 0.78 m/s in four ticks);
+the re-home's records (the wire arm, the one question) and the orphan's arrival; D-31's version floor at PREPARE and the
+strand of a refused crossing after the commit; an e2e G-SEAM across two fields (the up's step at an edge, PH16); a
+hull's hand-over G-IDENTICAL; `carry` for opposite ups; the first look at the promote; HR5's coverage; the cluster gates.
+
+### 3.32 S1.9 part 2's run (2026-12-14; the tolerances of §3.31, unchanged)
+
+**The order.** The track wrote §3.31's gates first and ran them red. Then it built the cures one at a time: cure 2, cure
+4, cure 3 and cure 1. Before cure 1's code, it ran cure 1's gates red again. No tolerance changed.
+
+**The red run (the gates only, on `70d877c3`).**
+- G-LOOK-ARRIVAL FAILED, as forecast: the forward turned 0.5351 rad (the forecast 0.535), and the pitch against the
+  level read nought.
+- G-HEADING FAILED, as forecast. Off the plane: 9.590 m at 10 m from the realm's −Y point; 1.858 m at 100 m (the
+  forecast about 2 m); 0.1869 m at 1 km (the forecast about 0.19 m); 1.424 m with the look turned; 5.092 m for the
+  cruise.
+  - ★ CORRECTED FORECAST: §3.31 said that the pitch holds before the cure. At 10 m it did not: the pitch read
+    1.158 × 10⁻⁹ rad against 10⁻⁹ rad. The cause: the walk circled to about 1 m from −Y, where the frame of
+    `frame_from_up` loses precision (about 2.2 × 10⁻¹⁶ / θ rad, θ the angle from −Y). At 100 m and 1 km the pitch held
+    (3.5 × 10⁻¹² and 3.6 × 10⁻¹⁴ rad).
+- G-SEAM-LEVEL FAILED in the cruise, as forecast: the source 1.994, 4.017 and 10.06 µm/s at k = 2, 4 and 10, against
+  0.042, 0.082 and 0.202 µm/s. The walk and the hover were within the tolerance. The controls failed as they must:
+  0.06 m/s (the walk) and 0.9802 m/s (the cruise).
+
+**Cure 2: the twist** (`kinematics::twist_between`; at each step's end the yaw takes the twist).
+- G-HEADING PASSES. Off the plane, against 1 mm: 2.206 × 10⁻¹¹ m (10 m), 2.364 × 10⁻¹⁰ m (100 m), 2.364 × 10⁻⁹ m
+  (1 km), 9.670 × 10⁻⁶ m (the look turned) and 1.931 × 10⁻⁵ m (the cruise). The pitch: at most 1.147 × 10⁻¹⁰ rad
+  against 10⁻⁹ rad. Each walk travelled 13.687 m, and the cruise 27.562 m.
+- G-SEAM PASSES as §3.29 wrote it (the forecast): the cruise's source 1.420, 2.860 and 7.140 µm/s against 1.460, 2.919
+  and 7.294 µm/s.
+- G-SEAM-LEVEL stays red in the cruise, as forecast: 1.420, 2.860 and 7.140 µm/s.
+- G-LOOK-ARRIVAL stays red, as forecast. The forward turned 0.400 rad, not the forecast's 0.535 rad: cure 2 removes the
+  twist's part of the turn, and the pitch's part stays until cure 4.
+
+**Cure 4: an arrival takes the realm's up** (`Walker::takes_up`).
+- G-LOOK-ARRIVAL PASSES: the forward turned 1.1 × 10⁻¹⁶ rad against 10⁻⁹ rad, and the pitch against the level read
+  0.400000000000 rad.
+- G-SEAM-GAP 1–4 and G-SEAM-PICTURE pass.
+
+**Cure 3: the hold follows the level** (`kinematics::carry`; `Suit::hold` takes its target).
+- G-SEAM-LEVEL PASSES: the cruise's source 0.02828, 0.04472 and 0.08485 µm/s against 0.042, 0.082 and 0.202 µm/s.
+  These are steps of the velocity's grid only (2√2, √20 and 6√2 nm/s). The destination reads nought in every case, at
+  its promote and for twenty steps after it. The controls fail as they must (0.06 and 0.9802 m/s).
+- G-SEAM PASSES with a wide margin (the same readings against 1.460, 2.919 and 7.294 µm/s).
+
+**Cure 1's red run (its gates before its code).**
+- G-SEAM-FALL FAILED, as forecast. The destination's step: 2.780, 3.132 and 3.312 m/s at k = 2, 4 and 10 (0.862, 0.680
+  and 1.226 m/s at the promote). With `Space` held: 17.49, 17.88 and 17.78 m/s. In 21 of the destination's 24, 26 and
+  32 rows the switch was on.
+  - Note: §3.30 measured 0.406 m/s at the promote at k = 4. This script walks before the jump, so its step at the
+    promote reads 0.680 m/s. The law is the same.
+- G-RECORDS FAILED, as forecast: the source shipped no bytes; the destination's walker held an unset switch and no
+  parity; the input slot and the orphan wore the login suit; every refusal applied and acked (the id of no kind was
+  buffered).
+- G-IDENTICAL with G-SEAM-FALL's case passed (the same bits on both shard kinds).
+
+**Cure 1: the records cross** (`vd_core::occupant::Records`).
+- G-SEAM-FALL PASSES bit for bit: the destination 0 m/s and 0 m from the walker that never crossed, at k = 2, 4 and 10,
+  with `Space` at the jump only and with `Space` held. The source reads nought too. No row (of 24, 26 and 32) has the
+  switch on or the suit firing.
+- G-RECORDS PASSES.
+  - The flow: the shipped blobs are 104, 104 and 78 bytes, exactly as forecast. Each walker arrives with its source's
+    records and with the state that an arrival sets.
+  - The input slot and the orphan wear the human body and no suit.
+  - The refusals: each of the eight counts one, acks nothing, applies nothing, buffers nothing and leaves the
+    placeholder. The controls apply: good records under the same transfer, and an unknown optional tag under the cap.
+- G-IDENTICAL PASSES with its fourth case.
+- HR4: the eight refusals ran on a planet's shard only. The read is in the one common receiver (`crossing_receive`), the
+  same code on every shard kind. G-IDENTICAL's fourth case carries the records on both shard kinds and reads the same
+  bits.
+
+**The corrections (named in §3.31 gate 8, before the run).** After cure 1 the vd-sim library failed 15 tests, all of the
+named kinds:
+- 11 tests sent `crossing_msg` with no records, so the destination refused the crossing (5 in `tests/crossing.rs`, 6 in
+  `tests/handoff.rs`). The helper now carries the records of a walker that logged in on the rig's config. These are the
+  records that the destination gave before the cure, so each arrival holds what it held before.
+- 3 tests expected an occupant's flush with no bytes (`flush_source_ships_the_held_dots_pose`,
+  `a_flush_refused_as_stale_is_kept_and_ships_when_it_becomes_true` and G-SEAM-GAP 3). They now expect the walker's
+  records after its step. `hand_over_on` takes the records only.
+- G-SWITCH 8 expected an arrival to forget the switch bit. Now an arrival keeps it, and a press made while the crossing
+  flies turns the switch over once.
+- ★ CORRECTED DURING THE BUILD (the test's construction, before the gate ran green): vd-core's twist test had two bad
+  cases.
+  1. The side X with the up X gives no turn. The side moved to (0, 1, 0.3).
+  2. The up (2 × 10⁻⁸, 1, 10⁻⁸) lies inside glam's floor near +Y (3 × 10⁻⁸ rad, where `from_rotation_arc` gives the
+     identity), outside the identity's domain. The case moved to (10⁻⁷, 1, 0). A new case tests the floor apart, with
+     the floor's own bound of 3 × 10⁻⁸ rad. The identity's tolerance (10⁻⁹ rad) did not change.
+
+**The re-runs (gate 8; their tolerances unchanged).**
+- The vd-sim library: 762 pass, 7 ignored, none fails.
+- vd-core's library: 418 pass. vd-node's library (a check outside the list, because the node carries the bytes): 211
+  pass.
+- The fence (`crate_isolation`): 7 of 7. The fenced modules name `Records` only, never a law's name.
+- The e2e binaries all pass: `arrival_race_e2e` 6, `crossing_e2e` 7, `crossing_nesting_e2e` 2, `crossing_same_node_e2e`
+  3, `hull_crossing_e2e` 1 and `p2_transfer_gates` 8.
+- `cargo fmt --check` and `clippy -D warnings --all-targets` on vd-core, vd-sim, vd-node and vd-wire: clean.
+- Checks outside gate 8's list, because the bytes pass through these crates:
+  - vd-wire: the library 109 pass, `intershard_closed` 7 pass.
+  - vd-core's `physics_step1_gates`: 3 pass, 3 ignored (the long readings). vd-node's `spike0a_virtual`: 5 pass.
+  - More e2e binaries: `p1_gates` 6, `p3_crash_matrix` 6, `p3_orch_kill` 5, `p3_transient` 13, `realm_lifecycle_e2e`
+    12, `three_shard_round_trip_durable_e2e` 1 and `three_shard_round_trip_e2e` 1. All pass.
+  - `frame_conversion_e2e`: 16 pass and 2 fail. The two failures read the same messages and numbers as before part 1
+    and after it (D-PHYS-1 item (o)): the chain's set holds `Planet(8)` too, and "0.99 of ticks lossy vs 0.99 clean".
+    The slow chord-error test was skipped, as before (it reads no walker code).
+  - `cargo check --all-targets` on vd-tests, vd-harness and vd-connection-plane: clean. vd-bins: its library, binaries
+    and tests are clean. Its example `forest_bench` does not compile (`Species::DwarfPine` and `Species::Willow` are not
+    matched). That example is the terrain track's code, and it failed the same way before this change.
+- NOT RUN: `process_parity` (the real-process tier), `terrain_moving_eye` (it needs the solved world), HR5's coverage of
+  part 2's lines and the cluster gates (B74).
+
+**The SL6 row (measured).**
+- What: the occupant's records (its body, its suit with the switch, the switch key's parity).
+- From: the shard of the realm that the occupant leaves. To: the shard of the realm that it enters, through the
+  orchestrator.
+- The carrier: the existing per-entity bytes (`SourceFlushed.state`, then `StubCrossing.state`). No new wire arm and no
+  new field.
+- ★ The bytes change their meaning: before part 2 an occupant's `state` was empty, and a shard built before part 2
+  ships it empty still. The track checked the wire's versions:
+  - No shard link negotiates a wire minor. Only the gateway's client link does (`ProtoVersion::negotiate`). The ledger
+    states it at minor 3: the whole cluster runs one build, and a mesh change is "version-visible for the
+    release-conformance ledger", with the floor unmoved (so minors 3, 4, 42 and 43).
+  - So a move of `PROTO_MINOR_FLOOR` would refuse old clients only, and it would stop no old shard. The floor stays.
+  - The ledger records this mesh change as minor 50. The ledger's rule (the owner's ruling of 2026-08-15, checked by a
+    test) needs the owner's word for each new minor. So the track did NOT take minor 50 (`PROTO_MINOR` stays 49). The
+    one question to the owner asks for it.
+- ★ HR2's letter is not met yet: the destination reads the records after the directory's commit, so ANY refusal
+  strands the player (the source has let go). In a cluster that runs one build, a refusal comes only from bad bytes (a
+  defect). The cure is D-31's version floor at PREPARE, before the commit (registered).
+- The size: 104 bytes for a walker with a suit (its switch set, the parity read); 78 bytes with no suit. One message for
+  each crossing, never one for each tick.
+- Why the destination cannot compute it: the records are what the occupant IS (B144), and only the source holds them.
+- Without it: the destination gives a suit (refused by PH32), or it holds a falling walker still.
+
+**The re-home's cost (read in the code; no gate).** A re-home rebuilds a player when its shard died after the directory's
+commit (D-37). The re-home's command carries a pose only (`ReHomeState::PoseOnly`).
+- Where the target holds nothing of the player, the target mints the human body with no suit (before part 2: the login
+  suit). So a player who hovered with the switch on falls after such a re-home, and in a star system that player cannot
+  push.
+- Where the re-home lands back on the source shard, the held dot keeps its own records.
+- Today the rebuilt player has no client until D-36 and D-37's session path is built, so it reads no stick in any case.
+- The cure: the orchestrator already holds the records that the source flushed (`LiveSaga.flushed_state`, beside the
+  flushed pose that the re-home reads). One new `ReHomeState` arm, generic for every kind of thing, can carry the pose
+  and the flushed bytes verbatim (a hull's exterior, a player's records): for a player the same 104 or 78 bytes, once a
+  re-home. The type's own doc foresees an additive arm for P7.
+
+**The one question to the owner (SL6 and the wire ledger).** May the records cross as measured (104 bytes, 78 with no
+suit): once at each crossing (built), and once at each re-home through the new generic arm (to build), recorded as wire
+minor 50 for the shards only (no client is refused)? The track recommends yes. The owner can take the crossing alone;
+then a player that a re-home rebuilds on a new shard wears no suit.
+
+**What stays registered.** The one question; the orphan does not arrive; D-31's version floor at PREPARE (any refusal
+after the directory's commit strands the player); the hull's push over the gap; an e2e G-SEAM across two fields; a hull's
+hand-over G-IDENTICAL; `carry` for opposite ups; the first look at the promote; HR5's coverage; the cluster gates.
+
+Example: a player stands on a hull's deck in the home planet's air with the suit on and its switch off. The player walks
+off the edge and presses nothing. The planet's shard reads the player's own suit with its switch off. The player falls
+on, bit for bit as a player who never crossed.
+
+### 3.33 PH33: a thing crosses as its own bytes; the crossing code names no kind (2026-12-14; written before the build and before any run)
+
+**The owner's word (PH33).** "1. The player should be transferred or restored … We can't build the player and give
+something to it. So the player should be just an any other object that we're passing between realms, and those
+mechanisms should not really care what that it, as there are too many variations. 3. Is it generic enough to support
+anything, not just a player". The track reads item 1 as the yes to §3.32's one question, on the condition of item 2 (the
+rulings file, PH33). Each choice below is the track's decision under PH30.
+
+**What is not generic today (read in the code; told to the owner).**
+1. The saga's subject: the source sends a hull by its realm key (`DirectoryKey::Ship`) and an occupant by its entity key.
+   The flush and the demote take two paths. This is the transfer's core (D-31, D-37). This step does not change it.
+2. The two ends. The receiver asks whether a thing is a hull (`is_ship`). Then it reads a hull's spin and exterior, or a
+   player's records (part 2 put the player's read into this common receiver). The source writes the player's records by
+   name. A shard builds a stand-in player in two places: the destination's input slot before the crossing lands, and a
+   re-home's orphan on a fresh target (it wears no suit).
+3. The gap: a walker's suit holds it over the gap; a hull gets no push (D-PHYS-1 (b)).
+
+**The design.**
+1. **One table of kinds** (`vd_sim::stub::kinds`, outside the fenced modules). It is the stub's one per-kind surface for
+   a thing that crosses, the interim form of HR2's `TransferableKind` (D-31). Each row states, for its kind:
+   - the spin that rides with the pose (read from the bytes before the receiver places the pose; nought for a kind that
+     states none);
+   - where the thing lands and how it lands from its bytes: a hull as its new parent's child (`exterior::adopt_exterior`);
+     a player as an occupant, its records read whole by its kind's schema;
+   - the bytes out at the source's flush, with the start of the thing's own hold over the hand-over (a player: its
+     records, and its suit's hold);
+   - the login's first spawn (a player: B145's login records; the one registered place that makes a player until P7).
+   A kind with no row is refused at the receiver and counted (`crossing_kind_refused`); its bytes are never read as a
+   default. Today the table has two rows, the player and the hull. A new kind is one new row, and the crossing code does
+   not change.
+   The mismatch with the binding trait (registered against D-31): the trait takes a `World` and an `Entity`; the stub
+   holds `Dots` and the moving children's book. The rows take the stub's stores.
+2. **No thing before its bytes.** An occupant's own state (`Dot.walker`) is `None` from the destination's input slot until
+   the crossing's bytes land. An input that comes before the bytes states the stick and the look only. The law never
+   steps an occupant with no state (counted, `occupants_without_state`). A flush of an occupant with no state ships
+   nothing (counted, `flush_without_state`).
+3. **A re-home restores the thing from its bytes.** The orchestrator's saga keeps the flushed bytes beside the flushed
+   pose, on disk (`SagaSnapshot.flushed_state`). A new arm, `ReHomeState::PoseAndState { pose, state }`, carries both
+   verbatim for any kind; the orchestrator ships it when the saga holds bytes, else `PoseOnly`. The target:
+   - holds nothing of the thing: the thing lands from the bytes, at the pose the re-home placed;
+   - holds the thing's retained ghost: the ghost takes the bytes' state (the saga's record, as the pose is);
+   - receives `PoseOnly` (a saga written by an older build): a held thing that holds its state keeps it; otherwise the
+     target refuses, counts it (`re_home_without_state`) and builds nothing;
+   - cannot read the bytes: it refuses and counts it (`re_home_state_refused`).
+   The standing re-home (an owner shard died with no transfer in flight) has no pose and no bytes. It parks today, and
+   it waits for P7's saved record (D-37 slice 4).
+4. **The fence** (`tests/tests/crate_isolation.rs`, beside the law's fence). The crossing modules may not name `Records`,
+   `Walker`, `ExteriorState`, `is_ship`, `placeholder`, `shipped_spin`, an `EntityKind` variant, or an occupant's own
+   state field (`.walker`). The modules: the law fence's list without `exterior.rs` (the hull's row), with `session.rs`
+   (the input slot and the login). A control proves that the scanner catches each planted name and passes each lawful
+   line.
+
+**The SL6 row (PH33 item 1, read as the yes).**
+- What: a thing's own bytes at a re-home, beside the pose, in one new arm of `ReHomeState` that carries the bytes of any
+  kind verbatim.
+- From where to where: from the orchestrator (the saga's flushed record) to the re-home's target shard.
+- Why the target cannot compute it: the bytes are what the thing IS (B144), and the dead shard's store is sealed (HR1).
+- The size: today a player's 104 bytes (with a suit) or 78 bytes (no suit), bounded by the kind's cap (4 096 bytes for a
+  player); once for each re-home (after a destination's permanent death), never once a tick.
+- Without it: a re-home builds a player with no suit, which PH33 refuses.
+- The wire: minor 50, for the shards only. The floor stays 49: no shard link negotiates a minor (the ledger's note at
+  minor 3), and no client sees the arm.
+
+**The gates. Each tolerance is exact (bit for bit, or a count).**
+1. **G-KIND-FENCE.** Each planted line is caught; each lawful line passes; the fenced modules hold no line.
+2. **G-NO-BUILT-THING.**
+   a. A destination's input slot holds no state for its thing.
+   b. An input that comes before the bytes sets the stick and the look; the state stays `None`.
+   c. The crossing lands the thing's records bit for bit (the body, the suit with its switch, the parity), in an
+      arrival's state.
+   d. The law does not step an occupant with no state: over 10 ticks its pose stays bit for bit, and the counter counts
+      each tick.
+   e. A flush for an occupant with no state ships nothing and is counted once.
+3. **G-REHOME-RESTORE.**
+   a. A re-home to a fresh target with `PoseAndState` lands the thing's records bit for bit (a suit with its switch on),
+      at the pose that the re-home placed (equal to a `PoseOnly` re-home's place, bit for bit).
+   b. `PoseOnly` to a fresh target: no occupant, no ack, `re_home_without_state` 1.
+   c. Bytes that do not read: no occupant, no ack, `re_home_state_refused` 1.
+   d. The flip with `PoseAndState` takes the bytes' records. The flip with `PoseOnly` keeps the ghost's own. The flip
+      with `PoseOnly` onto a ghost with no state refuses (counted) and builds nothing.
+   e. The orchestrator ships `PoseAndState` with the saga's flushed bytes verbatim when it holds them, and `PoseOnly`
+      when it holds none.
+4. **G-KIND-ROUTE.** A durable crossing of a kind with no row (a dropped block) is refused at the receiver: counted
+   (`crossing_kind_refused` 1), not buffered, not acked. A hull and a player land through the one call (the older
+   exterior and crossing gates, unchanged).
+5. **G-IDENTICAL (HR4).** Gates 2c and 3a run on a star system's shard and on a planet's shard with equal results, bit
+   for bit.
+6. **The wire.** The closed-set gate holds the new arm (its tripwire, its encoding); the ledger holds minor 50 with its
+   citation; the floor stays 49.
+7. **The older gates.** Every older test of vd-core, vd-sim, vd-node and vd-wire, the fences and the crossing's e2e
+   binaries pass, their numbers unchanged. A test that builds a stand-in or reads the state field directly is CORRECTED
+   in its form only, and named.
+
+**Not in this step** (each is new data, and each needs its own ask with its measured size): D-31's version floor at
+PREPARE (the wire holds `PrepareReject::VersionFloor` already); a hull's own push over the gap; the saga's subject key
+(layer 1). D-31 stays 🟧: its end condition also names the `kind_blob_evolution` gate.
+
+Example: a player hovers over the home planet's sea with the suit's switch on and flies into a hull's realm. The hull's
+shard dies after the directory's commit. The orchestrator re-homes the player to the planet's shard with the pose and the
+player's own 104 bytes. The planet's shard lands the player with the suit and its switch on. The player hovers on, and
+no shard built anything for the player.
+
+### 3.34 PH33's run (2026-12-14; the tolerances of §3.33, unchanged)
+
+**What the build changed.** Each item is the track's decision under PH30.
+1. **The table of kinds** (`crates/sim/src/stub/kinds.rs`). The receiver makes one call, `kinds::land`. The table finds
+   the thing's row by its id and lands it:
+   - the player: an occupant, its records read whole (`Records::from_blob`), then `Walker::from_records`;
+   - the hull: its new parent's child (`exterior::adopt_exterior`), its spin read from its exterior bytes
+     (`kinds::spin_of`);
+   - a kind with no row: refused and counted (`crossing_kind_refused`), never read as a default.
+   The other rows: `kinds::restore` (a re-home's bytes), `kinds::hand_over` (the bytes at the source's flush, and the
+   start of the hold), `kinds::born_at_login` (B145's interim, the one place that still makes a player).
+2. **No thing before its bytes.** `Dot.walker` is an `Option`. The input slot holds `None`. `Walker::placeholder` and
+   `Walker::adopt` are deleted. The law skips a thing with no state and counts it (`occupants_without_state`). An input
+   before the bytes sets the stick and the look only. A flush of a thing with no state ships nothing, counts it
+   (`flush_without_state`) and is never retried: the saga times out and aborts, and the source keeps the thing.
+3. **The re-home restores the thing.** The orchestrator ships `ReHomeState::PoseAndState` when its saga holds flushed
+   bytes, else `PoseOnly` (`rehome::rehome_state`). The target:
+   - holds nothing of the thing: it lands the thing from the bytes;
+   - holds the thing: the thing takes the bytes' state, or keeps its own state with `PoseOnly`;
+   - else: it refuses, counts (`re_home_without_state`, `re_home_state_refused`) and builds nothing. A pose-only
+     refusal is not journaled, so a redelivery is refused again.
+   ★ CHANGED: every re-home now lands as an arrival (`adopt_pose`, then `arrive()`), as a crossing does. Before PH33 a
+   fresh target's thing did not arrive: no gap stepped, no speed held, its up from its facing (part 2's registered
+   (q)). Now the walker system catches it up in the same tick, as at a crossing's promote: within the ledger's window
+   it steps the gap; past the window the gap is refused, and the thing takes one step from now (rows f and g).
+4. **The wire.** `ReHomeState::PoseAndState { pose, state }` at index 1; minor 50 in the ledger with PH33's citation;
+   the floor stays 49.
+5. **The fence.** `hr2_the_crossing_modules_cannot_name_a_kind_or_a_things_own_state` in `tests/tests/crate_isolation.rs`,
+   with its control (14 planted lines, 9 lawful lines).
+
+**The gate rows added at the build, before the run.**
+- G-NO-BUILT-THING b: the switch key's press made during the crossing turns the switch over once, at the first input
+  after the landing.
+- G-REHOME-RESTORE c: a dropped block's id and a hull's id, each with a player's records (no occupant row: refused,
+  counted on `re_home_state_refused`).
+- G-REHOME-RESTORE d4: a held slot with no state takes the state of a `PoseAndState` re-home.
+
+**The rows added after the first run (written here before their run; PH-Q14).** The first run's re-home gates stepped
+no gap: their record (tick 200) lies after the rigs' tick (100). These rows step a true gap. The rigs stand on the home
+planet's field, turn, level and plain ground at the game's step (as G-SEAM). The cases are G-SEAM's three: a walk on the
+floor with the switch off, a hover with the switch on, a cruise at 15 m/s with the switch on. A source ships its record
+and its bytes at the tick N (the real flush).
+- G-REHOME-RESTORE f (a gap within the ledger's window, k = 3 and 9 ticks): a fresh target takes the re-home with the
+  shipped pose and bytes at N + k. A second target takes the input slot, the head, the crossing at N + 1 and the promote
+  at N + k (no stick). Each tolerance is exact. The two walkers are equal bit for bit: the cell, the offset, the
+  velocity, the facing, the up, the look's two angles and the walker's whole state. Both stamps read N + k. On both,
+  `arrival_gap_ticks_max` reads k and `arrival_gap_refused` reads 0. The re-homed walker's `takes_up` reads false (a step
+  ran).
+- G-REHOME-RESTORE g (a gap past the window, w + 3 ticks, w the window): the same two targets at N + w + 3. The two
+  walkers are equal bit for bit, both stamps read N + w + 3, and on both `arrival_gap_refused` reads 1 and
+  `arrival_gap_ticks_max` reads 0. A reading (not a gate): the place's step against the walker that never crossed.
+- ★ ADDED AFTER THE SECOND REVIEW (written here before its run; PH-Q14): rows f and g ran on a planet's shard only. Now
+  each row runs on a star system's shard and on a planet's shard (HR4), and every tolerance of f and g above holds on
+  each kind. G-IDENTICAL: for each case and each k, the two kinds' re-homed walkers are equal bit for bit (the cell, the
+  offset, the velocity, the facing, the up, the look's two angles, the walker's whole state, the stamp and the two gap
+  counters), and the two kinds' windows are equal.
+
+**The results.**
+
+| Gate | Result |
+|---|---|
+| G-KIND-FENCE | PASS: each of the 14 planted lines caught, each of the 9 lawful lines passes, the 11 fenced modules hold no line |
+| G-NO-BUILT-THING a | PASS: the slot holds `None` |
+| G-NO-BUILT-THING b | PASS: the stick `[1, 0, 0]`, the yaw 0.25 and the pitch 0.125 bit for bit, the sequence 6, the state `None`; after the landing the state is the bytes' whole; the first input after it turns the switch off once |
+| G-NO-BUILT-THING c | PASS on both shard kinds: the records bit for bit, an arrival's state, 1 crossing applied, 0 refused |
+| G-NO-BUILT-THING d | PASS: the pose bit for bit over 10 ticks, `occupants_without_state` 10; the step returns `None` and moves nothing |
+| G-NO-BUILT-THING e | PASS: nothing ships, `flush_without_state` 1 after two ticks, the pending book empty |
+| G-REHOME-RESTORE a | FAILED at the first run (below); PASS after the correction: the records bit for bit, Owned at fence 2, acked, the place equal bit for bit to a pose-only flip's |
+| G-REHOME-RESTORE b, c | PASS: no occupant, no ack; `re_home_without_state` 2 (the second a redelivery), `re_home_redelivered` 0; `re_home_state_refused` 3 |
+| G-REHOME-RESTORE d | d1 and d2 FAILED at the first run (below); PASS after the correction. d3 PASS (refused, counted, the slot unchanged); d4 PASS |
+| G-REHOME-RESTORE e | PASS (`vd-node`) |
+| G-REHOME-RESTORE f | PASS at its first run: for the three cases at k = 3 and 9, the re-homed walker equals the crossed walker bit for bit; both stamps N + k; on both `arrival_gap_ticks_max` k and `arrival_gap_refused` 0; `takes_up` false |
+| G-REHOME-RESTORE g | PASS at its first run: at k = w + 3 = 55 (the window w is 52 ticks at the game's step), the walkers are equal bit for bit; both stamps N + 55; on both `arrival_gap_refused` 1 and `arrival_gap_ticks_max` 0 |
+| G-REHOME-RESTORE f and g on two shard kinds | PASS at its first run (added after the second review): every tolerance of f and g holds on a star system's shard and on a planet's shard; G-IDENTICAL: the two kinds' re-homed walkers equal bit for bit at each case and k, the windows equal (52) |
+| G-KIND-ROUTE | PASS: the dropped block refused (`crossing_kind_refused` 1, not buffered, not acked, no dot); a player lands through the same call |
+| G-IDENTICAL | PASS: gates 2c and 3a equal bit for bit on a star system's shard and a planet's shard |
+| The wire | FAILED at the first run (below); PASS after the correction: the closed-set gate with its tripwire, the ledger at 50 with its citation, the floor 49 |
+
+**The first run's failures (FAILED, with their numbers).**
+1. G-REHOME-RESTORE a, d1 and d2: the landed state held `catches_up` false; the gates expected true. Every other field
+   was equal, bit for bit. The cause: a re-home makes the thing Owned at once, so the walker system catches it up in the
+   same tick and takes the catch-up flag. In these rigs the record's tick (200) lies after the rigs' tick (100): the gap
+   is "ahead", so no step ran (`takes_up` stayed set). A crossing's landing makes a ghost, which the walker system does
+   not touch before the promote, so its flag stays. The code is right, and the gates' expected state was wrong.
+   CORRECTED: the re-home gates expect the flag taken (`stepped_arrival_of`). The tolerance stays exact. ★ CORRECTED
+   AGAIN after a review: this record first said that the law stepped the gap in these rigs; it stepped nothing. Rows f
+   and g measure a true gap.
+2. `vd_wire::version::tests::current_is_self_compatible_and_displays`: the display read "v1.50"; the pin read "v1.49".
+   The build moved the minor's other pin and missed this one. CORRECTED: the pin reads "v1.50".
+
+**The readings of rows f and g** (the re-homed walker against the walker that never crossed; not gates):
+- within the window (k = 3 and 9): a walk 0 m/s and 0 m; a hover 2.0 × 10⁻⁸ and 6.0 × 10⁻⁸ m/s, 0 m; a cruise
+  4.5 × 10⁻⁸ and 8.5 × 10⁻⁸ m/s, 0 m (the crossing's own numbers: the two walkers are equal bit for bit);
+- past the window (k = 55): a walk 1.512 m behind and a cruise 16.20 m behind (each misses 54 steps of its travel:
+  54 × 0.02 s × 1.4 m/s and × 15 m/s); a hover 0 m (it holds still).
+
+**A reading of the real flow (not a gate; added after the second review).** `p3_kill_dest_pre_freeze_forward_rehomes_to_a_live_shard`
+(the crash matrix: the destination killed at PREPARE, the saga commits, the orchestrator confirms the death and re-homes
+the player to the live source) now prints the source's counters (`vd_tests::shard_stats`). The source held the
+player's ghost, so the flip arm ran with the bytes: `re_home_flipped` 1, `re_home_adopted` 1, `re_home_without_state` 0,
+`re_home_state_refused` 0, and the source holds the player with its state. The saga re-drove the adopt 9 more times
+(`re_home_redelivered` 9): each was journal-gated, and nothing landed twice. The arrival's gap was 38 ticks, inside the
+rig's window, and the law stepped it (`arrival_gap_refused` 0, `arrival_ahead` 0). The rig's death comes before the
+flush, so its confirmation and the flush overlap.
+
+**The older tests, CORRECTED in their form only.**
+- 76 lines in the vd-sim tests (`movement.rs` 7, `walker.rs` 38, `crossing.rs` 3, `authority.rs` 2, `containment.rs` 1,
+  `window_lane.rs` 1, `mod.rs` 3, `walker/slope.rs` 3, `walker/seam.rs` 20): a read of the state is `dot.walker()`, a
+  write is `dot.walker_mut()`, a literal is `Some(…)`. The same in `tests/tests/ship_flight_e2e.rs` and
+  `tests/tests/hull_crossing_e2e.rs`.
+- `stub/tests/mod.rs`'s `re_home_msg` carries `PoseAndState` with the login records (its 8 callers in `handoff.rs` and
+  `walker/seam.rs`).
+- CORRECTED BY PH33 in their claims: `g_records_a_shard_gives_no_suit_to_an_input_slot_or_an_orphan` (the slot and a
+  pose-only orphan now hold nothing: `(None, None)`); `g_records_the_destination_refuses_…` (its row of an id with no
+  kind counts on `crossing_kind_refused`).
+
+**The older sets.** `vd-core` 418 and `physics_step1_gates` 3 (3 ignored); `vd-node` 212 and `spike0a_virtual` 5;
+`vd-sim` 771 (7 ignored; the count holds rows f and g); `vd-wire` 109 and `intershard_closed` 7. The scenario tests:
+`arrival_race_e2e` 6, `crate_isolation` 8, `crossing_e2e` 7, `crossing_nesting_e2e` 2, `crossing_same_node_e2e` 3,
+`hull_crossing_e2e` 1,
+`p0_gates` 3, `p1_gates` 6, `p2_transfer_gates` 8, `p3_crash_matrix` 6, `p3_orch_kill` 5, `p3_transient` 13,
+`realm_lifecycle_e2e` 12, `ship_flight_e2e` 1, `three_shard_round_trip_durable_e2e` 1, `three_shard_round_trip_e2e` 1:
+all pass. `cargo fmt` is clean. Clippy (`-D warnings`) is clean on `vd-core`, `vd-node`, `vd-sim` and `vd-wire` (every
+target) and on `vd-tests` (its own targets). Outside this change: clippy finds two `type_complexity` lints in
+`crates/connection-plane/src/gateway/artifact.rs` (lines 1112 and 1410, a file this change does not touch), and the
+workspace's `forest_bench` example does not compile (`Species::DwarfPine` and `Species::Willow` not covered, the
+terrain track's file). `frame_conversion_e2e` (its slow chord-error test skipped, as in part 2: it reads no walker
+code): 16 pass and 2 fail. The two failures are the reds from before part 1, with the same messages and numbers (D-PHYS-1
+item (o)): the chain's set holds `Planet(8)` too, and "0.99 of ticks lossy vs 0.99 clean".
+
+**Not run.** HR5's coverage, the cluster gates (B74), `galaxy_adopt_measure`, `voxel_pins`, the `vd-bins` tests,
+`vd-connection-plane` and the client.
+
+**Registered (not built).**
+- The saga's subject key: a hull's saga is keyed by its realm (`DirectoryKey::Ship`), and the stub's re-home reads only
+  an entity key (`re_home_no_entity`). So a hull's re-home uses no bytes (D-37: "Realm/Ship re-home owed").
+- The rows take the stub's stores, not the binding trait's `World` and `Entity` (D-31).
+- The login still makes a player (B145's interim) until P7's saved player record.
+- D-31's version floor at PREPARE, a hull's own push over the gap, and the items that part 2 registered.
+- A re-home's gap past the ledger's window (52 ticks at the game's step, 1.04 s) is not stepped: the thing resumes from
+  its flushed place and speed (row g). A crossing's promote past the window does the same. A real forward re-home fires
+  only after two waits: the death's confirmation (three failed dials, whose run spread is 60 ticks at 50 Hz,
+  `transport_run_spread_ticks(3, 3, 50 ms, 5 s, 50)`), then the saga's abort budget (24 ticks by default,
+  `DEFAULT_ABORT_DEADLINE_TICKS`, counted from the first promote timeout that sees the confirmed death). So if the
+  destination dies after the flush, the gap is at least 84 ticks (1.68 s). That is past the window: 52 ticks, or 77 under
+  a demand orchestrator, whose hand-off hold is the arrival shield (76 ticks by the defaults at 50 Hz). The player then
+  resumes from the flush's place and speed. A walker loses its walk over the gap, and a player who falls with the switch
+  off falls again from the flush's place. If the destination dies before the flush, the two waits overlap, and the gap
+  can be inside the window (the crash matrix's reading: 38 ticks, stepped). NOT MEASURED in a process cluster.
+- ★ A KIND WITH NO ROW STRANDS AFTER THE COMMIT (found by the second review in the saga's code). The crossing rides the
+  commit's batch (`EmitCrossing` beside `CommitAuthority`), so the destination refuses a kind with no row after the
+  directory's commit. The route swaps, the source demotes the thing to a ghost, the destination defers the promote (no
+  `STUB_CROSSING_STEP` journal), and the saga re-drives the promote without end. No shard owns the thing whole. So a third
+  kind is not supported today: its row must exist, or the refusal must move to PREPARE (D-31's floor), before the commit.
+  G-KIND-ROUTE measured the destination's refusal only, not the saga's end.
+- Wire minor 50 rests on the track's reading of PH33's point 1 as the SL6 YES to PH32's one question. The owner's word
+  "Commit and proceed" (2026-12-14) committed it with the rest; that word is not a ruling on the minor. A later word can
+  reverse the reading; the re-home then carries the pose alone, as in part 2.
+- A re-home that its target refuses strands the thing (the twin of part 2's (r)). The re-home's commit names the target
+  at the bumped fence before the adopt; the target acks nothing; the saga re-drives the adopt at each timeout without
+  end (D-37 Slice 2d: a re-homed promote never aborts). The thing is held nowhere. In a one-build cluster this needs a
+  defect: a pose alone reaches a target only where the saga holds no bytes (a saga written by an older build), and bytes
+  that do not restore are bad bytes. Before PH33 the same path built a stand-in player.
+
+Example: a player hovers over the home planet's sea with the switch on and crosses into a hull's realm. The hull's shard
+dies after the directory's commit. The orchestrator ships the pose and the player's 104 bytes to the shard that owns the
+realm of the pose: the planet's shard. The planet's shard lands the player with the suit's switch on, and the player
+hovers on. At rest, the player stands where the flush
+placed it, within the ledger's window or past it. A player who fell with the switch off would resume its fall from the
+flush's place if the gap passed the window.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's

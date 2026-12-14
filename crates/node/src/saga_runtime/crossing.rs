@@ -63,7 +63,7 @@ fn build_crossing(
             from_realm: ctx.from_realm,
             to_realm: ctx.to_realm,
             pose,
-            // The exterior blob the source flushed, verbatim; empty for an occupant (D-31 owes theirs).
+            // The blob the source flushed, verbatim: a hull's exterior, or an occupant's records (S1.9 part 2).
             state: flush_state.to_vec(),
         },
     }))

@@ -63,6 +63,21 @@ pub struct StubStats {
     /// Crossings DROPPED for a fence below the dot's recorded authority fence (fence rule 1 — a
     /// stale leftover from a superseded transfer). 0 in a healthy single-transfer run.
     pub crossings_stale: u64,
+    /// ★ Crossings REFUSED because this shard cannot read the occupant's records (S1.9 part 2; the step 1 plan's §3.31
+    /// item 4: no kind, over the kind's cap, a blob that does not parse or lacks a record, a required tag this binary
+    /// does not know, a figure that is not a finite number of at least nought). The occupant is not adopted and nothing
+    /// takes a default (HR2). 0 in a healthy run.
+    pub crossing_records_refused: u64,
+    /// ★ Durable crossings REFUSED because the thing's kind has no row on the table of kinds (PH33; the step 1 plan's §3.33
+    /// item 1; `stub::kinds`): not adopted, not buffered, not acked, its bytes never read. 0 in a healthy run.
+    pub crossing_kind_refused: u64,
+    /// ★ Ticks in which the law found an occupant whose own state had not landed and did not step it (PH33; §3.33 item 2):
+    /// one count for each such occupant at each tick of the walkers' pass. 0 in a healthy run (a destination's slot is a
+    /// ghost until its bytes land, and a ghost is not stepped).
+    pub occupants_without_state: u64,
+    /// ★ Flushes for an occupant whose own state had not landed (PH33; §3.33 item 2): nothing to hand over, so nothing is
+    /// shipped; the saga times out and aborts, and the source keeps the thing. 0 in a healthy run.
+    pub flush_without_state: u64,
     /// `Transfer` envelopes whose payload kind 1d.1 does not consume (`InitialSpawn` /
     /// `TransientBatch`) — a counted no-op, never a panic. 0 in a 1d.1 crossing run.
     pub crossings_unhandled: u64,
@@ -126,6 +141,13 @@ pub struct StubStats {
     /// `ReHome` for a non-Entity subject (no `transfer_subject_entity`) — a counted no-op (still acks).
     /// 0 in P3 (CELL-2 re-homes an Entity); reachable when Realm/Ship re-home lands (Slice 4).
     pub re_home_no_entity: u64,
+    /// ★ `ReHome`s REFUSED because they carried no bytes (`ReHomeState::PoseOnly`) and this target held no landed state for
+    /// the thing (PH33; the step 1 plan's §3.33 item 3): no shard builds a thing from a pose alone. Not journaled, not
+    /// acked: the saga times out and aborts. 0 in a healthy run.
+    pub re_home_without_state: u64,
+    /// ★ `ReHome`s REFUSED because their bytes do not restore the thing (PH33; §3.33 item 3): a kind with no occupant row,
+    /// or records that do not read (HR2: never a default). Not journaled, not acked. 0 in a healthy run.
+    pub re_home_state_refused: u64,
     /// `ReHome` that arrived while this target does NOT hold its realm — DROPPED as a counted no-op
     /// (degrade, never panic; the re-home target normally holds its realm, committed by the orchestrator).
     pub re_home_without_realm: u64,

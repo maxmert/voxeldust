@@ -427,7 +427,14 @@ pub const PROTO_MAJOR: u16 = 1;
 /// its parent's field read. No arm changes, but a minor-48 charter lacks the word and a newer reader refuses it, so
 /// [`PROTO_MINOR_FLOOR`] moves to 49: a minor-48 peer is refused at the handshake. (Built as 47 on the physics track before
 /// it moved onto `perf`, where 47 and 48 were taken: renumbered at the move, 2026-12-13.)
-pub const PROTO_MINOR: u16 = 49;
+/// **50** — A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, ruling PH33, read by the track as the yes to
+/// PH32's one question: "The player should be transferred or restored … We can't build the player and give something to it.
+/// So the player should be just an any other object that we're passing between realms"): the forward re-home's payload gains
+/// `ReHomeState::PoseAndState` (index 1, APPENDED), the flushed pose with the thing's own bytes verbatim for any kind (today
+/// a player's records, 104 bytes with a suit, 78 without; bounded by the kind's cap; once a re-home); and an occupant's
+/// `SourceFlushed.state` / `StubCrossing.state` now carry its records (the kind's TLV blob; empty before). Mesh-only — no
+/// shard link negotiates a minor (the note at minor 3) and no client sees either — so the floor does not move.
+pub const PROTO_MINOR: u16 = 50;
 
 /// The OLDEST minor this build will hold a conversation at. Below it, [`ProtoVersion::negotiate`]
 /// refuses outright instead of negotiating down.
@@ -704,8 +711,9 @@ mod tests {
     #[test]
     fn current_is_self_compatible_and_displays() {
         assert_eq!(
-            PROTO_MINOR, 49,
-            "minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
+            PROTO_MINOR, 50,
+            "minor 50 is A THING CROSSES AS ITS OWN BYTES (owner-approved 2026-12-14 under SL6, ruling PH33): ReHomeState::PoseAndState (index 1) on the mesh's re-home and an occupant's records in the crossing's state bytes, the floor unmoved; \
+             minor 49 is THE BODY'S G·M (owner-approved 2026-12-12 under SL6, ruling PH15): BodyCharter carries gm_m3_s2 after flags inside TAG_CHARTER, a field append, the floor at 49; \
              minor 48 is THE PLANTS' RECORDS (rulings B386–B391): PlantsPart (disc 12) on BulkMsg, appended, the floor unmoved; \
              minor 47 is THE RUN-ON FOLD (owner-approved 2026-12-09 under SL6, ruling B377): the 128 m records' RUNON_TILE_FORM and RUNON_RANGE_FORM carry each far level's run-on fold, no arm or field, the floor at 47; \
              minor 46 is THE RIVER LIST (owner-approved 2026-12-01 under SL6, rulings B338 Q3 and B342): the fine records' RIVER_TILE_FORM and RIVER_RANGE_FORM carry the tile's river list, no arm or field, the floor at 46; \
@@ -847,7 +855,7 @@ mod tests {
             ProtoVersion::CURRENT.negotiate(ProtoVersion::CURRENT),
             Some(ProtoVersion::CURRENT)
         );
-        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.49");
+        assert_eq!(ProtoVersion::CURRENT.to_string(), "v1.50");
         // These USED to negotiate (17/16 fully; 8 as the previous floor). They are now refused:
         // the sender-gates-variants rule only covers appended VARIANTS, and minor 18 reshaped
         // payloads in place. This flip IS the proof the floor is live — asserting `Some` here is

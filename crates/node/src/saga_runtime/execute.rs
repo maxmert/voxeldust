@@ -190,10 +190,18 @@ pub(crate) fn run_to_quiescence(
                     });
                 }
                 // D-37 forward re-home adopt — emit the dedicated `ReHome` to `target` from the stashed
-                // pose. The Some/None branch lives in `emit_rehome` (unit-tested both ways), so this arm
+                // pose and the stashed bytes (PH33). The Some/None branch lives in `emit_rehome` (unit-tested both ways), so this arm
                 // stays a branchless dispatch (HR5). Pure egress (the target's `PromoteAck` rides back).
                 SagaAction::ReHomeAdopt { new_fence, target } => {
-                    emit_rehome(ctx, new_fence, target, flush_pose, epoch, outbox);
+                    emit_rehome(
+                        ctx,
+                        new_fence,
+                        target,
+                        flush_pose,
+                        flush_state,
+                        epoch,
+                        outbox,
+                    );
                 }
                 // D-7: the batched `TransientGo` go-token IS the transient commit point (HR2 — the
                 // SAME `CasWon` feedback as the durable CAS, fanned out by `commit_action`, NEVER a

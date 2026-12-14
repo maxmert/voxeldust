@@ -2,14 +2,25 @@
 //!
 //! Owns: the idempotency journal keyed on `(transfer, step)` — the same key the gateway's RAM
 //! journal and the durable table use, one machinery at three altitudes — the buffer that holds a
-//! crossing which raced ahead of its dot's grant flip, and the apply that lands the pose on the
-//! adopted dot.
+//! crossing which raced ahead of its dot's grant flip, and the apply that lands the pose and the
+//! occupant's own state on the adopted dot.
+//!
+//! ★ A THING LANDS FROM ITS OWN BYTES (S1.9 part 2; PH32 item 1; PH33): what a thing IS rides the
+//! crossing's `state` bytes. This receiver does not know what kind of thing it carries: the table of
+//! kinds (`stub::kinds`) reads the bytes by the thing's row and lands the thing. Bytes that this shard
+//! cannot read refuse the crossing whole — never read as a default (HR2) — and no shard builds a
+//! thing in their place.
+//!
+//! **Example.** A player with the suit's switch off steps off a hull's deck into the home planet's
+//! realm. The hull's shard ships the player's own bytes with the pose; the planet's shard lands the
+//! player from them, the switch still off, so the player falls on.
 //!
 //! Does NOT own: the decision to accept. A crossing below the dot's recorded authority fence is a
 //! stale replay and is refused here on the same rule every other receiver uses. Nor does it own
 //! the conversion of the pose it applies — it receives a value already measured in this realm's
 //! frame.
 
+use super::kinds::{Arrival, Landing, Restored};
 use super::{
     Dot, Dots, OwnedTransients, RealmRegions, StubConfig, StubStats, adopt_transient_batch,
     place_arriving_motion,
@@ -87,6 +98,8 @@ struct PendingCrossing {
     step_id: u32,
     fence: Fence,
     pose: StampedPose,
+    /// ★ The occupant's own state, read whole from the crossing's bytes before it was buffered (§3.31 item 4; PH33).
+    restored: Restored,
 }
 
 /// Crossings buffered awaiting their dot's adopt grant-flip, keyed by the subject entity (1d.1).
@@ -100,11 +113,14 @@ struct PendingCrossing {
 #[derive(Resource, Debug, Default)]
 pub struct PendingCrossings(BTreeMap<EntityId, PendingCrossing>);
 
-/// DEST side of the 1d.1 crossing: adopt the crossed entity STATE (pose only in 1d.1). Consumes
-/// only `StubCrossing` (other payload kinds are a counted no-op). If the adopt grant has not
-/// flipped yet (the crossing, emitted at CAS, races ahead of the dest's adopt under the 1c.8
-/// promote-before-demote model), BUFFER it for the flip to drain — do NOT journal/ack until the
-/// pose is actually applied.
+/// DEST side of the 1d.1 crossing: adopt the crossed entity STATE (the pose, and since S1.9 part 2
+/// the thing's own state from its bytes). Consumes only `StubCrossing` (other payload kinds are a counted no-op).
+/// ★ The thing lands by its row of the table of kinds (`stub::kinds::land`, PH33): a hull as a child,
+/// an occupant on its adopted dot. If the adopt grant has not flipped yet (the crossing, emitted at
+/// CAS, races ahead of the dest's adopt under the 1c.8 promote-before-demote model), BUFFER it for the
+/// flip to drain — do NOT journal/ack until the pose is actually applied. Bytes that this shard cannot
+/// read, or a kind with no row, refuse the crossing (counted, not acked, not buffered; §3.31 item 4,
+/// §3.33 item 1).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn on_transfer_envelope(
     env: TransferEnvelope,
@@ -181,11 +197,9 @@ pub(crate) fn on_transfer_envelope(
     // that is a refusal). A pose this shard cannot measure is DROPPED, not applied: applying it would
     // put the entity at a number nobody computed — which, at the scales this arc exists for, is the
     // player standing at the star instead of on the planet.
-    // ★ A SHIP's exterior carries its spin, placed with its pose through the same book (the star system's physics,
-    // design §3.7): a crossing never changes how a hull turns.
-    let is_ship = vd_core::entity_kind::EntityKind::from_tag(entity.kind_tag()).ok()
-        == Some(vd_core::entity_kind::EntityKind::Ship);
-    let spin = crate::stub::exterior::shipped_spin(&state, is_ship);
+    // ★ The spin that rides with the pose comes from the thing's row (a hull's exterior states its spin, the star system's
+    // physics, design §3.7), placed with the pose through the same book: a crossing never changes how a thing turns.
+    let spin = super::kinds::spin_of(entity, &state);
     let (pose, spin) =
         match place_arriving_motion(pose, spin, to_realm, config, regions, placements, stats) {
             Ok(placed) => placed,
@@ -210,43 +224,64 @@ pub(crate) fn on_transfer_envelope(
                 return;
             }
         };
-    // The ruler switch, slice 2: a SHIP entity is a driven child's EXTERIOR (the transfer registry's
-    // own policy for the kind: `transfer_protocol` §8, "what transfers is the ship's exterior") —
-    // adopted here, at the envelope, onto this realm's roster.
-    if is_ship {
-        crate::stub::exterior::adopt_exterior(
-            env.transfer_id,
-            env.step_id,
-            env.fence,
+    // ★ THE THING LANDS BY ITS ROW (PH33; the step 1 plan's §3.33 item 1): a hull as a driven child's EXTERIOR onto this
+    // realm's roster (the ruler switch, slice 2: `transfer_protocol` §8, "what transfers is the ship's exterior"), an
+    // occupant from its own state on its adopted dot ([`land_occupant`]). A refusal after the directory's commit strands
+    // the thing: the source has demoted and this shard never promotes it (registered with D-31: the version floor belongs
+    // at PREPARE, before the commit).
+    super::kinds::land(
+        Arrival {
+            transfer: env.transfer_id,
+            step_id: env.step_id,
+            fence: env.fence,
             entity,
             to_realm,
             pose,
             spin,
-            &state,
+            state: &state,
+        },
+        Landing {
             config,
             regions,
             adopt,
+            dots,
             applied,
+            pending,
             tick,
             stats,
             outbox,
-        );
-        return;
-    }
+        },
+    );
+}
+
+/// ★ AN OCCUPANT LANDS FROM ITS OWN STATE (PH33; reached through `stub::kinds::land`): on its adopted dot where the grant
+/// has flipped, or BUFFERED for the flip to drain (no journal and no ack until the pose and the state are applied).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn land_occupant(
+    arrival: &Arrival<'_>,
+    restored: Restored,
+    dots: &mut Dots,
+    applied: &mut AppliedSteps,
+    pending: &mut PendingCrossings,
+    config: &StubConfig,
+    stats: &mut StubStats,
+    outbox: &mut OutboundBox,
+) {
     match dots
         .0
         .iter()
-        .find(|(_, d)| crossing_target(d, entity))
+        .find(|(_, d)| crossing_target(d, arrival.entity))
         .map(|(s, _)| *s)
     {
         Some(session) => {
             let dot = dots.0.get_mut(&session).expect("just found");
             apply_crossing(
                 dot,
-                env.transfer_id,
-                env.step_id,
-                env.fence,
-                pose,
+                arrival.transfer,
+                arrival.step_id,
+                arrival.fence,
+                arrival.pose,
+                restored,
                 applied,
                 config,
                 stats,
@@ -263,12 +298,13 @@ pub(crate) fn on_transfer_envelope(
             let first = pending
                 .0
                 .insert(
-                    entity,
+                    arrival.entity,
                     PendingCrossing {
-                        transfer: env.transfer_id,
-                        step_id: env.step_id,
-                        fence: env.fence,
-                        pose,
+                        transfer: arrival.transfer,
+                        step_id: arrival.step_id,
+                        fence: arrival.fence,
+                        pose: arrival.pose,
+                        restored,
                     },
                 )
                 .is_none();
@@ -308,8 +344,8 @@ pub(crate) fn crossing_target(dot: &Dot, entity: EntityId) -> bool {
 
 /// Apply one crossing to its adopted dot (the shared immediate + drained path). Fence rule 1: a
 /// crossing below the dot's recorded authority fence is a stale leftover (counted, dropped, NOT
-/// acked). Otherwise consult-before-effect via the 1d.0 journal (FirstApply ⇒ sanitize + store;
-/// redelivery ⇒ re-ack only), then ack the step either way.
+/// acked). Otherwise consult-before-effect via the 1d.0 journal (FirstApply ⇒ land the occupant's own
+/// state from its bytes, then sanitize + store the pose; redelivery ⇒ re-ack only), then ack the step either way.
 #[allow(clippy::too_many_arguments)]
 fn apply_crossing(
     dot: &mut Dot,
@@ -317,6 +353,7 @@ fn apply_crossing(
     step_id: u32,
     fence: Fence,
     pose: StampedPose,
+    restored: Restored,
     applied: &mut AppliedSteps,
     config: &StubConfig,
     stats: &mut StubStats,
@@ -348,6 +385,10 @@ fn apply_crossing(
         // without the pair a pilot who boards a hull looking one way faces the hull's default the
         // moment their first look arrives; without the prior the first membership scan sweeps a
         // realm-wide line from the destination's centre.
+        // ★ THE THING'S OWN STATE FIRST (PH33; §3.31 item 4): all of it from the bytes the source shipped — the body, the
+        // suit with its switch, and the switch key's parity, so a press made while the crossing flew is applied once. The
+        // slot held no state until now; the pose's write below makes the thing an arrival.
+        restored.land_on(dot);
         dot.adopt_pose(pose.sanitized());
         stats.crossings_applied += 1;
     }
@@ -362,7 +403,7 @@ fn apply_crossing(
 }
 
 /// Drain a crossing buffered before its dot adopted (1d.1): on the adopt grant-flip, apply the
-/// stored pose to the now-granted dot. No buffered crossing for the entity ⇒ no-op (an adopt with
+/// stored pose and records to the now-granted dot. No buffered crossing for the entity ⇒ no-op (an adopt with
 /// nothing pending — e.g. a crossing that arrived after adopt, or none at all).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_pending_crossing(
@@ -385,6 +426,7 @@ pub(crate) fn drain_pending_crossing(
         crossing.step_id,
         crossing.fence,
         crossing.pose,
+        crossing.restored,
         applied,
         config,
         stats,

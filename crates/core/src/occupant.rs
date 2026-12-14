@@ -1,25 +1,30 @@
-//! ★ WHAT A WALKING OCCUPANT IS (rulings B143–B145, PH5, PH26–PH30; the physics track's S1.6, the step 1 plan's §3.24
-//! and §3.27).
+//! ★ WHAT A WALKING OCCUPANT IS (rulings B143–B145, PH5, PH26–PH30, PH32; the physics track's S1.6 and S1.9, the step 1
+//! plan's §3.24, §3.27 and §3.31).
 //!
 //! An occupant states what it IS as records of facts: its body (the legs, its jump, how far its eye stands over its feet,
 //! the width of its footprint) and the suit it wears ([`Suit`]: a rated push, as a hull states its rating, with its
-//! switch and its software). The records cross with the occupant unchanged (B144); only the realm's physics differs from
-//! realm to realm. A realm reads the records; it never sets them.
+//! switch and its software). The records belong to the occupant. They cross with the occupant unchanged ([`Records`],
+//! B144); only the realm's physics differs from realm to realm. A realm reads the records; it never sets them, and a shard
+//! never gives an occupant a suit (PH32).
 //!
-//! The records below are the LOGIN records: what every shard gives a new player today (B145: "one EVA suit with today's
-//! figures"). A suit kind table and the character's own records are the characters' track (B146); S1.9 carries the
-//! records across a crossing.
+//! [`HUMAN_BODY`] and [`EVA_SUIT`] are the figures of B145's interim login ("one EVA suit with today's figures"): until the
+//! characters' own records come (the player's items, B146), a new player starts with the human body and the EVA suit. A
+//! suit kind table is the characters' track.
 //!
-//! **Example.** A player logs in on the home planet's plain. The planet's shard gives the player the human body and the
-//! EVA suit, its switch off because the player stands on the ground. The player walks at 1.4 m/s on the legs and jumps.
-//! The player presses `X`: the suit's switch turns on, and the suit flies the player at 15 m/s. The player flies out into
-//! the star system: the star system reads the same records, and only its physics (no ground, a different pull) differs.
+//! **Example.** A player logs in on the home planet's plain with the human body and the EVA suit, its switch off because
+//! the player stands on the ground. The player walks at 1.4 m/s on the legs and jumps. The player presses `X`: the suit's
+//! switch turns on, and the suit flies the player at 15 m/s. The player flies out into the star system: the star system's
+//! shard reads the same records from the crossing, and only its physics (no ground, a different pull) differs.
 
+use crate::EntityId;
+use crate::entity_kind::EntityKind;
 use crate::law::{self, Actuator};
+use crate::tlv::{TlvError, TlvReader, TlvWriter};
 use glam::DVec3;
+use serde::{Deserialize, Serialize};
 
 /// ★ THE BODY RECORD: the legs, the jump and the shape the ground reads under the occupant.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BodyRecord {
     /// The legs' rating: the hardest start, the walk (a full stick) and the run (a full stick with the boost).
     pub legs: Actuator,
@@ -60,15 +65,16 @@ pub const EVA_SUIT: Actuator = Actuator {
 ///
 /// - **THE SWITCH** is the suit's engagement (PH28). OFF, the suit does nothing. ON, it holds the walker's level at once:
 ///   it pushes where the walker stands on no floor, or where the stick asks up.
-/// - **AT ITS FIRST STEP** (a login, or an arrival that takes the login records) the software sets the switch from the
-///   walker's contact: ON where it stands on no floor, OFF where it stands on its floor (the track's decision under PH30).
+/// - **AT ITS FIRST STEP** after it is put on (a new player's login; a suit that crosses keeps its switch) the software
+///   sets the switch from the walker's contact: ON where it stands on no floor, OFF where it stands on its floor (the
+///   track's decision under PH30).
 /// - **ITS PUSH** holds the pull first and spends the rest of its rating toward the stick's velocity
 ///   ([`law::suit_push`]).
 ///
 /// **Example.** A player is born 100 m over the home planet's plain: at its first step the suit finds no floor and turns
 /// its switch on, so it holds the player still. The player lands with `Ctrl`, and on the floor the suit stops pushing;
 /// the switch stays on until the player presses `X`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Suit {
     /// The suit's rating: its hardest push, its cruise and its boost.
     pub rating: Actuator,
@@ -105,15 +111,17 @@ impl Suit {
         )
     }
 
-    /// ★ THE SUIT'S HOLD DURING A HAND-OVER (the physics track's S1.9 part 1, the hold rule; the step 1 plan's §3.29
-    /// item 2): the software pushes toward the walker's own velocity, so it holds the pull only, within its rating, and the
-    /// speed stays.
+    /// ★ THE SUIT'S HOLD DURING A HAND-OVER (the physics track's S1.9, the hold rule; the step 1 plan's §3.29 item 2 and
+    /// §3.31 item 3): the software pushes toward `target`, the walker's own velocity turned with the realm's level (in a
+    /// realm with no pull, the velocity itself). So it holds the pull first, within its rating, and the speed stays at its
+    /// angle to the level.
     ///
     /// **Example.** A player cruises at 15 m/s over the home planet's plain and crosses into another realm. While the two
-    /// shards hand the player over, the suit holds the 9.8 m/s² of the pull and the player cruises on at 15 m/s.
+    /// shards hand the player over, the suit holds the 9.8 m/s² of the pull, turns the velocity with the level as the
+    /// stick's target turns, and the player cruises on at 15 m/s.
     #[must_use]
-    pub fn hold(&self, vel: DVec3, other: DVec3, dt_s: f64) -> DVec3 {
-        law::suit_push(vel, vel, other, self.rating.push_mps2, dt_s)
+    pub fn hold(&self, target: DVec3, vel: DVec3, other: DVec3, dt_s: f64) -> DVec3 {
+        law::suit_push(target, vel, other, self.rating.push_mps2, dt_s)
     }
 
     /// ★ THE SWITCH TURNED OVER (one press of the switch). A switch not set yet stays not set: a press before the suit's
@@ -123,9 +131,140 @@ impl Suit {
     }
 }
 
+/// The records' tags in their kind's blob (the step 1 plan's §3.31 item 4): the body, the suit and the switch key's
+/// parity, each required.
+const TAG_BODY: u16 = 1;
+const TAG_SUIT: u16 = 2;
+const TAG_SWITCH_SEEN: u16 = 3;
+/// The highest tag this binary knows: a blob that requires a higher one is refused (the reader's version floor).
+const RECORDS_MAX_TAG: u16 = TAG_SWITCH_SEEN;
+
+/// ★ THE OCCUPANT'S RECORDS AT A CROSSING (PH32; the physics track's S1.9 part 2, the step 1 plan's §3.31 item 4): its
+/// body, the suit it wears with the suit's switch, and the parity of the switch key that its input read last. The source
+/// ships them in its flush, in the TLV form of the entity's kind; the destination reads them with the pose. A crossing
+/// whose records the destination cannot read is refused (HR2: never a default).
+///
+/// **Example.** A player stands on a hull's deck in the home planet's air with the suit on and its switch off, and walks
+/// off the edge. The hull's shard ships these records with the pose. The planet's shard reads the suit with its switch
+/// off, and the player falls on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Records {
+    /// The body: the legs, the jump and the shape the ground reads.
+    pub body: BodyRecord,
+    /// The suit the occupant wears, with its switch; `None` where it wears none.
+    pub suit: Option<Suit>,
+    /// The parity of the suit's switch key that the occupant's input read last (`None` before its first input). It
+    /// crosses, so a press of `X` during a crossing is applied once (P2's input conservation).
+    pub switch_seen: Option<bool>,
+}
+
+/// ★ WHY A DESTINATION REFUSES AN OCCUPANT'S RECORDS (the step 1 plan's §3.31 item 4). Each refuses the whole crossing:
+/// the walker is not adopted, and nothing takes a default in place of a record.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RecordsRefused {
+    /// The entity's id names no kind, so no schema and no cap read its records.
+    #[error("the entity's kind tag {0} names no kind")]
+    NoKind(u8),
+    /// The blob is longer than its kind's cap.
+    #[error("the records are {len} bytes, over their kind's cap of {cap} bytes")]
+    TooLong { len: usize, cap: u16 },
+    /// The blob does not parse under its kind's schema, or a record is missing or does not decode.
+    #[error("the records do not read: {0}")]
+    Blob(#[from] TlvError),
+    /// The blob requires a tag that this binary does not know (the reader's version floor).
+    #[error("the records require a tag over {known}, the highest this binary knows")]
+    Floor { known: u16 },
+    /// A figure is not a finite number of at least nought.
+    #[error("a figure of the records is not a finite number of at least nought")]
+    Figure,
+}
+
+impl Records {
+    /// ★ THE RECORDS' BLOB: the TLV form of the entity's kind (its schema), the three records required. An entity whose
+    /// id names no kind ships an empty blob, which every destination refuses.
+    ///
+    /// **Example.** A player with the EVA suit, its switch on, ships 104 bytes; a player with no suit ships 78 bytes.
+    #[must_use]
+    pub fn blob(&self, entity: EntityId) -> Vec<u8> {
+        EntityKind::from_tag(entity.kind_tag()).map_or_else(
+            |_| Vec::new(),
+            |kind| {
+                TlvWriter::new(kind.def().blob_schema)
+                    .required(TAG_BODY, &self.body)
+                    .expect("a fresh writer holds no duplicate tag and a body is 48 bytes")
+                    .required(TAG_SUIT, &self.suit)
+                    .expect("a distinct tag, and a suit is at most 27 bytes")
+                    .required(TAG_SWITCH_SEEN, &self.switch_seen)
+                    .expect("a distinct tag, and a parity is at most 2 bytes")
+                    .finish()
+            },
+        )
+    }
+
+    /// ★ THE RECORDS READ FROM THEIR BLOB, or the reason the destination refuses them ([`RecordsRefused`]): the kind of
+    /// the entity's id gives the schema and the cap; the blob must parse, require no tag this binary does not know, hold
+    /// the three records, and state every figure as a finite number of at least nought. A tag this binary does not know
+    /// and does not require is skipped (the TLV form's forward skip).
+    ///
+    /// **Example.** The planet's shard reads a player's 104 bytes from the crossing and gets the human body and the EVA
+    /// suit with its switch off. A blob that states a NaN in the legs' push is refused, and the player is not adopted.
+    pub fn from_blob(entity: EntityId, blob: &[u8]) -> Result<Records, RecordsRefused> {
+        let def = EntityKind::from_tag(entity.kind_tag())
+            .map_err(|_| RecordsRefused::NoKind(entity.kind_tag()))?
+            .def();
+        if blob.len() > usize::from(def.max_state_bytes) {
+            return Err(RecordsRefused::TooLong {
+                len: blob.len(),
+                cap: def.max_state_bytes,
+            });
+        }
+        let reader = TlvReader::parse(def.blob_schema, blob)?;
+        if !reader.floor_ok(RECORDS_MAX_TAG) {
+            return Err(RecordsRefused::Floor {
+                known: RECORDS_MAX_TAG,
+            });
+        }
+        let records = Records {
+            body: reader.required(TAG_BODY)?,
+            suit: reader.required(TAG_SUIT)?,
+            switch_seen: reader.required(TAG_SWITCH_SEEN)?,
+        };
+        if records.figures_hold() {
+            Ok(records)
+        } else {
+            Err(RecordsRefused::Figure)
+        }
+    }
+
+    /// Every figure of the records is a finite number of at least nought.
+    fn figures_hold(&self) -> bool {
+        let suit = self.suit.map_or([0.0; 3], |suit| figures(&suit.rating));
+        figures(&self.body.legs)
+            .into_iter()
+            .chain([
+                self.body.jump_mps,
+                self.body.reach_m,
+                self.body.half_width_m,
+            ])
+            .chain(suit)
+            .all(|figure| (0.0..f64::INFINITY).contains(&figure))
+    }
+}
+
+/// An actuator's three figures: its push, its cruise and its top speed.
+fn figures(rating: &Actuator) -> [f64; 3] {
+    [rating.push_mps2, rating.cruise_mps, rating.top_mps]
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{EVA_SUIT, HUMAN_BODY, Suit};
+    use super::{
+        EVA_SUIT, HUMAN_BODY, RECORDS_MAX_TAG, Records, RecordsRefused, Suit, TAG_BODY, TAG_SUIT,
+        TAG_SWITCH_SEEN,
+    };
+    use crate::EntityId;
+    use crate::entity_kind::{EntityKind, SchemaId};
+    use crate::tlv::{TlvError, TlvWriter};
     use glam::DVec3;
 
     #[test]
@@ -187,23 +326,174 @@ mod tests {
         );
     }
 
-    /// ★ The hold (S1.9 part 1, §3.29 item 2): the pull held, the speed kept; within the rating; nought in the vacuum.
+    /// ★ The hold (S1.9, §3.29 item 2 and §3.31 item 3): toward the velocity itself, the pull held and the speed kept;
+    /// within the rating; nought in the vacuum. Toward a turned target, the law's suit push toward it. (CORRECTED at
+    /// §3.31: the target is an argument.)
     #[test]
     fn the_suits_hold_keeps_the_speed_and_holds_the_pull_within_its_rating() {
         let suit = Suit::worn(EVA_SUIT);
         let vel = DVec3::new(15.0, 0.0, -0.5);
         let g = DVec3::new(0.0, 0.0, -9.8);
         assert_eq!(
-            suit.hold(vel, g, 0.02),
+            suit.hold(vel, vel, g, 0.02),
             -g,
             "the pull held, no change of speed"
         );
-        assert_eq!(suit.hold(vel, DVec3::ZERO, 0.02), DVec3::ZERO, "the vacuum");
+        assert_eq!(
+            suit.hold(vel, vel, DVec3::ZERO, 0.02),
+            DVec3::ZERO,
+            "the vacuum"
+        );
         let heavy = DVec3::new(0.0, 0.0, -80.0);
         assert_eq!(
-            suit.hold(vel, heavy, 0.02),
+            suit.hold(vel, vel, heavy, 0.02),
             DVec3::new(0.0, 0.0, 50.0),
             "a pull past the rating: the rating"
         );
+        let turned = DVec3::new(15.0, 0.0, -0.5 - 7.0e-7);
+        assert_eq!(
+            suit.hold(turned, vel, g, 0.02),
+            crate::law::suit_push(turned, vel, g, 50.0, 0.02)
+        );
+    }
+
+    /// The login records (B145's interim), with the switch set by the first step and the parity read.
+    fn login_records(engaged: Option<bool>, switch_seen: Option<bool>) -> Records {
+        Records {
+            body: HUMAN_BODY,
+            suit: Some(Suit {
+                rating: EVA_SUIT,
+                engaged,
+            }),
+            switch_seen,
+        }
+    }
+
+    /// A player's id (the kind tag 0) and an id whose tag names no kind (99).
+    const PLAYER: EntityId = EntityId(0xBEEF);
+    const NO_KIND: EntityId = EntityId(99u128 << 120);
+
+    /// ★ G-RECORDS (§3.31 gate 6), the codec: each record reads back equal, at the sizes of the plan's forecast (104 and
+    /// 78 bytes; the others by the same count), each under the player kind's cap; the blob uses the kind's schema.
+    #[test]
+    fn the_records_read_back_equal_at_their_forecast_sizes() {
+        let no_suit = Records {
+            body: HUMAN_BODY,
+            suit: None,
+            switch_seen: Some(false),
+        };
+        for (records, size) in [
+            (login_records(Some(true), Some(true)), 104),
+            (login_records(Some(false), Some(false)), 104),
+            (login_records(None, Some(true)), 103),
+            (login_records(None, None), 102),
+            (no_suit, 78),
+        ] {
+            let blob = records.blob(PLAYER);
+            assert_eq!(blob.len(), size, "{records:?}");
+            assert_eq!(Records::from_blob(PLAYER, &blob), Ok(records));
+        }
+        // A ship's id writes its own kind's schema, and reads back under it.
+        let ship = EntityId::pack(EntityKind::Ship, 1, 2, 3);
+        let records = login_records(Some(false), None);
+        assert_eq!(Records::from_blob(ship, &records.blob(ship)), Ok(records));
+        assert_eq!(
+            Records::from_blob(PLAYER, &records.blob(ship)),
+            Err(RecordsRefused::Blob(TlvError::SchemaMismatch {
+                expected: SchemaId(1),
+                got: SchemaId(2),
+            }))
+        );
+    }
+
+    /// A writer under the player's schema with the records' three fields, less the one tagged `missing`.
+    fn writer_without(records: &Records, missing: u16) -> TlvWriter {
+        let mut writer = TlvWriter::new(SchemaId(1));
+        if missing != TAG_BODY {
+            writer = writer.required(TAG_BODY, &records.body).expect("a body");
+        }
+        if missing != TAG_SUIT {
+            writer = writer.required(TAG_SUIT, &records.suit).expect("a suit");
+        }
+        if missing != TAG_SWITCH_SEEN {
+            writer = writer
+                .required(TAG_SWITCH_SEEN, &records.switch_seen)
+                .expect("a parity");
+        }
+        writer
+    }
+
+    /// ★ G-RECORDS (§3.31 gate 6), every refusal: no kind; over the cap; an empty blob; the ship's schema; each record
+    /// missing; a required tag over the known ones; a figure not finite or under nought. The controls: an unknown
+    /// optional tag under the cap is skipped; the blob of an id of no kind is empty.
+    #[test]
+    fn the_destination_refuses_every_record_it_cannot_read() {
+        let good = login_records(Some(false), Some(true));
+        assert_eq!(good.blob(NO_KIND), Vec::<u8>::new());
+        assert_eq!(
+            Records::from_blob(NO_KIND, &good.blob(PLAYER)),
+            Err(RecordsRefused::NoKind(99))
+        );
+        assert_eq!(
+            Records::from_blob(PLAYER, &[]),
+            Err(RecordsRefused::Blob(TlvError::Truncated(0)))
+        );
+        for missing in [TAG_BODY, TAG_SUIT, TAG_SWITCH_SEEN] {
+            assert_eq!(
+                Records::from_blob(PLAYER, &writer_without(&good, missing).finish()),
+                Err(RecordsRefused::Blob(TlvError::MissingRequiredTag(missing))),
+                "missing {missing}"
+            );
+        }
+        let floor = writer_without(&good, 0)
+            .required(RECORDS_MAX_TAG + 1, &0u8)
+            .expect("a new tag")
+            .finish();
+        assert_eq!(
+            Records::from_blob(PLAYER, &floor),
+            Err(RecordsRefused::Floor { known: 3 })
+        );
+        // An unknown OPTIONAL tag is skipped; one byte over the cap is refused before the parse.
+        let cap = usize::from(EntityKind::Player.def().max_state_bytes);
+        let base = good.blob(PLAYER).len();
+        // The filler's field: 6 bytes of prelude and a postcard byte string (a 2-byte length under 16 384).
+        let fill = |total: usize| {
+            writer_without(&good, 0)
+                .optional(9, &vec![0u8; total - base - 6 - 2])
+                .expect("an optional tag")
+                .finish()
+        };
+        assert_eq!(fill(cap).len(), cap);
+        assert_eq!(Records::from_blob(PLAYER, &fill(cap)), Ok(good));
+        assert_eq!(
+            Records::from_blob(PLAYER, &fill(cap + 1)),
+            Err(RecordsRefused::TooLong {
+                len: cap + 1,
+                cap: 4096
+            })
+        );
+        // The figures: a NaN push, a negative reach, an infinite suit top, a negative jump without a suit.
+        let mut nan = good;
+        nan.body.legs.push_mps2 = f64::NAN;
+        let mut reach = good;
+        reach.body.reach_m = -1.8;
+        let mut top = good;
+        top.suit = Some(Suit {
+            rating: crate::law::Actuator {
+                top_mps: f64::INFINITY,
+                ..EVA_SUIT
+            },
+            engaged: Some(true),
+        });
+        let mut jump = good;
+        jump.suit = None;
+        jump.body.jump_mps = -0.1;
+        for bad in [nan, reach, top, jump] {
+            assert_eq!(
+                Records::from_blob(PLAYER, &bad.blob(PLAYER)),
+                Err(RecordsRefused::Figure),
+                "{bad:?}"
+            );
+        }
     }
 }
