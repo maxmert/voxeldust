@@ -26,7 +26,7 @@ fn rocks_dir() -> Option<&'static str> {
             Some("off" | "") => None,
             Some(dir) => Some(dir.to_owned()),
             None => std::env::var("VD_GROUND_LIBRARY").ok().and_then(|lib| {
-                let dir = std::path::Path::new(&lib).parent()?.join("nm/rocks/glb1");
+                let dir = std::path::Path::new(&lib).parent()?.join("nm/rocks/glb2");
                 dir.join("rocks.txt")
                     .is_file()
                     .then(|| dir.to_string_lossy().into_owned())

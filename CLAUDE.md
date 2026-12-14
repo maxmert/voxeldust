@@ -1507,6 +1507,13 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     disk cache, the record's speed).
     ★ B396 (2026-12-13, "Find the GPU cost (Recommended)"): THE NEAR GROUND'S GPU COST AT A LANDING FOUND FIRST (5 of 5 films froze
     3–7 s at the touchdown on the GPU; the good runs 1–2 s frames under 300 m) — which passes, then cut by law, the look kept.
+    ★ B397 (2026-12-13, "Fix all, Go"; "all fixes should be fully generic and be applicable and used by all planets"): THE CLIENT'S
+    MEMORY (the packs' textures GPU-only and in BC7 — `nm/trees/glb7`, `grass/glb5`, `rocks/glb2` —, the standing lists packed by
+    their own widths; `VD_MEM_LOG=1`); THE EYE ADAPTS WHERE A VIEWER LOOKS AND ONLY TO WHAT IS VISIBLE (Moon & Spencer, Clarke &
+    Tatler, Crumey's threshold; amends B334's meter; `VD_EYE_FIXATION=0`); the films with the clouds on; every fix generic.
+    ★ B398 (2026-12-14, "Yes, build it (Recommended)"): THE FAR RUNGS AS THE FOLD OF THE SOLVED GROUND — SL6 YES: the shard folds its
+    solved ground per world version into one record per 8 km node (surface, wet share, the relief's shade, the materials) and one bit
+    per 128 m tile, ~4–6 MB coded, disk-cached; read from rung 13 up; rung 12 over an unsolved tile reads the rows; every body.
     ★ THE LIVING STATUS FILE `docs/investigation/2026-09-24/terrain_believability_status.md`: READ IT FIRST for
     the arc's state; UPDATE IT IN THE SAME CHANGE as any work on its items; DELETE it when G-LOOK is given.
   - `owner_decisions_2026-09-21_water.md` — ★ W1 the roughness factor reads the SOLVE (built, GENERATOR_VERSION

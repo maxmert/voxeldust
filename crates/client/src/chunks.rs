@@ -3234,6 +3234,21 @@ impl<'a> WaterReader<'a> {
             return Some(self.sea_r + level_steps as f64 / vd_seed::ladder::STEPS_PER_M as f64);
         }
         let node = node_under(&self.lattice, dir);
+        // ★ THE FAR GROUND'S WATER (ruling B398: the far rungs the fold of the solved ground, the sea's far coast and the lakes'
+        // one rule): on the rows, a solved node's own majority class — under water where at least half of its 128 m ground is,
+        // at the level its wet cells hold, dry otherwise; on a coarser level, the folded block's water word. The 8 km mask
+        // answers only where the record carries nothing (the deep sea).
+        if self.artifact.far_ground() {
+            if self.field_level == 0
+                && let Some(r) = self.artifact.far_node(node)
+            {
+                return (2 * u32::from(r.share) >= 255 && r.level_m != vd_terrain::artifact::DRY_M)
+                    .then(|| self.metres_r(r.level_m));
+            }
+            if self.far_block(dir) {
+                return self.lake_r(dir);
+            }
+        }
         match vd_terrain::artifact::coast_side(self.mask, node) {
             Some(Side::Sea) => Some(self.sea_r),
             Some(_) if self.far_block(dir) => self.lake_r(dir),

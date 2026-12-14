@@ -79,6 +79,10 @@ pub struct FineBook {
     /// Whether any tile the book has held came with channels, or with a river list under the body's rule whose channels its
     /// first read builds (a book without reads no channel at all).
     carved: bool,
+    /// ★ THE TILES THAT EVER COME (ruling B398, the far ground's record): a tile outside the set never comes (the deep sea the
+    /// advance leaves out), so its columns read the field under the fine ground ([`FineZ::Outside`]) and a chunk never waits for
+    /// it. `None`: every tile may come.
+    solved: Option<Arc<super::far::SolvedTiles>>,
 }
 
 /// ★ A HELD TILE'S LEVELS (ruling B86 item 3, far copies first): from its finest held level `lo` to the coarsest, the
@@ -147,6 +151,35 @@ pub fn applies(sea_m: i16) -> bool {
 }
 
 impl FineBook {
+    /// ★ WHAT THE BOOK HOLDS (2026-12-13, the client's memory report): its tiles and their bytes — every level's samples, the
+    /// water's level and share, the run-on folds; the river lists and channel tiles by their entries (a reading, not a bound).
+    #[must_use]
+    pub fn held(&self) -> (usize, usize) {
+        let bytes = self
+            .tiles
+            .values()
+            .map(|t| {
+                let levels: usize = t.levels.iter().map(Vec::len).sum::<usize>() * 4;
+                let water = t.water.as_ref().map_or(0, |w| {
+                    (w.level.iter().map(Vec::len).sum::<usize>()
+                        + w.wet.iter().map(Vec::len).sum::<usize>())
+                        * 4
+                });
+                let runon: usize = t
+                    .runon
+                    .iter()
+                    .flatten()
+                    .map(|f| f.len() * 2 * CLASSES)
+                    .sum();
+                let rivers = t.rivers.as_ref().map_or(0, |r| {
+                    r.len() * std::mem::size_of::<super::river_list::ListLink>()
+                });
+                levels + water + runon + rivers
+            })
+            .sum();
+        (self.tiles.len(), bytes)
+    }
+
     /// An empty book of `level` for `body`, its sea at `sea_m` metres (the artifact's). `None` where the level's cells
     /// do not nest in the macro nodes by a power of two, or a tile is too small to carry its mean levels.
     #[must_use]
@@ -174,7 +207,18 @@ impl FineBook {
             tiles: BTreeMap::new(),
             points: None,
             carved: false,
+            solved: None,
         })
+    }
+
+    /// ★ THE TILES THAT EVER COME (ruling B398): from the far ground's record; `None` forgets them.
+    pub fn set_solved(&mut self, solved: Option<Arc<super::far::SolvedTiles>>) {
+        self.solved = solved;
+    }
+
+    /// Whether `key` never comes: the far ground's record holds the solved tiles and leaves it out.
+    fn never(&self, key: TileKey) -> bool {
+        self.solved.as_ref().is_some_and(|s| !s.contains(key))
     }
 
     /// ★ STATES THE BODY'S SEED (R2): the level's points' rule a held river list resolves by ([`FineBook::insert_rivers`]).
@@ -743,6 +787,7 @@ impl FineBook {
         };
         let nearest = match at(x + i64::from(tx >= half), y + i64::from(ty >= half)) {
             Ok(w) => w,
+            Err(key) if self.never(key) => return FineWater::Outside,
             Err(key) => return FineWater::Missing(key),
         };
         if !around {
@@ -756,6 +801,7 @@ impl FineBook {
         for (n, (dx, dy)) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().enumerate() {
             let (l, w) = match at(x + dx, y + dy) {
                 Ok(lw) => lw,
+                Err(key) if self.never(key) => return FineWater::Outside,
                 Err(key) => return FineWater::Missing(key),
             };
             if w == super::tile::WET_FULL {
@@ -854,7 +900,11 @@ impl FineBook {
                 .get(&key)
                 .and_then(|h| k.checked_sub(h.lo).map(|at| &h.levels[at as usize]))
             else {
-                return FineZ::Missing(key);
+                return if self.never(key) {
+                    FineZ::Outside
+                } else {
+                    FineZ::Missing(key)
+                };
             };
             let mask = (1i64 << s) - 1;
             for row in 0..4i64 {
@@ -874,6 +924,7 @@ impl FineBook {
                         words[(row * 4 + col) as usize] =
                             Gi::new(i64::from(q) * QUARTER_STEPS) << LENGTH_BITS
                     }
+                    Err(key) if self.never(key) => return FineZ::Outside,
                     Err(key) => return FineZ::Missing(key),
                 }
             }
@@ -1210,8 +1261,9 @@ impl FineBook {
     #[must_use]
     pub fn holds_all(&self, keys: &[TileKey], rung: u8) -> bool {
         let k = u32::from(rung.saturating_sub(self.geom.level.rung()));
+        // ★ (ruling B398: a tile that never comes is no wait.)
         keys.iter()
-            .all(|key| self.tiles.get(key).is_some_and(|h| h.lo <= k))
+            .all(|key| self.tiles.get(key).is_some_and(|h| h.lo <= k) || self.never(*key))
     }
 }
 
@@ -1514,8 +1566,29 @@ mod tests {
             book.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100),
             FineZ::Missing(TileKey { face, tx: 5, ty: 4 })
         );
+        // ★ (ruling B398) A tile the far ground's record leaves out never comes: its column reads the field under the fine
+        // ground and no chunk waits for it; a solved tile not held yet is still awaited.
+        let missing = TileKey { face, tx: 5, ty: 4 };
+        let mut solved = super::super::far::SolvedTiles::new(lattice.edge >> super::super::level::FineLevel::L1.tile_nodes_shift());
+        for ty in 3..=5 {
+            for tx in 2..=4 {
+                solved.insert(TileKey { face, tx, ty });
+            }
+        }
+        let mut told = book.clone();
+        told.set_solved(Some(Arc::new(solved.clone())));
+        assert_eq!(told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100), FineZ::Outside);
+        assert!(told.holds_all(&[missing], 7));
+        assert!(!book.holds_all(&[missing], 7));
+        solved.insert(missing);
+        told.set_solved(Some(Arc::new(solved)));
+        assert_eq!(told.z(face, 7, 7, 5 * 512 - 1, 4 * 512 + 100), FineZ::Missing(missing));
+        assert!(!told.holds_all(&[missing], 7));
         // Rung 13 reads the node's row: no fine level serves it.
         assert_eq!(book.z(face, 13, 13, 0, 0), FineZ::Outside);
+        // ★ The book holds nine tiles, each its levels' samples (no water, fold or rivers here).
+        let one: usize = plane(3, 4).iter().map(Vec::len).sum::<usize>() * 4;
+        assert_eq!(book.held(), (9, 9 * one));
         // ★ B221: the level-0 sample itself, and none where its tile is not held; the level's cells along the face's edge.
         let (i, j) = (3 * 512 + 10, 4 * 512 + 20);
         assert_eq!(

@@ -7005,3 +7005,30 @@ profile (a symbol build, `sample`) shows the frame waiting on the GPU (the captu
 earlier good runs already drew 1–2 s frames under 300 m. **Ruling** (the owner: **"Find the GPU cost (Recommended)"**): MEASURE WHICH
 DRAWING PASSES TAKE THE SECONDS AT A LANDING (trees, rocks, grass, ground) AND CUT THEM BY LAW WITHOUT LOSING THE LOOK — the freeze
 is the game's, not the films'.
+
+## B397 — FIX ALL: THE CLIENT'S MEMORY, THE EYE FROM ORBIT, THE CLOUDS IN THE FILMS; EVERY FIX GENERIC (2026-12-13)
+
+**Context**: the landing film from 20 000 km (desc37's line) showed the planet blown white (the eye's meter averaging the whole view,
+black space 83 % of it: +17 stops), no clouds (the capture scripts' `VD_CLOUDS=0`), the far rungs in blocks, and the client's footprint
+at 22–26 GB with no record (the game's, not the capture's). **Ruling** (the owner: **"Fix all, Go"**, then **"Remember that all fixes
+should be fully generic and be applicable and used by all planets"**): every defect cured, each generic for every body:
+- THE CLIENT'S MEMORY: the packs' textures load for the GPU alone (−4.1 GB of CPU copies) and in BC7 (`surface-import`'s `pack_bc7`;
+  `nm/trees/glb7`, `nm/grass/glb5`, `nm/rocks/glb2`: the GPU's images 9.4 → 6.3 GB; the pairs at the stand alike); the standing lists
+  packed with fields as wide as each list needs (`StandingList`, every body); `VD_MEM_LOG=1` the reading.
+- THE EYE ADAPTS WHERE A VIEWER LOOKS AND ONLY TO WHAT IS VISIBLE (`vd_client::eye_adaptation::fixation_adapting`, amends B334's meter):
+  every 1° spot a fixation (Moon & Spencer 1945's adapting luminance, Ward Larson et al. 1997 eq. 8–9), weighted by Clarke & Tatler
+  2014's fixations on a screen, a spot under Crumey's threshold of its glare no fixation; from 20 000 km +0.5 stops (was ~+17), at the
+  stand a quarter stop darker; `VD_EYE_FIXATION=0` the control.
+- THE FILMS WITH THE CLOUDS ON (`CAP_CLOUDS=on`).
+
+## B398 — THE FAR RUNGS AS THE FOLD OF THE SOLVED GROUND; SL6 YES (2026-12-14)
+
+**Context**: the design `docs/investigation/2026-12-13/far_rungs_fold_design.md`: every land and shallow 128 m tile is solved
+(`examples/fine_census.rs`: 53 674 of 53 674), yet from ~3 000 km up every piece stands on the 8 km world (the piece tint all rough;
+the tiles serve rungs 7–12 only); rung 12 beside rung 13 in two shadings and two tones of sea along the pieces' straight edges (W16,
+B227, B233); over the deep sea rung 12 never builds. **Ruling** (the owner: **"Yes, build it (Recommended)"**): SL6 YES — THE PLANET'S
+SHARD FOLDS ITS SOLVED GROUND ONCE PER WORLD VERSION into one record per 8 km node (the mean visible surface, the wet share, the
+relief's shade, the materials from the fine level) and ONE BIT PER 128 m TILE (the advance's set), ~4–6 MB coded, kept in the player's
+disk cache; the client reads it from rung 13 up, and rung 12 over a tile the advance never solves reads the rows; ONE MACHINERY FOR
+EVERY PLANET AND MOON; the far lakes' list retires into it; stills at 20 000 km, 3 000 km and 400 km and the orbit film before and
+after.

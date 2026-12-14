@@ -6601,4 +6601,55 @@ B395 THE PLANTS DESIGN FINISHED, ITEM BY ITEM (2026-12-13; the mountain forms st
   third under 8 px, never drawn before), and no rocks batch casting into a cascade whose texel is wider than its largest clast.
   desc37 landed right, its frames under 300 m 123–489 ms (were 1.2–2.0 s), the stand's pairs against desc26 alike.
 - **The shrubs' facts cured** (`facts::shrub` charting the law's unit direction: 0 differ on the shrub tiles).
-- **NEXT:** the near ground's remaining frame cost at a landing (trees, grass), the touchdown's last 1.8 s frame.
+- **The landing from orbit (2026-12-13, the owner: "the landing from the orbit where the full planet is visible, so we also see the
+  far rungs").** A film from 20 000 km on desc37's line (its camera, its last 400 km), landing right (+2.1 m). Frames 18–23 ms in orbit,
+  41–71 ms from 4 000 km to 40 km (up to 280 pieces pending), 149–213 ms at the touchdown (671 pending at 2 km). Found:
+  - **the planet blown white from orbit** — the eye's meter averages the whole view, the black space 83 % of it at the natural night
+    sky's 1.7e-4 cd/m²: an adapting luminance ~0.003 cd/m², the planet ~17 stops over (B334's law; the eye adapts to what it looks at);
+  - **the far sea in rectangular blocks of two tones** from 4 000 to 1 500 km (a staircase edge, darker deep water against pale: a rung's
+    boundary as a colour step, W16), and land blocks of another tone;
+  - **a straight-edged step** at a piece's edge beside the eye ~1 s before the touchdown;
+  - **the client's footprint 22–24 GB** during the film (10 GB GPU, 9 GB large allocations; swap 13 GB) — THE GAME'S: with no record
+    17 GB at the login at 20 000 km, 22 GB by 3 800 km, 26 GB at the touchdown (the cause open);
+  - **the far rungs' source** (`examples/fine_census.rs`): every one of the 53 674 land and shallow 128 m tiles is stored under this
+    build's word (finished or far copies; the deep sea's 84 950 by design none) — the far look is NOT unsolved tiles. The tiles serve
+    rungs 7–12 only (`fine::read`: a rung over 12 is `Outside`, today's read): from ~3 000 km up every piece draws the 8 km rows, never
+    the fold of the solved ground (B227: every rung the same view, only coarser); between 4 000 and 1 500 km rung-12 pieces (the tiles)
+    stand beside rung-13 pieces (the rows) in two tones of sea; over the deep sea rung 12 is never built (no tile);
+  - the clouds were OFF in the film by the capture script (`cap4.sh`'s `VD_CLOUDS=0`, `CAP_CLOUDS=on` keeps them); the glow is the
+    window's bloom (on with the sky) over the overexposed planet.
+- **The client's memory (2026-12-13, the owner: "Fix all, Go").** `VD_MEM_LOG=1` (`vd_client_render::mem_report`) logs every 10 s
+  the images (CPU copies, GPU bytes, by source), the meshes and the artifact book (128 m and 16 m tiles, the plants by part). At the
+  orbit login: 233 images, 4.1 GB of CPU copies (the packs' 107 textures kept beside the GPU's) and 9.4 GB on the GPU (the packs'
+  textures uncompressed RGBA8, 85 MB a 4K texture with mips; the ground's three 4K × 64-layer arrays 4.1 GB, all layers used).
+  - **The packs' textures load for the GPU alone** (`try_trees`' glTF loader, `load_materials` = render world): −4.1 GB.
+  - **The packs' textures in BC7** (`surface-import`'s `pack_bc7`: every mip block-compressed, sRGB kept, the leaves' alpha kept;
+    decoded back: mean error 0.5–3.1 levels, the worst texel up to 117 on normal maps): `nm/trees/glb7`, `nm/grass/glb5`,
+    `nm/rocks/glb2` the defaults (glb6/glb4/glb1 by `VD_TREES`/`VD_GRASS`/`VD_ROCKS`); the images on the GPU 9.4 → 6.3 GB.
+  - The footprint at 2 700 km 22 → 13 GB. Left: the artifact book from orbit (9 589 128 m tiles, 752 MB; 426 16 m tiles, 312 MB) and
+    THE PLANTS' 42 TILES 1.6 GB (~39 MB a tile — the standing lists' 12-byte entries suspected; split by part next).
+- **The eye from orbit by its fixations (2026-12-13).** The meter's law amended (`vd_client::eye_adaptation::fixation_adapting`; the
+  shader's three passes in `eye_meter.wesl`): every 1° spot a fixation (Ward Larson, Rushmeier & Piatko 1997 eq. 1), its adapting
+  luminance Moon & Spencer's (1945; Ward Larson eq. 8–9: 0.913 its own, 0.087 the field's `cos θ/θ²`-weighted mean — a uniform
+  field adapts to itself), the view's the log-average over the spots weighted by where a viewer looks on a screen (Clarke & Tatler
+  2014: σ² 0.22, ν 0.45 in half the picture's width). `VD_EYE_FIXATION=0` the whole view's log-average (B334's meter, the control).
+  ★ A VIEWER FIXATES ONLY WHAT IS VISIBLE: a spot whose light is under Crumey's large-patch threshold of the glare scattered onto
+  it is no fixation (Clarke & Tatler's Gaussian alone read 96 cd/m² from 20 000 km, +5.3 stops). MEASURED (`VD_EYE_LOG=1`): from
+  20 000 km 2 940 cd/m², +0.54 stops (the old meter ~+17); at 3 000 km 2 938 against 540 cd/m²; at the stand 1 426 against
+  1 212 cd/m² (a quarter stop darker). The pairs sent.
+- **The standing lists packed generically** (`vd_client::artifact_book::StandingList`: each field as wide as the list's largest
+  value needs, a 32-bit word when the fields fit, else 64-bit — every body's tiles pack): 914 MB for 43 tiles at 3.5 km against
+  ~2.7 GB unpacked.
+- **The far rungs' design** (`docs/investigation/2026-12-13/far_rungs_fold_design.md`): the far rungs stand on the 8 km world
+  (the piece tint at 3 000 km all rough, the tiles serving rungs 7–12 only); the cure the planet's shard's fold of its solved
+  ground per node (surface, wet share, the relief's shade, the materials) and the advance's set (a bit a 128 m tile), every body
+  by one machinery — ~4–6 MB coded per world version: the SL6 ask.
+- **The far ground (B398) built, steps 1–2:**
+  - **Record:** every solved node's share, wet floor, level and dry ground, plus the solved tiles. 5.51 MB coded for the home
+    planet, built by `examples/far_ground.rs` and kept under the far lakes' row.
+  - **Client:** the far rungs' heights and water fold from it; rung 13 stands on the solved nodes; the 128 m book never waits for a
+    tile outside the solved set.
+  - **The rectangles stay at 3 000 km.** The tint MEASURED their cause: rung 12's materials and finer normals from the tiles, rungs
+    13+ from the 8 km rows. The cure is the design's steps 3 (the relief's shade) and 4 (the materials from the fine level).
+- **NEXT:** the far rungs' steps 3–4; the plants' memory, the far rungs' source (a still at 3 000 km tinted by each piece's ground), the eye's pairs; the near
+  ground's remaining frame cost at a landing (trees, grass), the touchdown's last 1.8 s frame.

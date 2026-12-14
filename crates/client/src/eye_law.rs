@@ -46,11 +46,14 @@ pub fn ricco_sr(field: f64) -> f64 {
     r * r
 }
 
+/// Crumey 2014's coefficients of the large patch's threshold (equations 39 and 40; the eye meter's shader holds them too).
+pub const WEBER_COEFFICIENTS: [f64; 5] = [9.606e-6, -4.112e-5, 5.019e-5, 4.837e-3, -4.884e-3];
+
 /// ★ THE WEBER CONTRAST of a large patch on a field of `field` cd/m² (Crumey 2014, equations 39 and 40): the
 /// threshold the contrast falls to as the area grows.
 #[must_use]
 pub fn weber_contrast(field: f64) -> f64 {
-    let (b1, b2, b3, b4, b5) = (9.606e-6, -4.112e-5, 5.019e-5, 4.837e-3, -4.884e-3);
+    let [b1, b2, b3, b4, b5] = WEBER_COEFFICIENTS;
     let s = field.powf(-0.25);
     (b1 * s * s + b2 * s + b3).sqrt() + b4 * s + b5
 }

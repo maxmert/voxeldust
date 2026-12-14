@@ -71,6 +71,8 @@ impl Plugin for RenderDiagSwitch {
         }
         // ★ THE PIPELINE METER (G-NO-STALL): a reading for the stamp, always on (it counts the cache once a frame).
         app.add_plugins(pipeline_meter::PipelineMeterPlugin);
+        // ★ THE MEMORY REPORT (`VD_MEM_LOG=1`; the orbit film's 17–26 GB client): a reading only.
+        app.add_plugins(mem_report::MemReportPlugin);
     }
 }
 
@@ -1283,6 +1285,7 @@ pub mod gpu_check;
 mod gpu_clock;
 mod ground_materials;
 mod measure;
+mod mem_report;
 mod motion_capture;
 mod order_record;
 mod pipeline_meter;

@@ -22,6 +22,9 @@
 //! already in, drew the clouds with no record (MEASURED: the record's version 8 never reached the client). It is a few
 //! megabytes the wire brings at every login; parts of it kept by an older client are not read back either.
 //!
+//! **Nor is the far record** (ruling B398): the far lakes' list or the far ground, folded again by the shard under the same
+//! input word — it comes with the wire at every login (5.5 MB on the home planet).
+//!
 //! **Nor are the far shares** (ruling B247 item 3): the coast stream's parts after the mask carry the shard's fold of every
 //! node's ground, which, like the climate record, a new law folds again under the same digest — so only the mask's own
 //! parts are kept, and the far record comes with the wire at every login (2.2 MB on the home planet).
@@ -885,8 +888,10 @@ fn realm_of(msg: &BulkMsg) -> Option<RealmId> {
         BulkMsg::ArtifactPyramid { realm, .. }
         | BulkMsg::ArtifactTile { realm, .. }
         | BulkMsg::ArtifactRecordPart { realm, .. }
-        | BulkMsg::ArtifactCoast { realm, .. }
-        | BulkMsg::ArtifactLakes { realm, .. } => Some(*realm),
+        | BulkMsg::ArtifactCoast { realm, .. } => Some(*realm),
+        // ★ (ruling B398) The far record — the far lakes' list or the far ground — is never kept: the shard folds it again
+        // under the same input word (the far ground from its stored tiles), and kept by its bytes an older record came back
+        // whole beside the new one and the client took the first. It comes with the wire at every login (5.5 MB home).
         _ => None,
     }
 }

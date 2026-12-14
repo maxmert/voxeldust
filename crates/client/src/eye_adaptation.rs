@@ -104,6 +104,91 @@ pub fn two_loops(fast: f64, slow: f64, target: f64, dt: f64, slow_tau_s: f64) ->
     (f, s, (f * s).max(0.0).sqrt())
 }
 
+/// ★ THE FOVEA'S SHARE of the adapting luminance at a fixation (Moon & Spencer 1945, JOSA 35, 233; as Ward Larson, Rushmeier
+/// & Piatko 1997, IEEE TVCG 3(4), eq. 8–9): the eye adapts to the 1° spot it looks at; the rest of the field adds its light
+/// scattered in the eye (Holladay's glare), weighted by `cos θ / θ²` and normalised, so a uniform field adapts to itself.
+pub const FOVEAL_SHARE: f64 = 0.913;
+/// The fovea's diameter, degrees (Ward Larson et al. 1997: the image filtered to 1° samples, their eq. 1).
+pub const FOVEA_DEG: f64 = 1.0;
+/// ★ WHERE A VIEWER LOOKS ON A SCREEN (Clarke & Tatler 2014, Vision Research 102, 41–51; ten scene-viewing datasets): the
+/// fixations' anisotropic Gaussian round the picture's centre, coordinates in half the picture's width — the horizontal
+/// variance `σ²` and the vertical variance `ν·σ²`.
+pub const FIXATION_SIGMA2: f64 = 0.22;
+pub const FIXATION_NU: f64 = 0.45;
+
+/// ★ THE VIEW'S ADAPTING LUMINANCE BY ITS FIXATIONS (2026-12-13, the orbit film: the whole view's log-average put the eye at
+/// night under a planet against black space, 17 stops over): every 1° spot a fixation, its adapting luminance Moon & Spencer's
+/// (the spot's own `FOVEAL_SHARE`, the field's glare-weighted mean the rest), the view's the log-average over the fixations
+/// weighted by where a viewer looks (Clarke & Tatler), each over the natural night sky's floor. ★ A VIEWER FIXATES ONLY WHAT IS
+/// VISIBLE: a spot whose light is under the threshold contrast (Crumey's large patch, [`weber_contrast`]) of the glare the field
+/// scatters onto it (Moon & Spencer's veil) holds nothing to look at and is no fixation — black space beside a lit planet; a
+/// view with no visible spot (the dark) weighs every spot. (Clarke & Tatler's Gaussian alone, MEASURED from 20 000 km: 96 cd/m²
+/// against the planet's thousands, +5.3 stops over the reference exposure.)
+///
+/// `spots`: the spots' mean luminances (cd/m²), `sx` × `sy`, rows from the top; `tan_half`: the tangents of the view's half
+/// angles (horizontal, vertical).
+///
+/// **Example.** A planet of 9 000 cd/m² a sixth of a view of black space round the view's centre: the whole view's
+/// log-average 0.003 cd/m² (17 stops over), the fixations' ~1–2 thousand (the planet drawn bright, not blown out).
+#[must_use]
+pub fn fixation_adapting(spots: &[f64], (sx, sy): (usize, usize), tan_half: (f64, f64)) -> f64 {
+    let dir = |i: usize| -> ([f64; 3], f64, f64) {
+        let (x, y) = (i % sx, i / sx);
+        let nx = 2.0 * (x as f64 + 0.5) / sx as f64 - 1.0;
+        let ny = 1.0 - 2.0 * (y as f64 + 0.5) / sy as f64;
+        let v = [nx * tan_half.0, ny * tan_half.1, 1.0];
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        ([v[0] / len, v[1] / len, v[2] / len], nx, ny)
+    };
+    let aspect = tan_half.1 / tan_half.0;
+    let (mut sum, mut weights) = (0.0, 0.0);
+    let (mut all_sum, mut all_weights) = (0.0, 0.0);
+    for i in 0..spots.len().min(sx * sy) {
+        let (di, nx, ny) = dir(i);
+        let (mut glare, mut norm) = (0.0, 0.0);
+        for (j, &lj) in spots.iter().enumerate().take(sx * sy) {
+            if j == i {
+                continue;
+            }
+            let (dj, _, _) = dir(j);
+            let c = (di[0] * dj[0] + di[1] * dj[1] + di[2] * dj[2]).clamp(-1.0, 1.0);
+            let theta = c.acos();
+            if c <= 0.0 || theta <= 0.5 * FOVEA_DEG.to_radians() {
+                continue;
+            }
+            let k = c / (theta * theta);
+            glare += k * lj;
+            norm += k;
+        }
+        let field = if norm > 0.0 { glare / norm } else { spots[i] };
+        let veil = (1.0 - FOVEAL_SHARE) * field + NATURAL_NIGHT_SKY_CD_M2;
+        let adapting = FOVEAL_SHARE * spots[i] + (1.0 - FOVEAL_SHARE) * field;
+        let y = ny * aspect;
+        let w = (-(nx * nx) / (2.0 * FIXATION_SIGMA2) - y * y / (2.0 * FIXATION_NU * FIXATION_SIGMA2)).exp();
+        let ln = (adapting.max(0.0) + NATURAL_NIGHT_SKY_CD_M2).ln();
+        all_sum += w * ln;
+        all_weights += w;
+        if spots[i].max(0.0) >= weber_contrast(veil) * veil {
+            sum += w * ln;
+            weights += w;
+        }
+    }
+    if weights > 0.0 {
+        (sum / weights).exp()
+    } else if all_weights > 0.0 {
+        (all_sum / all_weights).exp()
+    } else {
+        NATURAL_NIGHT_SKY_CD_M2
+    }
+}
+
+/// The meter's switch for the fixations' law (`VD_EYE_FIXATION=0`: the whole view's log-average, B334's meter, the control).
+#[must_use]
+pub fn fixation_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("VD_EYE_FIXATION").is_ok_and(|v| v.trim() == "0"))
+}
+
 /// The run's control (`VD_EYE_ADAPT=0`: the fixed reference exposure, today's picture).
 #[must_use]
 pub fn on() -> bool {
@@ -153,6 +238,44 @@ mod tests {
         // Long after, both at the target.
         let (_, _, a) = two_loops(1_000.0, 1_000.0, 4_000.0, 60.0, 1.6);
         assert!((a - 4_000.0).abs() < 1e-6);
+    }
+
+    /// ★ THE FIXATIONS' LAW: a uniform field adapts to itself; a bright planet round the view's centre against black space
+    /// draws the eye to the planet, not to the night; a bright patch at the view's edge counts less than at its centre.
+    #[test]
+    fn the_eye_adapts_where_a_viewer_looks() {
+        let (sx, sy) = (72usize, 45usize);
+        let tan_half = (36.4f64.to_radians().tan(), 22.5f64.to_radians().tan());
+        // A uniform field: itself (the floor's share aside).
+        let uniform = vec![5_000.0; sx * sy];
+        let a = fixation_adapting(&uniform, (sx, sy), tan_half);
+        assert!((a / 5_000.0 - 1.0).abs() < 1e-6, "{a}");
+        // A disc of 9 000 cd/m² round the centre, 14° in radius, on black: the whole view's log-average sits at night.
+        let disc: Vec<f64> = (0..sx * sy)
+            .map(|i| {
+                let (x, y) = ((i % sx) as f64 - sx as f64 / 2.0 + 0.5, (i / sx) as f64 - sy as f64 / 2.0 + 0.5);
+                if x.hypot(y) < 14.0 { 9_000.0 } else { 0.0 }
+            })
+            .collect();
+        let whole = (disc.iter().map(|l| (l + NATURAL_NIGHT_SKY_CD_M2).ln()).sum::<f64>() / disc.len() as f64).exp();
+        assert!(whole < 0.1, "{whole}");
+        let a = fixation_adapting(&disc, (sx, sy), tan_half);
+        // ★ Black space is no fixation: the eye adapts to the planet (its own share, its glare).
+        assert!((7_000.0..9_000.0).contains(&a), "{a}");
+        // The dark: nothing visible, every spot weighs.
+        let dark = vec![0.0; sx * sy];
+        let a = fixation_adapting(&dark, (sx, sy), tan_half);
+        assert!((a / NATURAL_NIGHT_SKY_CD_M2 - 1.0).abs() < 1e-9, "{a}");
+        // The same patch at the view's left edge weighs less than at its centre.
+        let edge: Vec<f64> = (0..sx * sy)
+            .map(|i| if i % sx < 10 { 9_000.0 } else { 100.0 })
+            .collect();
+        let centre: Vec<f64> = (0..sx * sy)
+            .map(|i| if (i % sx).abs_diff(sx / 2) < 5 { 9_000.0 } else { 100.0 })
+            .collect();
+        assert!(
+            fixation_adapting(&edge, (sx, sy), tan_half) < fixation_adapting(&centre, (sx, sy), tan_half)
+        );
     }
 
     #[test]

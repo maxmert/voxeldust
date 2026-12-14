@@ -98,6 +98,18 @@ pub fn write(
     layers: u32,
     levels: &[Vec<u8>],
 ) -> Result<(), String> {
+    write_rect(path, vk_format, (side, side), layers, levels)
+}
+
+/// ★ Writes a `width` × `height` texture (2026-12-13, the packs' textures to BC7: many are not square); `layers` nought for a
+/// plain 2D texture (as the packs' own files state it), else an array.
+pub fn write_rect(
+    path: &std::path::Path,
+    vk_format: u32,
+    (width, height): (u32, u32),
+    layers: u32,
+    levels: &[Vec<u8>],
+) -> Result<(), String> {
     let dfd = dfd(vk_format)?;
     let kvd = kvd();
     let level_count = levels.len() as u32;
@@ -124,8 +136,8 @@ pub fn write(
     for w in [
         vk_format,
         1,
-        side,
-        side,
+        width,
+        height,
         0,
         layers,
         1,
