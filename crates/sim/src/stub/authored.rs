@@ -254,11 +254,29 @@ impl MovingChildren {
         );
     }
 
-    /// A crossing's source releases a child at the demote: it leaves the book, awake or at rest. Whether this realm held
-    /// it.
+    /// ★ A CROSSING'S DESTINATION ADOPTS A CHILD AT ITS RECORD (S1.9 part 1, ruling PH-Q6; the step 1 plan's §3.29 item 4):
+    /// [`adopt`](Self::adopt) at the motion of the record, which speaks at its tick `at`, and the arrival noted, so this
+    /// realm's next catch-up steps it over the gap by its own law (`placement::live_arrivals`).
+    ///
+    /// **Example.** A hull's record of tick 96 reaches the home planet's shard at its tick 100: the hull is adopted at the
+    /// record, and right after the inbound the catch-up takes it four steps on by the planet's field and turn.
+    pub fn adopt_arrival(
+        &mut self,
+        child: RealmId,
+        motion: AuthoredMotion,
+        at: UniverseTick,
+        tick: UniverseTick,
+    ) {
+        self.adopt(child, motion, tick);
+        self.book.3.insert(child, at);
+    }
+
+    /// A crossing's source releases a child at the demote: it leaves the book, awake or at rest, and the arrivals' list.
+    /// Whether this realm held it.
     pub fn release(&mut self, child: RealmId) -> bool {
         let awake = self.book.0.remove(&child).is_some();
         let at_rest = self.book.2.take(child).is_some();
+        self.book.3.remove(&child);
         awake | at_rest
     }
 

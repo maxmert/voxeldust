@@ -381,6 +381,15 @@ pub struct StubStats {
     /// besides — `crossing_e2e` derives it at the point of failure instead.) The S0 measurement of the frozen-flush-instant defect; the crossing e2e pins
     /// it to 0 once the flush re-reads the world at the CURRENT placement book (the S2 fix).
     pub flush_stamp_gap_ticks_max: u64,
+    /// ★ THE LONGEST GAP STEPPED AT AN ARRIVAL (S1.9 part 1; the step 1 plan's §3.29 item 5), in ticks: the ordinary steps
+    /// this realm took to carry an arriving walker or hull from its record's tick to its own tick, by its own law. A
+    /// reading: the gap the cluster's crossings leave.
+    pub arrival_gap_ticks_max: u64,
+    /// ★ AN ARRIVAL WHOSE RECORD IS AHEAD (§3.29 items 3 and 4): its record's tick after this realm's tick, so no step of
+    /// the gap was taken (the shards' clocks apart).
+    pub arrival_ahead: u64,
+    /// ★ AN ARRIVAL'S GAP REFUSED (§3.29 items 3 and 4): a gap longer than the ledger's window, not stepped. `0` healthy.
+    pub arrival_gap_refused: u64,
     /// A row in this shard's OWN client-edge emit whose pose label could not be restated into this
     /// shard's own frame — a FOREIGN-LABELLED pose inside a locally-emitted row, i.e. the §4u ghost-feed
     /// corruption made countable. (The entity RELAY lane died in Step 5 slice E; this counter outlives

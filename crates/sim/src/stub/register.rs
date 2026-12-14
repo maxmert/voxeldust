@@ -219,9 +219,14 @@ pub fn register_stub_shard(world: &mut World, schedule: &mut Schedule, config: S
             // `stub::walker::step_walkers`): right after this tick's inbound, so an input that arrived this tick moves
             // its walker this tick; nested to stay within the chain's arity (the same total order).
             // ★ B147 WA1 — the weather's wants of this inbound are answered right after it.
+            // ★ S1.9 part 1 (rulings PH-Q6, PH16; the step 1 plan's §3.29): the arrivals this inbound adopted are stepped
+            // over their gap by this realm's law before anything reads them, and an occupant's flush ships right after
+            // the walker step, so its record speaks at this tick.
             (
                 process_inbound,
+                crate::stub::placement::live_arrivals,
                 crate::stub::walker::step_walkers,
+                crate::stub::saga_arms::ship_due_flushes,
                 crate::stub::weather::answer_weather_wants,
             )
                 .chain(),

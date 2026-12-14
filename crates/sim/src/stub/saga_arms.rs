@@ -662,8 +662,15 @@ fn foreign_takeover_target(dot: &Dot, entity: EntityId) -> bool {
 /// MEASURED before it: a walking pilot's boarding took two saga attempts and ten seconds on nine
 /// boardings of ten — the refused flush shipped nothing and the saga ran to its abort deadline.
 /// Nothing new crosses a realm boundary (SL6): the retry ships the same `SourceFlushed`, later.
+///
+/// ★ THE DUE FLUSHES (S1.9 part 1; the step 1 plan's §3.29 item 1): the second field holds each occupant's flush that
+/// this tick's inbound took, with its local tick. [`ship_due_flushes`] ships it right after this tick's walker step, so
+/// the record speaks at this tick (before S1.9 it shipped the walker one tick old: 10 m behind at the suit's boost).
 #[derive(Resource, Debug, Default)]
-pub struct PendingFlushes(pub BTreeMap<TransferId, (FlushSource, TickId)>);
+pub struct PendingFlushes(
+    pub BTreeMap<TransferId, (FlushSource, TickId)>,
+    pub Vec<(FlushSource, TickId)>,
+);
 
 /// What one attempt to ship an occupant's flush came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -677,7 +684,9 @@ enum FlushAttempt {
 }
 
 /// One attempt to ship the held subject's pose for `flush` (the occupant's path of
-/// [`on_flush_source`], shared with the retry). Monomorphic; every arm is a test's.
+/// [`ship_due_flushes`], shared with the retry). Monomorphic; every arm is a test's. ★ A shipped flush starts the
+/// walker's hand-over (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2): while its crossing stays in flight,
+/// its own push holds its speed, as the destination's does over the gap.
 #[allow(clippy::too_many_arguments)]
 fn ship_occupant_flush(
     flush: &FlushSource,
@@ -685,14 +694,14 @@ fn ship_occupant_flush(
     regions: &RealmRegions,
     placements: &PlacementLedger,
     tick: UniverseTick,
-    dots: &Dots,
+    dots: &mut Dots,
     stats: &mut StubStats,
     outbox: &mut OutboundBox,
 ) -> FlushAttempt {
     let Some(entity) = flush.subject.transfer_subject_entity() else {
         return FlushAttempt::Never; // a non-Entity subject is not a per-entity pose flush
     };
-    let Some(dot) = dots.0.values().find(|d| flush_target(d, entity)) else {
+    let Some(dot) = dots.0.values_mut().find(|d| flush_target(d, entity)) else {
         tracing::warn!(%entity, "FlushSource for an entity this shard does not hold — no pose to ship");
         return FlushAttempt::Never;
     };
@@ -736,7 +745,55 @@ fn ship_occupant_flush(
             state: vec![],
         }),
     );
+    dot.walker.hands_over = true;
     FlushAttempt::Shipped
+}
+
+/// ★ THE DUE FLUSHES SHIPPED (S1.9 part 1, ruling PH-Q6; the step 1 plan's §3.29 item 1), right after this tick's walker
+/// step: each occupant's flush that this tick's inbound took ships the walker's record after its step of this tick, so
+/// the record speaks at this tick and the destination steps the gap from it. A refusal as STALE is kept for the retry,
+/// as before; a fault is left to the saga's timeout.
+///
+/// **Example.** A player cruises out of a hull's realm at the suit's boost, 500 m/s. The flush comes in tick N's inbound;
+/// the walker step takes the player 10 m on; this system ships that place, stamped N, and the player's hold starts.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn ship_due_flushes(
+    config: Res<StubConfig>,
+    clock: Res<ClockSample>,
+    regions: Res<RealmRegions>,
+    placements: Res<crate::stub::placement::Placements>,
+    mut dots: ResMut<Dots>,
+    mut pending: ResMut<PendingFlushes>,
+    mut stats: ResMut<StubStats>,
+    mut outbox: ResMut<OutboundBox>,
+) {
+    if pending.1.is_empty() {
+        return;
+    }
+    for (flush, since) in std::mem::take(&mut pending.1) {
+        // The occupant's flush: shipped now, kept for the retry when the refusal was a STALE one, or left to the saga's
+        // timeout when it was a fault.
+        if ship_occupant_flush(
+            &flush,
+            &config,
+            &regions,
+            &placements.0,
+            clock.universe_tick,
+            &mut dots,
+            &mut stats,
+            &mut outbox,
+        ) == FlushAttempt::Stale
+        {
+            pending.0.insert(flush.transfer, (flush, since));
+            stats.flush_kept += 1;
+            tracing::info!(
+                transfer = ?flush.transfer,
+                to = ?flush.to_realm,
+                local_tick = since.0,
+                "FLUSH KEPT: the entry or the departure is not yet true — tried again every tick"
+            );
+        }
+    }
 }
 
 /// THE RETRY, every tick (D-TERRAIN-5 item 15): each kept flush is tried again while its crossing
@@ -749,7 +806,7 @@ pub(crate) fn retry_pending_flushes(
     clock: Res<ClockSample>,
     regions: Res<RealmRegions>,
     placements: Res<crate::stub::placement::Placements>,
-    dots: Res<Dots>,
+    mut dots: ResMut<Dots>,
     in_flight: Res<RequestInFlight>,
     mut pending: ResMut<PendingFlushes>,
     mut stats: ResMut<StubStats>,
@@ -786,7 +843,7 @@ pub(crate) fn retry_pending_flushes(
                 &regions,
                 &placements.0,
                 clock.universe_tick,
-                &dots,
+                &mut dots,
                 &mut stats,
                 &mut outbox,
             )
@@ -819,7 +876,6 @@ pub(crate) fn on_flush_source(
     placements: &PlacementLedger,
     tick: UniverseTick,
     local_tick: TickId,
-    dots: &Dots,
     driven: &mut crate::stub::authored::MovingChildren,
     exterior: &crate::stub::realm_head::ExteriorAuthority,
     pending: &mut PendingFlushes,
@@ -844,21 +900,9 @@ pub(crate) fn on_flush_source(
         );
         return;
     }
-    // The occupant's flush: shipped now, kept for the retry when the refusal was a STALE one, or
-    // left to the saga's timeout when it was a fault.
-    if ship_occupant_flush(
-        &flush, config, regions, placements, tick, dots, stats, outbox,
-    ) == FlushAttempt::Stale
-    {
-        pending.0.insert(flush.transfer, (flush, local_tick));
-        stats.flush_kept += 1;
-        tracing::info!(
-            transfer = ?flush.transfer,
-            to = ?flush.to_realm,
-            local_tick = local_tick.0,
-            "FLUSH KEPT: the entry or the departure is not yet true — tried again every tick"
-        );
-    }
+    // ★ The occupant's flush waits for this tick's walker step (S1.9 part 1; the step 1 plan's §3.29 item 1):
+    // [`ship_due_flushes`] ships it right after the step, so the record speaks at this tick.
+    pending.1.push((flush, local_tick));
 }
 
 /// Whether a dot is the local held holder of `entity` whose pose the source flushes. Monomorphic

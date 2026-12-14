@@ -105,6 +105,17 @@ impl Suit {
         )
     }
 
+    /// ★ THE SUIT'S HOLD DURING A HAND-OVER (the physics track's S1.9 part 1, the hold rule; the step 1 plan's §3.29
+    /// item 2): the software pushes toward the walker's own velocity, so it holds the pull only, within its rating, and the
+    /// speed stays.
+    ///
+    /// **Example.** A player cruises at 15 m/s over the home planet's plain and crosses into another realm. While the two
+    /// shards hand the player over, the suit holds the 9.8 m/s² of the pull and the player cruises on at 15 m/s.
+    #[must_use]
+    pub fn hold(&self, vel: DVec3, other: DVec3, dt_s: f64) -> DVec3 {
+        law::suit_push(vel, vel, other, self.rating.push_mps2, dt_s)
+    }
+
     /// ★ THE SWITCH TURNED OVER (one press of the switch). A switch not set yet stays not set: a press before the suit's
     /// first step is dropped.
     pub fn turn_over(&mut self) {
@@ -173,6 +184,26 @@ mod tests {
         assert_eq!(
             suit.push(DVec3::X, true, DVec3::ZERO, g, 0.02),
             crate::law::suit_push(DVec3::X * 500.0, DVec3::ZERO, g, 50.0, 0.02)
+        );
+    }
+
+    /// ★ The hold (S1.9 part 1, §3.29 item 2): the pull held, the speed kept; within the rating; nought in the vacuum.
+    #[test]
+    fn the_suits_hold_keeps_the_speed_and_holds_the_pull_within_its_rating() {
+        let suit = Suit::worn(EVA_SUIT);
+        let vel = DVec3::new(15.0, 0.0, -0.5);
+        let g = DVec3::new(0.0, 0.0, -9.8);
+        assert_eq!(
+            suit.hold(vel, g, 0.02),
+            -g,
+            "the pull held, no change of speed"
+        );
+        assert_eq!(suit.hold(vel, DVec3::ZERO, 0.02), DVec3::ZERO, "the vacuum");
+        let heavy = DVec3::new(0.0, 0.0, -80.0);
+        assert_eq!(
+            suit.hold(vel, heavy, 0.02),
+            DVec3::new(0.0, 0.0, 50.0),
+            "a pull past the rating: the rating"
         );
     }
 }

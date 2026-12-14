@@ -14346,6 +14346,56 @@ Appendix A answers each finding). NOBODY REVIEWED REVISION 3; after it was writt
   `waves.rs`, `try_trees.rs` and vd-terrain's `artifact.rs` and `plants` — all the terrain track's code from the
   remote `perf`, untouched by this build. ⬜ NOT RUN: HR5's coverage of PH30's lines, the cluster gates (B74), a window
   session to judge the jump, the switch and the slide (on the owner's word).
+  ✅ S1.9 PART 1 BUILT AND RUN, ONE GATE RED (2026-12-14, the owner's "Proceed with 1.9", the window session skipped;
+  the step 1 plan's §3.29, written before the build, and §3.30, the runs; each choice the track's decision under PH30,
+  NOT A RULING): THE GAP BY THE LAW, with no new data and no wire arm. The source ships a walker after its step in the
+  flush's tick (`saga_arms::ship_due_flushes`). THE HOLD RULE (§3.29 item 2; it amends the design's §11 for a walker):
+  from the flush to the commit at the source, and from the arrival to its first stick at the destination, the suit
+  holds the walker's speed and the pull (`Suit::hold`) and the legs hold its pace along the floor. The destination
+  steps an arrival's gap tick by tick by its own law: a walker in `step_walkers`, a hull in `placement::live_arrivals`
+  through the book's own step. The bound is the ledger's window (52 ticks in the game). The counters are
+  `arrival_gap_ticks_max`, `arrival_ahead` and `arrival_gap_refused`. The fence takes the three new names. G-SEAM-GAP
+  1–4, G-SEAM-PICTURE and the hand-over's G-IDENTICAL PASS (HR4, added after the review: G-SEAM's flow on a star
+  system's shard and on planets' shards, byte for byte). G-SEAM-PICTURE was added after the first run: the destination
+  at its promote is one ordinary step from the source's last row, bit for bit (the facing, read after the review,
+  within 7.7 × 10⁻²² rad). ★ G-SEAM FAILED in the cruise: the source's step is
+  1.994 × 10⁻⁶, 4.017 × 10⁻⁶ and 1.006 × 10⁻⁵ m/s, against 1.460, 2.919 and 7.294 × 10⁻⁶ at k = 2, 4 and 10. The
+  cause: the stick waits for the gap and the hold flies straight, but the stick's target turns with the walker's facing.
+  The facing turns by the level's turn AND by its twist about the up, and the tolerance does not count the twist.
+  Measured: √2 at the gate's place, 2.613 at 135° from the realm's +Y, and 1.0 along the +Y meridian; along the meridian
+  the tolerance as written holds. The tolerance is NOT widened (PH-Q14). The owner's word is owed on the options (§3.30);
+  the track recommends the twist's cure first, with the tolerance as written. The three tests named before the run are
+  CORRECTED as named. The
+  fence, the crossing e2e binaries, vd-core (414) and vd-sim (754, and the one red) are as §3.30 states.
+  ⬜ REGISTERED:
+  (a) The records cross in part 2 (A0; the SL6 word is owed). Until then a faller whose switch is off is NOT seamless:
+  the destination's login suit switches on in the air and holds the walker still, so the walker hovers (the reading at
+  k = 4: 0.41 m/s, the suit's full rating for one step plus the pull, less the pull over the gap; the cause found).
+  (b) A hull's own push is nought over the gap: a hull that held itself drops by g × gap (0.78 m/s in 4 ticks). Its
+  drive across the gap is part 2's question.
+  (c) THE FACING'S TWIST (`orient_in_frame`, the shortest arc from the realm's +Y): a walker with a fixed yaw does not
+  walk a great circle. Its heading turns by tan(α/2)·v⊥/r at every step, with no bound near the realm's −Y. Measured at
+  a walk with a still look: 0.16°/s at 1 km, 1.6°/s at 100 m and 16.3°/s at 10 m from the realm's −Y point (on the
+  home planet the equator at 90° W). The window's camera keeps its frame from the scene swap, so there the walk turns
+  away from the view; the cure is the shard's alone (§3.30).
+  (d) The hold flies straight, but PH28's engaged suit holds the level: 2.1 cm at the boost over the window's 52 ticks.
+  (e) An arrival over a realm that holds no ground yet loses its gap: `readvance_dots` carries it straight with no pull.
+  (f) A latched walker with no stick is now stepped and stamped from the flush to the commit. (`readvance_dots` freezes
+  a latched dot's stamp, so that the client's track does not flip between the two spaces. The crossing e2e binaries
+  pass.)
+  (g) The source's Ghost is frozen between the demote and the promote.
+  (h) The gap's length in the cluster: NOT MEASURED.
+  (i) A stick that comes between the adoption and the promote acts from the promote.
+  (j) A walker is stepped once a local tick (finding 4).
+  (k) An arrival before the realm's first pass is not caught up.
+  (l) The orphan re-home's new dot is not an arrival.
+  (m) The ghost band reads `VD_SPEED` (part 3).
+  (n) `transient.rs:239–240` moves to S1.8.
+  (o) `frame_conversion_e2e`'s two reds: red at HEAD and on the remote `perf` before part 1, and after it with the same
+  messages and numbers (16 pass; the slow chord-error test skipped: it reads no walker code).
+  (p) A hull's hand-over through the real flow on two shard kinds: OWED (argued only, from G-SEAM-GAP 1 and S1.4's
+  G-IDENTICAL; `live_arrivals` runs in the one common schedule).
+  ⬜ NOT RUN: HR5's coverage of part 1's lines, and the cluster gates (B74).
 - 🟥 **STEP 2 — THE AIR**: the medium function (Q18), the climate's own air column on the sea's datum (B25 item 1; the
   skin law's tropopause, U-W3), the wind and its profile (the profile moves out of the client's render crate), drag on
   the speed through the air, buoyancy in air (the parent computes the volume).

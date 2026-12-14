@@ -54,12 +54,41 @@ impl std::fmt::Debug for RealmStore {
     }
 }
 
-/// The destination's mutable half of an adoption, bundled so the dispatch stays legible.
+/// The destination's mutable half of an adoption, bundled so the dispatch stays legible. The berth row is written after
+/// the arrival's catch-up ([`put_berth`], S1.9 part 1), not here.
 pub(crate) struct AdoptSide<'a> {
     pub driven: &'a mut MovingChildren,
     pub exterior: &'a mut ExteriorAuthority,
-    pub store: &'a mut RealmStore,
     pub owed: &'a mut super::lineage::LineageOwed,
+}
+
+/// ★ THE BERTH ROW OF AN ADOPTED HULL (the ruler switch, slice 2; S1.9 part 1, the step 1 plan's §3.29 item 4), durable
+/// in this realm's own store, so a restart re-plants the hull under this realm as it stands at the end of its arrival's
+/// catch-up: its offset, its facing (★ its attitude when its home changed, 2026-09-27: a restart re-plants the hull as it
+/// was adopted, never in this realm's own axes), its bound and look, its fence. A shard with no store writes nothing.
+pub(crate) fn put_berth(
+    store: &mut RealmStore,
+    child: RealmId,
+    motion: &AuthoredMotion,
+    region: &vd_core::geometry::RealmRegion,
+    fence: Fence,
+) {
+    let Some(store) = store.0.as_mut() else {
+        return;
+    };
+    let berth = Berth {
+        child,
+        offset_m: motion.place().delta_m(LatticePos::ORIGIN, motion.tier()),
+        facing: motion.orient(),
+        bound: region.shape,
+        look: region.look.unwrap_or(region.shape),
+        fence,
+    };
+    store.put(
+        &super::built_store::berth_key(child),
+        &crate::io::bytes(super::built_store::encode_berth(&berth)),
+    );
+    store.commit();
 }
 
 /// The per-child tables a parent keeps beside its roster — the area-of-interest rows, the interest
@@ -201,7 +230,6 @@ pub(crate) fn adopt_exterior(
     let AdoptSide {
         driven,
         exterior,
-        store,
         owed,
     } = side;
     let child = RealmId::Ship(entity);
@@ -219,46 +247,26 @@ pub(crate) fn adopt_exterior(
             );
             return;
         };
-        // Re-advance to now: the flush was ticks ago and both sides coasted since (the source froze
-        // the drive), so the placement continues at the flushed velocity, never with a jump back.
-        let gap_s = tick.0.saturating_sub(pose.universe_tick.0) as f64 * config.tick_dt_s;
-        let now_pose = pose.advanced_ballistic(DVec3::ZERO, gap_s, tick);
-        let tier = now_pose.frame.tier();
-        // ★ THE ARRIVAL ON THE RECORD (S1.4): the motion this realm authors from now, on the record's grids. Its place
-        // and facing are the hull's centre, its facing and its berth row below, so the four agree bit for bit; a motion
-        // already on the grid keeps its velocity, facing and spin exactly (a crossing never changes a speed).
-        let arrived = AuthoredMotion::new(now_pose.pos, now_pose.vel, now_pose.orient, spin, tier);
+        // ★ THE ARRIVAL AT ITS RECORD (S1.4; S1.9 part 1, ruling PH-Q6, the step 1 plan's §3.29 item 4): the motion the
+        // source flushed, on the record's grids, which speaks at its tick. This realm steps it over the gap by its own law
+        // right after the inbound (the placement module's pass of the arrivals, outside this fence), and only then writes
+        // its centre, facing and berth row again, so the four agree bit for bit. Before S1.9 the record went on a straight
+        // line with no pull. A motion already on the grid keeps its velocity, facing and spin exactly (a crossing never
+        // changes a speed).
+        let arrived = AuthoredMotion::new(pose.pos, pose.vel, pose.orient, spin, pose.frame.tier());
         let mut region = blob.region;
         region.realm = child;
         region.parent = Some(config.realm);
         region.center = ParentCentre::authored(arrived.place());
         regions.adopt_child(region);
         // The hull restates what it IS to its new parent (slice 3): it is adopted with no push and no facts.
-        driven.adopt(child, arrived, tick);
+        driven.adopt_arrival(child, arrived, pose.universe_tick, tick);
         exterior.0.insert(child, fence);
         // The hull must be TOLD it is mine now (slice 3): owed until its facts arrive.
         super::lineage::lineage_owed(child, owed);
-        // ★ THE ATTITUDE IT STANDS IN NOW (2026-09-27), held with this realm's berthed facings —
-        // the same fact the berth row below makes durable.
+        // ★ THE ATTITUDE IT STANDS IN (2026-09-27), held with this realm's berthed facings — the same fact the berth row
+        // makes durable after the catch-up.
         regions.set_facing(child, arrived.orient());
-        // THE BERTH ROW, durable in my own store, so a restart re-plants the hull under ME.
-        if let Some(store) = store.0.as_mut() {
-            let berth = Berth {
-                child,
-                offset_m: arrived.place().delta_m(LatticePos::ORIGIN, tier),
-                // ★ ITS ATTITUDE WHEN ITS HOME CHANGED (2026-09-27), written with its offset: a
-                // restart re-plants the hull as it was adopted, never in this realm's own axes.
-                facing: arrived.orient(),
-                bound: region.shape,
-                look: region.look.unwrap_or(region.shape),
-                fence,
-            };
-            store.put(
-                &super::built_store::berth_key(child),
-                &crate::io::bytes(super::built_store::encode_berth(&berth)),
-            );
-            store.commit();
-        }
         // WHO RUNS THE HULL: the directory says; the reply fills the up-lanes' admission map.
         outbox.push_flow(
             config.orchestrator,
@@ -273,7 +281,8 @@ pub(crate) fn adopt_exterior(
             own = %config.realm,
             ?fence,
             at_tick = tick.0,
-            pos_m = %vd_core::pose::describe(now_pose.pos, now_pose.frame),
+            record_tick = pose.universe_tick.0,
+            pos_m = %vd_core::pose::describe(pose.pos, pose.frame),
             "EXTERIOR ADOPTED: this realm authors the hull's placement from now on",
         );
     }

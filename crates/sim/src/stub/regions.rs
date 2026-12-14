@@ -486,6 +486,19 @@ impl RealmRegions {
     /// containment, the lookups and a static row all read the one place its motion rests at. Example: a hull that fell
     /// 200 m onto the spaceport's valley rests; from this tick its authored centre is its rest place, not its berth.
     pub(crate) fn rest_at(&mut self, child: RealmId, place: LatticePos, facing: DQuat) {
+        self.authored_at(child, place, facing);
+    }
+
+    /// ★ AN ARRIVAL CAUGHT UP (S1.9 part 1; the step 1 plan's §3.29 item 4): the place and the facing that its catch-up
+    /// reached fold into the centre and the attitude this realm authors for it, by the same fold as a rest place. Example:
+    /// a hull whose record came four ticks old is stepped four times by this realm's field; its centre is the place it
+    /// reached, so the containment and a static row read where it is now.
+    pub(crate) fn arrived_at(&mut self, child: RealmId, place: LatticePos, facing: DQuat) {
+        self.authored_at(child, place, facing);
+    }
+
+    /// The fold of a place and a facing into a child's authored centre and attitude; its lift goes to nought.
+    fn authored_at(&mut self, child: RealmId, place: LatticePos, facing: DQuat) {
         self.lifts.remove(&child);
         self.facings.insert(child, facing);
         let Some(&ix) = self.ix_of.get(&child) else {

@@ -311,6 +311,8 @@ pub(crate) fn apply_input(
     // ★ THE BODY FOLLOWS THE HELD STICK, ONE STEP A TICK (2026-10-01; since S1.6 by the law,
     // `stub::walker::step_walkers`): the input states what the player holds; the shard's own tick moves the body.
     dot.walk_stick = Some(input.movement);
+    // ★ THE ARRIVAL'S HOLD ENDS AT ITS FIRST STICK (S1.9 part 1, the hold rule; the step 1 plan's §3.29 item 2).
+    dot.walker.arrives = false;
     // ★ THE BOOST IS PART OF THE STICK (S1.6, decision 4): the legs' run, the suit's boost; latest wins.
     dot.walker.boost =
         input.action_bits & vd_core::controls::mask_of(vd_core::controls::BOOST_INDEX) != 0;
@@ -384,7 +386,8 @@ impl Dot {
         self.prev_offset = pose.pos;
         // A stick held before the arrival is a statement about the realm left behind.
         self.walk_stick = None;
-        // The suit keeps its switch; the boost and the switch bit read in the realm left behind are dropped (§3.27).
+        // The suit keeps its switch; the boost and the switch bit read in the realm left behind are dropped (§3.27). ★ The
+        // walker holds its speed until its first stick here, and its first step here steps the gap (S1.9 part 1, §3.29).
         self.walker.arrive();
     }
 }
@@ -490,6 +493,9 @@ mod stick_tests {
                 boost: false,
                 switch_seen: None,
                 waits: false,
+                hands_over: false,
+                arrives: false,
+                catches_up: false,
             },
             entity: EntityId::pack(vd_core::entity_kind::EntityKind::Player, 1, 1, 1),
             account: AccountId(1),

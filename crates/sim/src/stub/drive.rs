@@ -503,12 +503,118 @@ pub struct OwnBody(pub Option<vd_core::built::BuiltBody>);
 /// ★ REST BY LAW (S1.5; rulings PH-Q3, PH-Q11): the first map holds the AWAKE children, the ones the law steps; the rest
 /// book holds the children AT REST, which no pass steps. A child keeps its entry (its facts, its fences) across rest:
 /// only its set changes.
+///
+/// ★ THE ARRIVALS (S1.9 part 1; the step 1 plan's §3.29 item 4): the fourth field holds each child adopted at its record
+/// since the last catch-up, with its record's tick; [`DrivenChildren::catch_up_arrivals`] steps each over its gap and
+/// empties it.
 #[derive(Debug, Default)]
 pub struct DrivenChildren(
     pub std::collections::BTreeMap<vd_core::pose::RealmId, DrivenChild>,
     pub Option<vd_core::ids::UniverseTick>,
     pub RestBook,
+    pub std::collections::BTreeMap<vd_core::pose::RealmId, vd_core::ids::UniverseTick>,
 );
+
+/// ★ A STEP'S TWO INSTANTS (S1.4): the step that ends at the universe tick `end` starts one tick before; each read in
+/// seconds since the epoch at `tick_hz`, the clock's own instants.
+fn step_instants(end: u64, tick_hz: f64) -> (f64, f64) {
+    (
+        vd_core::kinematics::secs_since_epoch(end.saturating_sub(1), tick_hz),
+        vd_core::kinematics::secs_since_epoch(end, tick_hz),
+    )
+}
+
+/// ★ ONE STEP OF ONE AWAKE CHILD (S1.4, S1.5; S1.9 part 1, the step 1 plan's §3.29 item 4): the body of the book's pass
+/// ([`DrivenChildren::advance_all_in`]) for one child, shared with the catch-up of an arrival
+/// ([`DrivenChildren::catch_up_arrivals`]) so the two are one law, bit for bit. `now` is the pass's tick (the drive's
+/// freshness is read at it); `instants` the step's two instants; `need` the rest clock's steps. Whether the child comes to
+/// rest at this step's end.
+fn step_driven_child<'g>(
+    realm: vd_core::pose::RealmId,
+    child: &mut DrivenChild,
+    (now, stale_after_ticks): (vd_core::ids::UniverseTick, u64),
+    ambient: &Ambient,
+    (instants, dt_s, need): ((f64, f64), f64, u32),
+    place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place<'g>,
+) -> bool {
+    // A frozen child coasts: its drive is withheld, never its motion (the ruler switch, slice 2). A child without its
+    // facts coasts and is pushed, without drag.
+    let (push, turn) = if child.frozen {
+        ([0; 3], [0; 3])
+    } else {
+        fresh_drive(child, now, stale_after_ticks)
+    };
+    let place = place_of(realm, &child.state);
+    let before = child.state;
+    child.state = advance_driven_between(
+        &child.state,
+        push,
+        turn,
+        child.facts.as_ref(),
+        ambient,
+        &place,
+        instants,
+        dt_s,
+    );
+    // ★ A BODY THE LAW MOVES IS IN THE LAW (PH22; §3.26, the review's item 1): where the realm holds no ground yet and its
+    // field is told, an entry its facts opened falls — from that step it is a body in flight, and it does not wait when
+    // the ground comes. Example: a first solve tells the planet's field hours before its ground; a hull whose facts came
+    // first falls, and meets the ground by the contact when it is armed.
+    child.in_law |= child.state != before;
+    let passes =
+        (push == [0; 3]) & (turn == [0; 3]) & passes_rest(child, ambient, &place, instants.1);
+    let (count, rests) = vd_core::law::rest_clock(child.slow_steps, passes, need);
+    child.slow_steps = count;
+    rests
+}
+
+/// ★ THE GAP OF AN ARRIVAL (S1.9 part 1; the step 1 plan's §3.29 items 3 and 4): how many ordinary steps take its record
+/// from the record's tick to the realm's tick. A record after the realm's tick takes none (`ahead`); a gap longer than the
+/// ledger's window is not stepped (`refused`, its steps nought): the arrival joins the ordinary steps from now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gap {
+    /// The ordinary steps over the gap.
+    pub steps: u64,
+    /// Whether the record's tick is after the realm's tick.
+    pub ahead: bool,
+    /// Whether the gap was longer than the window.
+    pub refused: bool,
+}
+
+impl Gap {
+    /// The gap from the record's tick `at` to the realm's tick `to`, within `bound` ticks.
+    ///
+    /// **Example.** A hull's record of tick 96 reaches the home planet's shard at its tick 100, and the ledger's window is
+    /// 22 ticks: the gap takes 4 steps. A record of tick 0 at tick 100 is refused: no step.
+    #[must_use]
+    pub fn of(at: vd_core::ids::UniverseTick, to: vd_core::ids::UniverseTick, bound: u64) -> Gap {
+        let gap = to.0.saturating_sub(at.0);
+        let refused = gap > bound;
+        Gap {
+            steps: gap * u64::from(!refused),
+            ahead: at.0 > to.0,
+            refused,
+        }
+    }
+
+    /// The gap counted in the shard's statistics: the longest gap stepped, an arrival ahead, a gap refused.
+    pub(crate) fn count(self, stats: &mut crate::stub::StubStats) {
+        stats.arrival_gap_ticks_max = stats.arrival_gap_ticks_max.max(self.steps);
+        stats.arrival_ahead += u64::from(self.ahead);
+        stats.arrival_gap_refused += u64::from(self.refused);
+    }
+}
+
+/// ★ ONE ARRIVAL CAUGHT UP (S1.9 part 1): the child, its gap, and whether it came to rest during the catch-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaughtUp {
+    /// The arriving child.
+    pub child: vd_core::pose::RealmId,
+    /// Its gap.
+    pub gap: Gap,
+    /// Whether it rests at the catch-up's end.
+    pub rests: bool,
+}
 
 /// ★ THE CHILDREN AT REST (S1.5; the design's §6.4): a body at rest is not stepped and no pass visits it; an event wakes it
 /// (its own push, a change of its support). And the count of the bodies the law stepped in its last pass (G-SCALE).
@@ -777,11 +883,7 @@ impl DrivenChildren {
         let need = vd_core::law::rest_steps(dt_s);
         let (mut stepped, mut rested) = (0_u64, Vec::new());
         for j in 0..steps {
-            let end = now.0 - (steps - 1 - j);
-            let instants = (
-                vd_core::kinematics::secs_since_epoch(end.saturating_sub(1), tick_hz),
-                vd_core::kinematics::secs_since_epoch(end, tick_hz),
-            );
+            let instants = step_instants(now.0 - (steps - 1 - j), tick_hz);
             let mut now_at_rest = Vec::new();
             // ★ ONLY THE AWAKE (S1.5): the children at rest are in the rest book, so this loop never reaches them (SL9).
             for (realm, child) in &mut self.0 {
@@ -790,36 +892,14 @@ impl DrivenChildren {
                     continue;
                 }
                 stepped += 1;
-                // A frozen child coasts: its drive is withheld, never its motion (the ruler switch,
-                // slice 2). A child without its facts coasts and is pushed, without drag.
-                let (push, turn) = if child.frozen {
-                    ([0; 3], [0; 3])
-                } else {
-                    fresh_drive(child, now, stale_after_ticks)
-                };
-                let place = place_of(*realm, &child.state);
-                let before = child.state;
-                child.state = advance_driven_between(
-                    &child.state,
-                    push,
-                    turn,
-                    child.facts.as_ref(),
+                if step_driven_child(
+                    *realm,
+                    child,
+                    (now, stale_after_ticks),
                     ambient,
-                    &place,
-                    instants,
-                    dt_s,
-                );
-                // ★ A BODY THE LAW MOVES IS IN THE LAW (PH22; §3.26, the review's item 1): where the realm holds no ground
-                // yet and its field is told, an entry its facts opened falls — from that step it is a body in flight, and
-                // it does not wait when the ground comes. Example: a first solve tells the planet's field hours before its
-                // ground; a hull whose facts came first falls, and meets the ground by the contact when it is armed.
-                child.in_law |= child.state != before;
-                let passes = (push == [0; 3])
-                    & (turn == [0; 3])
-                    & passes_rest(child, ambient, &place, instants.1);
-                let (count, rests) = vd_core::law::rest_clock(child.slow_steps, passes, need);
-                child.slow_steps = count;
-                if rests {
+                    (instants, dt_s, need),
+                    place_of,
+                ) {
                     now_at_rest.push(*realm);
                 }
             }
@@ -830,6 +910,59 @@ impl DrivenChildren {
         }
         self.2.stepped = stepped;
         rested
+    }
+
+    /// ★ THE ARRIVALS CAUGHT UP (S1.9 part 1, rulings PH-Q6 and PH16; the step 1 plan's §3.29 item 4): each child adopted at
+    /// its record since the last call is stepped from its record's tick to the tick of the book's last pass, one ordinary
+    /// step for each tick of the gap at that tick's own instants, by the pass's own step ([`step_driven_child`]). So it
+    /// stands where the book's passes would have taken it, bit for bit. A record after that tick takes no step; a gap longer
+    /// than `bound` ticks takes no step and is refused ([`Gap::of`]). A child that comes to rest during its catch-up rests at
+    /// once. The list of arrivals is emptied. Before the book's first pass an arrival takes no step.
+    ///
+    /// **Example.** A hull leaves a station's realm and falls into the home planet's realm. The planet's shard takes its
+    /// record of tick 96 at tick 100, after its pass of tick 100: the hull takes the four steps of the planet's field and
+    /// turn that the pass would have given it, and it falls on with no hitch.
+    pub(crate) fn catch_up_arrivals<'g>(
+        &mut self,
+        stale_after_ticks: u64,
+        ambient: &Ambient,
+        (dt_s, tick_hz): (f64, f64),
+        bound: u64,
+        place_of: &dyn Fn(vd_core::pose::RealmId, &AuthoredMotion) -> Place<'g>,
+    ) -> Vec<CaughtUp> {
+        let arrivals = std::mem::take(&mut self.3);
+        let need = vd_core::law::rest_steps(dt_s);
+        let mut caught = Vec::new();
+        for (realm, at) in arrivals {
+            let to = self.1.unwrap_or(at);
+            let gap = Gap::of(at, to, bound);
+            let mut rests = false;
+            if let Some(child) = self.0.get_mut(&realm) {
+                for j in 0..gap.steps {
+                    let instants = step_instants(to.0 - (gap.steps - 1 - j), tick_hz);
+                    rests = step_driven_child(
+                        realm,
+                        child,
+                        (to, stale_after_ticks),
+                        ambient,
+                        (instants, dt_s, need),
+                        place_of,
+                    );
+                    if rests {
+                        break;
+                    }
+                }
+            }
+            if rests {
+                self.rest(realm);
+            }
+            caught.push(CaughtUp {
+                child: realm,
+                gap,
+                rests,
+            });
+        }
+        caught
     }
 
     /// ★ THE CHILD RESTS (S1.5; the design's §6.4): the seam writes nought speed and nought spin into its record, at its
@@ -3261,5 +3394,244 @@ mod tests {
         assert!(book.release(child), "a release takes a child at rest");
         assert!(book.motion_of(child).is_none() & !book.rests(child) & !book.moves(child));
         assert!(!book.release(child));
+    }
+
+    /// The bits of two motions are equal: the place's cell and offset, the velocity, the attitude, the spin and the tier.
+    fn same_motion(a: &AuthoredMotion, b: &AuthoredMotion, label: &str) {
+        assert_eq!(a.place().cell(), b.place().cell(), "{label}: the cell");
+        assert_eq!(
+            a.place().offset().to_array().map(f64::to_bits),
+            b.place().offset().to_array().map(f64::to_bits),
+            "{label}: the offset"
+        );
+        assert_eq!(
+            a.vel_mps().to_array().map(f64::to_bits),
+            b.vel_mps().to_array().map(f64::to_bits),
+            "{label}: the velocity"
+        );
+        assert_eq!(
+            a.orient().to_array().map(f64::to_bits),
+            b.orient().to_array().map(f64::to_bits),
+            "{label}: the attitude"
+        );
+        assert_eq!(
+            a.spin_radps().to_array().map(f64::to_bits),
+            b.spin_radps().to_array().map(f64::to_bits),
+            "{label}: the spin"
+        );
+        assert_eq!(a.tier(), b.tier(), "{label}: the tier");
+    }
+
+    /// Where a child is for the catch-up's tests: in the open, or on a round floor 5 m over the level.
+    fn place(floored: bool) -> Place<'static> {
+        Place {
+            floor: floored.then(|| {
+                Box::new(vd_core::law::SphereFloor {
+                    floor_m: R_HOME + 5.0,
+                    mu: vd_core::law::BYERLEE_FRICTION_LOW_STRESS,
+                }) as Box<dyn vd_core::law::ContactFloor>
+            }),
+            reach_m: 0.0,
+        }
+    }
+
+    /// One pass of `book`'s law at the universe tick `at`, at the game's step (0.02 s), every child at [`place`].
+    fn pass_at(
+        book: &mut crate::stub::authored::MovingChildren,
+        at: u64,
+        ambient: &Ambient,
+        floored: bool,
+    ) {
+        let _ = book.integrator_mut().advance_all_in(
+            UniverseTick(at),
+            super::DRIVE_STALE_AFTER_TICKS,
+            ambient,
+            (0.02, 50.0),
+            false,
+            &|_, _| place(floored),
+        );
+    }
+
+    /// The catch-up of `book`'s arrivals at the game's step, every child at [`place`], within `bound` ticks.
+    fn catch_up(
+        book: &mut crate::stub::authored::MovingChildren,
+        ambient: &Ambient,
+        floored: bool,
+        bound: u64,
+    ) -> Vec<super::CaughtUp> {
+        book.integrator_mut().catch_up_arrivals(
+            super::DRIVE_STALE_AFTER_TICKS,
+            ambient,
+            (0.02, 50.0),
+            bound,
+            &|_, _| place(floored),
+        )
+    }
+
+    /// The home planet's field (the tests' own numbers), its turn and its level.
+    fn home_air() -> Ambient {
+        Ambient {
+            level_m: Some(R_HOME),
+            ..body_field(Some(DVec3::new(
+                0.0,
+                0.0,
+                std::f64::consts::TAU / 259_597.0,
+            )))
+        }
+    }
+
+    /// ★ G-SEAM-GAP 1, A HULL (S1.9 part 1; the step 1 plan's §3.29, the gate and its tolerance written before the build
+    /// and the run). A hull adopted at its record of tick F and caught up to F + k equals, bit for bit, the same hull
+    /// stepped by the book's own passes from F to F + k (k = 1, 4, 10; the home planet's field and turn, in the air). One
+    /// more pass of both: equal again. The control: a straight line from F (no pull) misses the caught-up speed by `g·k·dt`
+    /// within 1 %.
+    #[test]
+    fn g_seam_gap_1_a_hull_caught_up_over_its_gap_equals_the_books_own_passes() {
+        use crate::stub::authored::MovingChildren;
+        const F: u64 = 200;
+        let child = ship_coord().lowered();
+        let air = home_air();
+        // In the air, 1 km over the level, flying and turning.
+        let up = DVec3::new(1.0, 0.0, 1.0).normalize();
+        let record = AuthoredMotion::new(
+            LatticePos::from_metres(up * (R_HOME + 1_000.0), Tier::Fine),
+            DVec3::new(0.0, 60.0, -5.0),
+            DQuat::from_rotation_y(0.6),
+            DVec3::new(0.0, 0.25, 0.0),
+            Tier::Fine,
+        );
+        for k in [1_u64, 4, 10] {
+            // The book's own passes: the hull is adopted at tick F, then one pass a tick to F + k.
+            let mut passes = MovingChildren::default();
+            pass_at(&mut passes, F, &air, false);
+            passes.adopt(child, record, UniverseTick(F));
+            for t in F + 1..=F + k {
+                pass_at(&mut passes, t, &air, false);
+            }
+            // The catch-up: the pass of tick F + k runs first, then the arrival at its record of tick F is caught up.
+            let mut caught = MovingChildren::default();
+            pass_at(&mut caught, F + k, &air, false);
+            caught.adopt_arrival(child, record, UniverseTick(F), UniverseTick(F + k));
+            assert_eq!(
+                catch_up(&mut caught, &air, false, 22),
+                vec![super::CaughtUp {
+                    child,
+                    gap: super::Gap {
+                        steps: k,
+                        ahead: false,
+                        refused: false
+                    },
+                    rests: false
+                }],
+                "k {k}"
+            );
+            let a = caught.motion_of(child).expect("caught up");
+            same_motion(
+                &a,
+                &passes.motion_of(child).expect("passed"),
+                &format!("k {k}"),
+            );
+            // One more pass of both: equal again.
+            pass_at(&mut passes, F + k + 1, &air, false);
+            pass_at(&mut caught, F + k + 1, &air, false);
+            same_motion(
+                &caught.motion_of(child).expect("caught up"),
+                &passes.motion_of(child).expect("passed"),
+                &format!("k {k}, one pass on"),
+            );
+            // The control: a straight line from F (no pull) misses the caught-up speed by g·k·dt.
+            let missed = (a.vel_mps() - record.vel_mps()).length();
+            let model = G_HOME * k as f64 * 0.02;
+            eprintln!(
+                "G-SEAM-GAP 1 CONTROL: k {k}: the straight line misses {missed:.9} m/s; g·k·dt {model:.9} m/s"
+            );
+            assert!(
+                (missed / model - 1.0).abs() <= 0.01,
+                "k {k}: the straight line misses {missed} m/s against g·k·dt {model} m/s"
+            );
+        }
+    }
+
+    /// ★ THE CATCH-UP AT ITS EDGES (S1.9 part 1; the step 1 plan's §3.29 items 3 and 4; exact). A hull that arrives at rest
+    /// on its floor comes to rest in its catch-up at the step where the book's passes rest it, and the two books are
+    /// equal, bit for bit. A record ahead of the book's pass takes no step and is told ahead; a gap past the bound takes no
+    /// step and is told refused; an arrival that rests before its catch-up takes no step.
+    #[test]
+    fn the_catch_up_rests_an_arrival_as_the_passes_do_and_steps_no_gap_it_refuses() {
+        use crate::stub::authored::MovingChildren;
+        const F: u64 = 300;
+        let child = ship_coord().lowered();
+        let air = home_air();
+        let record = at_rest_at(DVec3::Z * (R_HOME + 5.0));
+        // At rest on its floor, a gap of 60 ticks: the rest clock's 50 steps pass inside it.
+        const K: u64 = 60;
+        let mut passes = MovingChildren::default();
+        pass_at(&mut passes, F, &air, true);
+        passes.adopt(child, record, UniverseTick(F));
+        for t in F + 1..=F + K {
+            pass_at(&mut passes, t, &air, true);
+        }
+        let mut caught = MovingChildren::default();
+        pass_at(&mut caught, F + K, &air, true);
+        caught.adopt_arrival(child, record, UniverseTick(F), UniverseTick(F + K));
+        let up_to = catch_up(&mut caught, &air, true, 100);
+        assert_eq!(up_to.len(), 1);
+        assert!(up_to[0].rests, "it comes to rest in its catch-up");
+        assert!(passes.rests(child) & caught.rests(child), "both rest");
+        same_motion(
+            &caught.motion_of(child).expect("caught up"),
+            &passes.motion_of(child).expect("passed"),
+            "at rest",
+        );
+        // A record ahead of the book's pass: no step, told ahead.
+        let flying = record.with_velocity(DVec3::new(3.0, 0.0, 0.0));
+        let mut ahead = MovingChildren::default();
+        pass_at(&mut ahead, F, &air, false);
+        ahead.adopt_arrival(child, flying, UniverseTick(F + 5), UniverseTick(F));
+        assert_eq!(
+            catch_up(&mut ahead, &air, false, 22)[0].gap,
+            super::Gap {
+                steps: 0,
+                ahead: true,
+                refused: false
+            }
+        );
+        assert_eq!(ahead.motion_of(child), Some(flying), "ahead: no step");
+        // A gap past the bound: no step, told refused.
+        let mut old = MovingChildren::default();
+        pass_at(&mut old, F + 23, &air, false);
+        old.adopt_arrival(child, flying, UniverseTick(F), UniverseTick(F + 23));
+        assert_eq!(
+            catch_up(&mut old, &air, false, 22)[0].gap,
+            super::Gap {
+                steps: 0,
+                ahead: false,
+                refused: true
+            }
+        );
+        assert_eq!(old.motion_of(child), Some(flying), "refused: no step");
+        // An arrival that rests before its catch-up: no step.
+        let mut rested = MovingChildren::default();
+        pass_at(&mut rested, F + 4, &air, false);
+        rested.adopt_arrival(child, flying, UniverseTick(F), UniverseTick(F + 4));
+        rested.integrator_mut().rest(child);
+        let up_to = catch_up(&mut rested, &air, false, 22);
+        assert!(!up_to[0].rests);
+        assert!(rested.rests(child));
+        // The list of arrivals is empty after a catch-up: the next one steps nothing.
+        assert_eq!(catch_up(&mut caught, &air, true, 100), vec![]);
+        // The gap's counters: the longest gap stepped, an arrival ahead, a gap refused.
+        let mut stats = StubStats::default();
+        up_to[0].gap.count(&mut stats);
+        super::Gap::of(UniverseTick(F + 5), UniverseTick(F), 22).count(&mut stats);
+        super::Gap::of(UniverseTick(F), UniverseTick(F + 23), 22).count(&mut stats);
+        assert_eq!(
+            (
+                stats.arrival_gap_ticks_max,
+                stats.arrival_ahead,
+                stats.arrival_gap_refused
+            ),
+            (4, 1, 1)
+        );
     }
 }

@@ -303,6 +303,11 @@ const LAW_FENCED_NAMES: &[&str] = &[
     "contact_with",
     "hold_first",
     "NORMAL_STEP_M",
+    // added with S1.9 part 1 (the gap by the law; the step 1 plan's §3.29), before its run: the book's catch-up of an
+    // arrival, the one step it shares with the pass, and the system that runs it
+    "catch_up_arrivals",
+    "step_driven_child",
+    "live_arrivals",
 ];
 
 /// Whether `word` stands in `line` as a whole identifier (no identifier character on either side).
@@ -343,6 +348,7 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
         "book.integrator_mut().advance_all_in(now, 5, &air, dt, &place);\n",
         "    let moved = walker_step(dot, stick, &realm);\n",
         "    let floor = BodyFloor { ground, shape, facing, clearance_m, friction };\n",
+        "    let caught = book.catch_up_arrivals(5, &air, dt, 22, &place);\n",
     ] {
         assert_eq!(
             law_offending_lines(planted),
@@ -353,6 +359,7 @@ fn sl4_the_crossing_and_containment_modules_cannot_name_the_law_or_the_integrato
     for lawful in [
         "fn f(book: &MovingChildren) {}\n",
         "fn f(book: &ReDrivenChildren) {}\n",
+        "    driven.adopt_arrival(child, arrived, pose.universe_tick, tick);\n",
         "// a crossing re-driven on its ttl; the one law; a flaw::x\n",
     ] {
         assert!(

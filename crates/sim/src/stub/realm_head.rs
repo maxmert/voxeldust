@@ -633,7 +633,6 @@ pub(crate) fn on_directory_reply(
                 placements,
                 clock.universe_tick,
                 clock.local_tick,
-                dots,
                 driven,
                 exterior,
                 pending_flushes,
@@ -658,7 +657,6 @@ pub(crate) fn on_directory_reply(
                 crate::stub::exterior::AdoptSide {
                     driven,
                     exterior,
-                    store,
                     owed: lineage.owed,
                 },
                 clock.universe_tick,

@@ -2908,7 +2908,7 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
         .delta_m(LatticePos::ORIGIN, own_frame.tier());
     assert!(
         (centre.x - 310.0).abs() < 1e-6,
-        "re-advanced two ticks at 100 m/s (0.05 s each): {centre:?}"
+        "caught up over its gap of two ticks at 100 m/s (0.05 s each) by the book's own step: {centre:?}"
     );
     assert_eq!(adopted.shape, row.shape);
     let driven = rig
@@ -2940,15 +2940,18 @@ fn a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_d
     // the one it is driven from — so a restart re-plants it as it was.
     // ★ ON THE RECORD'S GRID (S1.4, the plan §3.22 item 6): the attitude it arrived in, written to the
     // record's facing grid, so within half a step (2⁻³¹) of it in each component.
+    // ★ CORRECTED by S1.9 part 1 (the step 1 plan's §3.29 item 4, named before the run): this realm steps the hull over
+    // its gap by its own law, so the attitude is the arrival's turned by its spin over the gap's two ticks (0.6 rad +
+    // 2 × 0.05 s × 0.25 rad/s about y), within two half steps of the record's grid (2 × 2⁻³¹) in each component.
     for (got, want) in berth
         .facing
         .to_array()
         .into_iter()
-        .zip(DQuat::from_rotation_y(0.6).to_array())
+        .zip(DQuat::from_rotation_y(0.6 + 2.0 * 0.05 * 0.25).to_array())
     {
         assert!(
-            (got - want).abs() <= 2f64.powi(-31),
-            "the attitude it arrived in, not the parent's axes: {got} against {want}"
+            (got - want).abs() <= 2.0 * 2f64.powi(-31),
+            "the attitude it arrived in, turned over its gap, not the parent's axes: {got} against {want}"
         );
     }
     assert_eq!(berth.facing, held.state.orient());

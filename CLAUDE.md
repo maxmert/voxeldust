@@ -166,15 +166,31 @@ since 2026-09-07 `main` IS this tree (fast-forwarded from the `warp` worktree at
     boost bit, the ladder a temporary test tool for a hull's pilot until a hull has its own controls (amends B145 for that
     time); STANDS: PH23's condition, the hard rules and standing laws (SL6 still asks), no commit or push without the
     owner's word, B74's targeted tests only, PH-Q14; each choice recorded as "the track's decision under PH30".
-    ★ PH30's FIRST BUILD (2026-12-13; the step 1 plan's §3.27–§3.28; NOT A RULING; no commit asked): THE SUIT'S OWN
-    RECORD (`vd_core::occupant::Suit`: rating, switch, software); THE SWITCH SET BY THE SUIT'S FIRST STEP — off on a
-    floor, on in the air (closes PH28's open item by the track's decision); THE SWITCH'S LANE one action bit, the parity
-    of the `X` presses (`SUIT_SWITCH_INDEX`; no wire arm, no SL6 ask; PH27's form taken under PH30); the ladder's swap on
-    `\`; THE JUMP the body's take-off speed 2.906 m/s (a named Earth calibration, Yingling et al. 2018's flight-time
-    43.05 cm), in one step; THE SLIDE past `top + push·dt` (PH29's brake CORRECTED to 8.41 m/s²); G-JUMP, G-SLIDE,
-    G-SWITCH 1–8, G-IDENTICAL and the older gates of vd-core and vd-sim PASS; vd-client's one failing test (the water
-    sheet's glint, the terrain track's shelter law) and the clippy lints in untouched files are the terrain track's;
-    owed: HR5's coverage, the cluster gates, the owner's window session.
+    ★ PH30's FIRST BUILD (2026-12-13; the step 1 plan's §3.27–§3.28; NOT A RULING; committed and pushed, `ae1cb2d8`):
+    THE SUIT'S OWN RECORD (`vd_core::occupant::Suit`: rating, switch, software); THE SWITCH SET BY THE SUIT'S FIRST
+    STEP — off on a floor, on in the air (closes PH28's open item by the track's decision); THE SWITCH'S LANE one action
+    bit, the parity of the `X` presses (`SUIT_SWITCH_INDEX`; no wire arm, no SL6 ask; PH27's form taken under PH30); the
+    ladder's swap on `\`; THE JUMP the body's take-off speed 2.906 m/s (a named Earth calibration, Yingling et al. 2018's
+    flight-time 43.05 cm), in one step; THE SLIDE past `top + push·dt` (PH29's brake CORRECTED to 8.41 m/s²); G-JUMP,
+    G-SLIDE, G-SWITCH 1–8, G-IDENTICAL and the older gates of vd-core and vd-sim PASS; vd-client's one failing test (the
+    water sheet's glint, the terrain track's shelter law) and the clippy lints in untouched files are the terrain
+    track's; owed: HR5's coverage, the cluster gates (the window session skipped by PH31).
+    ★ PH31 (2026-12-13, "Let's skip window. Proceed with 1.9, but please make sure that you understand the seamless
+    requirements … Did we miss something there?"): THE WINDOW SESSION SKIPPED; S1.9 PROCEEDS UNDER THE SEAMLESS LAWS
+    (POSE-CONTINUITY, M-A, PH-Q6, PH16's G-SEAM); THE CHECK: the crossing's machinery works, but the law does not cross
+    with the body (the source shipped a walker one tick old, the gap was not stepped by the law, an arrival with no stick
+    hung). ★ PH31's BUILD — S1.9 PART 1, THE GAP BY THE LAW (2026-12-14; the step 1 plan's §3.29–§3.30; NOT A RULING; no
+    new data, no wire arm; no commit asked): the source ships after its step; THE HOLD RULE (amends the design's §11 for a
+    walker: over a hand-over the suit holds the speed and the pull, the legs the pace; a hull's push stays nought); the
+    destination steps the gap tick by tick by its own law (`step_walkers`, `placement::live_arrivals`), bounded by the
+    ledger's window; G-SEAM-GAP 1–4, G-SEAM-PICTURE (no jump at the promote, bit for bit) and the hand-over's
+    G-IDENTICAL (HR4) PASS; ★ G-SEAM FAILED IN THE CRUISE (the stick's target turns with the facing's twist about the
+    up, `orient_in_frame`; the tolerance counts only the level's turn; along the meridian it holds; NOT widened) — the
+    owner's word owed, the track recommends the twist's cure first (shard only: the window's camera keeps its frame from
+    the scene swap; the twist acts at every walker step: 16.3°/s at a walk 10 m from the realm's −Y point, on the home
+    planet the equator at 90° W); NOT seamless until part 2 (the records cross, an SL6 ask): a faller with the switch
+    off (the destination's suit holds it: it hovers), a hull that holds itself; owed: HR5's coverage, the cluster
+    gates, a hull's hand-over G-IDENTICAL.
   - `owner_decisions_2026-09-22_believability.md` — ★ B1 STOP AND REACH BELIEVABILITY INSIDE 8d BEFORE 8e
     (owner: "Agreed"): the order — lakes from a water budget → the summer ice line + the crater age → the flat
     receivers by distance + the scratch measurement → the river lines, the carve and the floodplain down to

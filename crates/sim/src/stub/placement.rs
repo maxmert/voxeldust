@@ -126,6 +126,67 @@ pub(crate) fn step_children(
     }
 }
 
+/// ★ THE ARRIVALS CAUGHT UP (S1.9 part 1, rulings PH-Q6 and PH16; the step 1 plan's §3.29 item 4), right after this tick's
+/// inbound: each child adopted at its record this tick is stepped over its gap by this realm's own law
+/// ([`crate::stub::drive::DrivenChildren::catch_up_arrivals`]), to the tick of this tick's pass. Then its centre, its
+/// facing and its berth row are written where it stands. A child that came to rest during its catch-up rests as a child
+/// of the pass does ([`crate::stub::stand::rested`]).
+///
+/// **Example.** A hull leaves a station's realm and falls into the home planet's realm. The planet's shard adopts the
+/// hull's record of tick 96 in its inbound of tick 100. This system takes the hull four steps on by the planet's field and
+/// turn, and the berth row stores where the hull is at tick 100.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live_arrivals(
+    config: Res<StubConfig>,
+    clock: Res<ClockSample>,
+    mut regions: ResMut<RealmRegions>,
+    mut driven: ResMut<crate::stub::authored::MovingChildren>,
+    mut standing: ResMut<crate::stub::stand::Standing>,
+    exterior: Res<crate::stub::realm_head::ExteriorAuthority>,
+    mut store: ResMut<crate::stub::exterior::RealmStore>,
+    mut stats: ResMut<StubStats>,
+    (field, turn, level, ground, _): RealmFacts,
+) {
+    if driven.integrator_book().3.is_empty() {
+        return;
+    }
+    let ambient = crate::stub::drive::Ambient {
+        field: field.0.clone(),
+        turn: turn.0,
+        level_m: level.0,
+        now_s: vd_core::kinematics::secs_since_epoch(clock.universe_tick.0, 1.0 / config.tick_dt_s),
+        ..ambient_of(&config)
+    };
+    let ground = ground.0.as_deref();
+    let caught = driven.integrator_mut().catch_up_arrivals(
+        crate::stub::drive::DRIVE_STALE_AFTER_TICKS,
+        &ambient,
+        (
+            config.tick_dt_s * config.time_multiplier,
+            1.0 / config.tick_dt_s,
+        ),
+        u64::from(super::placement_window_ticks(&config)),
+        &|child, state| place_of(&regions, ground, child, state),
+    );
+    for arrival in caught {
+        arrival.gap.count(&mut stats);
+        let Some(motion) = driven.motion_of(arrival.child) else {
+            continue;
+        };
+        if arrival.rests {
+            crate::stub::stand::rested(&mut standing, ground, &mut regions, &driven, arrival.child);
+        } else {
+            regions.arrived_at(arrival.child, motion.place(), motion.orient());
+        }
+        if let (Some(region), Some(&fence)) = (
+            regions.direct_child(config.realm, arrival.child),
+            exterior.0.get(&arrival.child),
+        ) {
+            crate::stub::exterior::put_berth(&mut store, arrival.child, &motion, region, fence);
+        }
+    }
+}
+
 /// WHAT THIS REALM IS MADE OF, for the children flying inside it (D-MOVE-1 M2a: *"the realm holds its
 /// own medium; nothing about the medium crosses in either direction"*).
 ///

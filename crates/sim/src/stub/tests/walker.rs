@@ -8,7 +8,7 @@ use super::*;
 use crate::stub::drive::{Ambient, FrameTurn, RealmField, RealmLevel};
 use crate::stub::stand::{Ground, GroundSource, floor_under};
 use crate::stub::told::{HeldRow, ToldPlacement};
-use crate::stub::walker::{Walker, WalkerRealm, walker_step};
+use crate::stub::walker::{Intent, Walker, WalkerRealm, walker_step};
 use std::sync::Arc;
 use vd_core::geometry::Boundary;
 use vd_core::kinematics;
@@ -132,6 +132,9 @@ fn login() -> Walker {
         boost: false,
         switch_seen: None,
         waits: false,
+        hands_over: false,
+        arrives: false,
+        catches_up: false,
     }
 }
 
@@ -202,7 +205,7 @@ fn step_at(
         ),
         dt_s,
     };
-    walker_step(dot, stick, &realm)
+    walker_step(dot, Intent::Stick(stick), &realm)
 }
 
 /// The walker's forward along its ground, as the legs read it.
@@ -1283,6 +1286,7 @@ fn g_final_4_an_arriving_walker_does_not_wait_for_its_final_ground() {
     }
 }
 
+mod seam;
 mod slope;
 
 /// ★ THE COST OF A WALKER'S STEP, A READING (the cure of S1.6's downhill defect; the step 1 plan's §3.25 item 5; NOT A

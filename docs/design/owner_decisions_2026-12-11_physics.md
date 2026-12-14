@@ -1397,3 +1397,67 @@ one. The plan's §3.27 holds the decisions and the gates (written before the run
   The jump's apex reading is 0.485 m at 0.02 s; the plan's model was CORRECTED after the run. No commit was asked.
 - Example: a player logs in on the home planet's plain with the switch off. The player jumps about half a metre with
   `Space`, falls off a 10 m step, then presses `X`. Off the next ledge the suit holds the player's level.
+- ★ COMMITTED AND PUSHED on the owner's word (*"Commit and push what's next?"*): `ae1cb2d8`, on the track's branch
+  rebased onto the remote `perf`.
+
+## PH31. THE WINDOW SESSION IS SKIPPED; S1.9 PROCEEDS UNDER THE SEAMLESS LAWS; THE CROSSING CODE IS CHECKED (2026-12-13)
+
+- The owner: *"Let's skip window. Proceed with 1.9, but please make sure that you understand the seamless requirements
+  from the ground laws. Also the code that transfer from one realm to another was already built and I tested it awhile
+  ago, I traveled from the planet into the galaxy and all worked quite fine. Did we miss something there? Can you pelase
+  check and report what's missing?"*
+  1. ★ THE WINDOW SESSION FOR PH30's FIRST BUILD IS SKIPPED.
+  2. ★ S1.9 PROCEEDS, AND THE SEAMLESS LAWS BIND IT: PLAN.md's seamless transitions (P2's POSE-CONTINUITY, NO-VANISH
+     and INPUT-CONSERVATION); M-A (a transfer never changes a speed; a jump is a seam); PH-Q6 (the destination advances
+     the body from the record's tick to its own tick by its own law, one ordinary step for each tick); PH16 (G-SEAM: no
+     jump of place or speed past the gap's step; the step is exactly the uncounted pull).
+  3. THE CHECK, reported to the owner on 2026-12-13 (the step 1 plan's §3.29). The crossing's machinery works: the
+     owner's flight from the planet into the galaxy used it. But the law does not cross with the body:
+     - the source ships a walker one tick old (at the suit's boost the destination gets it 10 m behind its true place);
+     - the destination does not step the gap by its own law (a hull goes on a straight line with no pull; a walker
+       waits for its next stick);
+     - an arrival with no stick hangs (a faller stops in the air);
+     - (older) a walker is stepped once a local tick.
+     The report ended with one SL6 question for part 2 (the records cross); the owner's word on it is owed.
+- What stands: PH30 (the track builds by its own recommendations) and every item that PH30 keeps.
+
+### PH31's build: S1.9 part 1, the gap by the law (2026-12-14; NOT A RULING)
+
+The track built S1.9 part 1 under PH30. No new data crosses a realm boundary, and no wire arm changes. The plan's §3.29
+holds the design and the gates (written before the build and the run); §3.30 holds the runs. Each item below is the
+track's decision under PH30.
+1. THE SOURCE SHIPS A WALKER AFTER ITS STEP in the flush's tick (`saga_arms::ship_due_flushes`).
+2. ★ THE HOLD RULE. It AMENDS the design's §11 (PH-Q6: "the body's own push is zero over the gap on both sides") for a
+   walker only. During a hand-over the walker's own push holds its speed: the suit holds the speed and the pull
+   (`Suit::hold`), the legs hold the pace along the floor, and the jump never fires. At the source the hold acts from the
+   flush to the commit or the abort; at the destination, from the arrival to the first stick that the destination
+   applies. A hull keeps its nought push on both sides. The reasons: a nought push drops a hovering walker by 0.78 m/s in
+   4 ticks of 0.02 s; a still stick brakes a cruise by 4 m/s in the same gap; the held stick is not at the destination
+   (the gateway buffers the player's inputs until the commit), and it can cross only as new data (SL6).
+3. THE DESTINATION STEPS THE GAP BY ITS OWN LAW, one ordinary step for each tick: a walker in `step_walkers`, a hull in
+   `placement::live_arrivals` through the book's own step (`step_driven_child`). The bound is the ledger's window (52
+   ticks, 1.04 s, in the game). The counters are `arrival_gap_ticks_max`, `arrival_ahead` and `arrival_gap_refused`.
+4. THE FENCE (SL4): `catch_up_arrivals`, `step_driven_child` and `live_arrivals` join the law's fenced names.
+- The run: G-SEAM-GAP 1–4 PASS, and G-SEAM-PICTURE PASSES bit for bit (added after the first run: the destination at its
+  promote is one ordinary step from the source's last row; the facing, read after the review, within 7.7 × 10⁻²² rad).
+  The hand-over's G-IDENTICAL (HR4, added after the review) PASSES: G-SEAM's flow runs byte for byte on a star system's
+  shard and on planets' shards. The three tests named before the run are CORRECTED as named.
+  The fence, the crossing e2e binaries, vd-core and vd-sim pass, except for G-SEAM.
+- ★ G-SEAM FAILED IN THE CRUISE. At 15 m/s the source's own rows leave the walker that never crossed by 1.994, 4.017
+  and 10.06 × 10⁻⁶ m/s, against 1.460, 2.919 and 7.294 × 10⁻⁶ m/s, at k = 2, 4 and 10. The walk and the hover pass. The
+  cause: the hold flies straight, but the stick's target turns with the walker's facing. The facing turns by the level's
+  turn and also by a twist about the up (`orient_in_frame` takes the shortest arc from the realm's +Y). The tolerance
+  counts only the level's turn. Along the meridian, where the twist is nought, the tolerance as written holds. The
+  tolerance is NOT widened (PH-Q14). The twist acts at every walker step: a walker who walks with a still look 10 m from
+  the realm's −Y point (on the home planet, the equator at 90° W) turns by itself at 16.3°/s. The window's camera keeps
+  its frame from the scene swap, so there the walk turns away from the view. ★ THE OWNER'S WORD IS OWED on the options
+  (the plan's §3.30); the track recommends curing the twist first (the shard alone), with the tolerance as written.
+- NOT SEAMLESS UNTIL PART 2 (the records cross; SL6, A0): a faller whose switch is off (the destination's login suit
+  switches on in the air and holds the walker still, so the walker hovers), and a hull that holds itself against the
+  pull (it drops by `g × gap`).
+- No commit was asked.
+- Example: a player cruises in the suit at 15 m/s from one realm into the next. The destination's shard takes the
+  player's record four ticks late. It steps the player four times by its own field and turn, and the suit holds the
+  speed. In the gate (vd-sim rigs, the same field on both sides) the destination's first row is one ordinary step from
+  the source's last row. A crossing between two realms with different fields is NOT MEASURED yet (an e2e G-SEAM is
+  owed).

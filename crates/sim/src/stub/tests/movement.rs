@@ -85,8 +85,9 @@ fn two_inputs_in_one_tick_walk_one_step() {
     );
 }
 
-/// A walker held for release (departing) stands on its held stick; an arrival drops the stick, so the
-/// new realm walks nobody until the next input states one.
+/// A walker held for release (departing) stands on its held stick; an arrival drops the stick. ★ CORRECTED by S1.9 part 1
+/// (the step 1 plan's §3.29 items 2 and 3, named before the run): the arrival holds its speed until the next input states
+/// a stick, and its first step here steps its gap (nought ticks in this rig, whose clock stands at its tick).
 #[test]
 fn a_departing_walker_stands_and_an_arrival_drops_the_held_stick() {
     let mut rig = Rig::new();
@@ -104,7 +105,21 @@ fn a_departing_walker_stands_and_an_arrival_drops_the_held_stick() {
     let _ = rig.tick(vec![]);
     let dot = rig.world.resource::<Dots>().0[&SESSION];
     assert_eq!(dot.walk_stick, None);
-    assert_eq!(dot.pose.pos, pose.pos, "no stick, no step");
+    assert_eq!(
+        dot.pose.pos, pose.pos,
+        "the arrival's gap is nought ticks: no step"
+    );
+    // The next tick takes one ordinary step by the hold: the speed held, the place moved by it.
+    let _ = rig.tick(vec![]);
+    let held_on = rig.world.resource::<Dots>().0[&SESSION];
+    assert_eq!(
+        held_on.pose.vel, dot.pose.vel,
+        "the hold keeps the arrival's speed"
+    );
+    assert_ne!(
+        held_on.pose.pos, dot.pose.pos,
+        "the hold steps the arrival on"
+    );
     // A new stick walks again; then the detach holds the walker for release, standing.
     let _ = rig.tick(vec![input_msg(2, Fence(1), [1.0, 0.0, 0.0], [0.0, 0.0])]);
     let detach = GatewayToShard::DetachSession {

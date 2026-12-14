@@ -52,7 +52,7 @@ of the terrain track uses that eye.
 | S1.6 | THE WALKER'S BODY (PH5, B145). The body record (legs: walk 1.4 m/s, run 6 m/s, 3 m/s²) and the suit record (the login suit: cruise 15 m/s, boost 500 m/s, 50 m/s²) as facts of the occupant. The walker becomes a body under the law: the legs push only where the ground holds the push (`law.rs:180`, `legs_push`), the suit pushes anywhere. The walker's speed law and the throttle ladder retire. | `crates/sim/src/stub/dot.rs` (`walk`), the client's stick | G-LEGS, G-SUIT, G-IDENTICAL |
 | S1.7 | ★ NOT NOW (PH21, 2026-12-13: "Autopilot should be part of the ship, so we don't touch it for now at all"). THE AUTOPILOT AND THE TOOLS' EYE (B144). The autopilot is software that presses the stick through the client's input lane (HR6; "no special path"). The tools' eye wears the login suit, and the autopilot holds it. Then `walk_to` and the kinematic spawn retire. | `vdctl`, `VD_SPAWN_POSES`, `walk_to` (35 test and harness files name `move_speed`, 7 `walk_stick`, 4 `walk_to`) | G-HOVER (closed loop); G-STAND; the render stands' pictures at their poses (B71) |
 | S1.8 | LOOSE THINGS. A loose thing (a rock, a crate) is a body under the same law: it falls, it rests, it wakes. Contact between two bodies waits for the engine (step 3). | `crates/sim/src/stub/transient.rs` | G-FALL, G-REST, G-IDENTICAL for a loose thing |
-| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
+| S1.9 | THE CROSSING. The carrier of the body record and the suit record (D-31's trait); the record carries its tick; the destination advances the body over the gap with its own ordinary step through an injected function (PH-Q6). A0's measured size goes to the owner (SL6, PH-Q15) BEFORE the wire changes. ★ PART 1 (the gap by the law, no new data) BUILT AND RUN (2026-12-14, §3.29–§3.30): G-SEAM-GAP 1–4 and G-SEAM-PICTURE PASS; G-SEAM FAILED in the cruise (its tolerance counts the level's turn only, not the facing's twist; along the meridian it holds; the twist's cure recommended first, the owner's word owed). Part 2 (the records cross) waits for the SL6 word. | `transient.rs:239–240`, `StampedPose`, D-31 | G-SEAM; the fence of S1.4 still holds |
 
 Each slice ends with its gates green, the registry's entries updated in the same change, and a short report to
 the owner. No slice merges into `perf` without the owner's word (PH7).
@@ -294,6 +294,10 @@ stated radius); the sea's sphere `r₀` = 6 345 330 m; the turn rate `Ω` = 2.42
     - ADDED with S1.4's parts 2 and 3, each before its run: the record's writer on the book (`motion_record`: the
       crossing carries the record from S1.9, and S1.9 takes the name off this list in the same change), the step
       between two instants and its driven form (`split_step_between`, `advance_driven_between`);
+    - ADDED with S1.9 part 1, before its run (§3.29 item 6): the catch-up's names (`catch_up_arrivals`,
+      `step_driven_child`, `live_arrivals`), with a planted control. `motion_record` stays on the list: part 1 adopts a
+      hull at its flushed pose (`AuthoredMotion::new`) and does not call it. The fence's first run FAILED on a comment
+      in `exterior.rs` that named `placement::live_arrivals`; CORRECTED (the comment reworded), then PASS (§3.30);
     - the seam's trait: none exists before step 3. Step 3 adds its name to this list in the same change.
   - The cut gives the crossing code ONE narrow book with private fields (`stub::authored::MovingChildren`): it reads
     a moving child's authored motion and its keys, holds and frees a child for a hand-over, adopts and releases a
@@ -2353,6 +2357,381 @@ input) and a build of the window (no window session). No suite, gate or coverage
 **What stays owed.** HR5's coverage of the new law and records (the unit tests name each branch); the cluster gates; a
 window session to judge the jump, the switch and the slide by play (on the owner's word).
 
+### 3.29 S1.9 part 1: the gap by the law (2026-12-13; written before the build and before any run)
+
+**The owner's word.** "Let's skip window. Proceed with 1.9, but please make sure that you understand the seamless
+requirements from the ground laws. Also the code that transfer from one realm to another was already built and I tested
+it awhile ago, I traveled from the planet into the galaxy and all worked quite fine. Did we miss something there? Can you
+pelase check and report what's missing?" The window session is skipped. Each choice below is the track's decision under
+PH30.
+
+**The seamless requirements that bind this part.**
+- PLAN.md: every transition is seamless (no reconnect, no loading screen); P2's POSE-CONTINUITY, NO-VANISH and
+  INPUT-CONSERVATION.
+- M-A (2026-08-27): a transfer never changes a speed; a jump is a seam.
+- PH-Q6: the record carries its tick; the destination advances the body from that tick to its own tick with ITS OWN law,
+  the ordinary step, once for each tick of the gap, through an injected function. The owner's condition: the crossing is
+  believable and seamless, and G-SEAM binds.
+- PH16 (§3.9 as PH16 rewrote it): inside a realm only that realm's pull acts; the step at an edge is the pull that the
+  inner realm does not count, and the speed's step at a crossing is at most that step times the gap, plus 2 nm/s.
+
+**What the check found (reported to the owner on 2026-12-13).** The crossing's machinery works: the targeted crossing
+tests pass at `ae1cb2d8` (the two red tests of `frame_conversion_e2e` are red on the remote `perf` too). But the law does
+not cross with the body:
+1. **The source ships a walker one tick old.** The flush is answered in the inbound, before this tick's walker step, and
+   the pose is stamped with this tick. Example: at the suit's boost (500 m/s) the destination gets the walker 10 m behind
+   its true place; at a walk, 28 mm. A hull's flush is not old: the book's pass runs before the inbound.
+2. **The destination does not step the gap by its law.** A hull goes on a straight line with no pull
+   (`StampedPose::advanced_ballistic`); a walker is not stepped until its next stick.
+3. **An arrival with no stick hangs.** The arrival drops the held stick (`Dot::adopt_pose`), so the walker is not stepped:
+   a faller stops in the air.
+4. **(Older than S1.9; registered, not cured here.)** A walker is stepped once a local tick, also where the universe's
+   tick jumps by two or stands still.
+
+**The design of part 1.** No new data crosses a realm boundary, and no wire arm changes.
+1. **The source ships the walker after its step.** The inbound puts an occupant's flush on a due list
+   (`PendingFlushes`'s second field). A new system, `saga_arms::ship_due_flushes`, runs right after the walker step of
+   the same tick and ships it. A flush refused as stale is kept for the retry as today (`flush_kept`). A hull's flush does
+   not change.
+2. **★ THE HOLD RULE: during a hand-over a walker's own push holds its speed.** This AMENDS the design's §11, which PH-Q6
+   accepted ("the body's own push is zero over the gap on both sides"), for a walker only:
+   - The suit, where it pushes, pushes toward the walker's own velocity: its software holds the pull only
+     (`Suit::hold`).
+   - The legs, on the floor, push toward the walker's own velocity along the floor: they hold the slope only.
+   - The jump never fires. Where the feet slide, the floor's friction brakes as always. A walker whose suit is off falls in
+     the air by the law.
+   - At the source: from the shipped flush while the walker's crossing stays in flight (`RequestInFlight`). A commit or
+     an abort clears the latch, and the hold ends.
+   - At the destination: from the arrival until the first stick that the destination applies.
+   - A hull keeps its nought push on both sides (unchanged): its drive comes from its own shard.
+   - **Why not the nought push for a walker.** A suit that holds a hovering walker stops: the walker drops 0.78 m/s and
+     3 cm in a gap of 4 ticks of 0.02 s, and 3.9 m/s and 0.78 m in 20 ticks.
+   - **Why not a still stick.** The software brakes a moving walker: 0.24 m/s at a walk and 4 m/s at the suit's cruise,
+     in 4 ticks of 0.02 s.
+   - **Why not the held stick.** The destination does not hold the stick; it can cross only as new data (SL6).
+   - **The cost.** The stick waits for the gap. A walker that speeds up or turns at the moment of its crossing does not
+     speed up or turn over the gap: at most the rating times the gap (0.24 m/s for the legs and 4 m/s for the suit, in 4
+     ticks of 0.02 s). A walker at a steady speed (a walk, a run, a cruise, a hover) crosses with no step.
+3. **The destination steps a walker over the gap.** At its first step after an arrival the walker takes one ordinary step
+   for each tick from its record's tick to the realm's tick, each at its own two instants, by the realm's own law. The
+   steps of the gap hold. The last step holds, or it reads a stick that came before it.
+   - A record whose tick is after the realm's tick is not stepped, and it is counted (`arrival_ahead`).
+   - A gap longer than the ledger's window (`placement_window_ticks`: every instant that a lane can still ask for; at
+     least one second of ticks in the game) is refused: the walker takes the one ordinary step of the tick, and the
+     refusal is counted (`arrival_gap_refused`).
+4. **The destination steps a hull over the gap.** The destination adopts a hull at its flushed record, not on a straight
+   line. A new system, `placement::live_arrivals`, runs right after the inbound. It steps each new arrival from its
+   record's tick to the tick of the book's last pass through the book's own step (`step_driven_child`: the body of
+   `advance_all_in`'s loop, made one function). So the catch-up is bit for bit the pass that the destination would have
+   made. Then the system writes the region's centre, the facing and the berth row. The bound and the counters are the
+   walker's.
+5. **The counters.** `arrival_gap_ticks_max` (the longest gap stepped), `arrival_ahead`, `arrival_gap_refused`.
+6. **The fence (SL4).** `catch_up_arrivals`, `step_driven_child` and `live_arrivals` join the law's fenced names, with the
+   planted control. `adopt_arrival` (the hull's adoption at its record) stays outside the fence, because the exterior's
+   arm calls it.
+
+**Example.** A player cruises in the suit at 15 m/s out of a hull's realm into the home planet's realm. The hull's shard
+steps the player at tick N and then ships the player's record, stamped N. From the flush it holds the player's speed until
+the crossing commits. The planet's shard takes the record at N + 4 and steps the player four times by its own field and
+turn, at the instants N to N + 4, the suit holding the speed. The player cruises on at 15 m/s with no hitch.
+
+**The gates (each tolerance written here before its run; PH-Q14).**
+- **G-SEAM-GAP 1 (a hull, the book).** A hull adopted at its record of tick F and caught up to F + k equals, bit for bit,
+  the same hull stepped by the book's own passes from F to F + k (k = 1, 4, 10; the home planet's field and turn, in
+  the air). One more pass of both: equal again. **The control:** a straight line from F (no pull) misses the caught-up
+  speed by `g·k·dt` within 1 %.
+- **G-SEAM-GAP 2 (a walker, the catch-up's mechanics).** Through `step_walkers`: an arrival of tick N in a realm at tick
+  N + k takes k steps (k = 0, 3, 9), and its state equals, bit for bit, a reference walker stepped by the hold at the same
+  instants. Its stamp is N + k. `arrival_gap_ticks_max` reads k.
+- **G-SEAM-GAP 3 (the flush's instant).** The shipped pose is stamped N, and it equals, bit for bit, the walker's state
+  after its own step at N. **The control:** the walker's state before that step differs from the shipped place by the
+  step's own travel.
+- **G-SEAM-GAP 4 (the bound and the future).** An arrival whose record is older than the window takes one step, and
+  `arrival_gap_refused` reads 1. An arrival whose record is after the realm's tick takes no step, and `arrival_ahead`
+  reads 1. Both are exact.
+- **G-SEAM (the hand-over, through the real flow).** Walker A walks on without a crossing for N + k ticks. Walker B is
+  the same walker on a source rig; at tick N the source takes the flush (the real `FlushSource`), and a destination rig
+  with the same field, turn and ground takes the shipped record (`OpenInputSlot`, the directory's head, the crossing, the
+  promote at N + k with the stick). Three cases, each from a steady state: a walk on the floor (the switch off), a
+  hover (the switch on, a still stick), and a cruise at 15 m/s (the switch on). **The tolerance:** the same field on both
+  sides, so the uncounted pull is nought; the speed's step at most `k × 1 µm/s² × dt` (one unit of the drive's grid in
+  each step) plus 2 nm/s; the place's step at most `½ × k² × 1 µm/s² × dt²` plus one rounding of the place grid on each
+  side (1 µm). For the cruise the level frame turns under the walker over the gap: its tolerance adds `v²/r × k × dt` to
+  the speed and `½ × v²/r × (k × dt)²` to the place (`r` the walker's distance from the centre; 2.8 × 10⁻⁶ m/s for
+  k = 4). The source's own steps from N + 1 to N + k meet the same tolerance against A. **The control:** the still stick
+  (the destination brakes) fails the walk and the cruise.
+  - **Added before the run (2026-12-14, the gates' code written, nothing run).** The gaps are k = 2, 4 and 10 ticks
+    (the crossing reaches the destination at N + 1, the promote at N + k). The destination meets the tolerance at its
+    promote AND for the twenty steps after it, with the walker's stick. The source's latch is planted at N (the
+    containment's own latch, as the crossing tests plant it), and its input stops after N (the gateway froze it). The
+    control's still stick comes with the promote, at k = 4. G-SEAM-GAP 1 runs in `stub::drive`'s tests; G-SEAM-GAP 2–4,
+    G-SEAM and the fall's reading in `stub::tests::walker::seam`. The catch-up's edges (a hull that comes to rest during
+    its gap, a record ahead, a gap past the bound, an arrival at rest before its catch-up) have an exact test beside
+    G-SEAM-GAP 1.
+- **The fall (a READING in part 1).** A walker whose switch is off falls through the crossing. The destination gives it
+  the login suit, whose first step sets the switch on in the air: the reading's model is a speed step of `g·k·dt`. Part
+  2 (the records cross, SL6) makes it a gate.
+- **The tests that this part changes, named before the run.**
+  - `crossing::flush_source_ships_the_held_dots_pose`, part (b): the shipped pose is the walker's state after its step in
+    the flush's tick.
+  - `movement::a_departing_walker_stands_and_an_arrival_drops_the_held_stick`: an arrival is stepped by the hold.
+  - `containment::a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_demote`: the centre and the
+    berth stay at 310 m (two steps in the vacuum); the facing is the arrival's attitude turned by its spin over the gap
+    (0.6 rad + 2 × 0.05 s × 0.25 rad/s about y), within two half steps of the record's grid (2 × 2⁻³¹) in each component.
+  - The crossing e2e binaries (`crossing_e2e`, `crossing_nesting_e2e`, `crossing_same_node_e2e`, `hull_crossing_e2e`,
+    `p2_transfer_gates`): no assertion pins an arrival's place or speed; the prediction is that all pass.
+- **Also run:** the fence (`crate_isolation`), vd-sim's and vd-core's library tests, fmt and clippy on the touched crates.
+
+**Registered (not built in part 1).**
+- The records cross in part 2 (the SL6 ask: the body and the suit records in the crossing's existing state bytes, about
+  36 bytes once a crossing; the size is to be measured first). Until then an arrival takes the login records, and the
+  owner's PH-Q6 example (a crew member who jumps from a hovering hull's ramp) is NOT seamless: the faller's new suit
+  switches on in the air.
+- A hull's own push is nought over the gap on both sides (§11 unchanged for a hull): a hull that holds itself against
+  the pull drops by `g × gap` over the gap (0.78 m/s for 4 ticks of 0.02 s at the home planet's surface). Its cure needs
+  the hull's drive across the gap, an SL6 question for part 2.
+- The source's Ghost stands frozen between the demote and the promote; the client fills the hole.
+- The gap's length in the cluster: NOT MEASURED.
+- An arrival from another frame whose record is older than the window loses its gap.
+- The orphan re-home's new dot is not an arrival.
+- Finding 4 (a walker stepped once a local tick).
+- An arrival over ground that is not held waits frozen. (CORRECTED by §3.30: `readvance_dots` carries it on a straight line
+  with no pull, and its gap is never stepped by the law.)
+- An arrival before the realm's first pass is not caught up.
+- A stick that comes between the adoption and the promote acts from the promote (a latency of that time).
+- An arrival whose record is ahead keeps its state, and the next tick's step treats it as the state of the tick before.
+- The ghost band reads `VD_SPEED` (part 3).
+- `transient.rs:239–240` (loose things re-advanced with no pull) moves to S1.8.
+
+### 3.30 S1.9 part 1's first run (2026-12-14; the tolerances of §3.29, unchanged)
+
+**The run.** `cargo test -p vd-sim --lib -- g_seam_gap_1 the_catch_up_rests_an_arrival` (the drive's two tests) and
+`cargo test -p vd-sim --lib -- stub::tests::walker::seam`.
+
+**The results.**
+- **G-SEAM-GAP 1 (a hull, the book): PASS**, bit for bit at k = 1, 4 and 10, and after one more pass. The control: the
+  straight line misses the caught-up speed by 0.196239, 0.784955 and 1.962388 m/s; the model `g·k·dt` gives 0.196360,
+  0.785440 and 1.963600 m/s (within 0.07 %).
+- **The catch-up's edges** (the exact test beside GAP 1): PASS.
+- **G-SEAM-GAP 2: PASS** (the cruise and the walk; k = 0, 3 and 9).
+- **G-SEAM-GAP 3: PASS.** The control: the walker's state before the step stands one step's travel from the shipped
+  place: 0.300000 m in the cruise and 0.028000 m in the walk.
+- **G-SEAM-GAP 4: PASS.**
+- **The fall** (a reading, k = 4): the speed's step at the promote 0.4065 m/s and the place's step 0.0197 m; the model
+  `g·k·dt` gives 0.7856 m/s. The model is wrong; the cause is in "The readings after the review" below.
+- **G-SEAM: FAILED in the cruise.** The walk and the hover pass.
+
+| G-SEAM case | k | the destination (m/s; m) | the source (m/s; m) | the tolerance (m/s; m) | verdict |
+|---|---|---|---|---|---|
+| a walk, the switch off | 2 | 0; 0 | 0; 0 | 4.200 × 10⁻⁸; 1.001 × 10⁻⁶ | PASS |
+| a walk, the switch off | 4 | 0; 0 | 2.0 × 10⁻⁸; 0 | 8.200 × 10⁻⁸; 1.003 × 10⁻⁶ | PASS |
+| a walk, the switch off | 10 | 0; 0 | 6.0 × 10⁻⁸; 0 | 2.020 × 10⁻⁷; 1.020 × 10⁻⁶ | PASS |
+| a hover, the switch on | 2 | 0; 0 | 2.0 × 10⁻⁸; 0 | 4.200 × 10⁻⁸; 1.001 × 10⁻⁶ | PASS |
+| a hover, the switch on | 4 | 0; 0 | 2.0 × 10⁻⁸; 0 | 8.200 × 10⁻⁸; 1.003 × 10⁻⁶ | PASS |
+| a hover, the switch on | 10 | 0; 0 | 6.0 × 10⁻⁸; 0 | 2.020 × 10⁻⁷; 1.020 × 10⁻⁶ | PASS |
+| a cruise at 15 m/s, the switch on | 2 | 0; 0 | **1.994 × 10⁻⁶**; 0 | 1.460 × 10⁻⁶; 1.029 × 10⁻⁶ | **FAILED** |
+| a cruise at 15 m/s, the switch on | 4 | 0; 0 | **4.017 × 10⁻⁶**; 0 | 2.919 × 10⁻⁶; 1.117 × 10⁻⁶ | **FAILED** |
+| a cruise at 15 m/s, the switch on | 10 | 0; 0 | **1.006 × 10⁻⁵**; 0 | 7.294 × 10⁻⁶; 1.729 × 10⁻⁶ | **FAILED** |
+
+- The gate stopped at its first failure (the cruise at k = 2). The cruise's rows at k = 4 and 10 and the control come
+  from a reading that called the gate's own function (`hand_over`) after the run. The reading's code is removed.
+- **The control** (a still stick at the promote, k = 4): the walk 0.0600 m/s and 1.20 mm, the cruise 0.980 m/s and
+  9.80 mm. Both are past the tolerance, as the control must be.
+
+**The cause (measured).** The stick waits for the gap. The gateway freezes the source's input at the freeze and buffers
+the player's inputs for the destination, which gets them at the commit (INPUT-CONSERVATION). Over the gap the suit's hold
+keeps the walker's velocity on a straight line. Walker A, which never crossed, follows its stick, and the stick's target
+turns with A's facing. The facing turns in two parts:
+1. **The level's turn** under the walker, `v/r`. The tolerance counts it.
+2. **The facing's twist about the up.** The facing is `orient_in_frame` (the shortest arc from the realm's +Y, then the
+   yaw), so a walker with a fixed yaw does not walk a great circle. Its heading turns by `tan(α/2)·v⊥/r`, where α is the
+   walker's angle from the realm's +Y and `v⊥` is its speed across the +Y meridian. **The tolerance does not count
+   it.**
+
+The readings (the cruise at +X, along −Z, k = 4):
+- A's velocity turns by 1.0 × 10⁻⁶ m/s each tick, in two equal parts: −7.14 × 10⁻⁷ along the up and −7.00 × 10⁻⁷ to the
+  side (`v²/r·dt` = 7.09 × 10⁻⁷).
+- A's forward's y falls by 4.73 × 10⁻⁸ each tick (0.3 m ÷ r).
+- The source's step after j ticks is j times A's own step: 9.90 × 10⁻⁷, 1.994 × 10⁻⁶, 3.013 × 10⁻⁶ and
+  4.017 × 10⁻⁶ m/s at j = 1 to 4.
+
+The discriminating readings (the source's step ÷ `v²/r·k·dt`, at k = 2 and k = 10):
+
+| the place, the heading | the ratio | the model `√(1 + τ²)`, `τ = tan(α/2)·v⊥/v` |
+|---|---|---|
+| +X, along −Z (the gate's case) | 1.406; 1.418 | √2 = 1.414 |
+| +X, along −Y (the +Y meridian; the strafe stick) | 1.015; 1.007 | 1 |
+| 135° from +Y, along −Z | 2.619; 2.615 | √(1 + tan² 67.5°) = 2.613 |
+| 135° from +Y, along the meridian (the strafe stick) | 1.007; 1.003 | 1 |
+
+- **The legs.** On a floor the legs follow the level's turn, because the floor's contact lays the velocity on the floor
+  at each step. They do not follow the twist. The walk's source steps are the twist alone: 6.0 × 10⁻⁸ m/s at k = 10,
+  against `v²/r·k·dt` = 6.2 × 10⁻⁸. At 1.4 m/s it stays under the drive's grid term. At a run (6 m/s) it does not: the
+  prediction is 2.3 × 10⁻⁷ m/s at k = 2, against the walk's 4.2 × 10⁻⁸. (The gate has no run case.)
+
+**The picture has no jump (measured after the run, with a reading that called the gate's flow).** The destination's
+state at its promote equals, bit for bit, one ordinary stick step from the source's last row (B at N + k − 1), in all
+nine cases (the walk, the hover and the cruise, at k = 2, 4 and 10). So the player sees one lawful path: the source's held
+rows, which are the destination's own catch-up, and then the destination's step with the stick. The cruise's speed step
+at the promote, past A's own step, is the suit steering back to the turned target within its rating: 9.9 × 10⁻⁷,
+3.0 × 10⁻⁶ and 9.1 × 10⁻⁶ m/s at k = 2, 4 and 10 (at k = 10 that is 4.5 × 10⁻⁴ m/s², against the suit's 50 m/s²). The
+walk and the hover step 0 to 6 × 10⁻⁸ m/s there. This is the hold rule's stated cost (§3.29 item 2): the stick waits
+for the gap. The facing was not in this reading; it was read after the review (below): within 7.7 × 10⁻²² rad.
+
+**Why the destination's rows read exactly nought.** The destination's last catch-up step applies the stick that comes
+with the promote. One step of the suit at a stick reaches its target on the drive's grid, so it cancels the gap's turn
+at once, and the place's difference stays under the 1 µm grid. So the destination's clause does not show the hold's
+fidelity. G-SEAM-GAP 2 shows it: the catch-up equals the hold's reference, bit for bit.
+
+**The worst case** (the suit's boost, 500 m/s; `v²/r` = 0.0394 m/s² at the home planet's surface):
+- At k = 10 (0.2 s): the level's turn 7.9 × 10⁻³ m/s; with the twist at the gate's place (√2), 1.1 × 10⁻² m/s.
+- At the window's edge (52 ticks, 1.04 s): 4.1 × 10⁻² m/s; at the gate's place 5.8 × 10⁻² m/s; at 135° from +Y
+  0.11 m/s. Near the realm's −Y the twist has no bound (the facing's singular point).
+- The place: the hold's straight line leaves the level by `½·v²/r·t²`: 0.8 mm at k = 10 and 2.1 cm at the window's
+  edge. PH28 says that the engaged suit holds the walker's level; the hold does not.
+
+**What was NOT done (PH-Q14).**
+- The tolerance is NOT widened, and the turn term is NOT multiplied by √2.
+- The case is NOT moved to a heading along the meridian.
+- The hold is NOT changed to turn with the facing. That needs new walker state and changes G-SEAM-GAP 2's reference.
+- The gap does NOT follow a held stick. A stick that changes in the gap would then make a jump at the promote: the
+  destination would apply the new stick over the whole gap while the source showed the old one (up to the rating times
+  the gap: 3 m/s for the suit in 3 ticks of 0.02 s).
+- Each of these is the owner's choice.
+
+**A tolerance that counts the twist (an option for the owner; NOT RULED; ★ NOT RECOMMENDED after the review).** Each
+moving case would add the turn that the hold does not follow:
+- The suit in the air: `√(1 + τ²)·v²/r·k·dt` to the speed and `½·√(1 + τ²)·v²/r·(k·dt)²` to the place.
+- The legs on a floor: `τ·v²/r·k·dt` and `½·τ·v²/r·(k·dt)²`.
+- `τ = tan(α/2)·v⊥/v`. At the gate's place τ = 1.
+- **Why it is not recommended.** The allowance depends on the place: τ reads the walker's angle from the realm's +Y. It
+  has no bound near the realm's −Y, so there the gate cannot fail. It is a widening fitted to a registered defect.
+
+**CORRECTED after the run** (the gate's code; its cases and tolerances unchanged):
+1. G-SEAM computes every row before it asserts, so one run shows every row and the control.
+2. **G-SEAM-PICTURE (a new exact gate, added after the first run; its tolerance written here before its run):** the
+   destination's state at its promote equals, bit for bit, one ordinary stick step from the source's last row (the
+   three cases, k = 2, 4 and 10). The gate compares the place's cell and offset, the velocity and the up, bit for bit,
+   and the suit's fire and switch. It does not compare the facing: the adoption derives the look's angles from the
+   facing again (an older rule that part 1 does not change). This is M-A's seam itself.
+
+**Registered.**
+- **The facing's twist** (`orient_in_frame`, the shortest arc from the realm's +Y): a walker with a fixed yaw does not
+  walk a great circle; its heading turns by `tan(α/2)·v⊥/r`, with no bound near the realm's −Y. It acts at every walker
+  step, not only at a crossing (measured after the review: 16.3°/s at a walk 10 m from the realm's −Y point). Not cured
+  here.
+- **An arrival over a realm that holds no ground yet** (corrects the item "an arrival over ground that is not held waits
+  frozen"): its first step is refused, and `step_walkers` clears `catches_up` before the loop, so its gap is never
+  stepped by the law. Each tick `readvance_dots` carries it on a straight line with no pull until the ground comes.
+- **The source's fresh stamps.** At HEAD a latched walker with a held stick is stepped and stamped each tick, as before
+  part 1. Part 1 adds a walker with no stick, from the flush to the commit. `readvance_dots` freezes a latched dot's
+  stamp because a fresh source row can make the client's track flip between the two spaces in the saga's tail. The
+  crossing e2e binaries are the check.
+
+**The second run (after the corrections, 2026-12-14).**
+- G-SEAM-GAP 1, the catch-up's edges, G-SEAM-GAP 2, 3 and 4 and the fall's reading: as in the first run.
+- **G-SEAM-PICTURE: PASS**, bit for bit, in all nine cases.
+- **G-SEAM: FAILED**, with exactly the three cruise rows of the table. Its control, now inside the gate: the walk
+  6.000 × 10⁻² m/s and the cruise 9.802 × 10⁻¹ m/s, against 8.200 × 10⁻⁸ and 2.919 × 10⁻⁶ (both past the tolerance).
+- **The three tests named before the run, CORRECTED as §3.29 named them, then PASS:**
+  - `crossing::flush_source_ships_the_held_dots_pose`, part (b): it expects the walker's state after its step in the
+    flush's tick; the control (that state differs from the state before the step) holds.
+  - `movement::a_departing_walker_stands_and_an_arrival_drops_the_held_stick`: it passed unchanged, because the rig's
+    clock stands at its tick, so the arrival's gap is nought ticks. Its message ("no stick, no step") gave the wrong
+    reason and is corrected. A check is added: on the next tick the arrival takes one step by the hold (the speed
+    held, the place moved).
+  - `containment::a_realm_adopts_an_arriving_exterior_acks_its_promote_and_releases_it_at_the_demote`: the centre and
+    the berth stay at 310 m; the facing reads sin(0.3125) = 0.30744 in y (0.6 rad + 2 × 0.05 s × 0.25 rad/s), within
+    2 × 2⁻³¹ in each component.
+- **The fence (`crate_isolation`): FAILED in its first run** on a comment in `exterior.rs` that named
+  `placement::live_arrivals`. CORRECTED (the comment reworded); then 7 of 7 PASS.
+- **The crossing e2e binaries: PASS** (`crossing_e2e` 7, `crossing_nesting_e2e` 2, `crossing_same_node_e2e` 3,
+  `hull_crossing_e2e` 1, `p2_transfer_gates` 8), as predicted.
+- **vd-core's library: 414 passed. vd-sim's library: 754 passed, 7 ignored, 1 failed** (G-SEAM, above).
+- **fmt:** applied to the five files of this change that it named; then clean. **clippy** (`-D warnings`, all
+  targets) on vd-core and vd-sim: clean, after one `needless_borrow` in `seam.rs` was cured. On vd-tests it stops in
+  `vd-connection-plane` (`gateway/artifact.rs:1112` and `:1410`, two `type_complexity` lints in a file that this change
+  does not touch).
+- **After fmt and the clippy cure** (the same day): the seam module, the drive's two tests, the three named tests and the
+  fence again: as above (G-SEAM's three cruise rows red, every other test passes; the fence 7 of 7).
+
+**The readings after the review (2026-12-14).** Temporary reading code called the gates' own flow; it is removed.
+- **The facing at the promote.** The destination's facing against one ordinary stick step from the source's last row:
+  the hover bit for bit; the walk 3.0 × 10⁻²³ rad (the yaw 2.6 × 10⁻²³ rad); the cruise 4.8 × 10⁻²² to 7.7 × 10⁻²² rad
+  (the pitch 4.4 × 10⁻²² rad). It is not bit for bit, because the adoption derives the look's angles again. So the
+  picture has no jump in the facing either, to the rounding of the angles.
+- **The cruise along the +Y meridian** (the strafe stick at the gate's place, where the twist is nought), against
+  G-SEAM's tolerance as written: the source 1.440 × 10⁻⁶, 2.860 × 10⁻⁶ and 7.140 × 10⁻⁶ m/s against 1.460 × 10⁻⁶,
+  2.919 × 10⁻⁶ and 7.294 × 10⁻⁶ m/s at k = 2, 4 and 10; the destination and the place 0. All within. So the tolerance
+  as written fails only where the twist acts.
+- **The fall's cause (FOUND; tick by tick, k = 4).**
+  1. The jump leaves the floor at 2.906 m/s at N − 5. A then slows by 0.19784 m/s each tick (the pull at the place is
+     9.892 m/s²). At N, A and the record rise at 1.917 m/s.
+  2. From its arrival (N + 1) to its promote (N + 4) the destination's dot does not simulate. It stands at the record's
+     state.
+  3. At the promote it steps the gap. The login suit's first step sets the switch on in the air, and three Hold steps
+     keep 1.917 m/s.
+  4. The last step reads the still stick that came with the promote. With the switch on, a still stick holds still
+     (PH28): the suit brakes at its full rating, 1.0 m/s in one step, and the pull adds 0.198 m/s. The destination reads
+     0.719 m/s up against A's 1.125 m/s. The step is 1.0 + 0.198 − 4 × 0.198 = 0.406 m/s, exact to five digits.
+  5. From N + 5 the destination hovers at 0 m/s. A rises on and then falls.
+  - The model `g·k·dt` counted only the hold, so it was wrong. The catch-up has no fault here. For a player: a walker who
+    crosses in a jump with its switch off stops in the air at the destination and hovers. Part 2 cures it (the switch
+    crosses with the records).
+- **The twist's size.** A walk at 1.4 m/s with a still look, on the plain. Against a facing carried by the smallest
+  turn of the up, the facing turns by:
+  - 2.2 × 10⁻⁷ rad/s at the gate's place;
+  - 2.8 × 10⁻³ rad/s (0.16°/s) at 1 km from the realm's −Y point;
+  - 2.8 × 10⁻² rad/s (1.6°/s) at 100 m;
+  - 0.28 rad/s (16.3°/s) at 10 m.
+  The model `tan(α/2)·v⊥/r` (about `2v/d` at `d` metres from −Y) gives the same. A player who walks near that point of a
+  planet turns by itself.
+- **`frame_conversion_e2e` after part 1** (the chord-error test skipped: it walks every orbital mover over sixteen
+  seeds and reads no walker code; a full run of the binary was stopped after 15 minutes in that test, and at HEAD it
+  also ran past 60 s): 16 passed, 2 failed. The two are the tests that are red at HEAD and on the remote `perf`, with
+  the same messages and the same numbers.
+
+**G-IDENTICAL for the hand-over (HR4; added after the review, 2026-12-14; its tolerance written here before its run).**
+Part 1 had no G-IDENTICAL: the walker's G-IDENTICAL (§3.24 gate 4) flies no crossing, and every rig of G-SEAM's flow
+stood on a planet's shard.
+- **The gate.** G-SEAM's flow, with the source, the destination and the reference walker all on a star system's shard,
+  equals, byte for byte, the same flow on planets' shards. It compares every tick: the source's walker from N to the
+  promote, and the destination's walker from the promote to twenty ticks after it. It compares the place's cell and
+  offset, the velocity, the facing, the up, the suit's fire and the switch. G-SEAM's three cases, at k = 4.
+- **The hull.** `live_arrivals` runs in the one common schedule of every shard kind (`register.rs`). G-SEAM-GAP 1
+  proves that its catch-up equals the book's own passes, bit for bit, and S1.4's G-IDENTICAL proves those passes equal
+  on two kinds. That is an argument, not a measurement: a hull's hand-over through the real flow on two kinds is OWED.
+- **The run: PASS**, byte for byte, in the three cases (26 rows each: the source at N and over the gap, then the
+  destination from the promote). `hand_over` now takes the shard's kind (`hand_over_on`) and keeps its rows; G-SEAM's
+  nine rows are unchanged by that change. fmt is clean, and clippy (`-D warnings`, all targets) on vd-sim is clean.
+
+**What the twist does in the game (read after the review).**
+- **The window's camera does not twist.** It builds its frame once, at the scene swap, from the facing that the shard
+  delivers (`client-render/src/lib.rs`, the swap's up and the look's angles by `frame_from_up`). After that it does not
+  follow the up: its forward is `forward_in_frame(cam.up, cam.yaw, cam.pitch)` with the swap's up. The shard's facing
+  rebuilds its frame from the up at every step. So near the realm's −Y point the walk turns away from where the eye
+  looks: `W` leads the walker sideways while the view stays still. (The pilot capture view draws the shard's facing, so
+  there the view turns.)
+- **Where the point is.** The game's ground reads the realm's direction straight into the terrain's cube face
+  (`bins/src/ground.rs`), and the terrain's pole is Z (`vd_recipe::height::POLE_AXIS`). So on the home planet the
+  realm's −Y point is on the equator at 90° W, about 2 100 km from the future spaceport (B254).
+
+**The options for the owner (NOT RULED).** Part 2 waits for the SL6 word in any case, so the choice is about the gap
+until then.
+1. **★ Recommended: cure the twist now, while the SL6 answer is open, and keep G-SEAM's tolerance as written.** The
+   walker's facing is carried from step to step by the smallest turn of the up, so a still look walks a great circle,
+   and no point of a planet turns the walk away from the view.
+   - This changes no tolerance, so PH-Q14 needs no ruling; under PH30 it is the next slice.
+   - The price: the shard only. The dot gains a carried frame; no new data crosses (the facing crosses already); the
+     look's angles count from the carried frame. `Dot::face` changes: that is the 2026-08-21 boarding fix ("two stores
+     of one truth"), so its test, `crossing::an_arriving_crossing_keeps_the_facing_the_conversion_computed`, is the
+     cure's control. The window's camera needs no change (it does not twist); the two agree to the up's own change.
+   - **The prediction (written before that run):** G-SEAM passes with its tolerance as written, as along the meridian
+     (where the margin is only 1.4–2.1 %). It is a prediction, not a result.
+   - G-SEAM stays red until then, so a commit now carries one red test in vd-sim's library.
+2. **Count the twist in the tolerance** (the formula above). Not recommended: the allowance depends on the place and has
+   no bound near −Y.
+
 ## 4. What a player and the owner see change
 
 - **S1.2.** The planet's field becomes the level field: an orbit's plane turns slowly the other way from Earth's
@@ -2381,6 +2760,14 @@ window session to judge the jump, the switch and the slide by play (on the owner
   eye holds the stand's pose (§6, question 2).
 - **S1.9.** A walker who jumps from a hull's ramp into the planet's realm falls on with the speed that the law
   gives. No hitch at the crossing.
+  - ★ After part 1 (§3.29–§3.30): the destination steps a walker's gap and a hull's gap by its own law. A walker
+    crosses with no jump in the picture. Its stick waits for the gap, so a cruising walker goes straight over the gap
+    (10 µm/s at 15 m/s over 10 ticks), and its suit then steers back within its rating. A hull's own push is nought
+    over the gap (registered). A faller with its suit's switch off is NOT seamless until part 2 (the records cross):
+    the destination's login suit switches on in the air and holds the walker still, so the walker hovers.
+  - The facing's twist (found by G-SEAM): a walker who walks with a still look near the realm's −Y point turns by itself
+    (16.3°/s at a walk 10 m from that point; on the home planet the equator at 90° W). The window's view does not turn,
+    so the walk turns away from it. The track recommends its cure before part 2 (§3.30, the owner's word owed).
 
 ---
 

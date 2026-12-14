@@ -351,27 +351,34 @@ fn flush_source_ships_the_held_dots_pose() {
     );
 
     // (b) AFTER applying seq 1: the pose moved and the watermark is Some(1).
+    // ★ CORRECTED by S1.9 part 1 (the step 1 plan's §3.29 item 1, named before the run): the source ships the walker's
+    // state after its step in the flush's tick, not the state before it (the control: the two differ by that step).
     let _ = rig.tick(vec![input_for(SESSION, 1, GATEWAY)]);
     let dot1 = rig.world.resource::<Dots>().0[&SESSION];
     assert_ne!(fm(dot1.pose.pos), DVec3::ZERO, "the dot moved on input");
     let sent1 = rig.tick(vec![flush_msg(entity)]);
+    let dot2 = rig.world.resource::<Dots>().0[&SESSION];
+    assert_ne!(
+        dot2.pose.pos, dot1.pose.pos,
+        "the walker stepped in the flush's tick"
+    );
     assert_eq!(
         to_orch(&sent1),
         vec![InterShardFlow::TransferAck(TransferAck::SourceFlushed {
             transfer_id: TransferId(7),
             step_id: FLUSH_SOURCE_STEP,
-            pose: dot1.pose,
+            pose: dot2.pose,
             drained_seq: 1,
             state: vec![],
         })],
-        "ships the moved pose + the real drain watermark"
+        "ships the pose after the flush tick's step + the real drain watermark"
     );
 }
 
 /// Plant an in-flight crossing of `entity` to the root under `TransferId(7)`: the latch AND its
 /// state with the re-emit payload (the stranded-crossing re-drive expects both), its timer armed
 /// at this tick so the re-drive stays quiet through a short test.
-fn plant_crossing_in_flight(rig: &mut Rig, entity: EntityId) {
+pub(super) fn plant_crossing_in_flight(rig: &mut Rig, entity: EntityId) {
     let now = rig.world.resource::<ClockSample>().local_tick;
     rig.world
         .resource_mut::<RequestInFlight>()
